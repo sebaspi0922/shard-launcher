@@ -1,5 +1,5 @@
-//! Almacén de secretos: keyring del SO en uso normal, memoria en las pruebas.
-//! Los secretos nunca se escriben en JSON ni en logs.
+//! Secret store: the OS keyring in normal use, memory in tests. Secrets are never
+//! written to JSON or logs.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -10,11 +10,11 @@ use crate::{Error, Result};
 pub trait SecretStore: Send + Sync + fmt::Debug {
     fn get(&self, service: &str, user: &str) -> Result<Option<String>>;
     fn set(&self, service: &str, user: &str, secret: &str) -> Result<()>;
-    /// Borra el secreto; no es error si no existía.
+    /// Deletes the secret; it is not an error if it did not exist.
     fn delete(&self, service: &str, user: &str) -> Result<()>;
 }
 
-/// Keyring del sistema: Secret Service, Credential Manager o Keychain.
+/// System keyring: Secret Service, Credential Manager or Keychain.
 #[derive(Debug, Default)]
 pub struct KeyringStore;
 
@@ -45,7 +45,7 @@ fn entry(service: &str, user: &str) -> Result<keyring::Entry> {
     keyring::Entry::new(service, user).map_err(|e| Error::Secrets(e.to_string()))
 }
 
-/// Almacén en memoria para pruebas.
+/// In-memory store for tests.
 #[derive(Default)]
 pub struct MemoryStore {
     items: Mutex<HashMap<(String, String), String>>,
@@ -85,7 +85,7 @@ impl SecretStore for MemoryStore {
     }
 }
 
-/// Cadena secreta que no se muestra en `Debug`.
+/// Secret string that is not shown in `Debug`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Secret(String);
 
@@ -127,7 +127,7 @@ mod tests {
         roundtrip(&MemoryStore::default());
     }
 
-    /// Usa el keyring real con una entrada temporal: `cargo test -- --ignored keyring`.
+    /// Uses the real keyring with a temporary entry: `cargo test -- --ignored keyring`.
     #[test]
     #[ignore = "toca el keyring del sistema"]
     fn keyring_del_sistema() {

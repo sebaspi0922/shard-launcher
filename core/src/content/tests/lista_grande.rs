@@ -1,4 +1,4 @@
-//! La lista de una instancia con muchos mods: orden, duplicados y tamaños.
+//! The list of an instance with many mods: order, duplicates and sizes.
 
 use super::*;
 
@@ -14,7 +14,7 @@ async fn lista_de_300_mods_con_desactivados_y_duplicados() {
         match i % 10 {
             // Desactivado.
             3 => std::fs::write(mods.join(format!("m{i:03}.jar.disabled")), &datos).unwrap(),
-            // Duplicado: gana el activo, con su tamaño, sea cual sea el orden en disco.
+            // Duplicate: the active one wins, with its size, whatever the order on disk.
             7 => {
                 std::fs::write(mods.join(format!("m{i:03}.jar.disabled")), b"viejo").unwrap();
                 std::fs::write(mods.join(format!("m{i:03}.jar")), &datos).unwrap();
@@ -24,7 +24,7 @@ async fn lista_de_300_mods_con_desactivados_y_duplicados() {
     }
     std::fs::write(mods.join("leeme.txt"), b"no es un mod").unwrap();
     std::fs::create_dir(mods.join("carpeta.jar")).unwrap();
-    // Dos entradas del registro para el mismo archivo: vale la primera.
+    // Two registry entries for the same file: the first one counts.
     let mut index = ContentIndex::default();
     for (proyecto, nombre) in [("P1", "m000.jar"), ("P2", "m000.jar"), ("P3", "m003.jar")] {
         index.files.push(ContentFile {

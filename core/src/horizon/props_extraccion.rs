@@ -1,7 +1,7 @@
-//! Invariante: desempaquetar una build de Horizon (`.zip` o `.tar.gz`) no
-//! escribe fuera de la carpeta de destino, sea cual sea la secuencia de
-//! entradas. `tar::unpack` deja pasar enlaces simbólicos con destino
-//! absoluto; lo que importa es que no se escriba a través de ellos.
+//! Invariant: unpacking a Horizon build (`.zip` or `.tar.gz`) does not write outside the
+//! destination folder, whatever the sequence of entries. `tar::unpack` lets symbolic
+//! links with an absolute target through; what matters is that nothing is written through
+//! them.
 
 use proptest::prelude::*;
 
@@ -23,8 +23,8 @@ proptest! {
     }
 }
 
-/// Un enlace duro a un enlace simbólico relativo, desde otra carpeta, y
-/// después un archivo que pasa por él.
+/// A hard link to a relative symbolic link, from another folder, and then a file that
+/// goes through it.
 #[cfg(unix)]
 #[test]
 fn enlace_duro_a_un_simbolico_no_saca_de_la_carpeta() {

@@ -1,9 +1,9 @@
-//! Diálogo «Cambiar versión» (change_version_dialog.dart): versión de
-//! Minecraft y loader de la instancia abierta, con copia de seguridad previa
-//! opcional. Se abre con [`DetailEvent::ChangeVersion`] (menú «Más
-//! opciones»); al terminar avisa, recarga la lista y el detail.
+//! "Change version" dialog (change_version_dialog.dart): Minecraft version and loader of
+//! the open instance, with an optional prior backup. It opens with
+//! [`DetailEvent::ChangeVersion`] («Más opciones» menu, "More options"); when done it
+//! notifies, reloads the list and the detail.
 //!
-//! El selector es el [`Picker`] de «Nueva instancia».
+//! The selector is the [`Picker`] from «Nueva instancia» ("New instance").
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -20,7 +20,7 @@ use crate::errors::Failure;
 use crate::instance::{Detail, DetailEvent, InstanceDetail};
 use crate::{ChangeVersionState, MainWindow, i18n};
 
-/// Versión actual de la instancia.
+/// Current version of the instance.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Current {
     pub id: String,
@@ -42,8 +42,7 @@ impl Current {
         }
     }
 
-    /// Loader con el que abre el selector: el suyo si se puede elegir, si no
-    /// vanilla.
+    /// Loader the selector opens with: its own if it can be chosen, otherwise vanilla.
     pub fn picker(&self) -> Picker {
         let loader = if LOADERS.contains(&self.loader.as_str()) {
             self.loader.as_str()
@@ -53,7 +52,7 @@ impl Current {
         Picker::new(Some(self.mc.clone()), loader, self.loader_version.clone())
     }
 
-    /// «1.21.4 · Fabric 0.16.10» (lo que va tras «Ahora:»).
+    /// «1.21.4 · Fabric 0.16.10» (what follows «Ahora:», "Now:").
     pub fn label(&self, lang: &str) -> String {
         let line = version_line(lang, &self.mc, &self.loader);
         match &self.loader_version {
@@ -63,23 +62,23 @@ impl Current {
     }
 }
 
-/// ¿La elección cambia algo? (`_changed`): otra versión, otro loader u otra
-/// versión del loader (salvo en vanilla).
+/// Does the choice change anything? (`_changed`): another version, another loader or
+/// another loader version (except in vanilla).
 pub fn changed(cur: &Current, p: &Picker) -> bool {
     p.mc.as_deref() != Some(cur.mc.as_str())
         || p.loader != cur.loader
         || (p.loader != "vanilla" && p.loader_version != cur.loader_version)
 }
 
-/// Lo que se pide al núcleo al aplicar.
+/// What is requested from the core when applying.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
     pub id: String,
     pub mc: String,
     pub loader: String,
     pub loader_version: Option<String>,
-    /// Etiqueta de la copia previa («Antes de cambiar desde 1.21.4 · Fabric»);
-    /// `None` = sin copia.
+    /// Label of the prior backup («Antes de cambiar desde 1.21.4 · Fabric»); `None` = no
+    /// backup.
     pub backup_label: Option<String>,
 }
 
@@ -88,7 +87,7 @@ pub trait ChangeVersionActions {
     fn list_versions(&self, snapshots: bool);
     /// → [`ChangeVersion::loader_versions_loaded`].
     fn loader_versions(&self, loader: &str, mc: &str);
-    /// Copia (si se pide), cambia, recarga la lista y → [`ChangeVersion::done`].
+    /// Backs up (if requested), changes, reloads the list and → [`ChangeVersion::done`].
     fn change(&self, change: &Change, attempt: u64);
 }
 
@@ -96,12 +95,12 @@ thread_local! {
     static CHANGE: RefCell<Option<Rc<ChangeVersion>>> = const { RefCell::new(None) };
 }
 
-/// Ejecuta `f` en el hilo de la UI con el controlador del diálogo.
+/// Runs `f` on the UI thread with the dialog's controller.
 pub fn post(f: impl FnOnce(&ChangeVersion) + Send + 'static) {
     crate::slot::post_to(&CHANGE, move |x| f(x));
 }
 
-/// `f` con el controlador del diálogo, ya en el hilo de la UI.
+/// `f` with the dialog's controller, already on the UI thread.
 pub fn with(f: impl FnOnce(&ChangeVersion)) {
     crate::slot::with_slot(&CHANGE, |x| f(x));
 }
@@ -169,7 +168,7 @@ impl ChangeVersion {
         self.session.borrow().is_some()
     }
 
-    /// Abre el diálogo con la versión actual elegida y copia activada.
+    /// Opens the dialog with the current version chosen and backup enabled.
     pub fn open(&self, current: Current) {
         self.attempt.set(self.attempt.get() + 1);
         let picker = current.picker();
@@ -209,7 +208,7 @@ impl ChangeVersion {
                 Request::LoaderVersions { loader, mc } => {
                     self.actions.loader_versions(&loader, &mc)
                 }
-                // «Cambiar versión» no ofrece Bedrock.
+                // «Cambiar versión» ("Change version") does not offer Bedrock.
                 Request::Engines => {}
             }
         }
@@ -256,7 +255,7 @@ impl ChangeVersion {
         );
     }
 
-    /// Lo que se pediría al aplicar ahora (`None` = el botón está desactivado).
+    /// What would be requested when applying now (`None` = the button is disabled).
     pub fn pending(&self) -> Option<Change> {
         let guard = self.session.borrow();
         let s = guard.as_ref()?;
@@ -297,7 +296,7 @@ impl ChangeVersion {
     /// Resultado de [`ChangeVersionActions::change`]: `(mc, loader)` nuevos.
     pub fn done(&self, attempt: u64, r: Result<(String, String), Failure>) {
         if attempt != self.attempt.get() || !self.is_open() {
-            // Cerrado antes de terminar: igual cambió; que el detalle lo vea.
+            // Closed before finishing: it may have changed anyway; the detail should see it.
             if r.is_ok() {
                 self.detail.reload();
             }
@@ -322,7 +321,7 @@ impl ChangeVersion {
     }
 }
 
-/// [`ChangeVersionActions`] contra el núcleo.
+/// [`ChangeVersionActions`] against the core.
 pub struct CoreChangeVersion(pub Backend);
 
 impl ChangeVersionActions for CoreChangeVersion {
@@ -359,7 +358,7 @@ impl ChangeVersionActions for CoreChangeVersion {
     }
 }
 
-/// Copia previa (si se pide) y cambio: `Core::change_instance_version`.
+/// Prior backup (if requested) and change: `Core::change_instance_version`.
 pub async fn change_in_core(
     core: &lcore::Core,
     c: Change,
@@ -427,11 +426,11 @@ mod tests {
         let mut p = c.picker();
         p.select_mc("1.21.5");
         assert!(changed(&c, &p));
-        // Elegir la misma versión de nuevo vuelve a «la más reciente»: cambia.
+        // Choosing the same version again goes back to "the latest": it changes.
         let mut p = c.picker();
         p.select_mc("1.21.4");
         assert!(changed(&c, &p));
-        // En vanilla la versión del loader no cuenta.
+        // In vanilla the loader version does not count.
         let v = current("vanilla", None);
         let mut p = v.picker();
         p.loader_version = Some("x".into());

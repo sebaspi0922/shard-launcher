@@ -1,11 +1,10 @@
-//! Mundos y capturas contra el núcleo real (`lcore` en una carpeta
-//! temporal, sin red): clics y teclado de verdad sobre la UI, el trabajo en
-//! tokio (`CoreWorlds`, `CoreScreenshots`) y los resultados de vuelta por
-//! `invoke_from_event_loop`. Comprueba lo que queda en disco (`level.dat`,
-//! `datapacks/`, `screenshots/`).
+//! Worlds and screenshots against the real core (`lcore` in a temporary folder, no network):
+//! real clicks and keyboard on the UI, the work in tokio (`CoreWorlds`, `CoreScreenshots`) and
+//! the results coming back through `invoke_from_event_loop`. It checks what is left on disk
+//! (`level.dat`, `datapacks/`, `screenshots/`).
 //!
-//! Un solo `#[test]` (el backend de pruebas de Slint se inicia una vez por
-//! proceso), con hilos y tiempo real para que corra el bucle de eventos.
+//! A single `#[test]` (Slint's test backend starts once per process), with threads and
+//! real time so the event loop runs.
 
 mod comun;
 use comun::*;
@@ -33,7 +32,7 @@ fn button(ui: &MainWindow, label: &str) -> ElementHandle {
         .unwrap_or_else(|| panic!("no hay botón «{label}»"))
 }
 
-// --- level.dat mínimo (NBT sin comprimir, que el núcleo también lee) -------
+// --- minimal level.dat (uncompressed NBT, which the core also reads) ------
 
 fn name(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(&(s.len() as u16).to_be_bytes());
@@ -113,7 +112,7 @@ fn mundos_y_capturas_con_el_nucleo_real() {
     let backend = Backend::new(core.clone(), rt.handle().clone());
 
     let ui = MainWindow::new().unwrap();
-    // Alta: el panel entero a la vista.
+    // Add: the whole panel in view.
     ui.window()
         .set_size(slint::LogicalSize::new(1280.0, 1400.0));
     ui.set_animate_background(false);
@@ -141,7 +140,7 @@ fn mundos_y_capturas_con_el_nucleo_real() {
     ui.show().unwrap();
     let list = |core: &Core| rt.block_on(core.list_worlds(ID)).unwrap();
 
-    // Mundos: la lista y los datapacks del primero.
+    // Worlds: the list and the datapacks of the first one.
     detail.open(ID, Some(InstanceTab::Worlds));
     let s = ui.as_weak();
     wait("mundos", move || {
@@ -200,7 +199,7 @@ fn mundos_y_capturas_con_el_nucleo_real() {
         (Some(GameMode::Creative), Some(Difficulty::Easy), Some(true))
     );
 
-    // Renombrar con el teclado (la carpeta no cambia).
+    // Rename with the keyboard (the folder does not change).
     click(&by_id(&ui, "rename")[0]);
     let s = ui.as_weak();
     wait("diálogo", move || {
@@ -222,7 +221,7 @@ fn mundos_y_capturas_con_el_nucleo_real() {
         ("Mundo nuevo", "Mundo A")
     );
 
-    // Desactivar y quitar el datapack.
+    // Disable and remove the datapack.
     let sw = ElementHandle::find_by_accessible_label(&ui, "a.zip")
         .find(|e| e.accessible_role() == Some(AccessibleRole::Switch))
         .unwrap();
@@ -260,7 +259,7 @@ fn mundos_y_capturas_con_el_nucleo_real() {
             .is_empty()
     );
 
-    // Añadir: lo que hace «Añadir datapacks» tras el selector de archivos.
+    // Add: what «Añadir datapacks» does after the file picker.
     let zips = [dir.path().join("b.zip"), dir.path().join("c.txt")];
     std::fs::write(&zips[0], b"zip").unwrap();
     std::fs::write(&zips[1], b"no").unwrap();
@@ -271,7 +270,7 @@ fn mundos_y_capturas_con_el_nucleo_real() {
         "b.zip se copia igual"
     );
 
-    // Borrar el mundo para siempre.
+    // Delete the world for good.
     click(&by_id(&ui, "delete-world")[0]);
     click(&button(&ui, "Borrar para siempre"));
     let s = ui.as_weak();
@@ -281,7 +280,7 @@ fn mundos_y_capturas_con_el_nucleo_real() {
     assert_eq!(ui.get_toast_message(), "Mundo «Mundo nuevo» borrado");
     assert!(!world.exists());
 
-    // Capturas: miniatura real (600 de ancho) y visor con la imagen entera.
+    // Screenshots: real thumbnail (600 wide) and viewer with the full image.
     detail.select_tab(InstanceTab::Screenshots);
     let s = ui.as_weak();
     wait("miniatura", move || {

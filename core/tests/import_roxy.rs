@@ -1,8 +1,8 @@
-//! Importador de Roxy contra un árbol falso que imita `~/.local/share/.roxy`.
-//! Nunca se toca el Roxy real.
+//! Roxy importer against a fake tree that imitates `~/.local/share/.roxy`.
+//! The real Roxy is never touched.
 //!
-//! Solo en Unix: el árbol falso usa enlaces simbólicos y las aserciones
-//! comparan inodos para ver que el contenido se enlaza y no se copia.
+//! Unix only: the fake tree uses symbolic links and the assertions
+//! compare inodes to check that the content is linked and not copied.
 #![cfg(unix)]
 
 mod comun;
@@ -53,7 +53,7 @@ fn instance_json(id: &str, name: &str, extra: Value) -> Value {
     base
 }
 
-/// Árbol falso de Roxy con secretos centinela.
+/// Fake Roxy tree with sentinel secrets.
 fn build_roxy(root: &Path) {
     write(
         root.join("session.json"),
@@ -136,7 +136,7 @@ fn build_roxy(root: &Path) {
         })
         .to_string(),
     );
-    // Enlaces: uno interior (se conserva) y otro que escapa al secreto (se omite).
+    // Links: one inside (kept) and one that escapes to the secret (omitted).
     std::os::unix::fs::symlink("sodium.json", main.join("config/enlace-interior.json")).unwrap();
     std::os::unix::fs::symlink(
         root.join("session.json"),
@@ -144,7 +144,7 @@ fn build_roxy(root: &Path) {
     )
     .unwrap();
 
-    // Cuenta A: instancia con valores nulos y un icono que apunta fuera.
+    // Account A: instance with null values and an icon that points outside.
     let vacia = accounts.join("acc-a/instances/vacia-1700000500");
     let vacia_json = instance_json(
         "vacia-1700000500",
@@ -154,7 +154,7 @@ fn build_roxy(root: &Path) {
     write(vacia.join("instance.json"), vacia_json.to_string());
     write(vacia.join("options.txt"), "x");
 
-    // Cuenta B: instancia en la papelera y otra con loader desconocido.
+    // Account B: instance in the trash and another with an unknown loader.
     let vieja = accounts.join("acc-b/instances/vieja-1600000000");
     let vieja_json = instance_json(
         "vieja-1600000000",
@@ -213,7 +213,7 @@ fn opts(env: &Env) -> RoxyImportOptions {
     }
 }
 
-/// Rutas relativas de todo lo que hay bajo `root` (archivos, carpetas y enlaces).
+/// Relative paths of everything under `root` (files, folders and links).
 fn tree(root: &Path) -> BTreeSet<String> {
     fn go(dir: &Path, root: &Path, out: &mut BTreeSet<String>) {
         for e in fs::read_dir(dir).unwrap() {
@@ -230,7 +230,7 @@ fn tree(root: &Path) -> BTreeSet<String> {
     out
 }
 
-/// Todos los archivos regulares bajo `root` (sin seguir enlaces).
+/// All regular files under `root` (without following links).
 fn files(root: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
@@ -357,7 +357,7 @@ async fn importa_instancias_y_contenido() {
     assert_eq!((vacia.window.width, vacia.window.height), (None, None));
     assert!(!vacia.dev_console && !vacia.backups.auto);
 
-    // Archivos del juego: copiados (inodos distintos), con exclusiones.
+    // Game files: copied (different inodes), with exclusions.
     let game = env.core.instance_game_dir("principal").unwrap();
     let src = env
         .roxy
@@ -411,7 +411,7 @@ async fn importa_instancias_y_contenido() {
     );
     assert!(fs::symlink_metadata(game.join("config/enlace-fuga.json")).is_err());
 
-    // Icono (el de la instancia nula apuntaba fuera: no se copia).
+    // Icon (the null instance's one pointed outside: it is not copied).
     let inst_dir = env.core.instance_dir("principal").unwrap();
     assert_eq!(fs::read(inst_dir.join("icon.png")).unwrap(), b"PNG-FAKE");
     assert!(
@@ -515,7 +515,7 @@ async fn importa_instancias_y_contenido() {
     assert_eq!(report.linked_files, 2 + 2 + 2 + 1);
     assert!(report.copied_files > 0);
 
-    // El secreto centinela no aparece en ningún archivo ni nombre del destino.
+    // The sentinel secret does not appear in any file or name of the destination.
     for path in files(&env.data) {
         let bytes = fs::read(&path).unwrap();
         assert!(
@@ -530,13 +530,13 @@ async fn importa_instancias_y_contenido() {
         || p.contains("launcher_account")
         || p.contains("latest_launch")));
 
-    // El origen sigue intacto.
+    // The source stays intact.
     assert!(src.join("latest_launch.log").exists());
     assert!(src.join("instance.json").exists());
 }
 
-/// Un enlace absoluto que apunta dentro de la instancia sigue funcionando en la copia y no
-/// depende del origen: se puede borrar Roxy después de importar.
+/// An absolute link that points inside the instance keeps working in the copy and does not
+/// depend on the source: Roxy can be deleted after importing.
 #[tokio::test]
 async fn enlace_absoluto_interior_apunta_a_la_copia() {
     let env = env().await;
@@ -570,14 +570,14 @@ async fn enlaces_relativos_quedan_dentro_tras_colocar_la_instancia() {
     let src = env
         .roxy
         .join("game/accounts/acc-a/instances/principal-1700000000");
-    // Sale de la instancia y vuelve a entrar.
+    // Leaves the instance and comes back in.
     symlink("../principal-1700000000/options.txt", src.join("opciones")).unwrap();
-    // Sube tras un enlace interno a la raíz.
+    // Goes up after an internal link to the root.
     symlink(".", src.join("r")).unwrap();
     symlink("r/../principal-1700000000/config", src.join("cfg")).unwrap();
-    // Sube tras una carpeta que no se copia.
+    // Goes up after a folder that is not copied.
     symlink("../../backups/../saves", src.join("saves/Mundo1/todas")).unwrap();
-    // Apunta a algo que no se copia: se omite.
+    // Points to something that is not copied: it is omitted.
     symlink("backups/backup-1700000100.zip", src.join("zip")).unwrap();
     let report = env.core.import_roxy(&opts(&env)).await.unwrap();
     fs::remove_dir_all(&env.roxy).unwrap();
@@ -609,7 +609,7 @@ async fn enlaces_relativos_quedan_dentro_tras_colocar_la_instancia() {
             .iter()
             .any(|w| w.kind == "broken_symlink_skipped" && w.params["path"] == "zip")
     );
-    // La verificación de la copia no avisa de diferencias.
+    // The copy verification reports no differences.
     assert!(
         !report
             .plan
@@ -669,7 +669,7 @@ async fn segunda_ejecucion_no_importa_nada_y_force_reimporta() {
         reasons,
         [("principal", true), ("vacia", true), ("", true), ("", true)]
     );
-    // Lo compartido ya está: nada que hacer.
+    // What is shared is already there: nothing to do.
     assert_eq!(second.plan.shared.libraries_files, 0);
     assert!(second.plan.shared.java_majors.is_empty());
 
@@ -748,7 +748,7 @@ async fn origen_inexistente_o_solapado_falla() {
         "invalid_input"
     );
 
-    // Origen que contiene al directorio de datos.
+    // Source that contains the data directory.
     fs::create_dir_all(env.data.join("game")).unwrap();
     o.source_root = env.data.clone();
     assert_eq!(

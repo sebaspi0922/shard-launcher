@@ -1,6 +1,6 @@
-//! Motores de las ediciones que no son Java, en una sola lista: los de Bedrock
-//! (`crate::bedrock`) y las builds de Horizon (`crate::horizon`). Lo usan
-//! `shard engines status|install` y las herramientas MCP `engines_status` e `install_engine`.
+//! Engines of the non-Java editions, in a single list: those of Bedrock (`crate::bedrock`)
+//! and the Horizon builds (`crate::horizon`). Used by `shard engines status|install` and by
+//! the MCP tools `engines_status` and `install_engine`.
 
 use std::path::PathBuf;
 
@@ -13,26 +13,26 @@ use crate::launcher::Core;
 use crate::notice::Notice;
 use crate::{Error, Result};
 
-/// Id con el que Horizon aparece en la lista de motores.
+/// Id with which Horizon appears in the engine list.
 pub const HORIZON_ID: &str = "horizon";
-/// Dónde se ven las releases de Horizon.
+/// Where the Horizon releases can be seen.
 const HORIZON_RELEASES_PAGE: &str = "https://github.com/horizon-rust/horizon/releases";
 
-/// Un motor tal como lo encuentra Shard.
+/// An engine as Shard finds it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EngineDetected {
-    /// El ejecutable (Bedrock) o la carpeta de la build más nueva (Horizon).
+    /// The executable (Bedrock) or the folder of the newest build (Horizon).
     pub path: PathBuf,
-    /// Versión del motor, o el tag de la build en Horizon.
+    /// Engine version, or the build tag in Horizon.
     pub version: Option<String>,
-    /// Cómo está instalado; `null` en Horizon.
+    /// How it is installed; `null` in Horizon.
     pub via: Option<Via>,
-    /// Solo la Store: versión del paquete de Preview (`version` es la de Minecraft).
+    /// Store only: version of the Preview package (`version` is Minecraft's).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preview_version: Option<String>,
 }
 
-/// Una fila de `engines status`: lo mismo que `bedrock engines`, más la edición.
+/// A row of `engines status`: the same as `bedrock engines`, plus the edition.
 #[derive(Debug, Clone, Serialize)]
 pub struct EngineEntry {
     pub edition: Edition,
@@ -45,14 +45,14 @@ pub struct EngineEntry {
     pub launch: LaunchKind,
     pub warning: Option<&'static str>,
     pub version_warning: Option<String>,
-    /// El mismo aviso con su tipo estable (para que la UI lo traduzca).
+    /// The same warning with its stable type (so that the UI translates it).
     pub version_warning_notice: Option<Notice>,
-    /// Solo Horizon: los tags instalados, del más nuevo al más viejo.
+    /// Horizon only: the installed tags, from newest to oldest.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub builds: Option<Vec<String>>,
 }
 
-/// Lo que devuelve `install_engine`: lo mismo que `bedrock install` o `horizon install`.
+/// What `install_engine` returns: the same as `bedrock install` or `horizon install`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(untagged)]
 pub enum EngineInstall {
@@ -61,7 +61,7 @@ pub enum EngineInstall {
 }
 
 impl Core {
-    /// Motores de Bedrock y Horizon, con su estado. `edition` filtra; Java no tiene motores.
+    /// Bedrock and Horizon engines, with their state. `edition` filters; Java has no engines.
     pub async fn engines_status(&self, edition: Option<Edition>) -> Result<Vec<EngineEntry>> {
         if edition == Some(Edition::Java) {
             return Err(Error::InvalidInput(
@@ -119,8 +119,9 @@ impl Core {
         Ok(out)
     }
 
-    /// Instala un motor que Shard descarga y comprueba: BedrockOnLinux, Blockintosh o Horizon
-    /// (con `build`: `latest` o un tag). Los demás dan `invalid_input` con cómo instalarlos.
+    /// Installs an engine that Shard downloads and checks: BedrockOnLinux, Blockintosh or
+    /// Horizon (with `build`: `latest` or a tag). The others give `invalid_input` with how to
+    /// install them.
     pub async fn install_engine(
         &self,
         engine: &str,
@@ -144,7 +145,7 @@ impl Core {
                 ids.join(", ")
             ))
         })?;
-        // La Store y mcpelauncher no se instalan desde Shard: el error dice cómo.
+        // The Store and mcpelauncher are not installed from Shard: the error says how.
         match id.install_hint() {
             InstallHint::Verified { .. } => {}
             InstallHint::Store { uri: donde } | InstallHint::Page { url: donde } => {

@@ -1,7 +1,7 @@
-//! Ids que solo se diferencian en las mayúsculas (decisión de Sebas, 15-dic): el id es el
-//! nombre de la carpeta, pero crear, importar y recuperar no dejan dos que en Windows y
-//! macOS serían la misma carpeta. Si ya están en disco (copiadas a mano en Linux),
-//! `list_instances` las lista sin fallar y `case_conflicts` da el aviso.
+//! Ids that differ only in case (Sebas's decision, 15-Dec): the id is the folder name, but
+//! create, import and recover do not leave two that on Windows and macOS would be the same
+//! folder. If they are already on disk (copied by hand on Linux), `list_instances` lists them
+//! without failing and `case_conflicts` gives the warning.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -61,8 +61,8 @@ fn instancia(id: &str) -> Instance {
     }
 }
 
-/// Instancia hecha a mano en `instances/<carpeta>`. `false` si ya hay una carpeta con ese
-/// nombre (en un disco que no distingue mayúsculas, la de otra variante).
+/// Hand-made instance in `instances/<carpeta>`. `false` if there is already a folder with
+/// that name (on a disk that does not distinguish case, that of another variant).
 fn a_mano(core: &Core, carpeta: &str) -> bool {
     let dir = core.paths().instances_dir().join(carpeta);
     if dir.exists() {
@@ -74,7 +74,7 @@ fn a_mano(core: &Core, carpeta: &str) -> bool {
     true
 }
 
-/// `s` con mayúsculas en las letras que marca `mascara`.
+/// `s` with uppercase in the letters that `mascara` marks.
 fn con_mascara(s: &str, mascara: &[bool]) -> String {
     s.chars()
         .zip(mascara.iter().chain(std::iter::repeat(&false)))
@@ -89,12 +89,12 @@ fn con_mascara(s: &str, mascara: &[bool]) -> String {
         .collect()
 }
 
-/// Un id que se va a crear (`base`, un slug) y la carpeta que ya está en disco.
+/// An id that is going to be created (`base`, a slug) and the folder already on disk.
 #[derive(Debug, Clone)]
 struct Par {
     base: String,
     existente: String,
-    /// `true`: solo se diferencian en mayúsculas; `false`: también en otra cosa.
+    /// `true`: they differ only in case; `false`: also in something else.
     solo_mayusculas: bool,
 }
 
@@ -108,7 +108,7 @@ fn par() -> impl Strategy<Value = Par> {
         .prop_map(|(base, mascara, solo, extra)| {
             let mut existente = con_mascara(&base, &mascara);
             if solo && existente == base {
-                // Al menos una mayúscula (la primera es siempre una letra).
+                // At least one capital (the first is always a letter).
                 existente = con_mascara(&base, &[true]);
             }
             if !solo {
@@ -122,9 +122,9 @@ fn par() -> impl Strategy<Value = Par> {
         })
 }
 
-/// Resultado de crear o importar `p.base` con `p.existente` en disco: si solo se diferencian
-/// en mayúsculas, el error propio con los dos ids; si no, el id pedido. Y nunca quedan en la
-/// lista dos ids así.
+/// Result of creating or importing `p.base` with `p.existente` on disk: if they differ only
+/// in case, the own error with both ids; if not, the requested id. And two ids like that
+/// never remain in the list.
 async fn comprobar(core: &Core, p: &Par, r: Result<String>) -> Result<(), TestCaseError> {
     if p.solo_mayusculas {
         match r {
@@ -148,17 +148,17 @@ async fn comprobar(core: &Core, p: &Par, r: Result<String>) -> Result<(), TestCa
 proptest! {
     #![proptest_config(config(32))]
 
-    /// Crear (CLI, MCP y UI llaman a `create_instance`), importar (el plan de Prism, Roxy y
-    /// .minecraft es `alloc_id` y todos colocan con `place_imported`) y recuperar de la
-    /// papelera con una carpeta en disco que solo se diferencia en mayúsculas: crear e
-    /// importar fallan con `instance_id_case_conflict`; recuperar toma el siguiente id libre
-    /// para no dejar la instancia atrapada en la papelera. No hay renombrar ni duplicar:
-    /// `update_instance` no cambia el id (`actualizar_ignora_el_id_que_pone_el_cierre`).
-    /// Con ids que se diferencian en algo más, conviven.
+    /// Create (CLI, MCP and UI call `create_instance`), import (the plan of Prism, Roxy and
+    /// `.minecraft` is `alloc_id` and all place with `place_imported`) and recover from the trash
+    /// with a folder on disk that differs only in case: create and import fail with
+    /// `instance_id_case_conflict`; recover takes the next free id so as not to leave the
+    /// instance trapped in the trash. There is no rename or duplicate: `update_instance` does
+    /// not change the id (`actualizar_ignora_el_id_que_pone_el_cierre`). With ids that differ
+    /// in something else, they coexist.
     #[test]
     fn crear_importar_y_recuperar_no_dejan_ids_que_solo_cambian_en_mayusculas(p in par()) {
         run(async {
-            // Crear, con el nombre en mayúsculas (el id es su slug).
+            // Create, with the name in uppercase (the id is its slug).
             let tmp = tempfile::tempdir().unwrap();
             let core = abrir(tmp.path()).await;
             prop_assert!(a_mano(&core, &p.existente));
@@ -167,7 +167,7 @@ proptest! {
                 .await;
             comprobar(&core, &p, r.map(|i| i.id)).await?;
 
-            // Importar: el plan y, aparte, la colocación (por si la carpeta aparece después).
+            // Import: the plan and, separately, the placement (in case the folder appears later).
             let tmp = tempfile::tempdir().unwrap();
             let core = abrir(tmp.path()).await;
             prop_assert!(a_mano(&core, &p.existente));
@@ -177,7 +177,7 @@ proptest! {
             let r = core.place_imported(&staged, &p.base, &p.base, instancia("")).await;
             comprobar(&core, &p, r.map(|i| i.id)).await?;
 
-            // Recuperar: borrada antes de que apareciera la otra carpeta.
+            // Recover: deleted before the other folder appeared.
             let tmp = tempfile::tempdir().unwrap();
             let core = abrir(tmp.path()).await;
             let i = core
@@ -196,10 +196,10 @@ proptest! {
         })?;
     }
 
-    /// Con carpetas en disco que solo se diferencian en mayúsculas (también fuera de ASCII:
-    /// `ñ`/`Ñ`, `ω`/`Ω`, y la sigma: `σ`, `ς` y `Σ`), `list_instances` no falla, las lista todas y `case_conflicts` da
-    /// justo esos grupos, con un aviso que nombra cada id. En un disco que no distingue
-    /// mayúsculas las variantes no se pueden crear y no hay grupos.
+    /// With folders on disk that differ only in case (also outside ASCII: `ñ`/`Ñ`, `ω`/`Ω`, and
+    /// the sigma: `σ`, `ς` and `Σ`), `list_instances` does not fail, lists them all and
+    /// `case_conflicts` gives exactly those groups, with a warning that names each id. On a disk
+    /// that does not distinguish case the variants cannot be created and there are no groups.
     #[test]
     fn listar_avisa_de_ids_que_solo_cambian_en_mayusculas(
         bases in prop::collection::btree_set("[a-zñéøωжσς]{1,5}", 1..4),
@@ -218,9 +218,9 @@ proptest! {
             for (i, mascara) in &variantes {
                 a_mano(&core, &con_mascara(i.get(&bases), mascara));
             }
-            // Lo que de verdad quedó en disco, agrupado por su mayúscula letra a letra (en este
-            // alfabeto cada letra da una sola; `σ` y `ς` dan `Σ`). No `str::to_lowercase`:
-            // con la sigma depende de la posición (`Σα` da `σα`, no `ςα`).
+            // What really remained on disk, grouped by its uppercase letter by letter (in this
+            // alphabet each letter gives only one; `σ` and `ς` give `Σ`). Not `str::to_lowercase`:
+            // with the sigma it depends on the position (`Σα` gives `σα`, not `ςα`).
             let mut en_disco: Vec<String> = std::fs::read_dir(core.paths().instances_dir())
                 .unwrap()
                 .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -249,7 +249,7 @@ proptest! {
     }
 }
 
-/// Un caso fijo de la tabla: `Survival` hecho a mano y se crea «Survival».
+/// A fixed case from the table: `Survival` made by hand and "Survival" is created.
 #[tokio::test]
 async fn crear_survival_con_survival_en_mayusculas_da_el_error_propio() {
     let tmp = tempfile::tempdir().unwrap();
@@ -265,14 +265,15 @@ async fn crear_survival_con_survival_en_mayusculas_da_el_error_propio() {
     assert_eq!(e.kind(), "instance_id_case_conflict");
     assert!(e.to_string().contains("Survival"), "{e}");
     assert!(e.to_string().contains("survival"), "{e}");
-    // `unique_instance_id` sigue la misma regla: no da un id que crear rechazaría.
+    // `unique_instance_id` follows the same rule: it does not give an id that create would
+    // reject.
     let e = core.unique_instance_id("Survival").await.unwrap_err();
     assert_eq!(e.kind(), "instance_id_case_conflict");
     assert_eq!(
         core.unique_instance_id("Survival 2").await.unwrap(),
         "survival-2"
     );
-    // Y con otro nombre sí se puede.
+    // And with another name it can.
     let otra = core
         .create_instance(NewInstance {
             name: "Survival 2".into(),
@@ -283,8 +284,8 @@ async fn crear_survival_con_survival_en_mayusculas_da_el_error_propio() {
     assert_eq!(otra.id, "survival-2");
 }
 
-/// La sigma final: `ας` y `ΑΣ` solo se diferencian en mayúsculas (`ς` y `σ` son la misma
-/// letra). Con `ΑΣ` en la papelera y `ας` hecho a mano, recuperar toma `ΑΣ-2`.
+/// The final sigma: `ας` and `ΑΣ` differ only in case (`ς` and `σ` are the same letter).
+/// With `ΑΣ` in the trash and a hand-made `ας`, recovering takes `ΑΣ-2`.
 #[tokio::test]
 async fn la_sigma_final_choca_con_la_mayuscula() {
     let tmp = tempfile::tempdir().unwrap();
@@ -296,7 +297,7 @@ async fn la_sigma_final_choca_con_la_mayuscula() {
     assert_eq!(r.id, "ΑΣ-2");
     let lista = core.list_instances().await.unwrap();
     assert_eq!(case_conflicts(&lista), Vec::<Vec<String>>::new());
-    // Y si están las dos en disco, se avisa.
+    // And if both are on disk, a warning is given.
     assert_eq!(
         case_conflicts(&[
             instancia("ας"),
@@ -311,8 +312,8 @@ async fn la_sigma_final_choca_con_la_mayuscula() {
     );
 }
 
-/// Un numerado que choca en mayúsculas cuenta como ocupado en el plan y al colocar: con
-/// `mundo` de Shard y `MUNDO-2` hecho a mano, una importación de «Mundo» va a `mundo-3`.
+/// A numbered one that collides in case counts as taken in the plan and when placing: with
+/// Shard's `mundo` and a hand-made `MUNDO-2`, an import of "Mundo" goes to `mundo-3`.
 #[tokio::test]
 async fn un_numerado_que_choca_en_mayusculas_esta_ocupado() {
     let tmp = tempfile::tempdir().unwrap();
@@ -327,11 +328,11 @@ async fn un_numerado_que_choca_en_mayusculas_esta_ocupado() {
     assert_eq!(mundo.id, "mundo");
     assert!(a_mano(&core, "MUNDO-2"));
 
-    // El plan (Prism, Roxy y `.minecraft`).
+    // The plan (Prism, Roxy and `.minecraft`).
     let plan = alloc_id(core.paths(), "Mundo", &mut HashSet::new()).unwrap();
     assert_eq!(plan, "mundo-3");
 
-    // La colocación, con un plan que aún daba `mundo-2` (la carpeta apareció después).
+    // The placement, with a plan that still gave `mundo-2` (the folder appeared later).
     let staged = core.import_staging_dir().await.unwrap();
     let i = core
         .place_imported(&staged, "mundo-2", "mundo", instancia(""))
@@ -345,9 +346,9 @@ async fn un_numerado_que_choca_en_mayusculas_esta_ocupado() {
     assert_eq!(ids, ["MUNDO-2", "mundo", "mundo-3"]);
 }
 
-/// El id que da `get_instance` (y `find_instance`) es siempre el nombre de una carpeta de
-/// `instances`, aunque el sistema abra la carpeta con otro nombre: en Windows `mundo.` y
-/// `mundo ` abren `mundo`; en macOS una tilde en NFC abre la carpeta en NFD.
+/// The id that `get_instance` (and `find_instance`) gives is always the name of an
+/// `instances` folder, even if the system opens the folder under another name: on Windows
+/// `mundo.` and `mundo ` open `mundo`; on macOS an NFC accent opens the NFD folder.
 #[tokio::test]
 async fn el_id_es_siempre_el_nombre_de_una_carpeta() {
     let tmp = tempfile::tempdir().unwrap();
@@ -376,7 +377,7 @@ async fn el_id_es_siempre_el_nombre_de_una_carpeta() {
     assert_eq!(core.get_instance("mundo").await.unwrap().id, "mundo");
 }
 
-/// En Windows, Win32 quita el punto final: `mundo.` abre `mundo`, pero no es su id.
+/// On Windows, Win32 strips the trailing dot: `mundo.` opens `mundo`, but it is not its id.
 #[cfg(windows)]
 #[tokio::test]
 async fn en_windows_un_punto_final_no_es_otro_id() {
@@ -391,9 +392,9 @@ async fn en_windows_un_punto_final_no_es_otro_id() {
     assert_eq!(core.list_instances().await.unwrap().len(), 1);
 }
 
-/// Recuperar `SURVIVAL` de la papelera y crear «Survival» a la vez, en hilos distintos:
-/// una de las dos gana y la otra ve su carpeta (crear da el error, recuperar toma
-/// `SURVIVAL-2`). Nunca quedan `SURVIVAL` y `survival` a la vez.
+/// Recovering `SURVIVAL` from the trash and creating "Survival" at the same time, on
+/// different threads: one of the two wins and the other sees its folder (create gives the
+/// error, recover takes `SURVIVAL-2`). `SURVIVAL` and `survival` never remain together.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn recuperar_y_crear_a_la_vez_no_dejan_dos_variantes() {
     for _ in 0..40 {

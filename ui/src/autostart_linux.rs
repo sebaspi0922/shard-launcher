@@ -1,9 +1,9 @@
-//! Autoarranque en Linux: `Shard.desktop` en el directorio `autostart` de XDG
-//! (sustituye al crate `auto-launch`, que siempre escribía en
-//! `~/.config/autostart`, sin `Icon=` y sin escapar el `Exec`).
+//! Autostart on Linux: `Shard.desktop` in XDG's `autostart` directory (replaces the
+//! `auto-launch` crate, which always wrote to `~/.config/autostart`, without `Icon=` and
+//! without escaping the `Exec`).
 //!
-//! Las funciones puras reciben el entorno como parámetros para poder
-//! probarlas sin tocar las variables del proceso.
+//! The pure functions take the environment as parameters so they can be tested without
+//! touching the process variables.
 
 use std::ffi::OsString;
 use std::io;
@@ -11,16 +11,16 @@ use std::path::{Path, PathBuf};
 
 use crate::window::APP_ID;
 
-/// Nombre del archivo (el mismo que usaban `auto-launch` y Flutter).
+/// File name (the same one `auto-launch` and Flutter used).
 pub const FILE: &str = "Shard.desktop";
 
-/// Argumento con el que arranca el autoarranque.
+/// Argument the autostart launches with.
 pub const BACKGROUND_ARG: &str = "--background";
 
-/// Directorio `autostart`. Fuera de Flatpak, `$XDG_CONFIG_HOME/autostart`; dentro,
-/// `$HOST_XDG_CONFIG_HOME/autostart` (el `XDG_CONFIG_HOME` del sandbox apunta a
-/// `~/.var/app/<id>/config` y el escritorio no lo lee). Un valor vacío o
-/// relativo no vale (spec XDG Base Directory): se usa `~/.config`.
+/// `autostart` directory. Outside Flatpak, `$XDG_CONFIG_HOME/autostart`; inside,
+/// `$HOST_XDG_CONFIG_HOME/autostart` (the sandbox's `XDG_CONFIG_HOME` points to
+/// `~/.var/app/<id>/config` and the desktop does not read it). An empty or relative
+/// value is not valid (XDG Base Directory spec): `~/.config` is used.
 pub fn autostart_dir(
     flatpak: bool,
     xdg: Option<OsString>,
@@ -34,17 +34,17 @@ pub fn autostart_dir(
         .join("autostart")
 }
 
-/// Archivo que escribían las versiones anteriores (`~/.config/autostart`),
-/// si no coincide con el de ahora.
+/// File that earlier versions wrote (`~/.config/autostart`), if it differs from the
+/// current one.
 pub fn legacy_file(home: &Path, dir: &Path) -> Option<PathBuf> {
     let old = home.join(".config/autostart");
     (old != dir).then(|| old.join(FILE))
 }
 
-/// Línea `Exec` según la spec Desktop Entry: los argumentos con caracteres
-/// reservados van entre comillas dobles (con `"`, `` ` ``, `$` y `\` escapados),
-/// `%` se escribe `%%` y luego se aplica el escape de los valores de tipo
-/// string (`\` pasa a `\\`; tabulador y salto de línea, a `\t` y `\n`).
+/// `Exec` line according to the Desktop Entry spec: arguments with reserved characters
+/// go in double quotes (with `"`, `` ` ``, `$` and `\` escaped), `%` is written `%%` and
+/// then the escaping of string-type values is applied (`\` becomes `\\`; tab and
+/// newline become `\t` and `\n`).
 pub fn exec_line(argv: &[&str]) -> String {
     const RESERVED: &str = " \t\n\r\"'\\><~|&;$*?#()`";
     let quoted: Vec<String> = argv
@@ -79,7 +79,7 @@ pub fn exec_line(argv: &[&str]) -> String {
     out
 }
 
-/// Contenido del `.desktop`, terminado en salto de línea.
+/// Contents of the `.desktop`, ending in a newline.
 pub fn desktop_entry(exec: &str) -> String {
     format!(
         "[Desktop Entry]\n\
@@ -94,8 +94,8 @@ pub fn desktop_entry(exec: &str) -> String {
     )
 }
 
-/// ¿Lo escribió Shard? `Name=Shard` y un `Exec` que termina en `--background`,
-/// como los de `auto-launch`, Flutter (`launch_at_startup`) y este módulo.
+/// Did Shard write it? `Name=Shard` and an `Exec` that ends in `--background`, like those
+/// of `auto-launch`, Flutter (`launch_at_startup`) and this module.
 pub fn is_ours(content: &str) -> bool {
     let (mut name, mut exec) = (false, false);
     for l in content.lines().map(str::trim_end) {
@@ -111,7 +111,7 @@ fn file_is_ours(path: &Path) -> bool {
     std::fs::read_to_string(path).is_ok_and(|c| is_ours(&c))
 }
 
-/// Borra `path` si existe y es nuestro.
+/// Deletes `path` if it exists and is ours.
 fn remove_if_ours(path: &Path) -> io::Result<()> {
     if !file_is_ours(path) {
         return Ok(());
@@ -122,18 +122,18 @@ fn remove_if_ours(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Escribe `dir/Shard.desktop` de forma atómica (temporal y `rename`) y borra
-/// el archivo viejo si es nuestro.
+/// Writes `dir/Shard.desktop` atomically (temporary file and `rename`) and deletes the
+/// old file if it is ours.
 pub fn enable_in(dir: &Path, legacy: Option<&Path>, content: &str) -> io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    // Sin `.desktop` al final: el escritorio no lee el temporal.
+    // Without `.desktop` at the end: the desktop does not read the temporary file.
     let tmp = dir.join(format!(".{FILE}.tmp"));
     std::fs::write(&tmp, content)?;
     if let Err(e) = std::fs::rename(&tmp, dir.join(FILE)) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
-    // Con `XDG_CONFIG_HOME` enlazado a `~/.config`, el viejo es el que se acaba de escribir.
+    // With `XDG_CONFIG_HOME` linked to `~/.config`, the old one is the one just written.
     let new = std::fs::canonicalize(dir.join(FILE)).ok();
     match legacy {
         Some(old) if std::fs::canonicalize(old).ok() != new => remove_if_ours(old),
@@ -141,18 +141,18 @@ pub fn enable_in(dir: &Path, legacy: Option<&Path>, content: &str) -> io::Result
     }
 }
 
-/// Borra el archivo actual y el viejo, si son nuestros.
+/// Deletes the current and the old file, if they are ours.
 pub fn disable_in(dir: &Path, legacy: Option<&Path>) -> io::Result<()> {
     remove_if_ours(&dir.join(FILE))?;
     legacy.map_or(Ok(()), remove_if_ours)
 }
 
-/// Activado si el archivo actual o el viejo existen y son nuestros.
+/// Enabled if the current or the old file exists and is ours.
 pub fn is_enabled_in(dir: &Path, legacy: Option<&Path>) -> bool {
     file_is_ours(&dir.join(FILE)) || legacy.is_some_and(file_is_ours)
 }
 
-/// Directorio y archivo viejo según el entorno del proceso.
+/// Directory and old file according to the process environment.
 fn system_paths() -> Result<(PathBuf, Option<PathBuf>), String> {
     let home = std::env::home_dir()
         .filter(|h| h.is_absolute())
@@ -167,8 +167,8 @@ fn system_paths() -> Result<(PathBuf, Option<PathBuf>), String> {
     Ok((dir, legacy))
 }
 
-/// Orden que arranca Shard: `flatpak run <id>` en Flatpak, `$APPIMAGE` en una
-/// AppImage (el ejecutable real cambia en cada montaje) o el ejecutable actual.
+/// Command that launches Shard: `flatpak run <id>` in Flatpak, `$APPIMAGE` in an
+/// AppImage (the real executable changes on each mount) or the current executable.
 fn command() -> Result<Vec<String>, String> {
     if let Some(id) = std::env::var_os("FLATPAK_ID") {
         let id = id.into_string().map_err(|_| "FLATPAK_ID no es UTF-8")?;
@@ -190,8 +190,8 @@ fn command() -> Result<Vec<String>, String> {
     Ok(vec![program, BACKGROUND_ARG.into()])
 }
 
-/// Activa o desactiva el autoarranque y devuelve el estado que queda. Los
-/// fallos de disco dan `Error::Io` (la UI dice si es permiso, disco lleno…).
+/// Enables or disables autostart and returns the resulting state. Disk failures give
+/// `Error::Io` (the UI says whether it is permissions, full disk...).
 pub fn set(on: bool) -> lcore::Result<bool> {
     let invalid = |e: String| lcore::Error::InvalidInput(format!("autoarranque: {e}"));
     let (dir, legacy) = system_paths().map_err(invalid)?;
@@ -209,7 +209,7 @@ pub fn set(on: bool) -> lcore::Result<bool> {
     Ok(is_enabled_in(&dir, legacy.as_deref()))
 }
 
-/// ¿Está activado el autoarranque?
+/// Is autostart enabled?
 pub fn is_enabled() -> Result<bool, String> {
     let (dir, legacy) = system_paths()?;
     Ok(is_enabled_in(&dir, legacy.as_deref()))
@@ -300,15 +300,15 @@ mod tests {
             exec_line(&["/mis apps/Shard.AppImage", "--background"]),
             r#""/mis apps/Shard.AppImage" --background"#
         );
-        // `$` y `"` llevan `\` dentro de las comillas; luego cada `\` se duplica.
+        // `$` and `"` get `\` inside the quotes; then each `\` is doubled.
         assert_eq!(exec_line(&["/a$b/c\"d"]), r#""/a\\$b/c\\"d""#);
         assert_eq!(exec_line(&["/a\\b"]), r#""/a\\\\b""#);
         assert_eq!(exec_line(&["/100%/shard"]), "/100%%/shard");
         assert_eq!(exec_line(&["/a b/50%"]), r#""/a b/50%%""#);
     }
 
-    /// Lo que hace un lector de la spec (GLib): quita el escape de string,
-    /// expande `%%` y separa los argumentos respetando las comillas.
+    /// What a reader of the spec (GLib) does: removes the string escaping, expands `%%` and
+    /// splits the arguments respecting the quotes.
     fn parse_exec(value: &str) -> Vec<String> {
         let mut unescaped = String::new();
         let mut it = value.chars();
@@ -460,12 +460,12 @@ mod tests {
         );
         assert!(is_enabled_in(&dir, Some(&legacy)));
 
-        // Reescribir encima también vale.
+        // Writing over it also works.
         enable_in(&dir, Some(&legacy), &content).unwrap();
         disable_in(&dir, Some(&legacy)).unwrap();
         assert!(!dir.join(FILE).exists());
         assert!(!is_enabled_in(&dir, Some(&legacy)));
-        // Desactivar sin nada que borrar no falla.
+        // Disabling with nothing to delete does not fail.
         disable_in(&dir, Some(&legacy)).unwrap();
     }
 
@@ -484,7 +484,7 @@ mod tests {
 
     #[test]
     fn xdg_enlazado_a_config_no_borra_lo_recien_escrito() {
-        // XDG_CONFIG_HOME=/x/conf con /x/conf -> ~/.config: el «viejo» es el mismo archivo.
+        // XDG_CONFIG_HOME=/x/conf with /x/conf -> ~/.config: the "old" one is the same file.
         let t = tempfile::tempdir().unwrap();
         let real = t.path().join("home/.config");
         fs::create_dir_all(real.join("autostart")).unwrap();
@@ -532,7 +532,7 @@ mod tests {
             "desactivar no lo borra"
         );
 
-        // Uno ajeno en el directorio nuevo tampoco se borra ni cuenta.
+        // A foreign one in the new directory is not deleted or counted either.
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join(FILE), AJENO).unwrap();
         assert!(!is_enabled_in(&dir, None));
@@ -540,8 +540,8 @@ mod tests {
         assert_eq!(fs::read_to_string(dir.join(FILE)).unwrap(), AJENO);
     }
 
-    /// Propiedades: cualquier entorno y cualquier orden de arranque dan un
-    /// `.desktop` válido en el sitio que dice XDG.
+    /// Properties: any environment and any launch command give a valid `.desktop` in the
+    /// place XDG says.
     mod propiedades {
         use proptest::prelude::*;
         use proptest::test_runner::{Config, RngSeed};
@@ -557,8 +557,8 @@ mod tests {
             }
         }
 
-        /// Un `XDG_CONFIG_HOME` posible: sin definir, vacío, relativo o absoluto
-        /// (con espacios, unicode y barras al final).
+        /// A possible `XDG_CONFIG_HOME`: unset, empty, relative or absolute (with spaces,
+        /// unicode and trailing slashes).
         fn xdg() -> impl Strategy<Value = Option<OsString>> {
             prop_oneof![
                 1 => Just(None),
@@ -575,10 +575,10 @@ mod tests {
         proptest! {
             #![proptest_config(config(1024))]
 
-            /// El directorio es absoluto y acaba en `autostart`; fuera de
-            /// Flatpak sale de `XDG_CONFIG_HOME` si es absoluto, en Flatpak solo
-            /// de `HOST_XDG_CONFIG_HOME` (nunca del del sandbox), y si no, de
-            /// `~/.config`. El archivo viejo existe si y solo si es otro sitio.
+            /// The directory is absolute and ends in `autostart`; outside Flatpak it comes from
+            /// `XDG_CONFIG_HOME` if it is absolute, in Flatpak only from `HOST_XDG_CONFIG_HOME`
+            /// (never from the sandbox's), and otherwise from `~/.config`. The old file exists if
+            /// and only if it is a different place.
             #[test]
             fn el_directorio_de_autoarranque_sigue_a_xdg(flatpak in any::<bool>(), x in xdg(), host in xdg(), home in home()) {
                 let dir = autostart_dir(flatpak, x.clone(), host.clone(), &home);
@@ -590,7 +590,7 @@ mod tests {
                     _ => home.join(".config"),
                 };
                 prop_assert_eq!(dir.parent().unwrap(), base.as_path());
-                // La variable que no toca no cambia nada.
+                // The variable that does not apply changes nothing.
                 let otra = autostart_dir(flatpak, if flatpak { Some("/otro/xdg".into()) } else { x }, if flatpak { host } else { Some("/otro/host".into()) }, &home);
                 prop_assert_eq!(otra, dir.clone());
                 let viejo = legacy_file(&home, &dir);
@@ -601,8 +601,8 @@ mod tests {
             }
         }
 
-        /// Un argumento cualquiera menos NUL: con espacios, comillas, `$`,
-        /// `%`, barras, saltos de línea, tabuladores y unicode.
+        /// Any argument except NUL: with spaces, quotes, `$`, `%`, slashes, newlines, tabs and
+        /// unicode.
         fn argumento() -> impl Strategy<Value = String> {
             prop_oneof![
                 2 => "\\PC{0,12}",
@@ -625,10 +625,9 @@ mod tests {
         proptest! {
             #![proptest_config(config(1024))]
 
-            /// Lo que escribe Shard lo lee el escritorio igual: la línea `Exec`
-            /// vuelve a dar los mismos argumentos (rutas con espacios, `$`,
-            /// comillas, `%`…), cabe en una línea y el `.desktop` lleva icono,
-            /// termina en salto de línea y Shard lo reconoce como suyo.
+            /// What Shard writes the desktop reads the same way: the `Exec` line gives back the
+            /// same arguments (paths with spaces, `$`, quotes, `%`...), fits on one line and the
+            /// `.desktop` has an icon, ends in a newline and Shard recognizes it as its own.
             #[test]
             fn el_desktop_generado_es_valido_para_cualquier_orden(argv in orden()) {
                 let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
@@ -649,11 +648,10 @@ mod tests {
         proptest! {
             #![proptest_config(config(64))]
 
-            /// Con cualquier `XDG_CONFIG_HOME`, activar escribe en su directorio
-            /// y desactivar lo deja apagado, también sin haber activado antes
-            /// (el `Shard.desktop` viejo de Shard se borra). Un `Shard.desktop`
-            /// ajeno en el directorio viejo no se toca (el del directorio nuevo
-            /// sí lo sobrescribe `enable_in`, por diseño).
+            /// With any `XDG_CONFIG_HOME`, enabling writes to its directory and disabling leaves it
+            /// off, also without having enabled before (Shard's old `Shard.desktop` is deleted). A
+            /// foreign `Shard.desktop` in the old directory is not touched (the one in the new
+            /// directory is overwritten by `enable_in`, by design).
             #[test]
             fn activar_y_desactivar_ida_y_vuelta(
                 carpeta in "[a-zñ0-9 ]{1,8}",
@@ -684,9 +682,8 @@ mod tests {
                 let viejo_ajeno = ajeno_en_viejo && legacy.is_some();
                 prop_assert_eq!(is_enabled_in(&dir, legacy), !viejo_ajeno && nuestro_en_viejo && legacy.is_some());
 
-                // Apagar sin haber activado antes (el caso real: queda el
-                // archivo viejo de una versión anterior): el de Shard se borra,
-                // el ajeno no.
+                // Turning off without having enabled before (the real case: the old file from an
+                // earlier version remains): Shard's is deleted, the foreign one is not.
                 disable_in(&dir, legacy).unwrap();
                 prop_assert!(!is_enabled_in(&dir, legacy));
                 if let Some(old) = legacy {
@@ -701,7 +698,7 @@ mod tests {
                 prop_assert_eq!(fs::read_to_string(dir.join(FILE)).unwrap(), contenido);
                 prop_assert!(is_enabled_in(&dir, legacy));
                 if let Some(old) = legacy {
-                    // El de Shard se migra (se borra); el ajeno se queda tal cual.
+                    // Shard's is migrated (deleted); the foreign one stays as it is.
                     prop_assert_eq!(old.exists(), viejo_ajeno);
                     if viejo_ajeno {
                         prop_assert_eq!(fs::read_to_string(old).unwrap(), ajeno.clone());

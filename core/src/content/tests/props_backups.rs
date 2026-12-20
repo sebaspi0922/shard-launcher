@@ -1,5 +1,5 @@
-//! Propiedades de contenido y modpacks: instalar repetido, backup antes de
-//! actualizar y la caché de modpacks por URL.
+//! Properties of content and modpacks: repeated install, backup before updating and
+//! the modpack cache by URL.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -21,7 +21,7 @@ fn runtime() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
-/// Todo lo que hay bajo `dir` (ruta relativa → contenido; `None` = carpeta).
+/// Everything under `dir` (relative path -> content; `None` = folder).
 fn arbol(dir: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
     fn go(base: &Path, dir: &Path, out: &mut BTreeMap<String, Option<Vec<u8>>>) {
         let Ok(rd) = std::fs::read_dir(dir) else {
@@ -51,8 +51,8 @@ fn fake_game(env: &Env, instance_id: &str) {
     abrir_juego(&env.core, instance_id);
 }
 
-/// Registra una partida en marcha; sirve desde cualquier hilo (espera si el
-/// registro está ocupado un instante).
+/// Registers a running game; works from any thread (waits if the registry is busy
+/// for an instant).
 fn abrir_juego(core: &Core, instance_id: &str) {
     loop {
         if let Ok(mut games) = core.inner.games.try_lock() {
@@ -75,7 +75,7 @@ fn abrir_juego(core: &Core, instance_id: &str) {
 // content install repetido y --dry-run
 // ---------------------------------------------------------------------------
 
-/// Cuatro mods; el 1 depende del 0 y el 3 del 2.
+/// Four mods; 1 depends on 0 and 3 on 2.
 async fn montar_proyectos(env: &Env) {
     for (i, dep) in [None, Some("P0"), None, Some("P2")].into_iter().enumerate() {
         let (id, file, data) = (format!("P{i}"), format!("p{i}.jar"), format!("datos-{i}"));
@@ -94,10 +94,11 @@ fn ids(v: &[usize]) -> Vec<String> {
     v.iter().map(|i| format!("P{i}")).collect()
 }
 
-/// Sea cual sea la lista pedida (con repetidos, dependencias y proyectos ya
-/// instalados): `--dry-run` no toca nada y anuncia lo mismo que luego se
-/// instala, repetir la orden no instala ni cambia nada (omite lo que ya está),
-/// y el orden en que se pide no cambia qué archivos quedan.
+/// Whatever the requested list (with repeats, dependencies and already installed
+/// projects): `--dry-run` touches nothing and announces the same as what is later
+/// installed, repeating the command installs nothing and changes nothing (it skips
+/// what is already there), and the order in which it is requested does not change
+/// which files remain.
 #[test]
 fn instalar_es_idempotente_y_el_dry_run_no_toca_nada() {
     let rt = runtime();
@@ -159,7 +160,7 @@ fn instalar_es_idempotente_y_el_dry_run_no_toca_nada() {
                 prop_assert_eq!(&arbol(&dir), &despues, "repetir cambió la instancia");
             }
 
-            // Mismo conjunto de mods pidiéndolo al revés, en otra instancia.
+            // Same set of mods requested in reverse, in another instance.
             let otra = rt.block_on(instance(&env, "1.21.1", LoaderKind::Fabric));
             let (mut p2, mut v2) = (ids(&pedido), ids(&previo));
             p2.reverse();
@@ -177,7 +178,7 @@ fn instalar_es_idempotente_y_el_dry_run_no_toca_nada() {
 }
 
 // ---------------------------------------------------------------------------
-// content updates --apply: backup antes de tocar nada y backup devuelto si falla
+// content updates --apply: backup before touching anything and backup returned on failure
 // ---------------------------------------------------------------------------
 
 struct Actualizacion {
@@ -186,9 +187,9 @@ struct Actualizacion {
     backup: Option<BackupEntry>,
     mods_antes: BTreeMap<String, Option<Vec<u8>>>,
     mods_despues: BTreeMap<String, Option<Vec<u8>>>,
-    /// Backups que lista la instancia.
+    /// Backups that the instance lists.
     listados: Vec<String>,
-    /// Contenido de `game/mods/…` en el zip del backup devuelto.
+    /// Content of `game/mods/…` in the zip of the returned backup.
     en_el_zip: BTreeMap<String, Vec<u8>>,
 }
 
@@ -202,11 +203,11 @@ fn datos_viejos(i: usize) -> Vec<u8> {
     format!("viejo-{i}").into_bytes()
 }
 
-/// `n` mods instalados con una versión nueva cada uno; la descarga de la nueva
-/// del `fallo` da 404; con `abierto` hay una partida en marcha desde el principio
-/// y con `abre_en` se actualiza de uno en uno (`update_with_backup` con un solo
-/// backup, como los arreglos del doctor) y la partida se abre justo al bajar la
-/// nueva de ese mod.
+/// `n` installed mods with a new version each; the download of the new one for
+/// `fallo` gives 404; with `abierto` there is a running game from the start, and
+/// with `abre_en` it updates one at a time (`update_with_backup` with a single
+/// backup, like the doctor fixes) and the game opens right when the new version of
+/// that mod is downloaded.
 fn actualizar(
     rt: &tokio::runtime::Runtime,
     n: usize,
@@ -312,9 +313,9 @@ fn actualizar(
     }
 }
 
-/// Con cualquier número de actualizaciones, un fallo en la descarga de cualquiera
-/// y el juego abierto o no: si se llega a tocar `mods/`, antes hay un backup con
-/// todos los archivos originales; si el backup no se puede hacer, `mods/` queda igual.
+/// With any number of updates, a download failure of any of them, and the game open
+/// or not: if `mods/` ends up being touched, there is first a backup with all the
+/// original files; if the backup cannot be made, `mods/` stays the same.
 #[test]
 fn actualizar_hace_backup_antes_de_tocar_los_mods() {
     let rt = runtime();
@@ -345,7 +346,7 @@ fn actualizar_hace_backup_antes_de_tocar_los_mods() {
             }
             prop_assert_eq!(a.resultado.is_ok(), fallo.is_none());
             if let Ok(informe) = &a.resultado {
-                // El informe (lo que enseña la CLI) nombra el backup que se hizo.
+                // The report (what the CLI shows) names the backup that was made.
                 prop_assert_eq!(
                     informe.backup.as_ref().map(|b| &b.id),
                     a.backup.as_ref().map(|b| &b.id)
@@ -356,8 +357,8 @@ fn actualizar_hace_backup_antes_de_tocar_los_mods() {
         .unwrap();
 }
 
-/// Si la actualización `j` falla, el error no pierde el backup (queda en `backup`
-/// y en la lista): las anteriores están aplicadas y las demás intactas.
+/// If update `j` fails, the error does not lose the backup (it stays in `backup` and
+/// in the list): the earlier ones are applied and the rest are intact.
 #[test]
 fn si_una_actualizacion_falla_el_backup_previo_sigue_a_mano() {
     let rt = runtime();
@@ -385,9 +386,10 @@ fn si_una_actualizacion_falla_el_backup_previo_sigue_a_mano() {
         .unwrap();
 }
 
-/// Si la partida se abre a medias (entre dos actualizaciones de uno en uno con el
-/// mismo backup), las que quedan no se aplican: falla con `instance_running`, las anteriores siguen aplicadas, las demás
-/// intactas y el backup del principio sigue a mano.
+/// If the game opens halfway (between two one-at-a-time updates with the same
+/// backup), the remaining ones are not applied: it fails with `instance_running`,
+/// the earlier ones remain applied, the rest are intact and the backup from the
+/// start is still at hand.
 #[test]
 fn si_se_abre_el_juego_a_medias_no_se_sigue_actualizando() {
     let rt = runtime();
@@ -412,10 +414,10 @@ fn si_se_abre_el_juego_a_medias_no_se_sigue_actualizando() {
 }
 
 // ---------------------------------------------------------------------------
-// Modpacks por URL: una descarga, nada que sobre en la caché
+// Modpacks by URL: one download, nothing left over in the cache
 // ---------------------------------------------------------------------------
 
-/// Ultimo trozo de la URL: nombres raros, vacíos, `.`/`..` y escapes.
+/// Last piece of the URL: odd names, empty ones, `.`/`..` and escapes.
 const ULTIMOS: [&str; 10] = [
     "pack.mrpack",
     "ñ ü.mrpack",
@@ -429,17 +431,17 @@ const ULTIMOS: [&str; 10] = [
     "CON.mrpack",
 ];
 
-/// Directorios de la URL: con varios, el mismo nombre final cae en carpetas distintas.
+/// Directories of the URL: with several, the same final name lands in different folders.
 const DIRS: [&str; 4] = ["p", "a/b", "x%20y", "ñ"];
 
-/// Parámetros de la URL: sin ellos, con otro valor o con un token firmado.
+/// URL parameters: none, with another value, or with a signed token.
 const QUERIES: [&str; 4] = ["", "?v=1", "?v=2", "?token=abc"];
 
 fn query() -> impl Strategy<Value = &'static str> {
     prop::sample::select(&QUERIES[..])
 }
 
-/// Una URL cualquiera (directorio, nombre final raro y query).
+/// Any URL (directory, odd final name and query).
 fn url() -> impl Strategy<Value = String> {
     (
         prop::sample::select(&DIRS[..]),
@@ -449,12 +451,12 @@ fn url() -> impl Strategy<Value = String> {
         .prop_map(|(d, u, q)| format!("/{d}/{u}{q}"))
 }
 
-/// El producto de 1 a 3 directorios, 1 o 2 nombres finales y 1 a 3 queries: con 2 o
-/// más directorios siempre hay URL con el mismo nombre final en carpetas distintas,
-/// y con 2 o más queries, URL que solo se distinguen por la query. En la mitad de los
-/// casos se añade el par `pack.mrpack` / `Pack.mrpack`, que solo se distingue por las
-/// mayúsculas (otra URL, aunque en macOS y Windows se llamaría igual en disco). Sin
-/// dos que acaben siendo la misma URL al normalizarla.
+/// The product of 1 to 3 directories, 1 or 2 final names and 1 to 3 queries: with 2
+/// or more directories there are always URLs with the same final name in different
+/// folders, and with 2 or more queries, URLs that differ only by the query. In half
+/// of the cases the pair `pack.mrpack` / `Pack.mrpack` is added, which differ only
+/// by case (another URL, although on macOS and Windows it would have the same name on
+/// disk). Without two that end up being the same URL once normalized.
 fn urls() -> impl Strategy<Value = Vec<String>> {
     (
         prop::collection::btree_set(prop::sample::select(&DIRS[..]), 1..4),
@@ -467,9 +469,9 @@ fn urls() -> impl Strategy<Value = Vec<String>> {
                 ultimos.extend(["pack.mrpack", "Pack.mrpack"]);
             }
             let mut v = Vec::new();
-            // `Url::parse` junta `/p/.` y `/p/`, `..` y `%2e%2e`, `a\b` y `a/b`: se queda
-            // una por cada URL distinta ya normalizada, para que la prueba no dependa de
-            // si el núcleo normaliza antes de calcular la clave de la caché.
+            // `Url::parse` merges `/p/.` and `/p/`, `..` and `%2e%2e`, `a\b` and `a/b`: one is
+            // kept for each distinct URL after normalizing, so that the test does not depend on
+            // whether the core normalizes before computing the cache key.
             let mut normalizadas = std::collections::HashSet::new();
             for d in &dirs {
                 for u in &ultimos {
@@ -498,11 +500,10 @@ async fn servir_cualquier_pack(server: &MockServer) {
         .await;
 }
 
-/// Orígenes de una misma ruta, con el mismo pack: el primer servidor por `127.0.0.1`,
-/// ese mismo servidor por `localhost` (mismo puerto, otro host) y un segundo servidor
-/// por `127.0.0.1` (otro puerto, mismo host). Cada ruta está en un subconjunto no
-/// vacío, de modo que hay URL con la misma ruta y query que solo se distinguen por el
-/// host, o solo por el puerto.
+/// Origins of the same path, with the same pack: the first server via `127.0.0.1`,
+/// that same server via `localhost` (same port, other host) and a second server via
+/// `127.0.0.1` (other port, same host). Each path is in a non-empty subset, so there
+/// are URLs with the same path and query that differ only by host, or only by port.
 const ORIGENES: usize = 3;
 
 fn origenes() -> impl Strategy<Value = u8> {
@@ -512,17 +513,17 @@ fn origenes() -> impl Strategy<Value = u8> {
 #[derive(Debug, Clone, Copy)]
 enum Paso {
     VistaPrevia(usize),
-    /// `install_modpack` (lo que usan la CLI y MCP).
+    /// `install_modpack` (what the CLI and MCP use).
     Instalar(usize),
 }
 
-/// Con cualquier secuencia de vistas previas e instalaciones de varias URL (que
-/// pueden acabar en el mismo nombre de archivo en carpetas distintas, distinguirse
-/// solo por la query, como las firmadas con `?token=`, o tener la misma ruta y query
-/// con otro host o con otro puerto): cada URL entera se baja una sola vez mientras no
-/// se instale, y lo instalado no deja nada en la caché. Antes de la secuencia se ve la
-/// vista previa de todas, para que las URL que comparten nombre final convivan
-/// siempre en la caché. Las peticiones se suman en los dos servidores.
+/// With any sequence of previews and installs of several URLs (which may end in the
+/// same file name in different folders, differ only by the query, like those signed
+/// with `?token=`, or have the same path and query with another host or another
+/// port): each whole URL is downloaded only once as long as it is not installed, and
+/// what is installed leaves nothing in the cache. Before the sequence the preview of
+/// all of them is viewed, so that URLs that share a final name always coexist in the
+/// cache. Requests are summed across both servers.
 #[test]
 fn el_modpack_por_url_se_baja_una_vez_y_no_deja_rastro() {
     let rt = runtime();
@@ -597,8 +598,8 @@ fn el_modpack_por_url_se_baja_una_vez_y_no_deja_rastro() {
         .unwrap();
 }
 
-/// Cientos de URL con el mismo nombre final (y carpetas distintas) no comparten
-/// archivo en la caché: la clave no puede ser corta ni salir solo del nombre.
+/// Hundreds of URLs with the same final name (and different folders) do not share a
+/// file in the cache: the key cannot be short or come only from the name.
 #[test]
 fn muchas_urls_con_el_mismo_nombre_no_comparten_archivo() {
     const N: usize = 300;
@@ -616,22 +617,22 @@ fn muchas_urls_con_el_mismo_nombre_no_comparten_archivo() {
     });
 }
 
-/// Cómo puede salir mal una instalación cuyo pack ya se bajó a la caché.
+/// How an installation can go wrong when its pack was already downloaded to the cache.
 #[derive(Debug, Clone, Copy)]
 enum Fallo {
-    /// No es un zip: falla al detectar el formato.
+    /// It is not a zip: it fails when detecting the format.
     NoEsZip,
-    /// Pack de Modrinth cuyo mod da 404: falla al instalar, con la instancia ya creada.
+    /// Modrinth pack whose mod gives 404: fails on install, with the instance already created.
     ModInexistente,
-    /// Pack de Modrinth cuyo mod no coincide con su sha1.
+    /// Modrinth pack whose mod does not match its sha1.
     HashIncorrecto,
-    /// Pack de Modrinth con una versión de formato que no se soporta.
+    /// Modrinth pack with a format version that is not supported.
     FormatoNoSoportado,
-    /// Pack de CurseForge con archivos y sin clave de API.
+    /// CurseForge pack with files and no API key.
     CurseForgeSinClave,
 }
 
-/// Cuerpo del pack por URL y lo que se sirve en `/files/mod.jar` (nada = 404).
+/// Body of the pack by URL and what is served at `/files/mod.jar` (nothing = 404).
 fn pack_que_falla(fallo: Fallo, base: &str) -> (Vec<u8>, Option<Vec<u8>>) {
     let mod_url = format!("{base}/files/mod.jar");
     let con_mod = |datos: &[u8]| {
@@ -661,10 +662,10 @@ fn pack_que_falla(fallo: Fallo, base: &str) -> (Vec<u8>, Option<Vec<u8>>) {
     }
 }
 
-/// Un pack por URL que no se puede instalar tampoco se queda en la caché, falle donde
-/// falle: al detectar el formato, al leer el pack, al bajar un mod o al comprobar su
-/// hash, o por falta de la clave de CurseForge (con el pack ya detectado). Y no deja
-/// instancia a medias.
+/// A pack by URL that cannot be installed does not stay in the cache either, wherever
+/// it fails: when detecting the format, when reading the pack, when downloading a mod
+/// or checking its hash, or for lack of the CurseForge key (with the pack already
+/// detected). And it leaves no half-made instance.
 #[test]
 fn el_modpack_por_url_que_falla_al_instalar_no_deja_rastro() {
     let rt = runtime();
@@ -682,7 +683,7 @@ fn el_modpack_por_url_que_falla_al_instalar_no_deja_rastro() {
             let (env, pack) = rt.block_on(async {
                 let env = env().await;
                 let (pack, jar) = pack_que_falla(fallo, &env.server.uri());
-                // Los packs cuelgan de rutas que no empiezan por «f»; el mod, de `/files`.
+                // The packs hang from paths that do not start with "f"; the mod, from `/files`.
                 Mock::given(method("GET"))
                     .and(path_regex("^/([^f]|$)"))
                     .respond_with(ResponseTemplate::new(200).set_body_bytes(pack))
@@ -704,16 +705,16 @@ fn el_modpack_por_url_que_falla_al_instalar_no_deja_rastro() {
         .unwrap();
 }
 
-/// Con archivos de cualquier edad (y nombres cualquiera) en la caché de modpacks,
-/// descargar un pack borra exactamente los de más de 24 h, deja los demás y no toca
-/// nada fuera de la carpeta; repetirlo no borra más.
+/// With files of any age (and any names) in the modpack cache, downloading a pack
+/// deletes exactly those older than 24 h, leaves the rest and touches nothing
+/// outside the folder; repeating it deletes no more.
 #[test]
 fn la_cache_de_modpacks_solo_borra_lo_que_pasa_de_24_horas() {
     let rt = runtime();
-    // Minutos; sin el margen de ±10 min alrededor de las 24 h, que el reloj no perdona.
+    // Minutes; without the ±10 min margin around 24 h, which the clock does not forgive.
     let edad = prop_oneof![0u64..1430, 1450u64..14_400];
-    // Nombres válidos en Windows: sin punto ni espacio al final (Win32 los recorta) y
-    // sin los reservados (con, nul, aux, prn, com1, lpt1…), que no empiezan por «m».
+    // Names valid on Windows: no trailing dot or space (Win32 trims them) and without
+    // the reserved ones (con, nul, aux, prn, com1, lpt1…), which do not start with "m".
     let nombre = "m[a-z0-9_-]{0,5}[a-z0-9](\\.[a-z0-9]{1,3})?";
     let estrategia = (
         prop::collection::btree_map(nombre, edad, 0..8),

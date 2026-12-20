@@ -1,15 +1,14 @@
-//! Diálogos de instancias contra el núcleo real (`lcore` en una carpeta
-//! temporal, sin red): crear una instancia vanilla, cambiarle la versión con
-//! copia previa, mandarla a la papelera, recuperarla y borrarla para
-//! siempre. Clics de verdad sobre la UI, el trabajo en tokio (`CoreCreate`,
-//! `CoreChangeVersion`, `CoreTrash`) y los resultados de vuelta por
-//! `invoke_from_event_loop`. Comprueba lo que queda en disco.
+//! Instance dialogs against the real core (`lcore` in a temporary folder, no network):
+//! create a vanilla instance, change its version with a previous backup, send it to the
+//! trash, recover it and delete it for good. Real clicks on the UI, the work in tokio
+//! (`CoreCreate`, `CoreChangeVersion`, `CoreTrash`) and the results coming back through
+//! `invoke_from_event_loop`. It checks what is left on disk.
 //!
-//! Sin red no hay manifiesto de versiones: se comprueba que el diálogo lo
-//! dice y el test entrega una lista (como si hubiera llegado) para seguir.
+//! Without network there is no version manifest: the test checks that the dialog says so and
+//! delivers a list (as if it had arrived) to continue.
 //!
-//! Un solo `#[test]` (el backend de pruebas de Slint se inicia una vez por
-//! proceso), con hilos y tiempo real para que corra el bucle de eventos.
+//! A single `#[test]` (Slint's test backend starts once per process), with threads and
+//! real time so the event loop runs.
 
 mod comun;
 use comun::*;
@@ -28,7 +27,7 @@ use shard_ui::{ChangeVersionState, CreateInstanceState, MainWindow, Route, Trash
 use slint::platform::PointerEventButton;
 use slint::{ComponentHandle, Model};
 
-/// Como `comun::wait`, pero con 20 s de tope.
+/// Like `comun::wait`, but with a 20 s limit.
 fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
     comun::wait_hasta(what, 20, cond);
 }
@@ -95,8 +94,8 @@ fn dialogos_con_el_nucleo_real() {
     ui.set_route(Route::Instances);
     ui.show().unwrap();
 
-    // --- Crear --------------------------------------------------------------
-    // Sin red el manifiesto no llega: el diálogo lo dice y no deja crear.
+    // --- Create ---------------------------------------------------------------
+    // Without network the manifest does not arrive: the dialog says so and blocks creating.
     ctl.new_instance();
     let w = ui.as_weak();
     wait("error de versiones", move || {
@@ -107,7 +106,7 @@ fn dialogos_con_el_nucleo_real() {
             .is_empty()
     });
     assert!(!ui.global::<CreateInstanceState>().get_can_create());
-    // Con una lista (como si hubiera llegado), vanilla 1.21.5.
+    // With a list (as if it had arrived), vanilla 1.21.5.
     create.versions_loaded(
         false,
         Ok(vec![
@@ -115,7 +114,7 @@ fn dialogos_con_el_nucleo_real() {
             Version::new("1.21.4", "release"),
         ]),
     );
-    // «Nueva instancia» empieza por la edición.
+    // «Nueva instancia» starts with the edition.
     click_label(&ui, "Java");
     let w = ui.as_weak();
     wait("versión elegida", move || {
@@ -149,7 +148,7 @@ fn dialogos_con_el_nucleo_real() {
     );
     assert_eq!(ctl.model.borrow().all.len(), 1, "la lista se recargó");
 
-    // --- Cambiar versión (con copia previa) ---------------------------------
+    // --- Change version (with a previous backup) ------------------------------
     let d = detail.clone();
     wait("detalle cargado", move || d.detail().is_some());
     click_label(&ui, "Más opciones");
@@ -222,7 +221,7 @@ fn dialogos_con_el_nucleo_real() {
         "la copia vuelve con ella"
     );
 
-    // --- Papelera: borrar para siempre --------------------------------------
+    // --- Trash: delete for good -----------------------------------------------
     rt.block_on(core.delete_instance(&id)).unwrap();
     ctl.show_trash();
     let w = ui.as_weak();

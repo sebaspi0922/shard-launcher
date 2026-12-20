@@ -1,6 +1,5 @@
-//! Utilidades de copia compartidas por los importadores de `.minecraft` y de
-//! Prism/MultiMC: recorrido sin seguir enlaces simbólicos, copia con
-//! progreso y reserva de ids.
+//! Copy utilities shared by the importers of `.minecraft` and Prism/MultiMC: traversal
+//! without following symbolic links, copy with progress and id reservation.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -18,17 +17,17 @@ use crate::{Error, Result};
 
 static NEXT_TASK_ID: AtomicU64 = AtomicU64::new(1 << 40);
 
-/// Tamaño máximo de los JSON/INI pequeños que se leen de otro launcher.
+/// Maximum size of the small JSON/INI files that are read from another launcher.
 pub(crate) const MAX_META_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Entry {
-    /// Ruta relativa a la raíz del origen.
+    /// Path relative to the origin root.
     pub rel: PathBuf,
     pub is_dir: bool,
 }
 
-/// Lista de entradas a copiar con sus totales.
+/// List of entries to copy with their totals.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Tree {
     pub entries: Vec<Entry>,
@@ -47,9 +46,9 @@ impl Tree {
         self.entries.push(Entry { rel, is_dir: false });
     }
 
-    /// Añade `root/rel` (archivo o carpeta) a la lista. Los enlaces simbólicos
-    /// se omiten con un aviso: la importación copia, no enlaza ni sale del
-    /// origen. Devuelve `false` si `rel` no existe.
+    /// Adds `root/rel` (file or folder) to the list. Symbolic links are skipped with a
+    /// warning: the import copies, it does not link or leave the origin. Returns `false` if
+    /// `rel` does not exist.
     pub fn add_path(
         &mut self,
         root: &Path,
@@ -78,7 +77,7 @@ impl Tree {
         Ok(true)
     }
 
-    /// Contenido de una carpeta, en orden alfabético y en preorden.
+    /// Contents of a folder, in alphabetical order and in preorder.
     pub fn add_dir(
         &mut self,
         root: &Path,
@@ -93,7 +92,7 @@ impl Tree {
             let rel = rel_dir.join(&name);
             let meta = match fs::symlink_metadata(root.join(&rel)) {
                 Ok(m) => m,
-                // Desapareció mientras se recorría.
+                // It disappeared during the traversal.
                 Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(e),
             };
@@ -111,14 +110,13 @@ impl Tree {
     }
 }
 
-/// Copia un archivo conservando la fecha de modificación y los permisos (en
-/// lo que se pueda).
+/// Copies a file keeping the modification date and the permissions (as far as possible).
 pub(crate) fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
     copy_with(src, dst, |p| fs::File::create(p))
 }
 
-/// Como `copy_file`, pero solo crea: si `dst` ya existe (aunque sea un enlace)
-/// falla con `AlreadyExists` en vez de escribir a través de él.
+/// Like `copy_file`, but it only creates: if `dst` already exists (even as a link) it
+/// fails with `AlreadyExists` instead of writing through it.
 pub(crate) fn copy_file_new(src: &Path, dst: &Path) -> io::Result<()> {
     copy_with(src, dst, |p| fs::File::create_new(p))
 }
@@ -140,7 +138,7 @@ fn copy_with(
     Ok(())
 }
 
-/// Copia las entradas de `src_root` a `dst_root`. Devuelve los archivos creados.
+/// Copies the entries from `src_root` to `dst_root`. Returns the files created.
 pub(crate) fn copy_tree(
     src_root: &Path,
     dst_root: &Path,
@@ -166,7 +164,7 @@ pub(crate) fn copy_tree(
     Ok(copied)
 }
 
-/// Lee un archivo pequeño (JSON, INI) rechazando los demasiado grandes.
+/// Reads a small file (JSON, INI), rejecting those that are too large.
 pub(crate) fn read_capped(path: &Path, max: u64) -> io::Result<Vec<u8>> {
     let mut out = Vec::new();
     fs::File::open(path)?.take(max + 1).read_to_end(&mut out)?;
@@ -176,7 +174,7 @@ pub(crate) fn read_capped(path: &Path, max: u64) -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
-/// El origen y el destino no pueden contenerse entre sí.
+/// The origin and the destination cannot contain each other.
 pub(crate) fn guard_overlap(source: &Path, dest: &Path) -> Result<()> {
     let s = fs::canonicalize(source).map_err(|e| Error::io(source, e))?;
     let Ok(d) = fs::canonicalize(dest) else {
@@ -193,9 +191,9 @@ pub(crate) fn guard_overlap(source: &Path, dest: &Path) -> Result<()> {
 }
 
 impl Core {
-    /// Instancias ya importadas de `kind` (`ImportedFrom::kind`): id original
-    /// en el origen → id de la instancia aquí. Los importadores lo usan para
-    /// omitir lo ya importado salvo `force`.
+    /// Already imported instances of `kind` (`ImportedFrom::kind`): original id at the origin
+    /// → id of the instance here. The importers use it to skip what is already imported unless
+    /// `force`.
     pub(crate) async fn imported_ids(&self, kind: &str) -> Result<HashMap<String, String>> {
         Ok(self
             .list_instances()
@@ -210,18 +208,18 @@ impl Core {
     }
 }
 
-/// Id libre: como `unique_instance_id`, pero además descarta los ya reservados
-/// en este mismo plan (todavía no existen en disco). Es solo la previsión del
-/// plan: al colocar la instancia, `Core::place_imported` reserva la carpeta de verdad y, si
-/// otro se quedó con el id mientras tanto, da otro.
+/// Free id: like `unique_instance_id`, but it also discards those already reserved in this
+/// same plan (they do not exist on disk yet). It is only the plan's forecast: when placing
+/// the instance, `Core::place_imported` really reserves the folder and, if another took the
+/// id in the meantime, gives another.
 pub(crate) fn alloc_id(
     paths: &Paths,
     base: &str,
     reserved: &mut HashSet<String>,
 ) -> Result<String> {
     let base = slugify(base);
-    // Como al crear: si el id del nombre choca en mayúsculas con otro (`Survival` hecho a
-    // mano), error; un numerado que choca así se salta.
+    // As on create: if the id from the name collides in case with another (`Survival` made by
+    // hand), error; a numbered one that collides this way is skipped.
     if let Some(existing) = otra_con_mayusculas(&paths.instances_dir(), &base)? {
         return Err(Error::InstanceIdCaseConflict { id: base, existing });
     }
@@ -241,8 +239,8 @@ pub(crate) fn alloc_id(
     }
 }
 
-/// Argumentos de JVM en lista, sin `-Xmx`/`-Xms` (los pone la memoria).
-/// En blanco = `None` (valor global).
+/// JVM arguments as a list, without `-Xmx`/`-Xms` (memory sets those).
+/// Blank = `None` (global value).
 pub(crate) fn split_jvm_args(args: &str) -> Option<Vec<String>> {
     let args = args.trim();
     if args.is_empty() {
@@ -256,7 +254,7 @@ pub(crate) fn split_jvm_args(args: &str) -> Option<Vec<String>> {
     )
 }
 
-/// Progreso por archivos copiados, como evento `Progress` con etapa `import`.
+/// Progress per file copied, as a `Progress` event with stage `import`.
 pub(crate) struct Progress {
     events: EventBus,
     pub task_id: u64,

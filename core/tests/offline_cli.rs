@@ -1,9 +1,9 @@
-//! `shard --offline`: ninguna orden abre una conexión. El binario corre con
-//! las variables de proxy apuntando a un puerto local que solo cuenta las
-//! conexiones que le llegan (y las cierra). Además de contar, se comprueba qué
-//! devuelve cada orden: que llegó al punto de red y se paró ahí (`offline`) y
-//! no que terminó antes sin hacer nada. Las operaciones de cuenta, que
-//! necesitan secretos, se prueban en `offline_sin_red.rs`.
+//! `shard --offline`: no command opens a connection. The binary runs with the proxy
+//! variables pointing to a local port that only counts the connections that reach it
+//! (and closes them). Besides counting, what each command returns is checked: that it
+//! reached the network point and stopped there (`offline`) and did not finish earlier
+//! doing nothing. Account operations, which need secrets, are tested in
+//! `offline_sin_red.rs`.
 
 use std::net::TcpListener;
 use std::path::Path;
@@ -11,7 +11,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Escucha en un puerto local y cuenta las conexiones.
+/// Listens on a local port and counts the connections.
 fn contador() -> (String, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -26,7 +26,7 @@ fn contador() -> (String, Arc<AtomicUsize>) {
     (url, cuenta)
 }
 
-/// Qué devolvió la orden: `ok` o el `error` del JSON de fallo.
+/// What the command returned: `ok` or the `error` of the failure JSON.
 fn resultado(salida: &std::process::Output) -> String {
     if salida.status.success() {
         return "ok".into();
@@ -80,15 +80,15 @@ fn con_offline_ninguna_orden_abre_conexiones() {
         shard(data, &proxy, true, args);
         hits.load(Ordering::SeqCst)
     };
-    // Instancias para las órdenes que las piden.
+    // Instances for the commands that ask for them.
     run(&["instance", "create", "p", "--mc", "1.21.1"]);
     run(&[
         "instance", "create", "f", "--mc", "1.21.1", "--loader", "fabric",
     ]);
     run(&["account", "add-offline", "Steve"]);
-    // Dos mods en `f`: `sodium.jar` con procedencia Modrinth (para buscar
-    // actualizaciones) y `otro.jar` sin procedencia (para identificarlo). Sin
-    // ellos esas órdenes terminan Ok sin llegar nunca a la red.
+    // Two mods in `f`: `sodium.jar` with Modrinth provenance (to look for updates) and
+    // `otro.jar` without provenance (to identify it). Without them those commands finish Ok
+    // without ever reaching the network.
     let instancia = data.join("instances").join("f");
     let mods = instancia.join("game").join("mods");
     std::fs::create_dir_all(&mods).unwrap();
@@ -102,10 +102,9 @@ fn con_offline_ninguna_orden_abre_conexiones() {
     )
     .unwrap();
 
-    // Cada orden con lo que puede devolver. `offline`: llegó a la red y se
-    // paró ahí. `ok`: es local. Lo que depende de la máquina (Java instalada,
-    // clave de CurseForge guardada, llavero del sistema) admite varias
-    // respuestas, pero nunca `network`.
+    // Each command with what it can return. `offline`: it reached the network and stopped
+    // there. `ok`: it is local. What depends on the machine (installed Java, stored
+    // CurseForge key, system keyring) admits several answers, but never `network`.
     const OFFLINE: &[&str] = &["offline"];
     const OK: &[&str] = &["ok"];
     let ordenes: &[(&[&str], &[&str])] = &[
@@ -151,7 +150,8 @@ fn con_offline_ninguna_orden_abre_conexiones() {
             OFFLINE,
         ),
         (&["doctor", "f"], OK),
-        // Identifica solo con la caché local: no falla, avisa de que no hubo red.
+        // Identifies only with the local cache: it does not fail, it warns that there was no
+        // network.
         (&["doctor", "f", "--identify"], OK),
         (&["doctor", "f", "--auto", "--dry-run"], OK),
         (&["launch", "p", "--print"], OFFLINE),
@@ -184,18 +184,18 @@ fn con_offline_ninguna_orden_abre_conexiones() {
     }
 }
 
-/// El ping de servidores es TCP directo, sin proxy: el contador de proxy no lo
-/// vería. Aquí el contador es el propio servidor al que se apunta.
+/// The server ping is direct TCP, with no proxy: the proxy counter would not see it.
+/// Here the counter is the server being pointed at itself.
 #[test]
 fn servers_ping_directo_respeta_offline() {
     let (url, hits) = contador();
     let direccion = url.trim_start_matches("http://").to_owned();
-    // Un proxy que no cuenta: el ping no debería usarlo, pero si lo hiciera no
-    // llegaría al servidor de este test.
+    // A proxy that does not count: the ping should not use it, but if it did it would not
+    // reach this test's server.
     let (otro_proxy, _) = contador();
     let dir = tempfile::tempdir().unwrap();
 
-    // Control: sin `--offline` la conexión directa llega al contador.
+    // Control: without `--offline` the direct connection reaches the counter.
     shard(
         dir.path(),
         &otro_proxy,

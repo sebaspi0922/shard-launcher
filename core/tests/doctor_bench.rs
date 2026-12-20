@@ -1,11 +1,11 @@
-//! Banco de pruebas del doctor: corre `doctor::analyze` sobre cada caso de
-//! `tests/doctor_corpus/` y compara con su `esperado.json`.
+//! Doctor test bench: runs `doctor::analyze` on each case in
+//! `tests/doctor_corpus/` and compares with its `esperado.json`.
 //!
-//! - `cargo test -p lcore --test doctor_bench -- --nocapture` imprime la tabla.
-//! - El informe completo queda en `target/tmp/doctor-bench/{informe.md,informe.json}`.
-//! - Falla si algún porcentaje empeora respecto a `linea-base.json`.
-//! - `DOCTOR_BENCH_ACTUALIZAR=1` reescribe la línea base con los números actuales.
-//! - Los casos con `mods/` (jars esqueleto de `generar.py`) también pasan por
+//! - `cargo test -p lcore --test doctor_bench -- --nocapture` prints the table.
+//! - The full report is left in `target/tmp/doctor-bench/{informe.md,informe.json}`.
+//! - Fails if any percentage gets worse compared with `linea-base.json`.
+//! - `DOCTOR_BENCH_ACTUALIZAR=1` rewrites the baseline with the current numbers.
+//! - Cases with `mods/` (skeleton jars from `generar.py`) also go through
 //!   `metadata::check`.
 
 use std::collections::BTreeMap;
@@ -19,12 +19,12 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Desde aquí un diagnóstico equivocado cuenta como falso positivo.
+/// From here on a wrong diagnosis counts as a false positive.
 const HIGH_CONFIDENCE: u8 = 70;
-/// `kind` de los casos de control: el juego arranca y el doctor no debería avisar.
+/// `kind` of the control cases: the game starts and the doctor should not warn.
 const HEALTHY: &str = "sano";
 
-// --- formato del corpus --------------------------------------------------------
+// --- corpus format ----------------------------------------------------------------
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,18 +54,18 @@ struct Esperado {
     kind: String,
     #[serde(default)]
     tambien: Vec<String>,
-    /// La causa no tiene regla en el doctor (kind propuesto).
+    /// The cause has no rule in the doctor (proposed kind).
     #[serde(default)]
     kind_nuevo: bool,
     culpable: Option<String>,
     #[serde(default)]
     tambien_culpable: Vec<String>,
-    /// `{"type": ...}` con el mismo nombre que `FixAction` o uno propuesto.
+    /// `{"type": ...}` with the same name as `FixAction` or a proposed one.
     arreglo: Option<Value>,
     fuente: Fuente,
     #[serde(default)]
     reservado: bool,
-    // Solo documentación.
+    // Documentation only.
     #[allow(dead_code)]
     url: Option<String>,
     #[allow(dead_code)]
@@ -110,7 +110,7 @@ fn load(dir: &Path) -> Caso {
         .unwrap_or_else(|e| panic!("{name}/instancia.json: {e}"));
     let esperado: Esperado = serde_json::from_value(parse("esperado.json"))
         .unwrap_or_else(|e| panic!("{name}/esperado.json: {e}"));
-    // Los jars esqueleto de `mods/` (los guarda `generar.py`), si los hay.
+    // The skeleton jars in `mods/` (stored by `generar.py`), if there are any.
     let mods_dir = dir.join("mods");
     let jars = mods_dir.is_dir().then(|| {
         inst.mods
@@ -162,7 +162,7 @@ fn load_all() -> Vec<Caso> {
     dirs.iter().map(|d| load(d)).collect()
 }
 
-// --- evaluación ------------------------------------------------------------------
+// --- evaluation -------------------------------------------------------------------
 
 fn norm(s: &str) -> String {
     s.chars()
@@ -171,7 +171,7 @@ fn norm(s: &str) -> String {
         .collect()
 }
 
-/// Nombres con los que el diagnóstico señala al culpable.
+/// Names by which the diagnosis points to the culprit.
 fn culprit_names(d: &Diagnosis) -> Vec<String> {
     let mut v: Vec<String> = d.culprit.iter().cloned().collect();
     v.extend(d.params.get("mod_file").cloned());
@@ -209,8 +209,8 @@ fn fix_matches(expected: &Value, d: &Diagnosis) -> bool {
     if actual["type"] != expected["type"] {
         return false;
     }
-    // Los parámetros que fija el caso tienen que coincidir (salvo `file_name`,
-    // que ya cubre el acierto del culpable).
+    // The parameters the case fixes must match (except `file_name`,
+    // which the culprit hit already covers).
     expected
         .as_object()
         .unwrap()
@@ -227,18 +227,18 @@ struct Resultado {
     obtenido: Option<String>,
     confianza: Option<u8>,
     causa_ok: bool,
-    /// `None` si el caso no tiene culpable.
+    /// `None` if the case has no culprit.
     culpable_ok: Option<bool>,
     arreglo_ok: Option<bool>,
     falso_positivo: bool,
     desconocido: bool,
-    /// Por qué falló (vacío si acertó la causa).
+    /// Why it failed (empty if the cause was hit).
     grupo: String,
 }
 
 fn evaluate(caso: &Caso) -> Resultado {
     let all = analyze(&caso.input);
-    // Los `info` no son un diagnóstico del problema.
+    // `info` entries are not a diagnosis of the problem.
     let diagnoses: Vec<&Diagnosis> = all
         .iter()
         .filter(|d| d.severity != Severity::Info)
@@ -307,7 +307,7 @@ fn evaluate(caso: &Caso) -> Resultado {
     }
 }
 
-/// Variantes de `FixAction` (el resto de tipos en `esperado.json` son propuestas).
+/// `FixAction` variants (the other types in `esperado.json` are proposals).
 const KNOWN_FIXES: [&str; 12] = [
     "disable_mod",
     "set_memory",
@@ -323,12 +323,12 @@ const KNOWN_FIXES: [&str; 12] = [
     "set_shader_pack",
 ];
 
-// --- métricas ------------------------------------------------------------------
+// --- metrics ----------------------------------------------------------------------
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
 struct Metricas {
     casos: usize,
-    /// Porcentajes (0-100), con un decimal.
+    /// Percentages (0-100), with one decimal.
     causa_top1: f64,
     culpable: f64,
     arreglo: f64,
@@ -405,7 +405,7 @@ fn markdown(base: &LineaBase, por_fuente: &BTreeMap<String, Metricas>, rs: &[Res
     s
 }
 
-/// Empeora si baja un acierto o sube un error (con margen de redondeo).
+/// It gets worse if a hit rate drops or an error rate rises (with a rounding margin).
 fn worse(now: &Metricas, base: &Metricas) -> Vec<String> {
     let mut v = Vec::new();
     let eps = 0.05;
@@ -484,7 +484,7 @@ fn doctor_bench() {
     );
 }
 
-/// Los casos con `mods/` pasan sus jars a `analyze`: si no, el banco no mide
+/// Cases with `mods/` pass their jars to `analyze`: otherwise the bench does not measure
 /// `metadata::check`.
 #[test]
 fn el_banco_lee_los_jars_del_caso() {
@@ -501,7 +501,7 @@ fn el_banco_lee_los_jars_del_caso() {
     }
 }
 
-/// Ningún archivo del corpus puede llevar datos personales.
+/// No file in the corpus may carry personal data.
 #[test]
 fn corpus_sin_datos_personales() {
     let patterns = [
@@ -518,7 +518,7 @@ fn corpus_sin_datos_personales() {
             "correo",
             r"[\w.+-]+@[\w-]+\.(?:com|net|org|io|de|fr|es|ru|br)\b",
         ),
-        // Una IP y una versión («26.3.0.113») solo se distinguen por el contexto.
+        // An IP and a version ("26.3.0.113") can only be told apart by context.
         (
             "IP",
             r"(?i)(?:/|\b(?:ip|host|address)[=: ]\s*|\bto )(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:\d{1,3}\.){3}\d{1,3}:\d{2,5}\b",

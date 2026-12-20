@@ -1,10 +1,10 @@
-//! Un datapack desactivado se ve y se reactiva igual desde Mundos
-//! (`list_datapacks`/`set_datapack_enabled`) y desde Contenido (`Content`).
+//! A disabled datapack is seen and re-enabled the same way from Worlds
+//! (`list_datapacks`/`set_datapack_enabled`) and from Content (`Content`).
 //!
-//! En disco hay dos formas de «desactivado»: `datapacks/.disabled/<nombre>`
-//! (la que escriben las dos vistas) y el archivo `datapacks/<nombre>.disabled`
-//! (la que escribía Contenido antes; se sigue leyendo y reactivando). Una
-//! carpeta `<nombre>.disabled` no es esa forma: Minecraft la carga.
+//! On disk there are two forms of "disabled": `datapacks/.disabled/<nombre>`
+//! (the one both views write) and the file `datapacks/<nombre>.disabled`
+//! (the one Content used to write; it is still read and re-enabled). A
+//! `<nombre>.disabled` folder is not that form: Minecraft loads it.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -67,7 +67,7 @@ impl Env {
         }
     }
 
-    /// `datapacks/` del mundo, vacía.
+    /// The world's `datapacks/`, empty.
     fn packs_vacios(&self) -> PathBuf {
         let mundo = self
             .core
@@ -81,7 +81,7 @@ impl Env {
         packs
     }
 
-    /// Lo que enseña Mundos: (nombre, activo).
+    /// What Worlds shows: (name, active).
     async fn mundos(&self) -> Vec<(String, bool)> {
         let mut v: Vec<_> = self
             .core
@@ -95,7 +95,7 @@ impl Env {
         v
     }
 
-    /// Lo que enseña Contenido de los datapacks del mundo: (nombre, activo).
+    /// What Content shows of the world's datapacks: (name, active).
     async fn contenido(&self) -> Vec<(String, bool)> {
         let prefijo = format!("{MUNDO}/");
         let mut v: Vec<_> = self
@@ -141,8 +141,8 @@ fn vista(v: &[(&str, bool)]) -> Vec<(String, bool)> {
     v.iter().map(|(n, e)| ((*n).to_owned(), *e)).collect()
 }
 
-/// Desactivar desde Contenido se ve en Mundos y al revés, y cada vista
-/// reactiva lo que desactivó la otra.
+/// Disabling from Content is seen in Worlds and the other way around, and each view
+/// re-enables what the other disabled.
 #[tokio::test]
 async fn desactivar_en_una_vista_se_ve_y_se_deshace_en_la_otra() {
     let env = Env::new().await;
@@ -168,8 +168,8 @@ async fn desactivar_en_una_vista_se_ve_y_se_deshace_en_la_otra() {
     assert!(packs.join("b/pack.mcmeta").is_file());
 }
 
-/// Minecraft carga una carpeta `b.disabled/` con `pack.mcmeta` (probado con
-/// 1.20.1 y 1.21.1), así que Contenido desactiva en `.disabled/`, como Mundos.
+/// Minecraft loads a `b.disabled/` folder with `pack.mcmeta` (tested with
+/// 1.20.1 and 1.21.1), so Content disables into `.disabled/`, like Worlds.
 #[tokio::test]
 async fn contenido_desactiva_en_la_subcarpeta_que_el_juego_ignora() {
     let env = Env::new().await;
@@ -190,21 +190,21 @@ async fn contenido_desactiva_en_la_subcarpeta_que_el_juego_ignora() {
     assert!(packs.join(".disabled/b/pack.mcmeta").is_file());
 }
 
-/// Lo que dejó desactivado el Contenido de antes (`a.zip.disabled`) se ve
-/// desactivado en las dos vistas, y las dos lo reactivan.
+/// What the old Content left disabled (`a.zip.disabled`) is seen as
+/// disabled in both views, and both re-enable it.
 #[tokio::test]
 async fn la_forma_antigua_se_lee_y_se_reactiva_desde_las_dos_vistas() {
     let env = Env::new().await;
     let packs = env.packs_vacios();
     fs::write(packs.join("a.zip.disabled"), b"zip").unwrap();
     fs::write(packs.join("c.zip.disabled"), b"zip").unwrap();
-    // Ni un `.disabled` suelto ni un archivo que no es pack cuentan.
+    // Neither a stray `.disabled` nor a file that is not a pack counts.
     fs::write(packs.join("notas.txt.disabled"), b"txt").unwrap();
 
     let apagados = vista(&[("a.zip", false), ("c.zip", false)]);
     assert_eq!(env.mundos().await, apagados);
     assert_eq!(env.contenido().await, apagados);
-    // Desactivar lo ya desactivado no lo duplica en la otra forma.
+    // Disabling what is already disabled does not duplicate it in the other form.
     env.por_mundos("a.zip", false).await.unwrap();
     env.por_contenido("c.zip", false).await.unwrap();
     assert!(!packs.join(".disabled").exists());
@@ -218,9 +218,9 @@ async fn la_forma_antigua_se_lee_y_se_reactiva_desde_las_dos_vistas() {
     assert!(packs.join("c.zip").is_file());
 }
 
-/// Minecraft carga una carpeta `b.disabled/` con `pack.mcmeta` (la dejaba así
-/// el Contenido de antes), así que las dos vistas la enseñan activa y con su
-/// nombre, y la desactivan y reactivan como cualquier otra.
+/// Minecraft loads a `b.disabled/` folder with `pack.mcmeta` (the old Content left it
+/// like that), so both views show it as active and with its name, and disable and
+/// re-enable it like any other.
 #[tokio::test]
 async fn una_carpeta_con_sufijo_es_un_datapack_activo() {
     let env = Env::new().await;
@@ -244,9 +244,9 @@ async fn una_carpeta_con_sufijo_es_un_datapack_activo() {
     assert!(packs.join("b.disabled/pack.mcmeta").is_file());
 }
 
-/// Lo que dejaron las versiones anteriores al desactivar desde Mundos una
-/// carpeta `b.disabled/`: `.disabled/b.disabled/`. Se ve con su nombre, y las
-/// dos vistas lo reactivan y lo borran sin tocar `.disabled/b`.
+/// What earlier versions left when disabling a `b.disabled/` folder from Worlds:
+/// `.disabled/b.disabled/`. It is seen with its name, and both views re-enable and
+/// delete it without touching `.disabled/b`.
 #[tokio::test]
 async fn lo_de_dentro_de_disabled_va_con_su_nombre() {
     let env = Env::new().await;
@@ -254,7 +254,7 @@ async fn lo_de_dentro_de_disabled_va_con_su_nombre() {
     carpeta(&packs.join(".disabled/b"));
     carpeta(&packs.join(".disabled/b.disabled"));
     fs::write(packs.join(".disabled/b.disabled/data/x"), b"12345").unwrap();
-    // Un archivo así no es un `.zip` (el juego no lo cargaría): no sale.
+    // A file like that is not a `.zip` (the game would not load it): it does not show up.
     fs::write(packs.join(".disabled/c.zip.disabled"), b"zip").unwrap();
 
     let apagados = vista(&[("b", false), ("b.disabled", false)]);
@@ -272,7 +272,7 @@ async fn lo_de_dentro_de_disabled_va_con_su_nombre() {
     env.por_contenido("b.disabled", false).await.unwrap();
     assert_eq!(env.contenido().await, apagados);
 
-    // Borrar desde cada vista quita solo el suyo.
+    // Deleting from each view removes only its own.
     env.core
         .remove_datapack(&env.id, MUNDO, "b.disabled")
         .await
@@ -291,8 +291,8 @@ async fn lo_de_dentro_de_disabled_va_con_su_nombre() {
     assert!(packs.join(".disabled/c.zip.disabled").is_file());
 }
 
-/// Una carpeta `a.zip.disabled/` es otro datapack activo, no una copia
-/// desactivada de `a.zip`: desactivar `a.zip` no choca con ella.
+/// A folder `a.zip.disabled/` is another active datapack, not a disabled copy
+/// of `a.zip`: disabling `a.zip` does not clash with it.
 #[tokio::test]
 async fn una_carpeta_con_sufijo_no_es_copia_de_otro() {
     let env = Env::new().await;
@@ -309,8 +309,9 @@ async fn una_carpeta_con_sufijo_no_es_copia_de_otro() {
     assert!(packs.join("a.zip.disabled/pack.mcmeta").is_file());
 }
 
-/// Choque de nombre: con `a.zip` y `.disabled/a.zip` a la vez gana el activo
-/// (es el que carga el juego) y desactivar falla sin pisar la copia apagada.
+/// Name clash: with `a.zip` and `.disabled/a.zip` at the same time the active one wins
+/// (it is the one the game loads) and disabling fails without overwriting the disabled
+/// copy.
 #[tokio::test]
 async fn con_activo_y_desactivado_a_la_vez_gana_el_activo() {
     let env = Env::new().await;
@@ -324,7 +325,7 @@ async fn con_activo_y_desactivado_a_la_vez_gana_el_activo() {
     assert_eq!(env.mundos().await, activo);
     assert_eq!(env.contenido().await, activo);
 
-    // Activar es no hacer nada; desactivar no puede sin pisar ni duplicar.
+    // Enabling does nothing; disabling cannot, without overwriting or duplicating.
     env.por_mundos("a.zip", true).await.unwrap();
     env.por_contenido("a.zip", true).await.unwrap();
     assert!(env.por_mundos("a.zip", false).await.is_err());
@@ -335,7 +336,7 @@ async fn con_activo_y_desactivado_a_la_vez_gana_el_activo() {
     assert_eq!(env.mundos().await, activo);
     assert_eq!(env.contenido().await, activo);
 
-    // Borrar quita el activo y queda a la vista la copia desactivada.
+    // Deleting removes the active one and the disabled copy stays visible.
     env.core
         .remove_datapack(&env.id, MUNDO, "a.zip")
         .await
@@ -350,11 +351,11 @@ enum Forma {
     Activo,
     /// `.disabled/<n>`.
     Subcarpeta,
-    /// `<n>.disabled`: desactivado si es archivo; si es carpeta, el juego la
-    /// carga y es el datapack activo `<n>.disabled`.
+    /// `<n>.disabled`: disabled if it is a file; if it is a folder, the game loads it
+    /// and it is the active datapack `<n>.disabled`.
     Sufijo,
-    /// `.disabled/<n>.disabled` (solo carpetas: así lo dejaban las versiones
-    /// anteriores al desactivar desde Mundos una carpeta `<n>.disabled`).
+    /// `.disabled/<n>.disabled` (folders only: that is how earlier versions left it when
+    /// disabling a `<n>.disabled` folder from Worlds).
     SubcarpetaSufijo,
 }
 
@@ -371,7 +372,7 @@ enum Op {
         api: Api,
         enabled: bool,
     },
-    /// Cambiar de estado y volver, cada paso con una API.
+    /// Change state and back, each step with an API.
     IdaYVuelta { pack: usize, ida: Api, vuelta: Api },
 }
 
@@ -417,9 +418,9 @@ fn nombre(i: usize, es_carpeta: bool) -> String {
     }
 }
 
-/// Con cualquier secuencia de cambios por cualquiera de las dos APIs, Mundos y
-/// Contenido enseñan los mismos datapacks con el mismo estado, el que se pidió,
-/// y un cambio seguido del contrario deja las dos vistas como estaban.
+/// With any sequence of changes through either of the two APIs, Worlds and
+/// Content show the same datapacks with the same state, the one requested,
+/// and a change followed by its opposite leaves both views as they were.
 #[test]
 fn mundos_y_contenido_ven_lo_mismo_tras_cualquier_cambio() {
     let rt = rt();
@@ -493,8 +494,8 @@ fn mundos_y_contenido_ven_lo_mismo_tras_cualquier_cambio() {
         .unwrap();
 }
 
-/// Las dos formas desactivadas a la vez cuentan como un solo datapack: las
-/// dos vistas enseñan la de `.disabled/` y activarlo saca esa.
+/// The two disabled forms at once count as a single datapack: both
+/// views show the one in `.disabled/` and enabling it removes that one.
 #[tokio::test]
 async fn dos_copias_desactivadas_son_un_solo_datapack() {
     let env = Env::new().await;
@@ -516,8 +517,8 @@ async fn dos_copias_desactivadas_son_un_solo_datapack() {
     assert_eq!(env.mundos().await, activo);
     assert_eq!(env.contenido().await, activo);
 
-    // Una carpeta activa con copia en `.disabled/`: tamaño 0, como cualquier
-    // carpeta en Contenido (no el de la entrada de directorio, que varía por sistema).
+    // An active folder with a copy in `.disabled/`: size 0, like any
+    // folder in Content (not the directory entry's size, which varies by system).
     carpeta(&packs.join("b"));
     carpeta(&packs.join(".disabled/b"));
     let b = env
@@ -531,8 +532,8 @@ async fn dos_copias_desactivadas_son_un_solo_datapack() {
     assert_eq!((b.enabled, b.is_dir, b.size), (true, true, 0));
 }
 
-/// Algo llamado `datapacks/.disabled` que no es una carpeta no tumba ninguna
-/// de las dos listas: Contenido sigue enseñando los mods y los datapacks.
+/// Something named `datapacks/.disabled` that is not a folder does not bring down either
+/// of the two lists: Content keeps showing the mods and the datapacks.
 #[tokio::test]
 async fn un_disabled_que_no_es_carpeta_no_tumba_las_listas() {
     let env = Env::new().await;
@@ -554,7 +555,7 @@ async fn un_disabled_que_no_es_carpeta_no_tumba_las_listas() {
     assert_eq!(env.mundos().await, activo);
 }
 
-/// Lo mismo con una carpeta `.disabled/` sin permiso de lectura.
+/// The same with a `.disabled/` folder without read permission.
 #[cfg(unix)]
 #[tokio::test]
 async fn un_disabled_sin_permiso_no_tumba_las_listas() {
@@ -566,7 +567,7 @@ async fn un_disabled_sin_permiso_no_tumba_las_listas() {
     fs::create_dir_all(&off).unwrap();
     fs::write(off.join("b.zip"), b"zip").unwrap();
     fs::set_permissions(&off, fs::Permissions::from_mode(0o000)).unwrap();
-    // Como root se puede leer igual: no hay nada que probar.
+    // As root it can be read anyway: nothing to test.
     let legible = fs::read_dir(&off).is_ok();
     let contenido = env.content.list(&env.id).await.map(|l| l.len());
     let mundos = env
@@ -581,9 +582,9 @@ async fn un_disabled_sin_permiso_no_tumba_las_listas() {
     }
 }
 
-/// En macOS y Windows `a.zip` y `.disabled/A.zip` son dos datapacks en las
-/// dos listas, pero activar `A.zip` pisaría `a.zip`: las dos vistas fallan
-/// sin tocar nada. En Linux no hay nada que probar.
+/// On macOS and Windows `a.zip` and `.disabled/A.zip` are two datapacks in both
+/// lists, but enabling `A.zip` would overwrite `a.zip`: both views fail
+/// without touching anything. On Linux there is nothing to test.
 #[tokio::test]
 async fn activar_con_otras_mayusculas_falla_en_las_dos_vistas() {
     let env = Env::new().await;

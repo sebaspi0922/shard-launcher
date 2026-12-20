@@ -1,13 +1,13 @@
-//! Shard (UI Slint).
+//! Shard (Slint UI).
 //!
 //!   shard-ui [--data-dir DIR] [--background]
-//!   shard-ui --seed DIR        escribe las instancias de ejemplo y sale
+//!   shard-ui --seed DIR        writes the sample instances and exits
 //!
-//! Renderer: software por defecto. En la RTX 4070 a 144 Hz hace scroll sin
-//! perder frames y pinta una página nueva en ~8 ms, frente a ~50 ms de
-//! femtovg (docs/renderers.md, D9). `SLINT_BACKEND=winit-femtovg` usa
-//! OpenGL. `SHARD_TIMING=1` imprime `SHARD_FIRST_FRAME` (stdout, para
-//! `tools/medir.sh`) y los sellos `SHARD_T` por fase (stderr, `timing.rs`).
+//! Renderer: software by default. On the RTX 4070 at 144 Hz it scrolls without dropping
+//! frames and paints a new page in ~8 ms, against ~50 ms for femtovg (docs/renderers.md,
+//! D9). `SLINT_BACKEND=winit-femtovg` uses OpenGL. `SHARD_TIMING=1` prints
+//! `SHARD_FIRST_FRAME` (stdout, for `tools/medir.sh`) and the `SHARD_T` stamps per phase
+//! (stderr, `timing.rs`).
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -55,10 +55,10 @@ fn parse_args() -> Result<Args, String> {
     Ok(out)
 }
 
-/// Nombre de la ventana para el compositor (app_id en Wayland, WM_CLASS en
-/// X11): el del `.desktop` (`dev.shard.Shard`), para que la ventana tome su
-/// icono y se agrupe con el acceso de la barra de tareas. Sin esto winit no
-/// pone app_id y en X11 la clase es «shard-ui».
+/// Window name for the compositor (app_id on Wayland, WM_CLASS on X11): the one from the
+/// `.desktop` file (`dev.shard.Shard`), so the window gets its icon and groups with the
+/// taskbar launcher. Without this winit sets no app_id and on X11 the class is
+/// "shard-ui".
 fn app_id(
     attrs: slint::winit_030::winit::window::WindowAttributes,
 ) -> slint::winit_030::winit::window::WindowAttributes {
@@ -75,11 +75,11 @@ fn app_id(
     attrs
 }
 
-/// No se pudo crear el bucle de eventos o la ventana. En Linux, los errores
-/// conocidos de winit (sin sesión, faltan bibliotecas) salen con el mensaje
-/// de `libs_linux`; el resto, tal cual. `nucleo` espera a que termine de abrirse
-/// el núcleo (que corre en otro hilo): salir antes podría cortar `reconcile`
-/// entre sumar el tiempo de juego y marcar la partida como cerrada.
+/// The event loop or the window could not be created. On Linux, the known winit errors
+/// (no session, missing libraries) exit with the message from `libs_linux`; the rest, as
+/// they are. `nucleo` waits for the core to finish opening (it runs on another thread):
+/// exiting earlier could cut `reconcile` between adding the play time and marking the game
+/// as closed.
 fn sin_ventana(error: &str, nucleo: impl FnOnce()) -> ! {
     eprintln!("no se pudo iniciar la ventana: {error}");
     nucleo();
@@ -106,7 +106,7 @@ fn main() {
             });
         std::process::exit(code);
     }
-    // Antes de crear hilos: las arenas de malloc que ya existan no se deshacen.
+    // Before creating threads: malloc arenas that already exist are not undone.
     shard_ui::arenas::limitar();
     let started = shard_ui::timing::init();
     tracing_subscriber::fmt()
@@ -148,9 +148,9 @@ fn main() {
         return;
     }
 
-    // Abrir el núcleo es leer unos JSON locales y el backend gráfico tarda
-    // otro tanto en conectar con la sesión: se hacen a la vez, en un hilo del
-    // runtime, y se unen justo antes de necesitar el idioma y los ajustes.
+    // Opening the core means reading a few local JSON files, and the graphics backend takes
+    // about as long to connect to the session: they run at the same time, on a runtime
+    // thread, and are joined right before the language and the settings are needed.
     let data_dir = args.data_dir;
     let mut abrir = rt.spawn(async move {
         let core = Core::open(Options {
@@ -178,8 +178,8 @@ fn main() {
             .backend_name("winit".into())
             .renderer_name("software".into());
     }
-    // Sin sesión gráfica o sin las bibliotecas que winit abre con dlopen:
-    // mensaje con el paquete a instalar en vez del error genérico de winit.
+    // Without a graphical session or without the libraries that winit opens with dlopen:
+    // a message with the package to install instead of the generic winit error.
     #[cfg(target_os = "linux")]
     {
         use shard_ui::libs_linux::{self, Diagnostico};
@@ -205,7 +205,7 @@ fn main() {
     let ui = MainWindow::new()
         .unwrap_or_else(|e| sin_ventana(&e.to_string(), || drop(rt.block_on(&mut abrir))));
     stamp!("ventana");
-    // Con el primer fotograma ya con idioma y ajustes.
+    // With the first frame already having language and settings.
     let (core, settings) = rt.block_on(abrir).expect("abrir el núcleo");
     stamp!("union");
     let (core, open_error) = match core {
@@ -219,7 +219,7 @@ fn main() {
         settings.language.as_deref(),
         i18n::system_locale().as_deref(),
     );
-    // Sin núcleo, el error real (permiso, disco lleno…) va a Inicio y Ajustes.
+    // Without a core, the real error (permission, full disk...) goes to Home and Settings.
     let open_failure = open_error.map(|e| shard_ui::errors::Failure::new(lang, &e));
     let backend = core.map(|core| Backend::new(core, rt.handle().clone()));
     stamp!("ajustes");
@@ -242,7 +242,7 @@ fn main() {
     let ctl = Controller::new(&ui, lang, Box::new(now), actions);
     ctl.set_prefs(ui_prefs.clone());
     backend::install(ctl.clone());
-    // Cuentas y skins (sin núcleo no hay cuentas: listas vacías).
+    // Accounts and skins (without a core there are no accounts: empty lists).
     let (acc_actions, skin_actions): (
         Box<dyn shard_ui::accounts::AccountActions>,
         Box<dyn shard_ui::skins::SkinActions>,
@@ -264,7 +264,7 @@ fn main() {
         Box::new(move || clock.elapsed().as_millis() as u64),
     );
     let _skins = Skins::new(&ui, ctl.clone(), accounts.clone(), skin_actions);
-    // Fase 3: detalle de instancia, pestañas y diálogos de instancias.
+    // Phase 3: instance detail, tabs and instance dialogs.
     let detail_actions: Box<dyn shard_ui::instance::InstanceActions> = match &backend {
         Some(b) => Box::new(shard_ui::instance::CoreInstance(b.clone())),
         None => Box::new(NoCore),
@@ -276,14 +276,14 @@ fn main() {
         None => Box::new(NoCore),
     };
     let _content = shard_ui::inst_content::InstContent::new(&ui, &detail, content_actions);
-    // Contenido de las instancias Bedrock.
+    // Content of Bedrock instances.
     let bedrock_actions: Box<dyn shard_ui::bedrock_content::BedrockActions> = match &backend {
         Some(b) => Box::new(shard_ui::bedrock_content::CoreBedrock(b.clone())),
         None => Box::new(NoCore),
     };
     let _bedrock_content =
         shard_ui::bedrock_content::BedrockContent::new(&ui, &detail, bedrock_actions);
-    // F3 registros y ajustes: la consola recibe las líneas de `pump_events`.
+    // F3 logs and settings: the console receives the lines from `pump_events`.
     let _console = shard_ui::console::Console::new(&ui, &detail);
     let inst_settings_actions: Box<dyn shard_ui::inst_settings::InstSettingsActions> =
         match &backend {
@@ -320,7 +320,7 @@ fn main() {
     };
     let _screenshots =
         shard_ui::screenshots::Screenshots::new(&ui, &detail, shot_actions, Box::new(utc_offset));
-    // F3 crear instancia, cambiar versión y papelera.
+    // F3 create instance, change version and trash.
     let (create_actions, change_actions, trash_actions): (
         Box<dyn shard_ui::create_instance::CreateActions>,
         Box<dyn shard_ui::change_version::ChangeVersionActions>,
@@ -373,7 +373,7 @@ fn main() {
             }
         });
     }
-    // Servidores (la lista y los estados los lleva el controlador).
+    // Servers (the controller keeps the list and the statuses).
     let server_actions: Box<dyn shard_ui::servers::ServerActions> = match &backend {
         Some(b) => Box::new(CoreServers {
             backend: b.clone(),
@@ -394,7 +394,7 @@ fn main() {
     let shell = Shell::new(&ui, settings.close_behavior, backend.clone());
     shell.pause_background(&ctl.appearance);
     stamp!("shell");
-    // Ajustes (sin núcleo, la página muestra el error de carga).
+    // Settings (without a core, the page shows the load error).
     let total_mb = {
         let mut sys = sysinfo::System::new();
         sys.refresh_memory();
@@ -463,8 +463,7 @@ fn main() {
     }
     stamp!("load");
 
-    // Primer arranque: se decide antes de pintar para no mostrar Inicio un
-    // instante (main.dart).
+    // First start: decided before painting so Home is not shown for a moment (main.dart).
     let first_run = match &backend {
         Some(b) if ui_prefs.first_run_done != Some(true) => {
             let has_instances = rt
@@ -497,8 +496,8 @@ fn main() {
     if shard_ui::timing::enabled() {
         stamp_first_frame(&ui, started);
     }
-    // Con el asistente pendiente no se arranca oculta.
-    // Oculta solo con bandeja (como Flutter): si no, no habría forma de volver.
+    // With the wizard pending, it does not start hidden.
+    // Hidden only with a tray (like Flutter): otherwise there would be no way back.
     if shard_ui::window::start_hidden(
         args.background,
         first_run,
@@ -509,8 +508,8 @@ fn main() {
         ui.show().expect("mostrar la ventana");
     }
     stamp!("show");
-    // El cliente HTTP se construye tras el primer fotograma y fuera del hilo
-    // de la UI, así la primera búsqueda o ping no paga sus ~3 ms.
+    // The HTTP client is built after the first frame and off the UI thread, so the first
+    // search or ping does not pay its ~3 ms.
     let _http = backend.as_ref().map(|b| {
         let (http, rt) = (b.core.http().clone(), b.rt.clone());
         let timer = slint::Timer::default();
@@ -533,8 +532,8 @@ fn main() {
     drop(shell);
 }
 
-/// Sin núcleo (carpeta de datos ilegible): la UI muestra el error y los
-/// botones no hacen nada.
+/// Without a core (unreadable data folder): the UI shows the error and the buttons do
+/// nothing.
 struct NoCore;
 
 impl shard_ui::controller::Actions for NoCore {
@@ -636,8 +635,8 @@ impl shard_ui::screenshots::ScreenshotActions for NoCore {
     fn open_path(&self, _: &std::path::Path) {}
 }
 
-// F3 crear instancia, cambiar versión y papelera: sin núcleo no hay
-// versiones ni papelera (listas vacías).
+// F3 create instance, change version and trash: without a core there are no versions
+// and no trash (empty lists).
 impl shard_ui::create_instance::CreateActions for NoCore {
     fn list_versions(&self, snapshots: bool) {
         shard_ui::create_instance::post(move |c| c.versions_loaded(snapshots, Ok(Vec::new())));
@@ -662,7 +661,7 @@ impl shard_ui::trash::TrashActions for NoCore {
     fn purge(&self, _: &[String]) {}
 }
 
-/// Ajustes sin núcleo: la página muestra por qué no se pudo abrir.
+/// Settings without a core: the page shows why it could not be opened.
 struct NoCoreSettings(shard_ui::errors::Failure);
 
 impl shard_ui::settings::SettingsActions for NoCoreSettings {
@@ -725,9 +724,9 @@ impl shard_ui::servers::ServerActions for NoCore {
     }
 }
 
-/// `SHARD_FIRST_FRAME unix_ms=…` tras pintar el primer fotograma (el
-/// renderer por software no tiene notificador: se marca en la primera vuelta
-/// del bucle, cuando ese fotograma ya se pidió).
+/// `SHARD_FIRST_FRAME unix_ms=…` after painting the first frame (the software renderer
+/// has no notifier: it is marked on the first pass of the loop, when that frame has
+/// already been requested).
 fn stamp_first_frame(ui: &MainWindow, started: Instant) {
     let print = move |note: &str| {
         let unix_ms = std::time::SystemTime::now()

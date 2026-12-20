@@ -1,5 +1,4 @@
-//! Alta offline y login de Microsoft: respuestas de intentos viejos y
-//! caducidad del código.
+//! Offline sign-up and Microsoft login: responses of old attempts and code expiry.
 
 use proptest::prelude::*;
 use shard_ui::AccountsState;
@@ -8,17 +7,17 @@ use slint::ComponentHandle;
 
 use crate::comun::{self, App, Req};
 
-// --- Alta offline: un envío viejo no toca el diálogo nuevo -----------------
+// --- Offline sign-up: an old submit does not touch the new dialog ----------
 
 #[derive(Debug, Clone)]
 enum OfflineOp {
-    /// Abre el diálogo (limpio).
+    /// Opens the dialog (clean).
     Open,
-    /// Pulsa «Añadir» con un nombre válido.
+    /// Presses «Añadir» with a valid name.
     Submit,
-    /// Cierra el diálogo con el envío en vuelo.
+    /// Closes the dialog with the submit in flight.
     Close,
-    /// Contesta el envío `i` (módulo los pendientes); `true` = alta correcta.
+    /// Answers submit `i` (modulo the pending ones); `true` = sign-up ok.
     Deliver(u8, bool),
 }
 
@@ -31,15 +30,15 @@ fn offline_op() -> impl Strategy<Value = OfflineOp> {
     ]
 }
 
-/// Para toda mezcla de aperturas, envíos, cierres y respuestas (en cualquier
-/// orden), el diálogo solo reacciona a la respuesta del último envío y solo
-/// si sigue abierto; la lista de cuentas se relee siempre que se guardó una.
+/// For any mix of openings, submits, closings and responses (in any order), the dialog only
+/// reacts to the response of the last submit and only if it is still open; the account list
+/// is always read again when one was saved.
 pub fn alta_offline_viejas() {
     comun::run(48, prop::collection::vec(offline_op(), 1..30), |ops| {
         let a = comun::app(&["a1"]);
         a.rec.take();
         let st = a.ui.global::<AccountsState>();
-        // Modelo: lo que debería verse y qué envío es el vigente.
+        // Model: what should be seen and which submit is the current one.
         let (mut open, mut busy, mut error, mut current) = (false, false, false, None::<u64>);
         let mut pending: Vec<u64> = Vec::new();
         for op in ops {
@@ -114,12 +113,12 @@ enum LoginOp {
     Start,
     Retry,
     Cancel,
-    /// Llega el código: intento (0 vigente, 1 anterior, 2 inexistente) y segundos de vida.
+    /// The code arrives: attempt (0 current, 1 previous, 2 nonexistent) and seconds of life.
     Code(u8, u8),
     /// Pasan segundos.
     Tick(u8),
     Done(u8),
-    /// Falla: intento y motivo (0 red, 1 cancelado, 2 caducado).
+    /// Fails: attempt and reason (0 network, 1 cancelled, 2 expired).
     Failed(u8, u8),
 }
 
@@ -164,23 +163,22 @@ fn model_kind(s: &Shown) -> &'static str {
     }
 }
 
-/// Para toda mezcla de pasos del login, con el reloj adelantándose entre
-/// medias: caducar el código solo cambia lo que se ve (nunca llama a
-/// `cancel_login`: el núcleo puede estar terminando con Xbox), un login
-/// terminado del intento vigente se acepta también caducado y deja la cuenta
-/// guardada, y las respuestas de otros intentos no cambian nada. El intento
-/// vigente es el que la UI manda en `begin_login`; tras cancelar no hay
-/// ninguno, así que cualquier respuesta (también la del último intento) es vieja.
+/// For any mix of login steps, with the clock advancing in between: the code expiring only
+/// changes what is seen (it never calls `cancel_login`: the core may be finishing with
+/// Xbox), a finished login of the current attempt is accepted even if expired and leaves
+/// the account saved, and responses of other attempts change nothing. The current attempt
+/// is the one the UI sends in `begin_login`; after cancelling there is none, so any
+/// response (also the one for the last attempt) is old.
 pub fn login_caducar_no_aborta() {
     comun::run(32, prop::collection::vec(login_op(), 1..40), |ops| {
         let a: App = comun::app(&["a1"]);
         a.rec.take();
         let (mut now, mut shown) = (0u64, Shown::Closed);
-        // Último intento que la UI mandó con `begin_login` (hasta el primer
-        // alta no hay ninguno que contestar) y si sigue vigente (no se canceló).
+        // Last attempt the UI sent with `begin_login` (until the first sign-up there is none to
+        // answer) and whether it is still current (it was not cancelled).
         let (mut last, mut live) = (None::<u64>, false);
-        // Intento al que contesta la respuesta `sel`: 0 el último conocido,
-        // 1 uno anterior, otro inexistente. Solo el primero puede ser el vigente.
+        // Attempt that response `sel` answers: 0 the last known, 1 an earlier one, other
+        // nonexistent. Only the first can be the current one.
         let pick = |last: u64, sel: u8| match sel {
             0 => last,
             1 if last > 0 => last - 1,
@@ -222,7 +220,7 @@ pub fn login_caducar_no_aborta() {
                     live = false;
                     shown = Shown::Closed;
                 }
-                // Sin intento conocido no hay a quién contestar.
+                // With no known attempt there is nobody to answer.
                 LoginOp::Code(..) | LoginOp::Done(_) | LoginOp::Failed(..) if last.is_none() => {
                     continue;
                 }
@@ -244,7 +242,7 @@ pub fn login_caducar_no_aborta() {
                 LoginOp::Tick(secs) => {
                     now += secs as u64 * 1000;
                     a.clock.set(now);
-                    // Solo corre el temporizador del código (el único activo).
+                    // Only the code timer runs (the only active one).
                     if matches!(shown, Shown::Code { .. }) {
                         i_slint_backend_testing::testing_backend::mock_elapsed_time(
                             secs as u64 * 1000,

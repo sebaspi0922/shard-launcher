@@ -1,5 +1,5 @@
-//! Skins: lecturas del perfil, resultados de aplicar skin o capa, texturas y
-//! huella del visor, con las respuestas llegando en cualquier orden.
+//! Skins: profile reads, results of applying a skin or cape, textures and the viewer's
+//! fingerprint, with the responses arriving in any order.
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -31,25 +31,24 @@ fn profile(tag: &str) -> Profile {
     }
 }
 
-// --- Respuestas viejas no pisan al perfil, a «ocupado» ni a otra cuenta ------
+// --- Old responses do not overwrite the profile, "busy" or another account ------
 
 #[derive(Debug, Clone)]
 enum Op {
-    /// Cambia la cuenta activa (módulo las cuentas).
+    /// Changes the active account (modulo the accounts).
     Switch(u8),
     Retry,
     Apply,
     Reset,
-    /// Elige capa: 0 = sin capa, 1 y 2 las del perfil.
+    /// Picks a cape: 0 = no cape, 1 and 2 those of the profile.
     Cape(u8),
-    /// Contesta una petición en vuelo (módulo las que hay); `true` = bien.
+    /// Answers a request in flight (modulo how many there are); `true` = ok.
     Deliver(u8, bool),
-    /// Contesta la última escritura pedida (la lectura que sigue en vuelo
-    /// llega después); `true` = bien.
+    /// Answers the last write requested (the read still in flight arrives later); `true` = ok.
     Write(bool),
 }
 
-/// Por rondas (unas acciones y después respuestas): así llegan tarde.
+/// By rounds (some actions and then responses): this way they arrive late.
 fn ops() -> impl Strategy<Value = Vec<Op>> {
     let actions = prop_oneof![
         2 => (0..3u8).prop_map(Op::Switch),
@@ -80,7 +79,7 @@ enum Pending {
         account: String,
         seq: u64,
     },
-    /// Aplicar o restablecer (`cape == false`) o poner capa, de una visita a la cuenta.
+    /// Apply or reset (`cape == false`) or set a cape, from one visit to the account.
     Write {
         account: String,
         turn: u64,
@@ -90,12 +89,11 @@ enum Pending {
     },
 }
 
-/// Para toda mezcla de acciones y respuestas en cualquier orden:
-/// - lo mostrado es el resultado de la última lectura pedida (si no la
-///   adelantó un resultado de aplicar o de capa que llegó después de pedirla);
-/// - una respuesta de otra cuenta no cambia nada;
-/// - «ocupado» solo está encendido mientras la cuenta activa tiene su
-///   operación en vuelo.
+/// For any mix of actions and responses in any order:
+/// - what is shown is the result of the last read requested (unless a result of applying or
+///   of a cape that arrived after it was requested got ahead of it);
+/// - a response from another account changes nothing;
+/// - "busy" is only on while the active account has its operation in flight.
 pub fn respuestas_viejas() {
     let ids = ["a1", "a2", "a3"];
     let caso = |ops: Vec<Op>| -> Result<(), TestCaseError> {
@@ -107,7 +105,7 @@ pub fn respuestas_viejas() {
         let mut issued: HashMap<u64, u64> = HashMap::new();
         let mut pending: Vec<Pending> = Vec::new();
         let mut tags = 0u64;
-        // Lo pedido al abrir (la lista y el perfil de la primera cuenta).
+        // What was requested on opening (the list and the first account's profile).
         let mut drain = |a: &comun::App,
                          clock: u64,
                          visit: u64,
@@ -249,8 +247,9 @@ pub fn respuestas_viejas() {
                             } else {
                                 a.skins.changed(&account, turn, reset, result);
                             }
-                            // Solo vale el de la visita actual a la cuenta: el de una
-                            // visita anterior no apaga «ocupado» ni pisa el perfil (#235).
+                            // Only the one from the current visit to the account is valid: the one
+                            // from an earlier visit neither turns off "busy" nor overwrites the
+                            // profile (#235).
                             if account == ids[active] && v == visit {
                                 if cape {
                                     cape_busy = false;
@@ -304,10 +303,10 @@ pub fn respuestas_viejas() {
         }
         Ok(())
     };
-    // B007: la escritura de la cuenta anterior llega después de cambiar de
-    // cuenta y de que la nueva pida la suya; antes apagaba «ocupado». Hacen
-    // falta 4 rondas en un orden concreto y el generador casi nunca lo junta,
-    // así que este caso va fijo antes de los aleatorios.
+    // B007: the previous account's write arrives after switching accounts and after the new one
+    // requests its own; before, it turned off "busy". It takes 4 rounds in a specific order and
+    // the generator almost never puts that together, so this case is fixed, before the random
+    // ones.
     let b007 = vec![
         Op::Deliver(0, true),
         Op::Apply,
@@ -317,8 +316,8 @@ pub fn respuestas_viejas() {
         Op::Deliver(0, true),
         Op::Retry,
     ];
-    // #235: A → B → A con una escritura en vuelo de la primera visita y otra
-    // de la segunda; la primera llega después.
+    // #235: A → B → A with a write in flight from the first visit and another from the
+    // second; the first one arrives later.
     let visita_vieja = |escribir: Op| {
         vec![
             Op::Deliver(0, true),
@@ -338,13 +337,13 @@ pub fn respuestas_viejas() {
     comun::run(300, ops(), caso);
 }
 
-// --- Una textura que falló se vuelve a pedir ---------------------------------
+// --- A texture that failed is requested again -------------------------------
 
 #[derive(Debug, Clone)]
 enum TexOp {
-    /// Llega un perfil con esa skin y esas capas (índices en el conjunto de URL).
+    /// A profile arrives with that skin and those capes (indices into the URL set).
     Profile(u8, u8),
-    /// Llega (`true`) o falla la textura en vuelo `i`.
+    /// The texture in flight `i` arrives (`true`) or fails.
     Deliver(u8, bool),
 }
 
@@ -362,9 +361,9 @@ enum Tex {
     Missing,
 }
 
-/// Para toda secuencia de perfiles y texturas que llegan o fallan: cada perfil
-/// pide exactamente las texturas que no están listas ni en camino (las que
-/// fallaron se vuelven a pedir), una sola vez cada una.
+/// For any sequence of profiles and textures that arrive or fail: each profile requests
+/// exactly the textures that are neither ready nor on their way (the ones that failed are
+/// requested again), once each.
 pub fn texturas_que_fallaron() {
     comun::run(64, prop::collection::vec(tex_op(), 1..40), |ops| {
         let a = comun::app(&["a1"]);
@@ -375,7 +374,7 @@ pub fn texturas_que_fallaron() {
             match op {
                 TexOp::Profile(skin, mask) => {
                     let skin = skin as usize;
-                    // Capas con URL distintas entre sí y de la skin.
+                    // Capes with URLs different from each other and from the skin's.
                     let capes: Vec<usize> = (0..6)
                         .filter(|i| *i != skin && mask & (1 << i) != 0)
                         .take(3)
@@ -452,16 +451,16 @@ fn solid(v: u32, w: u32, h: u32) -> SkinTexture {
     }
 }
 
-// --- La huella del visor cambia con lo que se pinta ---------------------------
+// --- The viewer's fingerprint changes with what is painted ----------------------
 
 #[derive(Debug, Clone)]
 enum ViewOp {
-    /// Llega otra textura para la skin.
+    /// Another texture arrives for the skin.
     Skin(u8),
-    /// Llega otra textura para la capa 1 o la 2.
+    /// Another texture arrives for cape 1 or 2.
     Cape(bool, u8),
     Slim(bool),
-    /// Una operación pone la capa 0 (ninguna), 1 o 2.
+    /// An operation sets cape 0 (none), 1 or 2.
     ActiveCape(u8),
     /// PNG elegido de un archivo y su textura.
     Preview(u8),
@@ -488,10 +487,10 @@ fn fingerprint(t: &SkinTexture) -> u64 {
     h.finish()
 }
 
-/// Para toda secuencia de cambios en lo que pinta el visor (textura de la skin
-/// o de la capa, capa puesta, modelo, vista previa de un PNG o sustituida por
-/// la URL), la «revisión» que ve Slint cambia siempre que cambia la imagen
-/// que habría que pintar: si no, el visor se queda con la imagen vieja.
+/// For any sequence of changes in what the viewer paints (skin or cape texture, cape set,
+/// model, preview of a PNG or replaced by the URL), the "revision" Slint sees always changes
+/// when the image that would have to be painted changes: otherwise, the viewer keeps the old
+/// image.
 pub fn huella_del_visor() {
     comun::run(48, prop::collection::vec(view_op(), 1..40), |ops| {
         let a = comun::app(&["a1"]);

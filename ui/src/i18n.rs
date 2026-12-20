@@ -1,14 +1,14 @@
-//! Idioma de la UI. Los textos de Slint van con `@tr` y catálogos generados
-//! desde los ARB (build.rs); aquí solo se elige el idioma y se leen las pocas
-//! cadenas que hace falta tener en Rust (búsqueda, errores).
+//! UI language. Slint's texts go with `@tr` and catalogs generated from the ARBs
+//! (build.rs); here the language is only chosen and the few strings that are needed in
+//! Rust are read (search, errors).
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-/// Idiomas con traducción. El primero es el de reserva (como `app.dart`).
+/// Languages with a translation. The first is the fallback (like `app.dart`).
 pub const LANGS: [&str; 2] = ["es", "en"];
 
-/// `es` o `en` a partir del ajuste del núcleo o del idioma del sistema.
+/// `es` or `en` from the core's setting or the system language.
 pub fn resolve(setting: Option<&str>, system: Option<&str>) -> &'static str {
     let pick = |s: &str| {
         let code = s
@@ -24,15 +24,15 @@ pub fn resolve(setting: Option<&str>, system: Option<&str>) -> &'static str {
         .unwrap_or(LANGS[0])
 }
 
-/// Idioma del sistema según las variables POSIX (en Windows/macOS, `LANG`
-/// suele no estar: queda el de reserva hasta la fase de plataforma).
+/// System language according to the POSIX variables (on Windows/macOS, `LANG` is usually
+/// not set: the fallback stays until the platform phase).
 pub fn system_locale() -> Option<String> {
     ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
         .find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()))
 }
 
-/// Cambia el idioma de todos los `@tr` de la UI.
+/// Changes the language of all the UI's `@tr`.
 pub fn select(lang: &str) {
     if let Err(e) = slint::select_bundled_translation(lang) {
         tracing::warn!(lang, error = %e, "no se pudo elegir el idioma");
@@ -54,7 +54,7 @@ fn table(lang: &str) -> &'static HashMap<String, String> {
     })
 }
 
-/// Texto simple (sin argumentos ni plurales) de una clave del ARB.
+/// Simple text (no arguments or plurals) of an ARB key.
 pub fn text(lang: &str, key: &str) -> String {
     table(lang)
         .get(key)
@@ -62,7 +62,7 @@ pub fn text(lang: &str, key: &str) -> String {
         .unwrap_or_else(|| key.to_owned())
 }
 
-/// Separador decimal del idioma (`NumberFormat` de intl).
+/// Decimal separator of the language (intl's `NumberFormat`).
 pub fn decimal(lang: &str) -> &'static str {
     if lang == "es" { "," } else { "." }
 }
@@ -75,8 +75,8 @@ pub const MONTHS_EN: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
-/// (año, mes 1–12, día) del día `days` contado desde 1970-01-01 (algoritmo
-/// `civil_from_days` de H. Hinnant).
+/// (year, month 1-12, day) of day `days` counted from 1970-01-01 (H. Hinnant's
+/// `civil_from_days` algorithm).
 pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -89,8 +89,8 @@ pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
-/// `formatBytes`: «512 B», «12 KB», «2,8 MB», «1,5 GB» (un decimal como
-/// mucho, con el separador del idioma).
+/// `formatBytes`: «512 B», «12 KB», «2,8 MB», «1,5 GB» (one decimal at most, with the
+/// language's separator).
 pub fn format_bytes(lang: &str, bytes: u64) -> String {
     let b = bytes as f64;
     let one = |v: f64| {
@@ -131,14 +131,14 @@ mod tests {
         assert_eq!(format_bytes("en", 1_200_000), "1.1 MB");
         assert_eq!(format_bytes("es", 2_900_000), "2,8 MB");
         assert_eq!(format_bytes("en", 2_900_000), "2.8 MB");
-        // '0.#': sin decimal si es redondo.
+        // '0.#': no decimal if it is round.
         assert_eq!(format_bytes("es", 1_080_000), "1 MB");
         assert_eq!(format_bytes("es", 2 * MB), "2 MB");
         assert_eq!(format_bytes("es", 1240 * MB), "1,2 GB");
         assert_eq!(format_bytes("en", 1240 * MB), "1.2 GB");
         assert_eq!(format_bytes("es", 3 * GB / 2), "1,5 GB");
         assert_eq!(format_bytes("es", GB), "1 GB");
-        // Límites: el redondeo no cambia de unidad.
+        // Limits: rounding does not change the unit.
         assert_eq!(format_bytes("es", 1023), "1023 B");
         assert_eq!(format_bytes("es", 1024), "1 KB");
         assert_eq!(format_bytes("es", MB - 1), "1024 KB");
@@ -165,8 +165,8 @@ mod tests {
         assert_eq!(resolve(None, None), "es");
     }
 
-    /// `(archivo:línea, clave)` de cada `@tr("…")` de los .slint (las de
-    /// plural aparecen dos veces con la misma clave).
+    /// `(file:line, key)` of each `@tr("…")` in the .slint files (plural ones appear twice with
+    /// the same key).
     fn tr_keys() -> Vec<(String, String)> {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut files = Vec::new();
@@ -189,8 +189,8 @@ mod tests {
         out
     }
 
-    /// Por qué `key`, usada en `at`, no vale en `lang` (si no vale).
-    /// `<clave>.zero` es el caso `=0` de un plural.
+    /// Why `key`, used at `at`, is not valid in `lang` (if it is not valid).
+    /// `<key>.zero` is the `=0` case of a plural.
     fn falta(lang: &str, at: &str, key: &str) -> Option<String> {
         let base = key.strip_suffix(".zero").unwrap_or(key);
         match table(lang).get(base) {
@@ -225,9 +225,9 @@ mod tests {
         assert_eq!(text("en", "loaderCustom"), "Custom");
     }
 
-    // --- Coherencia de los ARB y de quien los usa ---------------------------
-    // Si falta una clave, la app no cae al español: enseña la clave. Por eso
-    // los fallos de abajo dicen archivo:línea y clave.
+    // --- Consistency of the ARBs and of what uses them ---------------------------
+    // If a key is missing, the app does not fall back to Spanish: it shows the key. That is
+    // why the failures below give file:line and key.
 
     fn arb_src(lang: &str) -> &'static str {
         match lang {
@@ -240,7 +240,7 @@ mod tests {
         crate::arb::parse_arb(arb_src(lang)).unwrap_or_else(|e| panic!("app_{lang}.arb: {e}"))
     }
 
-    /// `ui/i18n/app_<lang>.arb:<línea>` de una clave.
+    /// `ui/i18n/app_<lang>.arb:<line>` of a key.
     fn donde(lang: &str, key: &str) -> String {
         let pat = format!("\"{key}\":");
         let line = arb_src(lang)
@@ -250,7 +250,7 @@ mod tests {
         format!("ui/i18n/app_{lang}.arb:{line}")
     }
 
-    /// Falla con todos los problemas a la vez, uno por línea.
+    /// Fails with all the problems at once, one per line.
     fn sin_errores(what: &str, errs: Vec<String>) {
         assert!(
             errs.is_empty(),
@@ -288,7 +288,7 @@ mod tests {
         let en: HashMap<_, _> = arb("en").into_iter().collect();
         let mut errs = Vec::new();
         for (key, es) in arb("es") {
-            let Some(en) = en.get(&key) else { continue }; // lo cuenta el test de claves
+            let Some(en) = en.get(&key) else { continue }; // the key test counts it
             match (crate::arb::firma(&es), crate::arb::firma(en)) {
                 (Ok(a), Ok(b)) if a == b => {}
                 (Ok(a), Ok(b)) => errs.push(format!(
@@ -303,7 +303,7 @@ mod tests {
         sin_errores("argumentos o plurales distintos", errs);
     }
 
-    /// Claves con el mismo texto en es y en a propósito.
+    /// Keys with the same text in es and en on purpose.
     const IGUALES_EN_ES: &[&str] = &[
         // Marcas y nombres propios.
         "accountMicrosoft",
@@ -321,7 +321,7 @@ mod tests {
         "bedrockFilterPacks",
         "doctorTitle",
         "firstRunFeatureDoctor",
-        // Términos de Minecraft que en español se usan tal cual.
+        // Minecraft terms that are used as is in Spanish.
         "navSkins",
         "skinsTitle",
         "kindMod",
@@ -344,14 +344,14 @@ mod tests {
         "accountOffline",
         "logLevelInfo",
         "appearanceAccentAuto",
-        // Palabras iguales en los dos idiomas.
+        // Words that are the same in both languages.
         "isGeneral",
         "settingsGeneral",
         "isMemoryGlobal",
         "diffNormal",
         "modpackFromUrl",
         "skinsFromUrl",
-        // Solo números y unidades.
+        // Only numbers and units.
         "playtimeHours",
         "playtimeMinutes",
         "playtimeHoursMinutes",
@@ -373,7 +373,7 @@ mod tests {
         sin_errores("textos de en copiados de es", errs);
     }
 
-    /// Archivos `.rs` de `ui/src` sin los datos de ejemplo.
+    /// `.rs` files in `ui/src` without the sample data.
     fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for e in std::fs::read_dir(dir).unwrap() {
             let p = e.unwrap().path();
@@ -388,8 +388,8 @@ mod tests {
         }
     }
 
-    /// Llamada que recibe el literal: nombre de la función del `(` sin cerrar
-    /// más cercano antes de él (`text` en `i18n::text(&s.lang(), "copied")`).
+    /// Call that receives the literal: name of the function of the nearest unclosed `(`
+    /// before it (`text` in `i18n::text(&s.lang(), "copied")`).
     fn callee(before: &str) -> &str {
         let mut depth = 0;
         for (i, c) in before.char_indices().rev() {
@@ -409,9 +409,9 @@ mod tests {
         ""
     }
 
-    /// Literales con forma de clave del ARB en código Rust: `(línea, clave)`.
-    /// Cuenta todo `"camelCase"` (con `.zero` opcional) y las claves de una
-    /// palabra (`"copied"`) cuando van a `text`, `t`, `message` o `toast`.
+    /// Literals shaped like an ARB key in Rust code: `(line, key)`. It counts every
+    /// `"camelCase"` (with optional `.zero`) and single-word keys (`"copied"`) when they go to
+    /// `text`, `t`, `message` or `toast`.
     fn rust_keys(src: &str) -> Vec<(usize, String)> {
         let is_camel = |k: &str| {
             let k = k.strip_suffix(".zero").unwrap_or(k);
@@ -420,8 +420,8 @@ mod tests {
                 && k.chars().any(|c| c.is_ascii_uppercase())
         };
         let mut out = Vec::new();
-        // El módulo de tests (siempre al final del archivo) usa claves de
-        // mentira. Sin `\r`: en Windows git puede dejar los .rs con CRLF.
+        // The test module (always at the end of the file) uses made-up keys. Without `\r`: on
+        // Windows git may leave the .rs files with CRLF.
         let src = src.replace("\r\n", "\n");
         let code = src.split("#[cfg(test)]\nmod tests").next().unwrap();
         for (n, line) in code.lines().enumerate() {
@@ -443,7 +443,7 @@ mod tests {
                 {
                     out.push((n + 1, lit.to_owned()));
                 }
-                // Si no era un literal de una palabra, este `"` cerraba otro.
+                // If it was not a single-word literal, this `"` closed another one.
                 rest = if word { &after[j + 1..] } else { after };
             }
         }
@@ -452,9 +452,9 @@ mod tests {
 
     #[test]
     fn toda_clave_de_rust_existe_en_los_dos_arb() {
-        // Literales con forma de clave que no lo son.
+        // Literals shaped like a key that are not.
         const NO_SON_CLAVES: [&str; 5] = [
-            // Paquetes del sistema en el aviso de bibliotecas (libs_linux.rs).
+            // System packages in the libraries notice (libs_linux.rs).
             "libX11",
             "libXcursor",
             "libXcursor1",
@@ -511,12 +511,12 @@ mod tests {
         );
     }
 
-    // --- Argumentos que pasa Rust a cada texto -----------------------------------
+    // --- Arguments Rust passes to each text -----------------------------------
 
-    /// Nombres que el código pasa a la clave que acaba en `after` (justo tras
-    /// su literal): `("nombre", …)` de `fill(…, &[…])` y `.replace("{nombre}", …)`.
-    /// Sigue la cadena (`text(…).replace(…)`) y el `fill(…)` que la envuelve; se
-    /// para en `;` o en la clave siguiente.
+    /// Names the code passes to the key that ends at `after` (right after its literal):
+    /// `("name", …)` of `fill(…, &[…])` and `.replace("{nombre}", …)`. It follows the chain
+    /// (`text(…).replace(…)`) and the `fill(…)` that wraps it; it stops at `;` or at the next
+    /// key.
     fn args_pasados(after: &str) -> Vec<String> {
         let mut end = after.len();
         let (mut depth, mut chars) = (0i32, after.char_indices().peekable());
@@ -524,7 +524,7 @@ mod tests {
             match c {
                 ';' => end = i,
                 '"' => {
-                    // Un literal: si es otra clave, aquí acaba el trozo.
+                    // A literal: if it is another key, the piece ends here.
                     let lit: String = chars
                         .by_ref()
                         .map(|(_, c)| c)
@@ -553,8 +553,8 @@ mod tests {
         }
         let span = &after[..end];
         let mut out = Vec::new();
-        // Las tuplas `("nombre", …)` cuentan solo dentro de `&[…]`: antes de
-        // eso son las del `match` de al lado.
+        // The tuples `("name", …)` count only inside `&[…]`: before that they are those of the
+        // `match` next to it.
         let lista = span.find("&[").unwrap_or(span.len());
         for (i, _) in span.match_indices("(\"").filter(|(i, _)| *i > lista) {
             let rest = &span[i + 2..];
@@ -585,7 +585,7 @@ mod tests {
             ["a", "b"]
         );
         assert_eq!(args_pasados("), &[(\"n\", &v)]), other: 1,"), ["n"]);
-        // Las tuplas de un `match` de al lado no son argumentos.
+        // The tuples of a `match` next to it are not arguments.
         assert_eq!(
             args_pasados(",\n(\"network\", \"dns\") => \"errNetDns\","),
             Vec::<String>::new()
@@ -596,8 +596,8 @@ mod tests {
         );
     }
 
-    /// Argumentos que `src` pasa a un texto y que ese texto no tiene, en
-    /// `(líneas con argumentos, errores)`.
+    /// Arguments that `src` passes to a text and that the text does not have, in `(lines with
+    /// arguments, errors)`.
     fn argumentos_de_mas(
         src: &str,
         shown: &str,
@@ -613,7 +613,7 @@ mod tests {
                 continue;
             }
             for (i, _) in line.match_indices('"') {
-                // Solo si este `"` abre el literal (y no lo cierra).
+                // Only if this `"` opens the literal (and does not close it).
                 if line[..i].matches('"').count() % 2 == 1 {
                     continue;
                 }
@@ -629,7 +629,7 @@ mod tests {
                 let args = args_pasados(&after[j + 1..]);
                 con_args += args.len().min(1);
                 for (lang, t) in tablas {
-                    let Some(msg) = t.get(key) else { continue }; // lo cuenta otro test
+                    let Some(msg) = t.get(key) else { continue }; // another test counts it
                     let f = crate::arb::firma(msg).unwrap();
                     let conoce = |a: &String| {
                         f.args.contains(a)
@@ -655,7 +655,7 @@ mod tests {
 
     #[test]
     fn argumentos_de_mas_encuentra_un_marcador_que_no_existe() {
-        // `createDone` lleva `{name}`; con `{nombre}` la pantalla enseñaría «{name}».
+        // `createDone` carries `{name}`; with `{nombre}` the screen would show «{name}».
         let mal = "x.toast(&fill(i18n::text(l, \"createDone\"), &[(\"nombre\", &n)]));\n";
         let bien = "x.toast(&fill(i18n::text(l, \"createDone\"), &[(\"name\", &n)]));\n";
         let (usos, errs) = argumentos_de_mas(mal, "mal.rs", &tablas());
@@ -669,8 +669,8 @@ mod tests {
         assert_eq!(argumentos_de_mas(bien, "bien.rs", &tablas()), (1, vec![]));
     }
 
-    /// Todo argumento que Rust pasa a un texto existe como marcador en ese
-    /// texto, en los dos idiomas: si no, la pantalla enseñaría «{name}» tal cual.
+    /// Every argument that Rust passes to a text exists as a placeholder in that text, in both
+    /// languages: otherwise the screen would show «{name}» as is.
     #[test]
     fn rust_pasa_solo_los_argumentos_que_tiene_cada_texto() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -696,33 +696,33 @@ mod tests {
         sin_errores("argumentos que el texto no tiene", errs);
     }
 
-    // --- Texto en duro en los .slint ------------------------------------------
+    // --- Hard-coded text in the .slint files ------------------------------------------
 
-    /// Literales con letras que se dejan en los .slint a propósito.
+    /// Literals with letters that are left in the .slint files on purpose.
     const SLINT_EN_DURO_OK: &[&str] = &[
         // Marcas y nombres propios.
         "Shard",
         "Modrinth",
         "CurseForge",
         "Marketplace",
-        // Cada idioma se nombra en su propia lengua (selector de primera ejecución).
+        // Each language is named in its own tongue (first-run selector).
         "Español",
         "España · Latinoamérica",
         "English",
         "United Kingdom · United States",
-        // Términos técnicos y ejemplos de campos.
+        // Technical terms and examples of fields.
         "URL",
         "Java ",
         "-XX:+UseG1GC",
         "play.example.net:25565",
         "https://cdn.modrinth.com/…/pack.mrpack",
         "https://…/skin.png",
-        // Nombre de la build de Horizon (la versión fija es un pendiente aparte).
+        // Name of the Horizon build (the fixed version is a separate pending item).
         "Horizon · Minecraft 26.3",
     ];
 
-    /// ¿Es una propiedad que acaba en texto visible o leído por el lector de
-    /// pantalla? Las que traducen en algún .slint se suman en `slint_tr_props`.
+    /// Is it a property that ends up as visible text or text read by the screen reader? Those
+    /// that translate in some .slint file are added in `slint_tr_props`.
     fn visible_prop(name: &str) -> bool {
         const PROPS: [&str; 18] = [
             "text",
@@ -765,7 +765,7 @@ mod tests {
         Punct(char),
     }
 
-    /// Tokens de un .slint con su línea (sin comentarios `//`).
+    /// Tokens of a .slint file with their line (without `//` comments).
     fn slint_tokens(src: &str) -> Vec<(usize, Tok)> {
         let mut out = Vec::new();
         let mut it = src.chars().peekable();
@@ -814,7 +814,7 @@ mod tests {
         out
     }
 
-    /// ¿Tiene letras un literal de Slint, sin contar `\u{…}` (iconos)?
+    /// Does a Slint literal have letters, not counting `\u{…}` (icons)?
     fn has_letters(lit: &str) -> bool {
         let mut rest = lit;
         let mut plain = String::new();
@@ -826,11 +826,11 @@ mod tests {
         plain.chars().any(char::is_alphabetic)
     }
 
-    /// Enlaces `prop: expr` de un .slint: `(índice, propiedad, fin de la
-    /// expresión, ¿campo de un struct literal?)`.
+    /// `prop: expr` bindings of a .slint file: `(index, property, end of the expression, field
+    /// of a struct literal?)`.
     fn slint_bindings(toks: &[(usize, Tok)]) -> Vec<(usize, &str, usize, bool)> {
         use Tok::*;
-        // Pila de aperturas: `{` de struct literal si viene tras `[`, `(` o `,`.
+        // Stack of openings: `{` of a struct literal if it comes after `[`, `(` or `,`.
         let (mut stack, mut in_struct) = (Vec::new(), vec![false; toks.len()]);
         for i in 0..toks.len() {
             in_struct[i] = stack.last() == Some(&true);
@@ -848,8 +848,8 @@ mod tests {
             else {
                 continue;
             };
-            // `x := Elem` no es un enlace, ni `c ? a : b` (tras `?`, `(`, `!`…)
-            // ni `if n > 0: Elem`; `>` solo vale si cierra `property <tipo>`.
+            // `x := Elem` is not a binding, nor is `c ? a : b` (after `?`, `(`, `!`...) nor `if n >
+            // 0: Elem`; `>` only counts if it closes `property <type>`.
             let start = i == 0
                 || matches!(toks[i - 1].1, Punct(';' | '{' | '}' | ','))
                 || (toks[i - 1].1 == Punct('>')
@@ -862,7 +862,7 @@ mod tests {
             {
                 continue;
             }
-            // La expresión acaba en `;` o `,` de su nivel, o al cerrar el bloque.
+            // The expression ends at `;` or `,` of its level, or when the block closes.
             let (mut depth, mut end) = (0, toks.len());
             for (j, (_, tok)) in toks.iter().enumerate().skip(i + 2) {
                 match tok {
@@ -880,9 +880,9 @@ mod tests {
         out
     }
 
-    /// Propiedades que reciben `@tr(` en algún enlace: si una traduce, pinta
-    /// texto, aunque no esté en `visible_prop` (`primary`, `eyebrow`…). No
-    /// cuenta el `@tr` dentro de `[…]` o `{…}` (`items: [{ label: @tr(…) }]`).
+    /// Properties that receive `@tr(` in some binding: if one translates, it paints text, even
+    /// if it is not in `visible_prop` (`primary`, `eyebrow`...). It does not count the `@tr`
+    /// inside `[…]` or `{…}` (`items: [{ label: @tr(…) }]`).
     fn slint_tr_props(src: &str) -> std::collections::HashSet<String> {
         use Tok::*;
         let toks = slint_tokens(src);
@@ -906,10 +906,10 @@ mod tests {
             .collect()
     }
 
-    /// Literales con letras en propiedades de texto visible (las de
-    /// `visible_prop` y las de `tr_props`) y fuera del msgid de `@tr`:
-    /// `(línea, propiedad, literal)`. De `tr_props` no se miran los campos de
-    /// struct literal (`{ value: "mod", label: … }`: `value` es un id).
+    /// Literals with letters in visible-text properties (those of `visible_prop` and those of
+    /// `tr_props`) and outside the `@tr` msgid: `(line, property, literal)`. For `tr_props`,
+    /// the fields of a struct literal are not examined (`{ value: "mod", label: … }`: `value`
+    /// is an id).
     fn slint_hardcoded(
         src: &str,
         tr_props: &std::collections::HashSet<String>,
@@ -967,8 +967,8 @@ mod tests {
 
     #[test]
     fn slint_hardcoded_mira_las_propiedades_que_traducen_en_otro_sitio() {
-        // `primary`, `eyebrow` y `value` no están en `visible_prop`, pero
-        // reciben `@tr` en algún enlace: un literal en ellas es texto en duro.
+        // `primary`, `eyebrow` and `value` are not in `visible_prop`, but they receive `@tr` in
+        // some binding: a literal in them is hard-coded text.
         let src = r#"
             A { primary: @tr("firstRunStart"); eyebrow: cond ? @tr("k") : ""; }
             B { primary: "Empezar"; eyebrow: "Bienvenida"; }
@@ -1019,7 +1019,7 @@ mod tests {
             .iter()
             .map(|f| std::fs::read_to_string(f).unwrap())
             .collect();
-        // Toda propiedad que traduce en algún .slint cuenta como visible en todos.
+        // Every property that translates in some .slint file counts as visible in all of them.
         let tr_props = srcs.iter().flat_map(|s| slint_tr_props(s)).collect();
         let mut errs = Vec::new();
         for (file, src) in files.iter().zip(&srcs) {

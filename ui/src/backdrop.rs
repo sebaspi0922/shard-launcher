@@ -1,13 +1,13 @@
-//! Fondos que Slint no sabe pintar y se rasterizan aquí, en CPU
-//! (`app/lib/ui/shell/backdrop.dart`, `widgets/ascii_sphere.dart` y
+//! Backgrounds that Slint cannot paint and are rasterized here, on the CPU
+//! (`app/lib/ui/shell/backdrop.dart`, `widgets/ascii_sphere.dart` and
 //! `widgets/art.dart` `Backdrop`):
 //!
-//! - paisaje de bloques o imagen propia, con desenfoque (Slint no tiene
-//!   filtro de blur: se desenfoca una vez al cambiar tamaño o ajuste);
-//! - los dos halos del estilo «aurora»;
-//! - halo y esfera ASCII del estilo «sebaspi» (la esfera, a 15 fps).
+//! - block landscape or custom image, with blur (Slint has no blur filter: it is
+//!   blurred once when the size or a setting changes);
+//! - the two halos of the "aurora" style;
+//! - halo and ASCII sphere of the "sebaspi" style (the sphere, at 15 fps).
 //!
-//! Todo a escala física. El oscurecido va en Slint (un degradado encima).
+//! Everything at physical scale. The darkening is done in Slint (a gradient on top).
 
 use std::path::Path;
 
@@ -16,10 +16,10 @@ use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 use crate::art;
 
-/// Semilla del paisaje de fondo (`kBackdropLandscapeSeed`).
+/// Seed of the background landscape (`kBackdropLandscapeSeed`).
 pub const LANDSCAPE_SEED: &str = "shard-ocaso";
 
-/// Imagen RGBA sin premultiplicar.
+/// RGBA image, not premultiplied.
 pub struct Pixels {
     pub w: usize,
     pub h: usize,
@@ -40,8 +40,8 @@ fn physical(v: f64, scale: f64) -> usize {
     ((v * scale).round() as usize).max(1)
 }
 
-/// Tamaños de las tres pasadas de caja que aproximan una gaussiana de
-/// `sigma` (como el desenfoque por software de Skia).
+/// Sizes of the three box passes that approximate a gaussian of `sigma` (like Skia's
+/// software blur).
 fn box_sizes(sigma: f64) -> [usize; 3] {
     let n = 3.0;
     let ideal = (12.0 * sigma * sigma / n + 1.0).sqrt();
@@ -60,11 +60,10 @@ fn box_sizes(sigma: f64) -> [usize; 3] {
     out
 }
 
-/// Una pasada de caja horizontal sobre una fila `src` (canales RGB
-/// intercalados), con los bordes extendidos (`TileMode.clamp`). Las sumas
-/// van en el mismo orden que siempre (la ventana inicial de izquierda a
-/// derecha y luego `acc += entra - sale`), así que el resultado no cambia
-/// ni un bit; solo los bordes llevan el recorte de índices.
+/// One horizontal box pass over a row `src` (interleaved RGB channels), with extended
+/// edges (`TileMode.clamp`). The sums go in the same order as always (the initial window
+/// from left to right and then `acc += entra - sale`), so the result does not change by
+/// a single bit; only the edges carry the index clamping.
 fn box_fila(src: &[f32], dst: &mut [f32], radius: usize) {
     let w = src.len() / 3;
     let norm = 1.0 / (2 * radius + 1) as f32;
@@ -75,7 +74,7 @@ fn box_fila(src: &[f32], dst: &mut [f32], radius: usize) {
             *a += src[x * 3 + c];
         }
     }
-    // Donde ni el que entra ni el que sale necesitan recorte: `a..b`.
+    // Where neither the entering nor the leaving element needs clamping: `a..b`.
     let (a, b) = if w > 2 * radius + 1 {
         (radius, w - radius - 1)
     } else {
@@ -112,10 +111,10 @@ fn box_fila(src: &[f32], dst: &mut [f32], radius: usize) {
     }
 }
 
-/// Pasada vertical de una franja de columnas, con un acumulador por columna
-/// y canal. Cada elemento suma en el mismo orden que la pasada horizontal
-/// sobre la imagen traspuesta, pero las filas se leen y se escriben seguidas.
-/// `src[y]` y `dst[y]` son el trozo de la franja en la fila `y`.
+/// Vertical pass over a strip of columns, with one accumulator per column and channel.
+/// Each element sums in the same order as the horizontal pass over the transposed image,
+/// but the rows are read and written consecutively. `src[y]` and `dst[y]` are the piece
+/// of the strip in row `y`.
 fn box_columnas(src: &[&mut [f32]], dst: &mut [&mut [f32]], radius: usize) {
     let h = src.len();
     let norm = 1.0 / (2 * radius + 1) as f32;
@@ -138,9 +137,9 @@ fn box_columnas(src: &[&mut [f32]], dst: &mut [&mut [f32]], radius: usize) {
     }
 }
 
-/// Las tres pasadas horizontales de las filas `px` (RGBA) de una imagen de
-/// ancho `w`, fila a fila (cada una cabe en la caché): `a` y `b` son
-/// búferes de trabajo de las mismas filas; el resultado queda en `b`.
+/// The three horizontal passes over rows `px` (RGBA) of an image of width `w`, row by
+/// row (each fits in the cache): `a` and `b` are working buffers for the same rows; the
+/// result ends up in `b`.
 fn filas_horizontales(px: &[u8], a: &mut [f32], b: &mut [f32], w: usize, radios: [usize; 3]) {
     for ((px, a), b) in px
         .chunks_exact(w * 4)
@@ -161,9 +160,9 @@ fn filas_horizontales(px: &[u8], a: &mut [f32], b: &mut [f32], w: usize, radios:
     }
 }
 
-/// Las tres pasadas verticales de una franja de columnas, que parten de `b`,
-/// y el paso de vuelta a bytes en `px`. Las columnas no dependen unas de
-/// otras, así que cada franja va por su cuenta. El resultado queda en `px`.
+/// The three vertical passes over a strip of columns, starting from `b`, and the step
+/// back to bytes in `px`. The columns do not depend on each other, so each strip goes
+/// on its own. The result ends up in `px`.
 fn franja_vertical(
     b: &mut [&mut [f32]],
     a: &mut [&mut [f32]],
@@ -188,8 +187,8 @@ fn franja_vertical(
     }
 }
 
-/// Parte las filas (de `w` píxeles de `n` elementos) de `buf` en `franjas`
-/// franjas de `ancho` píxeles: para cada una, su trozo de cada fila.
+/// Splits the rows (of `w` pixels of `n` elements) of `buf` into `franjas` strips of
+/// `ancho` pixels: for each one, its piece of each row.
 fn en_franjas<T>(
     buf: &mut [T],
     w: usize,
@@ -209,8 +208,8 @@ fn en_franjas<T>(
     trozos
 }
 
-/// Hilos que merece repartir el desenfoque de `w`×`h` píxeles: a una imagen
-/// chica no le compensa lanzar ninguno.
+/// Threads worth using to split the blur of `w`×`h` pixels: for a small image it does
+/// not pay to start any.
 fn hilos_para(w: usize, h: usize) -> usize {
     if w * h < 1 << 16 {
         return 1;
@@ -222,26 +221,26 @@ fn hilos_para(w: usize, h: usize) -> usize {
         .max(1)
 }
 
-/// Desenfoque gaussiano (aprox. de tres cajas) de una imagen opaca.
+/// Gaussian blur (three-box approximation) of an opaque image.
 pub fn blur(p: &mut Pixels, sigma: f64) {
     blur_con_hilos(p, sigma, hilos_para(p.w, p.h));
 }
 
-/// Como `blur`, con las filas y las franjas de columnas repartidas en
-/// `hilos` hilos. Cada elemento se suma en el mismo orden sea cual sea el
-/// reparto: el resultado no depende de `hilos`.
+/// Like `blur`, with the rows and the column strips split across `hilos` threads. Each
+/// element is summed in the same order whatever the split: the result does not depend on
+/// `hilos`.
 fn blur_con_hilos(p: &mut Pixels, sigma: f64, hilos: usize) {
     if sigma <= 0.5 || p.w == 0 || p.h == 0 {
         return;
     }
     let (w, h) = (p.w, p.h);
     let radios = box_sizes(sigma).map(|s| (s - 1) / 2);
-    // Solo dos búferes: cada pasada lee de uno y escribe en el otro.
+    // Only two buffers: each pass reads from one and writes to the other.
     let mut a = vec![0f32; w * h * 3];
     let mut b = vec![0f32; w * h * 3];
     let hilos = hilos.clamp(1, h.min(w));
 
-    // Horizontal: las filas son independientes; cada hilo, un grupo de filas.
+    // Horizontal: the rows are independent; each thread takes a group of rows.
     let filas = h.div_ceil(hilos);
     std::thread::scope(|sc| {
         let trozos =
@@ -257,7 +256,7 @@ fn blur_con_hilos(p: &mut Pixels, sigma: f64, hilos: usize) {
         }
     });
 
-    // Vertical: las columnas son independientes; cada hilo, una franja.
+    // Vertical: the columns are independent; each thread takes a strip.
     let ancho = w.div_ceil(hilos);
     let trozos_b = en_franjas(&mut b, w, 3, hilos, ancho);
     let trozos_a = en_franjas(&mut a, w, 3, hilos, ancho);
@@ -276,13 +275,13 @@ fn blur_con_hilos(p: &mut Pixels, sigma: f64, hilos: usize) {
     });
 }
 
-/// Paisaje de fondo del estilo «landscape» a pantalla completa.
+/// Background landscape of the "landscape" style at full screen.
 pub fn landscape(w: f64, h: f64, scale: f64, sigma: f64) -> Pixels {
     let cv = art::landscape(LANDSCAPE_SEED, 26.0, w, h, scale);
     let mut px = cv.to_bgra();
     for p in px.as_chunks_mut::<4>().0.iter_mut() {
         p.swap(0, 2);
-        // Bajo el paisaje hay un fondo opaco: la viñeta ya va mezclada.
+        // Under the landscape there is an opaque background: the vignette is already blended.
         p[3] = 255;
     }
     let mut p = Pixels {
@@ -294,8 +293,7 @@ pub fn landscape(w: f64, h: f64, scale: f64, sigma: f64) -> Pixels {
     p
 }
 
-/// Imagen propia recortada para cubrir la ventana (`BoxFit.cover`) y
-/// desenfocada.
+/// Custom image cropped to cover the window (`BoxFit.cover`) and blurred.
 pub fn photo(
     path: &Path,
     w: f64,
@@ -325,7 +323,7 @@ pub fn photo(
         h: ph as usize,
         px: out.into_raw(),
     };
-    // Lo transparente se ve sobre el fondo profundo (aquí, negro).
+    // Transparent areas show over the deep background (here, black).
     for c in p.px.as_chunks_mut::<4>().0.iter_mut() {
         let a = c[3] as u32;
         for v in &mut c[..3] {
@@ -354,9 +352,9 @@ fn over(dst: &mut [f64; 3], src: [f64; 3], a: f64) {
     }
 }
 
-/// Degradado radial de Flutter (`RadialGradient`): centro en `Alignment`,
-/// radio como fracción del lado más corto; de `color` (alfa `a0`) a negro
-/// transparente, interpolando sin premultiplicar como Skia.
+/// Flutter's radial gradient (`RadialGradient`): center at `Alignment`, radius as a
+/// fraction of the shorter side; from `color` (alpha `a0`) to transparent black,
+/// interpolating without premultiplying like Skia.
 struct Radial {
     cx: f64,
     cy: f64,
@@ -400,8 +398,8 @@ fn paint(w: usize, h: usize, base: u32, layers: &[Radial]) -> Pixels {
     Pixels { w, h, px }
 }
 
-/// Fondo «aurora» (`Backdrop` de art.dart): fondo profundo y dos halos del
-/// acento, el segundo con el tono girado 50°.
+/// "aurora" background (`Backdrop` from art.dart): deep background and two accent
+/// halos, the second with the hue rotated 50°.
 pub fn aurora(glow: u32, deep: u32, w: f64, h: f64, scale: f64) -> Pixels {
     let (pw, ph) = (physical(w, scale), physical(h, scale));
     let (fw, fh) = (pw as f64, ph as f64);
@@ -436,12 +434,12 @@ pub fn aurora(glow: u32, deep: u32, w: f64, h: f64, scale: f64) -> Pixels {
     )
 }
 
-/// Radio y centro de la esfera (lógicos).
+/// Radius and center of the sphere (logical).
 pub fn sphere_geometry(w: f64, h: f64) -> (f64, f64, f64) {
     ((h * 0.40).min(w * 0.30), w * 0.70, h * 0.53)
 }
 
-/// Fondo del estilo «sebaspi» sin la esfera: negro y halo del acento.
+/// Background of the "sebaspi" style without the sphere: black and accent halo.
 pub fn sebaspi_base(accent: u32, w: f64, h: f64, scale: f64) -> Pixels {
     let (pw, ph) = (physical(w, scale), physical(h, scale));
     let (r, cx, cy) = sphere_geometry(w, h);
@@ -461,48 +459,47 @@ pub fn sebaspi_base(accent: u32, w: f64, h: f64, scale: f64) -> Pixels {
     )
 }
 
-/// Rampa de densidad, de vacío a lleno.
+/// Density ramp, from empty to full.
 const RAMP: [char; 10] = [' ', '.', ':', '-', '=', '+', '*', '#', '%', '@'];
 /// Segundos por vuelta.
 pub const TURN_S: f64 = 90.0;
-/// Fotogramas por segundo del giro.
+/// Frames per second of the rotation.
 pub const SPHERE_FPS: u32 = 15;
 const FONT_PX: f32 = 12.0;
 const LINE_HEIGHT: f32 = 1.15;
 
 static MONO: &[u8] = include_bytes!("../fonts/JetBrainsMono-Regular.ttf");
 
-/// Esfera ASCII que gira (`_SpherePainter`): una capa transparente del
-/// tamaño de la esfera con los glifos del acento. Como Flutter, los glifos
-/// se pintan una vez en un atlas y cada celda lo muestrea con filtro
-/// bilineal (`drawAtlas` con `FilterQuality.medium`).
+/// Rotating ASCII sphere (`_SpherePainter`): a transparent layer the size of the sphere
+/// with the accent glyphs. Like Flutter, the glyphs are painted once into an atlas and
+/// each cell samples it with a bilinear filter (`drawAtlas` with
+/// `FilterQuality.medium`).
 ///
-/// De un fotograma al siguiente solo gira la textura: lo que depende del
-/// tamaño de la ventana (qué celdas caen dentro, su luz, su posición en
-/// píxeles) se calcula una vez y el búfer de la capa se reutiliza.
+/// From one frame to the next only the texture rotates: whatever depends on the window
+/// size (which cells fall inside, their light, their position in pixels) is computed
+/// once and the layer buffer is reused.
 pub struct Sphere {
     font: FontRef<'static>,
-    /// Celda lógica (ancho, alto) y línea base dentro de la celda.
+    /// Logical cell (width, height) and baseline within the cell.
     cell: (f64, f64),
     baseline: f32,
     atlas: Option<Atlas>,
     layout: Option<Layout>,
-    /// Dos capas que se turnan: Slint tiene en pantalla la del fotograma
-    /// anterior mientras se pinta esta.
+    /// Two layers that take turns: Slint has the previous frame's layer on screen while
+    /// this one is painted.
     layers: [Option<SharedPixelBuffer<Rgba8Pixel>>; 2],
     turn: usize,
-    /// Columnas de píxeles de la celda en curso: (x, x del atlas, fracción).
+    /// Pixel columns of the current cell: (x, atlas x, fraction).
     cols: Vec<(usize, i64, f32)>,
 }
 
-/// Atlas de cobertura: glifo `i` con origen en (i·ancho de celda, 0), a
-/// escala física.
+/// Coverage atlas: glyph `i` with origin at (i·cell width, 0), at physical scale.
 struct Atlas {
     scale: f64,
     w: usize,
     h: usize,
     cov: Vec<f32>,
-    /// Qué columnas y filas tienen algo de tinta (el resto muestrea 0).
+    /// Which columns and rows have some ink (the rest sample 0).
     col_ink: Vec<bool>,
     row_ink: Vec<bool>,
 }
@@ -516,24 +513,24 @@ impl Atlas {
         y >= 0 && self.row_ink.get(y as usize).copied().unwrap_or(false)
     }
 
-    /// Fila `y` del atlas, o `None` fuera de él.
+    /// Atlas row `y`, or `None` outside it.
     fn row(&self, y: i64) -> Option<&[f32]> {
         (y >= 0 && (y as usize) < self.h).then(|| &self.cov[y as usize * self.w..][..self.w])
     }
 }
 
-/// Una celda que cae dentro de la esfera, con lo que no depende del giro.
+/// A cell that falls inside the sphere, with what does not depend on the rotation.
 struct Cell {
-    /// Origen de la celda en píxeles físicos de la capa.
+    /// Origin of the cell in physical pixels of the layer.
     gx: f64,
     gy: f64,
-    /// Píxeles que cubre, recortados a la capa: columnas `x0..x1`, filas `y0..y1`.
+    /// Pixels it covers, clipped to the layer: columns `x0..x1`, rows `y0..y1`.
     x0: i64,
     x1: i64,
     y0: i64,
     y1: i64,
-    /// Luz difusa (`0,12 + 0,88·difusa`), franja de latitud y los términos de
-    /// la textura que solo dependen de la latitud.
+    /// Diffuse light (`0,12 + 0,88·difusa`), latitude band and the texture terms that only
+    /// depend on latitude.
     lit: f64,
     band: f64,
     lon0: f64,
@@ -541,10 +538,10 @@ struct Cell {
     lat5: f64,
 }
 
-/// Todo lo que fija el tamaño de la ventana y la escala.
+/// Everything that the window size and the scale fix.
 struct Layout {
     key: [u64; 3],
-    /// Esquina de la capa (lógica) y tamaño (físico).
+    /// Corner of the layer (logical) and size (physical).
     ox: f64,
     oy: f64,
     pw: usize,
@@ -552,7 +549,7 @@ struct Layout {
     cells: Vec<Cell>,
 }
 
-/// Una capa ya pintada: imagen y su esquina en píxeles lógicos.
+/// An already painted layer: image and its corner in logical pixels.
 pub struct SphereFrame {
     pixels: SharedPixelBuffer<Rgba8Pixel>,
     pub x: f64,
@@ -568,12 +565,12 @@ impl SphereFrame {
         self.pixels.height() as usize
     }
 
-    /// RGBA sin premultiplicar.
+    /// RGBA, not premultiplied.
     pub fn bytes(&self) -> &[u8] {
         self.pixels.as_bytes()
     }
 
-    /// La capa como imagen de Slint (comparte el búfer, no lo copia).
+    /// The layer as a Slint image (shares the buffer, does not copy it).
     pub fn image(&self) -> Image {
         Image::from_rgba8(self.pixels.clone())
     }
@@ -591,10 +588,9 @@ impl Sphere {
         let upm = font.units_per_em().unwrap_or(1000.0);
         let (asc, desc) = (font.ascent_unscaled(), -font.descent_unscaled());
         let block = FONT_PX * LINE_HEIGHT;
-        // Alto de línea fijo: Flutter reparte ascendente y descendente en
-        // proporción a las métricas de la fuente y redondea el alto del
-        // párrafo (13,8 → 14) poniendo lo que sobra encima de la línea base
-        // (medido con TextPainter: alto 14, línea base 10,8636).
+        // Fixed line height: Flutter splits ascent and descent in proportion to the font
+        // metrics and rounds the paragraph height (13.8 → 14), putting the remainder above the
+        // baseline (measured with TextPainter: height 14, baseline 10.8636).
         let rounded = block.round();
         let baseline = asc / (asc + desc) * block + (rounded - block);
         let adv = RAMP
@@ -619,7 +615,7 @@ impl Sphere {
         self.cell
     }
 
-    /// Pinta el atlas de glifos si falta o es de otra escala.
+    /// Paints the glyph atlas if it is missing or is from another scale.
     fn ensure_atlas(&mut self, scale: f64) {
         if self.atlas.as_ref().is_some_and(|a| a.scale == scale) {
             return;
@@ -666,8 +662,8 @@ impl Sphere {
         });
     }
 
-    /// Calcula las celdas de la esfera para una ventana `w`×`h` lógica si el
-    /// tamaño o la escala no son los de la última vez.
+    /// Computes the sphere cells for a logical window `w`×`h` if the size or the scale are
+    /// not the ones from last time.
     fn ensure_layout(&mut self, w: f64, h: f64, scale: f64) {
         let key = [w.to_bits(), h.to_bits(), scale.to_bits()];
         if self.layout.as_ref().is_some_and(|l| l.key == key) {
@@ -679,7 +675,7 @@ impl Sphere {
         let rows = (2.0 * r / ch).floor() as i32;
         let left = cx - cols as f64 * cw / 2.0;
         let top = cy - rows as f64 * ch / 2.0;
-        // Capa con un margen de una celda para los glifos que sobresalen.
+        // Layer with a margin of one cell for glyphs that stick out.
         let (ox, oy) = ((left - cw).floor(), (top - ch).floor());
         let pw = physical((cols as f64 + 2.0) * cw + 2.0, scale);
         let ph = physical((rows as f64 + 2.0) * ch + 2.0, scale);
@@ -698,7 +694,7 @@ impl Sphere {
                 let nz = (1.0 - d).sqrt();
                 let lat = ny.asin();
                 let diffuse = (nx * lx + ny * ly + nz * lz).max(0.0);
-                // Celda en píxeles físicos de la capa.
+                // Cell in physical pixels of the layer.
                 let (gx, gy) = ((x - cw / 2.0 - ox) * scale, (y - ch / 2.0 - oy) * scale);
                 let (x0, y0) = (gx.floor() as i64, gy.floor() as i64);
                 let (x1, y1) = (
@@ -734,7 +730,7 @@ impl Sphere {
         });
     }
 
-    /// Fotograma en `t` segundos de giro para una ventana `w`×`h` lógica.
+    /// Frame at `t` seconds of rotation for a logical window `w`×`h`.
     pub fn frame(&mut self, t: f64, w: f64, h: f64, scale: f64, accent: u32) -> SphereFrame {
         self.ensure_atlas(scale);
         self.ensure_layout(w, h, scale);
@@ -749,8 +745,8 @@ impl Sphere {
             Some(b) if b.width() as usize == pw && b.height() as usize == ph => b,
             _ => SharedPixelBuffer::new(pw as u32, ph as u32),
         };
-        // Si Slint aún tuviera esta capa, `make_mut_bytes` hace una copia y la
-        // que se ve no se toca.
+        // If Slint still had this layer, `make_mut_bytes` makes a copy and the visible one is
+        // not touched.
         let px = buf.make_mut_bytes();
         px.fill(0);
         let a = rgba(accent);
@@ -758,7 +754,7 @@ impl Sphere {
         let cols = &mut self.cols;
         for c in &layout.cells {
             let lon = c.lon0 + theta;
-            // Manchas que giran con la esfera y franjas de latitud.
+            // Spots that rotate with the sphere and latitude bands.
             let tex = 0.5 + 0.35 * (lon * 3.0).sin() * c.cos2 + 0.15 * (lon * 7.0 + c.lat5).sin();
             let v = (c.lit * (0.4 + 0.6 * tex) * c.band).clamp(0.0, 1.0);
             let idx = (v * (RAMP.len() as f64 - 0.01)).floor() as usize;
@@ -766,15 +762,15 @@ impl Sphere {
                 continue;
             }
             let alpha = 0.16 + 0.42 * v;
-            // Origen del glifo en el atlas. Las columnas del atlas que
-            // muestrea cada píxel de la celda no dependen de la fila.
+            // Origin of the glyph in the atlas. The atlas columns that each pixel of the cell
+            // samples do not depend on the row.
             let src = idx as f64 * cw * scale;
             cols.clear();
             for pxx in c.x0..c.x1 {
                 let fx = src + pxx as f64 + 0.5 - c.gx - 0.5;
                 let x0 = fx.floor();
                 let xi = x0 as i64;
-                // Sin tinta en las dos columnas que mezcla, muestrea 0.
+                // With no ink in the two columns it blends, it samples 0.
                 if atlas.ink_col(xi) || atlas.ink_col(xi + 1) {
                     cols.push((pxx as usize, xi, (fx - x0) as f32));
                 }
@@ -830,7 +826,7 @@ mod tests {
 
     #[test]
     fn cajas_de_la_gaussiana() {
-        // σ = 10: tres cajas de ~19 px (varianza total ≈ σ²).
+        // σ = 10: three boxes of ~19 px (total variance ≈ σ²).
         let s = box_sizes(10.0);
         let var: f64 = s.iter().map(|&w| ((w * w) as f64 - 1.0) / 12.0).sum();
         assert!((var - 100.0).abs() < 8.0, "{s:?} → {var}");
@@ -872,11 +868,10 @@ mod tests {
         assert!(row.windows(2).all(|w| w[0] <= w[1]));
     }
 
-    // --- Desenfoque: igual al bit que el de antes de repartirlo en hilos ---
+    // --- Blur: bit-identical to the one from before splitting it across threads ---
 
-    /// El desenfoque de antes (cinco búferes, dos transposiciones, un
-    /// recorte de índices en cada lectura), tal cual: referencia para
-    /// comprobar que el nuevo da exactamente los mismos bytes.
+    /// The earlier blur (five buffers, two transpositions, an index clamp on every read),
+    /// as it was: a reference to check that the new one gives exactly the same bytes.
     fn box_pass_viejo(src: &[f32], dst: &mut [f32], w: usize, h: usize, radius: usize) {
         let r = radius as isize;
         let norm = 1.0 / (2 * radius + 1) as f32;
@@ -943,7 +938,7 @@ mod tests {
         }
     }
 
-    /// La foto de antes (con la copia del recorte) y el desenfoque viejo.
+    /// The earlier snapshot (with the clamp copy) and the old blur.
     fn photo_de_referencia(path: &Path, w: f64, h: f64, scale: f64, sigma: f64) -> Pixels {
         let img = image::ImageReader::open(path)
             .unwrap()
@@ -983,7 +978,7 @@ mod tests {
         p
     }
 
-    /// Píxeles RGBA (con alfa cualquiera) a partir de una semilla.
+    /// RGBA pixels (with any alpha) from a seed.
     fn pixeles_al_azar(w: usize, h: usize, semilla: u64) -> Pixels {
         let mut x = semilla | 1;
         let px = (0..w * h * 4)
@@ -1009,8 +1004,8 @@ mod tests {
     proptest::proptest! {
         #![proptest_config(config(48))]
 
-        /// Para cualquier tamaño, sigma, píxeles y reparto en hilos, el
-        /// desenfoque da los mismos bytes que el de referencia y es opaco.
+        /// For any size, sigma, pixels and thread split, the blur gives the same bytes as the
+        /// reference one and is opaque.
         #[test]
         fn el_desenfoque_nuevo_es_el_viejo_al_bit(
             w in 1usize..300,
@@ -1033,8 +1028,8 @@ mod tests {
 
     #[test]
     fn el_desenfoque_publico_es_el_viejo_en_imagenes_grandes() {
-        // Por encima del umbral de hilos y con radios mayores que la imagen
-        // en una dimensión (la caja no cabe y se recorta por los dos lados).
+        // Above the thread threshold and with radii larger than the image in one dimension (the
+        // box does not fit and is clipped on both sides).
         for (w, h, sigma) in [
             (400, 300, 24.0),
             (700, 40, 30.0),
@@ -1059,7 +1054,7 @@ mod tests {
     #[test]
     fn la_foto_es_la_de_antes_al_bit() {
         let dir = tempfile::tempdir().unwrap();
-        // Varias formas de imagen: más ancha, más alta y menor que la ventana.
+        // Several image shapes: wider, taller and smaller than the window.
         for (i, (iw, ih)) in [(640u32, 360u32), (200, 500), (50, 40)]
             .into_iter()
             .enumerate()
@@ -1121,8 +1116,8 @@ mod tests {
         assert!(a.width() as f64 >= 2.0 * r);
     }
 
-    /// El pintado de antes de cachear la geometría y reutilizar los búferes,
-    /// tal cual: referencia para comprobar que los fotogramas no cambian.
+    /// The painting from before caching the geometry and reusing the buffers, as it was: a
+    /// reference to check that the frames do not change.
     fn frame_de_referencia(
         s: &mut Sphere,
         t: f64,
@@ -1215,10 +1210,9 @@ mod tests {
         (pw, ph, ox, oy, px)
     }
 
-    /// Los fotogramas de la esfera salen píxel a píxel como los del pintado
-    /// de siempre: varios tamaños de ventana, escalas, acentos e instantes,
-    /// sobre un mismo `Sphere` (que cambia de tamaño y vuelve atrás) y con
-    /// la capa reutilizada.
+    /// The sphere frames come out pixel by pixel like those of the usual painting: several
+    /// window sizes, scales, accents and instants, on the same `Sphere` (which changes size
+    /// and goes back) and with the layer reused.
     #[test]
     fn los_fotogramas_de_la_esfera_no_cambian() {
         let casos: [(f64, f64, f64, f64, u32); 9] = [
@@ -1230,7 +1224,7 @@ mod tests {
             (12.34, 1920.0, 1200.0, 1.5, 0xFF6B4EFF),
             (1.0, 1280.0, 800.0, 1.0, 0xFF6B4EFF),
             (200.5, 801.0, 777.0, 1.0, 0xFFE0A030),
-            // Ventana mínima: casi sin esfera.
+            // Minimum window: almost no sphere.
             (7.0, 120.0, 90.0, 1.0, 0xFF6B4EFF),
         ];
         let mut esfera = Sphere::new();
@@ -1245,7 +1239,7 @@ mod tests {
                 assert!(f.bytes() == px, "{donde}: los píxeles cambiaron");
             }
         }
-        // Una secuencia seguida (la capa se reutiliza cada dos fotogramas).
+        // A continuous sequence (the layer is reused every other frame).
         for k in 0..6 {
             let t = k as f64 / f64::from(SPHERE_FPS);
             let f = esfera.frame(t, 1280.0, 800.0, 1.0, 0xFF6B4EFF);
@@ -1254,8 +1248,8 @@ mod tests {
         }
     }
 
-    /// La imagen que se entrega no cambia cuando se pinta el fotograma
-    /// siguiente (Slint la sigue mostrando mientras tanto).
+    /// The image that is delivered does not change when the next frame is painted (Slint
+    /// keeps showing it meanwhile).
     #[test]
     fn un_fotograma_ya_entregado_no_se_toca() {
         let mut esfera = Sphere::new();

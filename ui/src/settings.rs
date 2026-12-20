@@ -1,11 +1,10 @@
-//! Ajustes (settings/settings_page.dart, appearance_group.dart,
-//! java_group.dart): ajustes del núcleo, apariencia (`ui.json`), Java,
-//! autoarranque, clave de CurseForge y actualizaciones.
+//! Settings (settings/settings_page.dart, appearance_group.dart, java_group.dart): core
+//! settings, appearance (`ui.json`), Java, autostart, CurseForge key and updates.
 //!
-//! `Settings` corre en el hilo de la UI: copia el estado a `SettingsState` y
-//! atiende sus callbacks. El trabajo fuera de la UI lo hace un
-//! `SettingsActions` (`settings_backend::CoreSettings` en la app, un
-//! registro en los tests), que entrega los resultados con [`post`].
+//! `Settings` runs on the UI thread: it copies the state to `SettingsState` and handles its
+//! callbacks. Work off the UI is done by a `SettingsActions`
+//! (`settings_backend::CoreSettings` in the app, a recorder in the tests), which delivers
+//! the results with [`post`].
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -27,10 +26,10 @@ use crate::{
     i18n,
 };
 
-/// Lo que se edita en Ajustes de `settings.json` (`SettingsView`).
+/// What is edited in Settings from `settings.json` (`SettingsView`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Values {
-    /// `None` = el idioma del sistema.
+    /// `None` = the system language.
     pub language: Option<String>,
     pub close: CloseBehavior,
     pub multiple: bool,
@@ -38,7 +37,7 @@ pub struct Values {
     pub jvm_args: Vec<String>,
     pub concurrency: u32,
     pub check_updates: bool,
-    /// Hay cliente de Azure para el login de Microsoft.
+    /// There is an Azure client for the Microsoft login.
     pub msa_set: bool,
 }
 
@@ -56,7 +55,7 @@ impl Values {
         }
     }
 
-    /// Campos que difieren entre `self` y `other`.
+    /// Fields that differ between `self` and `other`.
     pub fn diff(&self, other: &Self) -> Fields {
         let mut f = Fields::NONE;
         let mut set = |changed: bool, bit: Fields| {
@@ -77,9 +76,8 @@ impl Values {
         f
     }
 
-    /// Copia en `s` solo los campos `fields`, con los mismos límites que
-    /// `save_settings` del bridge. Los demás se quedan como estén en `s`
-    /// (lo que otro proceso haya guardado).
+    /// Copies into `s` only the fields `fields`, with the same limits as the bridge's
+    /// `save_settings`. The others stay as they are in `s` (whatever another process saved).
     pub fn apply(&self, s: &mut lcore::settings::Settings, fields: Fields) {
         if fields.has(Fields::LANGUAGE) {
             s.language = self.language.clone();
@@ -104,8 +102,7 @@ impl Values {
         }
     }
 
-    /// Toma de `disk` todos los campos menos `keep` (los que se están
-    /// editando aquí y aún no se han guardado).
+    /// Takes from `disk` all fields except `keep` (those being edited here and not yet saved).
     fn adopt(&mut self, disk: &Self, keep: Fields) {
         if !keep.has(Fields::LANGUAGE) {
             self.language = disk.language.clone();
@@ -132,7 +129,7 @@ impl Values {
     }
 }
 
-/// Campos de [`Values`] (los que escribe `Values::apply`).
+/// Fields of [`Values`] (those written by `Values::apply`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Fields(u16);
 
@@ -151,12 +148,12 @@ impl Fields {
         Self(self.0 | other.0)
     }
 
-    /// Los campos de `self` que no están en `other`.
+    /// The fields of `self` that are not in `other`.
     pub fn without(self, other: Self) -> Self {
         Self(self.0 & !other.0)
     }
 
-    /// ¿Incluye todos los campos de `other`?
+    /// Does it include all the fields of `other`?
     pub fn has(self, other: Self) -> bool {
         self.0 & other.0 == other.0
     }
@@ -171,7 +168,7 @@ pub fn split_args(s: &str) -> Vec<String> {
     s.split_whitespace().map(str::to_owned).collect()
 }
 
-/// Una Java detectada (`JavaView`).
+/// A detected Java (`JavaView`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Java {
     pub major: u32,
@@ -193,7 +190,7 @@ impl From<lcore::java::JavaInstall> for Java {
     }
 }
 
-/// Versiones mayores que se ofrecen para instalar (las que pide Minecraft).
+/// Major versions offered for install (those Minecraft asks for).
 pub const INSTALLABLE_JAVA: [u32; 4] = [8, 17, 21, 25];
 
 /// `kAccentPresets` (ARGB).
@@ -201,29 +198,27 @@ pub const ACCENT_PRESETS: [u32; 8] = [
     0xFF35D69B, 0xFF4FA8FF, 0xFF9B7BFF, 0xFFFF6F91, 0xFFFFA94D, 0xFF3CC8E0, 0xFFE5C04A, 0xFFE879C6,
 ];
 
-/// Máximos de los deslizadores de apariencia (el deslizador va de 0 a 1).
+/// Maximums of the appearance sliders (the slider goes from 0 to 1).
 pub const BLUR_MAX: f64 = 40.0;
 pub const DIM_MAX: f64 = 0.85;
 
-/// Esperas antes de guardar (deslizadores y texto): ajustes del núcleo y
-/// `ui.json`, como Flutter.
+/// Delays before saving (sliders and text): core settings and `ui.json`, like Flutter.
 pub const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 pub const PREFS_DEBOUNCE: Duration = Duration::from_millis(400);
 
-/// Lo que Ajustes pide fuera de la UI.
+/// What Settings requests outside the UI.
 pub trait SettingsActions {
-    /// Ajustes del núcleo → [`Settings::loaded`] con el mismo `req`.
+    /// Core settings → [`Settings::loaded`] with the same `req`.
     fn load(&self, req: u64);
-    /// Guarda en el núcleo solo `fields` (los editados aquí; el resto lo
-    /// conserva lo que haya en disco) → [`Settings::saved`] con el mismo
-    /// `seq`.
+    /// Saves into the core only `fields` (those edited here; the rest keeps whatever is on
+    /// disk) → [`Settings::saved`] with the same `seq`.
     fn save(&self, values: &Values, fields: Fields, seq: u64);
     /// → [`Settings::java_listed`].
     fn list_java(&self);
-    /// → [`Settings::java_installed`]. Los eventos de progreso de esta
-    /// instalación llevan `task_id` (de `lcore::install::next_task_id`).
+    /// → [`Settings::java_installed`]. The progress events of this install carry `task_id`
+    /// (from `lcore::install::next_task_id`).
     fn install_java(&self, major: u32, task_id: u64);
-    /// ¿Hay autoarranque en este sistema?
+    /// Is there autostart on this system?
     fn autostart_supported(&self) -> bool {
         true
     }
@@ -233,14 +228,13 @@ pub trait SettingsActions {
     fn set_autostart(&self, on: bool);
     /// Guarda `ui.json`.
     fn save_prefs(&self, prefs: &UiPrefs);
-    /// Elige una imagen y la copia a la carpeta de datos →
-    /// [`Settings::background_imported`].
+    /// Picks an image and copies it to the data folder → [`Settings::background_imported`].
     fn pick_background(&self);
     /// Acento de la imagen de fondo → `Appearance::set_image_accent`.
     fn image_accent(&self, path: &Path);
-    /// `true` si quedó en el portapapeles.
+    /// `true` if it ended up on the clipboard.
     fn copy_text(&self, text: &str) -> bool;
-    /// Busca una versión nueva (manual).
+    /// Looks for a new version (manual).
     fn check_update(&self);
 }
 
@@ -248,17 +242,17 @@ thread_local! {
     static SETTINGS: RefCell<Option<Rc<Settings>>> = const { RefCell::new(None) };
 }
 
-/// Ejecuta `f` en el hilo de la UI con el controlador de Ajustes.
+/// Runs `f` on the UI thread with the Settings controller.
 pub fn post(f: impl FnOnce(&Rc<Settings>) + Send + 'static) {
     crate::slot::post_to(&SETTINGS, f);
 }
 
-/// `f` con el controlador, ya en el hilo de la UI.
+/// `f` with the controller, already on the UI thread.
 pub fn with(f: impl FnOnce(&Rc<Settings>)) {
     crate::slot::with_slot(&SETTINGS, f);
 }
 
-/// Aviso de cambio de `close_behavior` (la ventana lo aplica).
+/// Notice of a change to `close_behavior` (the window applies it).
 type CloseListener = Box<dyn Fn(CloseBehavior)>;
 
 pub struct Settings {
@@ -266,32 +260,32 @@ pub struct Settings {
     shell: Rc<Controller>,
     actions: Box<dyn SettingsActions>,
     values: RefCell<Option<Values>>,
-    /// Último guardado pedido (los resultados viejos no pisan).
+    /// Last save requested (old results do not overwrite).
     seq: Cell<u64>,
-    /// Último guardado terminado: mientras no llegue a `seq`, una lectura
-    /// del núcleo puede ser vieja y no pisa lo editado.
+    /// Last save finished: until it reaches `seq`, a read from the core may be old and does not
+    /// overwrite what was edited.
     saved_seq: Cell<u64>,
-    /// Cambios hechos aquí, la última lectura pedida y cuántos cambios había
-    /// entonces: solo vale la respuesta a esa lectura, y si no hubo cambios.
+    /// Changes made here, the last read requested and how many changes there were then: only
+    /// the answer to that read counts, and only if there were no changes.
     rev: Cell<u64>,
     load_req: Cell<u64>,
     load_rev: Cell<u64>,
-    /// Campos editados aquí que aún no se han enviado (o cuyo envío falló).
+    /// Fields edited here that have not been sent yet (or whose send failed).
     dirty: Cell<Fields>,
-    /// Campos ya enviados en cada guardado que el núcleo aún no confirmó. No
-    /// se reenvían: un cambio externo que llegue mientras tanto no se pisa.
+    /// Fields already sent in each save that the core has not confirmed yet. They are not
+    /// resent: an external change that arrives meanwhile is not overwritten.
     in_flight: RefCell<Vec<(u64, Fields)>>,
     save_timer: slint::Timer,
     prefs_timer: slint::Timer,
     java: RefCell<Option<Result<Vec<Java>, Failure>>>,
     installing: Cell<Option<u32>>,
-    /// Tarea de la instalación en curso: solo su progreso es el de Ajustes.
+    /// Task of the install in progress: only its progress is the one shown in Settings.
     java_task: Cell<u64>,
-    /// Progreso de la instalación de Java (hecho, total) en bytes.
+    /// Progress of the Java install (done, total) in bytes.
     java_progress: Cell<(u64, u64)>,
     styles: RefCell<Vec<StyleCard>>,
     image_thumb: RefCell<Option<(PathBuf, Image)>>,
-    /// Foto cuya miniatura se decodifica ahora en otro hilo.
+    /// Photo whose thumbnail is being decoded now on another thread.
     thumb_pending: RefCell<Option<PathBuf>>,
     javas: Rc<VecModel<JavaItem>>,
     installs: Rc<VecModel<JavaInstallItem>>,
@@ -299,9 +293,8 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Crea el controlador y lo registra para [`post`]. `total_mb` = RAM del
-    /// equipo; `data_dir` = carpeta de datos; `core_version` = versión que se
-    /// muestra en Acerca de.
+    /// Creates the controller and registers it for [`post`]. `total_mb` = RAM of the machine;
+    /// `data_dir` = data folder; `core_version` = version shown in About.
     pub fn new(
         ui: &MainWindow,
         shell: Rc<Controller>,
@@ -412,26 +405,26 @@ impl Settings {
                 s.toast(&i18n::text(&s.shell.lang(), "copied"), false);
             }
         });
-        // Las tarjetas de estilo y los valores de apariencia se preparan al
-        // abrir Ajustes; la miniatura de la foto se decodifica ya, pero en
-        // otro hilo, para que el primer fotograma no espere a la imagen.
+        // The style cards and the appearance values are prepared when Settings opens; the photo
+        // thumbnail is decoded right away, but on another thread, so the first frame does not
+        // wait for the image.
         me.prewarm_thumb();
         me.refresh_java();
         me
     }
 
-    /// Número de la última lectura pedida (escenas y tests).
+    /// Number of the last read requested (scenes and tests).
     pub fn last_load(&self) -> u64 {
         self.load_req.get()
     }
 
-    /// Avisa de cada cambio de «al cerrar la ventana».
+    /// Notifies of each change to «al cerrar la ventana» (on window close).
     pub fn on_close_changed(&self, f: impl Fn(CloseBehavior) + 'static) {
         self.close_listeners.borrow_mut().push(Box::new(f));
     }
 
-    /// Al entrar en Ajustes: relee todo (como los providers de Flutter, que
-    /// se crean al abrir la página).
+    /// When entering Settings: re-reads everything (like the Flutter providers, which are
+    /// created when the page opens).
     pub fn open(&self) {
         self.set_state(|st| st.set_scroll(0.0));
         if self.values.borrow().is_none() {
@@ -456,9 +449,9 @@ impl Settings {
         self.shell.toast(message, error);
     }
 
-    /// Ajustes del núcleo leídos.
+    /// Core settings read.
     pub fn loaded(&self, req: u64, r: Result<Values, Failure>) {
-        // La respuesta a una lectura anterior nunca vale (llegará la nueva).
+        // The answer to an earlier read is never valid (the new one will arrive).
         if req != self.load_req.get() {
             return;
         }
@@ -471,12 +464,12 @@ impl Settings {
             Ok(v) => {
                 let jvm = v.jvm_args.join(" ");
                 *self.values.borrow_mut() = Some(v.clone());
-                // Lo mostrado es lo del disco: no queda nada por reenviar.
+                // What is shown is what is on disk: nothing is left to resend.
                 self.dirty.set(Fields::NONE);
                 self.in_flight.borrow_mut().clear();
                 self.set_state(|st| st.set_jvm_args(jvm.into()));
-                // Lo que cambió la CLI llega también a la ventana, no solo al
-                // selector (con un guardado en curso no se llega aquí).
+                // What the CLI changed also reaches the window, not just the selector (with a save
+                // in progress it does not get here).
                 self.sync_outside(&v);
                 self.refresh_values();
             }
@@ -492,7 +485,7 @@ impl Settings {
         }
     }
 
-    /// Cambia un valor y lo guarda (al momento o tras `SAVE_DEBOUNCE`).
+    /// Changes a value and saves it (right away or after `SAVE_DEBOUNCE`).
     fn edit(self: &Rc<Self>, debounce: bool, f: impl FnOnce(&mut Values)) {
         let next = {
             let mut cur = self.values.borrow_mut();
@@ -523,8 +516,8 @@ impl Settings {
         }
     }
 
-    /// Lo de fuera de esta pantalla que sigue a los valores: el idioma se ve
-    /// al momento y la ventana aplica «al cerrar».
+    /// What outside this screen follows the values: the language is seen right away and the
+    /// window applies "on close".
     fn sync_outside(&self, next: &Values) {
         let lang = i18n::resolve(next.language.as_deref(), i18n::system_locale().as_deref());
         if lang != self.shell.lang() {
@@ -536,7 +529,7 @@ impl Settings {
         }
     }
 
-    /// Guarda ya lo pendiente.
+    /// Saves what is pending now.
     pub fn flush(&self) {
         let Some(v) = self.values.borrow().clone() else {
             return;
@@ -549,8 +542,8 @@ impl Settings {
         self.actions.save(&v, fields, seq);
     }
 
-    /// Campos editados aquí que el núcleo aún no ha confirmado: lo que no se
-    /// envió y lo que está en vuelo.
+    /// Fields edited here that the core has not confirmed yet: what was not sent and what is
+    /// in flight.
     fn unconfirmed(&self) -> Fields {
         self.in_flight
             .borrow()
@@ -563,16 +556,15 @@ impl Settings {
         self.saved_seq.set(self.saved_seq.get().max(seq));
         match r {
             Ok(disk) => {
-                // Confirma lo enviado hasta `seq` (los guardados que el
-                // núcleo juntó con este incluidos); lo enviado después y lo
-                // editado después siguen pendientes.
+                // Confirms what was sent up to `seq` (including the saves that the core merged with
+                // this one); what was sent later and what was edited later stay pending.
                 self.in_flight.borrow_mut().retain(|(s, _)| *s > seq);
                 self.adopt(&disk);
             }
             Err(f) => {
                 tracing::warn!(error = %f.detail, "no se pudieron guardar los ajustes");
-                // Lo que no se escribió vuelve a pendiente, salvo lo que un
-                // guardado posterior ya lleva con el valor más nuevo.
+                // What was not written goes back to pending, except what a later save already
+                // carries with the newest value.
                 let union =
                     |l: &[(u64, Fields)]| l.iter().fold(Fields::NONE, |all, (_, f)| all.union(*f));
                 let mut in_flight = self.in_flight.borrow_mut();
@@ -589,8 +581,8 @@ impl Settings {
         }
     }
 
-    /// Lo que hay en el disco pasa a la pantalla en todo lo que no se está
-    /// editando aquí (cambios de la CLI, del MCP o del diálogo de cierre).
+    /// What is on disk moves to the screen for everything that is not being edited here
+    /// (changes from the CLI, the MCP or the close dialog).
     fn adopt(&self, disk: &Values) {
         let (before, after) = {
             let mut cur = self.values.borrow_mut();
@@ -610,17 +602,17 @@ impl Settings {
         self.refresh_values();
     }
 
-    /// El diálogo de cierre recordó su elección: si Ajustes tiene valores, la
-    /// elección es una edición más (sale por el mismo guardado, en orden con
-    /// los demás, y ningún `saved` viejo la deshace) y devuelve `true`. Sin
-    /// valores cargados devuelve `false` y la ventana la guarda por su cuenta.
+    /// The close dialog remembered its choice: if Settings has values, the choice is one more
+    /// edit (it goes out through the same save, in order with the others, and no old `saved`
+    /// undoes it) and returns `true`. With no values loaded it returns `false` and the window
+    /// saves it on its own.
     pub fn remember_close(self: &Rc<Self>, close: CloseBehavior) -> bool {
         if self.values.borrow().is_none() {
             return false;
         }
         self.edit(false, |v| v.close = close);
-        // Si el selector ya decía eso, `edit` no guarda, pero el disco puede
-        // tener otra cosa.
+        // If the selector already said that, `edit` does not save, but the disk may have
+        // something else.
         if !self.unconfirmed().has(Fields::CLOSE) {
             self.dirty.set(self.dirty.get().union(Fields::CLOSE));
             self.flush();
@@ -654,7 +646,7 @@ impl Settings {
 
     // --- Apariencia -----------------------------------------------------
 
-    /// Cambia `ui.json`, lo aplica a la ventana y lo guarda.
+    /// Changes `ui.json`, applies it to the window and saves it.
     fn prefs(self: &Rc<Self>, debounce: bool, f: impl FnOnce(&mut UiPrefs)) {
         let mut p = self.shell.appearance.prefs();
         let before = p.clone();
@@ -720,7 +712,7 @@ impl Settings {
         } else {
             None
         };
-        // El nombre en el idioma actual (cambia en vivo).
+        // The name in the current language (it changes live).
         let lang = self.shell.lang();
         let styles: Vec<StyleCard> = self
             .styles
@@ -757,9 +749,9 @@ impl Settings {
         });
     }
 
-    /// Miniatura de la imagen de fondo (360 de ancho, como `cacheWidth`). Si
-    /// ya hay un hilo decodificándola, `None` ahora y llega con
-    /// [`Self::thumb_ready`]; si es una foto nueva, se decodifica aquí.
+    /// Thumbnail of the background image (360 wide, like `cacheWidth`). If a thread is already
+    /// decoding it, `None` now and it arrives with [`Self::thumb_ready`]; if it is a new photo,
+    /// it is decoded here.
     fn thumb(&self, path: &Path) -> Option<Image> {
         if let Some((p, img)) = self.image_thumb.borrow().as_ref()
             && p == path
@@ -774,7 +766,7 @@ impl Settings {
         Some(out)
     }
 
-    /// Decodifica en otro hilo la miniatura de la foto de fondo, si hay una.
+    /// Decodes the background photo thumbnail on another thread, if there is one.
     fn prewarm_thumb(&self) {
         let Some(path) = self
             .shell
@@ -800,8 +792,8 @@ impl Settings {
         }
     }
 
-    /// Llega la miniatura decodificada en otro hilo: se guarda y, si sigue
-    /// siendo la foto de fondo, se muestra.
+    /// The thumbnail decoded on another thread arrives: it is stored and, if it is still the
+    /// background photo, it is shown.
     fn thumb_ready(&self, path: &Path, buf: Option<SharedPixelBuffer<Rgba8Pixel>>) {
         if self.thumb_pending.borrow().as_deref() == Some(path) {
             *self.thumb_pending.borrow_mut() = None;
@@ -836,8 +828,8 @@ impl Settings {
         }
         self.installing.set(Some(major));
         self.java_progress.set((0, 0));
-        // Los lanzamientos también descargan Java con la etapa «java»: la
-        // tarea se reserva antes para que no se atribuya a ninguno.
+        // Launches also download Java with the "java" stage: the task is reserved beforehand so
+        // it is not attributed to any of them.
         let task = lcore::install::next_task_id();
         self.java_task.set(task);
         self.shell.model.borrow_mut().launches.foreign_task(task);
@@ -869,7 +861,7 @@ impl Settings {
         }
     }
 
-    /// Eventos del núcleo: progreso de la instalación de Java.
+    /// Core events: progress of the Java install.
     pub fn on_event(&self, e: &Event) {
         if let Event::Progress {
             task_id,
@@ -974,13 +966,13 @@ impl Settings {
         }
     }
 
-    /// Escenas y tests: ¿qué se ve? (la página fijada en un desplazamiento).
+    /// Scenes and tests: what is visible? (the page fixed at a scroll offset).
     pub fn scroll_to(&self, y: f32) {
         self.set_state(|st| st.set_scroll(-y));
     }
 
-    /// La ruta cambió: al entrar en Ajustes se relee; al salir se guarda lo
-    /// pendiente (`dispose` de la página).
+    /// The route changed: on entering Settings it is re-read; on leaving, what is pending is
+    /// saved (`dispose` of the page).
     pub fn route_changed(&self, r: Route) {
         if r == Route::Settings {
             self.open();
@@ -990,7 +982,7 @@ impl Settings {
     }
 }
 
-/// Miniatura de 360 px de una foto (lo único que se ve de ella en Ajustes).
+/// 360 px thumbnail of a photo (the only thing seen of it in Settings).
 fn decode_thumb(path: &Path) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
     let img = image::ImageReader::open(path)
         .ok()?
@@ -1006,11 +998,11 @@ fn decode_thumb(path: &Path) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
     ))
 }
 
-/// Miniatura de un estilo (StylePreview): fondo del estilo quieto, a escala
-/// de la tarjeta (1280 × 800 → 192 × 120 lógicos).
-/// Pone las tarjetas de estilo reutilizando el modelo y sus filas: si se
-/// cambia el modelo entero, Slint rehace las tarjetas y el foco del teclado
-/// se pierde al elegir un estilo con las flechas.
+/// Thumbnail of a style (StylePreview): still style background, at the scale of the card
+/// (1280 × 800 → 192 × 120 logical).
+/// Sets the style cards reusing the model and its rows: if the whole model is replaced,
+/// Slint rebuilds the cards and keyboard focus is lost when choosing a style with the
+/// arrow keys.
 fn set_styles(st: &SettingsState, styles: Vec<StyleCard>) {
     let model = st.get_styles();
     match model.as_any().downcast_ref::<VecModel<StyleCard>>() {
@@ -1057,7 +1049,7 @@ pub fn style_card(style: Style, lang: &str, scale: f64) -> StyleCard {
     }
 }
 
-/// Clave del ARB con el nombre del estilo.
+/// ARB key with the style name.
 fn style_key(style: Style) -> &'static str {
     match style {
         Style::Graphite => "styleGraphite",
@@ -1067,7 +1059,7 @@ fn style_key(style: Style) -> &'static str {
     }
 }
 
-/// Pinta `top` (RGBA sin premultiplicar) sobre `base` en (x, y) físicos.
+/// Paints `top` (non-premultiplied RGBA) over `base` at physical (x, y).
 fn over(base: &mut backdrop::Pixels, top: (usize, usize, &[u8]), x: i64, y: i64) {
     let (top_w, top_h, top_px) = top;
     for ty in 0..top_h {

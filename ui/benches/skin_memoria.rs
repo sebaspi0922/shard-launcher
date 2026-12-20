@@ -1,16 +1,16 @@
-//! Memoria residual del visor de skins: PSS del proceso con Skins abierto y
-//! después de salir (Linux, `/proc/self/smaps_rollup`). Sin ventana ni red.
+//! Residual memory of the skin viewer: PSS of the process with Skins open and
+//! after leaving (Linux, `/proc/self/smaps_rollup`). No window or network.
 //!
-//! Pinta como el visor a escala 2: el principal (arrastrable) y el frente y la
-//! espalda, y guarda las imágenes como hace su caché por ranura. Imprime una
-//! línea `MEM fase=… pss_kb=… zbuf_kb=…` por fase; `cargo bench -p shard-ui
-//! --bench skin_memoria` (sin criterion: mide memoria, no tiempo).
+//! It paints like the viewer at scale 2: the main one (draggable) and the front and
+//! the back, and stores the images as its per-slot cache does. Prints one
+//! `MEM fase=... pss_kb=... zbuf_kb=...` line per phase; `cargo bench -p shard-ui
+//! --bench skin_memoria` (without criterion: it measures memory, not time).
 
 use shard_ui::skin::sample_skin;
 use shard_ui::skin_mesh::{Camera, DEFAULT_CAMERA, DRAG_YAW, render_buffer};
 use slint::Image;
 
-/// Tamaños lógicos del visor principal y de los pequeños (ventana maximizada).
+/// Logical sizes of the main viewer and the small ones (maximized window).
 const PRINCIPAL: (f64, f64) = (600.0, 740.0);
 const PEQUENO: (f64, f64) = (114.0, 280.0);
 const ESCALA: f64 = 2.0;
@@ -38,7 +38,7 @@ fn main() {
     let textura = sample_skin();
     fase("inicio");
 
-    // Entrar en Skins: los tres visores y un arrastre de 60 pasos del principal.
+    // Enter Skins: the three viewers and a 60-step drag of the main one.
     let mut cache: Vec<Image> = Vec::new();
     let (w, h) = PRINCIPAL;
     cache.push(Image::from_rgba8(render_buffer(
@@ -75,11 +75,11 @@ fn main() {
     }
     fase("skins_abierto");
 
-    // Salir de Skins (Inicio): la app avisa con `route_changed`.
+    // Leave Skins (Inicio): the app notifies with `route_changed`.
     shard_ui::skin_mesh::soltar_profundidad();
     fase("tras_salir");
 
-    // Lo que queda sin las imágenes de la caché (las guarda `Skins`, no el visor).
+    // What remains without the cache images (`Skins` stores them, not the viewer).
     drop(cache);
     fase("sin_imagenes");
 }

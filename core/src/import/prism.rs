@@ -1,9 +1,8 @@
-//! Importador de instancias de Prism Launcher / MultiMC.
+//! Importer for Prism Launcher / MultiMC instances.
 //!
-//! Solo lectura sobre el origen. De cada instancia se abren únicamente
-//! `instance.cfg`, `mmc-pack.json` y la carpeta del juego (`.minecraft/` o
-//! `minecraft/`). Jamás se abre `accounts.json` (cuentas y tokens), que vive
-//! en la raíz de Prism, ni `prismlauncher.cfg`.
+//! Read-only on the origin. From each instance only `instance.cfg`, `mmc-pack.json` and the
+//! game folder (`.minecraft/` or `minecraft/`) are opened. `accounts.json` (accounts and
+//! tokens), which lives in the Prism root, and `prismlauncher.cfg` are never opened.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -25,11 +24,11 @@ use crate::launcher::Core;
 use crate::notice::{self, Warnings};
 use crate::{Error, Result};
 
-/// Valor de `imported_from.kind` de las instancias que vienen de Prism/MultiMC.
+/// Value of `imported_from.kind` for instances that come from Prism/MultiMC.
 pub const IMPORT_KIND: &str = "prism";
 
 // ---------------------------------------------------------------------------
-// Inspección
+// Inspection
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize)]
@@ -43,31 +42,31 @@ pub struct PrismInstanceInfo {
     pub game: Option<GameVersion>,
     /// `.minecraft/` o `minecraft/` dentro de la instancia.
     pub game_dir: Option<PathBuf>,
-    /// Solo si la instancia sobrescribe la memoria (`OverrideMemory`).
+    /// Only if the instance overrides the memory (`OverrideMemory`).
     pub memory_mb: Option<u32>,
-    /// Solo si sobrescribe los argumentos de Java (`OverrideJavaArgs`), sin -Xmx/-Xms.
+    /// Only if it overrides the Java arguments (`OverrideJavaArgs`), without -Xmx/-Xms.
     pub jvm_args: Option<Vec<String>>,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub last_played: Option<i64>,
     pub playtime_seconds: u64,
-    /// `Some` = no se puede importar, con el motivo.
+    /// `Some` = it cannot be imported, with the reason.
     pub unusable_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PrismInfo {
     pub path: PathBuf,
-    /// `true` si `path` es una raíz de Prism/MultiMC (o su carpeta `instances`);
-    /// `false` si es una sola instancia.
+    /// `true` if `path` is a Prism/MultiMC root (or its `instances` folder); `false` if it is a
+    /// single instance.
     pub is_root: bool,
     pub instances: Vec<PrismInstanceInfo>,
     #[serde(flatten)]
     pub warnings: Warnings,
 }
 
-/// Examina una instancia suelta (con `instance.cfg` y `mmc-pack.json`) o una
-/// raíz de Prism/MultiMC (con `instances/`).
+/// Examines a single instance (with `instance.cfg` and `mmc-pack.json`) or a Prism/MultiMC
+/// root (with `instances/`).
 pub async fn inspect_prism(path: &Path) -> Result<PrismInfo> {
     let path = path.to_path_buf();
     blocking(move || inspect(&path)).await
@@ -91,7 +90,7 @@ fn inspect(path: &Path) -> Result<PrismInfo> {
             warnings,
         });
     }
-    // Raíz de Prism (`instances/`) o la propia carpeta de instancias.
+    // Prism root (`instances/`) or the instances folder itself.
     let list_dir = if path.join("instances").is_dir() {
         path.join("instances")
     } else {
@@ -135,7 +134,7 @@ fn folder_name(dir: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// `mmc-pack.json`: solo los componentes.
+/// `mmc-pack.json`: only the components.
 #[derive(Debug, Default, Deserialize)]
 struct Pack {
     #[serde(default)]
@@ -203,8 +202,8 @@ fn read_instance(dir: &Path, folder: &str) -> PrismInstanceInfo {
     info
 }
 
-/// Pares `clave=valor` de un `instance.cfg` (INI de Qt). Las claves se pasan a
-/// minúsculas; las secciones se ignoran.
+/// `key=value` pairs of an `instance.cfg` (Qt INI). The keys are lowercased; the sections
+/// are ignored.
 fn parse_ini(text: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
     for line in text.trim_start_matches('\u{feff}').lines() {
@@ -234,7 +233,7 @@ fn apply_cfg(info: &mut PrismInstanceInfo, cfg: &HashMap<String, String>) {
         info.name = name.to_owned();
     }
     info.icon_key = text("iconkey").map(str::to_owned);
-    // Sin `OverrideMemory` manda la memoria global de Prism, que no se lee.
+    // Without `OverrideMemory` Prism's global memory rules, which is not read.
     if flag("overridememory") {
         info.memory_mb = number("maxmemalloc")
             .and_then(|m| u32::try_from(m).ok())
@@ -251,12 +250,12 @@ fn apply_cfg(info: &mut PrismInstanceInfo, cfg: &HashMap<String, String>) {
             .and_then(|v| u32::try_from(v).ok())
             .filter(|v| *v > 0);
     }
-    // `lastLaunchTime` va en milisegundos; `totalTimePlayed`, en segundos.
+    // `lastLaunchTime` is in milliseconds; `totalTimePlayed`, in seconds.
     info.last_played = number("lastlaunchtime")
         .map(|ms| (ms / 1000) as i64)
         .filter(|t| *t > 0);
     info.playtime_seconds = number("totaltimeplayed").unwrap_or(0);
-    // `JavaPath` se ignora a propósito: apunta a una Java de esa máquina.
+    // `JavaPath` is ignored on purpose: it points to a Java on that machine.
 }
 
 fn game_from_components(components: &[Component]) -> Option<GameVersion> {
@@ -281,8 +280,9 @@ fn game_from_components(components: &[Component]) -> Option<GameVersion> {
         loader,
         loader_version,
     };
-    // Un `mmc-pack.json` editado a mano puede juntar un loader y una Minecraft que no casan
-    // (NeoForge 21.1.77 con 1.21.4): se descarta la versión del loader y queda la más reciente.
+    // A hand-edited `mmc-pack.json` can combine a loader and a Minecraft that do not match
+    // (NeoForge 21.1.77 with 1.21.4): the loader version is discarded and the most recent one
+    // remains.
     if crate::loader::check_game(&game).is_err() {
         game.loader_version = None;
     }
@@ -290,19 +290,18 @@ fn game_from_components(components: &[Component]) -> Option<GameVersion> {
 }
 
 // ---------------------------------------------------------------------------
-// Importación
+// Import
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Default)]
 pub struct PrismImport {
-    /// Instancia suelta o raíz de Prism/MultiMC.
+    /// Single instance or Prism/MultiMC root.
     pub source: PathBuf,
-    /// Instancias a importar, por nombre o por carpeta (sin distinguir
-    /// mayúsculas); vacío = todas.
+    /// Instances to import, by name or by folder (case-insensitive); empty = all.
     pub instances: Vec<String>,
-    /// Solo calcula el plan.
+    /// Only computes the plan.
     pub dry_run: bool,
-    /// Reimporta aunque la instancia ya se hubiera importado (con id nuevo).
+    /// Reimports even if the instance had already been imported (with a new id).
     pub force: bool,
 }
 
@@ -311,19 +310,19 @@ pub struct PrismPlanned {
     pub source_dir: PathBuf,
     pub folder: String,
     pub name: String,
-    /// Id que tendrá (o que ya tiene, si se omite por estar importada).
+    /// Id it will have (or already has, if it is skipped because it is imported).
     pub new_id: String,
     pub game: Option<GameVersion>,
     pub files: u64,
     pub bytes: u64,
-    /// `Some` = no se importa, con el motivo.
+    /// `Some` = it is not imported, with the reason.
     pub skipped_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PrismReport {
     pub instances: Vec<PrismPlanned>,
-    /// Ids nuevos de las instancias importadas.
+    /// New ids of the imported instances.
     pub imported: Vec<String>,
     pub copied_files: u64,
     #[serde(flatten)]
@@ -333,15 +332,15 @@ pub struct PrismReport {
 struct InstWork {
     info: PrismInstanceInfo,
     new_id: String,
-    /// Slug del nombre, del que salió `new_id` (`base` o `base-N`).
+    /// Slug of the name, from which `new_id` came (`base` or `base-N`).
     base: String,
     original_id: String,
     tree: Tree,
 }
 
 impl Core {
-    /// Importa instancias de Prism/MultiMC (copia el juego tal cual). Es
-    /// idempotente: las ya importadas se omiten salvo `force`.
+    /// Imports Prism/MultiMC instances (copies the game as is). It is idempotent: those
+    /// already imported are skipped unless `force`.
     pub async fn import_prism(&self, opts: &PrismImport) -> Result<PrismReport> {
         let existing = self.imported_ids(IMPORT_KIND).await?;
         let (job, paths) = (opts.clone(), self.paths().clone());
@@ -357,7 +356,7 @@ impl Core {
             match self.import_prism_instance(&iw, &progress).await {
                 Ok((id, copied)) => {
                     report.copied_files += copied;
-                    // El id puede diferir del previsto si otro lo ocupó mientras tanto.
+                    // The id may differ from the planned one if another took it in the meantime.
                     if let Some(p) = report
                         .instances
                         .iter_mut()
@@ -377,9 +376,9 @@ impl Core {
         outcome.map(|()| report)
     }
 
-    /// Copia la instancia a una carpeta oculta y la coloca con el id previsto (o el siguiente
-    /// libre); devuelve su id y los archivos copiados. Si se corta o falla a medias no queda
-    /// ninguna carpeta que ocupe el id. Al fallar borra la oculta, que es solo suya.
+    /// Copies the instance to a hidden folder and places it with the planned id (or the next
+    /// free one); returns its id and the files copied. If it is cut or fails halfway, no folder
+    /// that takes up the id remains. On failure it deletes the hidden one, which is only its own.
     async fn import_prism_instance(
         &self,
         iw: &InstWork,
@@ -465,7 +464,7 @@ fn plan(
     guard_overlap(&source, paths.root())?;
     let info = inspect(&source)?;
 
-    // Selección por nombre o carpeta; lo que no case, error.
+    // Selection by name or folder; anything that does not match is an error.
     let wanted: Vec<String> = opts
         .instances
         .iter()
@@ -555,10 +554,9 @@ fn plan(
     Ok((report, work))
 }
 
-/// `fuzz_json_red`: un `mmc-pack.json` y un `instance.cfg` de Prism/MultiMC (el
-/// mismo texto leído de las dos formas). El juego que sale de los componentes
-/// siempre pasa `check_game`, las claves del INI van en minúsculas y las cifras
-/// de ventana y memoria no son cero.
+/// `fuzz_json_red`: a Prism/MultiMC `mmc-pack.json` and `instance.cfg` (the same text read
+/// both ways). The game that comes out of the components always passes `check_game`, the
+/// INI keys are lowercase and the window and memory figures are not zero.
 #[cfg(any(test, fuzzing))]
 pub(crate) fn para_fuzz(bytes: &[u8]) {
     use crate::json_red::{acotado, leer};
@@ -606,10 +604,9 @@ pub(crate) fn para_fuzz(bytes: &[u8]) {
 
 #[cfg(test)]
 mod no_pisa {
-    //! Una importación solo escribe (y solo borra) en la carpeta que reservó
-    //! ella misma. El plan se calcula antes de copiar y la copia puede tardar
-    //! minutos: mientras tanto el usuario puede crear una instancia con el id
-    //! que el plan tenía previsto.
+    //! An import only writes (and only deletes) in the folder it reserved itself. The plan is
+    //! computed before copying and the copy can take minutes: in the meantime the user can
+    //! create an instance with the id the plan had planned.
 
     use std::collections::BTreeMap;
 
@@ -626,7 +623,7 @@ mod no_pisa {
         fs::write(path, contenido).unwrap();
     }
 
-    /// Origen de Prism con una instancia por carpeta; cada una con un mod.
+    /// Prism origin with one instance per folder; each with one mod.
     fn origen(raiz: &Path, carpetas: &[&str]) {
         for c in carpetas {
             let dir = raiz.join("instances").join(c);
@@ -667,13 +664,12 @@ mod no_pisa {
             .block_on(f)
     }
 
-    /// Plan hecho; luego el usuario crea instancias con `nombres` (con una marca
-    /// propia en `game/`); después se ejecuta la importación con el plan viejo.
-    /// Con `rompe`, a la última instancia le falta un archivo que el plan daba
-    /// por bueno, así que su copia falla.
+    /// Plan made; then the user creates instances with `nombres` (with its own mark in
+    /// `game/`); then the import is run with the old plan. With `rompe`, the last instance is
+    /// missing a file that the plan took for granted, so its copy fails.
     ///
-    /// Comprueba que las instancias del usuario no cambian, que los ids
-    /// resultantes no se repiten y que cada importada existe con su contenido.
+    /// Checks that the user's instances do not change, that the resulting ids are not repeated
+    /// and that each imported one exists with its content.
     async fn caso(carpetas: &[&str], nombres: &[String], rompe: bool) -> Result<(), String> {
         let tmp = tempfile::tempdir().unwrap();
         let (src, data) = (tmp.path().join("origen"), tmp.path().join("data"));
@@ -695,7 +691,7 @@ mod no_pisa {
             fs::remove_file(ultima.info.game_dir.as_ref().unwrap().join("mods/a.jar")).unwrap();
         }
 
-        // Lo que el usuario crea mientras tanto.
+        // What the user creates in the meantime.
         let mut suyas: BTreeMap<String, Vec<u8>> = BTreeMap::new();
         for n in nombres {
             let i = core
@@ -781,9 +777,9 @@ mod no_pisa {
     proptest! {
         #![proptest_config(config(12))]
 
-        /// Nombres que chocan al pasar a id (`Mi Mundo`, `mi-mundo`, `MI_MUNDO`):
-        /// con cualquier mezcla de instancias creadas entre el plan y la copia,
-        /// ninguna cambia y no hay ids repetidos.
+        /// Names that collide when turned into an id (`Mi Mundo`, `mi-mundo`, `MI_MUNDO`): with
+        /// any mix of instances created between the plan and the copy, none changes and there are
+        /// no repeated ids.
         #[test]
         fn creadas_entre_el_plan_y_la_copia(
             carpetas in prop::sample::subsequence(
@@ -816,7 +812,7 @@ mod componentes {
 
     #[test]
     fn lo_importado_pasa_check_game() {
-        // NeoForge de otra Minecraft: se descarta su versión.
+        // NeoForge of another Minecraft: its version is discarded.
         let g = game_from_components(&[
             comp("net.minecraft", "1.21.4"),
             comp("net.neoforged", "21.1.77"),
@@ -827,14 +823,14 @@ mod componentes {
             (g.mc.as_str(), g.loader, g.loader_version),
             ("1.21.4", LoaderKind::NeoForge, None)
         );
-        // Coherente: se conserva.
+        // Consistent: it is kept.
         let g = game_from_components(&[
             comp("net.minecraft", "1.21.1"),
             comp("net.neoforged", "21.1.77"),
         ])
         .unwrap();
         assert_eq!(g.loader_version.as_deref(), Some("21.1.77"));
-        // Fabric no lleva la mc en la versión: se conserva.
+        // Fabric does not carry the mc in the version: it is kept.
         let g = game_from_components(&[
             comp("net.minecraft", "1.21.4"),
             comp("net.fabricmc.fabric-loader", "0.16.9"),
@@ -854,8 +850,8 @@ mod props {
     proptest! {
         #![proptest_config(config(64))]
 
-        /// instance.cfg y mmc-pack.json cualquiera: la instancia se lee (quizá
-        /// marcada como inutilizable), sin pánico.
+        /// Any instance.cfg and mmc-pack.json: the instance is read (perhaps marked as unusable),
+        /// without a panic.
         #[test]
         fn instancias_raras(
             cfg in prop::collection::vec(

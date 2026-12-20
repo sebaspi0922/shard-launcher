@@ -1,10 +1,10 @@
-//! Lógica de la pantalla Instancias, sin Slint ni núcleo: orden «recientes»,
-//! búsqueda y estado de lanzamiento por instancia. Rust es la fuente de
-//! verdad; `controller` copia el resultado a los modelos de Slint.
+//! Logic of the Instances screen, without Slint or core: "recents" order, search and launch
+//! state per instance. Rust is the source of truth; `controller` copies the result to the
+//! Slint models.
 
 use lcore::instance::Edition;
 
-/// Lo que la pantalla necesita de una instancia del núcleo.
+/// What the screen needs from a core instance.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Record {
     pub id: String,
@@ -13,7 +13,7 @@ pub struct Record {
     pub loader: String,
     /// `java`, `bedrock` o `horizon` (`LoaderKind::edition`).
     pub edition: String,
-    /// Línea de versión sin la edición (ver [`meta_line`]).
+    /// Version line without the edition (see [`meta_line`]).
     pub meta: String,
     pub created_at: i64,
     pub last_played: Option<i64>,
@@ -36,10 +36,10 @@ impl From<lcore::instance::Instance> for Record {
     }
 }
 
-/// La versión de una instancia como se escribe junto a su insignia de edición (la edición ya
-/// la dice la insignia, así que no se repite): `1.21.4 · Fabric`, `BedrockOnLinux · Preview`,
-/// `26.3 · nightly 2026-12-13`. Un loader personalizado deja solo la versión: su nombre
-/// depende del idioma y aquí no se conoce; [`display_meta`] se lo agrega.
+/// An instance's version as written next to its edition badge (the badge already says the
+/// edition, so it is not repeated): `1.21.4 · Fabric`, `BedrockOnLinux · Preview`,
+/// `26.3 · nightly 2026-12-13`. A custom loader leaves only the version: its name depends on
+/// the language and is not known here; [`display_meta`] adds it.
 pub fn meta_line(game: &lcore::instance::GameVersion) -> String {
     use lcore::instance::LoaderKind;
     match game.loader {
@@ -49,13 +49,13 @@ pub fn meta_line(game: &lcore::instance::GameVersion) -> String {
             None => game.mc.clone(),
         },
         LoaderKind::Custom => game.mc.clone(),
-        // Estos nombres son los mismos en los dos idiomas (el único que cambia es el de `Custom`).
+        // These names are the same in both languages (the only one that changes is `Custom`'s).
         other => format!("{} · {}", game.mc, loader_label("en", other.as_str())),
     }
 }
 
-/// `meta` como se muestra en el idioma `lang`: igual que `r.meta`, salvo en Java con loader
-/// personalizado (`1.19.2 · Personalizado` / `1.19.2 · Custom`).
+/// `meta` as shown in language `lang`: the same as `r.meta`, except in Java with a custom
+/// loader (`1.19.2 · Personalizado` / `1.19.2 · Custom`).
 pub fn display_meta(lang: &str, r: &Record) -> String {
     if r.loader == lcore::instance::LoaderKind::Custom.as_str() {
         format!("{} · {}", r.meta, loader_label(lang, &r.loader))
@@ -64,8 +64,8 @@ pub fn display_meta(lang: &str, r: &Record) -> String {
     }
 }
 
-/// Motor y, si no es «la última», canal o build. Sin motor reconocible, el motor tal cual está
-/// guardado o, si no hay, la build (nunca «latest» ni «preview»).
+/// Engine and, if it is not "the latest", channel or build. Without a recognizable engine,
+/// the engine as stored or, if there is none, the build (never «latest» or «preview»).
 fn bedrock_meta(game: &lcore::instance::GameVersion) -> String {
     use lcore::bedrock::{LATEST, PREVIEW};
     let Ok(engine) = lcore::bedrock::engine_of(game) else {
@@ -82,7 +82,7 @@ fn bedrock_meta(game: &lcore::instance::GameVersion) -> String {
     }
 }
 
-/// `nightly-2026-12-13-7ec3f5b` se muestra `nightly 2026-12-13`; otro tag, tal cual.
+/// `nightly-2026-12-13-7ec3f5b` is shown as `nightly 2026-12-13`; another tag, as is.
 fn horizon_build(tag: &str) -> String {
     let date = tag.strip_prefix("nightly-").and_then(|r| r.get(..10));
     match date {
@@ -104,8 +104,8 @@ fn is_date(s: &str) -> bool {
         })
 }
 
-/// Lo que se ve como «versión» de una instancia Bedrock: el motor si abre la que tenga
-/// («BedrockOnLinux · Bedrock»), o la build elegida. `None` si no es Bedrock.
+/// What is seen as the "version" of a Bedrock instance: the engine if it opens whichever one
+/// there is («BedrockOnLinux · Bedrock»), or the chosen build. `None` if it is not Bedrock.
 fn bedrock_version(game: &lcore::instance::GameVersion) -> Option<String> {
     use lcore::bedrock::{LATEST, PREVIEW};
     let engine = lcore::bedrock::engine_of(game).ok()?;
@@ -116,8 +116,8 @@ fn bedrock_version(game: &lcore::instance::GameVersion) -> Option<String> {
     })
 }
 
-/// `recentInstancesProvider`: última partida primero, «nunca» al final y,
-/// a igualdad, la creada más tarde primero.
+/// `recentInstancesProvider`: last game first, "never" at the end and, on a tie, the one
+/// created later first.
 pub fn sort_recent(list: &mut [Record]) {
     list.sort_by(|a, b| {
         let (la, lb) = (a.last_played.unwrap_or(-1), b.last_played.unwrap_or(-1));
@@ -125,8 +125,8 @@ pub fn sort_recent(list: &mut [Record]) {
     });
 }
 
-/// `_matches` de instances_page.dart: cada palabra de la búsqueda tiene que
-/// estar en «nombre versión loader» (sin mayúsculas).
+/// `_matches` of instances_page.dart: each word of the search has to be in "name version
+/// loader" (case-insensitive).
 pub fn matches(r: &Record, query: &str, loader_label: &str) -> bool {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
@@ -136,7 +136,8 @@ pub fn matches(r: &Record, query: &str, loader_label: &str) -> bool {
     q.split_whitespace().all(|w| hay.contains(w))
 }
 
-/// Nombre de una edición en el idioma de la UI (insignias, chips y «Nueva instancia»).
+/// Name of an edition in the UI's language (badges, chips and «Nueva instancia» ("New
+/// instance")).
 pub fn edition_label(lang: &str, e: Edition) -> String {
     crate::i18n::text(
         lang,
@@ -148,8 +149,7 @@ pub fn edition_label(lang: &str, e: Edition) -> String {
     )
 }
 
-/// Nombre visible del loader (`loaderName`); `vanilla` y desconocidos van
-/// traducidos.
+/// Visible name of the loader (`loaderName`); `vanilla` and unknown ones are translated.
 pub fn loader_label(lang: &str, loader: &str) -> String {
     match loader {
         "vanilla" => crate::i18n::text(lang, "loaderVanilla"),
@@ -164,7 +164,7 @@ pub fn loader_label(lang: &str, loader: &str) -> String {
     }
 }
 
-/// Fase de lanzamiento de una instancia (core/launch.dart).
+/// Launch phase of an instance (core/launch.dart).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Phase {
     #[default]
@@ -194,23 +194,22 @@ pub enum Load {
 #[derive(Debug, Default)]
 pub struct Model {
     pub load: Load,
-    /// Ya en orden «recientes».
+    /// Already in "recents" order.
     pub all: Vec<Record>,
     pub query: String,
-    /// Filtro de la Biblioteca: `all` o una edición (`Edition::as_str`). Es la preferencia
-    /// guardada: puede nombrar una edición que ya no está (ver [`Model::edition_filter`]).
+    /// Library filter: `all` or an edition (`Edition::as_str`). It is the saved preference: it
+    /// can name an edition that is no longer there (see [`Model::edition_filter`]).
     pub edition: String,
     pub grid: bool,
     pub launches: crate::launch::Launches,
-    /// Orden de arranque de la última lectura de la lista que se aplicó.
+    /// Start order of the last list read that was applied.
     pub(crate) read_applied: u64,
 }
 
 impl Model {
-    /// ¿Se aplica la lectura de la lista que arrancó en el puesto `seq`? Una
-    /// lectura que llega tarde, cuando ya se aplicó otra que arrancó después,
-    /// se descarta: la lista que vale es la de la lectura iniciada más tarde,
-    /// no la que llega más tarde.
+    /// Is the list read that started at position `seq` applied? A read that arrives late, when
+    /// another one that started later was already applied, is discarded: the list that counts is
+    /// that of the read started later, not the one that arrives later.
     fn accept_read(&mut self, seq: u64) -> bool {
         if seq <= self.read_applied {
             return false;
@@ -219,7 +218,7 @@ impl Model {
         true
     }
 
-    /// La lectura `seq` trajo `list`. `false` si llegó tarde y se descartó.
+    /// Read `seq` brought `list`. `false` if it arrived late and was discarded.
     pub fn set_all_read(&mut self, seq: u64, list: Vec<Record>) -> bool {
         let accepted = self.accept_read(seq);
         if accepted {
@@ -228,7 +227,7 @@ impl Model {
         accepted
     }
 
-    /// La lectura `seq` falló. `false` si llegó tarde y se descartó.
+    /// Read `seq` failed. `false` if it arrived late and was discarded.
     pub fn fail_read(&mut self, seq: u64, message: String, detail: String) -> bool {
         let accepted = self.accept_read(seq);
         if accepted {
@@ -243,7 +242,7 @@ impl Model {
         self.load = Load::Ready;
     }
 
-    /// Ediciones con al menos una instancia (Java, Bedrock, Horizon) y cuántas tiene cada una.
+    /// Editions with at least one instance (Java, Bedrock, Horizon) and how many each has.
     pub fn editions(&self) -> Vec<(Edition, usize)> {
         Edition::ALL
             .into_iter()
@@ -257,21 +256,22 @@ impl Model {
             .collect()
     }
 
-    /// Con una sola edición no hay nada que filtrar: la fila de chips solo se ve con dos o más.
+    /// With a single edition there is nothing to filter: the chip row only shows with two or
+    /// more.
     pub fn shows_editions(&self) -> bool {
         self.editions().len() >= 2
     }
 
-    /// La edición por la que se filtra de verdad. `None` = todas: no hay fila de chips, o la
-    /// guardada ya no tiene instancias (la preferencia se conserva por si vuelven).
+    /// The edition actually filtered by. `None` = all: there is no chip row, or the saved one
+    /// has no instances anymore (the preference is kept in case they come back).
     pub fn edition_filter(&self) -> Option<Edition> {
         let wanted = Edition::parse(&self.edition)?;
         let editions = self.editions();
         (editions.len() >= 2 && editions.iter().any(|(e, _)| *e == wanted)).then_some(wanted)
     }
 
-    /// Los chips de la fila: «Todas» (con el total) y una por edición presente, como
-    /// (valor, texto, cuántas). Vacía si la fila no se ve.
+    /// The chips of the row: «Todas» ("All") (with the total) and one per present edition, as
+    /// (value, text, how many). Empty if the row is not shown.
     pub fn edition_chips(&self, lang: &str) -> Vec<(&'static str, String, usize)> {
         if !self.shows_editions() {
             return Vec::new();
@@ -307,8 +307,8 @@ impl Model {
         self.all.iter().find(|r| r.id == id)
     }
 
-    /// Lanzamiento más relevante para la píldora del título
-    /// (`activeLaunchProvider`): el primero ocupado o, si no, uno en juego.
+    /// Most relevant launch for the title pill (`activeLaunchProvider`): the first busy one or,
+    /// otherwise, one in game.
     pub fn active(&self) -> Option<(&Record, Phase)> {
         let (id, p) = self
             .launches
@@ -373,7 +373,7 @@ mod tests {
         assert_eq!(m(LoaderKind::Fabric, "1.21.4"), "1.21.4 · Fabric");
         assert_eq!(m(LoaderKind::NeoForge, "1.21.1"), "1.21.1 · NeoForge");
         assert_eq!(m(LoaderKind::Vanilla, "1.20.1"), "1.20.1 · Vanilla");
-        // «Personalizado» depende del idioma: aquí solo queda la versión...
+        // «Personalizado» ("Custom") depends on the language: only the version is left here...
         assert_eq!(m(LoaderKind::Custom, "1.19.2"), "1.19.2");
     }
 
@@ -386,7 +386,7 @@ mod tests {
         };
         assert_eq!(display_meta("es", &custom), "1.19.2 · Personalizado");
         assert_eq!(display_meta("en", &custom), "1.19.2 · Custom");
-        // El resto no cambia con el idioma.
+        // The rest does not change with the language.
         let fabric = rec("f", "F", None, 0);
         assert_eq!(display_meta("es", &fabric), "1.21.4 · Fabric");
         assert_eq!(display_meta("en", &fabric), "1.21.4 · Fabric");
@@ -395,14 +395,14 @@ mod tests {
     #[test]
     fn meta_de_bedrock_es_el_motor_y_el_canal_o_la_build() {
         let m = |engine: &str, mc: &str| meta_line(&juego(LoaderKind::Bedrock, mc, Some(engine)));
-        // La última es lo normal y no se escribe.
+        // The latest is the normal case and is not written.
         assert_eq!(m("bedrock_on_linux", "latest"), "BedrockOnLinux");
         assert_eq!(m("windows_store", "preview"), "Microsoft Store · Preview");
         assert_eq!(
             m("bedrock_on_linux", "1.26.70.3"),
             "BedrockOnLinux · 1.26.70.3"
         );
-        // Sin motor reconocible no se inventa nada: lo guardado, y nunca «latest».
+        // Without a recognizable engine nothing is invented: what is stored, and never «latest».
         assert_eq!(m("no_existe", "latest"), "no_existe");
         assert_eq!(meta_line(&juego(LoaderKind::Bedrock, "latest", None)), "");
         assert_eq!(
@@ -419,7 +419,7 @@ mod tests {
             "26.3 · nightly 2026-12-13"
         );
         assert_eq!(m(Some("v0.7.1-beta.85")), "26.3 · v0.7.1-beta.85");
-        // Parece nightly pero la fecha no es una fecha: tal cual.
+        // It looks like nightly but the date is not a date: as is.
         assert_eq!(m(Some("nightly-ayer-abc")), "26.3 · nightly-ayer-abc");
         assert_eq!(m(None), "26.3");
         assert_eq!(m(Some("")), "26.3");
@@ -449,7 +449,7 @@ mod tests {
             (r.edition.as_str(), r.meta.as_str()),
             ("bedrock", "Microsoft Store · Preview")
         );
-        // `mc` sigue siendo lo de siempre: lo usan Contenido, Inicio y la papelera.
+        // `mc` is still what it always was: Content, Home and the trash use it.
         assert_eq!(r.mc, "Microsoft Store Preview");
         let r = inst(LoaderKind::Forge, "1.20.1", Some("47.2.0"));
         assert_eq!(
@@ -459,7 +459,7 @@ mod tests {
         assert_eq!(inst(LoaderKind::Horizon, "26.3", None).edition, "horizon");
     }
 
-    /// Una biblioteca con las tres ediciones: 2 Java, 1 Bedrock, 1 Horizon.
+    /// A library with the three editions: 2 Java, 1 Bedrock, 1 Horizon.
     fn mixta() -> Model {
         let mut m = Model::default();
         let en = |id: &str, name: &str, edition: &str, loader: &str| Record {
@@ -492,7 +492,7 @@ mod tests {
         assert!(ids(&m).is_empty(), "Create no es Bedrock");
         m.query = "amigos".into();
         assert_eq!(ids(&m), ["b"]);
-        // El total no cambia con los filtros.
+        // The total does not change with the filters.
         assert_eq!(m.all.len(), 4);
     }
 
@@ -513,7 +513,8 @@ mod tests {
         );
         assert_eq!(m.edition_chips("en")[0].1, "All");
 
-        // Sin Bedrock ni Horizon la fila no sale ni se filtra, aunque haya filtro guardado.
+        // Without Bedrock or Horizon the row neither appears nor filters, even if there is a saved
+        // filter.
         let mut solo = Model {
             edition: "bedrock".into(),
             ..Default::default()
@@ -530,7 +531,7 @@ mod tests {
         assert_eq!(solo.edition_filter(), None);
         assert_eq!(ids(&solo), ["a", "c"]);
 
-        // Dos ediciones sin Horizon: solo sus dos chips, en el orden de siempre.
+        // Two editions without Horizon: only their two chips, in the usual order.
         let mut dos = mixta();
         dos.set_all(
             mixta()
@@ -548,7 +549,7 @@ mod tests {
         let mut m = mixta();
         m.edition = "horizon".into();
         assert_eq!(ids(&m), ["d"]);
-        // Se borra la única instancia Horizon: se ve todo, pero la preferencia sigue.
+        // The only Horizon instance is deleted: everything is shown, but the preference remains.
         m.set_all(
             mixta()
                 .all
@@ -559,10 +560,10 @@ mod tests {
         assert_eq!(m.edition_filter(), None);
         assert_eq!(ids(&m), ["a", "b", "c"]);
         assert_eq!(m.edition, "horizon");
-        // Vuelve una y el filtro se retoma.
+        // One comes back and the filter is resumed.
         m.set_all(mixta().all);
         assert_eq!(ids(&m), ["d"]);
-        // Valor que no es de ninguna edición: todas.
+        // A value that belongs to no edition: all.
         m.edition = "consola".into();
         assert_eq!(ids(&m).len(), 4);
     }

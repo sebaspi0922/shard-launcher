@@ -1,6 +1,6 @@
-//! «Deshacer» del doctor solo se ofrece si el backup al que vuelve existe: si
-//! se borró (a mano o por la retención), la anotación `doctor-undo.json` se
-//! quita y no queda un botón que falla siempre.
+//! The doctor's "Undo" (`Deshacer`) is only offered if the backup it returns to exists: if
+//! it was deleted (by hand or by retention), the `doctor-undo.json` note is
+//! removed and no button is left that always fails.
 
 use std::io::Write;
 use std::path::Path;
@@ -22,7 +22,7 @@ fn config(cases: u32) -> Config {
     }
 }
 
-/// Un jar de Fabric con solo su `fabric.mod.json`.
+/// A Fabric jar with only its `fabric.mod.json`.
 fn jar(id: &str, version: &str) -> Vec<u8> {
     let meta = serde_json::json!({
         "schemaVersion": 1, "id": id, "version": version, "depends": {}
@@ -34,8 +34,8 @@ fn jar(id: &str, version: &str) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
-/// Instancia Fabric sin red, con el mismo mod dos veces: el doctor propone
-/// desactivar el viejo, que es un arreglo local y con backup.
+/// Fabric instance without network, with the same mod twice: the doctor proposes
+/// disabling the old one, which is a local fix with a backup.
 async fn abrir(dir: &Path) -> (Core, String) {
     let core = Core::open(Options {
         data_dir: Some(dir.to_path_buf()),
@@ -60,7 +60,7 @@ async fn abrir(dir: &Path) -> (Core, String) {
     (core, id)
 }
 
-/// Deja `mods/` con los dos jars duplicados, activos.
+/// Leaves `mods/` with both duplicate jars, active.
 fn duplicar(core: &Core, id: &str) {
     let mods = core.instance_game_dir(id).unwrap().join("mods");
     let _ = std::fs::remove_dir_all(&mods);
@@ -73,7 +73,7 @@ fn archivo_undo(core: &Core, id: &str) -> std::path::PathBuf {
     core.instance_dir(id).unwrap().join("doctor-undo.json")
 }
 
-/// Aplica el arreglo y comprueba que hizo backup y dejó la anotación.
+/// Applies the fix and checks that it made a backup and left the note.
 async fn arreglar(core: &Core, id: &str) -> String {
     duplicar(core, id);
     let plan = core.identify_and_fix(id, false).await.unwrap();
@@ -95,7 +95,7 @@ async fn sin_su_backup_no_se_ofrece_deshacer() {
 
     assert!(core.doctor_undo_info(&id).await.unwrap().is_none());
     assert!(!archivo_undo(&core, &id).exists());
-    // Y deshacer sigue dando el error de «nada que deshacer», no el de backup.
+    // And undo still gives the "nothing to undo" error, not the backup one.
     assert!(core.undo_doctor_fix(&id).await.is_err());
 }
 
@@ -106,7 +106,7 @@ async fn deshacer_con_el_backup_borrado_falla_y_quita_la_anotacion() {
     let backup = arreglar(&core, &id).await;
     core.delete_backup(&id, &backup).await.unwrap();
 
-    // Sin pasar antes por `doctor_undo_info` (otra pantalla, otro proceso).
+    // Without going through `doctor_undo_info` first (another screen, another process).
     let e = core.undo_doctor_fix(&id).await.unwrap_err();
     assert!(e.to_string().contains(&backup), "{e}");
     assert!(!archivo_undo(&core, &id).exists());
@@ -132,7 +132,7 @@ async fn con_su_backup_se_sigue_ofreciendo_y_deshace() {
 #[derive(Debug, Clone)]
 enum Paso {
     Arreglar,
-    /// Borra el backup en esa posición (módulo la cantidad que haya).
+    /// Deletes the backup at that position (modulo how many there are).
     Borrar(usize),
     Deshacer,
     Restaurar(usize),
@@ -150,8 +150,8 @@ fn paso() -> impl Strategy<Value = Paso> {
 proptest! {
     #![proptest_config(config(12))]
 
-    /// Tras cada paso, lo que se ofrece deshacer apunta a un backup que existe
-    /// y, si se ofrece, deshacer funciona.
+    /// After each step, what is offered to undo points to a backup that exists
+    /// and, if offered, undo works.
     #[test]
     fn deshacer_solo_se_ofrece_con_backup(pasos in prop::collection::vec(paso(), 1..8)) {
         let rt = tokio::runtime::Builder::new_current_thread()

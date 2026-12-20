@@ -10,9 +10,8 @@ const H: i64 = 3600;
 const D: i64 = 86_400;
 const MB: u64 = 1024 * 1024;
 
-/// Desfase con UTC con el que `NOW` es el `kTestNow` de los tests de
-/// Flutter (11 oct 2026, 18:30 en la hora local): así las fechas absolutas
-/// salen iguales que en los goldens.
+/// Offset from UTC with which `NOW` is the `kTestNow` of the Flutter tests (11 Oct 2026,
+/// 18:30 in local time): this way absolute dates come out the same as in the goldens.
 pub const UTC_OFFSET: i32 = -22 * 3600;
 
 fn entry(
@@ -33,7 +32,7 @@ fn entry(
     }
 }
 
-/// `sampleBackups()` (de la más reciente a la más antigua).
+/// `sampleBackups()` (from the most recent to the oldest).
 pub fn sample_backups() -> Vec<BackupEntry> {
     vec![
         entry("backup-4", 3 * H, 1240, false, None, true),
@@ -57,7 +56,7 @@ pub fn sample_backups() -> Vec<BackupEntry> {
     ]
 }
 
-/// `backupSettings` de FakeBridge: automáticas a diario, se conservan 5.
+/// FakeBridge's `backupSettings`: automatic daily, 5 are kept.
 pub fn sample_settings() -> BackupSettings {
     BackupSettings {
         auto: true,

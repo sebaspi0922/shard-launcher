@@ -1,9 +1,8 @@
-//! Capturas: el borrado del visor borra la captura que se ve, aunque la lista
-//! se vuelva a leer con el visor abierto (al cerrarse el juego llegan capturas
-//! nuevas y los índices se desplazan), y el visor sigue en esa captura.
+//! Screenshots: deleting from the viewer deletes the screenshot that is seen, even if the
+//! list is read again with the viewer open (when the game closes new screenshots arrive and
+//! the indices shift), and the viewer stays on that screenshot.
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: the Slint test backend starts once per process.
 
 mod comun;
 use comun::*;
@@ -40,7 +39,7 @@ struct Escena {
     ui: MainWindow,
     rec: Recorder,
     shots: std::rc::Rc<Screenshots>,
-    // Para que no se suelten.
+    // So they are not released.
     _detail: std::rc::Rc<InstanceDetail>,
     _ctl: std::rc::Rc<Controller>,
 }
@@ -78,15 +77,15 @@ fn boton(ui: &MainWindow, etiqueta: &str) -> ElementHandle {
         .unwrap_or_else(|| panic!("no hay botón «{etiqueta}»"))
 }
 
-/// Nombre de la captura que nombra el diálogo de confirmación (su texto sale
-/// de `items[viewer-index]`).
+/// Name of the screenshot that the confirmation dialog names (its text comes from
+/// `items[viewer-index]`).
 fn nombrada(ui: &MainWindow) -> Option<String> {
     let st = ui.global::<ScreenshotsState>();
     let i = usize::try_from(st.get_viewer_index()).ok()?;
     st.get_items().row_data(i).map(|f| f.file.to_string())
 }
 
-/// Lo que registra el Recorder, sin las peticiones de imágenes.
+/// What the Recorder records, without the image requests.
 fn acciones(rec: &Recorder) -> Vec<String> {
     rec.take()
         .into_iter()
@@ -102,7 +101,7 @@ fn ejemplo() {
     e.shots.view(1);
     assert_eq!(nombrada(&e.ui).as_deref(), Some("b.png"));
 
-    // Llega una captura nueva al principio con el visor abierto.
+    // A new screenshot arrives at the start with the viewer open.
     e.shots.listed(ID, Ok(lista(&["n", "a", "b", "c"])));
     settle();
     assert!(st.get_viewer_open());
@@ -120,8 +119,8 @@ fn ejemplo() {
     settle();
     assert_eq!(acciones(&e.rec), [format!("delete-screenshot {ID} b.png")]);
 
-    // Si la que se ve ya no está al volver a listar, el visor se cierra y no
-    // queda nada que borrar.
+    // If the one being seen is no longer there when listing again, the viewer closes and there
+    // is nothing left to delete.
     e.shots.listed(ID, Ok(lista(&["n", "a", "c"])));
     settle();
     assert!(!st.get_viewer_open());
@@ -132,11 +131,11 @@ fn ejemplo() {
 
 #[derive(Clone, Debug)]
 enum Op {
-    /// Vuelve a leer la lista: estos nombres (índices del fondo común), en este orden.
+    /// Reads the list again: these names (indices of the common base), in this order.
     Lista(Vec<usize>),
     Ver(usize),
     Borrar,
-    /// El núcleo confirma el borrado pendiente más antiguo.
+    /// The core confirms the oldest pending deletion.
     Confirma,
 }
 
@@ -163,8 +162,8 @@ fn nombre(i: usize) -> String {
     format!("c{i}")
 }
 
-/// La captura que se ve, leída por fuera: «Abrir con el visor del sistema»
-/// abre `viewing`.
+/// The screenshot being seen, read from outside: «Abrir con el visor del sistema» opens
+/// `viewing`.
 fn se_ve(e: &Escena) -> Option<String> {
     let st = e.ui.global::<ScreenshotsState>();
     e.rec.take();
@@ -193,7 +192,7 @@ fn secuencia(ops: &[Op]) -> Result<(), TestCaseError> {
                 e.shots.listed(ID, Ok(nombres(&actual)));
             }
             Op::Ver(i) => e.shots.view(*i as i32),
-            // El botón de borrar solo existe con el visor abierto.
+            // The delete button only exists with the viewer open.
             Op::Borrar if st.get_viewer_open() => {
                 e.rec.take();
                 st.invoke_delete();
@@ -215,7 +214,7 @@ fn secuencia(ops: &[Op]) -> Result<(), TestCaseError> {
             }
         }
         settle();
-        // Lo que muestra el visor es lo que se ve, y está en la lista.
+        // What the viewer shows is what is seen, and it is in the list.
         let ve = se_ve(&e);
         let filas: Vec<String> = st.get_items().iter().map(|f| f.file.to_string()).collect();
         let esperadas: Vec<String> = actual

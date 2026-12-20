@@ -1,7 +1,7 @@
-# Lo caro y lento (macOS, Paquetes de los 3 SO y Doctor bench) corre sobre main
-# como mucho cada 3 h, no en cada PR ni en cada push. El schedule se salta si
-# main no cambió desde la última corrida verde. Si macOS o los Paquetes fallan,
-# abre o actualiza un issue `ci-main-rojo`; al volver a verde lo cierra.
+# The expensive and slow jobs (macOS, Packages on the 3 OSes and Doctor bench) run on main
+# at most every 3 h, not on every PR or every push. The schedule is skipped if main has
+# not changed since the last green run. If macOS or the Packages fail, it opens or
+# updates a `ci-main-rojo` issue; when they go green again it closes it.
 name: Main pesado (macOS, Paquetes, bench)
 
 on:
@@ -12,7 +12,7 @@ on:
 permissions:
   contents: read
 
-# Nunca cancela una corrida de main a medias: la siguiente espera.
+# It never cancels a main run halfway: the next one waits.
 concurrency:
   group: main-pesado
   cancel-in-progress: false
@@ -63,9 +63,9 @@ jobs:
   paquetes:
     needs: decidir
     if: needs.decidir.outputs.correr == 'true'
-    # release.yml declara `publish` con contents: write; un workflow llamado no
-    # puede pedir más permisos que quien lo llama, aunque ese job se salte
-    # (github.workflow != 'Paquetes de Shard'): sin esto, startup_failure.
+    # release.yml declares `publish` with contents: write; a called workflow cannot ask for
+    # more permissions than its caller, even if that job is skipped
+    # (github.workflow != 'Paquetes de Shard'): without this, startup_failure.
     permissions:
       contents: write
     uses: ./.github/workflows/release.yml

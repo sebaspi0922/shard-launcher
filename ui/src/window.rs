@@ -1,5 +1,5 @@
-//! Ventana sin marco, bandeja y cierre según `close_behavior`
-//! (app_shell.dart, tray_controller.dart, core/window.dart).
+//! Frameless window, tray and close according to `close_behavior` (app_shell.dart,
+//! tray_controller.dart, core/window.dart).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -11,26 +11,23 @@ use crate::appearance::Appearance;
 use crate::backend::Backend;
 use crate::{MainWindow, ResizeEdge, ShardTray};
 
-/// Nombre de la ventana para el compositor (`app_id` en Wayland, `WM_CLASS` en
-/// X11), el `.desktop` del AppImage, el `Icon=` del autoarranque y el
-/// `CFBundleIdentifier` de macOS: todos deben ser este.
+/// Window name for the compositor (`app_id` on Wayland, `WM_CLASS` on X11), the AppImage
+/// `.desktop`, the autostart `Icon=` and the macOS `CFBundleIdentifier`: all must be this.
 pub const APP_ID: &str = "dev.shard.Shard";
 
-/// ¿Arranca con la ventana oculta en la bandeja? Con `--background`, sin el
-/// asistente de primer arranque pendiente y solo si hay bandeja (si no, no
-/// habría forma de volver). `tray` solo se consulta cuando hace falta: en
-/// Linux es una llamada al bus de sesión.
+/// Does it start with the window hidden in the tray? With `--background`, without the
+/// first-start wizard pending and only if there is a tray (otherwise there would be no way
+/// back). `tray` is only queried when needed: on Linux it is a call to the session bus.
 pub fn start_hidden(background: bool, first_run: bool, tray: impl FnOnce() -> bool) -> bool {
     background && !first_run && tray()
 }
 
-/// Lo que `pause_background` hace con un evento de winit: `Focused` y
-/// `Occluded` van al fondo animado, y el ratón, la rueda, el teclado y el
-/// tacto cuentan como entrada (sin ella el fondo se pausa a los 60 s); el
-/// resto no lo toca. En macOS el valor
-/// de `Focused` puede mentir (winit#4371): manda lo que dice la ventana
-/// (`has_focus`, que solo se consulta ahí y solo con `Focused`), y si no
-/// contesta, el del evento. Slint pregunta igual.
+/// What `pause_background` does with a winit event: `Focused` and `Occluded` go to the
+/// animated background, and the mouse, the wheel, the keyboard and touch count as input
+/// (without it the background pauses after 60 s); the rest it does not touch. On macOS the
+/// value of `Focused` can lie (winit#4371): what the window says wins (`has_focus`, which is
+/// only queried there and only with `Focused`), and if it does not answer, the event's. Slint
+/// asks the same way.
 pub fn apply_window_event(
     a: &Rc<Appearance>,
     ev: &slint::winit_030::winit::event::WindowEvent,
@@ -58,7 +55,7 @@ pub fn apply_window_event(
     }
 }
 
-/// Aviso al ocultarse en la bandeja (`false`) y al volver (`true`).
+/// Notice when hiding in the tray (`false`) and when coming back (`true`).
 type Shown = RefCell<Option<Box<dyn Fn(bool)>>>;
 
 pub struct Shell {
@@ -110,7 +107,7 @@ impl Shell {
                 drag_resize(&u, edge);
             }
         });
-        // El cierre del sistema (Alt+F4, botón del gestor) pasa por lo mismo.
+        // The system close (Alt+F4, window manager button) goes through the same path.
         let s = Rc::downgrade(&shell);
         ui.window().on_close_requested(move || {
             if let Some(s) = s.upgrade() {
@@ -124,13 +121,13 @@ impl Shell {
         shell
     }
 
-    /// La ventana se oculta en la bandeja o vuelve de ella.
+    /// The window hides in the tray or comes back from it.
     pub fn on_shown(&self, f: impl Fn(bool) + 'static) {
         *self.shown.borrow_mut() = Some(Box::new(f));
     }
 
-    /// El fondo animado se queda quieto con la ventana oculta en la
-    /// bandeja, sin foco (minimizada, detrás del juego) o tapada.
+    /// The animated background stays still with the window hidden in the tray, without focus
+    /// (minimized, behind the game) or covered.
     pub fn pause_background(&self, appearance: &Rc<Appearance>) {
         use slint::winit_030::{EventResult, WinitWindowAccessor};
         let a = Rc::downgrade(appearance);
@@ -149,7 +146,7 @@ impl Shell {
         });
     }
 
-    /// Ajustes cambió «al cerrar la ventana».
+    /// Settings changed "on window close".
     pub fn set_close_behavior(&self, close: CloseBehavior) {
         self.close.set(close);
         if close == CloseBehavior::Tray {
@@ -177,8 +174,8 @@ impl Shell {
                 CloseBehavior::Tray
             };
             self.close.set(behavior);
-            // Con Ajustes cargado la elección pasa por su guardado: así se ve
-            // al momento y un guardado suyo en vuelo no la deshace.
+            // With Settings loaded the choice goes through its save: this way it is seen right away
+            // and a save of its own in flight does not undo it.
             let handled = Cell::new(false);
             crate::settings::with(|s| handled.set(s.remember_close(behavior)));
             if !handled.get()
@@ -199,9 +196,9 @@ impl Shell {
         }
     }
 
-    /// Oculta la ventana dejando el icono en la bandeja. Sin bandeja en el
-    /// sistema solo minimiza, como Flutter (`toBackground`): si no, la
-    /// ventana quedaría oculta sin forma de volver.
+    /// Hides the window leaving the icon in the tray. Without a tray on the system it only
+    /// minimizes, like Flutter (`toBackground`): otherwise the window would stay hidden with no
+    /// way back.
     pub fn to_background(&self) {
         let Some(u) = self.ui.upgrade() else { return };
         if !tray_host_available() {
@@ -249,7 +246,7 @@ impl Shell {
         *self.tray.borrow_mut() = Some(tray);
     }
 
-    /// Nombre de la última instancia para «Jugar …» del menú.
+    /// Name of the last instance for the menu's «Jugar …».
     pub fn set_tray_last(&self, name: &str) {
         if let Some(t) = self.tray.borrow().as_ref() {
             t.set_last_instance(name.into());
@@ -263,10 +260,9 @@ fn notify(shown: &Shown, visible: bool) {
     }
 }
 
-/// ¿Hay quien pinte el icono de la bandeja? En Linux, un
-/// `StatusNotifierWatcher` en el bus de sesión (waybar, Noctalia, KDE,
-/// GNOME con AppIndicator…). Windows y macOS siempre tienen bandeja.
-/// `SHARD_TRAY=0|1` lo fuerza (tests, entornos raros).
+/// Is there anything that paints the tray icon? On Linux, a `StatusNotifierWatcher` on the
+/// session bus (waybar, Noctalia, KDE, GNOME with AppIndicator...). Windows and macOS always
+/// have a tray. `SHARD_TRAY=0|1` forces it (tests, odd environments).
 pub fn tray_host_available() -> bool {
     match std::env::var("SHARD_TRAY").as_deref() {
         Ok("0") => return false,
@@ -289,8 +285,8 @@ pub fn tray_host_available() -> bool {
     true
 }
 
-/// Redimensionar desde un borde: lo hace el sistema (winit
-/// `drag_resize_window`), sin marco no hay bordes propios.
+/// Resize from an edge: the system does it (winit `drag_resize_window`), without a frame
+/// there are no edges of its own.
 fn drag_resize(ui: &MainWindow, edge: ResizeEdge) {
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::window::ResizeDirection as D;

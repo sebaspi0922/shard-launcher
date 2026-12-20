@@ -1,31 +1,31 @@
-//! Arenas de malloc en Linux con glibc: cada hilo que asigna memoria acaba
-//! con su propia arena y la memoria que libera (p. ej. el decodificado de las
-//! capturas, que van en hilos aparte) no vuelve al sistema. Con 2 arenas el
-//! PSS de la pestaña Capturas baja de ~735 a ~260 MB (mediana de 13 corridas)
-//! y el arranque no cambia (medidas en el PR). El usuario manda: si define
-//! `MALLOC_ARENA_MAX`, no se toca.
+//! malloc arenas on Linux with glibc: each thread that allocates memory ends up with
+//! its own arena and the memory it frees (e.g. the decoding of screenshots, which run
+//! on separate threads) does not go back to the system. With 2 arenas the PSS of the
+//! Screenshots tab drops from ~735 to ~260 MB (median of 13 runs) and startup does not
+//! change (measured in the PR). The user decides: if they set `MALLOC_ARENA_MAX`, it
+//! is left alone.
 
-/// Arenas que se piden a glibc.
+/// Arenas requested from glibc.
 pub const ARENAS: i32 = 2;
 
-/// Qué pasar a `mallopt(M_ARENA_MAX)` dado el valor de `MALLOC_ARENA_MAX` en
-/// el entorno; `None` si el usuario ya eligió (glibc lo aplicó al arrancar).
+/// What to pass to `mallopt(M_ARENA_MAX)` given the value of `MALLOC_ARENA_MAX` in the
+/// environment; `None` if the user already chose (glibc applied it at startup).
 pub fn arenas_a_pedir(entorno: Option<&std::ffi::OsStr>) -> Option<i32> {
     entorno.is_none().then_some(ARENAS)
 }
 
-/// Limita las arenas de malloc. Se llama al principio de `main`, antes de
-/// crear hilos: las arenas ya creadas no se deshacen.
+/// Limits the malloc arenas. Called at the start of `main`, before creating threads:
+/// arenas that already exist are not undone.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub fn limitar() {
     if let Some(n) = arenas_a_pedir(std::env::var_os("MALLOC_ARENA_MAX").as_deref()) {
-        // SAFETY: `mallopt` solo cambia un parámetro del asignador y es
-        // seguro llamarlo en cualquier momento; con 1 devuelve que se aplicó.
+        // SAFETY: `mallopt` only changes an allocator parameter and is safe to call at any
+        // time; with 1 it returns that it was applied.
         unsafe { libc::mallopt(libc::M_ARENA_MAX, n) };
     }
 }
 
-/// En el resto de sistemas no hay arenas de glibc: no hace nada.
+/// On other systems there are no glibc arenas: it does nothing.
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 pub fn limitar() {}
 
@@ -41,14 +41,14 @@ mod tests {
 
     #[test]
     fn con_variable_no_toca_nada() {
-        // También con un valor vacío o raro: glibc ya decidió qué hace con él.
+        // Also with an empty or odd value: glibc already decided what to do with it.
         for v in ["1", "8", "", "basura"] {
             assert_eq!(arenas_a_pedir(Some(OsStr::new(v))), None, "{v:?}");
         }
     }
 
-    /// Llamarla (también dos veces) no rompe nada: en Linux/glibc aplica el
-    /// límite y en el resto no hace nada.
+    /// Calling it (even twice) breaks nothing: on Linux/glibc it applies the limit and on
+    /// the rest it does nothing.
     #[test]
     fn limitar_se_puede_llamar_dos_veces() {
         limitar();

@@ -1,8 +1,8 @@
-//! Un jar exterior que declara en su fin de directorio zip64 más registros de
-//! los que tiene no hace reservar al Doctor memoria en proporción a lo
-//! declarado: el pico se mide con un asignador que cuenta. El crate zip ya
-//! rechaza más de un registro por cada 46 bytes, así que lo que reserva va
-//! con el tamaño del archivo (unos 128 bytes por registro, ~2,7 veces).
+//! An external jar that declares in its zip64 end of directory more records than
+//! it has does not make the Doctor reserve memory in proportion to what is
+//! declared: the peak is measured with a counting allocator. The zip crate already
+//! rejects more than one record per 46 bytes, so what it reserves
+//! scales with the file size (about 128 bytes per record, ~2.7 times).
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::{Seek, SeekFrom, Write};
@@ -36,14 +36,14 @@ static ALLOC: Counting = Counting;
 
 const JAR: u64 = 16 << 20;
 
-/// Fin de directorio zip64 justo antes del localizador y del fin clásico.
+/// zip64 end of directory right before the locator and the classic end.
 fn fin_zip64(len: u64) -> u64 {
     len - 22 - 20 - 56
 }
 
-/// Escribe al final de un archivo de `len` bytes (ceros) un fin de directorio
-/// zip64 que declara `n` registros con el directorio en el offset `n` (el
-/// crate solo reserva si el offset no es menor que los registros).
+/// Writes at the end of a file of `len` bytes (zeros) a zip64 end of directory
+/// that declares `n` records with the directory at offset `n` (the
+/// crate only reserves if the offset is not less than the records).
 fn jar_inflado(path: &std::path::Path, len: u64, n: u64) {
     let eocd64 = fin_zip64(len);
     let mut f = std::fs::File::create(path).unwrap();
@@ -64,7 +64,7 @@ fn jar_inflado(path: &std::path::Path, len: u64, n: u64) {
     b.extend([0; 4]);
     b.extend(eocd64.to_le_bytes());
     b.extend(1u32.to_le_bytes());
-    // Fin de directorio clásico que remite al zip64 (22 bytes).
+    // Classic end of directory that points to the zip64 one (22 bytes).
     b.extend(b"PK\x05\x06");
     b.extend([0; 4]);
     b.extend([0xff; 12]);
@@ -73,7 +73,7 @@ fn jar_inflado(path: &std::path::Path, len: u64, n: u64) {
     assert_eq!(f.stream_position().unwrap(), len);
 }
 
-/// Lee el jar y devuelve lo leído y el pico de memoria reservada.
+/// Reads the jar and returns what was read and the peak of reserved memory.
 fn leer(path: &std::path::Path) -> (JarMeta, usize) {
     let before = NOW.load(Ordering::Relaxed);
     PEAK.store(before, Ordering::Relaxed);
@@ -81,12 +81,12 @@ fn leer(path: &std::path::Path) -> (JarMeta, usize) {
     (meta, PEAK.load(Ordering::Relaxed) - before)
 }
 
-// Un solo test: el contador es global y otro hilo lo ensuciaría.
+// A single test: the counter is global and another thread would pollute it.
 #[test]
 fn un_jar_de_16_mib_que_declara_registros_de_mas_no_reserva_mas_de_64_mib() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("inflado.jar");
-    // Los que caben (46 bytes cada uno y el offset del directorio) y 16M.
+    // Those that fit (46 bytes each and the directory offset) and 16M.
     for n in [fin_zip64(JAR) / 47, 16 << 20] {
         jar_inflado(&path, JAR, n);
         let (meta, peak) = leer(&path);

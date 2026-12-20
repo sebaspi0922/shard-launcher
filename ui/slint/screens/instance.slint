@@ -1,8 +1,8 @@
-// Detalle de una instancia (instance_detail_page.dart): cabecera con
-// acciones y menú, nota de fallo, pestañas y el contenido de la pestaña.
+// Detail of an instance (instance_detail_page.dart): header with
+// actions and menu, failure note, tabs and the tab's content.
 //
-// Cada pestaña vive en `screens/instance/<pestaña>.slint` con su propio
-// global de estado; este archivo solo las coloca.
+// Each tab lives in `screens/instance/<pestaña>.slint` with its own
+// state global; this file only places them.
 
 import { GroupItem } from "../components/group.slint";
 import { Palette, Theme, Type } from "../theme.slint";
@@ -27,37 +27,37 @@ import { FriendsTab } from "instance/friends.slint";
 
 export enum InstanceTab { content, worlds, friends, screenshots, backups, logs, settings }
 
-// Estado del detalle (Rust lo rellena: `instance::InstanceDetail`).
+// Detail state (Rust fills it in: `instance::InstanceDetail`).
 export global InstanceState {
-    // Instancia abierta; "" = se ve la lista de Instancias.
+    // Open instance; "" = the Instancias list is shown.
     in property <string> id;
     in property <InstanceTab> tab: InstanceTab.settings;
-    // `false` = la instancia no está en la lista (borrada o aún cargando).
+    // `false` = the instance is not in the list (deleted or still loading).
     in property <bool> found;
     in property <bool> loading;
     in property <InstanceItem> item;
-    // Versión del loader (`0.16.10`); "" = sin ella.
+    // Loader version (`0.16.10`); "" = none.
     in property <string> loader-version;
-    // Estable más nueva del loader a la que se puede pasar («Actualizar
-    // loader»); "" = no hay (o aún no se sabe).
+    // Newest stable loader version it can move to ("Actualizar
+    // loader"); "" = none (or not known yet).
     in property <string> loader-update;
-    // Bedrock: carpeta de los mundos ("" = no se sabe: la guarda el motor).
+    // Bedrock: worlds folder ("" = unknown: the engine keeps it).
     in property <string> bedrock-worlds;
-    // Sale la pestaña Amigos (`friends::available`).
+    // The Amigos tab is shown (`friends::available`).
     in property <bool> friends;
     in property <LaunchFailure> failure;
-    // Paisaje de la cabecera, pintado por Rust al tamaño de `art-size`.
+    // Header landscape, painted by Rust at the size of `art-size`.
     in property <image> art;
-    // Confirmación de «Eliminar instancia».
+    // Confirmation of "Eliminar instancia".
     in-out property <bool> confirm-delete;
-    // Menú «Más opciones» abierto y dónde (esquina de abajo a la izquierda
-    // del botón, en coordenadas de la ventana).
+    // "Más opciones" menu open and where (bottom left corner
+    // of the button, in window coordinates).
     in-out property <bool> menu-open;
     in-out property <length> menu-x;
     in-out property <length> menu-y;
     callback art-size(length, length);
     callback select-tab(InstanceTab);
-    // Volver a la lista (botón o raíl).
+    // Back to the list (button or rail).
     callback close;
     callback play;
     callback open-folder;
@@ -68,9 +68,9 @@ export global InstanceState {
     callback dismiss-failure;
 }
 
-// Botón redondeado de 44 de la cabecera (_HeaderIconButton): fondo negro al
-// 30 %, borde blanco al 16 %.
-// Área de toque de 48 (Material), como en Flutter.
+// Rounded 44 button in the header (_HeaderIconButton): black background at
+// 30 %, white border at 16 %.
+// 48 touch area (Material), as in Flutter.
 component HeaderIconButton inherits Rectangle {
     in property <string> icon;
     in property <string> tooltip;
@@ -93,8 +93,8 @@ component HeaderIconButton inherits Rectangle {
     ta := TipArea { tip: root.tooltip; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
-// Cabecera (_Header): paisaje, velo, «← Instancias», icono, nombre,
-// etiquetas, carpeta, menú y Jugar.
+// Header (_Header): landscape, veil, "← Instancias", icon, name,
+// tags, folder, menu and Jugar.
 component Header inherits Rectangle {
     property <InstanceItem> item: InstanceState.item;
     height: 168px;
@@ -104,7 +104,7 @@ component Header inherits Rectangle {
     accessible-label: item.name;
     changed width => { InstanceState.art-size(self.width - 2px, self.height - 2px); }
     init => { InstanceState.art-size(self.width - 2px, self.height - 2px); }
-    // Container con borde: el contenido va 1 px dentro.
+    // Container with border: the content goes 1 px inside.
     Rectangle {
         x: 1px;
         y: 1px;
@@ -120,7 +120,7 @@ component Header inherits Rectangle {
             accessible-role: none;
         }
         Rectangle { background: @linear-gradient(90deg, #000000B8 0%, #00000026 100%); }
-        // Área de toque de 48; se ve la píldora de 32.
+        // 48 touch area; the 32 pill is visible.
         back := Rectangle {
             x: 12px;
             y: 12px;
@@ -220,7 +220,7 @@ component Header inherits Rectangle {
             }
         }
     }
-    // Borde por encima del paisaje recortado.
+    // Border above the clipped landscape.
     Rectangle {
         border-radius: root.border-radius;
         border-width: 1px;
@@ -228,13 +228,13 @@ component Header inherits Rectangle {
     }
 }
 
-// Una pestaña (_TabItem): icono 18 + texto, raya de 2 px del acento debajo
-// si está elegida.
+// A tab (_TabItem): 18 icon + text, 2 px accent stripe below
+// if chosen.
 component TabItem inherits GroupItem {
     in property <string> icon;
     in property <string> text;
-    // El ancho del texto de Slint sale redondeado hacia arriba; medio píxel
-    // menos por pestaña deja las seis donde Flutter (que no redondea).
+    // Slint's text width comes out rounded up; half a pixel
+    // less per tab leaves the six where Flutter has them (which does not round).
     width: row.preferred-width - 0.5px;
     height: 44px;
     border-radius: Theme.radius-control;
@@ -316,7 +316,7 @@ component TabBar inherits Rectangle {
     Rectangle { y: parent.height - 1px; height: 1px; background: Palette.border; }
 }
 
-// Bedrock: dónde están los mundos, con el botón para abrir la carpeta.
+// Bedrock: where the worlds are, with the button to open the folder.
 component BedrockWorlds inherits HorizontalLayout {
     padding-top: 4px;
     spacing: 8px;
@@ -390,10 +390,10 @@ export component InstancePage inherits Rectangle {
     }
 }
 
-// Menú «Más opciones» (_MoreMenu, MenuAnchor con alignmentOffset (0, 6)) y
-// diálogos del detalle, por encima de toda la ventana (MainWindow). El menú
-// va en esta capa y no en un PopupWindow para que se cierre con clic fuera
-// o Escape y los tests lo encuentren como cualquier otro elemento.
+// "Más opciones" menu (_MoreMenu, MenuAnchor with alignmentOffset (0, 6)) and
+// detail dialogs, above the whole window (MainWindow). The menu
+// goes in this layer and not in a PopupWindow so that it closes with a click outside
+// or Escape and tests find it like any other element.
 export component InstanceLayer inherits Rectangle {
     if InstanceState.menu-open: ModalScope {
         dismissed => { InstanceState.menu-open = false; }
@@ -430,8 +430,8 @@ export component InstanceLayer inherits Rectangle {
                 activated => { InstanceState.menu-open = false; InstanceState.confirm-delete = true; }
             }
         }
-        // Bedrock: sin cambiar versión ni Doctor (entradas aparte: el orden de ↑/↓ sale
-        // del orden de creación y una entrada condicional lo rompe).
+        // Bedrock: without change version or Doctor (separate entries: the ↑/↓ order comes
+        // from the creation order and a conditional entry breaks it).
         if InstanceState.item.loader == "bedrock": MenuPanel {
             x: InstanceState.menu-x;
             y: InstanceState.menu-y + 6px;

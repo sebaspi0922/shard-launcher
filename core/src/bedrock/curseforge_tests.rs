@@ -1,5 +1,5 @@
-//! Contenido de Bedrock desde CurseForge contra un servidor simulado (wiremock) y la
-//! estructura falsa del prefijo de BedrockOnLinux. Nada sale a la red.
+//! Bedrock content from CurseForge against a mocked server (wiremock) and the fake structure
+//! of the BedrockOnLinux prefix. Nothing goes out to the network.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -31,7 +31,7 @@ struct Env {
 }
 
 impl Env {
-    /// `Minecraft Bedrock` dentro del prefijo de Wine de BedrockOnLinux.
+    /// `Minecraft Bedrock` inside the BedrockOnLinux Wine prefix.
     fn root(&self) -> PathBuf {
         self.tmp.path().join(
             "home/.local/share/bedrock-on-linux/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock",
@@ -43,7 +43,7 @@ impl Env {
             .join("Users/Shared/games/com.mojang/behavior_packs")
     }
 
-    /// Una cuenta con el mundo «Survival»; devuelve la carpeta del mundo.
+    /// An account with the world «Survival»; returns the world's folder.
     fn account_with_world(&self) -> PathBuf {
         let account = self.root().join("Users/4242/games/com.mojang");
         std::fs::create_dir_all(account.join("minecraftpe")).unwrap();
@@ -69,7 +69,7 @@ impl Env {
             .await
     }
 
-    /// Las peticiones que llegaron fuera de la API (`/cf/v1`): las descargas.
+    /// The requests that arrived outside the API (`/cf/v1`): the downloads.
     async fn downloads(&self) -> usize {
         self.server
             .received_requests()
@@ -80,7 +80,7 @@ impl Env {
             .count()
     }
 
-    /// Carpetas temporales de descarga que quedaron en `cache/`.
+    /// Temporary download folders left in `cache/`.
     fn leftovers(&self) -> Vec<PathBuf> {
         let cache = self.tmp.path().join("datos/cache");
         std::fs::read_dir(&cache)
@@ -170,7 +170,7 @@ async fn mount_files(env: &Env, files: Vec<Value>) {
         .await;
 }
 
-/// El `.mcpack` servido por el simulador; devuelve su URL.
+/// The `.mcpack` served by the mock; returns its URL.
 async fn mount_download(env: &Env, data: &[u8]) -> String {
     Mock::given(method("GET"))
         .and(path("/files/armas.mcpack"))
@@ -269,7 +269,7 @@ async fn las_versiones_dejan_fuera_lo_no_disponible_y_las_extensiones_raras() {
     let versions = env.content.bedrock_versions("42").await.unwrap();
     let ids: Vec<&str> = versions.iter().map(|v| v.id.as_str()).collect();
     assert_eq!(ids, ["5", "1"], "la más nueva primero");
-    // Sin `downloadUrl` no se inventa la URL del CDN.
+    // Without `downloadUrl` the CDN URL is not invented.
     let sin_url = versions[0].primary_file().unwrap();
     assert_eq!(sin_url.url, "");
     assert!(sin_url.fallback_url);
@@ -347,7 +347,7 @@ async fn instala_en_bedrock_on_linux_y_activa_en_el_mundo() {
     )
     .await;
 
-    // `dry_run`: dice qué bajaría, sin bajar ni instalar.
+    // `dry_run`: says what it would download, without downloading or installing.
     let inst = env.instance().await;
     let plan = env
         .content
@@ -376,7 +376,7 @@ async fn instala_en_bedrock_on_linux_y_activa_en_el_mundo() {
     .unwrap();
     assert_eq!(active, json!([{"pack_id": BP, "version": [1, 2, 0]}]));
     assert!(env.leftovers().is_empty(), "{:?}", env.leftovers());
-    // La salida de la CLI: lo instalado va junto al proyecto.
+    // The CLI output: what was installed goes next to the project.
     let json = serde_json::to_value(&r).unwrap();
     assert_eq!(json["projects"][0]["installed"][0]["kind"], "behavior_pack");
     assert_eq!(json["projects"][0]["world"], "minecraftWorlds/Ab12Cd34Ef56");
@@ -398,7 +398,7 @@ fn las_clases_de_bedrock_ida_y_vuelta() {
         );
     }
     assert_eq!(BedrockClass::parse("maps"), Some(BedrockClass::World));
-    // Skins y Scripts no se ofrecen.
+    // Skins and Scripts are not offered.
     assert_eq!(BedrockClass::from_curseforge_class(6925), None);
     assert_eq!(BedrockClass::from_curseforge_class(6940), None);
     assert_eq!(BedrockClass::parse("mod"), None);

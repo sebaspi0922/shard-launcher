@@ -1,7 +1,7 @@
-//! Instalar un mod con dependencias nunca deja dos jars del mismo mod en
-//! `mods/`: una dependencia que el usuario puso a mano (sin entrada en
-//! `content.json`) se reconoce por el id que declara su jar, no por el nombre
-//! del archivo, y no se vuelve a bajar con otro nombre.
+//! Installing a mod with dependencies never leaves two jars of the same mod in
+//! `mods/`: a dependency that the user placed by hand (with no entry in
+//! `content.json`) is recognized by the id its jar declares, not by the file name,
+//! and it is not downloaded again under another name.
 
 use proptest::prelude::*;
 use proptest::test_runner::TestRunner;
@@ -15,8 +15,8 @@ const ID_DEPENDENCIA: &str = "fabric-api";
 const ARCHIVO_DEPENDENCIA: &str = "fabric-api-0.105.0.jar";
 const VERSION_DEPENDENCIA: &str = "0.105.0";
 
-/// Lo que el mod pide de la dependencia, y si una versión (de las tres que
-/// se usan) lo cumple.
+/// What the mod requires of the dependency, and whether a version (of the three
+/// used) satisfies it.
 const EXIGENCIAS: [&str; 4] = ["*", ">=0.105.0", "<0.105.0", ">=0.100.0"];
 const VERSIONES: [&str; 3] = ["0.100.0", "0.110.0", "1.0.0"];
 
@@ -30,7 +30,7 @@ fn cumple(exigencia: &str, version: &str) -> bool {
     }
 }
 
-/// Mods de cada jar de `mods/`: (archivo, id) de los activos.
+/// Mods of each jar in `mods/`: (file, id) of the active ones.
 fn ids_activos(mods: &std::path::Path) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for e in std::fs::read_dir(mods).unwrap().flatten() {
@@ -46,8 +46,8 @@ fn ids_activos(mods: &std::path::Path) -> Vec<(String, String)> {
     out
 }
 
-/// Un mod `M<i>` que pide la dependencia `FA` con la exigencia `i`, y `FA`
-/// (Fabric API 0.105.0 con otro nombre de archivo que el puesto a mano).
+/// A mod `M<i>` that requires the dependency `FA` with requirement `i`, and `FA`
+/// (Fabric API 0.105.0 with a different file name than the one placed by hand).
 async fn montar(env: &Env) {
     for (i, exigencia) in EXIGENCIAS.iter().enumerate() {
         let (id, archivo) = (format!("M{i}"), format!("m{i}.jar"));
@@ -67,14 +67,14 @@ async fn montar(env: &Env) {
     mount_simple(&env.server, DEPENDENCIA, "mod", ARCHIVO_DEPENDENCIA, &jar).await;
 }
 
-/// Qué hay puesto a mano antes de instalar.
+/// What is placed by hand before installing.
 #[derive(Debug, Clone, Copy)]
 enum APie {
     /// Fabric API activo.
     Activo,
-    /// Fabric API desactivado (`.jar.disabled`): el juego no lo carga.
+    /// Fabric API disabled (`.jar.disabled`): the game does not load it.
     Desactivado,
-    /// Otro mod con el mismo nombre de archivo de Fabric API pero otro id.
+    /// Another mod with the same file name as Fabric API but a different id.
     OtroMod,
 }
 
@@ -150,7 +150,7 @@ async fn la_dependencia_puesta_a_mano_no_se_baja_con_otro_nombre() {
 async fn si_la_version_puesta_a_mano_no_sirve_se_instala_la_dependencia() {
     let env = env().await;
     montar(&env).await;
-    // El mod pide >=0.105.0 y a mano hay la 0.100.0: se conserva lo de siempre.
+    // The mod requires >=0.105.0 and by hand there is 0.100.0: the usual behavior is kept.
     let (inst, out) = instalar(&env, APie::Activo, "fabric-api-0.100.jar", "0.100.0", 1).await;
     let mods = game_dir(&env, &inst).join("mods");
 
@@ -164,10 +164,10 @@ async fn si_la_version_puesta_a_mano_no_sirve_se_instala_la_dependencia() {
     );
 }
 
-/// Sea cual sea el nombre, la versión, si está activo y lo que pide el mod:
-/// tras instalar no hay dos jars activos del mismo mod salvo que la copia
-/// puesta a mano no cumpla lo que pide el mod (entonces se instala la
-/// dependencia, como siempre); y lo omitido no queda en disco ni en
+/// Whatever the name, the version, whether it is active and what the mod requires:
+/// after installing there are no two active jars of the same mod, unless the copy
+/// placed by hand does not meet what the mod requires (then the dependency is
+/// installed, as usual); and what is omitted is left neither on disk nor in
 /// `content.json`.
 #[test]
 fn instalar_no_deja_dos_jars_del_mismo_mod_si_la_puesta_a_mano_sirve() {
@@ -219,7 +219,7 @@ fn instalar_no_deja_dos_jars_del_mismo_mod_si_la_puesta_a_mano_sirve() {
         .unwrap();
 }
 
-// ---- El plan puro: qué copia puesta a mano sirve ----
+// ---- The pure plan: which hand-placed copy is good enough ----
 
 use super::super::dependencia_puesta::copia_puesta;
 use crate::doctor::metadata::{MetaFormat, ModMeta, Rule};
@@ -251,10 +251,10 @@ fn regla(id: &str, exigencia: &str) -> Rule {
     }
 }
 
-/// Con ids tomados de un grupo pequeño, versiones y reglas cualquiera: si
-/// alguna copia presente tiene el id de un mod de la dependencia y ninguna
-/// regla de los mods bajados la rechaza, la dependencia se omite (y la copia
-/// devuelta tiene ese id y las cumple); si no, no se omite.
+/// With ids taken from a small group, and arbitrary versions and rules: if some
+/// present copy has the id of a mod of the dependency and none of the rules of the
+/// downloaded mods rejects it, the dependency is omitted (and the returned copy has
+/// that id and meets them); otherwise, it is not omitted.
 #[test]
 fn una_copia_con_el_mismo_id_que_sirve_siempre_omite_la_dependencia() {
     let ids = prop::sample::select(&["a", "b", "c"][..]);

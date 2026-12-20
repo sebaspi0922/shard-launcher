@@ -1,6 +1,6 @@
-//! Propiedades de la escala de la UI (`ui_scale_for`): sea cual sea la escala
-//! del sistema, la ventana mínima (960 × 600 lógicos) cabe en 1366 × 768
-//! píxeles físicos, y la escala crece o se queda igual con el tamaño.
+//! Properties of the UI scale (`ui_scale_for`): whatever the system scale, the minimum
+//! window (960 × 600 logical) fits in 1366 × 768 physical pixels, and the scale grows or
+//! stays the same with size.
 
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
@@ -15,7 +15,7 @@ fn config(cases: u32) -> Config {
     }
 }
 
-/// Escalas del sistema que dan los sistemas operativos (1 a 4, con decimales).
+/// System scales that operating systems give (1 to 4, with decimals).
 fn sistema() -> impl Strategy<Value = f32> {
     prop_oneof![
         1 => prop::sample::select(vec![1.0f32, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0]),
@@ -26,8 +26,8 @@ fn sistema() -> impl Strategy<Value = f32> {
 proptest! {
     #![proptest_config(config(1024))]
 
-    /// La ventana mínima (768 × 480 físicos) se queda en una escala total de
-    /// 0,8: 960 × 600 lógicos, que caben en 1366 × 768 con cualquier escala.
+    /// The minimum window (768 × 480 physical) stays at a total scale of 0.8: 960 × 600 logical,
+    /// which fit in 1366 × 768 at any scale.
     #[test]
     fn la_ventana_minima_cabe_en_1366x768(s in sistema()) {
         let u = ui_scale_for(768.0 / s, 480.0 / s, s);
@@ -37,8 +37,8 @@ proptest! {
         prop_assert!(960.0 * total <= 1366.0 && 600.0 * total <= 768.0);
     }
 
-    /// Con cualquier tamaño y escala del sistema, la escala total nunca baja
-    /// de 0,8, la de la UI no pasa de 1,5 y todo es finito.
+    /// With any size and system scale, the total scale never drops below 0.8, the UI one does
+    /// not exceed 1.5 and everything is finite.
     #[test]
     fn la_escala_total_no_baja_de_0_8(s in sistema(), w in 1.0f32..10_000.0, h in 1.0f32..10_000.0) {
         let u = ui_scale_for(w, h, s);
@@ -46,8 +46,8 @@ proptest! {
         prop_assert!(s * u >= 0.8 - 1e-4, "a {s} con {w}x{h}: total {}", s * u);
     }
 
-    /// A escala 1 es la de siempre (de 0,8 a 1,5); crece con el tamaño de la
-    /// ventana y no sube al subir la escala del sistema.
+    /// At scale 1 it is the usual one (0.8 to 1.5); it grows with the window size and does not
+    /// go up when the system scale goes up.
     #[test]
     fn es_monotona_y_a_escala_1_es_la_de_siempre(
         s in sistema(),

@@ -1,10 +1,10 @@
 //! shard-release manifest <carpeta> <versión> <url-base> <fecha> [--notes TEXTO] [--notes-url URL]
-//!     Firma los `Shard-*` de la carpeta con la clave de la variable
-//!     `MINISIGN_KEY` (el texto del archivo, sin contraseña), comprueba cada
-//!     firma con `tools/release/minisign.pub` y escribe `latest.json`.
-//!     `fecha` es la de publicación (`date -u +%FT%TZ`).
+//!     Signs the `Shard-*` files in the folder with the key in the variable
+//!     `MINISIGN_KEY` (the file's text, without a password), checks each
+//!     signature with `tools/release/minisign.pub` and writes `latest.json`.
+//!     `fecha` is the publication date (`date -u +%FT%TZ`).
 //! shard-release keygen <clave-privada> <clave-pública>
-//!     Par nuevo sin contraseña. La privada se escribe con permisos 0600.
+//!     New pair without a password. The private key is written with permissions 0600.
 
 use std::path::Path;
 use std::process::ExitCode;

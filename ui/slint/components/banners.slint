@@ -1,5 +1,5 @@
-// Avisos flotantes de abajo a la derecha (update_banner.dart y
-// doctor/crash_banner.dart): versión nueva y cierre inesperado del juego.
+// Floating notices at the bottom right (update_banner.dart and
+// doctor/crash_banner.dart): new version and unexpected game close.
 
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
@@ -9,17 +9,17 @@ import { CloseButton } from "feedback.slint";
 
 export enum UpdatePhase { available, installing, ready, failed }
 
-// Estado de los avisos (Rust lo rellena: `notices.rs`).
+// State of the notices (Rust fills it in: `notices.rs`).
 export global Notices {
-    // Versión nueva.
+    // New version.
     in property <bool> update-shown;
     in property <UpdatePhase> update-phase;
     in property <string> update-version;
-    // Texto bajo el título (novedades, estado o error).
+    // Text under the title (news, status or error).
     in property <string> update-status;
     in property <bool> update-can-install;
     in property <bool> update-has-notes;
-    // 0..1; < 0 = sin progreso conocido.
+    // 0..1; < 0 = no known progress.
     in property <float> update-progress: -1;
     callback update-dismiss;
     callback update-install;
@@ -29,7 +29,7 @@ export global Notices {
 
     // Cierre inesperado.
     in property <bool> crash-shown;
-    // «Create: Aeronáutica · código 1».
+    // "Create: Aeronáutica · código 1" ("code 1").
     in property <string> crash-line;
     in property <bool> crash-has-instance;
     callback crash-dismiss;
@@ -37,8 +37,8 @@ export global Notices {
     callback crash-logs;
 }
 
-// Caja común: 400 de ancho, tinte del color, borde y sombra; entra
-// deslizándose desde abajo.
+// Common box: 400 wide, color tint, border and shadow; it enters
+// sliding up from below.
 component BannerBox inherits Rectangle {
     in property <bool> shown;
     in property <color> tint;
@@ -51,7 +51,7 @@ component BannerBox inherits Rectangle {
     // AnimatedSlide (0, 1,4) + AnimatedOpacity.
     opacity: shown ? 1 : 0;
     animate opacity { duration: Theme.fast; }
-    // Oculto del todo, sus botones no son paradas de Tab.
+    // Fully hidden, its buttons are not Tab stops.
     visible: shown || self.opacity > 0;
     box := Rectangle {
         y: root.shown ? 0 : self.height * 1.4;
@@ -93,9 +93,9 @@ component BannerBox inherits Rectangle {
     }
 }
 
-// Cuerpo del aviso de versión nueva: título, estado, progreso y botones. Lo
-// usan el banner y Ajustes (que lo pide con 12 de relleno vertical).
-// `install-id` es el id accesible del botón Instalar.
+// Body of the new version notice: title, status, progress and buttons. It is
+// used by the banner and Ajustes (which asks for it with 12 of vertical padding).
+// `install-id` is the accessible id of the Install button.
 export component UpdateDetails inherits VerticalLayout {
     in property <length> pad-v: 0px;
     in property <string> install-id;
@@ -182,7 +182,7 @@ export component CrashBanner inherits BannerBox {
             text: @tr("doctorDiagnose");
             icon: "\u{f805}";
             icon-size: 18px;
-            // styleFrom(padding: horizontal 14): sin relleno vertical.
+            // styleFrom(padding: horizontal 14): no vertical padding.
             pad: 14px;
             pad-v: 0;
             min-visible: 34px;

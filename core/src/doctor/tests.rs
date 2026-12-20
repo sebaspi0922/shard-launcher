@@ -57,7 +57,7 @@ fn java_demasiado_antigua() {
     assert_eq!(param(j, "required"), "21");
     assert_eq!(param(j, "current"), "17");
     assert_eq!(j.fix, Some(FixAction::InstallJava { major: 21 }));
-    // El "JNI error" típico que acompaña no se confunde con un loader roto.
+    // The typical "JNI error" that accompanies it is not confused with a broken loader.
     assert!(!kinds(&d).contains(&"loader_install_broken"));
 }
 
@@ -110,7 +110,7 @@ fn sin_memoria_no_pasa_del_70_por_ciento_de_la_ram() {
     input.memory_mb = 6000;
     input.total_memory_mb = Some(8192);
     let d = analyze(&input);
-    // 70 % de 8192 = 5734 y ya hay 6000: no hay nada razonable que proponer.
+    // 70 % of 8192 = 5734 and there is already 6000: there is nothing reasonable to propose.
     assert_eq!(get(&d, "out_of_memory").fix, None);
 }
 
@@ -142,7 +142,7 @@ fn no_se_puede_reservar_el_heap() {
     let r = get(&d, "reserve_space_failed");
     assert_eq!(param(r, "requested_kb"), "8388608");
     assert_eq!(r.fix, Some(FixAction::SetMemory { mb: 6144 }));
-    // Es la causa; no se duplica como argumento de JVM ni como falta de memoria.
+    // It is the cause; it is not duplicated as a JVM argument or as lack of memory.
     assert_eq!(kinds(&d), vec!["reserve_space_failed"]);
 }
 
@@ -162,7 +162,7 @@ fn argumento_jvm_desconocido_se_quita() {
             arg: "-XX:+UseConcMarkSweepGC".into()
         })
     );
-    assert_eq!(param(f, "flag"), "useconcmarksweepgc"); // el texto se compara en minúsculas
+    assert_eq!(param(f, "flag"), "useconcmarksweepgc"); // the text is compared in lowercase
 }
 
 #[test]
@@ -177,8 +177,8 @@ fn argumento_jvm_fuera_de_la_lista_vacia_o_no() {
         Some(FixAction::ClearJvmArgs)
     );
 
-    // Sin argumentos propios, la opción la puso el launcher o el loader: la Java
-    // es más antigua de lo que pide el juego (Java 8 con Fabric 0.20 o Forge 1.20).
+    // Without arguments of its own, the option was set by the launcher or the loader: the
+    // Java is older than what the game asks for (Java 8 with Fabric 0.20 or Forge 1.20).
     let mut input = log(text);
     input.required_java = Some(17);
     let d = analyze(&input);
@@ -418,7 +418,7 @@ fn dependencia_que_falta_en_fabric() {
     assert_eq!(x.culprit.as_deref(), Some("fabric-api"));
     assert_eq!(param(x, "required_by"), "modmenu");
     assert!(x.confidence >= 85);
-    // La cabecera genérica no duplica el diagnóstico.
+    // The generic header does not duplicate the diagnosis.
     assert!(!kinds(&d).contains(&"incompatible_mod_set_fabric"));
 }
 
@@ -472,8 +472,8 @@ fn conjunto_incompatible_sin_mas_detalle() {
     assert_eq!(kinds(&d), vec!["incompatible_mod_set_fabric"]);
 }
 
-/// Caso real: Fabric rechaza Sodium 0.9.4-beta.2 con Iris 1.11.7 y los
-/// metadatos dicen lo mismo (`breaks iris <=1.12.0`): un solo diagnóstico.
+/// Real case: Fabric rejects Sodium 0.9.4-beta.2 with Iris 1.11.7 and the metadata say
+/// the same (`breaks iris <=1.12.0`): a single diagnosis.
 #[test]
 fn los_breaks_que_ya_explica_el_log_no_se_repiten() {
     use crate::doctor::metadata::{read_archive, tests::fabric_jar};
@@ -576,7 +576,7 @@ fn options_txt_ilegible() {
             relative_path: "options.txt".into()
         })
     );
-    // Una línea normal que nombra el archivo no dispara nada.
+    // A normal line that names the file triggers nothing.
     assert!(analyze(&log("[12:00:01] [main/INFO]: Reading options.txt\n")).is_empty());
 }
 
@@ -652,7 +652,7 @@ fn optifine_con_nosuchmethoderror() {
             file_name: "OptiFine_1.20.1_HD_U_I6.jar".into()
         })
     );
-    // Sin mención a OptiFine, el mismo error no se le atribuye.
+    // Without a mention of OptiFine, the same error is not attributed to it.
     let d = analyze(&crash("java.lang.NoSuchMethodError: 'void a.B.c()'\n"));
     assert!(!kinds(&d).contains(&"optifine_incompatibility"));
 }
@@ -695,9 +695,9 @@ fn mod_de_otro_loader() {
     assert_eq!(culprits.len(), 2);
     assert!(culprits.contains(&"create-forge-0.5.1.jar"));
     assert!(culprits.contains(&"neoforge-only-mod.jar"));
-    // Con la causa conocida no se acusa a la instalación del loader.
+    // With the cause known, the loader installation is not accused.
     assert!(!kinds(&d).contains(&"loader_install_broken"));
-    // Ids únicos para poder arreglarlos por separado.
+    // Unique ids so that they can be fixed separately.
     let ids: Vec<_> = d
         .iter()
         .filter(|x| x.kind == "wrong_loader_mod")
@@ -770,7 +770,7 @@ fn pares_incompatibles() {
             file_name: "FabricProxy-1.0.jar".into()
         })
     );
-    // No hay crash: no se inventa un `unknown_crash`.
+    // There is no crash: an `unknown_crash` is not invented.
     assert!(!kinds(&d).contains(&"unknown_crash"));
 }
 
@@ -789,12 +789,12 @@ fn pares_ignoran_desactivados_y_aislados() {
         ..DoctorInput::default()
     };
     let d = analyze(&input);
-    // Sodium Extra también necesita Sodium y choca con OptiFine, pero los demás no cuentan.
+    // Sodium Extra also needs Sodium and clashes with OptiFine, but the others do not count.
     assert_eq!(kinds(&d), vec!["incompatible_pair_optifine_sodium"]);
     assert!(get(&d, "incompatible_pair_optifine_sodium").params["mods"].contains("sodium-extra"));
 }
 
-// --- gráficos y sistema --------------------------------------------------------------------
+// --- graphics and system --------------------------------------------------------------------
 
 fn hs_err(frame: &str) -> DoctorInput {
     DoctorInput {
@@ -821,7 +821,7 @@ fn driver_grafico_por_fabricante() {
         assert_eq!(x.category, Category::GraphicsDriver);
         assert!(!kinds(&d).contains(&"unknown_crash"), "{frame}");
     }
-    // Biblioteca de gráficos sin fabricante conocido.
+    // Graphics library with no known manufacturer.
     let d = analyze(&hs_err("C  [liblwjgl_opengl.so+0x1234]"));
     assert!(!get(&d, "native_driver_crash").params.contains_key("gpu"));
 }
@@ -834,7 +834,7 @@ fn fallo_nativo_que_no_es_del_driver_queda_como_desconocido() {
     let excerpt = crash_excerpt(&input).unwrap();
     assert!(excerpt.starts_with("Problematic frame:"), "{excerpt}");
     assert!(excerpt.contains("libjvm.so"));
-    // Un frame de Java tampoco es del driver.
+    // A Java frame is not from the driver either.
     assert!(
         !kinds(&analyze(&hs_err(
             "J 1234 c2 net.minecraft.Foo.bar()V (12 bytes) @ 0x00007f"
@@ -901,7 +901,7 @@ fn coincidencias_sin_distinguir_mayusculas() {
     assert!(kinds(&d).contains(&"address_already_in_use"));
 }
 
-// --- memoria sin crash ---------------------------------------------------------------------
+// --- memory without a crash ---------------------------------------------------
 
 #[test]
 fn memoria_casi_igual_a_la_ram() {
@@ -982,7 +982,7 @@ fn extracto_prefiere_description_y_cae_en_caused_by() {
         Some("Caused by: java.lang.IllegalStateException: y")
     );
     assert_eq!(crash_excerpt(&DoctorInput::default()), None);
-    // Sin cierre anómalo no hay extracto aunque el log tenga un `Caused by:`.
+    // Without an abnormal exit there is no excerpt even if the log has a `Caused by:`.
     assert_eq!(
         crash_excerpt(&log("Caused by: java.io.IOException: x")),
         None
@@ -1111,7 +1111,7 @@ async fn diagnostica_y_arregla() {
     let game = core.instance_game_dir(&inst.id).unwrap();
     let instance_dir = core.instance_dir(&inst.id).unwrap();
 
-    // Dos crash reports: se analiza el más reciente.
+    // Two crash reports: the most recent one is analyzed.
     let old = game.join("crash-reports/crash-2026-10-01_10.00.00-client.txt");
     let new = game.join("crash-reports/crash-2026-10-11_12.34.56-client.txt");
     write(
@@ -1123,7 +1123,7 @@ async fn diagnostica_y_arregla() {
     set_age(&new, 60);
     // hs_err antiguo e irrelevante.
     write(&game.join("hs_err_pid111.log"), "# nothing relevant\n");
-    // latest.log de la instancia manda sobre el del juego.
+    // The instance's latest.log takes precedence over the game's.
     write(
         &instance_dir.join("logs/latest.log"),
         "[12:34:50] [main/INFO]: Loading Minecraft 1.20.4\n[12:34:56] [Render thread/ERROR]: Failed to load options.txt\n",
@@ -1150,7 +1150,7 @@ async fn diagnostica_y_arregla() {
     assert!(!report.healthy);
     assert_eq!(report.diagnoses[0].severity, Severity::Critical);
 
-    // Mover el mod culpable.
+    // Move the culprit mod.
     let mixin = get(&report.diagnoses, "mixin_crash_known").clone();
     let msg = core
         .apply_fix(&inst.id, mixin.fix.as_ref().unwrap())
@@ -1255,7 +1255,7 @@ async fn arreglos_de_configuracion_de_la_instancia() {
             .is_err()
     );
 
-    // Los argumentos que venían de los ajustes globales pasan a ser propios de la instancia.
+    // The arguments that came from the global settings become the instance's own.
     core.update_settings(|s| s.default_jvm_args = vec!["-Xss1M".into(), "-XX:+Bad".into()])
         .await
         .unwrap();
@@ -1290,7 +1290,7 @@ async fn arreglos_de_configuracion_de_la_instancia() {
         Some(vec![])
     );
 
-    // La memoria sale de la propia instancia en el diagnóstico.
+    // The memory comes from the instance itself in the diagnosis.
     let input_mem = core.diagnose(&inst.id).await.unwrap();
     assert!(input_mem.diagnoses.iter().all(|d| d.kind != "bad_jvm_flag"));
 }
@@ -1355,7 +1355,7 @@ async fn desactivar_mod_valida_el_nombre() {
     .await
     .unwrap();
     assert!(game.join("mods/a.jar.disabled").exists());
-    // Ya desactivado: no se puede repetir.
+    // Already disabled: it cannot be repeated.
     assert!(
         core.apply_fix(
             &inst.id,
@@ -1441,7 +1441,7 @@ async fn borrar_archivos_solo_los_permitidos() {
             .join("instance.json")
             .exists()
     );
-    // Archivo permitido pero inexistente.
+    // Allowed but nonexistent file.
     assert!(
         core.apply_fix(
             &inst.id,
@@ -1466,7 +1466,7 @@ async fn borrar_archivos_no_reinterpreta_rutas_raras() {
         .await
         .unwrap();
     let game = core.instance_game_dir(&inst.id).unwrap();
-    // Cada ruta, si se descartaran `..` o la raíz, apuntaría a uno de estos.
+    // Each path, if `..` or the root were discarded, would point to one of these.
     for f in ["options.txt", "config/options.txt", "config/x"] {
         write(&game.join(f), "x");
     }
@@ -1569,20 +1569,20 @@ async fn instalar_java_y_reinstalar_loader() {
         })
         .await
         .unwrap();
-    // Sin red y sin una Java 9 en el equipo: no se puede instalar.
+    // Without network and without a Java 9 on the machine: it cannot be installed.
     let err = core
         .apply_fix(&inst.id, &FixAction::InstallJava { major: 9 })
         .await
         .unwrap_err();
     assert_eq!(err.kind(), "offline");
 
-    // Sin instalación previa del loader no se borra nada.
+    // Without a previous loader installation nothing is deleted.
     let msg = core
         .apply_fix(&inst.id, &FixAction::ReinstallLoader)
         .await
         .unwrap();
     assert!(msg.contains("Pendientes"));
-    // Con instalación, se borra su carpeta de `versions/`.
+    // With an installation, its folder in `versions/` is deleted.
     let id = core.installed_loader_id(&inst.game).await.unwrap();
     let vdir = core.paths().versions_dir().join(&id);
     std::fs::create_dir_all(&vdir).unwrap();
@@ -1657,9 +1657,9 @@ async fn activa_el_pack_renombrado_y_elige_el_shader_nuevo() {
     assert!(iris.contains("enableShaders=true"));
 }
 
-// --- Invariante: hay respaldo antes de tocar mods, config u options.txt ------------------------
+// --- Invariant: there is a backup before touching mods, config or options.txt ---
 
-/// Contenido de los archivos de un zip de backup, por ruta dentro del zip.
+/// Content of the files of a backup zip, by path inside the zip.
 fn archivos_del_zip(
     dir: &std::path::Path,
     instance_id: &str,
@@ -1683,7 +1683,7 @@ fn archivos_del_zip(
     out
 }
 
-/// Instancia con mods, config, options.txt y packs sembrados.
+/// Instance with mods, config, options.txt and packs seeded.
 async fn instancia_sembrada(core: &Core) -> String {
     let inst = core
         .create_instance(NewInstance {
@@ -1708,7 +1708,7 @@ async fn instancia_sembrada(core: &Core) -> String {
     inst.id
 }
 
-/// Arreglos que renombran, sustituyen o borran archivos del juego.
+/// Fixes that rename, replace or delete game files.
 fn arreglos_que_tocan_archivos() -> Vec<FixAction> {
     vec![
         FixAction::DisableMod {
@@ -1768,7 +1768,7 @@ async fn cada_arreglo_que_toca_archivos_deja_un_backup_con_lo_anterior() {
 #[tokio::test]
 async fn con_el_juego_abierto_el_arreglo_falla_sin_tocar_nada() {
     let mut todos = arreglos_que_tocan_archivos();
-    // Falla antes de llegar a la red.
+    // It fails before reaching the network.
     todos.push(FixAction::InstallDependency {
         mod_id: "fabric-api".into(),
     });
@@ -1796,8 +1796,8 @@ async fn con_el_juego_abierto_el_arreglo_falla_sin_tocar_nada() {
     }
 }
 
-/// Con el backup ya hecho (el autofix lo trae) tampoco se toca nada si el
-/// juego se abrió después.
+/// With the backup already made (autofix brings it) nothing is touched either if the game
+/// was opened afterwards.
 #[tokio::test]
 async fn con_un_backup_ya_hecho_y_el_juego_abierto_el_arreglo_falla_sin_tocar_nada() {
     for fix in arreglos_que_tocan_archivos() {
@@ -1847,8 +1847,8 @@ async fn los_arreglos_de_ajustes_no_hacen_backup() {
     assert!(core.list_backups(&id).await.unwrap().is_empty());
 }
 
-/// Un arreglo que falla sin tocar nada (datos inválidos o ya aplicado) no deja
-/// un backup completo, con mundos, que no se poda solo.
+/// A fix that fails without touching anything (invalid data or already applied) does not
+/// leave a full backup, with worlds, that is not pruned on its own.
 #[tokio::test]
 async fn un_arreglo_que_falla_sin_tocar_nada_no_deja_backup() {
     let invalidos = [
@@ -1920,8 +1920,8 @@ async fn elegir_un_shader_sin_configuracion_de_shaders_no_deja_backup() {
     assert!(core.list_backups(&id).await.unwrap().is_empty());
 }
 
-/// Un arreglo ya aplicado (clic doble sobre un diagnóstico viejo) falla sin
-/// sumar otro backup al del primero.
+/// An already applied fix (double click on an old diagnosis) fails without adding another
+/// backup to the first one's.
 #[tokio::test]
 async fn aplicar_dos_veces_un_arreglo_deja_solo_el_backup_del_primero() {
     let dir = tempfile::tempdir().unwrap();
@@ -1941,8 +1941,8 @@ async fn aplicar_dos_veces_un_arreglo_deja_solo_el_backup_del_primero() {
     assert_eq!(core.list_backups(&id).await.unwrap().len(), 1);
 }
 
-/// Elegir un pack o un shader que ya está elegido (un diagnóstico viejo) no
-/// cambia nada: no suma otro backup completo al del primero.
+/// Choosing a pack or a shader that is already chosen (an old diagnosis) changes nothing:
+/// it does not add another full backup to the first one's.
 #[tokio::test]
 async fn elegir_dos_veces_un_pack_o_un_shader_no_suma_otro_backup() {
     for fix in [
@@ -1967,7 +1967,7 @@ async fn elegir_dos_veces_un_pack_o_un_shader_no_suma_otro_backup() {
     }
 }
 
-/// Árbol de archivos (ruta relativa → contenido).
+/// File tree (relative path -> content).
 fn tree(dir: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
     fn walk(
         base: &std::path::Path,

@@ -1,11 +1,10 @@
-//! Cancelar la instalación de una actualización (soltar el future, que es lo
-//! que hace la interfaz) en cualquier punto, y no solo en uno: sin `.update`
-//! ni `.part` en disco, el AppImage instalado intacto (o ya nuevo si le dio
-//! tiempo a acabar) y exactamente un `TaskFinished`, también en el camino
-//! normal y cuando la instalación falla sola.
+//! Cancelling the install of an update (dropping the future, which is what the
+//! interface does) at any point, not just one: without `.update` or `.part` on disk,
+//! the installed AppImage intact (or already new if it had time to finish) and exactly
+//! one `TaskFinished`, also on the normal path and when the install fails on its own.
 //!
-//! Las firmas de los fixtures son de `linux-x86_64-appimage`, como en los
-//! demás tests de instalación.
+//! The fixture signatures are for `linux-x86_64-appimage`, as in the other install
+//! tests.
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use std::future::Future;
@@ -38,13 +37,13 @@ fn clave() -> String {
         .to_owned()
 }
 
-/// Qué sirve el servidor y cómo acaba la instalación si nadie la cancela.
+/// What the server serves and how the install ends if nobody cancels it.
 #[derive(Debug, Clone, Copy)]
 enum Caso {
-    /// El AppImage firmado: se instala.
+    /// The signed AppImage: it is installed.
     Firmado,
-    /// Un archivo grande (varios trozos y avisos de progreso) con su SHA-256
-    /// bueno pero sin firma que lo valide: lo para la verificación.
+    /// A large file (several chunks and progress notices) with its good SHA-256 but without
+    /// a signature to validate it: verification stops it.
     SinFirma,
 }
 
@@ -65,20 +64,20 @@ fn caso() -> impl Strategy<Value = Caso> {
     prop_oneof![Just(Caso::Firmado), Just(Caso::SinFirma)]
 }
 
-/// Lo que se vio al terminar (o al cancelar) una instalación.
+/// What was seen when an install finished (or was cancelled).
 struct Resultado {
-    /// `None` si se soltó el future antes de que acabara.
+    /// `None` if the future was dropped before it finished.
     salida: Option<Result<PathBuf>>,
-    /// Sondeos que hizo falta darle hasta acabar o hasta soltarlo.
+    /// Polls it took to finish or until it was dropped.
     sondeos: u32,
     cierres: Vec<(u64, bool)>,
     restos: Vec<String>,
     contenido: Vec<u8>,
 }
 
-/// Sondea el future y lo suelta al llegar al sondeo `n` si aún no ha acabado.
-/// Cada sondeo es un punto distinto donde se queda esperando (un `.await` de
-/// verdad: red, disco, hilo de bloqueo).
+/// Polls the future and drops it on reaching poll `n` if it has not finished. Each poll
+/// is a different point where it stays waiting (a real `.await`: network, disk,
+/// blocking thread).
 async fn soltar_en<F: Future>(fut: F, n: u32) -> (Option<F::Output>, u32) {
     let mut fut = pin!(fut);
     let mut sondeos = 0;
@@ -169,9 +168,9 @@ fn en_runtime<T>(fut: impl Future<Output = T>) -> T {
 proptest! {
     #![proptest_config(config(48))]
 
-    /// Soltar el future tras `n` sondeos, sea cual sea `n`: ni `.update` ni
-    /// `.part`, el AppImage de antes (o el nuevo si acabó) y un solo
-    /// `TaskFinished`, que dice que falló salvo que haya instalado.
+    /// Dropping the future after `n` polls, whatever `n`: neither `.update` nor `.part`,
+    /// the AppImage from before (or the new one if it finished) and a single
+    /// `TaskFinished`, which says it failed unless it installed.
     #[test]
     fn cancelar_en_cualquier_punto_no_deja_restos(caso in caso(), n in 1u32..=20) {
         let r = en_runtime(instalar(caso, n));
@@ -186,7 +185,7 @@ proptest! {
             prop_assert_eq!(r.contenido, VIEJA.as_bytes());
         }
         if !caso.instala() {
-            // Sin firma, nunca se instala: si acabó, fue con un rechazo.
+            // Without a signature, it is never installed: if it finished, it was with a rejection.
             if let Some(salida) = &r.salida {
                 prop_assert!(matches!(salida, Err(Error::UpdateRejected(_))), "{salida:?}");
             }
@@ -194,9 +193,9 @@ proptest! {
     }
 }
 
-// Los puntos de cancelación que genera la propiedad (1 a 20) cubren lo que
-// dura una instalación de verdad: hay varios antes de acabar y pasarse de `n`
-// la deja acabar (con su único `TaskFinished`).
+// The cancellation points that the property generates (1 to 20) cover what a real
+// install lasts: there are several before it finishes and going past `n` lets it
+// finish (with its single `TaskFinished`).
 #[test]
 fn la_instalacion_tiene_varios_puntos_de_cancelacion() {
     for caso in [Caso::Firmado, Caso::SinFirma] {

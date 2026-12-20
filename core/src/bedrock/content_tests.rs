@@ -1,4 +1,4 @@
-//! Contenido de Bedrock desde archivo, con carpetas temporales y un `Host` falso.
+//! Bedrock content from a file, with temporary folders and a fake `Host`.
 
 use std::path::{Path, PathBuf};
 
@@ -57,7 +57,7 @@ fn save(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
     p
 }
 
-/// Una `com.mojang` de packs y otra de mundos, como las de Windows con una cuenta.
+/// A `com.mojang` of packs and another of worlds, like those on Windows with an account.
 struct Env {
     tmp: tempfile::TempDir,
     packs: PathBuf,
@@ -139,7 +139,7 @@ fn un_mcpack_de_recursos_va_a_resource_packs_con_uuid_en_el_nombre() {
             .join("resource_packs/Bonito_22222222/manifest.json")
             .is_file()
     );
-    // Nada de la carpeta temporal queda atrás.
+    // Nothing from the temporary folder is left behind.
     assert_eq!(names_in(&e.packs), ["resource_packs"]);
 }
 
@@ -207,9 +207,9 @@ fn un_mcworld_en_la_raiz_va_a_minecraft_worlds_con_un_id_nuevo() {
     assert_eq!(i.file, format!("minecraftWorlds/{}", i.folder));
     let dir = e.worlds.join("minecraftWorlds").join(&i.folder);
     assert!(dir.join("level.dat").is_file() && dir.join("db/CURRENT").is_file());
-    // Los mundos no van a la carpeta de packs.
+    // Worlds do not go to the packs folder.
     assert!(!e.packs.join("minecraftWorlds").exists());
-    // Importarlo otra vez da otro mundo.
+    // Importing it again gives another world.
     let again = import(&e, &f, None).unwrap();
     assert_ne!(again.installed[0].folder, i.folder);
 }
@@ -335,7 +335,8 @@ fn un_manifiesto_roto_da_un_error_que_dice_cual() {
     let err = import(&e, &f, None).unwrap_err();
     assert_eq!(err.kind(), "invalid_input");
     assert!(err.to_string().contains("manifest.json"), "{err}");
-    // Un addon con un pack bueno y uno roto instala el bueno y cuenta el otro.
+    // An add-on with one good pack and one broken one installs the good one and counts the
+    // other.
     let mixto = zip_bytes(&[
         (
             "a/manifest.json",
@@ -373,7 +374,7 @@ fn reinstalar_la_misma_version_no_toca_nada_y_una_mayor_reemplaza() {
     assert!(r.skipped[0].reason.contains("Already installed"));
     assert!(dest.join("mio.txt").is_file(), "no se debía tocar");
 
-    // Una menor tampoco.
+    // A lower one does not either.
     let v0 = e.input("p0.mcpack", &mcpack(RP, "Pack", [0, 9, 0], "resources"));
     assert!(import(&e, &v0, None).unwrap().installed.is_empty());
 
@@ -391,7 +392,7 @@ fn reinstalar_la_misma_version_no_toca_nada_y_una_mayor_reemplaza() {
 #[test]
 fn reemplazar_un_pack_con_otro_nombre_de_carpeta_deja_una_sola() {
     let e = env();
-    // Copiado a mano, con otro nombre de carpeta.
+    // Copied by hand, with another folder name.
     let old = e.packs.join("resource_packs/copiado-a-mano");
     std::fs::create_dir_all(&old).unwrap();
     std::fs::write(
@@ -446,7 +447,7 @@ fn topes_de_entradas_y_bytes() {
         bytes: 100,
     };
     assert!(extract_zip_capped(&f, &dest, &mut few_bytes).is_err());
-    // Con holgura, se descuenta lo extraído.
+    // With slack, what was extracted is subtracted.
     let mut ok = ZipBudget {
         entries: 10,
         bytes: 1 << 20,
@@ -496,7 +497,8 @@ fn install_pair(e: &Env) {
 fn con_un_mundo_se_activan_los_packs_y_sus_dependencias() {
     let e = env();
     let w = add_world(&e, "abc123", "Survival");
-    // Solo el behavior pack se importa con el mundo: el resource entra como dependencia.
+    // Only the behavior pack is imported with the world: the resource one comes in as a
+    // dependency.
     let rp = mcpack(RP, "Texturas", [1, 2, 3], "resources");
     import(&e, &e.input("rp.mcpack", &rp), None).unwrap();
     let bp = zip_bytes(&[(
@@ -558,9 +560,9 @@ fn activar_conserva_lo_ajeno_y_actualiza_la_version() {
             {"pack_id": BP, "version": [1, 0, 0], "priority": 7}
         ])
     );
-    // También entró su dependencia.
+    // Its dependency came in too.
     assert!(w.join("world_resource_packs.json").is_file());
-    // Desactivar quita solo su entrada.
+    // Deactivating removes only its entry.
     let r = set_enabled(&e, "behavior_packs/Lógica_11111111", "Survival", false).unwrap();
     assert_eq!(r.worlds, Some(vec![]));
     assert_eq!(
@@ -587,7 +589,7 @@ fn un_json_que_no_es_una_lista_da_error_y_no_se_toca() {
         std::fs::read_to_string(&path).unwrap(),
         r#"{"no": "es una lista"}"#
     );
-    // Y tampoco se escribió el otro: la comprobación va antes.
+    // And the other one was not written either: the check goes first.
     assert!(!w.join("world_behavior_packs.json").exists());
 }
 
@@ -608,7 +610,7 @@ fn el_mundo_se_busca_por_carpeta_o_por_nombre_y_los_repetidos_dan_error() {
     assert!(msg.contains("uno") && msg.contains("dos"), "{msg}");
     let err = set_enabled(&e, id, "No existe", true).unwrap_err();
     assert_eq!(err.kind(), "invalid_input");
-    // Con un mundo inexistente al importar, no se instala nada.
+    // With a nonexistent world on import, nothing is installed.
     let f = e.input("x.mcpack", &mcpack(SKIN, "Otra", [1, 0, 0], "resources"));
     assert!(import(&e, &f, Some("No existe")).is_err());
     assert!(!e.packs.join("resource_packs/Otra_33333333").exists());
@@ -739,7 +741,7 @@ fn reemplazar_un_pack_actualiza_su_version_en_todos_los_mundos() {
             json!([{"pack_id": RP, "version": [1, 1, 0]}])
         );
     }
-    // Donde no estaba activo, no se activa.
+    // Where it was not active, it is not activated.
     assert!(!tres.join("world_resource_packs.json").exists());
 }
 
@@ -779,7 +781,7 @@ fn listar_da_packs_mundos_y_plantillas_con_sus_ids() {
         (ContentType::World, "Survival")
     );
     assert_eq!(world.packs, Some(vec![BP.to_owned()]));
-    // El JSON de la CLI: `type`, `file`, `name`, `version`, `uuid`, y `worlds` solo en packs.
+    // The CLI's JSON: `type`, `file`, `name`, `version`, `uuid`, and `worlds` only in packs.
     let v = serde_json::to_value(bp).unwrap();
     for k in ["type", "file", "name", "version", "uuid", "worlds"] {
         assert!(v.get(k).is_some(), "falta {k}");
@@ -805,7 +807,7 @@ fn quitar_borra_la_carpeta_y_limpia_los_mundos() {
         )
         .unwrap();
     }
-    // Un JSON roto en otro archivo no impide quitar.
+    // A broken JSON in another file does not prevent removing.
     std::fs::write(w2.join("world_resource_packs.json"), "{}").unwrap();
     let r = remove_sync(&e.dirs, "behavior_packs/Lógica_11111111").unwrap();
     assert_eq!(r.name, "Lógica");
@@ -820,7 +822,7 @@ fn quitar_borra_la_carpeta_y_limpia_los_mundos() {
         std::fs::read_to_string(w2.join("world_resource_packs.json")).unwrap(),
         "{}"
     );
-    // El otro pack sigue ahí.
+    // The other pack is still there.
     assert!(e.packs.join("resource_packs/Texturas_22222222").is_dir());
 }
 
@@ -863,7 +865,7 @@ fn quitar_una_plantilla() {
     assert!(!e.worlds.join("world_templates/Aldea_44444444").exists());
 }
 
-// --- Carpetas por motor (con la fachada y un Host falso) ---
+// --- Folders per engine (with the facade and a fake Host) ---
 
 async fn instance(core: &Core, engine: EngineId, mc: &str) -> Instance {
     core.create_bedrock_instance(&format!("{engine}-{mc}"), engine, Some(mc))
@@ -887,7 +889,7 @@ async fn la_cuenta_es_la_del_options_txt_mas_reciente() {
     let inst = instance(&core, EngineId::WindowsStore, "latest").await;
     let root = h.appdata.clone().unwrap().join("Minecraft Bedrock");
 
-    // Sin la carpeta del juego: error claro, y la UI puede saber que es eso.
+    // Without the game folder: a clear error, and the UI can tell it is that.
     let err = core.bedrock_list_content_with(&h, &inst).await.unwrap_err();
     assert_eq!(err.kind(), "invalid_input");
     assert!(err.to_string().contains("Open the game once"), "{err}");
@@ -897,7 +899,7 @@ async fn la_cuenta_es_la_del_options_txt_mas_reciente() {
             .unwrap()
     );
 
-    // Con la raíz pero sin cuentas: los packs se instalan en Shared, los mundos no.
+    // With the root but no accounts: packs are installed in Shared, worlds are not.
     std::fs::create_dir_all(root.join("Users/Shared")).unwrap();
     assert!(
         !core
@@ -925,7 +927,7 @@ async fn la_cuenta_es_la_del_options_txt_mas_reciente() {
     assert_eq!(err.kind(), "invalid_input");
     assert!(err.to_string().contains("account"), "{err}");
 
-    // Dos cuentas: gana la de options.txt más nuevo.
+    // Two accounts: the one with the newest options.txt wins.
     touch_options(&root.join("Users/viejo"), 500);
     touch_options(&root.join("Users/nuevo"), 5);
     let r = core
@@ -1039,7 +1041,7 @@ async fn mcpelauncher_usa_una_sola_com_mojang_y_en_mac_no_se_soporta() {
         .unwrap_err();
     assert_eq!(err.kind(), "invalid_input");
     assert!(err.to_string().contains("mcpelauncher app"), "{err}");
-    // Ese error no es el de la carpeta que falta.
+    // That error is not the missing-folder one.
     assert!(
         !core
             .bedrock_data_folder_missing_with(&mac, &inst)
@@ -1105,7 +1107,7 @@ async fn con_el_juego_abierto_no_se_toca_nada() {
         .unwrap_err();
     assert_eq!(err.kind(), "instance_running");
     assert!(!data.join("games").exists());
-    // Listar sí se puede con el juego abierto.
+    // Listing is possible with the game open.
     assert!(
         core.bedrock_list_content_with(&h, &inst)
             .await

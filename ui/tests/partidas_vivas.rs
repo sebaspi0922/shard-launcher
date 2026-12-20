@@ -1,13 +1,12 @@
-//! La UI muestra «En juego» (y bloquea Jugar y Copias, que dependen de esa
-//! fase) para toda partida viva de la instancia, también la que no lanzó esta
-//! sesión: una de la sesión anterior de la app o la de `shard launch --detach`.
-//! Y vuelve a inactivo cuando esa partida termina, sin que llegue ningún
-//! evento (viven en otro proceso). Y al morir, la lista recoge el tiempo jugado
-//! y la última partida, que nadie más iba a sumar en esta sesión.
+//! The UI shows «En juego» (and blocks Jugar and Copias, which depend on that phase) for
+//! every live game session of the instance, also one that this session did not launch: one
+//! from the app's previous session or the one from `shard launch --detach`. And it goes back
+//! to idle when that session ends, without any event arriving (they live in another
+//! process). And when it dies, the list picks up the time played and the last session,
+//! which nobody else was going to add in this session.
 //!
-//! Solo en Unix: hace falta un proceso con el `game_dir` en la línea de
-//! comandos, y con `sh` es trivial. Un solo `#[test]` (el backend de pruebas de
-//! Slint se inicia una vez por proceso).
+//! Unix only: it needs a process with the `game_dir` in its command line, and with `sh`
+//! that is trivial. A single `#[test]` (Slint's test backend starts once per process).
 
 #![cfg(unix)]
 
@@ -26,12 +25,12 @@ use shard_ui::backend::{self, Backend};
 use shard_ui::controller::Controller;
 use shard_ui::instances::Phase;
 
-/// Corre el bucle de eventos hasta que `cond` se cumpla (30 s como mucho).
+/// Runs the event loop until `cond` holds (30 s at most).
 fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
     wait_hasta(what, 30, cond);
 }
 
-/// Proceso que hace de juego de la instancia; se mata al soltarlo.
+/// Process that acts as the instance's game; it is killed when dropped.
 struct Juego(std::process::Child);
 
 impl Drop for Juego {
@@ -41,14 +40,14 @@ impl Drop for Juego {
     }
 }
 
-/// Abre un juego «de otro proceso»: vivo, con el `game_dir` en su línea de
-/// comandos y registrado como abierto en `.last_launch.json`, desde hace `hace` segundos.
+/// Opens a game "from another process": alive, with the `game_dir` in its command line and
+/// registered as open in `.last_launch.json`, since `hace` seconds ago.
 ///
-/// El ayudante dice «listo» y se queda leyendo su entrada, sin hijos ni exec
-/// pendientes, y el test espera ese aviso en vez de sondear. En macOS, mientras
-/// un proceso arranca o hace fork, el kernel puede negar sus argumentos (EIO) y
-/// `sysinfo` lo ve sin línea de comandos, es decir, «muerto»; un `sleep` en
-/// primer plano lo hacía a ratos, incluso tras haberlo visto vivo.
+/// The helper says "ready" and keeps reading its input, with no children or pending exec,
+/// and the test waits for that notice instead of polling. On macOS, while a process starts or
+/// forks, the kernel may deny its arguments (EIO) and `sysinfo` sees it without a command
+/// line, that is, "dead"; a foreground `sleep` did that from time to time, even after having
+/// been seen alive.
 fn abrir_juego_ajeno(rt: &tokio::runtime::Runtime, core: &Core, id: &str, hace: u64) -> Juego {
     let game_dir = core.instance_game_dir(id).unwrap();
     let mut hijo = std::process::Command::new("sh")
@@ -75,7 +74,7 @@ fn abrir_juego_ajeno(rt: &tokio::runtime::Runtime, core: &Core, id: &str, hace: 
         .unwrap()
         .as_secs()
         - hace;
-    // El final de una partida que nadie vigiló se estima con la última escritura del log.
+    // The end of a session that nobody watched is estimated from the log's last write.
     std::fs::create_dir_all(game_dir.join("logs")).unwrap();
     std::fs::write(
         game_dir.join("logs/latest.log"),
@@ -135,7 +134,7 @@ fn la_ui_refleja_las_partidas_de_otros_procesos() {
         .id
     };
     let (a, b) = (nueva("A"), nueva("B"));
-    // La partida de A viene de una sesión anterior: ya está viva al abrir la app.
+    // A's session comes from a previous session: it is already alive when the app opens.
     let juego_a = abrir_juego_ajeno(&rt, &core, &a, 600);
 
     let ui = MainWindow::new().unwrap();
@@ -159,11 +158,11 @@ fn la_ui_refleja_las_partidas_de_otros_procesos() {
     wait("A en juego al abrir", move || f(&a2) == Phase::Running);
     assert_eq!(fase(&b), Phase::Idle, "B no tiene partida");
 
-    // Termina la de A: la UI lo nota sin ningún evento del núcleo.
+    // A's session ends: the UI notices without any event from the core.
     drop(juego_a);
     let (f, a2) = (fase.clone(), a.clone());
     wait("A inactiva al cerrarse", move || f(&a2) == Phase::Idle);
-    // Y la lista ya muestra los ~10 minutos jugados y la última partida.
+    // And the list already shows the ~10 minutes played and the last session.
     let (ctl2, a2) = (ctl.clone(), a.clone());
     wait("tiempo jugado de A", move || {
         let m = ctl2.model.borrow();
@@ -171,7 +170,7 @@ fn la_ui_refleja_las_partidas_de_otros_procesos() {
             .is_some_and(|r| r.playtime_seconds >= 590 && r.last_played.is_some())
     });
 
-    // `shard launch B --detach` con la app abierta.
+    // `shard launch B --detach` with the app open.
     let juego_b = abrir_juego_ajeno(&rt, &core, &b, 60);
     let (f, b2) = (fase.clone(), b.clone());
     wait("B en juego tras --detach", move || f(&b2) == Phase::Running);

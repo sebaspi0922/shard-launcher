@@ -1,4 +1,4 @@
-//! Fabric y Quilt: el servidor de metadatos da un perfil JSON con `inheritsFrom`.
+//! Fabric and Quilt: the metadata server gives a JSON profile with `inheritsFrom`.
 
 use std::time::Duration;
 
@@ -32,7 +32,7 @@ thread_local! {
     static BASE_DE_PRUEBA: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
 }
 
-/// Para los tests: el servidor de metadatos de este hilo pasa a ser `url` (uno local).
+/// For tests: the metadata server of this thread becomes `url` (a local one).
 #[cfg(test)]
 pub(super) fn base_de_prueba(url: &str) {
     BASE_DE_PRUEBA.with(|m| m.set(Some(Box::leak(url.to_owned().into_boxed_str()))));
@@ -50,7 +50,7 @@ impl Flavor {
         }
     }
 
-    /// Id de versión que generan sus perfiles.
+    /// Version id that their profiles generate.
     pub fn version_id(self, mc: &str, loader: &str) -> String {
         match self {
             Flavor::Fabric => format!("fabric-loader-{loader}-{mc}"),
@@ -67,7 +67,7 @@ struct Entry {
 #[derive(Deserialize)]
 struct EntryLoader {
     version: String,
-    /// Fabric lo indica solo en la última estable; Quilt nunca.
+    /// Fabric marks it only on the latest stable; Quilt never does.
     #[serde(default)]
     stable: Option<bool>,
 }
@@ -81,8 +81,8 @@ pub async fn versions(core: &Core, flavor: Flavor, mc: &str) -> Result<Vec<Loade
     Ok(entries
         .into_iter()
         .map(|e| {
-            // Fabric solo marca `stable` en la última estable: una versión sin
-            // sufijo de prerelease (`-beta.N`, `-rc.N`) también lo es.
+            // Fabric marks `stable` only on the latest stable: a version without a prerelease
+            // suffix (`-beta.N`, `-rc.N`) is stable too.
             let stable = e.loader.stable == Some(true) || !e.loader.version.contains('-');
             LoaderVersion {
                 version: e.loader.version,
@@ -101,7 +101,7 @@ pub async fn latest_stable(core: &Core, flavor: Flavor, mc: &str) -> Result<Stri
         .ok_or_else(|| Error::VersionNotFound(format!("{mc} with {flavor:?}")))
 }
 
-/// Descarga el perfil si no está y devuelve su id.
+/// Downloads the profile if it is not there and returns its id.
 pub async fn install_profile(
     core: &Core,
     flavor: Flavor,
@@ -130,8 +130,9 @@ pub async fn install_profile(
         )));
     }
     let bytes = crate::net::leer_cuerpo(check_status(resp)?).await?;
-    // El perfil se guarda bajo el id que trae su JSON: si no es el pedido, pisaría
-    // otra versión instalada (vanilla, Forge…), así que se rechaza antes de escribir.
+    // The profile is saved under the id that its JSON carries: if it is not the one
+    // requested, it would overwrite another installed version (vanilla, Forge...), so
+    // it is rejected before writing.
     let info: crate::meta::VersionInfo =
         serde_json::from_slice(&bytes).map_err(|e| Error::json("version JSON", e))?;
     if info.id != id {
@@ -148,8 +149,8 @@ fn urlencode(s: &str) -> String {
     url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
 }
 
-/// `fuzz_json_red`: la lista de versiones de loader de Fabric/Quilt. Una
-/// versión sin guion (sin `-beta.N`) siempre es estable.
+/// `fuzz_json_red`: the list of Fabric/Quilt loader versions. A version without a
+/// hyphen (without `-beta.N`) is always stable.
 #[cfg(any(test, fuzzing))]
 pub(crate) fn para_fuzz(bytes: &[u8]) {
     let Some(entries) = crate::json_red::leer::<Vec<Entry>>(bytes, "Fabric versions") else {

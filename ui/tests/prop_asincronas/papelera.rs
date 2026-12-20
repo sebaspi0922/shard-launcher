@@ -1,5 +1,5 @@
-//! Papelera: la lista que se ve es la de la última lectura pedida, aunque las
-//! respuestas de las anteriores lleguen después.
+//! Papelera: the list shown is that of the last read requested, even if the responses of the
+//! earlier ones arrive later.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -13,7 +13,7 @@ use slint::{ComponentHandle, Model};
 
 use crate::comun;
 
-/// Lo que la papelera pidió al núcleo.
+/// What the trash requested from the core.
 #[derive(Debug, Clone)]
 enum Ask {
     List { seq: u64 },
@@ -42,18 +42,18 @@ impl TrashActions for Rec {
 
 #[derive(Debug, Clone)]
 enum Op {
-    /// Abre el diálogo (lee la lista).
+    /// Opens the dialog (reads the list).
     Open,
     Close,
-    /// «Borrar para siempre» de esa fila (módulo las visibles) y confirma.
+    /// «Borrar para siempre» on that row (modulo the visible ones) and confirms.
     Purge(u8),
     /// «Vaciar papelera» y confirma.
     Empty,
-    /// Recupera esa fila (módulo las visibles).
+    /// Recovers that row (modulo the visible ones).
     Restore(u8),
-    /// Contesta una lectura de la lista (módulo las abiertas); `true` = bien.
+    /// Answers a read of the list (modulo the open ones); `true` = ok.
     Listed(u8, bool),
-    /// Contesta un borrado o una recuperación (módulo los abiertos).
+    /// Answers a deletion or a recovery (modulo the open ones).
     Acked(u8, bool),
 }
 
@@ -81,31 +81,30 @@ fn entry(trash_id: &str) -> Trashed {
     }
 }
 
-/// Lectura pedida: lo que había en el disco al pedirla.
+/// Read requested: what was on disk when it was requested.
 struct Read {
     seq: u64,
     snapshot: Vec<String>,
 }
 
-/// Para toda mezcla de aperturas, cierres, borrados, vaciados y
-/// recuperaciones (cada borrado vuelve a leer la lista al terminar) y
-/// respuestas en cualquier orden:
-/// - una respuesta que no es de la última lectura pedida no cambia lo que se
-///   ve, llegue cuando llegue; la de la última lo deja igual a lo que leyó;
-/// - sin nada en camino y con el diálogo abierto, lo que se ve es lo que hay
-///   en el disco: una instancia ya borrada para siempre no reaparece.
+/// For any mix of openings, closings, deletions, emptyings and recoveries (each deletion
+/// reads the list again when it finishes) and responses in any order:
+/// - a response that is not from the last read requested does not change what is seen,
+///   whenever it arrives; the last one's leaves it equal to what it read;
+/// - with nothing on its way and the dialog open, what is seen is what is on disk: an
+///   instance already deleted for good does not reappear.
 pub fn lista_de_la_ultima_lectura() {
     comun::run(100, ops(), caso);
 }
 
-/// El caso de la queja: un borrado para siempre, otro después, y la respuesta
-/// de la primera recarga llega la última; lo ya borrado no vuelve a verse.
+/// The case from the complaint: one delete for good, another after it, and the response of
+/// the first reload arrives last; what was already deleted is not seen again.
 pub fn dos_borrados_y_respuesta_vieja() {
     let ops = vec![
         Op::Purge(0),       // trash-0
-        Op::Acked(0, true), // pide la lectura 2 (sin trash-0)
-        Op::Purge(1),       // la lista aún es la de antes: fila 1 = trash-1
-        Op::Acked(0, true), // pide la lectura 3 (sin trash-0 ni trash-1)
+        Op::Acked(0, true), // requests read 2 (without trash-0)
+        Op::Purge(1),       // the list is still the earlier one: row 1 = trash-1
+        Op::Acked(0, true), // requests read 3 (without trash-0 or trash-1)
         Op::Listed(1, true),
         Op::Listed(0, true), // llega la 2, la vieja
     ];
@@ -119,14 +118,14 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
     ui.show().unwrap();
     let st = ui.global::<TrashState>();
 
-    // Lo que hay en el disco, de la más nueva a la más vieja.
+    // What is on disk, from newest to oldest.
     let mut disk: Vec<String> = (0..4).map(|n| format!("trash-{n}")).collect();
-    // Lecturas y borrados o recuperaciones sin contestar, y número de la
-    // última lectura pedida.
+    // Reads and deletions or recoveries not yet answered, and number of the last read
+    // requested.
     let mut reads: Vec<Read> = Vec::new();
     let mut acks: Vec<Ask> = Vec::new();
     let mut latest = 0u64;
-    // Lo que se espera ver y si la última lectura contestada fue bien.
+    // What is expected to be seen and whether the last read answered was ok.
     let mut shown: Vec<String>;
     let mut last_ok = true;
 
@@ -141,19 +140,19 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
                             snapshot: disk.clone(),
                         });
                     }
-                    // El núcleo borra al recibir el encargo, antes de contestar.
+                    // The core deletes when it receives the request, before answering.
                     Ask::Purge { ref ids } => {
                         disk.retain(|x| !ids.contains(x));
                         acks.push(a);
                     }
-                    // Una recuperación que falla no toca el disco: solo se
-                    // aplica al contestar bien.
+                    // A recovery that fails does not touch the disk: it is only applied when
+                    // answered ok.
                     Ask::Restore { .. } => acks.push(a),
                 }
             }
         };
 
-    // Diálogo abierto con su primera lectura contestada.
+    // Dialog open with its first read answered.
     trash.open();
     drain(&mut disk, &mut reads, &mut acks, &mut latest);
     let first = reads.remove(0);
@@ -256,7 +255,7 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
     Ok(())
 }
 
-/// Entrega la respuesta de una lectura: la lista que leyó o un error.
+/// Delivers the response of a read: the list it read or an error.
 fn listed(t: &Trash, r: &Read, ok: bool) {
     let result = if ok {
         Ok(r.snapshot.iter().map(|id| entry(id)).collect())

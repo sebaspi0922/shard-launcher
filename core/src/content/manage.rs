@@ -1,4 +1,4 @@
-//! Contenido ya instalado: listar, activar/desactivar y quitar.
+//! Already installed content: list, enable/disable and remove.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -20,8 +20,8 @@ const DISABLED_SUFFIX: &str = ".disabled";
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InstalledContent {
     pub kind: ContentKind,
-    /// Nombre sin `.disabled`; en los datapacks, `<mundo>/<archivo>` (una
-    /// carpeta `x.disabled` o lo que hay en `.disabled/` va tal cual).
+    /// Name without `.disabled`; for datapacks, `<mundo>/<archivo>` (a folder `x.disabled` or
+    /// what is in `.disabled/` goes as it is).
     pub file: String,
     /// Estado real en disco (manda sobre `content.json`).
     pub enabled: bool,
@@ -35,13 +35,13 @@ pub struct InstalledContent {
     pub url: Option<String>,
     pub size: u64,
     pub is_dir: bool,
-    /// Está en `content.json`.
+    /// It is in `content.json`.
     pub tracked: bool,
     pub world: Option<String>,
 }
 
-/// Ruta del archivo activo (sin `.disabled`) de una entrada. Un mod `.hmod`
-/// es de Horizon y vive en `horizon-mods/`, no en `mods/`.
+/// Path of an entry's active file (without `.disabled`). A `.hmod` mod belongs to Horizon
+/// and lives in `horizon-mods/`, not in `mods/`.
 pub(crate) fn content_path(game_dir: &Path, kind: ContentKind, file: &str) -> Result<PathBuf> {
     match kind {
         ContentKind::Mod if is_hmod(file) => safe_join(&game_dir.join(horizon::MODS_DIR), file),
@@ -65,9 +65,9 @@ pub(crate) fn content_path(game_dir: &Path, kind: ContentKind, file: &str) -> Re
     }
 }
 
-/// ¿Es un mod de Horizon (`.hmod`)? Se activa en `horizon-mods.txt`, no
-/// renombrándolo. Como Horizon, la extensión distingue mayúsculas: un
-/// `X.HMOD` no lo carga y no es un `.hmod`.
+/// Is it a Horizon mod (`.hmod`)? It is activated in `horizon-mods.txt`, not by renaming
+/// it. Like Horizon, the extension is case-sensitive: an `X.HMOD` is not loaded and is not a
+/// `.hmod`.
 pub(crate) fn is_hmod(file: &str) -> bool {
     file.ends_with(".hmod")
 }
@@ -78,9 +78,9 @@ pub(crate) fn disabled_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// Dónde puede estar desactivado `active`; el primero es donde se desactiva.
-/// Los datapacks van a `datapacks/.disabled/`, como en Mundos: Minecraft
-/// carga una carpeta `<nombre>.disabled`, así que esa forma no se escribe.
+/// Where `active` may be disabled; the first is where it gets disabled. Datapacks go to
+/// `datapacks/.disabled/`, as in Worlds: Minecraft loads a folder `<nombre>.disabled`, so
+/// that form is not written.
 pub(crate) fn disabled_paths(kind: ContentKind, active: &Path) -> Vec<PathBuf> {
     match (
         kind,
@@ -94,7 +94,7 @@ pub(crate) fn disabled_paths(kind: ContentKind, active: &Path) -> Vec<PathBuf> {
     }
 }
 
-/// La copia desactivada de `active` que hay en disco, si la hay.
+/// The disabled copy of `active` that is on disk, if there is one.
 pub(crate) fn existing_off(kind: ContentKind, active: &Path) -> Option<PathBuf> {
     match (
         kind,
@@ -106,8 +106,8 @@ pub(crate) fn existing_off(kind: ContentKind, active: &Path) -> Option<PathBuf> 
     }
 }
 
-/// Ruta real en disco según esté activo o no. Un datapack desactivado puede
-/// estar en dos sitios: se mira cuál existe.
+/// Real path on disk depending on whether it is active or not. A disabled datapack may be in
+/// two places: whichever exists is used.
 pub(crate) fn disk_path(
     game_dir: &Path,
     kind: ContentKind,
@@ -121,8 +121,8 @@ pub(crate) fn disk_path(
     Ok(existing_off(kind, &p).unwrap_or_else(|| disabled_paths(kind, &p).swap_remove(0)))
 }
 
-/// Entrada de la carpeta: ¿es contenido? Devuelve el nombre base y si está activo.
-/// `off`: la carpeta es `datapacks/.disabled/` y todo lo que hay está desactivado.
+/// Folder entry: is it content? Returns the base name and whether it is active.
+/// `off`: the folder is `datapacks/.disabled/` and everything in it is disabled.
 pub(super) fn classify(
     kind: ContentKind,
     name: &str,
@@ -132,8 +132,8 @@ pub(super) fn classify(
     if name.starts_with('.') || name.ends_with(".part") {
         return None;
     }
-    // Datapacks: Minecraft carga una carpeta `x.disabled`, y en `.disabled/`
-    // todo va con el nombre que tiene en disco.
+    // Datapacks: Minecraft loads a folder `x.disabled`, and in `.disabled/` everything goes
+    // with the name it has on disk.
     let literal = kind == ContentKind::Datapack && (is_dir || off);
     let (base, enabled) = match name.strip_suffix(DISABLED_SUFFIX) {
         Some(b) if !literal => (b, false),
@@ -164,14 +164,14 @@ struct DiskEntry {
     world: Option<String>,
 }
 
-/// Lo escaneado hasta ahora, con un índice por (tipo, archivo) para los duplicados.
+/// What has been scanned so far, with an index by (type, file) for duplicates.
 #[derive(Default)]
 struct Scan {
     out: Vec<DiskEntry>,
     pos: HashMap<(&'static str, String), usize>,
 }
 
-/// `off`: como en [`classify`].
+/// `off`: as in [`classify`].
 fn scan_dir(
     dir: &Path,
     kind: ContentKind,
@@ -182,15 +182,15 @@ fn scan_dir(
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        // Un `datapacks/.disabled` que no se puede leer (un archivo, sin
-        // permiso) no tumba la lista de toda la instancia: cuenta como vacío.
+        // A `datapacks/.disabled` that cannot be read (a file, no permission) does not bring down
+        // the whole instance's list: it counts as empty.
         Err(_) if off => return Ok(()),
         Err(e) => return Err(Error::io(dir, e)),
     };
     for entry in entries {
         let entry = entry.map_err(|e| Error::io(dir, e))?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        // Sigue los enlaces simbólicos, como antes (`metadata` y no `symlink_metadata`).
+        // It follows symbolic links, as before (`metadata` and not `symlink_metadata`).
         let meta = match entry.file_type() {
             Ok(t) if !t.is_symlink() => entry.metadata(),
             _ => std::fs::metadata(entry.path()),
@@ -206,7 +206,7 @@ fn scan_dir(
             None => base,
         };
         let size = if meta.is_dir() { 0 } else { meta.len() };
-        // `a.jar` y `a.jar.disabled` a la vez: se queda el activo.
+        // `a.jar` and `a.jar.disabled` at the same time: the active one stays.
         match scan.pos.entry((kind.as_str(), file)) {
             Entry::Occupied(o) => {
                 let prev = &mut scan.out[*o.get()];
@@ -233,17 +233,17 @@ fn scan_dir(
     Ok(())
 }
 
-/// Un solo salto al pool de bloqueo para todo el escaneo (antes, uno por archivo).
-/// `horizon`: la instancia es de Horizon y se miran también sus `.hmod`.
+/// A single jump to the blocking pool for the whole scan (before, one per file).
+/// `horizon`: the instance is a Horizon one and its `.hmod` files are looked at too.
 async fn scan_disk(game_dir: &Path, horizon: bool) -> Result<Vec<DiskEntry>> {
     let game_dir = game_dir.to_path_buf();
     blocking(move || scan_disk_sync(&game_dir, horizon)).await
 }
 
-/// Los `<id>.hmod` de `horizon-mods/`, como mods. En disco siempre están
-/// «activos»: lo que los enciende es `horizon-mods.txt` (ver `Content::list`).
-/// Las carpetas (mods Java portados por el launcher de Horizon) y los ocultos
-/// (`.horizon-mod-data/`, descargas a medias) no cuentan.
+/// The `<id>.hmod` files of `horizon-mods/`, as mods. On disk they are always "active": what
+/// turns them on is `horizon-mods.txt` (see `Content::list`). Folders (Java mods ported by
+/// the Horizon launcher) and hidden ones (`.horizon-mod-data/`, half-done downloads) do not
+/// count.
 fn scan_hmods(dir: &Path, scan: &mut Scan) -> Result<()> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
@@ -298,7 +298,7 @@ fn scan_disk_sync(game_dir: &Path, horizon: bool) -> Result<Vec<DiskEntry>> {
                 continue;
             }
             let dir = w.path().join("datapacks");
-            // Primero `.disabled/`: entre dos copias desactivadas gana esa, como en `disk_path`.
+            // `.disabled/` first: between two disabled copies that one wins, as in `disk_path`.
             let off = dir.join(DATAPACK_DISABLED_DIR);
             scan_dir(&off, ContentKind::Datapack, Some(&name), true, &mut scan)?;
             scan_dir(&dir, ContentKind::Datapack, Some(&name), false, &mut scan)?;
@@ -307,8 +307,8 @@ fn scan_disk_sync(game_dir: &Path, horizon: bool) -> Result<Vec<DiskEntry>> {
     Ok(scan.out)
 }
 
-/// Busca `query` (con o sin `.disabled`, con o sin prefijo `tipo/`) en la lista.
-/// Primero tal cual: un datapack puede llamarse `x.disabled`.
+/// Looks for `query` (with or without `.disabled`, with or without a `tipo/` prefix) in the
+/// list. First as it is: a datapack may be called `x.disabled`.
 pub(crate) fn resolve_one<'a>(
     list: &'a [InstalledContent],
     query: &str,
@@ -336,18 +336,17 @@ pub(crate) fn resolve_one<'a>(
 }
 
 impl Content {
-    /// Archivos de `mods/`, `resourcepacks/`, `shaderpacks/` y los datapacks de
-    /// cada mundo, con la procedencia de `content.json` cuando la hay.
+    /// Files of `mods/`, `resourcepacks/`, `shaderpacks/` and the datapacks of each world, with
+    /// the provenance from `content.json` when there is one.
     ///
-    /// En Horizon también los `.hmod` de `horizon-mods/`. Allí «activo» es,
-    /// en los shaders, solo el elegido y, en los mods, lo que encienda
-    /// `horizon-mods.txt`: es para mostrar. Quien busca el archivo en disco
-    /// usa [`Content::list_disk`].
+    /// In Horizon also the `.hmod` files of `horizon-mods/`. There "active" is, for shaders,
+    /// only the chosen one and, for mods, whatever `horizon-mods.txt` turns on: it is for
+    /// display. Whoever looks for the file on disk uses [`Content::list_disk`].
     pub async fn list(&self, instance: &str) -> Result<Vec<InstalledContent>> {
         let inst = self.core.find_instance(instance).await?;
         let mut out = self.list_disk(&inst.id).await?;
         if inst.game.loader == LoaderKind::Horizon {
-            // Horizon carga un solo shader: el elegido en horizon-graphics.txt.
+            // Horizon loads a single shader: the one chosen in horizon-graphics.txt.
             let picked = self.core.horizon_shader(&inst).await?;
             for c in out.iter_mut().filter(|c| c.kind == ContentKind::Shader) {
                 c.enabled = c.enabled && picked.as_deref() == Some(c.file.as_str());
@@ -358,7 +357,7 @@ impl Content {
                 .iter_mut()
                 .filter(|c| c.kind == ContentKind::Mod && is_hmod(&c.file))
             {
-                // Sin un id válido, Horizon no sabe encenderlo.
+                // Without a valid id, Horizon does not know how to turn it on.
                 c.enabled = horizon::hmod_mod_id(&game_dir, &c.file)
                     .await
                     .is_some_and(|id| horizon::mod_on(&mods, &id));
@@ -367,15 +366,16 @@ impl Content {
         Ok(out)
     }
 
-    /// Como [`Content::list`], pero `enabled` es el estado real del archivo en
-    /// disco (con `x.zip` activo o `x.zip.disabled`), también en Horizon. Es lo
-    /// que hay que usar para llegar al archivo con `disk_path`.
+    /// Like [`Content::list`], but `enabled` is the file's real state on disk (with `x.zip`
+    /// active or `x.zip.disabled`), also in Horizon. It is what to use to reach the file with
+    /// `disk_path`.
     pub(crate) async fn list_disk(&self, instance: &str) -> Result<Vec<InstalledContent>> {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let index = load_index(&self.index_path(&inst.id)?).await?;
         let disk = scan_disk(&game_dir, inst.game.loader == LoaderKind::Horizon).await?;
-        // Primera entrada por (tipo, archivo), como `ContentIndex::find`, sin recorrer la lista por cada archivo.
+        // First entry by (type, file), like `ContentIndex::find`, without walking the list for each
+        // file.
         let mut by_file: HashMap<(&str, &str), &super::ContentFile> =
             HashMap::with_capacity(index.files.len());
         for f in &index.files {
@@ -413,14 +413,14 @@ impl Content {
         Ok(out)
     }
 
-    /// El archivo de contenido con ese nombre (o `tipo/nombre`).
+    /// The content file with that name (or `tipo/nombre`).
     pub async fn find(&self, instance: &str, file: &str) -> Result<InstalledContent> {
         let list = self.list(instance).await?;
         resolve_one(&list, file).cloned()
     }
 
-    /// Copia un archivo local (`.zip`, `.hshader`) a la carpeta de su tipo.
-    /// Sin `kind`, `.hshader` es shader y `.zip` paquete de recursos.
+    /// Copies a local file (`.zip`, `.hshader`) to the folder of its type.
+    /// Without `kind`, `.hshader` is a shader and `.zip` a resource pack.
     pub async fn add_file(
         &self,
         instance: &str,
@@ -467,15 +467,15 @@ impl Content {
         Ok(resolve_one(&list, &format!("{}/{name}", kind.as_str()))?.clone())
     }
 
-    /// Activa o desactiva un archivo (`<f>` ↔ `<f>.disabled`). En Horizon, un
-    /// shader se elige en `horizon-graphics.txt` y un `.hmod` se enciende en
-    /// `horizon-mods.txt`, sin mover el archivo.
+    /// Enables or disables a file (`<f>` ↔ `<f>.disabled`). In Horizon, a shader is chosen in
+    /// `horizon-graphics.txt` and a `.hmod` is turned on in `horizon-mods.txt`, without moving
+    /// the file.
     ///
-    /// Excepción a propósito de la invariante «backup antes de tocar `mods/`»:
-    /// no hace backup ni exige el juego cerrado. Es un renombrado reversible y
-    /// sin pérdida de datos, y es la acción más frecuente: un backup completo
-    /// (con mundos, varios GB) por clic llenaría el disco. Actualizar, instalar
-    /// y los arreglos del doctor, que sí pueden perder datos, siguen haciéndolo.
+    /// A deliberate exception to the invariant «backup before touching `mods/`»: it makes no
+    /// backup and does not require the game to be closed. It is a reversible rename with no data
+    /// loss, and it is the most frequent action: a full backup (with worlds, several GB) per
+    /// click would fill the disk. Updating, installing and the doctor's fixes, which can lose
+    /// data, still do it.
     pub async fn set_enabled(
         &self,
         instance: &str,
@@ -494,8 +494,8 @@ impl Content {
                 .set_horizon_shader_enabled(&inst, &game_dir, item, enabled)
                 .await;
         }
-        // Un `.hmod` no se renombra: se enciende en `horizon-mods.txt`, con el
-        // id de su `horizon-mod.toml`.
+        // A `.hmod` is not renamed: it is turned on in `horizon-mods.txt`, with the id from its
+        // `horizon-mod.toml`.
         if item.kind == ContentKind::Mod && is_hmod(&item.file) {
             let id = horizon::hmod_mod_id(&game_dir, &item.file)
                 .await
@@ -527,7 +527,7 @@ impl Content {
             let taken = Some(active.clone()).filter(|p| p.symlink_metadata().is_ok());
             (from, active, taken)
         } else {
-            // Ninguna otra copia desactivada: no se pisa ni se duplica.
+            // No other disabled copy: it is neither overwritten nor duplicated.
             let to = disabled_paths(item.kind, &active).swap_remove(0);
             let taken = existing_off(item.kind, &active);
             (active, to, taken)
@@ -562,8 +562,8 @@ impl Content {
         Ok(item)
     }
 
-    /// Horizon: activar un shader es elegirlo (y sacarlo de `.disabled` si
-    /// hace falta); desactivarlo deja la instancia sin shader.
+    /// Horizon: activating a shader is choosing it (and taking it out of `.disabled` if
+    /// needed); disabling it leaves the instance without a shader.
     async fn set_horizon_shader_enabled(
         &self,
         inst: &crate::instance::Instance,
@@ -589,11 +589,10 @@ impl Content {
         Ok(item)
     }
 
-    /// Horizon: si el shader elegido en `horizon-graphics.txt` es `viejo` y ese
-    /// archivo deja de existir con ese nombre, la elección pasa a `nuevo`
-    /// (`None`: ninguno). Es lo único que mantiene coherente la elección al
-    /// quitar o actualizar un shader; no hace nada con otros tipos, otros
-    /// loaders ni si `viejo` no es el elegido.
+    /// Horizon: if the shader chosen in `horizon-graphics.txt` is `viejo` and that file stops
+    /// existing under that name, the choice becomes `nuevo` (`None`: none). It is the only thing
+    /// that keeps the choice consistent when removing or updating a shader; it does nothing with
+    /// other types, other loaders or if `viejo` is not the chosen one.
     pub(crate) async fn follow_horizon_shader(
         &self,
         inst: &crate::instance::Instance,
@@ -610,15 +609,15 @@ impl Content {
         Ok(())
     }
 
-    /// Borra el archivo y su entrada de `content.json` (y, de un `.hmod`, su
-    /// línea de `horizon-mods.txt`).
+    /// Deletes the file and its `content.json` entry (and, for a `.hmod`, its line in
+    /// `horizon-mods.txt`).
     pub async fn remove(&self, instance: &str, file: &str) -> Result<InstalledContent> {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let list = self.list_disk(&inst.id).await?;
         let item = resolve_one(&list, file)?.clone();
         let path = disk_path(&game_dir, item.kind, &item.file, item.enabled)?;
-        // El id de un `.hmod` se lee de su manifiesto: antes de borrarlo.
+        // A `.hmod`'s id is read from its manifest: before deleting it.
         let mod_id = if item.kind == ContentKind::Mod && is_hmod(&item.file) {
             horizon::hmod_mod_id(&game_dir, &item.file).await
         } else {
@@ -638,8 +637,8 @@ impl Content {
         .await?;
         self.follow_horizon_shader(&inst, item.kind, &item.file, None)
             .await?;
-        // Lo último: si falla, solo queda una línea de un mod que ya no está,
-        // que Horizon ignora.
+        // Last: if it fails, only a line for a mod that is no longer there is left, which Horizon
+        // ignores.
         if let Some(id) = mod_id {
             horizon::set_mod(&game_dir, &id, false).await?;
         }

@@ -1,4 +1,4 @@
-//! Propiedades de la comprobación de candidatas y de la caché de candidatas.
+//! Properties of the candidate check and the candidate cache.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -15,7 +15,7 @@ use crate::proptest_util::config;
 use crate::secrets::MemoryStore;
 use crate::{Core, Options};
 
-// --- B046: la clave de un problema crítico incluye el mod afectado -----------------------
+// --- B046: the key of a critical problem includes the affected mod -----------------------
 
 fn loader() -> impl Strategy<Value = LoaderKind> {
     prop::sample::select(vec![
@@ -26,7 +26,7 @@ fn loader() -> impl Strategy<Value = LoaderKind> {
     ])
 }
 
-/// El id con el que cada loader se presenta como dependencia.
+/// The id with which each loader presents itself as a dependency.
 fn id_del_loader(l: LoaderKind) -> &'static str {
     match l {
         LoaderKind::Fabric => "fabricloader",
@@ -36,8 +36,8 @@ fn id_del_loader(l: LoaderKind) -> &'static str {
     }
 }
 
-/// Una dependencia de la plataforma que se cumple (`*`) o que no (rango que no incluye nada
-/// parecido a las versiones de la prueba).
+/// A platform dependency that is met (`*`) or not (a range that includes nothing
+/// similar to the test versions).
 fn regla(id: &str, rota: bool, maven: bool) -> Rule {
     let versions = match (rota, maven) {
         (false, _) => Vec::new(),
@@ -83,9 +83,9 @@ fn mod_con_plataforma(n: usize, l: LoaderKind, mc_roto: bool, loader_roto: bool)
 proptest! {
     #![proptest_config(config(256))]
 
-    /// Dos mods con el mismo problema de plataforma son dos problemas distintos: la clave
-    /// los separa (una por mod y dependencia rota), y un mod roto nuevo nunca «cabe» en lo
-    /// que ya estaba roto.
+    /// Two mods with the same platform problem are two different problems: the key
+    /// separates them (one per mod and broken dependency), and a newly broken mod never
+    /// "fits" in what was already broken.
     #[test]
     fn el_problema_de_plataforma_se_cuenta_por_mod(
         l in loader(),
@@ -113,12 +113,12 @@ proptest! {
 
 // --- B051: la poda de candidatas ---------------------------------------------------------
 
-/// El plazo de las candidatas, escrito aquí (24 h) y no leído de `CANDIDATE_TTL`: así
-/// cambiar el plazo en el código hace fallar el test.
+/// The candidates' deadline, written here (24 h) and not read from `CANDIDATE_TTL`: so
+/// changing the deadline in the code makes the test fail.
 const TTL_S: i64 = 24 * 3600;
 
-/// Edad de la candidata en segundos (negativa: con fecha en el futuro). Los bordes del TTL
-/// se prueban con un margen para que el reloj no los cruce durante el test.
+/// Age of the candidate in seconds (negative: with a date in the future). The TTL edges
+/// are tested with a margin so that the clock does not cross them during the test.
 fn edad() -> impl Strategy<Value = i64> {
     let ttl = TTL_S;
     prop_oneof![
@@ -134,8 +134,8 @@ fn con_edad(path: &std::path::Path, edad: i64) {
     poner_fecha(path, edad).unwrap();
 }
 
-/// Cambia la fecha de un archivo o de una carpeta. En Windows no se puede abrir una carpeta
-/// con `File::open`: ahí falla y la carpeta se queda con la fecha de ahora.
+/// Changes the date of a file or a folder. On Windows a folder cannot be opened with
+/// `File::open`: there it fails and the folder keeps the current date.
 fn poner_fecha(path: &std::path::Path, edad: i64) -> std::io::Result<()> {
     let ahora = SystemTime::now();
     let t = if edad >= 0 {
@@ -160,7 +160,7 @@ fn listar(dir: &std::path::Path) -> BTreeSet<String> {
         .collect()
 }
 
-/// Un `fabric.mod.json` mínimo en un zip, el jar de la dependencia que se descarga.
+/// A minimal `fabric.mod.json` in a zip, the jar of the dependency that gets downloaded.
 fn jar_de(id: &str) -> Vec<u8> {
     crate::doctor::metadata::tests::fabric_jar(serde_json::json!({
         "schemaVersion": 1, "id": id, "version": "1.0.0"
@@ -177,7 +177,7 @@ fn resolver_un_arreglo_borra_solo_las_candidatas_pasadas_de_ttl() {
     let jar = jar_de("libprueba");
     let jar_sha1 = hex::encode(sha1::Sha1::digest(&jar));
     let (server, content) = rt.block_on(async {
-        // Modrinth simulado: una versión de la dependencia y su archivo.
+        // Mock Modrinth: one version of the dependency and its file.
         let server = wiremock::MockServer::start().await;
         let version = serde_json::json!({
             "id": "v1", "project_id": "PL", "name": "1.0.0", "version_number": "1.0.0",
@@ -236,7 +236,7 @@ fn resolver_un_arreglo_borra_solo_las_candidatas_pasadas_de_ttl() {
         std::fs::create_dir_all(mods).unwrap();
         inst
     });
-    // Resolver instalar una dependencia: descarga su candidata y poda las viejas.
+    // Resolve installing a dependency: downloads its candidate and prunes the old ones.
     let resolver = || {
         let plan = rt
             .block_on(content.resolve_content_fix(
@@ -247,8 +247,8 @@ fn resolver_un_arreglo_borra_solo_las_candidatas_pasadas_de_ttl() {
             ))
             .unwrap();
         assert_eq!(plan.len(), 1, "{plan:?}");
-        // La caché HTTP se guarda en segundo plano: sin esperarla, esa escritura
-        // vuelve a crear `cache/` mientras el caso siguiente la borra.
+        // The HTTP cache is saved in the background: without waiting for it, that write
+        // recreates `cache/` while the next case deletes it.
         rt.block_on(content.core.http().esperar_escrituras());
     };
     let candidatas = content.candidates_dir();
@@ -270,8 +270,8 @@ fn resolver_un_arreglo_borra_solo_las_candidatas_pasadas_de_ttl() {
                 std::fs::write(&p, b"x").unwrap();
                 con_edad(&p, *e);
             }
-            // Una carpeta (no se puede borrar con `remove_file`) y un archivo de la
-            // caché vecina, los dos muy viejos: no se tocan.
+            // A folder (it cannot be deleted with `remove_file`) and a file from the neighboring
+            // cache, both very old: they are not touched.
             std::fs::create_dir(candidatas.join("subcarpeta")).unwrap();
             let _ = poner_fecha(&candidatas.join("subcarpeta"), 30 * 24 * 3600);
             std::fs::write(&ajeno, b"{}").unwrap();
@@ -284,7 +284,7 @@ fn resolver_un_arreglo_borra_solo_las_candidatas_pasadas_de_ttl() {
                 .map(|(n, _)| n.clone())
                 .collect();
             esperadas.insert("subcarpeta".into());
-            // La candidata que se acaba de descargar es nueva: se queda.
+            // The candidate that has just been downloaded is new: it stays.
             esperadas.insert(descargada.clone());
 
             resolver();

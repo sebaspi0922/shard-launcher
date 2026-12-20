@@ -1,6 +1,7 @@
-//! Los arreglos del doctor que bajan de Modrinth hacen un backup antes. Por la
-//! CLI y por MCP: se valida (red incluida) antes de respaldar, sale como mucho
-//! un backup por llamada y, si algo falla después, el error lleva su id.
+//! The doctor fixes that download from Modrinth make a backup first. Through the CLI
+//! and through MCP: it is validated (network included) before backing up, at most one
+//! backup comes out per call and, if something fails afterwards, the error carries its
+//! id.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -9,7 +10,7 @@ use std::process::{Command, Stdio};
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
-/// Un jar de Fabric con solo su `fabric.mod.json`.
+/// A Fabric jar with only its `fabric.mod.json`.
 fn jar(id: &str, depends: Value) -> Vec<u8> {
     let meta = json!({"schemaVersion": 1, "id": id, "version": "1.0.0", "depends": depends});
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -19,7 +20,7 @@ fn jar(id: &str, depends: Value) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
-/// Deja en la caché HTTP la respuesta de `url` (como si se hubiera bajado).
+/// Leaves the response of `url` in the HTTP cache (as if it had been downloaded).
 fn seed_http(data: &Path, url: &str, body: &Value) {
     use sha2::Sha256;
     let entry = json!({
@@ -32,9 +33,10 @@ fn seed_http(data: &Path, url: &str, body: &Value) {
     std::fs::write(dir.join(format!("{}.json", &hash[..32])), entry.to_string()).unwrap();
 }
 
-/// Instancia `humo` con un mod que necesita `libx`, que no está. Con
-/// `resuelto`, la caché ya sabe qué versión de `libx` instalar (el doctor la
-/// encuentra sin red) pero no la baja: instalarla falla ya hecho el backup.
+/// Instance `humo` with a mod that needs `libx`, which is not there. With `resuelto`,
+/// the cache already knows which version of `libx` to install (the doctor finds it
+/// without a network) but does not download it: installing it fails once the backup is
+/// done.
 fn escenario(data: &Path, resuelto: bool) {
     let out = Command::new(env!("CARGO_BIN_EXE_shard"))
         .arg("--data-dir")
@@ -80,7 +82,7 @@ fn escenario(data: &Path, resuelto: bool) {
     );
 }
 
-/// Ids de los backups que hay en disco.
+/// Ids of the backups on disk.
 fn backups(data: &Path) -> Vec<String> {
     let Ok(dir) = std::fs::read_dir(data.join("backups/humo")) else {
         return Vec::new();
@@ -95,8 +97,8 @@ fn backups(data: &Path) -> Vec<String> {
     ids
 }
 
-/// El arreglo falló: sin red no hay nada que respaldar si ni siquiera se sabe
-/// qué instalar; si se hizo un backup, es uno y el error dice cuál.
+/// The fix failed: without a network there is nothing to back up if it is not even
+/// known what to install; if a backup was made, it is one and the error says which.
 fn comprueba(data: &Path, resuelto: bool, body: &Value) {
     let hechos = backups(data);
     assert!(hechos.len() <= 1, "más de un backup: {hechos:?}\n{body}");
@@ -139,7 +141,7 @@ fn cli(data: &Path) -> Value {
     body
 }
 
-/// `apply_fix` por MCP (solo lo imprescindible del protocolo).
+/// `apply_fix` over MCP (only the bare minimum of the protocol).
 fn mcp(data: &Path) -> Value {
     let mut child = Command::new(env!("CARGO_BIN_EXE_shard"))
         .arg("--data-dir")

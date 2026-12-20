@@ -1,10 +1,9 @@
-//! Pestaña Contenido contra el núcleo real (`lcore` en una carpeta temporal,
-//! sin red): clics de verdad sobre la UI, el trabajo en tokio
-//! (`CoreContent`) y los resultados de vuelta por `invoke_from_event_loop`.
-//! Comprueba lo que queda en disco (`mods/`).
+//! Contenido tab against the real core (`lcore` in a temporary folder, no network): real
+//! clicks on the UI, the work in tokio (`CoreContent`) and the results coming back through
+//! `invoke_from_event_loop`. It checks what is left on disk (`mods/`).
 //!
-//! Un solo `#[test]` (el backend de pruebas de Slint se inicia una vez por
-//! proceso), con hilos y tiempo real para que corra el bucle de eventos.
+//! A single `#[test]` (Slint's test backend starts once per process), with threads and
+//! real time so the event loop runs.
 
 mod comun;
 use comun::*;
@@ -75,7 +74,7 @@ fn contenido_con_el_nucleo_real() {
     ui.show().unwrap();
     detail.open(id, Some(InstanceTab::Content));
 
-    // Lista leída de disco; sin red no hay versiones nuevas ni iconos.
+    // List read from disk; without network there are no new versions or icons.
     let w = ui.as_weak();
     wait("lista", move || {
         w.unwrap().global::<InstContentState>().get_load() == LoadState::Ready
@@ -106,8 +105,7 @@ fn contenido_con_el_nucleo_real() {
             .enabled
     );
 
-    // Quitar beta con la confirmación: el archivo desaparece y la lista se
-    // vuelve a leer.
+    // Remove beta with the confirmation: the file disappears and the list is read again.
     by_id(&ui, "content-remove")[1].mock_single_click(PointerEventButton::Left);
     let w = ui.as_weak();
     wait("diálogo", move || {
@@ -124,7 +122,7 @@ fn contenido_con_el_nucleo_real() {
     assert!(!mods.join("beta.jar.disabled").exists());
     assert_eq!(ui.get_toast_message(), "«beta.jar» quitado");
 
-    // Identificar sin red: error del núcleo con su texto, nada cambia.
+    // Identify without network: core error with its text, nothing changes.
     by_id(&ui, "identify-play")[0].mock_single_click(PointerEventButton::Left);
     let w = ui.as_weak();
     wait("aviso de identificar", move || {

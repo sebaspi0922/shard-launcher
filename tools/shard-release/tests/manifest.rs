@@ -1,6 +1,6 @@
-//! El `latest.json` que escribe `shard-release` se lee con el parser de la
-//! app (`lcore::update::Manifest`) y sus firmas pasan la verificación de
-//! `lcore::update::verify_artifact`, la misma que usa `install_update`.
+//! The `latest.json` written by `shard-release` is read with the app's parser
+//! (`lcore::update::Manifest`) and its signatures pass the verification of
+//! `lcore::update::verify_artifact`, the same one `install_update` uses.
 
 use std::path::Path;
 
@@ -29,7 +29,7 @@ fn release(dir: &Path) -> Release<'_> {
     }
 }
 
-/// (clave privada, clave pública en base64, carpeta con los paquetes)
+/// (private key, public key in base64, folder with the packages)
 fn setup() -> (String, String, tempfile::TempDir) {
     let (sk, pk) = generate_keypair().unwrap();
     let dir = tempfile::tempdir().unwrap();
@@ -62,7 +62,7 @@ fn la_app_lee_el_manifiesto_y_acepta_las_firmas() {
     assert_eq!(m.notes.as_deref(), Some("Beta"));
     assert_eq!(m.files.len(), FILES.len());
 
-    // La clave que busca el AppImage en Linux x86_64 está.
+    // The key the AppImage looks for on Linux x86_64 is there.
     let appimage_key = "linux-x86_64-appimage";
     if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         assert_eq!(
@@ -72,7 +72,7 @@ fn la_app_lee_el_manifiesto_y_acepta_las_firmas() {
             appimage_key
         );
     }
-    // Cada instalación de Windows y macOS encuentra su paquete en el manifiesto.
+    // Each Windows and macOS installation finds its package in the manifest.
     for (package, os, arch, file) in [
         (
             Package::WindowsInstaller,
@@ -124,11 +124,11 @@ fn la_app_lee_el_manifiesto_y_acepta_las_firmas() {
             use sha2::Digest;
             assert_eq!(a.sha256, hex::encode(sha2::Sha256::digest(&data)), "{key}");
         }
-        // El .minisig suelto es la misma firma del manifiesto.
+        // The standalone .minisig is the same signature as the manifest's.
         let loose = std::fs::read_to_string(format!("{}.minisig", path.display())).unwrap();
         assert_eq!(loose, a.signature, "{key}");
         verify_artifact(&path, &a.signature, &m.version, key, &pk_b64).unwrap();
-        // Una firma no sirve para otro paquete ni para otra versión.
+        // A signature is not valid for another package or another version.
         assert!(rejected(verify_artifact(
             &path,
             &a.signature,
@@ -160,7 +160,7 @@ fn rechaza_un_archivo_o_una_firma_alterados() {
     let sig = &m.files[key].signature;
     let path = dir.path().join("Shard-0.1.1-linux-x86_64.AppImage");
 
-    // Firma con un byte cambiado en la línea de la firma del archivo.
+    // Signature with one byte changed in the file's signature line.
     let mut lines: Vec<String> = sig.lines().map(str::to_owned).collect();
     let mut bytes = lines[1].clone().into_bytes();
     bytes[10] = if bytes[10] == b'A' { b'B' } else { b'A' };
@@ -170,11 +170,11 @@ fn rechaza_un_archivo_o_una_firma_alterados() {
         &path, &tampered, VERSION, key, &pk_b64
     )));
 
-    // Archivo cambiado después de firmar.
+    // File changed after signing.
     std::fs::write(&path, "otro contenido").unwrap();
     assert!(rejected(verify_artifact(&path, sig, VERSION, key, &pk_b64)));
 
-    // Clave pública de otro par.
+    // Public key from another pair.
     let (_, other) = generate_keypair().unwrap();
     let other = other.lines().last().unwrap().trim().to_owned();
     std::fs::write(&path, "contenido de Shard-0.1.1-linux-x86_64.AppImage").unwrap();

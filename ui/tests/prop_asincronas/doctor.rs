@@ -1,5 +1,5 @@
-//! Doctor: informe y plan de «Identificar y arreglar» con respuestas que
-//! llegan en cualquier orden y diálogos que se abren para otra instancia.
+//! Doctor: report and plan of «Identificar y arreglar» with responses that arrive in any
+//! order and dialogs that open for another instance.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -53,14 +53,14 @@ const INSTANCES: [&str; 2] = ["survival-amigos", "create-aeronautica"];
 enum Op {
     Open(u8),
     Rerun,
-    /// «Identificar y arreglar» (`false`) o «Aplicar» del plan (`true`).
+    /// «Identificar y arreglar» (`false`) or «Aplicar» of the plan (`true`).
     Auto(bool),
-    /// «Cancelar» el plan.
+    /// «Cancelar» the plan.
     Cancel,
     Close,
-    /// Contesta una petición en vuelo (módulo las que hay); `true` = bien.
+    /// Answers a request in flight (modulo how many there are); `true` = ok.
     Deliver(u8, bool),
-    /// Contesta la última pedida (la que sí vale); `true` = bien.
+    /// Answers the last one requested (the one that is valid); `true` = ok.
     Latest(bool),
 }
 
@@ -109,13 +109,12 @@ fn plan(tag: &str, applied: bool) -> Plan {
     }
 }
 
-/// Para toda mezcla de aperturas (de una u otra instancia), análisis, planes y
-/// respuestas en cualquier orden: solo la respuesta a la última petición
-/// pedida cambia lo que se ve (también si es un error: el aviso y el
-/// «Falló» solo salen con el vigente); nunca se muestra el informe de una
-/// instancia con la otra abierta; y mientras se busca o se aplica hay una petición
-/// vigente en camino (la pantalla no se queda esperando una respuesta que
-/// ya se descartó).
+/// For any mix of openings (of one instance or the other), analyses, plans and responses in
+/// any order: only the response to the last request requested changes what is seen (also
+/// if it is an error: the notice and the «Falló» only appear for the current one); the
+/// report of one instance is never shown with the other open; and while searching or
+/// applying there is a current request on its way (the screen does not stay waiting for a
+/// response that was already discarded).
 pub fn respuestas_viejas() {
     comun::run(150, ops(), caso);
 }
@@ -130,7 +129,7 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
     let mut inst: Option<usize> = None;
     // Informe mostrado (id de su etiqueta) y plan (etiqueta, resumen aplicado).
     let (mut report_tag, mut plan_tag, mut stage) = (None::<String>, None::<String>, 0);
-    // El último análisis vigente falló (y nada lo ha refrescado después).
+    // The last current analysis failed (and nothing has refreshed it since).
     let mut failed = false;
     let mut asked: Vec<Ask> = Vec::new();
     let mut pending: Vec<usize> = Vec::new();
@@ -144,9 +143,8 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
                 (inst, stage, plan_tag, report_tag, failed) =
                     (Some(k as usize), 0, None, None, false);
             }
-            // También con «Identificar y arreglar» buscando o aplicando: volver a
-            // analizar descarta esa respuesta y deja «Identificar y arreglar»
-            // en reposo (#148).
+            // Also with «Identificar y arreglar» searching or applying: analyzing again discards
+            // that response and leaves «Identificar y arreglar» idle (#148).
             Op::Rerun if inst.is_some() && st.get_state() != LoadState::Loading => {
                 st.invoke_rerun();
                 (report_tag, failed) = (None, false);
@@ -216,7 +214,7 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
                         }
                         if latest {
                             failed = false;
-                            // Aviso: el error vigente y «hecho» al aplicar.
+                            // Notice: the current error and «hecho» when applying.
                             toast_expected = !ok || apply;
                             (plan_tag, stage) = if ok {
                                 (Some(tag), if apply { 4 } else { 2 })
@@ -229,7 +227,7 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
             }
             Op::Rerun | Op::Auto(_) | Op::Cancel => {}
         }
-        // Lo pedido por la operación, y por un plan aplicado (nuevo análisis).
+        // What the operation requested, and by an applied plan (new analysis).
         let new: Vec<Ask> = rec.0.borrow_mut().drain(..).collect();
         for a in new {
             asked.push(a);

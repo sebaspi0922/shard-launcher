@@ -1,11 +1,11 @@
-//! Guardar en Ajustes de la instancia no pisa lo que otro cambió en
-//! `instance.json` con el formulario abierto (el Doctor, `shard instance set`,
-//! el MCP): solo se escriben los campos que se editaron en la pantalla. Si un
-//! campo se cambió en los dos sitios, gana lo del formulario.
+//! Saving in the instance's Settings does not overwrite what someone else changed in
+//! `instance.json` with the form open (the Doctor, `shard instance set`, the MCP): only the
+//! fields that were edited on the screen are written. If a field was changed in both places,
+//! the form's value wins.
 //!
-//! Primero un ejemplo contra `lcore` real (carpeta temporal) y después una
-//! propiedad con el `instance.json` en memoria. Un solo `#[test]`: el backend
-//! de pruebas de Slint se inicia una vez por proceso.
+//! First an example against a real `lcore` (temporary folder) and then a property with the
+//! in-memory `instance.json`. A single `#[test]`: the Slint test backend starts once per
+//! process.
 
 mod comun;
 
@@ -32,7 +32,7 @@ use slint::platform::Key;
 
 const ID: &str = "survival-amigos";
 
-/// Semilla fija y sin persistencia: el mismo recorrido en cada ejecución.
+/// Fixed seed and no persistence: the same path on every run.
 fn config(casos: u32) -> Config {
     Config {
         cases: casos,
@@ -42,8 +42,7 @@ fn config(casos: u32) -> Config {
     }
 }
 
-/// Con el formulario abierto, otro cambia memoria, JVM y ancho; se guarda
-/// solo el nombre.
+/// With the form open, someone else changes memory, JVM and width; only the name is saved.
 fn con_el_nucleo_real() {
     let dir = tempfile::tempdir().unwrap();
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -90,8 +89,8 @@ fn con_el_nucleo_real() {
         "la instancia sembrada usa la memoria global"
     );
 
-    // Con el formulario abierto, el Doctor pone memoria propia y quita un
-    // argumento de la JVM, y la CLI cambia el ancho.
+    // With the form open, the Doctor sets its own memory and removes a JVM argument, and the
+    // CLI changes the width.
     rt.block_on(core.update_instance(ID, |i| {
         i.java.memory_mb = Some(2048);
         i.java.jvm_args = Some(vec!["-Dexterno=1".into()]);
@@ -99,7 +98,7 @@ fn con_el_nucleo_real() {
     }))
     .unwrap();
 
-    // Solo se edita el nombre.
+    // Only the name is edited.
     click(&by_id(&ui, "name-field").remove(0));
     key(&ui, Key::End.into());
     type_text(&ui, " II");
@@ -125,7 +124,7 @@ fn con_el_nucleo_real() {
     let json = std::fs::read_to_string(dir.path().join("instances").join(ID).join("instance.json"))
         .unwrap();
     assert!(json.contains("\"memory_mb\": 2048"), "{json}");
-    // Y el formulario enseña lo que quedó en el disco.
+    // And the form shows what ended up on disk.
     assert!(st.get_custom_memory());
     assert_eq!(st.get_memory_mb(), 2048);
     assert_eq!(st.get_jvm(), "-Dexterno=1");
@@ -134,8 +133,8 @@ fn con_el_nucleo_real() {
     ui.hide().unwrap();
 }
 
-/// `instance.json` en memoria: `save` lo aplica como lo haría `CoreInstSettings`
-/// y el resultado se entrega después.
+/// In-memory `instance.json`: `save` applies it as `CoreInstSettings` would and the result
+/// is delivered afterwards.
 #[derive(Clone)]
 struct Nucleo {
     disco: Rc<RefCell<Instance>>,
@@ -152,13 +151,12 @@ impl InstSettingsActions for Nucleo {
     }
 }
 
-/// Una pantalla de Ajustes de la instancia con el formulario abierto sobre
-/// `survival-amigos`.
+/// An instance Settings screen with the form open on `survival-amigos`.
 struct App {
     ui: MainWindow,
     settings: Rc<InstSettings>,
     nucleo: Nucleo,
-    // Mantienen vivos el controlador y el detalle.
+    // They keep the controller and the detail alive.
     _ctl: Rc<Controller>,
     _detail: Rc<InstanceDetail>,
 }
@@ -187,10 +185,9 @@ fn app() -> App {
     }
 }
 
-/// Los campos van por bit: nombre, memoria, JVM, ancho, alto, pantalla
-/// completa.
+/// The fields go by bit: name, memory, JVM, width, height, fullscreen.
 impl App {
-    /// Edita en el formulario los campos de `mascara`.
+    /// Edits in the form the fields of `mascara`.
     fn edita(&self, mascara: u8) {
         let st = self.ui.global::<InstSettingsState>();
         if mascara & 1 != 0 {
@@ -214,8 +211,8 @@ impl App {
         st.invoke_edited();
     }
 
-    /// Lo que otro (Doctor, CLI, MCP) escribe en el disco con el formulario
-    /// abierto, en los campos de `mascara`.
+    /// What someone else (Doctor, CLI, MCP) writes to disk with the form open, in the fields of
+    /// `mascara`.
     fn externo(&self, mascara: u8) {
         let mut i = self.nucleo.disco.borrow_mut();
         if mascara & 1 != 0 {
@@ -249,8 +246,8 @@ impl App {
     }
 }
 
-/// Cada campo vale lo editado si se editó y lo externo si no (y lo original
-/// si nadie lo tocó).
+/// Each field is the edited value if it was edited and the external one if not (and the
+/// original if nobody touched it).
 fn comprobar(editados: u8, externos: u8) -> Result<(), TestCaseError> {
     let a = app();
     let original = a.nucleo.disco.borrow().clone();
@@ -258,7 +255,7 @@ fn comprobar(editados: u8, externos: u8) -> Result<(), TestCaseError> {
     a.externo(externos);
     a.guarda_y_entrega();
     let disco = a.nucleo.disco.borrow().clone();
-    // Cada campo: lo que quedó, y lo editado, lo externo y lo original.
+    // Each field: what remained, and the edited, the external and the original.
     let esperado = |bit: u8, editado: String, externo: String, orig: String| {
         if editados & bit != 0 {
             editado
@@ -317,7 +314,7 @@ fn comprobar(editados: u8, externos: u8) -> Result<(), TestCaseError> {
             externos
         );
     }
-    // El formulario termina enseñando lo que hay en el disco.
+    // The form ends up showing what is on disk.
     let f = a.settings.form().unwrap();
     prop_assert_eq!(f, shard_ui::inst_settings::Form::load(&disco, 4096));
     prop_assert!(!a.settings.is_dirty());

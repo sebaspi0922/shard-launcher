@@ -1,9 +1,9 @@
-//! Texto de un error del núcleo para la UI (app/lib/core/errors.dart): el
-//! tipo (`Error::kind`) y su causa (`Error::cause`) deciden la clave del ARB;
-//! la cadena técnica (`Error::detail`) va de detalle.
+//! Text of a core error for the UI (app/lib/core/errors.dart): the type (`Error::kind`)
+//! and its cause (`Error::cause`) decide the ARB key; the technical string
+//! (`Error::detail`) goes as detail.
 
-/// Clave del ARB para un `kind` y una causa de `lcore::Error`: la de la
-/// causa si tiene una propia; si no, la del `kind`.
+/// ARB key for a `kind` and a cause of `lcore::Error`: the cause's if it has its own;
+/// otherwise, the `kind`'s.
 pub fn key(kind: &str, cause: Option<&str>) -> &'static str {
     cause
         .and_then(|c| cause_key(kind, c))
@@ -70,11 +70,11 @@ fn kind_key(kind: &str) -> &'static str {
     }
 }
 
-/// (texto, detalle) de un error del núcleo. El detalle lleva la cadena
-/// completa (`Error::detail`), con el texto del sistema («os error N»).
+/// (text, detail) of a core error. The detail carries the full chain (`Error::detail`),
+/// with the system text («os error N»).
 pub fn describe(lang: &str, e: &lcore::Error) -> (String, String) {
-    // Un fallo inesperado de la cuenta Shard no es de Microsoft: el servicio
-    // solo viaja en la variante, no en el `kind`.
+    // An unexpected failure of the Shard account is not a Microsoft one: the service only
+    // travels in the variant, not in the `kind`.
     let key = match e {
         lcore::Error::Auth(lcore::auth::AuthError::Unexpected { service, .. })
             if *service == lcore::auth::SERVICIO_SHARD =>
@@ -89,7 +89,7 @@ pub fn describe(lang: &str, e: &lcore::Error) -> (String, String) {
     )
 }
 
-/// Detalle para depurar: «kind/causa: cadena técnica» (o «kind: …»).
+/// Detail for debugging: «kind/cause: technical string» (or «kind: …»).
 pub fn tech(kind: &str, cause: Option<&str>, detail: &str) -> String {
     match cause {
         Some(c) => format!("{kind}/{c}: {detail}"),
@@ -97,12 +97,12 @@ pub fn tech(kind: &str, cause: Option<&str>, detail: &str) -> String {
     }
 }
 
-/// Error del núcleo ya traducido, para cruzar de tokio al hilo de la UI.
+/// Core error already translated, to cross from tokio to the UI thread.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Failure {
-    /// `lcore::Error::kind` (decide qué hace la UI: caducado, cancelado…).
+    /// `lcore::Error::kind` (decides what the UI does: expired, canceled...).
     pub kind: String,
-    /// `lcore::Error::cause`, si la hay.
+    /// `lcore::Error::cause`, if there is one.
     pub cause: Option<String>,
     pub message: String,
     pub detail: String,
@@ -119,9 +119,9 @@ impl Failure {
         }
     }
 
-    /// Lo que ven Inicio y Ajustes sin núcleo: el error real de `Core::open`
-    /// (permiso, disco lleno…) si lo hay y, si no, uno genérico (no debería
-    /// pasar: sin núcleo siempre hay error).
+    /// What Home and Settings show without a core: the real error from `Core::open` (permission,
+    /// full disk...) if there is one and, if not, a generic one (it should not happen: without
+    /// a core there is always an error).
     pub fn without_core(open: Option<&Failure>, lang: &str) -> Self {
         open.cloned().unwrap_or_else(|| Self {
             kind: "io".into(),
@@ -136,7 +136,7 @@ impl Failure {
 mod tests {
     #[test]
     fn el_detalle_conserva_el_error_del_sistema() {
-        // Por ErrorKind y no por código: el 13 no es «permiso» en Windows.
+        // By ErrorKind and not by code: 13 is not "permission" on Windows.
         let source = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "texto del sistema");
         let e = lcore::Error::Io {
             path: "/datos/x".into(),
@@ -198,8 +198,8 @@ mod tests {
     use lcore::Error;
     use lcore::auth::AuthError;
 
-    /// Un error de cada variante de `lcore::Error` y de `AuthError`. `Network`
-    /// no está: necesita una petición de verdad, y su `kind` va aparte.
+    /// One error of each variant of `lcore::Error` and `AuthError`. `Network` is not here: it
+    /// needs a real request, and its `kind` goes separately.
     fn muestras() -> Vec<Error> {
         let json = serde_json::from_str::<u8>("x").unwrap_err();
         let auth = [
@@ -285,8 +285,8 @@ mod tests {
         v
     }
 
-    /// No compila si `lcore` añade una variante: obliga a decidir su texto y a
-    /// ponerla en `muestras`.
+    /// It does not compile if `lcore` adds a variant: it forces deciding its text and adding it
+    /// to `muestras`.
     #[allow(dead_code)]
     fn sin_variantes_olvidadas(e: &Error, a: &AuthError) {
         match e {
@@ -339,8 +339,8 @@ mod tests {
         }
     }
 
-    /// Todo error que puede llegar a la UI dice algo más que «Algo salió
-    /// mal», en los dos idiomas y con texto de verdad.
+    /// Every error that can reach the UI says more than «Algo salió mal» ("Something went
+    /// wrong"), in both languages and with real text.
     #[test]
     fn ningun_error_del_nucleo_cae_en_el_texto_generico() {
         let generico = |lang| crate::i18n::text(lang, "errGeneric");
@@ -368,7 +368,7 @@ mod tests {
         );
     }
 
-    /// (kind, causa) → clave específica; las causas salen de `Error::cause`.
+    /// (kind, cause) → specific key; the causes come from `Error::cause`.
     const POR_CAUSA: [(&str, &str, &str); 17] = [
         ("network", "no_ca_certs", "errNetCerts"),
         ("network", "tls_cert_time", "errNetTlsCert"),
@@ -385,7 +385,7 @@ mod tests {
         ("io", "permission_denied", "errIoPermission"),
         ("io", "read_only", "errIoReadOnly"),
         ("io", "not_found", "errIoNotFound"),
-        // Sin clave propia: la del kind.
+        // Without its own key: the kind's.
         ("io", "file_too_large", "errIo"),
         ("http_status", "forbidden", "errNetwork"),
     ];
@@ -404,7 +404,7 @@ mod tests {
     fn causa_desconocida_o_de_otro_kind_cae_en_la_del_kind() {
         assert_eq!(super::key("network", Some("nueva")), "errNetwork");
         assert_eq!(super::key("io", Some("dns")), "errIo");
-        // `not_found` de HTTP no es el de disco.
+        // HTTP's `not_found` is not the disk's.
         assert_eq!(super::key("http_status", Some("not_found")), "errNetwork");
         assert_eq!(
             super::key("java_required", Some("timeout")),
@@ -432,7 +432,7 @@ mod tests {
             "{}",
             f.detail
         );
-        // Sin causa, el detalle es «kind: …».
+        // Without a cause, the detail is «kind: …».
         let f = super::Failure::new("en", &lcore::Error::VersionNotFound("9.9".into()));
         assert_eq!(f.cause, None);
         assert!(f.detail.starts_with("version_not_found: "), "{}", f.detail);

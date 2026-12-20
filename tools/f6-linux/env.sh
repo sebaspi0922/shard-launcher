@@ -1,4 +1,4 @@
-# Entorno para las herramientas extraídas sin sudo (preparar.sh) en $F6/root.
+# Environment for the tools extracted without sudo (preparar.sh) in $F6/root.
 export F6=${F6:-$HOME/f6-tools}
 R=$F6/root
 export PATH=$R/usr/bin:$HOME/.cargo/bin:$PATH

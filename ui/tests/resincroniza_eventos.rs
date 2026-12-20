@@ -1,15 +1,13 @@
-//! Si el bucle de eventos de la UI pierde eventos (el bus guarda 1024 y el
-//! receptor recibe `Lagged`), la UI se resincroniza con el núcleo: toda
-//! partida viva tiene su consola registrada y su instancia «Iniciando» o «En
-//! juego», la instancia cuya partida terminó sin que llegara el evento deja
-//! de verse «En juego» y la lista de instancias se vuelve a leer (tiempo
-//! jugado y última partida que habría traído ese evento).
+//! If the UI's event loop loses events (the bus holds 1024 and the receiver gets `Lagged`),
+//! the UI resynchronizes with the core: every live session has its console registered and
+//! its instance "Iniciando" or "En juego", the instance whose session ended without the
+//! event arriving stops being shown as "En juego" and the instance list is read again (time
+//! played and last session that event would have brought).
 //!
-//! Sin red ni Java: el bus es un `EventBus` propio y las «partidas vivas» las
-//! da una lista que el test cambia. El tiempo de tokio lo mueve el test (un
-//! runtime de un hilo que solo avanza cuando lo manda), así que el desborde
-//! no depende del planificador. Un solo `#[test]`: el backend de pruebas de
-//! Slint se inicia una vez por proceso.
+//! No network or Java: the bus is an `EventBus` of its own and the "live sessions" are given
+//! by a list that the test changes. Tokio's time is moved by the test (a single-thread
+//! runtime that only advances when told to), so the overflow does not depend on the
+//! scheduler. A single `#[test]`: Slint's test backend starts once per process.
 
 mod comun;
 use comun::NoActions;
@@ -29,9 +27,9 @@ use shard_ui::fixtures::Recorder;
 use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
 
-/// Corre el bucle de eventos hasta que `cond` se cumpla (30 s como mucho). En
-/// cada vuelta deja avanzar también el runtime del relé, así que la condición
-/// no depende de cuánto tarde una máquina cargada en vaciar los lotes.
+/// Runs the event loop until `cond` holds (30 s at most). On each turn it also lets the
+/// relay's runtime advance, so the condition does not depend on how long a loaded machine
+/// takes to drain the batches.
 fn wait(rt: &Rc<tokio::runtime::Runtime>, what: &str, cond: impl Fn() -> bool + 'static) {
     let start = Instant::now();
     let timer = slint::Timer::default();
@@ -90,7 +88,7 @@ fn tras_perder_eventos_la_ui_vuelve_a_coincidir_con_el_nucleo() {
     let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(Recorder::default()));
     let consola = Console::new(&ui, &detail);
 
-    // Un runtime de un hilo que solo avanza dentro de `avanzar` y de `wait`.
+    // A single-thread runtime that only advances inside `avanzar` and `wait`.
     let rt = Rc::new(
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -112,7 +110,7 @@ fn tras_perder_eventos_la_ui_vuelve_a_coincidir_con_el_nucleo() {
     rt.spawn(relay(bus.subscribe(), running, move || {
         cuenta.fetch_add(1, Ordering::SeqCst);
     }));
-    avanzar(50); // lee las partidas vivas (ninguna) y se queda esperando eventos
+    avanzar(50); // reads the live sessions (none) and keeps waiting for events
 
     let fase = {
         let ctl = ctl.clone();
@@ -120,7 +118,7 @@ fn tras_perder_eventos_la_ui_vuelve_a_coincidir_con_el_nucleo() {
     };
     let en_marcha = |p: Phase| matches!(p, Phase::Starting | Phase::Running);
 
-    // B arranca con normalidad: el evento llega.
+    // B starts normally: the event arrives.
     *vivas.lock().unwrap() = vec![juego(2, "b")];
     bus.emit(Event::GameStarted {
         game_id: 2,
@@ -131,9 +129,8 @@ fn tras_perder_eventos_la_ui_vuelve_a_coincidir_con_el_nucleo() {
     let f = fase.clone();
     wait(&rt, "B arrancada", move || en_marcha(f("b")));
 
-    // B termina y arranca A, y entre medias entran más líneas de las que caben
-    // en el bus sin que el relé corra: se pierden `GameExited` de B,
-    // `GameStarted` de A y las primeras líneas de A.
+    // B ends and A starts, and in between more lines enter than fit in the bus without the
+    // relay running: B's `GameExited`, A's `GameStarted` and A's first lines are lost.
     *vivas.lock().unwrap() = vec![juego(1, "a")];
     bus.emit(Event::GameExited {
         game_id: 2,
@@ -156,7 +153,7 @@ fn tras_perder_eventos_la_ui_vuelve_a_coincidir_con_el_nucleo() {
         "la fase de A y de B vuelven a coincidir con el núcleo",
         move || en_marcha(f("a")) && f("b") == Phase::Idle,
     );
-    // El desborde se llevó un `GameExited`: la lista se vuelve a leer.
+    // The overflow took a `GameExited` with it: the list is read again.
     let n = recargas.clone();
     wait(&rt, "recarga de la lista tras el desborde", move || {
         n.load(Ordering::SeqCst) >= 1
@@ -167,7 +164,7 @@ fn tras_perder_eventos_la_ui_vuelve_a_coincidir_con_el_nucleo() {
             .is_some_and(|b| b.game == Some(1) && !b.is_empty())
     });
 
-    // Y lo que llega después del resync se ve en la consola de la instancia.
+    // And what arrives after the resync is seen in the instance's console.
     bus.emit(linea(1, 9999));
     let c = consola.clone();
     wait(&rt, "línea posterior al resync", move || {
@@ -176,8 +173,8 @@ fn tras_perder_eventos_la_ui_vuelve_a_coincidir_con_el_nucleo() {
         })
     });
 
-    // Un lote pendiente de una partida cuyo `GameStarted` se perdió no se
-    // descarta: la consola de su instancia se registra antes de recibirlo.
+    // A pending batch of a session whose `GameStarted` was lost is not discarded: its
+    // instance's console is registered before receiving it.
     let antes = recargas.load(Ordering::SeqCst);
     *vivas.lock().unwrap() = vec![juego(1, "a"), juego(3, "c")];
     for i in 0..10 {
@@ -187,7 +184,7 @@ fn tras_perder_eventos_la_ui_vuelve_a_coincidir_con_el_nucleo() {
             line: format!("[Render thread/INFO]: previa {i}"),
         });
     }
-    avanzar(1); // el relé los recibe y los deja en el lote, sin vaciarlo todavía
+    avanzar(1); // the relay receives them and leaves them in the batch, without draining it yet
     for i in 0..2500 {
         bus.emit(linea(1, 20_000 + i));
     }

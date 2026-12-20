@@ -1,6 +1,6 @@
-//! Restos de un cierre brusco, que se limpian al abrir el núcleo:
-//! los `.part` de descargas y copias que nadie terminó, y el `game/` que una
-//! restauración cortada entre sus dos renames dejó apartado en `game.old-N`.
+//! Leftovers of an abrupt shutdown, cleaned up when the core opens: the `.part` files
+//! of downloads and copies that nobody finished, and the `game/` that a restore cut
+//! between its two renames left set aside in `game.old-N`.
 
 use std::fs;
 use std::path::Path;
@@ -9,16 +9,16 @@ use std::time::{Duration, SystemTime};
 use crate::launcher::Core;
 use crate::paths::Paths;
 
-/// Un `.part` sin escribirse durante este tiempo es de un proceso muerto. Con
-/// menos se deja: puede ser la descarga de otra ventana o de la CLI.
+/// A `.part` not written to during this time belongs to a dead process. With less, it
+/// is left alone: it may be the download of another window or of the CLI.
 const PART_EDAD_MIN: Duration = Duration::from_secs(3600);
 
-/// Carpetas de `game/` a las que baja contenido (`.part` junto a cada archivo).
+/// `game/` folders that content is downloaded into (`.part` next to each file).
 const CONTENIDO: [&str; 3] = ["mods", "resourcepacks", "shaderpacks"];
 
 impl Core {
-    /// Barre los `.part` viejos y devuelve a su sitio el `game/` apartado por
-    /// una restauración cortada. Es mejor esfuerzo: un fallo no impide abrir.
+    /// Sweeps the old `.part` files and puts back in place the `game/` set aside by a cut
+    /// restore. It is best effort: a failure does not prevent opening.
     pub(crate) async fn barrer_restos(&self) {
         let paths = self.paths().clone();
         let _ = tokio::task::spawn_blocking(move || barrer(&paths)).await;
@@ -26,7 +26,7 @@ impl Core {
 }
 
 fn barrer(paths: &Paths) {
-    // Carpetas del núcleo: todo el árbol.
+    // Core folders: the whole tree.
     for dir in [
         paths.versions_dir(),
         paths.libraries_dir(),
@@ -57,7 +57,7 @@ fn barrer(paths: &Paths) {
     }
 }
 
-/// Subcarpetas (no enlaces) de `dir`; vacío si no se puede leer.
+/// Subfolders (not links) of `dir`; empty if it cannot be read.
 fn read_dir_dirs(dir: &Path) -> Vec<std::path::PathBuf> {
     let Ok(entradas) = fs::read_dir(dir) else {
         return Vec::new();
@@ -69,8 +69,8 @@ fn read_dir_dirs(dir: &Path) -> Vec<std::path::PathBuf> {
         .collect()
 }
 
-/// Borra de `dir` (y de sus subcarpetas si `recursivo`) los `.part` del núcleo
-/// sin escribir desde hace `PART_EDAD_MIN`. No sigue enlaces.
+/// Deletes from `dir` (and from its subfolders if `recursivo`) the core's `.part`
+/// files not written to for `PART_EDAD_MIN`. It does not follow links.
 fn barrer_part(dir: &Path, recursivo: bool) {
     let Ok(entradas) = fs::read_dir(dir) else {
         return;
@@ -94,9 +94,9 @@ fn es_viejo(modificado: SystemTime) -> bool {
     modificado.elapsed().is_ok_and(|edad| edad >= PART_EDAD_MIN)
 }
 
-/// Los nombres que el núcleo da a lo que baja: `<archivo>.<8 hex>.part`
-/// (descargas) y `backup-<n>.zip.part` (copias). Solo esos: un `.part` de otro
-/// programa, en la carpeta de mods por ejemplo, no se toca.
+/// The names that the core gives to what it downloads: `<file>.<8 hex>.part`
+/// (downloads) and `backup-<n>.zip.part` (copies). Only those: a `.part` of another
+/// program, in the mods folder for example, is not touched.
 fn es_part_del_nucleo(nombre: &str) -> bool {
     let Some(base) = nombre.strip_suffix(".part") else {
         return false;
@@ -114,9 +114,9 @@ fn es_part_del_nucleo(nombre: &str) -> bool {
     })
 }
 
-/// Si falta `carpeta/nombre` y hay algún `carpeta/nombre.old-<época>[-<n>]`
-/// (lo que `swap_in` aparta antes de poner lo nuevo), devuelve el más reciente
-/// a su sitio. Si `carpeta/nombre` existe no toca nada, ni los `.old-*`.
+/// If `carpeta/nombre` is missing and there is any `carpeta/nombre.old-<epoch>[-<n>]`
+/// (what `swap_in` sets aside before putting the new one in), it puts the most recent
+/// back in place. If `carpeta/nombre` exists it touches nothing, not even the `.old-*`.
 fn devolver_apartada(carpeta: &Path, nombre: &str) {
     if fs::symlink_metadata(carpeta.join(nombre)).is_ok() {
         return;
@@ -166,7 +166,7 @@ mod tests {
         fs::write(path, texto).unwrap();
     }
 
-    /// Un archivo que nadie toca desde hace `horas`.
+    /// A file that nobody has touched for `horas`.
     fn viejo(path: &Path, horas: u64) {
         escribir(path, "resto");
         let hace = SystemTime::now() - Duration::from_secs(horas * 3600);
@@ -216,20 +216,20 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let r = tmp.path();
         let quedan = [
-            // Reciente: puede ser una descarga de otra ventana o de la CLI.
+            // Recent: it may be a download from another window or from the CLI.
             r.join("libraries/x.jar.0badf00d.part"),
             r.join("backups/mi/backup-1700000000.zip.part"),
-            // Nombres que el núcleo no da.
+            // Names that the core does not give.
             r.join("instances/mi/game/mods/otro.part"),
             r.join("instances/mi/game/mods/m.jar.NOHEX123.part"),
             r.join("instances/mi/game/mods/m.jar.0badf00d"),
             r.join("instances/mi/game/mods/backup-1.zip.part.txt"),
-            // Dentro del juego fuera de las carpetas de contenido (mundos).
+            // Inside the game, outside the content folders (worlds).
             r.join("instances/mi/game/saves/m/x.jar.0badf00d.part"),
             r.join("instances/mi/game/mods/sub/m.jar.0badf00d.part"),
         ];
         for (i, p) in quedan.iter().enumerate() {
-            // Los dos primeros, recientes; el resto, viejos.
+            // The first two, recent; the rest, old.
             if i < 2 {
                 escribir(p, "resto");
             } else {
@@ -272,7 +272,7 @@ mod tests {
     async fn vuelve_la_mas_reciente_y_las_otras_se_quedan() {
         let tmp = tempfile::tempdir().unwrap();
         let inst = tmp.path().join("instances/mi");
-        // 999 < 1000 como número, no como texto; y `-3` es posterior a `-2`.
+        // 999 < 1000 as a number, not as text; and `-3` is later than `-2`.
         for (n, t) in [
             ("game.old-999", "a"),
             ("game.old-1000", "b"),
@@ -282,7 +282,7 @@ mod tests {
         ] {
             carpeta(&inst.join(n), t);
         }
-        // Lo que no es una carpeta con época no cuenta.
+        // What is not a folder with an epoch does not count.
         escribir(&inst.join("game.old-2000"), "archivo");
         carpeta(&inst.join("game.old-ayer"), "x");
         testutil::core(tmp.path()).await;
@@ -338,7 +338,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------
-    // Cortes de una restauración
+    // Cuts in a restore
     // -----------------------------------------------------------------
 
     use proptest::prelude::*;
@@ -390,13 +390,13 @@ mod tests {
         out
     }
 
-    /// Deja el disco como lo dejaría una restauración que murió tras el paso
-    /// `corte` (los mismos pasos que `swap_in`, uno a uno):
-    /// 0 nada, 1 `game.new-E` escrito, 2 `game` apartado a `game.old-E`,
-    /// 3 `game.new-E` puesto como `game`, 4 `game.old-E` borrado.
+    /// Leaves the disk as a restore that died after step `corte` would leave it (the same
+    /// steps as `swap_in`, one by one):
+    /// 0 nothing, 1 `game.new-E` written, 2 `game` set aside as `game.old-E`,
+    /// 3 `game.new-E` put in place as `game`, 4 `game.old-E` deleted.
     fn cortar(inst: &Path, antes: &Arbol, nuevo: &Arbol, corte: u8, previo: Option<&Arbol>) {
         const E: i64 = 1_700_000_000;
-        // Un `game.old-N` de un corte anterior, más viejo que el de ahora.
+        // A `game.old-N` from an earlier cut, older than the current one.
         if let Some(p) = previo {
             poner(&inst.join(format!("game.old-{}", E - 1000)), p);
         }
@@ -418,9 +418,8 @@ mod tests {
     proptest! {
         #![proptest_config(config(24))]
 
-        /// Muera donde muera la restauración, tras abrir `game/` existe y tiene
-        /// lo de antes (si no llegó a entrar lo nuevo) o lo de la copia; nunca
-        /// vacío ni ausente.
+        /// Wherever the restore dies, after opening `game/` exists and has what was there
+        /// before (if the new one never got in) or what is in the copy; never empty or absent.
         #[test]
         fn tras_un_corte_game_nunca_falta_ni_esta_vacio(
             antes in arbol(),
@@ -438,7 +437,7 @@ mod tests {
             prop_assert!(game.is_dir(), "falta game/ tras un corte en el paso {}", corte);
             let esperado = if corte >= 3 { &nuevo } else { &antes };
             prop_assert_eq!(&leer_arbol(&game), esperado);
-            // Abrir otra vez no cambia nada.
+            // Opening again changes nothing.
             rt.block_on(testutil::core(tmp.path()));
             prop_assert_eq!(&leer_arbol(&game), esperado);
         }

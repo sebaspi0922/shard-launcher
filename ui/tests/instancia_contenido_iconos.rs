@@ -1,10 +1,8 @@
-//! Iconos de la pestaña Contenido de la instancia: al llegar las imágenes de
-//! 150 archivos, las filas quedan como si se hubiera rehecho la lista (mismo
-//! orden, textos e imagen de cada una) sin rehacerla una vez por icono.
-//! Lo de otra instancia se descarta.
+//! Icons of the instance's Content tab: when the images of 150 files arrive, the rows end
+//! up as if the list had been rebuilt (same order, texts and image for each one), without
+//! rebuilding it once per icon. Anything from another instance is discarded.
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: Slint's test backend starts once per process.
 
 use std::rc::Rc;
 
@@ -53,8 +51,8 @@ fn items() -> Vec<Item> {
         .collect()
 }
 
-/// Pestaña de `ID` con `N` archivos con icono listados y sus imágenes pedidas
-/// (ninguna entregada todavía).
+/// Tab of `ID` with `N` files with icons listed and their images requested (none delivered
+/// yet).
 fn app() -> App {
     let ui = MainWindow::new().unwrap();
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
@@ -91,7 +89,7 @@ fn app() -> App {
     }
 }
 
-/// Icono liso cuyo rojo es `i`: se reconoce a qué fila fue.
+/// Plain icon whose red is `i`: it shows which row it went to.
 fn icono(i: usize) -> SharedPixelBuffer<Rgba8Pixel> {
     let mut b = SharedPixelBuffer::<Rgba8Pixel>::new(ICON_PX, ICON_PX);
     b.make_mut_slice().fill(Rgba8Pixel {
@@ -110,14 +108,14 @@ fn filas(a: &App) -> Vec<ContentRow> {
         .collect()
 }
 
-/// Rojo del icono de una fila (`None` = sin imagen).
+/// Red of a row's icon (`None` = no image).
 fn rojo(r: &ContentRow) -> Option<u8> {
     let px = r.icon.to_rgba8()?;
     Some(px.as_slice()[0].r)
 }
 
-/// Fuerza que la lista se rehaga entera (cambiar de filtro y volver) y
-/// devuelve lo que se ve.
+/// Forces the whole list to be rebuilt (change the filter and come back) and returns what
+/// is shown.
 fn rehecha(a: &App) -> Vec<ContentRow> {
     let st = a.ui.global::<InstContentState>();
     st.invoke_select_filter(1);
@@ -139,13 +137,13 @@ fn mismas(a: &[ContentRow], b: &[ContentRow]) {
 fn iconos_150() {
     i_slint_backend_testing::init_no_event_loop();
 
-    // Sin iconos todavía: las 150 filas, en orden y sin imagen.
+    // No icons yet: the 150 rows, in order and without an image.
     let a = app();
     let antes = filas(&a);
     assert_eq!(antes.len(), N);
     assert!(antes.iter().all(|r| !r.has_icon));
 
-    // Llegan en orden inverso, y el del 77 sin imagen (no se pudo decodificar).
+    // They arrive in reverse order, and the one for 77 has no image (it could not be decoded).
     let refrescos = a.content.refresh_count();
     for i in (0..N).rev() {
         a.content.icon_loaded(&url(i), (i != 77).then(|| icono(i)));
@@ -167,7 +165,7 @@ fn iconos_150() {
             (i != 77).then_some(i as u8),
             "fila {i}: la imagen de su proyecto"
         );
-        // Lo que no es el icono queda igual que antes de llegar.
+        // Whatever is not the icon stays the same as before they arrived.
         assert_eq!(
             (&r.details, &r.name, r.enabled, &r.update, r.updating),
             (
@@ -179,11 +177,11 @@ fn iconos_150() {
             )
         );
     }
-    // Y es lo mismo que se ve al rehacer la lista entera.
+    // And it is the same as what you see when the whole list is rebuilt.
     mismas(&vistas, &rehecha(&a));
 
-    // Con un filtro de texto puesto solo se ven unas filas; los iconos que
-    // llegan después son de todas y al quitar el filtro están todos.
+    // With a text filter set only some rows are shown; the icons that arrive later are for all
+    // of them, and when the filter is removed they are all there.
     let b = app();
     b.ui.global::<InstContentState>()
         .invoke_query("mod 01".into());
@@ -219,13 +217,14 @@ fn iconos_150() {
             .all(|(i, r)| rojo(r) == Some(i as u8))
     );
 
-    // Un icono que llega dos veces (p. ej. repetido) deja la última imagen.
+    // An icon that arrives twice (e.g. repeated) keeps the last image.
     let c = app();
     c.content.icon_loaded(&url(3), Some(icono(3)));
     c.content.icon_loaded(&url(3), Some(icono(99)));
     assert_eq!(rojo(&filas(&c)[3]), Some(99));
 
-    // Lo de otra instancia se descarta: no pide imágenes ni toca las filas.
+    // Anything from another instance is discarded: it requests no images and does not touch
+    // the rows.
     let d = app();
     let antes = filas(&d);
     d.content.icons_loaded(
@@ -238,9 +237,9 @@ fn iconos_150() {
     assert!(d.rec.take().is_empty());
     mismas(&antes, &filas(&d));
 
-    // Las imágenes de una instancia no se quedan al ver otra: al pasar a otra
-    // no queda ninguna guardada, y una que llega tarde de la anterior se
-    // descarta. Al volver a la misma instancia desde otra pestaña sí siguen.
+    // The images of one instance do not stay when viewing another: when switching to another
+    // one, none is kept, and a late one from the previous instance is discarded. When going
+    // back to the same instance from another tab they are still there.
     let e = app();
     for i in 0..N {
         e.content.icon_loaded(&url(i), Some(icono(i)));

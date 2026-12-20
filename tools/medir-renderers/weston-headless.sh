@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# Weston headless (no necesita sesión ni pantalla) a 144 Hz. Por defecto con
-# el renderer GL, que usa la GPU: sirve para medir con la GPU real sin tocar
-# la sesión gráfica de nadie.
+# Headless Weston (needs no session or screen) at 144 Hz. By default with
+# the GL renderer, which uses the GPU: useful to measure with the real GPU without touching
+# anyone's graphical session.
 #
 #   tools/medir-renderers/weston-headless.sh SOCKET [ancho alto]
 #
 # Variables:
-#   WESTON_RENDERER   gl (por defecto) o pixman (por CPU, sin GPU ni EGL).
-#   WESTON_XWAYLAND   1 arranca también Xwayland (para xdotool, glxinfo o
-#                     juegos X11); el `:N` que toma sale en el log de weston
-#                     («xwayland: … display :N» o «DISPLAY=:N»).
+#   WESTON_RENDERER   gl (default) or pixman (CPU, no GPU or EGL).
+#   WESTON_XWAYLAND   1 also starts Xwayland (for xdotool, glxinfo or
+#                     X11 games); the `:N` it takes appears in the weston log
+#                     ("xwayland: ... display :N" or "DISPLAY=:N").
 #
-# Usa el `weston` del sistema. Si no está instalado y no hay permiso para
-# instalarlo, baja el paquete, verifica su firma y extráelo en una carpeta;
-# después pasa esa carpeta en WESTON_ROOT (p. ej. en Arch:
-# `bsdtar -xf weston-*.pkg.tar.zst -C raiz` tras `gpg --verify` con el
-# llavero de pacman).
+# Uses the system `weston`. If it is not installed and there is no permission to
+# install it, download the package, verify its signature and extract it into a folder;
+# then pass that folder in WESTON_ROOT (e.g. on Arch:
+# `bsdtar -xf weston-*.pkg.tar.zst -C raiz` after `gpg --verify` with the
+# pacman keyring).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 sock=$1 w=${2:-1920} h=${3:-1080}

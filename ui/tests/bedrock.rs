@@ -1,6 +1,6 @@
-//! Bedrock en la UI: «Nueva instancia → Bedrock» con cada estado del selector de motor y el
-//! detalle de una instancia Bedrock. Deja capturas en `target/bedrock-capturas/` (o
-//! `BEDROCK_CAPTURAS`) para revisarlas.
+//! Bedrock in the UI: «Nueva instancia → Bedrock» with each state of the engine selector and
+//! the detail of a Bedrock instance. It leaves screenshots in `target/bedrock-capturas/` (or
+//! `BEDROCK_CAPTURAS`) for review.
 
 mod comun;
 use comun::NoActions;
@@ -18,7 +18,7 @@ use shard_ui::{InstSettingsState, InstanceState, InstanceTab, MainWindow, Route,
 use slint::ComponentHandle;
 use slint::platform::PointerEventButton;
 
-/// Como la app real: ofrece Horizon y Bedrock.
+/// Like the real app: it offers Horizon and Bedrock.
 struct ComoLaApp(Recorder);
 
 impl CreateActions for ComoLaApp {
@@ -93,7 +93,7 @@ fn engine(id: &str, name: &str, available: bool, version: Option<&str>) -> Engin
     }
 }
 
-/// Lo que ve Linux con BedrockOnLinux instalado.
+/// What Linux sees with BedrockOnLinux installed.
 fn linux(bol: Option<&str>) -> Vec<Engine> {
     vec![
         engine("windows_store", "Microsoft Store", false, None),
@@ -103,7 +103,7 @@ fn linux(bol: Option<&str>) -> Vec<Engine> {
     ]
 }
 
-/// Lo que ve Windows con el juego de la Store.
+/// What Windows sees with the Store game.
 fn windows() -> Vec<Engine> {
     vec![
         engine(
@@ -175,7 +175,7 @@ fn bedrock_en_crear_y_en_el_detalle() {
     ui.show().unwrap();
     ctl.set_instances(instances());
 
-    // 1. Linux sin motores instalados: no se puede crear; «Instalar» y «Cómo instalar».
+    // 1. Linux without engines installed: it cannot be created; «Instalar» and «Cómo instalar».
     abrir_bedrock(&ui, &ctl, &rec);
     snap(&ui, &out.join("0-crear-bedrock-cargando.png"));
     create_instance::with(|d| d.engines_loaded(Ok(linux(None))));
@@ -189,10 +189,11 @@ fn bedrock_en_crear_y_en_el_detalle() {
     assert!(!st.get_can_create());
     st.invoke_engine_action("mcpelauncher".into());
     assert_eq!(rec.take(), ["engine-action mcpelauncher"]);
-    // Un motor que no está no se puede elegir.
+    // An engine that is not there cannot be chosen.
     st.invoke_select_engine("mcpelauncher".into());
     assert_eq!(create.pending(), None);
-    // «Instalar» BedrockOnLinux: se descarga y comprueba; mientras, no se puede repetir.
+    // «Instalar» BedrockOnLinux: it is downloaded and checked; meanwhile, it cannot be
+    // repeated.
     st.invoke_engine_action("bedrock_on_linux".into());
     assert_eq!(rec.take(), ["engine-action bedrock_on_linux"]);
     let fila = |i: usize| {
@@ -213,7 +214,7 @@ fn bedrock_en_crear_y_en_el_detalle() {
     );
     create.close();
 
-    // 2. Linux con BedrockOnLinux: se elige solo y pide sus versiones.
+    // 2. Linux with BedrockOnLinux: it is chosen by itself and requests its versions.
     abrir_bedrock(&ui, &ctl, &rec);
     create_instance::with(|d| d.engines_loaded(Ok(linux(Some("3.0.2")))));
     assert_eq!(rec.take(), ["loader-versions bedrock bedrock_on_linux"]);
@@ -246,7 +247,7 @@ fn bedrock_en_crear_y_en_el_detalle() {
     );
     create.close();
 
-    // 3. Windows: solo la Store, sin elegir versión.
+    // 3. Windows: only the Store, without choosing a version.
     abrir_bedrock(&ui, &ctl, &rec);
     create_instance::with(|d| d.engines_loaded(Ok(windows())));
     assert!(
@@ -261,7 +262,7 @@ fn bedrock_en_crear_y_en_el_detalle() {
     assert!(st.get_can_create());
     create.close();
 
-    // 4. Detalle de una instancia Bedrock: Contenido, Registros y Ajustes, y dónde están los mundos.
+    // 4. Detail of a Bedrock instance: Content, Logs and Settings, and where the worlds are.
     let mut d = fixtures::detail::sample_detail("survival-amigos").unwrap();
     d.instance.game = lcore::instance::GameVersion {
         mc: "latest".into(),

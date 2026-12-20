@@ -1,4 +1,4 @@
-//! Una entrada de `content.json` sin su archivo en disco no cuenta como instalada.
+//! An entry in `content.json` without its file on disk does not count as installed.
 
 use proptest::prelude::*;
 use proptest::test_runner::TestRunner;
@@ -34,7 +34,7 @@ async fn reinstala_lo_que_se_borro_a_mano() {
     let jar = game_dir(&env, &inst).join("mods/sodium.jar");
     assert!(jar.exists());
 
-    // El usuario lo borra sin pasar por `content.json`.
+    // The user deletes it without going through `content.json`.
     std::fs::remove_file(&jar).unwrap();
     let otra = env
         .content
@@ -45,14 +45,15 @@ async fn reinstala_lo_que_se_borro_a_mano() {
     assert!(otra.skipped.is_empty(), "{:?}", otra.skipped);
     assert_eq!(otra.installed.len(), 1);
     assert_eq!(std::fs::read(&jar).unwrap(), b"sodium");
-    // La entrada se sustituye, no se duplica.
+    // The entry is replaced, not duplicated.
     let files = index_of(&env, &inst).await.files;
     assert_eq!(files.len(), 1, "{files:?}");
     assert_eq!(files[0].file, "sodium.jar");
 }
 
-/// Una dependencia (no pedida a mano) sigue las mismas reglas: huérfana se reinstala y
-/// sustituye su entrada aunque tenga otro nombre; desactivada cuenta como instalada.
+/// A dependency (not requested by hand) follows the same rules: an orphan is
+/// reinstalled and replaces its entry even if it has another name; a disabled one
+/// counts as installed.
 #[tokio::test]
 async fn la_dependencia_huerfana_se_reinstala_y_la_desactivada_se_respeta() {
     for desactivada in [false, true] {
@@ -109,7 +110,7 @@ async fn la_dependencia_huerfana_se_reinstala_y_la_desactivada_se_respeta() {
         assert_eq!(r.skipped.iter().any(|s| s.project_id == "b"), desactivada);
         assert!(mods.join("a.jar").exists());
         if desactivada {
-            // Se queda como estaba: apagada, sin archivo activo y con su entrada.
+            // It stays as it was: off, with no active file and with its entry.
             assert!(!mods.join("b-nuevo.jar").exists());
             assert!(mods.join("b-nuevo.jar.disabled").exists());
             assert_eq!(de_b(&indice), [("b-nuevo.jar".to_string(), false)]);
@@ -142,7 +143,7 @@ async fn listar_y_planificar_no_tocan_el_indice() {
     let antes = std::fs::read(&ruta).unwrap();
 
     assert!(env.content.list(&inst.id).await.unwrap().is_empty());
-    // El plan cuenta la instalación y tampoco escribe.
+    // The plan counts the installation and does not write either.
     let plan = env
         .content
         .install_many(&inst.id, Source::Modrinth, &["sodium"], None, None, true)
@@ -169,11 +170,12 @@ fn disco() -> impl Strategy<Value = Disco> {
     ]
 }
 
-/// Para cada proyecto pedido (con su entrada en el índice o sin ella y su archivo activo,
-/// desactivado o ausente): el que no está en disco se instala y no sale como «ya instalado»;
-/// el que está se salta si el índice lo tiene y se queda como estaba; al final cada proyecto
-/// tiene una sola entrada. La entrada huérfana puede llamarse como la versión nueva o de otra
-/// forma (`p{n}-viejo.jar`): en ambos casos la instalación la sustituye.
+/// For each requested project (with its entry in the index or without it, and its
+/// file active, disabled or absent): the one that is not on disk is installed and
+/// does not come out as "already installed"; the one that is there is skipped if the
+/// index has it and stays as it was; in the end each project has a single entry.
+/// The orphan entry may be named like the new version or differently
+/// (`p{n}-viejo.jar`): in both cases the installation replaces it.
 #[test]
 fn el_indice_sin_archivo_no_impide_instalar() {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -207,7 +209,7 @@ fn el_indice_sin_archivo_no_impide_instalar() {
                         Disco::Ausente => {}
                     }
                     if *en_indice {
-                        // Un huérfano puede tener otro nombre que el de la versión nueva.
+                        // An orphan may have a different name than the new version.
                         let viejo = *estado == Disco::Ausente && *viejo;
                         let nombre = if viejo { format!("p{n}-viejo.jar") } else { f };
                         files.push(entrada(&p, &nombre, p.as_bytes()));

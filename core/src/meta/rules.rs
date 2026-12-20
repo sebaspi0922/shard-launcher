@@ -1,4 +1,4 @@
-//! Plataforma actual y reglas `rules` de los JSON de versión.
+//! Current platform and the `rules` of the version JSONs.
 
 use std::collections::BTreeMap;
 
@@ -13,7 +13,7 @@ pub enum Os {
 }
 
 impl Os {
-    /// Nombre en los JSON de Mojang.
+    /// Name in the Mojang JSONs.
     pub fn mojang_name(self) -> &'static str {
         match self {
             Os::Linux => "linux",
@@ -35,7 +35,7 @@ pub enum Arch {
 pub struct Platform {
     pub os: Os,
     pub arch: Arch,
-    /// Versión del SO para las reglas `os.version` (casi solo macOS antiguos).
+    /// OS version for the `os.version` rules (almost only old macOS).
     pub os_version: String,
 }
 
@@ -70,7 +70,7 @@ impl Platform {
         }
     }
 
-    /// Valor de `${arch}` en las claves `natives` antiguas.
+    /// Value of `${arch}` in the old `natives` keys.
     pub fn arch_bits(&self) -> &'static str {
         match self.arch {
             Arch::X86 => "32",
@@ -112,10 +112,10 @@ pub struct OsRule {
     pub version: Option<String>,
 }
 
-/// Tope de tamaño de la expresión regular de `os.version` ya compilada.
+/// Size cap of the already compiled `os.version` regular expression.
 const OS_VERSION_REGEX_LIMIT: usize = 1 << 16;
 
-/// Funciones activas al lanzar (`has_custom_resolution`, `is_quick_play_multiplayer`…).
+/// Features active at launch (`has_custom_resolution`, `is_quick_play_multiplayer`...).
 pub type Features = BTreeMap<String, bool>;
 
 impl Rule {
@@ -144,8 +144,8 @@ impl Rule {
                 }
             }
             if let Some(version) = &os.version {
-                // Las de Mojang son cortas (`^10\\.5\\.\\d$`); una enorme se descarta
-                // en vez de tardar segundos en compilarse para cada librería.
+                // Mojang's are short (`^10\\.5\\.\\d$`); a huge one is discarded instead of taking
+                // seconds to compile for every library.
                 match regex::RegexBuilder::new(version)
                     .size_limit(OS_VERSION_REGEX_LIMIT)
                     .build()
@@ -166,7 +166,7 @@ impl Rule {
     }
 }
 
-/// Sin reglas se permite; si hay, manda la última que coincide.
+/// Without rules it is allowed; if there are some, the last one that matches decides.
 pub fn rules_allow(rules: &[Rule], platform: &Platform, features: &Features) -> bool {
     if rules.is_empty() {
         return true;

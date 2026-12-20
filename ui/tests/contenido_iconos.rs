@@ -1,10 +1,9 @@
-//! Iconos de Contenido: cada icono que llega pinta solo las filas que lo
-//! muestran, con la imagen escalada al tamaño en que se ve, y la caché de
-//! iconos tiene tope. Lo que se pide al núcleo se apunta (`Recorder`) y el
-//! test entrega los iconos, como haría `content_backend`.
+//! Content icons: each icon that arrives paints only the rows that show it, with the image
+//! scaled to the size at which it is seen, and the icon cache has a cap. What is requested
+//! from the core is recorded (`Recorder`) and the test delivers the icons, as
+//! `content_backend` would.
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: the Slint test backend starts once per process.
 
 use std::rc::Rc;
 
@@ -42,7 +41,7 @@ fn url(n: u32, i: u32) -> String {
     format!("https://cdn.modrinth.com/data/p{n}-{i}/icon.png")
 }
 
-/// Una página de `PAGE` proyectos con iconos distintos (`n` = búsqueda).
+/// A page of `PAGE` projects with different icons (`n` = search).
 fn pagina(n: u32) -> Page {
     let base = fixtures::sample_projects().remove(0);
     let items = (0..PAGE)
@@ -59,7 +58,7 @@ fn pagina(n: u32) -> Page {
     }
 }
 
-/// Icono cuadrado de un solo color, o de franjas si no es cuadrado.
+/// Square icon of a single color, or with stripes if it is not square.
 fn icono(w: u32, h: u32, semilla: u8) -> Rgba {
     let mut pixels = Vec::with_capacity((w * h * 4) as usize);
     for y in 0..h {
@@ -74,7 +73,7 @@ fn icono(w: u32, h: u32, semilla: u8) -> Rgba {
     }
 }
 
-/// Búsqueda nueva respondida con la página `n`.
+/// New search answered with page `n`.
 fn buscar(a: &App, n: u32) {
     if n > 0 {
         a.content.set_filters(
@@ -118,7 +117,7 @@ fn llega_a_su_fila() {
     let antes = filas(&a);
     assert!(antes.iter().all(|f| !f.has_icon));
 
-    // Llega uno suelto: solo su fila cambia, con la imagen a 64 px.
+    // A single one arrives: only its row changes, with the image at 64 px.
     a.content.icon_loaded(&url(0, 3), Some(icono(128, 128, 9)));
     let despues = filas(&a);
     assert!(despues[3].has_icon);
@@ -140,7 +139,7 @@ fn llega_a_su_fila() {
     }
     assert_eq!(despues[3].title, antes[3].title);
 
-    // Sin icono (falló o no tiene): la fila sigue con sus iniciales.
+    // Without an icon (it failed or has none): the row keeps its initials.
     a.content.icon_loaded(&url(0, 4), None);
     assert!(!filas(&a)[4].has_icon);
 }
@@ -185,8 +184,8 @@ fn mismo_icono_en_dos_filas() {
 }
 
 fn misma_imagen_que_siempre() {
-    // No cuadrada: se recorta al cuadrado central y se reduce con filtro
-    // bilineal, como `cacheWidth` de Flutter.
+    // Not square: it is cropped to the central square and shrunk with a bilinear filter, like
+    // Flutter's `cacheWidth`.
     let a = app();
     buscar(&a, 0);
     let src = icono(200, 100, 7);
@@ -196,7 +195,7 @@ fn misma_imagen_que_siempre() {
     let esperado = image::imageops::resize(&centro, 64, 64, image::imageops::FilterType::Triangle);
     assert_eq!(pixeles(&filas(&a)[0].icon), esperado.into_raw());
 
-    // Ya del tamaño pedido: pasa tal cual.
+    // Already the requested size: it passes as is.
     let exacto = icono(64, 64, 3);
     a.content.icon_loaded(&url(0, 1), Some(exacto.clone()));
     assert_eq!(pixeles(&filas(&a)[1].icon), exacto.pixels);
@@ -227,13 +226,13 @@ fn memoria_con_tope() {
             a.content
                 .icon_loaded(&url(n, i), Some(icono(96, 96, i as u8)));
         }
-        // Los de la página que se ve siguen ahí.
+        // Those of the page that is seen are still there.
         assert!(filas(&a).iter().all(|f| f.has_icon), "página {n}");
         max = max.max(a.content.icons_bytes());
     }
-    // Con el tope lleno, tarjeta y ficha escaladas (escala 1) ocupan
-    // `tope x (tarjeta² + ficha²) x 4` bytes; se deja un 25 % de margen, que
-    // aún falla si no hay tope (300 iconos serían un 50 % más).
+    // With the cap full, card and detail scaled (scale 1) take `tope x (tarjeta² + ficha²) x 4`
+    // bytes; a 25 % margin is left, which still fails if there is no cap (300 icons would be
+    // 50 % more).
     let lleno = ICONS_CAP * 4 * ((CARD_ICON * CARD_ICON + SHEET_ICON * SHEET_ICON) as usize);
     assert!(
         max < lleno * 5 / 4,
@@ -244,7 +243,7 @@ fn memoria_con_tope() {
         "la caché no guarda los iconos: {max} bytes"
     );
 
-    // Volver a una búsqueda vieja: lo soltado se vuelve a pedir y se ve igual.
+    // Going back to an old search: what was released is requested again and looks the same.
     a.rec.take();
     buscar(&a, 0);
     let pedidos = pedidos(&a.rec);
@@ -267,7 +266,7 @@ fn cambio_de_escala() {
     a.ui.window()
         .dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2.0 });
     a.content.refresh();
-    // Se siguen viendo mientras se vuelven a leer a 128 px, una vez cada uno.
+    // They are still seen while being read again at 128 px, once each.
     assert!(filas(&a).iter().all(|f| f.has_icon));
     a.content.refresh();
     let pedidos = pedidos(&a.rec);
@@ -299,7 +298,7 @@ fn relectura_fallida_conserva_el_icono() {
     a.content.refresh();
     let pedidos = pedidos(&a.rec);
     assert_eq!(pedidos.len(), PAGE as usize);
-    // La relectura falla (caché borrada y sin red, error de descarga…).
+    // The re-read fails (cache deleted and no network, download error...).
     for u in &pedidos {
         a.content.icon_loaded(u, None);
     }
@@ -313,7 +312,7 @@ fn relectura_fallida_conserva_el_icono() {
         st.get_sheet_has_icon() && st.get_sheet_project().has_icon,
         "y la ficha también"
     );
-    // No se insiste en cada refresco: se reintenta al cambiar la escala o la página.
+    // It does not insist on every refresh: it retries when the scale or the page changes.
     a.content.refresh();
     assert!(a.rec.take().iter().all(|x| !x.starts_with("icon ")));
 }
@@ -322,7 +321,7 @@ fn llega_con_escala_vieja() {
     let a = app();
     buscar(&a, 0);
     a.rec.take();
-    // Pedido a escala 1; la ventana cambia antes de que llegue.
+    // Requested at scale 1; the window changes before it arrives.
     a.ui.window()
         .dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2.0 });
     a.content
@@ -355,7 +354,7 @@ fn iconos_de_contenido() {
         },
     )))
     .unwrap();
-    // Cada comprobación por separado: si falla una, se ven todas las que fallan.
+    // Each check separately: if one fails, all the ones that fail are seen.
     let pruebas: [(&str, fn()); 9] = [
         ("llega_a_su_fila", llega_a_su_fila),
         ("no_rehace_la_pantalla", no_rehace_la_pantalla),

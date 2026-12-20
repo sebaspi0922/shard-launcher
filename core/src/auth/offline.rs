@@ -1,18 +1,18 @@
-//! Cuentas offline: UUID igual al que calcula el servidor en modo offline.
+//! Offline accounts: UUID equal to the one the server computes in offline mode.
 
 use md5::{Digest, Md5};
 use uuid::{Builder, Uuid};
 
 use super::AuthError;
 
-/// `UUID.nameUUIDFromBytes("OfflinePlayer:" + nombre)` de Java (UUID v3 sin namespace).
+/// Java's `UUID.nameUUIDFromBytes("OfflinePlayer:" + nombre)` (UUID v3 with no namespace).
 pub fn offline_uuid(name: &str) -> Uuid {
     let digest = Md5::digest(format!("OfflinePlayer:{name}").as_bytes());
     let bytes: [u8; 16] = digest.into();
     Builder::from_md5_bytes(bytes).into_uuid()
 }
 
-/// Mismas reglas que los nombres de cuentas de Minecraft.
+/// Same rules as Minecraft account names.
 pub fn validate_name(name: &str) -> Result<(), AuthError> {
     let ok = (3..=16).contains(&name.len())
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');

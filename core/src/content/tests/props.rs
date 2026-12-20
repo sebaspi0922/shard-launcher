@@ -1,4 +1,4 @@
-//! Propiedades de la caché de identidad del doctor (`cache/doctor-identity.json`).
+//! Properties of the doctor's identity cache (`cache/doctor-identity.json`).
 
 use std::collections::BTreeMap;
 use std::time::UNIX_EPOCH;
@@ -9,7 +9,7 @@ use proptest::test_runner::TestRunner;
 use super::*;
 use crate::proptest_util::config;
 
-/// Dónde puede haber un archivo en cada instancia: dos mods y un resource pack.
+/// Where a file can be in each instance: two mods and a resource pack.
 const ARCHIVOS: [(&str, &str); 3] = [
     ("mods", "m0.jar"),
     ("mods", "m1.jar"),
@@ -19,7 +19,7 @@ const INSTANCIAS: usize = 2;
 
 #[derive(Debug, Clone)]
 enum Op {
-    /// `off`: la copia desactivada (`.disabled`); un archivo puede estar en las dos formas.
+    /// `off`: the disabled copy (`.disabled`); a file can be in both forms.
     Escribir {
         inst: usize,
         archivo: usize,
@@ -36,7 +36,7 @@ enum Op {
 }
 
 fn op() -> impl Strategy<Value = Op> {
-    // Pocos bytes distintos: así hay archivos con el mismo contenido (mismo SHA-1).
+    // Few distinct bytes: that way there are files with the same content (same SHA-1).
     let datos = prop::collection::vec(0u8..3, 0..3);
     prop_oneof![
         6 => (0..INSTANCIAS, 0..ARCHIVOS.len(), prop::bool::weighted(0.3), datos)
@@ -61,8 +61,9 @@ fn en_disco(nombre: &str, off: bool) -> String {
     }
 }
 
-/// Lo que lista el doctor de un archivo: la copia activa si existe y, si no, la desactivada
-/// (con las dos a la vez se queda la activa, y la otra sigue en disco sin identificarse).
+/// What the doctor lists for a file: the active copy if it exists and, if not, the
+/// disabled one (with both at once the active one stays, and the other remains on
+/// disk unidentified).
 fn listado(
     modelo: &BTreeMap<(usize, usize, bool), Vec<u8>>,
     inst: usize,
@@ -73,11 +74,12 @@ fn listado(
         .find_map(|off| modelo.get(&(inst, archivo, off)).map(|d| (off, d)))
 }
 
-/// Con cualquier secuencia de escribir, borrar archivos, borrar instancias e identificar:
-/// la caché solo guarda archivos que existen y se listan (no la copia desactivada de uno que
-/// también está activo) y hashes en uso, pero no pierde lo vivo (cada
-/// archivo ya identificado y sin tocar conserva su hash y lo que se sabe de él), lo
-/// identificado es el contenido real de los archivos y volver a identificar no cambia nada.
+/// With any sequence of writing, deleting files, deleting instances and identifying:
+/// the cache only stores files that exist and are listed (not the disabled copy of
+/// one that is also active) and hashes in use, but it does not lose what is alive
+/// (each already identified and untouched file keeps its hash and what is known
+/// about it), what is identified is the real content of the files, and identifying
+/// again changes nothing.
 #[test]
 fn la_cache_de_identidad_solo_guarda_lo_que_existe() {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -99,9 +101,9 @@ fn la_cache_de_identidad_solo_guarda_lo_que_existe() {
             let mut insts: Vec<Option<Instance>> = (0..INSTANCIAS)
                 .map(|_| Some(rt.block_on(instance(&env, "1.21.1", LoaderKind::Fabric))))
                 .collect();
-            // Contenido de cada archivo que existe, por (instancia, archivo, desactivado).
+            // Content of each file that exists, by (instance, file, disabled).
             let mut modelo: BTreeMap<(usize, usize, bool), Vec<u8>> = BTreeMap::new();
-            // Los que ya se identificaron y no se han tocado desde entonces: la caché los conserva.
+            // Those already identified and untouched since then: the cache keeps them.
             let mut identificados: BTreeMap<(usize, usize), (bool, Vec<u8>)> = BTreeMap::new();
             let mut reloj = 0u64;
             let identificar =
@@ -136,7 +138,7 @@ fn la_cache_de_identidad_solo_guarda_lo_que_existe() {
                         std::fs::create_dir_all(&dir).unwrap();
                         let p = dir.join(en_disco(nombre, off));
                         std::fs::write(&p, &datos).unwrap();
-                        // Una fecha distinta en cada escritura: la caché se fía de tamaño y fecha.
+                        // A different date on each write: the cache trusts size and date.
                         reloj += 1;
                         std::fs::File::options()
                             .write(true)
@@ -181,7 +183,7 @@ fn la_cache_de_identidad_solo_guarda_lo_que_existe() {
                                 "hash de un archivo que no existe: {k}"
                             );
                         }
-                        // De esta instancia solo quedan los hashes de lo que se lista ahora.
+                        // Of this instance only the hashes of what is listed now remain.
                         let dir_inst = game_dir(&env, insts[inst].as_ref().unwrap());
                         let listados: Vec<String> = (0..ARCHIVOS.len())
                             .filter_map(|a| {
@@ -206,8 +208,8 @@ fn la_cache_de_identidad_solo_guarda_lo_que_existe() {
                         for k in known.keys() {
                             prop_assert!(usados.contains(k.as_str()), "conocido sin archivo: {k}");
                         }
-                        // Lo vivo se queda: cada archivo identificado y sin tocar sigue con su
-                        // hash y con lo que se sabe de él (una caché que lo olvida todo, no).
+                        // What is alive stays: each identified, untouched file keeps its hash and
+                        // what is known about it (a cache that forgets everything does not).
                         for a in 0..ARCHIVOS.len() {
                             if let Some((off, d)) = listado(&modelo, inst, a) {
                                 identificados.insert((inst, a), (off, d.clone()));
@@ -231,7 +233,7 @@ fn la_cache_de_identidad_solo_guarda_lo_que_existe() {
                                 "la caché perdió lo conocido de {sha1}"
                             );
                         }
-                        // Identificar otra vez no cambia nada.
+                        // Identifying again changes nothing.
                         prop_assert!(identificar(inst, &insts, &modelo));
                         prop_assert_eq!(cache(&env).unwrap(), primera);
                     }

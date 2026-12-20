@@ -1,10 +1,11 @@
-//! Blockintosh (blockintosh.multision.dev): el port de la versión de Windows para macOS.
-//! No tiene CLI ni URL scheme públicos: Shard lo abre por su bundle id y Blockintosh elige
-//! la versión. Su `launcher_service.py` es interno y no se usa.
+//! Blockintosh (blockintosh.multision.dev): the port of the Windows version for macOS.
+//! It has no public CLI or URL scheme: Shard opens it by its bundle id and Blockintosh
+//! chooses the version. Its `launcher_service.py` is internal and is not used.
 //!
-//! Instalar: el feed de Sparkle (`updates/appcast.xml`, o `appcast-intel.xml` en Intel) da
-//! el `.zip` y su firma Ed25519 (`sparkle:edSignature`), que se comprueba con la clave de
-//! `sparkle-public-key.txt` antes de abrir el zip. Después Sparkle lo actualiza solo.
+//! Install: the Sparkle feed (`updates/appcast.xml`, or `appcast-intel.xml` on Intel) gives
+//! the `.zip` and its Ed25519 signature (`sparkle:edSignature`), which is checked with the
+//! key in `sparkle-public-key.txt` before opening the zip. After that Sparkle updates it by
+//! itself.
 
 use std::path::{Path, PathBuf};
 
@@ -22,7 +23,8 @@ pub const APPCAST_INTEL: &str = "https://raw.githubusercontent.com/multision/blo
 /// `sparkle-public-key.txt` de multision/blockintosh-releases (Ed25519, base64).
 pub const PUBLIC_KEY: &str = "u7iSU5xaSIZspc/lycR6MXyJ//dnxnTumgpWpdFwWfg=";
 
-/// Busca la app: en `/Applications`, en `~/Applications` y por bundle id con Spotlight.
+/// Looks for the app: in `/Applications`, in `~/Applications` and by bundle id with
+/// Spotlight.
 pub async fn detect(host: &Host) -> Option<Detected> {
     let mut candidates: Vec<PathBuf> = host.applications.iter().map(|d| d.join(APP)).collect();
     if let Some(mdfind) = host.which("mdfind") {
@@ -43,7 +45,8 @@ pub async fn detect(host: &Host) -> Option<Detected> {
     })
 }
 
-/// `CFBundleShortVersionString` del `Info.plist` (con `plutil`, que lee también los binarios).
+/// `CFBundleShortVersionString` from `Info.plist` (with `plutil`, which also reads binary
+/// files).
 pub(super) async fn version_of(host: &Host, app: &Path) -> Option<String> {
     let plist = app.join("Contents/Info.plist");
     let plutil = host.which("plutil")?;
@@ -65,32 +68,32 @@ pub(super) async fn version_of(host: &Host, app: &Path) -> Option<String> {
     (!v.is_empty()).then(|| v.to_owned())
 }
 
-/// `open -b dev.bedrockonmacos.launcher`: Blockintosh elige la versión y la cuenta.
+/// `open -b dev.bedrockonmacos.launcher`: Blockintosh chooses the version and the account.
 pub fn launch() -> Launch {
     Launch::Handoff(Handoff::Bundle(BUNDLE_ID.into()))
 }
 
-/// Una entrada del appcast.
+/// An appcast entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
     /// `sparkle:shortVersionString` (`0.7.1`).
     pub version: String,
-    /// `sparkle:version` (número de build).
+    /// `sparkle:version` (build number).
     pub build: u64,
     pub url: String,
     pub length: u64,
-    /// Firma Ed25519 del zip, en base64.
+    /// Ed25519 signature of the zip, in base64.
     pub signature: String,
 }
 
-/// Lo que hay entre `<tag>` y `</tag>` (sin espacios alrededor).
+/// What is between `<tag>` and `</tag>` (without surrounding spaces).
 fn inner<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
     let start = xml.find(&format!("<{tag}>"))? + tag.len() + 2;
     let end = start + xml[start..].find(&format!("</{tag}>"))?;
     Some(xml[start..end].trim())
 }
 
-/// Valor del atributo `name="…"` dentro de una etiqueta.
+/// Value of the `name="…"` attribute inside a tag.
 fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     let key = format!(" {name}=\"");
     let start = tag.find(&key)? + key.len();
@@ -98,14 +101,14 @@ fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     Some(&tag[start..end])
 }
 
-/// La entrada más nueva del appcast con su zip completo (no los deltas).
+/// The newest appcast entry with its full zip (not the deltas).
 pub fn newest(appcast: &str) -> Option<Item> {
     appcast
         .split("<item>")
         .skip(1)
         .filter_map(|item| {
             let item = item.split("</item>").next()?;
-            // El primer `<enclosure` del item, antes de `<sparkle:deltas>`, es el zip entero.
+            // The first `<enclosure` of the item, before `<sparkle:deltas>`, is the whole zip.
             let head = item.split("<sparkle:deltas>").next()?;
             let start = head.find("<enclosure")?;
             let tag = &head[start..start + head[start..].find('>')?];
@@ -120,7 +123,7 @@ pub fn newest(appcast: &str) -> Option<Item> {
         .max_by_key(|i| i.build)
 }
 
-/// Comprueba la firma Ed25519 de Sparkle sobre el archivo entero.
+/// Checks Sparkle's Ed25519 signature over the whole file.
 pub fn verify(data: &[u8], signature_b64: &str, public_key_b64: &str) -> Result<()> {
     let b64 = base64::engine::general_purpose::STANDARD;
     let bad = |why: &str| Error::SignatureInvalid {
@@ -137,8 +140,8 @@ pub fn verify(data: &[u8], signature_b64: &str, public_key_b64: &str) -> Result<
         .map_err(|_| bad("does not match the key in sparkle-public-key.txt"))
 }
 
-/// Abre el zip con `ditto` (conserva la firma de Apple de la app) en `/Applications` o, si
-/// no se puede escribir ahí, en `~/Applications`.
+/// Opens the zip with `ditto` (it keeps the app's Apple signature) in `/Applications` or, if
+/// it cannot be written there, in `~/Applications`.
 pub async fn unpack(host: &Host, zip: &Path) -> Result<()> {
     if !cfg!(target_os = "macos") {
         return Err(Error::InvalidInput(
@@ -173,7 +176,7 @@ pub async fn unpack(host: &Host, zip: &Path) -> Result<()> {
     )))
 }
 
-/// El appcast que toca a esta Mac.
+/// The appcast that applies to this Mac.
 pub fn appcast_url() -> &'static str {
     if cfg!(target_arch = "aarch64") {
         APPCAST_ARM

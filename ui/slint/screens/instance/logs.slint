@@ -1,8 +1,8 @@
-// Pestaña Registros del detalle de instancia (console_view.dart): barra con
-// filtro, chips por nivel con su cuenta, «N líneas», seguir al final,
-// copiar y limpiar; debajo, la consola con números de línea y colores por
-// nivel. Rust (`console::Console`) lleva las líneas y el filtro; aquí solo
-// queda el estado de vista (seguir al final, desplazamiento).
+// Registros tab of the instance detail (console_view.dart): bar with
+// filter, chips per level with their count, "N líneas", follow the end,
+// copy and clear; below, the console with line numbers and colors per
+// level. Rust (`console::Console`) keeps the lines and the filter; only the view
+// state remains here (follow the end, scroll).
 
 import { Palette, Theme, Type } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
@@ -12,54 +12,54 @@ import { EmptyState } from "../../components/feedback.slint";
 import { TipArea } from "../../components/common.slint";
 import { FocusRing } from "../../components/focus.slint";
 
-// Grupo de nivel de una línea (`_LevelGroup`), en el orden de los chips.
+// Level group of a line (`_LevelGroup`), in the order of the chips.
 export enum LogGroup { error, warn, info, debug }
 
 export struct LogRow {
-    // Posición en lo que se ve, desde 1.
+    // Position among what is visible, from 1.
     number: int,
     text: string,
     level: LogGroup,
 }
 
 export global ConsoleState {
-    // Filas visibles (modelo de Rust que crea cada fila al pedirla).
+    // Visible rows (a Rust model that creates each row when requested).
     in property <[LogRow]> rows;
-    // Líneas de la instancia (sin filtrar) y cuántas pasan el filtro.
+    // Lines of the instance (unfiltered) and how many pass the filter.
     in property <int> total;
     in property <int> shown;
-    // Líneas por grupo y grupos ocultos (Errores, Avisos, Info, Depuración).
+    // Lines per group and hidden groups (Errores, Avisos, Info, Depuración).
     in property <[int]> counts: [0, 0, 0, 0];
     in property <[bool]> hidden: [false, false, false, false];
-    // Texto del filtro (Rust lo vacía al abrir la pestaña).
+    // Filter text (Rust empties it when the tab opens).
     in-out property <string> query;
-    // Seguir al final (se apaga al subir y vuelve al llegar abajo).
+    // Follow the end (it turns off when scrolling up and returns on reaching the bottom).
     in-out property <bool> follow: true;
     callback filter(string);
     callback toggle(int);
     callback clear();
-    // Texto de las líneas visibles, para el portapapeles.
+    // Text of the visible lines, for the clipboard.
     callback copy-text() -> string;
-    // Aviso tras copiar (ya traducido).
+    // Notice after copying (already translated).
     callback copied(string);
 }
 
-// Lista virtualizada: el compilador de Slint trata cualquier componente
-// llamado `ListView` con estas propiedades como una lista que solo crea las
-// filas visibles. Esta, sin las barras de la ScrollView de Fluent: una barra
-// fina como el `Scrollbar` de Flutter.
+// Virtualized list: the Slint compiler treats any component
+// named `ListView` with these properties as a list that only creates the
+// visible rows. This one, without Fluent's ScrollView bars: a thin
+// bar like Flutter's `Scrollbar`.
 component ListView inherits Rectangle {
     in-out property <length> content-y <=> fl.content-y;
     in-out property <length> content-height <=> fl.content-height;
     in-out property <length> content-width <=> fl.content-width;
     out property <length> visible-height <=> fl.height;
     out property <length> visible-width <=> fl.width;
-    // El usuario desplazó (rueda, arrastre o la barra).
+    // The user scrolled (wheel, drag or the bar).
     callback scrolled <=> fl.flicked;
     fl := Flickable {
         @children
     }
-    // Barra: 8 px a la derecha, visible si hay más de lo que cabe.
+    // Bar: 8 px on the right, visible if there is more than fits.
     property <bool> overflow: fl.content-height > fl.height + 1px;
     property <length> thumb-h: max(32px, fl.height * fl.height / max(1px, fl.content-height));
     property <length> travel: fl.height - thumb-h;
@@ -83,7 +83,7 @@ component ListView inherits Rectangle {
                 if e.kind == PointerEventKind.down {
                     self.start-y = self.mouse-y;
                     self.start-content = fl.content-y;
-                    // Clic fuera del pulgar: saltar ahí.
+                    // Click outside the thumb: jump there.
                     if self.mouse-y < thumb.y || self.mouse-y > thumb.y + thumb.height {
                         fl.content-y = -clamp((self.mouse-y - root.thumb-h / 2) / max(1px, root.travel), 0, 1) * root.range;
                         self.start-content = fl.content-y;
@@ -159,8 +159,8 @@ component LevelChip inherits Rectangle {
     ta := TouchArea { mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
-// Botón de la barra (_ToolButton = IconButton): 40 visibles en 48, icono
-// de 19; activo, con el contenedor del acento.
+// Bar button (_ToolButton = IconButton): 40 visible in 48, icon
+// of 19; active, with the accent container.
 component ToolButton inherits Rectangle {
     in property <string> icon;
     in property <string> tooltip;
@@ -200,10 +200,10 @@ component ToolButton inherits Rectangle {
     }
 }
 
-// Una línea (_LogLine): marca de 2 px y fondo tenue en errores y avisos,
-// número a la derecha en 52 px, 16 de separación y el texto, que parte en
-// varias líneas si no cabe. La primera y la última llevan los 12 px de
-// relleno de la lista (la lista virtualizada solo tiene filas).
+// A line (_LogLine): 2 px mark and faint background on errors and warnings,
+// number on the right in 52 px, 16 of spacing and the text, which wraps into
+// several lines if it does not fit. The first and the last carry the list's 12 px
+// padding (the virtualized list only has rows).
 component LogLine inherits Rectangle {
     in property <LogRow> item;
     in property <bool> last;
@@ -213,8 +213,8 @@ component LogLine inherits Rectangle {
     property <color> tint: item.level == LogGroup.error ? Palette.danger
         : item.level == LogGroup.warn ? Palette.warning
         : item.level == LogGroup.debug ? Palette.text-muted : Palette.text-secondary;
-    // 12 px × 1,55 = 18,6, que Flutter pinta en 19; las líneas partidas
-    // siguen con el alto natural de la fuente (Slint no tiene interlineado).
+    // 12 px × 1.55 = 18.6, which Flutter paints as 19; wrapped lines
+    // continue with the font's natural height (Slint has no leading).
     height: pad-top + line.height + pad-bottom;
     line := Rectangle {
         y: root.pad-top;
@@ -320,7 +320,7 @@ export component LogsTab inherits Rectangle {
                 clicked => { ConsoleState.clear(); }
             }
         }
-        // Container con borde y recorte: el contenido va 1 px dentro.
+        // Container with border and clip: the content goes 1 px inside.
         Rectangle {
             vertical-stretch: 1;
             border-radius: Theme.radius-card;
@@ -348,7 +348,7 @@ export component LogsTab inherits Rectangle {
                     accessible-id: "no-matches";
                 }
             }
-            // Fuera del `if`: la lista conserva el desplazamiento al filtrar.
+            // Outside the `if`: the list keeps its scroll when filtering.
             lv := ListView {
                 x: 1px;
                 y: 1px;
@@ -359,10 +359,10 @@ export component LogsTab inherits Rectangle {
                 accessible-id: "lines";
                 changed content-height => { if ConsoleState.follow { root.to-end(); } }
                 changed visible-height => { if ConsoleState.follow { root.to-end(); } }
-                // Si el usuario sube, se deja de seguir; al volver abajo,
-                // se reanuda (margen de 24 px, como Flutter). Solo con lo
-                // que hace el usuario: al saltar al final o al cambiar la
-                // estimación del alto de la lista no cuenta.
+                // If the user scrolls up, following stops; on returning to the bottom,
+                // it resumes (24 px margin, like Flutter). Only with what
+                // the user does: jumping to the end or changing the
+                // list height estimate does not count.
                 scrolled => {
                     ConsoleState.follow = -self.content-y >= self.content-height - self.visible-height - 24px;
                 }

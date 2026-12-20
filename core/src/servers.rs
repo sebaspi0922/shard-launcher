@@ -1,13 +1,13 @@
-//! Servidores de acceso rápido: lista propia (`servers.json`), ping con el
-//! protocolo Server List Ping de Java Edition e importación de `servers.dat`.
+//! Quick-access servers: own list (`servers.json`), ping with the Java Edition Server
+//! List Ping protocol and import of `servers.dat`.
 //!
-//! El ping no usa autenticación ni cuentas: es el mismo intercambio que hace
-//! la pantalla de multijugador (handshake, petición de estado, ping/pong).
-//! Si la dirección no lleva puerto se consulta el SRV `_minecraft._tcp.<host>`
-//! y, si no existe, se usa el puerto 25565.
+//! The ping uses no authentication or accounts: it is the same exchange that the
+//! multiplayer screen does (handshake, status request, ping/pong). If the address
+//! carries no port, the SRV `_minecraft._tcp.<host>` is queried and, if it does not
+//! exist, port 25565 is used.
 //!
-//! No se implementa el ping heredado de 1.6 (`0xFE 0x01`): lo hablan solo
-//! servidores anteriores a 1.7.
+//! The legacy 1.6 ping (`0xFE 0x01`) is not implemented: only servers older than 1.7
+//! speak it.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -29,26 +29,26 @@ use crate::launcher::Core;
 use crate::{Error, Result};
 
 pub const SERVERS_SCHEMA: u32 = 1;
-/// Cuánto vale un estado en la caché de pings.
+/// How long a status is valid in the ping cache.
 pub const PING_CACHE_TTL: Duration = Duration::from_secs(30);
-/// Tamaño máximo de la respuesta de estado.
+/// Maximum size of the status response.
 pub const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
-/// Jugadores del `sample` que se conservan.
+/// Players of the `sample` that are kept.
 pub const MAX_SAMPLE: usize = 100;
-/// Bytes de cada nombre del `sample`.
+/// Bytes of each name in the `sample`.
 const MAX_SAMPLE_NAME_BYTES: usize = 256;
-/// Bytes del MOTD en texto plano.
+/// Bytes of the plain-text MOTD.
 pub const MAX_MOTD_BYTES: usize = 4 * 1024;
-/// Bytes del nombre de versión.
+/// Bytes of the version name.
 pub const MAX_VERSION_BYTES: usize = 256;
-/// Bytes del favicon en base64 (uno de 64×64 son unos pocos KiB).
+/// Bytes of the base64 favicon (a 64×64 one is a few KiB).
 pub const MAX_FAVICON_BASE64_BYTES: usize = 256 * 1024;
 const DEFAULT_PORT: u16 = 25565;
 const PING_CONCURRENCY: usize = 8;
 const SRV_TIMEOUT: Duration = Duration::from_secs(4);
-/// Espera máxima por el pong una vez recibido el estado.
+/// Maximum wait for the pong once the status has been received.
 const PONG_GRACE: Duration = Duration::from_secs(2);
-/// Tamaño máximo de `servers.dat` que se acepta.
+/// Maximum size of `servers.dat` that is accepted.
 const MAX_SERVERS_DAT: u64 = 8 * 1024 * 1024;
 const FAVICON_PREFIX: &str = "data:image/png;base64,";
 
@@ -60,12 +60,12 @@ const FAVICON_PREFIX: &str = "data:image/png;base64,";
 pub struct Server {
     pub id: String,
     pub name: String,
-    /// `host` o `host:puerto` tal como lo escribió el usuario.
+    /// `host` or `host:puerto` as the user wrote it.
     pub address: String,
-    /// Instancia con la que se entra a este servidor.
+    /// Instance used to join this server.
     #[serde(default)]
     pub instance_id: Option<String>,
-    /// Cuenta con la que se entra; `None` = la activa.
+    /// Account used to join; `None` = the active one.
     #[serde(default)]
     pub account_id: Option<String>,
 }
@@ -87,15 +87,15 @@ impl Default for ServersFile {
 
 #[derive(Debug, Clone, Default)]
 pub struct NewServer {
-    /// Vacío = la dirección.
+    /// Empty = the address.
     pub name: String,
     pub address: String,
     pub instance_id: Option<String>,
     pub account_id: Option<String>,
 }
 
-/// Cambios sobre un servidor; `None` = no tocar. En los `Option<Option<_>>`,
-/// `Some(None)` borra el valor.
+/// Changes to a server; `None` = do not touch. In the `Option<Option<_>>` fields,
+/// `Some(None)` clears the value.
 #[derive(Debug, Clone, Default)]
 pub struct ServerPatch {
     pub name: Option<String>,
@@ -104,7 +104,7 @@ pub struct ServerPatch {
     pub account_id: Option<Option<String>>,
 }
 
-/// Serializa las lecturas-modificaciones de `servers.json`.
+/// Serializes the read-modify-write cycles of `servers.json`.
 static SERVERS_LOCK: Mutex<()> = Mutex::const_new(());
 
 fn not_found(id: &str) -> Error {
@@ -128,9 +128,9 @@ impl Core {
         Ok(self.load_servers().await?.servers)
     }
 
-    /// Como [`ping_servers`], pero con el núcleo en `--offline` no abre ningún
-    /// socket: devuelve `Error::Offline` con la primera dirección. Es la forma
-    /// de consultar servidores para quien tenga un `Core` (CLI, UI, MCP).
+    /// Like [`ping_servers`], but with the core in `--offline` it opens no socket: it
+    /// returns `Error::Offline` with the first address. It is the way to query servers
+    /// for whoever has a `Core` (CLI, UI, MCP).
     pub async fn ping_servers(&self, addresses: &[String]) -> Result<Vec<ServerStatus>> {
         if self.http().is_offline()
             && let Some(first) = addresses.first()
@@ -191,7 +191,7 @@ impl Core {
         Ok(updated)
     }
 
-    /// Quita un servidor de la lista y lo devuelve.
+    /// Removes a server from the list and returns it.
     pub async fn remove_server(&self, id: &str) -> Result<Server> {
         let _guard = SERVERS_LOCK.lock().await;
         let mut file = self.load_servers().await?;
@@ -205,7 +205,7 @@ impl Core {
         Ok(removed)
     }
 
-    /// Mueve un servidor a la posición `new_index` (se ajusta al final de la lista).
+    /// Moves a server to position `new_index` (clamped to the end of the list).
     pub async fn move_server(&self, id: &str, new_index: usize) -> Result<Vec<Server>> {
         let _guard = SERVERS_LOCK.lock().await;
         let mut file = self.load_servers().await?;
@@ -221,9 +221,8 @@ impl Core {
         Ok(file.servers)
     }
 
-    /// Añade a la lista los servidores de `<juego>/servers.dat` de la instancia
-    /// que no estén ya (por dirección). Los ocultos se ignoran. Devuelve
-    /// cuántos se añadieron.
+    /// Adds to the list the servers of `<game>/servers.dat` of the instance that are not
+    /// already there (by address). Hidden ones are ignored. Returns how many were added.
     pub async fn import_servers_dat(&self, instance_id: &str) -> Result<usize> {
         let instance = self.get_instance(instance_id).await?;
         let path = self.instance_game_dir(&instance.id)?.join("servers.dat");
@@ -279,8 +278,8 @@ struct DatServer {
     hidden: bool,
 }
 
-/// `(nombre, dirección)` de los servidores visibles del archivo. Un archivo
-/// que no existe da una lista vacía.
+/// `(name, address)` of the visible servers of the file. A file that does not exist
+/// gives an empty list.
 async fn read_servers_dat(path: &std::path::Path) -> Result<Vec<(String, String)>> {
     let bytes = match tokio::fs::metadata(path).await {
         Ok(m) if m.len() > MAX_SERVERS_DAT => {
@@ -306,7 +305,7 @@ async fn read_servers_dat(path: &std::path::Path) -> Result<Vec<(String, String)
 pub(crate) fn parse_servers_dat(
     bytes: &[u8],
 ) -> std::result::Result<Vec<(String, String)>, String> {
-    // Lo normal es NBT sin comprimir; por si acaso, se admite gzip.
+    // The normal thing is uncompressed NBT; just in case, gzip is accepted.
     let unzipped;
     let bytes = if bytes.starts_with(&[0x1f, 0x8b]) {
         use std::io::Read;
@@ -344,8 +343,8 @@ pub(crate) fn parse_servers_dat(
 // Direcciones
 // ---------------------------------------------------------------------------
 
-/// `host[:puerto]` -> `(host, puerto)`. El puerto es `None` si no se escribió.
-/// IPv6 va entre corchetes cuando lleva puerto (`[::1]:25565`).
+/// `host[:port]` -> `(host, port)`. The port is `None` if none was written.
+/// IPv6 goes in brackets when it carries a port (`[::1]:25565`).
 pub fn split_address(address: &str) -> Result<(String, Option<u16>)> {
     let s = address.trim();
     let bad = || Error::InvalidInput(format!("invalid server address: {s:?}"));
@@ -386,7 +385,7 @@ fn display_endpoint(host: &str, port: u16) -> String {
 // Protocolo: VarInt y paquetes
 // ---------------------------------------------------------------------------
 
-/// Codifica un VarInt (hasta 5 bytes; los negativos ocupan 5).
+/// Encodes a VarInt (up to 5 bytes; negatives take 5).
 pub fn encode_varint(value: i32) -> Vec<u8> {
     let mut v = value as u32;
     let mut out = Vec::with_capacity(5);
@@ -401,14 +400,14 @@ pub fn encode_varint(value: i32) -> Vec<u8> {
     }
 }
 
-/// Decodifica un VarInt del principio de `buf`: `(valor, bytes usados)`.
-/// `None` si está incompleto o pasa de 5 bytes.
+/// Decodes a VarInt from the start of `buf`: `(value, bytes used)`.
+/// `None` if it is incomplete or goes past 5 bytes.
 pub fn decode_varint(buf: &[u8]) -> Option<(i32, usize)> {
     let mut value: u32 = 0;
     for (i, byte) in buf.iter().take(5).enumerate() {
         value |= u32::from(byte & 0x7f) << (7 * i);
         if byte & 0x80 == 0 {
-            // El quinto byte solo puede aportar 4 bits.
+            // The fifth byte can only contribute 4 bits.
             if i == 4 && byte & 0xf0 != 0 {
                 return None;
             }
@@ -435,7 +434,7 @@ fn invalid_varint() -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid VarInt")
 }
 
-/// Antepone la longitud al contenido (id + datos).
+/// Prepends the length to the content (id + data).
 fn frame(body: &[u8]) -> Vec<u8> {
     let mut out = encode_varint(body.len() as i32);
     out.extend_from_slice(body);
@@ -474,12 +473,12 @@ async fn read_packet<R: AsyncRead + Unpin>(
 }
 
 // ---------------------------------------------------------------------------
-// Estado del servidor
+// Server status
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ServerStatus {
-    /// Dirección tal como se pidió.
+    /// Address as requested.
     pub address: String,
     pub online: bool,
     pub latency_ms: u64,
@@ -490,9 +489,9 @@ pub struct ServerStatus {
     pub sample: Vec<String>,
     pub motd_plain: String,
     pub favicon_png_base64: Option<String>,
-    /// `host:puerto` al que se conectó (tras resolver el SRV).
+    /// `host:port` that was connected to (after resolving the SRV).
     pub resolved: String,
-    /// Motivo si no está en línea.
+    /// Reason if it is not online.
     pub error: Option<String>,
 }
 
@@ -518,10 +517,10 @@ impl ServerStatus {
 #[derive(Debug, Clone)]
 pub struct PingOptions {
     pub connect_timeout: Duration,
-    /// Tiempo total para el intercambio una vez conectado.
+    /// Total time for the exchange once connected.
     pub io_timeout: Duration,
     pub max_response: usize,
-    /// Versión de protocolo del handshake; -1 = "no importa".
+    /// Protocol version of the handshake; -1 = "does not matter".
     pub protocol: i32,
 }
 
@@ -556,9 +555,9 @@ fn cache_put(key: String, status: &ServerStatus) {
     }
 }
 
-/// Consulta el estado de un servidor, con caché de 30 s. Un servidor caído da
-/// `online: false` con el motivo en `error`; solo una dirección mal escrita es
-/// un error.
+/// Queries the status of a server, with a 30 s cache. A server that is down gives
+/// `online: false` with the reason in `error`; only a badly written address is an
+/// error.
 pub async fn ping_server(address: &str) -> Result<ServerStatus> {
     split_address(address)?;
     let key = cache_key(address);
@@ -570,7 +569,7 @@ pub async fn ping_server(address: &str) -> Result<ServerStatus> {
     Ok(status)
 }
 
-/// Como [`ping_server`], sin caché y con opciones.
+/// Like [`ping_server`], without a cache and with options.
 pub async fn ping_server_with(address: &str, opts: &PingOptions) -> Result<ServerStatus> {
     let (host, port) = split_address(address)?;
     let (target_host, target_port) = resolve_endpoint(&host, port).await;
@@ -604,7 +603,7 @@ pub async fn ping_server_with(address: &str, opts: &PingOptions) -> Result<Serve
     let _ = stream.set_nodelay(true);
     let connect_ms = started.elapsed().as_millis() as u64;
 
-    // El handshake lleva el host que escribió el usuario y el puerto real.
+    // The handshake carries the host the user wrote and the real port.
     match exchange(&mut stream, &host, target_port, opts).await {
         Ok((json, latency)) => {
             let mut status = status_from_json(&json, address, resolved);
@@ -615,8 +614,8 @@ pub async fn ping_server_with(address: &str, opts: &PingOptions) -> Result<Serve
     }
 }
 
-/// Handshake, petición de estado y ping. Devuelve el JSON y la latencia del
-/// ping (`None` si el servidor no contestó al ping).
+/// Handshake, status request and ping. Returns the JSON and the ping latency (`None`
+/// if the server did not answer the ping).
 async fn exchange(
     stream: &mut TcpStream,
     host: &str,
@@ -641,7 +640,7 @@ async fn exchange(
     }
     let json = parse_status_payload(&data)?;
 
-    // Ping/pong: si falla, el estado ya está y se sigue sin esta latencia.
+    // Ping/pong: if it fails, the status is already in hand and it goes on without this latency.
     let token = fastrand::i64(..);
     let mut ping = vec![0x01];
     ping.extend_from_slice(&token.to_be_bytes());
@@ -656,7 +655,7 @@ async fn exchange(
     Ok((json, latency))
 }
 
-/// Datos de la respuesta de estado: un string con longitud VarInt.
+/// Data of the status response: a string with a VarInt length.
 fn parse_status_payload(data: &[u8]) -> std::result::Result<Value, String> {
     let (len, used) = decode_varint(data).ok_or("invalid status response")?;
     let body = data
@@ -719,7 +718,7 @@ fn status_from_json(json: &Value, address: &str, resolved: String) -> ServerStat
     }
 }
 
-/// Recorta `s` a `max` bytes como mucho, sin partir un carácter UTF-8.
+/// Cuts `s` to at most `max` bytes, without splitting a UTF-8 character.
 fn truncate_chars(mut s: String, max: usize) -> String {
     if s.len() > max {
         let mut end = max;
@@ -731,8 +730,8 @@ fn truncate_chars(mut s: String, max: usize) -> String {
     s
 }
 
-/// `data:image/png;base64,XXXX` -> `XXXX` (sin saltos de línea). Un favicon que
-/// pasa de `MAX_FAVICON_BASE64_BYTES` se descarta (recortado no sería una imagen).
+/// `data:image/png;base64,XXXX` -> `XXXX` (without line breaks). A favicon that goes
+/// past `MAX_FAVICON_BASE64_BYTES` is discarded (a cut one would not be an image).
 fn parse_favicon(s: &str) -> Option<String> {
     let b64: String = s
         .strip_prefix(FAVICON_PREFIX)?
@@ -751,7 +750,7 @@ fn parse_favicon(s: &str) -> Option<String> {
 // Texto de chat
 // ---------------------------------------------------------------------------
 
-/// Quita los códigos de formato `§x` (y `§x§r§r§g§g§b§b`).
+/// Strips the `§x` formatting codes (and `§x§r§r§g§g§b§b`).
 pub fn strip_legacy_codes(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars();
@@ -765,7 +764,7 @@ pub fn strip_legacy_codes(s: &str) -> String {
     out
 }
 
-/// Componente de chat (cadena, objeto con `text`/`extra`, lista) -> texto plano.
+/// Chat component (string, object with `text`/`extra`, list) -> plain text.
 pub fn chat_to_plain(component: &Value) -> String {
     let mut raw = String::new();
     push_chat(component, &mut raw, 0);
@@ -802,10 +801,10 @@ fn push_chat(v: &Value, out: &mut String, depth: u32) {
 }
 
 // ---------------------------------------------------------------------------
-// Resolución (SRV)
+// Resolution (SRV)
 // ---------------------------------------------------------------------------
 
-/// Sin puerto: SRV `_minecraft._tcp.<host>`; si no hay, `host:25565`.
+/// Without a port: SRV `_minecraft._tcp.<host>`; if there is none, `host:25565`.
 async fn resolve_endpoint(host: &str, port: Option<u16>) -> (String, u16) {
     if let Some(port) = port {
         return (host.to_owned(), port);
@@ -824,7 +823,7 @@ async fn lookup_srv(host: &str) -> Option<(String, u16)> {
 }
 
 async fn srv_with(resolver: &TokioResolver, host: &str) -> Option<(String, u16)> {
-    // El punto final evita que se aplique la lista de dominios de búsqueda.
+    // The trailing dot prevents the search domain list from being applied.
     let lookup = resolver
         .srv_lookup(format!("_minecraft._tcp.{}.", host.trim_end_matches('.')))
         .await
@@ -849,8 +848,8 @@ struct SrvRecord {
     target: String,
 }
 
-/// Menor prioridad primero y, a igualdad, mayor peso. Descarta el destino `.`
-/// (servicio no disponible, RFC 2782) y el puerto 0.
+/// Lowest priority first and, on a tie, highest weight. Discards the `.` target
+/// (service not available, RFC 2782) and port 0.
 fn pick_srv(mut records: Vec<SrvRecord>) -> Option<(String, u16)> {
     records.retain(|r| r.port != 0 && !r.target.trim_end_matches('.').is_empty());
     records.sort_by(|a, b| a.priority.cmp(&b.priority).then(b.weight.cmp(&a.weight)));
@@ -862,9 +861,9 @@ fn pick_srv(mut records: Vec<SrvRecord>) -> Option<(String, u16)> {
 // Varios servidores
 // ---------------------------------------------------------------------------
 
-/// Consulta varias direcciones a la vez (hasta 8 en paralelo). El resultado
-/// conserva el orden de entrada; una dirección mal escrita da `online: false`.
-/// No sabe de `--offline`: quien tenga un `Core` debe usar [`Core::ping_servers`].
+/// Queries several addresses at once (up to 8 in parallel). The result keeps the
+/// input order; a badly written address gives `online: false`. It does not know about
+/// `--offline`: whoever has a `Core` must use [`Core::ping_servers`].
 pub async fn ping_servers(addresses: &[String]) -> Vec<ServerStatus> {
     let gate = Arc::new(Semaphore::new(PING_CONCURRENCY));
     let mut tasks = tokio::task::JoinSet::new();
@@ -935,7 +934,7 @@ mod tests {
         assert_eq!(decode_varint(&[0x80]), None); // incompleto
         assert_eq!(decode_varint(&[0x80, 0x80, 0x80, 0x80, 0x80, 0x01]), None); // 6 bytes
         assert_eq!(decode_varint(&[0xff, 0xff, 0xff, 0xff, 0x7f]), None); // desborda 32 bits
-        // Con datos detrás solo consume lo suyo.
+        // With data after it, it consumes only its own.
         assert_eq!(decode_varint(&[0x05, 0xaa, 0xbb]), Some((5, 1)));
     }
 
@@ -967,7 +966,7 @@ mod tests {
             chat_to_plain(&json!([{"text": "uno "}, {"text": "dos"}])),
             "uno dos"
         );
-        // Colores hexadecimales heredados y líneas con relleno.
+        // Legacy hexadecimal colors and padded lines.
         assert_eq!(
             chat_to_plain(&json!({"text": "    §x§f§f§0§0§0§0Servidor\n   §7línea 2   "})),
             "Servidor\nlínea 2"
@@ -984,7 +983,7 @@ mod tests {
             deep = json!({"text": "", "extra": [deep]});
         }
         assert_eq!(chat_to_plain(&deep), "");
-        // § final sin carácter detrás.
+        // Trailing § with no character after it.
         assert_eq!(strip_legacy_codes("ab§"), "ab");
     }
 
@@ -1050,14 +1049,14 @@ mod tests {
             rdata.extend_from_slice(&n.to_be_bytes());
         }
         rdata.extend(dns_name(target));
-        // Nombre por puntero al de la pregunta, tipo SRV, clase IN, TTL 60.
+        // Name by pointer to the question's, type SRV, class IN, TTL 60.
         let mut rr = vec![0xc0, 0x0c, 0x00, 33, 0x00, 0x01, 0, 0, 0, 60];
         rr.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
         rr.extend(rdata);
         rr
     }
 
-    /// DNS UDP que contesta SRV (o NXDOMAIN para nombres con `missing`).
+    /// UDP DNS that answers SRV (or NXDOMAIN for names with `missing`).
     async fn fake_dns() -> std::net::SocketAddr {
         let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let addr = socket.local_addr().unwrap();
@@ -1073,7 +1072,7 @@ mod tests {
                 if qname.contains("missing") {
                     reply[3] = 0x83; // NXDOMAIN
                 } else {
-                    reply[7] = 2; // dos respuestas
+                    reply[7] = 2; // two answers
                     reply.extend(dns_srv(20, 1, 1, "backup.example.com"));
                     reply.extend(dns_srv(10, 5, 25570, "mc-eu.example.com"));
                 }
@@ -1111,9 +1110,9 @@ mod tests {
         Normal,
         /// Anuncia un paquete de 3 MB.
         Oversized,
-        /// Acepta y no dice nada.
+        /// Accepts and says nothing.
         Silent,
-        /// Responde al estado y cierra sin pong.
+        /// Answers the status and closes without a pong.
         NoPong,
     }
 
@@ -1304,7 +1303,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         drop(listener);
-        // Windows reintenta unos 2 s antes de dar el puerto por cerrado.
+        // Windows retries for about 2 s before considering the port closed.
         let patient = PingOptions {
             connect_timeout: Duration::from_secs(10),
             ..fast()
@@ -1313,7 +1312,7 @@ mod tests {
         assert!(!status.online);
         assert!(status.error.unwrap().contains("could not connect"));
 
-        // JSON que no es un objeto.
+        // JSON that is not an object.
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         tokio::spawn(async move {
@@ -1346,7 +1345,7 @@ mod tests {
         assert!(a.online);
         assert_eq!(fake.connections.load(Ordering::SeqCst), 1);
         assert_eq!(a.version_name, b.version_name);
-        // Caducada: no se usa.
+        // Expired: it is not used.
         assert!(cache_get(&cache_key(&fake.address), Duration::ZERO).is_none());
         assert!(cache_get(&cache_key(&fake.address), PING_CACHE_TTL).is_some());
     }
@@ -1376,7 +1375,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let direcciones = vec![fake.address.clone()];
 
-        // Control: sin `offline` el ping llega al servidor.
+        // Control: without `offline` the ping reaches the server.
         let online = Core::open(Options {
             data_dir: Some(dir.path().join("online")),
             secrets: Some(Arc::new(MemoryStore::default())),
@@ -1390,7 +1389,7 @@ mod tests {
         assert_eq!(fake.connections.load(Ordering::SeqCst), 1);
 
         let offline = core(&dir.path().join("offline")).await;
-        // Con `offline` ni siquiera se intenta resolver un nombre.
+        // With `offline` it does not even try to resolve a name.
         let con_nombre = vec![fake.address.clone(), "no.existe:25565".into()];
         let err = offline.ping_servers(&con_nombre).await.unwrap_err();
         assert_eq!(err.kind(), "offline");
@@ -1399,7 +1398,7 @@ mod tests {
             1,
             "con offline se abrió una conexión"
         );
-        // Sin direcciones no hay nada que consultar.
+        // Without addresses there is nothing to query.
         assert!(offline.ping_servers(&[]).await.unwrap().is_empty());
     }
 
@@ -1446,7 +1445,7 @@ mod tests {
         let list = core.list_servers().await.unwrap();
         assert_eq!(ids(&list), vec![a.id.clone(), b.id.clone(), c.id.clone()]);
 
-        // Persistencia con el esquema esperado.
+        // Persistence with the expected schema.
         let raw: Value =
             serde_json::from_slice(&std::fs::read(core.servers_file()).unwrap()).unwrap();
         assert_eq!(raw["schema"], 1);
@@ -1550,7 +1549,7 @@ mod tests {
             })
             .await
             .unwrap();
-        // Sin archivo: nada que importar.
+        // Without a file: nothing to import.
         assert_eq!(core.import_servers_dat(&inst.id).await.unwrap(), 0);
 
         let bytes = fastnbt::to_bytes(&DatOut {
@@ -1613,13 +1612,13 @@ mod tests {
         assert_eq!(parse_servers_dat(&gz).unwrap(), expected);
         assert!(parse_servers_dat(b"no es nbt").is_err());
         assert!(parse_servers_dat(&[]).is_err());
-        // NBT válido sin la lista: vacío.
+        // Valid NBT without the list: empty.
         let empty = fastnbt::to_bytes(&json!({})).unwrap();
         assert!(parse_servers_dat(&empty).unwrap().is_empty());
     }
 
-    /// Un gzip de pocos KB con millones de compuestos vacíos daba un
-    /// `Vec<DatServer>` de cientos de MB. Ahora es error, plano o comprimido.
+    /// A gzip of a few KB with millions of empty compounds used to give a `Vec<DatServer>`
+    /// of hundreds of MB. Now it is an error, plain or compressed.
     #[test]
     fn servers_dat_con_millones_de_compuestos_vacios_en_pocos_bytes() {
         use crate::nbt::arbitrario::{gzip, servidores_vacios};
@@ -1628,7 +1627,7 @@ mod tests {
         assert!(bomba.len() < 16 * 1024, "{} bytes", bomba.len());
         assert!(parse_servers_dat(&bomba).is_err());
         assert!(parse_servers_dat(&plano).is_err());
-        // Con pocos servidores, el mismo archivo se lee (sin ip: ninguno vale).
+        // With few servers, the same file is read (without ip: none is valid).
         assert!(
             parse_servers_dat(&gzip(&servidores_vacios(1000)))
                 .unwrap()
@@ -1636,10 +1635,10 @@ mod tests {
         );
     }
 
-    /// Lo que pesa no es solo cuántos elementos trae: 2^19-1 compuestos de un
-    /// campo (unos 215 MB vivos) o de listas de un elemento cabían en pocos KB
-    /// de gzip y pasaban el tope de elementos. En un campo que se ignora o como
-    /// la propia lista `servers` es error; con menos, se lee.
+    /// What weighs is not only how many elements it carries: 2^19-1 one-field compounds
+    /// (about 215 MB alive) or one-element lists fit in a few KB of gzip and passed the
+    /// element cap. In an ignored field or as the `servers` list itself it is an error;
+    /// with fewer, it is read.
     #[test]
     fn servers_dat_con_compuestos_o_listas_pequenos_en_pocos_bytes() {
         use crate::nbt::arbitrario::{compuestos_de_un_campo, gzip, listas_de_un_elemento};
@@ -1651,7 +1650,7 @@ mod tests {
             assert!(parse_servers_dat(&plano).is_err());
             assert!(parse_servers_dat(&gzip(&forma(1000))).unwrap().is_empty());
         }
-        // Los compuestos de un campo como la lista `servers` (de `DatServer`).
+        // The compounds of a field like the `servers` list (of `DatServer`).
         let como_servers = |n: usize| {
             let mut b = compuestos_de_un_campo(n);
             b.splice(3..7, [0x09, 0, 7, b's', b'e', b'r', b'v', b'e', b'r', b's']);
@@ -1673,7 +1672,7 @@ mod props {
     use super::*;
     use crate::proptest_util::{config, json_value, weird_string};
 
-    /// NBT de un compuesto raíz con una lista o array de longitud declarada `len`.
+    /// NBT of a root compound with a list or array of declared length `len`.
     fn nbt_with_len(tag: u8, elem: Option<u8>, len: i32) -> Vec<u8> {
         let mut b = vec![0x0a, 0, 0, tag, 0, 7];
         b.extend_from_slice(b"servers");
@@ -1699,12 +1698,12 @@ mod props {
         fn varint_con_bytes_cualquiera(bytes in prop::collection::vec(any::<u8>(), 0..8)) {
             if let Some((v, used)) = decode_varint(&bytes) {
                 prop_assert!((1..=5).contains(&used));
-                // Puede venir sin normalizar (`80 00` es 0): se compara el valor.
+                // It may come unnormalized (`80 00` is 0): the value is compared.
                 prop_assert_eq!(decode_varint(&encode_varint(v)).map(|(x, _)| x), Some(v));
             }
         }
 
-        /// Lo que se acepta como dirección se vuelve a escribir y leer igual.
+        /// What is accepted as an address is written and read back the same.
         #[test]
         fn direcciones(s in prop_oneof![
             weird_string(),
@@ -1723,7 +1722,7 @@ mod props {
         fn servers_dat_con_bytes_cualquiera(
             mut bytes in prop_oneof![
                 prop::collection::vec(any::<u8>(), 0..256),
-                // Casi NBT: etiquetas y longitudes pequeñas tras un compuesto raíz.
+                // Almost NBT: small tags and lengths after a root compound.
                 prop::collection::vec(prop::sample::select(&[0u8, 0, 0, 1, 1, 8, 9, 10, 11, b'x'][..]), 0..64)
                     .prop_map(|b| [&[0x0a, 0, 0][..], &b].concat()),
             ],
@@ -1738,9 +1737,9 @@ mod props {
             let _ = parse_servers_dat(&bytes);
         }
 
-        /// Un `servers.dat` con anidamiento de 1 a unos 3000 niveles y listas de `End`
-        /// (también en gzip): nunca entra en pánico ni desborda la pila, y si
-        /// anida más de 128 niveles o trae una lista de `End` con elementos es error.
+        /// A `servers.dat` with nesting from 1 to about 3000 levels and `End` lists (also in
+        /// gzip): it never panics or overflows the stack, and if it nests more than 128
+        /// levels or carries an `End` list with elements it is an error.
         #[test]
         fn servers_dat_anidado_o_con_listas_de_end(n in crate::nbt::arbitrario::nbt(), gz in any::<bool>()) {
             let bytes = if gz {
@@ -1782,13 +1781,12 @@ mod props {
         }
     }
 
-    // Pocos casos: cada uno arma un JSON de hasta 200 000 jugadores.
+    // Few cases: each one builds a JSON of up to 200 000 players.
     proptest! {
         #![proptest_config(config(24))]
 
-        /// Un servidor hostil no mete listas ni textos enormes en la UI: el `sample`,
-        /// el MOTD, la versión y el favicon quedan acotados, y los textos cortos
-        /// pasan intactos.
+        /// A hostile server does not put huge lists or texts in the UI: the `sample`, the
+        /// MOTD, the version and the favicon are bounded, and short texts pass intact.
         #[test]
         fn campos_del_ping_con_tope(
             n_sample in prop_oneof![0usize..300, 100_000usize..200_001],
@@ -1802,8 +1800,8 @@ mod props {
             let motd: String = std::iter::repeat_n(motd_char, motd_len).collect();
             let version: String = std::iter::repeat_n('v', version_len).collect();
             let favicon = format!("{FAVICON_PREFIX}{}", "A".repeat(fav_len));
-            // Nombres de hasta 1 600 bytes. Solo las primeras 100 entradas cuentan: el
-            // resto lleva un nombre corto para que el JSON de 200 000 no pese cientos de MB.
+            // Names of up to 1 600 bytes. Only the first 100 entries count: the rest carry a
+            // short name so the 200 000-entry JSON does not weigh hundreds of MB.
             let name: String = std::iter::repeat_n(name_char, name_len).collect();
             let sample: Vec<Value> = (0..n_sample)
                 .map(|i| serde_json::json!({"name": if i < 100 { name.as_str() } else { "x" }}))
@@ -1817,8 +1815,8 @@ mod props {
             let st = status_from_json(&json, "x", String::new());
             prop_assert!(st.sample.len() <= 100);
             prop_assert_eq!(st.sample.len(), n_sample.min(100));
-            // Cada nombre queda a 256 bytes como mucho, es un prefijo del original
-            // (sin partir un carácter) y, si ya cabía, sale intacto.
+            // Each name ends up at 256 bytes at most, is a prefix of the original (without
+            // splitting a character) and, if it already fit, comes out intact.
             for n in &st.sample {
                 prop_assert!(n.len() <= 256);
                 prop_assert!(name.starts_with(n.as_str()));
@@ -1831,7 +1829,7 @@ mod props {
             prop_assert!(st.motd_plain.len() <= 4 * 1024);
             prop_assert!(st.version_name.len() <= 256);
             prop_assert!(st.favicon_png_base64.as_ref().is_none_or(|f| f.len() <= 256 * 1024));
-            // Lo normal se ve igual que antes.
+            // The normal case looks the same as before.
             if motd.len() <= 4 * 1024 {
                 prop_assert_eq!(&st.motd_plain, &motd);
             } else {
@@ -1845,9 +1843,8 @@ mod props {
         }
     }
 
-    /// Los bordes exactos de los topes (con números fijos, no las constantes):
-    /// lo que cabe sale intacto; lo que se pasa se recorta (MOTD, versión) o se
-    /// descarta (favicon).
+    /// The exact edges of the caps (with fixed numbers, not the constants): what fits
+    /// comes out intact; what goes over is cut (MOTD, version) or discarded (favicon).
     #[test]
     fn bordes_exactos_de_los_topes() {
         let estado = |motd: &str, version: &str, favicon: &str| {
@@ -1859,7 +1856,7 @@ mod props {
             });
             status_from_json(&json, "x", String::new())
         };
-        // Versión: 255 y 256 bytes caben; 257 se recorta a 256.
+        // Version: 255 and 256 bytes fit; 257 is cut to 256.
         for (len, esperado) in [(255, 255), (256, 256), (257, 256)] {
             let v = "v".repeat(len);
             assert_eq!(
@@ -1868,7 +1865,7 @@ mod props {
                 "versión de {len}"
             );
         }
-        // MOTD: 4095 y 4096 bytes caben; 4097 se recorta a 4096.
+        // MOTD: 4095 and 4096 bytes fit; 4097 is cut to 4096.
         for (len, esperado) in [(4095, 4095), (4096, 4096), (4097, 4096)] {
             let m = "a".repeat(len);
             assert_eq!(
@@ -1877,8 +1874,8 @@ mod props {
                 "MOTD de {len}"
             );
         }
-        // MOTD con caracteres de 3 bytes: nunca se parte un carácter. 1365 (4095 bytes)
-        // cabe; 1366 (4098) se recorta a 1365.
+        // MOTD with 3-byte characters: a character is never split. 1365 (4095 bytes) fits;
+        // 1366 (4098) is cut to 1365.
         for (len, esperado) in [(1365, 1365), (1366, 1365)] {
             let m = "€".repeat(len);
             assert_eq!(
@@ -1887,7 +1884,7 @@ mod props {
                 "MOTD € de {len}"
             );
         }
-        // Favicon: 262143 y 262144 caracteres de base64 caben; 262145 se descarta.
+        // Favicon: 262143 and 262144 base64 characters fit; 262145 is discarded.
         for (len, cabe) in [(262_143, true), (262_144, true), (262_145, false)] {
             let f = format!("{FAVICON_PREFIX}{}", "A".repeat(len));
             let st = estado("", "", &f);
@@ -1903,8 +1900,8 @@ mod props {
         }
     }
 
-    /// Una lista o array que declara 2^31-1 elementos y no los trae: error, sin
-    /// reservar gigas.
+    /// A list or array that declares 2^31-1 elements and does not carry them: an error,
+    /// without reserving gigabytes.
     #[test]
     fn servers_dat_con_longitudes_enormes() {
         for (tag, elem) in [
@@ -1920,15 +1917,15 @@ mod props {
         }
     }
 
-    /// Una lista de `End` no vacía en un campo que no se lee: fastnbt llegaba a
-    /// un `unreachable!()`.
+    /// A non-empty `End` list in a field that is not read: fastnbt used to reach an
+    /// `unreachable!()`.
     #[test]
     fn servers_dat_con_lista_de_end_en_un_campo_ignorado() {
         let bytes = [0x0a, 0, 0, 0x09, 0, 1, b'x', 0x00, 0, 0, 0, 1, 0x00];
         assert!(parse_servers_dat(&bytes).is_err());
     }
 
-    /// Compuestos o listas anidados sin fin: error, sin desbordar la pila.
+    /// Compounds or lists nested without end: an error, without overflowing the stack.
     #[test]
     fn servers_dat_muy_anidado() {
         let depth = 100_000;

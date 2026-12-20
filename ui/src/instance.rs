@@ -1,14 +1,13 @@
-//! Detalle de una instancia (instance_detail_page.dart): qué instancia y qué
-//! pestaña se ven, la cabecera (paisaje, etiquetas, Jugar), el menú «Más
-//! opciones» y «Eliminar instancia».
+//! Detail of an instance (instance_detail_page.dart): which instance and which tab are
+//! shown, the header (landscape, labels, Play), the «Más opciones» ("More options") menu
+//! and «Eliminar instancia» ("Delete instance").
 //!
-//! `InstanceDetail` corre en el hilo de la UI y copia el estado a
-//! `InstanceState`. Cada pestaña tiene su propio controlador (módulos
-//! `inst_content`, `worlds`, `friends`, `screenshots`, `backups`, `console`,
-//! `inst_settings`) que se entera de qué se muestra con [`InstanceDetail::on`].
-//! El trabajo con el núcleo lo hace un [`InstanceActions`] ([`CoreInstance`]
-//! en la app, `fixtures::Recorder` en los tests) que entrega los resultados
-//! con [`post`].
+//! `InstanceDetail` runs on the UI thread and copies the state to `InstanceState`. Each tab
+//! has its own controller (modules `inst_content`, `worlds`, `friends`, `screenshots`,
+//! `backups`, `console`, `inst_settings`) that learns what is shown through
+//! [`InstanceDetail::on`]. The work with the core is done by an [`InstanceActions`]
+//! ([`CoreInstance`] in the app, `fixtures::Recorder` in the tests) which delivers the
+//! results with [`post`].
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -23,42 +22,41 @@ use crate::create_instance::version_line;
 use crate::errors::Failure;
 use crate::{InstanceState, InstanceTab, MainWindow, Route, i18n};
 
-/// Lo que el detalle necesita de una instancia además de `instances::Record`
-/// (que ya lleva nombre, versión, tiempo jugado…): la instancia completa del
-/// núcleo y su carpeta de juego.
+/// What the detail needs from an instance besides `instances::Record` (which already has
+/// name, version, time played...): the complete instance from the core and its game folder.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Detail {
     pub instance: lcore::instance::Instance,
-    /// Carpeta que abre «Abrir carpeta»: `game/` o, en Bedrock, la de los mundos del motor
-    /// (o la de la instancia, con sus registros, si no se sabe).
+    /// Folder that «Abrir carpeta» ("Open folder") opens: `game/` or, in Bedrock, the engine's
+    /// worlds folder (or the instance's, with its logs, if unknown).
     pub game_dir: PathBuf,
-    /// Bedrock: carpeta de los mundos del motor, si se sabe.
+    /// Bedrock: the engine's worlds folder, if known.
     pub bedrock_worlds: Option<PathBuf>,
 }
 
-/// Algo que pasó en el detalle (para los controladores de las pestañas y de
-/// los diálogos).
+/// Something that happened in the detail (for the controllers of the tabs and the dialogs).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DetailEvent<'a> {
-    /// Se muestra `id` en la pestaña `tab` (al abrir o al cambiar de pestaña).
+    /// `id` is shown on tab `tab` (when opening or changing tab).
     Shown { id: &'a str, tab: InstanceTab },
-    /// Se volvió a la lista.
+    /// Went back to the list.
     Closed,
-    /// Llegaron (o cambiaron) los datos completos de la instancia abierta.
+    /// The complete data of the open instance arrived (or changed).
     Loaded(&'a Detail),
-    /// «Cambiar versión» en el menú.
+    /// «Cambiar versión» ("Change version") in the menu.
     ChangeVersion(&'a Detail),
 }
 
-/// Lo que el detalle pide fuera de la UI.
+/// What the detail requests outside the UI.
 pub trait InstanceActions {
     /// Instancia completa → [`InstanceDetail::loaded`].
     fn load(&self, id: &str);
-    /// Abrir una carpeta en el gestor de archivos.
+    /// Open a folder in the file manager.
     fn open_folder(&self, path: &Path);
     /// Mover a la papelera → [`InstanceDetail::deleted`].
     fn delete(&self, id: &str, name: &str);
-    /// «Actualizar loader», con un backup `label` antes → [`InstanceDetail::loader_updated`].
+    /// «Actualizar loader» ("Update loader"), with a backup `label` first →
+    /// [`InstanceDetail::loader_updated`].
     fn update_loader(&self, id: &str, label: &str);
 }
 
@@ -66,12 +64,12 @@ thread_local! {
     static DETAIL: RefCell<Option<Rc<InstanceDetail>>> = const { RefCell::new(None) };
 }
 
-/// Ejecuta `f` en el hilo de la UI con el controlador del detalle.
+/// Runs `f` on the UI thread with the detail's controller.
 pub fn post(f: impl FnOnce(&InstanceDetail) + Send + 'static) {
     crate::slot::post_to(&DETAIL, move |x| f(x));
 }
 
-/// `f` con el controlador del detalle, ya en el hilo de la UI.
+/// `f` with the detail's controller, already on the UI thread.
 pub fn with(f: impl FnOnce(&InstanceDetail)) {
     crate::slot::with_slot(&DETAIL, |x| f(x));
 }
@@ -86,9 +84,9 @@ pub struct InstanceDetail {
     current: RefCell<Option<String>>,
     tab: Cell<InstanceTab>,
     detail: RefCell<Option<Detail>>,
-    /// Tamaño lógico del paisaje de la cabecera.
+    /// Logical size of the header landscape.
     art_size: Cell<(f32, f32)>,
-    /// Aplaza el paisaje hasta que el tamaño se asienta.
+    /// Postpones the landscape until the size settles.
     art_timer: slint::Timer,
     listeners: RefCell<Vec<Listener>>,
 }
@@ -157,7 +155,7 @@ impl InstanceDetail {
         });
         on!(me, st, on_art_size, |d, w, h| {
             d.art_size.set((w, h));
-            // Solo el último de una ráfaga de tamaños (como el hero de Inicio).
+            // Only the last of a burst of sizes (like Home's hero).
             let weak = Rc::downgrade(&d);
             d.art_timer.start(
                 slint::TimerMode::SingleShot,
@@ -169,7 +167,7 @@ impl InstanceDetail {
                 },
             );
         });
-        // Abrir desde Instancias, Inicio, la píldora o «Ver registros».
+        // Open from Instances, Home, the pill or «Ver registros» ("View logs").
         let weak = Rc::downgrade(&me);
         ctl.set_opener(move |id, tab| {
             if let Some(d) = weak.upgrade() {
@@ -185,7 +183,7 @@ impl InstanceDetail {
         me
     }
 
-    /// Avisa a `f` de lo que pase en el detalle.
+    /// Notifies `f` of whatever happens in the detail.
     pub fn on(&self, f: impl Fn(&DetailEvent) + 'static) {
         self.listeners.borrow_mut().push(Box::new(f));
     }
@@ -205,7 +203,7 @@ impl InstanceDetail {
         self.tab.get()
     }
 
-    /// Datos completos de la instancia abierta, si ya llegaron.
+    /// Complete data of the open instance, if they have arrived.
     pub fn detail(&self) -> Option<Detail> {
         self.detail.borrow().clone()
     }
@@ -218,8 +216,8 @@ impl InstanceDetail {
         self.ctl.lang()
     }
 
-    /// Abre el detalle de `id` (`/instances/:id?tab=`; sin pestaña, Ajustes
-    /// como `parseTab`).
+    /// Opens the detail of `id` (`/instances/:id?tab=`; without a tab, Settings, like
+    /// `parseTab`).
     pub fn open(&self, id: &str, tab: Option<InstanceTab>) {
         let Some(ui) = self.ui.upgrade() else { return };
         crate::stamp!(
@@ -291,8 +289,7 @@ impl InstanceDetail {
         self.emit(&DetailEvent::Closed);
     }
 
-    /// Vuelve a pedir la instancia completa (tras guardar ajustes, cambiar
-    /// versión…).
+    /// Requests the complete instance again (after saving settings, changing version...).
     pub fn reload(&self) {
         if let Some(id) = self.id() {
             self.actions.load(&id);
@@ -309,8 +306,8 @@ impl InstanceDetail {
                 crate::stamp!("instancia_cargada", "id={id}");
                 if let Some(ui) = self.ui.upgrade() {
                     let st = ui.global::<InstanceState>();
-                    // En Bedrock `loader_version` es el motor y en Horizon el tag de la build: los
-                    // dos ya salen en la versión (`Record::meta`).
+                    // In Bedrock `loader_version` is the engine and in Horizon the build's tag:
+                    // both already appear in the version (`Record::meta`).
                     let v = match d.instance.game.loader.edition() {
                         lcore::instance::Edition::Java => {
                             d.instance.game.loader_version.clone().unwrap_or_default()
@@ -332,8 +329,8 @@ impl InstanceDetail {
         }
     }
 
-    /// Estable más nueva del loader de `id` a la que se puede pasar ("" = ninguna): con
-    /// ella aparece «Actualizar loader» en el menú.
+    /// Newest stable of `id`'s loader that can be switched to ("" = none): with it
+    /// «Actualizar loader» ("Update loader") appears in the menu.
     pub fn loader_checked(&self, id: &str, to: &str) {
         if self.id().as_deref() == Some(id)
             && let Some(ui) = self.ui.upgrade()
@@ -342,7 +339,8 @@ impl InstanceDetail {
         }
     }
 
-    /// «Actualizar loader» del menú, con copia previa como «Cambiar versión».
+    /// «Actualizar loader» ("Update loader") from the menu, with a prior backup like «Cambiar
+    /// versión» ("Change version").
     fn update_loader(&self) {
         let Some(d) = self.detail() else { return };
         let Some(ui) = self.ui.upgrade() else { return };
@@ -353,12 +351,12 @@ impl InstanceDetail {
             old = format!("{old} {v}");
         }
         let label = fill(&i18n::text(&lang, "changeVersionBackupLabel"), &old);
-        // Fuera del menú mientras se actualiza: no se pide dos veces.
+        // Out of the menu while it updates: it is not requested twice.
         ui.global::<InstanceState>().set_loader_update("".into());
         self.actions.update_loader(&d.instance.id, &label);
     }
 
-    /// Resultado de [`InstanceActions::update_loader`]: la versión nueva o el fallo.
+    /// Result of [`InstanceActions::update_loader`]: the new version or the failure.
     pub fn loader_updated(&self, id: &str, result: Result<String, Failure>) {
         match result {
             Ok(to) => {
@@ -387,7 +385,7 @@ impl InstanceDetail {
         }
     }
 
-    /// Copia la cabecera desde el modelo de Instancias.
+    /// Copies the header from the Instances model.
     fn refresh(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let Some(id) = self.id() else { return };
@@ -421,7 +419,7 @@ impl InstanceDetail {
     }
 }
 
-/// Nombre de la pestaña en los sellos de `timing`.
+/// Name of the tab in the `timing` stamps.
 pub fn tab_name(tab: InstanceTab) -> &'static str {
     match tab {
         InstanceTab::Content => "contenido",
@@ -434,7 +432,7 @@ pub fn tab_name(tab: InstanceTab) -> &'static str {
     }
 }
 
-/// Abre `path` en el gestor de archivos del sistema (`launchUrl(Uri.file)`).
+/// Opens `path` in the system file manager (`launchUrl(Uri.file)`).
 pub fn open_path(path: &Path) {
     #[cfg(target_os = "windows")]
     let r = std::process::Command::new("explorer").arg(path).spawn();
@@ -447,7 +445,7 @@ pub fn open_path(path: &Path) {
     }
 }
 
-/// [`InstanceActions`] contra el núcleo.
+/// [`InstanceActions`] against the core.
 pub struct CoreInstance(pub Backend);
 
 impl InstanceActions for CoreInstance {
@@ -487,8 +485,9 @@ impl InstanceActions for CoreInstance {
             if !ok {
                 return;
             }
-            // «Actualizar loader» solo si ya está fijada y hay una estable más nueva (la
-            // lista sale de la caché si es reciente; si no se puede saber, no se ofrece).
+            // «Actualizar loader» ("Update loader") only if it is already pinned and there is a
+            // newer stable one (the list comes from the cache if it is recent; if it cannot be
+            // known, it is not offered).
             let to = match core.update_loader(&id, true, None).await {
                 Ok(u) if u.updated && u.from.is_some() => u.to,
                 Ok(_) => String::new(),
@@ -511,7 +510,8 @@ impl InstanceActions for CoreInstance {
         self.0.rt.spawn(async move {
             let r = b.core.delete_instance(&id).await.map(|_| ());
             if r.is_ok() {
-                // Sus miniaturas de capturas guardadas no vuelven (si se restaura, se rehacen).
+                // Its saved screenshot thumbnails do not come back (if it is restored, they are
+                // rebuilt).
                 let (paths, id) = (b.core.paths().clone(), id.clone());
                 tokio::task::spawn_blocking(move || {
                     crate::screenshots::ThumbCache::forget_instance(&paths, &id)

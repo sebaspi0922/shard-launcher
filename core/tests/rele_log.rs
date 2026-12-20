@@ -1,7 +1,7 @@
-//! El relé del log de `launch --detach` visto desde fuera: el ejecutable
-//! `shard __mask-log <log>` recibe el token por el entorno, copia su entrada al
-//! final del log y no deja pasar el token. (El cableado de `--detach` que lo
-//! arranca se prueba en `lanzamiento_desacoplado.rs`.)
+//! The `launch --detach` log relay seen from outside: the executable
+//! `shard __mask-log <log>` receives the token through the environment, copies its input to
+//! the end of the log and does not let the token through. (The `--detach` wiring that
+//! starts it is tested in `lanzamiento_desacoplado.rs`.)
 
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -10,10 +10,10 @@ use lcore::launch::LOG_RELAY_ARG;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 
-/// Variable de entorno por la que el relé recibe el token: es el valor de
-/// `LOG_RELAY_SECRET_ENV` en `core/src/launch.rs` (privada a propósito). Si
-/// alguien la renombra, este test falla («el token está en el log») en vez de
-/// quedar en verde con un relé sin secreto.
+/// Environment variable through which the relay receives the token: it is the value of
+/// `LOG_RELAY_SECRET_ENV` in `core/src/launch.rs` (private on purpose). If
+/// someone renames it, this test fails ("the token is in the log") instead of
+/// staying green with a relay without a secret.
 const LOG_RELAY_SECRET_ENV: &str = "SHARD_LOG_SECRET";
 
 fn config(cases: u32) -> Config {
@@ -25,8 +25,8 @@ fn config(cases: u32) -> Config {
     }
 }
 
-/// Trozo de la salida del juego: el token entero, un prefijo propio suyo,
-/// caracteres sacados de él (formen o no el token) o bytes cualquiera.
+/// Chunk of the game's output: the whole token, a proper prefix of it,
+/// characters taken from it (whether or not they form the token) or any bytes.
 #[derive(Debug, Clone)]
 enum Pieza {
     Token,
@@ -44,8 +44,8 @@ fn pieza() -> impl Strategy<Value = Pieza> {
     ]
 }
 
-/// Tokens como los de verdad (JWT: base64url y `.`), cortos o de cientos de
-/// caracteres; también hexadecimales, con más repeticiones entre sí.
+/// Tokens like the real ones (JWT: base64url and `.`), short or hundreds of
+/// characters long; also hexadecimal ones, with more repetitions among themselves.
 fn token() -> impl Strategy<Value = String> {
     prop_oneof![
         3 => "[0-9a-f]{6,40}",
@@ -67,8 +67,8 @@ fn armar(pieces: &[Pieza], secret: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Oráculo: cada aparición del token, de izquierda a derecha y sin solapes,
-/// por `***`.
+/// Oracle: each occurrence of the token, from left to right and without overlaps,
+/// replaced by `***`.
 fn reemplazar(input: &[u8], secret: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut rest = input;
@@ -84,11 +84,11 @@ fn reemplazar(input: &[u8], secret: &[u8]) -> Vec<u8> {
 proptest! {
     #![proptest_config(config(128))]
 
-    /// Salida del juego con el token repetido, pegado a prefijos suyos y a otros
-    /// bytes, sin UTF-8 y con o sin salto final, escrita en trozos (el pipe y el
-    /// relé pueden juntarlos: el troceo de las lecturas lo prueba el test
-    /// unitario de `relay_masked`): en el log queda lo anterior más esa salida
-    /// con `***` donde estaba el token.
+    /// Game output with the token repeated, stuck to prefixes of it and to other
+    /// bytes, not UTF-8 and with or without a trailing newline, written in chunks (the pipe and
+    /// the relay may merge them: the splitting of the reads is tested by the unit test
+    /// of `relay_masked`): the log ends up with the previous content plus that output
+    /// with `***` where the token was.
     #[test]
     fn el_rele_no_deja_pasar_el_token(
         secret in token(),

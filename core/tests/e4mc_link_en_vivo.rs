@@ -1,6 +1,6 @@
-//! El link de e4mc llega por el bus mientras el juego escribe en su salida, y
-//! `lan_link` lo lee del log mientras la partida sigue abierta. El «juego» es un
-//! script de `sh` que imprime las líneas que escribiría e4mc.
+//! The e4mc link arrives over the bus while the game writes to its output, and
+//! `lan_link` reads it from the log while the session is still open. The "game" is an
+//! `sh` script that prints the lines e4mc would write.
 #![cfg(unix)]
 
 mod comun;
@@ -25,7 +25,7 @@ echo '[19Dec2026 12:00:06.000] [Render thread/INFO] [minecraft/ChatComponent]: [
 echo '[12:00:07] [Netty Epoll Client IO #0/INFO] (e4mc) Domain assigned: sol-rojo.cl.e4mc.link'
 while :; do sleep 0.05; done"#;
 
-/// Los eventos de e4mc de la partida, hasta `parar` (incluido) o su `GameExited`.
+/// The e4mc events of the session, up to `parar` (included) or its `GameExited`.
 async fn eventos_lan(
     rx: &mut tokio::sync::broadcast::Receiver<Event>,
     game_id: u64,
@@ -95,8 +95,8 @@ async fn el_link_llega_por_el_bus_y_se_lee_del_log() {
         dominio(e) == Some("sol-rojo.cl.e4mc.link")
     })
     .await;
-    // El chat no cuenta; cada cierre (sin etiqueta, como en 1.18, y con la `[System]` de
-    // 1.19.1 en adelante, en Fabric y en Forge) llega entre dos links.
+    // Chat does not count; each close (untagged, as in 1.18, and with the `[System]` of
+    // 1.19.1 onward, in Fabric and in Forge) arrives between two links.
     assert!(
         matches!(
             vistos.as_slice(),
@@ -126,7 +126,7 @@ async fn el_link_llega_por_el_bus_y_se_lee_del_log() {
         assert_eq!(instance_id, &id);
     }
 
-    // Con la partida abierta, también del log (lo que usa quien abrió el juego desacoplado).
+    // With the session open, also from the log (what is used by whoever opened the game detached).
     let mut leido = None;
     for _ in 0..200 {
         let link = core.lan_link(&id).await.unwrap();
@@ -139,7 +139,7 @@ async fn el_link_llega_por_el_bus_y_se_lee_del_log() {
     }
     assert_eq!(leido.as_deref(), Some("sol-rojo.cl.e4mc.link"));
 
-    // Al cerrar el juego, el link se acaba antes de `GameExited`.
+    // When the game closes, the link ends before `GameExited`.
     assert!(core.stop_game(info.game_id).await);
     let fin = eventos_lan(&mut rx, info.game_id, |_| false).await;
     assert!(

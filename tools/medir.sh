@@ -1,31 +1,31 @@
 #!/usr/bin/env bash
-# Mide Slint release en la pantalla «Instancias» con datos fijos (5
-# instancias sembradas con `shard-ui --seed`, que usa lcore).
+# Measures Slint release on the "Instancias" screen with fixed data (5
+# instances seeded with `shard-ui --seed`, which uses lcore).
 #
 #   tools/medir.sh [--runs 3] [--slint BIN] [--modes "anim quieto"] [--out DIR]
 #                  [--no-usage] [--wayland]
 #
-# Por modo y repetición:
-#   - arranque: del exec al primer fotograma (marcador SHARD_FIRST_FRAME que
-#     imprime la propia app; columna arranque_ms) y del exec a la ventana
-#     visible según X11 (xdotool; columna ventana_ms).
-#     Con el renderer por software Slint no avisa del primer fotograma pintado:
-#     su marcador sale en la primera vuelta del bucle, así que ventana_ms es
-#     la cifra comparable;
-#   - RSS y PSS (/proc/PID/smaps_rollup) a los 10 s;
-#   - CPU en reposo: % de un núcleo entre los segundos 10 y 20;
-#   - 30 s de uso con xdotool (hover por las tarjetas, rueda, escribir en el
-#     buscador, cerrar a la bandeja y reabrir desde su menú) y RSS/PSS 5 s
-#     después;
-#   - «Salir» desde el menú de la bandeja termina el proceso.
-# Modos: «anim» = fondo animado; «quieto» = `performance: true` en ui.json.
+# Per mode and repetition:
+#   - startup: from exec to the first frame (SHARD_FIRST_FRAME marker that
+#     the app itself prints; column arranque_ms) and from exec to the window
+#     visible according to X11 (xdotool; column ventana_ms).
+#     With the software renderer Slint does not report the first painted frame:
+#     its marker comes out on the first loop turn, so ventana_ms is
+#     the comparable figure;
+#   - RSS and PSS (/proc/PID/smaps_rollup) at 10 s;
+#   - idle CPU: % of one core between seconds 10 and 20;
+#   - 30 s of use with xdotool (hover over the cards, wheel, typing in the
+#     search box, closing to the tray and reopening from its menu) and RSS/PSS 5 s
+#     after;
+#   - "Salir" from the tray menu ends the process.
+# Modes: "anim" = animated background; "quieto" = `performance: true` in ui.json.
 #
-# Marcador: SHARD_TIMING=1. Renderer: el de por defecto (software);
-# SLINT_BACKEND=winit-femtovg para probar OpenGL.
+# Marker: SHARD_TIMING=1. Renderer: the default one (software);
+# SLINT_BACKEND=winit-femtovg to try OpenGL.
 #
-# Requisitos: bash, python3, busctl y gdbus (D-Bus de sesión); para la fase
-# de uso y las capturas, X11/Xwayland con xdotool e `import` (ImageMagick).
-# Bandeja: el script la maneja por D-Bus aunque no haya panel.
+# Requirements: bash, python3, busctl and gdbus (session D-Bus); for the usage
+# phase and the screenshots, X11/Xwayland with xdotool and `import` (ImageMagick).
+# Tray: the script drives it through D-Bus even if there is no panel.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 runs=3
@@ -131,8 +131,8 @@ for mode in $modes; do
       cpu=$(python3 -c "print(round(($c1-$c0)/($hz*10)*100,2))")
       muse=","
       if [ "$usage" = 1 ]; then use_for_30s "$pid"; sleep 5; muse=$(mem "$pid"); fi
-      # «Salir» puede cerrar el proceso antes de responder a D-Bus (Slint):
-      # cuenta que el proceso termine, no la respuesta.
+      # "Salir" may close the process before answering D-Bus (Slint):
+      # what counts is that the process ends, not the answer.
       tray_ok=no
       if "$tray" "$pid" labels 2>/dev/null | grep -q "Abrir Shard"; then
         "$tray" "$pid" menu Salir 2>/dev/null || true

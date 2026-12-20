@@ -1,10 +1,10 @@
-//! Cuentas: lista, cuenta activa (raíl y Skins), panel, login de Microsoft
-//! con código de dispositivo y alta offline (accounts/*.dart).
+//! Accounts: list, active account (rail and Skins), panel, Microsoft login with
+//! device code and offline sign-up (accounts/*.dart).
 //!
-//! `Accounts` corre en el hilo de la UI: copia el estado a `AccountsState`
-//! y atiende sus callbacks. El trabajo con el núcleo lo hace un
-//! `AccountActions` (`backend::CoreAccounts` en la app, un registro en los
-//! tests), que entrega los resultados con [`post`].
+//! `Accounts` runs on the UI thread: it copies the state to `AccountsState` and
+//! handles its callbacks. The work with the core is done by an `AccountActions`
+//! (`backend::CoreAccounts` in the app, a recorder in the tests), which delivers the
+//! results with [`post`].
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -17,14 +17,14 @@ use crate::controller::Controller;
 use crate::errors::Failure;
 use crate::{AccountChip, AccountItem, AccountsState, LoginPhase, MainWindow, face, i18n, skin};
 
-/// Una cuenta tal como la usa la UI (`AccountView` del bridge).
+/// An account as the UI uses it (`AccountView` from the bridge).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Account {
     pub id: String,
     pub name: String,
     pub microsoft: bool,
     pub unavailable: bool,
-    /// Textura de la skin (para la cara), si es de Microsoft y se conoce.
+    /// Skin texture (for the face), if it is a Microsoft account and it is known.
     pub skin_url: Option<String>,
     pub active: bool,
 }
@@ -42,7 +42,7 @@ impl Account {
     }
 }
 
-/// Cuenta activa: la marcada o, si no hay, la primera (`activeAccountProvider`).
+/// Active account: the marked one or, if there is none, the first (`activeAccountProvider`).
 pub fn active(list: &[Account]) -> Option<&Account> {
     let mut available = list.iter().filter(|a| !a.unavailable);
     available
@@ -51,26 +51,25 @@ pub fn active(list: &[Account]) -> Option<&Account> {
         .or_else(|| available.next())
 }
 
-/// Nombre de cuenta offline válido: 3–16 letras ASCII, dígitos o `_`.
+/// Valid offline account name: 3-16 ASCII letters, digits or `_`.
 pub fn valid_offline_name(name: &str) -> bool {
     let n = name.trim();
     (3..=16).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-/// `m:ss` (cuenta atrás del código).
+/// `m:ss` (code countdown).
 pub fn mmss(secs: u64) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
 }
 
-/// URL sin `http(s)://` (lo que se muestra bajo el código).
+/// URL without `http(s)://` (what is shown under the code).
 pub fn bare_uri(uri: &str) -> &str {
     uri.strip_prefix("https://")
         .or_else(|| uri.strip_prefix("http://"))
         .unwrap_or(uri)
 }
 
-/// Código de dispositivo de Microsoft (sin el secreto, que se queda en el
-/// núcleo).
+/// Microsoft device code (without the secret, which stays in the core).
 #[derive(Clone, Debug, PartialEq)]
 pub struct DeviceCode {
     pub user_code: String,
@@ -78,12 +77,12 @@ pub struct DeviceCode {
     pub expires_in: u64,
 }
 
-/// Estado del diálogo de login.
+/// State of the login dialog.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Login {
     Closed,
     Requesting,
-    /// Código a la vista; `started_ms` en el reloj del controlador.
+    /// Code on screen; `started_ms` is on the controller's clock.
     Code {
         code: DeviceCode,
         started_ms: u64,
@@ -93,7 +92,7 @@ pub enum Login {
 }
 
 impl Login {
-    /// Segundos que le quedan al código en `now_ms`.
+    /// Seconds the code has left at `now_ms`.
     pub fn left(&self, now_ms: u64) -> u64 {
         match self {
             Login::Code { code, started_ms } => code
@@ -104,7 +103,7 @@ impl Login {
     }
 }
 
-/// Lo que el controlador pide fuera de la UI.
+/// What the controller requests outside the UI.
 pub trait AccountActions {
     /// Lista de cuentas → [`Accounts::set_accounts`].
     fn load(&self);
@@ -112,10 +111,10 @@ pub trait AccountActions {
     fn set_active(&self, id: &str);
     /// → [`Accounts::removed`].
     fn remove(&self, id: &str, name: &str);
-    /// → [`Accounts::offline_added`] con el mismo `attempt`.
+    /// → [`Accounts::offline_added`] with the same `attempt`.
     fn add_offline(&self, name: &str, attempt: u64);
-    /// Pide un código y espera al usuario → [`Accounts::login_code`],
-    /// [`Accounts::login_done`] o [`Accounts::login_failed`] con `attempt`.
+    /// Requests a code and waits for the user → [`Accounts::login_code`],
+    /// [`Accounts::login_done`] or [`Accounts::login_failed`] with `attempt`.
     fn begin_login(&self, attempt: u64);
     fn cancel_login(&self);
     fn open_url(&self, url: &str);
@@ -127,7 +126,7 @@ thread_local! {
     static ACCOUNTS: RefCell<Option<Rc<Accounts>>> = const { RefCell::new(None) };
 }
 
-/// Ejecuta `f` en el hilo de la UI con el controlador de cuentas.
+/// Runs `f` on the UI thread with the accounts controller.
 pub fn post(f: impl FnOnce(&Accounts) + Send + 'static) {
     crate::slot::post_to(&ACCOUNTS, move |x| f(x));
 }
@@ -139,14 +138,14 @@ pub struct Accounts {
     ui: slint::Weak<MainWindow>,
     shell: Rc<Controller>,
     actions: Box<dyn AccountActions>,
-    /// Reloj monótono en ms (fijo en las escenas de paridad).
+    /// Monotonic clock in ms (fixed in the parity scenes).
     now_ms: Box<dyn Fn() -> u64>,
     list: RefCell<Vec<Account>>,
     loaded: Cell<bool>,
     login: RefCell<Login>,
     attempt: Cell<u64>,
     credentials_attempt: Cell<u64>,
-    /// Caras de skin por URL (`None` = no se pudo: cara generada).
+    /// Skin faces by URL (`None` = it could not be fetched: generated face).
     faces: RefCell<HashMap<String, Option<Image>>>,
     tick: slint::Timer,
     items: Rc<VecModel<AccountItem>>,
@@ -158,7 +157,7 @@ fn rgba_image(px: &[u8], w: u32, h: u32) -> Image {
 }
 
 impl Accounts {
-    /// Crea el controlador, lo registra para [`post`] y pide la lista.
+    /// Creates the controller, registers it for [`post`] and requests the list.
     pub fn new(
         ui: &MainWindow,
         shell: Rc<Controller>,
@@ -240,9 +239,9 @@ impl Accounts {
         me
     }
 
-    /// Abre el diálogo de alta offline, limpio.
+    /// Opens the offline sign-up dialog, clean.
     fn open_credentials(&self) {
-        // Diálogo nuevo: lo que llegue de envíos anteriores ya no es suyo.
+        // New dialog: whatever arrives from earlier submissions is no longer its own.
         self.credentials_attempt
             .set(self.credentials_attempt.get() + 1);
         let Some(ui) = self.ui.upgrade() else { return };
@@ -266,14 +265,14 @@ impl Accounts {
             .toast(&fill(&i18n::text(&self.lang(), key), arg), false);
     }
 
-    /// Llama a `f` con la cuenta activa y su cara cada vez que cambian.
+    /// Calls `f` with the active account and its face every time they change.
     pub fn on_active(&self, f: impl Fn(Option<&Account>, AccountChip) + 'static) {
         let list = self.list.borrow();
         f(active(&list), self.chip(active(&list)));
         self.listeners.borrow_mut().push(Box::new(f));
     }
 
-    /// Vuelve a leer la lista (tras cambiar la skin, eventos del núcleo…).
+    /// Reads the list again (after changing the skin, core events...).
     pub fn reload(&self) {
         self.actions.load();
     }
@@ -286,7 +285,7 @@ impl Accounts {
         self.login.borrow().clone()
     }
 
-    /// Cara de la cuenta: la de su skin si ya está, si no la generada.
+    /// Face of the account: the one from its skin if it is ready, otherwise the generated one.
     pub fn face(&self, a: &Account) -> slint::Image {
         a.skin_url
             .as_ref()
@@ -305,7 +304,7 @@ impl Accounts {
         }
     }
 
-    /// Lista del núcleo (o el error al leerla: sin cuentas, como Flutter).
+    /// List from the core (or the error from reading it: no accounts, like Flutter).
     pub fn set_accounts(&self, list: Result<Vec<Account>, Failure>) {
         let list = list.unwrap_or_else(|f| {
             tracing::warn!(detail = %f.detail, "no se pudieron leer las cuentas");
@@ -348,8 +347,8 @@ impl Accounts {
         let st = ui.global::<AccountsState>();
         st.set_loading(!self.loaded.get());
         let chip = self.chip(act);
-        // Raíl e Inicio: la cara generada pintada a su tamaño (Controller),
-        // o la de la skin cuando ya está.
+        // Rail and Home: the generated face painted at its size (Controller),
+        // or the skin's face once it is ready.
         self.shell.set_account(act.map(|a| a.name.as_str()));
         self.shell
             .set_account_kind(act.is_some_and(|a| a.microsoft));
@@ -388,8 +387,8 @@ impl Accounts {
         }
     }
 
-    /// Nuevo envío del diálogo de alta: los resultados de envíos anteriores ya
-    /// no lo tocan.
+    /// New submission of the sign-up dialog: the results of earlier submissions no
+    /// longer touch it.
     fn submit_credentials(&self) -> u64 {
         let attempt = self.credentials_attempt.get() + 1;
         self.credentials_attempt.set(attempt);
@@ -399,7 +398,7 @@ impl Accounts {
         attempt
     }
 
-    /// Intento vigente del diálogo de alta (tests).
+    /// Current attempt of the sign-up dialog (tests).
     pub fn credentials_attempt(&self) -> u64 {
         self.credentials_attempt.get()
     }
@@ -408,8 +407,8 @@ impl Accounts {
     pub fn offline_added(&self, attempt: u64, r: Result<String, Failure>) {
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<AccountsState>();
-        // Es de un envío anterior o el diálogo ya se cerró: como Flutter, sin
-        // aviso; si se guardó, solo se refresca la lista.
+        // It is from an earlier submission or the dialog is already closed: like Flutter, no
+        // notice; if it was saved, only the list is refreshed.
         if attempt != self.credentials_attempt.get() || !st.get_offline_open() {
             if r.is_ok() {
                 self.actions.load();
@@ -477,8 +476,8 @@ impl Accounts {
     fn on_tick(&self) {
         let left = self.login.borrow().left((self.now_ms)());
         if left == 0 && matches!(*self.login.borrow(), Login::Code { .. }) {
-            // Como Flutter: se muestra caducado, pero no se aborta (si
-            // Microsoft ya aceptó, el núcleo puede estar terminando con Xbox).
+            // Like Flutter: it is shown as expired, but not aborted (if Microsoft already
+            // accepted, the core may be finishing with Xbox).
             self.tick.stop();
             *self.login.borrow_mut() = Login::Expired;
         }
@@ -539,7 +538,7 @@ impl Accounts {
     }
 }
 
-/// Pone `arg` en el único `{nombre}` de un texto del ARB.
+/// Puts `arg` in the single `{nombre}` of an ARB text.
 pub fn fill(template: &str, arg: &str) -> String {
     match (template.find('{'), template.find('}')) {
         (Some(a), Some(b)) if a < b => format!("{}{arg}{}", &template[..a], &template[b + 1..]),
@@ -547,7 +546,7 @@ pub fn fill(template: &str, arg: &str) -> String {
     }
 }
 
-/// Cara 8 × 8 de una textura de skin en PNG (`None` si no es una skin).
+/// 8 × 8 face of a skin texture as PNG (`None` if it is not a skin).
 pub fn face_from_png(bytes: &[u8]) -> Option<Vec<u8>> {
     skin::SkinTexture::decode(bytes).map(|t| skin::face_rgba(&t))
 }

@@ -1,22 +1,19 @@
-//! Propiedades de las cuentas contra el núcleo real (carpeta temporal, sin
-//! red y con secretos en memoria): sea cual sea el `accounts.json` de partida
-//! (cuentas de Microsoft, offline y de Shard en cualquier orden, con la
-//! activa vacía, inexistente o de Shard) y la secuencia de altas, cambios de
-//! cuenta activa y bajas,
+//! Properties of the accounts against the real core (temporary folder, no network and with
+//! secrets in memory): whatever the starting `accounts.json` (Microsoft, offline and Shard
+//! accounts in any order, with the active one empty, nonexistent or a Shard one) and the
+//! sequence of sign-ups, active account changes and removals,
 //!
-//! - el archivo no pierde ni inventa cuentas: es la lista de partida con lo
-//!   que se añadió y sin lo que se quitó, en el mismo orden;
-//! - la cuenta que la UI marca como activa es justo la que usa el
-//!   lanzamiento sin cuenta pedida, y si la UI no marca ninguna el
-//!   lanzamiento falla con «cuenta no encontrada»;
-//! - buscar una cuenta por su id da esa cuenta, aunque el nombre de otra
-//!   (los de Shard los pone el servidor, sin tope de 3 a 16) sea ese id.
+//! - the file neither loses nor invents accounts: it is the starting list with what was
+//!   added and without what was removed, in the same order;
+//! - the account the UI marks as active is exactly the one the launch uses when no account
+//!   is requested, and if the UI marks none the launch fails with "account not found";
+//! - looking up an account by its id gives that account, even if another one's name (Shard
+//!   names are set by the server, with no 3 to 16 limit) is that id.
 //!
-//! Límites de lo probado: ids de 32 hex (también en mayúsculas o con guiones,
-//! como los que se escriben a mano) y de `shard` + 64 hex, un solo
-//! proceso (el candado del archivo es del proceso) y sin red; el oráculo es
-//! el tipo `AccountsFile`, así que no ve lo que ese tipo descarta (otro
-//! `schema` o campos desconocidos del archivo).
+//! Limits of what is tested: ids of 32 hex (also uppercase or with dashes, like those typed
+//! by hand) and of `shard` + 64 hex, a single process (the file lock is per process) and no
+//! network; the oracle is the `AccountsFile` type, so it does not see what that type
+//! discards (another `schema` or unknown fields in the file).
 
 use std::sync::Arc;
 
@@ -36,13 +33,13 @@ fn config(cases: u32) -> Config {
     }
 }
 
-/// Nombres de la reserva: se repiten entre cuentas y solo cambian de
-/// mayúsculas, que es lo que más se parece a un choque de nombres.
+/// Names from the pool: they repeat across accounts and only differ in case, which is what
+/// most resembles a name clash.
 const NOMBRES: [&str; 5] = ["Steve", "steve", "Alex_01", "Notch", "abc"];
 
-/// Una cuenta de partida y, si es de Shard, a qué nombre arbitrario se
-/// renombra: `Some(Ok(texto))` un texto cualquiera y `Some(Err(i))` el id de
-/// otra cuenta de la lista (en mayúsculas si el bool es cierto).
+/// A starting account and, if it is a Shard one, to which arbitrary name it is renamed:
+/// `Some(Ok(texto))` any text and `Some(Err(i))` the id of another account in the list
+/// (uppercase if the bool is true).
 type Renombre = Option<Result<String, (usize, bool)>>;
 
 fn cuenta_sembrada() -> impl Strategy<Value = (Account, Renombre)> {
@@ -56,7 +53,7 @@ fn cuenta_sembrada() -> impl Strategy<Value = (Account, Renombre)> {
         1 => "[ -~]{1,40}".prop_map(|t| Some(Ok(t))),
         2 => (0usize..8, any::<bool>()).prop_map(|(i, mayus)| Some(Err((i, mayus)))),
     ];
-    // Los ids de Microsoft escritos a mano pueden venir en mayúsculas o con guiones.
+    // Microsoft ids typed by hand may come in uppercase or with dashes.
     let forma = prop_oneof![4 => Just(0u8), 1 => Just(1u8), 1 => Just(2u8)];
     (
         kind,
@@ -101,7 +98,7 @@ fn cuenta_sembrada() -> impl Strategy<Value = (Account, Renombre)> {
         })
 }
 
-/// Aplica los renombres de Shard sobre la lista ya sin ids repetidos.
+/// Applies the Shard renames over the list already without repeated ids.
 fn renombra(semilla: Vec<(Account, Renombre)>) -> Vec<Account> {
     let ids: Vec<String> = semilla.iter().map(|(a, _)| a.id.clone()).collect();
     semilla
@@ -120,8 +117,8 @@ fn renombra(semilla: Vec<(Account, Renombre)>) -> Vec<Account> {
         .collect()
 }
 
-/// Qué le pasa a las cuentas. Los índices se toman módulo la lista; uno
-/// pasado de largo apunta a un id que no existe.
+/// What happens to the accounts. Indices are taken modulo the list; one that goes past the
+/// end points to an id that does not exist.
 #[derive(Clone, Debug)]
 enum Op {
     AnadirOffline(&'static str),
@@ -137,7 +134,7 @@ fn op() -> impl Strategy<Value = Op> {
     ]
 }
 
-/// Lo que la UI y el lanzamiento dicen de la cuenta activa.
+/// What the UI and the launch say about the active account.
 fn comprueba_activa(rt: &tokio::runtime::Runtime, core: &Core) -> Result<(), TestCaseError> {
     let file = rt.block_on(core.accounts()).unwrap();
     let vista: Vec<accounts::Account> = file
@@ -154,7 +151,7 @@ fn comprueba_activa(rt: &tokio::runtime::Runtime, core: &Core) -> Result<(), Tes
         (None, Err(lcore::Error::AccountNotFound(_))) => {}
         (ui, l) => prop_assert!(false, "UI {:?} y lanzamiento {:?}", ui, l.map(|a| a.id)),
     }
-    // Buscar por id exacto da siempre esa cuenta, sea cual sea el nombre de las demás.
+    // Looking up by exact id always gives that account, whatever the others' names are.
     for a in &file.accounts {
         let hallada = rt.block_on(core.find_account(&a.id));
         prop_assert_eq!(
@@ -188,7 +185,7 @@ fn la_cuenta_activa_de_la_ui_es_la_del_lanzamiento_y_el_archivo_no_pierde_cuenta
 
     let inicio = (
         prop::collection::vec(cuenta_sembrada(), 0..6),
-        // Sin activa, una de la lista (por posición) o un id que no existe.
+        // No active one, one from the list (by position) or an id that does not exist.
         prop_oneof![Just(None), (0usize..8).prop_map(Some)],
         any::<bool>(),
         prop::collection::vec(op(), 0..10),
@@ -196,7 +193,7 @@ fn la_cuenta_activa_de_la_ui_es_la_del_lanzamiento_y_el_archivo_no_pierde_cuenta
     let mut runner = TestRunner::new(config(48));
     runner
         .run(&inicio, |(mut semilla, activa, activa_fantasma, ops)| {
-            // Ids únicos: el archivo real nunca repite uno.
+            // Unique ids: the real file never repeats one.
             let mut vistos = std::collections::HashSet::new();
             semilla.retain(|(a, _)| vistos.insert(a.id.clone()));
             let semilla = renombra(semilla);

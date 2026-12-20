@@ -1,15 +1,15 @@
-//! Propiedades de lo que la UI sabe del núcleo (sin ventana, sin núcleo):
+//! Properties of what the UI knows about the core (no window, no core):
 //!
-//! - tras `Launches::resync` con las partidas que el núcleo da por vivas,
-//!   cada una está «Iniciando» o «En juego», y ninguna instancia sigue en esas
-//!   fases por una partida que ya no está; lo que no depende de una partida
-//!   (preparando, descargando, error) no se toca y repetirlo no cambia nada;
-//! - la lista de instancias que muestra la UI es la de la lectura que
-//!   arrancó más tarde, lleguen las respuestas en el orden que lleguen.
+//! - after `Launches::resync` with the sessions the core considers alive, each one is
+//!   "Iniciando" or "En juego", and no instance stays in those phases because of a session
+//!   that is no longer there; what does not depend on a session (preparing, downloading,
+//!   error) is not touched and repeating it changes nothing;
+//! - the instance list the UI shows is that of the read that started last, whatever order
+//!   the responses arrive in.
 //!
-//! Límites: una partida por instancia y ids de partida distintos entre
-//! instancias (como el núcleo); las lecturas de la lista son instantáneas ya
-//! hechas (la carrera con el disco no se simula).
+//! Limits: one session per instance and different session ids across instances (like the
+//! core); the list reads are snapshots already taken (the race with the disk is not
+//! simulated).
 
 use lcore::events::{Event, LogStream, ProgressUnit};
 use proptest::prelude::*;
@@ -28,12 +28,12 @@ fn config(cases: u32) -> Config {
 
 const IDS: [&str; 3] = ["a", "b", "c"];
 
-/// Partida `k` de la instancia `i`: los ids no se repiten entre instancias.
+/// Session `k` of instance `i`: ids are not repeated across instances.
 fn game(i: usize, k: u64) -> u64 {
     i as u64 * 10 + k
 }
 
-/// Lo que pudo pasar en la UI antes de perder eventos.
+/// What could happen in the UI before losing events.
 #[derive(Debug, Clone)]
 enum Op {
     Begin(usize),
@@ -151,7 +151,7 @@ fn en_partida(p: Phase) -> bool {
 
 #[test]
 fn tras_el_resync_las_fases_coinciden_con_las_partidas_vivas() {
-    // Por instancia: la partida viva (una de 1 a 3) o ninguna.
+    // Per instance: the live session (one from 1 to 3) or none.
     let strategy = (
         prop::collection::vec(op(), 0..30),
         prop::collection::vec(prop::option::of(1..=3u64), IDS.len()),
@@ -183,7 +183,8 @@ fn tras_el_resync_las_fases_coinciden_con_las_partidas_vivas() {
                         prop_assert_eq!(s.game_id, Some(game(i, k)));
                     }
                     None => {
-                        // Sin partida viva no queda «Iniciando», ni «En juego» por una partida.
+                        // With no live session there is no "Iniciando", nor "En juego" because of a
+                        // session.
                         prop_assert!(
                             !(en_partida(s.phase) && s.game_id.is_some()),
                             "{} sigue en {:?} por la partida {:?}, que ya no está",
@@ -191,13 +192,14 @@ fn tras_el_resync_las_fases_coinciden_con_las_partidas_vivas() {
                             s.phase,
                             s.game_id
                         );
-                        // Lo que no depende de una partida no se toca.
+                        // What does not depend on a session is not touched.
                         if !en_partida(antes[i].phase) {
                             prop_assert_eq!(&s, &antes[i]);
                         }
                     }
                 }
-                // Si dejó de estar «Iniciando», su temporizador se cancela; si empezó, se arranca.
+                // If it stopped being "Iniciando", its timer is cancelled; if it started, it is
+                // started.
                 let ahora = s.phase == Phase::Starting;
                 let antes_starting = antes[i].phase == Phase::Starting;
                 if antes_starting && !ahora {
@@ -213,7 +215,7 @@ fn tras_el_resync_las_fases_coinciden_con_las_partidas_vivas() {
                     );
                 }
             }
-            // Repetirlo no cambia nada.
+            // Repeating it changes nothing.
             let tras: Vec<_> = IDS.iter().map(|id| l.state(id)).collect();
             prop_assert!(l.resync(&live).is_empty());
             prop_assert_eq!(tras, IDS.iter().map(|id| l.state(id)).collect::<Vec<_>>());
@@ -236,7 +238,7 @@ fn rec(id: &str) -> Record {
     }
 }
 
-/// Lo que respondió una lectura: la lista (ids) o un fallo.
+/// What a read answered: the list (ids) or a failure.
 type Lectura = Result<Vec<usize>, String>;
 
 fn ids_de(m: &Model) -> Vec<String> {
@@ -251,7 +253,7 @@ fn la_lista_es_la_de_la_lectura_iniciada_mas_tarde() {
         4 => prop::collection::btree_set(0..5usize, 0..5).prop_map(|s| Ok(s.into_iter().collect::<Vec<_>>())),
         1 => "[a-z]{1,5}".prop_map(Err),
     ];
-    // Lecturas en orden de arranque y el orden en que llegan sus respuestas.
+    // Reads in start order and the order in which their responses arrive.
     let strategy = prop::collection::vec(lectura, 1..7).prop_flat_map(|l| {
         let n = l.len();
         (Just(l), Just((0..n).collect::<Vec<_>>()).prop_shuffle())
@@ -276,7 +278,7 @@ fn la_lista_es_la_de_la_lectura_iniciada_mas_tarde() {
                         }
                     }
                     mas_reciente = Some(mas_reciente.map_or(k, |p| p.max(k)));
-                    // Tras cada respuesta, la UI muestra la lectura más tardía de las llegadas.
+                    // After each response, the UI shows the latest read among those that arrived.
                     match &lecturas[mas_reciente.unwrap()] {
                         Ok(ids) => {
                             let mut esperada: Vec<String> =

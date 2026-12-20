@@ -1,25 +1,24 @@
-//! Pestaña Contenido de una instancia con 50 y 300 mods: lo que corre al
-//! abrirla (iconos y búsqueda de versiones nuevas, que la interfaz lanza a la
-//! vez) contra Modrinth simulado (wiremock), sin red. Un tercio de los jars no
-//! está en `content.json` (se reconocen por SHA-1) y el resto sí (Modrinth).
-//! `primera` = núcleo recién abierto, sin caché de iconos ni de SHA-1;
-//! `reapertura` = el mismo núcleo con todo ya consultado una vez.
-//! `iconos_en_abrir_primera` mide solo lo que tardan los iconos cuando se abre
-//! la pestaña (con `check_updates` corriendo a la vez). `lista` mide solo
-//! `Content::list` (el escaneo del disco). `abrir_primera_hashes` es la primera
-//! apertura de una sesión nueva (núcleo nuevo, sin caché de iconos) con los
-//! mismos jars y la caché de SHA-1 que dejó una sesión anterior en disco, si el
-//! núcleo la guarda. Las variantes `_frio` sacan antes los jars de la caché de
-//! páginas del sistema (solo Unix; no hace falta ser root, pero sí que los jars
-//! estén ya escritos a disco).
+//! Content tab of an instance with 50 and 300 mods: what runs when it is opened (icons and
+//! search for new versions, which the interface launches at the same time) against a
+//! mocked Modrinth (wiremock), no network. A third of the jars are not in `content.json`
+//! (they are recognized by SHA-1) and the rest are (Modrinth).
+//! `primera` = freshly opened core, with no icon cache and no SHA-1 cache;
+//! `reapertura` = the same core with everything already queried once.
+//! `iconos_en_abrir_primera` measures only how long the icons take when the tab is opened
+//! (with `check_updates` running at the same time). `lista` measures only
+//! `Content::list` (the disk scan). `abrir_primera_hashes` is the first open of a new
+//! session (new core, no icon cache) with the same jars and the SHA-1 cache that a
+//! previous session left on disk, if the core saves it. The `_frio` variants first drop
+//! the jars from the system page cache (Unix only; you do not need to be root, but the
+//! jars must already be written to disk).
 //!
-//! El grupo `contenido_instalado_red` repite `iconos_en_abrir_primera` y
-//! `abrir_primera` con 300 mods contra un Modrinth simulado que tarda
-//! `RETARDO` por petición y responde con proyectos y versiones de verdad
-//! (como la red real): ahí se ve si las peticiones van en serie o en paralelo.
+//! The `contenido_instalado_red` group repeats `iconos_en_abrir_primera` and
+//! `abrir_primera` with 300 mods against a mocked Modrinth that takes `RETARDO` per
+//! request and answers with real projects and versions (like the real network): this shows
+//! whether the requests go in series or in parallel.
 //!
-//! Los jars (de 0,25 a 2,75 MB) se escriben en `$SHARD_BENCH_DIR` si existe
-//! (en `/tmp` pueden no caber) o en el directorio temporal.
+//! The jars (from 0.25 to 2.75 MB) are written to `$SHARD_BENCH_DIR` if it exists (they
+//! may not fit in `/tmp`) or to the temporary directory.
 
 mod comun;
 
@@ -32,10 +31,10 @@ use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-/// Latencia fija por petición del grupo `contenido_instalado_red`.
+/// Fixed latency per request of the `contenido_instalado_red` group.
 const RETARDO: Duration = Duration::from_millis(50);
 
-/// Contenido reproducible y distinto en cada jar (xorshift con semilla `i`).
+/// Reproducible content, different in each jar (xorshift seeded with `i`).
 fn jar(i: usize) -> Vec<u8> {
     let largo = 256 * 1024 + (i * 977_311) % (2_560 * 1024);
     let mut x = 0x9E37_79B9_7F4A_7C15u64 ^ (i as u64 + 1).wrapping_mul(0xD6E8_FEB8_6659_FD93);
@@ -50,7 +49,7 @@ fn jar(i: usize) -> Vec<u8> {
     datos
 }
 
-/// Escribe `n` mods en la instancia: dos de cada tres con entrada de Modrinth.
+/// Writes `n` mods to the instance: two out of three with a Modrinth entry.
 fn crear_mods(core: &lcore::Core, id: &str, n: usize) {
     let dir = core.instance_game_dir(id).unwrap().join("mods");
     std::fs::create_dir_all(&dir).unwrap();
@@ -78,21 +77,21 @@ fn crear_mods(core: &lcore::Core, id: &str, n: usize) {
     std::fs::write(ruta, serde_json::to_vec(&index).unwrap()).unwrap();
 }
 
-/// Saca de la caché de páginas los jars de las instancias (lo que queda de
-/// leerlos en frío tras arrancar la máquina). Solo Unix.
+/// Drops the instances' jars from the page cache (what is left of reading them cold after
+/// booting the machine). Unix only.
 #[cfg(unix)]
 fn enfriar(mods: &Path) {
     use std::os::fd::AsRawFd;
     for e in std::fs::read_dir(mods).unwrap() {
         let f = std::fs::File::open(e.unwrap().path()).unwrap();
         f.sync_all().unwrap();
-        // SAFETY: descriptor válido y abierto mientras dura la llamada.
+        // SAFETY: valid descriptor, open for the duration of the call.
         unsafe { libc::posix_fadvise(f.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
     }
 }
 
-/// La caché de SHA-1 se escribe en segundo plano: se espera a que aparezca y a
-/// que termine (con un núcleo que no la guarda no aparece nunca: tope de 3 s).
+/// The SHA-1 cache is written in the background: we wait for it to appear and to finish
+/// (with a core that does not save it, it never appears: cap of 3 s).
 fn esperar_hashes(archivo: &Path) {
     for _ in 0..300 {
         if archivo.is_file() {
@@ -114,7 +113,7 @@ fn raiz() -> tempfile::TempDir {
 }
 
 async fn contenido(dir: &Path, uri: &str) -> Content {
-    // En línea (hacia el servidor local): fuera de línea no pediría nada.
+    // Online (towards the local server): offline it would not request anything.
     let core = comun::core_en(dir, false).await;
     Content::new(
         core,
@@ -125,14 +124,14 @@ async fn contenido(dir: &Path, uri: &str) -> Content {
     )
 }
 
-/// Lo que hace la interfaz al abrir la pestaña: las dos a la vez.
+/// What the interface does when opening the tab: both at the same time.
 async fn abrir(c: &Content, id: &str) -> (usize, usize) {
     let (iconos, nuevas) = tokio::join!(c.icons(id), c.check_updates(id));
     (iconos.unwrap().len(), nuevas.unwrap().len())
 }
 
-/// Lo mismo, midiendo cuánto tarda `icons` dentro de la apertura (lo que la
-/// interfaz espera para pintar los iconos mientras corre también `check_updates`).
+/// The same, measuring how long `icons` takes inside the open (what the interface waits
+/// for to paint the icons while `check_updates` also runs).
 async fn abrir_midiendo_iconos(c: &Content, id: &str) -> Duration {
     let inicio = Instant::now();
     let iconos = async {
@@ -148,7 +147,7 @@ fn contenido_instalado(c: &mut Criterion) {
     let rt = comun::runtime();
     let server = rt.block_on(async {
         let server = MockServer::start().await;
-        // Modrinth no conoce ningún SHA-1: sin iconos ni versiones nuevas.
+        // Modrinth does not know any SHA-1: no icons and no new versions.
         for ruta in ["/version_files", "/version_files/update"] {
             Mock::given(method("POST"))
                 .and(path(ruta))
@@ -176,19 +175,19 @@ fn contenido_instalado(c: &mut Criterion) {
         let cache_hashes: PathBuf = dir.path().join("cache").join("content-hashes.json");
         #[cfg(not(unix))]
         let _ = &mods;
-        // Un jar tocado hace menos de 2 s no se recuerda (margen de la caché de
-        // SHA-1): se deja pasar antes de medir nada.
+        // A jar touched less than 2 s ago is not remembered (margin of the SHA-1 cache): we let
+        // that time pass before measuring anything.
         std::thread::sleep(Duration::from_millis(2_500));
 
         let mut group = c.benchmark_group("contenido_instalado");
         group.sample_size(10);
-        // Núcleo nuevo y sin caché de iconos: se prepara fuera de la medición.
+        // New core with no icon cache: it is prepared outside the measurement.
         let nuevo = || {
             let _ = std::fs::remove_file(&cache_iconos);
             rt.block_on(contenido(dir.path(), &server.uri()))
         };
-        // Además sin caché de SHA-1 en disco. La anterior iteración puede estar
-        // terminando de escribirla en segundo plano: se espera y se borra.
+        // Also with no SHA-1 cache on disk. The previous iteration may still be writing it in the
+        // background: we wait and delete it.
         let nuevo_sin_hashes = || {
             std::thread::sleep(Duration::from_millis(100));
             let _ = std::fs::remove_file(&cache_hashes);
@@ -215,7 +214,7 @@ fn contenido_instalado(c: &mut Criterion) {
                 BatchSize::PerIteration,
             );
         });
-        // Lo que tarda `icons` dentro de `abrir_primera` (solo cuenta ese tiempo).
+        // How long `icons` takes inside `abrir_primera` (only that time counts).
         group.bench_function(BenchmarkId::new("iconos_en_abrir_primera", n), |b| {
             b.iter_custom(|veces| {
                 (0..veces)
@@ -227,12 +226,12 @@ fn contenido_instalado(c: &mut Criterion) {
             });
         });
 
-        // Reapertura: ya se abrió una vez (caché de iconos escrita).
+        // Reopen: it was already opened once (icon cache written).
         let _ = std::fs::remove_file(&cache_iconos);
         rt.block_on(abrir(&abierto, &id));
         assert!(cache_iconos.is_file(), "la primera apertura deja la caché");
-        // Sesión nueva con la caché de SHA-1 que dejó la anterior en disco (se
-        // escribe en segundo plano: se espera a que aparezca).
+        // New session with the SHA-1 cache that the previous one left on disk (it is written in
+        // the background: we wait for it to appear).
         esperar_hashes(&cache_hashes);
         group.bench_function(BenchmarkId::new("abrir_primera_hashes", n), |b| {
             b.iter_batched(
@@ -254,7 +253,7 @@ fn contenido_instalado(c: &mut Criterion) {
                     BatchSize::PerIteration,
                 );
             });
-            // `nuevo_sin_hashes` borró la caché de SHA-1: se deja otra vez.
+            // `nuevo_sin_hashes` deleted the SHA-1 cache: it is left in place again.
             rt.block_on(abrir(&nuevo(), &id));
             esperar_hashes(&cache_hashes);
             group.bench_function(BenchmarkId::new("abrir_primera_hashes_frio", n), |b| {
@@ -278,8 +277,8 @@ fn contenido_instalado(c: &mut Criterion) {
         group.bench_function(BenchmarkId::new("abrir_reapertura", n), |b| {
             b.iter(|| rt.block_on(abrir(&abierto, &id)));
         });
-        // Solo la lista (el escaneo de `mods/`): lo que repiten iconos, versiones
-        // nuevas y la propia pestaña al abrirla.
+        // Only the list (the scan of `mods/`): what icons, new versions and the tab itself repeat
+        // when opening.
         group.bench_function(BenchmarkId::new("lista", n), |b| {
             b.iter(|| rt.block_on(abierto.list(&id)).unwrap());
         });
@@ -287,9 +286,9 @@ fn contenido_instalado(c: &mut Criterion) {
     }
 }
 
-/// Modrinth con latencia fija que sí conoce los proyectos: `GET /projects`
-/// devuelve un proyecto con icono por id, `POST /version_files` una versión (de
-/// un proyecto distinto por SHA-1) y `POST /version_files/update` otra más nueva.
+/// Modrinth with fixed latency that does know the projects: `GET /projects` returns one
+/// project with an icon per id, `POST /version_files` one version (of a different project
+/// per SHA-1) and `POST /version_files/update` a newer one.
 async fn modrinth_con_latencia() -> MockServer {
     fn hashes(req: &Request) -> Vec<String> {
         let cuerpo: Value = req.body_json().unwrap();
@@ -384,8 +383,8 @@ fn contenido_instalado_red(c: &mut Criterion) {
         ids[0].clone()
     });
     let cache_iconos: PathBuf = dir.path().join("cache").join("content-icons.json");
-    // Núcleo nuevo, sin caché de iconos ni de peticiones: lo que ve quien abre
-    // la pestaña por primera vez.
+    // New core, with no icon cache and no request cache: what the person opening the tab for
+    // the first time sees.
     let nuevo = || {
         let _ = std::fs::remove_file(&cache_iconos);
         let _ = std::fs::remove_dir_all(dir.path().join("cache").join("http"));

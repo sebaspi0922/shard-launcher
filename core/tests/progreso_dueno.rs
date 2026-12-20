@@ -1,6 +1,6 @@
-//! Dos lanzamientos a la vez: cada `Progress` de la preparación dice de qué
-//! instancia es la tarea (`owner`), para que una interfaz no tenga que
-//! adivinarlo por el orden en que llegan.
+//! Two launches at once: each `Progress` of the preparation says which instance the
+//! task belongs to (`owner`), so that an interface does not have to guess it from the
+//! order in which they arrive.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -37,7 +37,7 @@ async fn dos_lanzamientos_a_la_vez_llevan_cada_uno_su_dueno() {
     })
     .await
     .unwrap();
-    // Una versión con todo ya en disco: sin red, pero con progreso igualmente.
+    // A version with everything already on disk: no network, but with progress anyway.
     let paths = core.paths();
     let hash = sha1_hex(SONIDO);
     write(
@@ -102,7 +102,7 @@ async fn dos_lanzamientos_a_la_vez_llevan_cada_uno_su_dueno() {
     a.unwrap();
     b.unwrap();
 
-    // Tarea → dueño: cada tarea con progreso lo lleva y no cambia de dueño.
+    // Task -> owner: each task with progress carries it and does not change owner.
     let mut duenos: BTreeMap<u64, Option<String>> = BTreeMap::new();
     while let Ok(ev) = rx.try_recv() {
         if let Event::Progress { task_id, owner, .. } = ev {

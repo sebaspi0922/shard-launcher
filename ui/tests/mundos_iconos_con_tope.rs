@@ -1,9 +1,8 @@
-//! Los iconos de los mundos que guarda la UI son solo los de la lista de la
-//! instancia abierta: al cambiar de instancia o al quitar un mundo se sueltan,
-//! y cada uno ocupa como mucho `ICON_SIDE`² píxeles.
+//! The world icons the UI keeps are only those in the open instance's list: when switching
+//! instance or removing a world they are released, and each one takes at most `ICON_SIDE`²
+//! pixels.
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: Slint's test backend starts once per process.
 
 use std::path::{Path, PathBuf};
 
@@ -23,10 +22,10 @@ impl Actions for NoActions {
 
 const ID: &str = "survival-amigos";
 const MUNDOS: usize = 4;
-/// Lo que ocupa un icono ya reducido.
+/// What an already reduced icon takes up.
 const ICONO: usize = (ICON_SIDE * ICON_SIDE * 4) as usize;
 
-/// Mundo de la fixture con el icono en `icon`.
+/// World from the fixture with the icon in `icon`.
 fn mundo(i: usize, icon: PathBuf) -> WorldInfo {
     let mut w = fixtures::worlds::sample_worlds().remove(0);
     w.folder = format!("mundo{i}");
@@ -37,7 +36,7 @@ fn mundo(i: usize, icon: PathBuf) -> WorldInfo {
 
 fn escribe_icono(dir: &Path, i: usize) -> PathBuf {
     let ruta = dir.join(format!("mundo{i}.png"));
-    // Más grande que ICON_SIDE: al guardarlo se reduce.
+    // Larger than ICON_SIDE: it is reduced when stored.
     image::RgbaImage::from_pixel(256, 256, image::Rgba([40 + i as u8, 90, 140, 255]))
         .save(&ruta)
         .unwrap();
@@ -86,11 +85,11 @@ fn los_iconos_de_mundos_se_sueltan_al_quitarlos_y_al_cambiar_de_instancia() {
     worlds.deleted(ID, "mundo0", "Mundo 0", Ok(()));
     assert_eq!(worlds.icons_bytes(), (MUNDOS - 1) * ICONO);
 
-    // Una lista nueva sin dos de ellos también.
+    // A new list without two of them too.
     worlds.listed(ID, Ok(lista[2..].to_vec()));
     assert_eq!(worlds.icons_bytes(), (MUNDOS - 2) * ICONO);
 
-    // Otra instancia: no se arrastra nada de la anterior.
+    // Another instance: nothing is carried over from the previous one.
     detail.open("vanilla-puro", Some(InstanceTab::Worlds));
     assert_eq!(
         worlds.icons_bytes(),

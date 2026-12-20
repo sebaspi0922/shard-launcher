@@ -1,7 +1,6 @@
-//! Doctor: diagnóstico de instancias que no arrancan o se cierran solas.
-//! `analyze` es
-//! una función pura sobre texto (se prueba sin disco); `Core::diagnose` reúne
-//! los datos y `Core::apply_fix` (en `fixes`) aplica los arreglos.
+//! Doctor: diagnosis of instances that do not start or close by themselves.
+//! `analyze` is a pure function over text (tested without disk); `Core::diagnose`
+//! gathers the data and `Core::apply_fix` (in `fixes`) applies the fixes.
 
 pub(crate) mod autofix;
 pub mod bisect;
@@ -33,9 +32,9 @@ use crate::instance::LoaderKind;
 use crate::launcher::Core;
 use crate::{Error, Result};
 
-/// Cuánto se lee del final de `latest.log`.
+/// How much is read from the end of `latest.log`.
 const LOG_TAIL_BYTES: u64 = 400 * 1024;
-/// Máximo que se lee de un crash report o de un `hs_err`.
+/// Maximum read from a crash report or an `hs_err`.
 const REPORT_MAX_BYTES: u64 = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,7 +55,7 @@ pub enum Category {
     Unknown,
 }
 
-/// El orden de las variantes es el de presentación (lo más grave primero).
+/// The order of the variants is the presentation order (most serious first).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
@@ -77,9 +76,9 @@ impl Severity {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Diagnosis {
-    /// Identificador único dentro del informe (para `--fix`).
+    /// Unique identifier within the report (for `--fix`).
     pub id: String,
-    /// Tipo de firma; estable, la UI lo usa para traducir.
+    /// Type of signature; stable, the UI uses it to translate.
     pub kind: String,
     pub category: Category,
     pub severity: Severity,
@@ -90,7 +89,7 @@ pub struct Diagnosis {
     pub culprit: Option<String>,
     pub params: BTreeMap<String, String>,
     pub fix: Option<FixAction>,
-    /// La línea del crash report o del log que lo prueba.
+    /// The line from the crash report or the log that proves it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence: Option<Evidence>,
 }
@@ -142,7 +141,7 @@ pub struct ModFile {
     pub enabled: bool,
 }
 
-/// Todo lo que `analyze` necesita; no toca el disco.
+/// Everything `analyze` needs; it does not touch the disk.
 #[derive(Debug, Clone)]
 pub struct DoctorInput {
     pub crash_text: Option<String>,
@@ -153,14 +152,14 @@ pub struct DoctorInput {
     /// Memoria efectiva de la instancia.
     pub memory_mb: u32,
     pub total_memory_mb: Option<u64>,
-    /// Argumentos JVM efectivos (los de la instancia o los globales).
+    /// Effective JVM arguments (the instance's or the global ones).
     pub jvm_args: Vec<String>,
     pub required_java: Option<u32>,
-    /// Metadatos leídos de los jars (`None` si no se leyeron).
+    /// Metadata read from the jars (`None` if they were not read).
     pub jars: Option<Vec<JarMeta>>,
     pub mc: Option<String>,
     pub loader_version: Option<String>,
-    /// Archivos que Modrinth o CurseForge conocen (según la caché).
+    /// Files that Modrinth or CurseForge know (according to the cache).
     pub identified: Vec<String>,
     /// Archivos de `resourcepacks/` y `shaderpacks/`.
     pub resource_packs: Vec<String>,
@@ -194,21 +193,21 @@ impl Default for DoctorInput {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DoctorReport {
-    /// Sin problemas graves ni avisos (los `info` no cuentan).
+    /// No serious problems or warnings (the `info` ones do not count).
     pub healthy: bool,
     pub diagnoses: Vec<Diagnosis>,
     pub crash_excerpt: Option<String>,
     pub crash_report_path: Option<PathBuf>,
 }
 
-/// Analiza los datos reunidos. Resultado ordenado por gravedad y confianza.
+/// Analyzes the gathered data. Result sorted by severity and confidence.
 pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
     let ctx = signatures::Ctx::new(input);
     let mut found = signatures::run_text(&ctx);
     rules::mod_compiled_for_newer_java(input, &mut found);
     rules::opengl_hint(input, &mut found);
     if ctx.crashed && !found.iter().any(|d| d.severity == Severity::Critical) {
-        // Sin causa clara: ¿el error señala a un mod concreto?
+        // No clear cause: does the error point to a specific mod?
         if let Some(d) =
             rules::missing_class_of_installed_mod(input).or_else(|| rules::mod_code_crash(input))
         {
@@ -227,7 +226,7 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
             loader: input.loader,
             loader_version: input.loader_version.as_deref(),
         };
-        // Lo que ya explica el log no se repite.
+        // What the log already explains is not repeated.
         for d in metadata::check(jars, &target, &input.identified) {
             let repeated = found.iter().any(|f| {
                 same_cause(&f.kind, &d.kind)
@@ -248,7 +247,7 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
     for d in &mut found {
         rules::attach_evidence(d, input);
     }
-    // Ids únicos: `kind`, `kind-2`, `kind-3`…
+    // Unique ids: `kind`, `kind-2`, `kind-3`…
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     for d in &mut found {
         let n = seen.entry(d.kind.clone()).or_insert(0);
@@ -260,9 +259,9 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
     found
 }
 
-/// ¿El diagnóstico del log `log` y el de los metadatos `meta` son la misma
-/// causa? Los `breaks` que `metadata::check` llama `incompatible_mods`, Fabric
-/// los rechaza con «is incompatible with… yet a conflicting version is present».
+/// Are the diagnosis from the log `log` and the one from the metadata `meta` the same
+/// cause? The `breaks` that `metadata::check` calls `incompatible_mods`, Fabric rejects
+/// with "is incompatible with… yet a conflicting version is present".
 fn same_cause(log: &str, meta: &str) -> bool {
     log == meta
         || (meta == "incompatible_mods"
@@ -272,8 +271,8 @@ fn same_cause(log: &str, meta: &str) -> bool {
             ))
 }
 
-/// Línea `Description:` del crash report o primer `Caused by:`; si no hay
-/// crash report, lo mismo en el log o el marco problemático de `hs_err`.
+/// `Description:` line from the crash report or first `Caused by:`; if there is no
+/// crash report, the same in the log or the problematic frame from `hs_err`.
 pub fn crash_excerpt(input: &DoctorInput) -> Option<String> {
     if !signatures::is_crash(input) {
         return None;
@@ -303,7 +302,7 @@ pub fn crash_excerpt(input: &DoctorInput) -> Option<String> {
         .or_else(|| input.log_tail.as_deref().and_then(from_text))
 }
 
-/// El archivo con la fecha de modificación más reciente que cumpla `accept`.
+/// The file with the most recent modification date that satisfies `accept`.
 pub(crate) async fn newest_file(
     dir: &Path,
     since: Option<SystemTime>,
@@ -337,7 +336,7 @@ pub(crate) async fn newest_file(
     Ok(best.map(|(_, p)| p))
 }
 
-/// Lee como mucho `max` bytes del principio del archivo.
+/// Reads at most `max` bytes from the start of the file.
 async fn read_head(path: &Path, max: u64) -> Result<String> {
     let file = tokio::fs::File::open(path)
         .await
@@ -350,7 +349,7 @@ async fn read_head(path: &Path, max: u64) -> Result<String> {
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
-/// Lee los últimos `max` bytes del archivo, sin la primera línea si quedó cortada.
+/// Reads the last `max` bytes of the file, without the first line if it was cut off.
 pub(crate) async fn read_tail(path: &Path, max: u64) -> Result<String> {
     let mut file = tokio::fs::File::open(path)
         .await
@@ -402,7 +401,7 @@ pub(crate) async fn list_mods(dir: &Path) -> Result<Vec<ModFile>> {
     Ok(mods)
 }
 
-/// Nombres de lo que hay en una carpeta (vacío si no existe).
+/// Names of what is in a folder (empty if it does not exist).
 async fn list_names(dir: &Path) -> Vec<String> {
     let mut out = Vec::new();
     if let Ok(mut entries) = tokio::fs::read_dir(dir).await {
@@ -414,7 +413,7 @@ async fn list_names(dir: &Path) -> Vec<String> {
     out
 }
 
-/// `shaderPack=` de Iris o de OptiFine, sin los escapes de Java.
+/// `shaderPack=` from Iris or OptiFine, without the Java escapes.
 pub(crate) async fn selected_shader(game_dir: &Path) -> Option<String> {
     for file in ["config/iris.properties", "optionsshaders.txt"] {
         let Ok(text) = tokio::fs::read_to_string(game_dir.join(file)).await else {
@@ -449,10 +448,10 @@ fn total_memory_mb() -> Option<u64> {
 }
 
 impl Core {
-    /// Reúne crash reports, logs, mods y ajustes de la instancia y los analiza.
+    /// Gathers the instance's crash reports, logs, mods and settings and analyzes them.
     pub async fn diagnose(&self, instance_id: &str) -> Result<DoctorReport> {
         let instance = self.get_instance(instance_id).await?;
-        // Una bisección interrumpida deja mods desactivados: primero se deshace.
+        // An interrupted bisection leaves mods disabled: it is undone first.
         match self.restore_pending_bisect(instance_id).await {
             Ok(r) => bisect::warn_restored(instance_id, r),
             Err(e) => tracing::warn!(error = %e, "could not restore the pending bisection"),
@@ -461,7 +460,7 @@ impl Core {
         let game_dir = self.instance_game_dir(instance_id)?;
         let settings = self.settings().await;
 
-        // Solo cuenta lo de la última partida (con margen), si se conoce.
+        // Only what is from the last game session counts (with a margin), if it is known.
         let since = self.last_launch(instance_id).await.ok().flatten().map(|r| {
             SystemTime::UNIX_EPOCH
                 + std::time::Duration::from_secs((r.started_at - 60).max(0) as u64)
@@ -495,7 +494,7 @@ impl Core {
 
         let mods = list_mods(&game_dir.join("mods")).await?;
         let jars = resolve::read_jars(&game_dir.join("mods"), mods.clone()).await?;
-        // Sin red: solo lo que ya está en la caché de identificación.
+        // No network: only what is already in the identification cache.
         let identified = match self.content().identify_files(instance_id, false).await {
             Ok(ident) => ident
                 .files
@@ -536,7 +535,7 @@ impl Core {
                 .jvm_args
                 .clone()
                 .unwrap_or(settings.default_jvm_args),
-            // Sin red: la del JSON de Minecraft ya instalado, si existe.
+            // No network: that of the already installed Minecraft JSON, if it exists.
             required_java: self
                 .installed_version_json(&instance.game.mc)
                 .await

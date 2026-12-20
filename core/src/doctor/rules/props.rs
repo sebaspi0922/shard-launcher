@@ -1,6 +1,5 @@
-//! Propiedades de las reglas que culpan a un mod: ni un prefijo compartido
-//! entre archivos ni una biblioteca de la plataforma hacen culpable al mod
-//! equivocado.
+//! Properties of the rules that blame a mod: neither a prefix shared between files nor
+//! a platform library makes the wrong mod guilty.
 
 use proptest::prelude::*;
 
@@ -44,10 +43,10 @@ fn loader_input(files: Vec<ModFile>, jars: Option<Vec<JarMeta>>, crash: String) 
     }
 }
 
-// --- B036: «Suspected Mods» y los archivos con el mismo prefijo --------------------------
+// --- B036: "Suspected Mods" and files with the same prefix --------------------------
 
-/// Ids que se pisan como prefijo (`sodium`, `sodium-extra`, `sodium2`, `sodium_ext`…) y
-/// cuál de ellos es el sospechoso. Cada archivo puede estar desactivado.
+/// Ids that overlap as a prefix (`sodium`, `sodium-extra`, `sodium2`, `sodium_ext`…) and
+/// which of them is the suspect. Each file may be disabled.
 fn ids_con_prefijo() -> impl Strategy<Value = (Vec<(String, bool)>, usize)> {
     const SUFIJOS: [&str; 7] = ["", "-extra", "2", "_ext", "x", "-lib", "-compat"];
     ("[a-z]{4,8}", prop::sample::subsequence(&SUFIJOS[..], 2..=5)).prop_flat_map(|(base, sufs)| {
@@ -75,13 +74,13 @@ fn archivo(id: &str) -> String {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// Con los metadatos de los jars, el culpable es el archivo cuyo id es el
-    /// sospechoso, esté donde esté en la lista y comparta el prefijo que comparta. Si ese
-    /// archivo está desactivado no se culpa a nadie: ni a él ni a otro por el prefijo.
+    /// With the jars' metadata, the culprit is the file whose id is the suspect, wherever it
+    /// is in the list and whatever prefix it shares. If that file is disabled, nobody is
+    /// blamed: neither it nor another by the prefix.
     #[test]
     fn suspected_mods_con_metadatos_culpa_al_del_id(
         (ids, k) in ids_con_prefijo(),
-        // El id del jar puede venir con mayúsculas; el del crash report va en minúsculas.
+        // The jar's id may come in capitals; the crash report's is in lowercase.
         mayusculas in any::<bool>(),
     ) {
         let (id, activo) = ids[k].clone();
@@ -101,10 +100,11 @@ proptest! {
         }
     }
 
-    /// Sin metadatos solo se culpa si exactamente un archivo activo empieza por el
-    /// id; con dos candidatos no se adivina, y nunca sale un archivo de otro id. Entre los
-    /// archivos hay ajenos: uno con el id en medio del nombre (`extra-<id>-addon`) o sin
-    /// relación, que no empiezan por el id y nunca son culpables.
+    /// Without metadata, blame is assigned only if exactly one active file starts with the
+    /// id; with two candidates it is not guessed, and a file of another id never comes out.
+    /// Among the files there are foreign ones: one with the id in the middle of the name
+    /// (`extra-<id>-addon`) or unrelated, which do not start with the id and are never
+    /// culprits.
     #[test]
     fn suspected_mods_sin_metadatos_solo_con_un_candidato(
         (ids, k) in ids_con_prefijo(),
@@ -139,10 +139,11 @@ proptest! {
     }
 }
 
-// --- B052: las bibliotecas de la plataforma no tienen dueño ------------------------------
+// --- B052: platform libraries have no owner ------------------------------
 
-/// Los paquetes que no son de un mod (la plataforma y las bibliotecas que trae), escritos
-/// aquí a mano para que quitar uno de `PLATFORM_PREFIXES` haga fallar el test.
+/// The packages that do not belong to a mod (the platform and the libraries it ships),
+/// written here by hand so that removing one from `PLATFORM_PREFIXES` makes the test
+/// fail.
 const PAQUETES: [&str; 23] = [
     "java.",
     "javax.",
@@ -169,13 +170,13 @@ const PAQUETES: [&str; 23] = [
     "org.joml.",
 ];
 
-/// Un nombre de clase tras el prefijo: segmentos alfanuméricos, con mayúsculas.
+/// A class name after the prefix: alphanumeric segments, with capitals.
 fn sufijo_de_clase() -> impl Strategy<Value = String> {
     "[A-Za-z][A-Za-z0-9_$]{0,7}(\\.[A-Za-z][A-Za-z0-9_$]{0,7}){0,3}"
 }
 
-/// Un jar que trae esa biblioteca: se llama como el paquete (`kotlin-1.0.jar`) y declara
-/// el paquete, para que cualquiera de los dos caminos de `class_owner` lo encuentre.
+/// A jar that ships that library: it is named like the package (`kotlin-1.0.jar`) and
+/// declares the package, so that either of the two paths of `class_owner` finds it.
 fn jar_de_la_biblioteca(prefijo: &str) -> (Vec<ModFile>, Vec<JarMeta>) {
     let paquete = prefijo.trim_end_matches('.');
     let mut files = Vec::new();
@@ -194,8 +195,9 @@ fn jar_de_la_biblioteca(prefijo: &str) -> (Vec<ModFile>, Vec<JarMeta>) {
     (files, jars)
 }
 
-/// Casos fijos (no dependen del azar): un paquete que solo empieza como uno de la plataforma
-/// tiene dueño, y `javax.` es de la plataforma aunque `java.` sea otro prefijo.
+/// Fixed cases (they do not depend on chance): a package that only starts like a
+/// platform one has an owner, and `javax.` is from the platform even though `java.` is
+/// another prefix.
 #[test]
 fn paquetes_parecidos_a_los_de_la_plataforma() {
     let nombre = "modejemplo";
@@ -203,7 +205,7 @@ fn paquetes_parecidos_a_los_de_la_plataforma() {
     for con_jars in [false, true] {
         for raiz in ["kotlinx", "javaa", "javaxtra", "jdkx", "sunx", "orgx.lwjgl"] {
             let (mut files, mut jars) = (Vec::new(), Vec::new());
-            // Una biblioteca de la plataforma delante, como en una traza real.
+            // A platform library in front, as in a real trace.
             let (f, j) = jar_de_la_biblioteca("kotlin.");
             files.extend(f);
             jars.extend(j);
@@ -226,7 +228,7 @@ fn paquetes_parecidos_a_los_de_la_plataforma() {
                 .expect("hay un mod en la traza");
             assert_eq!(d.params["mod_file"].as_str(), propio.as_str(), "{raiz}");
         }
-        // `javax.` y `java.` son prefijos distintos y los dos son de la plataforma.
+        // `javax.` and `java.` are different prefixes and both are from the platform.
         let (f, j) = jar_de_la_biblioteca("javax.");
         let input = DoctorInput {
             mods: f,
@@ -250,11 +252,11 @@ fn paquetes_parecidos_a_los_de_la_plataforma() {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// Ninguna clase de un paquete de la plataforma tiene dueño, con `.` o con `/`,
-    /// se lean los jars o no; y una clase de un mod propio sí lo tiene con las dos
-    /// formas (así `/` se normaliza de verdad y no es «nunca tiene dueño»), también
-    /// la de un mod cuyo primer paquete empieza como uno de la plataforma
-    /// (`kotlinx.`, `javaxtra.`) sin serlo.
+    /// No class of a platform package has an owner, with `.` or with `/`, whether or not
+    /// the jars are read; and a class from a mod of its own does have one in both forms (so
+    /// `/` is really normalized and it is not "never has an owner"), also that of a mod
+    /// whose first package starts like a platform one (`kotlinx.`, `javaxtra.`) without
+    /// being one.
     #[test]
     fn una_clase_de_la_plataforma_no_tiene_dueno(
         prefijo in prop::sample::select(&PAQUETES[..]),
@@ -283,18 +285,19 @@ proptest! {
             prop_assert_eq!(dueno, Some(propio.as_str()), "{}", c);
         }
 
-        // Un paquete que solo empieza igual que uno de la plataforma no es de la plataforma.
+        // A package that only starts like a platform one is not from the platform.
         let parecido = format!("{}{extra}.{nombre}.Main", prefijo.trim_end_matches('.'));
-        // `java` + `x` ya es un paquete de la plataforma (`javax.`): ese caso no cuenta.
+        // `java` + `x` is already a platform package (`javax.`): that case does not count.
         prop_assume!(!PAQUETES.iter().any(|p| parecido.starts_with(p)));
         for c in [parecido.clone(), parecido.replace('.', "/")] {
             let dueno = class_owner(&input, &c).map(|m| m.file_name.as_str());
             prop_assert_eq!(dueno, Some(propio.as_str()), "{}", c);
         }
 
-        // Y uno de la plataforma que aparece en medio del nombre del paquete no es de la
-        // plataforma: la clase de un mod con un segmento `sun`/`java`… sigue teniendo dueño.
-        // Sin el jar de la biblioteca, que se llama como el segmento y haría dudar de quién es.
+        // And a platform one that appears in the middle of the package name is not from the
+        // platform: the class of a mod with a `sun`/`java`… segment still has an owner.
+        // Without the library's jar, which is named like the segment and would cast doubt on
+        // whose it is.
         let solo_el_mod = DoctorInput {
             mods: vec![mod_file(&propio, true)],
             jars: con_jars.then(|| vec![meta(&propio, &nombre)]),
@@ -307,8 +310,8 @@ proptest! {
         }
     }
 
-    /// Con marcos de la plataforma delante, el culpable es el mod de la traza, vengan
-    /// los marcos de donde vengan y sean los que sean.
+    /// With platform frames in front, the culprit is the mod in the trace, wherever the
+    /// frames come from and whichever they are.
     #[test]
     fn marcos_de_la_plataforma_no_cambian_el_culpable(
         marcos in prop::collection::vec(
@@ -317,9 +320,9 @@ proptest! {
         ),
         nombre in "[a-z]{5,9}",
         con_jars in any::<bool>(),
-        // Cómo es el último marco: la clase de un mod, o la de un mod cuyo primer paquete
-        // solo empieza como uno de la plataforma (`javaa.`, `kotlinx.`), que es el único
-        // marco con dueño de la traza y no debe saltarse.
+        // What the last frame is like: a mod's class, or that of a mod whose first package
+        // only starts like a platform one (`javaa.`, `kotlinx.`), which is the only frame in
+        // the trace with an owner and must not be skipped.
         (parecido_unico, extra) in (any::<bool>(), "[a-z]{1,3}"),
     ) {
         let nombre = format!("mod{nombre}");
@@ -338,7 +341,7 @@ proptest! {
         if parecido_unico {
             let prefijo = marcos.last().map_or("java.", |(p, _)| *p);
             let parecido = format!("{}{extra}.{nombre}.Main", prefijo.trim_end_matches('.'));
-            // `java` + `x` ya es un paquete de la plataforma (`javax.`): ese caso no cuenta.
+            // `java` + `x` is already a platform package (`javax.`): that case does not count.
             prop_assume!(!PAQUETES.iter().any(|p| parecido.starts_with(p)));
             crash.push_str(&format!("\tat {parecido}.tick(Main.java:9)\n"));
         } else {

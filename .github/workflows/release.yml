@@ -3,7 +3,7 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
-  # main-pesado.yml lo llama sobre main (cada 3 h); ya no corre en PRs.
+  # main-pesado.yml calls it on main (every 3 h); it no longer runs on PRs.
   workflow_call:
 permissions:
   contents: read
@@ -28,7 +28,7 @@ jobs:
         shell: bash
         run: |
           version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\([^"]*\)"$/\1/p' Cargo.toml)
-          # x.y.z o una pre-release x.y.z-beta.N (docs/releases.md).
+          # x.y.z or a pre-release x.y.z-beta.N (docs/releases.md).
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             [[ "$GITHUB_REF_NAME" == "v$version" ]]
@@ -54,7 +54,7 @@ jobs:
       - name: Arrancar el AppImage
         if: runner.os == 'Linux'
         run: bash tools/release/smoke-appimage.sh "dist/Shard-${SHARD_VERSION}-linux-x86_64.AppImage"
-      # Ubuntu 24.04 mínimo en docker: sin sesión, sin bibliotecas de X11 y sin fontconfig.
+      # Minimal Ubuntu 24.04 in docker: no session, no X11 libraries and no fontconfig.
       - name: AppImage en un sistema mínimo
         if: runner.os == 'Linux'
         run: bash tools/release/smoke-minimal.sh "dist/Shard-${SHARD_VERSION}-linux-x86_64.AppImage"
@@ -70,11 +70,11 @@ jobs:
           export APPIMAGE_EXTRACT_AND_RUN=1
           image=$(realpath "dist/$name.AppImage")
           bash tools/release/smoke-cli.sh "$image" linux-x86_64-appimage --cli
-          # Un enlace llamado shard abre el CLI…
+          # A link named shard opens the CLI…
           ln -s "$image" "$work/shard"
           bash tools/release/smoke-cli.sh "$work/shard" linux-x86_64-appimage
-          # …pero el AppImage renombrado a shard sigue siendo la UI (--seed es
-          # de shard-ui; el CLI lo rechazaría).
+          # …but the AppImage renamed to shard is still the UI (--seed belongs to shard-ui; the CLI
+          # would reject it).
           mkdir "$work/copia"
           cp "$image" "$work/copia/shard"
           "$work/copia/shard" --seed "$work/seed"
@@ -116,7 +116,7 @@ jobs:
           else
             hdiutil attach -nobrowse -readonly -mountpoint /tmp/shard-dmg "dist/Shard-$SHARD_VERSION-macos-universal.dmg"
             bash tools/release/smoke-update-notice.sh /tmp/shard-dmg/Shard.app/Contents/MacOS/shard-ui macos-universal-dmg
-            # La app recién cerrada puede tener el volumen ocupado unos segundos.
+            # The app that was just closed may keep the volume busy for a few seconds.
             hdiutil detach /tmp/shard-dmg || { sleep 5; hdiutil detach -force /tmp/shard-dmg; }
           fi
       - name: CLI en el ZIP y en el instalador
@@ -128,7 +128,7 @@ jobs:
           pwsh -NoProfile -Command "Expand-Archive -LiteralPath 'dist/$name.zip' -DestinationPath '$(cygpath -w "$zip")'"
           bash tools/release/smoke-cli.sh "$zip/$name/shard.exe" windows-x86_64-zip
           bash tools/release/smoke-cli.sh "$(cygpath -u "$LOCALAPPDATA")/Programs/Shard/shard.exe" windows-x86_64-nsis
-      # Después de los pasos que usan la app instalada.
+      # After the steps that use the installed app.
       - name: Desinstalar sin dejar la carpeta
         if: runner.os == 'Windows'
         shell: pwsh
@@ -136,7 +136,7 @@ jobs:
           $dir = Join-Path $env:LOCALAPPDATA 'Programs\Shard'
           $p = Start-Process -Wait -PassThru (Join-Path $dir 'Uninstall.exe') -ArgumentList '/S'
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
-          # El desinstalador se copia a TEMP y termina desde ahí: se espera a que borre.
+          # The uninstaller copies itself to TEMP and finishes from there: wait for it to delete.
           for ($i = 0; $i -lt 30 -and (Test-Path $dir); $i++) { Start-Sleep 1 }
           if (Test-Path $dir) { Get-ChildItem -Force $dir; throw "el desinstalador dejó $dir" }
       - name: CLI en el DMG
@@ -155,14 +155,14 @@ jobs:
           name: shard-${{ matrix.platform }}
           path: dist/Shard-*
           if-no-files-found: error
-  # Con workflow_dispatch firma y escribe latest.json igual, pero lo sube como
-  # artefacto del workflow en vez de crear la release (prueba sin publicar).
-  # Este job compila y ejecuta código de la rama con MINISIGN_KEY en el entorno:
-  # solo corre con un tag v* o despachado desde main, nunca desde otra rama.
-  # La clave vive en el environment `release`, que solo admite main y tags v*.
+  # With workflow_dispatch it still signs and writes latest.json, but uploads it as a
+  # workflow artifact instead of creating the release (a test run without publishing).
+  # This job builds and runs code from the branch with MINISIGN_KEY in the environment:
+  # it only runs with a v* tag or dispatched from main, never from another branch.
+  # The key lives in the `release` environment, which only admits main and v* tags.
   publish:
     name: Publicar release
-    # github.workflow distingue la llamada desde main-pesado.yml: ahí nunca publica.
+    # github.workflow tells apart the call from main-pesado.yml: from there it never publishes.
     if: github.workflow == 'Paquetes de Shard' && ((github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     needs: package
     runs-on: ubuntu-24.04
@@ -211,9 +211,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist
-          # Borrador y prerelease: nadie la ve (ni el actualizador, que lee
-          # /releases/latest) hasta que se prueba y se publica a mano como
-          # Latest (docs/releases.md).
+          # Draft and prerelease: nobody sees it (not even the updater, which reads
+          # /releases/latest) until it is tested and published by hand as Latest (docs/releases.md).
           gh release create "$GITHUB_REF_NAME" --verify-tag --draft --prerelease --latest=false \
             --title "Shard $GITHUB_REF_NAME" --notes-file ../tools/release/notes.md \
             Shard-* SHA256SUMS.txt latest.json

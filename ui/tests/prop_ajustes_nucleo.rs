@@ -1,7 +1,6 @@
-//! Guardado de Ajustes contra el núcleo real (`lcore` en una carpeta temporal,
-//! sin red): varios guardados lanzados sin esperar nunca dejan en
-//! `settings.json` un valor anterior al último pedido (la escritura vieja no
-//! termina después de la nueva).
+//! Saving Ajustes against the real core (`lcore` in a temporary folder, no network):
+//! several saves launched without waiting never leave in `settings.json` a value earlier
+//! than the last one requested (the old write does not finish after the new one).
 
 use std::sync::Arc;
 
@@ -13,7 +12,7 @@ use shard_ui::fixtures::sample_values;
 use shard_ui::settings::{SettingsActions, Values};
 use shard_ui::settings_backend::CoreSettings;
 
-/// Semilla fija y sin persistencia: CI determinista.
+/// Fixed seed and no persistence: deterministic CI.
 fn config(cases: u32) -> Config {
     Config {
         cases,
@@ -23,8 +22,8 @@ fn config(cases: u32) -> Config {
     }
 }
 
-/// Valores válidos y no válidos (memoria por debajo del mínimo, descargas
-/// fuera de rango), con campos de todo tipo.
+/// Valid and invalid values (memory below the minimum, downloads out of range), with fields
+/// of every kind.
 fn values() -> impl Strategy<Value = Values> {
     (
         prop_oneof![
@@ -65,7 +64,7 @@ fn values() -> impl Strategy<Value = Values> {
         )
 }
 
-/// Lo que debe quedar en `settings.json` para unos valores (con los topes del núcleo).
+/// What must end up in `settings.json` for some values (with the core's limits).
 fn expected(v: &Values) -> Values {
     Values {
         memory_mb: v.memory_mb.max(512),
@@ -76,7 +75,7 @@ fn expected(v: &Values) -> Values {
 
 #[test]
 fn el_ultimo_guardado_es_el_que_queda() {
-    // El hilo de la UI no corre aquí: lo que se entrega con `post` se descarta.
+    // The UI thread does not run here: what is delivered with `post` is discarded.
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
         i_slint_backend_testing::TestingBackendOptions {
             mock_time: false,
@@ -99,23 +98,22 @@ fn el_ultimo_guardado_es_el_que_queda() {
             ..Default::default()
         }))
         .unwrap();
-    // Tareas vivas sin ningún guardado en marcha.
+    // Live tasks with no save in progress.
     let idle = rt.metrics().num_alive_tasks();
     let settings = CoreSettings::new(Backend::new(core.clone(), rt.handle().clone()), "es");
 
     let mut runner = TestRunner::new(config(12));
     let result = runner.run(&prop::collection::vec(values(), 2..12), |list| {
-        // Todos seguidos, sin esperar a que termine ninguno. Como la UI, cada
-        // guardado lleva los campos que cambiaron desde el anterior (el
-        // primero, desde lo que hay en el disco).
+        // All in a row, without waiting for any to finish. Like the UI, each save carries the
+        // fields that changed since the previous one (the first, since what is on disk).
         let mut prev = Values::from_core(&rt.block_on(core.settings()));
         for (n, v) in list.iter().enumerate() {
             settings.save(v, v.diff(&prev), n as u64 + 1);
             prev = v.clone();
         }
-        // Espera a que el runtime no tenga tareas vivas (ya terminaron todas
-        // las escrituras, también las viejas) y lee `settings.json` del disco.
-        // Sin plazo para la aserción: solo se corta si el runtime se cuelga.
+        // Waits for the runtime to have no live tasks (all the writes have finished, the old ones
+        // too) and reads `settings.json` from disk. No deadline for the assertion: it only cuts if
+        // the runtime hangs.
         let limit = std::time::Instant::now() + std::time::Duration::from_secs(120);
         while rt.metrics().num_alive_tasks() > idle {
             assert!(std::time::Instant::now() < limit, "el runtime no termina");

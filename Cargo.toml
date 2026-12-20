@@ -9,7 +9,7 @@ publish = false
 # Shard es software libre: GPLv3 (LICENSE).
 license = "GPL-3.0-only"
 
-# Binario de la UI Slint para distribuir y medir.
+# Slint UI binary to distribute and measure.
 [profile.release-ui]
 inherits = "release"
 lto = "thin"

@@ -1,5 +1,5 @@
-//! Salida de consola del juego: quita secuencias ANSI, detecta la ruta del
-//! crash report y lee el final de `latest.log` o del último crash report.
+//! Game console output: strips ANSI sequences, detects the crash report path and
+//! reads the end of `latest.log` or of the last crash report.
 
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::doctor::{newest_file, read_tail};
 use crate::{Core, Error, Result};
 
-/// Capacidad por defecto del anillo de líneas de una instancia.
+/// Default capacity of the ring of lines of an instance.
 pub const DEFAULT_LOG_CAPACITY: usize = 5000;
 
 macro_rules! re {
@@ -30,11 +30,11 @@ re!(
     r"(?i)crash report (?:has been )?saved to:?\s+(?:#@!@#\s*)?(?P<path>.+?)\s*$"
 );
 
-// Credenciales que el propio juego escribe en su log: Minecraft 1.7.x pone
-// «(Session ID is token:<accessToken>:<uuid>)» en `latest.log`, y una línea de
-// comandos copiada al log lleva `--accessToken <token>` (o, en la lista que escriben
-// launchers y loaders, `[--accessToken, <token>, ...]`). Los tokens de Microsoft son
-// JWT (`eyJ….….…`).
+// Credentials that the game itself writes in its log: Minecraft 1.7.x puts
+// "(Session ID is token:<accessToken>:<uuid>)" in `latest.log`, and a command line
+// copied into the log carries `--accessToken <token>` (or, in the list that
+// launchers and loaders write, `[--accessToken, <token>, ...]`). Microsoft tokens
+// are JWTs (`eyJ….….…`).
 re!(SESSION_ID, r"(?i)(session id is )[^)\s]+");
 re!(
     TOKEN_ARG,
@@ -49,10 +49,10 @@ re!(
     r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+"
 );
 
-/// La línea de un log con los tokens de sesión cambiados por `***`. El juego los
-/// escribe en sus propios archivos (que Shard no enmascara al lanzar, como sí su
-/// salida): quien lee un log con `Core::read_log` (la CLI, un agente por MCP) no los
-/// ve. Sin nada que tapar devuelve la misma línea, sin copiarla.
+/// The line of a log with the session tokens replaced by `***`. The game writes them
+/// in its own files (which Shard does not mask when launching, unlike its output):
+/// whoever reads a log with `Core::read_log` (the CLI, an agent over MCP) does not
+/// see them. With nothing to cover, it returns the same line, without copying it.
 pub fn redact_secrets(line: &str) -> Cow<'_, str> {
     let mut out = Cow::Borrowed(line);
     for (re, por) in [
@@ -72,16 +72,16 @@ pub fn redact_secrets(line: &str) -> Cow<'_, str> {
     out
 }
 
-/// Quita secuencias de escape ANSI (colores, cursor, selección de juego de
-/// caracteres como `ESC ( B`) y, al final, cualquier ESC o carácter de control
-/// C1 suelto: el resultado nunca contiene secuencias de terminal.
+/// Strips ANSI escape sequences (colors, cursor, character set selection such as
+/// `ESC ( B`) and, at the end, any stray ESC or C1 control character: the result
+/// never contains terminal sequences.
 pub fn strip_ansi(s: &str) -> String {
     ANSI.replace_all(s, "").into_owned()
 }
 
-/// Texto de la red listo para imprimir en una terminal: quita las secuencias
-/// ESC, CSI y OSC completas y cualquier otro carácter de control (C0, DEL y
-/// C1) salvo `\n`. Sin controles devuelve el mismo texto, sin copiarlo.
+/// Network text ready to print on a terminal: strips complete ESC, CSI and OSC
+/// sequences and any other control character (C0, DEL and C1) except `\n`. Without
+/// controls it returns the same text, without copying it.
 pub fn texto_seguro(s: &str) -> Cow<'_, str> {
     let sobra = |c: char| c.is_control() && c != '\n';
     if !s.contains(sobra) {
@@ -92,7 +92,7 @@ pub fn texto_seguro(s: &str) -> Cow<'_, str> {
     Cow::Owned(limpio)
 }
 
-/// Ruta del crash report si la línea anuncia que se guardó uno.
+/// Path of the crash report if the line announces that one was saved.
 pub fn crash_report_path(line: &str) -> Option<PathBuf> {
     let line = strip_ansi(line);
     let c = CRASH_PATH.captures(&line)?;
@@ -100,16 +100,16 @@ pub fn crash_report_path(line: &str) -> Option<PathBuf> {
     (!path.is_empty()).then(|| PathBuf::from(path))
 }
 
-/// Máximo que lee `Core::read_log` del final de un archivo.
+/// The most that `Core::read_log` reads from the end of a file.
 const READ_LOG_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
-/// Qué archivo lee `Core::read_log`.
+/// Which file `Core::read_log` reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LogSource {
-    /// `logs/latest.log` de la última partida.
+    /// `logs/latest.log` of the last game.
     Latest,
-    /// El crash report más reciente de `crash-reports/`.
+    /// The most recent crash report in `crash-reports/`.
     Crash,
 }
 
@@ -117,17 +117,16 @@ pub enum LogSource {
 pub struct LogTail {
     pub instance_id: String,
     pub source: LogSource,
-    /// `None` si la instancia todavía no tiene ese archivo.
+    /// `None` if the instance does not have that file yet.
     pub path: Option<PathBuf>,
     pub lines: Vec<String>,
-    /// Faltan líneas del principio (por `tail` o por el tope de lectura).
+    /// Lines from the beginning are missing (because of `tail` or the read cap).
     pub truncated: bool,
 }
 
 impl Core {
-    /// Las últimas `tail` líneas (todas con 0, hasta 4 MiB) del log de la
-    /// instancia o de su crash report más reciente, sin secuencias ANSI ni tokens
-    /// de sesión (`redact_secrets`).
+    /// The last `tail` lines (all with 0, up to 4 MiB) of the instance log or of its most
+    /// recent crash report, without ANSI sequences or session tokens (`redact_secrets`).
     pub async fn read_log(
         &self,
         instance_id: &str,
@@ -208,8 +207,7 @@ mod tests {
 
     #[test]
     fn quita_escapes_raros() {
-        // sgr0 de ncurses/jansi, modos del teclado, CSI mal formada, OSC sin
-        // terminar y CSI de 8 bits.
+        // ncurses/jansi sgr0, keyboard modes, malformed CSI, unterminated OSC and 8-bit CSI.
         for (entrada, esperado) in [
             ("\x1b(B", ""),
             ("a\x1b(Bb", "ab"),
@@ -240,7 +238,7 @@ mod tests {
         use super::*;
         use crate::proptest_util::config;
 
-        /// Texto cualquiera mezclado con trozos de secuencias de escape.
+        /// Any text mixed with pieces of escape sequences.
         fn entrada() -> impl Strategy<Value = String> {
             let trozo = prop_oneof![
                 "\\PC{0,6}",
@@ -297,8 +295,8 @@ mod tests {
             c.is_control() && c != '\n'
         }
 
-        /// Texto cualquiera con secuencias de terminal (completas, partidas y
-        /// de 8 bits) y otros controles metidos por medio.
+        /// Any text with terminal sequences (complete, split and 8-bit) and other controls
+        /// mixed in.
         fn entrada() -> impl Strategy<Value = String> {
             let trozo = prop_oneof![
                 "\\PC{0,8}",
@@ -345,8 +343,8 @@ mod tests {
                 carga in "[ -~]{0,16}",
                 fin in prop::sample::select(vec!["\x07", "\x1b\\"]),
             ) {
-                // Título de ventana y portapapeles (OSC 0 y 52), borrado de
-                // pantalla (CSI) y color: no deja ni la carga.
+                // Window title and clipboard (OSC 0 and 52), screen clear (CSI) and color: not even
+                // the payload is left.
                 let osc = format!("{a}\x1b]52;c;{carga}{fin}{b}");
                 prop_assert_eq!(texto_seguro(&osc), format!("{a}{b}"));
                 let csi = format!("{a}\x1b[2J\x1b[1;31m{b}");
@@ -423,7 +421,7 @@ mod tests {
             ),
             esperado
         );
-        // Horizon (Launch API): sin dos puntos.
+        // Horizon (Launch API): without a colon.
         assert_eq!(
             crash_report_path(
                 "Horizon: crash report saved to /home/u/instances/a/game/crash-reports/crash-2026-10-11_12.34.56-client.txt"
@@ -457,7 +455,7 @@ mod tests {
             .await
             .unwrap();
 
-        // Sin archivos: vacío, sin error.
+        // Without files: empty, no error.
         let none = core
             .read_log(&inst.id, LogSource::Latest, 10)
             .await
@@ -480,7 +478,7 @@ mod tests {
         assert_eq!(all.lines.len(), 3);
         assert!(!all.truncated);
 
-        // El log de un 1.7.10 lleva el token de la sesión: no sale.
+        // The log of a 1.7.10 carries the session token: it does not come out.
         std::fs::write(
             game.join("logs/latest.log"),
             "[12:00:00] [Client thread/INFO]: Setting user: Steve\n\

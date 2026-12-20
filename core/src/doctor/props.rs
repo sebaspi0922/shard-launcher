@@ -1,5 +1,5 @@
-//! Propiedades de `analyze`: una misma causa no sale dos veces, la cuente el
-//! log del loader, los metadatos de los jars o los dos (#67).
+//! Properties of `analyze`: the same cause does not appear twice, whether the loader
+//! log, the jars' metadata or both report it (#67).
 
 use std::io::Cursor;
 
@@ -10,15 +10,15 @@ use super::metadata::{read_archive, tests::fabric_jar};
 use super::*;
 use crate::proptest_util::config;
 
-/// Una pareja de mods: `a` declara `breaks` contra `b`, que está instalado
-/// con una versión dentro del rango.
+/// A pair of mods: `a` declares `breaks` against `b`, which is installed with a version
+/// inside the range.
 #[derive(Debug, Clone)]
 struct Pareja {
     a: String,
     b: String,
     version_a: String,
     version_b: u8,
-    /// Cómo se escribe el rango en `breaks` (siempre incluye `version_b`).
+    /// How the range is written in `breaks` (it always includes `version_b`).
     rango: u8,
 }
 
@@ -33,7 +33,7 @@ impl Pareja {
         }
     }
 
-    /// Los dos jars, como los lee el doctor.
+    /// The two jars, as the doctor reads them.
     fn jars(&self) -> [JarMeta; 2] {
         let leer = |file: &str, meta: serde_json::Value| {
             read_archive(Cursor::new(fabric_jar(meta)), file, true)
@@ -50,7 +50,7 @@ impl Pareja {
         ]
     }
 
-    /// La línea con la que Fabric rechaza la pareja.
+    /// The line with which Fabric rejects the pair.
     fn linea_del_log(&self) -> String {
         format!(
             "\t - Mod 'Mod {a}' ({a}) {va} is incompatible with version {vb} or earlier of mod 'Mod {b}' ({b}), yet a conflicting version is present: {vb}!\n",
@@ -62,7 +62,7 @@ impl Pareja {
     }
 }
 
-/// Parejas con ids distintos entre sí: `a<i>_…` rompe con `b<i>_…`.
+/// Pairs with ids different from one another: `a<i>_…` breaks with `b<i>_…`.
 fn parejas() -> impl Strategy<Value = Vec<Pareja>> {
     prop::collection::vec(
         (
@@ -88,29 +88,28 @@ fn parejas() -> impl Strategy<Value = Vec<Pareja>> {
     })
 }
 
-/// Qué cuenta el log del loader sobre las parejas.
+/// What the loader log says about the pairs.
 #[derive(Debug, Clone, Copy)]
 enum Registro {
-    /// No hay log de errores de mods.
+    /// There is no mod error log.
     Sin,
-    /// Solo la cabecera «Incompatible mods found!», sin línea por pareja.
+    /// Only the header "Incompatible mods found!", with no line per pair.
     Cabecera,
-    /// La línea de Fabric de la primera pareja, con o sin cabecera.
+    /// Fabric's line for the first pair, with or without the header.
     Linea { con_cabecera: bool },
 }
 
-/// Un hallazgo del log sin relación con ningún `breaks` (y sin culpable).
+/// A log finding unrelated to any `breaks` (and with no culprit).
 const AJENO: &str = "java.lang.OutOfMemoryError: Java heap space\n";
 
 proptest! {
     #![proptest_config(config(64))]
 
-    /// Cada pareja que se rompe sale una sola vez. Con la línea de Fabric (que
-    /// solo nombra la primera) la causa llega por el log y no se repite desde
-    /// los metadatos; sin log, solo desde los metadatos. Con la cabecera sola
-    /// el log ya dice que el conjunto es incompatible y los metadatos no
-    /// añaden nada encima. Un hallazgo del log que no tiene que ver (falta de
-    /// memoria) sale aparte y no oculta ningún `breaks`.
+    /// Each pair that breaks appears only once. With Fabric's line (which only names the
+    /// first one) the cause arrives through the log and is not repeated from the metadata;
+    /// without a log, only from the metadata. With the header alone the log already says
+    /// the set is incompatible and the metadata add nothing on top. An unrelated log
+    /// finding (out of memory) appears separately and hides no `breaks`.
     #[test]
     fn el_mismo_breaks_no_sale_dos_veces(
         parejas in parejas(),
@@ -130,7 +129,7 @@ proptest! {
         };
         let mut jars: Vec<JarMeta> = parejas.iter().flat_map(Pareja::jars).collect();
         if let Some(id) = &suelto {
-            // Un mod sin relación con nadie.
+            // A mod unrelated to anyone.
             jars.push(read_archive(
                 Cursor::new(fabric_jar(json!({"id": format!("z_{id}"), "version": "1"}))),
                 "suelto.jar",
@@ -160,11 +159,11 @@ proptest! {
         let ds = analyze(&input);
         let kinds: Vec<&str> = ds.iter().map(|d| d.kind.as_str()).collect();
         let de_mods: Vec<&Diagnosis> = ds.iter().filter(|d| d.kind != "out_of_memory").collect();
-        // El hallazgo ajeno sale siempre, y una sola vez.
+        // The unrelated finding always appears, and only once.
         prop_assert_eq!(ds.len() - de_mods.len(), usize::from(ajeno), "{:?}", kinds);
 
         if let Registro::Cabecera = registro {
-            // Una sola causa genérica: ninguna pareja se repite debajo.
+            // A single generic cause: no pair is repeated below it.
             let kinds_de_mods: Vec<&str> = de_mods.iter().map(|d| d.kind.as_str()).collect();
             prop_assert_eq!(kinds_de_mods, vec!["incompatible_mod_set_fabric"]);
             return Ok(());

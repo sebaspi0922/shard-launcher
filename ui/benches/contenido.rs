@@ -1,12 +1,11 @@
-//! Contenido: el trabajo de la UI al llegar los iconos de una página de
-//! resultados (un `icon_loaded` por icono, cada uno en su propia vuelta del
-//! bucle) y la memoria de la caché de iconos tras explorar 10 páginas. Sin
-//! red: los iconos son píxeles sintéticos de 128×128 (Modrinth sirve de
-//! 96 a 512 px). La lista de versiones de Minecraft está cargada (unas 120),
-//! como en uso real, porque cada refresco completo la vuelve a copiar.
+//! Contenido: the UI's work when the icons of a results page arrive
+//! (one `icon_loaded` per icon, each in its own loop turn) and the memory of the
+//! icon cache after browsing 10 pages. No network: icons are synthetic
+//! 128×128 pixels (Modrinth serves 96 to 512 px). The Minecraft version list is
+//! loaded (about 120), as in real use, because each full refresh copies it again.
 //!
-//! Se mide lo que cae en el hilo de la UI. Escalar el icono (`scale_icon_px`)
-//! lo hace el hilo de `content_backend` y se mide aparte.
+//! What lands on the UI thread is measured. Scaling the icon (`scale_icon_px`)
+//! is done by the `content_backend` thread and is measured separately.
 
 use std::rc::Rc;
 
@@ -53,7 +52,7 @@ fn app(escala: f32) -> App {
     }
 }
 
-/// Una página de `PAGE` proyectos con iconos distintos (`n` = búsqueda).
+/// A page of `PAGE` projects with distinct icons (`n` = search).
 fn pagina(n: u32) -> Page {
     let base = fixtures::sample_projects().remove(0);
     let items = (0..PAGE)
@@ -70,7 +69,7 @@ fn pagina(n: u32) -> Page {
     }
 }
 
-/// Píxeles que no se comprimen ni se repiten entre iconos.
+/// Pixels that neither compress nor repeat between icons.
 fn icono(semilla: u32) -> Rgba {
     icono_de(semilla, LADO)
 }
@@ -92,7 +91,7 @@ fn icono_de(semilla: u32, lado: u32) -> Rgba {
     }
 }
 
-/// Responde la búsqueda en curso con la página `n`.
+/// Answers the search in progress with page `n`.
 fn responder(c: &Content, n: u32) {
     c.page(c.search_state().generation(), Ok(pagina(n)));
 }
@@ -101,8 +100,8 @@ fn url(n: u32, i: u32) -> String {
     format!("https://cdn.modrinth.com/data/p{n}-{i}/icon.png")
 }
 
-/// Los iconos de la página `n` ya escalados, como los entrega el hilo de
-/// `content_backend`.
+/// The icons of page `n` already scaled, as the `content_backend`
+/// thread delivers them.
 fn preparar_de(a: &App, n: u32, lado: u32) -> Vec<(String, Option<IconPx>)> {
     (0..PAGE)
         .map(|i| {
@@ -114,7 +113,7 @@ fn preparar_de(a: &App, n: u32, lado: u32) -> Vec<(String, Option<IconPx>)> {
         .collect()
 }
 
-/// Entrega los iconos, uno a uno (cada uno llega en su propia vuelta del bucle).
+/// Delivers the icons one by one (each arrives in its own loop turn).
 fn entregar(c: &Content, iconos: Vec<(String, Option<IconPx>)>) {
     for (url, px) in iconos {
         c.icon_scaled(&url, px);
@@ -125,12 +124,12 @@ fn preparar(a: &App, n: u32) -> Vec<(String, Option<IconPx>)> {
     preparar_de(a, n, LADO)
 }
 
-/// Entrega los iconos de la página `n`, de `lado` px.
+/// Delivers the icons of page `n`, of `lado` px.
 fn iconos(a: &App, n: u32, lado: u32) {
     entregar(&a.content, preparar_de(a, n, lado));
 }
 
-/// Búsqueda nueva (texto distinto) respondida con la página `n`.
+/// New search (different text) answered with page `n`.
 fn buscar(c: &Content, n: u32) {
     if n > 0 {
         c.set_filters(
@@ -146,8 +145,8 @@ fn buscar(c: &Content, n: u32) {
 
 fn contenido(c: &mut Criterion) {
     i_slint_backend_testing::init_no_event_loop();
-    // Cifras que no son tiempo: refrescos de la UI por página y memoria, con
-    // iconos de 128 px y de 512 px (el tamaño más grande que sirve Modrinth).
+    // Figures that are not time: UI refreshes per page and memory, with
+    // 128 px and 512 px icons (the largest size Modrinth serves).
     for lado in [32, LADO, 512] {
         for escala in [1.0f32, 2.0, 3.0] {
             let a = app(escala);
@@ -210,7 +209,7 @@ fn contenido(c: &mut Criterion) {
     });
     group.finish();
 
-    // Fuera del hilo de la UI: lo que hace `content_backend` por cada icono.
+    // Off the UI thread: what `content_backend` does for each icon.
     let mut group = c.benchmark_group("contenido/escalado_worker");
     group.sample_size(20);
     for escala in [1.0f32, 2.0] {

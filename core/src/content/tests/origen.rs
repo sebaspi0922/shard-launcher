@@ -1,6 +1,6 @@
-//! N12: el contenido solo se descarga por https desde un servidor de su fuente
-//! (cdn.modrinth.com; forgecdn.net o curseforge.com). Lo demás se omite con
-//! un aviso que dice el servidor, para poder ampliar la lista.
+//! N12: content is only downloaded over https from a server of its source
+//! (cdn.modrinth.com; forgecdn.net or curseforge.com). Anything else is skipped with
+//! a warning that states the server, so the list can be extended.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -10,13 +10,13 @@ use proptest::test_runner::TestRunner;
 use super::*;
 use crate::proptest_util::config;
 
-/// URL de descarga tal como podría llegar en la respuesta de la API.
+/// Download URL as it could arrive in the API response.
 #[derive(Debug, Clone)]
 struct UrlApi {
     texto: String,
     /// Esquema https (en cualquier caja).
     https: bool,
-    /// Servidor real de la URL (lo que va tras el `@`), en minúsculas.
+    /// Real server of the URL (what comes after the `@`), in lowercase.
     host: Option<String>,
 }
 
@@ -74,7 +74,7 @@ fn url_api() -> impl Strategy<Value = UrlApi> {
     prop_oneof![4 => armada, 1 => rara]
 }
 
-/// Lo que la fuente declara como suyo, escrito aparte de la implementación.
+/// What the source declares as its own, written separately from the implementation.
 fn de_la_fuente(source: Source, host: &str) -> bool {
     match source {
         Source::Modrinth => host == "cdn.modrinth.com",
@@ -93,8 +93,8 @@ fn nombre(source: Source) -> &'static str {
     }
 }
 
-/// Monta un proyecto con una versión (un archivo `archivo` en `url`) que
-/// depende de `dep`; devuelve el id con el que se instala.
+/// Sets up a project with one version (a file `archivo` at `url`) that depends on
+/// `dep`; returns the id it is installed with.
 async fn montar(
     server: &MockServer,
     source: Source,
@@ -161,10 +161,10 @@ async fn montar(
     }
 }
 
-/// Para cualquier URL que dé la API, en el proyecto pedido o en una
-/// dependencia: el archivo se planifica para descargar solo si es https y de
-/// un servidor de la fuente; si no, el pedido falla y la dependencia se omite,
-/// las dos con un aviso que nombra el servidor.
+/// For any URL that the API gives, in the requested project or in a dependency: the
+/// file is planned for download only if it is https and from a server of the source;
+/// otherwise, the request fails and the dependency is skipped, both with a warning
+/// that names the server.
 #[test]
 fn instalar_solo_baja_por_https_de_un_servidor_de_la_fuente() {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -177,7 +177,7 @@ fn instalar_solo_baja_por_https_de_un_servidor_de_la_fuente() {
         let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
         (env, inst)
     });
-    // Sin servidores extra: el de pruebas (127.0.0.1) es un host ajeno más.
+    // No extra servers: the test one (127.0.0.1) is just another foreign host.
     let content = env.content.clone().with_extra_download_hosts(Vec::new());
     let siguiente = AtomicU64::new(1);
     let fuente = prop::sample::select(vec![Source::Modrinth, Source::CurseForge]);
@@ -185,7 +185,7 @@ fn instalar_solo_baja_por_https_de_un_servidor_de_la_fuente() {
         .run(
             &(fuente, url_api(), any::<bool>()),
             |(source, url, en_la_raiz)| {
-                // Ids nuevos en cada caso: las respuestas de la API se cachean.
+                // New ids in each case: the API responses are cached.
                 let n = siguiente.fetch_add(2, Ordering::Relaxed);
                 let buena = match source {
                     Source::Modrinth => "https://cdn.modrinth.com/data/x/buena.jar",
@@ -203,12 +203,12 @@ fn instalar_solo_baja_por_https_de_un_servidor_de_la_fuente() {
                     let dep = montar(&env.server, source, n + 1, "dep.jar", url_dep, None).await;
                     (raiz, dep)
                 });
-                // Sin `downloadUrl`, CurseForge da la del CDN (edge.forgecdn.net).
+                // Without `downloadUrl`, CurseForge gives the CDN's one (edge.forgecdn.net).
                 let fallback = source == Source::CurseForge && url.texto.is_empty();
                 let permitida = fallback
                     || (url.https && url.host.as_deref().is_some_and(|h| de_la_fuente(source, h)));
-                // El aviso nombra la fuente y, si la URL se entiende, el servidor
-                // (`file://` con puerto, p. ej., no es una URL válida).
+                // The warning names the source and, if the URL is understood, the server
+                // (`file://` with a port, e.g., is not a valid URL).
                 let host = url
                     .host
                     .as_deref()
@@ -256,8 +256,8 @@ fn instalar_solo_baja_por_https_de_un_servidor_de_la_fuente() {
         .unwrap();
 }
 
-/// Una actualización cuya versión nueva no está en cdn.modrinth.com falla
-/// antes del backup, sin pedir el archivo y sin tocar el que hay.
+/// An update whose new version is not on cdn.modrinth.com fails before the backup,
+/// without requesting the file and without touching the existing one.
 #[tokio::test]
 async fn actualizar_no_baja_de_un_servidor_ajeno() {
     let env = env().await;
@@ -304,7 +304,7 @@ async fn actualizar_no_baja_de_un_servidor_ajeno() {
     assert!(!mods.join("a-2.jar").exists());
 }
 
-/// El doctor tampoco baja de un servidor ajeno las candidatas que prueba.
+/// The doctor does not download from a foreign server the candidates it tries either.
 #[tokio::test]
 async fn el_doctor_no_baja_candidatas_de_un_servidor_ajeno() {
     let env = env().await;

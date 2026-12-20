@@ -1,6 +1,5 @@
-//! Los lectores de `json_red` con las semillas de `core/fuzz` y sus
-//! variantes: la misma comprobación que hace el fuzz, pero con semilla fija y
-//! sin nightly, para que CI la repita siempre.
+//! The `json_red` readers with the `core/fuzz` seeds and their variants: the same check the
+//! fuzz does, but with a fixed seed and without nightly, so that CI repeats it always.
 
 use proptest::prelude::*;
 use serde_json::Value;
@@ -30,7 +29,7 @@ fn semillas() -> Vec<(String, u8, Vec<u8>)> {
     v
 }
 
-/// Cada lector tiene al menos una semilla.
+/// Each reader has at least one seed.
 #[test]
 fn las_semillas_pasan_y_cubren_todos_los_lectores() {
     let semillas = semillas();
@@ -46,7 +45,7 @@ fn las_semillas_pasan_y_cubren_todos_los_lectores() {
     }
 }
 
-/// Entradas vacías, truncadas y con basura: ningún lector entra en pánico.
+/// Empty, truncated and garbage inputs: no reader panics.
 #[test]
 fn entradas_vacias_y_truncadas() {
     for tag in 0..16 {
@@ -111,7 +110,7 @@ fn aplicar(bytes: &mut Vec<u8>, c: &Cambio) {
     }
 }
 
-/// Cuenta los nodos de un JSON (el raíz incluido).
+/// Counts the nodes of a JSON (the root included).
 fn nodos(v: &Value) -> usize {
     1 + match v {
         Value::Array(a) => a.iter().map(nodos).sum(),
@@ -120,7 +119,7 @@ fn nodos(v: &Value) -> usize {
     }
 }
 
-/// Cambia el nodo número `n` (en preorden) por `por`; devuelve cuántos faltan.
+/// Replaces node number `n` (in preorder) with `por`; returns how many are left.
 fn cambiar(v: &mut Value, n: usize, por: &Value) -> Option<usize> {
     if n == 0 {
         *v = por.clone();
@@ -141,7 +140,7 @@ fn cambiar(v: &mut Value, n: usize, por: &Value) -> Option<usize> {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// Una semilla con unos pocos bytes cambiados.
+    /// A seed with a few bytes changed.
     #[test]
     fn semillas_con_bytes_cambiados(
         i in any::<prop::sample::Index>(),
@@ -156,8 +155,8 @@ proptest! {
         repartir(*tag, &cuerpo);
     }
 
-    /// Una semilla JSON con valores cambiados por otros de otro tipo: sigue
-    /// siendo JSON y llega más adentro que con bytes sueltos.
+    /// A JSON seed with values replaced by others of another type: it is still JSON and goes
+    /// deeper than with loose bytes.
     #[test]
     fn semillas_con_valores_de_otro_tipo(
         i in any::<prop::sample::Index>(),
@@ -179,7 +178,7 @@ proptest! {
         repartir(tag, &serde_json::to_vec(&valor).unwrap());
     }
 
-    /// Cualquier JSON y cualquier texto, con cualquier lector.
+    /// Any JSON and any text, with any reader.
     #[test]
     fn json_cualquiera(tag in 0u8..16, v in json_value(), texto in "\\PC{0,200}") {
         repartir(tag, &serde_json::to_vec(&v).unwrap());

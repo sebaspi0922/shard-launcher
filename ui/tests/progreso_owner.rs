@@ -1,8 +1,7 @@
-//! Con dos lanzamientos a la vez, cada progreso se pinta en la tarjeta de su
-//! instancia, sea cual sea el orden en que lleguen las tareas.
+//! With two launches at once, each progress is painted on its own instance's card,
+//! whatever order the tasks arrive in.
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: Slint's test backend starts once per process.
 
 mod comun;
 use comun::NoActions;
@@ -23,7 +22,7 @@ fn progreso(task_id: u64, owner: &str, stage: &str, done: u64, total: u64) -> Ev
     }
 }
 
-/// Fase y avance que pinta la tarjeta de `id` en Instancias.
+/// Phase and progress painted by the card of `id` in Instancias.
 fn tarjeta(ui: &MainWindow, id: &str) -> (LaunchPhase, u64, u64) {
     let items = ui.global::<InstancesState>().get_items();
     let it = (0..items.row_count())
@@ -59,7 +58,7 @@ fn dos_lanzamientos_a_la_vez_pintan_cada_progreso_en_su_tarjeta() {
     ctl.play(a);
     ctl.play(b);
 
-    // La tarea de `b` (la 2) avisa antes que la de `a` (la 1).
+    // The task of `b` (no. 2) reports before the one of `a` (no. 1).
     ctl.on_event(&progreso(2, b, "libraries", 5, 10));
     assert_eq!(
         tarjeta(&ui, b),
@@ -76,7 +75,7 @@ fn dos_lanzamientos_a_la_vez_pintan_cada_progreso_en_su_tarjeta() {
     assert_eq!(tarjeta(&ui, a), (LaunchPhase::Downloading, 3, 40));
     assert_eq!(tarjeta(&ui, b), (LaunchPhase::Downloading, 5, 10));
 
-    // Al acabar la de `b`, solo `b` vuelve a «Preparando».
+    // When `b`'s finishes, only `b` goes back to «Preparando».
     ctl.on_event(&Event::TaskFinished {
         task_id: 2,
         ok: true,

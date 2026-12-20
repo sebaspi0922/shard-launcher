@@ -27,17 +27,17 @@ from skimage.metrics import structural_similarity
 
 
 DEFAULT_SSIM = 0.97
-# Revisadas lado a lado: la rasterización de glifos de Slint y Flutter
-# difiere en estos diálogos. El contenido está completo y sus cajas
-# siguen sujetas a la misma tolerancia que las demás escenas.
+# Reviewed side by side: Slint and Flutter glyph rasterization
+# differs in these dialogs. The content is complete and its boxes
+# remain subject to the same tolerance as the other scenes.
 SSIM_EXCEPTIONS = {
     "backup_restore_es": 0.96,
     "create_instance_es": 0.96,
-    # Doctor 5b: botón «Identificar y arreglar», que la app Flutter no tiene
-    # (0,9703 sin él, 0,968 con él).
+    # Doctor 5b: the "Identificar y arreglar" button, which the Flutter app does not have
+    # (0.9703 without it, 0.968 with it).
     "doctor_es": 0.96,
-    # Crédito «Interfaz con Slint.» tras la versión en Acerca de, que la app
-    # Flutter no tiene (0,9709 sin él, 0,9696 con él).
+    # Credit "Interfaz con Slint." after the version in Acerca de, which the Flutter
+    # app does not have (0.9709 without it, 0.9696 with it).
     "settings_integrations_es": 0.965,
 }
 

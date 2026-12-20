@@ -1,5 +1,5 @@
-//! Configuración común de los tests de propiedades: semilla fija para que CI
-//! sea determinista y pocos casos para que no se alargue.
+//! Common configuration of the property tests: a fixed seed so CI is deterministic
+//! and few cases so it does not drag on.
 
 use proptest::test_runner::{Config, RngSeed};
 
@@ -17,8 +17,8 @@ pub fn config(cases: u32) -> Config {
 use proptest::prelude::*;
 use serde_json::Value;
 
-/// Textos con lo que suele romper parsers: rutas que escapan, NUL, unicode,
-/// separadores de Windows y números enormes.
+/// Strings with what usually breaks parsers: escaping paths, NUL, unicode, Windows
+/// separators and huge numbers.
 pub fn weird_string() -> impl Strategy<Value = String> {
     prop_oneof![
         Just(String::new()),
@@ -55,7 +55,7 @@ pub fn json_value() -> impl Strategy<Value = Value> {
     })
 }
 
-/// Un objeto con algunas de estas claves (con valores cualquiera) y otras al azar.
+/// An object with some of these keys (with any values) and others at random.
 pub fn json_object_with(keys: &'static [&'static str]) -> impl Strategy<Value = Value> {
     (
         prop::collection::vec(
@@ -73,7 +73,7 @@ pub fn json_object_with(keys: &'static [&'static str]) -> impl Strategy<Value = 
         })
 }
 
-/// Rutas hechas de trozos peligrosos con `/` o `\`.
+/// Paths made of dangerous pieces with `/` or `\`.
 pub fn tricky_path() -> impl Strategy<Value = String> {
     let seg = prop_oneof![
         Just(String::new()),

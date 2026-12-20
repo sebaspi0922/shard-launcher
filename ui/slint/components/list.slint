@@ -1,5 +1,5 @@
-// El foco real de cada fila permite que Slint desplace la lista al navegar.
-// Tab sigue los controles de la fila. Las flechas saltan a otra fila o tarjeta.
+// Each row's real focus lets Slint scroll the list when navigating.
+// Tab follows the row's controls. Arrows jump to another row or card.
 import { FocusRing } from "focus.slint";
 
 export component ListCell inherits Rectangle {
@@ -21,7 +21,7 @@ export component ListCell inherits Rectangle {
     }
     ring := FocusRing {
         enabled: root.available;
-        // Las portadas y las listas recortan en el borde de la tarjeta.
+        // Covers and lists clip at the card's edge.
         ring-x: 5px;
         ring-y: 5px;
         ring-width: self.width - 10px;

@@ -1,7 +1,6 @@
-//! Trabajo con el núcleo (`lcore::Core`) en tokio, sin bloquear la UI.
-//! Sustituye a las funciones del bridge de flutter_rust_bridge: cada acción
-//! es una tarea que llama al núcleo directo y devuelve el resultado al hilo
-//! de la UI con `post`.
+//! Work with the core (`lcore::Core`) in tokio, without blocking the UI. Replaces the
+//! functions of the flutter_rust_bridge bridge: each action is a task that calls the
+//! core directly and returns the result to the UI thread with `post`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -25,24 +24,24 @@ use crate::launch::{Failure, is_ready_line};
 use crate::notices::UpdateView;
 use crate::tanda::Tanda;
 
-/// Cuántas lecturas de la lista de instancias han arrancado.
+/// How many reads of the instance list have started.
 static READS: AtomicU64 = AtomicU64::new(0);
 
-/// Número de una lectura de la lista que arranca ahora (el primero es 1). Las
-/// respuestas llegan en cualquier orden: la UI se queda con la de número más
-/// alto (la iniciada más tarde), no con la que llega más tarde.
+/// Number of an instance-list read that starts now (the first is 1). Responses arrive in
+/// any order: the UI keeps the one with the highest number (the one started last), not
+/// the one that arrives last.
 pub(crate) fn begin_read() -> u64 {
     READS.fetch_add(1, Ordering::SeqCst) + 1
 }
 
-/// Lee la lista de instancias y la entrega a la UI. Con `show_error`, un fallo
-/// se muestra en pantalla; si no, solo se anota.
+/// Reads the instance list and delivers it to the UI. With `show_error`, a failure is
+/// shown on screen; otherwise it is only logged.
 pub(crate) async fn read_instances(core: &Core, show_error: bool) {
     let seq = begin_read();
     match core.list_instances().await {
         Ok(list) => {
             let conflicts = lcore::instance::case_conflicts(&list);
-            // Las miniaturas de capturas de instancias borradas (desde la CLI) sobran.
+            // Screenshot thumbnails of deleted instances (from the CLI) are not needed.
             let (paths, ids) = (core.paths().clone(), list.iter().map(|i| i.id.clone()).collect::<Vec<_>>());
             tokio::task::spawn_blocking(move || crate::screenshots::ThumbCache::forget_orphans(&paths, &ids));
             let list: Vec<Record> = list.into_iter().map(Record::from).collect();
@@ -60,47 +59,46 @@ thread_local! {
     static CONTROLLER: RefCell<Option<Rc<Controller>>> = const { RefCell::new(None) };
 }
 
-/// Registra el controlador del hilo de la UI (una vez, al arrancar).
+/// Registers the UI thread's controller (once, at startup).
 pub fn install(ctl: Rc<Controller>) {
     CONTROLLER.with(|c| *c.borrow_mut() = Some(ctl));
 }
 
-/// `f` con el controlador, ya en el hilo de la UI.
+/// `f` with the controller, already on the UI thread.
 pub fn with_controller(f: impl FnOnce(&Controller)) {
     crate::slot::with_slot(&CONTROLLER, |x| f(x));
 }
 
-/// Ejecuta `f` en el hilo de la UI con el controlador.
+/// Runs `f` on the UI thread with the controller.
 pub fn post(f: impl FnOnce(&Controller) + Send + 'static) {
     crate::slot::post_to(&CONTROLLER, move |x| f(x));
 }
 
-/// Espera tras el arranque y entre consultas automáticas de versión nueva.
+/// Wait after startup and between automatic checks for a new version.
 pub const UPDATE_FIRST_CHECK: Duration = Duration::from_secs(20);
 pub const UPDATE_INTERVAL: Duration = Duration::from_secs(6 * 3600);
 
-/// Espera tras el arranque antes del mantenimiento (papelera y backups
-/// automáticos): la ventana ya pintó y el primer uso no compite con el disco.
+/// Wait after startup before maintenance (trash and automatic backups): the window has
+/// already painted and first use does not compete with the disk.
 pub const MANTENIMIENTO_ESPERA: Duration = Duration::from_secs(5);
-/// Cada cuánto corre el planificador de backups automáticos (como en el bridge).
+/// How often the automatic backup scheduler runs (as in the bridge).
 pub const BACKUPS_CADA: Duration = Duration::from_secs(15 * 60);
 
-/// Cada cuánto se miran las partidas vivas de otros procesos (`--detach`, otra
-/// CLI o una sesión anterior de la app): no mandan eventos a esta ventana.
+/// How often the live games of other processes are checked (`--detach`, another CLI or a
+/// previous app session): they do not send events to this window.
 pub const EXTERNAL_GAMES_INTERVAL: Duration = Duration::from_secs(3);
 
-/// Versión del paquete (`0.1.0.r23`), la pone el empaquetado al compilar;
-/// vacía en las compilaciones propias (como `kPackageVersion`).
+/// Package version (`0.1.0.r23`), set by the packaging at build time; empty in custom
+/// builds (like `kPackageVersion`).
 pub const PACKAGE_VERSION: &str = match option_env!("SHARD_VERSION") {
     Some(v) => v,
     None => "",
 };
 
-/// Construye en segundo plano el cliente HTTP (certificados, unos 3 ms) para
-/// que la primera petición del usuario no lo pague. Solo construye: no abre
-/// conexiones. Sin red (`--offline`) no hace nada; si falla, la primera
-/// petición lo vuelve a intentar y devuelve su error de siempre. Devuelve
-/// `true` si el cliente quedó listo.
+/// Builds the HTTP client in the background (certificates, about 3 ms) so the user's first
+/// request does not pay for it. It only builds: it opens no connections. Without network
+/// (`--offline`) it does nothing; if it fails, the first request tries again and returns
+/// its usual error. Returns `true` if the client is ready.
 pub fn precalentar_http(http: &lcore::net::Http, rt: &Handle) -> tokio::task::JoinHandle<bool> {
     let http = http.clone();
     rt.spawn_blocking(move || {
@@ -115,7 +113,7 @@ pub fn precalentar_http(http: &lcore::net::Http, rt: &Handle) -> tokio::task::Jo
 pub struct Backend {
     pub core: Core,
     pub rt: Handle,
-    /// Última versión nueva consultada (la que instala `install_update`).
+    /// Last new version found (the one `install_update` installs).
     pending_update: Arc<Mutex<Option<UpdateInfo>>>,
 }
 
@@ -128,8 +126,8 @@ impl Backend {
         }
     }
 
-    /// Guarda `ui.json`. Se hace en el hilo de la UI: es un archivo pequeño y así las
-    /// escrituras no se cruzan ni llegan en desorden.
+    /// Saves `ui.json`. It is done on the UI thread: it is a small file and this way the
+    /// writes do not overlap or arrive out of order.
     pub fn save_ui_prefs(&self, prefs: &crate::prefs::UiPrefs) {
         if let Err(e) = crate::prefs::save(self.core.paths().root(), prefs) {
             tracing::warn!(error = %e, "no se pudo guardar ui.json");
@@ -146,8 +144,8 @@ impl Backend {
         });
     }
 
-    /// Servidores guardados y, después, su estado (ping en paralelo; el núcleo
-    /// guarda 30 s el resultado).
+    /// Saved servers and, afterwards, their status (ping in parallel; the core keeps the
+    /// result for 30 s).
     pub fn load_servers(&self) {
         let core = self.core.clone();
         self.rt.spawn(async move {
@@ -165,14 +163,13 @@ impl Backend {
         });
     }
 
-    /// Reenvía a la UI los eventos que cambian lo que se ve. Las líneas de
-    /// registro van a la consola agrupadas como en el bridge (50 ms o 200
-    /// líneas, y lo pendiente antes de cualquier otro evento); al
-    /// controlador solo pasa la que dice que el juego ya abrió.
+    /// Forwards to the UI the events that change what is seen. Log lines go to the console
+    /// grouped as in the bridge (50 ms or 200 lines, and whatever is pending before any other
+    /// event); only the line saying the game has already opened goes to the controller.
     ///
-    /// Antes, las partidas que siguen abiertas al arrancar (`_restore`), en
-    /// la misma tarea y ya suscrita: un cierre posterior llega a la UI
-    /// después y no lo pisa la lista vieja.
+    /// First, the games that are still open at startup (`_restore`), in the same task and
+    /// already subscribed: a later exit reaches the UI afterwards and the old list does not
+    /// overwrite it.
     pub fn pump_events(&self) {
         let rx = self.core.subscribe();
         let me = self.clone();
@@ -183,10 +180,10 @@ impl Backend {
             loop {
                 match core.external_running_instances().await {
                     Ok(ids) => {
-                        // Murió una partida de otro proceso: nadie suma aquí su tiempo
-                        // ni avisa con un evento. Se cierra su registro un sondeo después
-                        // (ver `Vigilante`) y se recarga para que la lista muestre el
-                        // tiempo y la última partida.
+                        // A game from another process died: nobody here adds up its time or
+                        // notifies with an event. Its record is closed one poll later (see
+                        // `Vigilante`) and the list is reloaded so it shows the time and the last
+                        // game.
                         let toca = vigilante.sondeo(&ids);
                         if !toca.is_empty() {
                             if let Err(e) = core.reconcile_instances(&toca).await {
@@ -209,19 +206,17 @@ impl Backend {
         self.rt.spawn(relay(rx, running, move || me.load()));
     }
 
-    /// Consultas automáticas de versión nueva, solo en una app empaquetada
-    /// (con versión de paquete) y con el ajuste activo
-    /// (`UpdateController._autoCheck`). Windows, macOS y el tar.gz no se
-    /// sustituyen solos, pero avisan y enlazan la descarga.
+    /// Automatic checks for a new version, only in a packaged app (with a package version)
+    /// and with the setting on (`UpdateController._autoCheck`). Windows, macOS and the
+    /// tar.gz do not replace themselves, but they notify and link the download.
     pub fn schedule_update_checks(&self) {
         self.programar_consultas(PACKAGE_VERSION, &Package::detect());
     }
 
-    /// Decide y programa las consultas; devuelve si las programó. La puerta
-    /// solo cuenta la versión del paquete (vacía en las compilaciones
-    /// propias): el tipo de paquete no decide nada, tampoco `Unpackaged`.
-    /// Es lo único que mira `schedule_update_checks`, así la decisión vive en
-    /// un solo sitio y se puede probar con (versión, paquete).
+    /// Decides and schedules the checks; returns whether it scheduled them. The gate only
+    /// counts the package version (empty in custom builds): the package type decides
+    /// nothing, not even `Unpackaged`. It is the only thing `schedule_update_checks` looks
+    /// at, so the decision lives in one place and can be tested with (version, package).
     pub fn programar_consultas(&self, version_del_paquete: &str, _paquete: &Package) -> bool {
         if version_del_paquete.is_empty() {
             return false;
@@ -239,16 +234,16 @@ impl Backend {
         true
     }
 
-    /// Mantenimiento del núcleo al abrir la app, fuera del hilo de la UI y sin
-    /// que el arranque lo espere: purga lo caducado de la papelera y deja
-    /// corriendo el planificador de backups automáticos (el ajuste de cada
-    /// instancia decide si hace copias). Es lo que hacía `start` del bridge.
+    /// Core maintenance when the app opens, off the UI thread and without startup waiting
+    /// for it: purges what has expired from the trash and leaves the automatic backup
+    /// scheduler running (each instance's setting decides whether it makes copies). It is
+    /// what the bridge's `start` did.
     pub fn schedule_maintenance(&self) {
         self.programar_mantenimiento(MANTENIMIENTO_ESPERA, BACKUPS_CADA);
     }
 
-    /// Programa el mantenimiento: tras `espera`, la purga de la papelera y el
-    /// planificador de backups con una pasada cada `cada`. Vuelve al instante.
+    /// Schedules the maintenance: after `espera`, the trash purge and the backup scheduler
+    /// with one pass every `cada`. Returns immediately.
     pub fn programar_mantenimiento(&self, espera: Duration, cada: Duration) {
         let core = self.core.clone();
         self.rt.spawn(async move {
@@ -258,14 +253,14 @@ impl Backend {
                 Ok(n) => tracing::info!(n, "papelera: purgadas las instancias caducadas"),
                 Err(e) => tracing::warn!(error = %e, "no se pudo purgar la papelera"),
             }
-            // Una pasada ya y otra cada `cada`; el ajuste de cada instancia
-            // decide si hay copia.
+            // One pass now and another every `cada`; each instance's setting decides whether there
+            // is a backup.
             core.spawn_backup_scheduler(cada);
         });
     }
 
     pub async fn check_update(&self, manual: bool) {
-        // Sin versión de paquete, la del núcleo (como `currentVersion` de Flutter).
+        // Without a package version, the core's (like Flutter's `currentVersion`).
         let current = if PACKAGE_VERSION.is_empty() {
             env!("CARGO_PKG_VERSION")
         } else {
@@ -276,8 +271,8 @@ impl Backend {
                 if let Some(i) = &info {
                     tracing::info!(version = %i.version, url = i.download_url(), "versión nueva disponible");
                 }
-                // La versión a instalar se guarda solo si la UI acepta el
-                // resultado (no lo acepta durante una instalación).
+                // The version to install is saved only if the UI accepts the result (it does not
+                // accept it during an installation).
                 let pending = self.pending_update.clone();
                 post(move |c| {
                     if c.update_checked(info.as_ref().map(UpdateView::from), manual) {
@@ -304,15 +299,15 @@ impl Backend {
     }
 }
 
-/// Entrega a la consola los lotes de líneas.
+/// Delivers the batches of lines to the console.
 fn send_logs(batches: Vec<console::Batch>) {
     for (game, lines) in batches {
         console::post(move |k| k.lines(game, lines));
     }
 }
 
-/// Estado de cada dirección. Con el núcleo en `--offline`, `Core::ping_servers`
-/// no abre ningún socket y devuelve `Offline`: todas salen como «No responde».
+/// Status of each address. With the core in `--offline`, `Core::ping_servers` opens no
+/// socket and returns `Offline`: all come out as «No responde» ("No response").
 pub async fn ping_statuses(core: &lcore::Core, addresses: &[String]) -> Vec<(String, Status)> {
     match core.ping_servers(addresses).await {
         Ok(list) => list
@@ -326,15 +321,15 @@ pub async fn ping_statuses(core: &lcore::Core, addresses: &[String]) -> Vec<(Str
     }
 }
 
-/// Bucle de eventos del núcleo hacia la UI (el cuerpo de `pump_events`, con
-/// las partidas vivas y la recarga de la lista inyectadas para poder probarlo
-/// con un bus propio). Lo primero, restaurar las partidas ya abiertas.
+/// Event loop from the core to the UI (the body of `pump_events`, with the live games
+/// and the list reload injected so it can be tested with its own bus). First, restore the
+/// games that are already open.
 ///
-/// El bus tiene 1024 plazas y comparte `GameLog` con los eventos de estado: si
-/// esta tarea se retrasa, `recv` devuelve `Lagged` y se pierden eventos, entre
-/// ellos quizá un `GameStarted`, un `GameExited` o un `AccountsChanged`. Ante
-/// eso se vuelve a leer qué partidas siguen vivas, se ponen la consola y las
-/// fases al día (`resync`) y se recargan la lista de instancias y las cuentas.
+/// The bus has 1024 slots and shares `GameLog` with the state events: if this task falls
+/// behind, `recv` returns `Lagged` and events are lost, among them possibly a
+/// `GameStarted`, a `GameExited` or an `AccountsChanged`. When that happens, it reads
+/// again which games are still alive, brings the console and the phases up to date
+/// (`resync`) and reloads the instance list and the accounts.
 pub async fn relay<F, Fut>(
     mut rx: tokio::sync::broadcast::Receiver<Event>,
     running: F,
@@ -351,7 +346,7 @@ pub async fn relay<F, Fut>(
     let mut logs = console::Batcher::default();
     let mut tandas = Tandas::default();
     loop {
-        // Sin líneas pendientes no hay temporizador (CPU en reposo).
+        // With no pending lines there is no timer (idle CPU).
         let ev = match logs.deadline() {
             Some(at) => match tokio::time::timeout_at(at.into(), rx.recv()).await {
                 Ok(ev) => ev,
@@ -382,7 +377,7 @@ pub async fn relay<F, Fut>(
                 }
             }
             Ok(e) => {
-                // Antes de un fin de partida, sus líneas pendientes.
+                // Before a game ends, its pending lines.
                 send_logs(logs.take());
                 if let Event::GameStarted {
                     game_id,
@@ -400,8 +395,8 @@ pub async fn relay<F, Fut>(
                 if matches!(e, Event::AccountsChanged) {
                     crate::accounts::post(|a| a.reload());
                 }
-                // Los `Progress` seguidos van a la UI en una sola tanda; cualquier
-                // otro evento la cierra, así el orden entre tipos se conserva.
+                // Consecutive `Progress` events go to the UI in a single batch; any other event
+                // closes it, so the order between types is kept.
                 if matches!(e, Event::Progress { .. }) {
                     tandas.sumar(e);
                     continue;
@@ -409,21 +404,21 @@ pub async fn relay<F, Fut>(
                 tandas.cerrar();
                 post(move |c| c.on_event(&e));
                 if recargar {
-                    // Tiempo jugado, última partida o cuenta cambiaron.
+                    // Time played, last game or account changed.
                     reload();
                 }
             }
             Err(RecvError::Lagged(n)) => {
                 tracing::debug!(n, "eventos omitidos hacia la UI");
                 tandas.cerrar();
-                // Primero se registran las consolas de las partidas vivas y
-                // después se entregan las líneas pendientes: las de una
-                // partida cuyo `GameStarted` se perdió no tendrían dónde caer.
+                // First the consoles of the live games are registered and then the pending lines
+                // are delivered: those of a game whose `GameStarted` was lost would have nowhere to
+                // go.
                 resync(&running().await);
                 send_logs(logs.take());
-                // Lo que habrían disparado un `GameExited`, un `GameCrashed` o
-                // un `AccountsChanged` perdidos: tiempo jugado, última partida
-                // y cuenta. Ambas recargas son baratas e idempotentes.
+                // What a lost `GameExited`, `GameCrashed` or `AccountsChanged` would have
+                // triggered: time played, last game and account. Both reloads are cheap and
+                // idempotent.
                 crate::accounts::post(|a| a.reload());
                 reload();
             }
@@ -432,14 +427,14 @@ pub async fn relay<F, Fut>(
     }
 }
 
-/// Los `Progress` que el relé va entregando a la UI. La tanda abierta es la
-/// que la UI aún no atendió: cada `Progress` nuevo se suma a ella (no manda
-/// otro aviso a la UI); si ya se atendió, abre una y avisa una vez.
+/// The `Progress` events that the relay hands to the UI. The open batch is the one the UI
+/// has not handled yet: each new `Progress` is added to it (it does not send another
+/// notice to the UI); if it was already handled, it opens one and notifies once.
 ///
-/// La tanda abierta se guarda como `Weak`: solo el aviso a la UI la mantiene
-/// viva. Si ese aviso se descarta sin ejecutarse (aún no hay controlador, o la
-/// UI ya no está), la tanda deja de existir y el siguiente `Progress` abre otra
-/// en vez de caer en una que nadie va a entregar.
+/// The open batch is kept as a `Weak`: only the notice to the UI keeps it alive. If that
+/// notice is dropped without running (there is no controller yet, or the UI is gone),
+/// the batch ceases to exist and the next `Progress` opens another one instead of
+/// falling into one that nobody will deliver.
 #[derive(Default)]
 struct Tandas {
     abierta: Option<Weak<Mutex<Tanda>>>,
@@ -466,17 +461,17 @@ impl Tandas {
         });
     }
 
-    /// Lo que llegue desde ahora va a otra tanda.
+    /// Whatever arrives from now on goes to another batch.
     fn cerrar(&mut self) {
         self.abierta = None;
     }
 }
 
-/// Pone la UI al día con las partidas que el núcleo dice vivas: la consola
-/// registra cada una (sin vaciarla si ya la tenía) y las fases se ajustan.
-/// Una partida que terminó sin que llegara su `GameExited` pasa a inactiva,
-/// pero sin fallo aunque hubiera acabado mal: el código de salida solo viaja
-/// en el evento y aquí no se conoce.
+/// Brings the UI up to date with the games the core says are alive: the console
+/// registers each one (without emptying it if it already had it) and the phases are
+/// adjusted. A game that ended without its `GameExited` arriving becomes inactive, but
+/// without failure even if it ended badly: the exit code only travels in the event and
+/// is not known here.
 fn resync(live: &[lcore::launch::GameInfo]) {
     let games: Vec<(String, u64)> = live
         .iter()
@@ -488,7 +483,7 @@ fn resync(live: &[lcore::launch::GameInfo]) {
     post(move |c| c.resync_games(&games));
 }
 
-/// Pide el estado de las direcciones y lo entrega a la UI.
+/// Requests the status of the addresses and delivers it to the UI.
 async fn ping(core: &lcore::Core, addresses: Vec<String>) {
     if addresses.is_empty() {
         return;
@@ -497,9 +492,9 @@ async fn ping(core: &lcore::Core, addresses: Vec<String>) {
     post(move |c| c.set_statuses(st));
 }
 
-/// Cuenta con la que se lanza: la pedida, si no la activa y si no la primera,
-/// sin contar las de Shard (el lanzador aún no las usa). Es la que la UI
-/// marca como activa (`accounts::active`).
+/// Account it launches with: the requested one, otherwise the active one and otherwise
+/// the first, not counting Shard's (the launcher does not use them yet). It is the one
+/// the UI marks as active (`accounts::active`).
 pub async fn launch_account(
     core: &Core,
     wanted: Option<&str>,
@@ -516,7 +511,7 @@ pub async fn launch_account(
         .or_else(|| file.active.as_deref().and_then(find))
         .or_else(|| supported().next())
         .ok_or_else(|| lcore::Error::AccountNotFound(String::new()))?;
-    // Lo que el núcleo resuelva por ese id tiene que ser esta cuenta.
+    // What the core resolves by that id has to be this account.
     let resolved = core.find_account(&account.id).await?;
     if resolved.id != account.id || resolved.kind != account.kind {
         return Err(lcore::Error::AccountNotFound(account.id.clone()));
@@ -524,7 +519,7 @@ pub async fn launch_account(
     Ok(resolved)
 }
 
-/// Acciones de la UI contra el núcleo.
+/// UI actions against the core.
 pub struct CoreActions(pub Backend);
 
 impl CoreActions {
@@ -600,7 +595,7 @@ impl Actions for CoreActions {
     }
 
     fn restart_update(&self, path: &std::path::Path) {
-        // Las partidas abiertas siguen: el juego no depende del launcher.
+        // Open games continue: the game does not depend on the launcher.
         match std::process::Command::new(path).spawn() {
             Ok(_) => crate::window::quit(),
             Err(e) => {

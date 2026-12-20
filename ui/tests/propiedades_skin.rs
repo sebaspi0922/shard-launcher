@@ -1,7 +1,7 @@
-//! Propiedades del visor de skins: con la capa exterior opaca en todo el
-//! cuerpo, la interior no asoma desde ningún ángulo (ni por costuras entre
-//! cuadriláteros ni por caras escondidas pintadas encima), y una capa
-//! exterior con transparencias nunca deja ver menos que sin ella.
+//! Properties of the skin viewer: with the outer layer opaque over the whole body, the inner
+//! one does not show from any angle (neither through seams between quads nor through hidden
+//! faces painted on top), and an outer layer with transparencies never shows less than
+//! without it.
 
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
@@ -20,7 +20,7 @@ fn config(cases: u32) -> Config {
 /// Capa interior: amarillo puro.
 const BASE: u32 = 0xFFFF_FF00;
 
-/// Rectángulos (u, v, ancho, alto, fondo) de las piezas de la plantilla.
+/// Rectangles (u, v, width, height, depth) of the template's pieces.
 const INTERIOR: [(usize, usize, usize, usize, usize); 6] = [
     (0, 0, 8, 8, 8),
     (16, 16, 8, 12, 4),
@@ -38,8 +38,8 @@ const EXTERIOR: [(usize, usize, usize, usize, usize); 6] = [
     (0, 48, 4, 12, 4),
 ];
 
-/// Pinta las seis caras de una caja de la plantilla (`h` de alto, `d` de
-/// fondo) con el color de `color(x, y)`.
+/// Paints the six faces of a template box (`h` high, `d` deep) with the color of
+/// `color(x, y)`.
 fn caja(
     argb: &mut [u32],
     ancho: usize,
@@ -56,16 +56,15 @@ fn caja(
     }
 }
 
-/// Color opaco que no se confunde con el amarillo de la capa interior ni
-/// con él oscurecido por la luz (azul alto).
+/// Opaque color that is not confused with the inner layer's yellow or with it darkened by
+/// the light (high blue).
 fn exterior_opaco() -> impl Strategy<Value = u32> {
     (any::<u8>(), any::<u8>(), 64u8..=255)
         .prop_map(|(r, g, b)| 0xFF00_0000 | (r as u32) << 16 | (g as u32) << 8 | b as u32)
 }
 
-/// Skin de 64 × 64 con la capa interior completa y la exterior opaca, de un
-/// color distinto por región, o la antigua de 64 × 32 (sin capas más que el
-/// sombrero).
+/// 64 × 64 skin with the full inner layer and the opaque outer one, of a different color
+/// per region, or the old 64 × 32 one (no layers other than the hat).
 fn skin(antigua: bool, colores: &[u32]) -> SkinTexture {
     let alto = if antigua { 32 } else { 64 };
     let mut argb = vec![0u32; 64 * alto];
@@ -87,7 +86,7 @@ fn skin(antigua: bool, colores: &[u32]) -> SkinTexture {
     }
 }
 
-/// Píxeles de la capa interior (amarilla) que se ven en un render.
+/// Pixels of the inner layer (yellow) that show in a render.
 fn interior_visible(p: &Pixels) -> usize {
     p.rgba
         .chunks(4)
@@ -102,10 +101,9 @@ fn opacos(p: &Pixels) -> usize {
 proptest! {
     #![proptest_config(config(96))]
 
-    /// Para cualquier giro, inclinación, escala, tamaño y modelo, y con
-    /// cualquier color de la capa exterior, no se ve ni un píxel de la capa
-    /// interior: ni por una grieta entre píxeles de la textura ni por una
-    /// cara de la interior pintada sobre la exterior.
+    /// For any rotation, tilt, scale, size and model, and with any color of the outer layer,
+    /// not a single pixel of the inner layer shows: neither through a crack between texture
+    /// pixels nor through a face of the inner one painted over the outer one.
     #[test]
     fn la_capa_exterior_opaca_no_deja_ver_la_interior(
         yaw in -1000.0f64..1000.0,
@@ -123,8 +121,8 @@ proptest! {
         prop_assert!(n == 0, "se ven {n} px de la capa interior ({}x{} a {escala}, {})", p.width, p.height, if antigua { "64x32" } else { "64x64" });
     }
 
-    /// Con transparencias en la capa exterior (alfa de 0 a 255 por región),
-    /// quitarla nunca deja más píxeles opacos que ponerla.
+    /// With transparencies in the outer layer (alpha from 0 to 255 per region), removing it
+    /// never leaves more opaque pixels than putting it on.
     #[test]
     fn una_capa_exterior_con_alfa_no_quita_lo_que_se_ve(
         yaw in -1000.0f64..1000.0,
@@ -136,7 +134,7 @@ proptest! {
         let con: Vec<u32> = alfas.iter().map(|a| (*a as u32) << 24 | 0x00_20_40_C0).collect();
         let s = skin(false, &con);
         let mut sin = s.clone();
-        // La interior es la misma; la exterior, vacía.
+        // The inner one is the same; the outer one, empty.
         for r in EXTERIOR {
             caja(&mut sin.argb, 64, r, |_, _| 0);
         }

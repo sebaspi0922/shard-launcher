@@ -1,6 +1,6 @@
-//! Pintado original del visor (antes de reutilizar búferes y de pasar a
-//! aritmética entera en los bordes), solo para comprobar que el nuevo da la
-//! misma imagen píxel a píxel.
+//! Original viewer painting (before reusing buffers and before switching to integer
+//! arithmetic on the edges), only to check that the new one gives the same image pixel by
+//! pixel.
 use super::{Camera, Pixels, Quad, build_mesh, skin_scale};
 use crate::skin::SkinTexture;
 
@@ -51,10 +51,9 @@ fn depth_at(q: &Quad) -> impl Fn(f64, f64) -> f64 + '_ {
     }
 }
 
-/// Triángulo sin antialias, como el rasterizador de Skia: vértices en
-/// 1/64 px, filas cuyo centro cae dentro y en cada fila los píxeles de
-/// `round(x_izq)` a `round(x_der)` (sin incluir este). `plot` recibe cada
-/// píxel cubierto.
+/// Triangle without antialiasing, like the Skia rasterizer: vertices in 1/64 px, rows whose
+/// center falls inside and in each row the pixels from `round(x_left)` to `round(x_right)`
+/// (not including this one). `plot` receives each covered pixel.
 fn triangle_ref(width: u32, height: u32, p: [(f64, f64); 3], mut plot: impl FnMut(i64, i64)) {
     let q = |v: f64| (v * 64.0).round() / 64.0;
     let p = p.map(|(x, y)| (q(x), q(y)));
@@ -86,8 +85,8 @@ fn triangle_ref(width: u32, height: u32, p: [(f64, f64); 3], mut plot: impl FnMu
     }
 }
 
-/// Pinta el jugador en `w × h` lógicos a `scale_factor` (fondo transparente),
-/// con la sombra elíptica bajo los pies si `shadow`.
+/// Paints the player in `w × h` logical at `scale_factor` (transparent background), with
+/// the elliptical shadow under the feet if `shadow`.
 #[allow(clippy::too_many_arguments)]
 pub fn render_referencia(
     skin: &SkinTexture,
@@ -105,8 +104,8 @@ pub fn render_referencia(
         return out;
     }
     if shadow {
-        // `RadialGradient` negro 0,45 → 0 sobre el rect del óvalo: radio =
-        // la mitad del lado corto, así que es un círculo dentro del óvalo.
+        // `RadialGradient` black 0.45 → 0 over the oval's rect: radius = half the short side, so it
+        // is a circle inside the oval.
         let k = skin_scale(w, h);
         let (fx, fy) = (w / 2.0 * s, (h / 2.0 + 16.0 * k) * s);
         let r = (15.0 * k).min(3.6 * k) / 2.0 * s;
@@ -122,15 +121,14 @@ pub fn render_referencia(
             }
         }
     }
-    // Un poco de solape (0,04 px lógicos por cada lado del cuadrilátero)
-    // para que no se vean costuras.
+    // A little overlap (0.04 logical px on each side of the quadrilateral) so seams are not
+    // visible.
     const E: f64 = 0.04;
-    // Profundidad de lo pintado en cada píxel. Ordenar los cuadriláteros por
-    // su centro no basta: una cara casi de canto (la de un cubo interior o
-    // la de un cubo vecino) puede tener el centro más cerca que el píxel que
-    // la tapa y se colaba en finas líneas sobre la capa exterior. Lo opaco va
-    // en el orden de las piezas (en un empate gana la última); lo translúcido
-    // después, del fondo al frente, y sin escribir profundidad.
+    // Depth of what is painted at each pixel. Sorting the quadrilaterals by their center is
+    // not enough: a nearly edge-on face (that of an inner cube or a neighboring cube) can have
+    // its center closer than the pixel that covers it and it leaked in as thin lines over the
+    // outer layer. Opaque goes in the order of the parts (in a tie the last one wins);
+    // translucent after, from back to front, and without writing depth.
     let (pw, ph, inv_s) = (out.width, out.height, 1.0 / s);
     let mut zbuf = vec![f64::NEG_INFINITY; (pw * ph) as usize];
     let (opaque, mut translucent): (Vec<Quad>, Vec<Quad>) = build_mesh(skin, cape, slim, cam, w, h)
@@ -138,9 +136,8 @@ pub fn render_referencia(
         .partition(|q| q.color >> 24 == 0xFF);
     translucent.sort_by(|a, b| a.depth.total_cmp(&b.depth));
     for q in opaque.into_iter().chain(translucent) {
-        // Hacia fuera en el espacio del cuadrilátero, no hacia arriba a la
-        // izquierda de la pantalla: si u apunta a la izquierda o v hacia
-        // arriba, eso metía el borde hacia dentro y dejaba una grieta.
+        // Outward in the quadrilateral's space, not toward the top left of the screen: if u points
+        // left or v points up, that pushed the edge inward and left a crack.
         let (eu, ev) = (E / q.ux.hypot(q.uy), E / q.vx.hypot(q.vy));
         let (x0, y0) = (q.x - q.ux * eu - q.vx * ev, q.y - q.uy * eu - q.vy * ev);
         let (ux, uy, vx, vy) = (

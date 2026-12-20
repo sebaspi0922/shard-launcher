@@ -1,10 +1,9 @@
-//! [`ContentActions`] contra el núcleo: búsqueda, versiones, instalación,
-//! lo instalado, mundos, versiones de Minecraft, iconos y modpacks. Cada
-//! respuesta vuelve al hilo de la UI con [`content::post`].
+//! [`ContentActions`] against the core: search, versions, installation, what is installed,
+//! worlds, Minecraft versions, icons and modpacks. Each response returns to the UI thread
+//! with [`content::post`].
 //!
-//! La edición de los filtros elige la API: Java, la de siempre; Bedrock, la de CurseForge
-//! para Bedrock (`bedrock_*_content`); Horizon, el registro de Horizon con la instancia de
-//! destino.
+//! The filters' edition chooses the API: Java, the usual one; Bedrock, CurseForge's for
+//! Bedrock (`bedrock_*_content`); Horizon, the Horizon registry with the target instance.
 
 use lcore::bedrock::content::ContentType;
 use lcore::bedrock::curseforge::{BedrockClass, BedrockQuery};
@@ -29,7 +28,7 @@ fn source(s: &str) -> Source {
     Source::parse(s).unwrap_or(Source::Modrinth)
 }
 
-/// Consulta del núcleo para unos filtros.
+/// Core query for some filters.
 pub fn query(f: &Filters, offset: u32) -> ContentQuery {
     ContentQuery {
         source: source(&f.source),
@@ -43,7 +42,7 @@ pub fn query(f: &Filters, offset: u32) -> ContentQuery {
     }
 }
 
-/// Consulta de Bedrock para unos filtros: la clase de CurseForge de su tipo, sin versión ni
+/// Bedrock query for some filters: the CurseForge class of its type, with no version or
 /// loader.
 pub fn bedrock_query(f: &Filters, offset: u32) -> BedrockQuery {
     BedrockQuery {
@@ -55,7 +54,7 @@ pub fn bedrock_query(f: &Filters, offset: u32) -> BedrockQuery {
     }
 }
 
-/// Un proyecto de Bedrock como los demás: su clase es su tipo y lleva su página.
+/// A Bedrock project like the others: its class is its type and it carries its page.
 fn bedrock_project(p: lcore::bedrock::curseforge::BedrockProject, asked: BedrockClass) -> Project {
     Project {
         kind: Some(p.class.unwrap_or(asked).as_str().into()),
@@ -64,14 +63,15 @@ fn bedrock_project(p: lcore::bedrock::curseforge::BedrockProject, asked: Bedrock
     }
 }
 
-/// La página que da la API, solo si es de CurseForge por https: se le pasa al sistema para
-/// abrirla, y otro esquema abriría cualquier cosa. Si no, la ficha no ofrece «Abrir página».
+/// The page the API gives, only if it is CurseForge over https: it is handed to the system
+/// to open, and another scheme would open anything. Otherwise, the project page does not
+/// offer «Abrir página» ("Open page").
 fn curseforge_page(url: String) -> Option<String> {
     let host = url
         .strip_prefix("https://")?
         .split(['/', '?', '#'])
         .next()?;
-    // Nada fuera de un nombre de host: una `\` o un `@` hacen que otro parser vea otro host.
+    // Nothing besides a host name: a `\` or an `@` makes another parser see another host.
     if !host
         .bytes()
         .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-'))
@@ -81,8 +81,9 @@ fn curseforge_page(url: String) -> Option<String> {
     (host == "curseforge.com" || host.ends_with(".curseforge.com")).then_some(url)
 }
 
-/// El archivo que instalaría el núcleo de un proyecto de Bedrock (el mismo `pick_best` que
-/// usa al instalar sin versión), o el error de que el autor no deja bajarlo desde otras apps.
+/// The file the core would install for a Bedrock project (the same `pick_best` it uses
+/// when installing without a version), or the error that the author does not allow
+/// downloading it from other apps.
 async fn bedrock_pick(
     core: &lcore::Core,
     lang: &str,
@@ -94,7 +95,7 @@ async fn bedrock_pick(
         .await
         .map_err(|e| Failure::new(lang, &e))?;
     let Some(best) = lcore::content::pick_best(versions) else {
-        // Sin archivos: que el núcleo diga por qué.
+        // No files: let the core say why.
         return Ok(None);
     };
     let file = best
@@ -113,7 +114,7 @@ async fn bedrock_pick(
     }
 }
 
-/// Resultado de una instalación: dependencias nuevas y omitidas.
+/// Result of an installation: new and skipped dependencies.
 pub fn outcome(o: &lcore::content::InstallOutcome, project: &str) -> Outcome {
     Outcome {
         new_dependencies: o
@@ -205,7 +206,8 @@ impl ContentActions for CoreContent {
     fn load_installed(&self, instance_id: &str) {
         let (core, id) = (self.backend.core.clone(), instance_id.to_owned());
         self.backend.rt.spawn(async move {
-            // Bedrock no guarda de qué proyecto sale cada pack: no hay «Instalado».
+            // Bedrock does not record which project each pack comes from: there is no «Instalado»
+            // ("Installed").
             if is_bedrock(&core, &id).await {
                 content::post(move |c| c.installed_loaded(&id, Vec::new()));
                 return;
@@ -258,7 +260,7 @@ impl ContentActions for CoreContent {
         let (core, url) = (self.backend.core.clone(), url.to_owned());
         self.backend.rt.spawn(async move {
             let bytes = crate::media::cached_image(&core, &url).await;
-            // Decodificar y escalar a lo que se pinta cuesta: fuera del hilo de la UI.
+            // Decoding and scaling to what is painted is costly: off the UI thread.
             let icon = tokio::task::spawn_blocking(move || {
                 bytes
                     .as_deref()
@@ -329,8 +331,8 @@ async fn is_bedrock(core: &lcore::Core, id: &str) -> bool {
         .is_ok_and(|i| i.game.loader == LoaderKind::Bedrock)
 }
 
-/// Mundos de una instancia Bedrock como (id, nombre): el id (`minecraftWorlds/<carpeta>`) es el
-/// que acepta `world` al instalar. Sin carpeta del motor, ninguno.
+/// Worlds of a Bedrock instance as (id, name): the id (`minecraftWorlds/<folder>`) is the
+/// one `world` accepts when installing. Without the engine's folder, none.
 async fn bedrock_worlds(core: &lcore::Core, id: &str) -> Vec<(String, String)> {
     let Ok(inst) = core.find_instance(id).await else {
         return Vec::new();
@@ -346,8 +348,9 @@ async fn bedrock_worlds(core: &lcore::Core, id: &str) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-/// Instala un proyecto de CurseForge en una instancia Bedrock. Sin versión, la que elegiría el
-/// núcleo; si el autor no deja bajarla desde otras apps, el error que lleva a su página.
+/// Installs a CurseForge project into a Bedrock instance. Without a version, the one the
+/// core would choose; if the author does not allow downloading it from other apps, the
+/// error that leads to their page.
 async fn install_bedrock(
     core: &lcore::Core,
     lang: &str,

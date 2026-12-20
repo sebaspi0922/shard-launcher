@@ -10,11 +10,11 @@ pub const DEFAULT_YGGDRASIL_BASE_URL: &str = "https://auth.sebaspi.com/authlib-i
 
 pub const SETTINGS_SCHEMA: u32 = 1;
 
-/// Obsoleto: el login premium usa SISU y no consulta esta variable. Se conserva
-/// para que configuraciones y llamadas antiguas sigan compilando.
+/// Obsolete: premium login uses SISU and does not consult this variable. It is kept
+/// so old settings and calls still compile.
 pub const MSA_CLIENT_ID_ENV: &str = "SHARD_MSA_CLIENT_ID";
 
-/// Obsoleto: SISU usa la aplicación del launcher oficial, sin client ID de Azure.
+/// Obsolete: SISU uses the official launcher's application, without an Azure client ID.
 pub const DEFAULT_MSA_CLIENT_ID: Option<&str> = None;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -30,29 +30,29 @@ pub enum CloseBehavior {
 #[serde(default)]
 pub struct Settings {
     pub schema: u32,
-    /// Código de idioma (`es`, `en`); `None` = el del sistema.
+    /// Language code (`es`, `en`); `None` = the system's.
     pub language: Option<String>,
-    /// Obsoleto: ya no se usa para el login SISU. Se conserva al leer y
-    /// escribir `settings.json` para no romper instalaciones existentes.
+    /// Obsolete: no longer used for the SISU login. It is kept when reading and writing
+    /// `settings.json` so existing installs do not break.
     pub msa_client_id: Option<String>,
-    /// Base de Yggdrasil para las nuevas cuentas Shard.
+    /// Yggdrasil base for new Shard accounts.
     pub yggdrasil_base_url: Option<String>,
     pub close_behavior: CloseBehavior,
     pub allow_multiple_games: bool,
     pub default_memory_mb: u32,
     pub default_jvm_args: Vec<String>,
-    /// Java elegida a mano por versión mayor.
+    /// Java chosen by hand per major version.
     pub java_overrides: BTreeMap<u32, PathBuf>,
     pub max_concurrent_downloads: usize,
-    /// La app busca versiones nuevas al arrancar y cada pocas horas.
+    /// The app looks for new versions at startup and every few hours.
     pub check_updates: bool,
     /// Lista de releases de Horizon (API de GitHub); `None` = la oficial.
     pub horizon_releases_url: Option<String>,
-    /// `index.json` del registro de mods de Horizon; `None` = el oficial. Con
-    /// otro, sus archivos también se pueden bajar del mismo servidor.
+    /// `index.json` of the Horizon mod registry; `None` = the official one. With another
+    /// one, its files can also be downloaded from the same server.
     pub horizon_mods_index_url: Option<String>,
-    /// Ajustes que esta versión no conoce (los escribió una Shard más nueva): se guardan tal cual
-    /// al reescribir el archivo, para que una versión vieja no los borre.
+    /// Settings that this version does not know (written by a newer Shard): they are saved
+    /// as they are when the file is rewritten, so an old version does not delete them.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -79,19 +79,19 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Descargas simultáneas permitidas: el mismo rango que la CLI y la UI.
+    /// Simultaneous downloads allowed: the same range as the CLI and the UI.
     pub const DESCARGAS_SIMULTANEAS: std::ops::RangeInclusive<usize> = 1..=64;
 
-    /// Acota los números que llegan de un `settings.json` editado a mano. Un
-    /// `max_concurrent_downloads` enorme haría entrar en pánico a `Semaphore::new`.
+    /// Clamps the numbers that come from a hand-edited `settings.json`. A huge
+    /// `max_concurrent_downloads` would make `Semaphore::new` panic.
     pub fn normalizado(mut self) -> Self {
         let r = Self::DESCARGAS_SIMULTANEAS;
         self.max_concurrent_downloads = self.max_concurrent_downloads.clamp(*r.start(), *r.end());
         self
     }
 
-    /// Client id de Microsoft efectivo: variable de entorno, ajuste o el de
-    /// compilación. Lo consulta la pantalla de ajustes para saber si hay uno.
+    /// Effective Microsoft client id: environment variable, setting or the compiled-in
+    /// one. The settings screen queries it to know whether there is one.
     pub fn effective_msa_client_id(&self) -> Option<String> {
         std::env::var(MSA_CLIENT_ID_ENV)
             .ok()

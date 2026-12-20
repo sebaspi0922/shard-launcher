@@ -1,13 +1,14 @@
-//! Propiedades de la identificación por hash: la huella de CurseForge leída por trozos da lo
-//! mismo que leerla de una vez, sea cual sea el tamaño del archivo, sus espacios y cómo
-//! entreguen los bytes; y `hash_file` da el SHA-1 y la huella del contenido.
-//! También que `fingerprint_reader` lea siempre por trozos: un lector sonda anota lo mayor
-//! que se le pide de una vez, y un archivo de ~300 KiB nunca se pide entero.
+//! Properties of identification by hash: the CurseForge fingerprint read in chunks
+//! gives the same as reading it all at once, whatever the file size, its whitespace
+//! and how the bytes are delivered; and `hash_file` gives the SHA-1 and the
+//! fingerprint of the content. Also that `fingerprint_reader` always reads in chunks:
+//! a probe reader records the largest amount requested at once, and a ~300 KiB file
+//! is never requested whole.
 //!
-//! Límite: que `hash_file` no cargue el archivo entero (el SHA-1 en trozos de 64 KiB) lo mide
-//! solo `core/tests/identify_memoria.rs`, con un asignador que cuenta el pico real. Un archivo
-//! no puede devolver `Interrupted`, así que el reintento del SHA-1 no se prueba aquí: solo el
-//! de `fingerprint_reader`, con un lector que sí lo hace.
+//! Limit: that `hash_file` does not load the whole file (the SHA-1 in 64 KiB chunks) is
+//! measured only by `core/tests/identify_memoria.rs`, with an allocator that counts the
+//! real peak. A file cannot return `Interrupted`, so the SHA-1 retry is not tested
+//! here: only that of `fingerprint_reader`, with a reader that does.
 
 use std::io::{Cursor, Read, Seek, SeekFrom};
 
@@ -17,8 +18,8 @@ use super::*;
 use crate::content::curseforge::{fingerprint, fingerprint_reader};
 use crate::proptest_util::config;
 
-/// MurmurHash2 (semilla 1) de los bytes sin espacios en blanco, de una vez y en memoria:
-/// la referencia con la que se compara la versión por trozos.
+/// MurmurHash2 (seed 1) of the bytes without whitespace, all at once and in memory:
+/// the reference that the chunked version is compared against.
 fn referencia(data: &[u8]) -> u32 {
     const M: u32 = 0x5bd1_e995;
     let d: Vec<u8> = data
@@ -50,8 +51,8 @@ fn referencia(data: &[u8]) -> u32 {
     h ^ (h >> 15)
 }
 
-/// Contenido de hasta unos 300 KiB con de todo: bytes cualesquiera, rachas de espacios
-/// (9, 10, 13, 32) y rellenos largos que cruzan los 64 KiB del trozo.
+/// Content of up to about 300 KiB with a bit of everything: arbitrary bytes, runs of
+/// whitespace (9, 10, 13, 32) and long fillers that cross the 64 KiB chunk boundary.
 fn contenido() -> impl Strategy<Value = Vec<u8>> {
     let espacio = prop::sample::select(vec![9u8, 10, 13, 32]);
     let tramo = prop_oneof![
@@ -63,8 +64,8 @@ fn contenido() -> impl Strategy<Value = Vec<u8>> {
     prop::collection::vec(tramo, 0..8).prop_map(|t| t.concat())
 }
 
-/// Un lector que entrega los bytes a su manera: lecturas cortas del tamaño que diga el plan
-/// y un `Interrupted` entre lectura y lectura.
+/// A reader that delivers the bytes in its own way: short reads of the size the plan
+/// says and an `Interrupted` between reads.
 struct Caprichoso {
     inner: Cursor<Vec<u8>>,
     plan: Vec<usize>,
@@ -90,8 +91,8 @@ impl Seek for Caprichoso {
     }
 }
 
-/// Un lector sonda: entrega lo que se le pida (como un archivo) y anota lo mayor que le
-/// pidieron de una vez y el total entregado.
+/// A probe reader: it delivers whatever is asked of it (like a file) and records the
+/// largest amount requested at once and the total delivered.
 struct Sonda {
     inner: Cursor<Vec<u8>>,
     mayor_peticion: usize,
@@ -113,7 +114,7 @@ impl Seek for Sonda {
     }
 }
 
-/// Contenido de 150 a 300 KiB: mucho más grande que un trozo, con espacios mezclados.
+/// Content of 150 to 300 KiB: much larger than a chunk, with mixed whitespace.
 fn contenido_grande() -> impl Strategy<Value = Vec<u8>> {
     (
         prop::collection::vec(any::<u8>(), 0..256),
@@ -130,9 +131,10 @@ fn contenido_grande() -> impl Strategy<Value = Vec<u8>> {
 proptest! {
     #![proptest_config(config(48))]
 
-    /// Con un archivo de cientos de KiB, la huella se pide en trozos de 64 KiB como mucho
-    /// (nunca el contenido entero ni un buffer que crece), se lee todo, y el resultado es el
-    /// de la referencia, también si el lector no empieza en el principio.
+    /// With a file of hundreds of KiB, the fingerprint is requested in chunks of at most
+    /// 64 KiB (never the whole content or a growing buffer), everything is read, and the
+    /// result is that of the reference, also if the reader does not start at the
+    /// beginning.
     #[test]
     fn la_huella_se_lee_por_trozos_de_64_kib(
         datos in contenido_grande(),
@@ -147,13 +149,14 @@ proptest! {
             r.mayor_peticion <= 64 * 1024,
             "se pidió un buffer de {} bytes de una vez (archivo de {})", r.mayor_peticion, datos.len()
         );
-        // Todo se leyó (cuántas pasadas haga, da igual: solo importa el tamaño de cada petición).
+        // Everything was read (how many passes it makes does not matter: only the size of
+        // each request does).
         prop_assert!(r.entregado >= util, "se entregaron {} de {util} bytes", r.entregado);
         prop_assert_eq!(fp, referencia(&datos[saltar..]));
     }
 
-    /// La huella por trozos es la de la referencia en memoria, con lecturas cortas,
-    /// interrupciones y un lector que no empieza en el principio.
+    /// The chunked fingerprint is that of the in-memory reference, with short reads,
+    /// interruptions and a reader that does not start at the beginning.
     #[test]
     fn la_huella_por_trozos_es_la_de_la_referencia(
         datos in contenido(),
@@ -174,7 +177,8 @@ proptest! {
         prop_assert_eq!(fingerprint_reader(&mut r).unwrap(), esperado);
     }
 
-    /// `hash_file` da el SHA-1 de todo el archivo y la misma huella que la referencia.
+    /// `hash_file` gives the SHA-1 of the whole file and the same fingerprint as the
+    /// reference.
     #[test]
     fn hash_file_da_el_sha1_y_la_huella_del_contenido(datos in contenido()) {
         let dir = tempfile::tempdir().unwrap();

@@ -1,6 +1,5 @@
-//! Datos de ejemplo de fake_bridge.dart y goldens_test.dart para Registros
-//! (`sampleLog`) y Ajustes de la instancia (RAM del equipo y ajustes
-//! globales del `FakeBridge`). Fase 3.
+//! Sample data from fake_bridge.dart and goldens_test.dart for Logs (`sampleLog`) and
+//! instance Settings (machine RAM and the `FakeBridge`'s global settings). Phase 3.
 
 use crate::console::RawLine;
 use crate::inst_settings::Globals;
@@ -88,7 +87,7 @@ pub fn sample_log() -> Vec<RawLine> {
         .collect()
 }
 
-/// `getSystemMemoryMb` (16 GB) y `getSettings` del `FakeBridge`.
+/// `getSystemMemoryMb` (16 GB) and `getSettings` of the `FakeBridge`.
 pub fn sample_globals() -> Globals {
     Globals {
         memory_mb: 4096,

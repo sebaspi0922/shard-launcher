@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
-# A/B intercalado del arranque en frío de dos binarios de shard-ui: del exec
-# al sello `primer_frame` de SHARD_TIMING (el mismo punto que SHARD_FIRST_FRAME),
-# en un weston headless propio (nunca la sesión de nadie).
+# Interleaved A/B of the cold start of two shard-ui binaries: from exec to the
+# `primer_frame` stamp of SHARD_TIMING (the same point as SHARD_FIRST_FRAME),
+# in its own headless weston (never anyone's session).
 #
 #   tools/medir-arranque.sh A=/ruta/shard-ui-main B=/ruta/shard-ui-rama SALIDA [corridas]
 #
-# Variables: INSTANCIAS (17 por defecto, las que tendrá la carpeta de datos),
-# ESTILO (grafito o paisaje; grafito por defecto), CPUS (4-7), CARGA_MAX
-# (8: con más carga de 1 min espera), SEMILLA (carpeta de datos ya sembrada),
-# LIMITE (segundos que se espera a `primer_frame`; 5 por defecto: con datos
-# pesados súbelo).
+# Variables: INSTANCIAS (17 by default, what the data folder will have),
+# ESTILO (grafito or paisaje; grafito by default), CPUS (4-7), CARGA_MAX
+# (8: with a 1-min load above it, it waits), SEMILLA (an already seeded data folder),
+# LIMITE (seconds to wait for `primer_frame`; 5 by default: with heavy data
+# raise it).
 #
-# Cada corrida lanza A y B en orden alterno (A,B / B,A / …) sobre una copia
-# nueva de la misma carpeta de datos, anota la carga y mata la app en cuanto
-# sale `primer_frame`. Escribe SALIDA/runs.csv (una fila por corrida y fase)
-# y SALIDA/resumen.txt (mediana, MAD, p95, mínimo y máximo por binario).
-# La corrida que no llega a `primer_frame` dentro de LIMITE no entra en las
-# estadísticas (ni sus otras fases): queda en runs.csv como fase FALLO y el
-# resumen dice cuántas corridas válidas tiene cada binario.
+# Each run launches A and B in alternating order (A,B / B,A / ...) on a new
+# copy of the same data folder, records the load and kills the app as soon as
+# `primer_frame` appears. Writes SALIDA/runs.csv (one row per run and phase)
+# and SALIDA/resumen.txt (median, MAD, p95, minimum and maximum per binary).
+# A run that does not reach `primer_frame` within LIMITE is not included in the
+# statistics (nor its other phases): it stays in runs.csv as phase FALLO and the
+# summary says how many valid runs each binary has.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 [ $# -ge 3 ] || { sed -n 2,20p "$0" >&2; exit 2; }
@@ -44,7 +44,7 @@ trap 'kill $wpid 2>/dev/null || true; rm -rf "$tmp"' EXIT
 for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/$sock" ] && break; sleep 0.1; done
 [ -S "$XDG_RUNTIME_DIR/$sock" ] || { echo "weston no arrancó (ver $out/weston.log)" >&2; exit 1; }
 
-# Carpeta de datos de partida: `--seed` y hasta `n_inst` instancias clonadas.
+# Starting data folder: `--seed` and up to `n_inst` cloned instances.
 semilla=${SEMILLA:-$tmp/semilla}
 if [ ! -d "$semilla" ]; then
   "${bin[A]}" --seed "$semilla" > /dev/null

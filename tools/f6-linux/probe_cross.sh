@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Agranda arrastrando la esquina por encima de 1280 × 800 (escala de UI 1) y
-# vuelve a achicar por debajo (0,8). Captura la barra de título.
+# Grows by dragging the corner above 1280 × 800 (UI scale 1) and
+# shrinks again below it (0.8). Captures the title bar.
 #   probe_cross.sh NOMBRE SALIDA.png [ENV=..]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)

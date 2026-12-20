@@ -1,7 +1,7 @@
-//! Piezas comunes de las pruebas de «extraer un `.zip` o un `.tar.gz` nunca
-//! crea, cambia ni borra nada fuera de la carpeta de destino»: secuencias de
-//! entradas (nombres raros, enlaces simbólicos y duros incluidos), los
-//! archivos que las llevan y la comprobación sobre el disco.
+//! Common pieces of the tests for "extracting a `.zip` or a `.tar.gz` never creates,
+//! changes or deletes anything outside the destination folder": sequences of entries
+//! (odd names, symbolic and hard links included), the archives that carry them and
+//! the check on disk.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -19,9 +19,9 @@ pub enum Entrada {
     Duro(String, String),
 }
 
-/// Nombres de un repertorio corto (para que las entradas se pisen y se
-/// encadenen: enlaces a carpetas y archivos que pasan por ellos), nombres
-/// hechos de pocas letras y, de vez en cuando, rutas con trampas.
+/// Names from a short repertoire (so entries overwrite each other and chain: links to
+/// folders and files that go through them), names made of few letters and, once in a
+/// while, paths with traps.
 fn nombre() -> impl Strategy<Value = String> {
     prop_oneof![
         6 => prop::sample::select(&[
@@ -35,8 +35,8 @@ fn nombre() -> impl Strategy<Value = String> {
     ]
 }
 
-/// Destinos de enlace: lo típico de un JDK (`../lib/x`) y cadenas de `..`
-/// que llegan a hermanos del destino.
+/// Link targets: the typical JDK ones (`../lib/x`) and chains of `..` that reach
+/// siblings of the destination.
 fn destino() -> impl Strategy<Value = String> {
     prop_oneof![
         4 => prop::sample::select(&[
@@ -86,8 +86,8 @@ pub fn tar_gz_de(entradas: &[Entrada]) -> Vec<u8> {
             Entrada::Enlace(n, t) => (n, tar::EntryType::Symlink, Some(t), b""),
             Entrada::Duro(n, t) => (n, tar::EntryType::Link, Some(t), b""),
         };
-        // Los nombres no caben en el campo de la cabecera si son largos o
-        // llevan NUL: esas entradas no se pueden construir.
+        // Names do not fit in the header field if they are long or carry NUL: those entries
+        // cannot be built.
         if name.len() >= 100
             || name.contains('\0')
             || link.is_some_and(|l| l.len() >= 100 || l.contains('\0'))
@@ -124,14 +124,14 @@ pub fn zip_de(entradas: &[Entrada]) -> Vec<u8> {
             Entrada::Enlace(n, t) => {
                 let _ = zip.add_symlink(n.as_str(), t.as_str(), opts);
             }
-            // El zip no tiene enlaces duros.
+            // The zip has no hard links.
             Entrada::Duro(..) => {}
         }
     }
     zip.finish().unwrap().into_inner()
 }
 
-/// Todo lo que cuelga de `dir` sin seguir enlaces, con rutas relativas a `base`.
+/// Everything that hangs from `dir` without following links, with paths relative to `base`.
 fn recorrer(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).unwrap().flatten() {
         let p = e.path();
@@ -142,8 +142,8 @@ fn recorrer(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Extrae `bytes` en `tmp/destino` con un centinela al lado y comprueba que
-/// fuera del destino no cambió nada.
+/// Extracts `bytes` into `tmp/destino` with a sentinel beside it and checks that
+/// nothing changed outside the destination.
 pub fn extrae_y_comprueba(
     bytes: &[u8],
     nombre_archivo: &str,
@@ -152,7 +152,7 @@ pub fn extrae_y_comprueba(
 ) -> Result<(), TestCaseError> {
     let tmp = tempfile::tempdir().unwrap();
     let tmp_path = std::fs::canonicalize(tmp.path()).unwrap();
-    // Vecinos del destino que un `..` o un enlace podrían alcanzar.
+    // Neighbors of the destination that a `..` or a link could reach.
     let raiz = tmp_path.join("raiz");
     let destino = raiz.join("destino");
     std::fs::create_dir_all(&destino).unwrap();
@@ -170,7 +170,7 @@ pub fn extrae_y_comprueba(
 
     let archivo = tmp_path.join(nombre_archivo);
     std::fs::write(&archivo, bytes).unwrap();
-    // Con error o sin él: lo único que importa es dónde se escribió.
+    // With an error or without: all that matters is where it was written.
     let _ = extrae(&archivo, &destino);
     std::fs::remove_file(&archivo).unwrap();
 
@@ -193,8 +193,8 @@ pub fn extrae_y_comprueba(
         );
     }
 
-    // Todo enlace simbólico del destino apunta dentro o está roto (salvo en
-    // los extractores que dejan enlaces absolutos, como `tar::unpack`).
+    // Every symbolic link in the destination points inside or is broken (except in
+    // extractors that leave absolute links, like `tar::unpack`).
     if !enlaces_dentro {
         return Ok(());
     }

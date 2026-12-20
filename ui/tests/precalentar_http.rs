@@ -1,5 +1,5 @@
-//! La precarga del cliente HTTP: deja el cliente listo sin red ni conexiones
-//! y no hace nada con `--offline`.
+//! Preloading the HTTP client: it leaves the client ready without network or connections
+//! and does nothing with `--offline`.
 
 use lcore::net::Http;
 use shard_ui::backend::precalentar_http;

@@ -1,6 +1,6 @@
-# macOS en un PR solo con la etiqueta `ci:macos` (rutas, sesiones, llavero,
-# bundle). No es un check requerido: main lo cubre en main-pesado.yml.
-# Para forzarlo: poner la etiqueta (dispara solo) o empujar con ella puesta.
+# macOS on a PR only with the `ci:macos` label (paths, sessions, keychain, bundle).
+# It is not a required check: main covers it in main-pesado.yml.
+# To force it: add the label (it triggers by itself) or push with the label set.
 name: macOS en PR
 
 on:

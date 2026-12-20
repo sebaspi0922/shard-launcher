@@ -1,8 +1,8 @@
-//! Propiedades de `vanilla_version` sin red o con la red rota: en modo offline
-//! no se pide nada, sin conexión vale el JSON local y una respuesta mala nunca
-//! sustituye al JSON local. El espacio es finito (2 x 2 x 3 x 5 = 60
-//! combinaciones), así que se recorre entero: la cobertura no depende de una
-//! semilla.
+//! Properties of `vanilla_version` without a network or with a broken network: in
+//! offline mode nothing is requested, without a connection the local JSON is valid
+//! and a bad response never replaces the local JSON. The space is finite
+//! (2 x 2 x 3 x 5 = 60 combinations), so it is walked entirely: coverage does not
+//! depend on a seed.
 
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
@@ -13,26 +13,26 @@ use crate::testutil::{core_un_intento, sha1_hex};
 
 const ID: &str = "1.21.1";
 
-/// Qué hace el servidor de Mojang con la petición del JSON de la versión.
+/// What the Mojang server does with the request for the version JSON.
 #[derive(Debug, Clone, Copy)]
 enum Servidor {
-    /// 200 con el JSON nuevo, que coincide con el SHA-1 del manifiesto.
+    /// 200 with the new JSON, which matches the SHA-1 of the manifest.
     Bueno,
-    /// 200 con un cuerpo que no coincide con el SHA-1 del manifiesto.
+    /// 200 with a body that does not match the SHA-1 of the manifest.
     CuerpoMalo,
     NoEncontrado,
     Error500,
-    /// Nadie escucha en el puerto: error de conexión.
+    /// Nobody listens on the port: connection error.
     Caido,
 }
 
-/// Qué SHA-1 trae el manifiesto en caché para esta versión.
+/// Which SHA-1 the cached manifest carries for this version.
 #[derive(Debug, Clone, Copy)]
 enum Sha1 {
     Ausente,
-    /// El del JSON local (solo tiene sentido si hay JSON local).
+    /// The one of the local JSON (only makes sense if there is a local JSON).
     Igual,
-    /// Otro: el del JSON nuevo, o uno cualquiera si el servidor responde mal.
+    /// Another: the one of the new JSON, or any one if the server answers badly.
     Distinto,
 }
 
@@ -47,9 +47,9 @@ fn rt() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
-/// Un puerto de loopback que acepta la conexión y la cierra sin responder:
-/// la petición falla con error de red (sin depender de que el sistema rechace
-/// rápido una conexión a un puerto cerrado, ni de que nadie más tome el puerto).
+/// A loopback port that accepts the connection and closes it without answering: the
+/// request fails with a network error (without depending on the system rejecting a
+/// connection to a closed port quickly, or on nobody else taking the port).
 async fn url_caida() -> String {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = l.local_addr().unwrap().port();
@@ -71,15 +71,15 @@ const SERVIDORES: [Servidor; 5] = [
 
 const SHA1S: [Sha1; 3] = [Sha1::Ausente, Sha1::Igual, Sha1::Distinto];
 
-/// Para toda combinación de modo (offline o no), JSON local (ausente o
-/// presente), SHA-1 del manifiesto en caché y respuesta del servidor:
+/// For every combination of mode (offline or not), local JSON (absent or present),
+/// cached manifest SHA-1 and server response:
 ///
-/// - offline: la red recibe 0 peticiones y sale el JSON local, o
-///   `Offline` si no hay;
-/// - con JSON local al día (mismo SHA-1 o sin SHA-1): no se descarga;
-/// - desactualizado: se descarga lo bueno y se guarda; sin conexión vale
-///   el local; un 404/500 o un cuerpo con otro SHA-1 son error y el JSON
-///   local queda intacto (nunca se usa ni se guarda una respuesta mala).
+/// - offline: the network receives 0 requests and the local JSON comes out, or
+///   `Offline` if there is none;
+/// - with an up-to-date local JSON (same SHA-1 or no SHA-1): nothing is downloaded;
+/// - outdated: the good one is downloaded and saved; without a connection the local
+///   one is valid; a 404/500 or a body with another SHA-1 is an error and the local
+///   JSON stays intact (a bad response is never used or saved).
 #[test]
 fn vanilla_version_sin_red_o_con_red_rota() {
     let rt = rt();
@@ -107,8 +107,8 @@ async fn caso(offline: bool, hay_local: bool, sha1: Sha1, servidor: Servidor) {
         core.save_version_json(&local_raw).await.unwrap();
     }
 
-    // Lo que sirve el servidor cuando responde 200, y el SHA-1 que declara
-    // el manifiesto (`otra cosa` no coincide con ninguno de los dos JSON).
+    // What the server serves when it answers 200, and the SHA-1 that the manifest
+    // declares (`otra cosa` matches neither of the two JSONs).
     let servido = match servidor {
         Servidor::CuerpoMalo => json_bytes(&format!("malo-{clase}")),
         _ => nuevo_raw.clone(),
@@ -173,7 +173,7 @@ async fn caso(offline: bool, hay_local: bool, sha1: Sha1, servidor: Servidor) {
     } else {
         let local = hay_local.then(|| format!("local-{clase}"));
         match servidor {
-            // Responde 200: vale si no hay SHA-1 o coincide con el cuerpo.
+            // It answers 200: valid if there is no SHA-1 or it matches the body.
             Servidor::Bueno | Servidor::CuerpoMalo => {
                 assert_eq!(pedidas, 1, "{ctx}");
                 let coincide = sha1_manifiesto
@@ -196,7 +196,7 @@ async fn caso(offline: bool, hay_local: bool, sha1: Sha1, servidor: Servidor) {
                     assert_eq!(clase_en_disco, local, "{ctx}");
                 }
             }
-            // Sin conexión vale el local, aunque esté desactualizado.
+            // Without a connection the local one is valid, even if it is outdated.
             Servidor::Caido if hay_local => {
                 assert_eq!(res.unwrap().main_class, local.clone(), "{ctx}");
                 assert_eq!(clase_en_disco, local, "{ctx}");

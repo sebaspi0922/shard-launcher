@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Arnés de paridad: escenas de Slint contra las referencias de tools/paridad/ref
-# (sacadas de la app Flutter antes del corte F7).
+# Parity harness: Slint scenes against the references in tools/paridad/ref
+# (taken from the Flutter app before the F7 cut).
 #
 #   tools/paridad.sh <escena|all> [--out DIR] [--no-fail]
 #
-# 1. Pinta las escenas en Slint con el renderer por software, sin ventana.
-# 2. Compara: SSIM >= 0.97 por escena y cajas ±2 px; deja informe.html,
-#    informe.md, informe.json y las imágenes lado a lado en --out
-#    (por defecto target/paridad/informe).
+# 1. Renders the scenes in Slint with the software renderer, without a window.
+# 2. Compares: SSIM >= 0.97 per scene and boxes ±2 px; leaves informe.html,
+#    informe.md, informe.json and the side-by-side images in --out
+#    (default target/paridad/informe).
 #
-# Escenas: los nombres de tools/paridad/ref/*.json (p. ej. instances_grid_es).
-# Necesita cargo y python3 con numpy, pillow y scikit-image (PYTHON=… para
-# elegir intérprete).
+# Scenes: the names of tools/paridad/ref/*.json (e.g. instances_grid_es).
+# Needs cargo and python3 with numpy, pillow and scikit-image (PYTHON=... to
+# choose the interpreter).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 scene=${1:-}

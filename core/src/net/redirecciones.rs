@@ -1,5 +1,5 @@
-//! Redirecciones con servidores simulados: solo se siguen a hosts conocidos y
-//! las cabeceras de credenciales (`x-api-key`) no salen del origen original.
+//! Redirects with simulated servers: they are only followed to known hosts and the
+//! credential headers (`x-api-key`) do not leave the original origin.
 
 use std::time::Duration;
 
@@ -19,7 +19,7 @@ fn http(dir: &std::path::Path) -> Http {
     })
 }
 
-/// La misma URL con `localhost` en vez de `127.0.0.1`: otro host, mismo servidor.
+/// The same URL with `localhost` instead of `127.0.0.1`: another host, same server.
 fn con_localhost(uri: &str) -> String {
     uri.replace("127.0.0.1", "localhost")
 }
@@ -178,8 +178,8 @@ async fn una_descarga_redirigida_fuera_de_la_lista_falla_y_no_deja_archivo() {
 
 #[tokio::test]
 async fn una_cadena_con_un_salto_fuera_de_la_lista_se_corta_ahi() {
-    // A (origen) -> localhost (permitido) -> [::1], que no es el origen ni
-    // está en la lista, aunque el salto anterior sí lo estuviera.
+    // A (origin) -> localhost (allowed) -> [::1], which is neither the origin nor in the
+    // list, even though the previous hop was.
     let (a, b) = (MockServer::start().await, MockServer::start().await);
     redirige(&a, "/x", format!("{}/y", con_localhost(&b.uri()))).await;
     redirige(&b, "/y", "http://[::1]:9/z".into()).await;

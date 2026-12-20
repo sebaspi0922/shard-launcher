@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Arranca el AppImage en un Ubuntu 24.04 mínimo (sin fontconfig, X11 ni
-# xkbcommon) y comprueba los mensajes de libs_linux:
-#   a) --cli --version funciona sin nada;
-#   b) sin DISPLAY: código 3 y «No hay sesión gráfica»;
-#   c) con DISPLAY y sin bibliotecas: código 3, nombra lo que falta con su
-#      «apt install» y pide el diálogo (un zenity falso lo registra);
-#   e) con todo menos libxkbcommon-x11-0: código 3 (no el panic 101);
-#   d) con las bibliotecas de X11 y sin fontconfig: llega al primer frame.
-# En CI usa `docker run` con ubuntu:24.04; en local, `--rootfs DIR` usa una
-# copia de un rootfs de Ubuntu con unshare y chroot. El display es un Xvfb
-# nuevo o el de SMOKE_DISPLAY (p. ej. :55) si ya hay uno.
-# Uso: smoke-minimal.sh [--rootfs DIR] <AppImage>
+# Starts the AppImage on a minimal Ubuntu 24.04 (without fontconfig, X11 or
+# xkbcommon) and checks the libs_linux messages:
+#   a) --cli --version works with nothing;
+#   b) without DISPLAY: code 3 and "No hay sesión gráfica";
+#   c) with DISPLAY and without libraries: code 3, names what is missing with its
+#      "apt install" and asks for the dialog (a fake zenity records it);
+#   e) with everything except libxkbcommon-x11-0: code 3 (not the panic 101);
+#   d) with the X11 libraries and without fontconfig: it reaches the first frame.
+# In CI it uses `docker run` with ubuntu:24.04; locally, `--rootfs DIR` uses a
+# copy of an Ubuntu rootfs with unshare and chroot. The display is a new Xvfb
+# or SMOKE_DISPLAY (e.g. :55) if there is already one.
+# Usage: smoke-minimal.sh [--rootfs DIR] <AppImage>
 set -euo pipefail
 rootfs=
 if [[ "${1-}" == --rootfs ]]; then
@@ -46,9 +46,9 @@ else
     docker pull -q ubuntu:24.04 > /dev/null
 fi
 
-# Ejecuta un sh dentro del sistema mínimo, con /shard/Shard.AppImage, /out
-# (los registros) y el socket de X. En el rootfs, los cambios (bibliotecas)
-# se quedan para los casos siguientes; en docker cada caso parte de cero.
+# Runs an sh inside the minimal system, with /shard/Shard.AppImage, /out
+# (the logs) and the X socket. In the rootfs, changes (libraries)
+# stay for the following cases; in docker each case starts from scratch.
 dentro() {
     local script="set -e; export APPIMAGE_EXTRACT_AND_RUN=1 SHARD_TRAY=0 SHARD_DATA_DIR=/root/d; $1"
     if [[ -n "$rootfs" ]]; then
@@ -68,8 +68,8 @@ dentro() {
 }
 export IMAGE=$image OUT=$work/out
 
-# Instala paquetes dentro. En el rootfs dpkg no puede correr los postinst
-# (un solo uid): se descargan con sus dependencias y se desempaquetan.
+# Installs packages inside. In the rootfs dpkg cannot run the postinst scripts
+# (a single uid): they are downloaded with their dependencies and unpacked.
 instalar='instalar() {
     apt-get -o APT::Sandbox::User=root update -qq > /out/apt.log 2>&1
     if [ "$SMOKE_MODO" = docker ]; then
@@ -82,7 +82,7 @@ instalar='instalar() {
 }'
 
 fallo() { echo "FALLO: $*" >&2; exit 1; }
-# corre <caso> <script>: deja la salida en $work/<caso>.log y el código en $st.
+# corre <caso> <script>: leaves the output in $work/<caso>.log and the code in $st.
 corre() {
     set +e
     dentro "$2" > "$work/$1.log" 2>&1

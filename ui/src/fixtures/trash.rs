@@ -23,7 +23,7 @@ fn trashed(
     }
 }
 
-/// `sampleTrash()`: borradas hace 2 y 19 días.
+/// `sampleTrash()`: deleted 2 and 19 days ago.
 pub fn sample_trash() -> Vec<Trashed> {
     vec![
         trashed(

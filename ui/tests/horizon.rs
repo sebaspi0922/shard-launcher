@@ -1,6 +1,6 @@
-//! Horizon en la UI: «Nueva instancia» con la opción Horizon y la pestaña
-//! Contenido de una instancia Horizon. Deja capturas en
-//! `target/horizon-capturas/` (o `HORIZON_CAPTURAS`) para revisarlas.
+//! Horizon in the UI: «Nueva instancia» with the Horizon option and the Content tab of a
+//! Horizon instance. It leaves screenshots in `target/horizon-capturas/` (or
+//! `HORIZON_CAPTURAS`) for review.
 
 mod comun;
 use comun::NoActions;
@@ -18,7 +18,7 @@ use shard_ui::{InstContentState, InstanceTab, MainWindow, Route, trash};
 use slint::ComponentHandle;
 use slint::platform::PointerEventButton;
 
-/// Como la app real: ofrece Horizon.
+/// Like the real app: it offers Horizon.
 struct WithHorizon(Recorder);
 
 impl CreateActions for WithHorizon {
@@ -48,7 +48,7 @@ fn out_dir() -> PathBuf {
 
 fn snap(ui: &MainWindow, path: &Path) {
     i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
-    // Otra vuelta para el paisaje aplazado (Timer de 0 ms).
+    // Another turn for the deferred landscape (0 ms Timer).
     i_slint_backend_testing::testing_backend::mock_elapsed_time(0);
     let buf = ui.window().take_snapshot().expect("captura");
     let file = std::fs::File::create(path).unwrap();
@@ -69,7 +69,7 @@ fn by_label(ui: &MainWindow, label: &str) -> ElementHandle {
 
 fn instances() -> Vec<Record> {
     let mut list = fixtures::sample_instances();
-    // `survival-amigos` (la del detalle de ejemplo) pasa a ser Horizon.
+    // `survival-amigos` (the one from the sample detail) becomes Horizon.
     let r = list.iter_mut().find(|r| r.id == "survival-amigos").unwrap();
     r.loader = "horizon".into();
     r.mc = "26.3".into();
@@ -120,7 +120,7 @@ fn horizon_en_crear_y_en_contenido() {
     ui.show().unwrap();
     ctl.set_instances(instances());
 
-    // Nueva instancia → Horizon: sin lista de versiones, con las builds.
+    // New instance → Horizon: no version list, with the builds.
     ctl.new_instance();
     create_instance::with(|d| {
         d.versions_loaded(false, Ok(fixtures::versions::sample_versions(false)))
@@ -152,7 +152,7 @@ fn horizon_en_crear_y_en_contenido() {
     );
     create.close();
 
-    // Pestaña Contenido de una instancia Horizon: «Añadir archivo» y shaders .hshader.
+    // Content tab of a Horizon instance: «Añadir archivo» and .hshader shaders.
     detail.open("survival-amigos", Some(InstanceTab::Content));
     detail.loaded(
         "survival-amigos",
@@ -176,7 +176,7 @@ fn horizon_en_crear_y_en_contenido() {
     ui.global::<InstContentState>().invoke_add_file();
     assert_eq!(rec.take(), ["content-add-files survival-amigos shader"]);
 
-    // Otra instancia (Fabric) no muestra nada de Horizon.
+    // Another instance (Fabric) shows nothing from Horizon.
     ctl.set_instances(fixtures::sample_instances());
     content.listed("survival-amigos", Ok(vec![item("mod", "a.jar", true)]));
     assert!(!ui.global::<InstContentState>().get_horizon());

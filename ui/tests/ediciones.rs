@@ -1,6 +1,6 @@
-//! La Biblioteca con ediciones: insignia en tarjeta, fila y ficha, y chips para filtrar por
-//! edición. Deja capturas en `target/ediciones-capturas/` (o `EDICIONES_CAPTURAS`) para
-//! revisarlas.
+//! The Library with editions: badge on card, row and detail, and chips to filter by
+//! edition. It leaves screenshots in `target/ediciones-capturas/` (or
+//! `EDICIONES_CAPTURAS`) for review.
 
 mod comun;
 use comun::{by_id, click_y_settle};
@@ -19,7 +19,7 @@ use shard_ui::prefs::UiPrefs;
 use shard_ui::{InstanceState, InstancesState, MainWindow, Route};
 use slint::{ComponentHandle, Model};
 
-/// Guarda lo que la Biblioteca pide guardar en `ui.json`.
+/// Saves what the Library asks to save in `ui.json`.
 struct Guarda(Rc<RefCell<Vec<UiPrefs>>>);
 
 impl Actions for Guarda {
@@ -61,7 +61,7 @@ fn game(loader: LoaderKind, mc: &str, loader_version: Option<&str>) -> GameVersi
     }
 }
 
-/// El juego que se les pone a las dos instancias que no son Java.
+/// The game that is set on the two instances that are not Java.
 fn juego_de(id: &str) -> Option<GameVersion> {
     match id {
         "survival-amigos" => Some(game(
@@ -78,8 +78,8 @@ fn juego_de(id: &str) -> Option<GameVersion> {
     }
 }
 
-/// Tres Java (Create, Vanilla puro, Pruebas de shaders), un Bedrock con BedrockOnLinux
-/// (Survival con amigos) y un Horizon con una nightly (Skyblock técnico).
+/// Three Java (Create, Vanilla puro, Pruebas de shaders), a Bedrock with BedrockOnLinux
+/// (Survival con amigos) and a Horizon with a nightly (Skyblock técnico).
 fn mixta() -> Vec<Record> {
     fixtures::sample_instances()
         .into_iter()
@@ -159,7 +159,7 @@ fn biblioteca_con_ediciones() {
     ctl.set_instances(mixta());
     let st = ui.global::<InstancesState>();
 
-    // 1. Todas: cada tarjeta con su insignia y su versión sin la edición.
+    // 1. All: each card with its badge and its version without the edition.
     assert_eq!(pills(&ui), ["Todas", "Java", "Bedrock", "Horizon"]);
     let items = ui_items(&ui);
     assert_eq!(items.len(), 5);
@@ -185,7 +185,7 @@ fn biblioteca_con_ediciones() {
     let con_chips = first_card_y(&ui);
     snap(&ui, &out.join("biblioteca-todas.png"));
 
-    // 2. La píldora filtra, y se recuerda.
+    // 2. The pill filters, and it is remembered.
     click_y_settle(&pill(&ui, "Bedrock"));
     assert_eq!(
         ui_items(&ui)
@@ -206,7 +206,7 @@ fn biblioteca_con_ediciones() {
     );
     snap(&ui, &out.join("biblioteca-filtro-bedrock.png"));
 
-    // 3. El filtro se combina con la búsqueda; sin coincidencias sale el aviso de siempre.
+    // 3. The filter combines with the search; with no matches the usual notice comes out.
     st.invoke_search("create".into());
     assert!(ui_items(&ui).is_empty());
     assert_eq!(by_id(&ui, "no-results").len(), 1);
@@ -217,7 +217,7 @@ fn biblioteca_con_ediciones() {
     assert_eq!(ui_items(&ui).len(), 5);
     assert_eq!(guardado.borrow().last().unwrap().library_edition, "all");
 
-    // 4. En lista: «Java · 1.21.4 · Fabric», una sola línea.
+    // 4. In list view: «Java · 1.21.4 · Fabric», a single line.
     st.set_grid(false);
     st.invoke_grid_changed(false);
     assert_eq!(by_id(&ui, "row").len(), 5);
@@ -225,8 +225,8 @@ fn biblioteca_con_ediciones() {
     st.set_grid(true);
     st.invoke_grid_changed(true);
 
-    // 5. Al arrancar se toma el último filtro de las prefs; si esa edición ya no está, se ve todo
-    //    y la preferencia se conserva.
+    // 5. At startup the last filter from the prefs is taken; if that edition is no longer there,
+    //    everything is shown and the preference is kept.
     ctl.set_prefs(UiPrefs {
         library_edition: "horizon".into(),
         ..Default::default()
@@ -248,7 +248,7 @@ fn biblioteca_con_ediciones() {
     );
     ctl.set_prefs(UiPrefs::default());
 
-    // 6. Con una sola edición no hay fila de chips y el cuerpo sube sus 48 px.
+    // 6. With a single edition there is no chip row and the body goes up its 48 px.
     ctl.set_instances(solo_java());
     assert!(pills(&ui).is_empty());
     assert!(!st.get_show_editions());
@@ -256,7 +256,7 @@ fn biblioteca_con_ediciones() {
     assert_eq!(con_chips - sin_chips, 48.0, "la fila ocupa 36 + 12 px");
     snap(&ui, &out.join("biblioteca-solo-java.png"));
 
-    // 7. Ficha: insignia de edición antes de la versión.
+    // 7. Detail: edition badge before the version.
     ctl.set_instances(mixta());
     let ficha = |id: &str, file: &str| {
         let mut d = fixtures::detail::sample_detail(id).unwrap();
@@ -275,7 +275,8 @@ fn biblioteca_con_ediciones() {
             state.get_loader_version().to_string(),
         )
     };
-    // En Bedrock y en Horizon el motor o la build ya salen en la versión: no se repiten.
+    // On Bedrock and Horizon the engine or build already appears in the version: they are not
+    // repeated.
     assert_eq!(
         ficha("survival-amigos", "ficha-bedrock.png"),
         ("Bedrock".into(), "BedrockOnLinux".into(), "".into())
@@ -298,14 +299,14 @@ fn biblioteca_con_ediciones() {
         "en Java, la versión del loader sigue"
     );
 
-    // 8. En inglés.
+    // 8. In English.
     ctl.set_language("en");
     detail.close();
     ui.set_route(Route::Instances);
     assert_eq!(pills(&ui), ["All", "Java", "Bedrock", "Horizon"]);
     snap(&ui, &out.join("biblioteca-todas-en.png"));
 
-    // 9. Un loader personalizado (lo que crea el importador) conserva su nombre en la línea.
+    // 9. A custom loader (what the importer creates) keeps its name in the line.
     let mut importada = solo_java().remove(0);
     importada.loader = "custom".into();
     importada.meta = "1.19.2".into();

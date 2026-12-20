@@ -11,7 +11,7 @@ fn names(n: usize) -> Vec<String> {
     (0..n).map(|i| format!("mod{i:02}.jar")).collect()
 }
 
-/// Sonda falsa: falla si están activos todos los mods de alguno de `bad`.
+/// Fake probe: fails if all the mods of any of `bad` are active.
 fn fake(bad: Vec<Vec<&'static str>>) -> impl AsyncFnMut(&BTreeSet<String>) -> Result<bool> {
     async move |set: &BTreeSet<String>| {
         Ok(!bad
@@ -32,14 +32,14 @@ async fn aisla_un_culpable_en_pocas_pruebas() {
             files: vec!["mod27.jar".into()]
         }
     );
-    // 2 de control + como mucho 2 por mitad (log2(40) ≈ 6).
+    // 2 control runs + at most 2 per half (log2(40) ≈ 6).
     assert!(steps.len() <= 2 + 2 * 6, "{} pruebas", steps.len());
     assert!(!steps[0].started && steps[1].started);
 }
 
 #[tokio::test]
 async fn encuentra_la_pareja_que_choca() {
-    // Caso de 5b: cada uno arranca solo, juntos no (como Sodium e Iris viejos).
+    // Case 5b: each starts alone, together they do not (like old Sodium and Iris).
     let mods = names(16);
     let (out, _) = bisect(
         &mods,
@@ -58,8 +58,8 @@ async fn encuentra_la_pareja_que_choca() {
 
 #[tokio::test]
 async fn respeta_las_dependencias() {
-    // `addon` necesita `lib`: nunca se prueba `addon` sin `lib`, así que el
-    // culpable es `addon` y no la librería.
+    // `addon` needs `lib`: `addon` is never tested without `lib`, so the culprit is
+    // `addon` and not the library.
     let mods: Vec<String> = ["addon.jar", "lib.jar", "otro.jar", "mas.jar"]
         .map(String::from)
         .to_vec();
@@ -149,13 +149,13 @@ async fn sobre_disco_aisla_y_deja_todo_como_estaba() {
     let mods = game.join("mods");
     let report = core
         .bisect_with(&id, async |set: &BTreeSet<String>| {
-            // Lo que ve el juego en disco coincide con lo pedido.
+            // What the game sees on disk matches what was requested.
             assert_eq!(
                 game.join("mods/malo.jar").exists(),
                 set.contains("malo.jar")
             );
             assert!(!game.join("mods/apagado.jar").exists());
-            // El juego reescribe ajustes al arrancar.
+            // The game rewrites settings on startup.
             std::fs::write(game.join("options.txt"), "keys:perdidas\n").unwrap();
             std::fs::write(game.join("config/a.json"), "{}").unwrap();
             std::fs::write(game.join("config/nuevo.json"), "{}").unwrap();
@@ -220,7 +220,7 @@ async fn restaura_una_biseccion_que_quedo_a_medias() {
     let (_tmp, core, id, game) = setup().await;
     let enabled: Vec<String> = ["a.jar", "b.jar", "malo.jar"].map(String::from).to_vec();
     core.take_bisect_snapshot(&id, &enabled).await.unwrap();
-    // Simula que el proceso murió con la mitad desactivada.
+    // Simulates that the process died with half the mods disabled.
     as_if_owner_died(&core, &id);
     std::fs::rename(game.join("mods/a.jar"), game.join("mods/a.jar.disabled")).unwrap();
     std::fs::write(game.join("options.txt"), "roto\n").unwrap();
@@ -247,11 +247,11 @@ async fn jugar_no_arranca_con_la_biseccion_a_medias() {
     let (_tmp, core, id, game) = setup().await;
     let enabled: Vec<String> = ["a.jar", "b.jar", "malo.jar"].map(String::from).to_vec();
     core.take_bisect_snapshot(&id, &enabled).await.unwrap();
-    // La bisección murió (Ctrl+C) con la mitad de los mods desactivados.
+    // The bisection died (Ctrl+C) with half the mods disabled.
     as_if_owner_died(&core, &id);
     std::fs::rename(game.join("mods/a.jar"), game.join("mods/a.jar.disabled")).unwrap();
-    // Aquí el arranque falla después (sin cuenta ni red); lo que importa es
-    // que nunca se llega a jugar un mundo sin la mitad de sus mods.
+    // Here startup fails afterwards (no account or network); what matters is that a
+    // world is never played without half of its mods.
     let _ = core.launch(&id, LaunchOptions::default()).await;
     assert_eq!(
         listing(&game.join("mods")),
@@ -259,9 +259,9 @@ async fn jugar_no_arranca_con_la_biseccion_a_medias() {
     );
 }
 
-/// Si el dueño de la bisección murió pero el juego de prueba sigue vivo (la app
-/// cayó y el juego quedó suelto), `launch` se niega sin tocar nada: restaurar
-/// mods y `options.txt` bajo un juego vivo lo corrompería.
+/// If the bisection's owner died but the test game is still alive (the app crashed and
+/// the game was left loose), `launch` refuses without touching anything: restoring
+/// mods and `options.txt` under a live game would corrupt it.
 #[cfg(unix)]
 #[tokio::test]
 async fn jugar_no_restaura_bajo_el_juego_de_prueba_vivo() {
@@ -271,10 +271,10 @@ async fn jugar_no_restaura_bajo_el_juego_de_prueba_vivo() {
     as_if_owner_died(&core, &id);
     std::fs::rename(game.join("mods/a.jar"), game.join("mods/a.jar.disabled")).unwrap();
     std::fs::write(game.join("options.txt"), "de la prueba\n").unwrap();
-    // El juego de prueba, vivo y con su `game_dir` en la línea de comandos. Dice
-    // «listo» y se queda leyendo su entrada, sin hijos ni exec pendientes: en
-    // macOS, mientras un proceso arranca o hace fork, el kernel puede negar sus
-    // argumentos (EIO) y se vería «muerto» justo antes de `launch`.
+    // The test game, alive and with its `game_dir` on the command line. It says "listo"
+    // (ready) and keeps reading its input, with no children or pending exec: on macOS,
+    // while a process starts or forks, the kernel may deny its arguments (EIO) and it
+    // would look "dead" right before `launch`.
     struct Vivo(std::process::Child);
     impl Drop for Vivo {
         fn drop(&mut self) {
@@ -339,9 +339,9 @@ async fn jugar_no_restaura_bajo_el_juego_de_prueba_vivo() {
     );
 }
 
-/// Enlace duro al archivo actual: si luego se escribe encima, el enlace cambia
-/// con él; si se reemplaza por otro, conserva el contenido de antes. `None` si
-/// el sistema de archivos no admite enlaces duros.
+/// Hard link to the current file: if it is later written over, the link changes with
+/// it; if it is replaced by another, it keeps the earlier content. `None` if the file
+/// system does not support hard links.
 fn enlazar(path: &Path) -> Option<PathBuf> {
     let link = path.with_extension("enlace");
     std::fs::hard_link(path, &link).ok().map(|()| link)
@@ -353,7 +353,7 @@ async fn restaurar_los_ajustes_no_corta_el_archivo_que_habia() {
     std::fs::write(game.join("optionsshaders.txt"), "shaderPack=a.zip\n").unwrap();
     let enabled: Vec<String> = ["a.jar", "b.jar", "malo.jar"].map(String::from).to_vec();
     core.take_bisect_snapshot(&id, &enabled).await.unwrap();
-    // El juego dejó ajustes rotos (como archivos nuevos) y el proceso murió.
+    // The game left broken settings (as new files) and the process died.
     let mut enlaces = Vec::new();
     for f in ["options.txt", "optionsshaders.txt"] {
         std::fs::remove_file(game.join(f)).unwrap();
@@ -374,7 +374,7 @@ async fn restaurar_los_ajustes_no_corta_el_archivo_que_habia() {
         std::fs::read_to_string(game.join("optionsshaders.txt")).unwrap(),
         "shaderPack=a.zip\n"
     );
-    // Lo de antes se reemplazó entero, no se pisó a medias.
+    // What was there before was replaced whole, not overwritten halfway.
     for l in enlaces {
         assert_eq!(std::fs::read_to_string(l).unwrap(), "roto\n");
     }
@@ -389,16 +389,16 @@ async fn cada_prueba_reemplaza_los_ajustes_sin_pisar_el_archivo() {
     core.bisect_with(&id, async |_: &BTreeSet<String>| {
         pruebas += 1;
         if pruebas == 1 {
-            // El juego reescribe options.txt al arrancar.
+            // The game rewrites options.txt on startup.
             std::fs::write(game.join("options.txt"), "keys:perdidas\n").unwrap();
             enlace = enlazar(&game.join("options.txt"));
         } else {
-            // La prueba siguiente parte de los ajustes de siempre...
+            // The next test starts from the usual settings...
             assert_eq!(
                 std::fs::read_to_string(game.join("options.txt")).unwrap(),
                 "keys:modded\n"
             );
-            // ...y lo que dejó la anterior sigue entero donde estuviera.
+            // ...and what the previous one left stays intact wherever it was.
             if let Some(l) = &enlace {
                 assert_eq!(std::fs::read_to_string(l).unwrap(), "keys:perdidas\n");
             }
@@ -427,8 +427,8 @@ fn log(tx: &tokio::sync::broadcast::Sender<Event>, game_id: u64, line: &str) {
 
 #[tokio::test(start_paused = true)]
 async fn la_sonda_no_confunde_tardar_con_fallar() {
-    // Un pack grande que no llega al menú antes del límite no «falla»: se
-    // corta con un error y la bisección no culpa a ningún mod.
+    // A large pack that does not reach the menu before the limit does not "fail": it is
+    // cut off with an error and the bisection blames no mod.
     let (tx, mut rx) = tokio::sync::broadcast::channel(16);
     log(&tx, 7, "[main/INFO]: Loading 412 mods");
     let r = watch_probe(&mut rx, 7, Duration::from_secs(240)).await;
@@ -437,7 +437,7 @@ async fn la_sonda_no_confunde_tardar_con_fallar() {
 
 #[tokio::test(start_paused = true)]
 async fn la_sonda_ve_la_pantalla_de_error_de_forge() {
-    // Forge y NeoForge muestran su pantalla de error después del motor de sonido.
+    // Forge and NeoForge show their error screen after the sound engine.
     let (tx, mut rx) = tokio::sync::broadcast::channel(16);
     log(&tx, 7, "[Render thread/INFO]: Sound engine started");
     log(
@@ -455,7 +455,7 @@ async fn la_sonda_ve_la_pantalla_de_error_de_forge() {
 #[tokio::test(start_paused = true)]
 async fn la_sonda_da_por_bueno_el_menu() {
     let (tx, mut rx) = tokio::sync::broadcast::channel(16);
-    log(&tx, 8, "[main/INFO]: Sound engine started"); // otro juego
+    log(&tx, 8, "[main/INFO]: Sound engine started"); // another game
     log(&tx, 7, "[Render thread/INFO]: Sound engine started");
     assert!(
         watch_probe(&mut rx, 7, Duration::from_secs(240))
@@ -466,7 +466,7 @@ async fn la_sonda_da_por_bueno_el_menu() {
 
 #[tokio::test]
 async fn no_empieza_si_un_mod_tiene_tambien_su_copia_desactivada() {
-    // Con `a.jar` y un `a.jar.disabled` viejo, `a.jar` no se podría desactivar.
+    // With `a.jar` and an old `a.jar.disabled`, `a.jar` could not be disabled.
     let (_tmp, core, id, game) = setup().await;
     std::fs::write(game.join("mods/a.jar.disabled"), b"viejo").unwrap();
     let mut calls = 0;
@@ -494,7 +494,7 @@ async fn no_empieza_si_un_mod_tiene_tambien_su_copia_desactivada() {
 
 // --- candado ---------------------------------------------------------------------------
 
-/// Reescribe el pid del dueño de la instantánea.
+/// Rewrites the pid of the snapshot's owner.
 fn set_pid(core: &Core, id: &str, pid: u32) {
     let path = core.bisect_dir(id).unwrap().join("state.json");
     let mut v: serde_json::Value =
@@ -503,7 +503,7 @@ fn set_pid(core: &Core, id: &str, pid: u32) {
     std::fs::write(&path, v.to_string()).unwrap();
 }
 
-/// Un proceso que sigue vivo hasta que se mata.
+/// A process that stays alive until it is killed.
 fn proceso_vivo() -> std::process::Child {
     let (prog, args): (&str, &[&str]) = if cfg!(windows) {
         ("ping", &["-n", "60", "127.0.0.1"])
@@ -517,7 +517,7 @@ fn proceso_vivo() -> std::process::Child {
         .unwrap()
 }
 
-/// Reescribe la instantánea como si la hubiera dejado un proceso ya muerto.
+/// Rewrites the snapshot as if a process that is already dead had left it.
 fn as_if_owner_died(core: &Core, id: &str) {
     let mut child = std::process::Command::new(if cfg!(windows) { "cmd" } else { "true" })
         .args(if cfg!(windows) {
@@ -534,8 +534,8 @@ fn as_if_owner_died(core: &Core, id: &str) {
 
 #[tokio::test]
 async fn no_restaura_la_biseccion_de_otro_proceso_vivo() {
-    // La instantánea la guardó otro proceso que sigue vivo: la bisección está
-    // en curso y nadie más puede deshacerla por debajo.
+    // The snapshot was saved by another process that is still alive: the bisection is in
+    // progress and nobody else can undo it from underneath.
     let (_tmp, core, id, game) = setup().await;
     let mut dueno = proceso_vivo();
     let enabled: Vec<String> = ["a.jar", "b.jar", "malo.jar"].map(String::from).to_vec();
@@ -546,7 +546,7 @@ async fn no_restaura_la_biseccion_de_otro_proceso_vivo() {
 
     let err = core.restore_pending_bisect(&id).await.unwrap_err();
     assert!(matches!(err, Error::InvalidInput(_)), "{err:?}");
-    // Ni `diagnose`, ni jugar, ni otra bisección la tocan.
+    // Neither `diagnose`, nor playing, nor another bisection touch it.
     core.diagnose(&id).await.unwrap();
     assert!(core.launch(&id, LaunchOptions::default()).await.is_err());
     assert!(
@@ -569,7 +569,7 @@ async fn no_restaura_la_biseccion_de_otro_proceso_vivo() {
         "de la prueba\n"
     );
 
-    // Cuando ese proceso ya no existe, sí se restaura.
+    // When that process no longer exists, it is restored.
     dueno.kill().unwrap();
     dueno.wait().unwrap();
     assert_eq!(
@@ -584,8 +584,8 @@ async fn no_restaura_la_biseccion_de_otro_proceso_vivo() {
 
 #[tokio::test]
 async fn mientras_biseca_este_proceso_nadie_la_toca() {
-    // Con la bisección de este mismo proceso en marcha, ni jugar ni otra
-    // bisección ni `diagnose` deshacen lo que hace la prueba.
+    // With this same process's bisection running, neither playing nor another bisection
+    // nor `diagnose` undo what the test does.
     let (_tmp, core, id, game) = setup().await;
     core.bisect_with(&id, async |set: &BTreeSet<String>| {
         let antes = listing(&game.join("mods"));
@@ -616,8 +616,8 @@ async fn mientras_biseca_este_proceso_nadie_la_toca() {
 
 #[tokio::test]
 async fn una_instantanea_vieja_solo_reactiva_los_mods() {
-    // La bisección murió hace días y desde entonces el usuario cambió sus
-    // ajustes y config/: eso no se pisa, pero los mods vuelven a estar activos.
+    // The bisection died days ago and since then the user changed their settings and
+    // config/: that is not overwritten, but the mods are active again.
     let (_tmp, core, id, game) = setup().await;
     let enabled: Vec<String> = ["a.jar", "b.jar", "malo.jar"].map(String::from).to_vec();
     core.take_bisect_snapshot(&id, &enabled).await.unwrap();
@@ -669,10 +669,10 @@ async fn la_instantanea_conserva_los_enlaces_de_config() {
 
 #[tokio::test]
 async fn si_no_se_pudo_restaurar_el_siguiente_intento_si_puede() {
-    // La restauración falla (aquí `options.txt` es una carpeta; en Windows
-    // puede ser un jar que el juego aún tiene abierto). La instantánea queda,
-    // pero a este proceso no le debe bloquear el lanzamiento: en cuanto se
-    // puede, jugar la restaura en vez de decir «hay una bisección en curso».
+    // The restore fails (here `options.txt` is a folder; on Windows it may be a jar that
+    // the game still has open). The snapshot remains, but it must not block this process
+    // from launching: as soon as it can, playing restores it instead of saying "hay una
+    // bisección en curso" (there is a bisection in progress).
     let (_tmp, core, id, game) = setup().await;
     let opciones = game.join("options.txt");
     let err = core
@@ -687,7 +687,7 @@ async fn si_no_se_pudo_restaurar_el_siguiente_intento_si_puede() {
     assert!(matches!(err, Error::Io { .. }), "{err:?}");
     assert!(core.bisect_dir(&id).unwrap().join("state.json").exists());
 
-    // Se libera lo que bloqueaba.
+    // What was blocking it is released.
     std::fs::remove_dir(&opciones).unwrap();
     assert_eq!(
         core.restore_pending_bisect(&id).await.unwrap(),

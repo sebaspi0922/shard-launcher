@@ -1,5 +1,5 @@
-//! `shard <orden> --json` escribe en stdout un único documento JSON, sea
-//! resultado o error (docs/cli-json.md), y su `exit_code` es el del proceso.
+//! `shard <orden> --json` writes a single JSON document to stdout, whether result or
+//! error (docs/cli-json.md), and its `exit_code` is the process exit code.
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -18,7 +18,7 @@ fn shard(data: &Path, args: &[&str]) -> Output {
         .expect("arranca shard")
 }
 
-/// Los documentos JSON que hay en el texto; falla si lo que sobra no es JSON.
+/// The JSON documents in the text; fails if what is left over is not JSON.
 fn documentos(stdout: &str) -> Vec<Value> {
     serde_json::Deserializer::from_str(stdout)
         .into_iter::<Value>()
@@ -26,8 +26,8 @@ fn documentos(stdout: &str) -> Vec<Value> {
         .unwrap_or_else(|e| panic!("stdout no es JSON ({e}):\n{stdout}"))
 }
 
-/// Los `error` que la tabla de códigos de salida de docs/cli-json.md asigna a
-/// cada código: el documento hace de especificación.
+/// The `error` values that the exit code table in docs/cli-json.md assigns to each
+/// code: the document acts as the specification.
 fn errores_por_codigo() -> Vec<(i32, Vec<String>)> {
     let doc = include_str!("../../docs/cli-json.md");
     let tabla = doc
@@ -51,8 +51,8 @@ fn errores_por_codigo() -> Vec<(i32, Vec<String>)> {
         .collect()
 }
 
-/// Lo que se exige a toda invocación: un documento y, si falla, un error de la
-/// tabla cuyo `exit_code` es el del proceso. Devuelve el documento.
+/// What is required of every invocation: a document and, if it fails, an error from the
+/// table whose `exit_code` is the process exit code. Returns the document.
 fn un_documento(data: &Path, args: &[&str]) -> Value {
     let out = shard(data, args);
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -92,7 +92,7 @@ fn un_documento(data: &Path, args: &[&str]) -> Value {
     for campo in ["message", "detail"] {
         assert!(doc[campo].is_string(), "falta {campo}: {doc}");
     }
-    // `candidates` solo en ambiguous_instance; `cause` solo en red, http o disco.
+    // `candidates` only in ambiguous_instance; `cause` only in network, http or disk.
     assert_eq!(
         doc.get("candidates").is_some(),
         error == "ambiguous_instance"
@@ -107,7 +107,7 @@ fn un_documento(data: &Path, args: &[&str]) -> Value {
 fn las_ordenes_sin_red_dan_un_solo_documento() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
-    // Primero lo que prepara el terreno (también debe dar un documento).
+    // First what sets the stage (it must also give a document).
     for args in [
         &["account", "add-offline", "Jugador"][..],
         &["instance", "create", "Uno", "--mc", "1.21.1"],
@@ -161,7 +161,7 @@ fn las_ordenes_sin_red_dan_un_solo_documento() {
             args.join(" ")
         );
     }
-    // Dos instancias que encajan con un prefijo: ambigua, con sus candidatos.
+    // Two instances that match a prefix: ambiguous, with its candidates.
     let doc = un_documento(data, &["instance", "show", "un"]);
     assert_eq!(doc["error"], "ambiguous_instance", "{doc}");
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Maneja la bandeja SNI de un proceso por D-Bus, como lo haría un panel:
+# Drives a process's SNI tray over D-Bus, as a panel would:
 #   tray.sh PID activate | menu "Etiqueta" | labels
-# Lee el layout de DBusMenu cada vez (los ids cambian al reconstruir el menú).
+# Reads the DBusMenu layout every time (ids change when the menu is rebuilt).
 set -euo pipefail
 pid=$1; cmd=$2
 name=$(busctl --user list --no-pager | awk -v p="$pid" '$2==p && $1 ~ /StatusNotifierItem/ {print $1; exit}')

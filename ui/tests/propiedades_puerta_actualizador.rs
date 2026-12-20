@@ -1,12 +1,10 @@
-//! Propiedades de la puerta de las consultas automáticas de versión nueva
-//! (#18): con versión de paquete se programan siempre, sea cual sea el tipo de
-//! paquete (también `Unpackaged`: Windows, macOS y el tar.gz avisan); sin ella
-//! (compilación propia) nunca. Se prueba `Backend::programar_consultas`, que
-//! decide y programa; `schedule_update_checks` solo la llama con
-//! `PACKAGE_VERSION` y `Package::detect()`. Sin cubrir: ese cableado (una
-//! condición añadida en `schedule_update_checks`, fuera de
-//! `programar_consultas`, no la atrapa este test) y la espera de 20 s con su
-//! bucle, que no se esperan: el runtime se descarta al acabar.
+//! Properties of the gate for automatic new-version checks (#18): with a package version
+//! they are always scheduled, whatever the package type (also `Unpackaged`: Windows, macOS
+//! and the tar.gz notify); without it (own build) never. `Backend::programar_consultas` is
+//! tested, which decides and schedules; `schedule_update_checks` only calls it with
+//! `PACKAGE_VERSION` and `Package::detect()`. Not covered: that wiring (a condition added in
+//! `schedule_update_checks`, outside `programar_consultas`, is not caught by this test) and
+//! the 20 s wait with its loop, which are not waited for: the runtime is dropped at the end.
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -26,8 +24,8 @@ fn config(cases: u32) -> Config {
     }
 }
 
-/// Un backend real (núcleo en una carpeta temporal, sin red) que dura todo el
-/// proceso de pruebas; las tareas que programa duermen 20 s y no llegan a correr.
+/// A real backend (core in a temporary folder, no network) that lasts the whole test
+/// process; the tasks it schedules sleep 20 s and never get to run.
 fn backend() -> &'static Backend {
     static B: OnceLock<(Backend, tokio::runtime::Runtime, tempfile::TempDir)> = OnceLock::new();
     &B.get_or_init(|| {
@@ -50,7 +48,7 @@ fn backend() -> &'static Backend {
     .0
 }
 
-/// Los siete paquetes, con rutas de AppImage variadas.
+/// The seven packages, with varied AppImage paths.
 fn paquete() -> impl Strategy<Value = Package> {
     prop_oneof![
         "\\PC{0,24}".prop_map(|p| Package::AppImage {
@@ -65,10 +63,9 @@ fn paquete() -> impl Strategy<Value = Package> {
     ]
 }
 
-/// Versión de paquete no vacía: semver con sufijo de revisión (`0.1.0.r23`),
-/// con prerelease o metadatos de build (`0.2.0-beta.1`, `1.0.0+abc`), texto
-/// ASCII imprimible con cualquier signo, o cualquier texto con al menos un
-/// carácter (espacios incluidos).
+/// Non-empty package version: semver with a revision suffix (`0.1.0.r23`), with prerelease
+/// or build metadata (`0.2.0-beta.1`, `1.0.0+abc`), printable ASCII text with any sign, or
+/// any text with at least one character (spaces included).
 fn version() -> impl Strategy<Value = String> {
     prop_oneof![
         (
@@ -92,13 +89,13 @@ fn version() -> impl Strategy<Value = String> {
 proptest! {
     #![proptest_config(config(128))]
 
-    /// Con versión de paquete se programan, sea cual sea el paquete.
+    /// With a package version they are scheduled, whatever the package.
     #[test]
     fn con_version_de_paquete_siempre_busca(v in version(), p in paquete()) {
         prop_assert!(backend().programar_consultas(&v, &p), "{v:?} {p:?}");
     }
 
-    /// Sin versión de paquete (compilación propia) nunca programa.
+    /// Without a package version (own build) it never schedules.
     #[test]
     fn sin_version_de_paquete_nunca_busca(p in paquete()) {
         prop_assert!(!backend().programar_consultas("", &p), "{p:?}");

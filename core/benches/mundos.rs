@@ -1,6 +1,6 @@
-//! Pestañas Mundos y Capturas: listar los mundos (leen su `level.dat` y
-//! suman su tamaño), leer un `level.dat` suelto y listar las capturas.
-//! Todo generado en un tempdir.
+//! Worlds and Screenshots tabs: list the worlds (they read their `level.dat` and add up
+//! their size), read a single `level.dat` and list the screenshots.
+//! All generated in a tempdir.
 
 mod comun;
 
@@ -12,8 +12,8 @@ use fastnbt::Value;
 use lcore::instance::{GameVersion, LoaderKind, NewInstance};
 use lcore::world::{read_level, write_level};
 
-/// `level.dat` como el de una 1.20: lo que lee `list_worlds` más etiquetas
-/// de relleno (`WorldGenSettings`, `Player`, `GameRules`).
+/// `level.dat` like a 1.20 one: what `list_worlds` reads plus filler tags
+/// (`WorldGenSettings`, `Player`, `GameRules`).
 fn level(i: usize) -> Value {
     let texto = |s: &str| Value::String(s.to_owned());
     let reglas: HashMap<String, Value> = (0..40)
@@ -46,7 +46,7 @@ fn level(i: usize) -> Value {
     Value::Compound(HashMap::from([("Data".to_owned(), Value::Compound(data))]))
 }
 
-/// Un mundo con `archivos` regiones de relleno repartidas en `region/`.
+/// A world with `archivos` filler regions spread over `region/`.
 fn crear_mundo(saves: &Path, i: usize, archivos: usize) {
     let dir = saves.join(format!("mundo-{i}"));
     let region = dir.join("region");
@@ -73,12 +73,12 @@ fn mundos(c: &mut Criterion) {
         .unwrap();
     let game = core.instance_game_dir(&inst.id).unwrap();
     let saves = game.join("saves");
-    // Diez mundos: nueve pequeños y uno de ~2000 archivos, como uno viejo.
+    // Ten worlds: nine small ones and one of ~2000 files, like an old one.
     for i in 0..9 {
         crear_mundo(&saves, i, 12);
     }
     crear_mundo(&saves, 9, 2000);
-    // Cien capturas (solo cuenta el nombre y los metadatos).
+    // One hundred screenshots (only the name and the metadata count).
     let capturas = game.join("screenshots");
     std::fs::create_dir_all(&capturas).unwrap();
     for i in 0..100 {
@@ -89,7 +89,7 @@ fn mundos(c: &mut Criterion) {
         .unwrap();
     }
 
-    // Otra instancia con ocho mundos grandes (3000 archivos cada uno).
+    // Another instance with eight big worlds (3000 files each).
     let grandes = rt
         .block_on(core.create_instance(NewInstance {
             name: "Bench mundos grandes".into(),

@@ -1,6 +1,6 @@
-//! `QuantizerWu` de material_color_utilities 0.13.0 (Dart), copiado línea a
-//! línea. El de `material-colors` trunca la media de cada caja (`as u8`)
-//! donde Dart redondea, y eso da otros centros iniciales para k-means.
+//! `QuantizerWu` from material_color_utilities 0.13.0 (Dart), copied line by line.
+//! The one in `material-colors` truncates the mean of each box (`as u8`) where Dart
+//! rounds, and that gives different initial centers for k-means.
 
 use material_colors::color::Rgb;
 
@@ -31,7 +31,7 @@ fn index(r: i64, g: i64, b: i64) -> usize {
     ((r << (INDEX_BITS * 2)) + (r << (INDEX_BITS + 1)) + (g << INDEX_BITS) + r + g + b) as usize
 }
 
-/// Suma de un momento sobre la caja (inclusión-exclusión en el cubo acumulado).
+/// Sum of a moment over the box (inclusion-exclusion on the accumulated cube).
 fn volume<T: Copy + std::ops::Add<Output = T> + std::ops::Sub<Output = T>>(c: &Cube, m: &[T]) -> T {
     m[index(c.r1, c.g1, c.b1)] - m[index(c.r1, c.g1, c.b0)] - m[index(c.r1, c.g0, c.b1)]
         + m[index(c.r1, c.g0, c.b0)]
@@ -94,7 +94,7 @@ impl Wu {
         xx - (dr * dr + dg * dg + db * db) as f64 / volume(c, &self.w) as f64
     }
 
-    /// Mejor corte en una dirección: (posición o -1, máximo).
+    /// Best cut in one direction: (position or -1, maximum).
     fn maximize(&self, c: &Cube, d: Dir, first: i64, last: i64, whole: [i64; 4]) -> (i64, f64) {
         let [br, bg, bb, bw] = [
             bottom(c, d, &self.mr),
@@ -159,11 +159,11 @@ impl Wu {
     }
 }
 
-/// Colores de `QuantizerWu.quantize` (píxeles ARGB) en el orden de Dart,
-/// sin repetidos.
+/// Colors from `QuantizerWu.quantize` (ARGB pixels) in Dart's order, without
+/// duplicates.
 pub fn quantize(pixels: &[u32], max_colors: usize) -> Vec<Rgb> {
-    // `QuantizerMap`: cuenta por color en orden de primera aparición y, como
-    // en Dart, sin los píxeles semitransparentes.
+    // `QuantizerMap`: counts per color in order of first appearance and, as in Dart,
+    // without the semitransparent pixels.
     let mut counts: super::IndexMap<Rgb, i64> = super::IndexMap::default();
     for &p in pixels.iter().filter(|&&p| p >> 24 == 255) {
         *counts.entry(Rgb::from_u32(p)).or_insert(0) += 1;
@@ -250,7 +250,7 @@ pub fn quantize(pixels: &[u32], max_colors: usize) -> Vec<Rgb> {
         }
         i += 1;
     }
-    // createResult + `Map.fromEntries` (los repetidos se juntan).
+    // createResult + `Map.fromEntries` (duplicates are merged).
     let mut colors: Vec<Rgb> = vec![];
     for c in &cubes[..generated] {
         let weight = volume(c, &wu.w);

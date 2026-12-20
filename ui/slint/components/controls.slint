@@ -1,7 +1,7 @@
-// Controles de formulario con el tema de app_theme.dart: interruptor,
-// deslizador, botón segmentado de texto, caja de valor y deslizador de
-// memoria (memory_slider.dart). Compartidos por Ajustes, la pestaña Ajustes
-// de la instancia, Contenido y Copias.
+// Form controls with the app_theme.dart theme: switch,
+// slider, text segmented button, value box and memory slider
+// (memory_slider.dart). Shared by Ajustes, the instance's Ajustes tab, Contenido
+// and Copias.
 
 import { Palette, Theme, Type } from "../theme.slint";
 import { Fmt } from "../fmt.slint";
@@ -9,14 +9,14 @@ import { Txt, Wrapped, Icon } from "base.slint";
 import { FocusRing } from "focus.slint";
 import { Icons } from "../icons.slint";
 
-// Switch de Material 3 (switchTheme): pista de 52 × 32 en un área de 60 × 48
-// (MaterialTapTargetSize.padded). Apagado: pista superficie 2 con borde
-// fuerte y pulgar de 16 en texto secundario; encendido: pista del acento y
-// pulgar de 24 en `on-accent`; al pulsar, pulgar de 28.
+// Material 3 Switch (switchTheme): 52 × 32 track in a 60 × 48 area
+// (MaterialTapTargetSize.padded). Off: surface 2 track with a strong border
+// and 16 thumb in secondary text; on: accent track and
+// 24 thumb in `on-accent`; when pressed, 28 thumb.
 export component Switch inherits Rectangle {
     in-out property <bool> checked;
     in property <bool> enabled: true;
-    // Nombre accesible (el título de la fila).
+    // Accessible name (the row's title).
     in property <string> label;
     callback toggled(bool);
     width: 60px;
@@ -50,7 +50,7 @@ export component Switch inherits Rectangle {
         }
     }
     public function grab() { fr.grab(); }
-    // El anillo rodea la pista.
+    // The ring surrounds the track.
     fr := FocusRing {
         enabled: root.enabled;
         ring-x: 4px;
@@ -72,11 +72,11 @@ export component Switch inherits Rectangle {
     }
 }
 
-// Slider de Material (sliderTheme, forma de 2023): 48 de alto, pista de 4
-// (6 la parte activa) a 24 de cada borde, pulgar de 20. `step` > 0 = valores
-// discretos (divisions). `tint` cambia el color activo (aviso de memoria).
-// Desactivado: los colores por defecto de Material (texto al 38 % / 12 % y
-// pulgar opaco sobre el fondo). Sin la etiqueta flotante al arrastrar.
+// Material Slider (sliderTheme, 2023 shape): 48 high, track of 4
+// (6 the active part) at 24 from each edge, thumb of 20. `step` > 0 = discrete
+// values (divisions). `tint` changes the active color (memory warning).
+// Disabled: Material's default colors (text at 38 % / 12 % and
+// opaque thumb over the background). Without the floating label when dragging.
 export component Slider inherits Rectangle {
     in-out property <float> value;
     in property <float> minimum: 0;
@@ -85,7 +85,7 @@ export component Slider inherits Rectangle {
     in property <bool> enabled: true;
     in property <color> tint: Palette.accent;
     in property <string> label;
-    // Cada cambio al arrastrar, hacer clic o con el teclado (ya en pasos).
+    // Each change when dragging, clicking or using the keyboard (already in steps).
     callback changed(float);
     height: 48px;
     min-width: 64px;
@@ -122,7 +122,7 @@ export component Slider inherits Rectangle {
         border-radius: 3px;
         background: root.enabled ? root.tint : Palette.text.with-alpha(0.38);
     }
-    // Halo al pasar el ratón, arrastrar o con foco (overlayColor, radio 24).
+    // Halo on hover, drag or focus (overlayColor, radius 24).
     if root.enabled && (ta.has-hover || ta.pressed || fs.has-focus): Rectangle {
         x: root.thumb-x - 24px;
         y: (parent.height - 48px) / 2;
@@ -179,11 +179,11 @@ export component Slider inherits Rectangle {
     }
 }
 
-// SegmentedButton de texto (segmentedButtonTheme, densidad compacta): 32 de
-// alto en 40, todos los segmentos del ancho del más ancho, sin icono de
-// elegido. Hasta 5 opciones. `icons` (opcional, uno por opción) pone un
-// icono de 16 delante del texto (ButtonSegment.icon); `enabled: false` =
-// onSelectionChanged nulo (colores de deshabilitado de Material).
+// Text SegmentedButton (segmentedButtonTheme, compact density): 32 high in 40,
+// all segments the width of the widest, without a selected icon. Up to 5 options.
+// `icons` (optional, one per option) puts a 16 icon before the text
+// (ButtonSegment.icon); `enabled: false` = null onSelectionChanged (Material
+// disabled colors).
 export component SegmentedButton inherits Rectangle {
     in property <[string]> options;
     in property <[string]> icons;
@@ -192,17 +192,17 @@ export component SegmentedButton inherits Rectangle {
     in property <bool> enabled: true;
     callback changed(int);
     property <length> pad: 12px;
-    // Con icono: 16 + 8 de separación y 4 más de relleno a la derecha
+    // With icon: 16 + 8 spacing and 4 more padding on the right
     // (TextButton.icon: 12 / 16).
     property <length> lead: icons.length > 0 ? 16px + 8px + 4px : 0;
-    // El ancho de un texto sale redondeado hacia arriba; medio píxel menos
-    // deja el segmento donde Flutter.
+    // A text's width comes out rounded up; half a pixel less
+    // leaves the segment where Flutter has it.
     property <length> seg: max(m0.preferred-width, m1.preferred-width, m2.preferred-width, m3.preferred-width, m4.preferred-width) - 0.5px + lead + 2 * pad;
     width: options.length * seg;
     height: 40px;
     accessible-role: groupbox;
     accessible-label: label;
-    // Medidas de los textos (ocultas).
+    // Text measurements (hidden).
     m0 := Txt { visible: false; style: Type.label-medium; text: root.options[0]; }
     m1 := Txt { visible: false; style: Type.label-medium; text: root.options[1]; }
     m2 := Txt { visible: false; style: Type.label-medium; text: root.options[2]; }
@@ -247,8 +247,8 @@ export component SegmentedButton inherits Rectangle {
             seg-ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { fr.clicked(); root.pick(i); } }
         }
     }
-    // Una sola parada de Tab; ←/→ cambian de segmento. El anillo rodea el
-    // elegido (fuera del recorte del grupo).
+    // A single Tab stop; ←/→ change segment. The ring surrounds the
+    // selected one (outside the group's clip).
     fr := FocusRing {
         enabled: root.enabled;
         ring-x: max(0, root.selected) * root.seg;
@@ -275,7 +275,7 @@ export component SegmentedButton inherits Rectangle {
     }
 }
 
-// Caja con el valor de un deslizador: 76 de ancho, relleno 8 + borde 1.
+// Box with a slider's value: 76 wide, 8 padding + 1 border.
 export component ValueBox inherits Rectangle {
     in property <string> text;
     in property <color> tint: Palette.text;
@@ -296,14 +296,14 @@ export component ValueBox inherits Rectangle {
     }
 }
 
-// MemorySlider (memory_slider.dart): pasos de 512 MB desde 1 GB hasta la RAM
-// del equipo (redondeada a pasos), caja con el valor, límites debajo y aviso
-// al pasar del 75 % de la RAM.
+// MemorySlider (memory_slider.dart): steps of 512 MB from 1 GB up to the machine's
+// RAM (rounded to steps), box with the value, limits below and a warning
+// when exceeding 75 % of the RAM.
 export component MemorySlider inherits VerticalLayout {
     in property <int> value-mb;
     in property <int> total-mb;
     in property <string> label;
-    // Cada cambio (MB, ya en pasos).
+    // Each change (MB, already in steps).
     callback changed(int);
     property <int> step: 512;
     property <int> low: 1024;
@@ -342,15 +342,15 @@ export component MemorySlider inherits VerticalLayout {
     }
 }
 
-// Divider del tema: 1 px del color del borde.
+// Theme Divider: 1 px in the border color.
 export component Divider inherits Rectangle {
     height: 1px;
     background: Palette.border;
 }
 
-// SettingRow (common.dart): título y descripción a la izquierda, 24 de hueco
-// y el control (hijo) a la derecha; 12 arriba y abajo. `control-width` > 0
-// fija el ancho del control (controlWidth).
+// SettingRow (common.dart): title and description on the left, 24 gap
+// and the control (child) on the right; 12 above and below. `control-width` > 0
+// sets the control's width (controlWidth).
 export component SettingRow inherits HorizontalLayout {
     in property <string> title;
     in property <string> description;
@@ -362,8 +362,8 @@ export component SettingRow inherits HorizontalLayout {
         alignment: center;
         horizontal-stretch: 1;
         Txt { text: root.title; style: Type.title-small; }
-        // Flutter no redondea el alto del título (13 × 1,35 = 17,55): 2 px de
-        // hueco menos los 0,45 que Txt añade al redondear.
+        // Flutter does not round the title's height (13 × 1.35 = 17.55): 2 px
+        // gap minus the 0.45 that Txt adds when rounding.
         if root.description != "": Rectangle { height: 1.55px; }
         if root.description != "": Wrapped { text: root.description; style: Type.body-small; color: Palette.text-secondary; }
     }

@@ -1,11 +1,11 @@
-//! «Actualizar» no ofrece un canal menos estable que el instalado: una beta
-//! o alpha nueva no sustituye a una release (release > beta > alpha).
+//! "Actualizar" (Update) does not offer a channel less stable than the installed one:
+//! a new beta or alpha does not replace a release (release > beta > alpha).
 
 use super::*;
 
 const VIEJO: &[u8] = b"viejo";
 
-/// Una versión de `A` con su canal y fecha; `datos` decide el archivo y su SHA-1.
+/// A version of `A` with its channel and date; `datos` decides the file and its SHA-1.
 fn version(env: &Env, id: &str, canal: &str, fecha: &str, datos: &[u8]) -> Value {
     let archivo = format!("{id}.jar");
     let mut v = Ver::new(id, "A", &archivo, datos);
@@ -16,8 +16,8 @@ fn version(env: &Env, id: &str, canal: &str, fecha: &str, datos: &[u8]) -> Value
     j
 }
 
-/// Instala `A` v1 (canal dado, fecha de 2024-06-01) y simula que Modrinth
-/// da como «última» `ultima` y que el proyecto tiene `todas`.
+/// Installs `A` v1 (given channel, date 2024-06-01) and simulates that Modrinth
+/// gives `ultima` as the "latest" and that the project has `todas`.
 async fn escenario(env: &Env, canal: &str, ultima: Value, todas: Vec<Value>) -> Instance {
     let inst = instance(env, "1.21.1", LoaderKind::Fabric).await;
     let instalada = version(env, "v1", canal, "2024-06-01T00:00:00Z", VIEJO);
@@ -65,7 +65,7 @@ async fn una_beta_nueva_no_sustituye_a_una_release() {
     let beta = version(&env, "v3", "beta", "2024-08-01T00:00:00Z", b"beta");
     let release = version(&env, "v2", "release", "2024-07-01T00:00:00Z", b"release");
     let inst = escenario(&env, "release", beta.clone(), vec![beta, release]).await;
-    // Se ofrece la release más nueva, no la beta.
+    // The newest release is offered, not the beta.
     assert_eq!(ofrecidas(&env, &inst).await, ["v2"]);
 }
 
@@ -74,7 +74,7 @@ async fn sin_release_nueva_no_se_ofrece_nada() {
     let env = env().await;
     let alpha = version(&env, "v4", "alpha", "2024-09-01T00:00:00Z", b"alpha");
     let beta = version(&env, "v3", "beta", "2024-08-01T00:00:00Z", b"beta");
-    // La única release es más vieja que la instalada.
+    // The only release is older than the installed one.
     let vieja = version(&env, "v0", "release", "2024-01-01T00:00:00Z", b"vieja");
     let inst = escenario(&env, "release", alpha.clone(), vec![alpha, beta, vieja]).await;
     assert!(ofrecidas(&env, &inst).await.is_empty());
@@ -97,7 +97,7 @@ async fn una_release_nueva_se_ofrece_tal_cual() {
     assert_eq!(ofrecidas(&env, &inst).await, ["v2"]);
 }
 
-// ---- Propiedades de la elección ----
+// ---- Properties of the choice ----
 
 mod props {
     use proptest::prelude::*;
@@ -115,7 +115,7 @@ mod props {
         ]
     }
 
-    /// Versión con id único por posición y fecha entre 2024-01 y 2024-12.
+    /// Version with a unique id by position and a date between 2024-01 and 2024-12.
     fn version(id: String, release: ReleaseType, mes: u8) -> ContentVersion {
         ContentVersion {
             source: Source::Modrinth,
@@ -149,7 +149,7 @@ mod props {
                         .enumerate()
                         .map(|(i, (c, m))| version(format!("v{i}"), *c, *m))
                         .collect();
-                    // Modrinth da como última la más nueva, sea del canal que sea.
+                    // Modrinth gives the newest as the latest, whatever the channel.
                     let Some(ultima) = todas
                         .iter()
                         .max_by(|a, b| a.date_published.cmp(&b.date_published))
@@ -161,8 +161,8 @@ mod props {
                     if let Some(v) = &ofrecida {
                         prop_assert!(v.release.rank() >= instalada.release.rank());
                     }
-                    // Si hay una versión igual de estable y más nueva, se ofrece alguna
-                    // (la última de Modrinth o la elegida de la lista).
+                    // If there is an equally stable and newer version, one is offered (Modrinth's
+                    // latest or the one chosen from the list).
                     let hay_mejor = todas.iter().any(|v| {
                         v.release.rank() >= instalada.release.rank()
                             && v.date_published > instalada.date_published

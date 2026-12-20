@@ -1,7 +1,7 @@
-//! Manifiesto de versiones de Mojang y JSON de versión en `versions/<id>/<id>.json`.
+//! Mojang version manifest and version JSON in `versions/<id>/<id>.json`.
 //!
-//! A diferencia del original, el JSON se guarda en disco: con todo instalado se
-//! puede lanzar sin red.
+//! Unlike the original, the JSON is saved to disk: with everything installed it can
+//! be launched without a network.
 
 pub mod library;
 #[cfg(test)]
@@ -73,12 +73,12 @@ impl Core {
             .join(format!("{id}.json")))
     }
 
-    /// Lee `versions/<id>/<id>.json` si existe.
+    /// Reads `versions/<id>/<id>.json` if it exists.
     pub async fn installed_version_json(&self, id: &str) -> Result<Option<VersionInfo>> {
         crate::fsutil::read_json(&self.version_json_path(id)?).await
     }
 
-    /// Guarda un JSON de versión (perfil de loader, instalador…).
+    /// Saves a version JSON (loader profile, installer...).
     pub async fn save_version_json(&self, raw: &[u8]) -> Result<VersionInfo> {
         let info: VersionInfo =
             serde_json::from_slice(raw).map_err(|e| Error::json("version JSON", e))?;
@@ -86,8 +86,8 @@ impl Core {
         Ok(info)
     }
 
-    /// JSON de una versión de Mojang: de disco si coincide el SHA-1 del
-    /// manifiesto (o si no hay red), si no, se descarga.
+    /// JSON of a Mojang version: from disk if the SHA-1 of the manifest matches (or if
+    /// there is no network), otherwise it is downloaded.
     pub async fn vanilla_version(&self, id: &str) -> Result<VersionInfo> {
         let path = self.version_json_path(id)?;
         let local_exists = tokio::fs::try_exists(&path).await.unwrap_or(false);
@@ -109,8 +109,8 @@ impl Core {
             None => None,
         };
 
-        // En modo offline el local vale aunque el manifiesto en caché tenga
-        // otro SHA-1: no se pide nada a la red.
+        // In offline mode the local one is valid even if the cached manifest has another
+        // SHA-1: nothing is requested from the network.
         let offline = self.http().is_offline();
         if local_exists {
             let up_to_date = match entry.as_ref().and_then(|e| e.sha1.as_ref()) {
@@ -129,7 +129,7 @@ impl Core {
         }
         let resp = match self.http().send(|c| c.get(&entry.url)).await {
             Ok(resp) => resp,
-            // Sin red, el JSON local desactualizado es mejor que nada.
+            // Without a network, the outdated local JSON is better than nothing.
             Err(e @ Error::Network(_)) if local_exists => {
                 match self.installed_version_json(id).await? {
                     Some(info) => {
@@ -155,7 +155,7 @@ impl Core {
         self.save_version_json(&bytes).await
     }
 
-    /// Resuelve `id` con toda su cadena `inheritsFrom` ya fusionada.
+    /// Resolves `id` with its whole `inheritsFrom` chain already merged.
     pub async fn resolve_version(&self, id: &str) -> Result<VersionInfo> {
         let mut chain = Vec::new();
         let mut current = id.to_owned();
@@ -165,8 +165,8 @@ impl Core {
                     "inheritsFrom chain too long in {id}"
                 )));
             }
-            // Las de Mojang se validan contra el manifiesto; los perfiles de
-            // loaders y las versiones importadas se usan tal cual.
+            // Mojang ones are validated against the manifest; loader profiles and imported
+            // versions are used as they are.
             let info = match self.installed_version_json(&current).await? {
                 Some(info) if info.inherits_from.is_some() => info,
                 Some(info) => match self.vanilla_version(&current).await {
@@ -187,10 +187,10 @@ impl Core {
         while let Some(child) = chain.pop() {
             merged = child.merge_onto(merged);
         }
-        // El id sale de la carpeta pedida (ya validada por `version_json_path`), no
-        // del JSON: un `id` ajeno, aunque sea un nombre válido, apuntaría a la
-        // carpeta de otra versión (`versions/<id>`, `natives/<id>`). También es el
-        // `${version_name}` y el nombre del jar (`-DignoreList` de Forge 1.17+).
+        // The id comes from the requested folder (already validated by `version_json_path`),
+        // not from the JSON: a foreign `id`, even if it is a valid name, would point to the
+        // folder of another version (`versions/<id>`, `natives/<id>`). It is also the
+        // `${version_name}` and the jar name (`-DignoreList` of Forge 1.17+).
         merged.id = id.to_owned();
         // `assetIndex.id` acaba en rutas (`assets/indexes/<id>.json`, `virtual/<id>`)
         // y viene de JSONs ajenos (perfiles `Custom` importados de `.minecraft`).
@@ -199,8 +199,8 @@ impl Core {
     }
 }
 
-/// `fuzz_json_red`: el manifiesto de versiones de Mojang. Si se lee, se escribe
-/// y se vuelve a leer igual, y `find` da la primera entrada con ese id.
+/// `fuzz_json_red`: the Mojang version manifest. If it is read, written and read
+/// again, it comes out the same, and `find` gives the first entry with that id.
 #[cfg(any(test, fuzzing))]
 pub(crate) fn manifiesto_para_fuzz(bytes: &[u8]) {
     use crate::json_red::{ida_y_vuelta_bytes, leer};
@@ -235,7 +235,7 @@ mod tests {
         raw
     }
 
-    /// Manifiesto en la caché HTTP con las entradas `(id, url, sha1)`.
+    /// Manifest in the HTTP cache with the entries `(id, url, sha1)`.
     async fn manifiesto(core: &Core, entries: &[(&str, &str, Option<&str>)]) {
         let versions: Vec<Value> = entries
             .iter()
@@ -305,7 +305,7 @@ mod tests {
 
         let info = core.vanilla_version("1.21.1").await.unwrap();
         assert_eq!(info.main_class.as_deref(), Some("nuevo"));
-        // Y queda guardado: la siguiente vez no se descarga (`expect(1)`).
+        // And it stays saved: the next time it is not downloaded (`expect(1)`).
         let guardado = core
             .installed_version_json("1.21.1")
             .await
@@ -354,13 +354,13 @@ mod tests {
         local(&core, json!({"id": "1.21.1", "mainClass": "local"})).await;
         let server = servidor(b"{}", 0).await;
         let url = format!("{}/1.21.1.json", server.uri());
-        // El SHA-1 no coincide con el local: con red se volvería a descargar.
+        // The SHA-1 does not match the local one: with a network it would be downloaded again.
         manifiesto(&core, &[("1.21.1", &url, Some(&"0".repeat(40)))]).await;
 
         let info = core.vanilla_version("1.21.1").await.unwrap();
         assert_eq!(info.main_class.as_deref(), Some("local"));
 
-        // Sin JSON local no hay nada que usar: error de sin red, sin pedir nada.
+        // Without a local JSON there is nothing to use: a no-network error, requesting nothing.
         let otra = tempfile::tempdir().unwrap();
         let core = super::tests::core_un_intento(otra.path(), true).await;
         manifiesto(&core, &[("1.21.1", &url, None)]).await;
@@ -373,7 +373,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = core_un_intento(dir.path(), false).await;
         local(&core, json!({"id": "1.21.1", "mainClass": "local"})).await;
-        // Puerto cerrado: la descarga falla por red.
+        // Closed port: the download fails with a network error.
         manifiesto(
             &core,
             &[(
@@ -479,7 +479,7 @@ mod tests {
 
         let info = core.resolve_version("importada").await.unwrap();
         assert_eq!(info.main_class.as_deref(), Some("propia"));
-        // Sin JSON local ni entrada en el manifiesto sí es un error.
+        // Without a local JSON and without a manifest entry it is an error.
         let err = core.resolve_version("otra").await.unwrap_err();
         assert!(matches!(err, Error::VersionNotFound(_)), "{err:?}");
     }

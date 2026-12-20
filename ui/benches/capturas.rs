@@ -1,13 +1,13 @@
-//! Pestaña Capturas: miniaturas (`screenshots::decode` a `THUMB_WIDTH`) de
-//! N capturas PNG de 1920×1080 generadas en un tempdir. La app las decodifica
-//! en hilos de fondo; aquí van una tras otra, o sea, el coste total de CPU.
-//! `capturas/abrir` mide lo que se nota al abrir la pestaña: de pedir todas
-//! las miniaturas a tenerlas todas, con el mismo pool que usa la app.
-//! `capturas/primeras` mide lo que se ve antes: hasta tener las primeras
-//! `PRIMERAS` (las que caben en pantalla). Los grupos `*_main` hacen lo mismo
-//! con lo que hacía `load_image` antes de la caché y el turno (cada miniatura
-//! en `spawn_blocking(decode)`, todas a la vez), para comparar en el mismo
-//! binario y la misma carga de la máquina.
+//! Capturas tab: thumbnails (`screenshots::decode` at `THUMB_WIDTH`) of
+//! N 1920×1080 PNG screenshots generated in a tempdir. The app decodes them
+//! on background threads; here they go one after another, that is, the total CPU cost.
+//! `capturas/abrir` measures what is noticed when opening the tab: from requesting all
+//! the thumbnails to having them all, with the same pool the app uses.
+//! `capturas/primeras` measures what is seen first: until having the first
+//! `PRIMERAS` (the ones that fit on screen). The `*_main` groups do the same
+//! with what `load_image` did before the cache and the queue (each thumbnail
+//! in `spawn_blocking(decode)`, all at once), to compare in the same
+//! binary and under the same machine load.
 
 use std::fs::{self, File};
 use std::io::BufWriter;
@@ -18,18 +18,18 @@ use std::time::{Duration, Instant};
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use shard_ui::screenshots::{Pixels, THUMB_WIDTH, ThumbCache, decode, spawn_load};
 
-/// Capturas de la pestaña en el grupo `abrir` (más que las que caben en
-/// pantalla, como una instancia con historial).
+/// Screenshots of the tab in the `abrir` group (more than fit on
+/// screen, like an instance with history).
 const ABRIR: usize = 48;
 
-/// Miniaturas que se ven sin desplazarse.
+/// Thumbnails that are seen without scrolling.
 const PRIMERAS: usize = 12;
 
 const W: u32 = 1920;
 const H: u32 = 1080;
 
-/// PNG de una escena con degradado y ruido suave: pesa unos MB, como una
-/// captura real, y no es trivial de descomprimir.
+/// PNG of a scene with a gradient and soft noise: it weighs a few MB, like a real
+/// screenshot, and is not trivial to decompress.
 fn escribir_png(path: &Path) {
     let mut estado = 0x2545_F491_4F6C_DD1Du64;
     let mut datos = Vec::with_capacity((W * H * 3) as usize);
@@ -54,23 +54,23 @@ fn escribir_png(path: &Path) {
         .unwrap();
 }
 
-/// Qué hace una miniatura al llegar.
+/// What a thumbnail does when it arrives.
 type Llegada = Box<dyn FnOnce(Option<Pixels>) + Send>;
 
-/// Cómo se pide una miniatura: con la caché y el turno (la rama) o como antes.
+/// How a thumbnail is requested: with the cache and the queue (the branch) or as before.
 type Lanzar = dyn Fn(&tokio::runtime::Runtime, PathBuf, Llegada);
 
 fn lanzar_rama(cache: Arc<ThumbCache>) -> Box<Lanzar> {
     Box::new(move |rt, p, done| spawn_load(rt.handle(), Some(cache.clone()), p, THUMB_WIDTH, done))
 }
 
-/// Solo el turno, sin caché.
+/// Only the queue, without the cache.
 fn lanzar_turno(rt: &tokio::runtime::Runtime, p: PathBuf, done: Llegada) {
     spawn_load(rt.handle(), None, p, THUMB_WIDTH, done)
 }
 
-/// `load_image` de antes: cada miniatura decodificada entera en el pool
-/// bloqueante, sin turno ni caché.
+/// The old `load_image`: each thumbnail fully decoded in the blocking pool,
+/// with no queue or cache.
 fn lanzar_main(
     rt: &tokio::runtime::Runtime,
     p: PathBuf,
@@ -79,8 +79,8 @@ fn lanzar_main(
     rt.spawn_blocking(move || done(decode(&p, THUMB_WIDTH)));
 }
 
-/// Pide todas las miniaturas a la vez, como `Screenshots::refresh`, y espera
-/// a que lleguen; devuelve lo que tardó en llegar la `n`-ésima.
+/// Requests all the thumbnails at once, like `Screenshots::refresh`, and waits
+/// for them to arrive; returns how long the `n`-th one took to arrive.
 fn abrir(
     rt: &tokio::runtime::Runtime,
     lanzar: &Lanzar,
@@ -110,7 +110,7 @@ fn abrir(
     hasta_n
 }
 
-/// Cuántas miniaturas hay guardadas (sin escrituras a medias).
+/// How many thumbnails are stored (without half-written ones).
 fn guardadas(dir: &Path) -> usize {
     fs::read_dir(dir).map_or(0, |rd| {
         rd.flatten()
@@ -119,8 +119,8 @@ fn guardadas(dir: &Path) -> usize {
     })
 }
 
-/// La rama guarda las miniaturas después de avisar de todas: antes de vaciar la caché
-/// para la vuelta siguiente hay que esperar a que acaben, o se mezclarían.
+/// The branch stores the thumbnails after notifying all of them: before emptying the cache
+/// for the next round you have to wait for them to finish, or they would get mixed.
 fn esperar_guardadas(dir: &Path, n: usize) {
     let limite = Instant::now() + Duration::from_secs(60);
     while guardadas(dir) < n {
@@ -129,15 +129,14 @@ fn esperar_guardadas(dir: &Path, n: usize) {
     }
 }
 
-/// CPU gastada por todo el proceso hasta ahora, en ms (solo en Linux; 0 si no
-/// se puede leer). A diferencia del tiempo, no depende de lo cargada que esté
-/// la máquina.
+/// CPU spent by the whole process so far, in ms (Linux only; 0 if it
+/// cannot be read). Unlike time, it does not depend on how loaded the machine is.
 fn cpu_ms() -> f64 {
     let Ok(stat) = fs::read_to_string("/proc/self/stat") else {
         return 0.0;
     };
-    // Tras el nombre (entre paréntesis): utime y stime son los campos 14 y 15,
-    // en ticks de 10 ms.
+    // After the name (in parentheses): utime and stime are fields 14 and 15,
+    // in ticks of 10 ms.
     let resto = stat.rsplit_once(')').map_or("", |(_, r)| r);
     let mut campos = resto.split_whitespace().skip(11);
     let mut tick = || {
@@ -149,9 +148,9 @@ fn cpu_ms() -> f64 {
     (tick() + tick()) * 10.0
 }
 
-/// Primera vez (cada vuelta empieza sin miniaturas guardadas): tiempo hasta
-/// tener la `n`-ésima miniatura. Con `guarda`, la vuelta no acaba hasta que la
-/// caché está llena, pero eso queda fuera de la medida.
+/// First time (each round starts without stored thumbnails): time until
+/// having the `n`-th thumbnail. With `guarda`, the round does not end until the
+/// cache is full, but that stays out of the measurement.
 fn primera_vez(
     c: &mut Criterion,
     grupo: &str,
@@ -211,7 +210,7 @@ fn capturas(c: &mut Criterion) {
     }
     group.finish();
 
-    // Como la app: dos hilos de tokio y el pool bloqueante para decodificar.
+    // Like the app: two tokio threads and the blocking pool for decoding.
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -221,7 +220,7 @@ fn capturas(c: &mut Criterion) {
     let cache = Arc::new(ThumbCache::new(cache_dir.clone()));
     let rama = lanzar_rama(cache);
     let todas = archivos.len();
-    // Primera vez, sin miniaturas guardadas: todas, y las primeras.
+    // First time, without stored thumbnails: all of them, and the first ones.
     primera_vez(
         c,
         "capturas/abrir",
@@ -267,7 +266,7 @@ fn capturas(c: &mut Criterion) {
         &archivos,
         PRIMERAS,
     );
-    // Reabrir: ya están guardadas.
+    // Reopen: they are already stored.
     let _ = fs::remove_dir_all(&cache_dir);
     abrir(&rt, &*rama, &archivos, todas);
     esperar_guardadas(&cache_dir, todas);

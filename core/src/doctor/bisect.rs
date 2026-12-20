@@ -1,14 +1,14 @@
-//! Bisección: desactiva la mitad de los mods, lanza el juego hasta el menú con
-//! tiempo límite y repite hasta aislar el culpable (o la pareja que choca).
+//! Bisection: disables half of the mods, launches the game up to the menu with a time
+//! limit and repeats until the culprit (or the pair that clashes) is isolated.
 //!
-//! Antes de tocar nada se guarda una instantánea en
-//! `instances/<id>/.doctor-bisect/` (qué mods estaban activos, `options*.txt`
-//! y `config/`). Al terminar, falle lo que falle, se restaura; si el proceso
-//! muere a medias, la siguiente llamada a `diagnose`, `launch` o a la bisección
-//! la restaura primero. Mientras el proceso que la guardó viva (su pid va en
-//! `state.json`), nadie más la toca: jugar u otra bisección dan error. Si la
-//! instantánea tiene más de [`STALE_AFTER`], solo se reactivan los mods: los
-//! ajustes y `config/` pueden ser cambios del usuario de después.
+//! Before touching anything a snapshot is saved in `instances/<id>/.doctor-bisect/`
+//! (which mods were active, `options*.txt` and `config/`). When it finishes,
+//! whatever happens, it is restored; if the process dies halfway, the next call to
+//! `diagnose`, `launch` or to the bisection restores it first. While the process
+//! that saved it is alive (its pid is in `state.json`), nobody else touches it:
+//! playing or another bisection give an error. If the snapshot is older than
+//! [`STALE_AFTER`], only the mods are re-enabled: the settings and `config/` may be
+//! the user's later changes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -28,28 +28,28 @@ use crate::{Error, Result};
 
 pub(crate) const SNAPSHOT_DIR: &str = ".doctor-bisect";
 const SNAPSHOT_FILES: [&str; 3] = ["options.txt", "optionsof.txt", "optionsshaders.txt"];
-/// Líneas del log que solo salen cuando el juego ya está en el menú (minúsculas).
+/// Log lines that only appear when the game is already at the menu (lowercase).
 const MENU_MARKERS: [&str; 2] = ["sound engine started", "openal initialized"];
-/// Líneas de un error de carga de mods de Forge o NeoForge (minúsculas): su
-/// pantalla de error sale después del motor de sonido.
+/// Lines of a mod loading error from Forge or NeoForge (lowercase): their error
+/// screen appears after the sound engine.
 const LOAD_ERROR_MARKERS: [&str; 2] = ["loadingerrorscreen", "failed to complete lifecycle event"];
-/// Tras llegar al menú se espera esto por si se cierra enseguida.
+/// After reaching the menu, this is waited in case it closes right away.
 const GRACE: Duration = Duration::from_secs(8);
-/// Una instantánea más vieja que esto no pisa `config/` ni `options*.txt`.
+/// A snapshot older than this does not overwrite `config/` or `options*.txt`.
 pub const STALE_AFTER: Duration = Duration::from_secs(60 * 60);
 
-/// Qué hizo `restore_pending_bisect`.
+/// What `restore_pending_bisect` did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PendingBisect {
-    /// No había bisección a medias.
+    /// There was no half-done bisection.
     None,
-    /// Mods, ajustes y `config/` vuelven a como estaban.
+    /// Mods, settings and `config/` return to how they were.
     Restored,
-    /// Instantánea vieja: solo se reactivaron los mods.
+    /// Old snapshot: only the mods were re-enabled.
     ModsOnly,
 }
 
-/// Avisa en el log de lo que se restauró de una bisección a medias.
+/// Warns in the log about what was restored from a half-done bisection.
 pub(crate) fn warn_restored(instance_id: &str, r: PendingBisect) {
     match r {
         PendingBisect::None => {}
@@ -67,22 +67,22 @@ pub(crate) fn warn_restored(instance_id: &str, r: PendingBisect) {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
 pub enum BisectOutcome {
-    /// El mod (o la pareja de mods) que hace fallar el arranque.
+    /// The mod (or the pair of mods) that makes startup fail.
     Culprits { files: Vec<String> },
-    /// Con todos los mods el juego llega al menú: no se reproduce el fallo.
+    /// With all the mods the game reaches the menu: the failure is not reproduced.
     NotReproduced,
-    /// Sin ningún mod también falla: no es cosa de mods (Java, driver, entorno).
+    /// With no mods it also fails: it is not a mods problem (Java, driver, environment).
     FailsWithoutMods,
-    /// No se pudo acotar más (dependencias que obligan a probar todo junto).
+    /// It could not be narrowed further (dependencies that force testing everything together).
     Inconclusive { suspects: Vec<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BisectStep {
-    /// Mods activos en esta prueba.
+    /// Mods active in this test.
     pub enabled: usize,
     pub disabled: Vec<String>,
-    /// Llegó al menú.
+    /// It reached the menu.
     pub started: bool,
 }
 
@@ -90,11 +90,11 @@ pub struct BisectStep {
 pub struct BisectReport {
     pub outcome: BisectOutcome,
     pub steps: Vec<BisectStep>,
-    /// Diagnóstico listo para el informe del doctor.
+    /// Diagnosis ready for the doctor's report.
     pub diagnosis: Option<Diagnosis>,
 }
 
-/// Mods que un mod necesita activos (por archivo), según sus metadatos.
+/// Mods that a mod needs active (by file), according to its metadata.
 pub fn dependency_map(jars: &[JarMeta]) -> BTreeMap<String, Vec<String>> {
     let mods: Vec<&ModMeta> = jars
         .iter()
@@ -134,7 +134,7 @@ struct Search<'a, P> {
 }
 
 impl<P: AsyncFnMut(&BTreeSet<String>) -> Result<bool>> Search<'_, P> {
-    /// El conjunto más sus dependencias (transitivas).
+    /// The set plus its (transitive) dependencies.
     fn closure(&self, set: &BTreeSet<String>) -> BTreeSet<String> {
         let mut out = set.clone();
         let mut queue: Vec<String> = set.iter().cloned().collect();
@@ -148,7 +148,7 @@ impl<P: AsyncFnMut(&BTreeSet<String>) -> Result<bool>> Search<'_, P> {
         out
     }
 
-    /// Lanza con esos mods activos (más sus dependencias). `true` = llegó al menú.
+    /// Launches with those mods active (plus their dependencies). `true` = reached the menu.
     async fn test(&mut self, enabled: &BTreeSet<String>) -> Result<(bool, BTreeSet<String>)> {
         let set = self.closure(enabled);
         let started = (self.probe)(&set).await?;
@@ -165,8 +165,8 @@ impl<P: AsyncFnMut(&BTreeSet<String>) -> Result<bool>> Search<'_, P> {
         Ok((started, set))
     }
 
-    /// Un culpable dentro de `suspects` con `fixed` siempre activo. Si el fallo
-    /// necesita mods de las dos mitades, busca uno en cada una.
+    /// A culprit within `suspects` with `fixed` always active. If the failure needs mods
+    /// from both halves, it looks for one in each.
     async fn find(
         &mut self,
         mut suspects: Vec<String>,
@@ -177,7 +177,8 @@ impl<P: AsyncFnMut(&BTreeSet<String>) -> Result<bool>> Search<'_, P> {
             let (a, b) = (a.to_vec(), b.to_vec());
             let mut shrunk = false;
             let mut both_ok = true;
-            // Mitades que fallaron sin poder acotar (arrastran dependencias de la otra).
+            // Halves that failed without being able to narrow down (they drag in dependencies
+            // from the other).
             let mut failed: Vec<&Vec<String>> = Vec::new();
             let mut started_any = false;
             for half in [&a, &b] {
@@ -205,16 +206,16 @@ impl<P: AsyncFnMut(&BTreeSet<String>) -> Result<bool>> Search<'_, P> {
                 continue;
             }
             if !both_ok {
-                // Una mitad falla (con sus dependencias) y la otra arranca sola:
-                // el culpable está en la que falla, aunque arrastre librerías.
+                // One half fails (with its dependencies) and the other starts alone:
+                // the culprit is in the one that fails, even if it drags in libraries.
                 if let ([half], true) = (failed.as_slice(), started_any) {
                     suspects = (*half).clone();
                     continue;
                 }
-                // Las dependencias arrastran a todos: no se puede partir más.
+                // The dependencies drag in all of them: it cannot be split further.
                 return Ok(Err(suspects));
             }
-            // Cada mitad sola arranca: el fallo es entre las dos.
+            // Each half starts alone: the failure is between the two.
             let mut with_b = fixed.clone();
             with_b.extend(b.iter().cloned());
             let first = match Box::pin(self.find(a, with_b)).await? {
@@ -233,7 +234,8 @@ impl<P: AsyncFnMut(&BTreeSet<String>) -> Result<bool>> Search<'_, P> {
     }
 }
 
-/// Algoritmo puro: `probe` recibe los mods activos y dice si el juego llegó al menú.
+/// Pure algorithm: `probe` receives the active mods and says whether the game
+/// reached the menu.
 pub async fn bisect(
     mods: &[String],
     deps: &BTreeMap<String, Vec<String>>,
@@ -259,23 +261,23 @@ pub async fn bisect(
     Ok((outcome, s.steps))
 }
 
-// --- instantánea y ejecución real ----------------------------------------------------------
+// --- snapshot and real execution ----------------------------------------------------------
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Snapshot {
-    /// Mods activos al empezar (nombre sin `.disabled`).
+    /// Mods active at the start (name without `.disabled`).
     enabled: Vec<String>,
     created_at: i64,
-    /// Proceso que hace la bisección: mientras viva, nadie más la restaura.
+    /// Process that does the bisection: while it lives, nobody else restores it.
     #[serde(default)]
     pid: Option<u32>,
-    /// Lo que no existía al empezar (`options*.txt`, `config`): lo que el
-    /// juego cree durante las pruebas se borra al restaurar.
+    /// What did not exist at the start (`options*.txt`, `config`): what the game creates
+    /// during the tests is deleted on restore.
     #[serde(default)]
     absent: Vec<String>,
 }
 
-/// Marca una instancia como «en bisección» en este proceso mientras viva.
+/// Marks an instance as "in bisection" in this process while it lives.
 struct Activa {
     core: Core,
     instance_id: String,
@@ -313,8 +315,8 @@ impl Drop for Activa {
     }
 }
 
-/// `true` si el proceso que guardó la instantánea sigue vivo (y no es otro
-/// que heredó su pid: tiene que haber arrancado antes que la instantánea).
+/// `true` if the process that saved the snapshot is still alive (and is not another
+/// one that inherited its pid: it must have started before the snapshot).
 fn owner_alive(snap: &Snapshot) -> bool {
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
     let Some(pid) = snap.pid else { return false };
@@ -329,8 +331,9 @@ fn owner_alive(snap: &Snapshot) -> bool {
         .is_some_and(|p| p.start_time() as i64 <= snap.created_at)
 }
 
-/// Copia `from` sobre `to` sin dejar `to` a medias: lo escribe en un temporal y
-/// lo renombra (como el resto de ajustes que el juego lee al arrancar).
+/// Copies `from` over `to` without leaving `to` half-written: it writes to a
+/// temporary file and renames it (like the rest of the settings the game reads on
+/// startup).
 async fn copy_atomic(from: &Path, to: &Path) -> Result<()> {
     let bytes = tokio::fs::read(from)
         .await
@@ -360,7 +363,7 @@ fn copy_dir_sync(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Copia el enlace tal cual (no lo que apunta).
+/// Copies the link as is (not what it points to).
 fn copy_symlink(from: &Path, to: &Path) -> Result<()> {
     let target = std::fs::read_link(from).map_err(|e| Error::io(from, e))?;
     #[cfg(unix)]
@@ -382,7 +385,7 @@ async fn remove_dir_if_exists(dir: &Path) -> Result<()> {
     }
 }
 
-/// Activa exactamente los mods de `enabled` entre los de `universe` (renombra).
+/// Enables exactly the mods in `enabled` among those in `universe` (renames).
 async fn set_enabled(
     mods_dir: &Path,
     universe: &[String],
@@ -412,17 +415,17 @@ impl Core {
         Ok(self.instance_dir(instance_id)?.join(SNAPSHOT_DIR))
     }
 
-    /// Si quedó una bisección a medias, deja la instancia como estaba (solo
-    /// los mods si la instantánea es de hace más de [`STALE_AFTER`]). Si la
-    /// bisección sigue en curso (su proceso vive), no toca nada y devuelve un error.
+    /// If a bisection was left half-done, leaves the instance as it was (only the mods if
+    /// the snapshot is older than [`STALE_AFTER`]). If the bisection is still running
+    /// (its process lives), it touches nothing and returns an error.
     pub async fn restore_pending_bisect(&self, instance_id: &str) -> Result<PendingBisect> {
         let dir = self.bisect_dir(instance_id)?;
         let Some(snap) = read_json::<Snapshot>(&dir.join("state.json")).await? else {
             return Ok(PendingBisect::None);
         };
-        // Si la guardó este mismo proceso, solo está en curso mientras su
-        // bisección viva: si no pudo restaurarse (un jar bloqueado, por
-        // ejemplo), la app, que sigue viva, no puede quedarse sin lanzar.
+        // If this same process saved it, it is only in progress while its bisection lives:
+        // if it could not be restored (a locked jar, for example), the app, which is still
+        // alive, cannot be left unable to launch.
         let en_curso = if snap.pid == Some(std::process::id()) {
             self.inner
                 .bisecting
@@ -450,7 +453,7 @@ impl Core {
         Ok(PendingBisect::Restored)
     }
 
-    /// Restaura la instantánea sin mirar el candado (la usa quien la guardó).
+    /// Restores the snapshot without looking at the lock (used by whoever saved it).
     async fn restore_own_bisect(&self, instance_id: &str) -> Result<bool> {
         let dir = self.bisect_dir(instance_id)?;
         match read_json::<Snapshot>(&dir.join("state.json")).await? {
@@ -476,7 +479,7 @@ impl Core {
             copy_dir(&saved_config, &game_dir.join("config")).await?;
         }
         for f in &snap.absent {
-            // Solo los nombres que se guardan: nada de rutas del estado en disco.
+            // Only the names that are saved: no paths of the state on disk.
             if f == "config" {
                 remove_dir_if_exists(&game_dir.join("config")).await?;
             } else if SNAPSHOT_FILES.contains(&f.as_str()) {
@@ -515,7 +518,7 @@ impl Core {
         } else {
             absent.push("config".to_owned());
         }
-        // El estado se escribe al final: si existe, la instantánea está completa.
+        // The state is written last: if it exists, the snapshot is complete.
         write_json(
             &dir.join("state.json"),
             &Snapshot {
@@ -528,8 +531,8 @@ impl Core {
         .await
     }
 
-    /// Bisección con una sonda dada (las pruebas usan una falsa). La sonda se
-    /// llama con los mods ya activados o desactivados en disco.
+    /// Bisection with a given probe (the tests use a fake one). The probe is called with
+    /// the mods already enabled or disabled on disk.
     pub async fn bisect_with(
         &self,
         instance_id: &str,
@@ -550,7 +553,7 @@ impl Core {
                 "the instance has no enabled mods to test".into(),
             ));
         }
-        // Si ya existe `x.jar.disabled`, `x.jar` no se podría desactivar.
+        // If `x.jar.disabled` already exists, `x.jar` could not be disabled.
         let clashes: Vec<&String> = enabled
             .iter()
             .filter(|f| mods_dir.join(format!("{f}.disabled")).exists())
@@ -571,7 +574,7 @@ impl Core {
 
         let snap_dir = self.bisect_dir(&inst.id)?;
         let result = bisect(&enabled, &deps, async |set: &BTreeSet<String>| {
-            // Cada prueba parte de los mismos ajustes (el juego reescribe options.txt).
+            // Each test starts from the same settings (the game rewrites options.txt).
             for f in SNAPSHOT_FILES {
                 let saved = snap_dir.join(f);
                 if tokio::fs::try_exists(&saved).await.unwrap_or(false) {
@@ -582,7 +585,7 @@ impl Core {
             probe(set).await
         })
         .await;
-        // Pase lo que pase, la instancia vuelve a como estaba.
+        // Whatever happens, the instance returns to how it was.
         let restored = self.restore_own_bisect(&inst.id).await;
         let (outcome, steps) = result?;
         restored?;
@@ -594,8 +597,8 @@ impl Core {
         })
     }
 
-    /// Bisección real: cada prueba lanza el juego y espera a que llegue al
-    /// menú (o se cierre) con `timeout` como máximo.
+    /// Real bisection: each test launches the game and waits for it to reach the menu
+    /// (or close) with `timeout` at most.
     pub async fn bisect_mods(&self, instance_id: &str, timeout: Duration) -> Result<BisectReport> {
         let inst = self.find_instance(instance_id).await?;
         let id = inst.id.clone();
@@ -605,15 +608,15 @@ impl Core {
         .await
     }
 
-    /// Corta una bisección en curso: cierra el juego de la prueba y deja la
-    /// instancia como estaba.
+    /// Cuts off a bisection in progress: closes the test game and leaves the instance as
+    /// it was.
     pub async fn abort_bisect(&self, instance_id: &str) -> Result<bool> {
         for game in self.running_games().await {
             if game.instance_id == instance_id {
                 self.stop_game(game.game_id).await;
             }
         }
-        // El juego suelta sus archivos al salir.
+        // The game releases its files on exit.
         for _ in 0..40 {
             if !self.is_instance_running(instance_id).await {
                 break;
@@ -623,7 +626,7 @@ impl Core {
         self.restore_own_bisect(instance_id).await
     }
 
-    /// Lanza, espera al menú y cierra el juego. `true` si llegó al menú.
+    /// Launches, waits for the menu and closes the game. `true` if it reached the menu.
     async fn probe_launch(&self, instance_id: &str, timeout: Duration) -> Result<bool> {
         let mut events = self.subscribe();
         let info = self
@@ -631,7 +634,7 @@ impl Core {
             .await?;
         let started = watch_probe(&mut events, info.game_id, timeout).await;
         self.stop_game(info.game_id).await;
-        // Espera a que salga del todo antes de tocar los archivos.
+        // Waits for it to exit completely before touching the files.
         let wait = tokio::time::Instant::now() + Duration::from_secs(20);
         loop {
             match tokio::time::timeout_at(wait, events.recv()).await {
@@ -644,8 +647,8 @@ impl Core {
     }
 }
 
-/// Espera a que el juego `game_id` llegue al menú (`true`) o se cierre antes
-/// (`false`), con `timeout` como máximo.
+/// Waits for game `game_id` to reach the menu (`true`) or close earlier (`false`),
+/// with `timeout` at most.
 async fn watch_probe(
     events: &mut tokio::sync::broadcast::Receiver<Event>,
     game_id: u64,
@@ -660,7 +663,7 @@ async fn watch_probe(
         };
         match tokio::time::timeout_at(until, events.recv()).await {
             Err(_) if menu_at.is_some() => break true,
-            // Tardar no es fallar: un pack lento no debe culpar a ningún mod.
+            // Being slow is not failing: a slow pack must not blame any mod.
             Err(_) => {
                 return Err(Error::InvalidInput(format!(
                     "the game did not reach the menu in {} s; try a larger --timeout",

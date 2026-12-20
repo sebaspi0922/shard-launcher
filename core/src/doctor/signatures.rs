@@ -1,5 +1,5 @@
-//! Firmas de problemas conocidos. Las comparaciones de texto se hacen en
-//! minúsculas sobre el crash report, el `hs_err` y la cola del log.
+//! Signatures of known problems. Text comparisons are done in lowercase on the crash
+//! report, the `hs_err` and the tail of the log.
 
 use std::sync::LazyLock;
 
@@ -15,7 +15,7 @@ macro_rules! re {
     };
 }
 
-/// Ids de mod demasiado genéricos para señalarlos como culpables.
+/// Mod ids too generic to point at them as culprits.
 const GENERIC_IDS: [&str; 8] = [
     "minecraft",
     "java",
@@ -27,12 +27,12 @@ const GENERIC_IDS: [&str; 8] = [
     "json",
 ];
 
-/// Texto en minúsculas listo para buscar.
+/// Lowercase text ready to search.
 pub(crate) struct Ctx<'a> {
     pub input: &'a DoctorInput,
     /// Crash report + `hs_err`.
     primary: String,
-    /// `primary` + cola del log.
+    /// `primary` + the tail of the log.
     all: String,
     pub crashed: bool,
 }
@@ -63,7 +63,7 @@ impl<'a> Ctx<'a> {
         needles.iter().any(|n| self.all.contains(n))
     }
 
-    /// Confianza base; baja si la prueba solo está en el log y no en un crash report.
+    /// Base confidence; lower if the evidence is only in the log and not in a crash report.
     fn conf(&self, base: u8, needles: &[&str]) -> u8 {
         if needles.iter().any(|n| self.primary.contains(n)) {
             base
@@ -77,7 +77,7 @@ impl<'a> Ctx<'a> {
     }
 }
 
-/// ¿Hubo un cierre anómalo? Crash report, `hs_err` o marcas en el log.
+/// Was there an abnormal exit? Crash report, `hs_err` or marks in the log.
 pub(crate) fn is_crash(input: &DoctorInput) -> bool {
     if input.crash_text.is_some() || input.hs_err_text.is_some() {
         return true;
@@ -109,7 +109,7 @@ fn window(text: &str, pos: usize, before: usize, after: usize) -> &str {
     &text[start..end]
 }
 
-/// ¿Alguna aparición de `anchor` tiene cerca alguno de los `markers`?
+/// Does any occurrence of `anchor` have any of the `markers` nearby?
 fn near(text: &str, anchor: &str, markers: &[&str], radius: usize) -> bool {
     text.match_indices(anchor).any(|(pos, _)| {
         let w = window(text, pos, radius, radius + anchor.len());
@@ -148,8 +148,8 @@ fn find_mod_in<'m>(mods: &'m [ModFile], text: &str) -> Option<&'m ModFile> {
     })
 }
 
-/// Mods activos cuyo archivo corresponde a un id de mod (`sodium`, `fabric-api`).
-/// Primero los que empiezan por el id; si no hay, los que lo contienen.
+/// Active mods whose file corresponds to a mod id (`sodium`, `fabric-api`).
+/// First those that start with the id; if there are none, those that contain it.
 fn mods_for_id<'m>(mods: &'m [ModFile], id: &str) -> Vec<&'m ModFile> {
     let id = norm(id);
     if id.len() < 3 {
@@ -171,7 +171,7 @@ fn round_down_512(mb: u64) -> u32 {
     (mb / 512 * 512).min(u32::MAX as u64) as u32
 }
 
-/// Memoria razonable para este equipo: la mitad de la RAM, entre 1 y 8 GB.
+/// Reasonable memory for this machine: half the RAM, between 1 and 8 GB.
 fn sane_memory_mb(total: Option<u64>) -> u32 {
     match total {
         Some(t) => round_down_512((t / 2).clamp(1024, 8192)),
@@ -179,7 +179,7 @@ fn sane_memory_mb(total: Option<u64>) -> u32 {
     }
 }
 
-/// Más memoria que la actual sin pasar del 70 % de la RAM.
+/// More memory than the current one without going over 70 % of the RAM.
 fn more_memory_mb(current: u32, total: Option<u64>) -> Option<u32> {
     let current64 = u64::from(current);
     let target = (current64 + 1024).max(current64 * 3 / 2);
@@ -188,7 +188,7 @@ fn more_memory_mb(current: u32, total: Option<u64>) -> Option<u32> {
     (suggested > current).then_some(suggested)
 }
 
-/// Menos memoria que la actual: tres cuartas partes, sin pasar del 60 % de la RAM.
+/// Less memory than the current one: three quarters, without going over 60 % of the RAM.
 fn less_memory_mb(current: u32, total: Option<u64>) -> Option<u32> {
     let mut target = u64::from(current) * 3 / 4;
     if let Some(t) = total {
@@ -202,9 +202,9 @@ fn has_kind(out: &[Diagnosis], kinds: &[&str]) -> bool {
     out.iter().any(|d| kinds.contains(&d.kind.as_str()))
 }
 
-// --- ejecución ----------------------------------------------------------------
+// --- execution ----------------------------------------------------------------
 
-/// Firmas que dependen del texto de los logs.
+/// Signatures that depend on the text of the logs.
 pub(crate) fn run_text(ctx: &Ctx) -> Vec<Diagnosis> {
     let mut out = Vec::new();
     java_version(ctx, &mut out);
@@ -229,7 +229,7 @@ pub(crate) fn run_text(ctx: &Ctx) -> Vec<Diagnosis> {
     out
 }
 
-/// Comprobaciones que no necesitan un crash: mods incompatibles entre sí y memoria.
+/// Checks that do not need a crash: mods incompatible with each other and memory.
 pub(crate) fn run_static(input: &DoctorInput) -> Vec<Diagnosis> {
     let mut out = Vec::new();
     incompatible_pairs(input, &mut out);
@@ -305,7 +305,8 @@ fn java_version(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         .captures(&ctx.all)
         .and_then(|c| c[1].parse::<u32>().ok())
     {
-        // Lo lanza ASM: lo habitual es que la Java sea más nueva que lo que entiende el loader o un mod.
+        // It is thrown by ASM: the usual cause is that the Java is newer than what the loader
+        // or a mod understands.
         let mut d = Diagnosis::new(
             "java_version_mismatch",
             Category::Java,
@@ -368,7 +369,7 @@ fn out_of_memory(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let total = ctx.input.total_memory_mb;
     if ctx.has_any(&native) {
         let suggested = less_memory_mb(current, total).filter(|_| {
-            // Solo tiene sentido bajar la memoria si es una parte grande de la RAM.
+            // It only makes sense to lower the memory if it is a large part of the RAM.
             total.is_none_or(|t| u64::from(current) * 10 > t * 5)
         });
         let mut d = Diagnosis::new(
@@ -415,7 +416,7 @@ re!(UNRECOGNIZED_OPT, r"unrecognized option:?\s*([^\s]+)");
 
 fn bad_jvm_flag(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let args = &ctx.input.jvm_args;
-    // -Xmx en los argumentos por debajo del -Xms que pone el launcher.
+    // -Xmx in the arguments below the -Xms that the launcher sets.
     if ctx.has("initial heap size set to a larger value than the maximum heap size") {
         let xmx = args
             .iter()
@@ -469,8 +470,8 @@ fn bad_jvm_flag(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             .then(|| args.iter().find(|a| a.to_lowercase().contains(&t)))
             .flatten()
     });
-    // Una opción que el usuario no puso la añadió el launcher o el loader: si
-    // la JVM no la conoce, la Java es más antigua de lo que pide el juego.
+    // An option that the user did not set was added by the launcher or the loader: if the
+    // JVM does not know it, the Java is older than what the game asks for.
     if let (Some(t), None, true) = (&token, culprit, args.is_empty()) {
         let mut d = Diagnosis::new(
             "java_version_mismatch",
@@ -544,7 +545,7 @@ fn mixin_crash(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     if !(ctx.has_any(&key) || (ctx.has("mixin") && ctx.has("failed to apply"))) {
         return;
     }
-    // Candidatos a id de mod, del más fiable al menos; cada uno también por su primer segmento.
+    // Candidates for mod id, from most to least reliable; each one also by its first segment.
     let mut candidates: Vec<String> = Vec::new();
     for re in [&MIXIN_FROM_MOD, &MIXIN_JSON_PREFIX, &MIXIN_JSON_SUFFIX] {
         for c in re.captures_iter(&ctx.all) {
@@ -617,7 +618,7 @@ re!(FIRST_NUMBER, r"(\d+)");
 re!(PAREN_ID, r"\(([a-z0-9_\-]+)\)");
 re!(WORD_ID, r"^(?:mod\s+)?'?([a-z0-9_\-]+)");
 
-/// Dependencia que falta o que no cumple la versión, con quien la pide.
+/// Dependency that is missing or does not meet the version, with whoever asks for it.
 struct DepIssue {
     dependency: String,
     required_by: Option<String>,
@@ -653,7 +654,7 @@ fn fabric_dep_issues(text: &str) -> (Vec<DepIssue>, Vec<DepIssue>) {
         let Some(dependency) = dependency else {
             continue;
         };
-        // Fabric pone el id entre paréntesis; Quilt solo el nombre («Sodium requires…»).
+        // Fabric puts the id in parentheses; Quilt only the name ("Sodium requires…").
         let required_by = PAREN_ID
             .captures(before)
             .map(|c| c[1].to_owned())
@@ -692,8 +693,8 @@ fn fabric_dep_issues(text: &str) -> (Vec<DepIssue>, Vec<DepIssue>) {
     (missing, wrong)
 }
 
-/// Dependencias que no son mods: si fallan, el mod que las pide es para otra
-/// versión del juego o del loader.
+/// Dependencies that are not mods: if they fail, the mod that asks for them is for
+/// another version of the game or the loader.
 const PLATFORM_IDS: [&str; 7] = [
     "minecraft",
     "fabricloader",
@@ -780,13 +781,13 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     }
     missing.retain(|i| !is_java(i));
     wrong.retain(|i| !is_java(i));
-    // Juego o loader en otra versión: el culpable es el mod que lo pide.
+    // Game or loader on another version: the culprit is the mod that asks for it.
     let (platform, rest): (Vec<DepIssue>, Vec<DepIssue>) = missing
         .into_iter()
         .partition(|i| PLATFORM_IDS.contains(&i.dependency.as_str()));
     missing = rest;
     wrong.extend(platform);
-    // Si un mod es para otra versión del juego, lo que le falte da igual.
+    // If a mod is for another game version, whatever it is missing does not matter.
     let other_version: Vec<String> = wrong
         .iter()
         .filter(|i| PLATFORM_IDS.contains(&i.dependency.as_str()))
@@ -797,7 +798,7 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             .as_ref()
             .is_none_or(|by| !other_version.contains(by))
     });
-    // Primero los de plataforma cuyo mod se encuentra en la carpeta.
+    // First the platform ones whose mod is found in the folder.
     let resolvable = |i: &DepIssue| {
         i.required_by
             .as_deref()
@@ -982,7 +983,7 @@ fn duplicate_mods(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     out.push(d);
 }
 
-/// Mensajes genéricos de carga de mods; solo si no hay una causa más concreta.
+/// Generic mod-loading messages; only if there is no more specific cause.
 fn fallback_mod_loading(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let specific = has_kind(
         out,
@@ -1214,7 +1215,7 @@ fn verify_error(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     out.push(d);
 }
 
-// --- sistema y gráficos --------------------------------------------------------------------
+// --- system and graphics --------------------------------------------------------------------
 
 re!(
     PROBLEMATIC_FRAME,
@@ -1279,7 +1280,7 @@ fn native_driver_crash(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     out.push(d);
 }
 
-/// Firmas de una sola cadena y sin arreglo automático.
+/// Single-string signatures with no automatic fix.
 fn simple_signatures(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let mut add = |kind: &str, cat, sev, conf, title: &str, expl: &str, keys: &[&str]| {
         if ctx.has_any(keys) {
@@ -1363,7 +1364,7 @@ fn simple_signatures(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
 
 fn optifine_incompatibility(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let key = ["nosuchmethoderror", "classcastexception"];
-    // Un marco de OptiFine en la traza del error también lo señala.
+    // An OptiFine frame in the error trace also points to it.
     let in_trace = ctx.crashed && ctx.has("at net.optifine.");
     if !((ctx.has_any(&key) && ctx.has("optifine")) || in_trace) {
         return;
@@ -1411,8 +1412,8 @@ re!(
     r"found \d+ non-fabric mods?:\n((?:\s*- [^\n]+\.jar\n?)+)"
 );
 
-/// El loader avisa en el log de que se salta un jar de otro loader (el juego
-/// arranca sin ese mod).
+/// The loader warns in the log that it is skipping a jar from another loader (the game
+/// starts without that mod).
 fn skipped_jars<'a>(ctx: &Ctx<'a>) -> Vec<&'a ModFile> {
     let mut names: Vec<String> = SKIPPED_JAR
         .captures_iter(&ctx.all)
@@ -1465,7 +1466,7 @@ fn wrong_loader_mod(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         }
         return;
     }
-    // Conservador: solo con un cierre anómalo y rastros del loader en el texto.
+    // Conservative: only with an abnormal exit and traces of the loader in the text.
     if !ctx.crashed || !ctx.has_any(&LOADER_EVIDENCE) {
         return;
     }
@@ -1578,7 +1579,7 @@ fn is_fabricproxy(s: &str) -> bool {
 }
 
 fn incompatible_pairs(input: &DoctorInput, out: &mut Vec<Diagnosis>) {
-    // (kind, a, b, nombres, cuál se propone desactivar: 0 = a, 1 = b)
+    // (kind, a, b, names, which one is proposed to disable: 0 = a, 1 = b)
     let pairs: [(&str, Pred, Pred, &str, &str, usize); 4] = [
         (
             "incompatible_pair_optifine_sodium",

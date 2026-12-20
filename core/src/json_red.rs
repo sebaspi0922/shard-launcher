@@ -1,21 +1,20 @@
-//! Lectores de JSON y de texto que llegan de fuera (la red u otro launcher),
-//! con sus invariantes comprobadas: sin pánico, ida y vuelta, rutas dentro de
-//! su base y textos con tope. Los recorren el objetivo `fuzz_json_red`
-//! (`core/fuzz`, con cobertura) y los tests de propiedades de aquí al lado.
+//! Readers of JSON and text that come from outside (the network or another launcher), with
+//! their invariants checked: no panic, round trip, paths inside their base and texts with a
+//! limit. They are run by the `fuzz_json_red` target (`core/fuzz`, with coverage) and the
+//! property tests next to it.
 
 use std::path::Path;
 
 #[cfg(test)]
 mod props;
 
-/// Cuántas veces el tamaño de la entrada puede crecer un texto que sale del
-/// código (un error, una ruta, una URL): por debajo de esto es el escapado de
-/// `{:?}` (hasta 6 bytes por byte) más algún texto fijo; por encima, una
-/// amplificación que el código no debería tener.
+/// How many times the input size a text produced by the code (an error, a path, a URL) can
+/// grow: below this is the escaping of `{:?}` (up to 6 bytes per byte) plus some fixed text;
+/// above it, an amplification the code should not have.
 const FACTOR_TEXTO: usize = 16;
 const HOLGURA_TEXTO: usize = 4096;
 
-/// Un texto producido a partir de `entrada` no pasa de un múltiplo de ella.
+/// A text produced from `entrada` does not exceed a multiple of it.
 pub(crate) fn acotado(texto: &str, entrada: &[u8], que: &str) {
     let tope = entrada.len() * FACTOR_TEXTO + HOLGURA_TEXTO;
     assert!(
@@ -26,7 +25,7 @@ pub(crate) fn acotado(texto: &str, entrada: &[u8], que: &str) {
     );
 }
 
-/// `from_slice` con el texto del error acotado (el que ve el usuario).
+/// `from_slice` with the bounded error text (the one the user sees).
 pub(crate) fn leer<T: serde::de::DeserializeOwned>(bytes: &[u8], contexto: &str) -> Option<T> {
     match serde_json::from_slice::<T>(bytes) {
         Ok(v) => Some(v),
@@ -41,7 +40,7 @@ pub(crate) fn leer<T: serde::de::DeserializeOwned>(bytes: &[u8], contexto: &str)
     }
 }
 
-/// Lo que se escribe se vuelve a leer igual.
+/// What is written is read back the same.
 pub(crate) fn ida_y_vuelta<T>(x: &T)
 where
     T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
@@ -51,8 +50,8 @@ where
     assert_eq!(x, &leido, "ida y vuelta distinta");
 }
 
-/// Como [`ida_y_vuelta`] para lo que no tiene `PartialEq`: la segunda
-/// escritura sale igual que la primera.
+/// Like [`ida_y_vuelta`] for what has no `PartialEq`: the second write comes out the same as
+/// the first.
 pub(crate) fn ida_y_vuelta_bytes<T>(x: &T)
 where
     T: serde::Serialize + serde::de::DeserializeOwned,
@@ -66,7 +65,7 @@ where
     );
 }
 
-/// Una ruta que `safe_join` acepta queda dentro de `base` y sin `..`.
+/// A path that `safe_join` accepts stays inside `base` and without `..`.
 pub(crate) fn unida_en_base(base: &Path, rel: &str) {
     if let Ok(out) = crate::paths::safe_join(base, rel) {
         assert!(out.starts_with(base), "{rel:?} sale de la base: {out:?}");
@@ -78,10 +77,10 @@ pub(crate) fn unida_en_base(base: &Path, rel: &str) {
     }
 }
 
-/// Reparte `bytes` según `tag` entre los lectores de JSON y de texto de red.
-/// Ninguno entra en pánico con una entrada cualquiera; los que dan un valor lo
-/// escriben y lo leen igual; las rutas que salen de ahí no escapan de su base y
-/// los textos que devuelven no crecen sin tope.
+/// Dispatches `bytes` according to `tag` among the JSON and network text readers. None
+/// panics on any input; those that give a value write it and read it back the same; the
+/// paths that come out of there do not escape their base and the texts they return do not
+/// grow without limit.
 pub(crate) fn repartir(tag: u8, bytes: &[u8]) {
     match tag % 16 {
         0 => crate::meta::version::para_fuzz(bytes),
@@ -103,8 +102,8 @@ pub(crate) fn repartir(tag: u8, bytes: &[u8]) {
     }
 }
 
-/// `SHA256SUMS`, las dos respuestas de la Launch API (separadas por el primer
-/// NUL, o la misma dos veces) y las líneas de progreso de `horizon-prepare`.
+/// `SHA256SUMS`, the two Launch API responses (separated by the first NUL, or the same one
+/// twice) and the `horizon-prepare` progress lines.
 fn horizon(bytes: &[u8]) {
     use crate::horizon::api::{BuildInfo, PrepareLine, parse_progress_line};
 

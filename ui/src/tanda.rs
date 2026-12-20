@@ -1,19 +1,19 @@
-//! Tanda de eventos `Progress`: los que llegan mientras el hilo de la UI aún
-//! no atendió el primero se juntan y se entregan de una vez, así la UI
-//! repinta una vez por tanda y no una por `Progress` (con la UI al día llegan
-//! de uno en uno y no se juntan; solo se agrupan si la UI se retrasa).
+//! Batch of `Progress` events: those that arrive while the UI thread has not yet handled
+//! the first are gathered and delivered at once, so the UI repaints once per batch and not
+//! once per `Progress` (with the UI up to date they arrive one by one and are not gathered;
+//! they are grouped only if the UI falls behind).
 //!
-//! Lo que ve la UI no cambia: de cada clave (tarea y etapa) se entrega su
-//! primer evento (con él una tarea nueva reclama su instancia, en el mismo
-//! orden de llegada) y después su último evento, en el orden en que llegaron,
-//! así que el último valor de cada barra es el de siempre. Se saltan solo los
-//! valores intermedios, que ningún cuadro habría llegado a pintar.
+//! What the UI sees does not change: for each key (task and stage) its first event is
+//! delivered (with it a new task claims its instance, in the same arrival order) and then
+//! its last event, in the order they arrived, so the last value of each bar is the usual
+//! one. Only the intermediate values are skipped, which no frame would have gotten to
+//! paint.
 
 use std::collections::HashMap;
 
 use lcore::events::Event;
 
-/// Primer y último evento de una clave, con su número de llegada.
+/// First and last event of a key, with its arrival number.
 struct Clave {
     primero: (u64, Event),
     ultimo: (u64, Event),
@@ -23,15 +23,15 @@ struct Clave {
 #[derive(Default)]
 pub struct Tanda {
     claves: HashMap<(u64, String), Clave>,
-    /// Cuántos eventos han llegado (el número del siguiente).
+    /// How many events have arrived (the number of the next one).
     llegados: u64,
-    /// Ya se entregó: lo que llegue después va a otra tanda.
+    /// Already delivered: what arrives later goes to another batch.
     entregada: bool,
 }
 
 impl Tanda {
-    /// Suma un `Progress` a la tanda. `Err` con el mismo evento si la tanda ya
-    /// se entregó (la UI la atendió antes de que llegara este).
+    /// Adds a `Progress` to the batch. `Err` with the same event if the batch was already
+    /// delivered (the UI handled it before this one arrived).
     pub fn sumar(&mut self, e: Event) -> Result<(), Event> {
         let Event::Progress { task_id, stage, .. } = &e else {
             return Err(e);
@@ -53,14 +53,14 @@ impl Tanda {
         Ok(())
     }
 
-    /// Lo que se entrega a la UI, en orden: el primer evento de cada clave y
-    /// luego el último de cada una (una clave con un solo evento lo entrega
-    /// una vez, salvo que otra clave lo pudiera pisar). Después de esto la tanda queda cerrada.
+    /// What is delivered to the UI, in order: the first event of each key and then the last of
+    /// each one (a key with a single event delivers it once, unless another key could
+    /// overwrite it). After this the batch is closed.
     pub fn entregar(&mut self) -> Vec<Event> {
         self.entregada = true;
         let claves: Vec<Clave> = std::mem::take(&mut self.claves).into_values().collect();
-        // Primer evento de una clave con varios: el último valor de la clave
-        // lo repite al final, así que ningún valor viejo pisa a uno nuevo.
+        // First event of a key with several: the key's last value repeats it at the end, so no old
+        // value overwrites a new one.
         let primer_ultimo = claves
             .iter()
             .filter(|c| c.primero.0 != c.ultimo.0)
@@ -69,10 +69,10 @@ impl Tanda {
         let mut primeros = Vec::new();
         let mut ultimos = Vec::new();
         for c in claves {
-            // Con un solo evento, primero y último son el mismo y se entrega
-            // una vez (si no, la UI lo atendería dos veces). Solo se repite si
-            // llegó después del último de otra clave: esa se entrega luego y
-            // dejaría la barra con un valor más viejo.
+            // With a single event, first and last are the same and it is delivered once (otherwise
+            // the UI would handle it twice). It is repeated only if it arrived after the last one
+            // of another key: that one is delivered later and would leave the bar with an older
+            // value.
             let repetir =
                 c.primero.0 != c.ultimo.0 || primer_ultimo.is_some_and(|m| c.ultimo.0 > m);
             if repetir {
@@ -179,7 +179,7 @@ mod tests {
     const IDS: [&str; 3] = ["a", "b", "c"];
     const ETAPAS: [&str; 5] = ["libraries", "assets", "java", "modpack", "import"];
 
-    /// Un progreso: (tarea, etapa), con `done` único.
+    /// A progress: (task, stage), with a unique `done`.
     fn evento() -> impl Strategy<Value = (u64, usize)> {
         (0..4u64, 0..ETAPAS.len())
     }
@@ -193,10 +193,9 @@ mod tests {
     proptest! {
         #![proptest_config(config(256))]
 
-        /// Entregar una tanda deja a las instancias en el mismo estado que
-        /// entregar uno a uno todos los eventos: mismo dueño de cada tarea y
-        /// misma barra (el último valor), con una o varias instancias
-        /// preparándose y tareas ajenas (Java) mezcladas.
+        /// Delivering a batch leaves the instances in the same state as delivering all the events
+        /// one by one: same owner of each task and same bar (the last value), with one or several
+        /// instances getting ready and foreign tasks (Java) mixed in.
         #[test]
         fn la_tanda_deja_el_mismo_estado_que_los_eventos_uno_a_uno(
             preparando in proptest::collection::vec(any::<bool>(), IDS.len()),
@@ -229,8 +228,8 @@ mod tests {
                 prop_assert!(tanda.sumar(e.clone()).is_ok());
             }
             let entregados = tanda.entregar();
-            // Cada clave se entrega una o dos veces, y si todas tienen un solo
-            // evento, cada uno una sola vez.
+            // Each key is delivered once or twice, and if all have a single event, each one only
+            // once.
             let claves: std::collections::HashSet<_> = eventos.iter().collect();
             prop_assert!(entregados.len() <= 2 * claves.len());
             if claves.len() == lista.len() {

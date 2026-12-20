@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Arrastra cada borde/esquina de la ventana sin marco con un puntero virtual
-# (eventos reales de wl_pointer) y comprueba que el tamaño cambia.
+# Drags each edge/corner of the frameless window with a virtual pointer
+# (real wl_pointer events) and checks that the size changes.
 #   probe_resize.sh NOMBRE [x11]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)

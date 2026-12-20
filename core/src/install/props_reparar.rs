@@ -1,6 +1,6 @@
-//! Propiedades de reparar: el jar del loader y las copias de assets en
-//! `virtual/` y `resources/` acaban iguales a su origen, sea cual sea el
-//! estado en que las dejó una descarga a medias o un objeto corrupto.
+//! Repair properties: the loader jar and the asset copies in `virtual/` and `resources/`
+//! end up equal to their origin, whatever state a half-finished download or a corrupt
+//! object left them in.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -27,7 +27,7 @@ fn write(path: &Path, data: &[u8]) {
     std::fs::write(path, data).unwrap();
 }
 
-/// Mismo contenido pero con un byte distinto (en `i % len`): misma longitud.
+/// Same content but with one byte different (at `i % len`): same length.
 fn volteado(data: &[u8], i: usize) -> Vec<u8> {
     let mut v = data.to_vec();
     if !v.is_empty() {
@@ -37,14 +37,14 @@ fn volteado(data: &[u8], i: usize) -> Vec<u8> {
     v
 }
 
-/// Estado en el que `dst` (o una copia de assets) está antes de reparar.
+/// State `dst` (or an asset copy) is in before repairing.
 #[derive(Debug, Clone)]
 enum Estado {
     Ausente,
     Correcto,
-    /// Mismo tamaño, otro contenido (un byte volteado en esa posición).
+    /// Same size, other content (one byte flipped at that position).
     MismoTamano(usize),
-    /// Otro tamaño: cortado o con basura al final.
+    /// Another size: truncated or with garbage at the end.
     OtroTamano(usize),
 }
 
@@ -57,7 +57,7 @@ fn estado() -> impl Strategy<Value = Estado> {
     ]
 }
 
-/// Deja `dst` en el estado indicado respecto de `origen`.
+/// Leaves `dst` in the indicated state with respect to `origen`.
 fn preparar(dst: &Path, origen: &[u8], e: &Estado) {
     match e {
         Estado::Ausente => {}
@@ -71,18 +71,18 @@ fn preparar(dst: &Path, origen: &[u8], e: &Estado) {
     }
 }
 
-/// Qué le pasó a `dst` antes de `link_or_copy`.
+/// What happened to `dst` before `link_or_copy`.
 #[derive(Debug, Clone)]
 enum Previo {
     Ninguno,
-    /// Un archivo suelto con ese estado.
+    /// A loose file in that state.
     Suelto(Estado),
-    /// Mismo contenido, pero en otro archivo (no es un enlace).
+    /// Same content, but in another file (it is not a link).
     CopiaAparte,
     /// Enlace duro vigente a `src`.
     Enlace,
-    /// Enlace duro roto: `src` se reemplazó por un rename con contenido nuevo
-    /// del mismo tamaño (como al volver a bajar el jar base al reparar).
+    /// Broken hard link: `src` was replaced by a rename with new content of the same size
+    /// (as when downloading the base jar again while repairing).
     EnlaceRoto(usize),
 }
 
@@ -103,14 +103,14 @@ fn inodo(p: &Path) -> u64 {
 }
 
 proptest! {
-    // Más pasos de reducción que el valor por defecto: los vectores de hasta
-    // 4 KiB tardan en llegar al caso mínimo.
+    // More shrink steps than the default: vectors of up to 4 KiB take long to reach the
+    // minimal case.
     #![proptest_config(ProptestConfig { max_shrink_iters: 8192, ..config(96) })]
 
-    /// Para cualquier contenido de `src` y cualquier estado previo de `dst`,
-    /// `link_or_copy` deja `dst` con los bytes de `src` sin tocar `src`, y
-    /// una segunda llamada no cambia nada (ni el contenido ni, en Unix, el
-    /// archivo: no vuelve a enlazar). Un enlace vigente se respeta.
+    /// For any content of `src` and any previous state of `dst`, `link_or_copy` leaves `dst`
+    /// with the bytes of `src` without touching `src`, and a second call changes nothing (neither
+    /// the content nor, on Unix, the file: it does not link again). A link still in force is
+    /// respected.
     #[test]
     fn link_or_copy_deja_dst_igual_a_src(
         contenido in prop::collection::vec(any::<u8>(), 0..4096),
@@ -127,7 +127,7 @@ proptest! {
             Previo::CopiaAparte => write(&dst, &contenido),
             Previo::Enlace => {
                 std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
-                // Si el sistema de archivos no deja enlazar, `dst` queda ausente.
+                // If the file system does not allow linking, `dst` is left absent.
                 let _ = std::fs::hard_link(&src, &dst);
             }
             Previo::EnlaceRoto(i) => {
@@ -136,7 +136,7 @@ proptest! {
                 if !enlazado {
                     write(&dst, &contenido);
                 }
-                // `src` se vuelve a bajar: archivo nuevo y rename encima.
+                // `src` is downloaded again: new file and rename on top.
                 esperado = volteado(&contenido, *i);
                 let tmp = dir.path().join("base/base.jar.part");
                 write(&tmp, &esperado);
@@ -159,7 +159,7 @@ proptest! {
     }
 }
 
-/// Un objeto del índice y el estado de sus dos copias.
+/// An index object and the state of its two copies.
 #[derive(Debug, Clone)]
 struct Objeto {
     contenido: Vec<u8>,
@@ -184,7 +184,7 @@ fn verify() -> impl Strategy<Value = Verify> {
     prop_oneof![Just(Verify::Size), Just(Verify::Full)]
 }
 
-/// Todos los archivos de `dir` con su contenido y fecha de modificación.
+/// All the files in `dir` with their content and modification date.
 fn instantanea(dir: &Path) -> Vec<(PathBuf, Vec<u8>, std::time::SystemTime)> {
     let mut out = Vec::new();
     let mut pend = vec![dir.to_path_buf()];
@@ -206,15 +206,15 @@ fn instantanea(dir: &Path) -> Vec<(PathBuf, Vec<u8>, std::time::SystemTime)> {
 proptest! {
     #![proptest_config(config(48))]
 
-    /// Índice antiguo (`virtual` y `map_to_resources`) con 1 a 5 objetos y
-    /// cualquier estado de sus copias:
+    /// Old index (`virtual` and `map_to_resources`) with 1 to 5 objects and any state of their
+    /// copies:
     ///
-    /// - reparar (`Verify::Full`) deja toda copia, en `virtual/` y en
-    ///   `resources/`, igual a su objeto de `assets/objects`;
-    /// - un arranque normal (`Verify::Size`) rehace en `virtual/` lo que falta
-    ///   o tiene otro tamaño, y en `resources/` solo crea lo que falta: una
-    ///   copia que ya existe, aunque difiera, no se toca;
-    /// - repetir la operación no cambia ni bytes ni fecha de modificación.
+    /// - repairing (`Verify::Full`) leaves every copy, in `virtual/` and in `resources/`, equal
+    ///   to its object in `assets/objects`;
+    /// - a normal start (`Verify::Size`) redoes in `virtual/` what is missing or has another
+    ///   size, and in `resources/` only creates what is missing: a copy that already exists,
+    ///   even if it differs, is not touched;
+    /// - repeating the operation changes neither bytes nor modification date.
     #[test]
     fn reparar_deja_las_copias_iguales_a_los_objetos(
         objetos in prop::collection::vec(objeto(), 1..6),
@@ -235,7 +235,7 @@ proptest! {
             let paths = core.paths();
             let assets = paths.assets_dir();
             write(&paths.versions_dir().join("viejo/viejo.jar"), b"cliente");
-            // El nombre lleva el índice: contenidos repetidos comparten objeto.
+            // The name carries the index: repeated contents share an object.
             let mut mapa = serde_json::Map::new();
             for (i, o) in objetos.iter().enumerate() {
                 let hash = sha1_hex(&o.contenido);
@@ -288,11 +288,11 @@ proptest! {
                         prop_assert_eq!(&en_resources, &o.contenido, "resources: {}", ctx);
                     }
                     Verify::Size => {
-                        // `virtual/` se rehace si falta o cambia el tamaño.
+                        // `virtual/` is redone if it is missing or the size changes.
                         if !matches!(o.en_virtual, Estado::MismoTamano(_)) {
                             prop_assert_eq!(&en_virtual, &o.contenido, "virtual: {}", ctx);
                         }
-                        // `resources/`: lo que existía no se toca; lo que faltaba se crea.
+                        // `resources/`: what existed is not touched; what was missing is created.
                         prop_assert_eq!(
                             Some(en_resources),
                             previa(&o.en_resources).or_else(|| Some(o.contenido.clone())),
@@ -302,7 +302,7 @@ proptest! {
                 }
             }
 
-            // Repetir no cambia nada.
+            // Repeating changes nothing.
             let antes = (instantanea(&virtual_dir), instantanea(&game));
             let instalado = core.install_version("viejo", verify).await.unwrap();
             core.map_assets_to_resources_with(&instalado.assets, &game, verify).await.unwrap();

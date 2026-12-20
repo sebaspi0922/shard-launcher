@@ -1,18 +1,17 @@
-//! Caché del sondeo de Java: `java -XshowSettings:properties -version` arranca
-//! una JVM entera (decenas de ms) y cada lanzamiento lo repetía para la misma
-//! Java de siempre. Se guarda `(versión, proveedor)` en `<datos>/cache/java-probe.json`.
+//! Java probe cache: `java -XshowSettings:properties -version` starts a whole JVM (tens of
+//! ms) and each launch repeated it for the same old Java. `(versión, proveedor)` is saved in
+//! `<datos>/cache/java-probe.json`.
 //!
-//! Nunca debe dar una versión equivocada, así que la huella no es solo el
-//! ejecutable: `bin/java` es un lanzador pequeño y la versión la fija la JVM
-//! de `lib/`. La huella junta tamaño y mtime (ns) del ejecutable, del archivo
-//! `release` y de los que contienen la JVM y las clases base; si cualquiera
-//! cambia (o aparece o desaparece), se sondea de verdad. En Unix la huella
-//! incluye también los permisos, para no aceptar una Java que ya no se puede
-//! ejecutar. Un archivo tocado hace poco no se guarda: su mtime podría
-//! repetirse tras otra escritura. Un `java` sin ninguno de esos archivos
-//! (un shim de jenv/asdf/mise, el stub `javapath` de Windows) tampoco se
-//! guarda: su versión depende del entorno y la huella no la vería cambiar.
-//! Solo se guardan sondeos que salieron bien; los fallos se repiten siempre.
+//! It must never give a wrong version, so the fingerprint is not only the executable:
+//! `bin/java` is a small launcher and the version is set by the JVM in `lib/`. The
+//! fingerprint combines size and mtime (ns) of the executable, of the `release` file and of
+//! those that contain the JVM and the base classes; if any of them changes (or appears or
+//! disappears), it is really probed. On Unix the fingerprint also includes the permissions,
+//! so as not to accept a Java that can no longer be run. A recently touched file is not
+//! saved: its mtime could repeat after another write. A `java` without any of those files (a
+//! jenv/asdf/mise shim, the Windows `javapath` stub) is not saved either: its version depends
+//! on the environment and the fingerprint would not see it change. Only successful probes are
+//! saved; failures are always repeated.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -27,14 +26,13 @@ use crate::Result;
 use crate::fsutil::{blocking, write_json};
 
 const FORMAT: u32 = 1;
-/// Entradas máximas; al pasar se descartan las de Javas que ya no existen y,
-/// si aún sobran, las primeras por ruta.
+/// Maximum entries; when exceeded, those of Javas that no longer exist are dropped and, if
+/// there are still too many, the first ones by path.
 const MAX_ENTRIES: usize = 64;
-/// Un archivo modificado hace menos que esto no se guarda en la caché.
+/// A file modified less than this ago is not saved in the cache.
 const RECENT: Duration = Duration::from_secs(5);
-/// Archivos de la Java (relativos a su carpeta home) que fijan su versión:
-/// metadatos, imagen de módulos (9+), `rt.jar` (8) y la JVM de cada
-/// disposición conocida (Linux, macOS y Windows).
+/// Files of the Java (relative to its home folder) that fix its version: metadata, modules
+/// image (9+), `rt.jar` (8) and the JVM of each known layout (Linux, macOS and Windows).
 const WATCHED: &[&str] = &[
     "release",
     "lib/modules",
@@ -57,21 +55,21 @@ struct Disk {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Entry {
-    /// Huella de los archivos vigilados cuando se sondeó.
+    /// Fingerprint of the watched files when it was probed.
     stamp: String,
     version: String,
     vendor: Option<String>,
 }
 
-/// Huella de una Java y si es demasiado reciente para guardarla.
+/// Fingerprint of a Java and whether it is too recent to save it.
 struct Print {
     key: String,
     stamp: String,
     recent: bool,
 }
 
-/// Caché de sondeos de un uso (una búsqueda de Java): se carga una vez, se
-/// consulta desde varias tareas y se guarda al final si cambió algo.
+/// Probe cache for one use (one Java search): it is loaded once, queried from several tasks
+/// and saved at the end if something changed.
 pub(crate) struct ProbeCache {
     file: PathBuf,
     entries: Mutex<BTreeMap<String, Entry>>,
@@ -79,7 +77,7 @@ pub(crate) struct ProbeCache {
 }
 
 impl ProbeCache {
-    /// Lee la caché; un archivo ausente, ilegible o de otro formato es una caché vacía.
+    /// Reads the cache; a missing, unreadable or other-format file is an empty cache.
     pub(crate) async fn load(file: PathBuf) -> Self {
         let disk = crate::fsutil::read_json::<Disk>(&file)
             .await
@@ -94,11 +92,11 @@ impl ProbeCache {
         }
     }
 
-    /// Como [`probe`], sin lanzar la JVM si la Java no ha cambiado desde la última vez.
+    /// Like [`probe`], without launching the JVM if the Java has not changed since last time.
     pub(crate) async fn probe(&self, java: &Path) -> Result<JavaInstall> {
         let target = java.to_path_buf();
-        // La huella se toma antes de sondear: si la Java cambia durante el
-        // sondeo, la siguiente vez no coincidirá.
+        // The fingerprint is taken before probing: if the Java changes during the probe, it will
+        // not match next time.
         let print = blocking(move || Ok(fingerprint(&target)))
             .await
             .ok()
@@ -147,7 +145,7 @@ impl ProbeCache {
         self.dirty.store(true, Ordering::Release);
     }
 
-    /// Guarda la caché si cambió. Un fallo (carpeta de solo lectura) no importa.
+    /// Saves the cache if it changed. A failure (read-only folder) does not matter.
     pub(crate) async fn save(&self) {
         if !self.dirty.swap(false, Ordering::AcqRel) {
             return;
@@ -172,9 +170,9 @@ impl ProbeCache {
     }
 }
 
-/// Clave (ruta canónica) y huella de la Java en `java`; `None` si no se puede
-/// fijar con seguridad (ruta no UTF-8, sin metadatos, mtime ilegible, o sin
-/// ningún archivo vigilado junto al ejecutable: un lanzador o shim).
+/// Key (canonical path) and fingerprint of the Java in `java`; `None` if it cannot be fixed
+/// safely (non-UTF-8 path, no metadata, unreadable mtime, or no watched file next to the
+/// executable: a launcher or shim).
 fn fingerprint(java: &Path) -> Option<Print> {
     let exe = std::fs::canonicalize(java).ok()?;
     let key = exe.to_str()?.to_owned();
@@ -189,7 +187,7 @@ fn fingerprint(java: &Path) -> Option<Print> {
             Ok(meta) if meta.is_file() => {
                 let modified = meta.modified().ok()?;
                 let nanos = modified.duration_since(UNIX_EPOCH).ok()?.as_nanos();
-                // Del futuro (reloj movido) también cuenta como reciente.
+                // From the future (clock moved) also counts as recent.
                 recent |= now
                     .duration_since(modified)
                     .map_or(true, |age| age < RECENT);
@@ -202,24 +200,24 @@ fn fingerprint(java: &Path) -> Option<Print> {
                 stamp.push(';');
                 vigilados += usize::from(i > 0);
             }
-            // El ejecutable tiene que existir; el resto de archivos puede no estar.
+            // The executable has to exist; the other files may be absent.
             _ if i == 0 => return None,
             _ => {}
         }
     }
-    // Sin ningún archivo vigilado no hay nada que delate un cambio de versión.
+    // Without any watched file there is nothing that reveals a version change.
     if vigilados == 0 {
         return None;
     }
     Some(Print { key, stamp, recent })
 }
 
-/// Ayudas de los tests de la huella, para todas las plataformas.
+/// Helpers for the fingerprint tests, for all platforms.
 #[cfg(test)]
 mod auxiliares {
     use super::*;
 
-    /// Instante fijo y viejo (2023) para que ningún archivo cuente como reciente.
+    /// Fixed old instant (2023) so that no file counts as recent.
     pub(super) fn viejo(segundos_mas: u64) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(1_700_000_000 + segundos_mas)
     }
@@ -233,7 +231,7 @@ mod auxiliares {
             .unwrap();
     }
 
-    /// Crea un archivo vacío (y sus carpetas) con la fecha dada.
+    /// Creates an empty file (and its folders) with the given date.
     pub(super) fn vacio(path: &Path, mtime: SystemTime) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "").unwrap();
@@ -241,7 +239,7 @@ mod auxiliares {
     }
 }
 
-/// La huella no ejecuta nada: se prueba igual en Linux, macOS y Windows.
+/// The fingerprint runs nothing: it is tested the same on Linux, macOS and Windows.
 #[cfg(test)]
 mod huella {
     use super::auxiliares::*;
@@ -251,8 +249,8 @@ mod huella {
         fingerprint(java).expect("debía poder tomar la huella")
     }
 
-    /// Disposiciones conocidas: ejecutable (desde la raíz) y un archivo
-    /// vigilado (desde el home, que es la carpeta que contiene `bin/`).
+    /// Known layouts: executable (from the root) and a watched file (from the home, which is the
+    /// folder that contains `bin/`).
     const DISPOSICIONES: &[(&str, &str, &str)] = &[
         ("linux", "bin/java", "lib/server/libjvm.so"),
         ("linux, solo modules", "bin/java", "lib/modules"),
@@ -268,7 +266,7 @@ mod huella {
         ),
     ];
 
-    /// Crea `exe` y `vigilado` (vacíos y viejos) bajo `raiz`; devuelve el ejecutable.
+    /// Creates `exe` and `vigilado` (empty and old) under `raiz`; returns the executable.
     fn montar(raiz: &Path, exe: &str, vigilado: &str) -> (PathBuf, PathBuf) {
         let java = raiz.join(exe);
         let home = java.parent().unwrap().parent().unwrap().to_path_buf();
@@ -292,7 +290,7 @@ mod huella {
             );
             assert!(!antes.recent, "{nombre}");
 
-            // Si cambia la fecha del archivo vigilado, cambia la huella.
+            // If the date of the watched file changes, the fingerprint changes.
             fijar_mtime(&archivo, viejo(60));
             assert_ne!(huella(&java).stamp, antes.stamp, "{nombre}");
         }
@@ -318,8 +316,8 @@ mod huella {
 
     #[test]
     fn un_lanzador_sin_archivos_vigilados_no_tiene_huella() {
-        // Shims de jenv/asdf/mise o el stub `javapath` de Windows: solo el
-        // ejecutable, sin nada que delate la versión que acabarán lanzando.
+        // jenv/asdf/mise shims or the Windows `javapath` stub: only the executable, with nothing
+        // that reveals the version they will end up launching.
         for exe in ["bin/java", "shims/java", "Oracle/Java/javapath/java.exe"] {
             let dir = tempfile::tempdir().unwrap();
             let java = dir.path().join(exe);
@@ -332,7 +330,7 @@ mod huella {
     fn sin_ejecutable_no_hay_huella() {
         let dir = tempfile::tempdir().unwrap();
         assert!(fingerprint(&dir.path().join("bin/java")).is_none());
-        // Ni siquiera con los archivos de la JVM.
+        // Not even with the JVM files.
         vacio(&dir.path().join("lib/modules"), viejo(0));
         assert!(fingerprint(&dir.path().join("bin/java")).is_none());
     }
@@ -346,8 +344,8 @@ mod huella {
         assert!(huella(&java).recent);
     }
 
-    /// En Windows la ruta canónica lleva el prefijo `\\?\`; los archivos
-    /// vigilados se siguen encontrando con `join("lib/modules")`.
+    /// On Windows the canonical path carries the `\\?\` prefix; the watched files are still
+    /// found with `join("lib/modules")`.
     #[cfg(windows)]
     #[test]
     fn la_clave_canonica_con_prefijo_verbatim_encuentra_los_archivos() {
@@ -376,13 +374,13 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
 
-    /// Una Java falsa (`<dir>/bin/java`) que anota cada ejecución en `contador`.
+    /// A fake Java (`<dir>/bin/java`) that records each run in `contador`.
     struct Falsa {
         home: PathBuf,
         bin: PathBuf,
         contador: PathBuf,
-        /// Si existe, su contenido es la versión que dice ser: el «entorno»
-        /// que cambia lo que lanza un shim sin tocar ningún archivo de la Java.
+        /// If it exists, its content is the version it claims to be: the "environment" that changes
+        /// what a shim launches without touching any file of the Java.
         entorno: PathBuf,
     }
 
@@ -396,7 +394,7 @@ mod tests {
             };
             std::fs::create_dir_all(falsa.bin.parent().unwrap()).unwrap();
             falsa.escribir(version, 0, viejo(0));
-            // Como un JDK de verdad; sin ningún archivo vigilado no se cachea.
+            // Like a real JDK; without any watched file it is not cached.
             falsa.auxiliar("release", "JAVA_VERSION=falsa", viejo(0));
             falsa
         }
@@ -405,14 +403,14 @@ mod tests {
             WATCHED.iter().all(|rel| !self.home.join(rel).exists())
         }
 
-        /// Deja solo el ejecutable, como un shim de jenv/asdf/mise.
+        /// Leaves only the executable, like a jenv/asdf/mise shim.
         fn convertir_en_shim(&self) {
             for rel in WATCHED {
                 let _ = std::fs::remove_file(self.home.join(rel));
             }
         }
 
-        /// Reescribe el script; `relleno` cambia su tamaño y `mtime` su fecha.
+        /// Rewrites the script; `relleno` changes its size and `mtime` its date.
         fn escribir(&self, version: &str, relleno: usize, mtime: SystemTime) {
             let script = format!(
                 "#!/bin/sh\necho x >> '{}'\necho 'Property settings:' >&2\necho '    java.vendor = Falsa' >&2\nV=$(cat '{}' 2>/dev/null)\necho \"    java.version = ${{V:-{version}}}\" >&2\n# {}\n",
@@ -420,7 +418,7 @@ mod tests {
                 self.entorno.display(),
                 "r".repeat(relleno)
             );
-            // Escribir en sitio puede chocar con un hilo que lance otro proceso (ETXTBSY).
+            // Writing in place can collide with a thread that launches another process (ETXTBSY).
             let _ = std::fs::remove_file(&self.bin);
             std::fs::write(&self.bin, script).unwrap();
             std::fs::set_permissions(&self.bin, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -442,15 +440,15 @@ mod tests {
         }
     }
 
-    /// Cuánto se insiste con ETXTBSY: más que un sondeo entero, para que una
-    /// máquina lenta no deje a un lado del test sin respuesta.
+    /// How long to keep trying on ETXTBSY: longer than a whole probe, so that a slow machine
+    /// does not leave one side of the test without an answer.
     fn plazo_etxtbsy() -> Duration {
         crate::java::PROBE_TIMEOUT * 3
     }
 
-    /// Repite `f` mientras el kernel responda ETXTBSY (un hilo vecino acaba de
-    /// lanzar otro proceso con el archivo abierto), hasta `plazo`. Los dos
-    /// lados de una comparación usan este mismo criterio.
+    /// Repeats `f` while the kernel answers ETXTBSY (a neighbouring thread just launched another
+    /// process with the file open), up to `plazo`. Both sides of a comparison use this same
+    /// criterion.
     async fn sin_etxtbsy<T, F, Fut>(plazo: Duration, mut f: F) -> Result<T>
     where
         F: FnMut() -> Fut,
@@ -470,12 +468,12 @@ mod tests {
         }
     }
 
-    /// Sondea con la caché reintentando si el kernel responde ETXTBSY.
+    /// Probes with the cache, retrying if the kernel answers ETXTBSY.
     async fn probar(cache: &ProbeCache, bin: &Path) -> Result<JavaInstall> {
         sin_etxtbsy(plazo_etxtbsy(), || cache.probe(bin)).await
     }
 
-    /// Sondea sin caché, con el mismo criterio de reintento que `probar`.
+    /// Probes without cache, with the same retry criterion as `probar`.
     async fn sondear_real(bin: &Path) -> Result<JavaInstall> {
         sin_etxtbsy(plazo_etxtbsy(), || crate::java::probe(bin)).await
     }
@@ -487,7 +485,7 @@ mod tests {
         }
     }
 
-    // Con la hora parada: cientos de vueltas de 25 ms sin esperar de verdad.
+    // With the clock stopped: hundreds of 25 ms rounds without really waiting.
     #[tokio::test(start_paused = true)]
     async fn etxtbsy_se_reintenta_mas_de_un_segundo() {
         let mut quedan = 200;
@@ -520,7 +518,7 @@ mod tests {
         c.save().await;
         assert_eq!(java.ejecuciones(), 1);
 
-        // Otro uso (otro lanzamiento): la caché viene del disco.
+        // Another use (another launch): the cache comes from disk.
         let c = caché(dir.path()).await;
         let segunda = probar(&c, &java.bin).await.unwrap();
         assert_eq!(java.ejecuciones(), 1, "no debía lanzar la Java otra vez");
@@ -562,19 +560,19 @@ mod tests {
         assert_eq!(probar(&c, &java.bin).await.unwrap().version, "21.0.5");
         c.save().await;
 
-        // Otro tamaño.
+        // Another size.
         java.escribir("21.0.5.1", 0, viejo(0));
         let c = caché(dir.path()).await;
         assert_eq!(probar(&c, &java.bin).await.unwrap().version, "21.0.5.1");
         c.save().await;
 
-        // Mismo tamaño, otra fecha.
+        // Same size, other date.
         java.escribir("21.0.5.2", 0, viejo(60));
         let c = caché(dir.path()).await;
         assert_eq!(probar(&c, &java.bin).await.unwrap().version, "21.0.5.2");
         c.save().await;
 
-        // Mismo tamaño y solo unos milisegundos de diferencia.
+        // Same size and only a few milliseconds of difference.
         java.escribir("21.0.5.3", 0, viejo(60) + Duration::from_millis(7));
         let c = caché(dir.path()).await;
         assert_eq!(probar(&c, &java.bin).await.unwrap().version, "21.0.5.3");
@@ -591,15 +589,15 @@ mod tests {
         c.save().await;
         assert_eq!(java.ejecuciones(), 1);
 
-        // Actualización que deja el lanzador igual (mismo tamaño y fecha)
-        // pero cambia la imagen de módulos.
+        // An update that leaves the launcher the same (same size and date) but changes the modules
+        // image.
         java.escribir("21.0.9", 0, viejo(0));
         java.auxiliar("lib/modules", "imagen 21.0.9!", viejo(0));
         let c = caché(dir.path()).await;
         assert_eq!(probar(&c, &java.bin).await.unwrap().version, "21.0.9");
         c.save().await;
 
-        // Igual con solo la fecha del `release`, y con uno que aparece.
+        // Same with only the date of `release`, and with one that appears.
         java.escribir("21.0.8", 0, viejo(0));
         java.auxiliar("release", "JAVA_VERSION=21.0.5", viejo(30));
         let c = caché(dir.path()).await;
@@ -617,7 +615,8 @@ mod tests {
         let java = Falsa::nueva(dir.path(), "21.0.5");
         java.convertir_en_shim();
 
-        // El shim lanza una Java u otra según el entorno, sin tocar su archivo.
+        // The shim launches one Java or another depending on the environment, without touching its
+        // file.
         for (vuelta, version) in ["21.0.5", "17.0.9", "21.0.9"].into_iter().enumerate() {
             java.escribir(version, 0, viejo(0));
             let c = caché(dir.path()).await;
@@ -636,13 +635,13 @@ mod tests {
         probar(&c, &java.bin).await.unwrap();
         c.save().await;
 
-        // `chmod -x` no cambia ni el tamaño ni la fecha.
+        // `chmod -x` changes neither the size nor the date.
         std::fs::set_permissions(&java.bin, std::fs::Permissions::from_mode(0o644)).unwrap();
         let c = caché(dir.path()).await;
         assert!(probar(&c, &java.bin).await.is_err());
         assert_eq!(java.ejecuciones(), 1);
 
-        // Al devolverle el permiso vuelve a sondearse y a funcionar.
+        // When the permission is given back it is probed again and works.
         std::fs::set_permissions(&java.bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         let c = caché(dir.path()).await;
         assert_eq!(probar(&c, &java.bin).await.unwrap().version, "21.0.5");
@@ -652,7 +651,7 @@ mod tests {
     async fn los_fallos_no_se_guardan() {
         let dir = tempfile::tempdir().unwrap();
         let java = Falsa::nueva(dir.path(), "21.0.5");
-        // Sin propiedades ni versión: no es una Java.
+        // Without properties or version: it is not a Java.
         std::fs::write(&java.bin, "#!/bin/sh\necho hola\n").unwrap();
         fijar_mtime(&java.bin, viejo(0));
         for _ in 0..2 {
@@ -660,11 +659,11 @@ mod tests {
             assert!(probar(&c, &java.bin).await.is_err());
             c.save().await;
         }
-        // Arreglada la Java, se sondea otra vez y funciona.
+        // With the Java fixed, it is probed again and works.
         java.escribir("17.0.2", 0, viejo(0));
         let c = caché(dir.path()).await;
         assert_eq!(probar(&c, &java.bin).await.unwrap().major, 17);
-        // Y una ruta que no existe sigue dando su error de siempre.
+        // And a path that does not exist still gives its usual error.
         let err = c.probe(&dir.path().join("no-existe")).await.unwrap_err();
         assert!(matches!(err, crate::Error::Io { .. }), "{err:?}");
     }
@@ -685,7 +684,7 @@ mod tests {
             let c = caché(dir.path()).await;
             assert_eq!(probar(&c, &java.bin).await.unwrap().version, "21.0.5");
             c.save().await;
-            // Lo guardado es legible por el siguiente uso.
+            // What is saved is readable by the next use.
             let antes = java.ejecuciones();
             let c = caché(dir.path()).await;
             probar(&c, &java.bin).await.unwrap();
@@ -724,7 +723,7 @@ mod tests {
         let c = caché(dir.path()).await;
         let por_enlace = probar(&c, &enlace).await.unwrap();
         assert_eq!(java.ejecuciones(), 1);
-        // Devuelve la ruta que se pidió, no la canónica.
+        // Returns the path that was requested, not the canonical one.
         assert_eq!(por_enlace.path, enlace);
     }
 
@@ -756,7 +755,7 @@ mod tests {
         assert_eq!(guardado.entries.len(), 1);
     }
 
-    /// De punta a punta: `find_java` con una Java elegida a mano.
+    /// End to end: `find_java` with a hand-chosen Java.
     #[tokio::test]
     async fn find_java_no_relanza_la_java_entre_lanzamientos() {
         let dir = tempfile::tempdir().unwrap();
@@ -786,9 +785,9 @@ mod tests {
 
         let mut vistas = Vec::new();
         for _ in 0..3 {
-            // Cada lanzamiento abre el núcleo de nuevo, como el proceso `shard`.
+            // Each launch opens the core again, like the `shard` process.
             let core = abrir().await;
-            // Se insiste hasta el plazo: un ETXTBSY suelto no es "sin Java".
+            // It keeps trying until the deadline: a single ETXTBSY is not "no Java".
             let limite = tokio::time::Instant::now() + plazo_etxtbsy();
             while tokio::time::Instant::now() < limite {
                 match core.find_java_with(21, &busqueda).await {
@@ -808,23 +807,24 @@ mod tests {
         assert!(datos.join("cache/java-probe.json").is_file());
     }
 
-    // --- propiedad: nunca una versión distinta de la que daría el sondeo real ---
+    // --- property: never a version different from what the real probe would give ---
 
     #[derive(Debug, Clone)]
     enum Paso {
-        /// Reescribe el ejecutable con otra versión y otro tamaño (la fecha cambia sola).
+        /// Rewrites the executable with another version and another size (the date changes by
+        /// itself).
         Reescribir(usize, usize),
-        /// Cambia la imagen de módulos de la Java.
+        /// Changes the Java's modules image.
         Modulos(usize),
-        /// Cambia la versión que dice el ejecutable sin tocar archivos de la Java.
+        /// Changes the version the executable reports without touching files of the Java.
         Entorno,
-        /// Quita todos los archivos vigilados (un shim) o vuelve a poner `release`.
+        /// Removes all the watched files (a shim) or puts `release` back.
         Shim(bool),
-        /// Quita o devuelve el permiso de ejecución del ejecutable.
+        /// Removes or restores the execute permission of the executable.
         Ejecutable(bool),
-        /// Sondea y compara con el sondeo real.
+        /// Probes and compares with the real probe.
         Sondear,
-        /// Guarda y vuelve a cargar la caché, como entre dos lanzamientos.
+        /// Saves and reloads the cache, as between two launches.
         Recargar,
     }
 
@@ -862,7 +862,7 @@ mod tests {
                     java.convertir_en_shim();
                 }
                 let mut c = caché(dir.path()).await;
-                // Cada cambio lleva una fecha propia, siempre vieja.
+                // Each change carries its own date, always old.
                 let mut reloj = 0;
                 let mut cambios_de_entorno = 0;
                 let mut tiempo = || {
@@ -877,9 +877,9 @@ mod tests {
                         Paso::Modulos(v) => {
                             java.auxiliar("lib/modules", VERSIONES[v], tiempo());
                         }
-                        // Solo un shim cambia de versión sin que cambie ningún archivo.
+                        // Only a shim changes version without any file changing.
                         Paso::Entorno if java.es_shim() => {
-                            // Una versión nueva cada vez.
+                            // A new version each time.
                             cambios_de_entorno += 1;
                             std::fs::write(&java.entorno, format!("21.0.{cambios_de_entorno}"))
                                 .unwrap();
@@ -904,7 +904,7 @@ mod tests {
                         Paso::Sondear => {
                             let real = sondear_real(&java.bin).await.ok();
                             let con_cache = probar(&c, &java.bin).await.ok();
-                            // Mismo resultado, también cuando la Java ya no se puede ejecutar.
+                            // Same result, also when the Java can no longer be run.
                             prop_assert_eq!(con_cache, real);
                         }
                     }

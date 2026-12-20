@@ -1,11 +1,11 @@
-//! Jugar con amigos sin servidor: e4mc (`docs/jugar-con-amigos.md`, «Java con e4mc»
-//! y «Leer el link de e4mc»).
+//! Playing with friends without a server: e4mc (`docs/jugar-con-amigos.md`, "Java con e4mc"
+//! and "Leer el link de e4mc").
 //!
-//! e4mc es un mod libre: al abrir el mundo a LAN lo publica por un relay y escribe en el
-//! log el dominio que se comparte. Aquí se instala desde Modrinth con el instalador de
-//! contenido (que elige la build por loader y versión y trae Fabric API), se desactiva sin
-//! borrarlo y se lee ese dominio del log. El texto del log es un dato: nunca se interpreta
-//! como orden ni se abre como URL.
+//! e4mc is a free mod: when the world is opened to LAN it publishes it through a relay and
+//! writes the domain to be shared in the log. Here it is installed from Modrinth with the
+//! content installer (which picks the build by loader and version and brings Fabric API),
+//! it is disabled without deleting it and that domain is read from the log. The log text is
+//! data: it is never interpreted as a command or opened as a URL.
 
 use std::sync::LazyLock;
 
@@ -27,20 +27,20 @@ mod tests;
 /// Id de e4mc en Modrinth (slug `e4mc`).
 pub const E4MC_PROJECT: &str = "qANg5Jrr";
 
-/// Etiqueta por defecto de la copia previa al cambio de Vanilla a Fabric. Se ve en la
-/// lista de copias de la UI, como la de `update_loader`.
+/// Default label of the backup made before switching from Vanilla to Fabric. It shows in the
+/// UI's backup list, like the one from `update_loader`.
 const BACKUP_LABEL: &str = "antes de cambiar a Fabric para jugar con amigos";
 
-/// Estado de e4mc en una instancia.
+/// State of e4mc in an instance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LanStatus {
     pub instance_id: String,
-    /// e4mc está en `mods/`, activo o `.disabled`.
+    /// e4mc is in `mods/`, active or `.disabled`.
     pub installed: bool,
-    /// Y activo, con un loader que lo carga: al abrir el mundo a LAN, lo publica. En
-    /// Vanilla es `false` aunque el archivo esté activo.
+    /// And active, with a loader that loads it: when the world is opened to LAN, it publishes
+    /// it. On Vanilla it is `false` even if the file is active.
     pub enabled: bool,
-    /// Archivo en `mods/` (sin `.disabled`).
+    /// File in `mods/` (without `.disabled`).
     pub file: Option<String>,
     pub version: Option<String>,
 }
@@ -48,12 +48,12 @@ pub struct LanStatus {
 /// Opciones de [`Content::lan_setup`].
 #[derive(Debug, Clone, Default)]
 pub struct LanSetupOptions {
-    /// En una instancia Vanilla, permite pasarla a Fabric (con una copia antes). Sin
-    /// esto, Vanilla da `invalid_input`: cambiar el loader lo tiene que pedir alguien.
+    /// On a Vanilla instance, allows switching it to Fabric (with a backup first). Without this,
+    /// Vanilla gives `invalid_input`: changing the loader has to be asked for by someone.
     pub switch_to_fabric: bool,
-    /// Solo planificar: no se baja, ni se copia, ni se cambia nada.
+    /// Plan only: nothing is downloaded, copied or changed.
     pub dry_run: bool,
-    /// Etiqueta de la copia previa al cambio a Fabric; sin ella, una por defecto.
+    /// Label of the backup made before the switch to Fabric; without it, a default one.
     pub backup_label: Option<String>,
 }
 
@@ -62,36 +62,37 @@ pub struct LanSetupOptions {
 pub struct LanSetup {
     pub instance_id: String,
     pub dry_run: bool,
-    /// Algo cambió (o cambiaría, en un `dry_run`). Repetir sobre una instancia lista da `false`.
+    /// Something changed (or would change, in a `dry_run`). Repeating on a ready instance gives
+    /// `false`.
     pub changed: bool,
-    /// La instancia pasó (o pasaría) de Vanilla a Fabric.
+    /// The instance went (or would go) from Vanilla to Fabric.
     pub switched_to_fabric: bool,
-    /// Copia hecha antes del cambio a Fabric.
+    /// Backup made before the switch to Fabric.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backup: Option<BackupEntry>,
-    /// e4mc estaba desactivado y se volvió a activar.
+    /// e4mc was disabled and was enabled again.
     pub reenabled: bool,
-    /// Archivos de e4mc quitados (o que se quitarían) porque su build no es para el
-    /// loader o la versión de Minecraft de la instancia.
+    /// e4mc files removed (or that would be removed) because their build is not for the
+    /// instance's loader or Minecraft version.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
-    /// Lo que hizo el instalador de contenido: e4mc y sus dependencias. No hay si no hizo
-    /// falta instalar, ni en un `dry_run` que pasa a Fabric o quita un e4mc viejo (el plan
-    /// depende de eso, que aún no se hizo).
+    /// What the content installer did: e4mc and its dependencies. There is none if no install
+    /// was needed, nor in a `dry_run` that switches to Fabric or removes an old e4mc (the plan
+    /// depends on that, which was not done yet).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub install: Option<InstallOutcome>,
-    /// Estado al terminar.
+    /// State at the end.
     pub status: LanStatus,
 }
 
-/// El link de e4mc de la partida abierta (ver [`Core::lan_link`]).
+/// The e4mc link of the open game (see [`Core::lan_link`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LanLink {
     pub instance_id: String,
-    /// Hay una partida abierta de la instancia.
+    /// There is an open game of the instance.
     pub running: bool,
-    /// Dominio que se comparte (`palabra-palabra.cl.e4mc.link`), sin puerto. `None` si el
-    /// juego está cerrado, si todavía no se abrió a LAN o si se dejó de publicar.
+    /// Domain that is shared (`palabra-palabra.cl.e4mc.link`), without port. `None` if the game
+    /// is closed, if it has not been opened to LAN yet or if publishing stopped.
     pub domain: Option<String>,
 }
 
@@ -103,8 +104,9 @@ fn unsupported(loader: LoaderKind, mc: &str, dependency: Option<&str>) -> Error 
     }
 }
 
-/// Loader con el que se instala e4mc: el de la instancia si acepta mods de Modrinth, Fabric
-/// si es Vanilla (hay que cambiarlo). Con otro (LabyMod, Horizon, Bedrock…) no hay build.
+/// Loader with which e4mc is installed: the instance's if it accepts Modrinth mods, Fabric if
+/// it is Vanilla (it has to be changed). With another (LabyMod, Horizon, Bedrock…) there is
+/// no build.
 fn lan_loader(game: &GameVersion) -> Result<LoaderKind> {
     match game.loader {
         LoaderKind::Vanilla => Ok(LoaderKind::Fabric),
@@ -113,8 +115,8 @@ fn lan_loader(game: &GameVersion) -> Result<LoaderKind> {
     }
 }
 
-/// La instancia carga mods de Modrinth: en Vanilla (o LabyMod, Horizon…) un e4mc que
-/// esté en `mods/` no se carga.
+/// The instance loads Modrinth mods: on Vanilla (or LabyMod, Horizon…) an e4mc that is in
+/// `mods/` is not loaded.
 fn loads_e4mc(game: &GameVersion) -> bool {
     lan_loader(game).is_ok_and(|l| l == game.loader)
 }
@@ -126,9 +128,9 @@ fn is_e4mc(c: &InstalledContent) -> bool {
 }
 
 impl Content {
-    /// Si e4mc está instalado y activo en la instancia. Solo mira el disco y el loader (sin
-    /// red): no sabe si la build instalada sirve para la versión de Minecraft actual;
-    /// eso lo comprueba y lo arregla [`Content::lan_setup`].
+    /// Whether e4mc is installed and active in the instance. It only looks at the disk and the
+    /// loader (no network): it does not know whether the installed build works for the current
+    /// Minecraft version; [`Content::lan_setup`] checks and fixes that.
     pub async fn lan_status(&self, instance: &str) -> Result<LanStatus> {
         let inst = self.core.find_instance(instance).await?;
         self.lan_status_of(&inst).await
@@ -152,9 +154,9 @@ impl Content {
         })
     }
 
-    /// Que todas las dependencias obligatorias de la build que se va a instalar tengan
-    /// versión para ese loader y esa Minecraft. El instalador las salta con un aviso; aquí,
-    /// sin ellas, e4mc no arranca.
+    /// That all the mandatory dependencies of the build to be installed have a version for that
+    /// loader and that Minecraft. The installer skips them with a warning; here, without them,
+    /// e4mc does not start.
     async fn check_dependencies(
         &self,
         builds: &[ContentVersion],
@@ -179,24 +181,24 @@ impl Content {
         Ok(())
     }
 
-    /// «Preparar para amigos»: deja e4mc instalado y activo.
+    /// "Preparar para amigos" (prepare for friends): leaves e4mc installed and active.
     ///
-    /// Primero pide a Modrinth las builds de e4mc para el loader y la versión de Minecraft
-    /// de la instancia (en Vanilla, las de Fabric); sin ninguna da `lan_unsupported` y sin
-    /// red `offline`, sin tocar nada. Con eso:
+    /// First it asks Modrinth for the e4mc builds for the instance's loader and Minecraft
+    /// version (on Vanilla, the Fabric ones); with none it gives `lan_unsupported` and without
+    /// network `offline`, touching nothing. With that:
     ///
-    /// - Una build de esas ya instalada y activa: no toca nada (`changed: false`).
-    /// - Instalada y desactivada: la vuelve a activar.
-    /// - Un e4mc que no es de esas builds (la instancia cambió de versión o de loader): lo
-    ///   quita (`removed`) e instala el bueno.
-    /// - Si no hay, lo instala con [`Content::install_many`], que elige la build para el
-    ///   loader y la versión de Minecraft de la instancia (para 26.x Modrinth solo da la
-    ///   `-modern`), la verifica con el hash de la API e instala Fabric API cuando la build
-    ///   lo pide. Antes comprueba que esas dependencias tengan versión.
-    /// - En Vanilla, aunque e4mc ya esté en `mods/` (Vanilla no lo carga), con
-    ///   `switch_to_fabric` hace una copia y pasa la instancia a Fabric (la versión del
-    ///   loader queda en «la más reciente»). Si después la instalación falla, la instancia
-    ///   vuelve a Vanilla; la copia queda.
+    /// - One of those builds already installed and active: touches nothing (`changed: false`).
+    /// - Installed and disabled: enables it again.
+    /// - An e4mc that is not one of those builds (the instance changed version or loader):
+    ///   removes it (`removed`) and installs the right one.
+    /// - If there is none, it installs it with [`Content::install_many`], which picks the build
+    ///   for the instance's loader and Minecraft version (for 26.x Modrinth only gives the
+    ///   `-modern`), verifies it with the API hash and installs Fabric API when the build asks
+    ///   for it. Beforehand it checks that those dependencies have a version.
+    /// - On Vanilla, even if e4mc is already in `mods/` (Vanilla does not load it), with
+    ///   `switch_to_fabric` it makes a backup and moves the instance to Fabric (the loader
+    ///   version is left at "the most recent"). If the install fails afterwards, the instance
+    ///   goes back to Vanilla; the backup stays.
     pub async fn lan_setup(&self, instance: &str, opts: LanSetupOptions) -> Result<LanSetup> {
         let inst = self.core.find_instance(instance).await?;
         let mc = inst.game.mc.as_str();
@@ -219,7 +221,7 @@ impl Content {
             status: self.lan_status_of(&inst).await?,
         };
 
-        // Lo que hay en `mods/`: una build que sirve (mejor si está activa) y las que no.
+        // What is in `mods/`: a build that works (better if active) and those that do not.
         let fits = |c: &InstalledContent| {
             c.version_id
                 .as_deref()
@@ -250,8 +252,8 @@ impl Content {
         }
         out.switched_to_fabric = switch;
         if opts.dry_run {
-            // El plan del instalador depende del cambio a Fabric y de quitar lo viejo:
-            // solo se da cuando no hay ni lo uno ni lo otro.
+            // The installer's plan depends on the switch to Fabric and on removing the old one: it
+            // is only given when there is neither.
             if good.is_none() && !switch && stale.is_empty() {
                 out.install = Some(self.install_e4mc(&inst.id, true).await?);
             }
@@ -294,7 +296,7 @@ impl Content {
         Ok(out)
     }
 
-    /// Quita los e4mc que no sirven y deja activo el bueno, o lo instala.
+    /// Removes the e4mc that do not work and leaves the right one active, or installs it.
     async fn lan_finish(
         &self,
         instance_id: &str,
@@ -328,7 +330,8 @@ impl Content {
         .await
     }
 
-    /// «Quitar e4mc»: lo desactiva (`.disabled`) sin borrarlo. Sin e4mc no hace nada.
+    /// "Quitar e4mc" (remove e4mc): disables it (`.disabled`) without deleting it. Without e4mc it
+    /// does nothing.
     pub async fn lan_off(&self, instance: &str) -> Result<LanStatus> {
         let inst = self.core.find_instance(instance).await?;
         for c in self.lan_files(&inst.id).await? {
@@ -357,9 +360,9 @@ impl Core {
         self.content().lan_status(instance).await
     }
 
-    /// El link de e4mc de la partida abierta, leído de su log (`read_log`). Sirve también
-    /// cuando el juego se abrió desacoplado y sus líneas no pasan por el bus; con el juego
-    /// cerrado no hay link, aunque el último log lo tenga.
+    /// The e4mc link of the open game, read from its log (`read_log`). It also works when the
+    /// game was opened detached and its lines do not go through the bus; with the game closed
+    /// there is no link, even if the last log has it.
     pub async fn lan_link(&self, instance: &str) -> Result<LanLink> {
         let inst = self.find_instance(instance).await?;
         let running = self.is_instance_running(&inst.id).await;
@@ -378,15 +381,15 @@ impl Core {
 }
 
 // ---------------------------------------------------------------------------
-// Leer el log
+// Reading the log
 // ---------------------------------------------------------------------------
 
-/// Lo que dice de e4mc una línea del log.
+/// What a log line says about e4mc.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LanLogLine {
-    /// e4mc publicó el mundo con este dominio.
+    /// e4mc published the world with this domain.
     Link(String),
-    /// El link dejó de valer: `/e4mc stop`, un fallo de e4mc o el mundo se cerró.
+    /// The link is no longer valid: `/e4mc stop`, an e4mc failure or the world closed.
     Ended,
 }
 
@@ -397,12 +400,12 @@ macro_rules! re {
     };
 }
 
-// Cabecera de log4j: `[hora] [hilo/NIVEL] ` y el logger justo detrás, como lo escriben
-// Fabric y Quilt (`(e4mc) `) y Forge y NeoForge (`[e4mc/]: `). Anclada al principio: el
-// chat que el servidor integrado escribe sin `[CHAT]` (`(Minecraft) <Ana> …`) lleva el
-// logger del juego delante y no pasa por el de e4mc.
-// [VERIFICAR el prefijo exacto con una sesión real; sale de los patrones de log4j de cada
-// loader, no de un log visto.]
+// log4j header: `[hora] [hilo/NIVEL] ` and the logger right after it, as written by Fabric
+// and Quilt (`(e4mc) `) and Forge and NeoForge (`[e4mc/]: `). Anchored at the start: the chat
+// that the integrated server writes without `[CHAT]` (`(Minecraft) <Ana> …`) carries the
+// game's logger in front and does not go through e4mc's.
+// [VERIFICAR the exact prefix with a real session; it comes from each loader's log4j
+// patterns, not from a log seen.]
 const CABECERA: &str = r"^\[[^\[\]]*\] \[[^\[\]]*/[A-Z]+\] ";
 const LOGGER_E4MC: &str = r"(?:\(e4mc\) |\[e4mc/[^\[\]]*\]: )";
 const CUALQUIER_LOGGER: &str = r"(?:\([^()]*\) |\[[^\[\]]*\]: )";
@@ -412,41 +415,41 @@ re!(
     DOMINIO_ASIGNADO,
     &format!(r"{CABECERA}{LOGGER_E4MC}Domain assigned: (?P<domain>\S+)$")
 );
-// `LOGGER.error("error in e4mc", e)`: la sesión queda rota.
+// `LOGGER.error("error in e4mc", e)`: the session is left broken.
 re!(
     FALLO_E4MC,
     &format!(r"{CABECERA}{LOGGER_E4MC}error in e4mc$")
 );
-// Respuesta de `/e4mc stop` (`text.e4mc_minecraft.closeServer`): llega por el chat, así que
-// solo vale el mensaje del sistema tal cual, sin el `<nombre>` de un jugador delante. Desde
-// 1.19.1 `ChatComponent` escribe la etiqueta del mensaje antes de `[CHAT]`, y la de un
-// mensaje del sistema es `[System]` (la del chat sin firmar, `[Not Secure]`, no vale).
+// Response to `/e4mc stop` (`text.e4mc_minecraft.closeServer`): it arrives through the chat,
+// so only the system message as is is valid, without a player's `<nombre>` in front. Since
+// 1.19.1 `ChatComponent` writes the message tag before `[CHAT]`, and the tag of a system
+// message is `[System]` (that of unsigned chat, `[Not Secure]`, is not valid).
 re!(
     PUBLICACION_PARADA,
     &format!(
         r"{CABECERA}{CUALQUIER_LOGGER}(?:\[System\] )?\[CHAT\] Local game no longer publicly hosted$"
     )
 );
-// El servidor integrado se para al salir del mundo, y con él la publicación.
-// [VERIFICAR con una sesión real que e4mc no sigue publicando tras esa línea.]
+// The integrated server stops when leaving the world, and with it the publication.
+// [VERIFICAR with a real session that e4mc does not keep publishing after that line.]
 re!(
     SERVIDOR_PARADO,
     &format!(r"{CABECERA}{CUALQUIER_LOGGER}Stopping server$")
 );
-// Formato que da el relay (`palabra-palabra.<relay>.e4mc.link`), en minúsculas.
+// Format given by the relay (`palabra-palabra.<relay>.e4mc.link`), in lowercase.
 re!(
     DOMINIO_E4MC,
     r"^[a-z0-9-]+-[a-z0-9-]+\.([a-z0-9-]+\.)*e4mc\.link$"
 );
 
-/// Largo máximo de un nombre de dominio.
+/// Maximum length of a domain name.
 const MAX_DOMINIO: usize = 253;
 
-/// Lee una línea del log del juego. Solo acepta el dominio que escribe el logger de e4mc
-/// (nunca una línea con `[CHAT]`, que cualquiera en la partida puede escribir) y con el
-/// formato de los dominios de e4mc.
+/// Reads a line of the game log. It only accepts the domain written by e4mc's logger (never
+/// a line with `[CHAT]`, which anyone in the game can write) and with the format of e4mc
+/// domains.
 pub fn parse_log_line(line: &str) -> Option<LanLogLine> {
-    // El vigilante pasa por aquí cada línea: lo barato primero.
+    // The watcher passes every line through here: the cheap checks first.
     let candidata = [
         "Domain assigned: ",
         "error in e4mc",
@@ -473,8 +476,8 @@ pub fn parse_log_line(line: &str) -> Option<LanLogLine> {
     (FALLO_E4MC.is_match(linea) || SERVIDOR_PARADO.is_match(linea)).then_some(LanLogLine::Ended)
 }
 
-/// El link vigente tras estas líneas, en orden: el último dominio, salvo que después se
-/// haya dejado de publicar.
+/// The current link after these lines, in order: the last domain, unless publishing stopped
+/// afterwards.
 pub fn link_in<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<String> {
     lines
         .into_iter()

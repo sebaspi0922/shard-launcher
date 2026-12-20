@@ -1,7 +1,7 @@
-//! La papelera es reversible y acotada: borrar y restaurar devuelve la misma
-//! instancia con su `game/` y sus backups; restaurar no pisa a otra instancia
-//! ni sus backups (ni los restos de uno que nadie reclama); purgar solo toca
-//! `trash/`; y una operación que falla no deja la instancia partida.
+//! The trash is reversible and bounded: deleting and restoring gives back the same
+//! instance with its `game/` and its backups; restoring does not overwrite another
+//! instance or its backups (or the leftovers of one nobody claims); purging only touches
+//! `trash/`; and an operation that fails does not leave the instance split.
 
 mod comun;
 
@@ -39,8 +39,8 @@ async fn crear(core: &Core, nombre: &str) -> String {
     .id
 }
 
-/// Ficheros de `instances/`, `trash/` y `backups/` con su contenido.
-/// El contenido se resume (largo y principio) para que un fallo se lea.
+/// Files in `instances/`, `trash/` and `backups/` with their content.
+/// The content is summarized (length and beginning) so that a failure is readable.
 fn foto(core: &Core) -> BTreeMap<String, String> {
     fn ir(base: &Path, dir: &Path, out: &mut BTreeMap<String, String>) {
         let Ok(rd) = std::fs::read_dir(dir) else {
@@ -111,8 +111,8 @@ fn leer_marca(core: &Core, id: &str) -> Option<String> {
     std::fs::read_to_string(core.instance_game_dir(id).unwrap().join("options.txt")).ok()
 }
 
-/// El caso de la ficha: el id original queda libre en `instances/`, pero en
-/// `backups/<id>` hay restos que no son de la instancia de la papelera.
+/// The case from the ticket: the original id is free in `instances/`, but in
+/// `backups/<id>` there are leftovers that do not belong to the instance in the trash.
 #[tokio::test]
 async fn restaurar_con_restos_de_backups_no_los_pisa_ni_parte_la_instancia() {
     let tmp = tempfile::tempdir().unwrap();
@@ -140,8 +140,8 @@ async fn restaurar_con_restos_de_backups_no_los_pisa_ni_parte_la_instancia() {
     );
 }
 
-/// Si al borrar no se pueden mover los backups, la instancia no se queda a
-/// medias en la papelera: o va todo o no va nada.
+/// If the backups cannot be moved on delete, the instance is not left half in
+/// the trash: either everything goes or nothing does.
 #[tokio::test]
 async fn borrar_que_falla_no_deja_la_instancia_partida() {
     let tmp = tempfile::tempdir().unwrap();
@@ -153,7 +153,7 @@ async fn borrar_que_falla_no_deja_la_instancia_partida() {
         &id,
         &[("backup-1.zip".to_owned(), "suyo".to_owned())].into(),
     );
-    // Un `.backups` con contenido dentro de la instancia impide mover los backups ahí.
+    // A `.backups` with content inside the instance prevents moving the backups there.
     let estorbo = core.instance_dir(&id).unwrap().join(".backups");
     std::fs::create_dir_all(&estorbo).unwrap();
     std::fs::write(estorbo.join("x"), "x").unwrap();
@@ -167,9 +167,9 @@ async fn borrar_que_falla_no_deja_la_instancia_partida() {
     assert!(core.list_trash().await.unwrap().is_empty());
 }
 
-/// Si al restaurar no se puede mirar `backups/<id>` (aquí `backups` es un
-/// fichero y `try_exists` da ENOTDIR en Unix), no se mueve nada: la instancia
-/// sigue entera en la papelera y se puede reintentar.
+/// If on restore `backups/<id>` cannot be inspected (here `backups` is a
+/// file and `try_exists` gives ENOTDIR on Unix), nothing is moved: the instance
+/// stays whole in the trash and can be retried.
 #[tokio::test]
 async fn restaurar_que_no_puede_mirar_backups_deja_todo_en_la_papelera() {
     let tmp = tempfile::tempdir().unwrap();
@@ -179,7 +179,7 @@ async fn restaurar_que_no_puede_mirar_backups_deja_todo_en_la_papelera() {
     let suyos: BTreeMap<String, String> = [("backup-1.zip".to_owned(), "suyo".to_owned())].into();
     poner_backups(&core, &id, &suyos);
     let t = core.delete_instance(&id).await.unwrap();
-    // `backups` pasa a ser un fichero: no se puede crear nada dentro.
+    // `backups` becomes a file: nothing can be created inside it.
     let backups = core.paths().backups_dir();
     std::fs::remove_dir_all(&backups).unwrap();
     std::fs::write(&backups, "no soy una carpeta").unwrap();
@@ -191,7 +191,7 @@ async fn restaurar_que_no_puede_mirar_backups_deja_todo_en_la_papelera() {
     assert_eq!(foto(&core), antes, "el fallo dejó el disco cambiado");
     assert_eq!(core.list_trash().await.unwrap().len(), 1);
 
-    // Arreglado el obstáculo, el reintento recupera todo.
+    // With the obstacle fixed, the retry recovers everything.
     std::fs::remove_file(&backups).unwrap();
     let r = core.restore_instance(&t.trash_id).await.unwrap();
     assert_eq!(r.id, id);
@@ -199,9 +199,9 @@ async fn restaurar_que_no_puede_mirar_backups_deja_todo_en_la_papelera() {
     assert_eq!(leer_marca(&core, &r.id).as_deref(), Some("mundo"));
 }
 
-/// Si los backups no se pueden mover cuando la instancia ya volvió a `instances/`,
-/// la instancia regresa a la papelera con todo: no se queda partida. Solo Unix:
-/// una carpeta `backups/` sin permiso de escritura hace fallar ese último paso.
+/// If the backups cannot be moved once the instance is back in `instances/`, the
+/// instance returns to the trash with everything: it is not left split. Unix only:
+/// a `backups/` folder without write permission makes that last step fail.
 #[cfg(unix)]
 #[tokio::test]
 async fn restaurar_que_falla_al_mover_los_backups_lo_deshace() {
@@ -217,7 +217,7 @@ async fn restaurar_que_falla_al_mover_los_backups_lo_deshace() {
     let backups = core.paths().backups_dir();
     let permisos = |modo| std::fs::set_permissions(&backups, std::fs::Permissions::from_mode(modo));
     permisos(0o555).unwrap();
-    // Con root (o un sistema que ignore los permisos) el fallo no se puede forzar.
+    // With root (or a system that ignores permissions) the failure cannot be forced.
     if std::fs::write(backups.join("prueba"), "x").is_ok() {
         permisos(0o755).unwrap();
         return;
@@ -232,16 +232,16 @@ async fn restaurar_que_falla_al_mover_los_backups_lo_deshace() {
     assert_eq!(core.list_trash().await.unwrap().len(), 1);
     assert!(core.get_instance(&id).await.is_err());
 
-    // Con permisos otra vez, el reintento recupera todo.
+    // With permissions again, the retry recovers everything.
     let r = core.restore_instance(&t.trash_id).await.unwrap();
     assert_eq!(r.id, id);
     assert_eq!(leer_backups(&core, &r.id), suyos);
     assert_eq!(leer_marca(&core, &r.id).as_deref(), Some("mundo"));
 }
 
-/// Datos de versiones anteriores: un borrado antiguo que falló al mover los
-/// backups dejó la instancia en la papelera (sin `.backups`) y los backups
-/// propios en `backups/<id>`. Restaurar usa el id original y los reconecta.
+/// Data from earlier versions: an old delete that failed to move the backups left
+/// the instance in the trash (without `.backups`) and the backups themselves in
+/// `backups/<id>`. Restoring uses the original id and reconnects them.
 #[tokio::test]
 async fn restaurar_sin_backups_en_la_papelera_reconecta_los_de_backups() {
     let tmp = tempfile::tempdir().unwrap();
@@ -272,9 +272,9 @@ async fn restaurar_sin_backups_en_la_papelera_reconecta_los_de_backups() {
     assert!(core.list_trash().await.unwrap().is_empty());
 }
 
-/// Si no se puede comprobar si hay backups que mover, borrar no manda la
-/// instancia a la papelera sin ellos (se quedarían sueltos en `backups/`).
-/// Solo Unix: el enlace que apunta a sí mismo da ELOOP al mirarlo.
+/// If it cannot be checked whether there are backups to move, deleting does not send the
+/// instance to the trash without them (they would be left loose in `backups/`).
+/// Unix only: a link that points to itself gives ELOOP when inspected.
 #[cfg(unix)]
 #[tokio::test]
 async fn borrar_sin_poder_mirar_los_backups_no_deja_la_instancia_partida() {
@@ -294,8 +294,8 @@ async fn borrar_sin_poder_mirar_los_backups_no_deja_la_instancia_partida() {
     assert!(core.list_trash().await.unwrap().is_empty());
 }
 
-/// Lo mismo al restaurar: si no se puede comprobar `.backups` en la papelera,
-/// la instancia no vuelve con `.backups` dentro de `instances/<id>`.
+/// The same on restore: if `.backups` cannot be checked in the trash, the
+/// instance does not come back with `.backups` inside `instances/<id>`.
 #[cfg(unix)]
 #[tokio::test]
 async fn restaurar_sin_poder_mirar_los_backups_deja_todo_en_la_papelera() {
@@ -316,9 +316,9 @@ async fn restaurar_sin_poder_mirar_los_backups_deja_todo_en_la_papelera() {
     assert!(core.get_instance(&id).await.is_err());
 }
 
-/// Si al restaurar no se puede crear `backups/` (paso previo a mover nada), la
-/// instancia sigue entera en la papelera. Solo Unix: con la carpeta de datos
-/// sin permiso de escritura `create_dir_all(backups)` falla; con root se salta.
+/// If on restore `backups/` cannot be created (a step before moving anything), the
+/// instance stays whole in the trash. Unix only: with the data folder without
+/// write permission `create_dir_all(backups)` fails; with root it is skipped.
 #[cfg(unix)]
 #[tokio::test]
 async fn restaurar_que_no_puede_crear_backups_deja_todo_en_la_papelera() {
@@ -357,12 +357,12 @@ async fn restaurar_que_no_puede_crear_backups_deja_todo_en_la_papelera() {
 
 #[derive(Debug, Clone)]
 enum Op {
-    /// Nombre y si la instancia tiene backups propios.
+    /// Name and whether the instance has its own backups.
     Crear(usize, bool),
     Borrar(usize),
     Restaurar(usize),
     Purgar(usize),
-    /// Restos en `backups/<id>` de una instancia que no existe (o está en la papelera).
+    /// Leftovers in `backups/<id>` of an instance that does not exist (or is in the trash).
     Restos(usize),
 }
 
@@ -386,7 +386,7 @@ struct Inst {
     backups: BTreeMap<String, String>,
 }
 
-/// Lo que debe haber en disco, aparte de lo que no se toca.
+/// What must be on disk, apart from what is not touched.
 #[derive(Default)]
 struct Modelo {
     instancias: Vec<Inst>,
@@ -396,7 +396,7 @@ struct Modelo {
 }
 
 async fn comprobar(core: &Core, m: &Modelo) -> Result<(), TestCaseError> {
-    // Cada carpeta de instances/ es una instancia con su id.
+    // Each folder in instances/ is an instance with its id.
     let mut en_disco = Vec::new();
     if let Ok(rd) = std::fs::read_dir(core.paths().instances_dir()) {
         for e in rd {
@@ -416,7 +416,7 @@ async fn comprobar(core: &Core, m: &Modelo) -> Result<(), TestCaseError> {
     for (id, contenido) in &m.restos {
         prop_assert_eq!(&leer_backups(core, id), contenido);
     }
-    // Nada más en backups/.
+    // Nothing else in backups/.
     let mut dirs = Vec::new();
     if let Ok(rd) = std::fs::read_dir(core.paths().backups_dir()) {
         for e in rd {
@@ -433,7 +433,7 @@ async fn comprobar(core: &Core, m: &Modelo) -> Result<(), TestCaseError> {
         .collect();
     esperadas.sort();
     prop_assert_eq!(dirs, esperadas);
-    // La papelera lista lo mismo y lleva sus backups dentro.
+    // The trash lists the same and carries its backups inside.
     let lista = core.list_trash().await.unwrap();
     prop_assert_eq!(lista.len(), m.papelera.len());
     for (trash_id, i) in &m.papelera {
@@ -459,8 +459,8 @@ async fn comprobar(core: &Core, m: &Modelo) -> Result<(), TestCaseError> {
 proptest! {
     #![proptest_config(config(64))]
 
-    /// Secuencias de crear, borrar, restaurar, purgar y restos ajenos en
-    /// `backups/`: tras cada paso el disco coincide con el modelo.
+    /// Sequences of create, delete, restore, purge and foreign leftovers in
+    /// `backups/`: after each step the disk matches the model.
     #[test]
     fn la_papelera_es_reversible_y_no_pisa_nada(ops in ops()) {
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -506,8 +506,8 @@ proptest! {
                             antes.keys().collect::<Vec<_>>()
                         );
                         let r = r.unwrap();
-                        // Con backups propios no se pisan restos ajenos (otro id); sin
-                        // ellos, los de `backups/<id>` son suyos y se reconectan.
+                        // With its own backups, foreign leftovers (another id) are not overwritten;
+                        // without them, those in `backups/<id>` are its own and are reconnected.
                         let resto = m.restos.contains_key(&i.id) && !i.backups.is_empty();
                         let libre = !m.instancias.iter().any(|x| x.id == i.id) && !resto;
                         prop_assert_eq!(r.id == i.id, libre, "id {} -> {}", i.id, r.id);
@@ -528,8 +528,8 @@ proptest! {
                         core.purge_instance(&trash_id).await.unwrap();
                     }
                     Op::Restos(k) => {
-                        // Los ids de lo que hay en la papelera (para que los restos
-                        // choquen con una restauración) y alguno suelto.
+                        // The ids of what is in the trash (so that the leftovers
+                        // clash with a restore) and some loose one.
                         let mut ids: Vec<String> =
                             m.papelera.iter().map(|(_, i)| i.id.clone()).collect();
                         ids.extend(["alfa", "beta", "alfa-2"].map(String::from));

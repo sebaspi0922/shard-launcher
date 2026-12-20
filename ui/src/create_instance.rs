@@ -1,10 +1,10 @@
-//! Diálogo «Nueva instancia» (create_instance_dialog.dart): nombre, versión
-//! de Minecraft (con o sin snapshots, con buscador), loader y versión del
-//! loader. Al crear, recarga la lista, avisa y abre la instancia nueva.
+//! «Nueva instancia» ("New instance") dialog (create_instance_dialog.dart): name, Minecraft
+//! version (with or without snapshots, with search), loader and loader version. On create,
+//! it reloads the list, notifies and opens the new instance.
 //!
-//! El selector de versión y loader ([`Picker`]) lo comparte con «Cambiar
-//! versión» (`change_version.rs`). Su lógica es pura y está probada aquí; el
-//! controlador [`CreateInstance`] solo la copia a `CreateInstanceState`.
+//! The version and loader selector ([`Picker`]) is shared with «Cambiar versión» ("Change
+//! version") (`change_version.rs`). Its logic is pure and tested here; the [`CreateInstance`]
+//! controller only copies it to `CreateInstanceState`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -26,26 +26,26 @@ use crate::{
 use lcore::instance::{Edition, LoaderKind};
 use lcore::notice::Notice;
 
-/// Loaders que se pueden elegir al crear o cambiar de versión
-/// (`kCreatableLoaders`).
+/// Loaders that can be chosen when creating or changing version (`kCreatableLoaders`).
 pub const LOADERS: [&str; 5] = ["vanilla", "fabric", "quilt", "forge", "neoforge"];
 
-/// Horizon (cliente en Rust): solo al crear, y la versión del «loader» es la
-/// build. Trae su propia versión de Minecraft, así que la lista no se usa.
+/// Horizon (Rust client): only when creating, and the "loader" version is the build. It
+/// brings its own Minecraft version, so the list is not used.
 pub const HORIZON: &str = "horizon";
 
-/// Minecraft Bedrock: en lugar de la lista de versiones de Java hay un selector de motor,
-/// y la «versión del loader» es la build (`None` = la que tenga el motor).
+/// Minecraft Bedrock: instead of the Java version list there is an engine selector, and
+/// the "loader version" is the build (`None` = the one the engine has).
 pub const BEDROCK: &str = "bedrock";
 
-/// A qué edición pertenece un loader: Bedrock y Horizon son la suya y todo lo demás es Java.
+/// Which edition a loader belongs to: Bedrock and Horizon are their own and everything
+/// else is Java.
 pub fn edition_of(loader: &str) -> &'static str {
     LoaderKind::parse(loader)
         .map_or(Edition::Java, |k| k.edition())
         .as_str()
 }
 
-/// Un motor de Bedrock tal como lo muestra el selector.
+/// A Bedrock engine as the selector shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Engine {
     pub id: String,
@@ -56,33 +56,34 @@ pub struct Engine {
     pub version: Option<String>,
     pub install: EngineInstall,
     pub chooses_version: bool,
-    /// Aviso fijo del motor (vía Android).
+    /// Fixed notice of the engine (via Android).
     pub warning: Option<String>,
-    /// La versión detectada no es de la serie probada; el texto sale en el
-    /// idioma de la UI.
+    /// The detected version is not from the tested series; the text appears in the UI's
+    /// language.
     pub version_warning: Option<Notice>,
 }
 
-/// Qué hace el botón de un motor que no está.
+/// What the button of a missing engine does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineInstall {
-    /// «Instalar»: Shard lo descarga y lo comprueba.
+    /// «Instalar» ("Install"): Shard downloads it and checks it.
     Verified,
     /// «Instalar»: abre la ficha de la Microsoft Store.
     Store(String),
-    /// «Cómo instalar»: abre la página del motor.
+    /// «Cómo instalar» ("How to install"): opens the engine's page.
     Page(String),
 }
 
 impl Engine {
-    /// La vía de Android (mcpelauncher): el último recurso, no el motor por defecto.
+    /// The Android route (mcpelauncher): the last resort, not the default engine.
     pub fn is_android(&self) -> bool {
         lcore::bedrock::EngineId::parse(&self.id).is_some_and(|id| id.android())
     }
 }
 
-/// El motor con el que se abre Bedrock si nadie elige otro: el primero que sirve en este
-/// sistema y no es la vía Android. Si ese no está instalado y la vía Android sí, la Android.
+/// The engine Bedrock opens with if nobody chooses another: the first one that works on
+/// this system and is not the Android route. If that one is not installed and the Android
+/// route is, the Android one.
 pub fn default_engine(list: &[Engine]) -> Option<&Engine> {
     let main = list.iter().find(|e| e.available && !e.is_android());
     match main {
@@ -116,12 +117,12 @@ impl From<lcore::bedrock::EngineStatus> for Engine {
     }
 }
 
-/// Nombre de una edición para mostrar («Java», «Bedrock», «Horizon»).
+/// Name of an edition to display («Java», «Bedrock», «Horizon»).
 pub fn edition_name(lang: &str, edition: &str) -> String {
     edition_label(lang, Edition::parse(edition).unwrap_or(Edition::Java))
 }
 
-/// Una versión de Minecraft (`VersionView`): id y tipo (`release`, `snapshot`…).
+/// A Minecraft version (`VersionView`): id and type (`release`, `snapshot`...).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Version {
     pub id: String,
@@ -137,8 +138,8 @@ impl Version {
     }
 }
 
-/// Del manifiesto del núcleo, lo que ofrece el diálogo: releases y, si se
-/// piden, snapshots (`list_versions` del bridge).
+/// From the core's manifest, what the dialog offers: releases and, if requested,
+/// snapshots (the bridge's `list_versions`).
 pub fn from_manifest(entries: Vec<lcore::meta::ManifestEntry>, snapshots: bool) -> Vec<Version> {
     entries
         .into_iter()
@@ -150,20 +151,19 @@ pub fn from_manifest(entries: Vec<lcore::meta::ManifestEntry>, snapshots: bool) 
         .collect()
 }
 
-/// Última release de la lista (la etiqueta «Última»).
+/// Latest release in the list (the «Última» ("Latest") label).
 pub fn latest_release(list: &[Version]) -> Option<&str> {
     list.iter()
         .find(|v| v.kind == "release")
         .map(|v| v.id.as_str())
 }
 
-/// Versión que se elige al cargar: la última release o, si no hay, la primera.
+/// Version chosen on load: the latest release or, if there is none, the first.
 pub fn default_version(list: &[Version]) -> Option<&str> {
     latest_release(list).or(list.first().map(|v| v.id.as_str()))
 }
 
-/// Versiones cuyo id contiene la búsqueda (sin mayúsculas ni espacios en los
-/// bordes).
+/// Versions whose id contains the search (case-insensitive, trimmed at the edges).
 pub fn filter<'a>(list: &'a [Version], query: &str) -> Vec<&'a Version> {
     let q = query.trim().to_lowercase();
     list.iter()
@@ -186,7 +186,7 @@ pub fn version_line(lang: &str, mc: &str, loader: &str) -> String {
     format!("{mc} · {}", loader_label(lang, loader))
 }
 
-/// Algo que se está cargando, ya cargado o que falló.
+/// Something being loaded, already loaded or failed.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Load<T> {
     Loading,
@@ -194,7 +194,7 @@ pub enum Load<T> {
     Failed(Failure),
 }
 
-/// Lo que el selector necesita pedir al núcleo.
+/// What the selector needs to request from the core.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     Versions {
@@ -208,26 +208,26 @@ pub enum Request {
     Engines,
 }
 
-/// Selector de versión y loader (`VersionPicker`, `LoaderOption`,
-/// `LoaderVersionField`) con las listas que ya llegaron (como los
-/// `FutureProvider.family` de Flutter, no se vuelven a pedir).
+/// Version and loader selector (`VersionPicker`, `LoaderOption`, `LoaderVersionField`)
+/// with the lists that already arrived (like Flutter's `FutureProvider.family`, they are
+/// not requested again).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picker {
     pub snapshots: bool,
     pub query: String,
     pub mc: Option<String>,
     pub loader: String,
-    /// `None` = la más reciente.
+    /// `None` = the most recent.
     pub loader_version: Option<String>,
     versions: HashMap<bool, Load<Vec<Version>>>,
     loader_versions: HashMap<(String, String), Load<Vec<String>>>,
     /// Motor de Bedrock elegido.
     pub engine: Option<String>,
     engines: Option<Load<Vec<Engine>>>,
-    /// Motor que se está instalando (no se puede pulsar otra vez).
+    /// Engine being installed (it cannot be pressed again).
     pub installing: Option<String>,
-    /// Pide los motores aunque el loader no sea Bedrock (la tarjeta de Bedrock
-    /// necesita saber cómo se abriría antes de elegirlo).
+    /// Requests the engines even if the loader is not Bedrock (the Bedrock card needs to know
+    /// how it would open before it is chosen).
     pub want_engines: bool,
 }
 
@@ -248,7 +248,7 @@ impl Picker {
         }
     }
 
-    /// Motores de Bedrock, si ya llegaron.
+    /// Bedrock engines, if they have arrived.
     pub fn engines(&self) -> Option<&[Engine]> {
         match &self.engines {
             Some(Load::Ready(l)) => Some(l),
@@ -256,7 +256,7 @@ impl Picker {
         }
     }
 
-    /// El motor elegido, si está en la lista.
+    /// The chosen engine, if it is in the list.
     fn chosen_engine(&self) -> Option<&Engine> {
         let id = self.engine.as_deref()?;
         self.engines()?.iter().find(|e| e.id == id)
@@ -264,7 +264,7 @@ impl Picker {
 
     pub fn set_engines(&mut self, r: Result<Vec<Engine>, Failure>) {
         self.engines = Some(r.map_or_else(Load::Failed, Load::Ready));
-        // Si el elegido ya no sirve (o no hay ninguno), se vuelve al de por defecto.
+        // If the chosen one no longer works (or there is none), it goes back to the default one.
         if self
             .chosen_engine()
             .is_none_or(|e| !e.available || !e.installed)
@@ -280,8 +280,8 @@ impl Picker {
         }
     }
 
-    /// Elige la edición del primer paso: fija el loader (Java = vanilla, salvo que ya
-    /// haya uno de Java). `false` si no es una edición.
+    /// Chooses the edition of the first step: it sets the loader (Java = vanilla, unless there
+    /// is already a Java one). `false` if it is not an edition.
     pub fn select_edition(&mut self, edition: &str) -> bool {
         let loader = match edition {
             "java" if edition_of(&self.loader) == "java" => return true,
@@ -294,8 +294,8 @@ impl Picker {
         true
     }
 
-    /// La línea de estado de la tarjeta de Bedrock: cómo se abriría con el motor que
-    /// se elegiría solo ("" si no hay nada que decir).
+    /// The status line of the Bedrock card: how it would open with the engine that would be
+    /// chosen automatically ("" if there is nothing to say).
     pub fn bedrock_status(&self, lang: &str) -> String {
         let t = |k: &str| i18n::text(lang, k);
         let list = match &self.engines {
@@ -321,7 +321,7 @@ impl Picker {
         }
     }
 
-    /// Elige un motor (solo uno instalado: los demás no se pueden abrir).
+    /// Chooses an engine (only an installed one: the others cannot be opened).
     pub fn select_engine(&mut self, id: &str) {
         let ok = self
             .engines()
@@ -332,7 +332,7 @@ impl Picker {
         }
     }
 
-    /// La instancia que se crearía con `name`.
+    /// The instance that would be created with `name`.
     pub fn new_instance(&self, name: &str) -> Option<NewInstance> {
         if self.loader == BEDROCK {
             let engine = self.chosen_engine().filter(|e| e.installed)?.id.clone();
@@ -358,13 +358,13 @@ impl Picker {
         })
     }
 
-    /// Lista de versiones de la vista actual (con o sin snapshots).
+    /// Version list of the current view (with or without snapshots).
     pub fn versions(&self) -> Option<&Load<Vec<Version>>> {
         self.versions.get(&self.snapshots)
     }
 
-    /// Versiones del loader elegido para la versión elegida (`None` = aún no
-    /// pedidas, o no hacen falta: vanilla o sin versión).
+    /// Versions of the chosen loader for the chosen version (`None` = not requested yet, or
+    /// not needed: vanilla or no version).
     pub fn loader_versions(&self) -> Option<&Load<Vec<String>>> {
         let mc = self.loader_mc()?;
         if self.loader == "vanilla" {
@@ -373,11 +373,11 @@ impl Picker {
         self.loader_versions.get(&(self.loader.clone(), mc))
     }
 
-    /// Versión de Minecraft con la que se piden las del loader. Horizon no
-    /// depende de ella (`""`).
+    /// Minecraft version with which the loader's are requested. Horizon does not depend on it
+    /// (`""`).
     fn loader_mc(&self) -> Option<String> {
         if self.loader == BEDROCK {
-            // Las builds son del motor: solo de uno instalado que deja elegir.
+            // The builds belong to the engine: only of an installed one that allows choosing.
             self.chosen_engine()
                 .filter(|e| e.installed && e.chooses_version)
                 .map(|e| e.id.clone())
@@ -388,7 +388,7 @@ impl Picker {
         }
     }
 
-    /// Hay lo necesario para crear (Horizon no usa la lista de versiones).
+    /// There is what is needed to create (Horizon does not use the version list).
     pub fn ready(&self) -> bool {
         match self.loader.as_str() {
             BEDROCK => self.chosen_engine().is_some_and(|e| e.installed),
@@ -409,14 +409,14 @@ impl Picker {
         self.retry_failed();
     }
 
-    /// Cambia entre solo releases y con snapshots.
+    /// Switches between releases only and with snapshots.
     pub fn set_snapshots(&mut self, snapshots: bool) {
         self.snapshots = snapshots;
         self.retry_failed();
     }
 
-    /// Volver a elegir tras un fallo (no hay botón «Reintentar»): olvida el
-    /// error de lo que se ve para que [`Self::requests`] lo pida otra vez.
+    /// Choosing again after a failure (there is no «Reintentar» ("Retry") button): it forgets
+    /// the error of what is shown so that [`Self::requests`] requests it again.
     fn retry_failed(&mut self) {
         if matches!(self.engines, Some(Load::Failed(_))) {
             self.engines = None;
@@ -444,8 +444,8 @@ impl Picker {
         );
     }
 
-    /// Lo que falta pedir para lo que se ve; lo marca como «cargando» para no
-    /// pedirlo dos veces.
+    /// What is still to be requested for what is shown; it marks it as "loading" so as not to
+    /// request it twice.
     pub fn requests(&mut self) -> Vec<Request> {
         let mut out = Vec::new();
         if !self.versions.contains_key(&self.snapshots) {
@@ -473,7 +473,7 @@ impl Picker {
         out
     }
 
-    /// Versión del loader que se guarda (`None` en vanilla o «la más reciente»).
+    /// Loader version that is saved (`None` in vanilla or "the most recent").
     pub fn chosen_loader_version(&self) -> Option<String> {
         if self.loader == "vanilla" {
             None
@@ -482,7 +482,7 @@ impl Picker {
         }
     }
 
-    /// Lo que pinta Slint.
+    /// What Slint paints.
     pub fn view(&self, lang: &str) -> PickerData {
         let (all, loading, failure): (&[Version], bool, Option<&Failure>) = match self.versions() {
             Some(Load::Ready(l)) => (l, false, None),
@@ -535,9 +535,10 @@ impl Picker {
             && self
                 .chosen_engine()
                 .is_some_and(|e| e.installed && !e.chooses_version);
-        // 0 = sin campo, 1 = cargando, 2 = lista, 3 = vacía, 4 = error.
+        // 0 = no field, 1 = loading, 2 = list, 3 = empty, 4 = error.
         data.lv_state = match self.loader_versions() {
-            // Un motor que no deja elegir: solo «La que tenga el motor».
+            // An engine that does not allow choosing: only «La que tenga el motor» ("The one the
+            // engine has").
             None if only_latest => {
                 data.lv_options = ModelRc::new(VecModel::from(vec![SelectOption {
                     value: "".into(),
@@ -581,7 +582,7 @@ impl Picker {
         data
     }
 
-    /// Filas del selector de motor.
+    /// Rows of the engine selector.
     fn bedrock_view(&self, lang: &str, data: &mut PickerData) {
         let t = |k: &str| i18n::text(lang, k);
         data.engine = self.engine.clone().unwrap_or_default().into();
@@ -642,7 +643,7 @@ impl Picker {
                 .unwrap_or_default()
                 .iter()
                 .any(|e| e.available && Some(&e.id) != self.engine.as_ref());
-        // Windows es el único sistema donde la vía Android no está disponible.
+        // Windows is the only system where the Android route is not available.
         data.android_blocked = self
             .engines()
             .unwrap_or_default()
@@ -651,7 +652,7 @@ impl Picker {
     }
 }
 
-/// Instancia que se pide crear.
+/// Instance requested to be created.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewInstance {
     pub name: String,
@@ -660,27 +661,26 @@ pub struct NewInstance {
     pub loader_version: Option<String>,
 }
 
-/// Lo que el diálogo pide fuera de la UI.
+/// What the dialog requests outside the UI.
 pub trait CreateActions {
     /// → [`CreateInstance::versions_loaded`].
     fn list_versions(&self, snapshots: bool);
     /// → [`CreateInstance::loader_versions_loaded`].
     fn loader_versions(&self, loader: &str, mc: &str);
-    /// Crea, recarga la lista de instancias y → [`CreateInstance::created`]
-    /// con el mismo `attempt`.
+    /// Creates, reloads the instance list and → [`CreateInstance::created`] with the same
+    /// `attempt`.
     fn create(&self, new: &NewInstance, attempt: u64);
-    /// Se ofrece Horizon. Flutter no lo tiene: las escenas de paridad lo
-    /// dejan fuera.
+    /// Horizon is offered. Flutter does not have it: the parity scenes leave it out.
     fn horizon(&self) -> bool {
         false
     }
-    /// Se ofrece Bedrock (tampoco en las escenas de paridad).
+    /// Bedrock is offered (not in the parity scenes either).
     fn bedrock(&self) -> bool {
         false
     }
     /// → [`CreateInstance::engines_loaded`].
     fn bedrock_engines(&self) {}
-    /// «Instalar» o «Cómo instalar» de un motor que no está.
+    /// «Instalar» ("Install") or «Cómo instalar» ("How to install") for a missing engine.
     fn engine_action(&self, _engine: &Engine) {}
 }
 
@@ -688,25 +688,25 @@ thread_local! {
     static CREATE: RefCell<Option<Rc<CreateInstance>>> = const { RefCell::new(None) };
 }
 
-/// Ejecuta `f` en el hilo de la UI con el controlador del diálogo.
+/// Runs `f` on the UI thread with the dialog's controller.
 pub fn post(f: impl FnOnce(&CreateInstance) + Send + 'static) {
     crate::slot::post_to(&CREATE, move |x| f(x));
 }
 
-/// `f` con el controlador del diálogo, ya en el hilo de la UI.
+/// `f` with the dialog's controller, already on the UI thread.
 pub fn with(f: impl FnOnce(&CreateInstance)) {
     crate::slot::with_slot(&CREATE, |x| f(x));
 }
 
-/// Estado del diálogo abierto.
+/// State of the open dialog.
 struct Session {
     picker: Picker,
-    /// Primer paso (las tarjetas de edición); `false` = el formulario de la edición.
+    /// First step (the edition cards); `false` = the edition's form.
     picking: bool,
     name: String,
-    /// El usuario tocó el nombre: ya no se propone.
+    /// The user touched the name: it is no longer suggested.
     name_edited: bool,
-    /// Se pulsó «Crear» (el error de nombre vacío se ve desde entonces).
+    /// «Crear» ("Create") was pressed (the empty-name error is shown from then on).
     touched: bool,
     busy: bool,
     error: Option<Failure>,
@@ -717,14 +717,13 @@ pub struct CreateInstance {
     shell: Rc<Controller>,
     actions: Box<dyn CreateActions>,
     session: RefCell<Option<Session>>,
-    /// Cambia al abrir y al cerrar: un resultado de otro intento no toca el
-    /// diálogo.
+    /// Changes on open and on close: a result from another attempt does not touch the dialog.
     attempt: Cell<u64>,
 }
 
 impl CreateInstance {
-    /// Crea el controlador y lo registra para [`post`]. Lo abre
-    /// [`CreateInstance::open`] (ver [`dialog_hooks`]).
+    /// Creates the controller and registers it for [`post`]. It is opened by
+    /// [`CreateInstance::open`] (see [`dialog_hooks`]).
     pub fn new(
         ui: &MainWindow,
         shell: Rc<Controller>,
@@ -779,20 +778,21 @@ impl CreateInstance {
         self.session.borrow().is_some()
     }
 
-    /// Lo que se va a crear si se pulsa «Crear» ahora (tests).
+    /// What would be created if «Crear» ("Create") is pressed now (tests).
     pub fn pending(&self) -> Option<NewInstance> {
         let s = self.session.borrow();
         let s = s.as_ref()?;
         s.picker.new_instance(s.name.trim())
     }
 
-    /// Hay otras ediciones además de Java: el diálogo empieza por elegirla.
+    /// There are editions besides Java: the dialog starts by choosing one.
     fn has_editions(&self) -> bool {
         self.actions.horizon() || self.actions.bedrock()
     }
 
-    /// Abre el diálogo limpio (vanilla, sin nombre) y pide las versiones. Con otras
-    /// ediciones, empieza por elegir una; los motores de Bedrock se piden ya, para la tarjeta.
+    /// Opens the dialog clean (vanilla, no name) and requests the versions. With other
+    /// editions, it starts by choosing one; the Bedrock engines are requested right away, for
+    /// the card.
     pub fn open(&self) {
         self.attempt.set(self.attempt.get() + 1);
         let mut picker = Picker::new(None, "vanilla", None);
@@ -823,8 +823,8 @@ impl CreateInstance {
         }
     }
 
-    /// Cambia el estado, elige la versión por defecto si falta, propone el
-    /// nombre, pide lo que falte y lo copia a la UI.
+    /// Changes the state, chooses the default version if missing, suggests the name, requests
+    /// what is missing and copies it to the UI.
     fn update(&self, f: impl FnOnce(&mut Session)) {
         let lang = self.lang();
         let requests = {
@@ -832,7 +832,7 @@ impl CreateInstance {
             let Some(s) = guard.as_mut() else { return };
             let before = (s.picker.mc.clone(), s.picker.loader.clone());
             f(s);
-            // Elegir la última release al cargar (Flutter, tras el frame).
+            // Choose the latest release on load (Flutter, after the frame).
             if s.picker.mc.is_none()
                 && let Some(Load::Ready(list)) = s.picker.versions()
                 && let Some(id) = default_version(list).map(str::to_owned)
@@ -900,7 +900,7 @@ impl CreateInstance {
         );
     }
 
-    /// Las tarjetas del primer paso: Java siempre, y las otras si la app las ofrece.
+    /// The first step's cards: Java always, and the others if the app offers them.
     fn edition_infos(&self, lang: &str, s: &Session) -> Vec<EditionInfo> {
         let t = |k: &str| i18n::text(lang, k);
         let card = |id: &str, art: &str, line: &str, status: String| EditionInfo {
@@ -937,7 +937,7 @@ impl CreateInstance {
         list
     }
 
-    /// «Crear»: valida y pide crear.
+    /// «Crear» ("Create"): validates and requests creation.
     fn create(&self) {
         let new = {
             let mut guard = self.session.borrow_mut();
@@ -970,7 +970,8 @@ impl CreateInstance {
         self.update(|s| s.picker.set_engines(r));
     }
 
-    /// Terminó «Instalar» de un motor: si falló, el error queda en el diálogo.
+    /// The «Instalar» ("Install") of an engine finished: if it failed, the error stays in the
+    /// dialog.
     pub fn engine_installed(&self, r: Result<(), Failure>) {
         self.update(|s| {
             s.picker.installing = None;
@@ -980,7 +981,7 @@ impl CreateInstance {
         });
     }
 
-    /// Botón de un motor que no está.
+    /// Button of a missing engine.
     fn engine_action(&self, id: &str) {
         let engine = self.session.borrow().as_ref().and_then(|s| {
             s.picker
@@ -997,7 +998,7 @@ impl CreateInstance {
 
     /// Resultado de [`CreateActions::create`]: `(id, nombre)` de la nueva.
     pub fn created(&self, attempt: u64, r: Result<(String, String), Failure>) {
-        // Diálogo cerrado o reabierto: la lista ya se recargó, nada más.
+        // Dialog closed or reopened: the list was already reloaded, nothing else.
         if attempt != self.attempt.get() || !self.is_open() {
             return;
         }
@@ -1016,8 +1017,8 @@ impl CreateInstance {
     }
 }
 
-/// Registra «Nueva instancia» (Instancias e Inicio) y la papelera en el
-/// controlador principal.
+/// Registers «Nueva instancia» ("New instance") (Instances and Home) and the trash in the
+/// main controller.
 pub fn dialog_hooks(
     ctl: &Controller,
     create: &Rc<CreateInstance>,
@@ -1038,7 +1039,7 @@ pub fn dialog_hooks(
     );
 }
 
-/// Versiones de Minecraft del núcleo (`list_versions` del bridge).
+/// Minecraft versions from the core (the bridge's `list_versions`).
 pub(crate) async fn core_versions(
     core: &lcore::Core,
     snapshots: bool,
@@ -1049,8 +1050,8 @@ pub(crate) async fn core_versions(
     ))
 }
 
-/// Versiones de un loader del núcleo (`list_loader_versions` del bridge). En
-/// Horizon, las builds instaladas («La más reciente» baja la última).
+/// Versions of a loader from the core (the bridge's `list_loader_versions`). In Horizon,
+/// the installed builds («La más reciente» ("The most recent") downloads the latest).
 pub(crate) async fn core_loader_versions(
     core: &lcore::Core,
     loader: &str,
@@ -1082,13 +1083,13 @@ pub(crate) async fn core_loader_versions(
         .collect())
 }
 
-/// Recarga la lista de instancias del controlador principal (el `refresh()`
-/// de Flutter tras crear, cambiar de versión o recuperar).
+/// Reloads the instance list of the main controller (Flutter's `refresh()` after
+/// creating, changing version or recovering).
 pub(crate) async fn reload_instances(core: &lcore::Core) {
     crate::backend::read_instances(core, false).await;
 }
 
-/// [`CreateActions`] contra el núcleo.
+/// [`CreateActions`] against the core.
 pub struct CoreCreate(pub Backend);
 
 impl CreateActions for CoreCreate {
@@ -1175,7 +1176,7 @@ impl CreateActions for CoreCreate {
     }
 }
 
-/// `create_instance` del bridge.
+/// The bridge's `create_instance`.
 pub async fn create_in_core(
     core: &lcore::Core,
     new: NewInstance,
@@ -1352,7 +1353,7 @@ mod tests {
         assert!(!p.ready(), "sin motores no se crea");
         assert_eq!(p.view("es").engines_state, 0);
 
-        // Se elige solo el primero instalado de este sistema.
+        // Only the first installed one of this system is chosen automatically.
         p.set_engines(Ok(vec![
             motor("windows_store", false, false, false),
             motor("mcpelauncher", true, false, false),
@@ -1379,7 +1380,7 @@ mod tests {
         );
         assert_eq!(filas[2].status, "Instalado 3.0.2");
 
-        // Uno que no está instalado no se puede elegir.
+        // One that is not installed cannot be chosen.
         p.select_engine("mcpelauncher");
         assert_eq!(p.engine.as_deref(), Some("bedrock_on_linux"));
 
@@ -1404,7 +1405,7 @@ mod tests {
         assert_eq!(suggested_name("es", BEDROCK, "1.21.5"), "Bedrock");
     }
 
-    /// Un motor con su forma de instalarse.
+    /// An engine with its way of being installed.
     fn motor_con(
         id: &str,
         available: bool,
@@ -1428,7 +1429,8 @@ mod tests {
         EngineInstall::Page("https://example.invalid".into())
     }
 
-    /// Lo que ve Linux: la Store y Blockintosh no sirven, BedrockOnLinux y la vía Android sí.
+    /// What Linux sees: the Store and Blockintosh do not work, BedrockOnLinux and the Android
+    /// route do.
     fn linux(bol: Option<&str>, android: Option<&str>) -> Vec<Engine> {
         vec![
             motor_con("windows_store", false, None, pagina()),
@@ -1448,7 +1450,7 @@ mod tests {
         assert_eq!(p.loader, HORIZON);
         assert!(p.select_edition("java"));
         assert_eq!(p.loader, "vanilla");
-        // Ya hay un loader de Java: elegir Java no lo pisa.
+        // There is already a Java loader: choosing Java does not overwrite it.
         p.select_loader("fabric");
         assert!(p.select_edition("java"));
         assert_eq!(p.loader, "fabric");
@@ -1460,19 +1462,20 @@ mod tests {
     #[test]
     fn motor_por_defecto_segun_lo_que_sirve_en_el_sistema() {
         let id = |l: &[Engine]| default_engine(l).map(|e| e.id.clone());
-        // Linux con BedrockOnLinux instalado: ese, aunque la vía Android también esté.
+        // Linux with BedrockOnLinux installed: that one, even if the Android route is also there.
         assert_eq!(
             id(&linux(Some("3.0.2"), Some("1.0"))).as_deref(),
             Some("bedrock_on_linux")
         );
-        // Sin BedrockOnLinux instalado ni la vía Android: se queda con BedrockOnLinux (se instala).
+        // Without BedrockOnLinux installed or the Android route: it stays with BedrockOnLinux
+        // (it gets installed).
         assert_eq!(id(&linux(None, None)).as_deref(), Some("bedrock_on_linux"));
-        // Sin BedrockOnLinux pero con la vía Android instalada: la Android.
+        // Without BedrockOnLinux but with the Android route installed: the Android one.
         assert_eq!(
             id(&linux(None, Some("1.0"))).as_deref(),
             Some("mcpelauncher")
         );
-        // Windows: la Store; la Android no está disponible.
+        // Windows: the Store; the Android one is not available.
         let windows = vec![
             motor_con(
                 "windows_store",
@@ -1494,7 +1497,7 @@ mod tests {
             })
             .collect();
         assert_eq!(id(&nada), None);
-        // Solo la vía Android disponible, sin instalar: es la única que hay.
+        // Only the Android route available, not installed: it is the only one there is.
         let solo_android = vec![motor_con("mcpelauncher", true, None, pagina())];
         assert_eq!(id(&solo_android).as_deref(), Some("mcpelauncher"));
     }
@@ -1510,10 +1513,10 @@ mod tests {
         );
         p.set_engines(Ok(linux(None, Some("1.0"))));
         assert_eq!(p.engine.as_deref(), Some("mcpelauncher"));
-        // Una vez elegido uno que sigue sirviendo, recargar la lista no lo cambia.
+        // Once one that still works is chosen, reloading the list does not change it.
         p.set_engines(Ok(linux(Some("3.0.2"), Some("1.0"))));
         assert_eq!(p.engine.as_deref(), Some("mcpelauncher"));
-        // Si el elegido deja de estar, vuelve el de por defecto.
+        // If the chosen one disappears, the default one returns.
         p.set_engines(Ok(linux(Some("3.0.2"), None)));
         assert_eq!(p.engine.as_deref(), Some("bedrock_on_linux"));
     }
@@ -1562,7 +1565,7 @@ mod tests {
             estado(Some(Ok(ninguno))),
             "No hay forma de abrirlo en este sistema"
         );
-        // En inglés.
+        // In English.
         let mut p = Picker::new(None, "vanilla", None);
         p.want_engines = true;
         p.requests();
@@ -1581,7 +1584,7 @@ mod tests {
         assert!(p.requests().is_empty());
         let v = p.view("es");
         assert_eq!((v.lv_state, v.lv_options.row_count()), (2, 1));
-        // Un fallo al listar se reintenta al volver a elegir.
+        // A failure when listing is retried when choosing again.
         let mut p = Picker::new(None, BEDROCK, None);
         p.requests();
         p.set_engines(Err(failure()));
@@ -1625,7 +1628,7 @@ mod tests {
         );
         p.snapshots = true;
         assert_eq!(p.requests(), [Request::Versions { snapshots: true }]);
-        // Volver a lo ya cargado no pide nada.
+        // Going back to what is already loaded requests nothing.
         p.snapshots = false;
         p.select_loader("quilt");
         p.select_loader("fabric");

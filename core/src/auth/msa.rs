@@ -1,7 +1,7 @@
-//! Adaptador del flujo SISU del launcher oficial mediante `minecraft-auth`.
+//! Adapter for the official launcher's SISU flow through `minecraft-auth`.
 //!
-//! El crate espera con el device code dentro de `login_device_code`. El login
-//! se ejecuta en una tarea para conservar los dos pasos de la API de Shard.
+//! The crate waits with the device code inside `login_device_code`. The login runs in a
+//! task to keep the two steps of Shard's API.
 
 use std::sync::Arc;
 
@@ -14,10 +14,10 @@ use tokio::task::{AbortHandle, JoinHandle};
 use super::{AuthError, xbox};
 use crate::{Error, Result};
 
-/// Código para que el usuario lo introduzca en `verification_uri`.
+/// Code for the user to enter at `verification_uri`.
 ///
-/// La tarea asociada contiene el `device_code` y no sale de Rust. Soltar la
-/// última copia de este valor cancela el sondeo.
+/// The associated task holds the `device_code` and it does not leave Rust. Dropping the
+/// last copy of this value cancels the polling.
 #[derive(Clone)]
 pub struct DeviceCode {
     pub user_code: String,
@@ -97,8 +97,8 @@ impl From<&MsaDeviceCode> for DeviceCodeDetails {
     }
 }
 
-/// Empieza el login con la aplicación y el dispositivo Win32 del launcher
-/// oficial. Devuelve en cuanto Microsoft entrega el código visible.
+/// Starts the login with the official launcher's Win32 application and device. Returns as
+/// soon as Microsoft delivers the visible code.
 pub async fn begin_login(client: reqwest::Client) -> Result<DeviceCode> {
     let (code_tx, code_rx) = oneshot::channel();
     let task = tokio::spawn(async move {
@@ -119,7 +119,7 @@ pub async fn begin_login(client: reqwest::Client) -> Result<DeviceCode> {
             message: None,
             pending,
         }),
-        // Si no llegó un código, la tarea terminó: devuelve su error real.
+        // If no code arrived, the task ended: it returns its real error.
         Err(_) => match pending.complete().await {
             Ok(_) => Err(AuthError::Unexpected {
                 service: "Microsoft",
@@ -135,9 +135,8 @@ pub(crate) async fn complete_login(code: &DeviceCode) -> Result<JavaAuthManager>
     code.pending.complete().await
 }
 
-/// Restaura una sesión completa, incluidas las claves del dispositivo. Una
-/// configuración distinta no se reutiliza: los tokens de otra app no sirven
-/// para SISU y el usuario debe volver a iniciar sesión.
+/// Restores a full session, including the device keys. A different configuration is not
+/// reused: the tokens of another app are no good for SISU and the user must log in again.
 pub fn from_saved_json(client: reqwest::Client, raw: &str) -> Result<JavaAuthManager> {
     let json: serde_json::Value =
         serde_json::from_str(raw).map_err(|_| AuthError::SessionExpired)?;
@@ -160,7 +159,7 @@ pub fn from_saved_json(client: reqwest::Client, raw: &str) -> Result<JavaAuthMan
     })
 }
 
-/// Serializa tokens y claves del dispositivo para guardarlos en el keyring.
+/// Serializes tokens and device keys to save them in the keyring.
 pub async fn to_saved_json(manager: &JavaAuthManager) -> Result<String> {
     let json = manager.to_json().await.map_err(map_error)?;
     serde_json::to_string(&json).map_err(|e| Error::json("SISU session", e))

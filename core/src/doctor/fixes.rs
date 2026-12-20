@@ -1,4 +1,4 @@
-//! Arreglos que Doctor puede proponer y aplicar sobre una instancia.
+//! Fixes that Doctor can propose and apply to an instance.
 
 use std::path::Component;
 
@@ -10,7 +10,7 @@ use crate::launcher::Core;
 use crate::paths::{safe_join, single_segment};
 use crate::{Error, Result};
 
-/// Archivos de la raíz del juego que se pueden borrar para que se regeneren.
+/// Files in the game root that can be deleted so that they are regenerated.
 const REGENERABLE_FILES: [&str; 4] = [
     "options.txt",
     "servers.dat",
@@ -18,7 +18,7 @@ const REGENERABLE_FILES: [&str; 4] = [
     "optionsshaders.txt",
 ];
 
-/// Mínimo de memoria que acepta `SetMemory`.
+/// Minimum memory that `SetMemory` accepts.
 const MIN_MEMORY_MB: u32 = 512;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,37 +38,37 @@ pub enum FixAction {
         arg: String,
     },
     ClearJvmArgs,
-    /// Borra un archivo regenerable del directorio del juego.
+    /// Deletes a regenerable file from the game directory.
     DeleteInstanceFile {
         relative_path: String,
     },
     ReinstallLoader,
     /// Borra `saves/*/session.lock`.
     ClearWorldLocks,
-    /// Añade un resource pack de `resourcepacks/` a los activos de `options.txt`.
+    /// Adds a resource pack from `resourcepacks/` to the active ones in `options.txt`.
     SelectResourcePack {
         file: String,
     },
-    /// Elige otro shader (Iris u OptiFine).
+    /// Chooses another shader (Iris or OptiFine).
     SetShaderPack {
         file: String,
     },
-    /// Instala de Modrinth el mod que falta (por su id de mod).
+    /// Installs from Modrinth the mod that is missing (by its mod id).
     InstallDependency {
         mod_id: String,
     },
-    /// Cambia un mod por la versión de Modrinth más nueva que encaje con el
-    /// resto de mods y con la instancia (puede ser más vieja que la actual).
+    /// Swaps a mod for the newest Modrinth version that fits the rest of the mods and the
+    /// instance (it may be older than the current one).
     UpdateMod {
         mod_id: String,
-        /// Archivo en `mods/`, si se sabe cuál es.
+        /// File in `mods/`, if it is known which one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         file_name: Option<String>,
     },
 }
 
 impl FixAction {
-    /// Descripción corta para mostrar al usuario antes de aplicar el arreglo.
+    /// Short description to show the user before applying the fix.
     pub fn describe(&self) -> String {
         match self {
             FixAction::DisableMod { file_name } => format!("Disable the mod {file_name}"),
@@ -94,10 +94,10 @@ impl FixAction {
     }
 }
 
-/// Comprueba que `relative_path` sea un archivo que Doctor puede borrar y
-/// devuelve sus componentes normalizados. Rechaza `..`, rutas absolutas,
-/// prefijos de Windows y `\\`: descartarlos haría que la ruta apuntara a
-/// otro archivo distinto del que se pidió.
+/// Checks that `relative_path` is a file that Doctor can delete and returns its
+/// normalized components. It rejects `..`, absolute paths, Windows prefixes and `\\`:
+/// discarding them would make the path point to a different file than the one
+/// requested.
 fn allowed_instance_file(relative_path: &str) -> Result<Vec<String>> {
     let mut comps = Vec::new();
     let mut valid = !relative_path.contains('\\');
@@ -124,11 +124,11 @@ fn allowed_instance_file(relative_path: &str) -> Result<Vec<String>> {
     }
 }
 
-/// Resuelve los enlaces simbólicos de la carpeta que contiene `path` y
-/// comprueba que siga dentro de `game_dir`: si `config/` fuera un enlace a otra
-/// parte, se borraría fuera de la instancia. Devuelve la ruta con la carpeta ya
-/// resuelta; el último componente no se resuelve (si es un enlace, se borra el
-/// enlace, no a lo que apunta).
+/// Resolves the symbolic links of the folder that contains `path` and checks that it
+/// is still inside `game_dir`: if `config/` were a link to somewhere else, something
+/// outside the instance would be deleted. Returns the path with the folder already
+/// resolved; the last component is not resolved (if it is a link, the link is
+/// deleted, not what it points to).
 async fn inside_game_dir(
     game_dir: &std::path::Path,
     path: &std::path::Path,
@@ -158,21 +158,21 @@ async fn inside_game_dir(
     Ok(parent.join(name))
 }
 
-/// El backup de un arreglo que toca archivos del juego. Se hace con
-/// `before_touching`, justo antes de la primera modificación y con los datos
-/// del arreglo ya validados: uno inválido o que no cambia nada no deja copias.
+/// The backup of a fix that touches game files. It is made with `before_touching`,
+/// right before the first modification and with the fix's data already validated: an
+/// invalid one or one that changes nothing leaves no copies.
 struct PreBackup<'a> {
     content: &'a Content,
     instance_id: &'a str,
     made: &'a mut Option<BackupEntry>,
-    /// Este arreglo ha hecho el backup (no venía hecho).
+    /// This fix made the backup (it did not come already made).
     created: bool,
 }
 
 impl PreBackup<'_> {
-    /// Hace el backup si aún no hay uno; falla (sin que se haya tocado nada)
-    /// si no se puede, p. ej. con el juego abierto. Si ya venía hecho, solo
-    /// comprueba que el juego siga cerrado.
+    /// Makes the backup if there is not one yet; fails (without anything having been
+    /// touched) if it cannot, e.g. with the game open. If one already came made, it only
+    /// checks that the game is still closed.
     async fn before_touching(&mut self) -> Result<()> {
         let hecho = self.made.is_some();
         self.content
@@ -184,19 +184,19 @@ impl PreBackup<'_> {
 }
 
 impl Core {
-    /// Aplica un arreglo y devuelve un mensaje para el usuario.
+    /// Applies a fix and returns a message for the user.
     pub async fn apply_fix(&self, instance_id: &str, fix: &FixAction) -> Result<String> {
         self.apply_fix_with_backup(instance_id, fix, &mut None)
             .await
     }
 
-    /// Como [`Core::apply_fix`], pero el backup que hacen los arreglos que tocan
-    /// archivos («antes del doctor», justo antes del primer cambio y ya
-    /// validado el arreglo) queda en `backup` aunque el arreglo falle después,
-    /// para poder decir cómo volver atrás. Si `backup` ya trae uno (el autofix
-    /// hace uno para todos), se usa ese y no se hace otro. Falla sin tocar nada
-    /// si no se puede respaldar, p. ej. con el juego abierto. Los arreglos de
-    /// ajustes no hacen backup. Si lo hace este arreglo, el mensaje dice su id.
+    /// Like [`Core::apply_fix`], but the backup made by the fixes that touch files
+    /// ("antes del doctor", right before the first change and with the fix already
+    /// validated) stays in `backup` even if the fix fails afterwards, so that it can say
+    /// how to go back. If `backup` already carries one (autofix makes one for all), that
+    /// one is used and another is not made. It fails without touching anything if it
+    /// cannot be backed up, e.g. with the game open. Settings fixes do not make a backup.
+    /// If this fix makes it, the message states its id.
     pub async fn apply_fix_with_backup(
         &self,
         instance_id: &str,
@@ -207,8 +207,8 @@ impl Core {
             .await
     }
 
-    /// `apply_fix_with_backup` con el `Content` que baja los archivos (los tests
-    /// lo apuntan a un servidor simulado).
+    /// `apply_fix_with_backup` with the `Content` that downloads the files (the tests
+    /// point it at a mock server).
     pub(crate) async fn apply_fix_with(
         &self,
         content: &Content,
@@ -286,7 +286,7 @@ impl Core {
                         "the argument {arg:?} is not in the JVM arguments of this instance"
                     )));
                 }
-                // Si venían de los ajustes globales, la instancia pasa a tener su propia lista.
+                // If they came from the global settings, the instance gets its own list.
                 self.update_instance(instance_id, |i| i.java.jvm_args = Some(args))
                     .await?;
                 Ok(format!(
@@ -323,7 +323,7 @@ impl Core {
                 ))
             }
             FixAction::ClearWorldLocks => {
-                // Sin session.lock, Minecraft aborta el guardado del mundo abierto.
+                // Without session.lock, Minecraft aborts saving the open world.
                 self.ensure_instance_stopped(instance_id).await?;
                 let saves = game_dir.join("saves");
                 let mut entries = match tokio::fs::read_dir(&saves).await {
@@ -402,7 +402,7 @@ impl Core {
                         serde_json::to_string(&["vanilla", entry.as_str()]).unwrap_or_default()
                     ));
                 }
-                // Ya activado (un diagnóstico viejo): no hay nada que respaldar.
+                // Already enabled (an old diagnosis): there is nothing to back up.
                 if changes || !found {
                     pre.before_touching().await?;
                     crate::fsutil::write_atomic(&path, (lines.join("\n") + "\n").as_bytes())
@@ -434,7 +434,7 @@ impl Core {
                         .replace(':', "\\:")
                         .replace('=', "\\=");
                     let wanted = format!("shaderPack={escaped}");
-                    // Ya elegido (un diagnóstico viejo): no hay nada que respaldar.
+                    // Already chosen (an old diagnosis): there is nothing to back up.
                     if text
                         .lines()
                         .filter(|l| l.trim().starts_with("shaderPack="))
@@ -467,7 +467,7 @@ impl Core {
                 ))
             }
             FixAction::InstallDependency { .. } | FixAction::UpdateMod { .. } => {
-                // Con el juego abierto no vale la pena ni consultar la red.
+                // With the game open it is not even worth querying the network.
                 self.ensure_instance_stopped(instance_id).await?;
                 let hecho = pre.made.is_some();
                 let msg = pre
@@ -478,7 +478,7 @@ impl Core {
                 msg
             }
             FixAction::ReinstallLoader => {
-                // Borrar el loader que el juego tiene cargado lo rompe en marcha.
+                // Deleting the loader that the game has loaded breaks it while running.
                 self.ensure_instance_stopped(instance_id).await?;
                 let removed = match self.installed_loader_id(&instance.game).await {
                     Some(id) => {
@@ -545,7 +545,7 @@ mod props {
     use crate::paths::is_plain_relative;
     use crate::proptest_util::{config, tricky_path};
 
-    /// Rutas hechas de los trozos que Doctor sí acepta y de los que no.
+    /// Paths made of the pieces that Doctor does accept and of those it does not.
     fn ruta_rara() -> impl Strategy<Value = String> {
         let trozo = prop_oneof![
             3 => Just("config".to_owned()),
@@ -564,9 +564,9 @@ mod props {
             .prop_map(|(prefijo, trozos)| format!("{prefijo}{}", trozos.join("/")))
     }
 
-    /// Rutas casi buenas: un archivo que Doctor sí puede borrar con un detalle
-    /// que la deja igual de válida (`./`, `//`, un `.` suelto) o la invalida
-    /// (`C:`, `..`, vacío, `\`). Así la rama «aceptada» se ejercita de verdad.
+    /// Almost-good paths: a file that Doctor can delete with a detail that leaves it
+    /// equally valid (`./`, `//`, a lone `.`) or invalidates it (`C:`, `..`, empty, `\`).
+    /// That way the "accepted" branch is really exercised.
     fn ruta_casi_valida() -> impl Strategy<Value = String> {
         let detalle = prop_oneof![
             3 => Just(".".to_owned()),
@@ -591,7 +591,7 @@ mod props {
             })
     }
 
-    /// Un archivo que Doctor sí puede borrar, como lista de componentes.
+    /// A file that Doctor can delete, as a list of components.
     fn ruta_valida() -> impl Strategy<Value = Vec<String>> {
         prop_oneof![
             prop::sample::select(&REGENERABLE_FILES[..]).prop_map(|f| vec![f.to_owned()]),
@@ -606,8 +606,9 @@ mod props {
     proptest! {
         #![proptest_config(config(1024))]
 
-        /// Lo que se acepta es exactamente lo que se pidió, sin descartar nada
-        /// (`..`, la raíz, `\`): si se descartara, la ruta apuntaría a otro archivo.
+        /// What is accepted is exactly what was requested, without discarding anything
+        /// (`..`, the root, `\`): if something were discarded, the path would point to
+        /// another file.
         #[test]
         fn solo_acepta_la_ruta_pedida(
             s in prop_oneof![
@@ -623,9 +624,9 @@ mod props {
                 let pedido: Vec<&str> =
                     s.split('/').filter(|c| !c.is_empty() && *c != ".").collect();
                 prop_assert_eq!(&comps, &pedido);
-                // Lo que hace `apply_fix` después: `safe_join` con esos
-                // componentes. Un `C:` en medio (nombre normal en Linux, unidad
-                // en Windows) lo rechaza ahí; lo demás queda dentro de la base.
+                // What `apply_fix` does afterwards: `safe_join` with those components. A `C:` in
+                // the middle (a normal name on Linux, a drive on Windows) is rejected there; the
+                // rest stays inside the base.
                 let base = Path::new("base");
                 let planos = comps.iter().all(|c| is_plain_relative(Path::new(c)));
                 match safe_join(base, &comps.join("/")) {
@@ -646,8 +647,8 @@ mod props {
             }
         }
 
-        /// Una ruta válida se acepta tal cual; con un `..` en cualquier sitio o
-        /// con una `/` delante, se rechaza.
+        /// A valid path is accepted as is; with a `..` anywhere or with a leading `/`, it is
+        /// rejected.
         #[test]
         fn un_punto_punto_o_la_raiz_la_invalidan(
             comps in ruta_valida(),
@@ -666,8 +667,8 @@ mod props {
         }
     }
 
-    /// Un enlace simbólico en el camino (o como último componente) nunca hace
-    /// que `apply_fix` toque nada fuera de la instancia.
+    /// A symbolic link in the path (or as the last component) never makes `apply_fix`
+    /// touch anything outside the instance.
     #[cfg(unix)]
     mod enlaces {
         use std::collections::BTreeMap;
@@ -679,13 +680,13 @@ mod props {
         use crate::instance::{GameVersion, LoaderKind, NewInstance};
         use crate::secrets::MemoryStore;
 
-        /// Cómo es cada carpeta del camino antes del archivo.
+        /// What each folder in the path before the file is like.
         #[derive(Clone, Copy, Debug)]
         enum Carpeta {
             Real,
-            /// Enlace a una carpeta fuera de la instancia.
+            /// Link to a folder outside the instance.
             Fuera,
-            /// Enlace a otra carpeta dentro de la instancia.
+            /// Link to another folder inside the instance.
             Dentro,
         }
 
@@ -738,7 +739,7 @@ mod props {
             std::os::unix::fs::symlink(&real, base.join(c)).unwrap();
         }
 
-        /// Archivos, enlaces (con su destino) y contenido de todo el árbol.
+        /// Files, links (with their target) and content of the whole tree.
         fn foto(dir: &Path, out: &mut BTreeMap<PathBuf, String>) {
             for e in std::fs::read_dir(dir).unwrap().flatten() {
                 let p = e.path();
@@ -768,7 +769,7 @@ mod props {
                 Just(Hoja::EnlaceFuera),
                 Just(Hoja::Carpeta)
             ];
-            // Más peso a `config/…`: ahí las carpetas del camino sí cuentan.
+            // More weight on `config/…`: there the folders in the path do count.
             let comps = prop_oneof![
                 1 => prop::sample::select(&REGENERABLE_FILES[..]).prop_map(|f| vec![f.to_owned()]),
                 3 => (
@@ -798,8 +799,8 @@ mod props {
                     .build()
                     .unwrap();
                 let relativa = comps.join("/");
-                // Decide el último enlace del camino: un `Fuera` seguido de un
-                // `Dentro` vuelve a la instancia.
+                // Decides the last link in the path: an `Fuera` followed by a `Dentro` returns to
+                // the instance.
                 let sale = comps.len() > 1
                     && matches!(
                         carpetas[..comps.len() - 1]
@@ -830,8 +831,8 @@ mod props {
                         .await
                         .unwrap();
                     let game = core.instance_game_dir(&inst.id).unwrap();
-                    // Hermana de `game` con su nombre como prefijo de texto
-                    // (`game-fuera`): un control por prefijo de texto la daría por dentro.
+                    // Sibling of `game` with its name as a text prefix (`game-fuera`): a check by
+                    // text prefix would consider it inside.
                     let fuera = PathBuf::from(format!("{}-fuera", game.display()));
                     std::fs::create_dir_all(&fuera).unwrap();
                     let mut n = 0;
@@ -849,7 +850,7 @@ mod props {
                     (res, antes, despues, game)
                 });
 
-                // Pase lo que pase, lo de fuera queda igual.
+                // Whatever happens, what is outside stays the same.
                 prop_assert_eq!(&antes, &despues);
                 match res {
                     Ok(_) => {

@@ -1,9 +1,9 @@
-//! Gestión de cuentas: `accounts.json` (datos públicos) + secretos en el keyring.
+//! Account management: `accounts.json` (public data) + secrets in the keyring.
 //!
-//! Secretos por cuenta de Microsoft (usuario = UUID de la cuenta):
-//! - `<APP_ID>.sisu`: sesión SISU completa, incluidos tokens y claves del dispositivo.
-//! - `<APP_ID>.msa` y `<APP_ID>.mc`: formato antiguo; solo se leen para pedir
-//!   re-login y se borran al eliminar la cuenta.
+//! Secrets per Microsoft account (user = account UUID):
+//! - `<APP_ID>.sisu`: full SISU session, including tokens and device keys.
+//! - `<APP_ID>.msa` and `<APP_ID>.mc`: old format; they are only read to ask for a new
+//!   login and are deleted when the account is removed.
 
 use std::path::Path;
 
@@ -89,9 +89,8 @@ impl Core {
             .unwrap_or_default())
     }
 
-    /// Busca por identificador local exacto, nombre exacto o prefijo de
-    /// identificador. El id exacto gana al nombre: el servidor de Shard pone
-    /// los nombres y uno puede coincidir con el id de otra cuenta.
+    /// Looks up by exact local identifier, exact name or identifier prefix. The exact id wins
+    /// over the name: the Shard server sets the names and one may match another account's id.
     pub async fn find_account(&self, query: &str) -> Result<Account> {
         let file = self.accounts().await?;
         if let Some(a) = file.find(query) {
@@ -135,15 +134,15 @@ impl Core {
         Ok(())
     }
 
-    /// Paso 1 del login SISU: devuelve el código y deja el sondeo en una tarea
-    /// cancelable al soltar `DeviceCode`.
+    /// Step 1 of the SISU login: returns the code and leaves the polling in a task that is
+    /// cancelled when `DeviceCode` is dropped.
     pub async fn begin_msa_login(&self) -> Result<DeviceCode> {
         msa::begin_login(self.http().client()?.clone())
             .await
             .map_err(|e| self.http().offline_error(e))
     }
 
-    /// Paso 2: espera al usuario, completa la cadena y guarda la cuenta.
+    /// Step 2: waits for the user, completes the chain and saves the account.
     pub async fn complete_msa_login(&self, code: &DeviceCode) -> Result<Account> {
         let manager = msa::complete_login(code)
             .await
@@ -151,7 +150,7 @@ impl Core {
         self.finish_msa(manager, None).await
     }
 
-    /// Completa el perfil y guarda toda la sesión, incluidas las claves SISU.
+    /// Completes the profile and saves the whole session, including the SISU keys.
     async fn finish_msa(
         &self,
         manager: JavaAuthManager,
@@ -176,8 +175,8 @@ impl Core {
         let id = launch.player_uuid.simple().to_string();
         ensure_expected_account(&launch, expected_id)?;
 
-        // El perfil del crate no incluye skins; esta llamada conserva ese dato
-        // en `accounts.json` sin rehacer ninguna fase de autenticación.
+        // The crate's profile does not include skins; this call keeps that data in `accounts.json`
+        // without redoing any authentication phase.
         let token = Secret::new(launch.access_token);
         let profile = mc::profile(self.http(), &self.inner.endpoints, &token)
             .await?
@@ -191,7 +190,7 @@ impl Core {
         self.secret_set(sisu_service(), id.to_owned(), json).await
     }
 
-    /// La sesión SISU guardada y su texto tal cual está en el llavero.
+    /// The saved SISU session and its text exactly as it is in the keychain.
     async fn load_sisu_manager(&self, account: &Account) -> Result<(JavaAuthManager, String)> {
         if let Some(raw) = self.secret_get(sisu_service(), account.id.clone()).await? {
             let manager = msa::from_saved_json(self.http().client()?.clone(), &raw)?;
@@ -201,9 +200,9 @@ impl Core {
         Err(AuthError::RefreshTokenMissing.into())
     }
 
-    /// Usa el refresco perezoso del crate y guarda en el llavero solo lo que
-    /// cambió: con la sesión vigente no hay nada que escribir, y cada escritura es
-    /// una llamada a D-Bus o al Credential Manager.
+    /// Uses the crate's lazy refresh and saves to the keychain only what changed: with a valid
+    /// session there is nothing to write, and each write is a call to D-Bus or to the
+    /// Credential Manager.
     async fn stored_msa_launch(&self, account: &Account) -> Result<JavaLaunchSession> {
         let (manager, raw) = self.load_sisu_manager(account).await?;
         let launch = manager
@@ -286,7 +285,7 @@ impl Core {
         )?;
         let credentials = yggdrasil::authenticate(self.http(), &base, username, password).await?;
         let profile = &credentials.selected_profile;
-        // Un UUID offline puede existir también en Drasl o en otro servidor Yggdrasil.
+        // An offline UUID may also exist on Drasl or on another Yggdrasil server.
         let digest = Sha256::digest(format!("{base}:{}", profile.id.simple()).as_bytes());
         let id = format!("shard{}", hex::encode(digest));
         let name = profile.name.clone();
@@ -339,8 +338,8 @@ impl Core {
         .await
     }
 
-    /// Borra los secretos y quita la cuenta. Si el keyring falla, la cuenta se
-    /// queda en la lista para poder reintentar.
+    /// Deletes the secrets and removes the account. If the keyring fails, the account stays in
+    /// the list so that it can be retried.
     pub async fn remove_account(&self, id: &str) -> Result<Account> {
         let _guard = self.inner.accounts_lock.lock().await;
         let mut file = self.accounts().await?;
@@ -370,8 +369,8 @@ impl Core {
         Ok(account)
     }
 
-    /// Sesión lista para lanzar; renueva el token si hace falta.
-    /// `id = None` usa la cuenta activa.
+    /// Session ready to launch; renews the token if needed.
+    /// `id = None` uses the active account.
     pub async fn session(&self, id: Option<&str>) -> Result<Session> {
         self.session_with_base(id).await.map(|(session, _)| session)
     }
@@ -384,9 +383,9 @@ impl Core {
         self.session_with_account(&account).await
     }
 
-    /// Valida o renueva la sesión y guarda solo lo que cambió. El nombre de una
-    /// cuenta de Microsoft se corrige en `accounts.json` si Mojang lo cambió;
-    /// `last_used` lo marca `launch` al abrir el juego.
+    /// Validates or renews the session and saves only what changed. The name of a Microsoft
+    /// account is corrected in `accounts.json` if Mojang changed it; `last_used` is set by
+    /// `launch` when it opens the game.
     pub(crate) async fn session_with_account(
         &self,
         account: &Account,
@@ -444,9 +443,8 @@ impl Core {
         Ok((session, base))
     }
 
-    /// Marca la cuenta como usada por última vez ahora. Lo llama `launch` con el
-    /// juego ya abierto: reescribir `accounts.json` (con fsync) y avisar a la UI
-    /// no debe retrasar el arranque.
+    /// Marks the account as last used now. `launch` calls it with the game already open:
+    /// rewriting `accounts.json` (with fsync) and notifying the UI must not delay startup.
     pub(crate) async fn mark_account_used(&self, id: &str) -> Result<()> {
         self.update_accounts(|file| {
             if let Some(a) = file.accounts.iter_mut().find(|a| a.id == id) {
@@ -457,8 +455,8 @@ impl Core {
         .await
     }
 
-    /// Actualiza el perfil y renueva solo las fases de la sesión que hayan
-    /// caducado; la cadencia la controla `minecraft-auth`.
+    /// Updates the profile and renews only the session phases that have expired; the cadence is
+    /// controlled by `minecraft-auth`.
     pub async fn refresh_account(&self, id: &str) -> Result<Account> {
         let account = self.find_account(id).await?;
         if account.kind != AccountKind::Msa {
@@ -493,7 +491,7 @@ impl Core {
         Ok((account, Secret::new(launch.access_token)))
     }
 
-    /// Perfil actual (skins y capas) de una cuenta de Microsoft.
+    /// Current profile (skins and capes) of a Microsoft account.
     pub async fn profile(&self, id: Option<&str>) -> Result<Profile> {
         let (_, token) = self.msa_token_for(id).await?;
         let profile = mc::profile(self.http(), &self.inner.endpoints, &token)

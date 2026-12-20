@@ -1,18 +1,17 @@
-//! Un fallo al pedir las versiones (Minecraft o del loader) no deja el
-//! selector de Nueva instancia ni el de Cambiar versión atascado: volver a
-//! elegir lo mismo (versión, loader o «con snapshots») vuelve a pedirlo, y
-//! sea cual sea el orden de las respuestas, al final no queda nada «cargando»
-//! ni fallido sin forma de salir.
+//! A failure when requesting versions (Minecraft or loader) does not leave the Nueva
+//! instancia selector or the Cambiar versión one stuck: choosing the same thing again
+//! (version, loader or «con snapshots») requests it again, and whatever the order of the
+//! responses, in the end nothing is left "loading" or failed with no way out.
 //!
-//! No cubre el botón «Reintentar»: la pantalla no tiene ninguno (Pendiente de
-//! Sebas), así que la vía es volver a elegir.
+//! It does not cover the «Reintentar» button: the screen has none (pending from Sebas), so
+//! the way is to choose again.
 
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 use shard_ui::create_instance::{Load, Picker, Request, Version};
 use shard_ui::errors::Failure;
 
-/// Semilla fija y sin persistencia: CI determinista.
+/// Fixed seed and no persistence: deterministic CI.
 fn config(cases: u32) -> Config {
     Config {
         cases,
@@ -38,7 +37,7 @@ fn lista() -> Vec<Version> {
     MCS.iter().map(|id| Version::new(id, "release")).collect()
 }
 
-/// Responde a una petición, con éxito o con fallo.
+/// Answers a request, with success or with failure.
 fn responder(p: &mut Picker, r: &Request, ok: bool) {
     match r {
         Request::Versions { snapshots } => {
@@ -53,20 +52,20 @@ fn responder(p: &mut Picker, r: &Request, ok: bool) {
                 Err(fallo())
             },
         ),
-        // Esta propiedad no elige Bedrock.
+        // This property does not choose Bedrock.
         Request::Engines => p.set_engines(if ok { Ok(vec![]) } else { Err(fallo()) }),
     }
 }
 
-/// Lo que el usuario puede hacer, más las respuestas en cualquier orden.
+/// What the user can do, plus the responses in any order.
 #[derive(Debug, Clone)]
 enum Op {
     Mc(usize),
     Loader(usize),
     Snapshots(bool),
-    /// Vuelve a elegir lo que ya estaba elegido.
+    /// Chooses again what was already chosen.
     Reelegir,
-    /// Responde a la petición `i % pendientes`.
+    /// Answers request `i % pendientes`.
     Responder(usize, bool),
 }
 
@@ -114,8 +113,8 @@ fn fallo_y_volver_a_elegir_pide_otra_vez() {
     assert!(p.requests().is_empty(), "ya está pidiéndose");
 }
 
-/// «Con snapshots» es la vía de `on_snapshots`: cambiar el interruptor y
-/// volver, con la lista fallida, la pide otra vez sin tocar versión ni loader.
+/// «Con snapshots» is the `on_snapshots` path: flipping the switch and back, with the failed
+/// list, requests it again without touching version or loader.
 #[test]
 fn fallo_y_volver_a_cambiar_snapshots_pide_otra_vez() {
     let mut p = Picker::new(None, "vanilla", None);
@@ -153,8 +152,8 @@ proptest! {
             }
             pendientes.extend(p.requests());
         }
-        // Termina: unas rondas en que fallan todas y el usuario reintenta, y
-        // otras en que todo llega bien.
+        // It ends: a few rounds where all fail and the user retries, and others where everything
+        // arrives fine.
         for ronda in 0..6 {
             for r in std::mem::take(&mut pendientes) {
                 responder(&mut p, &r, ronda >= 3);

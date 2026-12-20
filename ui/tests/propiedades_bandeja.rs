@@ -1,41 +1,35 @@
-//! Propiedades de la ventana: cerrar a la bandeja con y sin bandeja en el
-//! sistema, y fondos animados quietos con la ventana oculta o sin foco.
+//! Window properties: closing to the tray with and without a tray in the system, and
+//! animated backgrounds still when the window is hidden or unfocused.
 //!
-//! Con qué se hace y qué queda fuera:
+//! What it is done with and what is left out:
 //!
-//! - El arranque con `--background` (ocultar la ventana solo con bandeja y
-//!   sin asistente de primer arranque) se decide en línea en `main` y no se
-//!   puede llamar desde aquí; su decisión (`start_hidden`) la cubre
-//!   `propiedades_arranque.rs`. Lo que sí se prueba aquí es el
-//!   `Shell::to_background` que usa.
-//! - La detección real de la bandeja (el `StatusNotifierWatcher` de D-Bus en
-//!   Linux) no se prueba: los tests fuerzan `SHARD_TRAY=0|1`. Asumir que
-//!   siempre hay bandeja no rompería nada aquí.
-//! - El fondo se oculta con `Shell::to_background` y el aviso `shown` llega
-//!   al fondo por el cableado real de `Shell::pause_background`, como en
-//!   `main`. La vuelta (clic en el icono de la bandeja, que muestra la
-//!   ventana y avisa `shown(true)`) no se puede pulsar desde un test: se
-//!   muestra la ventana y se avisa a mano.
-//! - Los eventos de winit `Focused` y `Occluded` llegan al fondo por
-//!   `window::apply_window_event`, la función que llama `pause_background`
-//!   desde el gancho de winit. No se pueden mandar eventos de winit a una
-//!   ventana de pruebas: se llama a esa función con `WindowEvent`s de winit
-//!   y se compara con `set_focused` y `set_occluded` directos. Que el
-//!   gancho de `pause_background` la llame (y le pase `has_focus` de la
-//!   ventana real) no se ve desde aquí: es una línea.
-//! - El tiempo pasa en pasos finos de 2 ms y se compara con la escena quieta
-//!   en el instante transcurrido: un temporizador que dispare más a menudo
-//!   (o que sume más de la cuenta por tic) va más deprisa y se nota. Cada
-//!   `Avanzar` dura un múltiplo del periodo del fondo (100 ms en Grafito,
-//!   `shell.slint`; `1000 / SPHERE_FPS` en Sebaspi, `paso_de`), porque el
-//!   fondo solo se mueve a saltos de un periodo: cambiar el periodo a otro
-//!   que no divida esos 100 ms o esos `1000 / SPHERE_FPS` ms pide cambiar
-//!   también `paso_de`; uno que los divida y mantenga el ritmo pasa.
+//! - Startup with `--background` (hiding the window only with a tray and without the
+//!   first-launch wizard) is decided inline in `main` and cannot be called from here; its
+//!   decision (`start_hidden`) is covered by `propiedades_arranque.rs`. What is tested here
+//!   is the `Shell::to_background` it uses.
+//! - The real tray detection (D-Bus's `StatusNotifierWatcher` on Linux) is not tested: the
+//!   tests force `SHARD_TRAY=0|1`. Assuming there is always a tray would break nothing here.
+//! - The background is hidden with `Shell::to_background` and the `shown` notice reaches
+//!   the background through the real wiring of `Shell::pause_background`, as in `main`. The
+//!   return (click on the tray icon, which shows the window and notifies `shown(true)`)
+//!   cannot be clicked from a test: the window is shown and notified by hand.
+//! - The winit events `Focused` and `Occluded` reach the background through
+//!   `window::apply_window_event`, the function `pause_background` calls from the winit
+//!   hook. winit events cannot be sent to a test window: that function is called with winit
+//!   `WindowEvent`s and compared with direct `set_focused` and `set_occluded`. That the
+//!   `pause_background` hook calls it (and passes it the real window's `has_focus`) is not
+//!   visible from here: it is one line.
+//! - Time passes in fine 2 ms steps and is compared with the still scene at the elapsed
+//!   instant: a timer that fires more often (or adds more than it should per tick) runs
+//!   faster and shows. Each `Avanzar` lasts a multiple of the background's period (100 ms
+//!   in Grafito, `shell.slint`; `1000 / SPHERE_FPS` in Sebaspi, `paso_de`), because the
+//!   background only moves in jumps of one period: changing the period to one that does not
+//!   divide those 100 ms or those `1000 / SPHERE_FPS` ms requires changing `paso_de` too;
+//!   one that divides them and keeps the pace passes.
 //!
-//! Un solo `#[test]` porque el backend de pruebas de Slint se inicia una vez
-//! por proceso; cada caso usa una ventana nueva (salvo `winit_igual_que_directo`,
-//! que reutiliza una). Los casos de proptest corren
-//! en este mismo hilo (sin `proptest!`) para no necesitar un hilo por caso.
+//! A single `#[test]` because Slint's test backend starts once per process; each case uses
+//! a new window (except `winit_igual_que_directo`, which reuses one). The proptest cases
+//! run on this same thread (without `proptest!`) so as not to need a thread per case.
 
 mod comun;
 use comun::{NoActions, settle};
@@ -52,7 +46,7 @@ use slint::ComponentHandle;
 use slint::platform::WindowEvent;
 use slint::winit_030::winit::event::WindowEvent as EventoWinit;
 
-/// Semilla fija y sin persistencia: CI es determinista.
+/// Fixed seed and no persistence: CI is deterministic.
 fn config(cases: u32) -> Config {
     Config {
         cases,
@@ -63,7 +57,7 @@ fn config(cases: u32) -> Config {
     }
 }
 
-/// Corre la propiedad y, si falla, entra en pánico con el caso mínimo.
+/// Runs the property and, if it fails, panics with the minimal case.
 fn comprobar<S: Strategy>(
     cases: u32,
     strategy: S,
@@ -88,16 +82,16 @@ fn click(ui: &MainWindow, label: &str) {
 
 #[derive(Clone, Copy, Debug)]
 enum Op {
-    /// Alt+F4 o el botón del gestor de ventanas.
+    /// Alt+F4 or the window manager's button.
     CierreDelSistema,
-    /// La «✕» de la barra de título.
+    /// The «✕» of the title bar.
     BotonCerrar,
-    /// En el diálogo: «Dejar en segundo plano», con o sin «Recordar».
+    /// In the dialog: «Dejar en segundo plano», with or without «Recordar».
     DejarEnSegundoPlano {
         recordar: bool,
     },
     CancelarDialogo,
-    /// Desde la bandeja (o el lanzador): la ventana vuelve.
+    /// From the tray (or the launcher): the window comes back.
     Reabrir,
     Minimizar,
 }
@@ -113,17 +107,16 @@ fn ops() -> impl Strategy<Value = Op> {
     ]
 }
 
-/// Una secuencia de operaciones sobre una ventana nueva, con o sin bandeja en
-/// el sistema y con «preguntar» o «bandeja» como comportamiento al cerrar: la
-/// ventana nunca queda oculta si no hay quien dibuje el icono para volver
-/// (queda minimizada) y, con bandeja, cerrar la oculta de verdad; tras
-/// «Recordar» ya no pregunta.
+/// A sequence of operations on a new window, with or without a tray in the system and with
+/// "ask" or "tray" as the close behavior: the window is never left hidden if nobody draws
+/// the icon to bring it back (it is left minimized) and, with a tray, closing really hides
+/// it; after «Recordar» it no longer asks.
 fn cierre_a_la_bandeja(
     bandeja: bool,
     pregunta: bool,
     secuencia: &[Op],
 ) -> Result<(), TestCaseError> {
-    // SAFETY: un solo hilo de test.
+    // SAFETY: a single test thread.
     unsafe { std::env::set_var("SHARD_TRAY", if bandeja { "1" } else { "0" }) };
     let ui = MainWindow::new().unwrap();
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
@@ -143,7 +136,7 @@ fn cierre_a_la_bandeja(
         let dialogo = ui.get_close_dialog_open();
         let minimizada = ui.window().is_minimized();
         match op {
-            // Una ventana oculta no recibe más que la reapertura.
+            // A hidden window receives nothing but the reopening.
             _ if oculta && !matches!(op, Op::Reabrir) => continue,
             Op::CierreDelSistema | Op::BotonCerrar => {
                 if matches!(op, Op::CierreDelSistema) {
@@ -177,7 +170,7 @@ fn cierre_a_la_bandeja(
                     pregunta = false;
                 }
                 prop_assert_eq!(!ui.window().is_visible(), bandeja);
-                // Sin bandeja, «dejar en segundo plano» minimiza, no oculta.
+                // Without a tray, "leave in the background" minimizes, it does not hide.
                 prop_assert!(
                     bandeja || ui.window().is_minimized(),
                     "sin bandeja, «dejar en segundo plano» no minimizó"
@@ -204,8 +197,8 @@ fn cierre_a_la_bandeja(
                 prop_assert!(ui.window().is_minimized() || minimizada);
             }
         }
-        // La invariante: sin bandeja en el sistema, la ventana siempre
-        // está a la vista (visible, aunque sea minimizada).
+        // The invariant: without a tray in the system, the window is always in view (visible, even
+        // if minimized).
         prop_assert!(
             bandeja || ui.window().is_visible(),
             "sin bandeja la ventana quedó oculta tras {op:?}"
@@ -216,7 +209,7 @@ fn cierre_a_la_bandeja(
     Ok(())
 }
 
-/// Secuencias largas al azar.
+/// Long random sequences.
 fn cierre_a_la_bandeja_al_azar() {
     comprobar(
         48,
@@ -229,7 +222,7 @@ fn cierre_a_la_bandeja_al_azar() {
     );
 }
 
-/// Todas las secuencias de hasta `largo` operaciones de `alfabeto`.
+/// All sequences of up to `largo` operations from `alfabeto`.
 fn secuencias(alfabeto: &[Op], largo: usize) -> Vec<Vec<Op>> {
     let mut todas: Vec<Vec<Op>> = vec![vec![]];
     let mut ultimas = todas.clone();
@@ -250,11 +243,11 @@ fn secuencias(alfabeto: &[Op], largo: usize) -> Vec<Vec<Op>> {
     todas
 }
 
-/// Y, sin azar, todas las secuencias de hasta 3 operaciones, con y sin
-/// bandeja en el sistema: con «preguntar» (la única donde sale el diálogo;
-/// sin minimizar, que no lo toca y ya sale en las otras) y con «bandeja». El azar no daba con
-/// «cierre y elegir dejar en segundo plano» cuando esa vía ocultaba sin pasar
-/// por `to_background`.
+/// And, without randomness, all sequences of up to 3 operations, with and without a tray in
+/// the system: with "ask" (the only one where the dialog appears; without minimize, which
+/// does not touch it and already appears in the others) and with "tray". Randomness did not
+/// find "close and choose to leave in the background" when that path hid the window without
+/// going through `to_background`.
 fn cierre_a_la_bandeja_exhaustivo() {
     let con_dialogo = [
         Op::CierreDelSistema,
@@ -264,7 +257,7 @@ fn cierre_a_la_bandeja_exhaustivo() {
         Op::CancelarDialogo,
         Op::Reabrir,
     ];
-    // Sin diálogo, elegir y cancelar no hacen nada: se omiten.
+    // Without a dialog, choosing and cancelling do nothing: they are skipped.
     let sin_dialogo = [
         Op::CierreDelSistema,
         Op::BotonCerrar,
@@ -287,19 +280,19 @@ fn cierre_a_la_bandeja_exhaustivo() {
 
 // ---- Eventos de winit -> fondo ------------------------------------------
 
-/// Un evento de winit que llega a la ventana y lo que `has_focus` contesta
-/// cuando se le pregunta (en macOS, solo con `Focused`).
+/// A winit event that reaches the window and what `has_focus` answers when asked (on macOS,
+/// only with `Focused`).
 #[derive(Clone, Copy, Debug)]
 enum Winit {
     Focused(bool, Option<bool>),
     Occluded(bool),
-    /// Otro evento cualquiera: no toca el fondo.
+    /// Any other event: it does not touch the background.
     Otro,
 }
 
 fn eventos_winit() -> impl Strategy<Value = Winit> {
     prop_oneof![
-        // `has_focus` que miente, que acierta o que no contesta.
+        // `has_focus` that lies, that is right or that does not answer.
         (any::<bool>(), proptest::option::of(any::<bool>()))
             .prop_map(|(f, hf)| Winit::Focused(f, hf)),
         any::<bool>().prop_map(Winit::Occluded),
@@ -307,10 +300,9 @@ fn eventos_winit() -> impl Strategy<Value = Winit> {
     ]
 }
 
-/// Si el fondo está parado tras cada paso de `secuencia`, mandando cada
-/// evento por `apply_window_event` (`por_winit`) o llamando a mano a
-/// `set_focused` y `set_occluded` con lo que debe llegar a ellos. Parte de
-/// una ventana con foco y a la vista.
+/// Whether the background is stopped after each step of `secuencia`, sending each event
+/// through `apply_window_event` (`por_winit`) or calling `set_focused` and `set_occluded`
+/// by hand with what should reach them. It starts from a window with focus and in view.
 fn pausas(
     ui: &MainWindow,
     ctl: &Controller,
@@ -329,11 +321,11 @@ fn pausas(
                     consultas.set(consultas.get() + 1);
                     hf
                 });
-                // `has_focus` solo se pregunta en macOS.
+                // `has_focus` is only asked on macOS.
                 prop_assert_eq!(consultas.get(), macos as i32, "{:?}", ev);
             }
             (Winit::Focused(f, hf), false) => {
-                // En macOS manda la ventana; si no contesta, el evento.
+                // On macOS the window decides; if it does not answer, the event.
                 ctl.appearance
                     .set_focused(if macos { hf.unwrap_or(f) } else { f });
             }
@@ -359,9 +351,9 @@ fn pausas(
     Ok(pausas)
 }
 
-/// Para cualquier secuencia de `Focused` y `Occluded` (y otros eventos), el
-/// fondo queda como con las llamadas directas; con un `has_focus` que
-/// contradice el evento manda `has_focus` solo en macOS.
+/// For any sequence of `Focused` and `Occluded` (and other events), the background ends up
+/// as with direct calls; with a `has_focus` that contradicts the event, `has_focus` decides
+/// only on macOS.
 fn winit_igual_que_directo(
     ui: &MainWindow,
     ctl: &Controller,
@@ -373,10 +365,10 @@ fn winit_igual_que_directo(
     Ok(())
 }
 
-/// Al azar y, sin azar, todas las secuencias de hasta 3 eventos con
-/// `has_focus` sin contradecir o sin contestar, más los casos en que
-/// `has_focus` contradice al evento (el azar los aísla mal, y quitar una de
-/// las dos ramas pasaba con pocos casos).
+/// Randomly and, without randomness, all sequences of up to 3 events with `has_focus` not
+/// contradicting or not answering, plus the cases where `has_focus` contradicts the event
+/// (randomness isolates them badly, and removing one of the two branches passed with few
+/// cases).
 fn eventos_de_winit_paran_el_fondo() {
     let (ui, ctl) = ventana_con_fondo(Style::Graphite, true);
     comprobar(
@@ -411,7 +403,7 @@ fn eventos_de_winit_paran_el_fondo() {
             panic!("{s:?}: {e}");
         }
     }
-    // Lo que se ve: en macOS manda `has_focus`; en el resto, el evento.
+    // What is seen: on macOS `has_focus` decides; on the rest, the event.
     let mentira = [Winit::Focused(false, Some(true))];
     let p = pausas(&ui, &ctl, &mentira, true).unwrap();
     assert_eq!(
@@ -426,7 +418,7 @@ fn eventos_de_winit_paran_el_fondo() {
         [cfg!(target_os = "macos")],
         "Focused(true) con has_focus(false)"
     );
-    // Y las causas se ven por separado en el estado del fondo.
+    // And the causes are seen separately in the background's state.
     let p = pausas(&ui, &ctl, &[Winit::Occluded(true)], true).unwrap();
     assert_eq!(p, [true], "Occluded(true) no paró el fondo");
     ui.hide().unwrap();
@@ -434,10 +426,10 @@ fn eventos_de_winit_paran_el_fondo() {
 
 // ---- Fondo animado -------------------------------------------------------
 
-/// Lo que le pasa a la ventana: tiempo y avisos del sistema.
+/// What happens to the window: time and system notices.
 #[derive(Clone, Copy, Debug)]
 enum Ev {
-    /// Tiempo en marcha: tantos periodos del temporizador del fondo.
+    /// Time running: that many periods of the background timer.
     Avanzar(u8),
     Foco(bool),
     /// Oculta en la bandeja o de vuelta.
@@ -455,8 +447,8 @@ fn eventos() -> impl Strategy<Value = Ev> {
     ]
 }
 
-/// Ventana de 1280 × 800 en Instancias con el estilo dado. `animate` =
-/// fondo con reloj (si no, quieto donde se le diga).
+/// 1280 × 800 window in Instancias with the given style. `animate` = background with a
+/// clock (otherwise, still where it is told).
 fn ventana_con_fondo(style: Style, animate: bool) -> (MainWindow, std::rc::Rc<Controller>) {
     let ui = MainWindow::new().unwrap();
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
@@ -473,8 +465,8 @@ fn ventana_con_fondo(style: Style, animate: bool) -> (MainWindow, std::rc::Rc<Co
     (ui, ctl)
 }
 
-/// Avanza el reloj simulado `pasos` veces `step` ms (los temporizadores
-/// repetidos saltan como mucho una vez por paso).
+/// Advances the simulated clock `pasos` times `step` ms (repeating timers jump at most once
+/// per step).
 fn avanzar(pasos: u64, step: u64) {
     i_slint_backend_testing::testing_backend::mock_elapsed_time(0);
     for _ in 0..pasos {
@@ -482,14 +474,14 @@ fn avanzar(pasos: u64, step: u64) {
     }
 }
 
-/// Lo que avanza el reloj simulado de una vez dentro de `avanzar_fino`: poco
-/// para que un temporizador que dispare más a menudo se note.
+/// How much the simulated clock advances at once inside `avanzar_fino`: little, so that a
+/// timer that fires more often shows.
 const PASO_FINO_MS: u64 = 2;
 
-/// Avanza el reloj simulado `ms` en pasos finos de `PASO_FINO_MS`. Un
-/// temporizador repetido salta como mucho una vez por paso: con pasos gruesos
-/// (el periodo entero) uno más rápido que el debido pasaría por bueno. Así
-/// pasa el tiempo real que dice `ms`, tenga el fondo el periodo que tenga.
+/// Advances the simulated clock `ms` in fine steps of `PASO_FINO_MS`. A repeating timer
+/// jumps at most once per step: with coarse steps (the whole period) one faster than it
+/// should be would pass as good. This way the real time that `ms` says passes, whatever
+/// period the background has.
 fn avanzar_fino(ms: u64) {
     for _ in 0..ms / PASO_FINO_MS {
         i_slint_backend_testing::testing_backend::mock_elapsed_time(PASO_FINO_MS);
@@ -504,7 +496,7 @@ fn captura(ui: &MainWindow) -> Vec<u8> {
         .to_vec()
 }
 
-/// El fondo quieto en el instante `ms` de su propio reloj.
+/// The background still at instant `ms` of its own clock.
 fn fondo_quieto_en(style: Style, ms: u64) -> Vec<u8> {
     let (ui, ctl) = ventana_con_fondo(style, false);
     if style == Style::Sebaspi {
@@ -518,7 +510,7 @@ fn fondo_quieto_en(style: Style, ms: u64) -> Vec<u8> {
     s
 }
 
-/// Paso del reloj del fondo (un tic de su temporizador) según el estilo.
+/// Step of the background clock (one tick of its timer) according to the style.
 fn paso_de(style: Style) -> u64 {
     if style == Style::Sebaspi {
         1000 / backdrop::SPHERE_FPS as u64
@@ -527,18 +519,17 @@ fn paso_de(style: Style) -> u64 {
     }
 }
 
-/// Una secuencia de tiempo, foco, ocultar y tapar: el fondo no pide
-/// fotogramas a cada vsync, se queda quieto mientras la ventana está oculta,
-/// sin foco o tapada, y al final va justo por donde lo dejaría la escena
-/// quieta tras el tiempo que estuvo en marcha. Reglas de pausa: sin foco solo
-/// vale hasta que la ventana vuelve de la bandeja.
+/// A sequence of time, focus, hide and cover: the background does not request frames at
+/// every vsync, it stays still while the window is hidden, unfocused or covered, and at the
+/// end it is exactly where the still scene would leave it after the time it was running.
+/// Pause rules: without focus it only counts until the window comes back from the tray.
 fn fondo_quieto(style: Style, secuencia: &[Ev]) -> Result<(), TestCaseError> {
     let paso = paso_de(style);
     avanzar(5, 250);
-    // SAFETY: un solo hilo de test.
+    // SAFETY: a single test thread.
     unsafe { std::env::set_var("SHARD_TRAY", "1") };
     let (ui, ctl) = ventana_con_fondo(style, true);
-    // El mismo cableado que `main`: ocultar en la bandeja avisa al fondo.
+    // The same wiring as `main`: hiding to the tray notifies the background.
     let shell = Shell::new(&ui, CloseBehavior::Ask, None);
     shell.pause_background(&ctl.appearance);
     let (mut oculta, mut sin_foco, mut tapada) = (false, false, false);
@@ -554,8 +545,8 @@ fn fondo_quieto(style: Style, secuencia: &[Ev]) -> Result<(), TestCaseError> {
                     shell.to_background();
                     prop_assert!(!ui.window().is_visible(), "no se ocultó en la bandeja");
                 } else {
-                    // La vuelta la hace el icono de la bandeja (`show` y el
-                    // aviso `shown(true)`), que desde aquí no se puede pulsar.
+                    // The return is done by the tray icon (`show` and the notice `shown(true)`),
+                    // which cannot be clicked from here.
                     ui.show().unwrap();
                     ctl.appearance.set_hidden(false);
                 }
@@ -598,7 +589,7 @@ fn fondo_quieto(style: Style, secuencia: &[Ev]) -> Result<(), TestCaseError> {
     Ok(())
 }
 
-/// Secuencias al azar (pocas: cada caso tarda cerca de un segundo en debug).
+/// Random sequences (few: each case takes about a second in debug).
 fn fondo_quieto_al_azar(style: Style, casos: u32) {
     comprobar(
         casos,
@@ -607,10 +598,10 @@ fn fondo_quieto_al_azar(style: Style, casos: u32) {
     );
 }
 
-/// Cada causa de pausa por separado y la vuelta de la bandeja, sin azar: el
-/// azar casi nunca aísla una causa, y quitar una de las tres (o la limpieza
-/// del foco al volver) pasaba con pocos casos. Tras cada pausa la ventana
-/// vuelve y el fondo tiene que seguir moviéndose.
+/// Each pause cause separately and the return from the tray, without randomness: randomness
+/// almost never isolates one cause, and removing one of the three (or the focus cleanup on
+/// return) passed with few cases. After each pause the window comes back and the background
+/// has to keep moving.
 fn fondo_quieto_por_causas(style: Style) {
     use Ev::*;
     let casos: [(&str, &[Ev]); 5] = [

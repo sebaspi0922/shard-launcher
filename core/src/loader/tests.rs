@@ -1,6 +1,6 @@
-//! Invariante: toda instancia guardada tiene un loader compatible con su versión
-//! de Minecraft. Se prueba por fuera (`create_instance` y `update_instance`, como
-//! los usan la CLI, MCP y la UI) con secuencias de cambios generadas.
+//! Invariant: every saved instance has a loader compatible with its Minecraft
+//! version. It is tested from the outside (`create_instance` and `update_instance`,
+//! as the CLI, MCP and UI use them) with generated sequences of changes.
 
 use std::sync::Arc;
 
@@ -12,8 +12,9 @@ use crate::proptest_util::config;
 use crate::secrets::MemoryStore;
 use crate::{Error, Options};
 
-/// Prefijo que NeoForge da a las compilaciones de `mc` (`1.21.1` → `21.1.`,
-/// `26.2` → `26.2.0.`, `1.20.1` → `47.`). Escrito aparte de `neoforge_prefix` a propósito.
+/// Prefix that NeoForge gives to the builds of `mc` (`1.21.1` → `21.1.`,
+/// `26.2` → `26.2.0.`, `1.20.1` → `47.`). Written separately from `neoforge_prefix`
+/// on purpose.
 fn prefijo(mc: &str) -> String {
     if mc == "1.20.1" {
         return "47.".into();
@@ -27,7 +28,7 @@ fn prefijo(mc: &str) -> String {
     }
 }
 
-/// Lo que debe cumplir toda instancia guardada (la parte que no necesita red).
+/// What every saved instance must satisfy (the part that needs no network).
 fn coherente(g: &GameVersion) -> Result<(), String> {
     match g.loader {
         LoaderKind::Vanilla if g.loader_version.is_some() => {
@@ -39,11 +40,12 @@ fn coherente(g: &GameVersion) -> Result<(), String> {
             }
             _ => Ok(()),
         },
-        // Sin build instalada una instancia Horizon no puede existir. Aquí no hay builds, así
-        // que la propiedad nunca guarda una Horizon: esa combinación (build + cambios de mc y
-        // loader) la cubre `horizon::tests::instancia_horizon_siempre_con_la_mc_de_su_build`.
+        // Without an installed build a Horizon instance cannot exist. There are no builds
+        // here, so the property never saves a Horizon: that combination (build + changes of
+        // mc and loader) is covered by
+        // `horizon::tests::instancia_horizon_siempre_con_la_mc_de_su_build`.
         LoaderKind::Horizon => Err("horizon sin build".into()),
-        // Con la lista de Forge en caché, solo se guardan versiones de su mc.
+        // With the Forge list in the cache, only versions of its mc are saved.
         LoaderKind::Forge => match (
             &g.loader_version,
             FORGE.iter().any(|f| f.starts_with(&format!("{}-", g.mc))),
@@ -57,7 +59,7 @@ fn coherente(g: &GameVersion) -> Result<(), String> {
     }
 }
 
-/// Lo que hay en la caché de Forge (`<mc>-<versión>`): para las mc de aquí se comprueba.
+/// What is in the Forge cache (`<mc>-<version>`): it is checked for the mc values here.
 const FORGE: &[&str] = &[
     "1.20.1-47.1.0",
     "1.20.1-47.4.10",
@@ -100,8 +102,9 @@ fn loader() -> impl Strategy<Value = LoaderKind> {
     ])
 }
 
-/// Pares de Minecraft cuyos prefijos de NeoForge se parecen (`21.1.` frente a `21.10.`): ahí
-/// es donde se equivoca una comparación floja, y una cadena aleatoria casi nunca los junta.
+/// Pairs of Minecraft whose NeoForge prefixes look alike (`21.1.` versus `21.10.`):
+/// that is where a loose comparison goes wrong, and a random string almost never
+/// puts them together.
 const PARECIDAS: &[(&str, &str)] = &[
     ("1.21.1", "1.21.10"),
     ("1.21.10", "1.21.1"),
@@ -116,14 +119,14 @@ fn game() -> impl Strategy<Value = GameVersion> {
             loader,
             loader_version,
         });
-    // NeoForge con la compilación de una Minecraft de prefijo parecido.
+    // NeoForge with the build of a Minecraft with a similar prefix.
     let parecida =
         (proptest::sample::select(PARECIDAS), 0u16..300).prop_map(|((a, b), n)| GameVersion {
             mc: a.into(),
             loader: LoaderKind::NeoForge,
             loader_version: Some(format!("{}{n}", prefijo(b))),
         });
-    // Forge con una versión de la lista en caché, de su mc o de otra.
+    // Forge with a version from the cached list, of its mc or of another.
     let forja = (
         proptest::sample::select(FORGE),
         proptest::sample::select(FORGE),
@@ -136,9 +139,10 @@ fn game() -> impl Strategy<Value = GameVersion> {
     prop_oneof![3 => libre, 1 => parecida, 1 => forja]
 }
 
-/// Los cambios que hacen la CLI (`shard instance set mc|loader|loader-version`) y la UI
-/// (cambiar el juego entero) sobre la instancia. Se aplican tal cual, sin reiniciar nada:
-/// el núcleo solo valida, y lo que no encaja se rechaza.
+/// The changes that the CLI (`shard instance set mc|loader|loader-version`) and the
+/// UI (changing the whole game) make on the instance. They are applied as they are,
+/// without resetting anything: the core only validates, and what does not fit is
+/// rejected.
 #[derive(Debug, Clone)]
 enum Cambio {
     Mc(String),
@@ -187,8 +191,8 @@ fn runtime() -> tokio::runtime::Runtime {
 proptest! {
     #![proptest_config(config(48))]
 
-    /// Crear y luego cambiar mc, loader y versión en cualquier orden: lo guardado
-    /// siempre es coherente; si el cambio se rechaza, la instancia queda como estaba.
+    /// Create and then change mc, loader and version in any order: what is saved is
+    /// always consistent; if the change is rejected, the instance stays as it was.
     #[test]
     fn lo_guardado_siempre_es_coherente(
         inicial in game(),
@@ -236,8 +240,9 @@ fn neoforge(mc: &str, v: &str) -> GameVersion {
 
 #[tokio::test]
 async fn cambiar_mc_sin_cambiar_la_version_del_loader_se_rechaza() {
-    // El núcleo no suelta la versión por su cuenta: dejarla igual es elegirla, y una
-    // NeoForge 21.1.77 no es de 1.21.4. Vale con `mc` solo o con el juego entero.
+    // The core does not drop the version on its own: leaving it the same is choosing it,
+    // and a NeoForge 21.1.77 is not for 1.21.4. This holds with `mc` alone or with the
+    // whole game.
     let dir = tempfile::tempdir().unwrap();
     let core = abrir(dir.path()).await;
     let i = core
@@ -256,7 +261,7 @@ async fn cambiar_mc_sin_cambiar_la_version_del_loader_se_rechaza() {
         .unwrap_err();
     assert_eq!(err.kind(), "invalid_input");
     assert_eq!(core.get_instance(&i.id).await.unwrap().game, i.game);
-    // Quien cambia la mc y elige la versión (o «la más reciente», `None`) la guarda.
+    // Whoever changes the mc and chooses the version (or "the latest", `None`) saves it.
     let g = GameVersion {
         mc: "1.21.4".into(),
         loader: LoaderKind::NeoForge,
@@ -299,8 +304,8 @@ async fn crear_con_version_de_otro_minecraft_se_rechaza() {
 
 #[tokio::test]
 async fn editar_otra_cosa_no_depende_del_estado_del_juego() {
-    // Una instancia ya incoherente (guardada por una versión anterior) sigue
-    // pudiendo jugarse y editarse: solo se valida lo que cambia en el juego.
+    // An instance that is already inconsistent (saved by an earlier version) can still
+    // be played and edited: only what changes in the game is validated.
     let dir = tempfile::tempdir().unwrap();
     let core = abrir(dir.path()).await;
     let i = core
@@ -329,8 +334,9 @@ fn juego(mc: &str, loader: LoaderKind, v: &str) -> GameVersion {
 
 #[tokio::test]
 async fn cambiar_de_loader_respeta_la_version_que_se_pide() {
-    // Fabric y Quilt han publicado ambos 0.16.x: elegir la misma versión a mano al pasar
-    // de uno a otro es una elección, y el núcleo la guarda tal cual (no la pone en `None`).
+    // Fabric and Quilt have both published 0.16.x: choosing the same version by hand
+    // when switching from one to the other is a choice, and the core saves it as it is
+    // (it does not set it to `None`).
     let dir = tempfile::tempdir().unwrap();
     let core = abrir(dir.path()).await;
     let i = core
@@ -346,7 +352,7 @@ async fn cambiar_de_loader_respeta_la_version_que_se_pide() {
         .unwrap();
     assert_eq!(i.game, g);
     assert_eq!(core.get_instance(&i.id).await.unwrap().game, g);
-    // Vanilla no tiene versión de loader: dejar la de Quilt se rechaza.
+    // Vanilla has no loader version: leaving the Quilt one is rejected.
     let err = aplicar(&core, &i.id, Cambio::Loader(LoaderKind::Vanilla))
         .await
         .unwrap_err();
@@ -383,8 +389,8 @@ fn el_prefijo_de_neoforge_no_confunde_un_minor_de_dos_cifras() {
 
 #[test]
 fn neoforge_con_un_snapshot_no_se_rechaza() {
-    // Sin prefijo contra el que comparar (snapshots, pre-releases) se deja pasar: es lo
-    // que pasaba antes y un pack así puede seguir creándose.
+    // Without a prefix to compare against (snapshots, pre-releases) it is let through:
+    // that is what happened before and such a pack can still be created.
     for mc in ["24w14a", "1.21.5-pre1", "25w01a"] {
         assert!(
             super::check_game(&neoforge(mc, "21.5.0-beta")).is_ok(),
@@ -402,8 +408,9 @@ fn el_mensaje_de_neoforge_nombra_el_prefijo_esperado() {
 
 #[tokio::test]
 async fn un_perfil_que_hereda_de_otra_mc_da_aviso_al_lanzar() {
-    // Instancia guardada antes de la validación: {1.21.4, Fabric 0.16.1} con un perfil que
-    // hereda de 1.21.1. Se lanza igual, pero se avisa de que la mc no es la que dice.
+    // Instance saved before validation: {1.21.4, Fabric 0.16.1} with a profile that
+    // inherits from 1.21.1. It launches anyway, but a warning says the mc is not the
+    // one it claims.
     let dir = tempfile::tempdir().unwrap();
     let core = abrir(dir.path()).await;
     let game = juego("1.21.4", LoaderKind::Fabric, "0.16.1");
@@ -420,7 +427,7 @@ async fn un_perfil_que_hereda_de_otra_mc_da_aviso_al_lanzar() {
         aviso.contains("1.21.4") && aviso.contains("1.21.1"),
         "{aviso}"
     );
-    // Coherente: sin aviso.
+    // Consistent: no warning.
     guardar("1.21.4").await.unwrap();
     assert_eq!(core.aviso_de_herencia(&game, id).await, None);
     // Vanilla y Custom no heredan de un loader.
@@ -444,7 +451,8 @@ async fn forge_se_comprueba_contra_la_lista_en_cache() {
         name: "pack".into(),
         game: forge(mc, v),
     };
-    // Sin lista (nunca se abrió el selector de versiones) no hay con qué comparar: pasa.
+    // Without a list (the version picker was never opened) there is nothing to compare
+    // against: it passes.
     let sin_lista = core
         .create_instance(nueva("1.21.4", "47.1.0"))
         .await
@@ -452,7 +460,8 @@ async fn forge_se_comprueba_contra_la_lista_en_cache() {
     core.delete_instance(&sin_lista.id).await.unwrap();
 
     super::forge::sembrar_cache(&core, &["1.20.1-47.1.0", "1.20.1-47.4.10", "1.21.4-54.0.0"]).await;
-    // `{1.21.4, Forge, 47.1.0}` es de 1.20.1: falla al lanzar (404), así que no se guarda.
+    // `{1.21.4, Forge, 47.1.0}` is for 1.20.1: it fails when launching (404), so it is
+    // not saved.
     let err = core
         .create_instance(nueva("1.21.4", "47.1.0"))
         .await
@@ -465,7 +474,8 @@ async fn forge_se_comprueba_contra_la_lista_en_cache() {
         .create_instance(nueva("1.21.4", "54.0.0"))
         .await
         .unwrap();
-    // Cambiar solo la mc dejando la versión de Forge de la otra tampoco se guarda.
+    // Changing only the mc while leaving the Forge version of the other one is not
+    // saved either.
     let err = aplicar(&core, &i.id, Cambio::Mc("1.20.1".into()))
         .await
         .unwrap_err();
@@ -474,7 +484,7 @@ async fn forge_se_comprueba_contra_la_lista_en_cache() {
         core.get_instance(&i.id).await.unwrap().game,
         forge("1.21.4", "54.0.0")
     );
-    // Con una de su mc, o sin versión (la más reciente), sí.
+    // With one from its mc, or without a version (the latest), it is.
     let g = forge("1.20.1", "47.4.10");
     assert_eq!(
         aplicar(&core, &i.id, Cambio::Juego(g.clone()))
@@ -494,7 +504,7 @@ async fn forge_se_comprueba_contra_la_lista_en_cache() {
             .game,
         g
     );
-    // Una mc de la que la lista no sabe nada (1.7.10 no está) no se rechaza.
+    // An mc that the list knows nothing about (1.7.10 is not there) is not rejected.
     let g = forge("1.7.10", "10.13.4.1614");
     assert_eq!(
         aplicar(&core, &i.id, Cambio::Juego(g.clone()))
@@ -507,8 +517,8 @@ async fn forge_se_comprueba_contra_la_lista_en_cache() {
 
 #[tokio::test]
 async fn forge_con_una_instancia_ya_guardada_incoherente_sigue_editable() {
-    // Solo se valida si el juego cambia: {1.21.4, Forge 47.1.0} guardada antes de la
-    // validación se puede seguir renombrando.
+    // It is only validated if the game changes: a `{1.21.4, Forge 47.1.0}` saved before
+    // validation can still be renamed.
     let dir = tempfile::tempdir().unwrap();
     let core = abrir(dir.path()).await;
     let i = core
@@ -527,7 +537,7 @@ async fn forge_con_una_instancia_ya_guardada_incoherente_sigue_editable() {
     assert_eq!(i.game, forge("1.21.4", "47.1.0"));
 }
 
-/// Un Core con red (el servidor es un `MockServer` local, ver `maven_de_prueba`).
+/// A Core with a network (the server is a local `MockServer`, see `maven_de_prueba`).
 async fn abrir_con_red(dir: &std::path::Path) -> Core {
     Core::open(Options {
         data_dir: Some(dir.to_path_buf()),
@@ -569,22 +579,23 @@ async fn un_forge_recien_publicado_no_se_rechaza_con_la_cache_reciente() {
         game: forge("1.21.4", v),
     };
 
-    // La caché (reciente) aún no conoce la 54.0.5, pero la red sí: se crea.
+    // The (recent) cache does not know 54.0.5 yet, but the network does: it is created.
     super::forge::sembrar_cache(&core, &["1.21.4-54.0.0"]).await;
     let i = core.create_instance(nueva("54.0.5")).await.unwrap();
     assert_eq!(i.game, forge("1.21.4", "54.0.5"));
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
 
-    // Una versión que tampoco está en la lista de la red se sigue rechazando.
+    // A version that is not in the network list either is still rejected.
     let err = core.create_instance(nueva("99.9.9")).await.unwrap_err();
     assert_eq!(err.kind(), "invalid_input");
     assert_eq!(server.received_requests().await.unwrap().len(), 2);
 
-    // Una versión de la lista no pide nada.
+    // A version from the list requests nothing.
     core.create_instance(nueva("54.0.0")).await.unwrap();
     assert_eq!(server.received_requests().await.unwrap().len(), 2);
 
-    // Si la red no da la lista (aquí, 404), no hay con qué comparar y no se rechaza.
+    // If the network does not give the list (here, 404), there is nothing to compare
+    // against and it is not rejected.
     let roto = MockServer::start().await;
     super::forge::maven_de_prueba(&roto.uri());
     let dir2 = tempfile::tempdir().unwrap();
@@ -615,18 +626,18 @@ async fn sin_lista_en_cache_y_con_red_se_pide_antes_de_crear() {
         game: forge("1.21.4", v),
     };
 
-    // Sin copia en caché: `{1.21.4, Forge 47.1.0}` es de 1.20.1 y se rechaza al crear.
+    // Without a cached copy: `{1.21.4, Forge 47.1.0}` is for 1.20.1 and is rejected on creation.
     let err = core.create_instance(nueva("47.1.0")).await.unwrap_err();
     assert_eq!(err.kind(), "invalid_input");
     assert!(err.to_string().contains("47.1.0"), "{err}");
     assert!(core.list_instances().await.unwrap().is_empty());
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
 
-    // La lista quedó en caché: una versión válida se crea sin pedir otra vez.
+    // The list stayed in the cache: a valid version is created without requesting again.
     core.create_instance(nueva("54.0.0")).await.unwrap();
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
 
-    // Cambiar de loader a Forge con una versión de otra mc tampoco se guarda.
+    // Switching loader to Forge with a version of another mc is not saved either.
     let vanilla = core
         .create_instance(NewInstance {
             name: "otra".into(),
@@ -648,7 +659,8 @@ async fn sin_lista_en_cache_y_con_red_se_pide_antes_de_crear() {
 async fn sin_lista_en_cache_y_sin_datos_de_la_red_se_crea_como_antes() {
     use wiremock::MockServer;
 
-    // Con red pero sin lista (el servidor da 404) no hay con qué comparar: no se rechaza.
+    // With a network but without a list (the server gives 404) there is nothing to
+    // compare against: it is not rejected.
     let roto = MockServer::start().await;
     super::forge::maven_de_prueba(&roto.uri());
     let dir = tempfile::tempdir().unwrap();
@@ -661,7 +673,8 @@ async fn sin_lista_en_cache_y_sin_datos_de_la_red_se_crea_como_antes() {
     .unwrap();
 }
 
-/// Perfiles de Fabric y Quilt con un `id` ajeno: nunca pisan otra versión instalada.
+/// Fabric and Quilt profiles with a foreign `id`: they never overwrite another
+/// installed version.
 mod perfil_con_otro_id {
     use super::*;
     use proptest::test_runner::TestCaseError;
@@ -678,8 +691,8 @@ mod perfil_con_otro_id {
         prop_oneof![Just(Flavor::Fabric), Just(Flavor::Quilt)]
     }
 
-    /// Ids que un servidor hostil o roto podría devolver: otra versión instalada
-    /// (vanilla, Forge, el perfil del otro loader u otra versión del mismo).
+    /// Ids that a hostile or broken server could return: another installed version
+    /// (vanilla, Forge, the other loader's profile or another version of the same one).
     fn id_ajeno() -> impl Strategy<Value = String> {
         prop_oneof![
             Just("1.21.1".to_owned()),
@@ -732,7 +745,8 @@ mod perfil_con_otro_id {
     proptest! {
         #![proptest_config(config(32))]
 
-        /// Si el JSON trae otro id que el pedido, se rechaza y la otra versión queda intacta.
+        /// If the JSON carries a different id than the requested one, it is rejected and the
+        /// other version stays intact.
         #[test]
         fn un_id_ajeno_no_pisa_otra_version(flavor in flavor(), otro in id_ajeno()) {
             runtime().block_on(probar(flavor, otro))?;
@@ -767,8 +781,8 @@ mod perfil_con_otro_id {
     }
 }
 
-/// I25: una instancia con «la más reciente» queda fijada en la versión del loader que
-/// resuelve su primer lanzamiento; una estable nueva solo le llega con `update_loader`.
+/// I25: an instance with "the latest" is pinned to the loader version that its first
+/// launch resolves; a new stable only reaches it with `update_loader`.
 mod loader_fijo {
     use super::*;
     use wiremock::matchers::{method, path};
@@ -806,14 +820,14 @@ mod loader_fijo {
         }
     }
 
-    /// Sale una estable nueva: la lista en caché caduca (como pasada media hora).
+    /// A new stable comes out: the cached list expires (as if half an hour had passed).
     async fn sale_una_estable_nueva(core: &Core, server: &MockServer, flavor: Flavor) {
         let _ = std::fs::remove_dir_all(core.paths().http_cache_dir());
         manifiesto_de_mojang(core).await;
         manifiesto(server, flavor, &["0.17.0", "0.16.10"]).await;
     }
 
-    /// Manifiesto de Mojang en la caché, con `MC` sin SHA-1: vale el JSON local.
+    /// Mojang manifest in the cache, with `MC` without a SHA-1: the local JSON is valid.
     async fn manifiesto_de_mojang(core: &Core) {
         let body = serde_json::json!({
             "latest": {"release": MC, "snapshot": MC},
@@ -824,8 +838,8 @@ mod loader_fijo {
             .await;
     }
 
-    /// Lo necesario para lanzar sin red: `MC` vanilla falsa ya instalada (jar e índice de
-    /// assets vacío) y una cuenta offline.
+    /// What is needed to launch without a network: a fake vanilla `MC` already installed
+    /// (jar and empty assets index) and an offline account.
     async fn vanilla_falsa(core: &Core) {
         let escribir = |ruta: std::path::PathBuf, datos: &[u8]| {
             std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
@@ -857,7 +871,7 @@ mod loader_fijo {
         core.add_offline_account("Steve").await.unwrap();
     }
 
-    /// Instancia nueva con un Java de mentira (no se ejecuta).
+    /// New instance with a fake Java (it is not run).
     async fn crear(core: &Core, nombre: &str, game: GameVersion) -> String {
         let i = core
             .create_instance(NewInstance {
@@ -872,7 +886,7 @@ mod loader_fijo {
         i.id
     }
 
-    /// Prepara el lanzamiento de verdad (`prepare_launch`): el id de versión que se lanzaría.
+    /// Prepares the launch for real (`prepare_launch`): the version id that would be launched.
     async fn lanzar(core: &Core, id: &str) -> String {
         let (_, cmd) = core
             .prepare_launch(id, &LaunchOptions::default())
@@ -927,7 +941,7 @@ mod loader_fijo {
                 "{flavor:?}: la estable nueva no llega sola"
             );
 
-            // «Actualizar loader» la pasa a la nueva, con backup antes.
+            // «Actualizar loader» (Update loader) moves it to the new one, with a backup first.
             let prueba = core.update_loader(&i.id, true, None).await.unwrap();
             assert!(prueba.updated && prueba.backup.is_none());
             assert_eq!(
@@ -949,7 +963,7 @@ mod loader_fijo {
             assert_eq!(guardada(&core, &i.id).await.as_deref(), Some("0.17.0"));
             assert_eq!(lanzar(&core, &i.id).await, flavor.version_id(MC, "0.17.0"));
 
-            // Ya en la última: no cambia ni hace otro backup.
+            // Already on the latest: it neither changes nor makes another backup.
             let u = core.update_loader(&i.id, false, None).await.unwrap();
             assert!(!u.updated && u.backup.is_none());
             assert_eq!(core.list_backups(&i.id).await.unwrap().len(), 1);
@@ -961,7 +975,7 @@ mod loader_fijo {
         let server = MockServer::start().await;
         base_de_prueba(&format!("{}/v2", server.uri()));
         manifiesto(&server, Flavor::Fabric, &["0.16.10", "0.16.9"]).await;
-        // `0.17.0-beta.1` es más nueva que la estable (la lista va de la más nueva a la más vieja).
+        // `0.17.0-beta.1` is newer than the stable (the list goes from newest to oldest).
         Mock::given(method("GET"))
             .and(path(format!("/v2/versions/loader/{MC}")))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
@@ -1016,7 +1030,7 @@ mod loader_fijo {
         vanilla_falsa(&core).await;
         let id = crear(&core, "Vieja", juego(MC, LoaderKind::Fabric, "0.16.10")).await;
         let i = core.get_instance(&id).await.unwrap();
-        // Como la escribió una Shard anterior: `game` sin `loader_version`.
+        // As an earlier Shard wrote it: `game` without `loader_version`.
         let json = core.instance_dir(&i.id).unwrap().join("instance.json");
         let mut v: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();

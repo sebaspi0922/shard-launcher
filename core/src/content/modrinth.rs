@@ -1,5 +1,5 @@
-//! Cliente de la API de Modrinth (<https://docs.modrinth.com>).
-//! La URL base es inyectable para poder probarlo contra un servidor simulado.
+//! Client for the Modrinth API (<https://docs.modrinth.com>).
+//! The base URL is injectable so it can be tested against a mock server.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -26,20 +26,21 @@ const TTL_SEARCH: Duration = Duration::from_secs(5 * 60);
 const TTL_PROJECT: Duration = Duration::from_secs(30 * 60);
 const TTL_VERSIONS: Duration = Duration::from_secs(2 * 60);
 const TTL_VERSION: Duration = Duration::from_secs(24 * 3600);
-/// Máximo de resultados por página que admite la API.
+/// Maximum number of results per page that the API accepts.
 const MAX_LIMIT: u32 = 100;
-/// Peticiones de lotes (proyectos y SHA-1) que el núcleo tiene a la vez contra
-/// una misma URL base: el tope por pestaña que pide Modrinth a quien pide en
-/// paralelo.
+/// Batch requests (projects and SHA-1) that the core has in flight at once against
+/// the same base URL: the per-tab limit that Modrinth asks of anyone requesting in
+/// parallel.
 pub(crate) const MAX_EN_PARALELO: usize = 4;
 
 #[derive(Debug, Clone)]
 pub struct Modrinth {
     http: Http,
     base: String,
-    /// Compartido con todos los clientes del mismo `Core` y la misma URL base
-    /// (ver `Core::turnos_modrinth`): la pestaña abre iconos y versiones nuevas
-    /// con `core.content()` distintos y entre los dos no pasan de `MAX_EN_PARALELO`.
+    /// Shared by all clients of the same `Core` and the same base URL
+    /// (see `Core::turnos_modrinth`): the tab opens icons and new versions with
+    /// different `core.content()` instances, and between the two they do not go over
+    /// `MAX_EN_PARALELO`.
     turnos: Arc<Semaphore>,
 }
 
@@ -56,7 +57,7 @@ impl Modrinth {
         &self.base
     }
 
-    /// `GET /search` con `facets` (tipo, versión de Minecraft y loader).
+    /// `GET /search` with `facets` (type, Minecraft version and loader).
     pub async fn search(&self, q: &ContentQuery) -> Result<Page<ProjectHit>> {
         let limit = if q.limit == 0 {
             20
@@ -105,9 +106,9 @@ impl Modrinth {
         Ok(raw.into_iter().map(RawProject::into_hit).collect())
     }
 
-    /// `GET /projects` de `ids` en trozos de `trozo`, todos a la vez (con el
-    /// tope de `MAX_EN_PARALELO`). Un resultado por trozo y en el orden de
-    /// `ids`: si uno falla, los demás siguen valiendo.
+    /// `GET /projects` for `ids` in chunks of `trozo`, all at once (with the limit of
+    /// `MAX_EN_PARALELO`). One result per chunk, in the order of `ids`: if one fails,
+    /// the others are still valid.
     pub async fn projects_en_trozos(
         &self,
         ids: &[String],
@@ -120,7 +121,7 @@ impl Modrinth {
         todas(pedidos).await
     }
 
-    /// `GET /project/{id}/version?loaders=[…]&game_versions=[…]` (la más nueva primero).
+    /// `GET /project/{id}/version?loaders=[…]&game_versions=[…]` (newest first).
     pub async fn project_versions(
         &self,
         project: &str,
@@ -146,7 +147,7 @@ impl Modrinth {
         Ok(raw.into_version())
     }
 
-    /// `POST /version_files`: versión de cada SHA-1 conocido por Modrinth.
+    /// `POST /version_files`: the version of each SHA-1 that Modrinth knows.
     pub async fn versions_by_hashes(
         &self,
         hashes: &[String],
@@ -161,7 +162,7 @@ impl Modrinth {
         Ok(into_versions(raw))
     }
 
-    /// `POST /version_files/update`: la versión más nueva compatible con cada SHA-1.
+    /// `POST /version_files/update`: the newest compatible version for each SHA-1.
     pub async fn latest_by_hashes(
         &self,
         hashes: &[String],
@@ -184,9 +185,9 @@ impl Modrinth {
     }
 }
 
-/// Espera a todas las peticiones a la vez y devuelve sus resultados en el
-/// orden en que vinieron. Sin tareas ni dependencias: se avanzan todas desde
-/// la misma tarea, lo que basta para peticiones de red.
+/// Waits for all the requests at once and returns their results in the order they
+/// came in. No tasks or dependencies: they are all advanced from the same task,
+/// which is enough for network requests.
 async fn todas<T>(mut pedidos: Vec<Pin<Box<dyn Future<Output = T> + Send + '_>>>) -> Vec<T> {
     let mut hechos: Vec<Option<T>> = pedidos.iter().map(|_| None).collect();
     std::future::poll_fn(|cx| {
@@ -215,7 +216,7 @@ fn into_versions(raw: HashMap<String, RawVersion>) -> HashMap<String, ContentVer
         .collect()
 }
 
-/// Filtros de la búsqueda: `[[A],[B]]` es A y B; los grupos internos son «o».
+/// Search filters: `[[A],[B]]` is A and B; the inner groups are "or".
 pub fn facets(q: &ContentQuery) -> String {
     let mut groups: Vec<Vec<String>> =
         vec![vec![format!("project_type:{}", q.kind.modrinth_type())]];
@@ -422,8 +423,8 @@ impl RawVersion {
     }
 }
 
-/// Lo que no puede salir de una versión de cualquier API: archivos y
-/// dependencias de las que traía y un archivo principal si hay alguno.
+/// What cannot be missing from a version of any API: the files and dependencies it
+/// carried, and a primary file if there is one.
 #[cfg(any(test, fuzzing))]
 pub(crate) fn comprobar_version(v: &ContentVersion, archivos: usize, dependencias: usize) {
     assert_eq!(v.files.len(), archivos);
@@ -434,8 +435,8 @@ pub(crate) fn comprobar_version(v: &ContentVersion, archivos: usize, dependencia
     }
 }
 
-/// `fuzz_json_red`: las respuestas de la API de Modrinth (búsqueda, proyecto,
-/// versión y sus listas y mapas por hash) y lo que el núcleo saca de ellas.
+/// `fuzz_json_red`: the responses of the Modrinth API (search, project, version and
+/// their lists and maps by hash) and what the core extracts from them.
 #[cfg(any(test, fuzzing))]
 pub(crate) fn para_fuzz(bytes: &[u8]) {
     use crate::json_red::leer;

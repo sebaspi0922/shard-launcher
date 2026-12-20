@@ -1,10 +1,9 @@
-//! Propiedad del paisaje del hero de Inicio y de la cabecera del detalle:
-//! sea cual sea la ráfaga de tamaños que llegue sin ceder al bucle de
-//! eventos (el arranque de la ventana, un arrastre del borde), el paisaje se
-//! pinta una sola vez, al último tamaño, y es el que se ve.
+//! Property of the landscape of Inicio's hero and of the detail header: whatever burst of
+//! sizes arrives without yielding to the event loop (window startup, dragging the edge),
+//! the landscape is painted only once, at the last size, and that is the one seen.
 //!
-//! Un solo `#[test]` (el backend de pruebas de Slint se inicia una vez por
-//! proceso) que corre el modelo de proptest a mano.
+//! A single `#[test]` (Slint's test backend starts once per process) that runs the proptest
+//! model by hand.
 
 mod comun;
 use comun::{NoActions, settle};
@@ -19,7 +18,7 @@ use slint::ComponentHandle;
 
 type Tamano = (f32, f32);
 
-/// Una ráfaga: de uno a veinte tamaños, con repetidos.
+/// A burst: from one to twenty sizes, with repeats.
 fn rafaga(w: std::ops::Range<f32>, h: std::ops::Range<f32>) -> impl Strategy<Value = Vec<Tamano>> {
     let un = (w, h);
     prop::collection::vec(
@@ -28,13 +27,13 @@ fn rafaga(w: std::ops::Range<f32>, h: std::ops::Range<f32>) -> impl Strategy<Val
     )
 }
 
-/// Dos ráfagas separadas por un asentamiento del bucle de eventos.
+/// Two bursts separated by a settling of the event loop.
 fn rafagas(
     w: std::ops::Range<f32>,
     h: std::ops::Range<f32>,
 ) -> impl Strategy<Value = (Vec<Tamano>, Vec<Tamano>)> {
-    // La mitad de las veces la segunda ráfaga acaba en el último tamaño de la
-    // primera (ya pintado: no debe pintarse nada).
+    // Half of the time the second burst ends at the last size of the first (already painted:
+    // nothing must be painted).
     (rafaga(w.clone(), h.clone()), rafaga(w, h), any::<bool>()).prop_map(|(a, mut b, repite)| {
         if repite {
             *b.last_mut().unwrap() = *a.last().unwrap();
@@ -43,21 +42,21 @@ fn rafagas(
     })
 }
 
-/// El tamaño por el que se guarda un paisaje (píxeles enteros a escala 1).
+/// The size a landscape is stored under (whole pixels at scale 1).
 fn clave((w, h): Tamano) -> (i64, i64) {
     (w.round() as i64, h.round() as i64)
 }
 
-/// Pinta cada ráfaga con `enviar`, cede al bucle y comprueba cuántos paisajes
-/// nuevos hubo: uno si el último tamaño no estaba ya pintado, ninguno si sí.
+/// Paints each burst with `enviar`, yields to the loop and checks how many new landscapes
+/// there were: one if the last size was not already painted, none if it was.
 fn comprueba(
     (a, b): &(Vec<Tamano>, Vec<Tamano>),
     pintados: impl Fn() -> usize,
     enviar: impl Fn(Tamano),
     mostrado_es: impl Fn(Tamano) -> bool,
 ) -> Result<(), TestCaseError> {
-    // Los tamaños que ya están en la caché (la ráfaga de arranque de la ventana
-    // no se conoce: los de las ráfagas de prueba no se repiten con ella).
+    // The sizes already in the cache (the window's startup burst is not known: those of the
+    // test bursts do not repeat with it).
     let mut vistos: Vec<(i64, i64)> = Vec::new();
     for rafaga in [a, b] {
         let antes = pintados();
@@ -98,7 +97,7 @@ fn hero(rafagas: &(Vec<Tamano>, Vec<Tamano>)) -> Result<(), TestCaseError> {
     ui.show().unwrap();
     settle();
     let hs = ui.global::<HomeState>();
-    // El tamaño con el que ya arrancó la ventana también está pintado.
+    // The size the window already started with is also painted.
     let id = hs.get_hero().id.to_string();
     prop_assert!(!id.is_empty());
     comprueba(
@@ -145,7 +144,7 @@ fn el_paisaje_se_pinta_una_vez_por_rafaga_de_tamanos() {
         failure_persistence: None,
         ..Config::default()
     };
-    // Tamaños de hero y de cabecera de detalle (ancho 100 a 1600).
+    // Hero and detail header sizes (width 100 to 1600).
     TestRunner::new(config.clone())
         .run(&rafagas(100.0..1600.0, 100.0..800.0), |r| hero(&r))
         .unwrap();

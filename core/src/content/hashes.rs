@@ -1,42 +1,37 @@
-//! SHA-1 de los archivos de contenido instalados, con caché en memoria y en disco.
+//! SHA-1 of the installed content files, with an in-memory and on-disk cache.
 //!
-//! Abrir la pestaña Contenido pide el SHA-1 de cada jar (iconos, versiones
-//! nuevas) y hasta ahora se releía todo en cada apertura. Aquí se recuerda el
-//! hash de cada archivo mientras no cambie, y lo que falta se calcula en
-//! paralelo (con un tope común a todas las peticiones, sin que unas esperen a
-//! otras: lo que piden dos a la vez se lee una sola vez). El resultado es
-//! siempre el SHA-1 del contenido actual del archivo: la caché solo vale si
-//! coinciden la ruta canónica, el tamaño, la fecha de modificación en
-//! nanosegundos, el identificador del archivo (inodo en Unix, índice de archivo
-//! en Windows) y (en Unix) la fecha de cambio; y no se guarda el hash de un
-//! archivo tocado hace menos de [`MARGEN_RECIENTE`] (una fecha con poca
-//! resolución no distinguiría una segunda escritura del mismo tamaño, ni la
-//! que llega mientras se lee).
+//! Opening the Content tab asks for the SHA-1 of each jar (icons, new versions) and until
+//! now everything was reread on each open. Here the hash of each file is remembered while it
+//! does not change, and what is missing is computed in parallel (with one cap common to all
+//! requests, without some waiting for others: what two ask for at the same time is read
+//! only once). The result is always the SHA-1 of the file's current content: the cache is
+//! only valid if the canonical path, the size, the modification time in nanoseconds, the
+//! file identifier (inode on Unix, file index on Windows) and (on Unix) the change time all
+//! match; and the hash of a file touched less than [`MARGEN_RECIENTE`] ago is not stored (a
+//! low-resolution date would not tell a second write of the same size apart, nor one that
+//! arrives while it is being read).
 //!
-//! Límite conocido: no se nota un archivo que cambia de contenido sin que
-//! cambie nada de lo que se mira. Borrar un jar y crear otro con el mismo
-//! nombre, tamaño y fecha (o reemplazarlo con un `rename`) lo delata el
-//! identificador del archivo, también en Windows. Lo que no se ve en Windows
-//! es reescribir el jar en el sitio con el mismo tamaño y restaurándole la
-//! misma fecha (`cp -p`, fechas de un zip): ahí el identificador es el mismo y
-//! la biblioteca estándar no da la fecha de cambio de los metadatos. En Unix
-//! sí se mira esa fecha (`ctime`), que el sistema pone al escribir y que no se
-//! puede restaurar a mano. Para que un fallo así no quede guardado,
-//! [`Core::sha1_fresco`] lee siempre del disco (identificar archivos lo usa,
-//! porque persiste el hash en `content.json`). Lo normal, copiar o actualizar
-//! un jar, cambia al menos la fecha.
+//! Known limit: a file whose content changes without anything that is looked at changing is
+//! not noticed. Deleting a jar and creating another with the same name, size and date (or
+//! replacing it with a `rename`) is betrayed by the file identifier, also on Windows. What
+//! is not seen on Windows is rewriting the jar in place with the same size and restoring the
+//! same date (`cp -p`, dates from a zip): there the identifier is the same and the standard
+//! library does not give the metadata change time. On Unix that time (`ctime`) is looked at;
+//! the system sets it on write and it cannot be restored by hand. So that such a failure is
+//! not stored, [`Core::sha1_fresco`] always reads from disk (identifying files uses it,
+//! because it persists the hash in `content.json`). The usual case, copying or updating a
+//! jar, changes at least the date.
 //!
-//! Lo recordado también se guarda en `<datos>/cache/content-hashes.json` (con
-//! el mismo sello de cada archivo) para que la primera apertura de Contenido
-//! tras arrancar la app no relea los jars que no cambiaron: se carga la
-//! primera vez que se pide un hash y se escribe en segundo plano, de forma
-//! atómica, sin hacer esperar a quien pide. Un archivo ausente, corrupto, de
-//! otro formato o con entradas mal formadas solo hace que se calcule como
-//! antes, sin error. Entre sesiones el límite de Windows de arriba pesa algo
-//! más (la app cerrada es tiempo en que se pueden cambiar jars sin que nadie
-//! los mire), pero lo que sale de aquí solo busca iconos y versiones nuevas:
-//! lo que guarda `content.json` se lee siempre de disco ([`Core::sha1_fresco`]).
-//! Si dos procesos escriben a la vez gana el último; lo perdido se recalcula.
+//! What is remembered is also saved in `<datos>/cache/content-hashes.json` (with the same
+//! stamp for each file) so that the first Content open after starting the app does not reread
+//! the jars that did not change: it is loaded the first time a hash is requested and written
+//! in the background, atomically, without making the requester wait. A missing, corrupt,
+//! other-format file or one with malformed entries only makes it compute as before, with no
+//! error. Across sessions the Windows limit above weighs somewhat more (a closed app is time
+//! in which jars can be changed without anyone looking at them), but what comes out of here
+//! only looks for icons and new versions: what `content.json` stores is always read from
+//! disk ([`Core::sha1_fresco`]).
+//! If two processes write at the same time the last one wins; what is lost is recomputed.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -54,35 +49,35 @@ use crate::download::sha1_file;
 use crate::fsutil::{blocking, write_atomic_std};
 use crate::launcher::Core;
 
-/// Un archivo tocado hace menos de esto no se guarda en la caché.
+/// A file touched less than this ago is not stored in the cache.
 const MARGEN_RECIENTE: Duration = Duration::from_secs(2);
-/// Tope de archivos recordados; al pasarlo se vacía (se rehace sola).
+/// Cap on remembered files; when exceeded it is emptied (it rebuilds itself).
 const MAX_ENTRADAS: usize = 20_000;
-/// Archivos que se leen a la vez como mucho.
+/// Files read at the same time, at most.
 const MAX_PARALELO: usize = 8;
 
-/// Lo que identifica una versión del archivo en disco.
+/// What identifies a version of the file on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Sello {
     ruta: PathBuf,
     len: u64,
     mtime_ns: u128,
-    /// Identificador del archivo: el inodo (Unix) o el índice de archivo
-    /// (Windows). Cambia al borrar y crear otro o al reemplazarlo con un
-    /// `rename`, aunque el nombre, el tamaño y la fecha sean los mismos.
+    /// File identifier: the inode (Unix) or the file index (Windows). It changes when deleting
+    /// and creating another or replacing it with a `rename`, even if the name, size and date are
+    /// the same.
     inodo: Option<u64>,
-    /// Fecha de cambio de los metadatos (`ctime`, ns; solo Unix): se mueve con
-    /// toda escritura aunque se restaure la fecha de modificación.
+    /// Metadata change time (`ctime`, ns; Unix only): it moves with every write even if the
+    /// modification date is restored.
     cambio_ns: Option<u128>,
 }
 
 impl Sello {
-    /// `None` si no se puede conocer (el llamador calcula el hash sin caché).
+    /// `None` if it cannot be known (the caller computes the hash without cache).
     fn de(ruta: &Path) -> Option<Self> {
         let ruta = std::fs::canonicalize(ruta).ok()?;
-        // Se abre el archivo (y se miran los datos del archivo abierto): si no
-        // se puede leer no hay sello, y el hash se pide al disco para dar el
-        // mismo error de siempre en vez de uno recordado.
+        // The file is opened (and the open file's data is looked at): if it cannot be read there is
+        // no stamp, and the hash is requested from the disk to give the same error as always
+        // instead of a remembered one.
         let archivo = std::fs::File::open(&ruta).ok()?;
         let meta = archivo.metadata().ok()?;
         if !meta.is_file() {
@@ -114,16 +109,16 @@ impl Sello {
         })
     }
 
-    /// Se puede fiar de este sello para recordar un hash: la más reciente de
-    /// las dos fechas (modificación y cambio) ya quedó atrás del margen.
+    /// This stamp can be trusted to remember a hash: the more recent of the two dates
+    /// (modification and change) is already past the margin.
     fn es_estable(&self, ahora_ns: u128) -> bool {
         fecha_estable(self.mtime_ns.max(self.cambio_ns.unwrap_or(0)), ahora_ns)
     }
 }
 
-/// Índice de archivo de Windows (el equivalente del inodo) del archivo abierto;
-/// `None` si el sistema de archivos no lo da (algunos recursos de red lo
-/// devuelven a cero). Con la ruta canónica ya fija, el volumen no hace falta.
+/// Windows file index (the equivalent of the inode) of the open file; `None` if the file
+/// system does not give it (some network shares return it as zero). With the canonical path
+/// already fixed, the volume is not needed.
 #[cfg(windows)]
 fn indice_de_archivo(archivo: &std::fs::File) -> Option<u64> {
     use std::os::windows::io::AsRawHandle;
@@ -132,22 +127,22 @@ fn indice_de_archivo(archivo: &std::fs::File) -> Option<u64> {
     };
 
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    // SAFETY: el manejador es de `archivo`, que sigue abierto durante la
-    // llamada, y `info` es una estructura de salida válida que la llamada rellena.
+    // SAFETY: the handle belongs to `archivo`, which stays open during the call, and `info` is
+    // a valid output structure that the call fills in.
     let bien = unsafe { GetFileInformationByHandle(archivo.as_raw_handle(), &mut info) };
     let indice = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
     (bien != 0 && indice != 0).then_some(indice)
 }
 
-/// Una fecha de modificación (ns desde la época) vale para recordar el hash si
-/// es anterior a `ahora` en al menos [`MARGEN_RECIENTE`]; una futura, no.
+/// A modification date (ns since the epoch) is good for remembering the hash if it is
+/// earlier than `ahora` by at least [`MARGEN_RECIENTE`]; a future one is not.
 fn fecha_estable(mtime_ns: u128, ahora_ns: u128) -> bool {
     ahora_ns
         .checked_sub(mtime_ns)
         .is_some_and(|edad| edad >= MARGEN_RECIENTE.as_nanos())
 }
 
-/// Versión del formato de `content-hashes.json`; otra se ignora.
+/// Version of the `content-hashes.json` format; another one is ignored.
 const VERSION_ARCHIVO: u32 = 1;
 
 /// Contenido de `content-hashes.json`.
@@ -157,7 +152,7 @@ struct Archivo {
     entradas: Vec<Entrada>,
 }
 
-/// Un archivo recordado, tal como va a disco.
+/// A remembered file, as it goes to disk.
 #[derive(Serialize, Deserialize)]
 struct Entrada {
     ruta: String,
@@ -171,7 +166,7 @@ struct Entrada {
 }
 
 impl Entrada {
-    /// `None` si la ruta no es UTF-8 (no se guarda; se recalculará).
+    /// `None` if the path is not UTF-8 (it is not stored; it will be recomputed).
     fn de(sello: &Sello, sha1: &str) -> Option<Self> {
         Some(Self {
             ruta: sello.ruta.to_str()?.to_owned(),
@@ -183,7 +178,7 @@ impl Entrada {
         })
     }
 
-    /// `None` si el hash no tiene el aspecto de un SHA-1.
+    /// `None` if the hash does not look like a SHA-1.
     fn a_sello(self) -> Option<(Sello, String)> {
         let valido = self.sha1.len() == 40 && self.sha1.bytes().all(|b| b.is_ascii_hexdigit());
         valido.then(|| {
@@ -199,7 +194,7 @@ impl Entrada {
     }
 }
 
-/// Lo que dejó una sesión anterior; vacío si no hay archivo o no sirve.
+/// What a previous session left; empty if there is no file or it is not usable.
 fn leer_archivo(ruta: &Path) -> Vec<(Sello, String)> {
     let bytes = match std::fs::read(ruta) {
         Ok(b) => b,
@@ -228,8 +223,8 @@ fn leer_archivo(ruta: &Path) -> Vec<(Sello, String)> {
     }
 }
 
-/// El archivo de la caché con lo recordado, sin lo que ya no existe (las
-/// instancias borradas no dejan basura para siempre) y en orden estable.
+/// The cache file with what is remembered, without what no longer exists (deleted instances
+/// do not leave garbage forever) and in a stable order.
 fn serializar(recordado: Vec<(Sello, String)>) -> Result<Vec<u8>> {
     let mut entradas: Vec<Entrada> = recordado
         .iter()
@@ -244,39 +239,39 @@ fn serializar(recordado: Vec<(Sello, String)>) -> Result<Vec<u8>> {
     serde_json::to_vec(&archivo).map_err(|e| crate::Error::json("content-hashes.json", e))
 }
 
-/// Una lectura en curso, a la que se suman los que piden el mismo archivo.
+/// A read in progress, which those asking for the same file join.
 type Celda = Arc<OnceCell<Option<String>>>;
 
-/// Caché de SHA-1 por archivo; vive en el [`Core`].
+/// SHA-1 cache per file; it lives in the [`Core`].
 pub(crate) struct HashCache {
     hashes: std::sync::Mutex<HashMap<PathBuf, (Sello, String)>>,
-    /// Lecturas en curso por ruta canónica: quien pide un archivo que ya se
-    /// está leyendo espera ese resultado en vez de leerlo otra vez, sin
-    /// bloquear a quien pide otros archivos.
+    /// Reads in progress by canonical path: whoever asks for a file that is already being read
+    /// waits for that result instead of reading it again, without blocking whoever asks for
+    /// other files.
     en_curso: std::sync::Mutex<HashMap<PathBuf, (Sello, Celda)>>,
-    /// Lecturas simultáneas, para todas las peticiones juntas.
+    /// Simultaneous reads, for all the requests together.
     permisos: Semaphore,
     /// `<datos>/cache/content-hashes.json`.
     archivo: PathBuf,
-    /// Se carga de disco una sola vez, al primer uso.
+    /// It is loaded from disk only once, on first use.
     cargado: OnceCell<()>,
-    /// Hay algo nuevo que escribir.
+    /// There is something new to write.
     sucio: std::sync::atomic::AtomicBool,
-    /// Hay una tarea escribiendo (a lo sumo una); se mira junto con `sucio`.
+    /// There is a task writing (at most one); it is looked at together with `sucio`.
     escribiendo: std::sync::Mutex<bool>,
-    /// Avisa de que la tarea de escritura terminó (para las pruebas).
+    /// Signals that the write task finished (for tests).
     reposo: Notify,
-    /// Archivos leídos de verdad (para comprobar en las pruebas que no se repiten).
+    /// Files actually read (to check in tests that they are not repeated).
     #[cfg(test)]
     leidos: std::sync::atomic::AtomicUsize,
-    /// Cuánto se adelanta el reloj en las pruebas (ns): los archivos recién
-    /// escritos tienen `ctime` de ahora, y así se hacen "viejos" sin esperar.
+    /// How far the clock is moved forward in tests (ns): freshly written files have a `ctime` of
+    /// now, and this way they become "old" without waiting.
     #[cfg(test)]
     adelanto_ns: std::sync::atomic::AtomicU64,
 }
 
 impl HashCache {
-    /// Caché vacía que guarda lo recordado en `archivo`.
+    /// Empty cache that stores what is remembered in `archivo`.
     pub(crate) fn new(archivo: PathBuf) -> Self {
         Self {
             hashes: std::sync::Mutex::default(),
@@ -299,7 +294,7 @@ impl HashCache {
     }
 }
 
-/// Al terminar la tarea de escritura (o cancelarse) deja de contar como activa.
+/// When the write task ends (or is cancelled) it stops counting as active.
 struct FinEscritura<'a>(&'a HashCache);
 
 impl Drop for FinEscritura<'_> {
@@ -309,7 +304,7 @@ impl Drop for FinEscritura<'_> {
     }
 }
 
-/// Quita la lectura en curso al terminar (o al cancelarse).
+/// Removes the read in progress when it ends (or is cancelled).
 struct Salida<'a> {
     cache: &'a HashCache,
     ruta: PathBuf,
@@ -333,8 +328,8 @@ impl Drop for Salida<'_> {
 }
 
 impl HashCache {
-    /// Solo pruebas: adelanta el reloj de la caché (los archivos recién
-    /// escritos tienen `ctime` de ahora; así pasan a ser viejos sin esperar).
+    /// Tests only: moves the cache's clock forward (freshly written files have a `ctime` of now;
+    /// this way they become old without waiting).
     #[cfg(test)]
     pub(crate) fn adelantar_reloj(&self, d: Duration) {
         self.adelanto_ns.fetch_add(
@@ -343,14 +338,14 @@ impl HashCache {
         );
     }
 
-    /// Solo pruebas: deja en la caché un hash (equivocado) con el sello de ahora
-    /// del archivo, como un cambio que el sello no llega a ver.
+    /// Tests only: leaves in the cache a (wrong) hash with the file's stamp of now, like a change
+    /// that the stamp does not manage to see.
     #[cfg(test)]
     pub(crate) fn envenenar(&self, ruta: &Path, hash: &str) {
         self.guardar(Sello::de(ruta).unwrap(), hash.into());
     }
 
-    /// La hora de ahora, en ns desde la época.
+    /// The time now, in ns since the epoch.
     fn ahora_ns(&self) -> u128 {
         let ahora = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -383,8 +378,8 @@ impl HashCache {
         self.sucio.store(true, Ordering::SeqCst);
     }
 
-    /// Suma a lo recordado lo que dejó una sesión anterior (una sola vez). Lo
-    /// que ya se calculó en esta manda sobre lo de disco.
+    /// Adds to what is remembered what a previous session left (only once). What was already
+    /// computed in this one takes precedence over what is on disk.
     async fn cargar(&self) {
         self.cargado
             .get_or_init(|| async {
@@ -400,10 +395,10 @@ impl HashCache {
             .await;
     }
 
-    /// Escribe lo recordado mientras haya algo nuevo; la llama la única tarea
-    /// de escritura (ver [`Core::programar_escritura`]).
+    /// Writes what is remembered while there is something new; it is called by the single write
+    /// task (see [`Core::programar_escritura`]).
     async fn escribir_pendiente(&self) {
-        // Si la tarea se cancela (el runtime se cierra) no se queda "escribiendo".
+        // If the task is cancelled (the runtime shuts down) it does not stay "writing".
         let _fin = FinEscritura(self);
         loop {
             {
@@ -421,11 +416,11 @@ impl HashCache {
                 .cloned()
                 .collect();
             let archivo = self.archivo.clone();
-            // Todo en un solo hilo bloqueante: una vez empezada la escritura no
-            // la corta el cierre del runtime y no queda un temporal suelto.
+            // All in a single blocking thread: once the write has started, the runtime shutdown
+            // does not cut it and no stray temporary is left.
             let hecho = blocking(move || {
                 let bytes = serializar(recordado)?;
-                // Solo `cache/`: si la carpeta de datos desapareció no se recrea entera.
+                // Only `cache/`: if the data folder disappeared it is not recreated whole.
                 if let Some(dir) = archivo.parent() {
                     match std::fs::create_dir(dir) {
                         Ok(()) => {}
@@ -442,7 +437,7 @@ impl HashCache {
         }
     }
 
-    /// Solo pruebas: espera a que termine la escritura en segundo plano.
+    /// Tests only: waits for the background write to finish.
     #[cfg(test)]
     pub(crate) async fn esperar_escritura(&self) {
         loop {
@@ -457,8 +452,8 @@ impl HashCache {
         }
     }
 
-    /// Se suma a la lectura en curso de este archivo o abre una nueva (y
-    /// entonces devuelve quien la cierra).
+    /// It joins the read in progress of this file or opens a new one (and then returns whoever
+    /// closes it).
     fn entrar(&self, sello: &Sello) -> (Celda, Option<Salida<'_>>) {
         let mut en_curso = self.en_curso.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((s, celda)) = en_curso.get(&sello.ruta)
@@ -476,9 +471,9 @@ impl HashCache {
         (celda, Some(salida))
     }
 
-    /// Lee el archivo de verdad, de a `MAX_PARALELO` como mucho.
+    /// Actually reads the file, `MAX_PARALELO` at a time at most.
     async fn leer(&self, ruta: &Path) -> Result<String> {
-        // El semáforo no se cierra nunca: `acquire` solo falla si se cierra.
+        // The semaphore is never closed: `acquire` only fails if it is closed.
         let _permiso = self.permisos.acquire().await;
         #[cfg(test)]
         self.leidos
@@ -486,8 +481,8 @@ impl HashCache {
         sha1_file(ruta).await
     }
 
-    /// Lee el archivo sin mirar lo recordado y deja el resultado en la caché
-    /// (si el sello es estable), así que corrige una entrada que se haya quedado vieja.
+    /// Reads the file without looking at what is remembered and leaves the result in the cache
+    /// (if the stamp is stable), so it corrects an entry that has gone stale.
     async fn calcular_fresco(&self, ruta: &Path, sello: Option<Sello>) -> Result<String> {
         let hash = self.leer(ruta).await?;
         if let Some(sello) = sello
@@ -498,12 +493,12 @@ impl HashCache {
         Ok(hash)
     }
 
-    /// El hash de un archivo que no estaba en la caché.
+    /// The hash of a file that was not in the cache.
     async fn calcular(&self, ruta: &Path, sello: Option<Sello>) -> Result<String> {
         let Some(sello) = sello else {
             return self.leer(ruta).await;
         };
-        // Otra petición pudo terminarlo mientras esta esperaba.
+        // Another request may have finished it while this one was waiting.
         if let Some(hash) = self.buscar(&sello) {
             return Ok(hash);
         }
@@ -514,7 +509,8 @@ impl HashCache {
                 let r = self.leer(ruta).await;
                 let hash = r.as_ref().ok().cloned();
                 if let Some(h) = &hash {
-                    // Si cambia mientras se lee, su sello (hecho antes) ya no coincidirá.
+                    // If it changes while being read, its stamp (made earlier) will no longer
+                    // match.
                     if sello.es_estable(self.ahora_ns()) {
                         self.guardar(sello.clone(), h.clone());
                     }
@@ -526,30 +522,28 @@ impl HashCache {
         match (propio, comun) {
             (Some(r), _) => r,
             (None, Some(hash)) => Ok(hash.clone()),
-            // La lectura a la que se sumó falló: se lee aquí, con su propio error.
+            // The read it joined failed: it is read here, with its own error.
             (None, None) => self.leer(ruta).await,
         }
     }
 }
 
 impl Core {
-    /// SHA-1 de cada archivo, en el mismo orden y con los mismos errores que
-    /// llamar a [`sha1_file`] uno por uno, pero sin releer los que no
-    /// cambiaron desde la última vez y leyendo los demás en paralelo. Las
-    /// peticiones a la vez no se esperan entre sí: solo comparten la lectura
-    /// de los archivos que piden los dos.
+    /// SHA-1 of each file, in the same order and with the same errors as calling [`sha1_file`]
+    /// one by one, but without rereading those that did not change since last time and reading
+    /// the others in parallel. Simultaneous requests do not wait for each other: they only share
+    /// the read of the files that both ask for.
     pub(crate) async fn sha1_cached(&self, paths: &[PathBuf]) -> Vec<Result<String>> {
         self.sha1_en_paralelo(paths, false).await
     }
 
-    /// Como [`Core::sha1_cached`], pero lee siempre del disco (y deja lo leído
-    /// en la caché). Para lo que guarda el hash en disco: un error de la caché
-    /// no debe quedar persistido.
+    /// Like [`Core::sha1_cached`], but always reads from disk (and leaves what was read in the
+    /// cache). For what stores the hash on disk: a cache error must not end up persisted.
     pub(crate) async fn sha1_fresco(&self, paths: &[PathBuf]) -> Vec<Result<String>> {
         self.sha1_en_paralelo(paths, true).await
     }
 
-    /// Lanza (si no hay ya una) la tarea que guarda en disco lo recordado.
+    /// Launches (if there is not one already) the task that saves what is remembered to disk.
     fn programar_escritura(&self) {
         {
             let mut escribiendo = self
@@ -598,7 +592,7 @@ impl Core {
         while let Some(res) = tareas.join_next().await {
             match res {
                 Ok((i, hash)) => out[i] = Some(hash),
-                // Un pánico en una tarea: su hueco se rellena abajo.
+                // A panic in a task: its slot is filled in below.
                 Err(e) => tracing::warn!(error = %e, "SHA-1 task interrupted"),
             }
         }
@@ -611,7 +605,7 @@ impl Core {
         for (i, r) in out.into_iter().enumerate() {
             resultado.push(match r {
                 Some(r) => r,
-                // La tarea no terminó: se hace como antes, sin caché.
+                // The task did not finish: it is done as before, without cache.
                 None => sha1_file(&paths[i]).await,
             });
         }
@@ -620,10 +614,10 @@ impl Core {
 }
 
 impl Core {
-    /// El SHA-1 de cada archivo de contenido de la instancia, en orden, con el
-    /// primer error por posición (ruta no válida o archivo ilegible): el mismo
-    /// que daría hacerlo de uno en uno. Más allá de una ruta no válida no se
-    /// lee nada. `fresco` salta lo recordado (ver [`Core::sha1_fresco`]).
+    /// The SHA-1 of each content file of the instance, in order, with the first error by
+    /// position (invalid path or unreadable file): the same one doing it one by one would give.
+    /// Nothing is read beyond an invalid path. `fresco` skips what is remembered (see
+    /// [`Core::sha1_fresco`]).
     pub(crate) async fn sha1_de_contenido(
         &self,
         game_dir: &Path,
@@ -654,7 +648,7 @@ impl Core {
     }
 }
 
-/// El sello de cada ruta (una sola pasada fuera del hilo asíncrono).
+/// The stamp of each path (a single pass outside the async thread).
 async fn sellos(paths: &[PathBuf]) -> Vec<(PathBuf, Option<Sello>)> {
     let copia = paths.to_vec();
     let hecho = blocking(move || {
@@ -663,7 +657,7 @@ async fn sellos(paths: &[PathBuf]) -> Vec<(PathBuf, Option<Sello>)> {
             .map(|p| (p.clone(), Sello::de(&p)))
             .collect())
     });
-    // Si la tarea falla no hay sellos: todo se calcula sin caché.
+    // If the task fails there are no stamps: everything is computed without cache.
     hecho
         .await
         .unwrap_or_else(|_| paths.iter().map(|p| (p.clone(), None)).collect())
@@ -683,16 +677,16 @@ mod tests {
     use crate::proptest_util::config;
     use crate::testutil::sha1_hex;
 
-    /// Un núcleo cuyo reloj de la caché va una hora adelantado: los archivos
-    /// que crean las pruebas (con `ctime` de ahora) ya cuentan como viejos.
+    /// A core whose cache clock runs one hour ahead: the files the tests create (with a `ctime`
+    /// of now) already count as old.
     async fn core(dir: &Path) -> Core {
         let core = crate::testutil::core(dir).await;
         core.inner.hashes.adelantar_reloj(Duration::from_secs(3600));
         core
     }
 
-    /// Una fecha antigua (fuera del margen reciente) más `segundos`; la misma
-    /// en cada llamada, para poder repetirla en dos archivos.
+    /// An old date (outside the recent margin) plus `segundos`; the same on each call, so it can
+    /// be repeated on two files.
     fn fecha(segundos: u64) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(1_700_000_000 + segundos)
     }
@@ -706,7 +700,7 @@ mod tests {
             .unwrap();
     }
 
-    /// Escribe `datos` y deja el archivo con una fecha antigua (cacheable).
+    /// Writes `datos` and leaves the file with an old date (cacheable).
     fn escribir_viejo(ruta: &Path, datos: &[u8], segundos: u64) {
         std::fs::write(ruta, datos).unwrap();
         poner_fecha(ruta, fecha(segundos));
@@ -767,7 +761,7 @@ mod tests {
 
     #[test]
     fn la_fecha_solo_es_estable_pasado_el_margen() {
-        // Con un "ahora" fijo: no depende del reloj de pared.
+        // With a fixed "now": it does not depend on the wall clock.
         let ahora = 10_000_000_000_000u128;
         let seg = 1_000_000_000u128;
         assert!(!fecha_estable(ahora, ahora), "recién escrito");
@@ -784,9 +778,9 @@ mod tests {
 
     #[tokio::test]
     async fn un_archivo_con_fecha_en_el_futuro_no_se_recuerda() {
-        // Una fecha futura nunca es estable (comprueba que la caché consulta
-        // `es_estable` al guardar). Un día por delante: más que el reloj
-        // adelantado del núcleo de prueba, sea cual sea la hora de la máquina.
+        // A future date is never stable (this checks that the cache consults `es_estable` when
+        // saving). One day ahead: more than the test core's clock offset, whatever the machine's
+        // time.
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path()).await;
         let a = dir.path().join("a.jar");
@@ -816,8 +810,8 @@ mod tests {
 
     #[tokio::test]
     async fn sustituir_por_otro_archivo_con_el_mismo_tamano_y_fecha_da_el_hash_nuevo() {
-        // Como al copiar un jar conservando su fecha: otro identificador de
-        // archivo (inodo o índice), todo lo demás igual.
+        // As when copying a jar keeping its date: another file identifier (inode or index),
+        // everything else the same.
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path()).await;
         let a = dir.path().join("a.jar");
@@ -829,10 +823,9 @@ mod tests {
         assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"bbbb"));
     }
 
-    /// Reescribe `ruta` en el sitio (mismo inodo) con `datos` y le devuelve la
-    /// fecha de modificación de antes, como `cp -p` o las fechas de un zip.
-    /// Espera a que la fecha de cambio avance (el reloj del sistema de archivos
-    /// puede ir a saltos de varios ms).
+    /// Rewrites `ruta` in place (same inode) with `datos` and gives it back the earlier
+    /// modification date, like `cp -p` or the dates of a zip. It waits for the change time to
+    /// advance (the file system clock may move in jumps of several ms).
     #[cfg(unix)]
     fn reescribir_en_el_sitio(ruta: &Path, datos: &[u8], mtime: SystemTime) {
         use std::os::unix::fs::MetadataExt;
@@ -853,8 +846,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn reescribir_en_el_sitio_restaurando_la_fecha_da_el_hash_nuevo() {
-        // Mismo inodo, mismo tamaño y misma fecha de modificación: solo la fecha
-        // de cambio delata la escritura.
+        // Same inode, same size and same modification date: only the change time betrays the write.
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path()).await;
         let a = dir.path().join("a.jar");
@@ -868,8 +860,8 @@ mod tests {
 
     #[test]
     fn la_fecha_de_cambio_reciente_tambien_cuenta_para_la_estabilidad() {
-        // Fecha de modificación vieja pero cambio de hace un momento (como tras
-        // restaurar la fecha a mano): no se recuerda hasta pasado el margen.
+        // Old modification date but change from a moment ago (as after restoring the date by hand):
+        // it is not remembered until the margin has passed.
         let ahora = 10_000_000_000_000u128;
         let seg = 1_000_000_000u128;
         let sello = |cambio_ns| Sello {
@@ -895,7 +887,7 @@ mod tests {
         let a = dir.path().join("a.jar");
         escribir_viejo(&a, b"aaaa", 5);
         assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"aaaa"));
-        // Se estropea la entrada a propósito: como un cambio que el sello no ve.
+        // The entry is spoiled on purpose: like a change the stamp does not see.
         let sello = Sello::de(&a).unwrap();
         core.inner.hashes.guardar(sello, "viejo".into());
         assert_eq!(uno(&core, &a).await.unwrap(), "viejo");
@@ -925,8 +917,8 @@ mod tests {
 
     #[tokio::test]
     async fn el_primer_error_por_posicion_es_el_que_se_da() {
-        // Como al pedir el hash de uno en uno (lo que hacía `main`): un archivo
-        // ilegible antes de una ruta no válida da el error de E/S; después, el de ruta.
+        // As when asking for the hash one by one (what `main` did): an unreadable file before an
+        // invalid path gives the I/O error; after it, the path error.
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path()).await;
         let game_dir = dir.path();
@@ -936,7 +928,7 @@ mod tests {
         let falta = contenido(ContentKind::Mod, "falta.jar");
         // Un modpack no tiene ruta en disco.
         let modpack = contenido(ContentKind::Modpack, "pack");
-        // La ruta como la arma el código (en Windows, con `\`), no a mano.
+        // The path as the code builds it (on Windows, with `\`), not by hand.
         let error_de_es =
             sha1_file(&disk_path(game_dir, ContentKind::Mod, "falta.jar", true).unwrap())
                 .await
@@ -978,9 +970,8 @@ mod tests {
         assert!(uno(&core, &a).await.is_ok());
         std::fs::remove_file(&a).unwrap();
         assert!(uno(&core, &a).await.is_err());
-        // Con fecha distinta, como en la realidad: con la misma, el mismo
-        // tamaño y un inodo reutilizado el sello solo lo distinguiría la fecha
-        // de cambio (Unix).
+        // With a different date, as in reality: with the same one, the same size and a reused inode
+        // the stamp would only be told apart by the change time (Unix).
         escribir_viejo(&a, b"dos", 1);
         assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"dos"));
     }
@@ -1021,23 +1012,22 @@ mod tests {
         let a = dir.path().join("a.jar");
         escribir_viejo(&a, b"contenido", 0);
         assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"contenido"));
-        // Quitar el permiso no cambia ruta, tamaño, fecha ni inodo.
+        // Removing the permission changes neither path, size, date nor inode.
         std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o000)).unwrap();
         if std::fs::File::open(&a).is_ok() {
-            return; // root (o similar) lo lee igual: nada que probar.
+            return; // root (or similar) reads it anyway: nothing to test.
         }
         let error = sha1_file(&a).await.unwrap_err().to_string();
         let r = uno(&core, &a).await;
-        // Se restaura antes de comprobar, para que el directorio se pueda borrar.
+        // It is restored before checking, so that the directory can be deleted.
         std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert_eq!(r.unwrap_err().to_string(), error);
         assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"contenido"));
     }
 
-    /// Dos peticiones a la vez, la primera con los archivos `0..hasta_x` y la
-    /// segunda con `desde_y..total`. Las lecturas se retienen hasta que las dos
-    /// han salido a pedirlas, así que se solapan siempre (con archivos pequeños,
-    /// una acabaría antes de que la otra empezara).
+    /// Two simultaneous requests, the first with files `0..hasta_x` and the second with
+    /// `desde_y..total`. The reads are held until both have gone out to ask for them, so they
+    /// always overlap (with small files, one would end before the other started).
     async fn dos_a_la_vez(core: &Core, rutas: &[PathBuf], hasta_x: usize, desde_y: usize) {
         let permisos = &core.inner.hashes.permisos;
         let todos = permisos
@@ -1106,7 +1096,7 @@ mod tests {
         let core = core(dir.path()).await;
         let rutas = doce_jars(dir.path());
         uno(&core, &rutas[0]).await.unwrap();
-        // Una petición se queda esperando para leer (todos los permisos retenidos)...
+        // One request is left waiting to read (all permits held)...
         let permisos = &core.inner.hashes.permisos;
         let todos = permisos
             .acquire_many(permisos.available_permits() as u32)
@@ -1116,16 +1106,16 @@ mod tests {
             async move { core.sha1_cached(&[ruta]).await }
         });
         tokio::time::sleep(Duration::from_millis(100)).await;
-        // ...y otra, con otro archivo, no tiene por qué esperarla.
+        // ...and another, with another file, does not have to wait for it.
         let r = tokio::time::timeout(Duration::from_secs(5), core.sha1_cached(&rutas[..1])).await;
         assert!(r.expect("esperó a la otra petición")[0].is_ok());
         drop(todos);
         assert!(detenida.await.unwrap()[0].is_ok());
     }
 
-    /// Un núcleo nuevo sobre los mismos datos, como al volver a abrir la app
-    /// (sin adelantar el reloj: lo que recuerda viene del disco). Antes espera
-    /// a que el anterior termine de escribir su caché.
+    /// A new core on the same data, as when reopening the app (without moving the clock ahead:
+    /// what it remembers comes from disk). First it waits for the previous one to finish writing
+    /// its cache.
     async fn reiniciar(dir: &Path, antes: &Core) -> Core {
         antes.inner.hashes.esperar_escritura().await;
         crate::testutil::core(dir).await
@@ -1168,9 +1158,9 @@ mod tests {
         viejo.sha1_cached(&[a.clone(), b.clone(), c.clone()]).await;
 
         let nuevo = reiniciar(dir.path(), &viejo).await;
-        // Mismo tamaño y otra fecha.
+        // Same size and another date.
         escribir_viejo(&a, b"AAAA", 6);
-        // Otro archivo con el mismo nombre, tamaño y fecha (como copiar con `cp -p`).
+        // Another file with the same name, size and date (like copying with `cp -p`).
         let otro = dir.path().join("otro.tmp");
         escribir_viejo(&otro, b"BBBB", 5);
         std::fs::rename(&otro, &b).unwrap();
@@ -1184,8 +1174,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn tras_reiniciar_un_jar_reescrito_con_la_misma_fecha_da_el_hash_nuevo() {
-        // Mismo inodo, tamaño y fecha de modificación: solo la fecha de cambio
-        // del sistema de archivos lo delata.
+        // Same inode, size and modification date: only the file system's change time betrays it.
         let dir = tempfile::tempdir().unwrap();
         let viejo = core(dir.path()).await;
         let a = dir.path().join("a.jar");
@@ -1212,14 +1201,14 @@ mod tests {
             uno(&nuevo, &a).await.unwrap_err().to_string(),
             sha1_file(&a).await.unwrap_err().to_string()
         );
-        // Y si vuelve a existir, su hash de ahora.
+        // And if it exists again, its hash of now.
         escribir_viejo(&a, b"otra cosa", 9);
         assert_eq!(uno(&nuevo, &a).await.unwrap(), sha1_hex(b"otra cosa"));
     }
 
     #[tokio::test]
     async fn una_cache_en_disco_que_no_sirve_se_ignora_sin_error() {
-        /// Una entrada con el sello de verdad de `a` y ese hash.
+        /// An entry with `a`'s real stamp and that hash.
         fn con_hash(a: &Path, sha1: &str) -> Vec<u8> {
             let entrada = Entrada::de(&Sello::de(a).unwrap(), sha1).unwrap();
             let archivo = Archivo {
@@ -1269,7 +1258,7 @@ mod tests {
                 "caché {nombre}"
             );
             assert_eq!(leidos(&core), 1, "caché {nombre}");
-            // Y la que se escribe después ya sirve.
+            // And the one written afterwards is already good.
             let nuevo = reiniciar(dir.path(), &core).await;
             assert_eq!(uno(&nuevo, &a).await.unwrap(), sha1_hex(b"aaaa"));
             assert_eq!(leidos(&nuevo), 0, "caché {nombre}: se rehízo");
@@ -1304,7 +1293,7 @@ mod tests {
         };
         assert_eq!(leer()["entradas"].as_array().unwrap().len(), 2);
 
-        // Un jar borrado y otro nuevo: la siguiente escritura ya no lleva el borrado.
+        // A deleted jar and a new one: the next write no longer carries the deleted one.
         std::fs::remove_file(&a).unwrap();
         let c = dir.path().join("c.jar");
         escribir_viejo(&c, b"cccc", 3);
@@ -1346,7 +1335,8 @@ mod tests {
 
     #[tokio::test]
     async fn un_archivo_reciente_no_se_guarda_en_disco() {
-        // Sin adelantar el reloj: el jar es de ahora y no se recuerda (ni en disco).
+        // Without moving the clock ahead: the jar is from now and is not remembered (not on disk
+        // either).
         let dir = tempfile::tempdir().unwrap();
         let core = crate::testutil::core(dir.path()).await;
         let a = dir.path().join("a.jar");
@@ -1358,24 +1348,24 @@ mod tests {
 
     #[derive(Debug, Clone)]
     enum Op {
-        /// Escribe `datos` en el sitio.
+        /// Writes `datos` in place.
         Escribir {
             archivo: usize,
             datos: Vec<u8>,
         },
-        /// Sustituye el archivo por otro nuevo (como al actualizar un mod).
+        /// Replaces the file with a new one (as when updating a mod).
         Reemplazar {
             archivo: usize,
             datos: Vec<u8>,
         },
         Borrar(usize),
         Consultar,
-        /// Cierra y vuelve a abrir el núcleo (la caché pasa por el disco).
+        /// Closes and reopens the core (the cache goes through disk).
         Reiniciar,
     }
 
     fn op() -> impl Strategy<Value = Op> {
-        // Pocos bytes: así se repite el tamaño (y el contenido) a menudo.
+        // Few bytes: this way the size (and the content) repeat often.
         let datos = prop::collection::vec(0u8..2, 0..3);
         prop_oneof![
             4 => (0..3usize, datos.clone())
@@ -1387,9 +1377,8 @@ mod tests {
         ]
     }
 
-    /// Con cualquier secuencia de escribir, reemplazar, borrar, consultar y
-    /// reiniciar el núcleo, el hash que se da es siempre el del contenido que
-    /// hay en ese momento.
+    /// With any sequence of write, replace, delete, query and core restart, the hash given is
+    /// always that of the content there is at that moment.
     #[test]
     fn el_hash_es_siempre_el_del_contenido_actual() {
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -1407,7 +1396,7 @@ mod tests {
                 let ruta = |a: usize| base.join(format!("m{a}.jar"));
                 let mut modelo: [Option<Vec<u8>>; 3] = [None, None, None];
                 let mut reloj = 100u64;
-                // Cada escritura trae su fecha (antigua, para que se recuerde).
+                // Each write brings its date (old, so that it is remembered).
                 let mut fecha_nueva = || {
                     reloj += 1;
                     reloj
@@ -1429,7 +1418,7 @@ mod tests {
                             modelo[archivo] = None;
                         }
                         Op::Reiniciar => {
-                            // Con el reloj adelantado, como el resto de estas pruebas.
+                            // With the clock moved ahead, like the rest of these tests.
                             rt.block_on(core.borrow().inner.hashes.esperar_escritura());
                             let nuevo = rt.block_on(self::core(dir.path()));
                             *core.borrow_mut() = nuevo;

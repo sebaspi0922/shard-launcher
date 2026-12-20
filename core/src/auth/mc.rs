@@ -1,4 +1,4 @@
-//! Minecraft Services: token, propiedad del juego, perfil, skins y capas.
+//! Minecraft Services: token, game ownership, profile, skins and capes.
 
 use std::path::Path;
 
@@ -69,7 +69,7 @@ impl SkinVariant {
     }
 }
 
-/// Perfil del jugador; `None` si la cuenta aún no tiene perfil.
+/// Player profile; `None` if the account does not have a profile yet.
 pub async fn profile(http: &Http, ep: &Endpoints, token: &Secret) -> Result<Option<Profile>> {
     let url = join(&ep.minecraft, "minecraft/profile");
     let resp = http
@@ -96,11 +96,10 @@ pub async fn set_skin_url(
     Ok(check_status(resp)?.json().await?)
 }
 
-/// Tope de lectura de una skin: una de 64x64 pesa pocos KiB; el margen cubre
-/// PNG sin comprimir.
+/// Read cap for a skin: a 64x64 one weighs a few KiB; the margin covers uncompressed PNG.
 const MAX_SKIN_BYTES: u64 = 1024 * 1024;
 
-/// Firma PNG y tope de tamaño; las dimensiones las decide Mojang.
+/// PNG signature and size cap; the dimensions are decided by Mojang.
 fn validar_skin(bytes: &[u8]) -> std::result::Result<(), &'static str> {
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err("not a PNG");
@@ -118,8 +117,8 @@ pub async fn upload_skin(
     file: &Path,
     variant: SkinVariant,
 ) -> Result<Profile> {
-    // Antes de leer: un archivo enorme (o un dispositivo con la firma PNG) no
-    // debe cargarse entero en memoria ni clonarse en cada reintento.
+    // Before reading: a huge file (or a device with the PNG signature) must not be loaded
+    // whole into memory or cloned on each retry.
     let meta = tokio::fs::metadata(file)
         .await
         .map_err(|e| Error::io(file, e))?;
@@ -213,7 +212,8 @@ mod tests {
     proptest! {
         #![proptest_config(config(256))]
 
-        /// Con firma PNG y hasta el tope pasa, sea cual sea el resto; con más, no.
+        /// With a PNG signature and up to the cap it passes, whatever the rest; with more, it does
+        /// not.
         #[test]
         fn solo_firma_y_tope(resto in proptest::collection::vec(any::<u8>(), 0..2048), de_mas: bool) {
             let mut v = b"\x89PNG\r\n\x1a\n".to_vec();
@@ -230,7 +230,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("enorme.png");
         std::fs::write(&f, b"\x89PNG\r\n\x1a\n").unwrap();
-        // Sparse de 2 GiB: si se leyera entero, el test tardaría o fallaría.
+        // 2 GiB sparse: if it were read whole, the test would take long or fail.
         if std::fs::OpenOptions::new()
             .write(true)
             .open(&f)
@@ -255,7 +255,7 @@ mod tests {
 
     #[test]
     fn skin_de_otro_tamano_no_se_rechaza_en_cliente() {
-        // 128x128 (HD) o cabecera rara: lo decide el servidor, no el cliente.
+        // 128x128 (HD) or an odd header: the server decides, not the client.
         let mut v = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
         v.extend(128u32.to_be_bytes());
         v.extend(128u32.to_be_bytes());

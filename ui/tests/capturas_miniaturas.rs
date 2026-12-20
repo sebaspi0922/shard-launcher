@@ -1,7 +1,7 @@
-//! Miniaturas de capturas con caché en disco: la imagen que se ve es la misma
-//! con caché y sin ella, la guardada se reutiliza mientras la captura no
-//! cambie (ruta, fecha y tamaño), se descarta cuando cambia o está danada, y
-//! se borra con la captura y con la instancia. Se guarda comprimida.
+//! Screenshot thumbnails with a disk cache: the image that is seen is the same with and
+//! without the cache, the stored one is reused while the screenshot does not change (path,
+//! date and size), it is discarded when it changes or is damaged, and it is deleted with the
+//! screenshot and with the instance. It is stored compressed.
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 use shard_ui::screenshots::{THUMB_WIDTH, ThumbCache, decode, spawn_load, thumbnail};
 
-/// Semilla fija y sin archivo de regresiones.
+/// Fixed seed and no regressions file.
 fn config(cases: u32) -> Config {
     Config {
         cases,
@@ -23,8 +23,8 @@ fn config(cases: u32) -> Config {
     }
 }
 
-/// PNG de `w`×`h` con un degradado que depende de `tono` (así dos capturas
-/// distintas dan miniaturas distintas).
+/// PNG of `w`×`h` with a gradient that depends on `tono` (so two different screenshots give
+/// different thumbnails).
 fn png(path: &Path, w: u32, h: u32, tono: u8) {
     let img = image::RgbaImage::from_fn(w, h, |x, y| {
         image::Rgba([(x % 251) as u8 ^ tono, (y % 241) as u8, tono, 255])
@@ -49,7 +49,7 @@ fn bytes(px: &shard_ui::screenshots::Pixels) -> (u32, u32, Vec<u8>) {
     (px.width(), px.height(), px.as_bytes().to_vec())
 }
 
-/// Archivos de la caché (sin escrituras a medias).
+/// Cache files (without half-done writes).
 fn entradas(dir: &Path) -> Vec<PathBuf> {
     let Ok(rd) = fs::read_dir(dir) else {
         return Vec::new();
@@ -69,8 +69,8 @@ fn entradas(dir: &Path) -> Vec<PathBuf> {
     v
 }
 
-/// Espera (con plazo) a que haya `n` miniaturas guardadas: `spawn_load` avisa
-/// con la miniatura en cuanto está y las guarda después.
+/// Waits (with a deadline) until `n` thumbnails are stored: `spawn_load` notifies with the
+/// thumbnail as soon as it is ready and stores them afterwards.
 fn esperar_entradas(dir: &Path, n: usize) {
     let limite = Instant::now() + Duration::from_secs(30);
     while entradas(dir).len() != n {
@@ -158,8 +158,8 @@ fn mientras_no_cambie_se_usa_la_guardada() {
     let cache = ThumbCache::new(dir.path().join("cache"));
     let buena = thumbnail(Some(&cache), &cap, THUMB_WIDTH).unwrap();
 
-    // El original deja de poderse decodificar pero conserva fecha y tamaño:
-    // la miniatura sale de la caché.
+    // The original can no longer be decoded but keeps its date and size: the thumbnail comes
+    // from the cache.
     let (t, len) = (fecha(&cap), fs::metadata(&cap).unwrap().len());
     fs::write(&cap, vec![0u8; len as usize]).unwrap();
     poner_fecha(&cap, t);
@@ -178,7 +178,7 @@ fn si_cambia_la_captura_cambia_la_miniatura() {
     png(&cap, 1000, 500, 3);
     let vieja = thumbnail(Some(&cache), &cap, THUMB_WIDTH).unwrap();
 
-    // Misma medida, otra imagen, otra fecha.
+    // Same size, another image, another date.
     let t = fecha(&cap);
     png(&cap, 1000, 500, 200);
     poner_fecha(&cap, t + Duration::from_secs(30));
@@ -186,7 +186,7 @@ fn si_cambia_la_captura_cambia_la_miniatura() {
     assert_ne!(bytes(&nueva), bytes(&vieja));
     assert_eq!(bytes(&nueva), bytes(&decode(&cap, THUMB_WIDTH).unwrap()));
 
-    // Otra medida y la misma fecha.
+    // Another size and the same date.
     let t = fecha(&cap);
     png(&cap, 1500, 500, 9);
     poner_fecha(&cap, t);
@@ -203,11 +203,11 @@ fn al_listar_queda_la_ultima_miniatura_de_cada_captura() {
     let (a, b) = (dir.path().join("a.png"), dir.path().join("b.png"));
     png(&b, 700, 300, 9);
     thumbnail(Some(&cache), &b, THUMB_WIDTH).unwrap();
-    // Otra anchura de la misma captura es otra miniatura, no una versión vieja.
+    // Another width of the same screenshot is another thumbnail, not an old version.
     thumbnail(Some(&cache), &b, 300).unwrap();
 
-    // La captura `a.png` cambia tres veces; cada vez se guarda una miniatura
-    // nueva (se les pone fecha de escritura distinta: no depende del reloj).
+    // Screenshot `a.png` changes three times; each time a new thumbnail is stored (they are
+    // given a different write date: it does not depend on the clock).
     let base = SystemTime::now() - Duration::from_secs(3600);
     let mut ultima = None;
     for k in 0..3u8 {
@@ -223,7 +223,7 @@ fn al_listar_queda_la_ultima_miniatura_de_cada_captura() {
         poner_fecha(&nueva[0], base + Duration::from_secs(u64::from(k) * 10));
         ultima = Some(nueva[0].clone());
     }
-    // 3 de `a.png` + 2 de `b.png`: nada se borra al guardar.
+    // 3 of `a.png` + 2 of `b.png`: nothing is deleted when saving.
     assert_eq!(entradas(&cache_dir).len(), 5);
 
     cache.keep_only(&["a.png", "b.png"]);
@@ -231,8 +231,8 @@ fn al_listar_queda_la_ultima_miniatura_de_cada_captura() {
     assert_eq!(quedan.len(), 3, "{quedan:?}");
     assert!(quedan.contains(&ultima.unwrap()));
 
-    // La que queda de `a.png` es la del estado actual: sale de la caché aunque
-    // el original ya no se lea.
+    // The one that remains of `a.png` is that of the current state: it comes from the cache
+    // even though the original can no longer be read.
     let (t, len) = (fecha(&a), fs::metadata(&a).unwrap().len());
     let esperada = bytes(&decode(&a, THUMB_WIDTH).unwrap());
     fs::write(&a, vec![0u8; len as usize]).unwrap();
@@ -241,7 +241,7 @@ fn al_listar_queda_la_ultima_miniatura_de_cada_captura() {
         bytes(&thumbnail(Some(&cache), &a, THUMB_WIDTH).unwrap()),
         esperada
     );
-    // Repetirlo no cambia nada.
+    // Repeating it changes nothing.
     cache.keep_only(&["a.png", "b.png"]);
     assert_eq!(entradas(&cache_dir), quedan);
 }
@@ -252,8 +252,8 @@ fn al_listar_se_borran_los_tmp_de_una_escritura_cortada_y_no_los_recientes() {
     let cache_dir = dir.path().join("cache");
     fs::create_dir_all(&cache_dir).unwrap();
     let cache = ThumbCache::new(cache_dir.clone());
-    // Una escritura cortada (la app se cerró al guardar) de hace una hora y
-    // otra en curso ahora mismo.
+    // A cut-off write (the app closed while saving) from an hour ago and another one in
+    // progress right now.
     let (vieja, reciente) = (
         cache_dir.join(".tmp-999999-0"),
         cache_dir.join(".tmp-999999-1"),
@@ -271,9 +271,9 @@ fn al_listar_se_borran_los_tmp_de_una_escritura_cortada_y_no_los_recientes() {
     );
 }
 
-/// Con la carpeta sin permiso de escritura se devuelve la miniatura igual,
-/// no se guarda nada y no quedan restos. (Como administrador la carpeta sí
-/// se puede escribir: entonces se guarda y el test no comprueba más.)
+/// With the folder lacking write permission the thumbnail is returned anyway, nothing is
+/// stored and no leftovers remain. (As administrator the folder can be written: then it is
+/// stored and the test checks no more.)
 #[cfg(unix)]
 #[test]
 fn con_la_carpeta_de_solo_lectura_la_miniatura_se_ve_y_no_quedan_restos() {
@@ -314,7 +314,7 @@ fn una_miniatura_danada_se_rehace() {
         completa[..completa.len() / 2].to_vec(),
         vec![0xFF; completa.len()],
         [&completa[..], &[1, 2, 3]].concat(),
-        // Misma longitud, un byte cambiado en medio de los datos.
+        // Same length, one byte changed in the middle of the data.
         {
             let mut v = completa.clone();
             let m = v.len() / 2;
@@ -327,7 +327,7 @@ fn una_miniatura_danada_se_rehace() {
             bytes(&thumbnail(Some(&cache), &cap, THUMB_WIDTH).unwrap()),
             bytes(&buena)
         );
-        // Y queda arreglada para la próxima.
+        // And it is fixed for next time.
         assert_eq!(fs::read(&guardada).unwrap(), completa);
     }
 }
@@ -348,7 +348,7 @@ fn si_la_cache_no_se_puede_escribir_la_miniatura_sale_igual() {
     let dir = tempfile::tempdir().unwrap();
     let cap = dir.path().join("a.png");
     png(&cap, 800, 400, 2);
-    // La «carpeta» de la caché es un archivo.
+    // The cache "folder" is a file.
     let bloqueada = dir.path().join("cache");
     fs::write(&bloqueada, b"x").unwrap();
     let cache = ThumbCache::new(bloqueada);
@@ -371,12 +371,13 @@ fn borrar_la_captura_borra_su_miniatura() {
     let quedan = entradas(&dir.path().join("cache"));
     assert_eq!(quedan.len(), 1);
 
-    // La que queda es la de `b.png`: sale de la caché aunque el original ya no se lea.
+    // The one that remains is that of `b.png`: it comes from the cache even though the original
+    // can no longer be read.
     let (t, len) = (fecha(&b), fs::metadata(&b).unwrap().len());
     fs::write(&b, vec![0u8; len as usize]).unwrap();
     poner_fecha(&b, t);
     assert!(thumbnail(Some(&cache), &b, THUMB_WIDTH).is_some());
-    // Y la de `a.png` ya no existe: sin ella hay que decodificar, y no se puede.
+    // And that of `a.png` no longer exists: without it it must be decoded, and it cannot.
     fs::write(&a, vec![0u8; fs::metadata(&a).unwrap().len() as usize]).unwrap();
     assert!(thumbnail(Some(&cache), &a, THUMB_WIDTH).is_none());
 
@@ -397,7 +398,7 @@ fn al_listar_se_van_las_de_capturas_que_ya_no_estan() {
     assert_eq!(entradas(&dir.path().join("cache")).len(), 2);
     cache.keep_only(&[]);
     assert!(entradas(&dir.path().join("cache")).is_empty());
-    // Sin carpeta no hay nada que hacer ni falla.
+    // Without a folder there is nothing to do and it does not fail.
     ThumbCache::new(dir.path().join("no-hay")).keep_only(&["a.png"]);
     ThumbCache::new(dir.path().join("no-hay")).forget("a.png");
 }
@@ -424,7 +425,7 @@ fn cada_instancia_tiene_su_carpeta_y_se_borra_con_ella() {
             1
         );
     }
-    // Una captura de fuera de las instancias no usa caché.
+    // A screenshot from outside the instances does not use the cache.
     assert!(ThumbCache::for_screenshot(&paths, &dir.path().join("suelta").join("a.png")).is_none());
 
     ThumbCache::forget_instance(&paths, "uno");
@@ -433,7 +434,7 @@ fn cada_instancia_tiene_su_carpeta_y_se_borra_con_ella() {
         entradas(&ThumbCache::instance_dir(&paths, "dos").unwrap()).len(),
         1
     );
-    // Borrarla otra vez, o con un id vacío, no toca nada más.
+    // Deleting it again, or with an empty id, touches nothing else.
     ThumbCache::forget_instance(&paths, "uno");
     ThumbCache::forget_instance(&paths, "");
     assert_eq!(
@@ -446,7 +447,7 @@ fn cada_instancia_tiene_su_carpeta_y_se_borra_con_ella() {
 fn un_id_que_se_sale_de_su_carpeta_no_borra_nada() {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::new(dir.path());
-    // Otra caché de los datos (la de http, por ejemplo) y la de una instancia.
+    // Another cache of the data (the http one, for example) and that of an instance.
     let otra = dir.path().join("cache").join("http");
     fs::create_dir_all(&otra).unwrap();
     fs::write(otra.join("x"), b"x").unwrap();
@@ -480,10 +481,10 @@ fn todas_las_miniaturas_llegan_y_el_visor_no_espera() {
         })
         .collect();
 
-    // Dos veces: sin miniaturas guardadas y con ellas.
+    // Twice: without stored thumbnails and with them.
     for ronda in 0..2 {
         if ronda == 1 {
-            // Se guardan después de avisar: la segunda vuelta ya las encuentra.
+            // They are stored after notifying: the second pass already finds them.
             esperar_entradas(&dir.path().join("cache"), archivos.len());
         }
         let (tx, rx) = mpsc::channel();
@@ -498,7 +499,7 @@ fn todas_las_miniaturas_llegan_y_el_visor_no_espera() {
             );
         }
         drop(tx);
-        // Con plazo: si alguna nunca llama a `done`, el test falla en vez de colgarse.
+        // With a deadline: if any never calls `done`, the test fails instead of hanging.
         let mut llegadas: Vec<_> = (0..archivos.len())
             .map(|_| {
                 rx.recv_timeout(Duration::from_secs(30))
@@ -518,7 +519,7 @@ fn todas_las_miniaturas_llegan_y_el_visor_no_espera() {
     esperar_entradas(&dir.path().join("cache"), archivos.len());
     sin_restos(&dir.path().join("cache"));
 
-    // La imagen completa del visor no pasa por la caché.
+    // The full viewer image does not go through the cache.
     let (tx, rx) = mpsc::channel();
     spawn_load(
         rt.handle(),
@@ -534,7 +535,7 @@ fn todas_las_miniaturas_llegan_y_el_visor_no_espera() {
     assert_eq!((px.width(), px.height()), (700, 120));
     assert_eq!(entradas(&dir.path().join("cache")).len(), archivos.len());
 
-    // Un archivo ilegible responde `None` (la UI se queda con el paisaje).
+    // An unreadable file answers `None` (the UI keeps the landscape placeholder).
     let rota = dir.path().join("rota.png");
     fs::write(&rota, b"nada").unwrap();
     let (tx, rx) = mpsc::channel();
@@ -547,7 +548,7 @@ fn todas_las_miniaturas_llegan_y_el_visor_no_espera() {
 #[test]
 fn con_la_cache_sin_escribir_las_miniaturas_llegan_igual() {
     let dir = tempfile::tempdir().unwrap();
-    // La «carpeta» de la caché es un archivo: no se puede guardar nada.
+    // The cache "folder" is a file: nothing can be stored.
     let bloqueada = dir.path().join("cache");
     fs::write(&bloqueada, b"x").unwrap();
     let cache = Arc::new(ThumbCache::new(bloqueada.clone()));
@@ -596,7 +597,7 @@ fn una_tanda_larga_acaba_con_todas_guardadas() {
         .enable_all()
         .build()
         .unwrap();
-    // Más que las que se retienen a la espera de guardarse.
+    // More than those that are held waiting to be stored.
     let n = 150;
     let (tx, rx) = mpsc::channel();
     for i in 0..n {
@@ -621,9 +622,9 @@ fn una_tanda_larga_acaba_con_todas_guardadas() {
     sin_restos(&cache_dir);
 }
 
-/// Puerta que retiene a los `done` de `spawn_load` (corren antes de guardar
-/// nada) hasta que el test la abre; se abre sola al soltarla, para que un
-/// test que falla no deje hilos esperando.
+/// Gate that holds the `done` calls of `spawn_load` (they run before storing anything) until
+/// the test opens it; it opens by itself when dropped, so a failing test does not leave
+/// threads waiting.
 #[derive(Clone, Default)]
 struct Puerta(Arc<(Mutex<bool>, Condvar)>);
 
@@ -649,9 +650,9 @@ impl Drop for Puerta {
     }
 }
 
-/// Pide las miniaturas de `capturas` con la caché `cache`. Sus `done` avisan
-/// por el canal y esperan en `puerta`, así el test puede borrar mientras las
-/// miniaturas están decodificadas y aún sin guardar.
+/// Requests the thumbnails of `capturas` with the cache `cache`. Their `done` calls notify
+/// through the channel and wait on `puerta`, so the test can delete while the thumbnails are
+/// decoded and not yet stored.
 fn pedir_y_retener(
     rt: &tokio::runtime::Runtime,
     cache: &Arc<ThumbCache>,
@@ -676,7 +677,7 @@ fn pedir_y_retener(
     rx
 }
 
-/// Espera a que la carpeta tenga algo y lleve un rato sin cambiar.
+/// Waits until the folder has something and has gone a while without changing.
 fn esperar_quieta(dir: &Path) {
     let limite = Instant::now() + Duration::from_secs(30);
     while entradas(dir).is_empty() {
@@ -708,9 +709,9 @@ fn una_captura_borrada_con_la_miniatura_en_cola_no_la_recupera() {
     let cache_dir = dir.path().join("cache");
     let cache = Arc::new(ThumbCache::new(cache_dir.clone()));
     let rt = runtime();
-    // Una sola retenida: cada una se queda con un turno del semáforo global
-    // hasta que se abre la puerta, y con varias, dos tests a la vez en una
-    // máquina de pocos núcleos se podían quitar los turnos y colgarse.
+    // Only one held: each one keeps a turn of the global semaphore until the gate is opened,
+    // and with several, two tests at once on a machine with few cores could use up the turns
+    // and hang.
     let borrada = dir.path().join("borrada.png");
     png(&borrada, 650, 100, 1);
     let borradas = [borrada];
@@ -722,13 +723,13 @@ fn una_captura_borrada_con_la_miniatura_en_cola_no_la_recupera() {
     for _ in &borradas {
         rx.recv_timeout(Duration::from_secs(30)).expect("llega");
     }
-    // Como la app: se borra la captura y después su miniatura, con las
-    // miniaturas ya decodificadas y sin guardar.
+    // Like the app: the screenshot is deleted and then its thumbnail, with the thumbnails
+    // already decoded and not stored.
     for p in &borradas {
         fs::remove_file(p).unwrap();
         cache.forget(p.file_name().unwrap().to_str().unwrap());
     }
-    // Una que sigue ahí avisa de cuándo se ha guardado la cola.
+    // One that is still there signals when the queue has been stored.
     let (tx, rx2) = mpsc::channel();
     spawn_load(
         rt.handle(),
@@ -756,7 +757,7 @@ fn una_instancia_borrada_con_miniaturas_en_cola_no_recupera_su_carpeta() {
             .join("screenshots")
     };
     let rt = runtime();
-    // Una sola retenida (ver el test anterior).
+    // Only one held (see the previous test).
     fs::create_dir_all(juego("uno")).unwrap();
     let uno = juego("uno").join("0.png");
     png(&uno, 650, 100, 1);
@@ -771,13 +772,13 @@ fn una_instancia_borrada_con_miniaturas_en_cola_no_recupera_su_carpeta() {
     for _ in &capturas {
         rx.recv_timeout(Duration::from_secs(30)).expect("llega");
     }
-    // Como la app: la instancia va a la papelera y se borra su caché.
+    // Like the app: the instance goes to the trash and its cache is deleted.
     let papelera = dir.path().join("papelera");
     fs::create_dir_all(&papelera).unwrap();
     fs::rename(paths.instance_dir("uno").unwrap(), papelera.join("uno")).unwrap();
     ThumbCache::forget_instance(&paths, "uno");
 
-    // La de otra instancia avisa de cuándo se ha guardado la cola.
+    // The one from another instance signals when the queue has been stored.
     let cache2 = Arc::new(ThumbCache::for_screenshot(&paths, &otra).unwrap());
     let (tx, rx2) = mpsc::channel();
     spawn_load(rt.handle(), Some(cache2), otra, THUMB_WIDTH, move |_| {
@@ -797,8 +798,8 @@ fn una_instancia_borrada_con_miniaturas_en_cola_no_recupera_su_carpeta() {
 proptest! {
     #![proptest_config(config(24))]
 
-    /// Sea cual sea la medida, la miniatura de la primera vez, la de la
-    /// segunda (ya guardada) y la de sin caché son la misma imagen.
+    /// Whatever the size, the thumbnail from the first time, from the second (already stored)
+    /// and from no cache are the same image.
     #[test]
     fn la_guardada_es_la_que_se_veia(w in 1u32..1400, h in 1u32..40, tono in any::<u8>()) {
         let dir = tempfile::tempdir().unwrap();
@@ -824,7 +825,7 @@ fn las_miniaturas_de_instancias_que_ya_no_existen_se_borran_al_listar() {
     ThumbCache::forget_orphans(&paths, &["viva".to_owned()]);
     assert!(ThumbCache::instance_dir(&paths, "viva").unwrap().join("x.thumb").exists());
     assert!(!ThumbCache::instance_dir(&paths, "borrada").unwrap().exists());
-    // Sin carpeta de miniaturas no pasa nada.
+    // Without a thumbnails folder nothing happens.
     let otra = tempfile::tempdir().unwrap();
     ThumbCache::forget_orphans(&Paths::new(otra.path()), &[]);
 }

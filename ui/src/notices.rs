@@ -1,21 +1,20 @@
-//! Avisos flotantes de abajo a la derecha: versión nueva
-//! (`app/lib/core/updates.dart`) y cierre inesperado del juego
-//! (`app/lib/core/crash_notice.dart`). Lógica pura.
+//! Floating notices at the bottom right: new version (`app/lib/core/updates.dart`) and
+//! unexpected game close (`app/lib/core/crash_notice.dart`). Pure logic.
 
 use std::collections::HashSet;
 
 use lcore::events::Event;
 
-/// Versión nueva (lo que muestra el aviso; `lcore::update::UpdateInfo`).
+/// New version (what the notice shows; `lcore::update::UpdateInfo`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateView {
     pub version: String,
     pub current: String,
     pub notes: Option<String>,
     pub notes_url: Option<String>,
-    /// Se descarga e instala desde la app (AppImage).
+    /// It is downloaded and installed from the app (AppImage).
     pub can_install: bool,
-    /// Archivo del paquete o página de descargas.
+    /// Package file or downloads page.
     pub download_url: String,
 }
 
@@ -48,16 +47,16 @@ pub enum UpdateStatus {
 pub struct Update {
     pub status: UpdateStatus,
     pub info: Option<UpdateView>,
-    /// (texto, detalle) del último fallo.
+    /// (text, detail) of the last failure.
     pub error: Option<(String, String)>,
-    /// AppImage ya actualizado (`Ready`).
+    /// AppImage already updated (`Ready`).
     pub path: Option<std::path::PathBuf>,
-    /// El aviso se cerró; Ajustes sigue mostrando el estado.
+    /// The notice was closed; Settings still shows the status.
     pub dismissed: bool,
 }
 
 impl Update {
-    /// ¿Se ve el aviso?
+    /// Is the notice visible?
     pub fn visible(&self) -> bool {
         self.info.is_some()
             && !self.dismissed
@@ -70,12 +69,12 @@ impl Update {
             )
     }
 
-    /// Resultado de una consulta. Un aviso cerrado vuelve a salir solo si
-    /// hay otra versión (o si la consulta la pidió el usuario).
-    /// `false` si se descarta: una consulta no pisa una instalación en curso
-    /// o lista, tampoco la manual (el manifiesto no va firmado: uno viejo
-    /// ofrecería una versión menor que la ya instalada, que sigue en disco
-    /// aunque no corra hasta reiniciar).
+    /// Result of a check. A closed notice shows again only if there is another version (or if
+    /// the user asked for the check).
+    /// `false` if it is discarded: a check does not override an install in progress or ready,
+    /// nor the manual one (the manifest is not signed: an old one would offer a lower version
+    /// than the one already installed, which stays on disk even if it does not run until
+    /// restart).
     pub fn checked(&mut self, info: Option<UpdateView>, manual: bool) -> bool {
         if matches!(self.status, UpdateStatus::Installing | UpdateStatus::Ready) {
             return false;
@@ -101,7 +100,7 @@ impl Update {
         true
     }
 
-    /// Falló una consulta: las automáticas no se muestran.
+    /// A check failed: automatic ones are not shown.
     pub fn check_failed(&mut self, error: (String, String), manual: bool) {
         if matches!(self.status, UpdateStatus::Installing | UpdateStatus::Ready) {
             return;
@@ -118,7 +117,7 @@ impl Update {
         }
     }
 
-    /// Empieza a instalar. `false` si no se puede.
+    /// Starts installing. `false` if it cannot.
     pub fn begin_install(&mut self) -> bool {
         if !self.info.as_ref().is_some_and(|i| i.can_install) {
             return false;
@@ -137,15 +136,15 @@ pub struct CrashNotice {
     pub instance_id: String,
     pub code: Option<i32>,
     pub crash_report: Option<String>,
-    /// Señal de Unix que mató al juego (11 = SIGSEGV), si no la pidió Shard.
+    /// Unix signal that killed the game (11 = SIGSEGV), if Shard did not request it.
     pub signal: Option<i32>,
 }
 
-/// `CrashNoticeController`: un aviso por partida que se cierra mal.
+/// `CrashNoticeController`: one notice per game that closes badly.
 #[derive(Debug, Default)]
 pub struct Crashes {
     pub notice: Option<CrashNotice>,
-    /// Partidas ya avisadas (llegan `GameCrashed` y `GameExited` de la misma).
+    /// Games already notified (`GameCrashed` and `GameExited` arrive for the same one).
     seen: HashSet<u64>,
 }
 
@@ -156,7 +155,7 @@ impl Crashes {
         }
     }
 
-    /// `true` si cambió el aviso.
+    /// `true` if the notice changed.
     pub fn on_event(&mut self, e: &Event) -> bool {
         let before = self.notice.clone();
         match e {
@@ -180,7 +179,8 @@ impl Crashes {
                 code: Some(code),
                 ..
             } if *code != 0 => match &mut self.notice {
-                // El `GameCrashed` de esta partida ya avisó (con el informe): le falta el código.
+                // The `GameCrashed` of this game already notified (with the report): the code is
+                // missing.
                 Some(n) if n.game_id == *game_id => n.code = n.code.or(Some(*code)),
                 _ => self.show(CrashNotice {
                     game_id: *game_id,
@@ -190,7 +190,7 @@ impl Crashes {
                     signal: None,
                 }),
             },
-            // Una partida nueva de la misma instancia deja el aviso viejo sin sentido.
+            // A new game of the same instance makes the old notice meaningless.
             Event::GameStarted { instance_id, .. }
                 if self
                     .notice
@@ -258,8 +258,8 @@ mod tests {
         );
     }
 
-    // Instalada la 0.2, un manifiesto viejo (no va firmado) no puede ofrecer
-    // la 0.1.9 ni siquiera con una consulta manual: lo instalado sigue en disco.
+    // Once 0.2 is installed, an old manifest (it is not signed) cannot offer 0.1.9, not even
+    // with a manual check: what is installed stays on disk.
     #[test]
     fn ni_la_consulta_manual_pisa_lo_instalado() {
         let mut u = Update::default();
@@ -275,7 +275,7 @@ mod tests {
         }
         u.check_failed(("sin red".into(), "network".into()), true);
         assert_eq!((u.status, u.error.as_ref()), (UpdateStatus::Ready, None));
-        // Con la instalación en marcha, igual.
+        // With the install under way, the same.
         u.status = UpdateStatus::Installing;
         assert!(!u.checked(Some(info("0.1.9")), true));
         assert_eq!(u.status, UpdateStatus::Installing);
@@ -319,7 +319,7 @@ mod tests {
             crash_report: None,
             signal: None
         }));
-        // El código de la misma partida completa el aviso, sin otro aviso.
+        // The code of the same game completes the notice, without another notice.
         assert!(c.on_event(&Event::GameExited {
             game_id: 1,
             instance_id: "a".into(),

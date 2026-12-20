@@ -1,9 +1,9 @@
-//! Invariante: con `Options.offline` el núcleo no abre ninguna conexión.
+//! Invariant: with `Options.offline` the core opens no connection.
 //!
-//! Todo el tráfico HTTP(S) del proceso se manda por variables de entorno a un
-//! «proxy» local que solo cuenta las conexiones que le llegan (y las cierra).
-//! Así se ve también lo que sale por clientes de otros crates (SISU). Un solo
-//! test, porque cambia el entorno del proceso antes de abrir ningún `Core`.
+//! All HTTP(S) traffic of the process is sent through environment variables to a local
+//! "proxy" that only counts the connections that reach it (and closes them).
+//! This also shows what goes out through clients of other crates (SISU). A single
+//! test, because it changes the process environment before opening any `Core`.
 
 use std::net::TcpListener;
 use std::sync::Arc;
@@ -26,7 +26,7 @@ use serde_json::json;
 
 const UUID: &str = "11111111222233334444555555555555";
 
-/// Escucha en un puerto local y cuenta las conexiones.
+/// Listens on a local port and counts the connections.
 fn contador() -> (String, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -48,8 +48,8 @@ fn now_ms() -> i64 {
         .as_millis() as i64
 }
 
-/// Sesión SISU guardada. `msa` y `mc` son los desplazamientos (ms, respecto a
-/// ahora) de la caducidad de cada token; `mc = None` = sin token de Minecraft.
+/// Stored SISU session. `msa` and `mc` are the offsets (ms, relative to
+/// now) of each token's expiry; `mc = None` = no Minecraft token.
 async fn sesion_sisu(msa: i64, mc: Option<i64>, perfil: bool) -> String {
     let manager = JavaAuthManager::builder(reqwest::Client::new()).login_msa_token(MsaToken {
         expire_time_ms: now_ms() + msa,
@@ -107,7 +107,7 @@ async fn cuenta_msa(core: &Core) {
         .unwrap();
 }
 
-/// Las operaciones de cuenta contra una sesión con esta caducidad.
+/// The account operations against a session with this expiry.
 async fn operaciones_de_cuenta(
     core: &Core,
     skin: &std::path::Path,
@@ -139,15 +139,15 @@ async fn operaciones_de_cuenta(
 }
 
 async fn escenario(proxy_hits: &Arc<AtomicUsize>) {
-    // Se juntan todos los fallos para verlos de una vez.
+    // All failures are collected to see them at once.
     let mut fallos: Vec<String> = Vec::new();
     let dir = tempfile::tempdir().unwrap();
     let skin = dir.path().join("skin.png");
     std::fs::write(&skin, b"\x89PNG\r\n\x1a\n").unwrap();
     let hits = || proxy_hits.load(Ordering::SeqCst);
 
-    // Control: sin --offline la sesión caducada sí sale a la red; si no, el
-    // contador no demuestra nada.
+    // Control: without --offline the expired session does go to the network; otherwise the
+    // counter proves nothing.
     {
         let secrets = Arc::new(MemoryStore::default());
         let core = abrir(&dir.path().join("control"), false, secrets.clone()).await;
@@ -164,7 +164,7 @@ async fn escenario(proxy_hits: &Arc<AtomicUsize>) {
         assert!(hits() > antes, "el contador no ve la red del modo online");
     }
 
-    // Cuentas Microsoft con todas las combinaciones de caducidad.
+    // Microsoft accounts with all expiry combinations.
     let hora = 3_600_000;
     for msa in [-hora, hora] {
         for mc in [None, Some(-hora), Some(hora)] {
@@ -185,7 +185,7 @@ async fn escenario(proxy_hits: &Arc<AtomicUsize>) {
                     {
                         fallos.push(format!("{nombre} ({caso}): {e:?}"));
                     }
-                    // Sin caché suficiente no hay sesión; con ella sí.
+                    // Without enough cache there is no session; with it there is.
                     let usable = mc == Some(hora) && perfil;
                     if nombre == "session" && r.is_ok() != usable {
                         fallos.push(format!("{nombre} ({caso}): {r:?}"));
@@ -200,7 +200,7 @@ async fn escenario(proxy_hits: &Arc<AtomicUsize>) {
         }
     }
 
-    // Lo demás que hace red: sin caché, todo falla con Offline.
+    // Everything else that uses the network: without cache, everything fails with Offline.
     let secrets = Arc::new(MemoryStore::default());
     let core = abrir(&dir.path().join("resto"), true, secrets.clone()).await;
     cuenta_msa(&core).await;
@@ -308,7 +308,7 @@ async fn escenario(proxy_hits: &Arc<AtomicUsize>) {
                 .map(drop),
         ),
     ];
-    // Sin contenido instalado no hay nada que consultar: vale con Ok.
+    // Without installed content there is nothing to query: Ok is fine.
     let _ = core.check_content_updates(&inst.id).await;
     for (nombre, r) in resultados {
         match r {
@@ -329,7 +329,7 @@ async fn escenario(proxy_hits: &Arc<AtomicUsize>) {
 #[test]
 fn offline_no_abre_conexiones() {
     let (proxy, hits) = contador();
-    // SAFETY: es el único test del binario; ningún otro hilo toca el entorno.
+    // SAFETY: it is the only test in the binary; no other thread touches the environment.
     unsafe {
         for var in [
             "HTTP_PROXY",

@@ -1,18 +1,18 @@
-// Piezas mínimas: texto con estilo del tema e icono de Material Symbols.
+// Minimal pieces: text with the theme style and Material Symbols icon.
 
 import { Palette, Theme, TextStyle, Type } from "../theme.slint";
 
-// Métricas de Inter (hhea): alto natural 1,20996 em, del que el 80,066 %
-// es ascendente. Flutter reparte el interlineado extra en esa proporción
-// (TextLeadingDistribution.proportional), no a partes iguales.
+// Inter metrics (hhea): natural height 1.20996 em, of which 80.066 %
+// is ascent. Flutter distributes the extra leading in that proportion
+// (TextLeadingDistribution.proportional), not in equal halves.
 export global InterMetrics {
     out property <float> natural: 1.20996;
     out property <float> ascent-share: 0.80066;
 }
 
-// Texto de una línea con el estilo de `TextTheme`. Mide lo que el párrafo de
-// Flutter (tamaño × alto de línea, redondeado) y coloca el glifo donde lo
-// pone Flutter, para que cajas y píxeles coincidan.
+// Single-line text with the `TextTheme` style. It measures what the Flutter paragraph
+// does (size × line height, rounded) and places the glyph where Flutter
+// puts it, so that boxes and pixels match.
 export component Txt {
     in property <string> text;
     in property <TextStyle> style: Type.body-medium;
@@ -20,7 +20,7 @@ export component Txt {
     // "Inter Tnum" = cifras tabulares (FontFeature.tabularFigures()).
     in property <string> family: "Inter";
     in property <TextHorizontalAlignment> horizontal-alignment: left;
-    // El texto no cabe y termina en «…» (para ofrecerlo entero en un globo).
+    // The text does not fit and ends in "..." (to offer it whole in a tooltip).
     out property <bool> elided: t.preferred-width > self.width + 0.5px;
     property <length> block: style.size * style.line-height;
     height: round(block / 1px) * 1px;
@@ -31,10 +31,10 @@ export component Txt {
     t := Text {
         x: 0;
         width: parent.width;
-        // Bloque del párrafo centrado en el alto disponible y glifo dentro
-        // del bloque con el reparto proporcional. (Flutter pone todo el
-        // redondeo encima de la línea base, pero con el rasterizador de Slint
-        // centrarlo queda más cerca: probado con el arnés.)
+        // Paragraph block centered in the available height and glyph inside
+        // the block with the proportional distribution. (Flutter puts all the
+        // rounding above the baseline, but with Slint's rasterizer
+        // centering it comes closer: tested with the harness.)
         y: (parent.height - root.block) / 2 + (root.block - root.style.size * InterMetrics.natural) * InterMetrics.ascent-share + root.style.nudge;
         height: root.style.size * InterMetrics.natural;
         text: root.text;
@@ -51,10 +51,10 @@ export component Txt {
     }
 }
 
-// Texto que puede ocupar varias líneas (cuerpo de diálogos, estados vacíos).
+// Text that can take several lines (dialog bodies, empty states).
 export component Para inherits Text {
     in property <TextStyle> style: Type.body-medium;
-    // Alto de línea del estilo (el factor de Slint es sobre el natural).
+    // Line height of the style (Slint's factor is relative to the natural one).
     line-height-factor: style.line-height / InterMetrics.natural;
     font-family: "Inter";
     font-size: style.size;
@@ -64,10 +64,10 @@ export component Para inherits Text {
     wrap: word-wrap;
 }
 
-// Texto que puede ocupar varias líneas con el alto de línea de Flutter: el
-// bloque mide líneas × tamaño × alto (redondeado) y la primera línea va donde
-// la pone Flutter. Slint no tiene interlineado propio: de la segunda línea en
-// adelante el texto queda un poco más junto (≈ 3 px por línea a 12 px).
+// Text that can take several lines with Flutter's line height: the
+// block measures lines × size × height (rounded) and the first line goes where
+// Flutter puts it. Slint has no leading of its own: from the second line
+// onward the text sits a little tighter (≈ 3 px per line at 12 px).
 export component Wrapped {
     in property <string> text;
     in property <TextStyle> style: Type.body-medium;
@@ -77,10 +77,10 @@ export component Wrapped {
     in property <float> natural: InterMetrics.natural;
     in property <int> max-lines: 0;
     in property <TextHorizontalAlignment> horizontal-alignment: left;
-    // `true` = todas las líneas con el interlineado de Flutter
-    // (line-height-factor), no solo la primera.
+    // `true` = all lines with Flutter's leading
+    // (line-height-factor), not just the first.
     in property <bool> spaced;
-    // Flutter redondea el alto de cada línea (12 × 1,45 = 17,4 → 17).
+    // Flutter rounds the height of each line (12 × 1.45 = 17.4 → 17).
     property <length> block: round(style.size * style.line-height / 1px) * 1px;
     property <float> factor: spaced ? block / (style.size * natural) : 1;
     property <length> line: style.size * natural * factor;
@@ -92,14 +92,14 @@ export component Wrapped {
     accessible-label: text;
     t := Text {
         x: 0;
-        // El glifo va donde lo pone Flutter en un bloque sin redondear.
-        // Con `spaced`, Slint reparte el interlineado extra mitad arriba y
-        // mitad abajo y Flutter en proporción al ascendente: se corrige aquí.
+        // The glyph goes where Flutter puts it in an unrounded block.
+        // With `spaced`, Slint distributes the extra leading half above and
+        // half below and Flutter in proportion to the ascent: it is corrected here.
         y: (root.spaced ? (root.style.size * root.style.line-height - root.style.size * root.natural) * (InterMetrics.ascent-share - 0.5)
             : (root.style.size * root.style.line-height - root.style.size * root.natural) * InterMetrics.ascent-share) + root.style.nudge;
         width: parent.width;
-        // 2 px de holgura: el alto que mide Slint redondea hacia arriba cada
-        // línea y, sin ella, la última no cabe y se recorta con «…».
+        // 2 px of slack: the height Slint measures rounds each line up and,
+        // without it, the last one does not fit and is clipped with "...".
         height: root.shown * root.line + 2px;
         line-height-factor: root.factor;
         text: root.text;
@@ -116,11 +116,11 @@ export component Wrapped {
     }
 }
 
-// Icono de Material Symbols Rounded (subset en fonts/ShardIcons*.ttf).
-// Decorativo: el nombre lo pone el botón o la fila que lo contiene. El Text
-// va dentro y no es la raíz porque `accessible-role: none` en la raíz de un
-// componente que hereda de Text lo deja en el árbol de accesibilidad con el
-// glifo como nombre (Orca leería «U+E037»).
+// Material Symbols Rounded icon (subset in fonts/ShardIcons*.ttf).
+// Decorative: the name is given by the button or row that contains it. The Text
+// goes inside and is not the root because `accessible-role: none` on the root of a
+// component that inherits from Text leaves it in the accessibility tree with the
+// glyph as its name (Orca would read "U+E037").
 export component Icon {
     in property <string> glyph;
     in property <length> size: 20px;
@@ -142,8 +142,8 @@ export component Icon {
     }
 }
 
-// Curves.fastOutSlowIn (Cubic(0,4, 0, 0,2, 1)) muestreada cada 0,01, con
-// la misma bisección que Flutter (error 0,001).
+// Curves.fastOutSlowIn (Cubic(0.4, 0, 0.2, 1)) sampled every 0.01, with
+// the same bisection as Flutter (error 0.001).
 global Curves {
     out property <[float]> fast-out-slow-in: [0.0000, 0.0002, 0.0009, 0.0019, 0.0036, 0.0059, 0.0086, 0.0119, 0.0157, 0.0209, 0.0257, 0.0321, 0.0392, 0.0469, 0.0566, 0.0656, 0.0768, 0.0887, 0.1033, 0.1186, 0.1349, 0.1519, 0.1696, 0.1928, 0.2121, 0.2370, 0.2627, 0.2892, 0.3109, 0.3386, 0.3667, 0.3952, 0.4241, 0.4474, 0.4766, 0.5000, 0.5234, 0.5468, 0.5701, 0.5933, 0.6134, 0.6333, 0.6531, 0.6698, 0.6891, 0.7054, 0.7214, 0.7346, 0.7502, 0.7630, 0.7756, 0.7879, 0.8000, 0.8107, 0.8212, 0.8326, 0.8415, 0.8503, 0.8588, 0.8672, 0.8754, 0.8833, 0.8911, 0.8977, 0.9041, 0.9113, 0.9165, 0.9232, 0.9281, 0.9328, 0.9382, 0.9434, 0.9476, 0.9518, 0.9557, 0.9596, 0.9632, 0.9662, 0.9695, 0.9722, 0.9753, 0.9777, 0.9805, 0.9826, 0.9847, 0.9866, 0.9884, 0.9901, 0.9917, 0.9931, 0.9944, 0.9955, 0.9964, 0.9973, 0.9981, 0.9986, 0.9992, 0.9995, 0.9998, 1.0000, 1.0000];
     public pure function fosi(x: float) -> float {
@@ -155,16 +155,16 @@ global Curves {
     }
 }
 
-// Indicador circular indeterminado (CircularProgressIndicator): la misma
-// animación que Flutter (cabeza y cola con fastOutSlowIn cada 1333 ms, giro
-// cada 2222 ms) contada desde que aparece.
+// Indeterminate circular indicator (CircularProgressIndicator): the same
+// animation as Flutter (head and tail with fastOutSlowIn every 1333 ms, rotation
+// every 2222 ms) counted from when it appears.
 export component Spinner inherits Rectangle {
     in property <length> size: 36px;
     in property <length> stroke: 3.6px;
     in property <color> tint: Palette.accent;
     property <duration> born;
     init => { born = animation-tick(); }
-    // Sin movimiento queda quieto en el primer cuadro.
+    // Without motion it stays still on the first frame.
     property <float> ms: Theme.motion ? (animation-tick() - born) / 1ms : 0;
     property <float> cycle: mod(ms / 1333, 1);
     property <float> head: cycle < 0.5 ? Curves.fosi(cycle / 0.5) : 1;

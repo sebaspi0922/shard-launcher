@@ -1,11 +1,9 @@
-//! Pruebas de interacción de cuentas y skins (fase 2): clics y teclado de
-//! verdad sobre la UI; las acciones del núcleo se apuntan
-//! (`fixtures::Recorder`) y el test entrega sus resultados al controlador,
-//! como haría `accounts_backend`. Las aserciones son sobre lo que se pide al
-//! núcleo y sobre el estado de la UI, no sobre píxeles.
+//! Interaction tests of accounts and skins (phase 2): real clicks and keyboard on the UI;
+//! the core actions are recorded (`fixtures::Recorder`) and the test delivers their results
+//! to the controller, as `accounts_backend` would. The assertions are about what is
+//! requested from the core and about the UI state, not about pixels.
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: the Slint test backend starts once per process.
 
 mod comun;
 use comun::{NoActions, by_id, click_y_settle as click, settle, type_text};
@@ -27,7 +25,7 @@ struct App {
     acc: Rc<Accounts>,
     skins: Rc<Skins>,
     rec: Recorder,
-    /// Reloj del login (ms), que el test adelanta.
+    /// Login clock (ms), which the test advances.
     clock: Rc<std::cell::Cell<u64>>,
 }
 
@@ -37,7 +35,7 @@ fn app(lang: &str) -> App {
     ui.set_animate_background(false);
     let ctl = Controller::new(&ui, lang, Box::new(|| fixtures::NOW), Box::new(NoActions));
     ctl.set_instances(fixtures::sample_instances());
-    // El controlador enciende el fondo animado según las preferencias.
+    // The controller turns on the animated background according to the preferences.
     ui.set_animate_background(false);
     let rec = Recorder::default();
     let clock = Rc::new(std::cell::Cell::new(0));
@@ -51,7 +49,7 @@ fn app(lang: &str) -> App {
     let skins = Skins::new(&ui, ctl, acc.clone(), Box::new(rec.clone()));
     assert_eq!(rec.take(), ["load"]);
     acc.set_accounts(Ok(fixtures::sample_accounts()));
-    // La cuenta activa es de Microsoft: Skins pide su perfil.
+    // The active account is a Microsoft one: Skins requests its profile.
     assert_eq!(rec.take(), ["profile a1"]);
     ui.show().unwrap();
     settle();
@@ -68,14 +66,14 @@ fn by_label(ui: &MainWindow, label: &str) -> Vec<ElementHandle> {
     ElementHandle::find_by_accessible_label(ui, label).collect()
 }
 
-/// Píxeles del visor principal (sin el resto de la pantalla).
+/// Pixels of the main viewer (without the rest of the screen).
 fn stage_pixels(ui: &MainWindow) -> Vec<u8> {
     let snap = ui.window().take_snapshot().unwrap();
     let e = &by_id(ui, "stage")[0];
     let (p, sz) = (e.absolute_position(), e.size());
     let w = snap.width() as usize;
     let mut out = Vec::new();
-    // Sin la etiqueta del modelo (arriba) ni la ayuda (abajo).
+    // Without the model label (above) or the help (below).
     for y in (p.y + 60.0) as usize..(p.y + sz.height - 40.0) as usize {
         let row =
             &snap.as_bytes()[(y * w + p.x as usize) * 4..(y * w + (p.x + sz.width) as usize) * 4];
@@ -90,12 +88,12 @@ fn toast(ui: &MainWindow) -> String {
 
 fn panel_cambia_de_cuenta_y_quita_con_confirmacion() {
     let a = app("es");
-    // El avatar del raíl abre el panel con las dos cuentas.
+    // The avatar in the rail opens the panel with the two accounts.
     click(&by_label(&a.ui, "NadiaK")[0]);
     assert!(a.ui.global::<AccountsState>().get_panel_open());
     assert_eq!(by_id(&a.ui, "account").len(), 2);
 
-    // Clic en la activa: nada; en la otra: se activa.
+    // Click on the active one: nothing; on the other: it is activated.
     click(&by_id(&a.ui, "account")[0]);
     assert!(a.rec.take().is_empty());
     click(&by_id(&a.ui, "account")[1]);
@@ -109,7 +107,7 @@ fn panel_cambia_de_cuenta_y_quita_con_confirmacion() {
     settle();
     assert_eq!(a.ui.get_account().name, "Pruebas_01");
 
-    // Quitar pide confirmación; «Cancelar» no quita nada.
+    // Remove asks for confirmation; «Cancelar» removes nothing.
     click(&by_id(&a.ui, "account-remove")[0]);
     assert_eq!(a.ui.global::<AccountsState>().get_remove_name(), "NadiaK");
     assert_eq!(by_id(&a.ui, "confirm-remove").len(), 1);
@@ -123,7 +121,7 @@ fn panel_cambia_de_cuenta_y_quita_con_confirmacion() {
     assert_eq!(toast(&a.ui), "Cuenta «NadiaK» quitada");
     assert_eq!(a.rec.take(), ["load"]);
 
-    // Un error al cambiar de cuenta avisa.
+    // An error when switching accounts shows a notice.
     a.acc.activated(Err(Failure {
         kind: "io".into(),
         cause: None,
@@ -139,13 +137,13 @@ fn alta_offline_valida_el_nombre() {
     click(&by_label(&a.ui, "Add offline account")[0]);
     assert!(!a.ui.global::<AccountsState>().get_panel_open());
     assert!(a.ui.global::<AccountsState>().get_offline_open());
-    // El campo tiene el foco: se escribe directamente.
+    // The field has the focus: typing goes straight in.
     type_text(&a.ui, "ab");
     click(&by_label(&a.ui, "Add")[0]);
     assert!(a.rec.take().is_empty(), "nombre corto: no se pide nada");
     assert!(!by_label(&a.ui, "Use 3–16 characters: letters, digits or underscore.").is_empty());
     type_text(&a.ui, "c_9");
-    // Intro también envía.
+    // Enter also submits.
     a.ui.window()
         .dispatch_event(WindowEvent::KeyPressed { text: "\n".into() });
     a.ui.window()
@@ -154,7 +152,7 @@ fn alta_offline_valida_el_nombre() {
     assert_eq!(a.rec.take(), ["offline abc_9"]);
     assert!(a.ui.global::<AccountsState>().get_offline_busy());
 
-    // Error del núcleo: se queda abierto y lo muestra.
+    // Core error: it stays open and shows it.
     a.acc.offline_added(
         a.acc.credentials_attempt(),
         Err(Failure {
@@ -168,15 +166,15 @@ fn alta_offline_valida_el_nombre() {
     assert!(a.ui.global::<AccountsState>().get_offline_open());
     assert!(!by_label(&a.ui, "Disk error").is_empty());
 
-    // Cancelar mientras guarda y enviar otra: el resultado del primer envío
-    // no toca el diálogo nuevo (si se guardó, solo refresca la lista).
+    // Cancel while saving and submit another: the result of the first submit does not touch
+    // the new dialog (if it was saved, it only refreshes the list).
     click(&by_label(&a.ui, "Add")[0]);
     a.rec.take();
     let first = a.acc.credentials_attempt();
     click(&by_label(&a.ui, "Cancel")[0]);
     a.ui.global::<AccountsState>().invoke_add_offline();
     settle();
-    // Abierto sin enviar: tampoco lo toca.
+    // Open without submitting: it does not touch it either.
     a.acc.offline_added(
         first,
         Err(Failure {
@@ -241,7 +239,7 @@ fn login_de_microsoft_con_codigo_y_caducidad() {
     click(&by_label(&a.ui, "Copiar código")[0]);
     assert_eq!(toast(&a.ui), "Copiado");
 
-    // Pasa el tiempo: la cuenta atrás baja y al llegar a 0 caduca.
+    // Time passes: the countdown goes down and at 0 it expires.
     a.clock.set(61_000);
     i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
     assert_eq!(st.get_expires_label(), "13:59");
@@ -253,7 +251,7 @@ fn login_de_microsoft_con_codigo_y_caducidad() {
         "caducar no aborta: el núcleo puede estar terminando"
     );
 
-    // «Pedir otro código» empieza otro intento; un resultado del viejo no cuenta.
+    // «Pedir otro código» starts another attempt; a result from the old one does not count.
     click(&by_label(&a.ui, "Pedir otro código")[0]);
     assert_eq!(a.rec.take(), ["login 2"]);
     a.acc.login_done(1, "Viejo");
@@ -273,7 +271,7 @@ fn login_de_microsoft_con_codigo_y_caducidad() {
     assert_eq!(a.rec.take(), ["cancel-login"]);
     assert_eq!(a.acc.login_state(), Login::Closed);
 
-    // Error del núcleo: nota de error y «Reintentar».
+    // Core error: error note and «Reintentar».
     st.invoke_add_microsoft();
     settle();
     let attempt: u64 = a.rec.take()[0]
@@ -326,12 +324,12 @@ fn skins_cambiar_modelo_capa_y_restablecer() {
     assert!(!st.get_can_apply());
     assert_eq!(by_id(&a.ui, "stage").len(), 3);
 
-    // Cambiar a «Clásica» repinta el visor con brazos de 4 y deja aplicar.
+    // Switching to «Clásica» repaints the viewer with 4-wide arms and allows applying.
     let before = stage_pixels(&a.ui);
     click(&by_label(&a.ui, "Clásica")[0]);
     assert_ne!(before, stage_pixels(&a.ui), "el visor no cambió de modelo");
     click(&by_label(&a.ui, "Delgada")[0]);
-    // Cambiar a «Clásica» deja aplicar: misma textura, otros brazos.
+    // Switching to «Clásica» allows applying: same texture, other arms.
     click(&by_label(&a.ui, "Clásica")[0]);
     assert!(!st.get_slim() && st.get_can_apply());
     click(&by_id(&a.ui, "apply")[0]);
@@ -357,7 +355,7 @@ fn skins_cambiar_modelo_capa_y_restablecer() {
     assert!(st.get_slim(), "vuelve al modelo de la skin actual");
     assert_eq!(a.rec.take(), ["load"], "refresca la cara de la cuenta");
 
-    // URL: el campo habilita «Aplicar».
+    // URL: the field enables «Aplicar».
     click(&by_label(&a.ui, "URL")[0]);
     assert!(st.get_from_url());
     click(&by_id(&a.ui, "url")[0]);
@@ -389,7 +387,7 @@ fn skins_cambiar_modelo_capa_y_restablecer() {
     assert_eq!(toast(&a.ui), "Sin red");
     assert!(a.ui.get_toast_error());
 
-    // Capas: «Aniversario» y luego «Sin capa».
+    // Capes: «Aniversario» and then «Sin capa».
     let capes = st.get_capes();
     let labels: Vec<String> = (0..capes.row_count())
         .map(|i| capes.row_data(i).unwrap().label.to_string())
@@ -411,7 +409,7 @@ fn skins_cambiar_modelo_capa_y_restablecer() {
     a.skins
         .cape_done("a1", a.skins.cape_turn(), Ok(fixtures::sample_profile()));
 
-    // Restablecer pide confirmación.
+    // Reset asks for confirmation.
     click(&by_id(&a.ui, "reset")[0]);
     assert_eq!(by_id(&a.ui, "confirm-reset").len(), 1);
     click(&by_label(&a.ui, "Restablecer").last().unwrap().clone());
@@ -426,7 +424,7 @@ fn skins_cambiar_modelo_capa_y_restablecer() {
     assert_eq!(toast(&a.ui), "Skin restablecida");
     assert_eq!(a.rec.take(), ["load"]);
 
-    // Arrastrar gira el modelo; doble clic lo devuelve al ángulo inicial.
+    // Dragging rotates the model; double click returns it to the initial angle.
     let before = stage_pixels(&a.ui);
     let st0 = &by_id(&a.ui, "stage")[0];
     let (p, sz) = (st0.absolute_position(), st0.size());
@@ -459,7 +457,8 @@ fn skins_cambiar_modelo_capa_y_restablecer() {
     settle();
     assert!(before == stage_pixels(&a.ui), "doble clic no lo centró");
 
-    // PNG elegido: se lee y, si no es una skin, avisa y no deja aplicar.
+    // Chosen PNG: it is read and, if it is not a skin, it shows a notice and does not allow
+    // applying.
     click(&by_label(&a.ui, "Archivo PNG")[0]);
     click(&by_id(&a.ui, "pick")[0]);
     assert_eq!(a.rec.take(), ["pick"]);
@@ -492,7 +491,7 @@ fn skins_resultados_viejos_y_reintentos() {
     let a = app("es");
     a.ui.set_route(Route::Skins);
     let st = a.ui.global::<SkinsState>();
-    // Una textura que no se pudo bajar se vuelve a pedir con el perfil.
+    // A texture that could not be downloaded is requested again with the profile.
     a.skins
         .set_profile("a1", a.skins.profile_seq(), Ok(fixtures::sample_profile()));
     a.rec.take();
@@ -506,7 +505,7 @@ fn skins_resultados_viejos_y_reintentos() {
     );
     settle();
 
-    // Aplicar en a1 y cambiar de cuenta antes de que conteste.
+    // Apply on a1 and switch account before it answers.
     click(&by_label(&a.ui, "Clásica")[0]);
     click(&by_id(&a.ui, "apply")[0]);
     a.rec.take();
@@ -529,13 +528,14 @@ fn skins_resultados_viejos_y_reintentos() {
         .changed("a1", 1, false, Ok(fixtures::sample_profile()));
     a.skins.cape_done("a1", 1, Ok(fixtures::sample_profile()));
     settle();
-    // Lo de a1 no pisa a a3 (sigue cargando su perfil) ni avisa.
+    // The result of a1 does not overwrite a3 (which is still loading its profile) and shows no
+    // notice.
     assert_eq!(st.get_state(), shard_ui::LoadState::Loading);
     assert_eq!(toast(&a.ui), "");
     assert!(a.rec.take().is_empty());
 
-    // A → B → A con una capa en camino: la lectura de A pedida después
-    // llega después del resultado de la capa y no lo pisa.
+    // A → B → A with a cape on the way: the read of A requested afterwards arrives after the
+    // cape result and does not overwrite it.
     a.acc.set_accounts(Ok(fixtures::sample_accounts()));
     assert_eq!(a.rec.take(), ["profile a1"]);
     a.skins
@@ -608,8 +608,8 @@ fn cuenta_antigua_visible_sin_activacion() {
     assert_eq!(st.get_remove_id(), "antigua");
 }
 
-// El campo con etiqueta (LabeledField) también se desplaza hasta el cursor:
-// con un nombre que no cabe se ve el final, y al volver al principio vuelve a su sitio.
+// The labeled field (LabeledField) also scrolls to the cursor: with a name that does not
+// fit, the end is seen, and when going back to the start it returns to its place.
 fn campo_con_etiqueta_se_desplaza_hasta_el_cursor() {
     let a = app("en");
     click(&by_label(&a.ui, "NadiaK")[0]);
@@ -621,7 +621,7 @@ fn campo_con_etiqueta_se_desplaza_hasta_el_cursor() {
         .find_first()
         .unwrap();
     let x0 = input.absolute_position().x;
-    // Borde derecho de la zona del texto (margen de 14 a la derecha).
+    // Right edge of the text area (14 margin on the right).
     let right = field.absolute_position().x + field.size().width - 14.0;
     let name = "nombre_demasiado_largo_".repeat(4);
     type_text(&a.ui, &name);
@@ -635,7 +635,7 @@ fn campo_con_etiqueta_se_desplaza_hasta_el_cursor() {
         end <= right + 0.5 && end > right - 4.0,
         "final {end}, visible hasta {right}"
     );
-    // Al principio con flechas (Inicio no mueve el cursor en macOS).
+    // To the start with arrow keys (Home does not move the cursor on macOS).
     let left: slint::SharedString = slint::platform::Key::LeftArrow.into();
     for _ in 0..name.chars().count() {
         a.ui.window()

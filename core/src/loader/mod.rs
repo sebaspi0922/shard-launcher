@@ -1,5 +1,5 @@
-//! Loaders: de `GameVersion` (mc + loader + versión) al id de versión instalado
-//! en `versions/<id>/<id>.json`, listo para `resolve_version`.
+//! Loaders: from `GameVersion` (mc + loader + version) to the installed version id
+//! in `versions/<id>/<id>.json`, ready for `resolve_version`.
 
 pub mod fabric;
 pub mod forge;
@@ -25,16 +25,16 @@ pub struct LoaderVersion {
 pub struct LoaderUpdate {
     pub instance_id: String,
     pub dry_run: bool,
-    /// Versión de antes; `None` = aún sin fijar («la más reciente», sin lanzar todavía).
+    /// Version from before; `None` = not yet fixed ("the latest", not launched yet).
     pub from: Option<String>,
     pub to: String,
     pub updated: bool,
-    /// Backup hecho antes de cambiarla (solo si cambió y sin `dry_run`).
+    /// Backup made before changing it (only if it changed and without `dry_run`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backup: Option<BackupEntry>,
 }
 
-/// Loaders cuya versión sale de una lista y se puede dejar en «la más reciente».
+/// Loaders whose version comes from a list and can be left at "the latest".
 fn con_lista(loader: LoaderKind) -> bool {
     matches!(
         loader,
@@ -43,7 +43,7 @@ fn con_lista(loader: LoaderKind) -> bool {
 }
 
 impl Core {
-    /// Versiones del loader disponibles para una versión de Minecraft (la más nueva primero).
+    /// Loader versions available for a Minecraft version (newest first).
     pub async fn loader_versions(
         &self,
         loader: LoaderKind,
@@ -61,11 +61,11 @@ impl Core {
         }
     }
 
-    /// Instala (si hace falta) el perfil del loader y devuelve el id de versión a lanzar.
+    /// Installs (if needed) the loader profile and returns the version id to launch.
     ///
-    /// Si el perfil hereda de otra Minecraft que la de la instancia (una instancia guardada
-    /// antes de que el núcleo validara el juego), avisa en el log y lanza igual: así se sigue
-    /// pudiendo jugar y editar.
+    /// If the profile inherits from a different Minecraft than the instance's (an
+    /// instance saved before the core validated the game), it warns in the log and
+    /// launches anyway: this way it can still be played and edited.
     pub async fn prepare_loader(&self, game: &GameVersion) -> Result<String> {
         let id = self.prepare_loader_id(game).await?;
         if let Some(aviso) = self.aviso_de_herencia(game, &id).await {
@@ -74,10 +74,11 @@ impl Core {
         Ok(id)
     }
 
-    /// `prepare_loader` para lanzar `instance`. Si pedía «la más reciente» (sin
-    /// `loader_version`, también un `instance.json` anterior a este campo), queda fijada en la
-    /// que se resuelve ahora y se guarda: una estable nueva no le llega sola, sino con
-    /// `update_loader`. Si no se puede guardar, se lanza igual y se avisa en el log.
+    /// `prepare_loader` to launch `instance`. If it asked for "the latest" (without
+    /// `loader_version`, also an `instance.json` from before this field), it is pinned to
+    /// the one resolved now and saved: a new stable does not reach it by itself, only
+    /// through `update_loader`. If it cannot be saved, it launches anyway and warns in
+    /// the log.
     pub(crate) async fn prepare_instance_loader(&self, instance: &mut Instance) -> Result<String> {
         let antes = instance.game.clone();
         if antes.loader_version.is_none() && con_lista(antes.loader) {
@@ -86,7 +87,7 @@ impl Core {
         let id = self.prepare_loader(&instance.game).await?;
         if instance.game != antes {
             let fijada = instance.game.loader_version.clone();
-            // Solo si nadie cambió el juego mientras tanto.
+            // Only if nobody changed the game in the meantime.
             let r = self
                 .update_instance(&instance.id, |i| {
                     if i.game == antes {
@@ -101,7 +102,7 @@ impl Core {
         Ok(id)
     }
 
-    /// Última estable del loader de `game` para su versión de Minecraft.
+    /// Latest stable of the loader of `game` for its Minecraft version.
     async fn latest_loader(&self, game: &GameVersion) -> Result<String> {
         match game.loader {
             LoaderKind::Fabric | LoaderKind::Quilt => {
@@ -114,10 +115,11 @@ impl Core {
         }
     }
 
-    /// «Actualizar loader»: pasa la instancia a la última estable de su loader para su
-    /// Minecraft. Como un cambio de versión, se comprueba antes que sea compatible
-    /// (`validate_game`) y se hace un backup (`backup_label`, o «antes de actualizar el
-    /// loader desde …»). Si ya está en ella, o en una más nueva elegida a mano, no toca nada.
+    /// «Actualizar loader» (Update loader): moves the instance to the latest stable of
+    /// its loader for its Minecraft. Like a version change, it first checks that it is
+    /// compatible (`validate_game`) and makes a backup (`backup_label`, or «antes de
+    /// actualizar el loader desde …»). If it is already on it, or on a newer one chosen
+    /// by hand, it touches nothing.
     pub async fn update_loader(
         &self,
         instance_id: &str,
@@ -149,7 +151,7 @@ impl Core {
             None => true,
             Some(v) if v == to => false,
             Some(v) => {
-                // La lista va de la más nueva a la más vieja: no se baja a la estable.
+                // The list goes from newest to oldest: it does not go down to the stable.
                 let list = self.loader_versions(game.loader, &game.mc).await?;
                 let pos = |x: &str| list.iter().position(|l| l.version == x);
                 match (pos(v), pos(&to)) {
@@ -164,7 +166,7 @@ impl Core {
                 loader_version: Some(to.clone()),
                 ..game.clone()
             };
-            // Antes del backup: un cambio que no se puede guardar no deja un zip.
+            // Before the backup: a change that cannot be saved does not leave a zip.
             self.validate_game(&nuevo).await?;
             if !dry_run {
                 let label = backup_label.unwrap_or_else(|| {
@@ -194,11 +196,11 @@ impl Core {
         })
     }
 
-    /// «Cambiar versión»: otra versión de Minecraft u otro loader para la instancia. En
-    /// Vanilla se suelta la versión del loader. Con `backup_label` se hace antes una copia
-    /// con esa etiqueta; se comprueba primero que el cambio valga (`validate_game`), así
-    /// un cambio que no se puede guardar no deja un zip. Lo usan el diálogo de la UI y
-    /// `lan_setup` (Vanilla → Fabric).
+    /// «Cambiar versión» (Change version): another Minecraft version or another loader
+    /// for the instance. On Vanilla the loader version is dropped. With `backup_label` a
+    /// copy with that label is made first; it first checks that the change is valid
+    /// (`validate_game`), so a change that cannot be saved does not leave a zip. It is
+    /// used by the UI dialog and `lan_setup` (Vanilla → Fabric).
     pub async fn change_instance_version(
         &self,
         instance_id: &str,
@@ -234,7 +236,7 @@ impl Core {
         Ok((instance, backup))
     }
 
-    /// Aviso si el perfil instalado `id` hereda de una Minecraft distinta a `game.mc`.
+    /// Warning if the installed profile `id` inherits from a Minecraft different from `game.mc`.
     pub(crate) async fn aviso_de_herencia(&self, game: &GameVersion, id: &str) -> Option<String> {
         if matches!(game.loader, LoaderKind::Vanilla | LoaderKind::Custom) {
             return None;
@@ -269,7 +271,7 @@ impl Core {
                 if let Some(id) = forge::installed_id(self, flavor, &game.mc, &version).await? {
                     return Ok(id);
                 }
-                // El instalador corre con cualquier Java reciente; se prefiere la del juego.
+                // The installer runs with any recent Java; the game's one is preferred.
                 let major = self
                     .vanilla_version(&game.mc)
                     .await
@@ -279,7 +281,7 @@ impl Core {
                 let java = self.ensure_java(major).await?;
                 forge::install(self, flavor, &game.mc, &version, &java.path).await
             }
-            // Las versiones importadas tal cual: el id está en `loader_version`.
+            // Versions imported as they are: the id is in `loader_version`.
             LoaderKind::Custom => game
                 .loader_version
                 .clone()
@@ -290,22 +292,24 @@ impl Core {
     }
 }
 
-/// Reglas de coherencia entre la versión de Minecraft y el loader que no necesitan red.
+/// Consistency rules between the Minecraft version and the loader that need no network.
 ///
-/// - Vanilla no tiene versión de loader.
-/// - Las compilaciones de NeoForge llevan la versión de Minecraft en el número
-///   (`21.1.x` es de 1.21.1; en 1.20.1, donde era un fork de Forge, son `47.x`).
-/// - Una instancia Horizon nombra su build (`Core::validate_game` mira que exista).
+/// - Vanilla has no loader version.
+/// - NeoForge builds carry the Minecraft version in the number
+///   (`21.1.x` is for 1.21.1; in 1.20.1, where it was a Forge fork, they are `47.x`).
+/// - A Horizon instance names its build (`Core::validate_game` checks that it exists).
 ///
-/// Forge no lleva la mc en el número de versión: aquí no se puede comprobar, y
-/// `Core::validate_game` lo mira contra la lista de versiones: la de la caché y, si la versión
-/// no está o no hay lista, con red la pide antes de rechazar (puede ser recién publicada).
-/// Sin red, o si la lista no llega, `{1.21.4, Forge, 47.1.0}` se guarda y falla al lanzar
-/// (404 del artefacto `<mc>-<v>`): límite conocido.
+/// Forge does not carry the mc in the version number: it cannot be checked here, and
+/// `Core::validate_game` checks it against the list of versions: the cached one and,
+/// if the version is not there or there is no list, with a network it requests it
+/// before rejecting (it may be newly published). Without a network, or if the list
+/// does not arrive, `{1.21.4, Forge, 47.1.0}` is saved and fails when launching
+/// (404 of the `<mc>-<v>` artifact): a known limit.
 ///
-/// Esto solo valida: quien cambia `mc` o `loader` (la CLI, el Picker de la UI) es quien
-/// suelta la versión del loader si quiere «la más reciente». Las importaciones (`import/`)
-/// guardan con `save_instance` sin pasar por aquí: infieren el loader junto con la mc.
+/// This only validates: whoever changes `mc` or `loader` (the CLI, the UI Picker) is
+/// the one who drops the loader version if they want "the latest". Imports
+/// (`import/`) save with `save_instance` without going through here: they infer the
+/// loader together with the mc.
 pub fn check_game(game: &GameVersion) -> Result<()> {
     let bad = |msg: String| Err(Error::InvalidInput(msg));
     match (game.loader, game.loader_version.as_deref()) {
@@ -325,8 +329,9 @@ pub fn check_game(game: &GameVersion) -> Result<()> {
                     "NeoForge {v} is not for Minecraft {}: its versions start with '{prefix}'",
                     game.mc
                 )),
-                // Snapshots y pre-releases: no hay prefijo contra el que comparar, y quien
-                // pide la versión a mano sabrá lo que hace (es lo que pasaba antes).
+                // Snapshots and pre-releases: there is no prefix to compare against, and whoever
+                // requests the version by hand will know what they are doing (this is what
+                // happened before).
                 None => Ok(()),
             }
         }
@@ -339,8 +344,8 @@ pub fn check_game(game: &GameVersion) -> Result<()> {
 }
 
 impl Core {
-    /// `check_game` más lo que se sabe en disco: la build de Horizon existe y es de la
-    /// misma versión de Minecraft que dice la instancia.
+    /// `check_game` plus what is known on disk: the Horizon build exists and is for the
+    /// same Minecraft version that the instance says.
     pub(crate) async fn validate_game(&self, game: &GameVersion) -> Result<()> {
         check_game(game)?;
         if game.loader == LoaderKind::Horizon
@@ -355,10 +360,11 @@ impl Core {
                 )));
             }
         }
-        // Forge no lleva la mc en el número: se mira la lista de la caché y, si la versión no
-        // está (o no hay lista), se vuelve a pedir a la red antes de rechazar: puede ser una
-        // recién publicada. Sin red, o si la petición falla, no se rechaza sin datos: solo
-        // con una copia en caché sin red se compara con ella.
+        // Forge does not carry the mc in the number: the cached list is checked and, if
+        // the version is not there (or there is no list), it is requested again from the
+        // network before rejecting: it may be newly published. Without a network, or if the
+        // request fails, it is not rejected without data: only with a cached copy and no
+        // network is it compared against it.
         if game.loader == LoaderKind::Forge
             && let Some(v) = game.loader_version.as_deref()
         {
@@ -380,7 +386,7 @@ impl Core {
 }
 
 impl Core {
-    /// Id de versión que dejó instalado el loader (para reinstalarlo), si se conoce.
+    /// Version id that the loader left installed (to reinstall it), if known.
     pub async fn installed_loader_id(&self, game: &GameVersion) -> Option<String> {
         let version = game.loader_version.as_deref()?;
         match game.loader {

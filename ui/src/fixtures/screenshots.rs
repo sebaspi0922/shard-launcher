@@ -6,13 +6,12 @@ use lcore::world::ScreenshotInfo;
 
 use super::{H, NOW};
 
-/// `kTestNow` es `DateTime(2026, 10, 11, 18, 30)` en hora local: con este
-/// desfase, `NOW` se lee como esa hora y las fechas salen como en los
-/// goldens («11 oct 2026 13:30»).
+/// `kTestNow` is `DateTime(2026, 10, 11, 18, 30)` in local time: with this offset, `NOW` is
+/// read as that time and the dates come out as in the goldens («11 oct 2026 13:30»).
 pub const UTC_OFFSET: i64 = 1_791_743_400 - NOW;
 
-/// `sampleScreenshots()`: nueve capturas, la primera de hace 5 h y luego
-/// cada 19 h. Las rutas no existen: se ven los paisajes.
+/// `sampleScreenshots()`: nine screenshots, the first 5 h ago and then every 19 h. The
+/// paths do not exist: the landscapes are shown.
 pub fn sample_screenshots() -> Vec<ScreenshotInfo> {
     (0..9)
         .map(|i| ScreenshotInfo {

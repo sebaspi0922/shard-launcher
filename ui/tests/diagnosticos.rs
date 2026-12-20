@@ -1,5 +1,5 @@
-//! Los tipos de diagnóstico proceden del núcleo. Se revisan también las
-//! firmas simples, las parejas y el tipo elegido según el loader.
+//! The diagnostic types come from the core. The simple signatures, the pairs and the type
+//! chosen by loader are also checked.
 use shard_ui::{arb, i18n};
 use std::collections::BTreeSet;
 
@@ -56,7 +56,7 @@ fn catalogo_del_doctor() {
             }
         }
     }
-    // Parámetros de los constructores indirectos y del campo culprit.
+    // Parameters of the indirect constructors and of the culprit field.
     for (kind, name) in [
         ("bad_jvm_flag", "flag"),
         ("world_tick_crash_known", "entity"),

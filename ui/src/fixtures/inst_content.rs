@@ -1,16 +1,16 @@
-//! Datos de ejemplo de fake_bridge.dart: contenido instalado
-//! (`sampleContent`), actualizaciones (`sampleUpdates`) e iconos de
-//! `ui/tests/data/icons` (copia de `app/test/fixtures/icons`, los que sirve el puente falso). Fase 3.
+//! Sample data from fake_bridge.dart: installed content (`sampleContent`), updates
+//! (`sampleUpdates`) and icons from `ui/tests/data/icons` (a copy of
+//! `app/test/fixtures/icons`, the ones the fake bridge serves). Phase 3.
 
 use std::path::PathBuf;
 
 use super::Recorder;
 use crate::inst_content::{ContentActions, ICON_PX, InstContent, Item, Update, decode_icon, key};
 
-/// `kFixtureIconBase`: URL de los iconos de ejemplo.
+/// `kFixtureIconBase`: URL of the sample icons.
 pub const ICON_BASE: &str = "https://cdn.modrinth.com/data/test/";
 
-/// `_c(...)`: `kb` en KiB; sin fuente conocida, sin proyecto.
+/// `_c(...)`: `kb` in KiB; with no known source, no project.
 fn c(
     kind: &str,
     file: &str,
@@ -130,8 +130,7 @@ pub fn sample_updates() -> Vec<Update> {
     ]
 }
 
-/// `_fixtureIconSlug`: proyecto de ejemplo de un archivo (los desconocidos no
-/// tienen icono).
+/// `_fixtureIconSlug`: sample project of a file (unknown ones have no icon).
 fn icon_slug(file: &str) -> Option<&'static str> {
     let f = file.to_lowercase();
     for slug in [
@@ -155,7 +154,7 @@ fn icon_slug(file: &str) -> Option<&'static str> {
     None
 }
 
-/// `contentIcons` del puente falso: `(key, url)` de lo que tiene icono.
+/// `contentIcons` of the fake bridge: `(key, url)` of what has an icon.
 pub fn sample_icons(items: &[Item]) -> Vec<(String, String)> {
     items
         .iter()
@@ -165,8 +164,7 @@ pub fn sample_icons(items: &[Item]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// `fixtureIconPath`: el PNG de `ui/tests/data/icons` de una URL de
-/// ejemplo.
+/// `fixtureIconPath`: the PNG in `ui/tests/data/icons` for a sample URL.
 pub fn icon_path(url: &str) -> Option<PathBuf> {
     let name = url.strip_prefix(ICON_BASE)?;
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -175,8 +173,8 @@ pub fn icon_path(url: &str) -> Option<PathBuf> {
     p.exists().then_some(p)
 }
 
-/// Entrega a la pestaña de `id` todo lo del puente falso (lista,
-/// actualizaciones, iconos y sus imágenes), como si el núcleo respondiera.
+/// Delivers to the tab of `id` everything from the fake bridge (list, updates, icons and
+/// their images), as if the core responded.
 pub fn deliver(c: &InstContent, id: &str) {
     let items = sample_content();
     let icons = sample_icons(&items);

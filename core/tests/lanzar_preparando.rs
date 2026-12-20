@@ -1,9 +1,9 @@
-//! Si otro proceso abre la instancia mientras esta se prepara (descargas), el
-//! lanzamiento se rinde justo antes de abrir el juego: no hay dos Minecraft sobre
-//! la misma carpeta `game/` ni se pisa el registro de la primera partida.
+//! If another process opens the instance while this one is being prepared (downloads), the
+//! launch gives up right before opening the game: there are not two Minecrafts on
+//! the same `game/` folder and the registry of the first session is not overwritten.
 //!
-//! Solo en Unix: hace falta un proceso vivo con el `game_dir` en su línea de
-//! comandos, y con `sh` es trivial.
+//! Unix only: it needs a live process with the `game_dir` in its command line,
+//! and with `sh` it is trivial.
 #![cfg(unix)]
 
 mod comun;
@@ -24,8 +24,8 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 const CLIENTE: &[u8] = b"cliente";
 
-/// Contesta con el jar del cliente, pero solo cuando el test da paso: así la
-/// instancia se queda «preparándose» el tiempo que haga falta.
+/// Answers with the client jar, but only when the test gives the go-ahead: that way the
+/// instance stays "preparing" ("preparándose") for as long as needed.
 struct JarTrasLaSenal {
     senal: Mutex<mpsc::Receiver<()>>,
     llegada: mpsc::Sender<()>,
@@ -43,15 +43,15 @@ impl Respond for JarTrasLaSenal {
     }
 }
 
-/// Proceso que hace de juego de la instancia; se mata al soltarlo.
+/// Process that acts as the instance's game; it is killed when dropped.
 struct Juego(std::process::Child);
 
 impl Juego {
-    /// Lanza `sh` con el `game_dir` en su línea de comandos y vuelve cuando ya
-    /// está quieto: dice «listo» y se queda leyendo su entrada, sin hijos ni exec
-    /// pendientes. En macOS, mientras un proceso arranca o hace fork, el kernel
-    /// puede negar sus argumentos (EIO) y `sysinfo` lo ve sin línea de comandos,
-    /// es decir, «muerto»; un `sleep` en primer plano lo hacía a ratos.
+    /// Launches `sh` with the `game_dir` in its command line and returns once it is
+    /// still: it says "listo" and stays reading its input, with no children or pending exec.
+    /// On macOS, while a process starts or forks, the kernel may deny its arguments (EIO)
+    /// and `sysinfo` sees it without a command line, that is, "dead"; a foreground
+    /// `sleep` did that at times.
     fn abrir(game_dir: &Path) -> Self {
         let mut hijo = std::process::Command::new("sh")
             .args(["-c", "echo listo; read _"])
@@ -87,9 +87,9 @@ impl Drop for Juego {
 async fn otro_proceso_abre_la_instancia_mientras_se_prepara() {
     let dir = tempfile::tempdir().unwrap();
     let server = MockServer::start().await;
-    // Después del servidor: si el test falla antes de dar paso, `dar_paso` se suelta
-    // primero (se destruye en orden inverso), el respondedor ve el canal cerrado y
-    // el servidor no espera sus 60 s.
+    // After the server: if the test fails before giving the go-ahead, `dar_paso` is dropped
+    // first (it is destroyed in reverse order), the responder sees the channel closed and
+    // the server does not wait its 60 s.
     let (dar_paso, senal) = mpsc::channel();
     let (llegada, descarga_empezada) = mpsc::channel();
     Mock::given(method("GET"))
@@ -108,7 +108,7 @@ async fn otro_proceso_abre_la_instancia_mientras_se_prepara() {
     })
     .await
     .unwrap();
-    // Versión sin instalar: el cliente se descarga al preparar el lanzamiento.
+    // Version not installed: the client is downloaded when preparing the launch.
     let paths = core.paths();
     escribir_version_falsa(paths, &server.uri(), CLIENTE, None);
     core.add_offline_account("Alex").await.unwrap();
@@ -124,12 +124,12 @@ async fn otro_proceso_abre_la_instancia_mientras_se_prepara() {
         .await
         .unwrap()
         .id;
-    // Con Java propia no hay que instalar ninguno: si llegara a abrirse, `sh` falla enseguida.
+    // With its own Java nothing needs installing: if it were ever opened, `sh` fails at once.
     core.update_instance(&id, |i| i.java.path = Some("/bin/sh".into()))
         .await
         .unwrap();
 
-    // `shard launch X` empieza y se queda descargando el cliente.
+    // `shard launch X` starts and stays downloading the client.
     let lanzamiento = {
         let core = core.clone();
         let id = id.clone();
@@ -145,7 +145,7 @@ async fn otro_proceso_abre_la_instancia_mientras_se_prepara() {
         "todavía no hay partida: se está preparando"
     );
 
-    // Mientras, otro proceso abre la misma instancia (`--detach`, la app...).
+    // Meanwhile, another process opens the same instance (`--detach`, the app...).
     let game_dir = core.instance_game_dir(&id).unwrap();
     let ajeno = Juego::abrir(&game_dir);
     let started = std::time::SystemTime::now()
@@ -163,7 +163,7 @@ async fn otro_proceso_abre_la_instancia_mientras_se_prepara() {
         "el juego ajeno está vivo y su registro lo dice"
     );
 
-    // Termina la descarga: el lanzamiento se rinde en vez de abrir un segundo juego.
+    // The download finishes: the launch gives up instead of opening a second game.
     dar_paso.send(()).unwrap();
     let resultado = tokio::time::timeout(Duration::from_secs(30), lanzamiento)
         .await

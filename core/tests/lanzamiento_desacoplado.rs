@@ -1,10 +1,10 @@
-//! `launch --detach` de punta a punta, sin red ni Java: la salida del juego
-//! (stdout y stderr) llega a `logs/latest.log` y el token de la sesión no.
+//! `launch --detach` end to end, with no network or Java: the game's output
+//! (stdout and stderr) reaches `logs/latest.log` and the session token does not.
 //!
-//! Va con `harness = false` porque el relé del log relanza el ejecutable actual
-//! (`current_exe`) con `LOG_RELAY_ARG`: aquí ese ejecutable es este mismo
-//! binario, que en su `main` hace de relé, hace de juego falso (Java) o corre
-//! la prueba según sus argumentos.
+//! It uses `harness = false` because the log relay relaunches the current executable
+//! (`current_exe`) with `LOG_RELAY_ARG`: here that executable is this very
+//! binary, which in its `main` acts as the relay, acts as the fake game (Java) or runs
+//! the test depending on its arguments.
 
 mod comun;
 
@@ -24,7 +24,7 @@ use minecraft_auth::msa::MsaToken;
 use serde_json::json;
 
 const UUID: &str = "11111111222233334444555555555555";
-/// Argumento de JVM que convierte este binario en el juego falso.
+/// JVM argument that turns this binary into the fake game.
 const JUEGO_FALSO: &str = "--shard-juego-falso";
 const SIN_SALTO: &str = "sin-salto:";
 
@@ -58,9 +58,9 @@ fn main() {
 
 const PRUEBA: &str = "la_salida_del_juego_llega_al_log_sin_el_token";
 
-/// Lo que haría el juego: cada argumento por stdout y por stderr, y el token
-/// (lo que sigue a `--accessToken`, véase `minecraftArguments`) otra vez en
-/// stdout sin salto final. Si hay más argumentos detrás, da igual.
+/// What the game would do: each argument to stdout and to stderr, and the token
+/// (what follows `--accessToken`, see `minecraftArguments`) again on
+/// stdout without a trailing newline. If there are more arguments after it, it does not matter.
 fn juego_falso(args: &[String]) {
     use std::io::Write;
     let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
@@ -84,8 +84,8 @@ fn now_ms() -> i64 {
         .as_millis() as i64
 }
 
-/// Sesión de Microsoft ya en el keyring con un token de Minecraft dado: el
-/// lanzamiento no necesita red.
+/// Microsoft session already in the keyring with a given Minecraft token: the
+/// launch needs no network.
 async fn sesion_guardada(token: &str) -> String {
     let manager = JavaAuthManager::builder(reqwest::Client::new()).login_msa_token(MsaToken {
         expire_time_ms: now_ms() + 3_600_000,
@@ -120,7 +120,7 @@ async fn la_salida_del_juego_llega_al_log_sin_el_token(token: &str) {
     .await
     .unwrap();
 
-    // Cuenta Microsoft con su sesión guardada.
+    // Microsoft account with its stored session.
     let mut cuentas = core.accounts().await.unwrap();
     cuentas.schema = 1;
     cuentas.active = Some(UUID.into());
@@ -137,7 +137,7 @@ async fn la_salida_del_juego_llega_al_log_sin_el_token(token: &str) {
         serde_json::to_vec_pretty(&cuentas).unwrap(),
     );
 
-    // Versión vanilla ya instalada, sin librerías ni assets que bajar.
+    // Vanilla version already installed, with no libraries or assets to download.
     let cliente: &[u8] = b"jar del cliente";
     let sha1 = hex::encode(<sha1::Sha1 as sha1::Digest>::digest(cliente));
     let indice = serde_json::to_vec(&json!({ "objects": {} })).unwrap();
@@ -191,7 +191,7 @@ async fn la_salida_del_juego_llega_al_log_sin_el_token(token: &str) {
         )
         .await
         .unwrap();
-    // El juego falso sale solo.
+    // The fake game exits on its own.
     loop {
         match tokio::time::timeout(Duration::from_secs(60), eventos.recv()).await {
             Ok(Ok(Event::GameExited { game_id, .. })) if game_id == info.game_id => break,
@@ -200,8 +200,8 @@ async fn la_salida_del_juego_llega_al_log_sin_el_token(token: &str) {
         }
     }
 
-    // El relé es otro proceso: se espera a que escriba la última línea (con el
-    // token enmascarado, o sin enmascarar si el relé no lo conoce) y a nada más.
+    // The relay is another process: wait for it to write the last line (with the
+    // token masked, or unmasked if the relay does not know it) and for nothing else.
     let log = core
         .instance_dir(&instancia.id)
         .unwrap()

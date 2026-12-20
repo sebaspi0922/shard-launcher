@@ -1,14 +1,16 @@
-//! Contenido de Bedrock desde archivo: add-ons, texturas, skins, mundos y plantillas
-//! (docs/bedrock.md, «Contenido»). Shard no baja nada aquí: instala lo que ya está en disco
-//! (un archivo del usuario o uno recién descargado) en las carpetas `com.mojang` del motor.
+//! Bedrock content from a file: add-ons, textures, skins, worlds and templates
+//! (docs/bedrock.md, «Contenido»). Shard downloads nothing here: it installs what is already
+//! on disk (a user's file or one just downloaded) into the engine's `com.mojang` folders.
 //!
-//! - Un archivo (`.mcpack`, `.mcaddon`, `.mcworld`, `.mctemplate`, `.zip`) es un zip. Con
-//!   `level.dat` y `db/` es un mundo (o una plantilla); si no, cada `manifest.json` es un pack.
-//! - Se extrae a una carpeta temporal junto al destino, con topes, y se renombra al final: si
-//!   algo falla no queda nada a medias.
-//! - Los packs de Marketplace (cifrados) no se instalan ni se borran.
-//! - Un pack se activa en un mundo con `world_behavior_packs.json` / `world_resource_packs.json`.
-//! - Borrar mundos no está aquí: es destructivo y el juego ya tiene su botón.
+//! - A file (`.mcpack`, `.mcaddon`, `.mcworld`, `.mctemplate`, `.zip`) is a zip. With
+//!   `level.dat` and `db/` it is a world (or a template); otherwise each `manifest.json` is
+//!   a pack.
+//! - It is extracted to a temporary folder next to the destination, with caps, and renamed
+//!   at the end: if something fails, nothing is left half done.
+//! - Marketplace packs (encrypted) are neither installed nor deleted.
+//! - A pack is activated in a world with `world_behavior_packs.json` /
+//!   `world_resource_packs.json`.
+//! - Deleting worlds is not here: it is destructive and the game already has its button.
 
 use std::path::{Path, PathBuf};
 
@@ -24,19 +26,19 @@ use crate::launcher::Core;
 use crate::paths::single_segment;
 use crate::{Error, Result};
 
-/// Entradas máximas que se extraen de un archivo (con sus archivos anidados).
+/// Maximum entries extracted from a file (with its nested files).
 pub const MAX_ENTRIES: usize = 50_000;
-/// Bytes descomprimidos máximos de un archivo (con sus archivos anidados). Un mundo grande
-/// pesa cientos de MB; pasar de 4 GiB es casi seguro un zip bomba.
+/// Maximum uncompressed bytes of a file (with its nested files). A big world weighs hundreds
+/// of MB; going over 4 GiB is almost surely a zip bomb.
 pub const MAX_BYTES: u64 = 4 << 30;
-/// Archivos dentro de archivos que se abren (`.mcaddon` → `.mcpack` → `.mcpack`).
+/// Files inside files that are opened (`.mcaddon` → `.mcpack` → `.mcpack`).
 const MAX_NESTING: usize = 2;
-/// Profundidad máxima de carpetas al buscar manifiestos.
+/// Maximum folder depth when looking for manifests.
 const MAX_WALK_DEPTH: usize = 8;
-/// Extensiones que se importan.
+/// Extensions that are imported.
 const ARCHIVE_EXTS: [&str; 5] = ["mcpack", "mcaddon", "mcworld", "mctemplate", "zip"];
 
-/// Carpetas de packs dentro de `com.mojang`, en el orden en que se listan.
+/// Pack folders inside `com.mojang`, in the order they are listed.
 const PACK_FOLDERS: [(&str, ContentType); 3] = [
     ("behavior_packs", ContentType::BehaviorPack),
     ("resource_packs", ContentType::ResourcePack),
@@ -56,7 +58,7 @@ pub enum ContentType {
 }
 
 impl ContentType {
-    /// Carpeta de `com.mojang` donde vive.
+    /// `com.mojang` folder where it lives.
     fn folder(self) -> &'static str {
         match self {
             ContentType::BehaviorPack => "behavior_packs",
@@ -67,7 +69,7 @@ impl ContentType {
         }
     }
 
-    /// Se activa en un mundo (los skins y lo demás no).
+    /// It is activated in a world (skins and the rest are not).
     fn activable(self) -> bool {
         matches!(self, ContentType::BehaviorPack | ContentType::ResourcePack)
     }
@@ -80,28 +82,28 @@ impl ContentType {
     }
 }
 
-/// Un elemento de contenido, como sale en `shard content list` (docs/cli-json.md).
+/// A content item, as it comes out in `shard content list` (docs/cli-json.md).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BedrockContent {
     #[serde(rename = "type")]
     pub kind: ContentType,
-    /// Id estable para quitar o activar: `<behavior_packs|resource_packs|skin_packs>/<carpeta>`,
-    /// `minecraftWorlds/<carpeta>` o `world_templates/<carpeta>`.
+    /// Stable id to remove or activate: `<behavior_packs|resource_packs|skin_packs>/<carpeta>`,
+    /// `minecraftWorlds/<carpeta>` or `world_templates/<carpeta>`.
     pub file: String,
     pub name: String,
     pub version: Option<String>,
     pub uuid: Option<String>,
-    /// Es de Marketplace (o no se puede leer): Shard no lo toca.
+    /// It is from Marketplace (or cannot be read): Shard does not touch it.
     pub marketplace: bool,
-    /// Packs: ids de los mundos donde está activo.
+    /// Packs: ids of the worlds where it is active.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worlds: Option<Vec<String>>,
-    /// Mundos: uuids de los packs que tiene activos.
+    /// Worlds: uuids of the packs it has active.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub packs: Option<Vec<String>>,
 }
 
-/// Lo que se instaló.
+/// What was installed.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Installed {
     pub kind: ContentType,
@@ -113,12 +115,12 @@ pub struct Installed {
     pub file: String,
 }
 
-/// Lo que no se instaló y por qué.
+/// What was not installed and why.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Skipped {
     pub name: String,
     pub reason: String,
-    /// Ya estaba instalado: no es un fallo.
+    /// It was already installed: it is not a failure.
     #[serde(skip)]
     already: bool,
 }
@@ -127,17 +129,17 @@ pub struct Skipped {
 pub struct ImportReport {
     pub installed: Vec<Installed>,
     pub skipped: Vec<Skipped>,
-    /// Ids de los packs que quedaron activos en el mundo (con `world`).
+    /// Ids of the packs that ended up active in the world (with `world`).
     pub activated: Vec<String>,
-    /// Id del mundo donde se activaron.
+    /// Id of the world where they were activated.
     pub world: Option<String>,
 }
 
-// ---------------------------------------------------------------------------------------------
-// Carpetas del motor
-// ---------------------------------------------------------------------------------------------
+// --------------------------------------------------------------------------------
+// Engine folders
+// --------------------------------------------------------------------------------
 
-/// Las dos carpetas `com.mojang` de un motor (ver `host::content_dirs`).
+/// The two `com.mojang` folders of an engine (see `host::content_dirs`).
 #[derive(Debug, Clone)]
 pub(crate) struct ContentDirs {
     engine: EngineId,
@@ -146,10 +148,10 @@ pub(crate) struct ContentDirs {
 
 #[derive(Debug, Clone)]
 enum Layout {
-    /// Juego de Windows (GDK), también en Wine: packs en `Users/Shared`, mundos en la carpeta
-    /// de la cuenta (`Users/<id>`).
+    /// Windows game (GDK), also on Wine: packs in `Users/Shared`, worlds in the account's folder
+    /// (`Users/<id>`).
     Gdk(PathBuf),
-    /// Android: una sola `com.mojang` para todo.
+    /// Android: a single `com.mojang` for everything.
     Flat(PathBuf),
 }
 
@@ -168,7 +170,7 @@ impl ContentDirs {
         }
     }
 
-    /// `com.mojang` con `behavior_packs/`, `resource_packs/` y `skin_packs/`.
+    /// `com.mojang` with `behavior_packs/`, `resource_packs/` and `skin_packs/`.
     fn packs(&self) -> PathBuf {
         match &self.layout {
             Layout::Gdk(root) => root.join("Users/Shared/games/com.mojang"),
@@ -176,8 +178,8 @@ impl ContentDirs {
         }
     }
 
-    /// `com.mojang` de la cuenta con `options.txt` más reciente, si el juego ya se abrió con
-    /// alguna.
+    /// The account's `com.mojang` with the newest `options.txt`, if the game was already opened
+    /// with any.
     fn account(&self) -> Result<Option<PathBuf>> {
         let root = match &self.layout {
             Layout::Flat(dir) => return Ok(Some(dir.clone())),
@@ -212,7 +214,7 @@ impl ContentDirs {
         Ok(best.map(|(_, _, dir)| dir))
     }
 
-    /// `com.mojang` con `minecraftWorlds/` y `world_templates/`.
+    /// `com.mojang` with `minecraftWorlds/` and `world_templates/`.
     fn worlds(&self) -> Result<PathBuf> {
         self.account()?.ok_or_else(|| {
             Error::InvalidInput(format!(
@@ -236,7 +238,7 @@ fn fmt_version(v: Version) -> String {
 #[derive(Debug, Clone)]
 struct Manifest {
     uuid: String,
-    /// `None` si el manifiesto trae una clave de idioma (`pack.name`) en vez de un nombre.
+    /// `None` if the manifest carries a language key (`pack.name`) instead of a name.
     name: Option<String>,
     version: Version,
     kind: ContentType,
@@ -252,7 +254,7 @@ fn is_uuid(s: &str) -> bool {
         })
 }
 
-/// `pack.name`, `resourcePack.name`…: una clave del archivo de idioma, no un nombre.
+/// `pack.name`, `resourcePack.name`…: a key of the language file, not a name.
 fn is_lang_key(n: &str) -> bool {
     let Some((head, last)) = n.rsplit_once('.') else {
         return false;
@@ -341,7 +343,7 @@ fn parse_manifest(bytes: &[u8]) -> std::result::Result<Manifest, String> {
     })
 }
 
-/// Nombre para una carpeta: sin separadores ni signos raros y corto.
+/// Name for a folder: no separators or odd signs, and short.
 fn safe_name(s: &str) -> String {
     let cleaned: String = s
         .chars()
@@ -369,16 +371,16 @@ fn uuid8(uuid: &str) -> String {
         .to_ascii_lowercase()
 }
 
-// ---------------------------------------------------------------------------------------------
-// Lo que hay en disco
-// ---------------------------------------------------------------------------------------------
+// --------------------------------------------------------------------------------
+// What is on disk
+// --------------------------------------------------------------------------------
 
-/// Una carpeta de `behavior_packs/`, `resource_packs/`, `skin_packs/` o `world_templates/`.
+/// A folder of `behavior_packs/`, `resource_packs/`, `skin_packs/` or `world_templates/`.
 struct PackEntry {
     kind: ContentType,
     folder: String,
     path: PathBuf,
-    /// `None` si no hay manifiesto legible.
+    /// `None` if there is no readable manifest.
     manifest: Option<Manifest>,
     marketplace: bool,
 }
@@ -408,11 +410,11 @@ fn read_dir_sorted(dir: &Path) -> Result<Vec<std::fs::DirEntry>> {
     Ok(entries)
 }
 
-/// Cabecera de los `contents.json` cifrados de Marketplace.
+/// Header of Marketplace's encrypted `contents.json`.
 const MARKETPLACE_HEADER: [u8; 8] = [0, 0, 0, 0, 0xFC, 0xB9, 0xCF, 0x9B];
 
-/// Hay un `contents.json` y no se puede leer: es el cifrado de Marketplace. Uno en JSON normal
-/// (como el de los packs de Mojang o de bedrock-samples) no cuenta.
+/// There is a `contents.json` and it cannot be read: it is Marketplace's encrypted one. One
+/// in plain JSON (like that of the Mojang packs or bedrock-samples) does not count.
 fn is_encrypted_contents(dir: &Path) -> bool {
     let Ok(bytes) = std::fs::read(dir.join("contents.json")) else {
         return false;
@@ -463,7 +465,7 @@ impl WorldEntry {
     }
 }
 
-/// Primera línea de `levelname.txt`.
+/// First line of `levelname.txt`.
 fn level_name(world: &Path) -> Option<String> {
     let text = std::fs::read_to_string(world.join("levelname.txt")).ok()?;
     let line = text.lines().next()?.trim();
@@ -488,7 +490,8 @@ fn world_json_path(world: &Path, kind: ContentType) -> PathBuf {
     world.join(kind.world_json())
 }
 
-/// El array de `world_*_packs.json`; vacío si no existe. Si existe y no es un array, error.
+/// The array of `world_*_packs.json`; empty if it does not exist. If it exists and is not an
+/// array, error.
 fn read_world_json(path: &Path) -> Result<Vec<Value>> {
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
@@ -509,8 +512,8 @@ fn pack_id_of(entry: &Value) -> Option<&str> {
     entry.get("pack_id").and_then(Value::as_str)
 }
 
-/// uuids (en minúsculas) de los packs activos de un mundo. Lo que no se pueda leer cuenta
-/// como vacío: es para listar.
+/// uuids (lowercase) of the active packs of a world. What cannot be read counts as empty: it
+/// is for listing.
 fn active_uuids(world: &Path) -> Vec<String> {
     [ContentType::BehaviorPack, ContentType::ResourcePack]
         .into_iter()
@@ -580,7 +583,7 @@ fn list_sync(dirs: &ContentDirs) -> Result<Vec<BedrockContent>> {
     Ok(out)
 }
 
-/// El mundo por su carpeta (`minecraftWorlds/<carpeta>` o solo `<carpeta>`) o por su nombre.
+/// The world by its folder (`minecraftWorlds/<carpeta>` or just `<carpeta>`) or by its name.
 fn resolve_world(worlds_root: &Path, query: &str) -> Result<WorldEntry> {
     let q = query.trim();
     let folder = q.strip_prefix("minecraftWorlds/").unwrap_or(q);
@@ -609,8 +612,8 @@ fn resolve_world(worlds_root: &Path, query: &str) -> Result<WorldEntry> {
 // Activar por mundo
 // ---------------------------------------------------------------------------------------------
 
-/// Pone o quita un pack de la lista del mundo. Conserva todo lo demás. Un archivo que no es
-/// una lista da error y no se toca.
+/// Adds or removes a pack from the world's list. It keeps everything else. A file that is
+/// not a list gives an error and is not touched.
 fn set_pack_active(
     world: &Path,
     kind: ContentType,
@@ -652,10 +655,10 @@ fn set_pack_active(
     Ok(())
 }
 
-/// Activa los packs con esos uuids en el mundo, y sus dependencias si están instaladas.
-/// Devuelve los ids de lo activado.
+/// Activates the packs with those uuids in the world, and their dependencies if they are
+/// installed. Returns the ids of what was activated.
 fn activate(packs: &Path, world: &Path, uuids: &[String]) -> Result<Vec<String>> {
-    // Antes de escribir nada, que las dos listas se puedan leer.
+    // Before writing anything, both lists must be readable.
     for kind in [ContentType::BehaviorPack, ContentType::ResourcePack] {
         read_world_json(&world_json_path(world, kind))?;
     }
@@ -692,7 +695,7 @@ fn activate(packs: &Path, world: &Path, uuids: &[String]) -> Result<Vec<String>>
 // Importar
 // ---------------------------------------------------------------------------------------------
 
-/// Carpeta temporal junto al destino; se borra sola.
+/// Temporary folder next to the destination; it deletes itself.
 pub(super) struct Staging(pub(super) PathBuf);
 
 impl Staging {
@@ -713,7 +716,7 @@ struct Ctx<'a> {
     dirs: &'a ContentDirs,
     budget: ZipBudget,
     report: ImportReport,
-    /// uuids de los packs que quedan instalados (nuevos o que ya estaban), para activarlos.
+    /// uuids of the packs that stay installed (new or already there), to activate them.
     packs: Vec<String>,
 }
 
@@ -726,7 +729,7 @@ impl Ctx<'_> {
         });
     }
 
-    /// Este pack queda instalado: se activará si se pidió un mundo.
+    /// This pack stays installed: it will be activated if a world was requested.
     fn keep(&mut self, kind: ContentType, m: &Manifest) {
         if kind.activable() {
             self.packs.push(m.uuid.clone());
@@ -761,8 +764,8 @@ fn zip_names(path: &Path) -> Result<Vec<String>> {
         .map_err(|e| Error::InvalidInput(format!("{} is not a valid zip: {e}", path.display())))
 }
 
-/// Si el zip es un mundo: `Some("")` con `level.dat` y `db/` en la raíz, o `Some("<carpeta>/")`
-/// si están dentro de una única carpeta contenedora.
+/// If the zip is a world: `Some("")` with `level.dat` and `db/` at the root, or
+/// `Some("<carpeta>/")` if they are inside a single container folder.
 fn world_prefix(names: &[String]) -> Option<String> {
     let names: Vec<&str> = names
         .iter()
@@ -799,7 +802,7 @@ fn import_archive(ctx: &mut Ctx, path: &Path, depth: usize) -> Result<()> {
     }
 }
 
-/// Un nuevo id de mundo, como los del juego: 12 caracteres `[A-Za-z0-9]`.
+/// A new world id, like the game's: 12 characters `[A-Za-z0-9]`.
 fn new_world_id(dir: &Path) -> String {
     loop {
         let id: String = (0..12).map(|_| fastrand::alphanumeric()).collect();
@@ -856,8 +859,8 @@ fn import_world(ctx: &mut Ctx, path: &Path, prefix: &str, stem: &str) -> Result<
     Ok(())
 }
 
-/// Carpetas con `manifest.json` (o con el `contents.json` cifrado de Marketplace) y archivos
-/// anidados.
+/// Folders with `manifest.json` (or with Marketplace's encrypted `contents.json`) and nested
+/// files.
 fn find_candidates(
     dir: &Path,
     depth: usize,
@@ -951,8 +954,8 @@ fn install_pack(ctx: &mut Ctx, dir: &Path, fallback: &str) -> Result<()> {
     place(ctx, &sub, m.kind, &m, &name, dir)
 }
 
-/// Mueve `staged` a `<sub>/<nombre>_<uuid8>`. Si ya hay uno con el mismo uuid, lo reemplaza
-/// con una versión mayor; con la misma o menor no toca nada.
+/// Moves `staged` to `<sub>/<nombre>_<uuid8>`. If one with the same uuid already exists, it
+/// replaces it with a higher version; with the same or a lower one it touches nothing.
 fn place(
     ctx: &mut Ctx,
     sub: &Path,
@@ -1008,8 +1011,8 @@ fn place(
     Ok(())
 }
 
-/// Tras reemplazar un pack, los mundos donde ya estaba activo pasan a la versión nueva (la
-/// anterior ya no está en disco). Lo que no se pueda leer o escribir se deja como está.
+/// After replacing a pack, the worlds where it was already active move to the new version
+/// (the previous one is no longer on disk). What cannot be read or written is left as it is.
 fn bump_in_worlds(dirs: &ContentDirs, kind: ContentType, m: &Manifest) {
     if !kind.activable() {
         return;
@@ -1031,7 +1034,8 @@ fn bump_in_worlds(dirs: &ContentDirs, kind: ContentType, m: &Manifest) {
     }
 }
 
-/// Cambia `old` por `staged` (que acaba en `dest`); si no se puede, `old` se queda como estaba.
+/// Swaps `old` for `staged` (which ends up in `dest`); if it cannot be done, `old` stays as
+/// it was.
 fn replace_dir(staged: &Path, dest: &Path, old: &Path) -> Result<()> {
     let parked = old.with_file_name(format!(".shard-old-{:08x}", fastrand::u32(..)));
     std::fs::rename(old, &parked).map_err(|e| Error::io(old, e))?;
@@ -1065,11 +1069,12 @@ fn import_sync(dirs: &ContentDirs, path: &Path, world: Option<&str>) -> Result<I
             "{file} is not a Bedrock file (.mcpack, .mcaddon, .mcworld, .mctemplate or .zip)."
         )));
     }
-    // El mundo se resuelve antes de instalar: si no existe, no se toca nada.
+    // The world is resolved before installing: if it does not exist, nothing is touched.
     let target = match world {
         Some(q) => {
             let w = resolve_world(&dirs.worlds()?, q)?;
-            // Y sus listas de packs tienen que poder leerse, para no instalar y fallar al activar.
+            // And its pack lists must be readable, so as not to install and then fail on
+            // activation.
             for kind in [ContentType::BehaviorPack, ContentType::ResourcePack] {
                 read_world_json(&world_json_path(&w.path, kind))?;
             }
@@ -1150,8 +1155,8 @@ fn remove_sync(dirs: &ContentDirs, file: &str) -> Result<BedrockContent> {
             item.name
         )));
     }
-    // Primero se limpian los mundos (lo que no se pueda leer se deja como está) y al final la
-    // carpeta: si algo falla antes, el pack sigue instalado.
+    // First the worlds are cleaned (what cannot be read is left as it is) and the folder last:
+    // if something fails before, the pack stays installed.
     if let (Some(uuid), Some(account)) = (&item.uuid, dirs.account()?)
         && item.kind.activable()
     {
@@ -1202,7 +1207,7 @@ fn set_active_sync(
     if on {
         activate(&dirs.packs(), &target.path, &[uuid])?;
     } else {
-        // Al quitar la entrada la versión no se usa.
+        // When the entry is removed the version is not used.
         set_pack_active(&target.path, item.kind, &uuid, [0; 3], false)?;
     }
     find_item(dirs, file)
@@ -1213,7 +1218,7 @@ fn set_active_sync(
 // ---------------------------------------------------------------------------------------------
 
 impl Core {
-    /// Las carpetas del motor de la instancia, o por qué no se puede.
+    /// The instance's engine folders, or why that is not possible.
     pub(super) async fn bedrock_content_dirs(
         &self,
         host: &Host,
@@ -1229,9 +1234,10 @@ impl Core {
         host::content_dirs(engine, host, detected.as_ref(), instance)
     }
 
-    /// ¿Falta la carpeta de datos del motor? En una instancia nueva no está hasta que se abre el
-    /// juego una vez, y mientras tanto listar, importar e instalar fallan con `invalid_input`.
-    /// `false` si el motor no funciona en este sistema o no deja instalar (su error es otro).
+    /// Is the engine's data folder missing? In a new instance it is not there until the game is
+    /// opened once, and meanwhile listing, importing and installing fail with `invalid_input`.
+    /// `false` if the engine does not work on this system or does not allow installing (its
+    /// error is a different one).
     pub async fn bedrock_data_folder_missing(&self, instance: &Instance) -> Result<bool> {
         self.bedrock_data_folder_missing_with(&self.bedrock_host(), instance)
             .await
@@ -1250,9 +1256,9 @@ impl Core {
         Ok(host::data_folder(engine, host, detected.as_ref(), instance).is_none())
     }
 
-    /// Instala un `.mcpack`, `.mcaddon`, `.mcworld`, `.mctemplate` o `.zip` (también uno recién
-    /// descargado). Con `world`, deja activos los packs en ese mundo (su carpeta o su nombre).
-    /// Con el juego abierto falla (`instance_running`) si Shard puede saberlo.
+    /// Installs a `.mcpack`, `.mcaddon`, `.mcworld`, `.mctemplate` or `.zip` (also one just
+    /// downloaded). With `world`, it leaves the packs active in that world (its folder or its
+    /// name). With the game open it fails (`instance_running`) if Shard can tell.
     pub async fn bedrock_import_content(
         &self,
         instance: &Instance,
@@ -1276,7 +1282,7 @@ impl Core {
         blocking(move || import_sync(&dirs, &path, world.as_deref())).await
     }
 
-    /// Packs, mundos y plantillas del motor de la instancia.
+    /// Packs, worlds and templates of the instance's engine.
     pub async fn bedrock_list_content(&self, instance: &Instance) -> Result<Vec<BedrockContent>> {
         self.bedrock_list_content_with(&self.bedrock_host(), instance)
             .await
@@ -1291,8 +1297,8 @@ impl Core {
         blocking(move || list_sync(&dirs)).await
     }
 
-    /// Borra un pack (o una plantilla) por su id de `bedrock_list_content` y lo quita de los
-    /// mundos donde estaba activo. Los mundos y lo de Marketplace no se borran.
+    /// Deletes a pack (or a template) by its id from `bedrock_list_content` and removes it from
+    /// the worlds where it was active. Worlds and Marketplace items are not deleted.
     pub async fn bedrock_remove_content(
         &self,
         instance: &Instance,
@@ -1314,8 +1320,8 @@ impl Core {
         blocking(move || remove_sync(&dirs, &file)).await
     }
 
-    /// Activa o desactiva un pack en un mundo (su carpeta o su nombre). Al activar, también
-    /// activa sus dependencias instaladas.
+    /// Activates or deactivates a pack in a world (its folder or its name). On activating, it
+    /// also activates its installed dependencies.
     pub async fn bedrock_set_content_enabled(
         &self,
         instance: &Instance,

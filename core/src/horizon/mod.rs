@@ -1,13 +1,14 @@
-//! Instancias «Horizon»: el cliente de Minecraft en Rust de horizon-rust,
-//! lanzado con su Launch API (HORIZON-PLAN.md, docs/horizon.md).
+//! "Horizon" instances: the Rust Minecraft client from horizon-rust, launched with its
+//! Launch API (HORIZON-PLAN.md, docs/horizon.md).
 //!
-//! Disco:
-//! - `horizon/builds/<tag>/`: la build tal cual sale del archivo (no se separa);
-//!   `horizon/builds/<tag>.json` dice de dónde vino y qué contestó `--launch-api`.
-//! - `horizon/prepared/<tag>/`: los recursos que escribe `horizon-prepare`.
-//! - `horizon/server/<mc>.jar`: el jar del servidor que pide la primera preparación.
+//! On disk:
+//! - `horizon/builds/<tag>/`: the build exactly as it comes out of the archive (it is not
+//!   split); `horizon/builds/<tag>.json` says where it came from and what
+//!   `--launch-api` answered.
+//! - `horizon/prepared/<tag>/`: the resources that `horizon-prepare` writes.
+//! - `horizon/server/<mc>.jar`: the server jar that the first preparation asks for.
 //!
-//! La sesión llega a `horizon-client` por stdin, nunca por argumentos.
+//! The session reaches `horizon-client` through stdin, never through arguments.
 
 pub mod api;
 pub mod graphics;
@@ -33,26 +34,26 @@ use crate::{Error, Result};
 
 pub use api::{BuildContent, BuildInfo};
 
-/// Lo que puede tardar `--launch-api` (no arranca nada).
+/// How long `--launch-api` may take (it starts nothing).
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
-/// Mensajes de `horizon-prepare` que se guardan para el informe.
+/// `horizon-prepare` messages that are kept for the report.
 const KEPT_MESSAGES: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BuildSource {
-    /// Release descargada con la firma de Horizon comprobada.
+    /// Downloaded release with the Horizon signature verified.
     Release,
-    /// Carpeta o archivo local: nadie comprobó su firma.
+    /// Local folder or file: nobody verified its signature.
     Import,
 }
 
-/// Una build instalada.
+/// An installed build.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InstalledBuild {
     pub tag: String,
     pub source: BuildSource,
-    /// SHA-256 del archivo descargado (solo releases).
+    /// SHA-256 of the downloaded file (releases only).
     pub sha256: Option<String>,
     pub installed_at: i64,
     pub info: BuildInfo,
@@ -65,7 +66,7 @@ pub struct InstalledBuild {
 pub struct BuildInstall {
     pub tag: String,
     pub dry_run: bool,
-    /// Ya estaba en disco: no se bajó nada.
+    /// It was already on disk: nothing was downloaded.
     pub already_installed: bool,
     pub url: Option<String>,
     pub sha256: Option<String>,
@@ -77,10 +78,10 @@ pub struct BuildInstall {
 pub struct PrepareReport {
     pub tag: String,
     pub output: PathBuf,
-    /// Ya estaba al día (`--check`): no se preparó.
+    /// It was already up to date (`--check`): nothing was prepared.
     pub up_to_date: bool,
     pub dry_run: bool,
-    /// Últimos mensajes de `horizon-prepare` (incluye avisos como el del asset index).
+    /// Latest `horizon-prepare` messages (including warnings such as the asset index one).
     pub messages: Vec<String>,
 }
 
@@ -93,7 +94,7 @@ pub struct HorizonUpdate {
     pub updated: bool,
 }
 
-/// Nombre de un ejecutable de la build en esta plataforma.
+/// Name of an executable of the build on this platform.
 pub(crate) fn exe(name: &str) -> String {
     format!("{name}{}", std::env::consts::EXE_SUFFIX)
 }
@@ -114,7 +115,7 @@ impl Core {
             .join(format!("{}.json", single_segment(tag)?)))
     }
 
-    /// Recursos preparados de una build.
+    /// Prepared resources of a build.
     pub fn horizon_prepared_dir(&self, tag: &str) -> Result<PathBuf> {
         Ok(self
             .horizon_dir()
@@ -122,7 +123,7 @@ impl Core {
             .join(single_segment(tag)?))
     }
 
-    /// Builds instaladas, de la más nueva a la más vieja.
+    /// Installed builds, from newest to oldest.
     pub async fn horizon_builds(&self) -> Result<Vec<InstalledBuild>> {
         let dir = self.horizon_dir().join("builds");
         let mut out = Vec::new();
@@ -143,7 +144,7 @@ impl Core {
         Ok(out)
     }
 
-    /// Una build instalada; `version_not_found` si no está.
+    /// An installed build; `version_not_found` if it is not there.
     pub async fn horizon_build(&self, tag: &str) -> Result<InstalledBuild> {
         let dir = self.horizon_build_dir(tag)?;
         let mut build: InstalledBuild = read_json(&self.horizon_build_meta(tag)?)
@@ -161,14 +162,14 @@ impl Core {
         Ok(build)
     }
 
-    /// Pregunta a la build qué Launch API habla, qué Minecraft y qué Java necesita.
+    /// Asks the build which Launch API it speaks, which Minecraft and which Java it needs.
     pub async fn probe_horizon(&self, dir: &Path) -> Result<BuildInfo> {
         let client = run_launch_api(&dir.join(exe("horizon-client"))).await?;
         let prepare = run_launch_api(&dir.join(exe("horizon-prepare"))).await?;
         BuildInfo::from_replies(&client, &prepare)
     }
 
-    /// Descarga e instala una build (`latest` o un tag) con su firma comprobada.
+    /// Downloads and installs a build (`latest` or a tag) with its signature verified.
     pub async fn install_horizon_build(&self, wanted: &str, dry_run: bool) -> Result<BuildInstall> {
         self.install_horizon_build_with(wanted, dry_run, release::RELEASE_KEYS)
             .await
@@ -309,8 +310,8 @@ impl Core {
         crate::net::leer_texto(crate::net::check_status(resp)?).await
     }
 
-    /// Importa una build local (carpeta como `horizon-launcher/versions/<tag>` o
-    /// su `.tar.gz`/`.zip`). No tiene firma comprobada: queda como `import`.
+    /// Imports a local build (a folder like `horizon-launcher/versions/<tag>` or its
+    /// `.tar.gz`/`.zip`). It has no verified signature: it is stored as `import`.
     pub async fn import_horizon_build(
         &self,
         path: &Path,
@@ -341,7 +342,7 @@ impl Core {
                 source: BuildSource::Import,
                 sha256: None,
                 installed_at: now_secs(),
-                // Un archivo sin desempaquetar no se puede consultar.
+                // An archive that is not unpacked cannot be queried.
                 info: info.unwrap_or_else(|| BuildInfo {
                     launch_api: String::new(),
                     horizon: None,
@@ -405,7 +406,7 @@ impl Core {
         sha256: Option<String>,
     ) -> Result<InstalledBuild> {
         let result = async {
-            // Los archivos oficiales traen una carpeta raíz (`horizon-linux-x86_64/`).
+            // Official archives have a root folder (`horizon-linux-x86_64/`).
             let root = build_root(staging).await?;
             let info = self.probe_horizon(&root).await?;
             let dest = self.horizon_build_dir(tag)?;
@@ -429,8 +430,8 @@ impl Core {
         result
     }
 
-    /// Crea una instancia Horizon con la build `build` (`latest`, un tag ya
-    /// instalado o uno por descargar).
+    /// Creates a Horizon instance with the build `build` (`latest`, an already installed tag
+    /// or one to download).
     pub async fn create_horizon_instance(
         &self,
         name: &str,
@@ -457,8 +458,8 @@ impl Core {
         Ok((Some(instance), install))
     }
 
-    /// Cambia la instancia a la build más reciente. La anterior se queda en
-    /// disco hasta que se borre a mano (por si la nueva no arranca).
+    /// Switches the instance to the newest build. The previous one stays on disk until it is
+    /// deleted by hand (in case the new one does not start).
     pub async fn update_horizon_instance(
         &self,
         instance_id: &str,
@@ -495,7 +496,7 @@ impl Core {
         })
     }
 
-    /// `horizon-prepare --check`: los recursos de la build están completos y al día.
+    /// `horizon-prepare --check`: the build resources are complete and up to date.
     pub async fn horizon_prepared(&self, build: &InstalledBuild) -> Result<bool> {
         let output = self.horizon_prepared_dir(&build.tag)?;
         let status = Command::new(build.dir.join(exe("horizon-prepare")))
@@ -512,9 +513,8 @@ impl Core {
         Ok(status.success())
     }
 
-    /// Prepara los recursos de la build con los archivos de Minecraft de Shard.
-    /// Hace falta una cuenta Microsoft (la que tiene el juego): es la que
-    /// justifica bajar el jar del servidor.
+    /// Prepares the build resources with Shard's Minecraft files. A Microsoft account (the
+    /// one that owns the game) is needed: it is what justifies downloading the server jar.
     pub async fn prepare_horizon(
         &self,
         tag: &str,
@@ -567,13 +567,13 @@ impl Core {
             crate::download::download_one(self.http(), &task).await?;
         }
 
-        // `horizon-prepare --prepare` es un programa ajeno: no se puede
-        // garantizar que no abra conexiones, así que con `offline` no se lanza.
-        // `--check` (`horizon_prepared`) y `--launch-api` (`run_launch_api`) no
-        // se bloquean: son modos locales (el primero solo recibe la carpeta ya
-        // preparada, el segundo solo imprime un JSON) y sin ellos ni se podría
-        // arrancar ni registrar una build ya lista. La invariante los da por
-        // locales; no hay forma de comprobarlo en un programa ajeno.
+        // `horizon-prepare --prepare` is a third-party program: we cannot guarantee that it does
+        // not open connections, so it is not launched with `offline`. `--check`
+        // (`horizon_prepared`) and `--launch-api` (`run_launch_api`) are not blocked: they are
+        // local modes (the first only receives the already prepared folder, the second only
+        // prints a JSON) and without them a ready build could be neither started nor
+        // registered. The invariant treats them as local; there is no way to verify that in a
+        // third-party program.
         if self.http().is_offline() {
             return Err(Error::Offline {
                 url: "horizon-prepare --prepare".into(),
@@ -613,14 +613,15 @@ impl Core {
         })
     }
 
-    /// El JSON de la versión que `horizon-prepare` acepta. Mojang republica el JSON de
-    /// una versión (el índice de assets, a veces librerías; los jars no) y una build solo conoce los
-    /// que había al publicarse: los fija su `research-lock.json` y rechaza el que Shard
-    /// bajó después (26.3 el 17-dic-2026, `8a56e718…`, en la nightly del 13-dic). Como
-    /// hace horizon-launcher, se baja de Mojang el que fija la build, por su SHA-1, con
-    /// las librerías que pida y falten, y se le pasa con `--version-json`. `None` si el
-    /// de Shard ya lo acepta, si la build no tiene esa opción o si su lock no se entiende
-    /// (entonces decide `horizon-prepare`, como antes).
+    /// The version JSON that `horizon-prepare` accepts. Mojang republishes the JSON of a
+    /// version (the asset index, sometimes libraries; not the jars) and a build only knows
+    /// the ones that existed when it was published: its `research-lock.json` pins them and
+    /// rejects the one Shard downloaded later (26.3 on 17-Dec-2026, `8a56e718…`, in the
+    /// nightly of 13-Dec). As horizon-launcher does, the one the build pins is downloaded
+    /// from Mojang, by its SHA-1, with the libraries it asks for and are missing, and it is
+    /// passed with `--version-json`. `None` if Shard's JSON is already accepted, if the build
+    /// has no such option or if its lock is not understood (then `horizon-prepare` decides,
+    /// as before).
     async fn horizon_pinned_version_json(
         &self,
         build: &InstalledBuild,
@@ -675,8 +676,8 @@ impl Core {
             self.http(),
             self.library_downloads(&libs)?,
             concurrency,
-            // `horizon-prepare` comprueba el SHA-1 de cada una: una a medias con el tamaño
-            // justo la haría fallar siempre.
+            // `horizon-prepare` checks the SHA-1 of each one: a partial one with exactly the right
+            // size would always make it fail.
             Verify::Full,
             |_, _| {},
         )
@@ -760,7 +761,7 @@ impl Core {
         Ok(messages.into())
     }
 
-    /// Para `prepare_launch`: la build de la instancia, preparada.
+    /// For `prepare_launch`: the instance's build, prepared.
     pub(crate) async fn horizon_ready_build(
         &self,
         instance: &Instance,
@@ -773,13 +774,13 @@ impl Core {
             ))
         })?;
         let build = self.horizon_build(tag).await?;
-        // `--check` antes de cada inicio; si falta algo, se prepara.
+        // `--check` before each start; if something is missing, it is prepared.
         self.prepare_horizon(tag, account, false).await?;
         Ok(build)
     }
 }
 
-/// `<exe> --launch-api` con tiempo límite; devuelve stdout.
+/// `<exe> --launch-api` with a time limit; returns stdout.
 async fn run_launch_api(exe_path: &Path) -> Result<String> {
     let dir = exe_path.parent().unwrap_or(Path::new("."));
     let child = Command::new(exe_path)
@@ -810,7 +811,7 @@ async fn run_launch_api(exe_path: &Path) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Etiqueta por defecto al importar: el nombre de la carpeta o del archivo.
+/// Default label when importing: the name of the folder or the file.
 fn default_import_tag(path: &Path) -> Result<String> {
     let name = path
         .file_name()
@@ -829,8 +830,8 @@ fn default_import_tag(path: &Path) -> Result<String> {
     Ok(tag)
 }
 
-/// La carpeta con `horizon-client` dentro de lo desempaquetado: la raíz o su
-/// única subcarpeta.
+/// The folder with `horizon-client` inside the unpacked content: the root or its only
+/// subfolder.
 async fn build_root(staging: &Path) -> Result<PathBuf> {
     if tokio::fs::try_exists(staging.join(exe("horizon-client")))
         .await
@@ -878,7 +879,7 @@ pub(crate) fn unpack(archive: &Path, dest: &Path) -> Result<()> {
     }
     let file = std::fs::File::open(archive).map_err(|e| Error::io(archive, e))?;
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
-    // `unpack` rechaza rutas absolutas y con `..`.
+    // `unpack` rejects absolute paths and paths with `..`.
     tar.unpack(dest).map_err(|e| Error::io(archive, e))
 }
 
@@ -888,14 +889,14 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
         let entry = entry.map_err(|e| Error::io(from, e))?;
         let kind = entry.file_type().map_err(|e| Error::io(entry.path(), e))?;
         let dest = to.join(entry.file_name());
-        // `.local/` es el borrador de `horizon-prepare` (más de 1 GB): se rehace.
+        // `.local/` is the scratch area of `horizon-prepare` (over 1 GB): it is rebuilt.
         if entry.file_name() == ".local" {
             continue;
         }
         if kind.is_dir() {
             copy_dir(&entry.path(), &dest)?;
         } else if kind.is_file() {
-            // `fs::copy` conserva los permisos (el bit de ejecución).
+            // `fs::copy` keeps the permissions (the execute bit).
             std::fs::copy(entry.path(), &dest).map_err(|e| Error::io(entry.path(), e))?;
         }
     }

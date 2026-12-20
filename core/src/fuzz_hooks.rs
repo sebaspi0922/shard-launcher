@@ -1,36 +1,36 @@
-//! Entradas para `core/fuzz`: solo existen al compilar con cargo-fuzz
-//! (`--cfg fuzzing`). Exponen tal cual los extractores y lectores privados;
-//! no cambian nada del producto.
+//! Entry points for `core/fuzz`: they only exist when compiling with cargo-fuzz
+//! (`--cfg fuzzing`). They expose the private extractors and readers as they are;
+//! they change nothing in the product.
 
 use std::path::Path;
 
-/// Extractor de JDK (`.zip`, `.tar.gz`, `.tgz`, según el nombre).
+/// JDK extractor (`.zip`, `.tar.gz`, `.tgz`, depending on the name).
 pub fn extraer_jdk(archive: &Path, dest: &Path) {
     let _ = crate::java::extract_archive(archive, dest);
 }
 
-/// Desempaquetado de una build de Horizon (`.zip`, `.tar.gz`, `.tgz`).
+/// Unpacking of a Horizon build (`.zip`, `.tar.gz`, `.tgz`).
 pub fn desempaquetar_horizon(archive: &Path, dest: &Path) {
     let _ = crate::horizon::unpack(archive, dest);
 }
 
-/// Desempaquetado de los `overrides` de un modpack (`.zip`): los prefijos se
-/// aplican en orden y los posteriores pisan a los anteriores.
+/// Unpacking of the `overrides` of a modpack (`.zip`): the prefixes are applied in order
+/// and later ones overwrite earlier ones.
 pub fn extraer_overrides(archive: &Path, prefixes: &[String], dest: &Path) {
     let _ = crate::content::modpack::extract_overrides(archive, prefixes, dest);
 }
 
-/// Restauración de un backup (`.zip`): extrae todo lo que cuelga de `strip`.
+/// Restoring a backup (`.zip`): extracts everything under `strip`.
 pub fn restaurar_backup(archive: &Path, dest: &Path, strip: &str) {
     crate::backup::extraer_para_fuzz(archive, dest, strip);
 }
 
-/// La tubería de `world::read_level` sobre `bytes` (con o sin gzip) y, si se
-/// pudo leer, la vuelta: `write_level` o bien guarda lo leído y al leerlo otra
-/// vez sale el mismo valor, o bien lo rechaza («pasa de …»: el NBT escrito
-/// pasaría de 16 MiB, o un texto de más de 65 535 bytes en CESU-8) y el archivo
-/// queda como estaba. Lo que no se admite es que dé `Ok` y deje algo distinto o
-/// ilegible. Usa `dir/level.dat` (y lo que `write_level` deja al lado).
+/// The `world::read_level` pipeline over `bytes` (with or without gzip) and, if it could
+/// be read, the way back: `write_level` either saves what was read and reading it again
+/// gives the same value, or rejects it ("pasa de …": the written NBT would exceed 16 MiB,
+/// or a text longer than 65 535 bytes in CESU-8) and the file stays as it was. What is
+/// not allowed is that it returns `Ok` and leaves something different or unreadable.
+/// It uses `dir/level.dat` (and what `write_level` leaves next to it).
 pub fn leer_level(bytes: &[u8], dir: &Path) {
     let path = dir.join("level.dat");
     std::fs::write(&path, bytes).unwrap();
@@ -53,7 +53,7 @@ pub fn leer_level(bytes: &[u8], dir: &Path) {
     );
 }
 
-/// `==` de NBT, pero con los decimales comparados por sus bits: `NaN != NaN`.
+/// NBT `==`, but with floats compared by their bits: `NaN != NaN`.
 fn mismo_valor(a: &fastnbt::Value, b: &fastnbt::Value) -> bool {
     use fastnbt::Value::{Compound, Double, Float, List};
     match (a, b) {
@@ -69,21 +69,21 @@ fn mismo_valor(a: &fastnbt::Value, b: &fastnbt::Value) -> bool {
     }
 }
 
-/// `servers::parse_servers_dat` sobre `bytes` (con o sin gzip).
+/// `servers::parse_servers_dat` over `bytes` (with or without gzip).
 pub fn leer_servers_dat(bytes: &[u8]) {
     let _ = crate::servers::parse_servers_dat(bytes);
 }
 
-/// Topes de la lectura de metadatos de jars (`doctor::metadata`), para que el
-/// objetivo de fuzz compruebe los mismos números que usa el código.
+/// Limits of the jar metadata reading (`doctor::metadata`), so that the fuzz target
+/// checks the same numbers the code uses.
 pub const MAX_NESTING: u32 = crate::doctor::metadata::MAX_NESTING;
 pub const MAX_ENTRY_BYTES: u64 = crate::doctor::metadata::MAX_ENTRY_BYTES;
 pub const MAX_NESTED_JARS: u32 = crate::doctor::metadata::MAX_NESTED_JARS;
 pub const MAX_OUTPUT_BYTES: u64 = crate::doctor::metadata::MAX_OUTPUT_BYTES;
 
-/// Reparte `bytes` según `tag` entre los lectores de JSON y de texto de red
-/// (`fuzz_json_red`; los asertos están en [`crate::json_red`], que también
-/// recorren los tests).
+/// Dispatches `bytes` according to `tag` among the JSON and network text readers
+/// (`fuzz_json_red`; the assertions are in [`crate::json_red`], which the tests also
+/// run).
 pub fn json_red(tag: u8, bytes: &[u8]) {
     crate::json_red::repartir(tag, bytes);
 }

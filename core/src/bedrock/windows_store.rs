@@ -1,13 +1,14 @@
-//! Minecraft for Windows de la Microsoft Store (juego GDK). Shard solo lo abre, como un
-//! clic en su icono: nada de sideload ni de tocar el exe (que va cifrado en disco).
+//! Minecraft for Windows from the Microsoft Store (GDK game). Shard only opens it, like a
+//! click on its icon: no sideloading and no touching the exe (which is encrypted on disk).
 //!
-//! - Detectar: los paquetes `Microsoft.MinecraftUWP` y `Microsoft.MinecraftWindowsBeta`
-//!   (Preview) con un solo `Get-AppxPackage`, que da su versión y su `InstallLocation`. Un
-//!   paquete sin carpeta (o con una que no existe) cuenta como no instalado. Cada instancia
-//!   pide su canal: `preview` abre Preview y las demás, Minecraft.
-//! - Abrir: `minecraft:` (`minecraft-preview:`) con `ShellExecuteW`; si Windows no lo
-//!   acepta, `shell:AppsFolder\<familia>!Game`.
-//! - Versión: la que tenga la Store.
+//! - Detect: the `Microsoft.MinecraftUWP` and `Microsoft.MinecraftWindowsBeta` (Preview)
+//!   packages with a single `Get-AppxPackage`, which gives their version and their
+//!   `InstallLocation`. A package without a folder (or with one that does not exist) counts
+//!   as not installed. Each instance asks for its channel: `preview` opens Preview and the
+//!   others, Minecraft.
+//! - Open: `minecraft:` (`minecraft-preview:`) with `ShellExecuteW`; if Windows does not
+//!   accept it, `shell:AppsFolder\<familia>!Game`.
+//! - Version: whichever the Store has.
 
 use std::path::{Path, PathBuf};
 
@@ -22,15 +23,15 @@ pub const FAMILY: &str = "Microsoft.MinecraftUWP_8wekyb3d8bbwe";
 pub const PREVIEW_PACKAGE: &str = "Microsoft.MinecraftWindowsBeta";
 pub const PREVIEW_FAMILY: &str = "Microsoft.MinecraftWindowsBeta_8wekyb3d8bbwe";
 
-/// Un paquete de la Store tal como lo ve Windows. El orden sirve para quedarse con el
-/// mejor de varios registros del mismo paquete.
+/// A Store package as Windows sees it. The order is used to keep the best of several
+/// registrations of the same package.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Package {
     Missing,
-    /// Registrado, pero sin `InstallLocation` o con una que no existe (instalación rota o
-    /// en una unidad quitada).
+    /// Registered, but without `InstallLocation` or with one that does not exist (broken
+    /// installation or on a removed drive).
     Broken,
-    /// La versión es la del paquete, tal cual (no se interpreta).
+    /// The version is the package's, as it is (it is not interpreted).
     Installed(String),
 }
 
@@ -47,7 +48,7 @@ impl Package {
     }
 }
 
-/// Los dos canales: Minecraft y Preview se instalan por separado.
+/// Both channels: Minecraft and Preview are installed separately.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Packages {
     pub release: Package,
@@ -55,7 +56,8 @@ pub struct Packages {
 }
 
 impl Packages {
-    /// Lo detectado: Minecraft si está y, si no, Preview. `None` si no hay ninguno.
+    /// What was detected: Minecraft if it is there and, if not, Preview. `None` if there is
+    /// neither.
     pub fn detected(&self) -> Option<Detected> {
         let family = if self.release.is_installed() {
             FAMILY
@@ -72,7 +74,7 @@ impl Packages {
         })
     }
 
-    /// Aviso de los paquetes registrados cuyos archivos faltan.
+    /// Warning about registered packages whose files are missing.
     pub fn warning(&self) -> Option<Notice> {
         let roto = |p: &Package| *p == Package::Broken;
         match (roto(&self.release), roto(&self.preview)) {
@@ -84,13 +86,13 @@ impl Packages {
     }
 }
 
-/// `nombre|versión|carpeta` por paquete, como los imprime [`probe`].
+/// `nombre|versión|carpeta` per package, as [`probe`] prints them.
 pub(super) fn parse(out: &str) -> Packages {
     let mut found = Packages {
         release: Package::Missing,
         preview: Package::Missing,
     };
-    // PowerShell 5 puede abrir la salida en UTF-8 con un BOM, que `trim` no quita.
+    // PowerShell 5 may open the output in UTF-8 with a BOM, which `trim` does not remove.
     for line in out.trim_start_matches('\u{feff}').lines() {
         let mut parts = line.trim().splitn(3, '|');
         let (Some(name), Some(version), Some(location)) =
@@ -115,8 +117,8 @@ pub(super) fn parse(out: &str) -> Packages {
     found
 }
 
-/// Estado de los dos paquetes con una sola llamada a PowerShell. Sin PowerShell, o si no
-/// contesta, no hay ninguno.
+/// State of both packages with a single call to PowerShell. Without PowerShell, or if it
+/// does not answer, there is none.
 pub async fn probe(host: &Host) -> Packages {
     let missing = Packages {
         release: Package::Missing,
@@ -125,7 +127,7 @@ pub async fn probe(host: &Host) -> Packages {
     let Some(ps) = host.which("powershell").or_else(|| host.which("pwsh")) else {
         return missing;
     };
-    // UTF-8 explícito: una ruta con tildes no debe pasar por «rota».
+    // Explicit UTF-8: a path with accents must not pass for "broken".
     let script = format!(
         "[Console]::OutputEncoding = [Text.Encoding]::UTF8; \
          Get-AppxPackage -Name {PACKAGE},{PREVIEW_PACKAGE} | ForEach-Object \
@@ -143,7 +145,7 @@ pub async fn probe(host: &Host) -> Packages {
     }
 }
 
-/// El juego (o, si solo está Preview, Preview).
+/// The game (or, if only Preview is there, Preview).
 pub async fn detect(host: &Host) -> Option<Detected> {
     probe(host).await.detected()
 }
@@ -158,8 +160,8 @@ pub fn store_uri(preview: bool) -> String {
     format!("ms-windows-store://pdp/?productid={id}")
 }
 
-/// Lo detectado, si la instancia tiene su canal: `preview` pide Preview y las demás
-/// Minecraft. Si falta, el error lleva la ficha de ese canal.
+/// What was detected, if the instance has its channel: `preview` asks for Preview and the
+/// others for Minecraft. If it is missing, the error carries that channel's listing.
 pub async fn detect_for(host: &Host, instance: &Instance) -> Result<Detected> {
     let preview = instance.game.mc == PREVIEW;
     let found = probe(host).await;
@@ -183,7 +185,7 @@ pub async fn detect_for(host: &Host, instance: &Instance) -> Result<Detected> {
     }
 }
 
-/// `minecraft:` y, si no lo acepta, la app por su AppId.
+/// `minecraft:` and, if it does not accept it, the app by its AppId.
 pub fn launch(instance: &Instance) -> Launch {
     let (uri, family) = if instance.game.mc == PREVIEW {
         ("minecraft-preview:", PREVIEW_FAMILY)
@@ -196,7 +198,7 @@ pub fn launch(instance: &Instance) -> Launch {
     ]))
 }
 
-/// `%APPDATA%\Minecraft Bedrock` (Preview: `Minecraft Bedrock Preview`). Solo si existe.
+/// `%APPDATA%\Minecraft Bedrock` (Preview: `Minecraft Bedrock Preview`). Only if it exists.
 pub fn worlds_dir(host: &Host, instance: &Instance) -> Option<PathBuf> {
     let name = if instance.game.mc == PREVIEW {
         "Minecraft Bedrock Preview"

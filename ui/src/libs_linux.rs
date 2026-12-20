@@ -1,15 +1,15 @@
-//! Antes de abrir la ventana en Linux: ¿hay sesión gráfica y están las
-//! bibliotecas que winit abre con dlopen? Si no, un mensaje claro con el
-//! paquete a instalar (stderr y, si se puede, un diálogo) y código 3, en vez
-//! del error genérico de winit o su panic.
+//! Before opening the window on Linux: is there a graphical session, and are the libraries
+//! that winit opens with dlopen present? If not, a clear message with the package to
+//! install (stderr and, if possible, a dialog) and exit code 3, instead of the generic
+//! winit error or its panic.
 //!
-//! Las funciones puras reciben el entorno y la sonda (`Fn(&str) -> bool`)
-//! como parámetros para probarlas sin pantalla.
+//! The pure functions take the environment and the probe (`Fn(&str) -> bool`) as
+//! parameters so they can be tested without a display.
 
-/// Código de salida cuando falta la sesión gráfica o una biblioteca.
+/// Exit code when the graphical session or a library is missing.
 pub const SALIDA: i32 = 3;
 
-/// Sonames que abre winit 0.30 en X11 (x11-dl y xkbcommon-dl).
+/// Sonames that winit 0.30 opens on X11 (x11-dl and xkbcommon-dl).
 pub const X11: [&str; 6] = [
     "libX11.so.6",
     "libX11-xcb.so.1",
@@ -18,7 +18,7 @@ pub const X11: [&str; 6] = [
     "libxkbcommon.so.0",
     "libxkbcommon-x11.so.0",
 ];
-/// Sonames que abre winit 0.30 en Wayland (wayland-sys y xkbcommon-dl).
+/// Sonames that winit 0.30 opens on Wayland (wayland-sys and xkbcommon-dl).
 pub const WAYLAND: [&str; 2] = ["libwayland-client.so.0", "libxkbcommon.so.0"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,9 +39,9 @@ pub enum Distro {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Diagnostico {
-    /// Todo listo (o SLINT_BACKEND pide un backend que no es winit).
+    /// Everything is ready (or SLINT_BACKEND asks for a backend that is not winit).
     Ok,
-    /// Wayland sin libwayland-client pero con X11 completo: abrir con X11.
+    /// Wayland without libwayland-client but with full X11: open with X11.
     ForzarX11,
     SinSesion,
     Faltan {
@@ -50,8 +50,8 @@ pub enum Diagnostico {
     },
 }
 
-/// Sesión con la regla de winit: WAYLAND_DISPLAY o WAYLAND_SOCKET no vacías
-/// → Wayland; si no, DISPLAY no vacía → X11.
+/// Session according to the winit rule: WAYLAND_DISPLAY or WAYLAND_SOCKET non-empty
+/// → Wayland; otherwise, DISPLAY non-empty → X11.
 pub fn sesion(var: impl Fn(&str) -> Option<String>) -> Sesion {
     let puesta = |k: &str| var(k).is_some_and(|v| !v.is_empty());
     if puesta("WAYLAND_DISPLAY") || puesta("WAYLAND_SOCKET") {
@@ -63,8 +63,8 @@ pub fn sesion(var: impl Fn(&str) -> Option<String>) -> Sesion {
     }
 }
 
-/// ¿Va a usar winit? SLINT_BACKEND puede pedir otro (testing, qt, linuxkms):
-/// entonces no se comprueba nada. Alias como en `parse_backend_env_var` de Slint.
+/// Will it use winit? SLINT_BACKEND can ask for another one (testing, qt, linuxkms):
+/// then nothing is checked. Aliases as in Slint's `parse_backend_env_var`.
 fn usa_winit(slint_backend: Option<String>) -> bool {
     let Some(b) = slint_backend else { return true };
     let b = b.to_ascii_lowercase();
@@ -79,7 +79,7 @@ fn faltan(sonames: &[&'static str], sonda: &impl Fn(&str) -> bool) -> Vec<&'stat
     sonames.iter().copied().filter(|s| !sonda(s)).collect()
 }
 
-/// Qué hacer antes de `select()`.
+/// What to do before `select()`.
 pub fn diagnosticar(
     var: impl Fn(&str) -> Option<String>,
     sonda: impl Fn(&str) -> bool,
@@ -110,7 +110,7 @@ pub fn diagnosticar(
     }
 }
 
-/// Red de seguridad: errores conocidos de winit al crear el bucle o la ventana.
+/// Safety net: known winit errors when creating the event loop or the window.
 pub fn diagnosticar_error(error: &str, sonda: impl Fn(&str) -> bool) -> Option<Diagnostico> {
     if error.contains("neither WAYLAND_DISPLAY nor WAYLAND_SOCKET nor DISPLAY is set") {
         Some(Diagnostico::SinSesion)
@@ -120,7 +120,7 @@ pub fn diagnosticar_error(error: &str, sonda: impl Fn(&str) -> bool) -> Option<D
             faltan: vec!["libwayland-client.so.0"],
         })
     } else if error.contains("Failed to load one of xlib's shared libraries") {
-        // winit no dice cuál: se vuelve a sondear.
+        // winit does not say which one: probe again.
         let f = faltan(&X11, &sonda);
         (!f.is_empty()).then_some(Diagnostico::Faltan {
             sesion: Sesion::X11,
@@ -131,7 +131,7 @@ pub fn diagnosticar_error(error: &str, sonda: impl Fn(&str) -> bool) -> Option<D
     }
 }
 
-/// Distribución según `/etc/os-release` (ID y luego ID_LIKE).
+/// Distribution according to `/etc/os-release` (ID, then ID_LIKE).
 pub fn distro(os_release: &str) -> Distro {
     let campo = |k: &str| {
         os_release
@@ -195,7 +195,7 @@ const PAQUETES: [(&str, [&str; 4]); 7] = [
     ),
 ];
 
-/// Orden de instalación (`sudo apt install a b`) en una distro conocida.
+/// Install command (`sudo apt install a b`) for a known distro.
 fn orden(faltan: &[&str], d: Distro) -> String {
     let (col, cmd) = match d {
         Distro::Fedora => (1, "sudo dnf install"),
@@ -214,8 +214,8 @@ fn orden(faltan: &[&str], d: Distro) -> String {
     format!("{cmd} {}", paquetes.join(" "))
 }
 
-/// Texto para cuando faltan bibliotecas. `en`: inglés; `cli`: cómo abrir el
-/// modo consola (`Shard.AppImage --cli` o `shard`).
+/// Text for when libraries are missing. `en`: English; `cli`: how to open the
+/// console mode (`Shard.AppImage --cli` or `shard`).
 pub fn mensaje_faltan(
     sesion: Sesion,
     faltan: &[&str],
@@ -266,7 +266,7 @@ pub fn mensaje_faltan(
     }
 }
 
-/// Texto para cuando no hay sesión gráfica.
+/// Text for when there is no graphical session.
 pub fn mensaje_sin_sesion(en: bool, cli: &str) -> String {
     if en {
         format!(
@@ -279,9 +279,9 @@ pub fn mensaje_sin_sesion(en: bool, cli: &str) -> String {
     }
 }
 
-/// Cómo abrir el CLI, con ruta completa para que funcione desde cualquier
-/// carpeta: `--cli` desde el AppImage (variable APPIMAGE del runtime, ya
-/// absoluta) o el binario `shard` de al lado (tar.gz), si existe.
+/// How to open the CLI, with a full path so it works from any folder: `--cli` from the
+/// AppImage (APPIMAGE variable of the runtime, already absolute) or the `shard` binary
+/// next to it (tar.gz), if it exists.
 pub fn cli(appimage: Option<&str>, junto: Option<&std::path::Path>) -> String {
     let citar = |s: String| {
         if s.contains(' ') {
@@ -299,19 +299,19 @@ pub fn cli(appimage: Option<&str>, junto: Option<&std::path::Path>) -> String {
     }
 }
 
-/// `shard` junto al ejecutable actual, si está.
+/// `shard` next to the current executable, if it is there.
 fn shard_junto() -> Option<std::path::PathBuf> {
     let p = std::env::current_exe().ok()?.with_file_name("shard");
     p.is_file().then_some(p)
 }
 
-/// ¿Se puede abrir `soname` con dlopen, como lo hará winit?
+/// Can `soname` be opened with dlopen, as winit will do?
 pub fn sonda(soname: &str) -> bool {
     let Ok(c) = std::ffi::CString::new(soname) else {
         return false;
     };
-    // SAFETY: `c` es una cadena C válida; el handle se cierra enseguida y no
-    // se usa ningún símbolo.
+    // SAFETY: `c` is a valid C string; the handle is closed right away and no symbol is
+    // used.
     unsafe {
         let h = libc::dlopen(c.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL);
         if h.is_null() {
@@ -322,12 +322,12 @@ pub fn sonda(soname: &str) -> bool {
     true
 }
 
-/// Comprueba el entorno real del proceso.
+/// Checks the real environment of the process.
 pub fn comprobar() -> Diagnostico {
     diagnosticar(|k| std::env::var(k).ok(), sonda)
 }
 
-/// Bucle de eventos de winit en X11 (para `ForzarX11`).
+/// winit event loop on X11 (for `ForzarX11`).
 pub fn bucle_x11() -> slint::winit_030::EventLoopBuilder {
     use slint::winit_030::winit::platform::x11::EventLoopBuilderExtX11;
     let mut b = slint::winit_030::winit::event_loop::EventLoop::with_user_event();
@@ -335,8 +335,8 @@ pub fn bucle_x11() -> slint::winit_030::EventLoopBuilder {
     b
 }
 
-/// Explica `SinSesion` o `Faltan` por stderr (y con un diálogo si hay sesión)
-/// y sale con [`SALIDA`].
+/// Explains `SinSesion` or `Faltan` on stderr (and with a dialog if there is a session)
+/// and exits with [`SALIDA`].
 pub fn avisar_y_salir(d: &Diagnostico) -> ! {
     let en = crate::i18n::resolve(None, crate::i18n::system_locale().as_deref()) == "en";
     let cli = cli(
@@ -358,9 +358,9 @@ pub fn avisar_y_salir(d: &Diagnostico) -> ! {
     std::process::exit(SALIDA)
 }
 
-/// Diálogo con el primer programa que funcione. Si sale enseguida con error
-/// (también le pueden faltar bibliotecas) se prueba el siguiente; si sigue
-/// abierto a los 2 s, está en pantalla y se deja.
+/// Dialog with the first program that works. If it exits right away with an error (it
+/// may also be missing libraries), the next one is tried; if it is still open after 2 s,
+/// it is on screen and is left alone.
 fn dialogo(msg: &str) {
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
@@ -427,7 +427,7 @@ mod tests {
             Sesion::Wayland
         );
         assert_eq!(sesion(env(&[("WAYLAND_SOCKET", "5")])), Sesion::Wayland);
-        // Vacías cuentan como no puestas.
+        // Empty values count as unset.
         assert_eq!(
             sesion(env(&[("WAYLAND_DISPLAY", ""), ("DISPLAY", ":0")])),
             Sesion::X11
@@ -487,7 +487,7 @@ mod tests {
             diagnosticar(&vars, sin(&["libwayland-client.so.0"])),
             Diagnostico::ForzarX11
         );
-        // X11 incompleto: se nombra lo que falta para Wayland.
+        // Incomplete X11: name what is missing for Wayland.
         assert_eq!(
             diagnosticar(&vars, sin(&["libwayland-client.so.0", "libXi.so.6"])),
             Diagnostico::Faltan {
@@ -495,7 +495,7 @@ mod tests {
                 faltan: vec!["libwayland-client.so.0"]
             }
         );
-        // Sin DISPLAY no hay a dónde ir.
+        // Without DISPLAY there is nowhere to go.
         assert_eq!(
             diagnosticar(
                 env(&[("WAYLAND_DISPLAY", "w")]),
@@ -506,7 +506,7 @@ mod tests {
                 faltan: vec!["libwayland-client.so.0"]
             }
         );
-        // libxkbcommon la necesitan las dos: no se cambia de sesión.
+        // Both need libxkbcommon: the session is not switched.
         assert_eq!(
             diagnosticar(&vars, sin(&["libxkbcommon.so.0"])),
             Diagnostico::Faltan {
@@ -526,7 +526,7 @@ mod tests {
                 "{b}"
             );
         }
-        // winit (o sus alias) sí.
+        // winit (or its aliases) does.
         for b in [
             "winit-software",
             "winit",
@@ -568,7 +568,7 @@ mod tests {
             })
         );
         assert_eq!(diagnosticar_error("otra cosa", |_| false), None);
-        // xlib falla pero la sonda no encuentra qué: no se inventa una lista.
+        // xlib fails but the probe finds no cause: no list is made up.
         assert_eq!(diagnosticar_error(xlib, |_| true), None);
     }
 
@@ -617,7 +617,7 @@ mod tests {
         assert!(m.contains("sudo dnf install libXcursor libXi"), "{m}");
         let m = mensaje_faltan(Sesion::X11, &faltan, Distro::Suse, false, "shard");
         assert!(m.contains("sudo zypper install libXcursor1 libXi6"), "{m}");
-        // Arch: libX11 y libX11-xcb vienen en el mismo paquete (sin repetir).
+        // Arch: libX11 and libX11-xcb come in the same package (no repeats).
         let m = mensaje_faltan(
             Sesion::X11,
             &["libX11.so.6", "libX11-xcb.so.1"],
@@ -691,8 +691,8 @@ mod tests {
     }
 }
 
-/// Propiedades del diagnóstico: entorno y sonda arbitrarios (cualquier
-/// subconjunto de `X11` ∪ `WAYLAND` presente), sin tocar el sistema.
+/// Properties of the diagnosis: arbitrary environment and probe (any subset of `X11` ∪
+/// `WAYLAND` present), without touching the system.
 #[cfg(test)]
 mod propiedades {
     use super::*;
@@ -712,7 +712,7 @@ mod propiedades {
         }
     }
 
-    /// X11 ∪ WAYLAND sin repetir, en el orden de las constantes.
+    /// X11 ∪ WAYLAND without repeats, in the order of the constants.
     fn todas() -> Vec<&'static str> {
         let mut v = X11.to_vec();
         for s in WAYLAND {
@@ -723,8 +723,8 @@ mod propiedades {
         v
     }
 
-    /// Valor de WAYLAND_DISPLAY, WAYLAND_SOCKET o DISPLAY: ausente, vacío,
-    /// típico o texto arbitrario.
+    /// Value of WAYLAND_DISPLAY, WAYLAND_SOCKET or DISPLAY: absent, empty, typical or
+    /// arbitrary text.
     fn valor() -> impl Strategy<Value = Option<String>> {
         prop_oneof![
             2 => Just(None),
@@ -734,8 +734,8 @@ mod propiedades {
         ]
     }
 
-    /// SLINT_BACKEND y si winit lo atiende: ausente, winit y sus alias (con
-    /// mayúsculas y sufijo), backends ajenos o texto que no puede ser winit.
+    /// SLINT_BACKEND and whether winit handles it: absent, winit and its aliases (with
+    /// uppercase and suffix), other backends, or text that cannot be winit.
     fn backend() -> impl Strategy<Value = (Option<String>, bool)> {
         let winit = (
             select(vec![
@@ -763,7 +763,7 @@ mod propiedades {
                 };
                 (Some(if mayus { b.to_ascii_uppercase() } else { b }), false)
             });
-        // Empieza por «x»: ningún alias de winit lo hace.
+        // Starts with "x": no winit alias does.
         let texto = any::<String>().prop_map(|t| (Some(format!("x{t}")), false));
         prop_oneof![2 => Just((None, true)), 4 => winit, 2 => ajeno, 1 => texto]
     }
@@ -793,8 +793,8 @@ mod propiedades {
             move |k| m.get(k).cloned()
         }
 
-        /// Regla de winit: Wayland si hay display o socket no vacíos; si no, X11
-        /// si DISPLAY no está vacía.
+        /// winit rule: Wayland if display or socket are non-empty; otherwise X11 if DISPLAY is
+        /// non-empty.
         fn sesion(&self) -> Sesion {
             let puesta = |v: &Option<String>| v.as_deref().is_some_and(|v| !v.is_empty());
             if puesta(&self.wayland_display) || puesta(&self.wayland_socket) {
@@ -823,9 +823,8 @@ mod propiedades {
         )
     }
 
-    /// Sonames que NO están en la sonda. Mezcla subconjuntos cualquiera con
-    /// pocas ausencias y con solo libwayland-client ausente, para llegar a
-    /// `ForzarX11`.
+    /// Sonames that are NOT in the probe. Mixes arbitrary subsets with few absences and with
+    /// only libwayland-client absent, to reach `ForzarX11`.
     fn ausentes() -> impl Strategy<Value = HashSet<&'static str>> {
         let t = todas();
         prop_oneof![
@@ -855,7 +854,7 @@ mod propiedades {
     proptest! {
         #![proptest_config(config(1024))]
 
-        // (1) Ok si y solo si no es winit o la sesión elegida está completa.
+        // (1) Ok if and only if it is not winit or the chosen session is complete.
         #[test]
         fn ok_si_y_solo_si_no_es_winit_o_sesion_completa(e in entorno(), aus in ausentes()) {
             let d = diagnosticar(e.var(), |s| !aus.contains(s));
@@ -868,8 +867,8 @@ mod propiedades {
             }
         }
 
-        // (2) Faltan: lista no vacía, de la sesión elegida y exactamente lo
-        // que falta, en el orden de la constante.
+        // (2) Faltan: non-empty list, from the chosen session and exactly what is missing, in
+        // the order of the constant.
         #[test]
         fn faltan_es_el_complemento_en_orden(e in entorno(), aus in ausentes()) {
             if let Diagnostico::Faltan { sesion, faltan } = diagnosticar(e.var(), |s| !aus.contains(s)) {
@@ -881,8 +880,8 @@ mod propiedades {
             }
         }
 
-        // (3) ForzarX11 solo en Wayland con únicamente libwayland-client
-        // ausente, DISPLAY puesta y X11 completo (y entonces siempre).
+        // (3) ForzarX11 only on Wayland with only libwayland-client absent, DISPLAY set and
+        // full X11 (and then always).
         #[test]
         fn forzar_x11_solo_si_hay_a_donde_ir(e in entorno(), aus in ausentes()) {
             let d = diagnosticar(e.var(), |s| !aus.contains(s));
@@ -894,8 +893,8 @@ mod propiedades {
             prop_assert_eq!(d == Diagnostico::ForzarX11, cae_a_x11, "{:?}", d);
         }
 
-        // (4) Los mensajes nombran las bibliotecas y el paquete de la distro,
-        // en español y en inglés.
+        // (4) The messages name the libraries and the distro package, in Spanish and in
+        // English.
         #[test]
         fn mensaje_nombra_bibliotecas_y_paquetes(
             faltan in subsequence(todas(), 1..=todas().len()),
@@ -910,11 +909,11 @@ mod propiedades {
             let intro = if en { format!("missing system libraries for {s}: {lista}.") } else { format!("faltan bibliotecas del sistema para {s}: {lista}.") };
             prop_assert!(m.contains(&intro), "{m}");
             prop_assert!(m.ends_with(&cli), "{m}");
-            // Un idioma no se cuela en el otro.
+            // One language does not leak into the other.
             prop_assert_eq!(m.contains("missing system libraries"), en, "{}", m);
             prop_assert_eq!(m.contains("faltan bibliotecas"), !en, "{}", m);
-            // Una orden de instalación por distro, con los paquetes de la
-            // columna que le toca, sin repetir y en el orden de `faltan`.
+            // One install command per distro, with the packages from the column that applies,
+            // without repeats and in the order of `faltan`.
             let ordenes: Vec<(usize, &str)> = match distro {
                 Distro::Debian => vec![(0, "sudo apt install")],
                 Distro::Fedora => vec![(1, "sudo dnf install")],
@@ -931,11 +930,11 @@ mod propiedades {
                     }
                 }
                 let linea = format!("{cmd} {}", paquetes.join(" "));
-                // Con distro desconocida cada línea lleva el nombre de la distro delante.
+                // With an unknown distro each line starts with the name of the distro.
                 let con_nombre = format!(": {linea}");
                 prop_assert!(m.lines().any(|l| l.trim() == linea || l.trim().ends_with(&con_nombre)), "falta «{linea}» en:\n{m}");
             }
-            // Nunca una orden sin paquetes ni de otra distro.
+            // Never a command without packages or from another distro.
             let otras: &[(&str, bool)] = &[
                 ("sudo apt install", matches!(distro, Distro::Debian | Distro::Desconocida)),
                 ("sudo dnf install", matches!(distro, Distro::Fedora | Distro::Desconocida)),
@@ -948,7 +947,7 @@ mod propiedades {
             prop_assert!(m.lines().all(|l| !l.trim_end().ends_with(" install") && !l.trim_end().ends_with(" -S")), "{m}");
         }
 
-        // (5) Texto arbitrario: ni pánico ni diagnósticos vacíos.
+        // (5) Arbitrary text: no panic and no empty diagnoses.
         #[test]
         fn distro_no_entra_en_panico(os_release in any::<String>()) {
             let _ = distro(&os_release);
@@ -967,7 +966,7 @@ mod propiedades {
             }
         }
 
-        // Los errores conocidos de winit se reconocen con texto alrededor.
+        // The known winit errors are recognized with text around them.
         #[test]
         fn errores_conocidos_con_ruido(antes in "[^n]{0,20}", despues in "[^n]{0,20}", aus in ausentes()) {
             let sonda = |s: &str| !aus.contains(s);
@@ -988,7 +987,7 @@ mod propiedades {
         }
     }
 
-    // (4) Toda biblioteca tiene su paquete en las cuatro distros y no sobran.
+    // (4) Every library has its package in the four distros and none is extra.
     #[test]
     fn paquetes_cubren_exactamente_las_constantes() {
         for lista in [&X11[..], &WAYLAND[..]] {
@@ -1004,7 +1003,7 @@ mod propiedades {
                 "{s}: paquete vacío"
             );
         }
-        // Una fila sin biblioteca delata que se quitó un soname de la constante.
+        // A row without a library shows that a soname was removed from the constant.
         for (so, _) in PAQUETES {
             assert!(
                 todas.contains(&so),

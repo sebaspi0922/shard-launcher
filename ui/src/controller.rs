@@ -1,9 +1,9 @@
-//! Une el estado de Rust con la UI Slint. Corre en el hilo de la UI: el
-//! trabajo con el núcleo lo hace `backend` en tokio y entrega los resultados
-//! aquí con `slint::invoke_from_event_loop`.
+//! Joins the Rust state with the Slint UI. Runs on the UI thread: the work with the core
+//! is done by `backend` in tokio and delivers the results here with
+//! `slint::invoke_from_event_loop`.
 //!
-//! Regla: Rust es la fuente de verdad. Slint solo guarda estado de vista
-//! (hover, foco); lo demás se copia desde los modelos en `refresh`.
+//! Rule: Rust is the source of truth. Slint only keeps view state (hover, focus); the
+//! rest is copied from the models in `refresh`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -26,62 +26,62 @@ use crate::{
     ServerItem, SettingsState, UpdatePhase, art, errors, face, i18n,
 };
 
-/// Lo que la UI pide hacer fuera de ella (núcleo, diálogos).
-/// La app real usa el núcleo; los tests, un registro. Los métodos con cuerpo
-/// por defecto no hacen nada: quien los quiera los sobrescribe.
+/// What the UI asks to do outside itself (core, dialogs). The real app uses the core;
+/// the tests, a recorder. Methods with a default body do nothing: whoever wants them
+/// overrides them.
 pub trait Actions {
-    /// Detalle de la instancia (si no hay `Opener`; ver `set_opener`).
+    /// Instance detail (if there is no `Opener`; see `set_opener`).
     fn open_instance(&self, _id: &str) {}
-    /// Lanzar (el controlador ya marcó la instancia como «Preparando»).
+    /// Launch (the controller already marked the instance as «Preparando», "Preparing").
     fn play(&self, id: &str);
-    /// «Nueva instancia» (si no hay hooks de diálogo).
+    /// «Nueva instancia» ("New instance") (if there are no dialog hooks).
     fn new_instance(&self) {}
-    /// Papelera (si no hay hooks de diálogo).
+    /// Trash (if there are no dialog hooks).
     fn show_trash(&self) {}
-    /// Lanzar entrando directo a un servidor, con su cuenta si tiene.
+    /// Launch going straight into a server, with its account if it has one.
     fn join_server(&self, instance_id: &str, _address: &str, _account: Option<&str>) {
         self.play(instance_id)
     }
-    /// Añadir servidor.
+    /// Add server.
     fn add_server(&self) {}
     /// Doctor.
     fn diagnose(&self, _instance_id: &str) {}
-    /// Registros de la instancia (fase 3: detalle, pestaña Registros).
+    /// Instance logs (phase 3: detail, Logs tab).
     fn show_logs(&self, instance_id: &str) {
         self.open_instance(instance_id)
     }
-    /// Instalar la versión nueva (AppImage).
+    /// Install the new version (AppImage).
     fn install_update(&self) {}
-    /// Abrir el AppImage nuevo y salir.
+    /// Open the new AppImage and exit.
     fn restart_update(&self, _path: &std::path::Path) {}
     fn open_url(&self, _url: &str) {}
-    /// Volver a consultar el estado de los servidores (al entrar en Inicio).
+    /// Query the servers' status again (on entering Home).
     fn refresh_servers(&self) {}
-    /// Guardar `ui.json` (el filtro de edición de la Biblioteca).
+    /// Save `ui.json` (the Library's edition filter).
     fn save_prefs(&self, _prefs: &UiPrefs) {}
 }
 
-/// Quien quiere enterarse de cada cambio del modelo (bandeja, etc.).
+/// Whoever wants to hear about each model change (tray, etc.).
 type Listener = Box<dyn Fn(&instances::Model)>;
 
-/// Quien abre el detalle de una instancia (fase 3: `instance::InstanceDetail`).
+/// Whoever opens an instance's detail (phase 3: `instance::InstanceDetail`).
 type Opener = Box<dyn Fn(&str, Option<InstanceTab>)>;
 
-/// Quien abre un diálogo (fase 3: crear instancia, papelera).
+/// Whoever opens a dialog (phase 3: create instance, trash).
 type Hook = Box<dyn Fn()>;
 
-/// Tope de los paisajes guardados: cada tamaño de ventana deja uno nuevo.
+/// Cap on the stored landscapes: each window size leaves a new one.
 const ART_BYTES: usize = 64 << 20;
-/// Tope de los favicons de servidores (64×64 = 16 KiB cada uno).
+/// Cap on server favicons (64×64 = 16 KiB each).
 const FAVICON_BYTES: usize = 8 << 20;
 
 pub struct Controller {
     ui: slint::Weak<MainWindow>,
     lang: RefCell<String>,
     pub model: RefCell<instances::Model>,
-    /// Hora actual en segundos Unix (fija en las escenas de paridad).
+    /// Current time in Unix seconds (fixed in the parity scenes).
     now: Box<dyn Fn() -> i64>,
-    /// Paisajes ya pintados por (semilla, bloque, ancho, alto físicos).
+    /// Landscapes already painted by (seed, block, physical width, physical height).
     art: RefCell<Capped<(String, u32, u32, u32)>>,
     items: Rc<VecModel<InstanceItem>>,
     home_recent: Rc<VecModel<InstanceItem>>,
@@ -90,7 +90,7 @@ pub struct Controller {
     home_servers: Rc<VecModel<ServerItem>>,
     actions: Box<dyn Actions>,
     toast_timer: slint::Timer,
-    /// Grupos de ids que solo difieren en mayúsculas ya avisados (ver `case_conflicts`).
+    /// Groups of ids that differ only in case that were already reported (see `case_conflicts`).
     case_conflicts: RefCell<Vec<Vec<String>>>,
     listeners: RefCell<Vec<Listener>>,
     opener: RefCell<Option<Opener>>,
@@ -98,20 +98,20 @@ pub struct Controller {
     trash_hook: RefCell<Option<Hook>>,
     /// Instancia elegida en Inicio (`homeSelectionProvider`).
     selected: RefCell<Option<String>>,
-    /// Servidores guardados (`None` = aún sin leer) y su estado por dirección.
+    /// Saved servers (`None` = not read yet) and their status per address.
     servers: RefCell<Option<Vec<Server>>>,
     statuses: RefCell<HashMap<String, Status>>,
-    /// Favicons decodificados, por hash del base64.
+    /// Decoded favicons, by hash of the base64.
     favicons: RefCell<Capped<u64>>,
     hero_size: Cell<(f32, f32)>,
-    /// Aplaza el paisaje del hero hasta que el tamaño se asienta.
+    /// Postpones the hero landscape until the size settles.
     hero_timer: slint::Timer,
-    /// Paisajes pintados de verdad (los de la caché no cuentan).
+    /// Landscapes actually painted (cached ones do not count).
     painted: Cell<usize>,
     /// Temporizadores de «Iniciando» por instancia.
     starting: RefCell<HashMap<String, slint::Timer>>,
     pub update: RefCell<Update>,
-    /// Progreso de la instalación de la versión nueva (etapa `update`).
+    /// Progress of installing the new version (stage `update`).
     update_progress: Cell<f32>,
     pub crashes: RefCell<Crashes>,
     pub appearance: Rc<Appearance>,
@@ -140,8 +140,8 @@ fn phase_state(p: Phase) -> LaunchState {
     }
 }
 
-/// Copia `new` en `model` tocando solo las filas que cambian (así Slint no
-/// recrea las tarjetas y no se pierde el hover).
+/// Copies `new` into `model` touching only the rows that change (this way Slint does not
+/// recreate the cards and the hover is not lost).
 pub fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
     if model.row_count() != new.len() {
         model.set_vec(new);
@@ -154,8 +154,8 @@ pub fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
     }
 }
 
-/// `{nombre}` → valor en un texto del ARB.
-/// El archivo al que apunta una URL (lo último de la ruta, sin consulta ni ancla).
+/// `{nombre}` → value in an ARB text.
+/// The file a URL points to (the last part of the path, without query or anchor).
 fn nombre_de_url(url: &str) -> &str {
     let ruta = url.split(['?', '#']).next().unwrap_or(url);
     ruta.rsplit('/')
@@ -169,7 +169,7 @@ pub(crate) fn fill(text: String, args: &[(&str, &str)]) -> String {
         .fold(text, |t, (k, v)| t.replace(&format!("{{{k}}}"), v))
 }
 
-/// La señal como se muestra: `SIGSEGV (11)`, o solo el número si no tiene nombre común.
+/// The signal as shown: `SIGSEGV (11)`, or just the number if it has no common name.
 fn signal_label(signal: i32) -> String {
     match lcore::launch::signal_name(signal) {
         Some(name) => format!("{name} ({signal})"),
@@ -265,8 +265,8 @@ impl Controller {
         on!(ctl, hs, on_show_logs, |c, id| c.show_logs(&id));
         on!(ctl, hs, on_hero_size, |c, w, h| {
             c.hero_size.set((w, h));
-            // Al arrancar llegan varios tamaños de paso seguidos: se pinta
-            // solo el último, en la siguiente vuelta del bucle.
+            // At startup several step sizes arrive in a row: only the last one is painted, on the
+            // next turn of the loop.
             let weak = Rc::downgrade(&c);
             c.hero_timer.start(
                 slint::TimerMode::SingleShot,
@@ -341,7 +341,7 @@ impl Controller {
             if r == Route::Home {
                 c.actions.refresh_servers();
             }
-            // Fuera de Skins no hace falta el búfer de profundidad del visor.
+            // Outside Skins the viewer's depth buffer is not needed.
             if r != Route::Skins {
                 crate::skin_mesh::soltar_profundidad();
             }
@@ -355,29 +355,29 @@ impl Controller {
         ctl
     }
 
-    /// Llama a `f` cada vez que cambia el modelo (bandeja, etc.).
+    /// Calls `f` every time the model changes (tray, etc.).
     pub fn on_refresh(&self, f: impl Fn(&instances::Model) + 'static) {
         self.listeners.borrow_mut().push(Box::new(f));
     }
 
-    /// Lo que la UI pide fuera de ella (para los controladores de otras
-    /// pantallas: Doctor, enlaces…).
+    /// What the UI asks for outside itself (for the controllers of other screens: Doctor,
+    /// links...).
     pub fn actions(&self) -> &dyn Actions {
         self.actions.as_ref()
     }
 
-    /// Quién abre el detalle de una instancia; sin él, `Actions::open_instance`.
+    /// Who opens an instance's detail; without it, `Actions::open_instance`.
     pub fn set_opener(&self, f: impl Fn(&str, Option<InstanceTab>) + 'static) {
         *self.opener.borrow_mut() = Some(Box::new(f));
     }
 
-    /// Quién abre «Nueva instancia» y la papelera; sin ellos, `Actions`.
+    /// Who opens «Nueva instancia» ("New instance") and the trash; without them, `Actions`.
     pub fn set_dialog_hooks(&self, new_instance: impl Fn() + 'static, trash: impl Fn() + 'static) {
         *self.new_instance_hook.borrow_mut() = Some(Box::new(new_instance));
         *self.trash_hook.borrow_mut() = Some(Box::new(trash));
     }
 
-    /// Abre el detalle de `id` (en `tab` o en la pestaña por defecto).
+    /// Opens the detail of `id` (on `tab` or on the default tab).
     pub fn open_instance(&self, id: &str, tab: Option<InstanceTab>) {
         match self.opener.borrow().as_ref() {
             Some(f) => f(id, tab),
@@ -385,7 +385,7 @@ impl Controller {
         }
     }
 
-    /// «Ver registros»: el detalle en la pestaña Registros.
+    /// «Ver registros» ("View logs"): the detail on the Logs tab.
     pub fn show_logs(&self, id: &str) {
         if self.opener.borrow().is_some() {
             self.open_instance(id, Some(InstanceTab::Logs));
@@ -408,8 +408,8 @@ impl Controller {
         }
     }
 
-    /// La instancia `id` tal como la pinta la UI (`None` = no está).
-    /// Loader de una instancia de la lista (`horizon`, `fabric`…).
+    /// The instance `id` as the UI paints it (`None` = it is not there).
+    /// Loader of an instance in the list (`horizon`, `fabric`...).
     pub fn loader_of(&self, id: &str) -> Option<String> {
         self.model.borrow().by_id(id).map(|r| r.loader.clone())
     }
@@ -419,7 +419,7 @@ impl Controller {
         m.by_id(id).map(|r| self.item(&m, r))
     }
 
-    /// Último fallo de lanzamiento de `id` (nota bajo la cabecera).
+    /// Last launch failure of `id` (note under the header).
     pub fn launch_failure(&self, id: &str) -> LaunchFailure {
         let m = self.model.borrow();
         self.failure(m.launches.state(id).failure.as_ref())
@@ -432,7 +432,7 @@ impl Controller {
         }
     }
 
-    /// Cierra el aviso de cierre inesperado y devuelve su instancia.
+    /// Closes the unexpected-exit notice and returns its instance.
     fn take_crash(&self) -> Option<String> {
         let id = self
             .crashes
@@ -445,7 +445,7 @@ impl Controller {
         id
     }
 
-    /// Lanza una instancia (botón «Jugar» o menú de la bandeja).
+    /// Launches an instance («Jugar» button or tray menu).
     pub fn play(&self, id: &str) {
         let begun = self.model.borrow_mut().launches.begin(id);
         if begun {
@@ -515,14 +515,14 @@ impl Controller {
         }
     }
 
-    /// Venció «Iniciando»: se da el juego por abierto.
+    /// «Iniciando» ("Starting") expired: the game is considered open.
     pub fn starting_timeout(&self, id: &str) {
         let more = self.model.borrow_mut().launches.running(id);
         self.timers(more);
         self.refresh();
     }
 
-    /// Un evento del núcleo (ya en el hilo de la UI).
+    /// A core event (already on the UI thread).
     pub fn on_event(&self, e: &Event) {
         let timers = self.model.borrow_mut().launches.on_event(e);
         self.timers(timers);
@@ -534,13 +534,13 @@ impl Controller {
             self.refresh_notices();
         }
         self.refresh();
-        // El link de e4mc (`LanLink`, `LanLinkEnded`) es de la pestaña Amigos.
+        // The e4mc link (`LanLink`, `LanLinkEnded`) belongs to the Friends tab.
         crate::friends::with(|f| f.on_event(e));
     }
 
-    /// Una tanda de eventos `Progress` ya en el hilo de la UI: el estado de
-    /// cada uno, como si hubieran llegado uno a uno, y un solo repintado al
-    /// final (un `Progress` no cambia los avisos de cierre inesperado).
+    /// A batch of `Progress` events already on the UI thread: the state of each one, as if
+    /// they had arrived one by one, and a single repaint at the end (a `Progress` does not
+    /// change the unexpected-exit notices).
     pub fn on_progress(&self, events: &[Event]) {
         let mut update = false;
         for e in events {
@@ -554,8 +554,7 @@ impl Controller {
         self.refresh();
     }
 
-    /// Guarda el progreso de la actualización de la app si `e` es suyo (etapa
-    /// `update`). `true` si lo era.
+    /// Saves the app update's progress if `e` is its own (stage `update`). `true` if it was.
     fn update_progress_from(&self, e: &Event) -> bool {
         if let Event::Progress {
             stage, done, total, ..
@@ -574,7 +573,7 @@ impl Controller {
         self.lang.borrow().clone()
     }
 
-    /// «Ahora» en segundos Unix (fijo en las escenas y los tests).
+    /// "Now" in Unix seconds (fixed in the scenes and the tests).
     pub fn now(&self) -> i64 {
         (self.now)()
     }
@@ -589,16 +588,16 @@ impl Controller {
         self.refresh_notices();
     }
 
-    /// Lista nueva sin orden de lectura (tests y escenas).
+    /// New list without a read order (tests and scenes).
     pub fn set_instances(&self, list: Vec<Record>) {
         let n = list.len();
         self.model.borrow_mut().set_all(list);
         self.listed(n);
     }
 
-    /// Lista que trajo la lectura número `seq` (ver `backend::begin_read`), con sus grupos
-    /// de ids que solo difieren en mayúsculas: si ya se aplicó una lectura que arrancó
-    /// después, se descarta todo, también el aviso.
+    /// List brought by read number `seq` (see `backend::begin_read`), with its groups of ids
+    /// that differ only in case: if a read that started later was already applied, everything
+    /// is discarded, the notice too.
     pub fn set_instances_read(&self, seq: u64, list: Vec<Record>, conflicts: Vec<Vec<String>>) {
         let n = list.len();
         if self.model.borrow_mut().set_all_read(seq, list) {
@@ -610,7 +609,7 @@ impl Controller {
     fn listed(&self, n: usize) {
         self.refresh();
         crate::timing::ready(n);
-        // El nombre de la instancia del aviso puede haber llegado ahora.
+        // The name of the notice's instance may have arrived now.
         self.refresh_notices();
     }
 
@@ -619,20 +618,20 @@ impl Controller {
         self.refresh();
     }
 
-    /// Como `set_failed`, para el fallo de la lectura número `seq`.
+    /// Like `set_failed`, for the failure of read number `seq`.
     pub fn set_failed_read(&self, seq: u64, message: String, detail: String) {
         if self.model.borrow_mut().fail_read(seq, message, detail) {
             self.refresh();
         }
     }
 
-    /// Fija la fase de una instancia (tests y escenas; `debugSet` en Flutter).
+    /// Sets an instance's phase (tests and scenes; `debugSet` in Flutter).
     pub fn set_phase(&self, id: &str, phase: Phase) {
         self.model.borrow_mut().launches.force(id, phase, None);
         self.refresh();
     }
 
-    /// Como `set_phase`, con el motivo de un fallo.
+    /// Like `set_phase`, with the reason for a failure.
     pub fn set_failure(&self, id: &str, failure: Failure) {
         self.model
             .borrow_mut()
@@ -641,30 +640,29 @@ impl Controller {
         self.refresh();
     }
 
-    /// Partida abierta al arrancar la app.
+    /// Game open when the app started.
     pub fn restore_game(&self, id: &str, game_id: u64) {
         self.model.borrow_mut().launches.restore(id, game_id);
         self.refresh();
     }
 
-    /// Tras perder eventos del núcleo: las partidas que siguen vivas (ver
-    /// `Launches::resync`).
+    /// After losing core events: the games that are still alive (see `Launches::resync`).
     pub fn resync_games(&self, live: &[(String, u64)]) {
         let timers = self.model.borrow_mut().launches.resync(live);
         self.timers(timers);
         self.refresh();
     }
 
-    /// Instancias con una partida viva de otro proceso (ver `Launches::sync_external`).
-    /// Solo repinta si cambió algo: se llama cada pocos segundos para siempre.
+    /// Instances with a live game from another process (see `Launches::sync_external`). It
+    /// only repaints if something changed: it is called every few seconds forever.
     pub fn sync_external_games(&self, running: &[String]) {
         if self.model.borrow_mut().launches.sync_external(running) {
             self.refresh();
         }
     }
 
-    /// Avisa (sin error) si la lista leída tiene ids que solo difieren en mayúsculas
-    /// (`lcore::instance::case_conflicts`). Solo cuando cambian: la lista se relee a menudo.
+    /// Warns (without an error) if the list read has ids that differ only in case
+    /// (`lcore::instance::case_conflicts`). Only when they change: the list is re-read often.
     fn case_conflicts(&self, groups: Vec<Vec<String>>) {
         if *self.case_conflicts.borrow() == groups {
             return;
@@ -704,10 +702,10 @@ impl Controller {
         );
     }
 
-    /// Cuenta activa del raíl (`None` = sin cuenta).
+    /// Active account of the rail (`None` = no account).
     pub fn set_account(&self, name: Option<&str>) {
         let Some(ui) = self.ui.upgrade() else { return };
-        // Caras pintadas al tamaño de cada avatar (dentro de su borde de 1 px).
+        // Faces painted at the size of each avatar (inside its 1 px border).
         let scale = ui.window().scale_factor() as f64;
         ui.set_account(match name {
             Some(n) => AccountChip {
@@ -723,7 +721,7 @@ impl Controller {
         );
     }
 
-    /// Tipo de la cuenta activa (tarjeta Sesión de Inicio).
+    /// Type of the active account (Session card on Home).
     pub fn set_account_kind(&self, microsoft: bool) {
         if let Some(ui) = self.ui.upgrade() {
             let hs = ui.global::<HomeState>();
@@ -741,23 +739,23 @@ impl Controller {
         self.refresh();
     }
 
-    /// Servidores guardados (`None` mientras no se han leído).
+    /// Saved servers (`None` while they have not been read).
     pub fn servers(&self) -> Option<Vec<Server>> {
         self.servers.borrow().clone()
     }
 
-    /// Último estado conocido de una dirección.
+    /// Last known status of an address.
     pub fn status(&self, address: &str) -> Option<Status> {
         self.statuses.borrow().get(address).cloned()
     }
 
-    /// Olvida los estados (se vuelven a consultar: se ve «Consultando…»).
+    /// Forgets the statuses (they are queried again: «Consultando…» ("Checking...") is shown).
     pub fn clear_statuses(&self) {
         self.statuses.borrow_mut().clear();
         self.refresh();
     }
 
-    /// Instancia de Inicio (la elegida o la última jugada).
+    /// Home instance (the chosen one or the last one played).
     pub fn home_instance_id(&self) -> Option<String> {
         let selected = self.selected.borrow().clone();
         home::home_instance(&self.model.borrow().all, selected.as_deref()).map(|r| r.id.clone())
@@ -772,7 +770,7 @@ impl Controller {
         }
     }
 
-    /// Eligió un chip de edición en la Biblioteca: filtra y lo recuerda en `ui.json`.
+    /// Chose an edition chip in the Library: it filters and remembers it in `ui.json`.
     fn set_edition(&self, edition: &str) {
         self.model.borrow_mut().edition = edition.to_owned();
         self.refresh();
@@ -780,27 +778,27 @@ impl Controller {
             .save_prefs(&self.appearance.set_library_edition(edition));
     }
 
-    /// Edición que explora Contenido sin destino (la última elegida, de `ui.json`).
+    /// Edition that Content browses without a target (the last one chosen, from `ui.json`).
     pub fn content_edition(&self) -> String {
         self.appearance.prefs().content_edition
     }
 
-    /// Eligió un chip de edición en Contenido: lo recuerda en `ui.json`.
+    /// Chose an edition chip in Content: it remembers it in `ui.json`.
     pub fn set_content_edition(&self, edition: &str) {
         self.actions
             .save_prefs(&self.appearance.set_content_edition(edition));
     }
 
-    /// `false` si el resultado se descarta (hay una instalación en marcha).
+    /// `false` if the result is discarded (an installation is in progress).
     pub fn update_checked(&self, info: Option<UpdateView>, manual: bool) -> bool {
         let accepted = self.update.borrow_mut().checked(info, manual);
         self.refresh_notices();
         accepted
     }
 
-    /// Consulta manual en marcha («Buscando…»). `false` si no hay que
-    /// consultar: con una instalación en marcha o lista `checked` descartaría
-    /// la respuesta, así que ni se pide y el estado sigue como estaba.
+    /// Manual check in progress («Buscando…», "Searching..."). `false` if there is nothing to
+    /// check: with an installation in progress or a `checked` list it would discard the
+    /// response, so it is not even requested and the state stays as it was.
     pub fn update_checking(&self) -> bool {
         let consulta = {
             let mut u = self.update.borrow_mut();
@@ -842,8 +840,8 @@ impl Controller {
         self.refresh_notices();
     }
 
-    /// Paisaje de bloques (art.dart) a un tamaño lógico, pintado a la escala
-    /// de la ventana y guardado para no repetirlo.
+    /// Block landscape (art.dart) at a logical size, painted at the window scale and stored so
+    /// as not to repeat it.
     pub fn landscape(&self, seed: &str, block: f64, width: f32, height: f32) -> Image {
         let scale = self
             .ui
@@ -875,7 +873,7 @@ impl Controller {
         img
     }
 
-    /// Cuántos paisajes se han pintado (sin contar los de la caché).
+    /// How many landscapes have been painted (not counting the cached ones).
     pub fn landscapes_painted(&self) -> usize {
         self.painted.get()
     }
@@ -915,7 +913,7 @@ impl Controller {
         }
     }
 
-    /// La línea de detalle de una preparación con descargas sin verificar ("" si no hay).
+    /// The detail line of a preparation with unverified downloads ("" if there are none).
     fn launch_notice(&self, unverified: &[String]) -> String {
         let Some(first) = unverified.first() else {
             return String::new();
@@ -1015,7 +1013,7 @@ impl Controller {
         }
     }
 
-    /// Favicon PNG en base64 del ping (`faviconProvider`).
+    /// PNG favicon in base64 from the ping (`faviconProvider`).
     pub fn favicon(&self, b64: &str) -> Option<Image> {
         let key = {
             use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
@@ -1039,7 +1037,7 @@ impl Controller {
         Some(img)
     }
 
-    /// Copia el estado de los avisos a la UI.
+    /// Copies the state of the notices to the UI.
     pub fn refresh_notices(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let lang = self.lang();
@@ -1109,7 +1107,7 @@ impl Controller {
         }
     }
 
-    /// Copia el modelo de Rust a la UI.
+    /// Copies the Rust model to the UI.
     pub fn refresh(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let lang = self.lang();
@@ -1227,7 +1225,7 @@ mod tests {
             "lib-1.jar"
         );
         assert_eq!(nombre_de_url("https://m/a/lib-1.jar?x=a/b#c"), "lib-1.jar");
-        // Sin archivo al final, la ruta entera antes que nada.
+        // Without a file at the end, the whole path first of all.
         assert_eq!(nombre_de_url("https://m/a/"), "https://m/a/");
         assert_eq!(nombre_de_url(""), "");
     }
@@ -1235,8 +1233,8 @@ mod tests {
     proptest! {
         #![proptest_config(Config { cases: 256, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() })]
 
-        /// Lo que pinta la tarjeta: fracción de 0 a 1 (o -1 sin total) y bytes
-        /// que caben en el `int` de Slint, con cualquier `done` y `total`.
+        /// What the card paints: a fraction from 0 to 1 (or -1 with no total) and bytes that fit
+        /// in Slint's `int`, with any `done` and `total`.
         #[test]
         fn el_progreso_pintado_es_una_fraccion_o_menos_uno(done in any::<u64>(), total in any::<u64>()) {
             let s = phase_state(Phase::Downloading { done, total });

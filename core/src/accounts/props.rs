@@ -1,5 +1,5 @@
-//! Propiedades de la sesión de una cuenta Shard: nunca llega al juego un token
-//! que el servidor rechazó, el renovado se guarda y un fallo no cambia lo guardado.
+//! Properties of a Shard account's session: a token that the server rejected never reaches
+//! the game, the renewed one is saved and a failure does not change what is stored.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,16 +17,16 @@ use crate::secrets::{MemoryStore, SecretStore};
 
 const UUID: &str = "11111111222233334444555555555555";
 
-/// Qué responde `validate` al token guardado.
+/// What `validate` answers to the stored token.
 #[derive(Debug, Clone, Copy)]
 enum Validate {
     Vale,
     Caducado(u16),
-    /// Un error del servidor (o un éxito que no es el 204).
+    /// A server error (or a success that is not the 204).
     Falla(u16),
 }
 
-/// Qué responde `refresh`.
+/// What `refresh` answers.
 #[derive(Debug, Clone, Copy)]
 enum Refresh {
     Bien,
@@ -69,7 +69,7 @@ fn token_guardado(secrets: &MemoryStore, id: &str) -> String {
         .to_owned()
 }
 
-/// Los `accessToken` de las peticiones a `ruta`.
+/// The `accessToken`s of the requests to `ruta`.
 async fn tokens_enviados(server: &MockServer, ruta: &str) -> Vec<String> {
     server
         .received_requests()
@@ -87,14 +87,13 @@ async fn tokens_enviados(server: &MockServer, ruta: &str) -> Vec<String> {
 proptest! {
     #![proptest_config(config(24))]
 
-    /// Una cuenta Shard, lanzada varias veces con lo que responda el servidor
-    /// a `validate` y `refresh` cada vez:
-    /// - con el 204 se usa el token guardado y no se pide otro;
-    /// - si `validate` lo rechaza (401/403) se renueva con el token guardado y,
-    ///   si sale bien, se usa y se guarda el nuevo; si `refresh` lo rechaza, la
-    ///   sesión caducó; el token viejo no llega nunca al juego;
-    /// - un fallo del servidor (o una respuesta rara) es un error y lo guardado
-    ///   no cambia.
+    /// A Shard account, launched several times with whatever the server answers to `validate`
+    /// and `refresh` each time:
+    /// - with the 204 the stored token is used and no other is requested;
+    /// - if `validate` rejects it (401/403) it is renewed with the stored token and, if that
+    ///   goes well, the new one is used and saved; if `refresh` rejects it, the session
+    ///   expired; the old token never reaches the game;
+    /// - a server failure (or an odd response) is an error and what is stored does not change.
     #[test]
     fn la_sesion_shard_solo_usa_tokens_que_el_servidor_acepta(
         rondas in prop::collection::vec((validate(), refresh()), 1..5),
@@ -151,8 +150,8 @@ proptest! {
                     .await;
 
                 let resultado = core.session(Some(&cuenta.id)).await;
-                // Siempre se pregunta por el token guardado; el viejo solo se
-                // renueva si `validate` lo rechazó.
+                // The stored token is always asked about; the old one is only renewed if `validate`
+                // rejected it.
                 let preguntados = tokens_enviados(&server, "/authserver/validate").await;
                 prop_assert!(
                     !preguntados.is_empty() && preguntados.iter().all(|t| *t == actual),
@@ -185,7 +184,7 @@ proptest! {
                         prop_assert!(resultado.is_err(), "lanzó sin saber si el token vale");
                     }
                 }
-                // Lo guardado es el último token bueno, pase lo que pase.
+                // What is stored is the last good token, whatever happens.
                 prop_assert_eq!(token_guardado(&secrets, &cuenta.id), actual.clone());
             }
             Ok(())

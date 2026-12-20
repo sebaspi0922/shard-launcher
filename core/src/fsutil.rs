@@ -1,4 +1,4 @@
-//! Lectura y escritura de JSON con escritura atómica.
+//! Reading and writing JSON with atomic writes.
 
 use std::path::Path;
 
@@ -6,7 +6,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{Error, Result};
 
-/// Lee un JSON; `Ok(None)` si el archivo no existe.
+/// Reads a JSON; `Ok(None)` if the file does not exist.
 pub async fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     match tokio::fs::read(path).await {
         Ok(bytes) => serde_json::from_slice(&bytes)
@@ -17,7 +17,7 @@ pub async fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     }
 }
 
-/// Escribe JSON con formato en un temporal del mismo directorio y lo renombra.
+/// Writes formatted JSON to a temporary file in the same directory and renames it.
 pub async fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let mut bytes =
         serde_json::to_vec_pretty(value).map_err(|e| Error::json(path.display().to_string(), e))?;
@@ -59,7 +59,7 @@ pub async fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     result
 }
 
-/// Como `write_json`, pero en el hilo actual (para usarla dentro de `blocking`).
+/// Like `write_json`, but on the current thread (to use inside `blocking`).
 pub(crate) fn write_json_std<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let mut bytes =
         serde_json::to_vec_pretty(value).map_err(|e| Error::json(path.display().to_string(), e))?;
@@ -67,8 +67,8 @@ pub(crate) fn write_json_std<T: Serialize>(path: &Path, value: &T) -> Result<()>
     write_atomic_std(path, &bytes)
 }
 
-/// Como `write_atomic`, pero en el hilo actual y sin crear carpetas (para usarla
-/// dentro de `blocking`: una vez empezada, no la corta el cierre del runtime).
+/// Like `write_atomic`, but on the current thread and without creating folders (to use
+/// inside `blocking`: once started, the runtime shutdown does not cut it).
 pub(crate) fn write_atomic_std(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
@@ -91,8 +91,8 @@ pub(crate) fn write_atomic_std(path: &Path, bytes: &[u8]) -> Result<()> {
     result
 }
 
-/// Ejecuta `f` en un hilo bloqueante. Si la tarea se interrumpe (pánico o
-/// cancelación) devuelve `Error::InvalidInput("tarea interrumpida: ..")`.
+/// Runs `f` on a blocking thread. If the task is interrupted (panic or cancellation)
+/// it returns `Error::InvalidInput("tarea interrumpida: ..")`.
 pub(crate) async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
@@ -101,7 +101,7 @@ pub(crate) async fn blocking<T: Send + 'static>(
         .map_err(|e| Error::InvalidInput(format!("task interrupted: {e}")))?
 }
 
-/// Segundos desde la época Unix.
+/// Seconds since the Unix epoch.
 pub fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -109,8 +109,7 @@ pub fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
-/// Segundos Unix de la fecha de modificación; `None` si no se sabe o es
-/// anterior a la época.
+/// Unix seconds of the modification date; `None` if unknown or earlier than the epoch.
 pub(crate) fn mtime_secs(meta: &std::fs::Metadata) -> Option<i64> {
     meta.modified()
         .ok()
@@ -159,7 +158,7 @@ mod tests {
     proptest::proptest! {
         #![proptest_config(crate::proptest_util::config(32))]
 
-        /// Con éxito queda el último contenido y ningún temporal.
+        /// On success the latest content remains and no temporary file.
         #[test]
         fn escribir_encima_deja_solo_el_ultimo_contenido(
             nombre in "[a-z]{1,8}\\.(json|txt)",
@@ -176,8 +175,8 @@ mod tests {
             proptest::prop_assert_eq!(nombres(dir.path()), vec![nombre]);
         }
 
-        /// Con error (el destino es una carpeta) no queda temporal y lo que
-        /// había sigue como estaba.
+        /// On error (the destination is a folder) no temporary file remains and what was there
+        /// stays as it was.
         #[test]
         fn si_falla_no_deja_temporales(nombre in "[a-z]{1,8}", dato in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..64)) {
             let dir = tempfile::tempdir().unwrap();

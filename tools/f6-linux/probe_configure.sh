@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tamaños impuestos por el compositor (como un WM en mosaico): una serie de
-# `resize set` y captura de la barra de título al final.
+# Sizes imposed by the compositor (like a tiling WM): a series of
+# `resize set` and a capture of the title bar at the end.
 #   probe_configure.sh NOMBRE SALIDA.png "WxH WxH ..." [ENV=..]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)

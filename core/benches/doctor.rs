@@ -1,10 +1,10 @@
-//! Doctor: `diagnose` sobre una instancia Fabric con muchos mods, sin red.
+//! Doctor: `diagnose` on a Fabric instance with many mods, no network.
 //!
-//! Los jars se generan en un tempdir: unos sueltos (`fabric.mod.json` y
-//! unos cientos de clases) y otros con 40 jars anidados de ~50 KB, como
-//! fabric-api. Hay uno roto, para que también se mida el camino del error.
-//! Antes de medir se corre un diagnóstico para llenar la caché de hashes:
-//! lo que se mide es el diagnóstico que el usuario repite.
+//! The jars are generated in a tempdir: some loose ones (`fabric.mod.json` and a few
+//! hundred classes) and others with 40 nested jars of ~50 KB, like fabric-api. One is
+//! broken, so the error path is measured too.
+//! Before measuring, one diagnosis is run to fill the hash cache: what is measured is the
+//! diagnosis the user repeats.
 
 mod comun;
 
@@ -19,13 +19,13 @@ use zip::write::{SimpleFileOptions, ZipWriter};
 
 /// Clases por mod suelto.
 const CLASES: usize = 300;
-/// Jars anidados de los mods «grandes» (como fabric-api).
+/// Nested jars of the "big" mods (like fabric-api).
 const ANIDADOS: usize = 40;
-/// Un mod de cada tantos lleva jars anidados.
+/// One mod in every so many carries nested jars.
 const CADA: usize = 10;
 
-/// Bytes deterministas (xorshift) con un trozo repetido, para que el
-/// deflate trabaje como con clases reales: no es ni vacío ni incompresible.
+/// Deterministic bytes (xorshift) with a repeated chunk, so deflate works as with real
+/// classes: it is neither empty nor incompressible.
 fn bytes(semilla: u64, n: usize) -> Vec<u8> {
     let mut x = semilla.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
     let mut out = Vec::with_capacity(n);
@@ -58,7 +58,7 @@ fn opciones() -> SimpleFileOptions {
     SimpleFileOptions::default().compression_method(CompressionMethod::Deflated)
 }
 
-/// Un jar de ~50 KB con su `fabric.mod.json`, como los de `META-INF/jars`.
+/// A jar of ~50 KB with its `fabric.mod.json`, like those in `META-INF/jars`.
 fn jar_anidado(id: &str, semilla: u64) -> Vec<u8> {
     let mut z = ZipWriter::new(std::io::Cursor::new(Vec::new()));
     z.start_file("fabric.mod.json", opciones()).unwrap();
@@ -124,9 +124,9 @@ fn doctor(c: &mut Criterion) {
         for i in 0..n - 1 {
             crear_jar(&mods.join(format!("mod{i:04}.jar")), i, i % CADA == 0);
         }
-        // Una descarga cortada.
+        // A truncated download.
         std::fs::write(mods.join("roto.jar"), b"PK\x03\x04no es un zip").unwrap();
-        // Llena la caché de hashes y comprueba que el diagnóstico lee los jars.
+        // Fills the hash cache and checks that the diagnosis reads the jars.
         let informe = rt.block_on(core.diagnose(&inst.id)).unwrap();
         assert!(
             informe

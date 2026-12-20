@@ -1,50 +1,45 @@
-//! Lectura de metadatos de jars del Doctor (`doctor::metadata::read_archive`).
-//! En cada entrada el objetivo comprueba que:
+//! Reading jar metadata in the Doctor (`doctor::metadata::read_archive`).
+//! For each entry the target checks that:
 //!
-//! - no hay pánico;
-//! - un id o una versión nunca pasa de 3 × `MAX_ENTRY_BYTES`: la entrada se
-//!   lee hasta ese tope en bytes y `from_utf8_lossy` cambia cada byte inválido
-//!   por 3 bytes (U+FFFD);
-//! - el texto de los mods que salen (ids, versiones, nombres, `provides` y
-//!   reglas) no pasa de `MAX_OUTPUT_BYTES` aunque los metadatos se copien en
-//!   cada mod (`${file.jarVersion}`, `[[mods]]` con el mismo id, la versión
-//!   en cada `provides`);
-//! - de los jars anidados que arma el objetivo salen como mucho
-//!   `MAX_NESTED_JARS` mods y nunca los de más de `MAX_NESTING` niveles (solo
-//!   cuentan los ids que puso el propio objetivo: llevan una marca con un
-//!   hash de la entrada, así que el texto del fuzzer no puede imitarlos).
+//! - there is no panic;
+//! - an id or a version never exceeds 3 × `MAX_ENTRY_BYTES`: the entry is read up to that
+//!   cap in bytes and `from_utf8_lossy` replaces each invalid byte with 3 bytes (U+FFFD);
+//! - the text of the resulting mods (ids, versions, names, `provides` and rules) does not
+//!   exceed `MAX_OUTPUT_BYTES` even if the metadata is copied into each mod
+//!   (`${file.jarVersion}`, `[[mods]]` with the same id, the version in each `provides`);
+//! - from the nested jars the target builds, at most `MAX_NESTED_JARS` mods come out and
+//!   never those of more than `MAX_NESTING` levels (only the ids the target itself set
+//!   count: they carry a mark with a hash of the entry, so the fuzzer's text cannot
+//!   imitate them).
 //!
-//! Los topes de lo que se lee de los anidados (`MAX_NESTED_BYTES`,
-//! `MAX_NESTED_TEXT` y `MAX_NESTED_ENTRIES`) no se ven en lo que sale: los
-//! prueban los tests de `doctor::metadata::props_topes`. `-timeout=10` y
-//! `-rss_limit_mb=1024` paran la entrada lenta o que gasta mucha memoria, pero
-//! que una pasada no los dispare no demuestra que ninguna entrada los pase.
-//! Los topes no acotan todo el tiempo: si falla la lectura del directorio
-//! central, el crate zip vuelve a probar con cada fin de directorio
-//! anterior, así que R registros y K fines de directorio cuestan K × R
-//! lecturas de registro, cuadrático en el tamaño, en el jar exterior y en
-//! los anidados (`MAX_NESTED_ENTRIES` acota los registros guardados a la
-//! vez, no los leídos). Ya pasaba en main y queda pendiente (PR #210). El
-//! caso de los registros repetidos en un anidado (2,3 KB con doble deflate,
-//! más de 1 GiB al abrirlo sin `MAX_NESTED_ENTRIES`) lo arma
-//! `con_registros_repetidos` en `props_topes`; el generador de abajo no lo
-//! arma.
+//! The caps on what is read from the nested ones (`MAX_NESTED_BYTES`, `MAX_NESTED_TEXT` and
+//! `MAX_NESTED_ENTRIES`) are not visible in the output: the tests of
+//! `doctor::metadata::props_topes` check them. `-timeout=10` and `-rss_limit_mb=1024` stop
+//! an input that is slow or uses a lot of memory, but a pass not triggering them does not
+//! prove that no input exceeds them.
+//! The caps do not bound the whole time: if reading the central directory fails, the zip
+//! crate retries with each earlier end of directory, so R records and K ends of directory
+//! cost K × R record reads, quadratic in the size, in the outer jar and in the nested ones
+//! (`MAX_NESTED_ENTRIES` bounds the records kept at once, not the ones read). This already
+//! happened on main and is still pending (PR #210). The case of repeated records in a
+//! nested jar (2.3 KB with double deflate, more than 1 GiB when opened without
+//! `MAX_NESTED_ENTRIES`) is built by `con_registros_repetidos` in `props_topes`; the
+//! generator below does not build it.
 //!
-//! La entrada que empieza por `PK` se lee tal cual como zip (sirven de
-//! semilla los jars de `core/tests/doctor_corpus`); el resto arma un jar con
-//! `fabric.mod.json`, `quilt.mod.json`, `mods.toml`, `neoforge.mods.toml`,
-//! `MANIFEST.MF` y `jarjar/metadata.json` válidos, mutados o en bruto, y jars
-//! dentro de jars (hasta 4 niveles, con copias para pasar el tope de 256;
-//! `Jar::cadena` añade una cadena de 1 a 4 jars para llegar al nivel 3 y
-//! pasarlo). Con `FUZZ_JAR_NIVELES=1` y `-runs=0` sobre el corpus se ve hasta
-//! qué nivel salen mods anidados y de qué formatos:
+//! An input that starts with `PK` is read as is, as a zip (the jars in
+//! `core/tests/doctor_corpus` serve as seed); the rest builds a jar with valid, mutated or
+//! raw `fabric.mod.json`, `quilt.mod.json`, `mods.toml`, `neoforge.mods.toml`,
+//! `MANIFEST.MF` and `jarjar/metadata.json`, and jars inside jars (up to 4 levels, with
+//! copies to get past the cap of 256; `Jar::cadena` adds a chain of 1 to 4 jars to reach
+//! level 3 and go past it). With `FUZZ_JAR_NIVELES=1` and `-runs=0` over the corpus you can
+//! see up to which level nested mods come out and of which formats:
 //!
 //! ```text
 //! FUZZ_JAR_NIVELES=1 cargo +nightly fuzz run fuzz_jar ~/fuzz-jar/corpus -- -runs=0 2>&1 \
 //!     | grep -E '^(niveles|formatos):' | sort | uniq -c
 //! ```
 //!
-//! Ejecución, desde `core/fuzz` (el corpus va en /home, no en /tmp):
+//! Run it from `core/fuzz` (the corpus goes in /home, not in /tmp):
 //!
 //! ```text
 //! mkdir -p ~/fuzz-jar/corpus && find ../tests/doctor_corpus -name '*.jar' \
@@ -67,42 +62,41 @@ use lcore::fuzz_hooks::{MAX_ENTRY_BYTES, MAX_NESTED_JARS, MAX_NESTING, MAX_OUTPU
 use libfuzzer_sys::fuzz_target;
 use serde_json::{Value, json};
 
-/// Tope de jars que arma el objetivo por entrada y de bytes que ocupan sus
-/// rellenos (para no gastar el RSS en armar la entrada).
+/// Cap on the jars the target builds per entry and on the bytes their paddings take (so as
+/// not to spend RSS building the entry).
 const MAX_JARS_ARMADOS: u32 = 1200;
 const MAX_BYTES_ARMADOS: usize = 48 << 20;
-/// Bytes sin comprimir de los `Archivo::Grande` y de los archivos de
-/// metadatos de toda la entrada (cada uno se comprime: con 64 MiB armar la
-/// entrada tardaba 4 s). Pasa de `MAX_NESTED_TEXT` (16 MiB) para llegar a
-/// agotarlo.
+/// Uncompressed bytes of the `Archivo::Grande` files and of the metadata files of the whole
+/// entry (each one is compressed: with 64 MiB, building the entry took 4 s). It exceeds
+/// `MAX_NESTED_TEXT` (16 MiB) so that it can exhaust it.
 const MAX_BYTES_GRANDES: usize = 24 << 20;
 
 // --- entrada estructurada -----------------------------------------------------------------
 
-/// Campos de un archivo de metadatos; cada formato usa los que le tocan.
+/// Fields of a metadata file; each format uses the ones that apply to it.
 #[derive(Debug, Default, Clone, Arbitrary)]
 struct Campos {
     id: String,
     version: String,
-    /// `version = "${file.jarVersion}"` (lo cambia por el del `MANIFEST.MF`).
+    /// `version = "${file.jarVersion}"` (replaced by the one from `MANIFEST.MF`).
     version_del_jar: bool,
     nombre: Option<String>,
     provides: Vec<String>,
     depends: Vec<(String, String)>,
     breaks: Vec<(String, String)>,
     conflicts: Vec<(String, String)>,
-    /// Tipo y lado de las dependencias de `mods.toml`.
+    /// Type and side of the `mods.toml` dependencies.
     tipos: Vec<(u8, u8)>,
-    /// `(n % 1024) << 10` nueves detrás de la versión (hasta 1 MiB).
+    /// `(n % 1024) << 10` nines after the version (up to 1 MiB).
     alargar_version: u16,
-    /// Más `[[mods]]` en `mods.toml` (ver [`OtroMod`]).
+    /// More `[[mods]]` in `mods.toml` (see [`OtroMod`]).
     otros_mods: Vec<OtroMod>,
-    /// Las dependencias de `mods.toml` se escriben `1 + n % 8192` veces.
+    /// The `mods.toml` dependencies are written `1 + n % 8192` times.
     repetir_deps: u16,
 }
 
-/// `1 + veces % 2048` bloques `[[mods]]` iguales: con `id % 4 == 0` repiten el
-/// id del primero (y se llevan sus dependencias), si no `<id>-<id % 4>`.
+/// `1 + veces % 2048` identical `[[mods]]` blocks: with `id % 4 == 0` they repeat the id of
+/// the first one (and take its dependencies), otherwise `<id>-<id % 4>`.
 #[derive(Debug, Default, Clone, Arbitrary)]
 struct OtroMod {
     id: u8,
@@ -110,33 +104,32 @@ struct OtroMod {
     veces: u16,
 }
 
-/// Bloques `[[mods]]` de más que escribe como mucho un `mods.toml` (y no más
-/// de 1 MiB).
+/// Extra `[[mods]]` blocks that a `mods.toml` writes at most (and no more than 1 MiB).
 const MAX_MODS_TOML: usize = 8192;
-/// Lo que añaden como mucho a un archivo la versión larga (1 MiB), los
-/// `[[mods]]` de más (1 MiB) y las dependencias repetidas (1 MiB más una
-/// copia): sin eso en `MAX_BYTES_GRANDES`, se escribe el archivo sin ellos.
+/// What the long version (1 MiB), the extra `[[mods]]` (1 MiB) and the repeated dependencies
+/// (1 MiB plus one copy) add to a file at most: without room for that in
+/// `MAX_BYTES_GRANDES`, the file is written without them.
 const MAX_EXTRA: usize = 4 << 20;
 
 #[derive(Debug, Arbitrary)]
 enum Archivo {
-    /// Bien formado (el id lo cambia el objetivo en los jars anidados).
+    /// Well formed (the target changes the id in the nested jars).
     Valido(Campos),
-    /// Bien formado con bytes cambiados (posición, valor).
+    /// Well formed with changed bytes (position, value).
     Mutado(Campos, Vec<(u16, u8)>),
     Crudo(Vec<u8>),
-    /// Un solo byte repetido `1 + n % 48` × 32 KiB (de 32 KiB a 1,5 MiB): a
-    /// veces pasa del tope de lectura de 1 MiB y se rechaza.
+    /// A single byte repeated `1 + n % 48` × 32 KiB (from 32 KiB to 1.5 MiB): sometimes it
+    /// exceeds the read cap of 1 MiB and is rejected.
     Grande(u8, u8),
 }
 
 #[derive(Debug, Arbitrary)]
 struct Hijo {
     jar: Jar,
-    /// 1 + `copias % 400` jars iguales en el padre (con otro id cada uno si
-    /// no llevan relleno).
+    /// 1 + `copias % 400` identical jars in the parent (each with a different id if they carry no
+    /// padding).
     copias: u16,
-    /// Quién lo declara: fabric, quilt, jarjar. Con 0 no lo declara nadie.
+    /// Who declares it: fabric, quilt, jarjar. With 0 nobody declares it.
     declarado_por: u8,
 }
 
@@ -149,20 +142,19 @@ struct Jar {
     manifest: Option<Archivo>,
     jarjar: Option<Archivo>,
     hijos: Vec<Hijo>,
-    /// Clases `a/b/c/D.class` (los paquetes que sale en `JarMeta`).
+    /// Classes `a/b/c/D.class` (the packages that come out in `JarMeta`).
     clases: Vec<[u8; 4]>,
     otros: Vec<(String, Vec<u8>)>,
-    /// `relleno × 64 KiB` de ceros sin comprimir dentro del jar (solo si es
-    /// un jar anidado).
+    /// `relleno × 64 KiB` of uncompressed zeros inside the jar (only if it is a nested jar).
     relleno: u8,
-    /// Un hijo más: `cadena % 5` jars uno dentro de otro, cada uno declarado
-    /// por el `fabric.mod.json` del anterior. Sin esto, en 600 s el fuzz no
-    /// llegaba a sacar mods del nivel 3 (el borde de `MAX_NESTING`).
+    /// One more child: `cadena % 5` jars one inside another, each declared by the
+    /// `fabric.mod.json` of the previous one. Without this, in 600 s the fuzzer did not manage
+    /// to produce mods of level 3 (the edge of `MAX_NESTING`).
     cadena: u8,
 }
 
 impl Jar {
-    /// `n` jars uno dentro de otro con solo su `fabric.mod.json`.
+    /// `n` jars one inside another with only their `fabric.mod.json`.
     fn cadena(n: u8) -> Jar {
         let hijo = (n > 1).then(|| Hijo {
             jar: Jar::cadena(n - 1),
@@ -190,7 +182,7 @@ fn texto_json(s: &str) -> String {
     serde_json::to_string(s).unwrap()
 }
 
-/// Las versiones de una regla en forma de lista: lo separado por `||`.
+/// The versions of a rule in list form: what is separated by `||`.
 fn lista(x: &str) -> Value {
     Value::Array(x.split("||").map(|v| json!(v)).collect())
 }
@@ -222,7 +214,7 @@ fn reglas_quilt(v: &[(String, String)]) -> Value {
 }
 
 impl Campos {
-    /// La versión con su relleno de nueves.
+    /// The version with its padding of nines.
     fn version_larga(&self) -> String {
         let n = (self.alargar_version as usize % 1024) << 10;
         format!("{}{}", self.version, "9".repeat(n))
@@ -322,7 +314,7 @@ impl Campos {
                         LADOS[lado as usize % 3]
                     );
                 }
-                // Repetidas hasta llenar como mucho 1 MiB.
+                // Repeated until filling 1 MiB at most.
                 let veces =
                     (1 + self.repetir_deps as usize % 8192).min((1 << 20) / deps.len().max(1) + 1);
                 t += &deps.repeat(veces);
@@ -349,9 +341,9 @@ impl Archivo {
         id: Option<&str>,
         grandes: &mut usize,
     ) -> Vec<u8> {
-        // Lo escrito gasta de `grandes` como `Grande` (armar y comprimir
-        // cientos de `mods.toml` de 1 MiB tarda); si no quedan `MAX_EXTRA`,
-        // va sin versión larga ni repeticiones.
+        // What is written is spent from `grandes` as `Grande` (building and compressing hundreds
+        // of 1 MiB `mods.toml` takes a while); if `MAX_EXTRA` is not left, it goes without the long
+        // version and without repetitions.
         let mut con_id = |c: &Campos| {
             let mut c = Campos {
                 id: id.unwrap_or(&c.id).to_owned(),
@@ -378,8 +370,8 @@ impl Archivo {
                         b[i] = *v;
                     }
                 }
-                // El id que puso el objetivo no se toca: un byte cambiado ahí
-                // lo haría pasar por el de otro jar (o de otro nivel).
+                // The id the target set is not touched: a changed byte there would make it pass for
+                // that of another jar (or of another level).
                 match id {
                     Some(id) if !contiene(&b, id.as_bytes()) => original,
                     _ => b,
@@ -399,12 +391,12 @@ struct Ctx {
     jars: u32,
     bytes: usize,
     contador: u32,
-    /// `anidado-<hash de la entrada>-`: lo que empieza todo id que arma el
-    /// objetivo. No sale de la entrada de forma que el fuzzer lo escriba.
+    /// `anidado-<hash de la entrada>-`: what every id the target builds starts with. It does
+    /// not come from the input in a way the fuzzer can write it.
     marca: String,
-    /// Lo que queda de `MAX_BYTES_GRANDES`.
+    /// What is left of `MAX_BYTES_GRANDES`.
     grandes: usize,
-    /// Los ids de mods anidados que armó el objetivo, con su nivel.
+    /// The ids of nested mods the target built, with their level.
     generados: BTreeMap<String, u32>,
 }
 
@@ -428,10 +420,10 @@ fn escribir(z: &mut zip::ZipWriter<Cursor<Vec<u8>>>, nombre: &str, datos: &[u8],
 }
 
 impl Jar {
-    /// `nivel` 0 es el jar de la raíz; `anidado` es el id fijo de un jar
-    /// anidado (`<marca><nivel>-<n>`).
+    /// `nivel` 0 is the root jar; `anidado` is the fixed id of a nested jar
+    /// (`<marca><nivel>-<n>`).
     fn empaquetar(&self, nivel: u32, anidado: Option<&str>, ctx: &mut Ctx) -> Vec<u8> {
-        // Hijos: (ruta, bytes) y quién los declara.
+        // Children: (path, bytes) and who declares them.
         let mut hijos: Vec<(String, Rc<Vec<u8>>, u8)> = Vec::new();
         let cadena = (self.cadena % 5 > 0).then(|| Hijo {
             jar: Jar::cadena(self.cadena % 5),
@@ -459,7 +451,7 @@ impl Jar {
                             ctx.generados.insert(id.clone(), nivel + 1);
                             let b = Rc::new(h.jar.empaquetar(nivel + 1, Some(&id), ctx));
                             ctx.bytes += b.len();
-                            // Con relleno las copias son iguales (pesan mucho).
+                            // With padding the copies are identical (they weigh a lot).
                             if h.jar.relleno > 0 {
                                 compartido = Some(b.clone());
                             }
@@ -483,7 +475,7 @@ impl Jar {
         };
 
         let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        // Un jar anidado siempre trae su `fabric.mod.json` con su id.
+        // A nested jar always brings its `fabric.mod.json` with its id.
         let basico = Archivo::Valido(Campos::default());
         let fabric = match (&self.fabric, anidado) {
             (Some(f @ (Archivo::Valido(_) | Archivo::Mutado(..))), Some(_)) => Some(f),
@@ -555,8 +547,8 @@ impl Jar {
             None,
             &mut ctx.grandes,
         );
-        // Un jar ya va comprimido: los grandes se guardan tal cual (volver a
-        // comprimir los de cada nivel en el padre tardaba segundos).
+        // A jar is already compressed: the big ones are stored as they are (recompressing those of
+        // each level in the parent took seconds).
         for (ruta, bytes, _) in &hijos {
             escribir(&mut z, ruta, bytes, bytes.len() <= 64 << 10);
         }
@@ -586,9 +578,9 @@ impl Jar {
 
 // --- invariantes --------------------------------------------------------------------------
 
-/// `generados`: los ids de los jars anidados que armó el objetivo y su nivel
-/// (vacío con la entrada que se lee tal cual como zip: ahí no se sabe cuáles
-/// son anidados). Devuelve el nivel más hondo de los mods anidados que salen.
+/// `generados`: the ids of the nested jars the target built and their level (empty with the
+/// input that is read as is as a zip: there it is not known which ones are nested). It
+/// returns the deepest level of the nested mods that come out.
 fn revisar(meta: &JarMeta, generados: &BTreeMap<String, u32>) -> u32 {
     let JarMeta::Mods { mods, .. } = meta else {
         return 0;
@@ -630,14 +622,14 @@ fn revisar(meta: &JarMeta, generados: &BTreeMap<String, u32>) -> u32 {
     hondo
 }
 
-/// Con `FUZZ_JAR_NIVELES` en el entorno, cada entrada escribe en stderr
-/// `niveles: salen N de M` (solo las armadas: el nivel más hondo de los mods
-/// anidados que salen y el de los jars que armó) y `formatos: …` (los de los
-/// mods que salen): para ver si el corpus llega al borde de `MAX_NESTING` y
-/// pasa por los cuatro formatos.
+/// With `FUZZ_JAR_NIVELES` in the environment, each entry writes to stderr
+/// `niveles: salen N de M` (only the built ones: the deepest level of the nested mods that
+/// come out and that of the jars it built) and `formatos: …` (those of the mods that come
+/// out): to see whether the corpus reaches the edge of `MAX_NESTING` and goes through the
+/// four formats.
 static NIVELES: LazyLock<bool> = LazyLock::new(|| std::env::var_os("FUZZ_JAR_NIVELES").is_some());
 
-/// Escribe en stderr los formatos de los mods que salen (ver [`NIVELES`]).
+/// Writes to stderr the formats of the mods that come out (see [`NIVELES`]).
 fn contar_formatos(meta: &JarMeta) {
     let JarMeta::Mods { mods, .. } = meta else {
         eprintln!("formatos:");

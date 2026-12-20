@@ -1,6 +1,6 @@
-//! Activar y desactivar son inversas: el nombre que escribe `disabled_paths`
-//! (el mismo que usan Contenido y Mundos) lo lee `classify` como el mismo
-//! archivo desactivado, y el nombre activo vuelve a leerse como activo.
+//! Enabling and disabling are inverses: the name that `disabled_paths` writes (the
+//! same one used by Content and Worlds) is read by `classify` as the same disabled
+//! file, and the active name is read again as active.
 
 use std::path::Path;
 
@@ -22,7 +22,7 @@ fn tipos() -> impl Strategy<Value = ContentKind> {
     ]
 }
 
-/// Nombres con extensiones de contenido o ajenas y sufijos `.disabled` repetidos.
+/// Names with content extensions or foreign ones, and repeated `.disabled` suffixes.
 fn nombres() -> impl Strategy<Value = String> {
     (
         prop_oneof![Just(""), Just(".")],
@@ -52,8 +52,8 @@ fn nombre_de(p: &Path) -> String {
     p.file_name().unwrap().to_string_lossy().into_owned()
 }
 
-/// Donde el escaneo lee la copia desactivada: la carpeta `.disabled/` de
-/// datapacks (`off`) o el mismo directorio con el sufijo.
+/// Where the scan reads the disabled copy: the `.disabled/` folder of datapacks
+/// (`off`) or the same directory with the suffix.
 fn lee_off(kind: ContentKind, destino: &Path) -> bool {
     kind == ContentKind::Datapack
         && destino
@@ -62,18 +62,18 @@ fn lee_off(kind: ContentKind, destino: &Path) -> bool {
 }
 
 fn ida_y_vuelta(kind: ContentKind, nombre: &str, es_dir: bool) {
-    // Solo lo que `classify` acepta como activo.
+    // Only what `classify` accepts as active.
     let Some((base, true)) = classify(kind, nombre, es_dir, false) else {
         return;
     };
     assert_eq!(base, nombre, "un activo se lee con su nombre");
     let activo = Path::new("/g").join(nombre);
-    // Cada sitio donde puede estar desactivado se lee como el mismo archivo.
+    // Each place where it can be disabled is read as the same file.
     let sitios = disabled_paths(kind, &activo);
     assert!(!sitios.is_empty());
     for (i, d) in sitios.iter().enumerate() {
         let off = lee_off(kind, d);
-        // La forma antigua de un datapack (`x.disabled`) solo vale para archivos.
+        // The old form of a datapack (`x.disabled`) is only valid for files.
         if kind == ContentKind::Datapack && i > 0 && es_dir {
             continue;
         }
@@ -83,8 +83,8 @@ fn ida_y_vuelta(kind: ContentKind, nombre: &str, es_dir: bool) {
             "{kind:?} {nombre:?} dir={es_dir} -> {d:?}"
         );
     }
-    // Desactivar y reactivar: quitar el sufijo del nombre de `disabled_path`
-    // devuelve el original.
+    // Disabling and re-enabling: removing the suffix from the name from `disabled_path`
+    // returns the original.
     if kind != ContentKind::Datapack {
         assert_eq!(
             nombre_de(&disabled_path(&activo)),
@@ -94,18 +94,18 @@ fn ida_y_vuelta(kind: ContentKind, nombre: &str, es_dir: bool) {
 }
 
 fn vuelta_e_ida(kind: ContentKind, nombre: &str, es_dir: bool, off: bool) {
-    // Todo lo que `classify` lee como desactivado tiene un activo cuyo
-    // desactivado es ese mismo nombre.
+    // Everything that `classify` reads as disabled has an active counterpart whose
+    // disabled name is that same name.
     let Some((base, false)) = classify(kind, nombre, es_dir, off) else {
         return;
     };
-    // `x.disabled.disabled` es el desactivado de `x.disabled`, que ya se lee
-    // como desactivado: no hay activo con ese nombre.
+    // `x.disabled.disabled` is the disabled form of `x.disabled`, which is already read
+    // as disabled: there is no active one with that name.
     if base.ends_with(SUFIJO) && !(kind == ContentKind::Datapack && (es_dir || off)) {
         return;
     }
-    // Una carpeta `x.part.disabled` se lee como `x.part` desactivado, pero
-    // `x.part` activo se ignora (como una descarga a medias). Pendiente de Sebas.
+    // A folder `x.part.disabled` is read as `x.part` disabled, but an active `x.part`
+    // is ignored (like a half-finished download). Pending from Sebas.
     if base.ends_with(".part") {
         return;
     }
@@ -117,7 +117,7 @@ fn vuelta_e_ida(kind: ContentKind, nombre: &str, es_dir: bool, off: bool) {
     assert!(
         sitios.iter().any(|d| {
             nombre_de(d) == nombre && lee_off(kind, d) == off
-                // En datapacks, la forma antigua solo es un archivo.
+                // In datapacks, the old form is only a file.
                 && !(kind == ContentKind::Datapack && !off && es_dir)
         }),
         "{kind:?} {nombre:?} dir={es_dir} off={off}: ningún sitio de {sitios:?}"
@@ -131,7 +131,7 @@ fn desactivar_y_reactivar_son_inversas() {
         &(tipos(), nombres(), any::<bool>(), any::<bool>()),
         |(k, n, d, off)| {
             ida_y_vuelta(k, &n, d);
-            // `off` (la carpeta `.disabled/`) solo existe en datapacks.
+            // `off` (the `.disabled/` folder) only exists in datapacks.
             vuelta_e_ida(k, &n, d, off && k == ContentKind::Datapack);
             Ok(())
         },
@@ -139,15 +139,15 @@ fn desactivar_y_reactivar_son_inversas() {
     .unwrap();
 }
 
-/// Los casos que motivaron la propiedad, fijos.
+/// The cases that motivated the property, fixed.
 #[test]
 fn datapacks_en_disabled_y_carpeta_con_sufijo() {
-    // `.disabled/x.zip` es el datapack `x.zip` desactivado.
+    // `.disabled/x.zip` is the disabled datapack `x.zip`.
     assert_eq!(
         classify(ContentKind::Datapack, "x.zip", false, true),
         Some(("x.zip".into(), false))
     );
-    // Una carpeta `x.disabled` la carga el juego: está activa.
+    // A folder `x.disabled` is loaded by the game: it is active.
     assert_eq!(
         classify(ContentKind::Datapack, "x.disabled", true, false),
         Some(("x.disabled".into(), true))

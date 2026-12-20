@@ -1,5 +1,5 @@
-//! El ajuste «Discord Rich Presence» no hacía nada y se quitó: la CLI ya no lo
-//! conoce y un `settings.json` viejo que lo trae sigue cargando.
+//! The «Discord Rich Presence» setting did nothing and was removed: the CLI no longer
+//! knows it and an old `settings.json` that carries it still loads.
 
 mod comun;
 

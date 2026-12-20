@@ -1,8 +1,7 @@
-//! Propiedades que habrían atrapado bugs ya arreglados del doctor: un mod de
-//! otra versión que arrastraba diagnósticos (#30), `forge` en NeoForge 1.20.1
-//! (#32), `provides` de Quilt (#54), `type` ausente en `neoforge.mods.toml`
-//! (#54), la tabla de compatibilidad de FML (#67) y los requisitos de versión
-//! estructurados (#113).
+//! Properties that would have caught already fixed doctor bugs: a mod of another
+//! version that dragged in diagnostics (#30), `forge` in NeoForge 1.20.1 (#32),
+//! Quilt's `provides` (#54), `type` missing in `neoforge.mods.toml` (#54), the FML
+//! compatibility table (#67) and structured version requirements (#113).
 
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -30,9 +29,9 @@ fn kinds(ds: &[Diagnosis]) -> Vec<&str> {
     ds.iter().map(|d| d.kind.as_str()).collect()
 }
 
-// --- #30: un mod fuera de plataforma no arrastra diagnósticos ---------------------------
+// --- #30: a mod outside the platform does not drag in diagnostics ---------------------------
 
-/// Los nombres que pueden declarar los mods (`off` es el de otra versión).
+/// The names that mods can declare (`off` is the one from another version).
 const IDS: [&str; 6] = ["m0", "m1", "m2", "m3", "off", "ausente"];
 const PREDS: [&str; 5] = ["*", ">=1.1", "<1.1", ">=9", "1.0"];
 
@@ -53,9 +52,9 @@ fn rules_from(owner: &str, links: &Links) -> Vec<Rule> {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// #30: un mod cuyo `minecraft` o loader no cumple el Target solo produce su
-    /// propio aviso de plataforma; ni él ni lo que declara cambia el veredicto
-    /// sobre los demás (como si el jar no estuviera).
+    /// #30: a mod whose `minecraft` or loader does not meet the Target only produces its
+    /// own platform warning; neither it nor what it declares changes the verdict on the
+    /// others (as if the jar were not there).
     #[test]
     fn un_mod_fuera_de_plataforma_no_cambia_lo_demas(
         others in prop::collection::vec((links(), links(), links(), 0usize..3), 0..4),
@@ -105,16 +104,17 @@ proptest! {
     }
 }
 
-// --- #32: `^` y `~` de Fabric -----------------------------------------------------------
-// (en la propia version.rs, junto a las demás propiedades de versiones)
+// --- #32: Fabric's `^` and `~` -----------------------------------------------------------
+// (in version.rs itself, next to the other version properties)
 
-// --- #32: NeoForge 1.20.1 se presenta como `forge` ---------------------------------------
+// --- #32: NeoForge 1.20.1 presents itself as `forge` ---------------------------------------
 
 proptest! {
     #![proptest_config(config(128))]
 
-    /// #32: antes de 1.20.2 NeoForge carga los mods de Forge y `forge` es la plataforma;
-    /// desde 1.20.2 ya no, y quien lo pide sin tenerlo recibe un aviso de falta.
+    /// #32: before 1.20.2 NeoForge loads Forge mods and `forge` is the platform; from
+    /// 1.20.2 on it does not, and whoever asks for it without having it gets a
+    /// missing-dependency warning.
     #[test]
     fn forge_es_plataforma_en_neoforge_solo_antes_de_1_20_2(
         mc in prop::sample::select(&["1.20", "1.20.1", "1.20.2", "1.20.4", "1.20.6", "1.21", "1.21.1", "1.21.4"][..]),
@@ -131,14 +131,14 @@ proptest! {
             versions: vec![format!("[{from},)")],
             maven: true,
         };
-        // El formato de Forge solo lo carga NeoForge antes de 1.20.2.
+        // The Forge format is only loaded by NeoForge before 1.20.2.
         let format = if forge_format && before { MetaFormat::Forge } else { MetaFormat::NeoForge };
         let mut m = new_meta(format, "jei", "15.2.0");
         m.depends.push(maven("forge", forge_from));
         if let Some(f) = fml_from {
             m.depends.push(maven("fml", f));
         }
-        // `neoforge` es plataforma en todas las versiones de NeoForge.
+        // `neoforge` is a platform in all NeoForge versions.
         if let Some(n) = neoforge_from {
             m.depends.push(maven("neoforge", n));
         }
@@ -168,18 +168,18 @@ enum Provide {
         id: String,
         version: Option<String>,
     },
-    /// Una versión que no es texto: cuenta como ausente.
+    /// A version that is not text: counts as absent.
     ObjNumericVersion {
         id: String,
     },
-    /// Sin id utilizable: se ignora.
+    /// Without a usable id: it is ignored.
     Sin(Value),
 }
 
 fn simple_id() -> impl Strategy<Value = String> {
     prop_oneof![
         "[a-z][a-z0-9_-]{0,8}",
-        // Raros, pero con el `:` fuera: ese es el separador del grupo.
+        // Odd ones, but with the `:` left out: that is the group separator.
         weird_string()
             .prop_map(|s| s.replace(':', "_"))
             .prop_filter("sin id no hay entrada", |s| !s.is_empty()),
@@ -217,8 +217,8 @@ fn qualified(group: &Option<String>, id: &str) -> String {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// #54: cada `provides` de Quilt aparece una vez, en orden, con el id sin el
-    /// grupo y con su versión propia si es un objeto que la trae (si no, la del mod).
+    /// #54: each Quilt `provides` appears once, in order, with the id without the group
+    /// and with its own version if it is an object that carries one (otherwise, the mod's).
     #[test]
     fn quilt_provides_con_su_version_y_sin_grupo(
         entries in prop::collection::vec(provide(), 0..6),
@@ -285,11 +285,11 @@ fn type_value() -> impl Strategy<Value = Option<&'static str>> {
 }
 
 fn mandatory_value() -> impl Strategy<Value = Option<&'static str>> {
-    // El último es un texto, no un booleano: no cuenta como `true`.
+    // The last one is text, not a boolean: it does not count as `true`.
     proptest::option::of(prop::sample::select(&["true", "false", "\"true\""][..]))
 }
 
-/// Dónde cae una dependencia según la especificación de cada formato.
+/// Where a dependency lands according to each format's specification.
 fn slot_for(
     format: MetaFormat,
     ty: Option<&str>,
@@ -304,7 +304,7 @@ fn slot_for(
         Some("incompatible") => Slot::Breaks,
         Some("discouraged") => Slot::Conflicts,
         Some(_) => Slot::Nowhere,
-        // `required` es el valor por defecto en NeoForge; en Forge manda `mandatory`.
+        // `required` is the default value in NeoForge; in Forge `mandatory` decides.
         None if format == MetaFormat::NeoForge => Slot::Depends,
         None if mandatory == Some("true") => Slot::Depends,
         None => Slot::Nowhere,
@@ -314,8 +314,8 @@ fn slot_for(
 proptest! {
     #![proptest_config(config(256))]
 
-    /// #54: toda combinación de `type`, `mandatory` y `side` deja cada dependencia
-    /// en depends, breaks, conflicts o en ninguna según el formato.
+    /// #54: every combination of `type`, `mandatory` and `side` leaves each dependency in
+    /// depends, breaks, conflicts or none, according to the format.
     #[test]
     fn dependencias_de_mods_toml_segun_su_formato(
         neoforge in any::<bool>(),
@@ -345,8 +345,8 @@ proptest! {
 
 // --- #67: tabla de compatibilidad de FML -------------------------------------------------
 
-/// La tabla (`VersionSupportMatrix`): loader, Minecraft, id de la plataforma y la
-/// versión extra que FML acepta ahí.
+/// The table (`VersionSupportMatrix`): loader, Minecraft, platform id and the extra
+/// version that FML accepts there.
 const FML: [(LoaderKind, &str, &str, &str); 5] = [
     (LoaderKind::NeoForge, "1.21.1", "minecraft", "1.21"),
     (LoaderKind::NeoForge, "1.21.1", "neoforge", "21.0.166"),
@@ -360,7 +360,8 @@ const VERSIONS: [&str; 12] = [
     "47.1.79", "47.1.3",
 ];
 
-/// `[a,b)`, `[a,b]`, `(a,b)`, `(a,]`, `[a,)`, `(,b]` y `[a]` con versiones de la tabla.
+/// `[a,b)`, `[a,b]`, `(a,b)`, `(a,]`, `[a,)`, `(,b]` and `[a]` with versions from the
+/// table.
 fn maven_range() -> impl Strategy<Value = String> {
     let v = || prop::sample::select(&VERSIONS[..]);
     prop_oneof![
@@ -377,8 +378,9 @@ fn maven_range() -> impl Strategy<Value = String> {
     ]
 }
 
-/// Un rango con un grupo bueno y una cola ilegible (`[1.21],[a`): su veredicto depende de
-/// la versión (`Some` si un grupo anterior la acepta, `None` si llega a la cola).
+/// A range with a good group and an unreadable tail (`[1.21],[a`): its verdict depends
+/// on the version (`Some` if an earlier group accepts it, `None` if it reaches the
+/// tail).
 fn maven_range_roto() -> impl Strategy<Value = String> {
     (
         maven_range(),
@@ -387,8 +389,8 @@ fn maven_range_roto() -> impl Strategy<Value = String> {
         .prop_map(|(r, tail)| format!("{r}{tail}"))
 }
 
-/// Las filas de la tabla con una instancia real: loader, Minecraft, versión del loader
-/// (que no es la de la tabla), id de la plataforma y la versión extra que acepta FML.
+/// The table's rows with a real instance: loader, Minecraft, loader version (which is
+/// not the table's), platform id and the extra version that FML accepts.
 const CHECK_FML: [(LoaderKind, &str, &str, &str, &str); 5] = [
     (
         LoaderKind::NeoForge,
@@ -424,8 +426,9 @@ fn loader() -> impl Strategy<Value = LoaderKind> {
     prop::sample::select(&LOADERS[..])
 }
 
-/// Las de la tabla y, sobre todo, sus vecinas: la de una fila con otro loader, otro
-/// Minecraft u otro id (donde se equivoca quien amplía la tabla a más casos).
+/// Those of the table and, above all, their neighbors: that of a row with another
+/// loader, another Minecraft or another id (where whoever extends the table to more
+/// cases gets it wrong).
 fn combination() -> impl Strategy<Value = (LoaderKind, &'static str, &'static str)> {
     prop_oneof![
         2 => prop::sample::select(&FML[..]).prop_map(|(l, m, i, _)| (l, m, i)),
@@ -445,7 +448,7 @@ fn combination() -> impl Strategy<Value = (LoaderKind, &'static str, &'static st
     ]
 }
 
-/// La tabla de FML ensancha solo en sus cinco combinaciones y nunca estrecha.
+/// The FML table widens only in its five combinations and never narrows.
 fn comprobar_tabla(
     (loader, mc, id): (LoaderKind, &str, &str),
     dep: &Rule,
@@ -467,7 +470,7 @@ fn comprobar_tabla(
         .find(|(l, m, i, _)| *l == loader && *m == mc && *i == id)
         .map(|(.., v)| *v);
     match extra {
-        // Solo ensancha un rechazo seguro: un rango ilegible (`None`) sigue sin decidirse.
+        // It only widens a safe rejection: an unreadable range (`None`) is still undecided.
         Some(extra) if dep.maven => {
             let widened = plain == Some(false) && dep.matches(extra) == Some(true);
             prop_assert_eq!(got, if widened { Some(true) } else { plain });
@@ -477,19 +480,20 @@ fn comprobar_tabla(
     Ok(())
 }
 
-/// #67: sobre todas las combinaciones loader, Minecraft e id, y todos los rangos
-/// `[x]` (y `[x],[a`, con cola ilegible) con todas las versiones, la tabla solo
-/// ensancha en sus cinco filas. Es exhaustivo porque el espacio es pequeño y la fila que sobra o el loader de más
-/// (`(_, "1.21.1", "minecraft")`) se escapa a un muestreo aleatorio. Llama a
-/// `platform_matches` (privada) porque `check` no deja elegir la versión de la plataforma;
-/// de punta a punta lo cubre `check_acepta_el_equivalente_de_fml_en_cada_fila`.
+/// #67: over all the combinations of loader, Minecraft and id, and all the `[x]`
+/// ranges (and `[x],[a`, with an unreadable tail) with all the versions, the table
+/// widens only in its five rows. It is exhaustive because the space is small and the
+/// extra row or the extra loader (`(_, "1.21.1", "minecraft")`) escapes random
+/// sampling. It calls `platform_matches` (private) because `check` does not let you
+/// choose the platform version; the end-to-end case is covered by
+/// `check_acepta_el_equivalente_de_fml_en_cada_fila`.
 #[test]
 fn la_tabla_de_fml_no_ensancha_fuera_de_sus_filas() {
     for loader in LOADERS {
         for mc in MCS {
             for id in PLAT_IDS {
                 for x in VERSIONS {
-                    // Y el mismo rango con una cola ilegible: la tabla no lo rescata.
+                    // And the same range with an unreadable tail: the table does not rescue it.
                     for range in [format!("[{x}]"), format!("[{x}],[a")] {
                         let dep = Rule {
                             id: id.into(),
@@ -511,8 +515,8 @@ fn la_tabla_de_fml_no_ensancha_fuera_de_sus_filas() {
 proptest! {
     #![proptest_config(config(512))]
 
-    /// #67: la tabla de FML solo ensancha lo que acepta un rango Maven y solo en
-    /// sus cinco combinaciones; en cualquier otro sitio es el rango a secas.
+    /// #67: the FML table only widens what a Maven range accepts and only in its five
+    /// combinations; anywhere else it is just the range.
     #[test]
     fn la_tabla_de_fml_solo_ensancha_en_sus_casos(
         combo in combination(),
@@ -529,11 +533,11 @@ proptest! {
         comprobar_tabla(combo, &dep, have)?;
     }
 
-    /// #67: de extremo a extremo, para cada fila de la tabla (`minecraft`, `forge` y
-    /// `neoforge`), `check` avisa de «mod para otra versión» justo cuando el rango no
-    /// acepta ni la versión de la instancia ni su equivalente en la tabla. Un mod que
-    /// solo acepta la tabla carga: conserva sus `depends`, `breaks` y `conflicts`; uno
-    /// que no la acepta solo da su aviso de plataforma.
+    /// #67: end to end, for each row of the table (`minecraft`, `forge` and `neoforge`),
+    /// `check` warns of "mod para otra versión" (mod for another version) exactly when the
+    /// range accepts neither the instance's version nor its equivalent in the table. A mod
+    /// that only the table accepts loads: it keeps its `depends`, `breaks` and
+    /// `conflicts`; one that it does not accept only gives its platform warning.
     #[test]
     fn check_acepta_el_equivalente_de_fml_en_cada_fila(
         case in prop::sample::select(&CHECK_FML[..]),
@@ -542,8 +546,8 @@ proptest! {
     ) {
         let (loader, mc, loader_version, id, alias) = case;
         let have = if id == "minecraft" { mc } else { loader_version };
-        // La mitad de las veces, un rango pegado al equivalente de la tabla (y a la
-        // versión real), que es donde la tabla decide.
+        // Half of the time, a range right next to the table's equivalent (and to the real
+        // version), which is where the table decides.
         let range = match near_alias {
             None => range,
             Some(0) => format!("[{alias}]"),
@@ -557,7 +561,7 @@ proptest! {
         let t = Target { mc, loader, loader_version: Some(loader_version) };
         let mut m = new_meta(format, "jei", "1.0");
         m.depends.push(Rule { id: id.into(), versions: vec![range.clone()], maven: true });
-        // Con el mod en la plataforma, estas tres cosas salen; fuera de ella, ninguna.
+        // With the mod on the platform, these three things appear; outside it, none.
         m.depends.push(rule("ausente", &["*"]));
         m.breaks.push(rule("otro", &["*"]));
         m.conflicts.push(rule("otro", &["*"]));
@@ -574,9 +578,9 @@ proptest! {
     }
 }
 
-// --- #113: los requisitos de versión van estructurados -----------------------------------
+// --- #113: version requirements are structured -----------------------------------
 
-/// Predicados de texto libre, con ` o ` dentro; sin `||`, que es el separador.
+/// Free-text predicates, with ` o ` inside; without `||`, which is the separator.
 fn predicate() -> impl Strategy<Value = String> {
     prop_oneof![
         weird_string().prop_filter("sin separador", |s| !s.contains("||")),
@@ -587,13 +591,13 @@ fn predicate() -> impl Strategy<Value = String> {
     ]
 }
 
-/// Predicados que no cumple ninguna versión de la instancia ni del proveedor `1.0`.
+/// Predicates that no version of the instance or of the `1.0` provider satisfies.
 fn false_predicate() -> impl Strategy<Value = String> {
     prop::sample::select(&["1.20.1", ">=2", "<1", "0.x", "2.0.0"][..]).prop_map(str::to_owned)
 }
 
-/// Lo que se espera en `expected`: `*` sin versiones y, si no, los predicados
-/// tal cual, separados por ` || `.
+/// What is expected in `expected`: `*` with no versions and, otherwise, the predicates
+/// as they are, separated by ` || `.
 fn assert_expected(d: &Diagnosis, preds: &[String]) -> Result<(), TestCaseError> {
     let got = d.params.get("expected").expect("falta `expected`");
     if preds.is_empty() {
@@ -616,9 +620,9 @@ fn only<'a>(ds: &'a [Diagnosis], kind: &str) -> Result<&'a Diagnosis, TestCaseEr
 proptest! {
     #![proptest_config(config(256))]
 
-    /// #113: `expected` es `*` sin versiones y, si no, los predicados literales
-    /// unidos por ` || `, sin mezclar texto en español; sea cual sea el
-    /// diagnóstico que lo lleve (falta, versión incorrecta o incompatibilidad).
+    /// #113: `expected` is `*` with no versions and, otherwise, the literal predicates
+    /// joined by ` || `, without mixing in Spanish text; whatever the diagnosis that
+    /// carries it (missing, wrong version or incompatibility).
     #[test]
     fn expected_separa_los_requisitos_del_texto_en_espanol(
         free in prop::collection::vec(predicate(), 0..4),
@@ -629,13 +633,13 @@ proptest! {
         let t = Target { mc: "1.21.1", loader: LoaderKind::Fabric, loader_version: Some("0.16.0") };
         let free_rule = Rule { id: "ausente".into(), versions: free.clone(), maven: false };
 
-        // Falta una dependencia con esos requisitos.
+        // A dependency with those requirements is missing.
         let mut m = new_meta(MetaFormat::Fabric, "a", "1.0");
         m.depends.push(free_rule.clone());
         let ds = check(&[jar_of("a.jar", m)], &t, &[]);
         assert_expected(only(&ds, "missing_dependency")?, &free)?;
 
-        // Una incompatibilidad declarada: casa por el `*` metido entre los predicados.
+        // A declared incompatibility: it matches by the `*` put in between the predicates.
         let mut with_star = free.clone();
         with_star.insert(star_at.min(free.len()), "*".into());
         let mut b = new_meta(MetaFormat::Fabric, "b", "1.0");
@@ -644,7 +648,7 @@ proptest! {
         let ds = check(&[jar_of("b.jar", b), jar_of("c.jar", c)], &t, &[]);
         assert_expected(only(&ds, "incompatible_mods")?, &with_star)?;
 
-        // Versión incorrecta, de la plataforma o de otro mod presente.
+        // Wrong version, of the platform or of another mod that is present.
         let id = if platform { "minecraft" } else { "c" };
         let mut d = new_meta(MetaFormat::Fabric, "d", "1.0");
         d.depends.push(Rule { id: id.into(), versions: falses.clone(), maven: false });

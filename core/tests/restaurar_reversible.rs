@@ -1,6 +1,6 @@
-//! Restaurar un backup nunca destruye el estado actual sin dejar antes una
-//! copia recuperable: tras restaurar (por la API, o con «Deshacer» del doctor),
-//! lo que había en `game/` sigue en algún backup de la instancia.
+//! Restoring a backup never destroys the current state without first leaving a
+//! recoverable copy: after restoring (through the API, or with the doctor's "Undo"),
+//! what was in `game/` is still in some backup of the instance.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -16,7 +16,7 @@ use proptest::test_runner::{Config, RngSeed};
 
 type Arbol = BTreeMap<String, String>;
 
-/// Rutas posibles dentro de `game/` (sin que ninguna sea carpeta de otra).
+/// Possible paths inside `game/` (none of them a folder of another).
 const RUTAS: [&str; 6] = [
     "options.txt",
     "mods/a.jar",
@@ -59,7 +59,7 @@ async fn abrir(dir: &Path) -> (Core, String) {
     (core, id)
 }
 
-/// Deja `game/` exactamente con ese árbol.
+/// Leaves `game/` with exactly that tree.
 fn poner(game: &Path, arbol: &Arbol) {
     let _ = std::fs::remove_dir_all(game);
     std::fs::create_dir_all(game).unwrap();
@@ -81,7 +81,7 @@ fn leer_game(game: &Path) -> Arbol {
         .collect()
 }
 
-/// Archivos de `game/` que trae un zip de backup.
+/// Files of `game/` that a backup zip contains.
 fn leer_zip(zip: &Path) -> Arbol {
     let mut z = zip::ZipArchive::new(std::fs::File::open(zip).unwrap()).unwrap();
     let mut out = Arbol::new();
@@ -100,7 +100,7 @@ fn leer_zip(zip: &Path) -> Arbol {
     out
 }
 
-/// `previo` está en `game/` o entero en algún backup de la instancia.
+/// `previo` is in `game/` or whole in some backup of the instance.
 async fn recuperable(core: &Core, id: &str, previo: &Arbol) -> bool {
     if &leer_game(&core.instance_game_dir(id).unwrap()) == previo {
         return true;
@@ -123,7 +123,7 @@ enum Via {
 }
 
 async fn restaurar(core: &Core, id: &str, backup: &str, via: Via) {
-    // Los errores (p. ej. un backup sin mundos) dejan `game/` como estaba.
+    // Errors (e.g. a backup without worlds) leave `game/` as it was.
     let _ = match via {
         Via::Completa => core.restore_backup(id, backup, RestoreMode::Full).await,
         Via::SoloMundos => {
@@ -149,8 +149,8 @@ fn arbol() -> impl Strategy<Value = Arbol> {
     )
 }
 
-/// El caso de la ficha: el doctor arregla, se juega (mundo nuevo) y se pulsa
-/// «Deshacer» días después.
+/// The case from the ticket: the doctor fixes, the user plays (new world) and presses
+/// "Undo" days later.
 #[tokio::test]
 async fn deshacer_el_doctor_no_pierde_lo_jugado_despues() {
     let tmp = tempfile::tempdir().unwrap();
@@ -171,8 +171,8 @@ async fn deshacer_el_doctor_no_pierde_lo_jugado_despues() {
     assert!(recuperable(&core, &id, &v2).await, "v2 se perdió");
 }
 
-/// Un backup que no existe falla sin dejar copias de más; la variante sin
-/// copia previa no crea ninguna.
+/// A backup that does not exist fails without leaving extra copies; the variant without
+/// a prior copy creates none.
 #[tokio::test]
 async fn la_copia_previa_solo_se_crea_si_se_restaura() {
     let tmp = tempfile::tempdir().unwrap();
@@ -213,7 +213,7 @@ async fn la_copia_previa_solo_se_crea_si_se_restaura() {
     );
 }
 
-/// Ajustes con copias automáticas y ese tope.
+/// Settings with automatic copies and that cap.
 fn con_tope(max_count: Option<u32>) -> BackupSettings {
     BackupSettings {
         auto: true,
@@ -230,7 +230,7 @@ fn automatica(etiqueta: &str) -> BackupRequest {
     }
 }
 
-/// Id de la copia previa que cuenta el informe de `restore_backup`.
+/// Id of the prior copy reported by `restore_backup`.
 fn previa_del(informe: &lcore::backup::RestoreReport) -> String {
     informe
         .notes
@@ -240,8 +240,8 @@ fn previa_del(informe: &lcore::backup::RestoreReport) -> String {
         .to_owned()
 }
 
-/// La copia «antes de restaurar» es automática: entra en la retención (las
-/// más viejas se podan) y las manuales, la restaurada incluida, no se podan nunca.
+/// The "before restoring" copy is automatic: it enters the retention (the
+/// older ones are pruned) and the manual ones, the restored one included, are never pruned.
 #[tokio::test]
 async fn las_copias_previas_viejas_se_podan_y_las_manuales_no() {
     let tmp = tempfile::tempdir().unwrap();
@@ -278,7 +278,7 @@ async fn las_copias_previas_viejas_se_podan_y_las_manuales_no() {
     let todos = core.list_backups(&id).await.unwrap();
     let mut ids: Vec<&str> = todos.iter().map(|b| b.id.as_str()).collect();
     ids.sort_unstable();
-    // Sobreviven las dos manuales y las dos últimas copias previas.
+    // The two manual ones and the last two prior copies survive.
     let mut esperadas = vec![manual.id.as_str(), otra.id.as_str()];
     esperadas.extend(previas[3..].iter().map(String::as_str));
     esperadas.sort_unstable();
@@ -290,8 +290,8 @@ async fn las_copias_previas_viejas_se_podan_y_las_manuales_no() {
     }
 }
 
-/// Restaurar un backup AUTOMÁTICO con el tope lleno no lo pierde: la copia
-/// previa entra en la retención y se poda otro automático, no el que se restaura.
+/// Restoring an AUTOMATIC backup with the cap full does not lose it: the prior copy
+/// enters the retention and another automatic one is pruned, not the one being restored.
 async fn restaurar_automatico_mas_viejo(max_count: Option<u32>, hasta: usize) {
     let tmp = tempfile::tempdir().unwrap();
     let (core, id) = abrir(tmp.path()).await;
@@ -315,18 +315,18 @@ async fn restaurar_automatico_mas_viejo(max_count: Option<u32>, hasta: usize) {
         .await
         .unwrap();
 
-    // Lo restaurado es lo del backup y el backup sigue ahí, con su zip.
+    // What was restored is the backup's content and the backup is still there, with its zip.
     assert_eq!(
         std::fs::read_to_string(game.join("options.txt")).unwrap(),
         "v0"
     );
     let todos = core.list_backups(&id).await.unwrap();
     assert!(todos.iter().any(|b| b.id == autos[0].id), "{todos:?}");
-    // La copia previa guarda lo de antes de restaurar y también sigue.
+    // The prior copy keeps what was there before restoring and also stays.
     let previa = previa_del(&informe);
     assert!(todos.iter().any(|b| b.id == previa), "{todos:?}");
     assert_eq!(todos.len(), hasta, "el tope se respeta: {todos:?}");
-    // Se podó el automático siguiente más viejo, que no era el restaurado.
+    // The next oldest automatic one was pruned, which was not the restored one.
     assert!(todos.iter().all(|b| b.id != autos[1].id), "{todos:?}");
 }
 
@@ -335,14 +335,14 @@ async fn restaurar_el_automatico_mas_viejo_con_el_tope_lleno() {
     restaurar_automatico_mas_viejo(Some(2), 2).await;
 }
 
-/// Con el tope por defecto (5), sin tocar los ajustes de tope.
+/// With the default cap (5), without touching the cap settings.
 #[tokio::test]
 async fn restaurar_el_automatico_mas_viejo_con_el_tope_por_defecto() {
     restaurar_automatico_mas_viejo(None, 5).await;
 }
 
-/// UI y MCP restauran con `restore_backup_without_safety_copy` tras hacer la
-/// copia previa por su cuenta: esa copia protege igual al backup restaurado.
+/// UI and MCP restore with `restore_backup_without_safety_copy` after making the
+/// prior copy on their own: that copy protects the restored backup just the same.
 #[tokio::test]
 async fn la_copia_previa_por_separado_tampoco_poda_el_restaurado() {
     let tmp = tempfile::tempdir().unwrap();

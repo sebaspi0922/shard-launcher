@@ -1,12 +1,11 @@
-//! Pestaña Registros (fase 3): clics y teclado de verdad sobre la consola y
-//! aserciones sobre el estado de la UI (`ConsoleState`, filas visibles,
-//! aviso). Incluye la medida de rendimiento del PLAN: 5000 líneas cargadas,
-//! desplazar y llegar líneas nuevas sin pasar del tiempo de un fotograma.
+//! Registros tab (fase 3): real clicks and keyboard on the console and assertions on the UI
+//! state (`ConsoleState`, visible rows, notice). It includes the PLAN's performance
+//! measurement: 5000 lines loaded, scrolling and new lines arriving without exceeding the
+//! time of one frame.
 //!
 //!   cargo test -p shard-ui --test instancia_registros -- --nocapture
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: Slint's test backend starts once per process.
 
 mod comun;
 use comun::*;
@@ -97,9 +96,9 @@ fn counts(ui: &MainWindow) -> Vec<i32> {
     ui.global::<ConsoleState>().get_counts().iter().collect()
 }
 
-/// Textos de las líneas que la lista tiene creadas (las visibles).
+/// Texts of the lines the list has created (the visible ones).
 fn shown_lines(ui: &MainWindow) -> Vec<String> {
-    // La lista crea sus filas al pintar.
+    // The list creates its rows when painting.
     ui.window().take_snapshot().expect("captura");
     ui.root_element()
         .query_descendants()
@@ -134,8 +133,7 @@ fn line(i: usize) -> RawLine {
     )
 }
 
-/// Mediana del tiempo de pintar un fotograma completo (renderer por
-/// software, 1280 × 800) tras `before`.
+/// Median time to paint a full frame (software renderer, 1280 × 800) after `before`.
 fn frame_ms(ui: &MainWindow, mut before: impl FnMut(usize)) -> f64 {
     let mut times: Vec<f64> = (0..15)
         .map(|i| {
@@ -182,7 +180,7 @@ fn vacio_y_partida(a: &App) {
     let st = a.ui.global::<ConsoleState>();
     assert_eq!(st.get_total(), 0);
     assert!(has_label(&a.ui, "Aún no hay registros"));
-    // Las líneas de otra instancia no llegan a esta consola.
+    // Lines from another instance do not reach this console.
     a.console.started(7, "create-aeronautica");
     a.console
         .lines(7, vec![RawLine::new("[main/INFO]: otra", false)]);
@@ -211,7 +209,7 @@ fn vacio_y_partida(a: &App) {
     assert_eq!(r[12].2, LogGroup::Error, "el stack trace hereda el error");
     assert_eq!(r[8].2, LogGroup::Debug);
     assert_eq!(shown_lines(&a.ui).len(), 21, "caben todas");
-    // Un lote más se añade al final.
+    // One more batch is appended at the end.
     a.console.lines(
         1,
         vec![RawLine::new("[Server thread/INFO]: Saving chunks", false)],
@@ -234,7 +232,7 @@ fn filtro_y_niveles(a: &App) {
         "numeradas en lo que se ve"
     );
     assert_eq!(st.get_total(), 22, "«N líneas» cuenta todas");
-    // Ocultar los errores con su chip: no queda ninguna.
+    // Hide the errors with their chip: none remain.
     click(&by_label(&a.ui, "Errores"));
     assert_eq!(st.get_hidden().row_data(0), Some(true));
     assert!(rows(&a.ui).is_empty());
@@ -261,7 +259,7 @@ fn filtro_y_niveles(a: &App) {
 
 fn seguir_copiar_y_limpiar(a: &App) {
     let st = a.ui.global::<ConsoleState>();
-    // Copiar: las líneas visibles y el aviso con cuántas son.
+    // Copy: the visible lines and the notice with how many there are.
     click(&by_id(&a.ui, "filter")[0]);
     type_text(&a.ui, "load texture");
     assert_eq!(
@@ -273,14 +271,14 @@ fn seguir_copiar_y_limpiar(a: &App) {
     backspace(&a.ui, 12);
     click(&by_label(&a.ui, "Copiar"));
     assert_eq!(a.ui.get_toast_message(), "22 líneas copiadas");
-    // Seguir al final: el botón lo apaga y lo enciende.
+    // Follow the end: the button turns it off and on.
     let follow = by_label(&a.ui, "Seguir al final");
     assert!(st.get_follow());
     click(&follow);
     assert!(!st.get_follow());
     click(&follow);
     assert!(st.get_follow());
-    // Limpiar: vacía la vista, pero la partida sigue escribiendo.
+    // Clear: empties the view, but the running game keeps writing.
     click(&by_label(&a.ui, "Limpiar"));
     assert_eq!(st.get_total(), 0);
     assert!(has_label(&a.ui, "Aún no hay registros"));
@@ -306,8 +304,8 @@ fn otra_pestana_y_partida_nueva(a: &App) {
     click(&by_id(&a.ui, "filter")[0]);
     type_text(&a.ui, "zzz");
     click(&by_label(&a.ui, "Errores"));
-    // Al volver a la pestaña, filtro y niveles empiezan de cero; las
-    // líneas siguen ahí.
+    // When returning to the tab, filter and levels start from scratch; the lines are still
+    // there.
     a.ui.global::<InstanceState>()
         .invoke_select_tab(InstanceTab::Settings);
     settle();
@@ -317,7 +315,7 @@ fn otra_pestana_y_partida_nueva(a: &App) {
     assert_eq!(st.get_query(), "");
     assert_eq!(st.get_hidden().row_data(0), Some(false));
     assert_eq!(rows(&a.ui).len(), 1);
-    // Partida nueva de la instancia: consola vacía.
+    // New game session of the instance: empty console.
     a.console.started(2, "survival-amigos");
     settle();
     assert_eq!(st.get_total(), 0);
@@ -332,10 +330,10 @@ fn otra_pestana_y_partida_nueva(a: &App) {
     assert_eq!(a.console.buffer("create-aeronautica").unwrap().len(), 1);
 }
 
-/// PLAN §4 (fase 3): consola con 5000 líneas sin bajar de 60 fps. Se mide el
-/// fotograma completo del renderer por software (1280 × 800) con la consola
-/// llena: quieta, desplazándose y recibiendo lotes de 200 líneas (que
-/// descartan las viejas). El límite de 60 fps se verifica con `--release`.
+/// PLAN §4 (fase 3): console with 5000 lines without dropping below 60 fps. The full frame
+/// of the software renderer (1280 × 800) is measured with the console full: still,
+/// scrolling and receiving batches of 200 lines (which discard the old ones). The 60 fps
+/// limit is verified with `--release`.
 fn rendimiento(a: &App) {
     let st = a.ui.global::<ConsoleState>();
     a.ui.global::<InstanceState>()
@@ -379,9 +377,8 @@ fn rendimiento(a: &App) {
         if release { "release" } else { "debug" },
         load.as_secs_f64() * 1000.0
     );
-    // En debug se comprueban la virtualización, el seguimiento y el límite
-    // del búfer. Los tiempos absolutos dependen del runner y del renderer
-    // sin optimizar, incluso para una consola vacía.
+    // In debug, virtualization, following and the buffer limit are checked. Absolute times
+    // depend on the runner and on the unoptimized renderer, even for an empty console.
     if release {
         let budget = 1000.0 / 60.0;
         for (what, ms) in [

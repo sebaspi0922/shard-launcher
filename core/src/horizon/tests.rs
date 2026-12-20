@@ -1,6 +1,6 @@
-//! Descarga, importación y preparación con una build falsa: dos scripts que
-//! contestan la Launch API con las respuestas reales guardadas en
-//! `tests/fixtures/horizon/`. Sin red: las releases las sirve wiremock.
+//! Download, import and preparation with a fake build: two scripts that answer the Launch
+//! API with the real responses saved in `tests/fixtures/horizon/`. No network: wiremock
+//! serves the releases.
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use std::path::Path;
@@ -16,8 +16,8 @@ use crate::secrets::MemoryStore;
 
 const ARCHIVE: &str = "horizon-linux-x86_64.tar.gz";
 
-/// `horizon-prepare` falso: `--check` pasa si existe `<output>/ok`; `--prepare`
-/// escribe progreso JSON, guarda sus argumentos y crea `ok`.
+/// Fake `horizon-prepare`: `--check` passes if `<output>/ok` exists; `--prepare` writes
+/// JSON progress, saves its arguments and creates `ok`.
 fn prepare_script(fixture: &str) -> String {
     format!(
         r#"#!/bin/sh
@@ -45,10 +45,10 @@ fn client_script(fixture: &str) -> String {
     format!("#!/bin/sh\n[ \"$1\" = --launch-api ] || exit 2\ncat <<'EOF'\n{fixture}\nEOF\n")
 }
 
-/// Script de shell ejecutable. Si otro test hace fork mientras el archivo está
-/// abierto para escribir, el hijo hereda ese descriptor hasta su exec y
-/// ejecutar el script da ETXTBSY: se espera a poder ejecutarlo, con una línea
-/// que lo hace salir sin hacer nada en esa prueba (como `fake` en Bedrock).
+/// Executable shell script. If another test forks while the file is open for writing, the
+/// child inherits that descriptor until its exec and running the script gives ETXTBSY:
+/// it waits until it can be run, with a line that makes it exit doing nothing in that
+/// test (like `fake` in Bedrock).
 fn write_exe(path: &Path, text: &str) {
     use std::os::unix::fs::PermissionsExt;
     let (shebang, body) = text.split_once('\n').expect("un script con #!");
@@ -72,7 +72,7 @@ fn write_exe(path: &Path, text: &str) {
     panic!("{} sigue ocupado", path.display());
 }
 
-/// Carpeta de build falsa como la de `horizon-launcher/versions/<tag>`.
+/// Fake build folder like `horizon-launcher/versions/<tag>`.
 fn fake_build(dir: &Path) {
     std::fs::create_dir_all(dir.join(".local/horizon-client")).unwrap();
     std::fs::write(dir.join(".local/horizon-client/pesado"), "x").unwrap();
@@ -87,7 +87,7 @@ fn fake_build(dir: &Path) {
     std::fs::write(dir.join("research-lock.json"), "{}").unwrap();
 }
 
-/// `tar.gz` con la carpeta raíz `horizon-linux-x86_64/`, como los oficiales.
+/// `tar.gz` with the root folder `horizon-linux-x86_64/`, like the official ones.
 fn fake_archive() -> Vec<u8> {
     let src = tempfile::tempdir().unwrap();
     fake_build(src.path());
@@ -115,9 +115,9 @@ async fn core(dir: &Path, offline: bool) -> Core {
     .unwrap()
 }
 
-/// Servidor como el de Horizon: la nightly es el tag móvil `nightly`, su título
-/// dice la versión `nightly-2026-12-04-abc1234` y `SHA256SUMS.v2.sig` la firma
-/// (la `.sig` firma el canal) con la clave de prueba.
+/// Server like Horizon's: the nightly is the moving tag `nightly`, its title states the
+/// version `nightly-2026-12-04-abc1234` and `SHA256SUMS.v2.sig` signs it (the `.sig`
+/// signs the channel) with the test key.
 async fn release_server(archive: &[u8], signed_sums: Option<&str>) -> MockServer {
     use sha2::Digest;
     let server = MockServer::start().await;
@@ -191,7 +191,7 @@ async fn descarga_la_ultima_build_firmada_y_la_registra() {
     assert_eq!(build.info.minecraft, "26.3");
     assert!(build.dir.join("horizon-client").is_file());
     assert_eq!(core.horizon_builds().await.unwrap().len(), 1);
-    // No quedan temporales ni el archivo descargado.
+    // No temporary files or downloaded archive remain.
     assert!(
         std::fs::read_dir(dir.path().join("horizon/downloads"))
             .unwrap()
@@ -199,7 +199,7 @@ async fn descarga_la_ultima_build_firmada_y_la_registra() {
             .is_none()
     );
 
-    // La segunda vez no baja nada.
+    // The second time it downloads nothing.
     let again = core
         .install_horizon_build_with("nightly-2026-12-04-abc1234", false, &[&public])
         .await
@@ -213,7 +213,7 @@ async fn sin_la_firma_de_horizon_no_se_instala() {
     let core = core(dir.path(), false).await;
     let server = release_server(&fake_archive(), None).await;
     point_to(&core, &server).await;
-    // Firmada con la clave de prueba, comprobada con la real de Horizon.
+    // Signed with the test key, verified with Horizon's real one.
     let err = core
         .install_horizon_build("latest", false)
         .await
@@ -229,7 +229,7 @@ async fn archivo_cambiado_tras_firmar_da_hash_mismatch() {
     let good = fake_archive();
     let mut bad = good.clone();
     bad.extend_from_slice(b"basura");
-    // La lista firmada es la del archivo bueno; el servidor da otro.
+    // The signed list is the one of the good archive; the server gives another.
     use sha2::Digest;
     let sums = format!("{}  {ARCHIVE}\n", hex::encode(sha2::Sha256::digest(&good)));
     let server = release_server(&bad, Some(&sums)).await;
@@ -274,14 +274,14 @@ async fn importa_una_carpeta_crea_la_instancia_y_prepara_solo_con_microsoft() {
         Some(build.tag.as_str())
     );
 
-    // Sin cuenta Microsoft no se prepara ni se lanza.
+    // Without a Microsoft account it is neither prepared nor launched.
     core.add_offline_account("Alex").await.unwrap();
     let err = core
         .prepare_horizon(&build.tag, None, false)
         .await
         .unwrap_err();
     assert_eq!(err.kind(), "microsoft_required");
-    // También con `--dry-run`: la cuenta se comprueba antes que nada.
+    // Also with `--dry-run`: the account is checked before anything else.
     let err = core
         .prepare_horizon(&build.tag, None, true)
         .await
@@ -293,7 +293,7 @@ async fn importa_una_carpeta_crea_la_instancia_y_prepara_solo_con_microsoft() {
         .unwrap_err();
     assert_eq!(err.kind(), "microsoft_required");
 
-    // Con los recursos al día (`--check` pasa) no hace falta cuenta.
+    // With the resources up to date (`--check` passes) no account is needed.
     let out = core.horizon_prepared_dir(&build.tag).unwrap();
     std::fs::create_dir_all(&out).unwrap();
     std::fs::write(out.join("ok"), "").unwrap();
@@ -301,9 +301,9 @@ async fn importa_una_carpeta_crea_la_instancia_y_prepara_solo_con_microsoft() {
     assert!(report.up_to_date);
 }
 
-/// Deja en disco todo lo que `prepare_horizon` pide antes de lanzar
-/// `horizon-prepare --prepare`: cuenta Microsoft, Minecraft 26.3, Java 25 y el
-/// jar del servidor.
+/// Puts on disk everything that `prepare_horizon` asks for before launching
+/// `horizon-prepare --prepare`: Microsoft account, Minecraft 26.3, Java 25 and the server
+/// jar.
 async fn dejar_todo_local_para_preparar(core: &Core, dir: &Path) {
     use std::os::unix::fs::PermissionsExt;
     // Cuenta Microsoft guardada.
@@ -318,7 +318,7 @@ async fn dejar_todo_local_para_preparar(core: &Core, dir: &Path) {
     let file = serde_json::json!({"schema": 1, "active": account.id, "accounts": [account]});
     std::fs::write(core.paths().accounts_file(), file.to_string()).unwrap();
 
-    // Minecraft 26.3 (JSON y jar), Java 25 y el jar del servidor, ya en disco.
+    // Minecraft 26.3 (JSON and jar), Java 25 and the server jar, already on disk.
     let vanilla = core.paths().versions_dir().join("26.3");
     std::fs::create_dir_all(&vanilla).unwrap();
     std::fs::write(
@@ -346,9 +346,9 @@ async fn dejar_todo_local_para_preparar(core: &Core, dir: &Path) {
     .unwrap();
 }
 
-/// Con `offline`, aunque Minecraft, Java y el jar del servidor estén en disco,
-/// `horizon-prepare --prepare` (un programa ajeno, que podría abrir conexiones)
-/// no se ejecuta.
+/// With `offline`, even if Minecraft, Java and the server jar are on disk,
+/// `horizon-prepare --prepare` (a third-party program, which could open connections) is
+/// not run.
 #[tokio::test]
 async fn offline_no_ejecuta_horizon_prepare() {
     let dir = tempfile::tempdir().unwrap();
@@ -361,7 +361,7 @@ async fn offline_no_ejecuta_horizon_prepare() {
         .await
         .unwrap();
 
-    // `--check` no pasa y `--prepare`, si se ejecutara, deja un marcador.
+    // `--check` does not pass and `--prepare`, if it were run, leaves a marker.
     let marker = dir.path().join("prepare-lanzado");
     write_exe(
         &build.dir.join("horizon-prepare"),
@@ -380,16 +380,15 @@ async fn offline_no_ejecuta_horizon_prepare() {
     assert_eq!(err.kind(), "offline", "{err:?}");
     assert!(!marker.exists(), "se ejecutó horizon-prepare con offline");
 
-    // Sin ejecutar nada: `--dry-run` sigue funcionando sin red.
+    // Without running anything: `--dry-run` keeps working without network.
     let report = core.prepare_horizon(&build.tag, None, true).await.unwrap();
     assert!(report.dry_run && !report.up_to_date);
     assert!(!marker.exists());
 }
 
-/// Con `offline`, `--launch-api` y `--check` sí se ejecutan (son los modos
-/// locales de `horizon-prepare`, documentados en `docs/cli-json.md`) y
-/// devuelven lo que dice el programa; `--prepare` sigue sin ejecutarse. Cada
-/// modo deja su propio marcador.
+/// With `offline`, `--launch-api` and `--check` do run (they are the local modes of
+/// `horizon-prepare`, documented in `docs/cli-json.md`) and return what the program says;
+/// `--prepare` is still not run. Each mode leaves its own marker.
 #[tokio::test]
 async fn offline_si_ejecuta_check_y_launch_api() {
     let dir = tempfile::tempdir().unwrap();
@@ -398,7 +397,7 @@ async fn offline_si_ejecuta_check_y_launch_api() {
     let check = dir.path().join("check-lanzado");
     let prepare = dir.path().join("prepare-lanzado");
 
-    // `--check` pasa si existe `<output>/ok`.
+    // `--check` passes if `<output>/ok` exists.
     let src = tempfile::tempdir().unwrap();
     let local = src.path().join("nightly-2026-11-13-9f42064");
     fake_build(&local);
@@ -426,7 +425,7 @@ esac
         ),
     );
 
-    // Registrar la build pregunta `--launch-api` a los dos programas.
+    // Registering the build asks both programs for `--launch-api`.
     let build = core
         .import_horizon_build(&local, None, false)
         .await
@@ -435,13 +434,13 @@ esac
     assert_eq!(build.info.minecraft, "26.3");
     assert_eq!(build.info.java_major, 25);
 
-    // Lo mismo por el camino público de la sonda, y con la misma respuesta.
+    // The same through the public path of the probe, and with the same response.
     std::fs::remove_file(&launch).unwrap();
     let info = core.probe_horizon(&build.dir).await.unwrap();
     assert!(launch.exists(), "con offline no se ejecutó --launch-api");
     assert_eq!(info, build.info);
 
-    // `--check` se ejecuta y su resultado llega tal cual, en las dos direcciones.
+    // `--check` runs and its result arrives as is, in both directions.
     assert!(!core.horizon_prepared(&build).await.unwrap());
     assert!(check.exists(), "con offline no se ejecutó --check");
     let out = core.horizon_prepared_dir(&build.tag).unwrap();
@@ -451,7 +450,7 @@ esac
     assert!(core.horizon_prepared(&build).await.unwrap());
     assert!(check.exists(), "con offline no se ejecutó --check");
 
-    // Contraste: `--prepare` no se lanza (hace falta que `--check` diga que no).
+    // Contrast: `--prepare` is not launched (`--check` has to say no first).
     std::fs::remove_file(out.join("ok")).unwrap();
     dejar_todo_local_para_preparar(&core, dir.path()).await;
     let err = core
@@ -480,7 +479,7 @@ async fn instancia_horizon_sin_build_instalada_se_rechaza() {
     assert_eq!(err.kind(), "version_not_found");
 }
 
-/// Importa la build falsa (Minecraft 26.3) y crea una instancia Horizon con ella.
+/// Imports the fake build (Minecraft 26.3) and creates a Horizon instance with it.
 async fn instancia_horizon(core: &Core, dir: &Path) -> (InstalledBuild, Instance) {
     let local = dir.join("nightly-x");
     fake_build(&local);
@@ -502,7 +501,7 @@ async fn instancia_horizon_siempre_con_la_mc_de_su_build() {
     let (build, instance) = instancia_horizon(&core, dir.path()).await;
     assert_eq!(build.info.minecraft, "26.3");
 
-    // Crear con otra mc: se rechaza (la build manda).
+    // Creating with another mc: it is rejected (the build rules).
     let nueva = |mc: &str| NewInstance {
         name: "otra".into(),
         game: GameVersion {
@@ -515,7 +514,8 @@ async fn instancia_horizon_siempre_con_la_mc_de_su_build() {
     assert_eq!(err.kind(), "invalid_input");
     core.create_instance(nueva("26.3")).await.unwrap();
 
-    // Cambiar mc a mano, apuntar a una build que no está o pasar a Horizon sin build.
+    // Changing mc by hand, pointing to a build that is not there, or switching to Horizon
+    // without a build.
     let err = core
         .update_instance(&instance.id, |i| i.game.mc = "1.8.9".into())
         .await
@@ -541,7 +541,8 @@ async fn instancia_horizon_siempre_con_la_mc_de_su_build() {
         .unwrap_err();
     assert_eq!(err.kind(), "invalid_input");
 
-    // Nada de eso se guardó, y la actualización de build (que cambia las dos a la vez) sigue valiendo.
+    // None of that was saved, and the build update (which changes both at once) is still
+    // valid.
     let guardada = core.get_instance(&instance.id).await.unwrap();
     assert_eq!(guardada.game.loader, LoaderKind::Fabric);
     core.update_instance(&instance.id, |i| {
@@ -553,11 +554,11 @@ async fn instancia_horizon_siempre_con_la_mc_de_su_build() {
     .unwrap();
 }
 
-/// Mojang republicó el JSON de 26.3 (17-dic-2026, `8a56e718…`) y la nightly del 13-dic
-/// solo conoce los anteriores: `horizon-prepare` rechazaba el de Shard y la instancia no
-/// arrancaba (`horizon_prepare_failed`). Ahora se le pasa con `--version-json` el JSON que
-/// fija su `research-lock.json`, con las librerías que pida y falten; si el de Shard ya
-/// es uno de los suyos, no se pasa nada.
+/// Mojang republished the 26.3 JSON (17-Dec-2026, `8a56e718…`) and the nightly of 13-Dec
+/// only knows the earlier ones: `horizon-prepare` rejected Shard's and the instance did
+/// not start (`horizon_prepare_failed`). Now the JSON pinned by its `research-lock.json`
+/// is passed to it with `--version-json`, with the libraries it asks for and are missing;
+/// if Shard's is already one of theirs, nothing is passed.
 #[tokio::test]
 async fn el_json_republicado_por_mojang_se_cambia_por_el_que_fija_la_build() {
     use crate::testutil::sha1_hex;
@@ -572,7 +573,7 @@ async fn el_json_republicado_por_mojang_se_cambia_por_el_que_fija_la_build() {
         .await
         .unwrap();
     dejar_todo_local_para_preparar(&core, dir.path()).await;
-    // Sin 26.3 en el manifiesto de la caché: vale el JSON local, sin red.
+    // Without 26.3 in the cache manifest: the local JSON is valid, no network.
     core.http()
         .seed_cache(
             crate::meta::MANIFEST_URL,
@@ -580,8 +581,8 @@ async fn el_json_republicado_por_mojang_se_cambia_por_el_que_fija_la_build() {
         )
         .await;
 
-    // Una librería que solo pide el JSON fijado (la de lwjgl-freetype cambió entre
-    // republicaciones), servida con su SHA-1.
+    // A library that only the pinned JSON asks for (the lwjgl-freetype one changed between
+    // republications), served with its SHA-1.
     let lib = b"freetype";
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -611,7 +612,8 @@ async fn el_json_republicado_por_mojang_se_cambia_por_el_que_fija_la_build() {
         }});
         std::fs::write(build.dir.join("research-lock.json"), lock.to_string()).unwrap();
     };
-    // El JSON fijado ya bajado de piston-meta (la URL es fija; su SHA-1 se comprueba).
+    // The pinned JSON already downloaded from piston-meta (the URL is fixed; its SHA-1 is
+    // checked).
     let destino = core
         .horizon_dir()
         .join("versions/26.3")
@@ -626,7 +628,7 @@ async fn el_json_republicado_por_mojang_se_cambia_por_el_que_fija_la_build() {
         args
     };
 
-    // El lock no conoce el JSON de Shard: va el fijado, con su librería.
+    // The lock does not know Shard's JSON: the pinned one goes, with its library.
     lock(&["4fe1aa1ef8da1cb95c5bad1fb98890ca56dd8ca3"]);
     core.prepare_horizon(&build.tag, None, false).await.unwrap();
     let dado = args(&core);
@@ -639,15 +641,16 @@ async fn el_json_republicado_por_mojang_se_cambia_por_el_que_fija_la_build() {
         std::fs::read(core.paths().libraries_dir().join(lib_path)).unwrap(),
         lib
     );
-    // El de Shard no se toca: lo usan las instancias Java de 26.3.
+    // Shard's is not touched: the 26.3 Java instances use it.
     assert_eq!(sha1_hex(&std::fs::read(&nuestro).unwrap()), nuestro_sha1);
 
-    // Si el lock acepta el JSON de Shard (republicado o no), no se cambia nada.
+    // If the lock accepts Shard's JSON (republished or not), nothing is changed.
     lock(&[&nuestro_sha1]);
     core.prepare_horizon(&build.tag, None, false).await.unwrap();
     assert!(!args(&core).contains("--version-json"));
 
-    // Un lock de otra versión, o que no se entiende: decide `horizon-prepare`, como antes.
+    // A lock for another version, or one that is not understood: `horizon-prepare` decides,
+    // as before.
     std::fs::write(
         build.dir.join("research-lock.json"),
         r#"{"minecraft":{"version":"26.4.1","manifest_sha1":"2e78ccd27d8b41f8450ba452a9d47689ee544578"}}"#,
@@ -656,7 +659,7 @@ async fn el_json_republicado_por_mojang_se_cambia_por_el_que_fija_la_build() {
     core.prepare_horizon(&build.tag, None, false).await.unwrap();
     assert!(!args(&core).contains("--version-json"));
 
-    // Una build cuyo `--launch-api` no lista `--version-json` no la recibe nunca.
+    // A build whose `--launch-api` does not list `--version-json` never receives it.
     lock(&["4fe1aa1ef8da1cb95c5bad1fb98890ca56dd8ca3"]);
     let meta = core.horizon_build_meta(&build.tag).unwrap();
     let mut registro: serde_json::Value =
@@ -721,7 +724,7 @@ async fn shaders_de_horizon_uno_activo_y_archivos_locales() {
         .unwrap();
     let inst = inst.unwrap();
 
-    // Añadir desde archivos: el tipo sale de la extensión.
+    // Adding from files: the type comes from the extension.
     for name in ["lumina.hshader", "warm.hshader", "packs.zip"] {
         std::fs::write(src.path().join(name), name).unwrap();
         core.content()
@@ -779,7 +782,7 @@ async fn shaders_de_horizon_uno_activo_y_archivos_locales() {
         .await
         .unwrap();
     assert_eq!(core.horizon_shader(&inst).await.unwrap(), None);
-    // Los archivos siguen ahí: solo cambia cuál se carga.
+    // The files are still there: only which one is loaded changes.
     assert!(game.join("shaderpacks/lumina.hshader").is_file());
 }
 mod props_tareas;

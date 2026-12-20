@@ -1,5 +1,5 @@
-//! Contenido: versiones de la ficha de un proyecto con fichas que se abren y
-//! se cierran, cambios de instancia y respuestas en cualquier orden.
+//! Contenido: versions in a project's page with pages that open and close, instance
+//! changes and responses in any order.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -41,7 +41,7 @@ impl ContentActions for Rec {
 }
 
 const PROJECTS: [&str; 3] = ["sodium", "lithium", "iris"];
-/// (id, Minecraft, loader) de las instancias de ejemplo.
+/// (id, Minecraft, loader) of the sample instances.
 const INSTANCES: [(&str, &str, &str); 5] = [
     ("survival-amigos", "1.21.4", "fabric"),
     ("create-aeronautica", "1.20.1", "forge"),
@@ -55,18 +55,18 @@ enum Op {
     /// Abre la ficha de un proyecto.
     Open(u8),
     Close,
-    /// Elige otra instancia en la ficha.
+    /// Picks another instance in the page.
     Pick(u8),
-    /// Sin instancias (o de nuevo las de ejemplo).
+    /// No instances (or the sample ones again).
     Instances(bool),
-    /// Contesta una petición en vuelo (módulo las que hay); `true` = bien.
+    /// Answers a request in flight (modulo how many there are); `true` = ok.
     Deliver(u8, bool),
 }
 
 fn ops() -> impl Strategy<Value = Vec<Op>> {
     let actions = prop_oneof![
-        // Muchas aperturas seguidas (sin cerrar) y pocos cambios de instancias:
-        // así la respuesta de una ficha llega cuando ya se abrió otra.
+        // Many openings in a row (without closing) and few instance changes: this way the
+        // response of one page arrives when another has already been opened.
         10 => (0..3u8).prop_map(Op::Open),
         1 => Just(Op::Close),
         2 => (0..5u8).prop_map(Op::Pick),
@@ -96,18 +96,18 @@ fn versions(q: &VersionsQuery, n: u64) -> Vec<Version> {
 #[derive(Debug, Clone, PartialEq)]
 enum Shown {
     Loading,
-    /// Respuesta número `n`.
+    /// Response number `n`.
     Ready(u64),
     Failed,
 }
 
-/// Para toda mezcla de aperturas y cierres de ficha, cambios de instancia y
-/// respuestas de versiones en cualquier orden:
-/// - las versiones mostradas son siempre las del proyecto y la instancia de la
-///   ficha abierta, y de su última petición;
-/// - tras cerrar, ninguna respuesta tardía reabre ni toca la ficha;
-/// - una ficha en «cargando» siempre tiene su petición vigente en camino
-///   (también con otra instancia con los mismos filtros: no se vuelve a pedir).
+/// For any mix of page openings and closings, instance changes and version responses in any
+/// order:
+/// - the versions shown are always those of the project and instance of the open page, and
+///   of its last request;
+/// - after closing, no late response reopens or touches the page;
+/// - a page in "loading" always has its current request on its way (also with another
+///   instance with the same filters: it is not requested again).
 pub fn versiones_de_la_ficha() {
     comun::run(64, ops(), caso);
 }
@@ -131,9 +131,9 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
     let st = ui.global::<ContentState>();
 
     let mut asked: Vec<Ask> = Vec::new();
-    // Ficha abierta, su proyecto y su consulta (`None` = sin instancia que consultar).
+    // Open page, its project and its query (`None` = no instance to query).
     let (mut open, mut project, mut query) = (false, "", None::<VersionsQuery>);
-    // Petición cuya respuesta valdría ahora, y las aún sin contestar.
+    // Request whose response would be valid now, and those not yet answered.
     let mut current: Option<usize> = None;
     let mut pending: Vec<usize> = Vec::new();
     let mut shown = Shown::Ready(0);
@@ -184,7 +184,7 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
         }
         let changed_sheet = open && matches!(op, Op::Open(_) | Op::Pick(_));
         if changed_sheet {
-            // La consulta que corresponde a la instancia que muestra la ficha.
+            // The query that corresponds to the instance the page shows.
             let instance = st.get_sheet_instance().to_string();
             query = INSTANCES
                 .iter()
@@ -220,7 +220,7 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
             (current, shown) = (Some(asked.len() - 1), Shown::Loading);
         } else if changed_sheet {
             if query.is_none() {
-                // Sin instancia que consultar: lista vacía y nada en camino que valga.
+                // No instance to query: empty list and nothing on its way that would be valid.
                 (current, shown) = (None, Shown::Ready(0));
             } else {
                 prop_assert_eq!(&query, &before, "otra consulta sin pedirla tras {:?}", op);

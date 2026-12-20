@@ -1,13 +1,12 @@
-//! Avisos del núcleo (`lcore::notice`) en el idioma de la UI: el `kind` de
-//! cada aviso decide la clave del ARB y sus `params` rellenan los
-//! marcadores. Un `kind` sin clave (uno nuevo del núcleo que la UI aún no
-//! conoce) enseña el texto en inglés del propio aviso.
+//! Core notices (`lcore::notice`) in the UI's language: each notice's `kind` decides the
+//! ARB key and its `params` fill in the placeholders. A `kind` without a key (a new one
+//! from the core that the UI does not know yet) shows the notice's own English text.
 
 use lcore::notice::Notice;
 
 use crate::i18n;
 
-/// Clave del ARB de un `kind`, si la UI lo conoce.
+/// ARB key of a `kind`, if the UI knows it.
 pub fn key(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "symlink_skipped" => "noticeSymlinkSkipped",
@@ -50,7 +49,7 @@ pub fn key(kind: &str) -> Option<&'static str> {
     })
 }
 
-/// Texto del aviso en `lang`.
+/// Text of the notice in `lang`.
 pub fn text(lang: &str, notice: &Notice) -> String {
     match key(notice.kind) {
         Some(key) => fill(i18n::text(lang, key), notice),
@@ -58,8 +57,8 @@ pub fn text(lang: &str, notice: &Notice) -> String {
     }
 }
 
-/// Rellena los marcadores en una sola pasada por la plantilla: un valor que
-/// lleve `{otro}` (una ruta, un nombre) se queda como está.
+/// Fills in the placeholders in a single pass over the template: a value that carries
+/// `{otro}` (a path, a name) stays as it is.
 fn fill(text: String, notice: &Notice) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text.as_str();
@@ -122,7 +121,7 @@ mod tests {
                     errs.push(format!("«{kind}»: falta «{key}» en app_{lang}.arb"));
                     continue;
                 }
-                // Todo marcador del texto es un parámetro del aviso, y se rellena.
+                // Every placeholder in the text is a parameter of the notice, and it is filled in.
                 let marcadores = crate::arb::firma(&msg).unwrap().args;
                 for m in marcadores.iter().filter(|m| !params.contains(&m.as_str())) {
                     errs.push(format!(
@@ -156,8 +155,8 @@ mod tests {
         assert_eq!(text("en", &n), "Symbolic link skipped: mods/a");
     }
 
-    /// Un valor que parece un marcador no se vuelve a sustituir (antes, `{target}`
-    /// dentro de `path` se cambiaba por el valor de `target`).
+    /// A value that looks like a placeholder is not substituted again (before, `{target}`
+    /// inside `path` was replaced with the value of `target`).
     #[test]
     fn un_valor_con_llaves_se_deja_tal_cual() {
         let n = aviso(

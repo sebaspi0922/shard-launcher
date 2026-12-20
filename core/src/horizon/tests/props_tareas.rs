@@ -1,6 +1,6 @@
-//! Contrato del bus con Horizon: todo `task_id` con `Progress` (la descarga de
-//! una build y `horizon-prepare`) termina con exactamente un `TaskFinished`,
-//! también si falla o si la interfaz cancela.
+//! Bus contract with Horizon: every `task_id` with `Progress` (the download of a build
+//! and `horizon-prepare`) ends with exactly one `TaskFinished`, also if it fails or if the
+//! interface cancels.
 
 use proptest::prelude::*;
 
@@ -9,23 +9,23 @@ use crate::events::Event;
 use crate::proptest_util::config;
 use crate::testutil::{hasta_k_consultas, tareas_bien_cerradas, vaciar};
 
-/// Qué le pasa a lo que se instala o se ejecuta.
+/// What happens to what is installed or run.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Caso {
     Exito,
-    /// El archivo que sirve el servidor no es el de la lista firmada.
+    /// The file the server serves is not the one in the signed list.
     HashDistinto,
-    /// El hash coincide, pero lo descargado no es un `tar.gz`.
+    /// The hash matches, but what was downloaded is not a `tar.gz`.
     ArchivoRoto,
-    /// `horizon-prepare` sale con error tras dar progreso.
+    /// `horizon-prepare` exits with an error after reporting progress.
     PrepareFalla,
-    /// `horizon-prepare` se queda trabajando: se cancela al verse el primer progreso.
+    /// `horizon-prepare` keeps working: it is cancelled when the first progress is seen.
     CancelaEnLaRed,
-    /// Se suelta el future tras tantas consultas, caiga donde caiga.
+    /// The future is dropped after so many polls, wherever that falls.
     CancelaTras(usize),
 }
 
-/// `horizon-prepare` falso: un aviso de progreso y luego lo que pida `HZ_MODO`.
+/// Fake `horizon-prepare`: a progress notice and then whatever `HZ_MODO` asks for.
 const PREPARE: &str = r#"#!/bin/sh
 echo '{"fraction": 0.5}'
 case "$HZ_MODO" in
@@ -35,8 +35,8 @@ esac
 echo '{"fraction": 1}'
 "#;
 
-/// Descarga la última build firmada. Devuelve los eventos y si terminó
-/// (`Some(ok)`) o se soltó (`None`).
+/// Downloads the latest signed build. Returns the events and whether it finished
+/// (`Some(ok)`) or was dropped (`None`).
 async fn descarga(caso: Caso) -> (Vec<Event>, Option<bool>) {
     use sha2::Digest;
     let dir = tempfile::tempdir().unwrap();
@@ -65,7 +65,7 @@ async fn descarga(caso: Caso) -> (Vec<Event>, Option<bool>) {
     (vaciar(&mut rx), resultado)
 }
 
-/// Ejecuta `horizon-prepare` con la salida de progreso en JSON.
+/// Runs `horizon-prepare` with the progress output in JSON.
 async fn prepara(caso: Caso) -> (Vec<Event>, Option<bool>) {
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), true).await;
@@ -99,7 +99,7 @@ async fn prepara(caso: Caso) -> (Vec<Event>, Option<bool>) {
 }
 
 fn comprobar(caso: Caso, eventos: &[Event], resultado: Option<bool>) -> Result<(), TestCaseError> {
-    // Sin esto el test no probaría lo que dice: cada caso acaba como se espera.
+    // Without this the test would not prove what it says: each case ends as expected.
     match caso {
         Caso::Exito => prop_assert_eq!(resultado, Some(true)),
         Caso::HashDistinto | Caso::ArchivoRoto | Caso::PrepareFalla => {
@@ -119,7 +119,7 @@ fn comprobar(caso: Caso, eventos: &[Event], resultado: Option<bool>) -> Result<(
 proptest! {
     #![proptest_config(config(24))]
 
-    /// Descargar e instalar una build, con o sin fallo o cancelación.
+    /// Downloading and installing a build, with or without failure or cancellation.
     #[test]
     fn toda_tarea_de_la_descarga_termina_con_un_task_finished(
         caso in prop_oneof![
@@ -132,7 +132,7 @@ proptest! {
         comprobar(caso, &eventos, resultado)?;
     }
 
-    /// `horizon-prepare`, con o sin fallo o cancelación.
+    /// `horizon-prepare`, with or without failure or cancellation.
     #[test]
     fn toda_tarea_de_horizon_prepare_termina_con_un_task_finished(
         caso in prop_oneof![

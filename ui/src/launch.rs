@@ -1,7 +1,7 @@
-//! Estado del botón «Jugar» por instancia (`app/lib/core/launch.dart`):
-//! Preparando → Descargando x/y → Iniciando → En juego → (inactivo | error).
-//! Lógica pura: `backend` le pasa los eventos del núcleo y el resultado de
-//! `Core::launch`, y ejecuta los temporizadores que pide.
+//! State of the «Jugar» ("Play") button per instance (`app/lib/core/launch.dart`):
+//! Preparing → Downloading x/y → Starting → In game → (idle | error). Pure logic: `backend`
+//! passes it the core's events and the result of `Core::launch`, and runs the timers it
+//! asks for.
 
 use std::collections::{HashMap, HashSet};
 
@@ -9,24 +9,24 @@ use lcore::events::Event;
 
 pub use crate::instances::Phase;
 
-/// Etapas de progreso que emite la preparación de un lanzamiento. Las de
-/// contenido, modpacks o backups no cuentan.
+/// Progress stages emitted by launch preparation. Those of content, modpacks or backups do
+/// not count.
 pub const LAUNCH_STAGES: [&str; 3] = ["libraries", "assets", "java"];
 
-/// Tras este tiempo en «Iniciando» se da el juego por abierto.
+/// After this time in «Iniciando» ("Starting") the game is considered open.
 pub const STARTING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Motivo de un fallo de lanzamiento o de partida.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
-    /// El núcleo rechazó el lanzamiento (`Error::kind`, `cause` y `detail`).
+    /// The core rejected the launch (`Error::kind`, `cause` and `detail`).
     Launch {
         kind: String,
         cause: Option<String>,
         message: String,
     },
-    /// El juego se cerró con un crash report, un código distinto de 0 o una
-    /// señal de Unix que no pidió Shard.
+    /// The game closed with a crash report, a nonzero code or a Unix signal that Shard did not
+    /// request.
     Crash {
         code: Option<i32>,
         crash_report: Option<String>,
@@ -67,15 +67,15 @@ impl State {
     }
 }
 
-/// Lo que el que llama tiene que hacer tras un cambio.
+/// What the caller has to do after a change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Timer {
-    /// Arrancar (o reiniciar) el temporizador de «Iniciando» de la instancia.
+    /// Start (or restart) the instance's «Iniciando» ("Starting") timer.
     Start(String),
     Cancel(String),
 }
 
-/// ¿Esta línea dice que la ventana del juego ya está en pie?
+/// Does this line say that the game window is already up?
 pub fn is_ready_line(line: &str) -> bool {
     const PLAIN: [&str; 4] = [
         "Sound engine started",
@@ -100,23 +100,24 @@ pub fn is_ready_line(line: &str) -> bool {
 #[derive(Debug, Default)]
 pub struct Launches {
     states: HashMap<String, State>,
-    /// Lanzamientos esperando la respuesta de `Core::launch`, por orden. Una
-    /// instancia puede salir dos veces: su partida cerró antes de la respuesta
-    /// y ya hay otro «Jugar» preparándose.
+    /// Launches waiting for the response of `Core::launch`, in order. An instance can appear
+    /// twice: its game closed before the response and there is already another «Jugar» ("Play")
+    /// being prepared.
     pending: Vec<String>,
-    /// Tarea de progreso → instancia que la reclamó.
+    /// Progress task → instance that claimed it.
     task_owner: HashMap<u64, String>,
-    /// Tareas que la UI abrió por su cuenta (Ajustes › Java): no son de
-    /// ningún lanzamiento aunque su etapa sea de las de lanzamiento.
+    /// Tasks that the UI opened on its own (Settings › Java): they belong to no launch even if
+    /// their stage is one of the launch stages.
     foreign: HashSet<u64>,
     games: HashMap<u64, String>,
-    /// Partidas ya cerradas (→ instancia) cuya respuesta de `launch` aún
-    /// puede llegar. Se olvidan cuando la instancia no espera ninguna.
+    /// Games already closed (→ instance) whose `launch` response may still arrive. They are
+    /// forgotten when the instance is not waiting for any.
     closed: HashMap<u64, String>,
-    /// Instancias que están «En juego» por una partida de otro proceso (sin evento de fin).
+    /// Instances that are «En juego» ("In game") because of a game from another process (with
+    /// no end event).
     external: HashSet<String>,
-    /// Descargas que el núcleo avisó sin verificar (`Event::Notice`), por
-    /// instancia y en orden de llegada, mientras se prepara su lanzamiento.
+    /// Downloads that the core reported as unverified (`Event::Notice`), per instance and in
+    /// order of arrival, while its launch is being prepared.
     unverified: HashMap<String, Vec<String>>,
 }
 
@@ -129,12 +130,12 @@ impl Launches {
         self.states.get(id).map(|s| s.phase).unwrap_or_default()
     }
 
-    /// Descargas sin verificar de la preparación en curso de `id` (las URL, sin repetir).
+    /// Unverified downloads of `id`'s preparation in progress (the URLs, without repeats).
     pub fn unverified(&self, id: &str) -> &[String] {
         self.unverified.get(id).map_or(&[], Vec::as_slice)
     }
 
-    /// Ids con algo que mostrar (no inactivos).
+    /// Ids with something to show (not idle).
     pub fn ids(&self) -> impl Iterator<Item = &str> {
         self.states
             .iter()
@@ -143,7 +144,7 @@ impl Launches {
     }
 
     fn set(&mut self, id: &str, s: State) {
-        // El aviso es un detalle de la preparación: no sobrevive a ella.
+        // The notice is a detail of the preparation: it does not outlive it.
         if !matches!(s.phase, Phase::Preparing | Phase::Downloading { .. }) {
             self.unverified.remove(id);
         }
@@ -154,7 +155,7 @@ impl Launches {
         }
     }
 
-    /// Solo para tests y escenas (`debugSet`).
+    /// Only for tests and scenes (`debugSet`).
     pub fn force(&mut self, id: &str, phase: Phase, failure: Option<Failure>) {
         self.set(
             id,
@@ -166,7 +167,7 @@ impl Launches {
         );
     }
 
-    /// Partida abierta al arrancar la app.
+    /// Game open when the app started.
     pub fn restore(&mut self, id: &str, game_id: u64) {
         self.games.insert(game_id, id.to_owned());
         self.set(
@@ -179,13 +180,13 @@ impl Launches {
         );
     }
 
-    /// El núcleo dice qué partidas siguen vivas (`live`: instancia y partida):
-    /// la UI las alcanza tras perder eventos (`Lagged`). Una viva sin fase de
-    /// partida pasa a «Iniciando», como si llegara su `GameStarted`, y una
-    /// instancia «Iniciando» o «En juego» por una partida que ya no está se
-    /// da por terminada, como si llegara su `GameExited` con código 0 (sin
-    /// `Failure::Crash`: el código de salida no se conoce). No toca lo que no
-    /// depende de una partida (preparando, descargando, error, otro proceso).
+    /// The core says which games are still alive (`live`: instance and game): the UI catches up
+    /// after losing events (`Lagged`). A live one with no game phase goes to «Iniciando»
+    /// ("Starting"), as if its `GameStarted` arrived, and an instance «Iniciando» or «En juego»
+    /// ("In game") because of a game that no longer exists is considered finished, as if its
+    /// `GameExited` arrived with code 0 (without `Failure::Crash`: the exit code is not known).
+    /// It does not touch what does not depend on a game (preparing, downloading, error, another
+    /// process).
     pub fn resync(&mut self, live: &[(String, u64)]) -> Vec<Timer> {
         let mut timers = Vec::new();
         for (id, game_id) in live {
@@ -193,7 +194,8 @@ impl Launches {
             let s = self.state(id);
             match (s.phase, s.game_id) {
                 (Phase::Starting | Phase::Running, Some(g)) if g == *game_id => {}
-                // Ya «En juego» (de otro proceso o por una partida anterior): sigue así, con esta partida.
+                // Already «En juego» ("In game") (from another process or because of an earlier
+                // game): it stays that way, with this game.
                 (Phase::Running, _) => self.set(
                     id,
                     State {
@@ -226,11 +228,11 @@ impl Launches {
         timers
     }
 
-    /// Partidas vivas que no lanzó esta sesión (otro proceso o una sesión anterior
-    /// de la app), según el núcleo. Las pasa a «En juego» y, cuando una deja de
-    /// estar viva, la devuelve a inactiva: de las que viven en otro proceso no
-    /// llega ningún `GameExited`. Lo que esta sesión lanza o prepara no se toca.
-    /// Devuelve `true` si cambió alguna fase (si no, no hay nada que repintar).
+    /// Live games that this session did not launch (another process or a previous session of
+    /// the app), according to the core. It moves them to «En juego» ("In game") and, when one
+    /// stops being alive, returns it to idle: no `GameExited` arrives for those living in
+    /// another process. What this session launches or prepares is not touched. Returns `true`
+    /// if some phase changed (otherwise there is nothing to repaint).
     pub fn sync_external(&mut self, running: &[String]) -> bool {
         let mut changed = false;
         for id in running {
@@ -263,7 +265,7 @@ impl Launches {
         changed
     }
 
-    /// Pide lanzar. `false` si ya está en marcha o preparándose.
+    /// Requests a launch. `false` if it is already running or being prepared.
     pub fn begin(&mut self, id: &str) -> bool {
         let s = self.state(id);
         if s.busy() || s.phase == Phase::Running {
@@ -274,12 +276,12 @@ impl Launches {
         true
     }
 
-    /// `Core::launch` devolvió la partida.
+    /// `Core::launch` returned the game.
     pub fn launched(&mut self, id: &str, game_id: u64) -> Vec<Timer> {
-        // Los eventos del juego pueden llegar antes que esta respuesta:
-        // GameStarted (ya en «Iniciando» o «En juego») o, si cerró muy
-        // rápido, GameCrashed/GameExited, y tras el cierre quizá otro «Jugar».
-        // Solo se avanza desde la preparación y con una partida que no cerró.
+        // The game's events can arrive before this response: GameStarted (already in «Iniciando»
+        // or «En juego») or, if it closed very fast, GameCrashed/GameExited, and after the close
+        // perhaps another «Jugar». It only advances from preparation and with a game that did not
+        // close.
         let timers = if !self.closed.contains_key(&game_id)
             && matches!(self.phase(id), Phase::Preparing | Phase::Downloading { .. })
         {
@@ -292,7 +294,7 @@ impl Launches {
         timers
     }
 
-    /// `Core::launch` falló.
+    /// `Core::launch` failed.
     pub fn failed(&mut self, id: &str, failure: Failure) {
         self.set(
             id,
@@ -305,8 +307,8 @@ impl Launches {
         self.finish_pending(id);
     }
 
-    /// Llegó una respuesta de `launch`: cierra uno de los lanzamientos
-    /// pendientes de `id` (el otro, si lo hay, es el «Jugar» nuevo).
+    /// A `launch` response arrived: it closes one of `id`'s pending launches (the other, if
+    /// there is one, is the new «Jugar» ("Play")).
     fn finish_pending(&mut self, id: &str) {
         if let Some(k) = self.pending.iter().position(|p| p == id) {
             self.pending.remove(k);
@@ -314,21 +316,21 @@ impl Launches {
         if !self.pending.iter().any(|p| p == id) {
             self.closed.retain(|_, owner| owner != id);
         }
-        // Sus tareas solo cuentan mientras se prepara.
+        // Its tasks only count while it is being prepared.
         if !matches!(self.phase(id), Phase::Preparing | Phase::Downloading { .. }) {
             self.task_owner.retain(|_, owner| owner != id);
         }
     }
 
-    /// La partida `game_id` de `id` terminó: si su respuesta de `launch` aún
-    /// no llegó, se recuerda para no tomarla por la del «Jugar» siguiente.
+    /// Game `game_id` of `id` ended: if its `launch` response has not arrived yet, it is
+    /// remembered so as not to mistake it for the next «Jugar»'s ("Play").
     fn closed_game(&mut self, game_id: u64, id: &str) {
         if self.pending.iter().any(|p| p == id) {
             self.closed.insert(game_id, id.to_owned());
         }
     }
 
-    /// Vuelve a inactivo (al cerrar el aviso de error).
+    /// Back to idle (when closing the error notice).
     pub fn dismiss(&mut self, id: &str) {
         if self.phase(id) == Phase::Error {
             self.set(id, State::default());
@@ -347,7 +349,7 @@ impl Launches {
         vec![Timer::Start(id.to_owned())]
     }
 
-    /// Venció el temporizador de «Iniciando», o hubo una línea de «listo».
+    /// The «Iniciando» ("Starting") timer expired, or there was a "ready" line.
     pub fn running(&mut self, id: &str) -> Vec<Timer> {
         let s = self.state(id);
         if s.phase == Phase::Starting {
@@ -363,22 +365,22 @@ impl Launches {
         vec![Timer::Cancel(id.to_owned())]
     }
 
-    /// La UI va a abrir la tarea `task_id` (con un id de
-    /// `lcore::install::next_task_id`) y su progreso no es de un lanzamiento.
+    /// The UI is going to open task `task_id` (with an id from `lcore::install::next_task_id`)
+    /// and its progress does not belong to a launch.
     pub fn foreign_task(&mut self, task_id: u64) {
         self.foreign.insert(task_id);
     }
 
-    /// Esa tarea ya acabó (con o sin `TaskFinished`: un error temprano no lo emite).
+    /// That task already finished (with or without `TaskFinished`: an early error does not emit
+    /// it).
     pub fn forget_foreign(&mut self, task_id: u64) {
         self.foreign.remove(&task_id);
     }
 
-    /// Instancia a la que pertenece una tarea de progreso, si es de un
-    /// lanzamiento. Si el evento trae `owner` (la instancia que lo pidió),
-    /// esa es. Si no, una tarea nueva de las etapas de lanzamiento la reclama
-    /// la primera instancia en preparación sin otra tarea activa; si todas
-    /// tienen una, la más antigua.
+    /// Instance a progress task belongs to, if it belongs to a launch. If the event carries
+    /// `owner` (the instance that requested it), that is it. If not, a new task of the launch
+    /// stages is claimed by the first instance in preparation without another active task; if
+    /// all have one, the oldest.
     fn owner_of(&mut self, task_id: u64, stage: &str, owner: Option<&str>) -> Option<String> {
         if let Some(o) = self.task_owner.get(&task_id) {
             return Some(o.clone());
@@ -387,8 +389,8 @@ impl Launches {
             return None;
         }
         if let Some(id) = owner {
-            // Un dueño que ya no está preparando (cancelado o fallido) no
-            // reclama nada ni se reparte a otra instancia.
+            // An owner that is no longer preparing (canceled or failed) claims nothing and is not
+            // handed to another instance.
             if !self.pending.iter().any(|p| p == id) {
                 return None;
             }
@@ -410,7 +412,7 @@ impl Launches {
         Some(owner)
     }
 
-    /// Un evento del núcleo. Devuelve los temporizadores a tocar.
+    /// A core event. Returns the timers to touch.
     pub fn on_event(&mut self, e: &Event) -> Vec<Timer> {
         match e {
             Event::Progress {
@@ -443,8 +445,8 @@ impl Launches {
                 target,
                 ..
             } => {
-                // El aviso no lleva `owner`: vale el dueño que su tarea ya
-                // tenga por el progreso o, si aún no tiene, el reparto de siempre.
+                // The notice carries no `owner`: the owner its task already has from the progress
+                // is valid or, if it has none yet, the usual assignment.
                 if let Some(id) = self.owner_of(*task_id, stage, None)
                     && matches!(
                         self.phase(&id),
@@ -460,7 +462,8 @@ impl Launches {
             }
             Event::TaskFinished { task_id, .. } => {
                 self.foreign.remove(task_id);
-                // Al terminar una descarga se vuelve a «Preparando» hasta la siguiente.
+                // When a download finishes it goes back to «Preparando» ("Preparing") until the
+                // next one.
                 if let Some(id) = self.task_owner.remove(task_id)
                     && matches!(self.phase(&id), Phase::Downloading { .. })
                 {
@@ -496,7 +499,7 @@ impl Launches {
                 let report = crash_report
                     .as_ref()
                     .map(|p| p.to_string_lossy().into_owned());
-                // El código llega después, en `GameExited` de la misma partida.
+                // The code arrives later, in `GameExited` of the same game.
                 self.set(
                     instance_id,
                     State {
@@ -545,7 +548,7 @@ impl Launches {
                     true,
                 ) = (failed, &s.failure, s.game_id == Some(*game_id))
                 {
-                    // El `GameCrashed` de esta partida ya dejó el error: se le pone el código.
+                    // This game's `GameCrashed` already left the error: the code is added to it.
                     let failure = Some(Failure::Crash {
                         code: Some(code),
                         crash_report: crash_report.clone(),
@@ -555,13 +558,13 @@ impl Launches {
                 }
                 vec![Timer::Cancel(instance_id.clone())]
             }
-            // El link de e4mc no cambia el estado del lanzamiento.
+            // The e4mc link does not change the launch state.
             Event::AccountsChanged | Event::LanLink { .. } | Event::LanLinkEnded { .. } => vec![],
         }
     }
 
-    /// Lanzamiento más relevante (píldora de actividad): el primero ocupado
-    /// o, si no hay, uno en juego. `order` = ids en orden «recientes».
+    /// Most relevant launch (activity pill): the first busy one or, if there is none, one in
+    /// game. `order` = ids in "recents" order.
     pub fn active<'a>(&self, order: impl IntoIterator<Item = &'a str>) -> Option<(&'a str, Phase)> {
         let mut best = None;
         for id in order {
@@ -577,13 +580,13 @@ impl Launches {
     }
 }
 
-/// Qué cerrar en el registro de las partidas de otros procesos, sondeo a sondeo.
+/// What to close in the registry of games from other processes, poll by poll.
 ///
-/// Cuando muere una partida, la CLI que la vigila (`shard launch X` sin `--detach`)
-/// cierra su registro y suma el tiempo milisegundos después. Si el sondeo la
-/// reconciliara en el mismo ciclo en que la ve morir, los dos sumarían. Por eso
-/// se espera un ciclo: solo se reconcilian las que ya estaban muertas en el
-/// sondeo anterior y siguen sin estar vivas.
+/// When a game dies, the CLI that watches it (`shard launch X` without `--detach`) closes
+/// its record and adds the time milliseconds later. If the poll reconciled it in the same
+/// cycle in which it sees it die, both would add. That is why one cycle is waited: only
+/// those that were already dead in the previous poll and are still not alive are
+/// reconciled.
 #[derive(Debug, Default)]
 pub struct Vigilante {
     vivas: Vec<String>,
@@ -591,8 +594,7 @@ pub struct Vigilante {
 }
 
 impl Vigilante {
-    /// Con las partidas vivas de este sondeo, devuelve las instancias que toca
-    /// reconciliar ahora.
+    /// With the live games of this poll, returns the instances to reconcile now.
     pub fn sondeo(&mut self, ahora: &[String]) -> Vec<String> {
         let toca: Vec<String> = std::mem::take(&mut self.muertas)
             .into_iter()
@@ -671,7 +673,7 @@ mod tests {
         let mut l = Launches::default();
         l.begin("a");
         l.begin("b");
-        // Llega antes que el primer progreso de la tarea: la reclama la primera instancia.
+        // It arrives before the task's first progress: the first instance claims it.
         l.on_event(&aviso(7, "libraries", "https://m/x/a.jar"));
         l.on_event(&aviso(7, "libraries", "https://m/x/b.jar"));
         l.on_event(&aviso(7, "libraries", "https://m/x/a.jar"));
@@ -681,14 +683,14 @@ mod tests {
             ["https://m/x/a.jar", "https://m/x/b.jar"]
         );
         assert!(l.unverified("b").is_empty());
-        // Sigue mientras se prepara, también entre dos descargas.
+        // It continues while it is being prepared, also between two downloads.
         l.on_event(&Event::TaskFinished {
             task_id: 7,
             ok: true,
             message: None,
         });
         assert_eq!(l.unverified("a").len(), 2);
-        // Al pasar a «Iniciando» ya no hay tarea de la que hablar.
+        // On moving to «Iniciando» ("Starting") there is no task left to talk about.
         l.launched("a", 3);
         assert!(l.unverified("a").is_empty());
     }
@@ -718,7 +720,7 @@ mod tests {
         l.begin("a");
         l.foreign_task(9);
         l.on_event(&aviso(9, "libraries", "https://m/x/a.jar"));
-        // Ni de una etapa que no es de lanzamiento.
+        // Nor of a stage that is not a launch one.
         l.on_event(&aviso(10, "content", "https://m/x/b.jar"));
         assert!(l.unverified("a").is_empty());
     }
@@ -758,13 +760,13 @@ mod tests {
         let mut l = Launches::default();
         l.begin("a");
         l.begin("b");
-        // La tarea de «b» avisa primero: sin dueño se la quedaría «a».
+        // «b»'s task notifies first: without an owner «a» would keep it.
         l.on_event(&progress_de("b", 2, "libraries", 5, 10));
         assert_eq!(l.phase("a"), Phase::Preparing);
         assert_eq!(l.phase("b"), Phase::Downloading { done: 5, total: 10 });
         l.on_event(&progress_de("a", 1, "assets", 3, 40));
         assert_eq!(l.phase("a"), Phase::Downloading { done: 3, total: 40 });
-        // Al acabar la de «b» solo «b» vuelve a «Preparando».
+        // When «b»'s finishes, only «b» goes back to «Preparando» ("Preparing").
         l.on_event(&Event::TaskFinished {
             task_id: 2,
             ok: true,
@@ -895,7 +897,7 @@ mod tests {
         l.launched("a", 1);
         l.running("a");
         assert_eq!(l.phase("a"), Phase::Running);
-        // GameStarted antes de que vuelva `launch`: no retrocede.
+        // GameStarted before `launch` returns: it does not go back.
         let mut l = Launches::default();
         l.begin("b");
         l.on_event(&Event::GameStarted {
@@ -925,7 +927,7 @@ mod tests {
         });
         assert_eq!(l.launched("a", 5), vec![]);
         assert_eq!(l.phase("a"), Phase::Error);
-        // Cierre normal antes de la respuesta: queda inactiva.
+        // Normal close before the response: it ends up idle.
         l.begin("a");
         l.on_event(&Event::GameExited {
             game_id: 6,
@@ -953,10 +955,10 @@ mod tests {
             seconds_played: 1,
         });
         assert!(l.begin("a"));
-        // Llega tarde la respuesta del primer «Jugar»: su partida ya cerró.
+        // The response of the first «Jugar» ("Play") arrives late: its game already closed.
         assert_eq!(l.launched("a", 1), vec![]);
         assert_eq!(l.state("a"), State::of(Phase::Preparing));
-        // El segundo sigue pendiente: sus descargas y su respuesta cuentan.
+        // The second is still pending: its downloads and its response count.
         l.on_event(&progress(3, "assets", 1, 4));
         assert_eq!(l.phase("a"), Phase::Downloading { done: 1, total: 4 });
         assert_eq!(l.launched("a", 2), vec![Timer::Start("a".into())]);
@@ -992,7 +994,7 @@ mod tests {
         );
         assert_eq!(l.launched("a", 1), vec![]);
         assert_eq!(l.phase("a"), Phase::Error);
-        // Y el siguiente «Jugar» arranca limpio.
+        // And the next «Jugar» ("Play") starts clean.
         l.dismiss("a");
         assert!(l.begin("a"));
         l.on_event(&progress(4, "libraries", 1, 2));
@@ -1000,10 +1002,10 @@ mod tests {
         assert_eq!(l.launched("a", 3), vec![Timer::Start("a".into())]);
     }
 
-    // --- La partida que termina, como la emite el núcleo -------------------
-    // El núcleo emite `GameCrashed` (si hay informe, código ≠ 0 o señal) y después
-    // `GameExited` con el código: la tarjeta y el aviso tienen que llevar el
-    // código y la ruta del informe juntos.
+    // --- The game that ends, as the core emits it -------------------
+    // The core emits `GameCrashed` (if there is a report, code ≠ 0 or signal) and then
+    // `GameExited` with the code: the card and the notice have to carry the code and the
+    // report path together.
 
     use proptest::prelude::*;
     use proptest::test_runner::{Config, RngSeed};
@@ -1021,15 +1023,15 @@ mod tests {
 
     #[derive(Debug, Clone, Copy)]
     enum Arranque {
-        /// `Core::launch` responde y después llega `GameStarted`.
+        /// `Core::launch` responds and then `GameStarted` arrives.
         Normal,
-        /// Todo el ciclo llega antes de que responda `Core::launch`.
+        /// The whole cycle arrives before `Core::launch` responds.
         EventosPrimero,
-        /// Partida abierta al arrancar la app.
+        /// Game open when the app started.
         Restaurada,
     }
 
-    /// Eventos del final de la partida, en el orden de `core/src/launch.rs`.
+    /// Events of the end of the game, in the order of `core/src/launch.rs`.
     fn cierre(
         game_id: u64,
         code: Option<i32>,
@@ -1067,9 +1069,9 @@ mod tests {
     proptest! {
         #![proptest_config(config(256))]
 
-        /// Al terminar una partida con código ≠ 0, con informe o por una señal,
-        /// la tarjeta (`Launches`) y el aviso (`Crashes`) llevan el código, la
-        /// ruta y la señal; si salió bien, no queda nada.
+        /// When a game ends with code ≠ 0, with a report or by a signal, the card (`Launches`) and
+        /// the notice (`Crashes`) carry the code, the path and the signal; if it exited fine,
+        /// nothing is left.
         #[test]
         fn el_cierre_muestra_el_codigo_y_el_informe(
             arranque in prop_oneof![Just(Arranque::Normal), Just(Arranque::EventosPrimero), Just(Arranque::Restaurada)],
@@ -1125,15 +1127,15 @@ mod tests {
         }
     }
 
-    // --- Máquina de estados: pasos intercalados de varias instancias --------
+    // --- State machine: interleaved steps of several instances --------
 
     const IDS: [&str; 2] = ["a", "b"];
 
-    /// Tarea de progreso del modelo: quién la abrió de verdad.
+    /// Progress task from the model: who really opened it.
     struct Tarea {
         id: u64,
-        /// `Some(instancia)` si la abrió su lanzamiento; `None` si es ajena
-        /// (Ajustes › Java, copias, modpacks…).
+        /// `Some(instance)` if its launch opened it; `None` if it is foreign (Settings › Java,
+        /// backups, modpacks...).
         dueno: Option<usize>,
         stage: &'static str,
         terminada: bool,
@@ -1142,9 +1144,9 @@ mod tests {
     #[derive(Debug, Clone)]
     enum Paso {
         Begin(usize),
-        /// Tarea de la preparación de esa instancia (`LAUNCH_STAGES`).
+        /// Task of that instance's preparation (`LAUNCH_STAGES`).
         TareaDeLanzamiento(usize, usize),
-        /// Tarea ajena: etapa 0 = java, el resto no son de lanzamiento.
+        /// Foreign task: stage 0 = java, the rest are not launch ones.
         TareaAjena(usize),
         Progress(usize),
         Finish(usize),
@@ -1180,20 +1182,19 @@ mod tests {
     proptest! {
         #![proptest_config(config(256))]
 
-        /// (a) `begin` acepta si y solo si no está ocupada ni en juego; (b)
-        /// el progreso de una instancia viene de una tarea de su
-        /// lanzamiento; (c) al cerrarse la partida no queda «Iniciando» ni
-        /// temporizador.
+        /// (a) `begin` accepts if and only if it is not busy or in game; (b) an instance's progress
+        /// comes from a task of its launch; (c) when the game closes, neither «Iniciando»
+        /// ("Starting") nor a timer is left.
         #[test]
         fn el_estado_de_lanzamiento_es_coherente(pasos in proptest::collection::vec(paso(), 1..40)) {
             let mut l = Launches::default();
             let mut tareas: Vec<Tarea> = vec![];
-            // Instancias preparándose (Begin sin Launched/Failed todavía).
+            // Instances being prepared (Begin without Launched/Failed yet).
             let mut preparando: Vec<usize> = vec![];
             let mut partidas: [Option<u64>; 2] = [None; 2];
             let mut temporizadores = std::collections::HashSet::<String>::new();
             let (mut siguiente_tarea, mut siguiente_partida, mut hecho) = (1u64, 1u64, 0u64);
-            // `done` de cada Progress → dueño real (cada `done` es único).
+            // `done` of each Progress → real owner (each `done` is unique).
             let mut dueno_de: std::collections::HashMap<u64, Option<usize>> = Default::default();
 
             for p in pasos {
@@ -1206,8 +1207,8 @@ mod tests {
                         if acepta { preparando.push(i); }
                     }
                     Paso::TareaDeLanzamiento(i, s) => {
-                        // Solo con un lanzamiento a la vez: con dos, quién
-                        // reclama cada tarea no se puede saber desde los eventos.
+                        // Only with one launch at a time: with two, who claims each task cannot be
+                        // known from the events.
                         if preparando == [i] {
                             let stage = LAUNCH_STAGES[s];
                             tareas.push(Tarea { id: siguiente_tarea, dueno: Some(i), stage, terminada: false });
@@ -1218,7 +1219,7 @@ mod tests {
                     }
                     Paso::TareaAjena(s) => {
                         tareas.push(Tarea { id: siguiente_tarea, dueno: None, stage: AJENAS[s], terminada: false });
-                        // Ajustes › Java avisa antes de pedir la instalación.
+                        // Settings › Java notifies before requesting the installation.
                         if AJENAS[s] == "java" {
                             l.foreign_task(siguiente_tarea);
                         }
@@ -1230,7 +1231,7 @@ mod tests {
                         let vivas: Vec<&Tarea> = tareas.iter().filter(|t| !t.terminada).collect();
                         if !vivas.is_empty() {
                             let t = vivas[n % vivas.len()];
-                            // Una tarea de lanzamiento solo avanza mientras su instancia prepara.
+                            // A launch task only advances while its instance is preparing.
                             if t.dueno.is_none_or(|d| preparando.contains(&d)) {
                                 hecho += 1;
                                 dueno_de.insert(hecho, t.dueno);
@@ -1307,25 +1308,25 @@ mod tests {
                         }
                     }
                     if let Event::Progress { done, .. } = e {
-                        // (b) Una tarea ajena no toca el estado de ninguna instancia.
+                        // (b) A foreign task does not touch any instance's state.
                         if dueno_de[done].is_none() {
                             let despues: Vec<State> = IDS.iter().map(|id| l.state(id)).collect();
                             prop_assert_eq!(&antes, &despues, "progreso ajeno atribuido a un lanzamiento");
                         }
                     }
                     if let Event::GameExited { instance_id, .. } = e {
-                        // (c) Tras cerrarse la partida: inactiva o con error, sin temporizador.
+                        // (c) After the game closes: idle or with an error, without a timer.
                         prop_assert!(matches!(l.phase(instance_id), Phase::Idle | Phase::Error), "{:?}", l.phase(instance_id));
                         prop_assert!(!temporizadores.contains(instance_id));
                     }
                 }
 
                 for (j, id) in IDS.iter().enumerate() {
-                    // (b) Lo que muestra viene de una tarea de su lanzamiento.
+                    // (b) What it shows comes from a task of its launch.
                     if let Phase::Downloading { done, .. } = l.phase(id) {
                         prop_assert_eq!(dueno_de.get(&done), Some(&Some(j)), "{} muestra el progreso de otra tarea", id);
                     }
-                    // El temporizador existe justo mientras está «Iniciando».
+                    // The timer exists exactly while it is «Iniciando» ("Starting").
                     prop_assert_eq!(temporizadores.contains(*id), l.phase(id) == Phase::Starting, "{}: {:?}", id, l.phase(id));
                 }
             }
@@ -1379,7 +1380,7 @@ mod tests {
     #[test]
     fn la_sincronizacion_no_toca_lo_que_lanza_esta_sesion() {
         let mut l = Launches::default();
-        // Preparándose y jugando desde aquí: ni la pisa ni la cierra.
+        // Preparing and playing from here: it neither overwrites nor closes it.
         l.begin("a");
         l.restore("b", 9);
         assert!(!l.sync_external(&ids(&["a"])));
@@ -1387,7 +1388,7 @@ mod tests {
         assert!(!l.sync_external(&[]));
         assert_eq!(l.phase("a"), Phase::Preparing);
         assert_eq!(l.phase("b"), Phase::Running);
-        // Una partida de otro proceso que esta sesión relevó con la suya sigue en pie.
+        // A game from another process that this session took over along with its own stays up.
         assert!(l.sync_external(&ids(&["c"])));
         l.on_event(&Event::GameExited {
             game_id: 1,
@@ -1410,11 +1411,11 @@ mod tests {
     fn el_vigilante_espera_un_ciclo_tras_ver_morir_una_partida() {
         let mut v = Vigilante::default();
         assert!(v.sondeo(&ids(&["a", "b"])).is_empty());
-        // `a` muere: este ciclo la CLI vigilante la está cerrando, no se toca.
+        // `a` dies: this cycle the watching CLI is closing it, it is not touched.
         assert!(v.sondeo(&ids(&["b"])).is_empty());
-        // Ya llevaba un ciclo muerta: ahora sí.
+        // It had already been dead for one cycle: now yes.
         assert_eq!(v.sondeo(&ids(&["b"])), ids(&["a"]));
-        // Y no se repite.
+        // And it does not repeat.
         assert!(v.sondeo(&ids(&["b"])).is_empty());
         assert!(v.sondeo(&[]).is_empty());
         assert_eq!(v.sondeo(&[]), ids(&["b"]));
@@ -1425,12 +1426,12 @@ mod tests {
         let mut v = Vigilante::default();
         v.sondeo(&ids(&["a"]));
         v.sondeo(&[]);
-        // Se vuelve a abrir antes del siguiente sondeo: sigue viva, no se cierra.
+        // It reopens before the next poll: it is still alive, it is not closed.
         assert!(v.sondeo(&ids(&["a"])).is_empty());
         assert!(v.sondeo(&ids(&["a"])).is_empty());
-        // Una muerta que no vio vivo (de antes de abrir la app) la cierra `launch`.
+        // A dead one it never saw alive (from before the app was opened) is closed by `launch`.
         assert!(v.sondeo(&ids(&["a", "z"])).is_empty());
-        // Dos muertes en ciclos distintos se reconcilian cada una un ciclo después.
+        // Two deaths in different cycles are each reconciled one cycle later.
         assert!(v.sondeo(&ids(&["z"])).is_empty());
         assert_eq!(v.sondeo(&[]), ids(&["a"]));
         assert_eq!(v.sondeo(&[]), ids(&["z"]));

@@ -1,5 +1,5 @@
-//! Propiedades de la lectura de metadatos: ningún jar ni manifiesto, por raro
-//! que sea, hace entrar en pánico al doctor.
+//! Properties of metadata reading: no jar or manifest, however odd, makes the doctor
+//! panic.
 
 use std::io::Cursor;
 
@@ -32,7 +32,7 @@ fn target(mc: &str) -> Target<'_> {
     }
 }
 
-/// Un `mods.toml` con valores de cualquier tipo donde se esperan cadenas.
+/// A `mods.toml` with values of any type where strings are expected.
 fn mods_toml() -> impl Strategy<Value = String> {
     let value = prop_oneof![
         weird_string().prop_map(|s| toml::Value::String(s).to_string()),
@@ -92,7 +92,7 @@ proptest! {
         let parsed = parse_fabric(&v.to_string(), &mut Budget::new());
         prop_assert!(parsed.is_some());
         let (m, _) = parsed.unwrap();
-        // Comprobar no puede entrar en pánico con nada de lo leído.
+        // Checking cannot panic with anything that was read.
         let jars = vec![JarMeta::Mods { mods: vec![m], packages: Vec::new() }];
         let _ = check(&jars, &target(&version), &[]);
     }
@@ -119,7 +119,7 @@ proptest! {
         let _ = read_archive(Cursor::new(bytes), "x.jar", true);
     }
 
-    /// Jar con metadatos cualquiera y jars anidados que apuntan a cualquier sitio.
+    /// Jar with any metadata and nested jars that point anywhere.
     #[test]
     fn jars_con_metadatos_raros(
         fabric in json_value(),
@@ -140,7 +140,8 @@ proptest! {
         let _ = read_archive(Cursor::new(jar(&entries)), "x.jar", true);
     }
 
-    /// Copias de un mod: el resultado no depende del orden y no se propone quitar la más nueva.
+    /// Copies of a mod: the result does not depend on the order and it is not proposed to
+    /// remove the newest one.
     #[test]
     fn duplicados_sin_depender_del_orden(
         versions in prop::collection::vec(
@@ -154,7 +155,7 @@ proptest! {
             .collect();
         let mut rotated = jars.clone();
         rotated.rotate_left(rotate % jars.len());
-        // Nunca se propone quitar la copia con la versión más alta.
+        // It is never proposed to remove the copy with the highest version.
         let parsed: Vec<_> = versions.iter().map(|v| Version::parse(v)).collect();
         if let Some(max) = parsed.iter().flatten().max() {
             let newest: Vec<String> = parsed
@@ -193,8 +194,8 @@ fn copy(file: &str, version: &str) -> JarMeta {
 
 #[test]
 fn duplicados_con_una_version_ilegible() {
-    // La ilegible se comparaba por nombre de archivo y las otras por versión:
-    // el orden no era total y se proponía quitar la copia más nueva.
+    // The unreadable one was compared by file name and the others by version: the order
+    // was not total and it was proposed to remove the newest copy.
     let jars = [
         copy("a.jar", "0.16.0"),
         copy("b.jar", "rara"),

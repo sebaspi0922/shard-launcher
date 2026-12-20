@@ -1,9 +1,8 @@
-//! El primer fotograma no espera a la foto de fondo de Ajustes: la miniatura
-//! se decodifica en otro hilo y las tarjetas de estilo se preparan al abrir
-//! la pantalla. Lo que se ve al abrir Ajustes es lo mismo de antes.
+//! The first frame does not wait for the Settings background photo: the thumbnail is decoded
+//! on another thread and the style cards are prepared when the screen opens. What is seen
+//! when opening Settings is the same as before.
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: the Slint test backend starts once per process.
 mod comun;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -15,7 +14,7 @@ use shard_ui::settings::Settings;
 use shard_ui::{MainWindow, Route, SettingsState};
 use slint::{ComponentHandle, Model};
 
-/// Foto de prueba de `ancho` × `alto` con degradados distintos por `semilla`.
+/// Test photo of `ancho` × `alto` with different gradients per `semilla`.
 fn foto(dir: &Path, nombre: &str, ancho: u32, alto: u32, semilla: u8) -> std::path::PathBuf {
     let img = image::RgbImage::from_fn(ancho, alto, |x, y| {
         image::Rgb([
@@ -29,7 +28,7 @@ fn foto(dir: &Path, nombre: &str, ancho: u32, alto: u32, semilla: u8) -> std::pa
     ruta
 }
 
-/// La miniatura que debe verse: 360 px como mucho, en RGBA.
+/// The thumbnail that should be seen: at most 360 px, in RGBA.
 fn esperada(ruta: &Path) -> (u32, u32, Vec<u8>) {
     let small = image::open(ruta).unwrap().thumbnail(360, 360).to_rgba8();
     (small.width(), small.height(), small.into_raw())
@@ -82,7 +81,7 @@ fn abrir_ajustes(ui: &MainWindow) {
     ui.invoke_route_changed(Route::Settings);
 }
 
-/// Corre el bucle de eventos `ms` milisegundos (para dar tiempo a los hilos).
+/// Runs the event loop for `ms` milliseconds (to give the threads time).
 fn esperar(ms: u64) {
     let hasta = Instant::now() + Duration::from_millis(ms);
     comun::wait_hasta("pasa el tiempo", 10, move || Instant::now() >= hasta);
@@ -102,7 +101,7 @@ fn miniatura_fuera_del_hilo_de_la_ui_y_tarjetas_al_abrir() {
     let a = foto(dir.path(), "a.png", 1600, 1200, 3);
     let b = foto(dir.path(), "b.png", 900, 1400, 90);
 
-    // Sin foto: crear Ajustes no prepara nada; las tarjetas salen al abrir.
+    // Without a photo: creating Settings prepares nothing; the cards come out when opened.
     {
         let (ui, _ctl, _s, _rec) = app(None);
         let st = ui.global::<SettingsState>();
@@ -117,8 +116,8 @@ fn miniatura_fuera_del_hilo_de_la_ui_y_tarjetas_al_abrir() {
         assert!(mostrada(&ui).is_none());
     }
 
-    // Con foto: tras crear Ajustes la miniatura aún no está (el primer
-    // fotograma no la espera) y llega sola, igual que la de antes.
+    // With a photo: after creating Settings the thumbnail is not there yet (the first frame
+    // does not wait for it) and it arrives by itself, just like the earlier one.
     {
         let (ui, _ctl, _s, _rec) = app(Some(&a));
         assert!(
@@ -141,7 +140,7 @@ fn miniatura_fuera_del_hilo_de_la_ui_y_tarjetas_al_abrir() {
         );
     }
 
-    // Abrir Ajustes antes de que llegue: se muestra al llegar, sin repetir.
+    // Opening Settings before it arrives: it is shown on arrival, without repeating.
     {
         let (ui, _ctl, _s, _rec) = app(Some(&a));
         abrir_ajustes(&ui);
@@ -152,8 +151,8 @@ fn miniatura_fuera_del_hilo_de_la_ui_y_tarjetas_al_abrir() {
         assert_eq!(mostrada(&ui).unwrap(), esperada(&a));
     }
 
-    // Elegir otra foto muestra la suya al momento y la miniatura tardía de
-    // la anterior no la pisa.
+    // Choosing another photo shows its own right away and the late thumbnail of the previous
+    // one does not overwrite it.
     {
         let (ui, _ctl, s, _rec) = app(Some(&a));
         s.background_imported(Ok(Some(b.clone())));

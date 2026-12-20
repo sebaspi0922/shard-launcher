@@ -1,6 +1,6 @@
-//! Errores de Xbox Live devueltos por el flujo SISU de `minecraft-auth`.
+//! Xbox Live errors returned by the SISU flow of `minecraft-auth`.
 
-/// Explicación de los XErr conocidos (minecraft.wiki, «Microsoft authentication»).
+/// Explanation of the known XErr codes (minecraft.wiki, "Microsoft authentication").
 pub fn xerr_message(xerr: u64) -> &'static str {
     match xerr {
         2148916227 => "the account is blocked on Xbox",

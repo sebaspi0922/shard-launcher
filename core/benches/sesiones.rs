@@ -1,16 +1,16 @@
-//! Registros de partida de todas las instancias (`.last_launch.json`): el sondeo
-//! de la UI (`external_running_instances`, cada 3 s para siempre) y la
-//! reconciliación (`reconcile_sessions`, al arrancar; `reconcile_instances`, al
-//! lanzar y en el sondeo). Con 17, 200 y 1000 instancias en un tempdir, sin red.
-//! Dos de cada tres tienen el registro cerrado y el resto no lo tiene; solo el
-//! sondeo lleva además dos abiertos de un proceso que no es el juego.
+//! Game records of all instances (`.last_launch.json`): the UI poll
+//! (`external_running_instances`, every 3 s forever) and the reconciliation
+//! (`reconcile_sessions`, at startup; `reconcile_instances`, at launch and in the poll).
+//! With 17, 200 and 1000 instances in a tempdir, no network.
+//! Two out of three have the record closed and the rest have none; only the poll also
+//! carries two open ones of a process that is not the game.
 
 mod comun;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use lcore::Core;
 
-/// Escribe el registro de `id` a mano (el núcleo no lo expone fuera del crate).
+/// Writes the record of `id` by hand (the core does not expose it outside the crate).
 fn registro(core: &Core, id: &str, running: bool) {
     let json = format!(
         r#"{{"started_at":1700000000,"pid":{},"running":{running},"ended_at":{}}}"#,
@@ -44,8 +44,8 @@ fn sesiones(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::new("reconcile_una", n), &n, |b, _| {
             b.iter(|| assert_eq!(rt.block_on(core.reconcile_instances(&una)).unwrap(), 0));
         });
-        // Abiertos con el pid de este proceso: vivo para el sistema, pero no es el
-        // juego de la instancia, así que el sondeo lo descarta tras mirarlo.
+        // Open ones with this process's pid: alive for the system, but it is not the instance's
+        // game, so the poll discards it after looking at it.
         for id in ids.iter().take(2) {
             registro(&core, id, true);
         }

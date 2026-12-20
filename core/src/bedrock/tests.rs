@@ -65,7 +65,7 @@ fn donde_instala_contenido_shard() {
         en(Os::Linux),
         [EngineId::BedrockOnLinux, EngineId::Mcpelauncher]
     );
-    // En macOS, Blockintosh y mcpelauncher importan desde su propia app.
+    // On macOS, Blockintosh and mcpelauncher import from their own app.
     assert!(en(Os::Mac).is_empty());
 }
 
@@ -78,7 +78,7 @@ fn reglas_de_la_instancia() {
         game(None, LATEST),
         game(Some("flarial"), LATEST),
         game(Some("bedrock_on_linux"), " "),
-        // La Store no deja elegir versión.
+        // The Store does not let you choose a version.
         game(Some("windows_store"), "1.21.130.4"),
         game(Some("blockintosh"), "1.21.130.4"),
     ] {
@@ -101,11 +101,11 @@ fn aviso_de_otra_serie_mayor() {
         aviso.message.starts_with("Shard was tested with"),
         "{aviso}"
     );
-    // En 0.x cada menor es una serie.
+    // In 0.x each minor is a series.
     let bk = EngineId::Blockintosh;
     assert_eq!(version_warning(bk, Some("0.7.1-beta.85")), None);
     assert!(version_warning(bk, Some("0.8.0")).is_some());
-    // Sin versión o sin versión probada, no hay aviso.
+    // Without a version or without a tested version, there is no warning.
     assert_eq!(version_warning(bol, None), None);
     assert_eq!(version_warning(bol, Some("raro")), None);
     assert_eq!(version_warning(EngineId::WindowsStore, Some("9.9")), None);
@@ -127,7 +127,7 @@ async fn estado_de_los_motores_en_un_sistema_vacio() {
         .find(|s| s.id == EngineId::WindowsStore)
         .unwrap();
     assert!(!store.available && store.detected.is_none());
-    // El JSON de `shard bedrock engines` (docs/cli-json.md).
+    // The JSON of `shard bedrock engines` (docs/cli-json.md).
     let v = serde_json::to_value(&list[0]).unwrap();
     for k in [
         "id",
@@ -157,7 +157,7 @@ fn which_busca_en_el_path() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        // Sin permiso de ejecución no cuenta.
+        // Without execute permission it does not count.
         assert_eq!(h.which("bedrock-on-linux"), None);
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
@@ -175,18 +175,18 @@ async fn crear_una_instancia_bedrock() {
     assert_eq!(i.game.loader, LoaderKind::Bedrock);
     assert_eq!(i.game.mc, LATEST);
     assert_eq!(engine_of(&i.game).unwrap(), EngineId::WindowsStore);
-    // Una build concreta solo con un motor que deja elegir.
+    // A specific build only with an engine that lets you choose.
     let err = core
         .create_bedrock_instance("Otra", EngineId::WindowsStore, Some("1.21.130.4"))
         .await
         .unwrap_err();
     assert!(matches!(err, Error::InvalidInput(_)));
-    // Y se lee igual de disco.
+    // And it reads back the same from disk.
     let leida = core.get_instance(&i.id).await.unwrap();
     assert_eq!(leida.game, i.game);
 }
 
-/// Un programa falso en `bin/`: un script de shell que hace lo que diga `body`.
+/// A fake program in `bin/`: a shell script that does what `body` says.
 #[cfg(unix)]
 pub(super) fn fake(dir: &std::path::Path, name: &str, body: &str) {
     use std::os::unix::fs::PermissionsExt;
@@ -199,8 +199,9 @@ pub(super) fn fake(dir: &std::path::Path, name: &str, body: &str) {
     )
     .unwrap();
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // Si otro test hace fork mientras el archivo está abierto para escribir, el hijo hereda
-    // ese descriptor hasta su exec y ejecutar el script da ETXTBSY. Se espera a que se pueda.
+    // If another test forks while the file is open for writing, the child inherits that
+    // descriptor until its exec and running the script gives ETXTBSY. We wait until it can be
+    // done.
     for _ in 0..100 {
         match std::process::Command::new(&p)
             .env("SHARD_FAKE_PROBE", "1")
@@ -226,11 +227,12 @@ fn instancia(engine: EngineId, mc: &str) -> Instance {
     serde_json::from_value(json).unwrap()
 }
 
-/// Una línea de `Get-AppxPackage` simulado: paquete, versión y carpeta (vacía = rota).
+/// A line of simulated `Get-AppxPackage`: package, version and folder (empty = broken).
 #[cfg(unix)]
 type Paquete<'a> = (&'a str, &'a str, &'a str);
 
-/// `Get-AppxPackage` simulado: imprime `nombre|versión|carpeta` de cada paquete de `instalados`.
+/// Simulated `Get-AppxPackage`: prints `nombre|versión|carpeta` for each package in
+/// `instalados`.
 #[cfg(unix)]
 fn powershell(dir: &std::path::Path, instalados: &[Paquete]) {
     let lineas: String = instalados
@@ -240,7 +242,7 @@ fn powershell(dir: &std::path::Path, instalados: &[Paquete]) {
     fake(dir, "powershell", &lineas);
 }
 
-/// Una carpeta de instalación que existe.
+/// An installation folder that exists.
 #[cfg(unix)]
 fn contenido(dir: &std::path::Path, nombre: &str) -> String {
     let c = dir.join("XboxGames").join(nombre).join("Content");
@@ -255,12 +257,12 @@ async fn store_detecta_cada_canal_con_su_version() {
     let h = host(Os::Windows, dir.path());
     let mc = contenido(dir.path(), "Minecraft for Windows");
     let preview = contenido(dir.path(), "Minecraft Preview for Windows");
-    // Sin PowerShell, o sin paquetes, no está.
+    // Without PowerShell, or without packages, it is not there.
     assert_eq!(windows_store::detect(&h).await, None);
     powershell(dir.path(), &[]);
     assert_eq!(windows_store::detect(&h).await, None);
 
-    // Solo Preview: la versión de Minecraft queda vacía y la de Preview, no.
+    // Preview only: the Minecraft version is empty and the Preview one is not.
     powershell(
         dir.path(),
         &[(windows_store::PREVIEW_PACKAGE, "1.27.2.0", &preview)],
@@ -275,7 +277,7 @@ async fn store_detecta_cada_canal_con_su_version() {
         (None, Some("1.27.2.0"))
     );
 
-    // Los dos: cada uno con su versión, tal cual la da el paquete.
+    // Both: each with its version, as the package gives it.
     powershell(
         dir.path(),
         &[
@@ -300,7 +302,7 @@ async fn store_una_instalacion_rota_cuenta_como_no_instalada() {
     let h = host(Os::Windows, dir.path());
     let preview = contenido(dir.path(), "Minecraft Preview for Windows");
     let quitada = dir.path().join("unidad-quitada/Content");
-    // Sin carpeta, o con una que no existe, el paquete no está instalado.
+    // Without a folder, or with one that does not exist, the package is not installed.
     powershell(dir.path(), &[(windows_store::PACKAGE, "1.21.13004.0", "")]);
     assert_eq!(windows_store::detect(&h).await, None);
     powershell(
@@ -320,7 +322,7 @@ async fn store_una_instalacion_rota_cuenta_como_no_instalada() {
         "{aviso}"
     );
 
-    // Un canal roto no tapa al sano: Preview sigue listo.
+    // A broken channel does not cover for the healthy one: Preview stays ready.
     powershell(
         dir.path(),
         &[
@@ -345,7 +347,7 @@ async fn store_cada_instancia_pide_su_canal() {
     let normal = instancia(EngineId::WindowsStore, LATEST);
     let beta = instancia(EngineId::WindowsStore, PREVIEW);
 
-    // Solo Minecraft: la normal sirve y la preview manda a la ficha de Preview.
+    // Minecraft only: the normal one works and the preview one points to the Preview listing.
     powershell(dir.path(), &[(windows_store::PACKAGE, "1.21.13004.0", &mc)]);
     assert!(windows_store::detect_for(&h, &normal).await.is_ok());
     let Err(Error::InvalidInput(msg)) = windows_store::detect_for(&h, &beta).await else {
@@ -353,7 +355,7 @@ async fn store_cada_instancia_pide_su_canal() {
     };
     assert!(msg.contains("productid=9P5X4QVLC2XR"), "{msg}");
 
-    // Solo Preview: al revés, con la ficha de Minecraft.
+    // Preview only: the other way round, with the Minecraft listing.
     powershell(
         dir.path(),
         &[(windows_store::PREVIEW_PACKAGE, "1.27.2.0", &preview)],
@@ -364,7 +366,7 @@ async fn store_cada_instancia_pide_su_canal() {
     };
     assert!(msg.contains("productid=9NBLGGH2JHXJ"), "{msg}");
 
-    // Ninguno: cada instancia con su ficha. Una preview con el paquete roto, igual.
+    // Neither: each instance with its listing. A preview with a broken package, the same.
     powershell(
         dir.path(),
         &[(windows_store::PREVIEW_PACKAGE, "1.27.2.0", "")],
@@ -456,7 +458,7 @@ fn bol_sumas() {
     );
 }
 
-/// Un `bedrock-on-linux` falso que contesta como la 3.0.2 y anota sus argumentos.
+/// A fake `bedrock-on-linux` that answers like 3.0.2 and records its arguments.
 #[cfg(unix)]
 fn bol_falso(dir: &std::path::Path, name: &str) {
     let fixture = dir.join("versions.txt");
@@ -514,7 +516,7 @@ async fn bol_en_el_path_con_versiones_y_lanzamiento() {
         args(&l).1.as_deref(),
         Some("setup --mc release --version 1.26.70.3")
     );
-    // Nunca nada de inyección ni mods.
+    // Never anything about injection or mods.
     let log = std::fs::read_to_string(dir.path().join("args.log")).unwrap();
     assert!(
         !log.contains("inject") && !log.contains("betterrtx"),
@@ -549,7 +551,7 @@ async fn bol_como_flatpak() {
     };
     assert!(program.ends_with("flatpak"));
     assert_eq!(args, ["run", bol::FLATPAK_ID, "play"]);
-    // Sus mundos van en ~/.var/app.
+    // Its worlds go in ~/.var/app.
     let w = dir.path().join(format!(
         "home/.var/app/{}/data/bedrock-on-linux/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock",
         bol::FLATPAK_ID
@@ -559,7 +561,7 @@ async fn bol_como_flatpak() {
     assert_eq!(bol::worlds_dir(&h, Some(&d)), Some(w));
 }
 
-/// Release de GitHub servida por wiremock, con `appimage` como AppImage.
+/// GitHub release served by wiremock, with `appimage` as the AppImage.
 #[cfg(target_os = "linux")]
 async fn release_falsa(appimage: &[u8], sums_ok: bool) -> wiremock::MockServer {
     use sha2::Digest;
@@ -597,13 +599,14 @@ async fn release_falsa(appimage: &[u8], sums_ok: bool) -> wiremock::MockServer {
     server
 }
 
-/// Instala un AppImage falso con la suma buena, y lo lanza: `play` como proceso propio.
-/// Solo en Linux: en macOS BedrockOnLinux no se instala (`invalid_input`).
+/// Installs a fake AppImage with the good checksum, and launches it: `play` as its own
+/// process.
+/// Linux only: on macOS BedrockOnLinux is not installed (`invalid_input`).
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn bol_se_instala_comprobado_y_se_lanza() {
     let dir = tempfile::tempdir().unwrap();
-    // Sin un BedrockOnLinux real en la máquina de pruebas (lo encontraría antes).
+    // Without a real BedrockOnLinux on the test machine (it would find it first).
     if host::Host::current(dir.path().into())
         .which(bol::EXE)
         .is_some()
@@ -617,7 +620,7 @@ async fn bol_se_instala_comprobado_y_se_lanza() {
         log.display()
     );
 
-    // Suma alterada: no se instala nada.
+    // Tampered checksum: nothing is installed.
     let mala = release_falsa(script.as_bytes(), false).await;
     let err = core
         .install_bedrock_engine_from(
@@ -660,7 +663,8 @@ async fn bol_se_instala_comprobado_y_se_lanza() {
     let texto = std::fs::read_to_string(&log).unwrap();
     assert!(texto.lines().any(|l| l == "play"), "{texto}");
 
-    // Con una build: `--print` no ejecuta `setup` (puede bajar el juego); lanzar sí, antes de `play`.
+    // With a build: `--print` does not run `setup` (it may download the game); launching does,
+    // before `play`.
     let b = core
         .create_bedrock_instance("Build", EngineId::BedrockOnLinux, Some("1.26.70.3"))
         .await
@@ -725,7 +729,7 @@ fn blockintosh_firma_ed25519() {
     let firma = b64.encode(clave.sign(zip));
     let publica = b64.encode(clave.public_key().as_ref());
     blockintosh::verify(zip, &firma, &publica).unwrap();
-    // Alterado, con otra clave o con basura: firma no válida.
+    // Tampered, with another key or with garbage: invalid signature.
     let mut alterado = zip.to_vec();
     alterado[5] ^= 1;
     let malas = [
@@ -736,11 +740,12 @@ fn blockintosh_firma_ed25519() {
     for r in malas {
         assert_eq!(r.unwrap_err().kind(), "signature_invalid");
     }
-    // La clave publicada se lee bien.
+    // The published key reads fine.
     assert_eq!(b64.decode(blockintosh::PUBLIC_KEY).unwrap().len(), 32);
 }
 
-/// El zip real de una release con la firma de su appcast (lo baja quien lo corra):
+/// The real zip of a release with the signature from its appcast (whoever runs it downloads
+/// it):
 /// `BLOCKINTOSH_ZIP=… BLOCKINTOSH_SIG=… cargo test -p lcore blockintosh_firma_real -- --ignored`.
 #[test]
 #[ignore]
@@ -763,7 +768,7 @@ async fn blockintosh_detecta_la_app_y_su_version() {
     let app = dir.path().join("Applications").join(blockintosh::APP);
     std::fs::create_dir_all(app.join("Contents")).unwrap();
     std::fs::write(app.join("Contents/Info.plist"), "<plist/>").unwrap();
-    // Sin `plutil`, se ve sin versión.
+    // Without `plutil`, it shows up without a version.
     let d = blockintosh::detect(&h).await.unwrap();
     assert_eq!(
         (d.path.clone(), d.version.clone(), d.via),
@@ -776,7 +781,7 @@ async fn blockintosh_detecta_la_app_y_su_version() {
     );
     let d = blockintosh::detect(&h).await.unwrap();
     assert_eq!(d.version.as_deref(), Some("0.7.1"));
-    // También fuera de /Applications, por Spotlight.
+    // Also outside /Applications, through Spotlight.
     std::fs::remove_dir_all(&app).unwrap();
     let otra = dir.path().join("Descargas").join(blockintosh::APP);
     std::fs::create_dir_all(otra.join("Contents")).unwrap();
@@ -826,7 +831,7 @@ async fn mcpelauncher_flatpak_path_o_appimage() {
         Launch::Handoff(Handoff::Program(appimage, vec![]))
     );
 
-    // La UI en el PATH gana al AppImage.
+    // The UI in the PATH wins over the AppImage.
     fake(dir.path(), mcpelauncher::EXE, "exit 0");
     let d = mcpelauncher::detect(&h).await.unwrap();
     assert_eq!(d.via, Via::Path);
@@ -836,7 +841,7 @@ async fn mcpelauncher_flatpak_path_o_appimage() {
             .join("home/.local/share/mcpelauncher/games/com.mojang/minecraftWorlds")
     );
 
-    // Y el Flatpak, con versión, gana a todo.
+    // And the Flatpak, with a version, wins over everything.
     fake(
         dir.path(),
         "flatpak",
@@ -867,7 +872,7 @@ async fn mcpelauncher_flatpak_path_o_appimage() {
     ));
 }
 
-/// Abrir es lanzar la app y no esperarla: el programa recibe sus argumentos.
+/// Opening is launching the app and not waiting for it: the program receives its arguments.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn mcpelauncher_se_abre_sin_esperar() {
@@ -909,7 +914,8 @@ async fn mcpelauncher_en_mac_es_la_app_swift() {
         (d.path.clone(), d.version.as_deref()),
         (app.clone(), Some("0.2.0"))
     );
-    // Numera aparte de mcpelauncher 1.8.8: sin aviso de versión, pero sí el de Android.
+    // It numbers separately from mcpelauncher 1.8.8: no version warning, but the Android one
+    // yes.
     assert!(m.version_warning.is_none() && m.warning.is_some());
     assert!(matches!(&m.install, InstallHint::Page { url } if url.contains("mcpelauncher-swift")));
     assert_eq!(
@@ -927,7 +933,7 @@ fn motor_por_defecto_de_cada_sistema() {
     assert_eq!(default_engine(Os::Other), None);
 }
 
-/// PowerShell puede empezar su salida con un BOM UTF-8: no debe tapar el primer paquete.
+/// PowerShell may start its output with a UTF-8 BOM: it must not cover up the first package.
 #[test]
 fn store_ignora_el_bom_de_powershell() {
     let dir = tempfile::tempdir().unwrap();
@@ -939,8 +945,8 @@ fn store_ignora_el_bom_de_powershell() {
     assert!(windows_store::parse(&out).release.is_installed());
 }
 
-/// Un paquete de la Store registrado sin sus archivos da un aviso con tipo
-/// (la UI lo traduce); los dos rotos, uno solo que los nombra a ambos.
+/// A Store package registered without its files gives a warning with a type (the UI
+/// translates it); with both broken, a single one that names both.
 #[test]
 fn store_roto_avisa_con_tipo() {
     let dir = tempfile::tempdir().unwrap();

@@ -1,13 +1,12 @@
-//! Ida y vuelta de un backup: crearlo y restaurarlo entero sobre el mismo
-//! `game/` deja el árbol como estaba, también lo que el backup nunca guarda
-//! (`logs/`, `crash-reports/`, `*.tmp` a cualquier profundidad, nombres no
-//! UTF-8 y los enlaces que omite).
+//! Round trip of a backup: creating it and restoring it entirely over the same `game/`
+//! leaves the tree as it was, including what the backup never stores (`logs/`,
+//! `crash-reports/`, `*.tmp` at any depth, non-UTF-8 names and the links it omits).
 //!
-//! Enlaces internos: un enlace a un archivo de dentro de `game/` se guarda
-//! como copia y vuelve como archivo normal con el mismo contenido; eso queda
-//! fuera de la igualdad (se comprueba aparte), igual que un enlace a una
-//! carpeta de fuera, que vuelve como carpeta copiada. Un enlace a una carpeta de
-//! dentro no se guarda y vuelve tal cual, como el resto de lo omitido.
+//! Internal links: a link to a file inside `game/` is stored as a copy and comes back as
+//! a normal file with the same content; that stays out of the equality (it is checked
+//! separately), like a link to a folder outside, which comes back as a copied folder. A
+//! link to a folder inside is not stored and comes back as it was, like the rest of what
+//! is omitted.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -31,7 +30,7 @@ fn config(cases: u32) -> Config {
     }
 }
 
-/// Bases de nombre: Unicode, y distintas aunque se ignoren mayúsculas.
+/// Name bases: Unicode, and distinct even when case is ignored.
 const BASES: [&str; 6] = ["mundo", "Ñandú", "日本語", "café", "😀", "config"];
 
 #[derive(Debug, Clone)]
@@ -50,7 +49,7 @@ fn hijos() -> impl Strategy<Value = Vec<(usize, bool, Nodo)>> {
     prop::collection::vec((0..BASES.len(), prop::bool::weighted(0.25), nodo), 0..6)
 }
 
-/// Crea el árbol y apunta sus carpetas y archivos.
+/// Creates the tree and records its folders and files.
 fn crear(
     dir: &Path,
     hijos: &[(usize, bool, Nodo)],
@@ -81,7 +80,7 @@ enum Tipo {
     Enlace(PathBuf),
 }
 
-/// Todo `game/` sin seguir enlaces, con rutas relativas.
+/// All of `game/` without following links, with relative paths.
 fn foto(game: &Path) -> BTreeMap<PathBuf, Tipo> {
     fn go(base: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, Tipo>) {
         for e in fs::read_dir(dir).unwrap() {
@@ -103,24 +102,24 @@ fn foto(game: &Path) -> BTreeMap<PathBuf, Tipo> {
     out
 }
 
-/// Lo que solo se puede crear en Unix, cada cosa en una carpeta al azar del árbol.
+/// What can only be created on Unix, each thing in a random folder of the tree.
 #[derive(Debug, Clone)]
 struct Extras {
-    /// Carpeta con nombre no UTF-8 (y un archivo dentro).
+    /// Folder with a non-UTF-8 name (and a file inside).
     no_utf8: Option<Index>,
     /// Enlace a un archivo de fuera de `game/`.
     enlace_fuera: Option<Index>,
-    /// Enlace a una carpeta de dentro (no se guarda).
+    /// Link to a folder inside (it is not stored).
     enlace_carpeta: Option<(Index, Index)>,
-    /// Enlace a un archivo de dentro (vuelve como copia).
+    /// Link to a file inside (it comes back as a copy).
     enlace_archivo: Option<(Index, Index)>,
     /// Enlace roto.
     enlace_roto: Option<Index>,
-    /// Enlace a una carpeta de fuera con un `*.tmp` (vuelve como copia sin él).
+    /// Link to a folder outside with a `*.tmp` (it comes back as a copy without it).
     carpeta_fuera: Option<Index>,
 }
 
-/// Enlaces que vuelven como copia: (enlace, destino).
+/// Links that come back as a copy: (link, target).
 #[derive(Default)]
 struct Copias {
     archivo: Option<(PathBuf, PathBuf)>,
@@ -157,7 +156,7 @@ fn extras() -> impl Strategy<Value = Extras> {
         )
 }
 
-/// Crea los extras y devuelve los enlaces que vuelven como copia.
+/// Creates the extras and returns the links that come back as a copy.
 #[cfg(unix)]
 fn crear_extras(
     tmp: &Path,
@@ -174,7 +173,7 @@ fn crear_extras(
     sitios.extend(carpetas.iter().cloned());
     if let Some(i) = &x.no_utf8 {
         let raro = i.get(&sitios).join(OsStr::from_bytes(b"raro-\xff"));
-        // macOS no admite nombres no UTF-8: entonces no se prueba.
+        // macOS does not support non-UTF-8 names: then it is not tested.
         if fs::create_dir(&raro).is_ok() {
             fs::write(raro.join("dentro.txt"), "dentro").unwrap();
         }
@@ -268,8 +267,8 @@ proptest! {
             let report = core.restore_backup(&id, &backup.id, RestoreMode::Full).await.unwrap();
 
             let mut despues = foto(&game);
-            // Los enlaces que se guardan como copia vuelven como archivo o
-            // carpeta normal (o como enlace, si estaban dentro de algo omitido).
+            // The links that are stored as a copy come back as a normal file or folder (or as a
+            // link, if they were inside something omitted).
             if let Some((enlace, destino)) = &copias.archivo {
                 let rel = enlace.strip_prefix(&game).unwrap().to_path_buf();
                 let contenido = Tipo::Archivo(fs::read(destino).unwrap());
@@ -278,7 +277,7 @@ proptest! {
                 }
             }
             if let Some((enlace, destino)) = &copias.carpeta {
-                // La carpeta de fuera no se toca.
+                // The folder outside is not touched.
                 prop_assert_eq!(Some(foto(destino)), fuera_antes);
                 let rel = enlace.strip_prefix(&game).unwrap().to_path_buf();
                 if despues.get(&rel) == Some(&Tipo::Carpeta) {
@@ -302,8 +301,8 @@ proptest! {
     }
 }
 
-/// Si lo omitido no puede volver a su sitio (el backup trae un archivo donde
-/// había una carpeta), la copia previa de `game/` no se borra y se avisa.
+/// If what was omitted cannot go back to its place (the backup brings a file where there
+/// was a folder), the previous copy of `game/` is not deleted and a warning is given.
 #[tokio::test]
 async fn restaurar_completo_conserva_la_copia_previa_si_lo_omitido_no_cabe() {
     let tmp = tempfile::tempdir().unwrap();
@@ -338,7 +337,7 @@ async fn restaurar_completo_conserva_la_copia_previa_si_lo_omitido_no_cabe() {
     );
 }
 
-/// `game.old-*` y `game.new-*` que quedan en la carpeta de la instancia.
+/// `game.old-*` and `game.new-*` that remain in the instance folder.
 fn restos(core: &Core, id: &str) -> Vec<PathBuf> {
     fs::read_dir(core.instance_dir(id).unwrap())
         .unwrap()
@@ -350,8 +349,8 @@ fn restos(core: &Core, id: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Añade al zip del backup entradas de `game/` (como un zip heredado de
-/// Roxy, que sí guarda `logs/` y `*.tmp`).
+/// Adds to the backup zip entries of `game/` (like a legacy Roxy zip, which does store
+/// `logs/` and `*.tmp`).
 fn retocar_zip(core: &Core, id: &str, backup: &str, entradas: &[(&str, &str)]) {
     use std::io::Write;
     let ruta = core
@@ -373,8 +372,8 @@ fn retocar_zip(core: &Core, id: &str, backup: &str, entradas: &[(&str, &str)]) {
     zip.finish().unwrap();
 }
 
-/// Si el backup trae una carpeta omitida que también hay ahora (`logs/`),
-/// vuelve lo de dentro que el backup no trae y no queda copia previa.
+/// If the backup brings an omitted folder that also exists now (`logs/`), what is inside
+/// that the backup does not bring comes back and no previous copy remains.
 #[tokio::test]
 async fn restaurar_completo_junta_las_carpetas_omitidas_con_las_del_backup() {
     let tmp = tempfile::tempdir().unwrap();
@@ -409,8 +408,8 @@ async fn restaurar_completo_junta_las_carpetas_omitidas_con_las_del_backup() {
     assert!(restos(&core, &id).is_empty(), "{:?}", report.notes);
 }
 
-/// Si el backup trae un archivo que también estaba entre lo omitido, gana el
-/// del backup; el anterior se queda en la copia previa y se avisa.
+/// If the backup brings a file that was also among what was omitted, the backup's wins;
+/// the earlier one stays in the previous copy and a warning is given.
 #[tokio::test]
 async fn restaurar_completo_si_chocan_gana_lo_restaurado_y_se_conserva_lo_previo() {
     let tmp = tempfile::tempdir().unwrap();
@@ -452,8 +451,8 @@ async fn restaurar_completo_si_chocan_gana_lo_restaurado_y_se_conserva_lo_previo
     );
 }
 
-/// Si no se puede ver qué deja fuera el backup (una carpeta sin permiso de
-/// lectura), la restauración falla sin tocar `game/` ni dejar restos.
+/// If it cannot be seen what the backup leaves out (a folder without read permission),
+/// the restore fails without touching `game/` or leaving leftovers.
 #[cfg(unix)]
 #[tokio::test]
 async fn restaurar_completo_falla_antes_de_tocar_game_si_no_puede_recorrerlo() {
@@ -473,7 +472,7 @@ async fn restaurar_completo_falla_antes_de_tocar_game_si_no_puede_recorrerlo() {
     let cerrada = game.join("cerrada");
     fs::set_permissions(&cerrada, fs::Permissions::from_mode(0o000)).unwrap();
     if fs::read_dir(&cerrada).is_ok() {
-        // Como root los permisos no frenan: no se puede probar.
+        // As root permissions do not stop it: it cannot be tested.
         fs::set_permissions(&cerrada, fs::Permissions::from_mode(0o755)).unwrap();
         return;
     }

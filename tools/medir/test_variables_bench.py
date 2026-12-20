@@ -26,7 +26,7 @@ def nombra(texto: str, variable: str) -> bool:
 
 class VariablesDocumentadas(unittest.TestCase):
     def test_se_encuentran_las_variables_conocidas(self):
-        # Si el driver cambia la forma de leerlas, que esta prueba no pase vacía.
+        # If the driver changes how it reads them, this test must not pass vacuously.
         self.assertTrue({"SHARD_BENCH", "SHARD_BENCH_INSTANCIA", "SHARD_BENCH_ICONOS", "SHARD_BENCH_RED", "SHARD_BENCH_MAX"} <= leidas())
 
     def test_cada_variable_leida_esta_en_el_readme(self):

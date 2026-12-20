@@ -1,25 +1,25 @@
-//! ARB (los `.arb` de `ui/i18n`, el formato de Flutter) → catálogos gettext `.po`
-//! que Slint empaqueta con `@tr`. Lo usa `build.rs` (con `#[path]`) y los
-//! tests; no depende de nada de la app.
+//! ARB (the `.arb` files in `ui/i18n`, Flutter's format) → gettext `.po` catalogs that
+//! Slint bundles with `@tr`. Used by `build.rs` (with `#[path]`) and the tests; it
+//! does not depend on anything in the app.
 //!
-//! Convención: el `msgid` es la clave del ARB (`@tr("instancesTitle")`).
-//! - `{nombre}` pasa a `{0}`, `{1}`… en el orden en que aparece por primera
-//!   vez en la plantilla (`app_es.arb`, igual que `l10n.yaml`). En Slint los
-//!   argumentos van en ese orden: `@tr("createDone", name)`.
-//! - `{n, plural, =1{…} one{…} other{…}}` pasa a entrada plural; la variable
-//!   del plural es `{n}`: `@tr("instancesCount" | "instancesCount" % total)`.
-//! - `=0{…}` no existe en gettext: sale como otra clave, `<clave>.zero`.
+//! Convention: the `msgid` is the ARB key (`@tr("instancesTitle")`).
+//! - `{nombre}` becomes `{0}`, `{1}`... in the order in which it first appears in the
+//!   template (`app_es.arb`, same as `l10n.yaml`). In Slint the arguments go in that
+//!   order: `@tr("createDone", name)`.
+//! - `{n, plural, =1{…} one{…} other{…}}` becomes a plural entry; the plural variable
+//!   is `{n}`: `@tr("instancesCount" | "instancesCount" % total)`.
+//! - `=0{…}` does not exist in gettext: it comes out as another key, `<key>.zero`.
 
 use serde_json::Value;
 
-/// Un mensaje ya convertido a la sintaxis de `@tr`.
+/// A message already converted to the `@tr` syntax.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Msg {
     Simple(String),
     Plural { one: String, other: String },
 }
 
-/// `(clave, mensaje ICU)` en el orden del archivo, sin metadatos (`@…`).
+/// `(key, ICU message)` in file order, without metadata (`@…`).
 pub fn parse_arb(json: &str) -> Result<Vec<(String, String)>, String> {
     let v: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     let obj = v.as_object().ok_or("el ARB no es un objeto")?;
@@ -39,7 +39,7 @@ enum Part<'a> {
     Plural(&'a str, Vec<(&'a str, &'a str)>),
 }
 
-/// Índice de la `}` que cierra la `{` de `s[open]`.
+/// Index of the `}` that closes the `{` at `s[open]`.
 pub(crate) fn matching(s: &str, open: usize) -> Result<usize, String> {
     let mut depth = 0;
     for (i, ch) in s[open..].char_indices() {
@@ -95,9 +95,8 @@ fn plural_cases(s: &str) -> Result<Vec<(&str, &str)>, String> {
     Ok(out)
 }
 
-/// Nombres de los argumentos (sin la variable del plural) en orden de
-/// aparición. Se saca de la plantilla para que todos los idiomas compartan
-/// el mismo orden de argumentos.
+/// Names of the arguments (without the plural variable) in order of appearance. It is
+/// taken from the template so that all languages share the same argument order.
 pub fn arg_order(msg: &str) -> Result<Vec<String>, String> {
     fn walk(msg: &str, plural_var: Option<&str>, out: &mut Vec<String>) -> Result<(), String> {
         for p in parts(msg)? {
@@ -122,7 +121,7 @@ pub fn arg_order(msg: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// Sustituye `{arg}` por `{i}` (o `{n}` si es la variable del plural).
+/// Replaces `{arg}` with `{i}` (or `{n}` if it is the plural variable).
 fn render(msg: &str, order: &[String], plural_var: Option<&str>) -> Result<String, String> {
     let mut out = String::new();
     for p in parts(msg)? {
@@ -142,8 +141,8 @@ fn render(msg: &str, order: &[String], plural_var: Option<&str>) -> Result<Strin
     Ok(out)
 }
 
-/// Convierte un mensaje. Devuelve `(sufijo de clave, mensaje)`: `""` para
-/// la clave y `".zero"` para el caso `=0`.
+/// Converts a message. Returns `(key suffix, message)`: `""` for the key and
+/// `".zero"` for the `=0` case.
 pub fn convert(msg: &str, order: &[String]) -> Result<Vec<(&'static str, Msg)>, String> {
     let ps = parts(msg)?;
     let Some(pi) = ps.iter().position(|p| matches!(p, Part::Plural(..))) else {
@@ -152,7 +151,7 @@ pub fn convert(msg: &str, order: &[String]) -> Result<Vec<(&'static str, Msg)>, 
     let Part::Plural(var, cases) = &ps[pi] else {
         unreachable!()
     };
-    // El texto de fuera del plural (prefijo y sufijo) se copia en cada forma.
+    // The text outside the plural (prefix and suffix) is copied into each form.
     let piece = |range: std::ops::Range<usize>| -> String {
         ps[range]
             .iter()
@@ -180,9 +179,9 @@ pub fn convert(msg: &str, order: &[String]) -> Result<Vec<(&'static str, Msg)>, 
     Ok(out)
 }
 
-/// Forma de un mensaje, para comparar idiomas en los tests: argumentos de
-/// primer nivel y, por cada plural, su variable y sus casos (selector →
-/// argumentos del caso, sin la variable).
+/// Shape of a message, to compare languages in the tests: top-level arguments and, for
+/// each plural, its variable and its cases (selector → arguments of the case, without
+/// the variable).
 #[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Firma {
@@ -232,7 +231,7 @@ fn quote(s: &str) -> String {
     out
 }
 
-/// Catálogo `.po` de un idioma. `template` fija el orden de argumentos.
+/// `.po` catalog of a language. `template` fixes the argument order.
 pub fn to_po(lang_arb: &str, template_arb: &str) -> Result<String, String> {
     let template = parse_arb(template_arb)?;
     let msgs = parse_arb(lang_arb)?;
@@ -316,7 +315,7 @@ mod tests {
 
     #[test]
     fn orden_de_argumentos_de_la_plantilla() {
-        // En inglés el orden cambia, pero los índices salen de la plantilla.
+        // In English the order changes, but the indices come from the template.
         let es = r#"{"k": "{count, plural, other{{count} omitidas}} al instalar {name}"}"#;
         let en = r#"{"k": "{name} installed, but {count, plural, =1{1 was} other{{count} were}} skipped"}"#;
         let po = to_po(en, es).unwrap();
@@ -338,7 +337,7 @@ mod tests {
             let po = to_po(lang, es).unwrap();
             assert!(po.contains("msgid \"instancesTitle\""));
         }
-        // Que las claves, argumentos y plurales coincidan lo miran los tests
-        // de `i18n`, con archivo y línea.
+        // Whether keys, arguments and plurals match is checked by the `i18n` tests, with file
+        // and line.
     }
 }

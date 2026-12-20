@@ -1,8 +1,8 @@
-//! Registro de la última partida de cada instancia (`instances/<id>/.last_launch.json`).
+//! Record of the last game of each instance (`instances/<id>/.last_launch.json`).
 //!
-//! Sirve para dos cosas: sumar el tiempo de juego de partidas que terminaron sin
-//! que el núcleo lo viera (launcher cerrado durante la partida o `--detach`) y
-//! que Doctor mire solo los crash reports de la última partida.
+//! It serves two purposes: adding up the play time of games that ended without the
+//! core seeing it (launcher closed during the game or `--detach`) and letting Doctor
+//! look only at the crash reports of the last game.
 
 use std::path::{Path, PathBuf};
 
@@ -22,17 +22,17 @@ pub struct LaunchRecord {
     pub running: bool,
     #[serde(default)]
     pub ended_at: Option<i64>,
-    /// La cerró Shard (`stop_instance` desde otro proceso): el vigilante que la lanzó no
-    /// avisa de la señal como un fallo.
+    /// It was closed by Shard (`stop_instance` from another process): the watcher that
+    /// launched it does not report the signal as a failure.
     #[serde(default)]
     pub stop_requested: bool,
 }
 
-/// Lo que hizo `stop_instance`.
+/// What `stop_instance` did.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StoppedGame {
     pub instance_id: String,
-    /// `false`: no había partida en marcha que Shard pudiera ver (no se hizo nada).
+    /// `false`: there was no running game that Shard could see (nothing was done).
     pub stopped: bool,
     pub pid: Option<u32>,
 }
@@ -50,15 +50,15 @@ impl Core {
         write_json(&self.instance_dir(instance_id)?.join(RECORD_FILE), record).await
     }
 
-    /// Cierra la partida que vigilaba este proceso y suma su tiempo, una sola vez.
+    /// Closes the game that this process was watching and adds its time, only once.
     ///
-    /// `started_at` y `pid` identifican la partida (son los de su registro) y
-    /// `seconds` es lo que midió el vigilante. Mientras se vaciaban los logs otro
-    /// proceso pudo verla muerta (`reconcile_sessions`): la cerró y sumó su
-    /// estimación. Si el registro sigue siendo el de esta partida solo se suma lo
-    /// que falte para llegar a lo medido (con un log ausente la estimación es 0 s).
-    /// Si ese proceso ya relanzó la instancia, el registro es de la partida nueva
-    /// y no hay con qué comparar: se da por sumada la estimación.
+    /// `started_at` and `pid` identify the game (they are those of its record) and
+    /// `seconds` is what the watcher measured. While the logs were being flushed, another
+    /// process may have seen it dead (`reconcile_sessions`): it closed it and added its
+    /// estimate. If the record is still this game's, only what is missing to reach the
+    /// measured value is added (with a missing log the estimate is 0 s). If that process
+    /// already relaunched the instance, the record is the new game's and there is nothing
+    /// to compare with: the estimate is taken as added.
     pub(crate) async fn end_watched_session(
         &self,
         instance_id: &str,
@@ -66,8 +66,8 @@ impl Core {
         started_at: i64,
         seconds: u64,
     ) {
-        // Con el candado tomado `reconcile` aún la ve en memoria (se saca después)
-        // o ya encuentra el registro cerrado.
+        // With the lock held, `reconcile` still sees it in memory (it is removed afterwards)
+        // or already finds the record closed.
         let _cierre = self.inner.sessions_lock.lock().await;
         let por_sumar = match self
             .close_launch_record(instance_id, pid, started_at, seconds)
@@ -87,8 +87,8 @@ impl Core {
         }
     }
 
-    /// Marca la partida como terminada y devuelve los segundos que quedan por
-    /// sumar (`None`: ya está todo sumado).
+    /// Marks the game as finished and returns the seconds left to add (`None`: everything
+    /// is already added).
     async fn close_launch_record(
         &self,
         instance_id: &str,
@@ -100,9 +100,8 @@ impl Core {
             return Ok(Some(seconds));
         };
         if record.pid != pid || record.started_at != started_at {
-            // El registro de esta partida no llegó a escribirse (hay uno anterior)
-            // o ya lo reemplazó otro lanzamiento, que solo puede ocurrir tras
-            // reconciliar esta.
+            // The record of this game never got written (there is an earlier one) or another
+            // launch already replaced it, which can only happen after reconciling this one.
             return Ok((record.started_at < started_at).then_some(seconds));
         }
         let Some(ended_at) = record.ended_at.filter(|_| !record.running) else {
@@ -113,18 +112,18 @@ impl Core {
             }
             return Ok(Some(seconds));
         };
-        // Cerrada por otro proceso, que ya sumó hasta `ended_at`.
+        // Closed by another process, which already added up to `ended_at`.
         let sumado = ended_at.saturating_sub(started_at).max(0) as u64;
         Ok(Some(seconds.saturating_sub(sumado)).filter(|s| *s > 0))
     }
 
-    /// Cierra la partida en marcha de la instancia, la haya lanzado este proceso o
-    /// otro (`launch --detach`, otra CLI, la app), como `stop_game`: el grupo de
-    /// procesos entero y marcada como pedida por Shard, para que su vigilante no la
-    /// avise como un fallo. Solo cierra un proceso que es el juego de esa instancia
-    /// (lleva su `game_dir`; el pid pudo reutilizarse). Sin partida que ver (o
-    /// Bedrock abierto por la Store, que no deja pid) devuelve `stopped: false`. Si a
-    /// los 5 s sigue viva (la señal no llegó), quita la marca y falla con
+    /// Closes the running game of the instance, whether this process or another launched
+    /// it (`launch --detach`, another CLI, the app), like `stop_game`: the whole process
+    /// group and marked as requested by Shard, so its watcher does not report it as a
+    /// failure. It only closes a process that is the game of that instance (it carries
+    /// its `game_dir`; the pid may have been reused). Without a game to see (or Bedrock
+    /// opened by the Store, which leaves no pid) it returns `stopped: false`. If after 5 s
+    /// it is still alive (the signal did not arrive), it removes the mark and fails with
     /// `instance_running`.
     pub async fn stop_instance(&self, instance_id: &str) -> Result<StoppedGame> {
         let id = self.get_instance(instance_id).await?.id;
@@ -161,9 +160,9 @@ impl Core {
         let Some((record, pid)) = viva else {
             return Ok(nada());
         };
-        // Antes de la señal, como `stop_game`: el vigilante mira la marca al saber
-        // cómo murió. Si entretanto terminó (su registro ya está cerrado), no hay nada
-        // que cerrar.
+        // Before the signal, like `stop_game`: the watcher looks at the mark when it learns
+        // how it died. If it finished in the meantime (its record is already closed), there
+        // is nothing to close.
         if !self
             .mark_stop_requested(&id, pid, record.started_at, true)
             .await?
@@ -171,8 +170,8 @@ impl Core {
             return Ok(nada());
         }
         crate::launch::kill_group(pid);
-        // SIGKILL no se puede ignorar: muere casi al instante. Después se cierra su
-        // registro y se suma su tiempo, como haría el vigilante.
+        // SIGKILL cannot be ignored: it dies almost instantly. Afterwards its record is
+        // closed and its time added, as the watcher would do.
         let mut sigue = true;
         for _ in 0..50 {
             sigue = process_alive(pid, &game_dir, record.started_at);
@@ -182,8 +181,8 @@ impl Core {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
         if sigue {
-            // La señal no llegó (sin permiso, o taskkill denegado): sin la marca, un
-            // cierre real de esa partida se avisará como un fallo.
+            // The signal did not arrive (no permission, or taskkill denied): without the mark, a
+            // real close of that game will be reported as a failure.
             self.mark_stop_requested(&id, pid, record.started_at, false)
                 .await?;
             return Err(Error::InstanceRunning(id));
@@ -198,11 +197,11 @@ impl Core {
         })
     }
 
-    /// Pone o quita la marca de parada pedida en el registro de la partida abierta en
-    /// `started_at` con `pid`. Relee el registro justo antes de escribirlo y no lo toca si
-    /// ya no es esa partida abierta: así no reabre uno que el vigilante acaba de cerrar
-    /// (en otro proceso queda una ventana de una lectura y una escritura). `false` si no
-    /// lo tocó.
+    /// Sets or removes the requested-stop mark in the record of the game opened at
+    /// `started_at` with `pid`. It rereads the record right before writing and does not
+    /// touch it if it is no longer that open game: this way it does not reopen one that
+    /// the watcher just closed (in another process a window of one read and one write
+    /// remains). `false` if it did not touch it.
     async fn mark_stop_requested(
         &self,
         instance_id: &str,
@@ -221,8 +220,8 @@ impl Core {
         }
     }
 
-    /// `true` si `stop_instance` cerró desde otro proceso esta partida (la de `pid`
-    /// abierta en `started_at`).
+    /// `true` if `stop_instance` closed this game from another process (the one with
+    /// `pid` opened at `started_at`).
     pub(crate) async fn stop_requested(
         &self,
         instance_id: &str,
@@ -235,17 +234,17 @@ impl Core {
         )
     }
 
-    /// `true` si hay una partida de la instancia abierta: lanzada por este proceso
-    /// o, según `.last_launch.json`, por otro (`--detach`, otra CLI, la app).
+    /// `true` if there is an open game of the instance: launched by this process or,
+    /// according to `.last_launch.json`, by another (`--detach`, another CLI, the app).
     pub async fn is_instance_running(&self, instance_id: &str) -> bool {
         self.watched_here(instance_id).await || self.recorded_running(instance_id).await
     }
 
-    /// Instancias con una partida viva que este proceso no vigila: las de otro
-    /// proceso o de una sesión anterior de la app. No llegan como eventos, así
-    /// que la UI las consulta cada pocos segundos: solo mira los nombres de las
-    /// carpetas y su `.last_launch.json`, sin leer ni parsear los `instance.json`
-    /// (y sin avisar de los que estén rotos).
+    /// Instances with a live game that this process does not watch: those of another
+    /// process or of an earlier app session. They do not arrive as events, so the UI
+    /// queries them every few seconds: it only looks at folder names and their
+    /// `.last_launch.json`, without reading or parsing the `instance.json` files (and
+    /// without warning about broken ones).
     pub async fn external_running_instances(&self) -> Result<Vec<String>> {
         let abiertas = self.registros_abiertos().await?;
         if abiertas.is_empty() {
@@ -271,10 +270,9 @@ impl Core {
         Ok(ids)
     }
 
-    /// Los registros abiertos (`running`) de todas las carpetas de `instances/`,
-    /// leídos en un solo salto al pool bloqueante: con cientos de instancias un
-    /// `await` de `tokio::fs` por archivo cuesta más que leerlo. Un registro
-    /// ausente o ilegible no cuenta como abierto.
+    /// The open records (`running`) of all the folders in `instances/`, read in a single
+    /// jump to the blocking pool: with hundreds of instances, one `tokio::fs` `await` per
+    /// file costs more than reading it. An absent or unreadable record does not count as open.
     async fn registros_abiertos(&self) -> Result<Vec<(String, LaunchRecord)>> {
         let dir = self.paths().instances_dir();
         let leidos = blocking(move || leer_registros_de(&dir)).await?;
@@ -284,7 +282,7 @@ impl Core {
             .collect())
     }
 
-    /// Ids de las instancias con una partida vigilada por este proceso.
+    /// Ids of the instances with a game watched by this process.
     async fn ids_vigilados(&self) -> std::collections::HashSet<String> {
         self.inner
             .games
@@ -295,8 +293,8 @@ impl Core {
             .collect()
     }
 
-    /// Los `.last_launch.json` de varias instancias, en el orden de `ids`, leídos
-    /// en un solo salto al pool bloqueante. Cada uno como lo daría `last_launch`.
+    /// The `.last_launch.json` of several instances, in the order of `ids`, read in a
+    /// single jump to the blocking pool. Each as `last_launch` would give it.
     pub(crate) async fn last_launch_all(
         &self,
         ids: &[String],
@@ -323,7 +321,7 @@ impl Core {
             .any(|g| g.instance_id == instance_id)
     }
 
-    /// `.last_launch.json` dice que sigue abierta y su proceso existe.
+    /// `.last_launch.json` says it is still open and its process exists.
     async fn recorded_running(&self, instance_id: &str) -> bool {
         let Ok(Some(record)) = self.last_launch(instance_id).await else {
             return false;
@@ -337,28 +335,27 @@ impl Core {
                 .is_some_and(|pid| process_alive(pid, &game_dir, record.started_at))
     }
 
-    /// Suma el tiempo de las partidas que quedaron abiertas en el registro y cuyo
-    /// proceso ya no existe. El final se estima con la última escritura del log
-    /// del juego. Devuelve cuántas se cerraron.
+    /// Adds the time of the games that were left open in the record and whose process no
+    /// longer exists. The end is estimated from the last write of the game log. Returns
+    /// how many were closed.
     pub async fn reconcile_sessions(&self) -> Result<usize> {
         self.reconcile(None).await
     }
 
-    /// Como `reconcile_sessions`, pero solo de las instancias dadas. Lo usa el
-    /// sondeo de la UI para no tocar una partida que acaba de morir: su CLI
-    /// vigilante la está cerrando (`end_watched_session`) y sumar a la vez
-    /// contaría el tiempo dos veces.
+    /// Like `reconcile_sessions`, but only for the given instances. The UI poll uses it
+    /// to avoid touching a game that just died: its CLI watcher is closing it
+    /// (`end_watched_session`) and adding at the same time would count the time twice.
     pub async fn reconcile_instances(&self, ids: &[String]) -> Result<usize> {
         self.reconcile(Some(ids)).await
     }
 
     async fn reconcile(&self, only: Option<&[String]>) -> Result<usize> {
-        // Entero bajo el candado: otra reconciliación o el vigilante que cierren
-        // la misma partida a la vez la sumarían dos veces. Cada registro se vuelve
-        // a leer ya con él tomado.
+        // Whole thing under the lock: another reconciliation or the watcher closing the same
+        // game at the same time would add it twice. Each record is reread with the lock
+        // already held.
         let _cierre = self.inner.sessions_lock.lock().await;
-        // Un solo salto al pool bloqueante para mirar todos los registros; solo los
-        // abiertos (pocos) pasan por el camino lento de abajo.
+        // A single jump to the blocking pool to look at all the records; only the open ones
+        // (few) go through the slow path below.
         let lectura = match only {
             None => {
                 let dir = self.paths().instances_dir();
@@ -377,16 +374,15 @@ impl Core {
             match leido {
                 Ok(Some(r)) if r.running => {}
                 Ok(_) => continue,
-                // Solo importa si es una instancia legible: las demás carpetas
-                // (sueltas, a medio importar, con el `instance.json` roto) no cuentan.
+                // It only matters if it is a readable instance: the other folders (stray, half
+                // imported, with a broken `instance.json`) do not count.
                 Err(e) if self.get_instance(&id).await.is_ok() => return Err(e),
                 Err(_) => continue,
             }
             if self.get_instance(&id).await.is_err() {
                 continue;
             }
-            // Puede haber cambiado desde la lectura de arriba (un lanzamiento no
-            // toma el candado).
+            // It may have changed since the read above (a launch does not take the lock).
             #[cfg(test)]
             tests::pausa_antes_de_releer(&self.instance_dir(&id)?).await;
             let Some(mut record) = self.last_launch(&id).await? else {
@@ -397,7 +393,7 @@ impl Core {
             }
             #[cfg(test)]
             tests::pausa(&self.instance_dir(&id)?).await;
-            // Las que vigila este proceso las cierra su tarea al terminar.
+            // Those that this process watches are closed by its task when it finishes.
             if self
                 .inner
                 .games
@@ -434,7 +430,7 @@ impl Core {
     }
 }
 
-/// `.last_launch.json` de una ruta, como `read_json` pero bloqueante.
+/// `.last_launch.json` of a path, like `read_json` but blocking.
 fn leer_registro(path: &Path) -> Result<Option<LaunchRecord>> {
     match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
@@ -445,8 +441,8 @@ fn leer_registro(path: &Path) -> Result<Option<LaunchRecord>> {
     }
 }
 
-/// El registro de cada carpeta de `instances/`, ordenado por nombre. Sin la
-/// carpeta, sin resultados; los nombres que no son texto se saltan.
+/// The record of each folder in `instances/`, sorted by name. Without the folder, no
+/// results; names that are not text are skipped.
 fn leer_registros_de(dir: &Path) -> Result<Vec<(String, Result<Option<LaunchRecord>>)>> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
@@ -470,42 +466,41 @@ async fn log_mtime(path: &Path) -> Option<i64> {
     mtime_secs(&tokio::fs::metadata(path).await.ok()?)
 }
 
-/// Lo que el sistema deja ver de un pid.
+/// What the system lets us see of a pid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Proceso {
     /// No existe o es un zombie.
     NoExiste,
-    /// Existe y se leen sus argumentos; `juego`: llevan el `game_dir` de la instancia.
+    /// It exists and its arguments are read; `juego`: they carry the `game_dir` of the instance.
     ConArgumentos { juego: bool },
-    /// Existe pero el sistema no da sus argumentos. Solo en macOS: los niega
-    /// (EIO de `KERN_PROCARGS2`) mientras el proceso arranca o hace fork, hasta
-    /// 58 ms tras abrirlo (#184). `inicio`: cuándo arrancó, en segundos Unix.
+    /// It exists but the system does not give its arguments. Only on macOS: it denies
+    /// them (EIO from `KERN_PROCARGS2`) while the process starts or forks, up to 58 ms
+    /// after opening it (#184). `inicio`: when it started, in Unix seconds.
     SinArgumentos { inicio: i64 },
 }
 
-/// `true` si el proceso es el juego de esa instancia que se abrió en
-/// `started_at` (el pid pudo reutilizarse).
+/// `true` if the process is the game of that instance that was opened at `started_at`
+/// (the pid may have been reused).
 fn process_alive(pid: u32, game_dir: &Path, started_at: i64) -> bool {
     match sondear(pid, game_dir) {
         Proceso::NoExiste => false,
         Proceso::ConArgumentos { juego } => juego,
-        // Sin argumentos que mirar se reconoce por la hora de arranque: el
-        // registro se escribe justo después de abrir el juego, y otro proceso que
-        // reutilice el pid arrancó después. Por abajo basta un margen holgado,
-        // que descarta un `inicio` desconocido (0): nada con ese pid pudo
-        // arrancar antes que el juego y seguir vivo.
+        // Without arguments to look at, it is recognized by its start time: the record is
+        // written right after opening the game, and another process reusing the pid started
+        // later. From below a wide margin is enough, which discards an unknown `inicio` (0):
+        // nothing with that pid could have started before the game and still be alive.
         Proceso::SinArgumentos { inicio } => {
             (started_at - MARGEN_ARRANQUE..=started_at).contains(&inicio)
         }
     }
 }
 
-/// Segundos que pueden pasar entre abrir el juego y fechar su registro.
+/// Seconds that may pass between opening the game and stamping its record.
 const MARGEN_ARRANQUE: i64 = 60;
 
 #[cfg(test)]
 thread_local! {
-    /// Procesos que ven los tests en lugar de los del sistema (`None`: los reales).
+    /// Processes that the tests see instead of the system's (`None`: the real ones).
     static SIMULADOS: std::cell::RefCell<Option<std::collections::HashMap<u32, Proceso>>> =
         const { std::cell::RefCell::new(None) };
 }
@@ -529,8 +524,8 @@ fn sondear(pid: u32, game_dir: &Path) -> Proceso {
     if process.status() == ProcessStatus::Zombie {
         return Proceso::NoExiste;
     }
-    // En Linux y Windows una línea vacía es la de un zombie, un hilo del
-    // kernel o un proceso de otro usuario: nunca el juego.
+    // On Linux and Windows an empty line is that of a zombie, a kernel thread or a
+    // process of another user: never the game.
     if cfg!(target_os = "macos") && process.cmd().is_empty() {
         return Proceso::SinArgumentos {
             inicio: process.start_time() as i64,
@@ -563,8 +558,8 @@ mod tests {
         .id
     }
 
-    /// Pid que ningún sistema asigna en la práctica (Linux no pasa de 2^22 y Windows
-    /// usa múltiplos de 4 pequeños). No vale `u32::MAX`: sysinfo lo convierte en -1.
+    /// Pid that no system assigns in practice (Linux does not go past 2^22 and Windows
+    /// uses small multiples of 4). `u32::MAX` does not work: sysinfo turns it into -1.
     const NO_EXISTE: u32 = i32::MAX as u32 - 3;
 
     fn abierta(started_at: i64, pid: Option<u32>) -> LaunchRecord {
@@ -577,8 +572,8 @@ mod tests {
         }
     }
 
-    /// Proceso vivo que hace de juego de la instancia: lleva su `game_dir` en la
-    /// línea de comandos. Se mata al soltarlo, aunque falle una aserción.
+    /// Live process acting as the game of the instance: it carries its `game_dir` in the
+    /// command line. It is killed when dropped, even if an assertion fails.
     #[cfg(unix)]
     struct Hijo(std::process::Child);
 
@@ -594,12 +589,12 @@ mod tests {
     fn juego_vivo(game_dir: &Path) -> Hijo {
         use std::io::{BufRead, BufReader};
         use std::process::Stdio;
-        // Dice «listo» y se queda leyendo su entrada: sin hijos ni exec pendientes.
-        // En macOS, mientras un proceso arranca o hace fork, el kernel puede negar
-        // sus argumentos (EIO) y `process_alive` lo da por muerto; un `sleep` en
-        // primer plano lo provocaba a ratos, incluso tras haberlo visto vivo.
+        // It says "ready" and keeps reading its input: no children or pending exec. On macOS,
+        // while a process starts or forks, the kernel may deny its arguments (EIO) and
+        // `process_alive` considers it dead; a foreground `sleep` triggered this at times,
+        // even after having seen it alive.
         use std::os::unix::process::CommandExt;
-        // En su propio grupo, como el juego de verdad (`stop_instance` cierra el grupo).
+        // In its own group, like the real game (`stop_instance` closes the group).
         let mut child = std::process::Command::new("sh")
             .args(["-c", "echo listo; read _"])
             .arg(game_dir)
@@ -627,7 +622,7 @@ mod tests {
         hijo
     }
 
-    /// Escribe `logs/latest.log` con la fecha de modificación indicada.
+    /// Writes `logs/latest.log` with the given modification date.
     fn log_con_mtime(core: &Core, id: &str, secs: i64) {
         let logs = core.instance_game_dir(id).unwrap().join("logs");
         std::fs::create_dir_all(&logs).unwrap();
@@ -636,9 +631,9 @@ mod tests {
         file.set_modified(t).unwrap();
     }
 
-    /// `stop_instance` cierra la partida de otro proceso (aquí, un proceso que hace de
-    /// juego y que este núcleo no vigila): la marca como pedida por Shard y cierra su
-    /// registro. Sin partida en marcha no hace nada.
+    /// `stop_instance` closes the game of another process (here, a process acting as the
+    /// game that this core does not watch): it marks it as requested by Shard and closes
+    /// its record. Without a running game it does nothing.
     #[cfg(unix)]
     #[tokio::test]
     async fn stop_instance_cierra_la_partida_de_otro_proceso() {
@@ -674,8 +669,8 @@ mod tests {
         assert_eq!(otra.pid, None);
     }
 
-    /// Un registro abierto cuyo pid es otro proceso (no el juego) no se cierra: el pid
-    /// pudo reutilizarse.
+    /// An open record whose pid is another process (not the game) is not closed: the pid
+    /// may have been reused.
     #[tokio::test]
     async fn stop_instance_no_cierra_un_proceso_ajeno() {
         let dir = tempfile::tempdir().unwrap();
@@ -694,7 +689,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
-        // Un pid que no es el juego (el de este test) no cuenta como vivo.
+        // A pid that is not the game (this test's) does not count as alive.
         let started = now_secs() - 600;
         core.write_launch_record(&id, &abierta(started, Some(std::process::id())))
             .await
@@ -715,7 +710,7 @@ mod tests {
         assert!(!record.running);
         assert_eq!(record.pid, Some(std::process::id()), "el pid se conserva");
         assert_eq!(after.last_played, record.ended_at);
-        // Segunda pasada: nada que hacer.
+        // Second pass: nothing to do.
         assert_eq!(core.reconcile_sessions().await.unwrap(), 0);
         assert_eq!(
             core.get_instance(&id).await.unwrap().playtime_seconds,
@@ -734,14 +729,14 @@ mod tests {
             "instancia inexistente"
         );
 
-        // Pid que no existe y registro sin pid.
+        // Pid that does not exist and record without a pid.
         for pid in [Some(NO_EXISTE), None] {
             core.write_launch_record(&id, &abierta(now_secs() - 60, pid))
                 .await
                 .unwrap();
             assert!(!core.is_instance_running(&id).await, "{pid:?}");
         }
-        // Consultar no cierra el registro: eso solo lo hace la reconciliación.
+        // Querying does not close the record: only reconciliation does that.
         assert!(core.last_launch(&id).await.unwrap().unwrap().running);
         assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
         assert!(!core.last_launch(&id).await.unwrap().unwrap().running);
@@ -765,7 +760,7 @@ mod tests {
             },
         );
         assert!(core.is_instance_running(&id).await);
-        // La cierra la tarea que la vigila, no la reconciliación.
+        // It is closed by the task that watches it, not by reconciliation.
         assert_eq!(core.reconcile_sessions().await.unwrap(), 0);
         assert!(core.last_launch(&id).await.unwrap().unwrap().running);
         assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 0);
@@ -780,7 +775,7 @@ mod tests {
         core.write_launch_record(&id, &abierta(started, None))
             .await
             .unwrap();
-        // El log es de una partida anterior: el juego murió antes de escribirlo.
+        // The log is from an earlier game: the game died before writing it.
         log_con_mtime(&core, &id, started - 3600);
 
         assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
@@ -815,7 +810,7 @@ mod tests {
         let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         let started = now_secs() - 600;
-        // Una partida posterior (p. ej. desde otra app) ya dejó last_played más adelante.
+        // A later game (e.g. from another app) already left last_played further on.
         let later = now_secs() + 3600;
         core.update_instance(&id, |i| {
             i.playtime_seconds = 1000;
@@ -901,7 +896,7 @@ mod tests {
         assert_eq!(core.reconcile_sessions().await.unwrap(), 2);
         assert_eq!(core.get_instance(&a).await.unwrap().playtime_seconds, 100);
         assert_eq!(core.get_instance(&b).await.unwrap().playtime_seconds, 200);
-        // La que ya estaba cerrada no se toca ni suma otra vez.
+        // The one that was already closed is not touched or added again.
         assert_eq!(
             core.get_instance(&cerrada).await.unwrap().playtime_seconds,
             0
@@ -912,10 +907,10 @@ mod tests {
         );
     }
 
-    /// Un proceso vivo cuya línea de comandos lleva el `--gameDir` de la instancia
-    /// cuenta como partida abierta, y deja de contar al terminar. Solo en Unix:
-    /// hace falta un proceso que espere con un argumento arbitrario, y con `sh`
-    /// es trivial; en Windows `cmd /C` mezcla los argumentos en una sola línea.
+    /// A live process whose command line carries the instance's `--gameDir` counts as an
+    /// open game, and stops counting when it ends. Unix only: it needs a process that
+    /// waits with an arbitrary argument, and with `sh` that is trivial; on Windows
+    /// `cmd /C` merges the arguments into a single line.
     #[cfg(unix)]
     #[tokio::test]
     async fn el_juego_vivo_bloquea_y_al_morir_se_reconcilia() {
@@ -925,7 +920,7 @@ mod tests {
         let game_dir = core.instance_game_dir(&id).unwrap();
         let child = juego_vivo(&game_dir);
         let started = now_secs() - 60;
-        // Un registro ya cerrado no cuenta aunque su pid siga vivo con el game_dir.
+        // An already closed record does not count even if its pid is still alive with the game_dir.
         let cerrada = LaunchRecord {
             running: false,
             ended_at: Some(started + 1),
@@ -951,12 +946,12 @@ mod tests {
         assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
     }
 
-    // --- como mucho una partida viva por instancia ----------------------------------------
+    // --- at most one live game per instance ----------------------------------------
 
     use crate::launch::{GameInfo, LaunchOptions};
 
-    /// `kind()` del error de lanzar (en estos tests nunca llega a abrir el juego:
-    /// sin cuenta ni versión instalada falla al preparar).
+    /// `kind()` of the launch error (in these tests it never gets to open the game:
+    /// without an account or installed version it fails on preparing).
     async fn lanzar(core: &Core, id: &str) -> String {
         match core.launch(id, LaunchOptions::default()).await {
             Err(e) => e.kind().to_owned(),
@@ -974,8 +969,8 @@ mod tests {
         core.inner.games.lock().await.insert(game_id, info);
     }
 
-    /// Lo que dejan `shard launch --detach`, otra CLI o una sesión anterior de la
-    /// app: la partida sigue viva pero este proceso no la vigila.
+    /// What `shard launch --detach`, another CLI or an earlier app session leave: the
+    /// game is still alive but this process does not watch it.
     #[cfg(unix)]
     #[tokio::test]
     async fn no_se_lanza_la_instancia_con_la_partida_viva_de_otro_proceso() {
@@ -988,20 +983,20 @@ mod tests {
         core.write_launch_record(&id, &registro).await.unwrap();
 
         assert_eq!(lanzar(&core, &id).await, "instance_running");
-        // Ni se pisa el registro de la primera partida ni se le toca el tiempo.
+        // Neither is the first game's record overwritten nor is its time touched.
         assert_eq!(core.last_launch(&id).await.unwrap().unwrap(), registro);
         assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 0);
-        // Otra instancia no se ve afectada.
+        // Another instance is not affected.
         let otra = nueva_instancia(&core, "Otra").await;
         assert_ne!(lanzar(&core, &otra).await, "instance_running");
 
-        // Con el juego cerrado se puede volver a jugar (falla después, al preparar).
+        // With the game closed it can be played again (it fails later, on preparing).
         drop(hijo);
         assert_ne!(lanzar(&core, &id).await, "instance_running");
     }
 
-    /// «Permitir varias partidas» es para instancias distintas, no para abrir
-    /// dos veces la misma sobre la misma carpeta `game/`.
+    /// «Permitir varias partidas» (allow several games) is for different instances, not
+    /// for opening the same one twice on the same `game/` folder.
     #[tokio::test]
     async fn varias_partidas_permitidas_no_incluye_la_misma_instancia() {
         let dir = tempfile::tempdir().unwrap();
@@ -1016,7 +1011,7 @@ mod tests {
         assert_eq!(lanzar(&core, &a).await, "instance_running");
         assert_ne!(lanzar(&core, &b).await, "instance_running");
 
-        // Sin el ajuste, cualquier lanzamiento espera a que acabe la partida.
+        // Without the setting, any launch waits for the game to end.
         core.update_settings(|s| s.allow_multiple_games = false)
             .await
             .unwrap();
@@ -1028,7 +1023,7 @@ mod tests {
         /// La vigila este proceso.
         EnMemoria(usize),
         Termina(usize),
-        /// Registro abierto de un proceso que ya murió.
+        /// Open record of a process that already died.
         RegistroHuerfano(usize),
         RegistroCerrado(usize),
         Reconciliar,
@@ -1048,9 +1043,9 @@ mod tests {
     proptest::proptest! {
         #![proptest_config(crate::proptest_util::config(24))]
 
-        /// Con varias partidas permitidas, lanzar una instancia falla con
-        /// `instance_running` si y solo si `is_instance_running` dice que está
-        /// abierta, sea cual sea la historia de partidas y registros.
+        /// With several games allowed, launching an instance fails with `instance_running` if
+        /// and only if `is_instance_running` says it is open, whatever the history of games
+        /// and records.
         #[test]
         fn lanzar_falla_si_y_solo_si_la_instancia_esta_en_marcha(
             pasos in proptest::collection::vec(paso(), 0..12),
@@ -1093,15 +1088,15 @@ mod tests {
         }
     }
 
-    // --- el tiempo de cada partida se suma una sola vez -----------------------------------
+    // --- the time of each game is added only once -----------------------------------
 
-    /// Otro proceso sobre los mismos datos (`shard` mientras la app está abierta).
+    /// Another process on the same data (`shard` while the app is open).
     async fn otro_proceso(dir: &Path) -> Core {
         core(dir).await
     }
 
-    /// El juego termina y dos procesos lo ven: el que lo vigila (`a`) y otro que
-    /// reconcilia (`b`), en cualquier orden. El tiempo entra una sola vez.
+    /// The game ends and two processes see it: the one that watches it (`a`) and another
+    /// that reconciles (`b`), in any order. The time is added only once.
     #[tokio::test]
     async fn el_tiempo_de_una_partida_se_suma_una_sola_vez_en_cualquier_orden() {
         for vigilante_primero in [false, true] {
@@ -1124,7 +1119,7 @@ mod tests {
                     "ya estaba cerrada"
                 );
             } else {
-                // `b` la ve muerta antes de que `a` termine de vaciar los logs.
+                // `b` sees it dead before `a` finishes flushing the logs.
                 assert_eq!(b.reconcile_sessions().await.unwrap(), 1);
                 a.end_watched_session(&id, Some(NO_EXISTE), started, 100)
                     .await;
@@ -1138,8 +1133,8 @@ mod tests {
         }
     }
 
-    /// Dos reconciliaciones a la vez en este proceso (el sondeo de la UI y un
-    /// lanzamiento) ven la misma partida muerta: su tiempo entra una sola vez.
+    /// Two reconciliations at once in this process (the UI poll and a launch) see the same
+    /// dead game: its time is added only once.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn dos_reconciliaciones_a_la_vez_suman_una_sola_vez() {
         let dir = tempfile::tempdir().unwrap();
@@ -1163,18 +1158,18 @@ mod tests {
         }
     }
 
-    /// Parada de un test en `reconcile`, tras leer el registro abierto de la
-    /// instancia y antes de mirar si su partida sigue en memoria.
+    /// Test pause in `reconcile`, after reading the instance's open record and before
+    /// checking whether its game is still in memory.
     struct Pausa {
         llego: tokio::sync::oneshot::Sender<()>,
         sigue: tokio::sync::oneshot::Receiver<()>,
     }
 
-    /// Por carpeta de instancia: cada test usa la suya y no frena a los demás.
+    /// Per instance folder: each test uses its own and does not hold up the others.
     static PAUSAS: std::sync::Mutex<Vec<(std::path::PathBuf, Pausa)>> =
         std::sync::Mutex::new(Vec::new());
 
-    /// Igual que `PAUSAS`, pero antes de volver a leer el registro con el candado tomado.
+    /// Same as `PAUSAS`, but before rereading the record with the lock held.
     static PAUSAS_ANTES: std::sync::Mutex<Vec<(std::path::PathBuf, Pausa)>> =
         std::sync::Mutex::new(Vec::new());
 
@@ -1200,8 +1195,8 @@ mod tests {
         parar(&PAUSAS_ANTES, dir).await;
     }
 
-    /// Otro proceso cierra la partida entre la lectura en bloque y la relectura con
-    /// el candado: reconciliar no la suma otra vez ni pisa su registro.
+    /// Another process closes the game between the bulk read and the reread with the
+    /// lock: reconciling does not add it again or overwrite its record.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn un_registro_cerrado_tras_la_lectura_en_bloque_no_se_suma_otra_vez() {
         let dir = tempfile::tempdir().unwrap();
@@ -1238,8 +1233,8 @@ mod tests {
         );
     }
 
-    /// El vigilante cierra la partida y la saca de memoria justo después de que
-    /// una reconciliación lea su registro abierto: el tiempo entra una sola vez.
+    /// The watcher closes the game and removes it from memory right after a reconciliation
+    /// reads its open record: the time is added only once.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn el_vigilante_y_una_reconciliacion_a_la_vez_suman_una_sola_vez() {
         let dir = tempfile::tempdir().unwrap();
@@ -1271,8 +1266,8 @@ mod tests {
                 core.inner.games.lock().await.remove(&1);
             }
         });
-        // Si nada lo frena, el vigilante termina aquí; si espera a la
-        // reconciliación, termina después.
+        // If nothing holds it back, the watcher finishes here; if it waits for the
+        // reconciliation, it finishes afterwards.
         let termino =
             tokio::time::timeout(std::time::Duration::from_millis(300), &mut vigilante).await;
         sigue_tx.send(()).unwrap();
@@ -1285,18 +1280,18 @@ mod tests {
         assert!(!core.last_launch(&id).await.unwrap().unwrap().running);
     }
 
-    /// Quién cierra la partida en este proceso.
+    /// Who closes the game in this process.
     #[derive(Debug, Clone, Copy)]
     enum Cierre {
         /// `reconcile_sessions` (arranque, lanzamiento).
         Todas,
         /// `reconcile_instances` (sondeo de la UI, lanzamiento).
         Instancia,
-        /// La tarea que vigila el juego: cierra y luego lo saca de memoria.
+        /// The task that watches the game: closes and then removes it from memory.
         Vigilante,
     }
 
-    /// De 2 a 6 cierres; como mucho un vigilante, que solo hay uno por partida.
+    /// From 2 to 6 closes; at most one watcher, since there is only one per game.
     fn cierres() -> impl proptest::strategy::Strategy<Value = Vec<Cierre>> {
         use proptest::prelude::*;
         (
@@ -1319,8 +1314,8 @@ mod tests {
     proptest::proptest! {
         #![proptest_config(crate::proptest_util::config(32))]
 
-        /// Varias tareas de este proceso cierran a la vez la misma partida
-        /// muerta: el tiempo de juego sube una sola vez.
+        /// Several tasks of this process close the same dead game at once: the play time goes
+        /// up only once.
         #[test]
         fn cierres_a_la_vez_suman_una_sola_vez(cierres in cierres()) {
             let rt = tokio::runtime::Builder::new_multi_thread()
@@ -1370,7 +1365,7 @@ mod tests {
         }
     }
 
-    /// Marcas de tiempo: los extremos de i64 y valores cualquiera.
+    /// Timestamps: the i64 extremes and any values.
     fn marca() -> impl proptest::strategy::Strategy<Value = i64> {
         use proptest::prelude::*;
         prop_oneof![
@@ -1383,9 +1378,9 @@ mod tests {
         ]
     }
 
-    /// Fecha de modificación de un log que los tres sistemas de archivos
-    /// representan (hasta el año 9999; `SystemTime` en Windows se desborda antes
-    /// que un i64). Los extremos de i64 ya entran por el JSON del registro.
+    /// Modification date of a log that the three file systems represent (up to year
+    /// 9999; `SystemTime` on Windows overflows before an i64). The i64 extremes already
+    /// enter through the record's JSON.
     fn marca_de_log() -> impl proptest::strategy::Strategy<Value = i64> {
         use proptest::prelude::*;
         prop_oneof![
@@ -1397,7 +1392,7 @@ mod tests {
         ]
     }
 
-    /// Tiempo de juego u64 con los extremos incluidos.
+    /// u64 play time with the extremes included.
     fn segundos() -> impl proptest::strategy::Strategy<Value = u64> {
         use proptest::prelude::*;
         prop_oneof![
@@ -1412,8 +1407,8 @@ mod tests {
     proptest::proptest! {
         #![proptest_config(crate::proptest_util::config(48))]
 
-        /// Sumar una sesión a un contador cualquiera (p. ej. importado con
-        /// `u64::MAX`) ni entra en pánico ni lo hace retroceder.
+        /// Adding a session to any counter (e.g. imported with `u64::MAX`) neither panics nor
+        /// makes it go backwards.
         #[test]
         fn sumar_una_sesion_no_desborda_ni_decrece(antes in segundos(), sumar in segundos()) {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -1429,8 +1424,8 @@ mod tests {
             })?;
         }
 
-        /// Un `.last_launch.json` con marcas extremas no hace entrar en pánico a
-        /// `reconcile` ni al cierre del vigilante, y lo sumado nunca decrece.
+        /// A `.last_launch.json` with extreme timestamps does not make `reconcile` or the
+        /// watcher's close panic, and what is added never decreases.
         #[test]
         fn marcas_extremas_no_desbordan_al_cerrar(
             started in marca(),
@@ -1477,8 +1472,8 @@ mod tests {
         assert!(!r.running && r.ended_at.is_some());
     }
 
-    /// Sin registro de la partida (no se pudo escribir al lanzar) y con el de una
-    /// anterior, el tiempo de la que se vigiló no se pierde.
+    /// Without a record of the game (it could not be written at launch) and with that of
+    /// an earlier one, the time of the game that was watched is not lost.
     #[tokio::test]
     async fn sin_registro_propio_el_vigilante_suma_igual() {
         let dir = tempfile::tempdir().unwrap();
@@ -1497,9 +1492,9 @@ mod tests {
         );
     }
 
-    /// Otro proceso reconcilia la partida (pid muerto) y relanza la instancia:
-    /// el registro ya es de la partida nueva. Cuando el vigilante de la primera
-    /// llega, su tiempo ya está sumado y el registro nuevo no se toca.
+    /// Another process reconciles the game (dead pid) and relaunches the instance: the
+    /// record is already the new game's. When the first one's watcher arrives, its time
+    /// is already added and the new record is not touched.
     #[tokio::test]
     async fn si_otro_proceso_reconcilia_y_relanza_el_vigilante_no_suma_otra_vez() {
         let dir = tempfile::tempdir().unwrap();
@@ -1522,8 +1517,8 @@ mod tests {
         assert_eq!(a.last_launch(&id).await.unwrap().unwrap(), nueva);
     }
 
-    /// Si el otro proceso la cerró sin log que medir (juego sin log4j, o que
-    /// cayó antes de escribirlo) sumó 0 s: el vigilante aporta lo que midió.
+    /// If the other process closed it with no log to measure (game without log4j, or one
+    /// that crashed before writing it) it added 0 s: the watcher contributes what it measured.
     #[tokio::test]
     async fn si_otro_proceso_la_cerro_sin_log_el_vigilante_suma_lo_medido() {
         let dir = tempfile::tempdir().unwrap();
@@ -1580,8 +1575,8 @@ mod tests {
         assert!(core.external_running_instances().await.unwrap().is_empty());
     }
 
-    /// El sondeo de la UI (cada pocos segundos, para siempre) no depende de que
-    /// los `instance.json` se puedan leer: un archivo roto no lo frena.
+    /// The UI poll (every few seconds, forever) does not depend on the `instance.json`
+    /// files being readable: a broken file does not hold it back.
     #[cfg(unix)]
     #[tokio::test]
     async fn el_sondeo_de_partidas_ajenas_ignora_archivos_rotos_y_sueltos() {
@@ -1604,8 +1599,8 @@ mod tests {
         assert_eq!(core.external_running_instances().await.unwrap(), [viva]);
     }
 
-    /// Una carpeta sin `instance.json` (a medio importar, suelta) no es una
-    /// instancia: su registro ilegible no frena a las demás.
+    /// A folder without `instance.json` (half imported, stray) is not an instance: its
+    /// unreadable record does not hold back the others.
     #[tokio::test]
     async fn reconciliar_ignora_las_carpetas_que_no_son_instancias() {
         let dir = tempfile::tempdir().unwrap();
@@ -1626,9 +1621,8 @@ mod tests {
         assert_eq!(core.reconcile_sessions().await.unwrap(), 0);
     }
 
-    /// Lanzar una instancia no cierra las partidas huérfanas de las demás: eso
-    /// lo hacen el arranque de la app, el sondeo y `instance list`, sin hacer
-    /// esperar el lanzamiento.
+    /// Launching an instance does not close the orphan games of the others: that is done
+    /// by the app startup, the poll and `instance list`, without making the launch wait.
     #[tokio::test]
     async fn lanzar_no_reconcilia_las_otras_instancias() {
         let dir = tempfile::tempdir().unwrap();
@@ -1644,7 +1638,7 @@ mod tests {
         assert_ne!(lanzar(&core, &x).await, "instance_running");
         assert!(core.last_launch(&otra).await.unwrap().unwrap().running);
         assert_eq!(core.get_instance(&otra).await.unwrap().playtime_seconds, 0);
-        // El arranque o el sondeo sí la cierran, una sola vez.
+        // Startup or the poll do close it, only once.
         assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
         assert_eq!(core.reconcile_sessions().await.unwrap(), 0);
         assert_eq!(
@@ -1653,26 +1647,26 @@ mod tests {
         );
     }
 
-    /// Cómo está el registro de una instancia en los tests de propiedades.
+    /// What the record of an instance looks like in the property tests.
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum Registro {
         Ausente,
         Ilegible,
         Cerrado,
-        /// Abierto, sin pid.
+        /// Open, without a pid.
         SinPid,
-        /// Abierto, su proceso ya no existe.
+        /// Open, its process no longer exists.
         Muerto,
-        /// Abierto, el pid lo usa otro programa.
+        /// Open, the pid is used by another program.
         PidReutilizado,
-        /// Abierto y su juego vive en otro proceso.
+        /// Open and its game lives in another process.
         Vivo,
-        /// Abierto y su juego lo vigila este proceso.
+        /// Open and its game is watched by this process.
         Propio,
     }
 
     impl Registro {
-        /// Abierto y sin juego detrás: `reconcile` lo cierra.
+        /// Open and without a game behind it: `reconcile` closes it.
         fn huerfano(self) -> bool {
             matches!(
                 self,
@@ -1695,8 +1689,8 @@ mod tests {
         ]
     }
 
-    /// Una instancia por registro, con procesos simulados (valen en todos los
-    /// sistemas). Los huérfanos terminaron 100 s después de empezar.
+    /// One instance per record, with simulated processes (valid on all systems). The
+    /// orphans ended 100 s after starting.
     async fn instancias_con_registros(
         core: &Core,
         mundo: &Mundo,
@@ -1759,9 +1753,8 @@ mod tests {
     proptest::proptest! {
         #![proptest_config(crate::proptest_util::config(24))]
 
-        /// El sondeo de la UI da exactamente las instancias con partida viva que
-        /// este proceso no vigila, sea cual sea el estado de los registros
-        /// (vivo, muerto, ilegible, ausente...).
+        /// The UI poll gives exactly the instances with a live game that this process does not
+        /// watch, whatever the state of the records (alive, dead, unreadable, absent...).
         #[test]
         fn el_sondeo_devuelve_solo_las_partidas_vivas_ajenas(
             registros in proptest::collection::vec(registro(), 0..8),
@@ -1783,10 +1776,9 @@ mod tests {
             });
         }
 
-        /// Reconciliar cierra cada partida huérfana una sola vez y no toca las
-        /// vivas, las propias ni las cerradas. Con un registro ilegible
-        /// `reconcile_sessions` falla (como siempre) y las demás se cierran
-        /// pidiéndolas por su id.
+        /// Reconciling closes each orphan game only once and does not touch the live ones, the
+        /// ones it owns or the closed ones. With an unreadable record `reconcile_sessions`
+        /// fails (as always) and the others are closed by requesting them by id.
         #[test]
         fn reconciliar_suma_cada_partida_huerfana_una_sola_vez(
             registros in proptest::collection::vec(registro(), 0..8),
@@ -1811,7 +1803,7 @@ mod tests {
                 } else {
                     assert_eq!(core.reconcile_sessions().await.unwrap(), huerfanas);
                 }
-                // Nada más que cerrar, ni por todas ni por su id.
+                // Nothing more to close, neither through all nor by id.
                 assert_eq!(core.reconcile_instances(&legibles).await.unwrap(), 0);
 
                 for (id, r) in ids.iter().zip(&registros) {
@@ -1828,9 +1820,9 @@ mod tests {
         }
     }
 
-    // --- una partida recién lanzada no se cierra mientras arranca (#187) ------------------
+    // --- a just-launched game is not closed while it starts (#187) ------------------
 
-    /// Procesos simulados del sistema mientras vive: sustituyen a los reales.
+    /// Simulated system processes while it lives: they replace the real ones.
     struct Mundo;
 
     impl Mundo {
@@ -1856,21 +1848,21 @@ mod tests {
 
     #[derive(Debug, Clone)]
     enum Evento {
-        /// El proceso `p` (la app, otra CLI o el MCP) lanza la instancia si la ve
-        /// libre. El juego abre sin argumentos legibles y después se escribe el registro.
+        /// Process `p` (the app, another CLI or the MCP) launches the instance if it sees it
+        /// free. The game opens without readable arguments and then the record is written.
         Lanza(usize),
-        /// El juego vivo ya deja leer sus argumentos.
+        /// The live game now lets its arguments be read.
         Arranca,
-        /// El juego vivo hace fork: un momento sin argumentos.
+        /// The live game forks: a moment without arguments.
         Bifurca,
         Muere,
-        /// Los vigilantes cierran las partidas que vieron terminar.
+        /// The watchers close the games they saw end.
         Vigila,
         Reconcilia(usize),
-        /// Un ciclo del sondeo de la UI en `p` (`ui::launch::Vigilante`).
+        /// One cycle of the UI poll in `p` (`ui::launch::Vigilante`).
         Sondea(usize),
-        /// Otro programa ocupa el pid del último juego muerto; `legible`: con
-        /// argumentos que se leen. Arrancó después que ese juego.
+        /// Another program occupies the pid of the last dead game; `legible`: with arguments
+        /// that can be read. It started after that game.
         Reutiliza(bool),
     }
 
@@ -1900,10 +1892,10 @@ mod tests {
     proptest::proptest! {
         #![proptest_config(crate::proptest_util::config(48))]
 
-        /// Dos procesos sobre los mismos datos lanzan, reconcilian y sondean en
-        /// cualquier orden mientras el juego arranca, vive y muere. En todo
-        /// momento hay como mucho un juego vivo, su registro sigue abierto y cada
-        /// proceso lo ve en marcha si y solo si vive o lo vigila él (I20, I26).
+        /// Two processes on the same data launch, reconcile and poll in any order while the
+        /// game starts, lives and dies. At every moment there is at most one live game, its
+        /// record stays open and each process sees it running if and only if it lives or that
+        /// process watches it (I20, I26).
         #[test]
         fn la_partida_viva_no_se_cierra_ni_se_duplica(
             eventos in proptest::collection::vec(evento(), 0..16),
@@ -1912,7 +1904,8 @@ mod tests {
             rt.block_on(async {
                 let mundo = Mundo::nuevo();
                 let dir = tempfile::tempdir().unwrap();
-                // Con varias partidas permitidas solo frena que la instancia esté en marcha.
+                // With several games allowed, the only thing that blocks a launch is the instance
+                // already running.
                 let a = core(dir.path()).await;
                 a.update_settings(|s| s.allow_multiple_games = true).await.unwrap();
                 let cores = [a, otro_proceso(dir.path()).await];
@@ -1923,8 +1916,8 @@ mod tests {
                     let vivo = juegos.iter().position(|j| j.vivo);
                     match *e {
                         Evento::Lanza(p) => {
-                            // `launch` de verdad hasta preparar (falla sin cuenta); después,
-                            // lo que hace `launch_now` al abrir el juego.
+                            // A real `launch` up to preparing (it fails without an account);
+                            // afterwards, what `launch_now` does when opening the game.
                             if lanzar(&cores[p], &id).await != "instance_running" {
                                 cores[p].reconcile_instances(std::slice::from_ref(&id)).await.unwrap();
                                 let pid = 40_000 + n as u32;
@@ -2008,8 +2001,9 @@ mod tests {
         }
     }
 
-    /// Otro proceso reconcilia y lanza justo después de abrirse el juego, cuando
-    /// macOS aún no da sus argumentos: ni cierra el registro ni abre otro juego.
+    /// Another process reconciles and launches right after the game opens, when macOS
+    /// still does not give its arguments: it neither closes the record nor opens another
+    /// game.
     #[tokio::test]
     async fn otro_proceso_no_cierra_ni_relanza_la_partida_que_arranca() {
         let mundo = Mundo::nuevo();
@@ -2035,8 +2029,8 @@ mod tests {
         );
         assert_eq!(lanzar(&b, &id).await, "instance_running");
 
-        // El mismo pid sin argumentos, pero arrancado después o sin hora de
-        // arranque, es otro programa.
+        // The same pid without arguments, but started later or without a start time, is
+        // another program.
         for inicio in [started + 1, 0] {
             mundo.pon(4242, Proceso::SinArgumentos { inicio });
             assert!(!b.is_instance_running(&id).await, "inicio {inicio}");
@@ -2044,8 +2038,8 @@ mod tests {
         assert_eq!(b.reconcile_sessions().await.unwrap(), 1);
     }
 
-    /// Un juego que terminó y nadie recogió (zombie) no cuenta, aunque arrancara
-    /// a la hora de su registro.
+    /// A game that ended and nobody reaped (zombie) does not count, even if it started at
+    /// the time of its record.
     #[cfg(unix)]
     #[tokio::test]
     async fn el_juego_zombie_no_esta_en_marcha() {
@@ -2053,7 +2047,7 @@ mod tests {
         let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         let game_dir = core.instance_game_dir(&id).unwrap();
-        // Termina enseguida y, sin `wait`, queda zombie hasta soltar `hijo`.
+        // It ends right away and, without `wait`, stays a zombie until `hijo` is dropped.
         let hijo = Hijo(
             std::process::Command::new("sh")
                 .args(["-c", "exit 0"])
@@ -2077,9 +2071,9 @@ mod tests {
         drop(hijo);
     }
 
-    /// Con procesos de verdad: el juego abre y hace fork enseguida (en macOS, un
-    /// rato sin argumentos legibles, #184) mientras otro proceso reconcilia y
-    /// consulta en bucle. Nunca cierra el registro ni lo da por terminado.
+    /// With real processes: the game opens and forks right away (on macOS, a while without
+    /// readable arguments, #184) while another process reconciles and queries in a loop.
+    /// It never closes the record or considers it finished.
     #[cfg(unix)]
     #[tokio::test]
     async fn el_juego_que_arranca_de_verdad_no_se_cierra() {
@@ -2090,12 +2084,11 @@ mod tests {
         let b = otro_proceso(dir.path()).await;
         let id = nueva_instancia(&a, "X").await;
         let game_dir = a.instance_game_dir(&id).unwrap();
-        /// Mata el grupo entero (`sh` y su `sleep`) al soltarlo, aunque falle
-        /// una aserción.
+        /// Kills the whole group (`sh` and its `sleep`) when dropped, even if an assertion fails.
         struct Grupo(Hijo);
         impl Drop for Grupo {
             fn drop(&mut self) {
-                // El grupo es el que creó este test.
+                // The group is the one this test created.
                 unsafe { libc::kill(-(self.0.0.id() as i32), libc::SIGKILL) };
             }
         }

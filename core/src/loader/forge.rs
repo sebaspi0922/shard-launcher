@@ -1,7 +1,7 @@
-//! Forge y NeoForge: se descarga el instalador oficial y se ejecuta con
-//! `--installClient` sobre el directorio de datos (D6). Los instaladores muy
-//! antiguos (con `versionInfo` en `install_profile.json`) no necesitan Java: el
-//! perfil y el jar universal se colocan a mano.
+//! Forge and NeoForge: the official installer is downloaded and run with
+//! `--installClient` on the data directory (D6). Very old installers (with
+//! `versionInfo` in `install_profile.json`) do not need Java: the profile and the
+//! universal jar are placed by hand.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -34,12 +34,12 @@ const FORGE_PROMOTIONS: &str =
     "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json";
 const NEOFORGE_MAVEN: &str = "https://maven.neoforged.net/releases";
 
-/// Lo más que se lee de un JSON del instalador (los reales ocupan KiB).
+/// The most that is read from an installer JSON (the real ones take KiB).
 const MAX_JSON_BYTES: u64 = 16 * 1024 * 1024;
-/// Y del jar universal de los instaladores antiguos (unos MiB).
+/// And from the universal jar of the old installers (a few MiB).
 const MAX_UNIVERSAL_BYTES: u64 = 256 * 1024 * 1024;
 
-/// `launcher_profiles.json` mínimo que exigen los instaladores.
+/// Minimal `launcher_profiles.json` that the installers require.
 const PROFILES_STUB: &str = r#"{"profiles":{},"selectedProfile":null,"clientToken":"","authenticationDatabase":{},"launcherVersion":{"name":"shard","format":21},"settings":{},"version":3}"#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,22 +79,22 @@ thread_local! {
     static MAVEN_DE_PRUEBA: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
 }
 
-/// Para los tests: el Maven de Forge de este hilo pasa a ser `url` (un servidor local).
+/// For tests: the Forge Maven of this thread becomes `url` (a local server).
 #[cfg(test)]
 pub(super) fn maven_de_prueba(url: &str) {
     MAVEN_DE_PRUEBA.with(|m| m.set(Some(Box::leak(url.to_owned().into_boxed_str()))));
 }
 
-/// Dónde vive un loader para una versión de Minecraft concreta.
+/// Where a loader lives for a specific Minecraft version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Source {
     flavor: Flavor,
     mc: String,
     maven: &'static str,
-    /// Ruta del grupo con `/`.
+    /// Group path with `/`.
     group: &'static str,
     artifact: &'static str,
-    /// La versión del artefacto es `<mc>-<loader>` (Forge y NeoForge 1.20.1) o solo `<loader>`.
+    /// The artifact version is `<mc>-<loader>` (Forge and NeoForge 1.20.1) or just `<loader>`.
     mc_prefixed: bool,
 }
 
@@ -110,7 +110,7 @@ impl Source {
                 artifact: "forge",
                 mc_prefixed: true,
             },
-            // NeoForge 1.20.1 todavía era un fork de Forge con su propio artefacto.
+            // NeoForge 1.20.1 was still a fork of Forge with its own artifact.
             Flavor::NeoForge if mc == "1.20.1" => Self {
                 flavor,
                 mc,
@@ -137,7 +137,7 @@ impl Source {
         )
     }
 
-    /// Versión del artefacto Maven para una versión del loader.
+    /// Maven artifact version for a loader version.
     fn full_version(&self, loader: &str) -> String {
         if self.mc_prefixed {
             format!("{}-{loader}", self.mc)
@@ -184,12 +184,12 @@ fn promos_for(file: &PromotionsFile, mc: &str) -> Promos {
     }
 }
 
-/// Parte numérica de una versión de Forge/NeoForge, sin sufijos (`-1.7.10`, `-beta`).
+/// Numeric part of a Forge/NeoForge version, without suffixes (`-1.7.10`, `-beta`).
 fn core_of(version: &str) -> &str {
     version.split(['-', '+']).next().unwrap_or(version)
 }
 
-/// Todas las `<version>` de un `maven-metadata.xml` (sin duplicados, en el orden del archivo).
+/// All the `<version>` entries of a `maven-metadata.xml` (without duplicates, in file order).
 fn parse_maven_versions(xml: &str) -> Vec<String> {
     static RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| Regex::new(r"<version>\s*([^<\s]+)\s*</version>").expect("regex"));
@@ -200,7 +200,7 @@ fn parse_maven_versions(xml: &str) -> Vec<String> {
         .collect()
 }
 
-/// Clave de orden (mayor = más nueva): números del núcleo y, a igualdad, sin sufijo gana.
+/// Sort key (higher = newer): core numbers and, when equal, the one without a suffix wins.
 fn sort_key(version: &str) -> (Vec<u64>, Reverse<usize>) {
     let core = core_of(version);
     let nums = core
@@ -210,13 +210,13 @@ fn sort_key(version: &str) -> (Vec<u64>, Reverse<usize>) {
     (nums, Reverse(version.len() - core.len()))
 }
 
-/// Prefijo de las versiones de NeoForge para una versión de Minecraft.
+/// Prefix of the NeoForge versions for a Minecraft version.
 ///
 /// - `1.X.Y` → `X.Y.` (`1.21` → `21.0.`, `1.21.1` → `21.1.`).
-/// - Versiones por año (`26.2`, `26.2.1`) → `26.2.0.` y `26.2.1.`: el esquema es
-///   `<mc>.<compilación>`, con un `0` de parche si Minecraft no lo trae.
+/// - Year-based versions (`26.2`, `26.2.1`) → `26.2.0.` and `26.2.1.`: the scheme is
+///   `<mc>.<build>`, with a patch of `0` if Minecraft does not have one.
 ///
-/// `None` para snapshots, pre-releases y cualquier cosa que no encaje.
+/// `None` for snapshots, pre-releases and anything that does not fit.
 pub(crate) fn neoforge_prefix(mc: &str) -> Option<String> {
     static LEGACY: OnceLock<Regex> = OnceLock::new();
     static YEAR: OnceLock<Regex> = OnceLock::new();
@@ -234,8 +234,8 @@ pub(crate) fn neoforge_prefix(mc: &str) -> Option<String> {
     Some(format!("{}.{}.{patch}.", &c[1], &c[2]))
 }
 
-/// Versiones del loader para `src.mc` a partir de las del `maven-metadata.xml`,
-/// la más nueva primero. Devuelve solo la parte propia del loader.
+/// Loader versions for `src.mc` from those in the `maven-metadata.xml`, newest
+/// first. Returns only the loader's own part.
 fn filter_versions(src: &Source, all: &[String]) -> Vec<String> {
     let mut out: Vec<String> = if src.mc_prefixed {
         let prefix = format!("{}-", src.mc);
@@ -249,7 +249,7 @@ fn filter_versions(src: &Source, all: &[String]) -> Vec<String> {
             return Vec::new();
         };
         all.iter()
-            // `+snapshot-N`/`+pre-N`: compilaciones para snapshots de Minecraft.
+            // `+snapshot-N`/`+pre-N`: builds for Minecraft snapshots.
             .filter(|v| v.starts_with(&prefix) && !v.contains('+'))
             .cloned()
             .collect()
@@ -268,7 +268,7 @@ fn is_stable(flavor: Flavor, version: &str, promos: &Promos) -> bool {
     }
 }
 
-/// Lista (más nueva primero) y promociones del loader. Error si no hay ninguna versión.
+/// List (newest first) and promotions of the loader. Error if there is no version at all.
 async fn load(core: &Core, src: &Source) -> Result<(Vec<String>, Promos)> {
     if src.flavor == Flavor::NeoForge && !src.mc_prefixed && neoforge_prefix(&src.mc).is_none() {
         return Err(Error::VersionNotFound(format!(
@@ -315,8 +315,8 @@ pub async fn versions(core: &Core, flavor: Flavor, mc: &str) -> Result<Vec<Loade
         .collect())
 }
 
-/// Forge: la recomendada, si no la última promocionada, si no la más nueva.
-/// NeoForge: la más nueva que no sea beta.
+/// Forge: the recommended one, otherwise the latest promoted, otherwise the newest.
+/// NeoForge: the newest that is not a beta.
 pub async fn latest_stable(core: &Core, flavor: Flavor, mc: &str) -> Result<String> {
     let src = Source::new(flavor, mc)?;
     let (list, promos) = load(core, &src).await?;
@@ -339,7 +339,7 @@ fn pick_default(flavor: Flavor, list: &[String], promos: &Promos) -> String {
         .clone()
 }
 
-/// Dónde se guarda en caché el `maven-metadata.xml` de `url`.
+/// Where the `maven-metadata.xml` of `url` is cached.
 fn xml_cache_path(core: &Core, url: &str) -> PathBuf {
     let hash = hex::encode(Sha256::digest(url.as_bytes()));
     core.paths()
@@ -347,7 +347,8 @@ fn xml_cache_path(core: &Core, url: &str) -> PathBuf {
         .join(format!("{}.xml", &hash[..32]))
 }
 
-/// Si la copia en caché de `path` se puede usar sin pedir nada: es reciente o no hay red.
+/// Whether the cached copy of `path` can be used without requesting anything: it is
+/// recent or there is no network.
 async fn cache_vale(core: &Core, path: &Path) -> bool {
     let fresh = tokio::fs::metadata(path)
         .await
@@ -358,9 +359,10 @@ async fn cache_vale(core: &Core, path: &Path) -> bool {
     fresh || core.http().is_offline()
 }
 
-/// Versiones del loader para `mc` según la copia en caché, sin tocar la red. `None` si no hay
-/// copia utilizable (no existe, es vieja y hay red) o no lista ninguna para esa `mc`: quien
-/// pregunta (`Core::validate_game`) no rechaza nada sin datos.
+/// Loader versions for `mc` according to the cached copy, without touching the
+/// network. `None` if there is no usable copy (it does not exist, it is old and
+/// there is a network) or it lists none for that `mc`: the caller
+/// (`Core::validate_game`) rejects nothing when it has no data.
 pub(crate) async fn cached_versions(core: &Core, flavor: Flavor, mc: &str) -> Option<Vec<String>> {
     let src = Source::new(flavor, mc).ok()?;
     let path = xml_cache_path(core, &src.metadata_url());
@@ -372,8 +374,8 @@ pub(crate) async fn cached_versions(core: &Core, flavor: Flavor, mc: &str) -> Op
     (!list.is_empty()).then_some(list)
 }
 
-/// Para los tests: deja en caché un `maven-metadata.xml` de Forge con estas versiones
-/// (`<mc>-<loader>`), como si el selector de versiones ya lo hubiera descargado.
+/// For tests: leaves in the cache a Forge `maven-metadata.xml` with these versions
+/// (`<mc>-<loader>`), as if the version picker had already downloaded it.
 #[cfg(test)]
 pub(super) async fn sembrar_cache(core: &Core, versiones: &[&str]) {
     let url = Source::new(Flavor::Forge, "1.21.1")
@@ -389,7 +391,7 @@ pub(super) async fn sembrar_cache(core: &Core, versiones: &[&str]) {
     write_atomic(&path, xml.as_bytes()).await.expect("caché");
 }
 
-/// GET de texto con caché en disco (30 min); sin red sirve la copia aunque esté vieja.
+/// Text GET with a disk cache (30 min); without a network it serves the copy even if it is old.
 async fn fetch_text_cached(core: &Core, url: &str) -> Result<String> {
     let path = xml_cache_path(core, url);
     let cached = tokio::fs::read_to_string(&path).await.ok();
@@ -412,7 +414,7 @@ async fn fetch_text_cached(core: &Core, url: &str) -> Result<String> {
     }
 }
 
-/// Pide `url` (sin mirar la caché) y guarda la respuesta en `path`.
+/// Requests `url` (without looking at the cache) and saves the response in `path`.
 async fn descargar_y_guardar(core: &Core, url: &str, path: &Path) -> Result<String> {
     let resp = core.http().send(|c| c.get(url)).await?;
     let body = crate::net::leer_texto(check_status(resp)?).await?;
@@ -422,9 +424,9 @@ async fn descargar_y_guardar(core: &Core, url: &str, path: &Path) -> Result<Stri
     Ok(body)
 }
 
-/// Como `cached_versions`, pero pidiendo la lista a la red aunque la copia sea reciente
-/// (una versión recién publicada aún no está en ella). `None` si no hay red o falla: quien
-/// pregunta no rechaza nada sin datos.
+/// Like `cached_versions`, but asking the network for the list even if the copy is
+/// recent (a newly published version is not in it yet). `None` if there is no
+/// network or it fails: the caller rejects nothing when it has no data.
 pub(crate) async fn refreshed_versions(
     core: &Core,
     flavor: Flavor,
@@ -443,12 +445,13 @@ pub(crate) async fn refreshed_versions(
 }
 
 // ---------------------------------------------------------------------------
-// Instalación
+// Installation
 // ---------------------------------------------------------------------------
 
-/// Instala el loader con su instalador oficial y devuelve el id de versión creado
-/// (`1.20.1-forge-47.4.10`, `neoforge-21.1.77`…). Es idempotente: si el perfil y
-/// las librerías generadas ya están en disco, no vuelve a ejecutar nada.
+/// Installs the loader with its official installer and returns the version id that
+/// was created (`1.20.1-forge-47.4.10`, `neoforge-21.1.77`...). It is idempotent:
+/// if the profile and the generated libraries are already on disk, it does not run
+/// anything again.
 pub async fn install(
     core: &Core,
     flavor: Flavor,
@@ -463,7 +466,8 @@ pub async fn install(
     install_from_jar(core, &src, &full, &installer, java).await
 }
 
-/// Id de versión si el loader ya está instalado completo (sin ejecutar Java ni usar la red).
+/// Version id if the loader is already fully installed (without running Java or using
+/// the network).
 pub async fn installed_id(
     core: &Core,
     flavor: Flavor,
@@ -495,7 +499,7 @@ async fn install_from_jar(
     let jar = installer.to_path_buf();
     let info = blocking(move || inspect_installer(&jar)).await?;
 
-    // Instaladores antiguos: se colocan los archivos sin ejecutar Java.
+    // Old installers: the files are placed without running Java.
     if let Some(legacy) = &info.legacy {
         install_legacy(core, installer, &info.id, legacy).await?;
         return Ok(info.id);
@@ -529,15 +533,15 @@ fn log_path(core: &Core, src: &Source, full: &str) -> PathBuf {
         .join(format!("{}-{full}-install.log", src.artifact))
 }
 
-/// Deja el instalador en `installers/`, comprobado con el SHA-1 que publica
-/// Maven. Si ya estaba, se vuelve a comprobar (uno bajado sin verificar, o
-/// sustituido después, no se ejecuta): si no coincide se borra y se baja otra
-/// vez. El `.sha1` es obligatorio: los Maven de Forge y NeoForge siempre lo
-/// publican y el instalador se ejecuta con Java, así que sin él no se ejecuta.
-/// Si el `.sha1` da 404 y el jar también, la versión no existe
-/// (`VersionNotFound`); si el jar existe, `InvalidInput`. Cualquier otra
-/// respuesta al `.sha1` (403, 5xx) o un fallo de red devuelve el error de red
-/// de `maven_sha1`. Solo con `--offline` se usa el que haya sin comprobarlo.
+/// Leaves the installer in `installers/`, checked against the SHA-1 that Maven
+/// publishes. If it was already there, it is checked again (one downloaded without
+/// verification, or replaced later, is not run): if it does not match it is deleted
+/// and downloaded again. The `.sha1` is mandatory: the Forge and NeoForge Mavens
+/// always publish it and the installer is run with Java, so without it nothing is
+/// run. If the `.sha1` gives 404 and the jar does too, the version does not exist
+/// (`VersionNotFound`); if the jar exists, `InvalidInput`. Any other response to the
+/// `.sha1` (403, 5xx) or a network failure returns the network error of
+/// `maven_sha1`. Only with `--offline` is the existing one used without checking it.
 async fn ensure_installer(core: &Core, src: &Source, full: &str) -> Result<PathBuf> {
     let dest = core.paths().installers_dir().join(src.installer_name(full));
     let existing = tokio::fs::metadata(&dest).await.is_ok_and(|m| m.len() > 0);
@@ -549,8 +553,9 @@ async fn ensure_installer(core: &Core, src: &Source, full: &str) -> Result<PathB
         return Err(Error::Offline { url });
     }
     let Some(sha1) = maven_sha1(core.http(), &url).await? else {
-        // Sin `.sha1`: si tampoco hay jar, esa versión no existe; si lo hay, es
-        // el `.sha1` el que falta y no se ejecuta sin comprobarlo.
+        // Without a `.sha1`: if there is no jar either, that version does not exist; if
+        // there is one, it is the `.sha1` that is missing and the jar is not run without
+        // checking it.
         let jar = core.http().send(|c| c.head(&url)).await?;
         return Err(if jar.status() == reqwest::StatusCode::NOT_FOUND {
             Error::VersionNotFound(format!("{} {full} (no installer)", src.flavor.name()))
@@ -589,28 +594,28 @@ async fn ensure_installer(core: &Core, src: &Source, full: &str) -> Result<PathB
     }
 }
 
-/// Lo que se necesita saber de un instalador antes de ejecutarlo.
+/// What needs to be known about an installer before running it.
 #[derive(Debug, Clone, PartialEq)]
 struct InstallerInfo {
-    /// Id de la versión que va a crear.
+    /// Id of the version it is going to create.
     id: String,
     legacy: Option<Legacy>,
 }
 
-/// Instalador antiguo: `install_profile.json` trae el perfil (`versionInfo`) y
-/// apunta al jar universal dentro del propio instalador.
+/// Old installer: `install_profile.json` carries the profile (`versionInfo`) and
+/// points to the universal jar inside the installer itself.
 #[derive(Debug, Clone, PartialEq)]
 struct Legacy {
     version_info: Value,
-    /// Versión de Minecraft (`install.minecraft`).
+    /// Minecraft version (`install.minecraft`).
     minecraft: Option<String>,
-    /// Entrada del jar universal dentro del instalador (`install.filePath`).
+    /// Entry of the universal jar inside the installer (`install.filePath`).
     file_path: String,
-    /// Ruta del universal en `libraries/` (de `install.path`).
+    /// Path of the universal jar in `libraries/` (from `install.path`).
     lib_path: String,
 }
 
-/// Lee una entrada del instalador si no pasa de `limit` bytes descomprimida.
+/// Reads an installer entry if it is no more than `limit` bytes uncompressed.
 fn read_zip_entry(
     zip: &mut zip::ZipArchive<std::fs::File>,
     name: &str,
@@ -682,7 +687,7 @@ fn inspect_installer(archive: &Path) -> Result<InstallerInfo> {
         });
     }
 
-    // Formato moderno: `version.json` es lo que se escribe en `versions/<id>/`.
+    // Modern format: `version.json` is what is written to `versions/<id>/`.
     let version_json = read_zip_entry(&mut zip, "version.json", archive, MAX_JSON_BYTES)?;
     let from_version_json = match version_json {
         Some(b) => json("version.json", &b)?
@@ -708,8 +713,8 @@ fn inspect_installer(archive: &Path) -> Result<InstallerInfo> {
     Ok(InstallerInfo { id, legacy: None })
 }
 
-/// Librerías del perfil instalado que genera el instalador (`url: None`) y que
-/// faltan en disco. `None` si `versions/<id>/<id>.json` no existe.
+/// Libraries of the installed profile that the installer generates (`url: None`) and
+/// that are missing on disk. `None` if `versions/<id>/<id>.json` does not exist.
 async fn missing_generated(core: &Core, id: &str) -> Result<Option<Vec<String>>> {
     let Some(info) = core.installed_version_json(id).await? else {
         return Ok(None);
@@ -755,8 +760,8 @@ async fn install_legacy(core: &Core, installer: &Path, id: &str, legacy: &Legacy
         write_atomic(&universal, &bytes).await?;
     }
 
-    // Sin `inheritsFrom` ni cliente propio el perfil no se podría instalar: se
-    // apoya en el Minecraft vanilla del que nace.
+    // Without `inheritsFrom` or its own client the profile could not be installed: it
+    // relies on the vanilla Minecraft it comes from.
     let mut profile = legacy.version_info.clone();
     if let Some(obj) = profile.as_object_mut()
         && !obj.contains_key("inheritsFrom")
@@ -779,8 +784,8 @@ async fn run_installer(
     installer: &Path,
     java: &Path,
 ) -> Result<()> {
-    // El instalador baja librerías por su cuenta, fuera del cliente HTTP: con
-    // `offline` no se puede ejecutar ni siquiera con todo lo demás en disco.
+    // The installer downloads libraries on its own, outside the HTTP client: with
+    // `offline` it cannot be run even with everything else on disk.
     if core.http().is_offline() {
         return Err(Error::Offline {
             url: src.installer_url(full),
@@ -789,7 +794,7 @@ async fn run_installer(
     let paths = core.paths();
     let mc = &src.mc;
 
-    // El instalador exige el Minecraft vanilla (JSON y jar) en `versions/<mc>/`.
+    // The installer requires vanilla Minecraft (JSON and jar) in `versions/<mc>/`.
     let vanilla = core.vanilla_version(mc).await?;
     let client = vanilla
         .downloads
@@ -811,7 +816,7 @@ async fn run_installer(
         write_atomic(&profiles, PROFILES_STUB.as_bytes()).await?;
     }
 
-    // Rutas absolutas: el instalador corre con otro directorio de trabajo.
+    // Absolute paths: the installer runs with a different working directory.
     let canon = |p: &Path| std::fs::canonicalize(p).map_err(|e| Error::io(p, e));
     let root = canon(paths.root())?;
     let installers = paths.installers_dir();
@@ -867,8 +872,8 @@ async fn run_installer(
     Ok(())
 }
 
-/// `fuzz_json_red`: `promotions_slim.json`. Las promociones de una Minecraft
-/// salen de sus dos claves y, con ellas, la versión por defecto está en la lista.
+/// `fuzz_json_red`: `promotions_slim.json`. The promotions of a Minecraft come from
+/// its two keys and, with them, the default version is in the list.
 #[cfg(any(test, fuzzing))]
 pub(crate) fn promociones_para_fuzz(bytes: &[u8]) {
     use crate::json_red::leer;
@@ -904,9 +909,9 @@ pub(crate) fn promociones_para_fuzz(bytes: &[u8]) {
     }
 }
 
-/// `fuzz_json_red`: un `maven-metadata.xml`. Las versiones salen sin repetir y
-/// sin espacios ni `<`; las de cada Minecraft salen de la más nueva a la más
-/// vieja y la elegida por defecto es una de ellas.
+/// `fuzz_json_red`: a `maven-metadata.xml`. The versions come out without repeats
+/// and without spaces or `<`; those of each Minecraft come out from newest to
+/// oldest and the one chosen by default is one of them.
 #[cfg(any(test, fuzzing))]
 pub(crate) fn maven_para_fuzz(bytes: &[u8]) {
     let xml = String::from_utf8_lossy(bytes);
@@ -980,7 +985,7 @@ mod tests {
         let src = Source::new(Flavor::Forge, "1.20.1").unwrap();
         assert_eq!(filter_versions(&src, &all), ["47.10.1", "47.4.9", "47.3.0"]);
         let src = Source::new(Flavor::Forge, "1.7.10").unwrap();
-        // Sin sufijo antes que con sufijo cuando el número coincide.
+        // Without a suffix before with a suffix when the number matches.
         assert_eq!(
             filter_versions(&src, &all),
             ["10.13.4.1614", "10.13.4.1614-1.7.10"]
@@ -1005,7 +1010,7 @@ mod tests {
         assert!(is_stable(Flavor::Forge, "47.4.10", &p));
         assert!(!is_stable(Flavor::Forge, "47.3.0", &p));
         assert_eq!(pick_default(Flavor::Forge, &list, &p), "47.4.10");
-        // Sin recomendada: la última promocionada; sin nada: la más nueva.
+        // Without a recommended one: the latest promoted; without anything: the newest.
         let only_latest = Promos {
             recommended: None,
             latest: p.latest.clone(),
@@ -1015,7 +1020,7 @@ mod tests {
             pick_default(Flavor::Forge, &list, &Promos::default()),
             "47.4.26"
         );
-        // El número de las promociones casa con versiones con sufijo de rama.
+        // The number of the promotions matches versions with a branch suffix.
         let old: Vec<String> = ["10.13.4.1614-1.7.10"].map(String::from).into();
         let p = Promos {
             recommended: Some("10.13.4.1614".into()),
@@ -1033,7 +1038,7 @@ mod tests {
             ("1.21.11", Some("21.11.")),
             ("1.20.4", Some("20.4.")),
             ("1.20.2", Some("20.2.")),
-            // Versiones por año: `<mc>.<compilación>`, con parche 0 implícito.
+            // Year-based versions: `<mc>.<build>`, with an implicit patch 0.
             ("26.1", Some("26.1.0.")),
             ("26.2", Some("26.2.0.")),
             ("26.2.1", Some("26.2.1.")),
@@ -1075,7 +1080,7 @@ mod tests {
         assert_eq!(list("26.2"), ["26.2.0.90", "26.2.0.89"]);
         assert_eq!(list("26.1.2"), ["26.1.2.115"]);
         assert_eq!(list("26.3"), ["26.3.0.76", "26.3.0.75-beta"]);
-        // Las compilaciones de snapshots (`+snapshot-N`) no cuentan.
+        // Snapshot builds (`+snapshot-N`) do not count.
         assert!(list("26.1").is_empty());
         assert!(list("26.4-snapshot-3").is_empty());
 
@@ -1086,7 +1091,7 @@ mod tests {
             pick_default(Flavor::NeoForge, &list("1.21.1"), &none),
             "21.1.77"
         );
-        // Solo betas: se elige la más nueva.
+        // Betas only: the newest is chosen.
         assert_eq!(
             pick_default(Flavor::NeoForge, &["20.4.9-beta".to_owned()], &none),
             "20.4.9-beta"
@@ -1147,7 +1152,7 @@ mod tests {
         assert_eq!(info.id, "1.20.1-forge-47.3.0");
         assert!(info.legacy.is_none());
 
-        // Sin version.json se usa `version` del perfil.
+        // Without version.json, the `version` of the profile is used.
         std::fs::write(
             &jar,
             zip_bytes(&[("install_profile.json", br#"{"version":"neoforge-21.1.77"}"#)]),
@@ -1163,7 +1168,7 @@ mod tests {
 
     #[test]
     fn instalador_con_un_json_enorme() {
-        // Comprimido ocupa unos KiB; descomprimido se leía entero en memoria.
+        // Compressed it takes a few KiB; uncompressed it was read whole into memory.
         let tmp = tempfile::tempdir().unwrap();
         let jar = tmp.path().join("installer.jar");
         let mut big = br#"{"version":"x"}"#.to_vec();
@@ -1221,7 +1226,7 @@ mod tests {
         );
 
         let src = Source::new(Flavor::Forge, "1.7.10").unwrap();
-        // `java` no existe: el camino antiguo no debe ejecutarlo.
+        // `java` does not exist: the old path must not run it.
         let id = install_from_jar(
             &core,
             &src,
@@ -1246,7 +1251,7 @@ mod tests {
         );
         assert_eq!(saved.libraries.len(), 2);
 
-        // Idempotente: una segunda pasada no toca nada.
+        // Idempotent: a second pass touches nothing.
         let before = std::fs::metadata(&universal).unwrap().modified().unwrap();
         let again = install_from_jar(
             &core,
@@ -1294,9 +1299,9 @@ mod tests {
         );
     }
 
-    /// El instalador oficial baja librerías de Maven por su cuenta, fuera del
-    /// cliente HTTP: con `offline` no se lanza nunca, aunque falten las
-    /// librerías generadas y todo lo demás esté en disco.
+    /// The official installer downloads Maven libraries on its own, outside the HTTP
+    /// client: with `offline` it is never launched, even if the generated libraries are
+    /// missing and everything else is on disk.
     #[tokio::test]
     async fn offline_no_ejecuta_el_instalador() {
         let dir = tempfile::tempdir().unwrap();
@@ -1310,7 +1315,7 @@ mod tests {
             zip_bytes(&[("version.json", br#"{"id":"1.20.1-forge-47.3.0"}"#)]),
         )
         .unwrap();
-        // Minecraft vanilla ya instalado (JSON y jar).
+        // Vanilla Minecraft already installed (JSON and jar).
         let vanilla = core.paths().versions_dir().join("1.20.1");
         std::fs::create_dir_all(&vanilla).unwrap();
         std::fs::write(
@@ -1320,8 +1325,8 @@ mod tests {
         .unwrap();
         std::fs::write(vanilla.join("1.20.1.jar"), b"jar!").unwrap();
 
-        // Java falso: si llegara a ejecutarse, deja un marcador. Solo se puede
-        // crear en Unix; en Windows el test comprueba únicamente la variante del error.
+        // Fake Java: if it ever ran, it leaves a marker. It can only be created on Unix; on
+        // Windows the test only checks the error variant.
         let marker = dir.path().join("java-lanzado");
         let java = dir.path().join("java");
         #[cfg(unix)]
@@ -1338,8 +1343,8 @@ mod tests {
         assert!(!marker.exists(), "se ejecutó el instalador con offline");
     }
 
-    /// Instalación real con el Java del sistema (Java 21 en el PATH). Descarga
-    /// el cliente, el instalador y las librerías del loader, y luego los assets.
+    /// Real install with the system Java (Java 21 in the PATH). It downloads the client,
+    /// the installer and the loader libraries, and then the assets.
     async fn real_install(flavor: Flavor, mc: &str, expect_prefix: &str) {
         let dir = tempfile::tempdir().unwrap();
         let core = Core::open(Options {
@@ -1359,7 +1364,7 @@ mod tests {
             missing_generated(&core, &id).await.unwrap().unwrap(),
             Vec::<String>::new()
         );
-        // Segunda llamada: idempotente y sin ejecutar Java.
+        // Second call: idempotent and without running Java.
         let again = install(&core, flavor, mc, &version, Path::new("/no/existe/java"))
             .await
             .unwrap();
@@ -1384,7 +1389,7 @@ mod tests {
     async fn instala_forge_1_20_1() {
         real_install(Flavor::Forge, "1.20.1", "forge").await;
     }
-    /// 1.7.10 (instalador con `versionInfo`: sin Java, solo archivos) y 1.12.2 (formato moderno).
+    /// 1.7.10 (installer with `versionInfo`: no Java, only files) and 1.12.2 (modern format).
     #[tokio::test]
     #[ignore = "red: instala Forge antiguo (necesita Java en el PATH)"]
     async fn instala_forge_antiguo() {
@@ -1436,8 +1441,8 @@ mod props {
     proptest! {
         #![proptest_config(config(256))]
 
-        /// La lista sale sin duplicados, de la más nueva a la más vieja, y solo
-        /// con versiones de esa versión de Minecraft.
+        /// The list comes out without duplicates, from newest to oldest, and only with
+        /// versions of that Minecraft version.
         #[test]
         fn versiones_del_maven(
             all in prop::collection::vec(version(), 0..12),
@@ -1466,7 +1471,7 @@ mod props {
     proptest! {
         #![proptest_config(config(64))]
 
-        /// Instaladores con perfiles raros: error o un id, sin pánico.
+        /// Installers with odd profiles: an error or an id, without a panic.
         #[test]
         fn instaladores_raros(
             profile in json_object_with(&["versionInfo", "install", "version"]),
@@ -1490,13 +1495,13 @@ mod props {
             zip.write_all(version_json.to_string().as_bytes()).unwrap();
             zip.finish().unwrap();
             if let Ok(InstallerInfo { legacy: Some(l), .. }) = inspect_installer(&path) {
-                // La ruta del universal se valida al usarla.
+                // The path of the universal jar is validated when it is used.
                 let _ = safe_join(tmp.path(), &l.lib_path);
             }
         }
     }
 
-    /// Escribe un zip con las entradas dadas (`stored`: sin comprimir).
+    /// Writes a zip with the given entries (`stored`: uncompressed).
     fn zip_en(dir: &Path, entries: &[(&str, &[u8])], stored: bool) -> PathBuf {
         let path = dir.join("installer.jar");
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
@@ -1514,13 +1519,13 @@ mod props {
         path
     }
 
-    /// Cambia un byte del CRC de la única entrada (cabecera local y directorio
-    /// central): leerla hasta el final da «Invalid checksum»; quien corta antes
-    /// del final no se entera.
+    /// Changes one byte of the CRC of the only entry (local header and central
+    /// directory): reading it to the end gives "Invalid checksum"; whoever stops before
+    /// the end does not notice.
     fn rompe_el_crc(path: &Path) {
         let mut bytes = std::fs::read(path).unwrap();
-        // Directorio central: su desplazamiento está en el registro final
-        // (sin comentario), a 16 bytes de su inicio; el CRC, a 16 de la cabecera.
+        // Central directory: its offset is in the end record (without a comment), 16 bytes
+        // from its start; the CRC is 16 from the header.
         let eocd = bytes.len() - 22;
         let central = u32::from_le_bytes(bytes[eocd + 16..eocd + 20].try_into().unwrap()) as usize;
         assert_eq!(&bytes[central..central + 4], b"PK\x01\x02");
@@ -1533,11 +1538,11 @@ mod props {
     proptest! {
         #![proptest_config(config(128))]
 
-        /// Una entrada del instalador se lee entera si descomprimida cabe en el
-        /// límite (justo en él, uno menos, vacía) y da «demasiado grande» si no
-        /// (uno más, el cuádruple), comprimida o no; una que no existe da `None`.
-        /// Con el CRC roto, la que cabe falla al comprobarlo y la que no cabe da
-        /// igual «demasiado grande»: nunca se lee más de `limit + 1` bytes.
+        /// An installer entry is read whole if, uncompressed, it fits in the limit (exactly
+        /// at it, one less, empty) and gives «demasiado grande» (too large) if not (one
+        /// more, four times), compressed or not; one that does not exist gives `None`.
+        /// With a broken CRC, the one that fits fails on the check and the one that does not
+        /// fit gives the same «demasiado grande»: more than `limit + 1` bytes are never read.
         #[test]
         fn read_zip_entry_respeta_el_limite(
             limit in 1u64..300,
@@ -1546,7 +1551,7 @@ mod props {
             stored in any::<bool>(),
             crc_roto in any::<bool>(),
         ) {
-            // Tamaño respecto al límite: 0, 1, uno menos, justo, uno más, el cuádruple.
+            // Size relative to the limit: 0, 1, one less, exactly, one more, four times.
             let n = match caso {
                 0 => 0,
                 1 => 1,
@@ -1561,12 +1566,11 @@ mod props {
     }
 
     proptest! {
-        // Pocos casos: cada uno comprime y lee MiB, y el fallo no depende del
-        // límite ni del tamaño exactos.
+        // Few cases: each one compresses and reads MiB, and the failure does not depend on
+        // the exact limit or size.
         #![proptest_config(config(24))]
 
-        /// Y una bomba: unos KiB comprimidos, MiB descomprimidos (con el CRC
-        /// roto o sin romper).
+        /// And a bomb: a few KiB compressed, MiB uncompressed (with the CRC broken or not).
         #[test]
         fn read_zip_entry_con_una_bomba(
             limit in 1u64..300,
@@ -1591,7 +1595,7 @@ mod props {
         let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
         let got = read_zip_entry(&mut zip, "x.json", &path, limit);
         if data.len() as u64 <= limit && crc_roto {
-            // Cabe, se lee hasta el final y el CRC no cuadra.
+            // It fits, it is read to the end and the CRC does not match.
             let err = got.unwrap_err().to_string();
             prop_assert!(!err.contains("too large"), "{err}");
         } else if data.len() as u64 <= limit {
@@ -1609,8 +1613,8 @@ mod props {
         Ok(())
     }
 
-    /// `inspect_installer` aplica el tope a las dos entradas JSON: con
-    /// `MAX_JSON_BYTES` se lee (relleno de espacios) y con uno más es error.
+    /// `inspect_installer` applies the cap to the two JSON entries: with
+    /// `MAX_JSON_BYTES` it is read (space padding) and with one more it is an error.
     #[test]
     fn inspect_installer_acota_cada_json() {
         let pad = |json: &str, n: u64| {
@@ -1637,10 +1641,9 @@ mod props {
     }
 }
 
-/// El instalador se ejecuta con Java: no llega a `installers/` ni se reutiliza
-/// de `installers/` sin que su SHA-1 (el `.sha1` de Maven) lo haya comprobado.
-/// Los Maven de Forge y NeoForge siempre lo publican, así que un 404 también
-/// es un error.
+/// The installer is run with Java: it does not reach `installers/` nor is it reused
+/// from `installers/` unless its SHA-1 (the Maven `.sha1`) has checked it. The Forge
+/// and NeoForge Mavens always publish it, so a 404 is also an error.
 #[cfg(test)]
 mod instalador_verificado {
     use std::sync::Arc;
@@ -1659,8 +1662,8 @@ mod instalador_verificado {
     const JAR: &[u8] = b"PK instalador de prueba";
     const SUSTITUIDO: &[u8] = b"PK instalador sustituido";
 
-    /// Lo que ya hay en `installers/` antes de pedirlo (un instalador bajado
-    /// sin verificar por una versión anterior, o cambiado después).
+    /// What is already in `installers/` before requesting it (an installer downloaded
+    /// without verification by an earlier version, or changed later).
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum Previo {
         Ninguno,
@@ -1676,16 +1679,16 @@ mod instalador_verificado {
         ]
     }
 
-    /// Qué contesta el Maven en `<instalador>.sha1`.
+    /// What the Maven answers at `<installer>.sha1`.
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum Sha1Resp {
-        /// El SHA-1 correcto, solo.
+        /// The correct SHA-1, alone.
         Bueno,
-        /// El SHA-1 correcto seguido del nombre del archivo, como `sha1sum`.
+        /// The correct SHA-1 followed by the file name, like `sha1sum`.
         BuenoConNombre,
-        /// Un SHA-1 bien formado que no es el del instalador.
+        /// A well-formed SHA-1 that is not the installer's.
         Otro,
-        /// Texto que no es un SHA-1 (página de error con 200, vacío, corto, no hex).
+        /// Text that is not a SHA-1 (error page with 200, empty, short, not hex).
         Basura(&'static str),
         Estado(u16),
     }
@@ -1715,9 +1718,9 @@ mod instalador_verificado {
             .unwrap()
     }
 
-    /// Pide el instalador (con `previo` ya en `installers/`) a un Maven de
-    /// mentira que contesta `sha1_resp` al `.sha1`. Devuelve el resultado y
-    /// dónde habría quedado.
+    /// Requests the installer (with `previo` already in `installers/`) from a fake Maven
+    /// that answers `sha1_resp` to the `.sha1`. Returns the result and where it would
+    /// have ended up.
     fn intenta(
         sha1_resp: Sha1Resp,
         jar_ok: bool,
@@ -1750,7 +1753,7 @@ mod instalador_verificado {
                 .respond_with(ResponseTemplate::new(status).set_body_string(body))
                 .mount(&server)
                 .await;
-            // Sin `method`: vale para el GET de la descarga y el HEAD de la comprobación.
+            // Without `method`: valid for the download GET and the check HEAD.
             Mock::given(path(jar_path))
                 .respond_with(ResponseTemplate::new(200).set_body_bytes(if jar_ok {
                     JAR
@@ -1792,7 +1795,7 @@ mod instalador_verificado {
         (res, dest, dir)
     }
 
-    /// El caso de la ficha: el Maven responde 503 al `.sha1` y 200 al `.jar`.
+    /// The case from the ticket: the Maven answers 503 to the `.sha1` and 200 to the `.jar`.
     #[test]
     fn sha1_con_503_no_instala_sin_verificar() {
         let (res, dest, _dir) = intenta(Sha1Resp::Estado(503), true, Previo::Ninguno);
@@ -1800,8 +1803,8 @@ mod instalador_verificado {
         assert!(!dest.exists());
     }
 
-    /// De punta a punta: con el Maven sin `.sha1`, `install` falla diciendo por
-    /// qué y el «java» de mentira (que dejaría una marca) no llega a lanzarse.
+    /// End to end: with the Maven without a `.sha1`, `install` fails saying why and the
+    /// fake "java" (which would leave a mark) is never launched.
     #[cfg(unix)]
     #[test]
     fn sin_sha1_no_se_lanza_java() {
@@ -1843,7 +1846,7 @@ mod instalador_verificado {
         assert_eq!(jars, 0, "quedó algo en installers/");
     }
 
-    /// Un `.sha1` vacío (200) tampoco vale como «no hay hash».
+    /// An empty `.sha1` (200) does not count as "there is no hash" either.
     #[test]
     fn sha1_vacio_no_instala_sin_verificar() {
         let (res, dest, _dir) = intenta(Sha1Resp::Basura(""), true, Previo::Ninguno);
@@ -1851,7 +1854,7 @@ mod instalador_verificado {
         assert!(!dest.exists());
     }
 
-    /// Sin `.sha1` publicado (404) el instalador no se instala: error claro.
+    /// Without a published `.sha1` (404) the installer is not installed: clear error.
     #[test]
     fn sha1_inexistente_no_instala() {
         let (res, dest, _dir) = intenta(Sha1Resp::Estado(404), true, Previo::Ninguno);
@@ -1861,13 +1864,13 @@ mod instalador_verificado {
         assert!(!dest.exists());
     }
 
-    /// Una versión que no existe (ni `.sha1` ni jar, todo 404) sigue dando
-    /// `VersionNotFound`, no un error de `.sha1` que despista.
+    /// A version that does not exist (no `.sha1` and no jar, all 404) still gives
+    /// `VersionNotFound`, not a misleading `.sha1` error.
     #[test]
     fn version_inexistente_es_version_not_found() {
         let dir = tempfile::tempdir().unwrap();
         let res = rt().block_on(async {
-            let server = MockServer::start().await; // nada montado: todo 404
+            let server = MockServer::start().await; // nothing mounted: everything 404
             let src = Source {
                 maven: Box::leak(server.uri().into_boxed_str()),
                 ..Source::new(Flavor::Forge, "1.21.4").unwrap()
@@ -1892,8 +1895,8 @@ mod instalador_verificado {
         assert_eq!(e.kind(), "version_not_found");
     }
 
-    /// Un 5xx o un 403 al `.sha1` es un error de red (`http_status`), no
-    /// `invalid_input`: no se sabe si el `.sha1` existe.
+    /// A 5xx or a 403 on the `.sha1` is a network error (`http_status`), not
+    /// `invalid_input`: it is not known whether the `.sha1` exists.
     #[test]
     fn sha1_con_503_o_403_es_error_de_red() {
         for status in [503, 403] {
@@ -1903,8 +1906,8 @@ mod instalador_verificado {
         }
     }
 
-    /// El caso del PR: `installers/` tiene un jar sustituido y el `.sha1` publica
-    /// el hash bueno. No se devuelve ese jar: se baja el bueno.
+    /// The case from the PR: `installers/` has a replaced jar and the `.sha1` publishes
+    /// the good hash. That jar is not returned: the good one is downloaded.
     #[test]
     fn instalador_previo_incorrecto_se_baja_otra_vez() {
         let (res, dest, _dir) = intenta(Sha1Resp::Bueno, true, Previo::Sustituido);
@@ -1912,7 +1915,8 @@ mod instalador_verificado {
         assert_eq!(std::fs::read(&dest).unwrap(), JAR);
     }
 
-    /// Si tampoco el que se baja coincide, no queda ni el previo ni el nuevo.
+    /// If the one that is downloaded does not match either, neither the previous nor the
+    /// new one remains.
     #[test]
     fn instalador_previo_incorrecto_y_descarga_incorrecta_no_deja_nada() {
         let (res, dest, _dir) = intenta(Sha1Resp::Bueno, false, Previo::Sustituido);
@@ -1920,7 +1924,7 @@ mod instalador_verificado {
         assert!(!dest.exists());
     }
 
-    /// El previo correcto se reutiliza (no hace falta que el Maven sirva el jar).
+    /// The correct previous one is reused (the Maven does not need to serve the jar).
     #[test]
     fn instalador_previo_correcto_se_reutiliza() {
         let (res, dest, _dir) = intenta(Sha1Resp::BuenoConNombre, false, Previo::Bueno);
@@ -1928,14 +1932,14 @@ mod instalador_verificado {
         assert_eq!(std::fs::read(&dest).unwrap(), JAR);
     }
 
-    /// Sin `.sha1` publicado (404) tampoco se usa el que hay.
+    /// Without a published `.sha1` (404) the existing one is not used either.
     #[test]
     fn instalador_previo_sin_sha1_publicado_no_se_usa() {
         let (res, _dest, _dir) = intenta(Sha1Resp::Estado(404), true, Previo::Sustituido);
         assert!(res.is_err(), "se usó sin verificar: {res:?}");
     }
 
-    /// Con el `.sha1` en 503 no se da por bueno un previo sin comprobar.
+    /// With the `.sha1` at 503, an unchecked previous one is not taken as good.
     #[test]
     fn instalador_previo_con_sha1_503_no_se_usa() {
         let (res, _dest, _dir) = intenta(Sha1Resp::Estado(503), true, Previo::Sustituido);
@@ -1945,11 +1949,11 @@ mod instalador_verificado {
     proptest! {
         #![proptest_config(config(24))]
 
-        /// Sea cual sea lo que haya ya en `installers/` y lo que conteste el
-        /// Maven: si se devuelve el instalador, su SHA-1 es el que publica el
-        /// Maven (sin `.sha1`, ni 404, no hay instalador). Cuando el hash publicado
-        /// es el bueno y se puede conseguir el jar, siempre se devuelve; con
-        /// uno que no es de ese jar no se devuelve ni queda nada en `installers/`.
+        /// Whatever is already in `installers/` and whatever the Maven answers: if the
+        /// installer is returned, its SHA-1 is the one the Maven publishes (without a
+        /// `.sha1`, or with a 404, there is no installer). When the published hash is the
+        /// right one and the jar can be obtained, it is always returned; with one that is not
+        /// this jar's, nothing is returned and nothing is left in `installers/`.
         #[test]
         fn instalador_sin_sha1_valido_no_se_instala(
             sha1_resp in sha1_resp(),
@@ -1973,7 +1977,7 @@ mod instalador_verificado {
                     let se_podia = publica_el_bueno && (jar_ok || previo == Previo::Bueno);
                     prop_assert!(!se_podia, "{e:?}");
                     if matches!(sha1_resp, Sha1Resp::Otro) {
-                        // El hash publicado no es el de ningún jar: se borró el previo.
+                        // The published hash is not any jar's: the previous one was deleted.
                         prop_assert!(!dest.exists());
                     }
                     if previo == Previo::Ninguno {

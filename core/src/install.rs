@@ -1,4 +1,4 @@
-//! Instalación de una versión: cliente, librerías, natives antiguos y assets.
+//! Installing a version: client, libraries, old natives and assets.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -27,9 +27,9 @@ pub fn next_task_id() -> u64 {
     TASK_IDS.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Un candado por clave: quien pide la misma clave espera a que el anterior
-/// suelte el suyo; claves distintas no se estorban. Se suelta al soltar el
-/// guarda (también si se cancela el future que lo tenía).
+/// A lock per key: whoever asks for the same key waits for the previous one to release
+/// theirs; different keys do not get in each other's way. It is released when the guard is
+/// dropped (also if the future that held it is cancelled).
 #[derive(Default)]
 pub(crate) struct CandadosPorClave {
     mapa: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -39,7 +39,7 @@ impl CandadosPorClave {
     pub(crate) async fn tomar(&self, clave: &str) -> OwnedMutexGuard<()> {
         let candado = {
             let mut mapa = self.mapa.lock().expect("candados por clave");
-            // Los que nadie tiene ni espera no se acumulan.
+            // Those that nobody holds or waits for do not accumulate.
             mapa.retain(|_, c| Arc::strong_count(c) > 1);
             mapa.entry(clave.to_owned()).or_default().clone()
         };
@@ -47,12 +47,12 @@ impl CandadosPorClave {
     }
 }
 
-/// Resultado de instalar una versión: todo lo necesario para lanzar.
+/// Result of installing a version: everything needed to launch.
 #[derive(Debug, Clone)]
 pub struct Installed {
     pub version: VersionInfo,
     pub client_jar: PathBuf,
-    /// Librerías del classpath en orden (sin el cliente).
+    /// Classpath libraries in order (without the client).
     pub classpath: Vec<PathBuf>,
     pub natives_dir: PathBuf,
     pub assets: AssetsLayout,
@@ -65,7 +65,7 @@ pub struct AssetsLayout {
     pub root: PathBuf,
     /// `${game_assets}`: `assets/virtual/<id>` en versiones muy antiguas.
     pub game_assets: PathBuf,
-    /// Índices antiguos (`map_to_resources`): copiar a `<gameDir>/resources`.
+    /// Old indexes (`map_to_resources`): copy to `<gameDir>/resources`.
     pub map_to_resources: bool,
 }
 
@@ -85,16 +85,16 @@ struct AssetObject {
 }
 
 impl Core {
-    /// Asegura que la versión (ya con loader) está completa en disco.
+    /// Makes sure the version (already with loader) is complete on disk.
     ///
-    /// Su progreso es una tarea del bus: acaba siempre con `TaskFinished`, con
-    /// éxito, con error o si se suelta el future.
+    /// Its progress is a bus task: it always ends with `TaskFinished`, on success, on error or
+    /// if the future is dropped.
     pub async fn install_version(&self, version_id: &str, verify: Verify) -> Result<Installed> {
         self.install_version_de(None, version_id, verify).await
     }
 
-    /// Como [`Core::install_version`], con la instancia que lo pide: sus
-    /// eventos `Progress` la llevan en `owner`.
+    /// Like [`Core::install_version`], with the instance that requests it: its `Progress`
+    /// events carry it in `owner`.
     pub(crate) async fn install_version_de(
         &self,
         owner: Option<&str>,
@@ -103,12 +103,11 @@ impl Core {
     ) -> Result<Installed> {
         let task_id = next_task_id();
         let tarea = TaskGuard::new(&self.inner.events, task_id);
-        // Una instalación por versión a la vez (#414): la segunda espera y
-        // encuentra todo en disco. Sin esto, dos tareas escriben a la vez el
-        // jar con el nombre de la versión y los natives, y en Windows una
-        // lee el archivo mientras la otra lo borra (`os error 32`). Es el
-        // primer candado que se toma: `install_assets` toma otro después,
-        // nunca al revés.
+        // One install per version at a time (#414): the second waits and finds everything on disk.
+        // Without this, two tasks write the jar named after the version and the natives at the same
+        // time, and on Windows one reads the file while the other deletes it (`os error 32`). It is
+        // the first lock taken: `install_assets` takes another one afterwards, never the other way
+        // round.
         let _version = self
             .inner
             .candados_instalacion
@@ -133,7 +132,7 @@ impl Core {
         let paths = self.paths();
         let concurrency = self.settings().await.max_concurrent_downloads;
 
-        // Cliente: `versions/<id-base>/<id-base>.jar` (la versión con `downloads.client`).
+        // Client: `versions/<id-base>/<id-base>.jar` (the version with `downloads.client`).
         let base_id = self.base_version_id(version_id).await?;
         let client_jar = paths
             .versions_dir()
@@ -185,9 +184,9 @@ impl Core {
         )
         .await?;
 
-        // Como el launcher oficial: el cliente se usa con el nombre de la versión
-        // lanzada (`versions/<id>/<id>.jar`). NeoForge/Forge 1.17+ lo necesitan
-        // para excluirlo con `-DignoreList=…,${version_name}.jar`.
+        // Like the official launcher: the client is used under the name of the launched version
+        // (`versions/<id>/<id>.jar`). NeoForge/Forge 1.17+ need it to exclude it with
+        // `-DignoreList=…,${version_name}.jar`.
         let client_jar = if version.id != base_id {
             let target = paths
                 .versions_dir()
@@ -219,8 +218,8 @@ impl Core {
         })
     }
 
-    /// Las descargas de las librerías en `libraries/`. Una sin URL la genera
-    /// el instalador del loader (Forge/NeoForge): si falta, es un error.
+    /// The library downloads into `libraries/`. One without a URL is generated by the loader
+    /// installer (Forge/NeoForge): if it is missing, it is an error.
     pub(crate) fn library_downloads(&self, libs: &[ResolvedLibrary]) -> Result<Vec<DownloadTask>> {
         let mut missing_generated = Vec::new();
         let mut tasks = Vec::new();
@@ -246,12 +245,11 @@ impl Core {
         Ok(tasks)
     }
 
-    /// Las librerías Maven que el JSON da sin SHA-1 (todas las de Quilt, las de
-    /// Forge antiguo) lo piden al Maven (`<url>.sha1`), para que lo que se baje
-    /// quede comprobado. Solo las que se van a bajar (o, con `Verify::Full`,
-    /// las que se revisan); sin red no se pide nada. Un 404 las deja sin
-    /// comprobar y se avisa con un `Event::Notice` de la tarea; otra respuesta
-    /// es un error.
+    /// The Maven libraries that the JSON gives without a SHA-1 (all of Quilt's, those of old
+    /// Forge) request it from the Maven (`<url>.sha1`), so that what is downloaded ends up
+    /// verified. Only those that are going to be downloaded (or, with `Verify::Full`, those that
+    /// are checked); without network nothing is requested. A 404 leaves them unverified and a
+    /// `Event::Notice` of the task warns about it; any other response is an error.
     async fn fill_maven_sha1(
         &self,
         tasks: &mut [DownloadTask],
@@ -275,7 +273,7 @@ impl Core {
                 Ok::<_, Error>((i, sha1, true))
             });
         }
-        // Al primer error se sale y `set` aborta lo que quede.
+        // On the first error it exits and `set` aborts whatever remains.
         while let Some(joined) = set.join_next().await {
             let (i, sha1, pedido) =
                 joined.map_err(|e| Error::InvalidInput(format!("SHA-1 task: {e}")))??;
@@ -293,7 +291,7 @@ impl Core {
         Ok(())
     }
 
-    /// Primera versión de la cadena `inheritsFrom` que trae `downloads.client`.
+    /// First version of the `inheritsFrom` chain that has `downloads.client`.
     async fn base_version_id(&self, version_id: &str) -> Result<String> {
         let mut current = version_id.to_owned();
         for _ in 0..8 {
@@ -317,7 +315,7 @@ impl Core {
         Ok(current)
     }
 
-    /// Extrae los natives antiguos (LWJGL 2) una sola vez por versión.
+    /// Extracts the old natives (LWJGL 2) only once per version.
     async fn extract_natives(&self, libs: &[ResolvedLibrary], natives_dir: &Path) -> Result<()> {
         let natives: Vec<(PathBuf, Vec<String>)> = libs
             .iter()
@@ -385,8 +383,8 @@ impl Core {
             .ok_or_else(|| Error::InvalidInput("asset index missing".into()))?;
 
         let objects = root.join("objects");
-        // Son ~4 000 en cada lanzamiento: la URL y la ruta se arman de una vez,
-        // con su tamaño, sin pasar por `format!` ni por rutas intermedias.
+        // There are ~4 000 on each launch: the URL and the path are built in one go, with their
+        // size, without going through `format!` or intermediate paths.
         let mut tasks = Vec::with_capacity(index.objects.len());
         for o in index.objects.values().filter(|o| is_object_hash(&o.hash)) {
             let prefix = &o.hash[..2];
@@ -428,8 +426,8 @@ impl Core {
         let mut game_assets = root.clone();
         if index.is_virtual {
             let virtual_dir = root.join("virtual").join(&index_ref.id);
-            // La carpeta la comparten todas las versiones con este índice
-            // (vainilla y sus loaders): copias a la vez chocan en Windows.
+            // The folder is shared by all versions with this index (vanilla and its loaders):
+            // copies at the same time collide on Windows.
             let _carpeta = self
                 .inner
                 .candados_instalacion
@@ -449,9 +447,9 @@ impl Core {
         })
     }
 
-    /// Copia los assets a `<gameDir>/resources` (versiones anteriores a 1.6).
-    /// Solo copia lo que falta: un archivo existente no se toca, porque ahí se
-    /// cambiaban sonidos a mano. Para reparar, [`Self::map_assets_to_resources_with`].
+    /// Copies the assets to `<gameDir>/resources` (versions before 1.6). It only copies what is
+    /// missing: an existing file is not touched, because sounds used to be changed by hand
+    /// there. To repair, [`Self::map_assets_to_resources_with`].
     pub async fn map_assets_to_resources(
         &self,
         assets: &AssetsLayout,
@@ -461,8 +459,8 @@ impl Core {
             .await
     }
 
-    /// Como [`Self::map_assets_to_resources`], pero con `Verify::Full` (reparar)
-    /// también rehace las copias existentes cuyo SHA-1 no coincide con el índice.
+    /// Like [`Self::map_assets_to_resources`], but with `Verify::Full` (repair) it also redoes
+    /// the existing copies whose SHA-1 does not match the index.
     pub async fn map_assets_to_resources_with(
         &self,
         assets: &AssetsLayout,
@@ -493,11 +491,10 @@ impl Core {
     }
 }
 
-/// Enlace duro (o copia) de `src` en `dst` si `dst` falta o difiere de `src`.
+/// Hard link (or copy) of `src` at `dst` if `dst` is missing or differs from `src`.
 ///
-/// No basta con el tamaño: al reparar, `src` se vuelve a descargar con un
-/// rename, el enlace duro se rompe y `dst` puede quedarse con el jar corrupto
-/// del mismo tamaño.
+/// The size is not enough: when repairing, `src` is downloaded again with a rename, the
+/// hard link breaks and `dst` may be left with the corrupt jar of the same size.
 async fn link_or_copy(src: &Path, dst: &Path) -> Result<()> {
     let src_meta = tokio::fs::metadata(src)
         .await
@@ -522,8 +519,8 @@ async fn link_or_copy(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Mismo fichero en disco (enlace duro vigente). Fuera de Unix no se sabe y
-/// se compara el contenido.
+/// Same file on disk (a hard link still in force). Outside Unix it is not known and the
+/// content is compared.
 #[cfg(unix)]
 fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
@@ -535,7 +532,7 @@ fn same_file(_: &std::fs::Metadata, _: &std::fs::Metadata) -> bool {
     false
 }
 
-/// Hash de un objeto de assets utilizable como ruta `objects/<xx>/<hash>`.
+/// Hash of an asset object usable as the path `objects/<xx>/<hash>`.
 fn is_object_hash(hash: &str) -> bool {
     hash.len() > 2 && hash.chars().all(|c| c.is_ascii_hexdigit())
 }
@@ -556,10 +553,10 @@ async fn copy_object(objects: &Path, hash: &str, dest: &Path) -> Result<()> {
         .map_err(|e| Error::io(&src, e))
 }
 
-/// Copia el objeto a `dest` si falta o no vale según `verify`: con `Size` solo
-/// se mira el tamaño (un `stat`, como antes); con `Full` se calcula también el
-/// SHA-1 de la copia, para que reparar arregle copias hechas de un objeto que
-/// estaba corrupto y se ha vuelto a descargar.
+/// Copies the object to `dest` if it is missing or not valid according to `verify`: with
+/// `Size` only the size is checked (one `stat`, as before); with `Full` the SHA-1 of the
+/// copy is also computed, so that repairing fixes copies made from an object that was
+/// corrupt and has been downloaded again.
 async fn refresh_object(
     objects: &Path,
     obj: &AssetObject,
@@ -586,22 +583,23 @@ fn dedup(paths: Vec<PathBuf>) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Lo que queda por extraer de un zip que no es de fiar: entradas y bytes descomprimidos.
-/// Se comparte entre los zips anidados de un mismo archivo.
+/// What is left to extract from an untrusted zip: entries and uncompressed bytes. It is
+/// shared among the nested zips of the same archive.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ZipBudget {
     pub entries: usize,
     pub bytes: u64,
 }
 
-/// Extrae un zip en `dest` saltando las rutas que empiezan por `exclude` y las inseguras.
+/// Extracts a zip into `dest`, skipping the paths that start with `exclude` and the unsafe
+/// ones.
 pub fn extract_zip(archive: &Path, dest: &Path, exclude: &[String]) -> Result<()> {
     extract_zip_with(archive, dest, exclude, None)
 }
 
-/// Como [`extract_zip`], para un zip que no es de fiar: con topes ([`ZipBudget`], se descuenta
-/// lo extraído) y sin perdonar nada. Una ruta insegura, un enlace simbólico o pasarse de los
-/// topes es un error: no se queda a medias en silencio.
+/// Like [`extract_zip`], for an untrusted zip: with limits ([`ZipBudget`], what is extracted
+/// is deducted) and forgiving nothing. An unsafe path, a symbolic link or exceeding the
+/// limits is an error: it does not silently stop halfway.
 pub(crate) fn extract_zip_capped(
     archive: &Path,
     dest: &Path,
@@ -664,7 +662,7 @@ fn extract_zip_with(
                 std::io::copy(&mut entry, &mut f).map_err(|e| Error::io(&out, e))?;
             }
             Some(b) => {
-                // El tamaño que declara el zip puede mentir: se cuenta lo que se escribe.
+                // The size the zip declares can lie: what is written is counted.
                 if entry.size() > b.bytes {
                     return Err(too_big());
                 }
@@ -677,8 +675,8 @@ fn extract_zip_with(
     Ok(())
 }
 
-/// `fuzz_json_red`: un índice de assets cualquiera. Las rutas que se arman con
-/// sus hashes y nombres quedan dentro de `objects/` y de la carpeta virtual.
+/// `fuzz_json_red`: any assets index. The paths built from its hashes and names stay inside
+/// `objects/` and the virtual folder.
 #[cfg(any(test, fuzzing))]
 pub(crate) fn indice_de_assets_para_fuzz(bytes: &[u8]) {
     use crate::json_red::{leer, unida_en_base};
@@ -725,9 +723,9 @@ mod tests {
     const CLIENTE: &[u8] = b"jar del cliente";
     const SONIDO: &[u8] = b"OggS sonido";
 
-    /// Deja en disco una versión base (con cliente, una librería, natives
-    /// antiguos e índice de assets `virtual` + `map_to_resources`) y un perfil
-    /// de loader que hereda de ella. Todo con tamaños reales, sin red.
+    /// Puts on disk a base version (with client, a library, old natives and `virtual` +
+    /// `map_to_resources` assets index) and a loader profile that inherits from it. All with
+    /// real sizes, no network.
     fn preparar_versiones(core: &Core) {
         let paths = core.paths();
         let natives_jar = zip_bytes(&[
@@ -776,7 +774,7 @@ mod tests {
                 }
             ]
         });
-        // `org.t:b` apunta al mismo jar que `org.t:a`: el classpath no lo repite.
+        // `org.t:b` points to the same jar as `org.t:a`: the classpath does not repeat it.
         let loader = json!({
             "id": "1.0-loader",
             "inheritsFrom": "1.0-base",
@@ -794,7 +792,7 @@ mod tests {
         }
     }
 
-    /// Dueño de cada tarea que emitió progreso, por etapa: `(task_id, etapa) → owner`.
+    /// Owner of each task that emitted progress, per stage: `(task_id, etapa) → owner`.
     fn duenos(
         rx: &mut tokio::sync::broadcast::Receiver<Event>,
     ) -> Vec<(u64, String, Option<String>)> {
@@ -814,10 +812,9 @@ mod tests {
         v
     }
 
-    /// Copia de las versiones de `preparar_versiones` como `1.1-base` y
-    /// `1.1-loader`, con su propio índice de assets: instalarla a la vez que la
-    /// `1.0` no escribe ningún archivo en común (jar con el nombre de la
-    /// versión, natives ni carpeta virtual).
+    /// Copy of the versions of `preparar_versiones` as `1.1-base` and `1.1-loader`, with their
+    /// own assets index: installing it at the same time as `1.0` writes no file in common (jar
+    /// named after the version, natives or virtual folder).
     fn preparar_otra_version(core: &Core) {
         let paths = core.paths();
         let leer = |id: &str| -> serde_json::Value {
@@ -850,8 +847,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path()).await;
         preparar_versiones(&core);
-        // Dos versiones distintas: la misma versión dos veces a la vez choca en
-        // Windows al copiar el jar (#414), y este test es del dueño del progreso.
+        // Two different versions: the same version twice at once collides on Windows when copying
+        // the jar (#414), and this test is about the progress owner.
         preparar_otra_version(&core);
         let mut rx = core.subscribe();
         let (a, b) = tokio::join!(
@@ -861,7 +858,7 @@ mod tests {
         a.unwrap();
         b.unwrap();
         let por_tarea = duenos(&mut rx);
-        // Cada una de las dos instalaciones abrió su tarea, con libraries y assets.
+        // Each of the two installs opened its task, with libraries and assets.
         let mut tareas: Vec<u64> = por_tarea.iter().map(|(t, ..)| *t).collect();
         tareas.sort_unstable();
         tareas.dedup();
@@ -873,7 +870,7 @@ mod tests {
                 etapas.contains(&"libraries") && etapas.contains(&"assets"),
                 "{etapas:?}"
             );
-            // Todos los eventos de una tarea llevan el mismo dueño.
+            // All the events of a task carry the same owner.
             assert!(
                 de_la_tarea.iter().all(|(.., o)| *o == de_la_tarea[0].2),
                 "{de_la_tarea:?}"
@@ -888,10 +885,10 @@ mod tests {
         assert_eq!(duenos, ["skyblock", "survival"]);
     }
 
-    /// #414: la misma versión dos veces a la vez. Sin candado las dos ven el
-    /// cliente sin bajar y lo piden al servidor; en Windows, además, una borra
-    /// y copia `versions/<id>/<id>.jar` mientras la otra lo lee (`os error 32`).
-    /// Con un candado por id la segunda espera y ve la versión ya instalada.
+    /// #414: the same version twice at once. Without a lock both see the client not downloaded
+    /// and request it from the server; on Windows, besides, one deletes and copies
+    /// `versions/<id>/<id>.jar` while the other reads it (`os error 32`). With a lock per id the
+    /// second waits and sees the version already installed.
     #[tokio::test]
     async fn la_misma_version_a_la_vez_se_instala_una_sola_vez() {
         use std::time::Duration;
@@ -911,7 +908,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = crate::testutil::core_un_intento(dir.path(), false).await;
         preparar_versiones(&core);
-        // El cliente base no está en disco: se baja del servidor falso.
+        // The base client is not on disk: it is downloaded from the fake server.
         let paths = core.paths();
         let json = paths.versions_dir().join("1.0-base/1.0-base.json");
         let mut base: serde_json::Value =
@@ -941,14 +938,14 @@ mod tests {
 
         let candados = CandadosPorClave::default();
         let a = candados.tomar("a").await;
-        // Otra clave no espera.
+        // Another key does not wait.
         drop(candados.tomar("b").await);
-        // La misma clave espera hasta que se suelta.
+        // The same key waits until it is released.
         let espera = tokio::time::timeout(Duration::from_millis(50), candados.tomar("a")).await;
         assert!(espera.is_err(), "tomó la clave ocupada");
         drop(a);
         drop(candados.tomar("a").await);
-        // Sin nadie esperando ni teniendo la clave, el mapa no crece.
+        // With nobody waiting for or holding the key, the map does not grow.
         drop(candados.tomar("c").await);
         assert_eq!(candados.mapa.lock().unwrap().len(), 1);
     }
@@ -989,7 +986,7 @@ mod tests {
             .await
             .unwrap();
 
-        // El cliente se usa con el nombre del loader y con el contenido del base.
+        // The client is used with the loader's name and with the base's content.
         let loader_jar = paths
             .versions_dir()
             .join("1.0-loader")
@@ -997,7 +994,7 @@ mod tests {
         assert_eq!(installed.client_jar, loader_jar);
         assert_eq!(std::fs::read(&loader_jar).unwrap(), CLIENTE);
 
-        // Classpath en orden (hijo primero) y sin el jar repetido.
+        // Classpath in order (child first) and without the repeated jar.
         assert_eq!(
             installed.classpath,
             [
@@ -1006,7 +1003,7 @@ mod tests {
             ]
         );
 
-        // Natives extraídos respetando `exclude`, con su sello.
+        // Natives extracted respecting `exclude`, with their stamp.
         let natives = paths.natives_dir().join("1.0-loader");
         assert_eq!(installed.natives_dir, natives);
         assert_eq!(
@@ -1016,7 +1013,7 @@ mod tests {
         assert!(!natives.join("META-INF").exists());
         assert!(natives.join(".extracted").is_file());
 
-        // Índice `virtual`: copia en `assets/virtual/<id>`.
+        // `virtual` index: copy into `assets/virtual/<id>`.
         let virtual_dir = paths.assets_dir().join("virtual").join("legacy");
         assert_eq!(installed.assets.game_assets, virtual_dir);
         assert_eq!(
@@ -1049,13 +1046,13 @@ mod tests {
             .unwrap();
         std::fs::write(&so, b"tocado").unwrap();
 
-        // Mismo jar de natives: no se vuelve a extraer.
+        // Same natives jar: it is not extracted again.
         core.install_version("1.0-loader", Verify::Size)
             .await
             .unwrap();
         assert_eq!(std::fs::read(&so).unwrap(), b"tocado");
 
-        // Otro jar de natives: el sello ya no coincide y se extrae de nuevo.
+        // Another natives jar: the stamp no longer matches and it is extracted again.
         write(
             &core
                 .paths()
@@ -1094,9 +1091,8 @@ mod tests {
         );
     }
 
-    /// Reparar (`Verify::Full`) baja el jar base de nuevo con un rename, lo que
-    /// rompe el enlace duro: la copia del loader, del mismo tamaño pero corrupta,
-    /// tiene que reemplazarse.
+    /// Repairing (`Verify::Full`) downloads the base jar again with a rename, which breaks the
+    /// hard link: the loader's copy, of the same size but corrupt, has to be replaced.
     #[tokio::test]
     async fn link_or_copy_reemplaza_destino_del_mismo_tamano() {
         let dir = tempfile::tempdir().unwrap();
@@ -1108,14 +1104,14 @@ mod tests {
         link_or_copy(&src, &dst).await.unwrap();
         assert_eq!(std::fs::read(&dst).unwrap(), b"bueno");
 
-        // Sin destino: se crea.
+        // No destination: it is created.
         std::fs::remove_file(&dst).unwrap();
         link_or_copy(&src, &dst).await.unwrap();
         assert_eq!(std::fs::read(&dst).unwrap(), b"bueno");
     }
 
-    /// Un índice de assets con hashes raros (cortos, no ASCII o con `..`) da
-    /// error, no pánico ni lecturas fuera de `objects/`.
+    /// An assets index with odd hashes (short, non-ASCII or with `..`) gives an error, not a
+    /// panic or reads outside `objects/`.
     #[tokio::test]
     async fn hashes_invalidos_en_el_indice_dan_error() {
         let dir = tempfile::tempdir().unwrap();
@@ -1188,8 +1184,8 @@ mod tests {
         );
     }
 
-    /// En Windows, zip 9.0 da `C:prueba` como nombre «seguro» de
-    /// `a/C:/prueba`, y `dest.join` lo dejaba en la unidad C:.
+    /// On Windows, zip 9.0 gives `C:prueba` as the "safe" name of `a/C:/prueba`, and
+    /// `dest.join` left it on drive C:.
     #[cfg(windows)]
     #[test]
     fn extraer_no_sigue_una_unidad_de_windows() {
@@ -1205,8 +1201,8 @@ mod tests {
         assert!(!escaped);
     }
 
-    /// Propiedades de rutas: hashes del índice de assets y nombres de entradas
-    /// de zip nunca llevan a leer o escribir fuera de su carpeta.
+    /// Path properties: assets index hashes and zip entry names never lead to reading or
+    /// writing outside their folder.
     mod props {
         use proptest::prelude::*;
 
@@ -1225,7 +1221,7 @@ mod tests {
                 .unwrap()
         }
 
-        /// Hashes de todo tipo: hex válido, cortos, no ASCII, con `..` y `/`.
+        /// Hashes of all kinds: valid hex, short, non-ASCII, with `..` and `/`.
         fn hash_cualquiera() -> impl Strategy<Value = String> {
             prop_oneof![
                 weird_string(),
@@ -1238,8 +1234,8 @@ mod tests {
             ]
         }
 
-        /// Hashes que no sirven como `objects/<xx>/<hash>`: cortos, con algo que
-        /// no es hex, `..` o separadores.
+        /// Hashes that are not usable as `objects/<xx>/<hash>`: short, with something that is not
+        /// hex, `..` or separators.
         fn hash_raro() -> impl Strategy<Value = String> {
             prop_oneof![
                 "[0-9a-f]{0,2}",
@@ -1253,8 +1249,8 @@ mod tests {
         proptest! {
             #![proptest_config(config(512))]
 
-            /// Un hash que `is_object_hash` acepta cabe en `objects/<xx>/<hash>`:
-            /// `&hash[..2]` no entra en pánico y son dos nombres normales.
+            /// A hash that `is_object_hash` accepts fits in `objects/<xx>/<hash>`: `&hash[..2]`
+            /// does not panic and they are two normal names.
             #[test]
             fn hash_aceptado_es_una_ruta_de_objects(h in hash_cualquiera()) {
                 if is_object_hash(&h) {
@@ -1270,8 +1266,8 @@ mod tests {
         proptest! {
             #![proptest_config(config(512))]
 
-            /// Lo corto o lo que no es hex nunca se acepta (un validador más
-            /// estricto, p. ej. exactamente 40 hex, también cumple esto).
+            /// What is short or not hex is never accepted (a stricter validator, e.g. exactly 40
+            /// hex, also meets this).
             #[test]
             fn hash_raro_se_rechaza(h in hash_raro()) {
                 prop_assert!(!is_object_hash(&h), "{h:?}");
@@ -1281,16 +1277,16 @@ mod tests {
         proptest! {
             #![proptest_config(config(128))]
 
-            /// `copy_object` con cualquier hash: no entra en pánico, un hash
-            /// inválido da `InvalidInput` sin tocar el destino (aunque apunte a
-            /// un archivo real fuera de `objects/`) y uno válido copia su objeto.
+            /// `copy_object` with any hash: it does not panic, an invalid hash gives `InvalidInput`
+            /// without touching the destination (even if it points to a real file outside
+            /// `objects/`) and a valid one copies its object.
             #[test]
             fn copy_object_con_cualquier_hash(h in hash_cualquiera(), presente in "[0-9a-f]{3,40}") {
                 let tmp = tempfile::tempdir().unwrap();
                 let assets = tmp.path().join("datos/assets");
                 let objects = assets.join("objects");
                 write(&objects.join(&presente[..2]).join(&presente), b"objeto");
-                // Archivos que `..` alcanzaría desde `objects/<xx>/`.
+                // Files that `..` would reach from `objects/<xx>/`.
                 for (i, d) in [&objects, &assets, &tmp.path().join("datos"), tmp.path()].iter().enumerate() {
                     write(&d.join("secreto"), format!("secreto{i}").as_bytes());
                 }
@@ -1321,8 +1317,8 @@ mod tests {
             }
         }
 
-        /// Deja en disco una versión `1.0-raro` sin librerías con un índice de
-        /// assets cuyos objetos son `nombre -> hash` (sin ninguno en `objects/`).
+        /// Puts on disk a `1.0-raro` version without libraries with an assets index whose objects
+        /// are `nombre -> hash` (with none in `objects/`).
         fn preparar_indice(core: &Core, hashes: &[String], es_virtual: bool) {
             let paths = core.paths();
             write(&paths.versions_dir().join("1.0-raro/1.0-raro.jar"), CLIENTE);
@@ -1353,10 +1349,9 @@ mod tests {
         proptest! {
             #![proptest_config(config(48))]
 
-            /// Un índice de assets con hashes raros da error (índice `virtual`
-            /// o `map_to_resources`), no pánico, y no copia nada: ni a
-            /// `assets/virtual` ni a `resources/`, ni siquiera lo que haya fuera
-            /// de `objects/` a donde apunte un `..`.
+            /// An assets index with odd hashes gives an error (`virtual` or `map_to_resources`
+            /// index), not a panic, and copies nothing: neither to `assets/virtual` nor to
+            /// `resources/`, not even what exists outside `objects/` where a `..` points.
             #[test]
             fn indice_con_hashes_raros_no_copia_nada(
                 hashes in prop::collection::vec(hash_raro(), 1..4),
@@ -1373,15 +1368,15 @@ mod tests {
                         .iter()
                         .enumerate()
                     {
-                        // 7 bytes, igual que el `size` del índice: así un `..` pasaría
-                        // la verificación de tamaño y se llegaría a copiar.
+                        // 7 bytes, the same as the index `size`: this way a `..` would pass the
+                        // size verification and would end up being copied.
                         write(&d.join("secreto"), format!("secret{i}").as_bytes());
                     }
                     preparar_indice(&core, &hashes, es_virtual);
                     let instalado = core.install_version("1.0-raro", Verify::Size).await;
                     let res = match instalado {
-                        // Sin `virtual`, los hashes raros se saltan al descargar y
-                        // el fallo llega al copiar a `resources/`.
+                        // Without `virtual`, odd hashes are skipped when downloading and the
+                        // failure arrives when copying to `resources/`.
                         Ok(i) if !es_virtual => {
                             let a = core.map_assets_to_resources_with(&i.assets, &game, Verify::Size).await;
                             let b = core.map_assets_to_resources_with(&i.assets, &game, Verify::Full).await;
@@ -1400,16 +1395,16 @@ mod tests {
             }
         }
 
-        /// Carpetas (sin el nombre final) con una unidad de Windows en medio
-        /// (`a/C:/x`, `a/c:../x`): en Windows, zip 9.0 las deja como `C:x`, que
-        /// `dest.join` resuelve contra la unidad; en el resto son nombres normales.
+        /// Folders (without the final name) with a Windows drive in the middle (`a/C:/x`,
+        /// `a/c:../x`): on Windows, zip 9.0 leaves them as `C:x`, which `dest.join` resolves
+        /// against the drive; elsewhere they are normal names.
         fn carpeta_con_unidad() -> impl Strategy<Value = String> {
             prop_oneof!["[a-z]{1,3}/(C|c|D):", "[a-z]{1,3}/(C|c):\\.\\."]
         }
 
-        /// Carpetas (sin el nombre final) que `extract_zip` debe ignorar sin
-        /// error en esta plataforma. Un `C:abc` suelto, al principio, no cuenta:
-        /// zip se salta el prefijo y queda `abc`, dentro del destino.
+        /// Folders (without the final name) that `extract_zip` must ignore without error on this
+        /// platform. A bare `C:abc`, at the start, does not count: zip skips the prefix and `abc`
+        /// remains, inside the destination.
         fn carpeta_a_ignorar() -> BoxedStrategy<String> {
             let punto_punto = prop_oneof!["\\.\\.(/\\.\\.){0,2}", "[a-z]{1,3}(/\\.\\.){2,4}"];
             #[cfg(windows)]
@@ -1418,8 +1413,8 @@ mod tests {
             return punto_punto.boxed();
         }
 
-        /// Todo lo que puede pedir un zip hostil, ignorado o no: tras extraer,
-        /// nada queda fuera del destino.
+        /// Everything a hostile zip can ask for, ignored or not: after extracting, nothing is left
+        /// outside the destination.
         fn carpeta_insegura() -> impl Strategy<Value = String> {
             prop_oneof![
                 carpeta_a_ignorar(),
@@ -1429,8 +1424,8 @@ mod tests {
             ]
         }
 
-        /// Pone a cada carpeta un nombre final único (`<marca><i>`) para poder
-        /// buscar después ese archivo concreto fuera del destino.
+        /// Gives each folder a unique final name (`<marca><i>`) so that that specific file can be
+        /// searched for later outside the destination.
         fn con_nombre_unico(carpetas: Vec<String>, marca: &str) -> Vec<String> {
             carpetas
                 .into_iter()
@@ -1439,7 +1434,7 @@ mod tests {
                 .collect()
         }
 
-        /// La marca de nombres únicos de un test: derivada de su carpeta temporal.
+        /// The unique-name mark of a test: derived from its temporary folder.
         fn marca(tmp: &Path) -> String {
             format!(
                 "m{}-",
@@ -1447,10 +1442,10 @@ mod tests {
             )
         }
 
-        /// En Windows, `C:x` es relativo al directorio actual de la unidad C:, y
-        /// fuera del tempdir: comprueba que ningún nombre llegó ahí (en `C:`, `c:`,
-        /// `D:`, `d:`, también un nivel arriba) y borra lo que encuentre. En el
-        /// resto de plataformas `C:` es un nombre normal y no hay nada que mirar.
+        /// On Windows, `C:x` is relative to the current directory of drive C:, and outside the
+        /// tempdir: it checks that no name got there (in `C:`, `c:`, `D:`, `d:`, also one level up)
+        /// and deletes what it finds. On the other platforms `C:` is a normal name and there is
+        /// nothing to check.
         fn escapes_a_unidades(entradas: &[String]) -> Vec<PathBuf> {
             if !cfg!(windows) {
                 return Vec::new();
@@ -1474,10 +1469,9 @@ mod tests {
             fuera
         }
 
-        /// Una salida de dos o más `..` cae por encima del tempdir: busca el
-        /// nombre final único de cada entrada en los ancestros del tempdir y
-        /// borra lo que encuentre, para no dejar archivos sueltos en TMPDIR si el
-        /// test falla.
+        /// An exit of two or more `..` lands above the tempdir: it looks for the unique final name
+        /// of each entry in the ancestors of the tempdir and deletes what it finds, so as not to
+        /// leave stray files in TMPDIR if the test fails.
         fn escapes_por_arriba(tmp: &Path, entradas: &[String]) -> Vec<PathBuf> {
             let mut fuera = Vec::new();
             for ancestro in tmp.ancestors().skip(1) {
@@ -1512,10 +1506,10 @@ mod tests {
         proptest! {
             #![proptest_config(config(128))]
 
-            /// `extract_zip` (natives) con cualquier nombre de entrada no crea
-            /// nada fuera del destino, aunque falle por otra cosa. Mira también
-            /// por encima del tempdir (`escapes_por_arriba`) y, en Windows, la
-            /// unidad (`escapes_a_unidades`), porque `a/C:/x` acabaría en `C:x`.
+            /// `extract_zip` (natives) with any entry name creates nothing outside the destination,
+            /// even if it fails for something else. It also looks above the tempdir
+            /// (`escapes_por_arriba`) and, on Windows, the drive (`escapes_a_unidades`), because
+            /// `a/C:/x` would end up at `C:x`.
             #[test]
             fn extract_zip_no_sale_del_destino(
                 nombres in prop::collection::btree_set(
@@ -1538,7 +1532,7 @@ mod tests {
 
                 let _ = extract_zip(&archive, &dest, &[]);
 
-                // Primero lo de fuera (borra lo que encuentre), por si falla algo.
+                // First what is outside (deletes what it finds), in case something fails.
                 let unidades = escapes_a_unidades(&unicos);
                 let arriba = escapes_por_arriba(tmp.path(), &unicos);
                 let mut todo = Vec::new();
@@ -1550,9 +1544,9 @@ mod tests {
                 prop_assert_eq!(arriba, Vec::<PathBuf>::new());
             }
 
-            /// Las entradas seguras se extraen todas con su contenido aunque
-            /// vengan mezcladas con inseguras, y las inseguras se ignoran sin
-            /// error ni rastro (ni dentro del tempdir ni, en Windows, en la unidad).
+            /// The safe entries are all extracted with their content even if they come mixed with
+            /// unsafe ones, and the unsafe ones are ignored without error or trace (neither inside
+            /// the tempdir nor, on Windows, on the drive).
             #[test]
             fn extract_zip_ignora_las_inseguras_y_extrae_las_demas(
                 seguras in prop::collection::vec("[a-z]{1,4}(/[a-z]{1,4}){0,2}", 0..4),
@@ -1560,7 +1554,7 @@ mod tests {
             ) {
                 let tmp = tempfile::tempdir().unwrap();
                 let archive = tmp.path().join("natives.jar");
-                // `ok<i>/` evita que dos entradas seguras choquen (archivo y carpeta).
+                // `ok<i>/` prevents two safe entries from colliding (file and folder).
                 let seguras: Vec<(String, Vec<u8>)> = seguras
                     .into_iter()
                     .enumerate()

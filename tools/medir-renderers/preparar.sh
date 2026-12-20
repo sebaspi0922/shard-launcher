@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Compila una copia instrumentada de shard-ui para comparar renderers (paso 1b).
-# No toca el árbol de trabajo: exporta HEAD a una carpeta aparte y la parchea.
+# Builds an instrumented copy of shard-ui to compare renderers (step 1b).
+# It does not touch the working tree: it exports HEAD to a separate folder and patches it.
 #
-#   tools/medir-renderers/preparar.sh [CARPETA]   (por defecto target/medir-renderers)
+#   tools/medir-renderers/preparar.sh [CARPETA]   (default target/medir-renderers)
 #
-# Parches (solo en la copia):
-#   - i-slint-backend-winit: `SHARD_FRAME unix_us=… draw_us=…` por cada render;
-#   - controller.rs: `SHARD_ROUTE unix_us=… route=…` en cada cambio de página;
-#   - main.rs: con `SHARD_BENCH=1` corre bench_driver.rs (clics y rueda por
-#     eventos de Slint, sin xdotool, así sirve en un compositor headless);
-#   - Cargo.toml: activa `renderer-skia` para medir también Skia.
-# Deja el binario en CARPETA/shard-ui-bench.
+# Patches (only in the copy):
+#   - i-slint-backend-winit: `SHARD_FRAME unix_us=... draw_us=...` on each render;
+#   - controller.rs: `SHARD_ROUTE unix_us=... route=...` on each page change;
+#   - main.rs: with `SHARD_BENCH=1` it runs bench_driver.rs (clicks and wheel through
+#     Slint events, without xdotool, so it works in a headless compositor);
+#   - Cargo.toml: enables `renderer-skia` to measure Skia too.
+# Leaves the binary in CARPETA/shard-ui-bench.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)

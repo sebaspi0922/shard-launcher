@@ -1,5 +1,5 @@
-//! Compila la UI Slint y empaqueta las traducciones, que salen de los ARB de
-//! `ui/i18n` (los mismos que usaba la app Flutter).
+//! Compiles the Slint UI and packages the translations, which come from the ARBs in
+//! `ui/i18n` (the same ones the Flutter app used).
 
 #[path = "src/arb.rs"]
 #[allow(dead_code)]
@@ -23,8 +23,8 @@ fn main() {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("shard-ui.po"), po).unwrap();
     }
-    // Información de depuración para `ElementHandle` (arnés de paridad y
-    // tests de interacción). Solo en debug: no pesa en release.
+    // Debug information for `ElementHandle` (parity harness and
+    // interaction tests). Debug only: it adds no weight in release.
     let debug = std::env::var("PROFILE").as_deref() == Ok("debug");
     let config = slint_build::CompilerConfiguration::new()
         .with_style("fluent-dark".into())

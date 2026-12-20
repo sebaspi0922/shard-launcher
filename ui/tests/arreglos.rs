@@ -1,4 +1,4 @@
-//! Contrato entre las variantes del núcleo y los dos catálogos de la UI.
+//! Contract between the core variants and the two catalogs of the UI.
 use shard_ui::{arb, i18n};
 
 #[test]

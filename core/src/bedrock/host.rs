@@ -1,6 +1,6 @@
-//! Lo que cada motor hace con el sistema: detectarlo, listar versiones, armar el lanzamiento
-//! y abrir una entrega. Todo pasa por [`Host`] (sistema, `PATH`, carpetas) para que los tests
-//! lo simulen con carpetas temporales y programas falsos.
+//! What each engine does with the system: detecting it, listing versions, building the
+//! launch and opening a handoff. Everything goes through [`Host`] (system, `PATH`, folders)
+//! so that tests can simulate it with temporary folders and fake programs.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,8 @@ use super::{
 use crate::instance::Instance;
 use crate::{Error, Result};
 
-/// Lo que puede tardar un motor en contestar `--version` o similares (no arranca el juego).
+/// How long an engine may take to answer `--version` or similar (it does not start the
+/// game).
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,20 +40,20 @@ impl Os {
     }
 }
 
-/// El sistema tal como lo ven los motores.
+/// The system as the engines see it.
 #[derive(Debug, Clone)]
 pub struct Host {
     pub os: Os,
-    /// `PATH` donde se buscan los ejecutables.
+    /// `PATH` where executables are looked up.
     pub path: Option<OsString>,
     pub home: Option<PathBuf>,
     /// `$XDG_DATA_HOME` (Linux); `None` = `~/.local/share`.
     pub xdg_data_home: Option<PathBuf>,
-    /// Carpetas donde se buscan las apps de macOS (`/Applications`, `~/Applications`).
+    /// Folders where macOS apps are looked up (`/Applications`, `~/Applications`).
     pub applications: Vec<PathBuf>,
     /// `%APPDATA%` (Windows).
     pub appdata: Option<PathBuf>,
-    /// `<datos de Shard>/bedrock`: lo que instala Shard.
+    /// `<datos de Shard>/bedrock`: what Shard installs.
     pub data: PathBuf,
 }
 
@@ -80,7 +81,7 @@ impl Host {
         }
     }
 
-    /// Ruta de un ejecutable del `PATH` (en Windows, también con `.exe`).
+    /// Path of an executable in the `PATH` (on Windows, also with `.exe`).
     pub fn which(&self, name: &str) -> Option<PathBuf> {
         let path = self.path.as_ref()?;
         std::env::split_paths(path).find_map(|dir| {
@@ -93,8 +94,9 @@ impl Host {
         })
     }
 
-    /// Salida estándar de un programa que termina bien, con tiempo máximo. `None` si no
-    /// existe, falla o tarda demasiado: para detectar, un motor que no contesta no está.
+    /// Standard output of a program that ends well, with a time limit. `None` if it does not
+    /// exist, fails or takes too long: for detection, an engine that does not answer is not
+    /// there.
     pub async fn output(&self, program: &Path, args: &[&str]) -> Option<String> {
         let mut cmd = tokio::process::Command::new(program);
         cmd.args(args)
@@ -125,7 +127,7 @@ fn is_executable(p: &Path) -> bool {
     }
 }
 
-/// Busca el motor en el sistema.
+/// Looks for the engine on the system.
 pub(crate) async fn detect(engine: EngineId, host: &Host) -> Option<Detected> {
     match engine {
         EngineId::WindowsStore => windows_store::detect(host).await,
@@ -135,7 +137,7 @@ pub(crate) async fn detect(engine: EngineId, host: &Host) -> Option<Detected> {
     }
 }
 
-/// Versiones que el motor deja elegir.
+/// Versions the engine lets you choose.
 pub(crate) async fn versions(
     engine: EngineId,
     host: &Host,
@@ -149,7 +151,7 @@ pub(crate) async fn versions(
     }
 }
 
-/// Cómo instalar el motor.
+/// How to install the engine.
 pub(crate) fn install_hint(engine: EngineId, host: &Host) -> InstallHint {
     match (engine, host.os) {
         (EngineId::Mcpelauncher, Os::Mac) => InstallHint::Page {
@@ -159,7 +161,7 @@ pub(crate) fn install_hint(engine: EngineId, host: &Host) -> InstallHint {
     }
 }
 
-/// Lanzamiento de la instancia con el motor ya detectado.
+/// Launch of the instance with the engine already detected.
 pub(crate) async fn launch(
     engine: EngineId,
     host: &Host,
@@ -169,7 +171,8 @@ pub(crate) async fn launch(
     match engine {
         EngineId::WindowsStore => Ok(windows_store::launch(instance)),
         EngineId::BedrockOnLinux => {
-            // Una build concreta: su canal sale de la lista del motor (release si no está).
+            // A specific build: its channel comes from the engine's list (release if it is not
+            // there).
             let mc = instance.game.mc.as_str();
             let channel = if mc == LATEST || mc == PREVIEW {
                 Channel::Release
@@ -187,7 +190,7 @@ pub(crate) async fn launch(
     }
 }
 
-/// Carpeta de los mundos, si se conoce.
+/// Worlds folder, if known.
 pub(crate) fn worlds_dir(
     engine: EngineId,
     host: &Host,
@@ -202,8 +205,8 @@ pub(crate) fn worlds_dir(
     }
 }
 
-/// Dónde guarda el motor el contenido (`behavior_packs/`, `minecraftWorlds/`…), o por qué
-/// Shard no puede escribir ahí.
+/// Where the engine stores content (`behavior_packs/`, `minecraftWorlds/`…), or why Shard
+/// cannot write there.
 pub(crate) fn content_dirs(
     engine: EngineId,
     host: &Host,
@@ -217,8 +220,8 @@ pub(crate) fn content_dirs(
     };
     if !engine.installs_content(host.os) {
         return Err(Error::InvalidInput(match engine {
-            // Blockintosh tiene varios perfiles, cada uno con su prefijo de Wine y su `Users/`;
-            // Shard no sabe cuál usa la instancia (scripts/launcher_profiles.py de
+            // Blockintosh has several profiles, each with its Wine prefix and its `Users/`; Shard
+            // does not know which one the instance uses (scripts/launcher_profiles.py of
             // multision/BedrockOnMacOS: `DATA/profiles/<id>/prefixes/<motor>`).
             EngineId::Blockintosh => {
                 "Blockintosh keeps content per profile: import it from its app.".into()
@@ -229,8 +232,8 @@ pub(crate) fn content_dirs(
     data_folder(engine, host, detected, instance).ok_or_else(no_root)
 }
 
-/// Las carpetas del contenido si la carpeta de datos del motor ya existe (no está hasta que el
-/// juego se abre una vez). Blockintosh no tiene una que Shard conozca.
+/// The content folders if the engine's data folder already exists (it is not there until the
+/// game is opened once). Blockintosh has none that Shard knows of.
 pub(crate) fn data_folder(
     engine: EngineId,
     host: &Host,
@@ -251,12 +254,12 @@ pub(crate) fn data_folder(
     }
 }
 
-/// Abre una entrega y vuelve en cuanto el sistema la acepta.
+/// Opens a handoff and returns as soon as the system accepts it.
 pub(crate) async fn open(handoff: &Handoff) -> Result<()> {
     #[cfg(windows)]
     {
         match handoff {
-            // El primero que Windows acepte; si ninguno, el error del primero.
+            // The first one that Windows accepts; if none, the error of the first.
             Handoff::Uri(list) => {
                 let mut first = None;
                 for u in list {
@@ -315,7 +318,7 @@ pub(crate) async fn open(handoff: &Handoff) -> Result<()> {
     }
 }
 
-/// Un programa que sigue solo (Linux): Shard no lo espera.
+/// A program that keeps going on its own (Linux): Shard does not wait for it.
 #[cfg(not(windows))]
 fn spawn_detached(p: &Path, args: &[String]) -> Result<()> {
     std::process::Command::new(p)
@@ -328,14 +331,14 @@ fn spawn_detached(p: &Path, args: &[String]) -> Result<()> {
         .map_err(|e| Error::io(p, e))
 }
 
-/// `ShellExecuteW("open", target)`: lo mismo que hacer clic en el icono.
+/// `ShellExecuteW("open", target)`: the same as clicking the icon.
 #[cfg(windows)]
 fn shell_open(target: &str) -> Result<()> {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     let (verb, file) = (wide("open"), wide(target));
-    // SAFETY: cadenas UTF-16 terminadas en 0 que viven durante la llamada; sin ventana padre.
+    // SAFETY: UTF-16 strings terminated in 0 that live during the call; no parent window.
     let r = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
@@ -346,7 +349,7 @@ fn shell_open(target: &str) -> Result<()> {
             SW_SHOWNORMAL,
         )
     };
-    // Según la documentación, un valor de 32 o menos es un código de error.
+    // According to the documentation, a value of 32 or less is an error code.
     if r as isize > 32 {
         Ok(())
     } else {

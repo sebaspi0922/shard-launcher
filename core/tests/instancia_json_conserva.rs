@@ -1,10 +1,11 @@
-//! I22: leer y reescribir `instance.json` / `settings.json` no pierde datos. Una Shard vieja que
-//! guarda el tiempo de juego sobre un archivo escrito por una más nueva debe dejar intactos los
-//! campos que no conoce y no bajar el `schema`. Alcance: campos de primer nivel; los que una versión
-//! nueva añada dentro de `game`, `java`, `window`, `backups` o `imported_from`, y `content.json`,
-//! quedan fuera (ver el issue de seguimiento en el PR). Los números que no caben en `i64`/`u64`
-//! (enteros de 128 bits, `1e20`) o con más de ~17 dígitos decimales tampoco se conservan al
-//! dígito: `serde_json` los pasa a `f64`. Los extras de estos tests no los usan a propósito.
+//! I22: reading and rewriting `instance.json` / `settings.json` loses no data. An old
+//! Shard that saves play time over a file written by a newer one must leave intact the
+//! fields it does not know and not lower the `schema`. Scope: top-level fields; what a
+//! new version adds inside `game`, `java`, `window`, `backups` or `imported_from`, and
+//! `content.json`, are out (see the follow-up issue in the PR). Numbers that do not fit
+//! in `i64`/`u64` (128-bit integers, `1e20`) or with more than ~17 decimal digits are not
+//! kept digit for digit either: `serde_json` turns them into `f64`. The extras in these
+//! tests do not use them on purpose.
 
 mod comun;
 
@@ -57,7 +58,7 @@ fn escribir(ruta: &Path, m: &Map<String, Value>) {
     std::fs::write(ruta, serde_json::to_vec_pretty(m).unwrap()).unwrap();
 }
 
-/// JSON cualquiera de profundidad acotada. Sin f64: ver la cabecera, esos números se redondean.
+/// Any JSON of bounded depth. No f64: see the header, those numbers are rounded.
 fn valor() -> impl Strategy<Value = Value> {
     let hoja = prop_oneof![
         Just(Value::Null),
@@ -76,7 +77,7 @@ fn valor() -> impl Strategy<Value = Value> {
     })
 }
 
-/// Claves que ninguna versión conocida usa (el prefijo evita chocar con los campos reales).
+/// Keys that no known version uses (the prefix avoids clashing with the real fields).
 fn extras() -> impl Strategy<Value = Vec<(String, Value)>> {
     prop::collection::btree_map(
         "\\PC{0,8}".prop_map(|s| format!("futuro_{s}")),
@@ -95,8 +96,8 @@ fn assert_extras(m: &Map<String, Value>, extras: &[(String, Value)]) {
 proptest! {
     #![proptest_config(config(24))]
 
-    /// Una partida (`record_play_session`) sobre un `instance.json` de una versión más nueva
-    /// conserva sus campos desconocidos y no baja el `schema`.
+    /// A session (`record_play_session`) on an `instance.json` from a newer version
+    /// keeps its unknown fields and does not lower the `schema`.
     #[test]
     fn partida_conserva_campos_y_schema(extras in extras(), schema in 1u32..=u32::MAX) {
         let dir = tempfile::tempdir().unwrap();
@@ -118,13 +119,13 @@ proptest! {
             assert_extras(&m, &extras);
             prop_assert_eq!(m["schema"].as_u64().unwrap(), u64::from(schema));
             prop_assert_eq!(m["playtime_seconds"].as_u64().unwrap(), 90);
-            // Y lo que se lee después sigue siendo lo mismo que se guardó.
+            // And what is read afterwards is still the same as what was saved.
             prop_assert_eq!(core.get_instance(&i.id).await.unwrap(), r);
             Ok(())
         })?;
     }
 
-    /// Igual con un cambio cualquiera (`update_instance`), y dos veces seguidas.
+    /// Same with any change (`update_instance`), and twice in a row.
     #[test]
     fn cambio_conserva_campos_dos_veces(extras in extras(), nombre in "[A-Za-z0-9 ]{1,12}") {
         let dir = tempfile::tempdir().unwrap();
@@ -149,15 +150,16 @@ proptest! {
         })?;
     }
 
-    /// `settings.json` de una versión más nueva: `update_settings` no borra lo que no conoce,
-    /// aunque lo hayan escrito después de abrir el `Core` (otra Shard sobre el mismo directorio).
+    /// `settings.json` from a newer version: `update_settings` does not delete what it does not
+    /// know, even if it was written after opening the `Core` (another Shard on the same
+    /// directory).
     #[test]
     fn ajustes_conservan_campos_desconocidos(extras in extras(), mem in 512u32..32768) {
         let dir = tempfile::tempdir().unwrap();
         let ruta = dir.path().join("settings.json");
         rt().block_on(async {
             let core = abrir(dir.path()).await;
-            // Otra versión escribe el archivo con la primera ya abierta.
+            // Another version writes the file while the first is already open.
             let mut m = Map::new();
             m.insert("schema".into(), json!(7));
             for (k, v) in &extras {
@@ -171,7 +173,7 @@ proptest! {
             assert_extras(&m, &extras);
             prop_assert_eq!(m["schema"].as_u64().unwrap(), 7);
             prop_assert_eq!(m["default_memory_mb"].as_u64().unwrap(), u64::from(mem));
-            // Reabrir (otra Shard, otro proceso) lee lo mismo.
+            // Reopening (another Shard, another process) reads the same.
             let otra = abrir(dir.path()).await;
             prop_assert_eq!(otra.settings().await.default_memory_mb, mem);
             Ok(())
@@ -179,8 +181,8 @@ proptest! {
     }
 }
 
-/// Dos `Core` sobre el mismo directorio: lo que guarda uno (y un campo nuevo escrito a mano) no
-/// lo borra el otro al cambiar un ajuste distinto.
+/// Two `Core`s on the same directory: what one saves (and a new field written by hand) is
+/// not deleted by the other when it changes a different setting.
 #[tokio::test]
 async fn ajustes_de_otro_core_no_se_pisan() {
     let dir = tempfile::tempdir().unwrap();
@@ -207,7 +209,7 @@ async fn ajustes_de_otro_core_no_se_pisan() {
     assert_eq!(m["check_updates"], json!(false));
 }
 
-/// El caso de la ficha, tal cual: un `instance.json` con `schema: 2` y un campo nuevo.
+/// The case from the ticket, as is: an `instance.json` with `schema: 2` and a new field.
 #[tokio::test]
 async fn schema_futuro_con_campo_nuevo_sobrevive_a_una_partida() {
     let dir = tempfile::tempdir().unwrap();
@@ -227,7 +229,7 @@ async fn schema_futuro_con_campo_nuevo_sobrevive_a_una_partida() {
     assert_eq!(m["playtime_seconds"], json!(60));
 }
 
-/// Mandar a la papelera y recuperar una instancia tampoco borra lo que no se conoce.
+/// Sending an instance to the trash and recovering it does not delete what is unknown either.
 #[tokio::test]
 async fn papelera_y_recuperar_conservan_campos() {
     let dir = tempfile::tempdir().unwrap();
@@ -247,8 +249,8 @@ async fn papelera_y_recuperar_conservan_campos() {
     assert_eq!(m["mods_profile"], json!({"a": [1, 2]}));
 }
 
-/// Un `loader` escrito a mano con mayúsculas (`Fabric`) no hace desaparecer la instancia de la
-/// lista: `LoaderKind::parse` ya lo acepta.
+/// A hand-written `loader` in capitals (`Fabric`) does not make the instance disappear from
+/// the list: `LoaderKind::parse` already accepts it.
 #[tokio::test]
 async fn cargador_con_mayusculas_no_esconde_la_instancia() {
     let dir = tempfile::tempdir().unwrap();
@@ -272,7 +274,7 @@ async fn cargador_con_mayusculas_no_esconde_la_instancia() {
     );
 }
 
-/// `reconcile_sessions` cierra una partida huérfana con `update_instance`: el campo nuevo sigue.
+/// `reconcile_sessions` closes an orphan session with `update_instance`: the new field remains.
 #[tokio::test]
 async fn reconciliar_partidas_conserva_campos() {
     let dir = tempfile::tempdir().unwrap();
@@ -285,7 +287,7 @@ async fn reconciliar_partidas_conserva_campos() {
     m.insert("mods_profile".into(), json!({"a": [1, 2]}));
     escribir(&ruta, &m);
 
-    // Una partida abierta hace 10 min cuyo pid no es el juego (el de este test).
+    // A session opened 10 min ago whose pid is not the game (this test's pid).
     let ahora = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()

@@ -1,31 +1,28 @@
-//! Invariante: leer un `level.dat` o un `servers.dat` cualquiera (plano o con
-//! gzip) nunca entra en pánico ni gasta memoria sin tope, y lo que se pudo
-//! leer o bien se escribe y se vuelve a leer igual, o bien `write_level` lo
-//! rechaza («pasa de …») y el archivo queda como estaba: lo que no puede pasar
-//! es un `Ok` que deje algo distinto o ilegible. Se rechaza el NBT que
-//! escrito pasaría de 16 MiB y el texto que en CESU-8 pasa de 65 535 bytes (se
-//! lee en UTF-8 corriente, donde un NUL o un emoji ocupan menos).
+//! Invariant: reading any `level.dat` or `servers.dat` (plain or gzipped) never panics or
+//! uses unbounded memory, and what could be read either is written and read back the same,
+//! or `write_level` rejects it ("pasa de …") and the file stays as it was: what cannot
+//! happen is an `Ok` that leaves something different or unreadable. NBT is rejected if
+//! written it would exceed 16 MiB, and so is text that in CESU-8 exceeds 65,535 bytes (it
+//! is read as plain UTF-8, where a NUL or an emoji takes less).
 //!
-//! El primer byte elige cómo llegan los demás: tal cual, o dentro de un gzip
-//! que armamos aquí (mutar bytes no acierta con el CRC de un gzip). Ojo: en el
-//! modo 1 lo descomprimido nunca pasa del tamaño de la entrada, así que no
-//! puede ver una bomba (pocos KB de gzip que declaran millones de elementos).
-//! Eso solo lo prueban las semillas `*_gzip` (gzip de verdad en modo 0, con
-//! bombas incluidas): sin ellas el fuzzer no llega a un gzip válido. Tampoco
-//! llega a los 16 MiB de `MAX_LEVEL_BYTES` con `-max_len=65536`: que un level.dat
-//! plano de más de eso no rompa la ida y vuelta lo prueba
+//! The first byte chooses how the rest arrive: as they are, or inside a gzip that we build
+//! here (mutating bytes does not hit the CRC of a gzip). Note: in mode 1 the decompressed
+//! size never exceeds the input size, so it cannot see a bomb (a few KB of gzip that
+//! declare millions of elements). Only the `*_gzip` seeds test that (real gzip in mode 0,
+//! bombs included): without them the fuzzer does not reach a valid gzip. It does not reach
+//! the 16 MiB of `MAX_LEVEL_BYTES` with `-max_len=65536` either: that a plain level.dat
+//! larger than that does not break the round trip is tested by
 //! `world::tests::level_dat_plano_enorme_no_rompe_la_ida_y_vuelta`.
 //!
-//! El tope de memoria lo ponen las banderas de libFuzzer. Una reserva de más de
-//! 64 MB es un fallo (`-malloc_limit_mb`, como en la ficha) y el RSS no pasa de
-//! 512 MB (`-rss_limit_mb`), con `ASAN_OPTIONS=quarantine_size_mb=0`: ASan
-//! guarda por defecto hasta 256 MB de memoria ya liberada (los `Value` de la
-//! lectura y de la vuelta), que cuenta como RSS sin ser memoria viva. El pico
-//! de una sola entrada, medido con `-runs=1`, sale de las semillas «en el
-//! tope» (lo más que `nbt::check` deja pasar de cada forma: unos 64 MiB de
-//! memoria contada): 156 a 218 MB con la cuarentena en 0 (de ellos, 40 MB son
-//! del propio fuzzer) y 433 a 537 MB con la de por defecto, que es lo que
-//! obligaba a subir el límite.
+//! The memory cap is set by the libFuzzer flags. An allocation of more than 64 MB is a
+//! failure (`-malloc_limit_mb`, as in the sheet) and RSS does not exceed 512 MB
+//! (`-rss_limit_mb`), with `ASAN_OPTIONS=quarantine_size_mb=0`: by default ASan keeps up to
+//! 256 MB of already freed memory (the `Value`s from the read and the round trip), which
+//! counts as RSS without being live memory. The peak of a single input, measured with
+//! `-runs=1`, comes from the seeds "at the cap" (the most that `nbt::check` lets through
+//! of each shape: about 64 MiB of counted memory): 156 to 218 MB with the quarantine at 0
+//! (of which 40 MB belong to the fuzzer itself) and 433 to 537 MB with the default one,
+//! which is what forced raising the limit.
 //!
 //! ```text
 //! ASAN_OPTIONS=quarantine_size_mb=0 cargo +nightly fuzz run fuzz_nbt corpus \
@@ -33,7 +30,7 @@
 //!     -malloc_limit_mb=64 -max_len=65536
 //! ```
 //!
-//! `corpus_semilla/fuzz_nbt` sale de `semillas.py` (el primer byte es el modo).
+//! `corpus_semilla/fuzz_nbt` comes from `semillas.py` (the first byte is the mode).
 
 #![no_main]
 
@@ -43,8 +40,9 @@ use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
 
-/// Una carpeta para todo el proceso: `leer_level` escribe ahí su `level.dat`.
-/// Lleva el pid (varios procesos a la vez no se pisan) y se borra al salir.
+/// One folder for the whole process: `leer_level` writes its `level.dat` there.
+/// It carries the pid (several processes at once do not step on each other) and is deleted
+/// on exit.
 fn carpeta() -> &'static PathBuf {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
@@ -58,7 +56,7 @@ fn carpeta() -> &'static PathBuf {
                 let _ = std::fs::remove_dir_all(p);
             }
         }
-        // SAFETY: `borrar` es `extern "C"` y no entra en pánico.
+        // SAFETY: `borrar` is `extern "C"` and does not panic.
         unsafe { atexit(borrar) };
         p
     })

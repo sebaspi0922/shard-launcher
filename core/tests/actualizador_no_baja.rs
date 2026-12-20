@@ -1,8 +1,8 @@
-//! El aviso de versión nueva solo sale si la del manifiesto es estrictamente
-//! mayor que la instalada y que la de este programa, sea cual sea la forma en que ambas se escriban, y
-//! una versión que no se entiende (pre-release mal formada, partes de más) se
-//! rechaza en vez de tomarse por otra. El manifiesto no va firmado: este es el freno
-//! ante un `latest.json` viejo o ajeno.
+//! The new-version notice only appears if the manifest's version is strictly higher
+//! than the installed one and than this program's, however both are written, and a
+//! version that is not understood (malformed pre-release, extra parts) is rejected
+//! instead of being mistaken for another. The manifest is not signed: this is the brake
+//! against an old or foreign `latest.json`.
 
 use std::sync::Arc;
 
@@ -14,7 +14,7 @@ use proptest::test_runner::{Config, RngSeed};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-/// Semilla fija y sin persistencia, como `proptest_util::config` del núcleo.
+/// Fixed seed and no persistence, like `proptest_util::config` of the core.
 fn config(cases: u32) -> Config {
     Config {
         cases,
@@ -24,8 +24,8 @@ fn config(cases: u32) -> Config {
     }
 }
 
-/// La versión de este programa como (mayor, menor, parche, revisión) y si
-/// es una pre-release (`0.2.0-beta.1`, que va justo antes de la `0.2.0`).
+/// The version of this program as (major, minor, patch, revision) and whether it is a
+/// pre-release (`0.2.0-beta.1`, which goes right before `0.2.0`).
 fn propia() -> ([u64; 4], bool) {
     let (numeros, pre) = match env!("CARGO_PKG_VERSION").split_once('-') {
         Some((n, _)) => (n, true),
@@ -38,8 +38,8 @@ fn propia() -> ([u64; 4], bool) {
     (out, pre)
 }
 
-/// Una estable supera a la de este programa si es mayor o, siendo la
-/// propia una pre-release, si es su misma estable.
+/// A stable version exceeds this program's if it is higher or, if the own one is a
+/// pre-release, if it is its own stable.
 fn supera_a_la_propia(v: [u64; 4]) -> bool {
     match propia() {
         (p, true) => v >= p,
@@ -47,8 +47,8 @@ fn supera_a_la_propia(v: [u64; 4]) -> bool {
     }
 }
 
-/// (mayor, menor, parche, revisión), pequeños para que choquen. El mayor
-/// parte del de este programa para que también salgan versiones por encima.
+/// (major, minor, patch, revision), small so they collide. The major starts from this
+/// program's so that versions above it also come out.
 fn numeros() -> impl Strategy<Value = [u64; 4]> {
     prop::array::uniform4(prop_oneof![0u64..3, 0u64..12]).prop_map(|mut v| {
         v[0] += propia().0[0];
@@ -56,7 +56,7 @@ fn numeros() -> impl Strategy<Value = [u64; 4]> {
     })
 }
 
-/// La versión escrita como la puede traer el manifiesto o la app.
+/// The version written as the manifest or the app may carry it.
 fn escrita([a, b, c, r]: [u64; 4], con_revision: bool, uve: bool, meta: Option<&str>) -> String {
     let mut s = format!("{}{a}.{b}.{c}", if uve { "v" } else { "" });
     if con_revision || r != 0 {
@@ -79,7 +79,7 @@ async fn core(dir: &std::path::Path) -> Core {
     .unwrap()
 }
 
-/// Sirve `version` como la del manifiesto y apunta la app a él.
+/// Serves `version` as the manifest's and points the app at it.
 async fn manifiesto(server: &MockServer, version: &str) {
     server.reset().await;
     Mock::given(method("GET"))
@@ -89,28 +89,26 @@ async fn manifiesto(server: &MockServer, version: &str) {
         })))
         .mount(server)
         .await;
-    // SAFETY: solo esta prueba toca la variable en este proceso (las pruebas
-    // de este archivo comparten manifiesto y corren una detrás de otra por
-    // el cerrojo de abajo).
+    // SAFETY: only this test touches the variable in this process (the tests in this file
+    // share the manifest and run one after another through the lock below).
     unsafe { std::env::set_var(MANIFEST_URL_ENV, format!("{}/latest.json", server.uri())) };
 }
 
-/// Las pruebas de este archivo comparten la variable de entorno.
+/// The tests in this file share the environment variable.
 static CERROJO: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 proptest! {
     #![proptest_config(config(64))]
 
-    /// `check_update` da aviso si y solo si la versión del manifiesto es
-    /// mayor que la actual y que la de este programa (`current` viene de
-    /// fuera y no puede bajar el listón), comparando (mayor, menor, parche, revisión) y no
-    /// el texto: `0.10.0` es mayor que `0.9.0`, `0.1.0.r9` que `0.1.0` y un
-    /// `v` o un `+meta` no cuentan.
+    /// `check_update` gives a notice if and only if the manifest's version is higher than
+    /// the current one and than this program's (`current` comes from outside and cannot
+    /// lower the bar), comparing (major, minor, patch, revision) and not the text: `0.10.0`
+    /// is higher than `0.9.0`, `0.1.0.r9` than `0.1.0` and a `v` or a `+meta` do not count.
     #[test]
     fn avisa_si_y_solo_si_la_del_manifiesto_es_mayor(
         nueva in numeros(),
         otra in numeros(),
-        // 0: sin relación; 1: la misma; 2: un número distinto en una posición.
+        // 0: unrelated; 1: the same; 2: a different number in one position.
         modo in 0u8..3,
         pos in 0usize..4,
         sube in any::<bool>(),
@@ -119,8 +117,8 @@ proptest! {
     ) {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(async {
-            // Dos de cada tres casos pegados a la versión nueva: salen la
-            // igualdad y los vecinos, que son los bordes.
+            // Two of every three cases close to the new version: equality and the neighbors come
+            // out, which are the edges.
             let mut actual = otra;
             match modo {
                 1 => actual = nueva,
@@ -162,8 +160,8 @@ proptest! {
     }
 }
 
-/// Una versión del manifiesto que no se entiende no da aviso ni se toma por
-/// la de antes: se rechaza con un error.
+/// A manifest version that is not understood gives no notice and is not mistaken for
+/// the earlier one: it is rejected with an error.
 #[tokio::test]
 async fn una_version_que_no_se_entiende_se_rechaza() {
     let _g = CERROJO.lock().await;
@@ -190,9 +188,9 @@ async fn una_version_que_no_se_entiende_se_rechaza() {
     }
 }
 
-/// Con el manifiesto igual o más viejo que lo instalado, nada que avisar,
-/// aunque lo instalado sea una compilación con revisión o el manifiesto traiga
-/// una pre-release de lo instalado.
+/// With the manifest equal to or older than what is installed, nothing to notify, even
+/// if what is installed is a build with a revision or the manifest carries a
+/// pre-release of what is installed.
 #[tokio::test]
 async fn un_manifiesto_viejo_no_avisa() {
     let _g = CERROJO.lock().await;
@@ -206,7 +204,7 @@ async fn un_manifiesto_viejo_no_avisa() {
         ("0.9.0", "0.10.0"),
         ("v0.1.4+x", "0.1.4"),
         ("0.0.1", "1.0.0"),
-        // Con mayor 9, por encima de la versión propia: solo los salva el orden de la pre-release.
+        // With major 9, above the own version: only the pre-release order saves them.
         ("9.1.4-beta", "9.1.4"),
         ("9.1.4-beta.9", "9.1.4-beta.10"),
         ("9.1.4-beta.2", "9.1.4-rc.1"),
@@ -222,7 +220,7 @@ async fn un_manifiesto_viejo_no_avisa() {
             "{manifiesto_v} contra {instalada}: {info:?}"
         );
     }
-    // Una versión instalada que no se entiende tampoco se toma por otra.
+    // An installed version that is not understood is not mistaken for another either.
     manifiesto(&server, "9.9.9").await;
     for rara in ["0.1.4-", "0.1.4-beta..1", "dev", ""] {
         match core.check_update(rara, &Package::Unpackaged).await {

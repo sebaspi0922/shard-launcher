@@ -1,13 +1,11 @@
-//! Pestaña Amigos del detalle de instancia (docs/jugar-con-amigos.md, «Java
-//! con e4mc»): cada estado de la tabla, los eventos `LanLink`, `LanLinkEnded`
-//! y `GameExited`, «Copiar invitación», el menú «Más», el aviso de privacidad y
-//! el diálogo de Vanilla. Lo que se pide al núcleo se apunta
-//! (`fixtures::Recorder`) y el test entrega los resultados al controlador, como
-//! haría `CoreFriends`. Deja capturas de cada estado en es y en en
-//! `target/amigos-capturas/` (o `AMIGOS_CAPTURAS`) para revisarlas.
+//! Friends tab of the instance detail (docs/jugar-con-amigos.md, «Java con e4mc»): each
+//! state of the table, the `LanLink`, `LanLinkEnded` and `GameExited` events, «Copiar
+//! invitación», the «Más» menu, the privacy notice and the Vanilla dialog. What is
+//! requested from the core is recorded (`fixtures::Recorder`) and the test delivers the
+//! results to the controller, as `CoreFriends` would. It leaves screenshots of each state in
+//! es and in en in `target/amigos-capturas/` (or `AMIGOS_CAPTURAS`) for review.
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: the Slint test backend starts once per process.
 
 mod comun;
 use comun::click_y_settle as click;
@@ -65,7 +63,7 @@ impl App {
         }
     }
 
-    /// Pestaña Amigos de `id` con la instancia completa ya cargada.
+    /// Friends tab of `id` with the full instance already loaded.
     fn open(&self, id: &str) {
         self.detail.open(id, Some(InstanceTab::Friends));
         self.detail
@@ -92,7 +90,7 @@ impl App {
         self.ui.get_toast_message().to_string()
     }
 
-    /// El único elemento con ese id.
+    /// The only element with that id.
     fn one(&self, id: &str) -> ElementHandle {
         let v = by_id(&self.ui, id);
         assert_eq!(v.len(), 1, "«{id}»: {} a la vista", v.len());
@@ -106,7 +104,7 @@ impl App {
             .to_string()
     }
 
-    /// Botón con ese nombre accesible.
+    /// Button with that accessible name.
     fn button(&self, label: &str) -> ElementHandle {
         ElementHandle::find_by_accessible_label(&self.ui, label)
             .filter(|e| e.accessible_role() == Some(AccessibleRole::Button))
@@ -132,7 +130,7 @@ fn out_dir() -> PathBuf {
 
 fn snap(ui: &MainWindow, path: &Path) {
     i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
-    // Otra vuelta para el paisaje aplazado (Timer de 0 ms).
+    // Another turn for the deferred landscape (0 ms Timer).
     i_slint_backend_testing::testing_backend::mock_elapsed_time(0);
     let buf = ui.window().take_snapshot().expect("captura");
     let file = std::fs::File::create(path).unwrap();
@@ -154,8 +152,8 @@ fn fail(kind: &str, message: &str) -> Failure {
     }
 }
 
-/// Fabric sin e4mc → aviso de privacidad → instalar → listo → Jugar → esperando
-/// → link → copiar → fin del link → cierre del juego → menú «Más».
+/// Fabric without e4mc → privacy notice → install → ready → Jugar → waiting → link → copy
+/// → link ends → game closes → «Más» menu.
 fn fabric(lang: &'static str) {
     let a = App::new(lang, fixtures::sample_instances());
     a.open(FABRIC);
@@ -175,7 +173,7 @@ fn fabric(lang: &'static str) {
     assert_eq!(a.view(), FriendsView::Loading);
     a.snap("0-cargando");
 
-    // Sin e4mc: un botón relleno, «Preparar para amigos», y el aviso antes de instalar.
+    // Without e4mc: a filled button, «Preparar para amigos», and the notice before installing.
     a.friends.checked(FABRIC, Ok(Check::Missing));
     settle();
     assert_eq!(a.view(), FriendsView::Setup);
@@ -221,12 +219,12 @@ fn fabric(lang: &'static str) {
     assert!(a.ui.global::<FriendsState>().get_busy());
     a.snap("3-instalando");
 
-    // Instalado y el juego cerrado: «Jugar».
+    // Installed and the game closed: «Jugar».
     a.friends.set_up(FABRIC, Ok(Check::Enabled));
     settle();
     assert!(!a.ui.global::<FriendsState>().get_busy());
     assert_eq!(a.view(), FriendsView::Ready);
-    // El detalle se vuelve a leer (el loader pudo cambiar) y con él el estado.
+    // The detail is read again (the loader may have changed) and with it the state.
     assert_eq!(
         a.rec.take(),
         [format!("load-instance {FABRIC}")],
@@ -244,7 +242,7 @@ fn fabric(lang: &'static str) {
     assert!(a.ui.global::<FriendsState>().get_launching());
     assert_eq!(a.view(), FriendsView::Ready);
 
-    // Juego abierto, sin link: se lee el log (por si lo abrió otro proceso).
+    // Game open, no link: the log is read (in case another process opened it).
     a.ctl.launch_done(FABRIC, Ok(7));
     settle();
     assert_eq!(a.view(), FriendsView::Waiting);
@@ -254,17 +252,17 @@ fn fabric(lang: &'static str) {
     );
     assert_eq!(a.rec.take(), [format!("lan-link {FABRIC}")]);
     a.snap("5-esperando-el-link");
-    // Mientras espera, vuelve a mirar el log.
+    // While waiting, it looks at the log again.
     i_slint_backend_testing::testing_backend::mock_elapsed_time(
         shard_ui::friends::LINK_POLL.as_millis() as u64,
     );
     assert_eq!(a.rec.take(), [format!("lan-link {FABRIC}")]);
-    // Una lectura vacía no cambia nada.
+    // An empty read changes nothing.
     a.friends
         .link_read(FABRIC, a.friends.epoch(FABRIC), Ok(None));
     assert_eq!(a.view(), FriendsView::Waiting);
 
-    // El link por el bus.
+    // The link over the bus.
     a.event(Event::LanLink {
         game_id: 7,
         instance_id: FABRIC.into(),
@@ -274,23 +272,23 @@ fn fabric(lang: &'static str) {
     assert_eq!(a.label("friends-domain"), DOMINIO);
     assert_eq!(a.label("friends-action"), a.t("friendsCopy"));
     a.snap("6-link-recibido");
-    // Con el link no se sigue leyendo el log.
+    // With the link, the log is no longer read.
     i_slint_backend_testing::testing_backend::mock_elapsed_time(
         2 * shard_ui::friends::LINK_POLL.as_millis() as u64,
     );
     assert!(a.rec.take().is_empty());
-    // «Copiar invitación» copia solo la dirección.
+    // «Copiar invitación» copies only the address.
     click(&a.one("friends-action"));
     assert_eq!(a.rec.take(), [format!("copy {DOMINIO}")]);
     assert_eq!(a.toast(), a.t("friendsCopied"));
 
-    // El link de otra instancia no se mezcla.
+    // The link of another instance does not get mixed in.
     a.event(Event::LanLinkEnded {
         game_id: 99,
         instance_id: FORGE.into(),
     });
     assert_eq!(a.view(), FriendsView::Link);
-    // Dejó de publicar: vuelve a esperar.
+    // It stopped publishing: it waits again.
     a.event(Event::LanLinkEnded {
         game_id: 7,
         instance_id: FABRIC.into(),
@@ -302,7 +300,7 @@ fn fabric(lang: &'static str) {
         domain: "otra-vez.sa.e4mc.link".into(),
     });
     assert_eq!(a.label("friends-domain"), "otra-vez.sa.e4mc.link");
-    // Se cierra el juego: sin link y listo para otra partida.
+    // The game closes: no link and ready for another game.
     a.event(Event::GameExited {
         game_id: 7,
         instance_id: FABRIC.into(),
@@ -313,7 +311,7 @@ fn fabric(lang: &'static str) {
     assert!(by_id(&a.ui, "friends-domain").is_empty());
     a.rec.take();
 
-    // Menú «Más»: «Qué es e4mc» abre la web; «Desactivar e4mc» lo desactiva.
+    // «Más» menu: «Qué es e4mc» opens the web; «Desactivar e4mc» disables it.
     click(&a.one("friends-more"));
     assert!(a.ui.global::<FriendsState>().get_menu_open());
     a.snap("7-menu-mas");
@@ -327,7 +325,7 @@ fn fabric(lang: &'static str) {
     settle();
     assert_eq!(a.view(), FriendsView::Setup);
     assert_eq!(a.toast(), a.t("friendsTurnedOff"));
-    // Sin e4mc, el menú no ofrece quitarlo.
+    // Without e4mc, the menu does not offer to remove it.
     click(&a.one("friends-more"));
     assert!(
         ElementHandle::find_by_accessible_label(&a.ui, &a.t("friendsTurnOff"))
@@ -337,14 +335,14 @@ fn fabric(lang: &'static str) {
     a.ui.global::<FriendsState>().set_menu_open(false);
     settle();
 
-    // Con el juego abierto no se prepara: el botón se apaga y lo dice.
+    // With the game open it is not prepared: the button is disabled and says so.
     a.ctl.set_phase(FABRIC, shard_ui::instances::Phase::Running);
     settle();
     assert_eq!(a.view(), FriendsView::Setup);
     assert_eq!(a.one("friends-action").accessible_enabled(), Some(false));
     assert_eq!(a.label("friends-close-game"), a.t("closeGameFirst"));
     a.snap("8-juego-abierto-sin-e4mc");
-    // Un fallo al instalar se avisa y deja el botón como estaba.
+    // A failure when installing is reported and leaves the button as it was.
     a.ctl.set_phase(FABRIC, shard_ui::instances::Phase::Idle);
     settle();
     a.ui.global::<FriendsState>().invoke_setup();
@@ -356,7 +354,7 @@ fn fabric(lang: &'static str) {
     assert_eq!(a.view(), FriendsView::Setup);
     assert!(!a.ui.global::<FriendsState>().get_busy());
 
-    // El aviso quedó abierto y el juego arrancó por otro lado: aceptar no instala.
+    // The notice stayed open and the game started elsewhere: accepting does not install.
     click(&a.one("friends-action"));
     assert!(a.ui.global::<FriendsState>().get_confirm_open());
     a.ctl
@@ -370,7 +368,8 @@ fn fabric(lang: &'static str) {
     a.ctl.set_phase(FABRIC, shard_ui::instances::Phase::Idle);
     settle();
 
-    // Instalando en una, ir a otra y volver: sigue ocupada y no se lanza otra vez.
+    // Installing in one, going to another and coming back: it is still busy and is not
+    // launched again.
     a.ui.global::<FriendsState>().invoke_setup();
     assert_eq!(a.rec.take().len(), 1);
     a.open(FORGE);
@@ -383,7 +382,7 @@ fn fabric(lang: &'static str) {
         !a.rec.take().iter().any(|c| c.starts_with("lan-setup")),
         "un solo lan_setup a la vez"
     );
-    // El resultado llega aunque se esté viendo otra instancia y la libera.
+    // The result arrives even if another instance is being viewed and releases it.
     a.open(FORGE);
     a.friends.set_up(FABRIC, Ok(Check::Enabled));
     a.open(FABRIC);
@@ -394,8 +393,8 @@ fn fabric(lang: &'static str) {
     a.ui.hide().unwrap();
 }
 
-/// Un juego que ya estaba abierto (otra sesión, la CLI o el MCP): el link sale
-/// del log al mostrar la pestaña.
+/// A game that was already open (another session, the CLI or the MCP): the link comes from
+/// the log when the tab is shown.
 fn juego_de_otro_proceso() {
     let a = App::new("es", fixtures::sample_instances());
     a.ctl.set_phase(FABRIC, shard_ui::instances::Phase::Running);
@@ -415,8 +414,8 @@ fn juego_de_otro_proceso() {
         .link_read(FABRIC, a.friends.epoch(FABRIC), Ok(Some(DOMINIO.into())));
     settle();
     assert_eq!(a.view(), FriendsView::Link);
-    // Una lectura pedida antes de que el link terminara (`/e4mc stop`) vuelve
-    // tarde con el link viejo: no lo trae de vuelta.
+    // A read requested before the link ended (`/e4mc stop`) comes back late with the old link:
+    // it does not bring it back.
     let antes = a.friends.epoch(FABRIC);
     a.event(Event::LanLinkEnded {
         game_id: 7,
@@ -426,7 +425,7 @@ fn juego_de_otro_proceso() {
     a.friends.link_read(FABRIC, antes, Ok(Some(DOMINIO.into())));
     settle();
     assert_eq!(a.view(), FriendsView::Waiting, "lectura vieja");
-    // Una pedida después sí vale.
+    // One requested afterwards does count.
     a.friends.link_read(
         FABRIC,
         a.friends.epoch(FABRIC),
@@ -434,7 +433,7 @@ fn juego_de_otro_proceso() {
     );
     settle();
     assert_eq!(a.label("friends-domain"), "nuevo.sa.e4mc.link");
-    // Con el juego cerrado, una lectura tardía no trae un link viejo.
+    // With the game closed, a late read does not bring an old link.
     a.ctl.set_phase(FABRIC, shard_ui::instances::Phase::Idle);
     settle();
     assert_eq!(a.view(), FriendsView::Ready);
@@ -445,8 +444,8 @@ fn juego_de_otro_proceso() {
     a.ui.hide().unwrap();
 }
 
-/// Vanilla: el diálogo dice que pasa a Fabric con una copia, con el aviso de
-/// privacidad, y pide el cambio.
+/// Vanilla: the dialog says it switches to Fabric with a copy, with the privacy notice, and
+/// requests the change.
 fn vanilla(lang: &'static str) {
     let a = App::new(lang, fixtures::sample_instances());
     a.open(VANILLA);
@@ -477,7 +476,7 @@ fn vanilla(lang: &'static str) {
     a.ui.hide().unwrap();
 }
 
-/// Sin build de e4mc: lo dice con el loader y la versión, sin botón.
+/// Without an e4mc build: it says so with the loader and the version, without a button.
 fn sin_build(lang: &'static str) {
     let a = App::new(lang, fixtures::sample_instances());
     a.open(FORGE);
@@ -493,7 +492,7 @@ fn sin_build(lang: &'static str) {
     assert!(a.label("friends-lead").ends_with("Forge 1.20.1"));
     assert!(by_id(&a.ui, "friends-action").is_empty());
     a.snap("11-sin-build");
-    // También si lo descubre al instalar.
+    // Also if it finds out when installing.
     let b = App::new(lang, fixtures::sample_instances());
     b.open(FABRIC);
     b.friends.checked(FABRIC, Ok(Check::Missing));
@@ -511,7 +510,7 @@ fn sin_build(lang: &'static str) {
     b.ui.hide().unwrap();
 }
 
-/// Bedrock y Horizon no tienen la pestaña todavía; pedirla abre Ajustes.
+/// Bedrock and Horizon do not have the tab yet; requesting it opens Settings.
 fn sin_pestana() {
     let mut list = fixtures::sample_instances();
     list[1].loader = "horizon".into();

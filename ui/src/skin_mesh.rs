@@ -1,29 +1,29 @@
-//! Modelo 3D del jugador (port 1:1 de `app/lib/ui/skins/skin_mesh.dart`) y su
-//! pintado (`_SkinPainter` y `_CapePainter` de skin_viewer.dart).
+//! 3D model of the player (1:1 port of `app/lib/ui/skins/skin_mesh.dart`) and its painting
+//! (`_SkinPainter` and `_CapePainter` in skin_viewer.dart).
 //!
-//! Cada píxel de la textura es un cuadrilátero; se proyectan en ortográfica
-//! y se rasterizan en CPU sin antialias, como `drawVertices` de Skia: un
-//! píxel se pinta si su centro cae dentro (filas y bordes redondeados al
-//! centro, vértices en 1/64 px) y está más cerca que lo ya pintado ahí.
-//! Slint no pinta triángulos con textura: el resultado es una imagen RGBA.
+//! Each texture pixel is a quadrilateral; they are projected orthographically and
+//! rasterized on the CPU without antialiasing, like Skia's `drawVertices`: a pixel is
+//! painted if its center falls inside (rows and edges rounded to the center, vertices in
+//! 1/64 px) and it is closer than what is already painted there. Slint does not paint
+//! textured triangles: the result is an RGBA image.
 
 use crate::skin::SkinTexture;
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 
-/// Cámara: giro horizontal (`yaw`) y vertical (`pitch`), en radianes.
+/// Camera: horizontal turn (`yaw`) and vertical turn (`pitch`), in radians.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera {
     pub yaw: f64,
     pub pitch: f64,
 }
 
-/// Ángulo inicial del visor: tres cuartos, algo desde arriba.
+/// Initial viewer angle: three-quarter, somewhat from above.
 pub const DEFAULT_CAMERA: Camera = Camera {
     yaw: -0.5,
     pitch: 0.16,
 };
 
-/// Giro horizontal por píxel arrastrado (`onPanUpdate` del visor).
+/// Horizontal turn per dragged pixel (`onPanUpdate` of the viewer).
 pub const DRAG_YAW: f64 = 0.012;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -45,7 +45,7 @@ const FACES: [Face; 6] = [
     Face::Back,
 ];
 
-/// Luz fija por cara (da volumen sin depender del ángulo).
+/// Fixed light per face (gives volume without depending on the angle).
 fn shade(f: Face) -> f64 {
     match f {
         Face::Top => 1.0,
@@ -66,7 +66,7 @@ const fn v3(x: f64, y: f64, z: f64) -> V3 {
     V3 { x, y, z }
 }
 
-/// Giro de una pieza alrededor de un pivote (brazos abiertos, capa caída).
+/// Rotation of a part around a pivot (open arms, fallen cape).
 #[derive(Clone, Copy)]
 struct Pose {
     pivot: V3,
@@ -124,7 +124,7 @@ const BASE: Box3 = Box3 {
     cape: false,
 };
 
-/// Piezas del jugador (y de la capa, si hay).
+/// Parts of the player (and of the cape, if there is one).
 fn boxes(slim: bool, legacy: bool, cape: bool) -> Vec<Box3> {
     let aw = if slim { 3 } else { 4 };
     let awf = aw as f64;
@@ -245,7 +245,7 @@ fn boxes(slim: bool, legacy: bool, cape: bool) -> Vec<Box3> {
             ..leg
         }
     });
-    // Capas exteriores (solo en la plantilla de 64×64).
+    // Outer layers (only on the 64×64 template).
     if !legacy {
         out.extend([
             Box3 {
@@ -294,9 +294,8 @@ fn boxes(slim: bool, legacy: bool, cape: bool) -> Vec<Box3> {
                 v: 48,
                 ..outer
             },
-            // La chaqueta, al final: su borde de abajo y el de arriba del
-            // pantalón (inflados) están en el mismo plano, y gana la última,
-            // como en el juego.
+            // The jacket, last: its bottom edge and the top edge of the trousers (inflated) are in
+            // the same plane, and the last one wins, as in the game.
             Box3 {
                 x: -4.0,
                 y: 12.0,
@@ -331,7 +330,7 @@ fn boxes(slim: bool, legacy: bool, cape: bool) -> Vec<Box3> {
     out
 }
 
-/// Rectángulo de la UV de cada cara: (u, v, ancho, alto).
+/// UV rectangle of each face: (u, v, width, height).
 fn uv(b: &Box3, f: Face) -> (i32, i32, i32, i32) {
     let (u, v, w, h, d) = (b.u, b.v, b.w, b.h, b.d);
     let mut face = f;
@@ -359,8 +358,8 @@ fn uv(b: &Box3, f: Face) -> (i32, i32, i32, i32) {
     }
 }
 
-/// Esquinas de la cara vista desde fuera: arriba-izquierda, arriba-derecha y
-/// abajo-izquierda (el frente mira a +z; la derecha del jugador es −x).
+/// Corners of the face seen from outside: top-left, top-right and bottom-left (the front
+/// faces +z; the player's right is −x).
 fn corners(b: &Box3, f: Face) -> (V3, V3, V3) {
     let i = b.inflate;
     let (x0, y0, z0) = (b.x - i, b.y - i, b.z - i);
@@ -379,9 +378,8 @@ fn corners(b: &Box3, f: Face) -> (V3, V3, V3) {
     }
 }
 
-/// Un píxel de la textura en pantalla: esquina, vectores de sus lados,
-/// profundidad en el centro (mayor = más cerca) y cuánto cambia a lo largo
-/// de cada lado, y color ARGB ya iluminado.
+/// A texture pixel on screen: corner, vectors of its sides, depth at the center (greater =
+/// closer) and how much it changes along each side, and the already lit ARGB color.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Quad {
     pub x: f64,
@@ -396,8 +394,8 @@ pub struct Quad {
     pub color: u32,
 }
 
-/// Píxeles de pantalla por píxel del modelo. El modelo mide ~33 de alto y,
-/// girado, ~20 de ancho: se deja margen.
+/// Screen pixels per model pixel. The model is ~33 tall and, turned, ~20 wide: a margin is
+/// left.
 pub fn skin_scale(w: f64, h: f64) -> f64 {
     (h / 40.0).min(w / 24.0)
 }
@@ -408,8 +406,7 @@ fn lit(argb: u32, k: f64) -> u32 {
     (argb & 0xFF00_0000) | ch(16) | ch(8) | ch(0)
 }
 
-/// Cuadriláteros visibles del jugador dentro de `w × h`, en el orden de las
-/// piezas.
+/// Visible quadrilaterals of the player inside `w × h`, in the order of the parts.
 pub fn build_mesh(
     skin: &SkinTexture,
     cape: Option<&SkinTexture>,
@@ -423,7 +420,7 @@ pub fn build_mesh(
     quads
 }
 
-/// [`build_mesh`] en un `Vec` que se reutiliza (se vacía antes).
+/// [`build_mesh`] into a reused `Vec` (it is emptied first).
 fn build_mesh_into(
     quads: &mut Vec<Quad>,
     skin: &SkinTexture,
@@ -456,7 +453,7 @@ fn build_mesh_into(
             let (ax, ay, az) = project(tl);
             let (bx, by, bz) = project(tr);
             let (qx, qy, qz) = project(bl);
-            // Cara de espaldas a la cámara: no se dibuja.
+            // Face turned away from the camera: it is not drawn.
             if (bx - ax) * (qy - ay) - (by - ay) * (qx - ax) <= 0.0 {
                 continue;
             }
@@ -493,7 +490,7 @@ fn build_mesh_into(
     }
 }
 
-/// Imagen RGBA sin premultiplicar (para `slint::Image::from_rgba8`).
+/// Non-premultiplied RGBA image (for `slint::Image::from_rgba8`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pixels {
     pub width: u32,
@@ -501,7 +498,7 @@ pub struct Pixels {
     pub rgba: Vec<u8>,
 }
 
-/// Tamaño en píxeles de la imagen de `w × h` lógicos a `scale_factor`.
+/// Size in pixels of the image of `w × h` logical at `scale_factor`.
 pub fn pixel_size(w: f64, h: f64, scale_factor: f64) -> (u32, u32) {
     (
         (w * scale_factor).round().max(0.0) as u32,
@@ -519,7 +516,7 @@ impl Pixels {
         }
     }
 
-    /// `argb` sobre el píxel (x, y).
+    /// `argb` over pixel (x, y).
     fn blend(&mut self, x: i64, y: i64, argb: u32) {
         if x < 0 || y < 0 || x >= self.width as i64 || y >= self.height as i64 {
             return;
@@ -529,7 +526,7 @@ impl Pixels {
     }
 }
 
-/// `argb` sobre el píxel RGBA `px` (4 bytes).
+/// `argb` over RGBA pixel `px` (4 bytes).
 fn blend(px: &mut [u8], argb: u32) {
     let fa = (argb >> 24) as f64 / 255.0;
     if fa >= 1.0 {
@@ -549,12 +546,11 @@ fn blend(px: &mut [u8], argb: u32) {
     px[3] = (oa * 255.0).round() as u8;
 }
 
-/// Borde de un triángulo en enteros de 1/64 px, recorrido fila a fila sin
-/// divisiones: `x = a.x + (b.x − a.x)·(yc − a.y)/(b.y − a.y)` en el centro
-/// `yc` de la fila, redondeado al píxel (`floor(x + ½)`). Con los vértices
-/// en 1/64 el cociente exacto da siempre el mismo píxel que la cuenta en
-/// coma flotante: esta solo podría fallar a ~1e-12 de un empate, y los
-/// empates exactos los acierta.
+/// Edge of a triangle in integers of 1/64 px, walked row by row without divisions:
+/// `x = a.x + (b.x − a.x)·(yc − a.y)/(b.y − a.y)` at the center `yc` of the row, rounded to
+/// the pixel (`floor(x + ½)`). With the vertices in 1/64 the exact quotient always gives the
+/// same pixel as the floating-point computation: that one could only fail at ~1e-12 from a
+/// tie, and exact ties it gets right.
 struct Edge {
     q: i64,
     rem: i64,
@@ -564,7 +560,7 @@ struct Edge {
 }
 
 impl Edge {
-    /// De `a` a `b` (con `a.y < b.y`), situado en la fila `row`.
+    /// From `a` to `b` (with `a.y < b.y`), placed at row `row`.
     fn new(a: (i64, i64), b: (i64, i64), row: i64) -> Self {
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
         let den = 64 * dy;
@@ -583,33 +579,33 @@ impl Edge {
     fn next(&mut self) {
         self.q += self.step_q;
         self.rem += self.step_r;
-        // Sin salto: el acarreo es impredecible y cuesta más que restar.
+        // No branch: the carry is unpredictable and costs more than subtracting.
         let carry = (self.rem >= self.den) as i64;
         self.rem -= carry * self.den;
         self.q += carry;
     }
 }
 
-/// Triángulo sin antialias, como el rasterizador de Skia: vértices en
-/// 1/64 px (aquí ya enteros en esa unidad), filas cuyo centro cae dentro y
-/// en cada fila los píxeles de `round(x_izq)` a `round(x_der)` (sin incluir
-/// este). Se recorre fila a fila con [`Tri::at`].
+/// Triangle without antialiasing, like the Skia rasterizer: vertices in 1/64 px (here
+/// already integers in that unit), rows whose center falls inside and in each row the
+/// pixels from `round(x_left)` to `round(x_right)` (not including this one). It is walked
+/// row by row with [`Tri::at`].
 struct Tri {
-    /// Filas visibles `[first, last)`; la mitad de arriba llega hasta `split`.
+    /// Visible rows `[first, last)`; the top half goes up to `split`.
     first: i64,
     last: i64,
     split: i64,
     ancho: i64,
     long: Edge,
     short: Edge,
-    /// Vértices en orden de y: el borde corto de abajo va de `v1` a `v2`.
+    /// Vertices in y order: the short bottom edge goes from `v1` to `v2`.
     v1: (i64, i64),
     v2: (i64, i64),
     row: i64,
 }
 
 impl Tri {
-    /// `None` si ninguna fila cae dentro de la imagen.
+    /// `None` if no row falls inside the image.
     fn new(width: u32, height: u32, mut p: [(i64, i64); 3]) -> Option<Self> {
         p.sort_by_key(|v| v.1);
         let [v0, v1, v2] = p;
@@ -620,7 +616,7 @@ impl Tri {
             return None;
         }
         let long = Edge::new(v0, v2, first);
-        // Mitad de arriba (borde de v0 a v1) y, si no hay, la de abajo.
+        // Top half (edge from v0 to v1) and, if there is none, the bottom one.
         let split = mid.min(last);
         let short = if first < split {
             Edge::new(v0, v1, first)
@@ -640,8 +636,8 @@ impl Tri {
         })
     }
 
-    /// Tramo `[x0, x1)` de `row` (ya recortado), que debe ser la fila siguiente
-    /// a la anterior consultada.
+    /// Span `[x0, x1)` of `row` (already clipped), which must be the row following the
+    /// previously queried one.
     fn at(&mut self, row: i64) -> Option<(i64, i64)> {
         if row < self.first || row >= self.last {
             return None;
@@ -654,7 +650,7 @@ impl Tri {
         self.long.next();
         self.short.next();
         self.row += 1;
-        // Cambio al borde de abajo (de v1 a v2), si queda alguna fila.
+        // Switch to the bottom edge (from v1 to v2), if any row is left.
         if self.row == self.split && self.row < self.last {
             self.short = Edge::new(self.v1, self.v2, self.row);
         }
@@ -662,18 +658,18 @@ impl Tri {
     }
 }
 
-/// Memoria que se reutiliza entre fotogramas: el visor pinta cada fotograma
-/// del arrastre en el hilo de la interfaz.
+/// Memory reused between frames: the viewer paints each frame of the drag on the interface
+/// thread.
 #[derive(Default)]
 struct Scratch {
     quads: Vec<Quad>,
-    /// Índices de los translúcidos, del fondo al frente.
+    /// Indices of the translucent ones, from back to front.
     translucent: Vec<u32>,
     zbuf: Vec<f64>,
     shadow: Option<Shadow>,
 }
 
-/// Alfa de la sombra bajo los pies: solo depende del tamaño, no de la cámara.
+/// Alpha of the shadow under the feet: it depends only on the size, not on the camera.
 struct Shadow {
     key: (u32, u32, u64, u64, u64),
     x0: usize,
@@ -684,8 +680,8 @@ struct Shadow {
 
 impl Shadow {
     fn new(pw: u32, ph: u32, w: f64, h: f64, s: f64) -> Self {
-        // `RadialGradient` negro 0,45 → 0 sobre el rect del óvalo: radio =
-        // la mitad del lado corto, así que es un círculo dentro del óvalo.
+        // `RadialGradient` black 0.45 → 0 over the oval's rect: radius = half the short side, so it
+        // is a circle inside the oval.
         let k = skin_scale(w, h);
         let (fx, fy) = (w / 2.0 * s, (h / 2.0 + 16.0 * k) * s);
         let r = (15.0 * k).min(3.6 * k) / 2.0 * s;
@@ -704,7 +700,7 @@ impl Shadow {
                 let d = ((x as f64 + 0.5 - fx).powi(2) + (y as f64 + 0.5 - fy).powi(2)).sqrt() / r;
                 if d < 1.0 {
                     let a = (0.45 * (1.0 - d) * 255.0).round() as u32;
-                    // Sobre un píxel transparente: negro con ese alfa.
+                    // Over a transparent pixel: black with that alpha.
                     let mut px = [0u8; 4];
                     blend(&mut px, a << 24);
                     debug_assert_eq!(px[..3], [0, 0, 0]);
@@ -721,7 +717,7 @@ impl Shadow {
         }
     }
 
-    /// Pinta la sombra en `out` (RGBA de `pw` de ancho, todo a cero).
+    /// Paints the shadow into `out` (RGBA of width `pw`, all zero).
     fn paint(&self, out: &mut [u8], pw: usize) {
         if self.ancho == 0 {
             return;
@@ -740,18 +736,19 @@ impl Shadow {
     }
 }
 
-/// Por encima de esto (en píxeles) no se guarda el búfer de profundidad.
+/// Above this (in pixels) the depth buffer is not kept.
 const ZBUF_KEEP: usize = 4 << 20;
 
 thread_local! {
     static SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::default();
 }
 
-/// Suelta el búfer de profundidad del hilo. Se guarda entre fotogramas para
-/// no reservar 15 MB (a escala 2) en cada paso del arrastre, pero fuera de
-/// Skins nadie lo usa: la interfaz lo suelta al salir de la pantalla.
+/// Releases the thread's depth buffer. It is kept between frames so as not to reserve 15 MB
+/// (at scale 2) on every step of the drag, but outside Skins nobody uses it: the interface
+/// releases it when leaving the screen.
 pub fn soltar_profundidad() {
-    // Si ya hay un pintado en curso (no pasa: se pinta y se vuelve) no se toca.
+    // If a paint is already in progress (it does not happen: it paints and returns) it is not
+    // touched.
     SCRATCH.with(|sc| {
         if let Ok(mut sc) = sc.try_borrow_mut() {
             sc.zbuf = Vec::new();
@@ -759,13 +756,13 @@ pub fn soltar_profundidad() {
     });
 }
 
-/// Bytes que el búfer de profundidad de este hilo tiene reservados.
+/// Bytes that this thread's depth buffer has reserved.
 pub fn profundidad_retenida() -> usize {
     SCRATCH.with(|sc| sc.borrow().zbuf.capacity() * size_of::<f64>())
 }
 
-/// Pinta el jugador en `w × h` lógicos a `scale_factor` (fondo transparente),
-/// con la sombra elíptica bajo los pies si `shadow`.
+/// Paints the player in `w × h` logical at `scale_factor` (transparent background), with
+/// the elliptical shadow under the feet if `shadow`.
 #[allow(clippy::too_many_arguments)]
 pub fn render(
     skin: &SkinTexture,
@@ -795,8 +792,8 @@ pub fn render(
     out
 }
 
-/// Como [`render`], pero directo en el búfer de Slint: sin imagen
-/// intermedia ni copia después.
+/// Like [`render`], but directly into the Slint buffer: no intermediate image and no copy
+/// afterwards.
 #[allow(clippy::too_many_arguments)]
 pub fn render_buffer(
     skin: &SkinTexture,
@@ -826,7 +823,7 @@ pub fn render_buffer(
     buf
 }
 
-/// Pinta sobre `out` (RGBA de `pw × ph`, todo a cero).
+/// Paints onto `out` (RGBA of `pw × ph`, all zero).
 #[allow(clippy::too_many_arguments)]
 fn render_into(
     out: &mut [u8],
@@ -855,21 +852,19 @@ fn render_into(
             sc.shadow.as_ref().expect("sombra").paint(out, pw as usize);
         }
         build_mesh_into(&mut sc.quads, skin, cape, slim, cam, w, h);
-        // Profundidad de lo pintado en cada píxel. Ordenar los cuadriláteros
-        // por su centro no basta: una cara casi de canto (la de un cubo
-        // interior o la de un cubo vecino) puede tener el centro más cerca
-        // que el píxel que la tapa y se colaba en finas líneas sobre la capa
-        // exterior. Lo opaco va en el orden de las piezas (en un empate gana
-        // la última); lo translúcido después, del fondo al frente, y sin
-        // escribir profundidad.
+        // Depth of what is painted at each pixel. Sorting the quadrilaterals by their center is
+        // not enough: a nearly edge-on face (that of an inner cube or a neighboring cube) can have
+        // its center closer than the pixel that covers it and it leaked in as thin lines over the
+        // outer layer. Opaque goes in the order of the parts (in a tie the last one wins);
+        // translucent after, from back to front, and without writing depth.
         let Scratch {
             quads,
             translucent,
             zbuf,
             ..
         } = sc;
-        // Se limpia solo el rectángulo del modelo (con holgura): fuera de él
-        // no se lee ni se escribe.
+        // Only the model's rectangle is cleared (with slack): outside it nothing is read or
+        // written.
         let n = pw as usize * ph as usize;
         if zbuf.len() != n {
             zbuf.clear();
@@ -884,7 +879,7 @@ fn render_into(
             lo = (lo.0.min(q.x - ex), lo.1.min(q.y - ey));
             hi = (hi.0.max(q.x + ex), hi.1.max(q.y + ey));
         }
-        // Acotado en píxeles; con nada que pintar, rectángulo vacío.
+        // Bounded in pixels; with nothing to paint, an empty rectangle.
         let clamp = |v: f64, max: u32| (v.clamp(0.0, max as f64)) as usize;
         let (cx0, cx1) = (
             clamp((lo.0 * s).floor() - 2.0, pw),
@@ -917,14 +912,13 @@ fn render_into(
     });
 }
 
-/// Pinta un cuadrilátero (dos triángulos) con su profundidad por píxel.
+/// Paints a quadrilateral (two triangles) with its per-pixel depth.
 fn fill_quad(out: &mut [u8], zbuf: &mut [f64], pw: u32, ph: u32, s: f64, inv_s: f64, q: &Quad) {
-    // Un poco de solape (0,04 px lógicos por cada lado del cuadrilátero)
-    // para que no se vean costuras.
+    // A little overlap (0.04 logical px on each side of the quadrilateral) so seams are not
+    // visible.
     const E: f64 = 0.04;
-    // Hacia fuera en el espacio del cuadrilátero, no hacia arriba a la
-    // izquierda de la pantalla: si u apunta a la izquierda o v hacia
-    // arriba, eso metía el borde hacia dentro y dejaba una grieta.
+    // Outward in the quadrilateral's space, not toward the top left of the screen: if u points
+    // left or v points up, that pushed the edge inward and left a crack.
     let (eu, ev) = (E / q.ux.hypot(q.uy), E / q.vx.hypot(q.vy));
     let (x0, y0) = (q.x - q.ux * eu - q.vx * ev, q.y - q.uy * eu - q.vy * ev);
     let (ux, uy, vx, vy) = (
@@ -933,7 +927,7 @@ fn fill_quad(out: &mut [u8], zbuf: &mut [f64], pw: u32, ph: u32, s: f64, inv_s: 
         q.vx * (1.0 + 2.0 * ev),
         q.vy * (1.0 + 2.0 * ev),
     );
-    // Vértices en 1/64 px.
+    // Vertices in 1/64 px.
     let fix = |x: f64, y: f64| {
         (
             ((x * s) * 64.0).round() as i64,
@@ -951,13 +945,12 @@ fn fill_quad(out: &mut [u8], zbuf: &mut [f64], pw: u32, ph: u32, s: f64, inv_s: 
         q.color as u8,
         255,
     ];
-    // Profundidad en el punto (x, y) del plano del cuadrilátero, acotada a
-    // su borde: en una cara casi de canto, un píxel del solape caería
-    // lejísimos en el plano y saldría delante de todo. El determinante es
-    // positivo: las caras de espaldas no llegan aquí.
+    // Depth at point (x, y) of the quadrilateral's plane, clamped to its edge: on a nearly
+    // edge-on face, an overlap pixel would fall very far off in the plane and come out in
+    // front of everything. The determinant is positive: faces turned away do not get here.
     let inv = 1.0 / (q.ux * q.vy - q.uy * q.vx);
     let width = pw as usize;
-    // Coordenadas del cuadrilátero (a, b) de un píxel: lineales en (x, fila).
+    // Coordinates of the quadrilateral (a, b) of a pixel: linear in (x, row).
     let h = 0.5 * inv_s;
     let (ax, ay, a0) = (
         inv * q.vy * inv_s,
@@ -970,11 +963,11 @@ fn fill_quad(out: &mut [u8], zbuf: &mut [f64], pw: u32, ph: u32, s: f64, inv_s: 
         inv * (q.ux * (h - q.y) - q.uy * (h - q.x)),
     );
     let zx = q.uz * ax + q.vz * bx;
-    // Margen (en coordenadas del cuadrilátero) para fiarse de la cuenta
-    // lineal: mucho mayor que su error y que la distancia a un borde donde
-    // el acotado o el solape cambian la profundidad.
+    // Margin (in quadrilateral coordinates) to trust the linear computation: much greater than
+    // its error and than the distance to an edge where the clamping or the overlap change the
+    // depth.
     const EPS: f64 = 1e-6;
-    // Los cuadriláteros muy deformados (de canto) no usan el atajo.
+    // Very deformed quadrilaterals (edge-on) do not use the shortcut.
     let linear = opaque
         && [ax, ay, a0, bx, by, b0].iter().all(|v| v.abs() < 1e3)
         && [q.depth, q.uz, q.vz, zx].iter().all(|v| v.is_finite());
@@ -986,7 +979,7 @@ fn fill_quad(out: &mut [u8], zbuf: &mut [f64], pw: u32, ph: u32, s: f64, inv_s: 
             &mut out[at * 4..(at + width) * 4],
             &mut zbuf[at..at + width],
         );
-        // Un píxel con la cuenta exacta (acotado y margen incluidos).
+        // A pixel with the exact computation (clamping and margin included).
         let exact = |pxs: &mut [u8], zs: &mut [f64], x: i64| {
             let (px, z0) = (
                 &mut pxs[x as usize * 4..x as usize * 4 + 4],
@@ -996,8 +989,8 @@ fn fill_quad(out: &mut [u8], zbuf: &mut [f64], pw: u32, ph: u32, s: f64, inv_s: 
             let a = (dx * q.vy - dyvx) * inv;
             let b = (uxdy - q.uy * dx) * inv;
             let (ca, cb) = (a.clamp(0.0, 1.0), b.clamp(0.0, 1.0));
-            // Fuera del borde (el solape) pierde ante la cara que de verdad
-            // cubre el píxel aunque estén en el mismo plano.
+            // Outside the edge (the overlap) it loses to the face that really covers the pixel even
+            // if they are in the same plane.
             let margin = if ca != a || cb != b { 0.02 } else { 0.0 };
             let z = q.depth + q.uz * (ca - 0.5) + q.vz * (cb - 0.5) - margin;
             if z < *z0 - 1e-6 {
@@ -1018,10 +1011,9 @@ fn fill_quad(out: &mut [u8], zbuf: &mut [f64], pw: u32, ph: u32, s: f64, inv_s: 
         }
         let rowf = row as f64;
         let (ar, br) = (a0 + ay * rowf, b0 + by * rowf);
-        // Dentro de [EPS, 1 − EPS] en las dos coordenadas: el acotado no
-        // actúa, no hay margen y la profundidad es lineal. Las dos son
-        // lineales en x, así que el tramo así es un intervalo y solo puede
-        // fallar en los extremos de la fila.
+        // Inside [EPS, 1 − EPS] in both coordinates: the clamping does not act, there is no margin
+        // and the depth is linear. Both are linear in x, so the span like this is an interval and
+        // it can only fail at the ends of the row.
         let inside = |x: i64| {
             let x = x as f64;
             let (a, b) = (ar + ax * x, br + bx * x);
@@ -1038,8 +1030,8 @@ fn fill_quad(out: &mut [u8], zbuf: &mut [f64], pw: u32, ph: u32, s: f64, inv_s: 
             j -= 1;
         }
         if i < j {
-            // La profundidad crece `zx` por píxel (la suma acumula un error
-            // de ~1e-13, muy por debajo del 1e-6 de la comparación).
+            // The depth grows by `zx` per pixel (the sum accumulates an error of ~1e-13, far below
+            // the 1e-6 of the comparison).
             let mut z = q.depth + q.uz * (ar - 0.5) + q.vz * (br - 0.5) + zx * i as f64;
             for (px, z0) in pxs[i as usize * 4..j as usize * 4]
                 .as_chunks_mut::<4>()
@@ -1047,8 +1039,8 @@ fn fill_quad(out: &mut [u8], zbuf: &mut [f64], pw: u32, ph: u32, s: f64, inv_s: 
                 .iter_mut()
                 .zip(&mut zs[i as usize..j as usize])
             {
-                // Aquí todo es finito (el atajo no se usa si no), así que
-                // `z` nunca es NaN.
+                // Here everything is finite (the shortcut is not used otherwise), so `z` is never
+                // NaN.
                 if z >= *z0 - 1e-6 {
                     *z0 = z;
                     px.copy_from_slice(&rgba);
@@ -1073,9 +1065,9 @@ fn fill_quad(out: &mut [u8], zbuf: &mut [f64], pw: u32, ph: u32, s: f64, inv_s: 
     ) else {
         return;
     };
-    // Los dos triángulos comparten la diagonal: casi siempre sus tramos de
-    // una fila se tocan, y se pintan de una vez (más ancho, menos vueltas).
-    // Si no, cada uno por separado y en el mismo orden de siempre.
+    // The two triangles share the diagonal: almost always their spans in a row touch, and they
+    // are painted at once (wider, fewer iterations). If not, each one separately and in the
+    // same order as always.
     for row in from..to {
         let s1 = t1.as_mut().and_then(|t| t.at(row));
         let s2 = t2.as_mut().and_then(|t| t.at(row));
@@ -1094,7 +1086,7 @@ fn fill_quad(out: &mut [u8], zbuf: &mut [f64], pw: u32, ph: u32, s: f64, inv_s: 
     }
 }
 
-/// Miniatura del frente de una capa (10×16 en 1,1), pixelada, en `w × h`.
+/// Thumbnail of the front of a cape (10×16 at 1,1), pixelated, in `w × h`.
 pub fn cape_preview(cape: &SkinTexture, w: f64, h: f64, scale_factor: f64) -> Pixels {
     let s = scale_factor;
     let mut out = Pixels::new(w, h, s);
@@ -1147,8 +1139,8 @@ mod tests {
             600.0,
         )
         .len();
-        // Cara 8×8 + cuerpo 8×12 + brazos 2×(3×12) + piernas 2×(4×12), más
-        // lo opaco de las capas exteriores.
+        // 8×8 face + 8×12 body + 2×(3×12) arms + 2×(4×12) legs, plus the opaque part of the outer
+        // layers.
         assert!(front >= 64 + 96 + 72 + 96, "{front}");
         assert!(turned > front);
         let cape = sample_cape(SAMPLE_CAPE_1.0, SAMPLE_CAPE_1.1);
@@ -1175,10 +1167,10 @@ mod tests {
         let two = render(&skin, None, true, DEFAULT_CAMERA, 100.0, 150.0, 2.0, true);
         assert_eq!((two.width, two.height), (200, 300));
         let opaque = |p: &Pixels| p.rgba.chunks(4).filter(|c| c[3] == 255).count();
-        // A doble escala, unas cuatro veces los píxeles del modelo.
+        // At double scale, about four times the model's pixels.
         let ratio = opaque(&two) as f64 / opaque(&one) as f64;
         assert!((3.6..4.4).contains(&ratio), "{ratio}");
-        // Las esquinas quedan transparentes.
+        // The corners stay transparent.
         assert_eq!(one.rgba[3], 0);
     }
 
@@ -1190,9 +1182,9 @@ mod tests {
         assert!(p.rgba.chunks(4).all(|c| c[3] == 255));
     }
 
-    /// Skin de prueba: capa interior amarilla pura y capa exterior opaca
-    /// con un color distinto por región (sombrero, chaqueta, mangas y
-    /// perneras), para ver a simple vista qué región cae en cada cara.
+    /// Test skin: pure yellow inner layer and opaque outer layer with a different color per
+    /// region (hat, jacket, sleeves and trouser legs), to see at a glance which region falls on
+    /// each face.
     fn skin_por_regiones() -> SkinTexture {
         const BASE: u32 = 0xFFFFFF00;
         let mut argb = vec![0u32; 64 * 64];
@@ -1235,7 +1227,7 @@ mod tests {
         }
     }
 
-    /// Píxeles de la capa interior (amarilla) que se ven en un render.
+    /// Pixels of the inner (yellow) layer that are visible in a render.
     fn interior_visible(p: &Pixels) -> usize {
         p.rgba
             .chunks(4)
@@ -1243,15 +1235,15 @@ mod tests {
             .count()
     }
 
-    /// Con la capa exterior opaca en todo el cuerpo, la interior no se ve
-    /// desde ningún ángulo: ni costuras ni caras escondidas pintadas encima.
+    /// With the outer layer opaque over the whole body, the inner one is not visible from any
+    /// angle: no seams and no hidden faces painted on top.
     #[test]
     fn la_capa_exterior_opaca_tapa_la_interior() {
         let skin = skin_por_regiones();
         let dump = std::env::var_os("SHARD_SKIN_DUMP").map(std::path::PathBuf::from);
         let mut fallos = Vec::new();
         for slim in [false, true] {
-            // Cada 5° de giro, toda la inclinación permitida y dos escalas.
+            // Every 5° of turn, the whole allowed tilt and two scales.
             for (i, (yaw, pitch, scale)) in (0..72)
                 .flat_map(|y| [-0.6, 0.0, 0.3, 0.8].map(move |p| (y, p)))
                 .flat_map(|(y, p)| [1.0, 1.5].map(move |s| ((y * 5) as f64, p, s)))
@@ -1293,10 +1285,9 @@ mod tests {
         );
     }
 
-    /// Cuadriláteros de Flutter (`tools/paridad/flutter/skin_mesh_ref_test.dart`).
-    /// Sus imágenes ya no sirven de referencia: Flutter pinta en orden de
-    /// pintor y tiene las costuras que arregla la profundidad por píxel. Las
-    /// imágenes las cubren los goldens de abajo.
+    /// Flutter quadrilaterals (`tools/paridad/flutter/skin_mesh_ref_test.dart`). Their images
+    /// no longer serve as a reference: Flutter paints in painter's order and has the seams that
+    /// per-pixel depth fixes. The images are covered by the goldens below.
     #[test]
     fn igual_que_flutter() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
@@ -1340,8 +1331,8 @@ mod tests {
         }
     }
 
-    /// Vistas frontal, trasera y 3/4 en clásico y slim, con y sin capa, de
-    /// la skin por regiones (y la antigua de 64×32). Regenerar:
+    /// Front, back and 3/4 views in classic and slim, with and without cape, of the skin by
+    /// regions (and the old 64×32 one). Regenerate:
     /// `SHARD_UPDATE_GOLDENS=1 cargo test -p shard-ui --lib skin_mesh`.
     #[test]
     fn goldens_del_visor() {
@@ -1410,7 +1401,7 @@ mod tests {
                 (want.width, want.height),
                 "{name}: tamaño"
             );
-            // Margen para el redondeo de coma flotante entre plataformas.
+            // Margin for floating-point rounding between platforms.
             let differ = got
                 .rgba
                 .chunks(4)
@@ -1432,9 +1423,8 @@ mod tests {
         assert!(fallos.is_empty(), "{}", fallos.join("\n"));
     }
 
-    /// Skin de prueba con texels semitransparentes repartidos (también en
-    /// las capas interiores, que se pintan opacas): ejercita la mezcla y el
-    /// orden de los translúcidos.
+    /// Test skin with semitransparent texels spread around (also in the inner layers, which are
+    /// painted opaque): exercises the blending and the order of the translucent ones.
     fn skin_translucida() -> SkinTexture {
         let mut skin = sample_skin();
         for (i, p) in skin.argb.iter_mut().enumerate() {
@@ -1445,11 +1435,10 @@ mod tests {
         skin
     }
 
-    /// El pintado da exactamente los píxeles del original (`referencia`),
-    /// con tres texturas, brazos clásicos y slim, con y sin capa y sin
-    /// sombra, y ángulos de frente, de espalda, de canto y de lado a lado.
-    /// Cada render cambia de tamaño respecto al anterior (se reutilizan
-    /// búferes y la sombra) y también se repiten los tamaños.
+    /// The painting gives exactly the pixels of the original (`referencia`), with three
+    /// textures, classic and slim arms, with and without cape and without shadow, and angles
+    /// from the front, the back, edge-on and side to side. Each render changes size from the
+    /// previous one (buffers and the shadow are reused) and sizes are also repeated.
     #[test]
     fn el_pintado_es_identico_al_original() {
         let (clasica, translucida) = (sample_skin(), skin_translucida());
@@ -1502,7 +1491,7 @@ mod tests {
         );
     }
 
-    /// `render_buffer` (directo a Slint) es `render` con otra envoltura.
+    /// `render_buffer` (direct to Slint) is `render` with another wrapper.
     #[test]
     fn el_buffer_es_el_mismo_raster() {
         let skin = skin_translucida();
@@ -1526,7 +1515,7 @@ mod tests {
         }
     }
 
-    /// Un lienzo vacío o sin tamaño sale vacío y sin fallar, como antes.
+    /// An empty or zero-size canvas comes out empty and without failing, as before.
     #[test]
     fn sin_tamano_no_pinta() {
         let skin = sample_skin();

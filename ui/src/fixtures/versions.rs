@@ -3,7 +3,7 @@
 
 use crate::create_instance::Version;
 
-/// `listVersions`: con snapshots, primero `25w14a`.
+/// `listVersions`: with snapshots, `25w14a` first.
 pub fn sample_versions(snapshots: bool) -> Vec<Version> {
     let releases = [
         "1.21.5", "1.21.4", "1.21.3", "1.21.1", "1.21", "1.20.6", "1.20.4", "1.20.1", "1.19.4",
@@ -15,7 +15,7 @@ pub fn sample_versions(snapshots: bool) -> Vec<Version> {
         .collect()
 }
 
-/// `listLoaderVersions` (la misma lista para cualquier loader y versión).
+/// `listLoaderVersions` (the same list for any loader and version).
 pub fn sample_loader_versions() -> Vec<String> {
     ["0.16.14", "0.16.13", "0.16.12", "0.16.10"]
         .map(String::from)

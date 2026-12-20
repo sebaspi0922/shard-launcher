@@ -1,6 +1,6 @@
-// Cambiar versión (change_version_dialog.dart): versión de Minecraft y
-// loader de una instancia, con copia de seguridad previa opcional. Usa el
-// selector de create_instance.slint; Rust (change_version.rs) decide.
+// Change version (change_version_dialog.dart): Minecraft version and
+// loader of an instance, with an optional prior backup. It uses the
+// selector from create_instance.slint; Rust (change_version.rs) decides.
 
 import { Palette, Theme, Type } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
@@ -17,7 +17,7 @@ export global ChangeVersionState {
     // «Ahora: 1.21.4 · Fabric 0.16.10» y su loader.
     in property <string> current;
     in property <string> current-loader;
-    // Hay cambios: se ve la flecha y lo nuevo («1.21.4 · NeoForge»).
+    // There are changes: the arrow and the new value are shown ("1.21.4 · NeoForge").
     in property <bool> changed;
     in property <string> target;
     in property <string> target-loader;
@@ -38,7 +38,7 @@ export global ChangeVersionState {
     callback select-loader-version(string);
 }
 
-// Checkbox (área de 48) y «Copia antes» en un InkWell.
+// Checkbox (48 area) and "Copia antes" in an InkWell.
 component BackupCheck inherits Rectangle {
     in property <bool> checked;
     in property <bool> enabled: true;
@@ -94,7 +94,7 @@ component ChangeVersionDialog inherits FormDialog {
     dismissed => { ChangeVersionState.cancel(); }
     HorizontalLayout {
         alignment: start;
-        // También la caja `code` de la referencia (primer contenedor con borde).
+        // Also the reference's `code` box (first container with a border).
         Rectangle {
             width: current.width;
             height: current.height;

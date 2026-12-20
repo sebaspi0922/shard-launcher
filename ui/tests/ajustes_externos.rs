@@ -1,12 +1,10 @@
-//! Guardar desde Ajustes no pisa lo que otro cambió en `settings.json` (la
-//! CLI, el MCP, el diálogo de cierre, otra ventana): solo se escriben los
-//! campos que se editaron en la pantalla, y lo que se ve termina siendo lo
-//! que hay en el disco.
+//! Saving from Settings does not overwrite what someone else changed in `settings.json` (the
+//! CLI, the MCP, the close dialog, another window): only the fields that were edited on the
+//! screen are written, and what is seen ends up being what is on disk.
 //!
-//! El «núcleo» es un `settings.json` en memoria: `save` lo aplica como lo
-//! haría `CoreSettings` y los resultados se entregan después, en orden, como
-//! los entrega el backend. Un solo `#[test]`: el backend de pruebas de Slint
-//! se inicia una vez por proceso.
+//! The "core" is an in-memory `settings.json`: `save` applies it as `CoreSettings` would and
+//! the results are delivered afterwards, in order, as the backend delivers them. A single
+//! `#[test]`: the Slint test backend starts once per process.
 
 mod comun;
 
@@ -32,11 +30,11 @@ use slint::ComponentHandle;
 
 use comun::{NoActions, by_label, click, settle};
 
-/// Lo que el backend entregaría a la UI.
+/// What the backend would deliver to the UI.
 enum Entrega {
     Cargado(u64, Values),
     Guardado(u64, Values),
-    /// El guardado no se pudo escribir (el archivo no cambió).
+    /// The save could not be written (the file did not change).
     Fallo(u64),
 }
 
@@ -45,13 +43,11 @@ enum Entrega {
 struct Nucleo {
     disco: Rc<RefCell<Disco>>,
     cola: Rc<RefCell<VecDeque<Entrega>>>,
-    /// Cambios externos hechos hasta ahora y los que ya tenía el último
-    /// guardado cuando se aplicó.
+    /// External changes made so far and those the last save already had when it was applied.
     externos: Rc<RefCell<(u32, Option<u32>)>>,
-    /// El próximo guardado falla.
+    /// The next save fails.
     fallar: Rc<Cell<bool>>,
-    /// Guardados pedidos desde la última vez que se vació: `true` si se
-    /// escribieron.
+    /// Saves requested since the last time it was emptied: `true` if they were written.
     guardados: Rc<RefCell<Vec<bool>>>,
 }
 
@@ -90,7 +86,7 @@ struct App {
     ui: MainWindow,
     settings: Rc<Settings>,
     nucleo: Nucleo,
-    // Mantiene vivo el controlador.
+    // Keeps the controller alive.
     _ctl: Rc<Controller>,
 }
 
@@ -126,13 +122,13 @@ impl App {
         self.settings.open();
     }
 
-    /// Muestra la ventana: sin eso macOS no expone los botones accesibles.
+    /// Shows the window: without that macOS does not expose the accessible buttons.
     fn mostrar(&self) {
         self.ui.show().unwrap();
         settle();
     }
 
-    /// Entrega todo lo pendiente, en orden.
+    /// Delivers everything pending, in order.
     fn entregar(&self) {
         loop {
             let Some(e) = self.nucleo.cola.borrow_mut().pop_front() else {
@@ -154,12 +150,12 @@ impl App {
         }
     }
 
-    /// Pasa el tiempo: vence la espera de los deslizadores.
+    /// Time passes: the wait of the sliders expires.
     fn esperar(&self) {
         i_slint_backend_testing::testing_backend::mock_elapsed_time(600);
     }
 
-    /// Lo que se ve, como `Values` (sin Azure, que Ajustes no edita).
+    /// What is seen, as `Values` (without Azure, which Settings does not edit).
     fn visto(&self) -> Values {
         let st = self.st();
         Values {
@@ -195,14 +191,14 @@ enum Campo {
 }
 
 impl Campo {
-    /// Los que se guardan tras una espera (deslizadores y texto).
+    /// Those that are saved after a wait (sliders and text).
     fn con_espera(self) -> bool {
         matches!(self, Campo::Memoria | Campo::Args | Campo::Concurrencia)
     }
 }
 
-/// Escribe en el disco el valor `n` del campo (lo que hace otro proceso, y lo
-/// que tiene que quedar si lo edita la UI).
+/// Writes value `n` of the field to disk (what another process does, and what must remain
+/// if the UI edits it).
 fn escribe(s: &mut Disco, campo: Campo, n: u8) {
     match campo {
         Campo::Idioma => {
@@ -229,7 +225,7 @@ fn escribe(s: &mut Disco, campo: Campo, n: u8) {
 }
 
 impl App {
-    /// Lo mismo, pero como lo edita la persona en la pantalla.
+    /// The same, but as the person edits it on the screen.
     fn edita(&self, campo: Campo, n: u8) {
         let mut destino = Disco::default();
         escribe(&mut destino, campo, n);
@@ -241,7 +237,7 @@ impl App {
             Campo::Varias => st.invoke_multiple_changed(v.multiple),
             Campo::Memoria => st.invoke_memory_changed(v.memory_mb as i32),
             Campo::Args => {
-                // El texto lo escribe la persona; el callback lo avisa.
+                // The person types the text; the callback notifies it.
                 let texto: slint::SharedString = v.jvm_args.join(" ").into();
                 st.set_jvm_args(texto.clone());
                 st.invoke_jvm_changed(texto);
@@ -251,7 +247,8 @@ impl App {
         }
     }
 
-    /// ¿Ya se ve el valor `n` del campo? (la persona no «cambia» a lo que ya ve).
+    /// Is value `n` of the field already visible? (the person does not "change" to what they
+    /// already see).
     fn ya_se_ve(&self, campo: Campo, n: u8) -> bool {
         let mut destino = Disco::default();
         escribe(&mut destino, campo, n);
@@ -277,15 +274,15 @@ impl App {
 enum Paso {
     /// La persona cambia un campo en Ajustes.
     Edita(Campo, u8),
-    /// Otro proceso cambia un campo del archivo.
+    /// Another process changes a field of the file.
     Externo(Campo, u8),
-    /// Pasa la espera de los deslizadores.
+    /// The wait of the sliders passes.
     Espera,
-    /// Llegan los resultados pendientes.
+    /// The pending results arrive.
     Entrega,
     /// Vuelve a entrar en Ajustes.
     Abre,
-    /// El próximo guardado no se puede escribir.
+    /// The next save cannot be written.
     Falla,
 }
 
@@ -321,23 +318,23 @@ fn config(cases: u32) -> Config {
     }
 }
 
-/// Lo que la persona editó y todavía no está en el disco.
+/// What the person edited and is not yet on disk.
 #[derive(Default)]
 struct Modelo {
-    /// Lo que tiene que haber en el disco: cada cambio externo al momento y
-    /// cada edición de la persona cuando se guarda de verdad.
+    /// What must be on disk: each external change right away and each edit by the person when it
+    /// is really saved.
     esperado: Disco,
-    /// Editado y aún sin enviar.
+    /// Edited and not yet sent.
     nuevo: Vec<(Campo, u8)>,
-    /// Enviado en un guardado que falló, pero el fallo aún no llegó a la
-    /// pantalla: todavía no se reenvía.
+    /// Sent in a save that failed, but the failure has not reached the screen yet: it is not
+    /// resent yet.
     fallo_en_camino: Vec<(Campo, u8)>,
-    /// Fallo ya entregado: el próximo guardado que se escriba lo lleva.
+    /// Failure already delivered: the next save that gets written carries it.
     fallado: Vec<(Campo, u8)>,
 }
 
 impl Modelo {
-    /// Un campo editado de nuevo sustituye a lo anterior que tuviera pendiente.
+    /// A field edited again replaces whatever earlier edit it had pending.
     fn edita(&mut self, c: Campo, n: u8) {
         for l in [
             &mut self.nuevo,
@@ -349,7 +346,7 @@ impl Modelo {
         self.nuevo.push((c, n));
     }
 
-    /// Los guardados pedidos desde la última vez, en orden.
+    /// The saves requested since the last time, in order.
     fn guardados(&mut self, a: &App) {
         for ok in a.nucleo.guardados.take() {
             let enviados: Vec<_> = self.fallado.drain(..).chain(self.nuevo.drain(..)).collect();
@@ -363,19 +360,19 @@ impl Modelo {
         }
     }
 
-    /// Llegan los fallos: lo que no se escribió vuelve a pendiente.
+    /// The failures arrive: what was not written goes back to pending.
     fn entrega(&mut self) {
         self.fallado.append(&mut self.fallo_en_camino);
     }
 
-    /// Hay una edición perdida por un fallo. Reabrir Ajustes entonces la
-    /// descarta (la pantalla enseña el disco): se prueba aparte.
+    /// There is an edit lost to a failure. Reopening Settings then discards it (the screen
+    /// shows the disk): it is tested separately.
     fn con_fallo(&self) -> bool {
         !self.fallado.is_empty() || !self.fallo_en_camino.is_empty()
     }
 }
 
-/// Reproduce los pasos y comprueba lo que queda en el disco y en pantalla.
+/// Replays the steps and checks what remains on disk and on screen.
 fn comprobar(pasos: &[Paso]) -> Result<(), TestCaseError> {
     let a = app();
     let mut m = Modelo::default();
@@ -387,7 +384,7 @@ fn comprobar(pasos: &[Paso]) -> Result<(), TestCaseError> {
                 }
                 a.edita(c, n);
                 m.edita(c, n);
-                // Sin espera se intenta guardar al momento.
+                // Without a wait, it tries to save right away.
                 prop_assert!(
                     c.con_espera() || !a.nucleo.guardados.borrow().is_empty(),
                     "no se guardó {:?}",
@@ -412,7 +409,7 @@ fn comprobar(pasos: &[Paso]) -> Result<(), TestCaseError> {
     }
     a.esperar();
     m.guardados(&a);
-    // Un guardado que sí se escribe lleva también lo que falló antes.
+    // A save that does get written also carries what failed before.
     a.nucleo.fallar.set(false);
     a.entregar();
     m.entrega();
@@ -423,13 +420,13 @@ fn comprobar(pasos: &[Paso]) -> Result<(), TestCaseError> {
     m.guardados(&a);
     a.entregar();
     prop_assert_eq!(&*a.nucleo.disco.borrow(), &m.esperado, "disco al final");
-    // Si el último guardado ya traía lo último que cambió fuera, la pantalla
-    // enseña lo que hay en el disco.
+    // If the last save already carried the last thing that changed outside, the screen shows
+    // what is on disk.
     let (externos, vistos) = *a.nucleo.externos.borrow();
     if vistos == Some(externos) || externos == 0 {
         let mut visto = a.visto();
         let mut disco = Values::from_core(&a.nucleo.disco.borrow());
-        // Ajustes no edita ni enseña el cliente de Azure.
+        // Settings neither edits nor shows the Azure client.
         visto.msa_set = false;
         disco.msa_set = false;
         prop_assert_eq!(visto, disco, "pantalla al final");
@@ -437,9 +434,8 @@ fn comprobar(pasos: &[Paso]) -> Result<(), TestCaseError> {
     Ok(())
 }
 
-/// Secuencias que la semilla fija no genera y que pisaban un cambio externo:
-/// un campo ya escrito pero aún sin confirmar se reenviaba en el guardado
-/// siguiente.
+/// Sequences that the fixed seed does not generate and that overwrote an external change: a
+/// field already written but not yet confirmed was resent in the next save.
 fn secuencias_fijas() {
     use Campo::*;
     use Paso::*;
@@ -461,7 +457,7 @@ fn secuencias_fijas() {
             Abre,
             Edita(Actualizaciones, 0),
         ],
-        // Un fallo viejo no reenvía lo que otro guardado ya escribió.
+        // An old failure does not resend what another save already wrote.
         &[
             Falla,
             Edita(Idioma, 1),
@@ -478,11 +474,11 @@ fn secuencias_fijas() {
     assert!(fallos.is_empty(), "{}", fallos.join("\n"));
 }
 
-/// Dos guardados seguidos que el núcleo junta en uno escriben los campos de
-/// los dos: la pantalla no reenvía el primero.
+/// Two consecutive saves that the core merges into one write the fields of both: the screen
+/// does not resend the first.
 fn guardados_juntados() {
     let dir = tempfile::tempdir().unwrap();
-    // Con un solo hilo las tareas no corren hasta que se avanza el runtime.
+    // With a single thread the tasks do not run until the runtime is advanced.
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -517,8 +513,8 @@ fn guardados_juntados() {
     }
 }
 
-/// El diálogo de cierre con «Recordar» escribe `close_behavior` sin pasar
-/// por Ajustes; después se mueve el deslizador de memoria.
+/// The close dialog with «Recordar» writes `close_behavior` without going through Settings;
+/// then the memory slider is moved.
 fn cierre_recordado_y_memoria() {
     let a = app();
     a.externo(Campo::Cierre, 1);
@@ -539,8 +535,8 @@ fn cierre_recordado_y_memoria() {
     );
 }
 
-/// Lo mismo, pero la ventana pasa la elección por Ajustes: el selector cambia
-/// al momento y la elección se escribe en el disco.
+/// The same, but the window passes the choice through Settings: the selector changes right
+/// away and the choice is written to disk.
 fn cierre_recordado_se_ve() {
     let a = app();
     a.externo(Campo::Cierre, 2);
@@ -548,18 +544,17 @@ fn cierre_recordado_se_ve() {
     assert_eq!(a.st().get_close_behavior(), 2);
     a.entregar();
     assert_eq!(a.nucleo.disco.borrow().close_behavior, CloseBehavior::Quit);
-    // La última elección manda, también cuando el selector ya decía eso pero
-    // el disco no.
+    // The last choice wins, also when the selector already said that but the disk did not.
     a.nucleo.disco.borrow_mut().close_behavior = CloseBehavior::Ask;
     assert!(a.settings.remember_close(CloseBehavior::Quit));
     a.entregar();
     assert_eq!(a.nucleo.disco.borrow().close_behavior, CloseBehavior::Quit);
 }
 
-/// El diálogo de cierre de verdad (botones de la ventana): al elegir con
-/// «Recordar» y con Ajustes abierto, el selector pasa a lo elegido.
+/// The real close dialog (window buttons): when choosing with «Recordar» and with Settings
+/// open, the selector switches to what was chosen.
 fn cierre_recordado_desde_el_dialogo() {
-    // SAFETY: un solo hilo de test.
+    // SAFETY: a single test thread.
     unsafe { std::env::set_var("SHARD_TRAY", "1") };
     let a = app();
     let shell = Shell::new(&a.ui, CloseBehavior::Ask, None);
@@ -577,12 +572,11 @@ fn cierre_recordado_desde_el_dialogo() {
     drop(shell);
 }
 
-/// Ajustes guarda otro campo y, antes de que ese guardado llegue a la
-/// pantalla, el diálogo de cierre recuerda «Dejar en segundo plano»: el
-/// resultado viejo (con «Preguntar») no deshace la elección, ni en el
-/// selector, ni en la ventana, ni en el disco.
+/// Settings saves another field and, before that save reaches the screen, the close dialog
+/// remembers «Dejar en segundo plano»: the old result (with «Preguntar») does not undo the
+/// choice, neither in the selector, nor in the window, nor on disk.
 fn cierre_recordado_con_guardado_en_vuelo() {
-    // SAFETY: un solo hilo de test.
+    // SAFETY: a single test thread.
     unsafe { std::env::set_var("SHARD_TRAY", "1") };
     let a = app();
     let avisos = Rc::new(RefCell::new(Vec::new()));
@@ -596,10 +590,10 @@ fn cierre_recordado_con_guardado_en_vuelo() {
         !a.nucleo.disco.borrow().check_updates,
         "el primer guardado se escribió"
     );
-    // Editar resuelve el idioma «automático» con el del sistema (en macOS,
-    // inglés): se vuelve a español para buscar los botones por su texto.
+    // Editing resolves the "automatic" language with the system one (on macOS, English): it is
+    // set back to Spanish to find the buttons by their text.
     a._ctl.set_language("es");
-    // Aún sin entregar su resultado (con `close: Ask`), se elige y se recuerda.
+    // With its result not yet delivered (with `close: Ask`), it is chosen and remembered.
     click(&by_label(&a.ui, "Cerrar"));
     click(&by_label(&a.ui, "Recordar mi elección"));
     click(&by_label(&a.ui, "Dejar en segundo plano"));
@@ -622,8 +616,9 @@ fn cierre_recordado_con_guardado_en_vuelo() {
     assert!(!a.nucleo.disco.borrow().check_updates);
 }
 
-/// La CLI cambió el cierre y el idioma con Ajustes ya cargado: al abrirlos de
-/// nuevo, el selector y la ventana pasan a lo nuevo (no solo el selector).
+/// The CLI changed the close behavior and the language with Settings already loaded: when
+/// opening them again, the selector and the window switch to the new value (not just the
+/// selector).
 fn abrir_aplica_lo_de_la_cli() {
     let a = app();
     let avisos = Rc::new(RefCell::new(Vec::new()));
@@ -647,8 +642,8 @@ fn abrir_aplica_lo_de_la_cli() {
     assert_eq!(a._ctl.lang(), "en", "la ventana sigue con el idioma viejo");
 }
 
-/// Con un guardado de esos campos en curso, la lectura de al abrir (hecha
-/// antes de editar) no deshace la edición, ni en el selector ni en la ventana.
+/// With a save of those fields in progress, the read on open (done before editing) does not
+/// undo the edit, neither in the selector nor in the window.
 fn abrir_con_guardado_en_curso_no_pisa() {
     let a = app();
     let avisos = Rc::new(RefCell::new(Vec::new()));
@@ -674,8 +669,8 @@ fn abrir_con_guardado_en_curso_no_pisa() {
     );
 }
 
-/// Si el guardado falla y se reabre Ajustes, la pantalla enseña lo que hay en
-/// el disco y no reenvía la edición perdida.
+/// If the save fails and Settings is reopened, the screen shows what is on disk and does not
+/// resend the lost edit.
 fn fallo_y_reabrir() {
     let a = app();
     a.nucleo.fallar.set(true);
@@ -713,15 +708,15 @@ fn ajustes_externos() {
         },
     )))
     .expect("plataforma");
-    // La ventana del fixture arranca en «es» y el disco dice «automático»;
-    // abrir Ajustes aplica ese «automático», que sale del idioma del sistema
-    // (LC_ALL, LC_MESSAGES, LANG). Se fija a español para que el test no
-    // dependa de la máquina: el runner de macOS está en inglés.
-    // SAFETY: un solo hilo de test.
+    // The fixture window starts in "es" and the disk says "automatic"; opening Settings applies
+    // that "automatic", which comes from the system language (LC_ALL, LC_MESSAGES, LANG). It is
+    // fixed to Spanish so the test does not depend on the machine: the macOS runner is in
+    // English.
+    // SAFETY: a single test thread.
     unsafe { std::env::set_var("LC_ALL", "es_ES.UTF-8") };
-    // 96 casos bastan con esta semilla: atrapan reenviar lo no confirmado en
-    // el guardado siguiente (mínimo: Edita(Idioma, 1), Edita(Actualizaciones, _)); los
-    // caminos largos van como secuencias fijas. Con 256 pasaba de los 5 s.
+    // 96 cases are enough with this seed: they catch resending what is unconfirmed in the next
+    // save (minimum: Edita(Idioma, 1), Edita(Actualizaciones, _)); the long paths go as fixed
+    // sequences. With 256 it went over 5 s.
     let mut runner = TestRunner::new(config(96));
     runner
         .run(&prop::collection::vec(paso(), 1..16), |pasos| {

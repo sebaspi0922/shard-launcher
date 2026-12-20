@@ -1,7 +1,7 @@
-//! Firma los paquetes de una release y escribe su `latest.json` (decisión D8
-//! en `docs/decisiones.md`). El formato es el de `lcore::update::Manifest`; el
-//! test de `tests/manifest.rs` lo lee con ese parser y verifica las firmas
-//! con el mismo código que usa la app.
+//! Signs the packages of a release and writes its `latest.json` (decision D8
+//! in `docs/decisiones.md`). The format is that of `lcore::update::Manifest`; the
+//! test in `tests/manifest.rs` reads it with that parser and verifies the signatures
+//! with the same code the app uses.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -14,9 +14,9 @@ use sha2::{Digest, Sha256};
 
 pub type Result<T> = std::result::Result<T, String>;
 
-/// Clave del paquete en el manifiesto según la terminación del archivo
-/// (`Shard-<versión><terminación>`). Son las que pide
-/// `lcore::update::Package::artifact_key` en cada sistema.
+/// Package key in the manifest according to the file ending
+/// (`Shard-<versión><terminación>`). These are the ones
+/// `lcore::update::Package::artifact_key` asks for on each system.
 const KINDS: &[(&str, &str)] = &[
     ("-linux-x86_64.AppImage", "linux-x86_64-appimage"),
     ("-linux-x86_64.tar.gz", "linux-x86_64-tar"),
@@ -44,10 +44,10 @@ pub struct Artifact {
 }
 
 pub struct Release<'a> {
-    /// Carpeta con los paquetes; ahí quedan los `.minisig` y `latest.json`.
+    /// Folder with the packages; the `.minisig` files and `latest.json` are left there.
     pub dir: &'a Path,
     pub version: &'a str,
-    /// URL de la carpeta de descargas (`…/releases/download/v<versión>`).
+    /// URL of the downloads folder (`.../releases/download/v<versión>`).
     pub base_url: &'a str,
     pub pub_date: &'a str,
     pub notes: Option<String>,
@@ -60,14 +60,14 @@ pub fn read_secret_key(text: &str) -> Result<SecretKey> {
         .map_err(|e| format!("clave privada no válida: {e}"))
 }
 
-/// Clave pública en el formato de `minisign.pub` (dos líneas).
+/// Public key in the `minisign.pub` format (two lines).
 pub fn read_public_key(text: &str) -> Result<PublicKey> {
     PublicKeyBox::from_string(text)
         .and_then(PublicKeyBox::into_public_key)
         .map_err(|e| format!("clave pública no válida: {e}"))
 }
 
-/// Par nuevo sin contraseña: (`minisign.key`, `minisign.pub`).
+/// New pair without a password: (`minisign.key`, `minisign.pub`).
 pub fn generate_keypair() -> Result<(String, String)> {
     let kp = minisign::KeyPair::generate_unencrypted_keypair().map_err(|e| e.to_string())?;
     let sk = kp
@@ -78,10 +78,10 @@ pub fn generate_keypair() -> Result<(String, String)> {
     Ok((sk.into_string(), pk.into_string()))
 }
 
-/// Firma cada paquete (`<archivo>.minisig`, comentario confiable
-/// `shard <versión> <paquete>`), comprueba la firma con `public_key` y
-/// escribe `latest.json`. Falla si hay un `Shard-*` que no conoce o si falta
-/// el AppImage, el único que la app instala sola.
+/// Signs each package (`<archivo>.minisig`, trusted comment
+/// `shard <versión> <paquete>`), checks the signature with `public_key` and
+/// writes `latest.json`. Fails if there is a `Shard-*` it does not know or if the
+/// AppImage is missing, the only one the app installs by itself.
 pub fn build(release: &Release, sk: &SecretKey, public_key: &PublicKey) -> Result<Manifest> {
     let mut files = BTreeMap::new();
     for (name, path) in packages(release.dir)? {
@@ -135,7 +135,7 @@ pub fn build(release: &Release, sk: &SecretKey, public_key: &PublicKey) -> Resul
     Ok(manifest)
 }
 
-/// Archivos `Shard-*` de la carpeta (sin `.minisig`), por nombre.
+/// `Shard-*` files in the folder (without `.minisig`), by name.
 fn packages(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
     let mut out = vec![];
     for entry in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {

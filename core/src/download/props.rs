@@ -1,5 +1,5 @@
-//! Propiedades de las descargas: nunca queda un `.part`, el modo sin conexión
-//! no toca la red ni el disco y la carpeta de destino se crea sola.
+//! Properties of downloads: a `.part` is never left, offline mode touches neither the
+//! network nor the disk, and the destination folder is created on its own.
 
 use std::path::Path;
 use std::time::Duration;
@@ -18,7 +18,7 @@ fn rt() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
-/// Sin reintentos de `Http`: los de `download_one` ya cuentan.
+/// Without `Http` retries: those of `download_one` already count.
 fn http(dir: &Path, offline: bool) -> Http {
     Http::new(dir.join("cache"), offline).with_retry(RetryPolicy {
         max_attempts: 1,
@@ -35,7 +35,7 @@ fn sha1_de(data: &[u8]) -> String {
     hex::encode(Sha1::digest(data))
 }
 
-/// Todos los archivos bajo `dir`, recursivamente.
+/// All the files under `dir`, recursively.
 fn archivos(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
@@ -50,8 +50,8 @@ fn archivos(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Los archivos bajo `dir` que no son uno de los `permitidos` (los destinos).
-/// Si el temporal cambiara de extensión, seguiría contando.
+/// The files under `dir` that are not one of the `permitidos` (the destinations).
+/// If the temporary file changed its extension, it would still count.
 fn sobrantes(dir: &Path, permitidos: &[PathBuf]) -> Vec<PathBuf> {
     let mut todos = Vec::new();
     archivos(dir, &mut todos);
@@ -59,14 +59,12 @@ fn sobrantes(dir: &Path, permitidos: &[PathBuf]) -> Vec<PathBuf> {
     todos
 }
 
-/// Lo que se espera como mucho de `download_all`: si se pasa, se ha colgado
-/// (p. ej. no aborta las descargas pendientes) y el test falla en vez de
-/// quedarse esperando.
+/// What is expected at most from `download_all`: if exceeded, it hung (e.g. it does not
+/// abort the pending downloads) and the test fails instead of waiting forever.
 const LIMITE: Duration = Duration::from_secs(20);
 
-/// Lo que el servidor puede haber dejado en los búferes del socket (el suyo y
-/// el del cliente) sin que el cliente lo haya leído. Muy por debajo del tope
-/// del servidor.
+/// What the server may have left in the socket buffers (its own and the client's) without
+/// the client having read it. Far below the server's limit.
 const HOLGURA_SOCKET: u64 = 24 << 20;
 
 fn partes(dir: &Path) -> Vec<PathBuf> {
@@ -78,16 +76,16 @@ fn partes(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Qué responde el servidor a cada tarea.
+/// What the server responds to each task.
 #[derive(Debug, Clone, Copy)]
 enum Resp {
     Bien,
-    /// Cuerpo entero pero en dos tiempos (da ocasión a abortarla a medias).
+    /// Whole body but in two steps (gives a chance to abort it halfway).
     Pausa,
     HashMalo,
     NoExiste,
     Roto,
-    /// Conexión cortada a mitad del cuerpo.
+    /// Connection cut in the middle of the body.
     Corta,
 }
 
@@ -108,7 +106,7 @@ fn resp() -> impl Strategy<Value = Resp> {
     ]
 }
 
-/// Un nombre de carpeta o archivo sin nada que cambie entre sistemas.
+/// A folder or file name with nothing that changes between systems.
 fn nombre() -> impl Strategy<Value = String> {
     "[a-z0-9ñ]{1,3}( [a-z0-9ñ]{1,3})?"
 }
@@ -116,9 +114,9 @@ fn nombre() -> impl Strategy<Value = String> {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// Solo se reintenta lo transitorio: 5xx y hashes que no coinciden. Los
-    /// demás estados, los errores permanentes (el cliente que no se pudo
-    /// preparar, TLS), el disco y lo demás, no.
+    /// Only the transient is retried: 5xx and hashes that do not match. Other statuses,
+    /// permanent errors (the client that could not be prepared, TLS), the disk and the rest,
+    /// are not.
     #[test]
     fn solo_se_reintenta_lo_transitorio(
         status in any::<u16>(),
@@ -150,11 +148,10 @@ proptest! {
 proptest! {
     #![proptest_config(config(24))]
 
-    /// Pase lo que pase con cada archivo (hash malo, 404, 500, corte), al
-    /// volver `download_all` no queda ningún `.part` ni otro archivo que no
-    /// sea un destino, y todo destino que exista es válido. Si algo falla va
-    /// de una en una: el aborto de las demás lo cubre
-    /// `abortar_las_colgadas_no_deja_part`.
+    /// Whatever happens with each file (bad hash, 404, 500, cut), when `download_all` returns
+    /// there is no `.part` or other file that is not a destination, and every destination that
+    /// exists is valid. If something fails it goes one at a time: the abort of the others is
+    /// covered by `abortar_las_colgadas_no_deja_part`.
     #[test]
     fn download_all_no_deja_part(
         resps in prop::collection::vec(resp(), 1..7),
@@ -215,9 +212,8 @@ proptest! {
         }
     }
 
-    /// Con 1 a 4 descargas colgadas a medias (ya escribiendo su `.part`),
-    /// cuando otra falla (404, 500, hash malo, corte) `download_all` las
-    /// aborta y no queda ningún `.part`.
+    /// With 1 to 4 downloads hanging halfway (already writing their `.part`), when another one
+    /// fails (404, 500, bad hash, cut) `download_all` aborts them and no `.part` is left.
     #[test]
     fn abortar_las_colgadas_no_deja_part(
         colgadas in 1usize..5,
@@ -226,7 +222,7 @@ proptest! {
     ) {
         let dir = tempfile::tempdir().unwrap();
         let res = rt().block_on(async {
-            // Falla cuando las colgadas ya tienen su `.part`.
+            // It fails when the hanging ones already have their `.part`.
             let srv = servidor_esperando(dir.path(), colgadas).await;
             let c = cuerpo(0);
             let mut urls = vec![srv.url("/lento"); colgadas];
@@ -265,8 +261,8 @@ proptest! {
         prop_assert_eq!(todos, Vec::<PathBuf>::new());
     }
 
-    /// Cancelar la descarga (timeout en un instante cualquiera) tampoco deja
-    /// un `.part`; si el destino llegó a existir, es el archivo entero.
+    /// Cancelling the download (timeout at any instant) leaves no `.part` either; if the
+    /// destination came to exist, it is the whole file.
     #[test]
     fn descarga_cancelada_no_deja_part(
         con_sha256 in any::<bool>(),
@@ -304,9 +300,8 @@ proptest! {
         }
     }
 
-    /// Sin conexión, `download_one` y `download_sha256` devuelven `Offline`
-    /// con la URL pedida, sin abrir una conexión ni crear carpeta, destino
-    /// ni `.part`.
+    /// Offline, `download_one` and `download_sha256` return `Offline` with the requested URL,
+    /// without opening a connection or creating a folder, destination or `.part`.
     #[test]
     fn sin_conexion_no_pide_ni_escribe(
         url in prop_oneof![weird_string().prop_map(Some), Just(None)],
@@ -340,9 +335,8 @@ proptest! {
         prop_assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
-    /// El destino puede estar en carpetas que aún no existen (0 a 4 niveles)
-    /// y se descarga igual que si ya existieran: archivo entero en su sitio y
-    /// ningún `.part`.
+    /// The destination may be in folders that do not exist yet (0 to 4 levels) and it is
+    /// downloaded the same as if they existed: whole file in its place and no `.part`.
     #[test]
     fn crea_las_carpetas_del_destino(
         niveles in prop::collection::vec(nombre(), 0..5),
@@ -379,7 +373,7 @@ proptest! {
     }
 }
 
-/// Lo que se anuncia de un archivo (hash o tamaño) frente a lo que sirve el servidor.
+/// What is announced about a file (hash or size) versus what the server serves.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Anuncio {
     Ninguno,
@@ -395,7 +389,7 @@ fn anuncio() -> impl Strategy<Value = Anuncio> {
     ]
 }
 
-/// El hash `bueno` tal cual, con otro cuerpo, o ninguno.
+/// The `bueno` hash as is, with another body, or none.
 fn hash_anunciado(a: Anuncio, bueno: String) -> Option<String> {
     match a {
         Anuncio::Ninguno => None,
@@ -407,10 +401,9 @@ fn hash_anunciado(a: Anuncio, bueno: String) -> Option<String> {
 proptest! {
     #![proptest_config(config(48))]
 
-    /// Un archivo solo aparece en su destino si lo que se anunció (SHA-1 o
-    /// SHA-256 y tamaño) coincide con lo recibido, y entonces es el cuerpo
-    /// entero. Si no coincide (o la conexión se corta) falla y no queda
-    /// ni destino ni `.part`.
+    /// A file only appears at its destination if what was announced (SHA-1 or SHA-256 and size)
+    /// matches what was received, and then it is the whole body. If it does not match (or the
+    /// connection is cut) it fails and neither destination nor `.part` is left.
     #[test]
     fn solo_llega_al_destino_lo_verificado(
         datos in prop::collection::vec(any::<u8>(), 0..4096),
@@ -426,7 +419,7 @@ proptest! {
             Anuncio::Correcto => Some(datos.len() as u64),
             Anuncio::Incorrecto => Some(datos.len() as u64 + 1),
         };
-        // El SHA-256 de `download_sha256` es obligatorio: sin él no hay hash que anunciar.
+        // The SHA-256 of `download_sha256` is mandatory: without it there is no hash to announce.
         let hash = if con_sha256 && hash == Anuncio::Ninguno { Anuncio::Correcto } else { hash };
         let res = rt().block_on(async {
             let srv = servidor().await;
@@ -459,14 +452,13 @@ proptest! {
 }
 
 proptest! {
-    // Cada caso lee unos MiB (a lo sumo tres intentos).
+    // Each case reads a few MiB (at most three attempts).
     #![proptest_config(config(12))]
 
-    /// Un flujo sin fin (con o sin `content-length`, anunciando o no más de
-    /// lo declarado) no llena el disco: con `size` conocido la descarga corta
-    /// en cuanto se pasa, falla, y el servidor no llega a mandar mucho más
-    /// que `size` (la holgura son los búferes del socket, no el tope del
-    /// servidor). No queda ni `.part` ni destino.
+    /// An endless stream (with or without `content-length`, announcing more than declared or
+    /// not) does not fill the disk: with a known `size` the download cuts off as soon as it is
+    /// exceeded, fails, and the server does not get to send much more than `size` (the slack is
+    /// the socket buffers, not the server's limit). Neither `.part` nor destination is left.
     #[test]
     fn flujo_infinito_se_corta_al_pasar_el_tamano(
         size in prop_oneof![Just(0u64), 1u64..(2 << 20)],
@@ -505,15 +497,14 @@ proptest! {
 }
 
 proptest! {
-    // Cada caso son 40 lotes (~0,5 s en debug).
+    // Each case is 40 batches (~0.5 s in debug).
     #![proptest_config(config(10))]
 
-    /// Como `abortar_las_colgadas_no_deja_part` pero sin esperar a nada: una
-    /// tarea falla enseguida (404, 500, hash malo) y las demás responden con o
-    /// sin un retraso de 0 a 5 ms, así que el aborto llega en un instante
-    /// cualquiera, también mientras el pool de bloqueo crea su `.part`. Cada
-    /// lote se repite y, antes de mirar la carpeta, se espera a que el pool
-    /// acabe lo pendiente.
+    /// Like `abortar_las_colgadas_no_deja_part` but without waiting for anything: one task
+    /// fails right away (404, 500, bad hash) and the others respond with or without a delay of
+    /// 0 to 5 ms, so the abort arrives at any instant, also while the blocking pool is creating
+    /// its `.part`. Each batch is repeated and, before looking at the folder, it waits for the
+    /// pool to finish what is pending.
     #[test]
     fn abortar_en_cualquier_instante_no_deja_part(
         n in 2usize..9,
@@ -528,8 +519,8 @@ proptest! {
         const VECES: usize = 40;
         let puesto = puesto % n;
         let dir = tempfile::tempdir().unwrap();
-        // Un solo hilo de bloqueo: lo encolado se hace en orden, así que un
-        // `spawn_blocking` vacío espera a todo lo anterior.
+        // A single blocking thread: what is queued is done in order, so an empty
+        // `spawn_blocking` waits for everything before it.
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .max_blocking_threads(1)
@@ -569,8 +560,8 @@ proptest! {
                         size: None,
                     })
                     .collect();
-                // Disco lento (antivirus, red): cada operación del pool espera
-                // un poco, así que el aborto puede llegar con un `create` en cola.
+                // Slow disk (antivirus, network): each pool operation waits a little, so the abort
+                // may arrive with a `create` in the queue.
                 let lento = tokio::spawn(async {
                     loop {
                         let us = fastrand::u64(0..1000);
@@ -604,7 +595,7 @@ proptest! {
     }
 }
 
-/// Cómo está en disco el destino de una tarea antes de la pasada de `stat`.
+/// What the destination of a task is like on disk before the `stat` pass.
 #[derive(Debug, Clone, Copy)]
 enum EnDisco {
     Falta,
@@ -616,11 +607,10 @@ enum EnDisco {
 proptest! {
     #![proptest_config(config(48))]
 
-    /// Repartida entre los hilos que haya, la pasada de `stat` deja
-    /// pendiente justo lo que falta, tiene otro tamaño o no es un archivo, en
-    /// el orden de entrada; y sus avisos de progreso suman los que ya estaban.
-    /// Con `Verify::Full` y algo que hashear lo deja todo (lo decide
-    /// `is_valid`, como antes).
+    /// Spread among however many threads there are, the `stat` pass leaves pending exactly what
+    /// is missing, has another size or is not a file, in input order; and its progress notices
+    /// add up those that were already fine. With `Verify::Full` and something to hash it leaves
+    /// everything (`is_valid` decides, as before).
     #[test]
     fn la_pasada_de_stat_deja_los_pendientes_en_orden(
         estados in prop::collection::vec(
@@ -659,7 +649,7 @@ proptest! {
                 sha1: con_sha1.then(|| sha1_de(b"xxxxx")),
                 size: con_tam.then_some(5),
             };
-            // Sin tamaño conocido, un archivo de otro tamaño vale.
+            // Without a known size, a file of another size is valid.
             let por_stat = match estado {
                 EnDisco::Bien => true,
                 EnDisco::OtroTam => !con_tam,
@@ -683,15 +673,15 @@ proptest! {
     }
 }
 
-/// El orden y los duplicados de siempre: `sort_by` por `Path::cmp` y `dedup_by`.
+/// The usual order and duplicates: `sort_by` by `Path::cmp` and `dedup_by`.
 fn ordenadas_de_siempre(mut tasks: Vec<DownloadTask>) -> Vec<DownloadTask> {
     tasks.sort_by(|a, b| a.dest.cmp(&b.dest));
     tasks.dedup_by(|a, b| a.dest == b.dest);
     tasks
 }
 
-/// Una tarea por ruta; la URL dice cuál es (entre destinos repetidos, cuál
-/// sobrevive).
+/// One task per path; the URL says which one it is (among repeated destinations, which one
+/// survives).
 fn tareas_en(rutas: &[String]) -> Vec<DownloadTask> {
     rutas
         .iter()
@@ -705,13 +695,13 @@ fn tareas_en(rutas: &[String]) -> Vec<DownloadTask> {
         .collect()
 }
 
-/// Un nombre normal: pocos caracteres para que haya empates, prefijos de otros
-/// nombres y `-` y `_` (que van antes y después de `/` en los bytes).
+/// A normal name: few characters so that there are ties, prefixes of other names and `-`
+/// and `_` (which come before and after `/` in the bytes).
 fn nombre_normal_corto() -> impl Strategy<Value = String> {
     "[a-c\\-_ ][a-c.\\-_ ]{0,2}"
 }
 
-/// Un trozo de ruta cualquiera: también vacío, `.` y `..`.
+/// Any piece of a path: also empty, `.` and `..`.
 fn trozo_cualquiera() -> impl Strategy<Value = String> {
     "[a-c.\\-]{0,3}"
 }
@@ -731,9 +721,8 @@ fn raiz() -> impl Strategy<Value = &'static str> {
 proptest! {
     #![proptest_config(config(64))]
 
-    /// Con rutas normales (las de los assets) el orden por clave es el de
-    /// `Path::cmp`, con los mismos duplicados descartados, y es el camino que
-    /// se toma (en Unix).
+    /// With normal paths (those of the assets) the order by key is that of `Path::cmp`, with the
+    /// same duplicates discarded, and it is the path taken (on Unix).
     #[test]
     fn ordenar_por_destino_es_el_de_path_cmp(
         raiz in raiz(),
@@ -752,8 +741,8 @@ proptest! {
         prop_assert_eq!(tasks, esperadas);
     }
 
-    /// Con trozos raros (`.`, `..`, `//`, `/` al final, vacío) o rutas sin raíz
-    /// común sigue saliendo lo de siempre.
+    /// With odd pieces (`.`, `..`, `//`, trailing `/`, empty) or paths with no common root, the
+    /// usual result still comes out.
     #[test]
     fn ordenar_por_destino_con_rutas_raras_es_el_de_siempre(
         raiz in raiz(),
@@ -771,7 +760,7 @@ proptest! {
         prop_assert_eq!(tasks, esperadas);
     }
 
-    /// Una sola ruta rara entre cientos de rutas normales no cambia el orden.
+    /// A single odd path among hundreds of normal paths does not change the order.
     #[test]
     fn una_ruta_rara_entre_normales_no_cambia_el_orden(
         hijos in prop::collection::vec(prop::collection::vec(nombre_normal_corto(), 1..4), 64..150),
@@ -791,11 +780,11 @@ proptest! {
     }
 }
 
-/// Qué hay en disco para un objeto de assets.
+/// What is on disk for an assets object.
 #[derive(Debug, Clone, Copy)]
 enum Objeto {
     Falta,
-    /// Un archivo de este tamaño.
+    /// A file of this size.
     Con(u64),
     Carpeta,
 }
@@ -803,12 +792,11 @@ enum Objeto {
 proptest! {
     #![proptest_config(config(24))]
 
-    /// Con un índice de assets cualquiera (hashes que se repiten con tamaños
-    /// distintos, archivos que faltan, de otro tamaño o que son carpetas),
-    /// `download_all` sin red da por buenos y manda a descargar exactamente lo
-    /// de siempre: con una descarga a la vez falla con la URL de la primera
-    /// pendiente en el orden de `Path`; si no queda ninguna, devuelve 0 y el
-    /// progreso acaba en el total de destinos distintos.
+    /// With any assets index (hashes that repeat with different sizes, files that are missing,
+    /// of another size or that are folders), `download_all` without network accepts as good and
+    /// sends to download exactly what it always did: with one download at a time it fails with
+    /// the URL of the first pending one in `Path` order; if none remains, it returns 0 and the
+    /// progress ends at the total of distinct destinations.
     #[test]
     fn los_assets_pendientes_son_los_de_siempre(
         objetos in prop::collection::vec((0u8..40, 0u64..4), 0..150),

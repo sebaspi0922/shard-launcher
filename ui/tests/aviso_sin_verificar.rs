@@ -1,9 +1,8 @@
-//! Una descarga que el Maven no deja verificar (`Event::Notice`) se ve como
-//! una línea en la tarjeta de Inicio mientras la instancia se prepara, en el
-//! idioma de la app, y desaparece al pasar a «Iniciando».
+//! A download that Maven does not let be verified (`Event::Notice`) is seen as a line on the
+//! Home card while the instance is getting ready, in the app's language, and disappears on
+//! moving to «Iniciando».
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: the Slint test backend starts once per process.
 
 mod comun;
 use comun::NoActions;
@@ -61,7 +60,7 @@ fn el_aviso_de_descarga_sin_verificar_sale_en_la_tarjeta() {
         "Couldn’t verify lib-1.jar and 3 more: Maven doesn’t publish its SHA-1."
     );
 
-    // «Iniciando»: la preparación acabó y la línea se va.
+    // «Iniciando»: the preparation finished and the line goes away.
     ctl.launch_done(&id, Ok(5));
     assert_eq!(heroe().launch.notice, "");
 }

@@ -1,10 +1,9 @@
-//! «Abrir instancia» al terminar de instalar un modpack lleva al detalle de la
-//! instancia creada. Se monta la app como la real (con `InstanceDetail`, que
-//! registra el `opener` del Controller): con solo un `Recorder` el botón
-//! parecía funcionar aunque `Actions::open_instance` no haga nada en la app.
+//! «Abrir instancia» on finishing installing a modpack leads to the detail of the created
+//! instance. The app is assembled like the real one (with `InstanceDetail`, which registers
+//! the Controller's `opener`): with only a `Recorder` the button seemed to work even though
+//! `Actions::open_instance` does nothing in the app.
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: the Slint test backend starts once per process.
 
 mod comun;
 use comun::{by_id, by_label, click, settle};
@@ -39,7 +38,7 @@ fn app() -> App {
     App { ui, content }
 }
 
-/// Instala un modpack desde el diálogo y lo da por terminado.
+/// Installs a modpack from the dialog and marks it as finished.
 fn modpack_instalado(a: &App) {
     click(&by_label(&a.ui, "Content"));
     assert_eq!(a.ui.get_route(), Route::Content);
@@ -51,7 +50,7 @@ fn modpack_instalado(a: &App) {
         .into_iter()
         .find(|r| r.id == ID)
         .unwrap();
-    // Un `Content` nuevo está en el intento 1.
+    // A new `Content` is on attempt 1.
     a.content.modpack_done(
         1,
         Ok(ModpackDone {

@@ -1,11 +1,11 @@
-//! Propiedades de teclado (proptest) sobre el arnés de `teclado.rs`. Cada una
-//! genera escenas y secuencias de teclas y afirma lo que se ve desde fuera:
-//! dónde queda el foco, qué se activa, qué capa se cierra.
+//! Keyboard properties (proptest) on the `teclado.rs` harness. Each one generates scenes and
+//! key sequences and asserts what is seen from outside: where the focus ends up, what is
+//! activated, which layer closes.
 //!
-//! Corren dentro del único `#[test]` de `teclado.rs` (el backend de pruebas
-//! de Slint es de un solo hilo). Pocos casos: cada uno crea ventanas. Las de
-//! grupos y listas no enumeran controles a mano: de cada vista toman del árbol
-//! vivo los `GroupItem` y `ListCell` que hay y prueban todos.
+//! They run inside the single `#[test]` of `teclado.rs` (Slint's test backend is
+//! single-threaded). Few cases: each one creates windows. The group and list ones do not
+//! enumerate controls by hand: from each view they take the `GroupItem` and `ListCell`
+//! that exist in the live tree and test all of them.
 
 use std::fmt::Debug;
 
@@ -27,7 +27,7 @@ use shard_ui::{
 };
 use slint::platform::{Key, WindowEvent};
 
-/// Semilla fija y sin persistencia, para que CI sea determinista.
+/// Fixed seed and no persistence, so CI is deterministic.
 fn config(casos: u32) -> Config {
     Config {
         cases: casos,
@@ -38,7 +38,7 @@ fn config(casos: u32) -> Config {
     }
 }
 
-/// Corre la propiedad; `f` devuelve el fallo como texto.
+/// Runs the property; `f` returns the failure as text.
 fn probar<S: Strategy>(
     nombre: &str,
     casos: u32,
@@ -53,7 +53,7 @@ fn probar<S: Strategy>(
     }
 }
 
-/// Corre `f` y devuelve su pánico como texto.
+/// Runs `f` and returns its panic as text.
 fn atrapar(f: impl FnOnce()) -> Result<(), String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).map_err(|e| {
         e.downcast_ref::<String>()
@@ -64,9 +64,9 @@ fn atrapar(f: impl FnOnce()) -> Result<(), String> {
 }
 
 pub fn todas() {
-    // Con `--nocapture` se ve lo que tarda cada una. `PROP_SOLO=<texto>` corre
-    // solo las que lo llevan en el nombre. Cada una corre aunque otra falle, y
-    // al final se cuentan los fallos: así una revisión ve todos de una vez.
+    // With `--nocapture` you see how long each one takes. `PROP_SOLO=<texto>` runs only those
+    // with it in the name. Each one runs even if another fails, and at the end the failures are
+    // counted: this way a review sees all of them at once.
     let solo = std::env::var("PROP_SOLO").ok();
     let mut fallos: Vec<String> = Vec::new();
     let mut medir = |nombre: &str, f: fn()| {
@@ -87,7 +87,7 @@ pub fn todas() {
         foco_visible_vacio_y_con_avisos_cerrados,
     );
     medir("capas una por una", capas_una_por_una);
-    // Mira lo que vieron las dos anteriores: sola no tiene qué mirar.
+    // It looks at what the previous two saw: alone it has nothing to look at.
     if solo.is_none() {
         medir("control deshabilitado", deshabilitados_cubiertos);
     }
@@ -169,11 +169,11 @@ fn teclas(permitidas: &[Tecla], max: usize) -> impl Strategy<Value = Vec<Tecla>>
     vec(select(permitidas.to_vec()), 0..=max)
 }
 
-// ---- El foco real ----------------------------------------------------------
+// ---- The real focus -------------------------------------------------------
 
-/// Lo que hace un fotograma: recorrer el árbol deja que Slint quite lo que
-/// ya no se ve (los `if`), como al pintar. Sin esto, el foco apunta a una capa
-/// ya cerrada hasta que alguien la pinte.
+/// What a frame does: walking the tree lets Slint remove what is no longer seen (the
+/// `if`s), as when painting. Without this, the focus points to an already closed layer until
+/// someone paints it.
 fn fotograma(ui: &MainWindow) {
     fn recorrer(item: &ItemRc) {
         let mut hijo = item.first_child();
@@ -188,7 +188,7 @@ fn fotograma(ui: &MainWindow) {
     ));
 }
 
-/// El elemento con el foco (un `TextInput` o `FocusScope` que de verdad lo tiene).
+/// The element with the focus (a `TextInput` or `FocusScope` that really has it).
 fn item_con_foco(ui: &MainWindow) -> Option<ItemRc> {
     fotograma(ui);
     let item = WindowInner::from_pub(ui.window())
@@ -204,7 +204,7 @@ fn item_con_foco(ui: &MainWindow) -> Option<ItemRc> {
     tiene.then_some(item)
 }
 
-/// Opacidad con la que se pinta: el producto de la de sus antepasados.
+/// Opacity it is painted with: the product of its ancestors'.
 fn opacidad(item: &ItemRc) -> f32 {
     let mut o = 1.0;
     let mut cur = Some(item.clone());
@@ -217,10 +217,10 @@ fn opacidad(item: &ItemRc) -> f32 {
     o
 }
 
-/// El control que contiene al elemento (el botón, el interruptor, la casilla)
-/// dice por accesibilidad que está deshabilitado: lo contrario de lo que
-/// hace su anillo si está bien cableado a `enabled`. Las filas de una lista
-/// (rol `ListItem`) quedan fuera: se enfocan aunque no se puedan activar.
+/// The control that contains the element (the button, switch, checkbox) says through
+/// accessibility that it is disabled: the opposite of what its ring does if it is properly
+/// wired to `enabled`. List rows (role `ListItem`) are left out: they take focus even if
+/// they cannot be activated.
 fn apagado_por_su_control(item: &ItemRc) -> bool {
     use i_slint_core::accessibility::AccessibleStringProperty as Prop;
     use i_slint_core::items::AccessibleRole;
@@ -252,8 +252,8 @@ fn habilitado(item: &ItemRc) -> bool {
     propio && !apagado_por_su_control(item)
 }
 
-/// Qué tipos de componente aparecieron deshabilitados en alguna escena
-/// (`deshabilitados_cubiertos` pide que estén todos los que se pueden apagar).
+/// Which component types appeared disabled in some scene (`deshabilitados_cubiertos` asks
+/// for all that can be turned off to be there).
 fn anotar_deshabilitados(ui: &MainWindow) {
     use i_slint_core::accessibility::AccessibleStringProperty as Prop;
     for it in buscar(ui, &|i| {
@@ -270,10 +270,10 @@ thread_local! {
         const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
 }
 
-/// El elemento cae dentro de la ventana (aunque ningún antepasado lo recorte).
-/// Es la que salta con los avisos siempre `visible` (B116): su botón queda
-/// fuera de la ventana. Un anillo suelto a `x: -2000px` en la página de
-/// Contenido no recibió el foco y no se vio, así que solo se prueba con eso.
+/// The element falls inside the window (even if no ancestor clips it). It is the one that
+/// trips with the always-`visible` notices (B116): its button ends up outside the window. A
+/// loose ring at `x: -2000px` on the Contenido page did not receive focus and was not seen,
+/// so it is only tested with that.
 fn en_la_ventana(ui: &MainWindow, item: &ItemRc) -> bool {
     let p = i_slint_core::builtin_functions::item_absolute_position(item.clone());
     let g = item.geometry();
@@ -281,19 +281,18 @@ fn en_la_ventana(ui: &MainWindow, item: &ItemRc) -> bool {
     p.x < v.width && p.y < v.height && p.x + g.size.width > 0.0 && p.y + g.size.height > 0.0
 }
 
-/// El foco, si lo hay, está en algo que se ve: dentro de la ventana y del área
-/// que dejan los antepasados que recortan (un `Flickable`, un `clip`), con
-/// opacidad, tamaño y nombre. Si `movido` (el foco llegó ahí con una tecla),
-/// además está habilitado, por su `FocusScope` y por lo que dice su control: un
-/// control que se apaga con el foco puesto lo conserva, pero Tab y las flechas
-/// no deben llevar a uno apagado.
+/// The focus, if there is one, is on something that is seen: inside the window and the area
+/// left by the ancestors that clip (a `Flickable`, a `clip`), with opacity, size and name. If
+/// `movido` (the focus got there with a key), it is also enabled, by its `FocusScope` and by
+/// what its control says: a control that turns off while having focus keeps it, but Tab and
+/// the arrows must not lead to a turned-off one.
 fn foco_ok(ui: &MainWindow, movido: bool) -> Result<(), String> {
     let Some(item) = item_con_foco(ui) else {
         return Ok(());
     };
     let f = teclado::focused(ui).expect("hay foco");
-    // `is_visible` mira la geometría contra el recorte de los antepasados que
-    // recortan, no solo la bandera `visible`.
+    // `is_visible` looks at the geometry against the clip of the ancestors that clip, not only
+    // the `visible` flag.
     if !item.is_visible() {
         return Err(format!("foco recortado por un antepasado: {f}"));
     }
@@ -345,7 +344,7 @@ fn dentro(item: &ItemRc, ambito: &ItemWeak) -> bool {
     false
 }
 
-/// El `ModalScope` (la capa) que contiene el foco ahora.
+/// The `ModalScope` (the layer) that contains the focus now.
 fn ambito(ui: &MainWindow) -> Option<ItemWeak> {
     let mut cur = item_con_foco(ui);
     while let Some(it) = cur {
@@ -381,9 +380,9 @@ fn id_servidor() -> String {
     fixtures::sample_servers()[0].id.clone()
 }
 
-// ---- Vistas y recorrido del árbol vivo ---------------------------------------
+// ---- Views and walking the live tree -----------------------------------------
 
-/// Una pantalla o una pestaña del detalle, ya con sus datos.
+/// A screen or a detail tab, already with its data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Vista {
     Inicio,
@@ -392,8 +391,8 @@ enum Vista {
     Contenido,
     Servidores,
     Skins,
-    /// Skins con una cuenta de Microsoft y el perfil leído: sale el selector
-    /// Archivo | URL, «Elegir un PNG…» y la cuenta de la cabecera.
+    /// Skins with a Microsoft account and the profile read: the Archivo | URL selector appears,
+    /// «Elegir un PNG…» and the header's account.
     SkinsConCuenta,
     Ajustes,
     Papelera,
@@ -425,22 +424,22 @@ const VISTAS: [Vista; 16] = [
     Vista::PestanaAjustes,
 ];
 
-/// La ventana de una vista y los controladores que la alimentan (si se
-/// sueltan, la pestaña deja de reaccionar).
+/// The window of a view and the controllers that feed it (if they are dropped, the tab stops
+/// reacting).
 struct Escena {
     a: App,
     _vivos: Vec<Rc<dyn std::any::Any>>,
 }
 
-/// Monta la vista. Con `datos`: 5 instancias (una en marcha), servidores,
-/// ajustes cargados, y mundos, copias y contenido en las pestañas. Sin ellos,
-/// la pantalla vacía (y «Importar» apagado, sin instancias que importar).
+/// Builds the view. With `datos`: 5 instances (one running), servers, settings loaded, and
+/// worlds, backups and content in the tabs. Without them, the empty screen (and «Importar»
+/// off, with no instances to import).
 fn montar(vista: Vista, datos: bool) -> Escena {
     montar_con_alto(vista, datos, 800.0)
 }
 
-/// Lo mismo con una ventana más o menos alta: con la de siempre, un `Flickable`
-/// recorta las filas que no caben (y `is_visible` no las cuenta como lista).
+/// The same with a taller or shorter window: with the usual one, a `Flickable` clips the
+/// rows that do not fit (and `is_visible` does not count them as list).
 fn montar_con_alto(vista: Vista, datos: bool, alto: f32) -> Escena {
     let ruta = match vista {
         Vista::Inicio => Route::Home,
@@ -476,9 +475,9 @@ fn montar_con_alto(vista: Vista, datos: bool, alto: f32) -> Escena {
         }
         Vista::Servidores if !datos => a.ui.global::<ServersState>().set_has_instances(false),
         Vista::SkinsConCuenta => {
-            // Con cuenta de Microsoft y el perfil ya leído, sale la tarjeta
-            // «Cambiar skin» con su selector Archivo | URL. Sin el controlador
-            // de Skins, el selector se cablea como lo hace él.
+            // With a Microsoft account and the profile already read, the «Cambiar skin» card
+            // appears with its Archivo | URL selector. Without the Skins controller, the selector
+            // is wired as it does.
             let st = a.ui.global::<SkinsState>();
             st.set_has_account(true);
             st.set_microsoft(true);
@@ -541,8 +540,8 @@ fn montar_con_alto(vista: Vista, datos: bool, alto: f32) -> Escena {
     Escena { a, _vivos: vivos }
 }
 
-/// Los tipos del elemento, del suyo a los que hereda (`InstanceCard`,
-/// `ListCell`, `Rectangle`).
+/// The element's types, from its own to those it inherits (`InstanceCard`, `ListCell`,
+/// `Rectangle`).
 fn tipos(item: &ItemRc) -> Vec<String> {
     item.element_type_names_and_ids(0)
         .map(|t| t.iter().map(|(t, _)| t.to_string()).collect())
@@ -553,8 +552,8 @@ fn raiz(ui: &MainWindow) -> ItemRc {
     ItemRc::new(WindowInner::from_pub(ui.window()).component(), 0)
 }
 
-/// Todos los elementos del árbol vivo (menos lo que cuelga de ventanas
-/// emergentes) que cumplen `pred`, en orden de árbol.
+/// All the elements of the live tree (except what hangs from popup windows) that meet
+/// `pred`, in tree order.
 fn buscar(ui: &MainWindow, pred: &dyn Fn(&ItemRc) -> bool) -> Vec<ItemRc> {
     fn rec(item: &ItemRc, pred: &dyn Fn(&ItemRc) -> bool, out: &mut Vec<ItemRc>) {
         if pred(item) {
@@ -571,9 +570,9 @@ fn buscar(ui: &MainWindow, pred: &dyn Fn(&ItemRc) -> bool) -> Vec<ItemRc> {
     out
 }
 
-/// El `FocusRing` propio de un `ListCell` o `GroupItem`: el que está menos
-/// hondo dentro de la celda (el de un botón que lleve dentro está más abajo).
-/// Se reconoce por su tipo, no por el nombre que le da el .slint.
+/// The own `FocusRing` of a `ListCell` or `GroupItem`: the one least deep inside the cell
+/// (the one of a button inside it is deeper). It is recognized by its type, not by the name
+/// the .slint gives it.
 fn anillo_de(celda: &ItemRc) -> Option<ItemRc> {
     fn rec(item: &ItemRc, hondo: usize, mejor: &mut Option<(usize, ItemRc)>) {
         let mut hijo = item.first_child();
@@ -599,9 +598,9 @@ fn etiqueta_de(item: &ItemRc) -> String {
         .unwrap_or_default()
 }
 
-/// Qué es lo que hay arriba de la capa: un diálogo o menú cualquiera, una
-/// confirmación de borrar (Intro solo la acepta con un botón enfocado) o una
-/// confirmación que no borra (Intro la acepta aunque el foco no esté en un botón).
+/// What is on top of the layer: any dialog or menu, a delete confirmation (Enter only
+/// accepts it with a button focused) or a confirmation that does not delete (Enter accepts
+/// it even if the focus is not on a button).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tipo {
     Otra,
@@ -609,19 +608,19 @@ enum Tipo {
     Acepta,
 }
 
-/// Una capa modal y, si la tiene, una confirmación de borrar que se abre
-/// encima de ella. `tipo` es el de lo que queda arriba del todo.
+/// A modal layer and, if it has one, a delete confirmation that opens on top of it. `tipo`
+/// is that of what is left at the very top.
 struct Capa {
     nombre: &'static str,
     abrir: fn(&App),
     abierta: fn(&App) -> bool,
     encima: Option<Encima>,
     tipo: Tipo,
-    /// `false`: Esc no la cierra (inicio de sesión de Microsoft, modpack).
+    /// `false`: Esc does not close it (Microsoft login, modpack).
     descartable: bool,
-    /// Capas del .slint que esta entrada prueba por primera vez: 0 si solo
-    /// repite otras de la tabla (el panel de cuentas y su confirmación ya
-    /// están), 1 si no. `capas_cubren_el_slint` suma estas.
+    /// Layers of the .slint that this entry tests for the first time: 0 if it only repeats
+    /// others in the table (the accounts panel and its confirmation are already there), 1 if
+    /// not. `capas_cubren_el_slint` adds these up.
     nuevas: usize,
 }
 
@@ -794,9 +793,9 @@ fn capas() -> Vec<Capa> {
         descartable: true,
         nuevas: 1,
     });
-    // Las capas que usan los mismos componentes (`ModalScope`, `FormDialog` y
-    // `ConfirmDialog`) en el resto de pantallas. Si se añade una al .slint,
-    // `capas_cubren_el_slint` pide sumarla aquí.
+    // The layers that use the same components (`ModalScope`, `FormDialog` and `ConfirmDialog`)
+    // on the rest of the screens. If one is added to the .slint, `capas_cubren_el_slint` asks
+    // to add it here.
     v.extend([
         c(
             "menú ⋮ de copia",
@@ -948,7 +947,7 @@ fn capas() -> Vec<Capa> {
     v
 }
 
-/// Datos y avisos de una escena (la pantalla ya está puesta por `app`).
+/// Data and notices of a scene (the screen is already set by `app`).
 fn poblar(a: &App, ruta: Route, instancias: usize, servidores: bool, ajustes: bool) {
     a.ctl
         .set_instances(fixtures::sample_instances()[..instancias].to_vec());
@@ -974,8 +973,7 @@ fn poblar(a: &App, ruta: Route, instancias: usize, servidores: bool, ajustes: bo
     settle();
 }
 
-/// 0 = nunca se mostró; 1 = visible; 2 = se mostró y se cerró (queda con
-/// opacidad 0).
+/// 0 = never shown; 1 = visible; 2 = shown and closed (it stays at opacity 0).
 fn aviso(fase: u8, poner: impl Fn(bool)) {
     if fase > 0 {
         poner(true);
@@ -987,11 +985,11 @@ fn aviso(fase: u8, poner: impl Fn(bool)) {
     }
 }
 
-// ---- B115 B116 (y B117, B128): el foco nunca cae en algo que no se ve ni se apaga
+// ---- B115 B116 (and B117, B128): the focus never lands on something unseen or turned off
 
-/// Las vistas donde se pide que todo lo accionable sea alcanzable con Tab,
-/// con los avisos a la vista o sin ellos. Las demás pestañas del detalle
-/// tienen su propia comprobación en `tarjetas_y_filas`.
+/// The views where everything actionable is required to be reachable with Tab, with the
+/// notices in view or without them. The other detail tabs have their own check in
+/// `tarjetas_y_filas`.
 const PANTALLAS: [Vista; 8] = [
     Vista::Inicio,
     Vista::Instancias,
@@ -1003,19 +1001,18 @@ const PANTALLAS: [Vista; 8] = [
     Vista::PestanaRegistros,
 ];
 
-/// Para toda pantalla y pestaña del detalle, con datos o sin ellos, avisos
-/// mostrados, ocultos o cerrados y una capa abierta o no: Tab y Shift+Tab dan
-/// la vuelta completa pasando solo por paradas válidas (dentro de la ventana y
-/// del área que dejan los antepasados que recortan, con opacidad, tamaño,
-/// nombre y habilitadas, también según el control que las contiene), y con una
-/// capa abierta sin salir de ella. En las vistas de `PANTALLAS`, sin capa,
-/// además, todo lo accionable es alcanzable con Tab, también con avisos.
+/// For every screen and detail tab, with or without data, notices shown, hidden or closed
+/// and a layer open or not: Tab and Shift+Tab make the full round going only through valid
+/// stops (inside the window and the area left by the ancestors that clip, with opacity,
+/// size, name and enabled, also according to the control that contains them), and with a
+/// layer open without leaving it. In the views of `PANTALLAS`, without a layer, moreover,
+/// everything actionable is reachable with Tab, also with notices.
 ///
-/// El trabajo lo hacen las escenas fijas (cada vista, con datos y avisos
-/// visibles aquí; las de `PANTALLAS`, además, vacías y con los avisos cerrados en
-/// `foco_visible_vacio_y_con_avisos_cerrados`), que no dependen de que el azar
-/// las elija. La parte aleatoria es secundaria: mezcla teclas sobre vistas y
-/// capas (sus 4 casos son pocos a propósito: cada uno monta una ventana).
+/// The work is done by the fixed scenes (each view, with data and notices visible here;
+/// those of `PANTALLAS`, also empty and with the notices closed in
+/// `foco_visible_vacio_y_con_avisos_cerrados`), which do not depend on randomness choosing
+/// them. The random part is secondary: it mixes keys over views and layers (its 4 cases are
+/// few on purpose: each one builds a window).
 fn foco_visible_en_cualquier_escena() {
     let escenas: Vec<(Vista, bool, u8)> = VISTAS.iter().map(|v| (*v, true, 1)).collect();
     escenas_de_foco(&escenas);
@@ -1032,8 +1029,8 @@ fn foco_visible_en_cualquier_escena() {
     );
 }
 
-/// Las de `PANTALLAS`, vacías y con los avisos que se mostraron y se cerraron
-/// (quedan con opacidad 0).
+/// Those of `PANTALLAS`, empty and with the notices that were shown and closed (they stay
+/// at opacity 0).
 fn foco_visible_vacio_y_con_avisos_cerrados() {
     let mut escenas: Vec<(Vista, bool, u8)> = Vec::new();
     for v in PANTALLAS {
@@ -1060,8 +1057,7 @@ fn escenas_de_foco(escenas: &[(Vista, bool, u8)]) {
     );
 }
 
-/// `update` y `crash`: 0 = el aviso nunca se mostró; 1 = visible; 2 = se
-/// mostró y se cerró.
+/// `update` and `crash`: 0 = the notice was never shown; 1 = visible; 2 = shown and closed.
 fn caso_foco(
     vista: Vista,
     datos: bool,
@@ -1075,7 +1071,7 @@ fn caso_foco(
     let avisos = a.ui.global::<Notices>();
     aviso(update, |v| avisos.set_update_shown(v));
     aviso(crash, |v| avisos.set_crash_shown(v));
-    // Con una capa abierta, Tab y Shift+Tab dan la vuelta sin salir de ella.
+    // With a layer open, Tab and Shift+Tab make the round without leaving it.
     let mut ambito_capa = None;
     if let Some(i) = capa {
         let capa = &capas()[i];
@@ -1126,12 +1122,11 @@ fn caso_foco(
     Ok(())
 }
 
-/// Los componentes con anillo propio que se pueden deshabilitar (tienen
-/// `enabled` o equivalente) aparecen deshabilitados en alguna escena de las
-/// anteriores, y ahí `foco_ok` comprueba que Tab no los alcanza. Sin esto, un
-/// `enabled: true` fijo en el anillo de uno de ellos pasaría desapercibido
-/// porque ninguna escena lo tiene apagado. `Checkbox`, `SegmentedIcons` y
-/// `OutlinedIconButton` no tienen `enabled`: no hay forma de apagarlos.
+/// The components with their own ring that can be disabled (they have `enabled` or
+/// equivalent) appear disabled in some of the previous scenes, and there `foco_ok` checks
+/// that Tab does not reach them. Without this, a fixed `enabled: true` in the ring of one of
+/// them would go unnoticed because no scene has it turned off. `Checkbox`, `SegmentedIcons`
+/// and `OutlinedIconButton` have no `enabled`: there is no way to turn them off.
 fn deshabilitados_cubiertos() {
     let vistos = DESHABILITADOS.with(|d| d.borrow().clone());
     let faltan: Vec<&str> = ["FilledButton", "OutlinedButton", "TextButton", "PlayButton"]
@@ -1146,12 +1141,12 @@ fn deshabilitados_cubiertos() {
 
 // ---- B120 B121: capas modales ----------------------------------------------
 
-/// Pasos como mucho para dar la vuelta a una capa con Tab: más es que no vuelve.
+/// Steps at most to go around a layer with Tab: more means it does not come back.
 const VUELTA_MAX: usize = 60;
 
-/// Abre la capa (y la confirmación encima, si la tiene). Devuelve el ámbito de
-/// la capa y el de la de arriba (el mismo si no hay otra encima). Son
-/// referencias débiles: una fuerte mantendría viva una capa ya cerrada.
+/// Opens the layer (and the confirmation on top, if it has one). Returns the scope of the
+/// layer and that of the top one (the same if there is no other on top). They are weak
+/// references: a strong one would keep an already closed layer alive.
 fn abrir_capa(capa: &Capa, a: &App) -> Result<(ItemWeak, ItemWeak), String> {
     let nombre = capa.nombre;
     (capa.abrir)(a);
@@ -1180,7 +1175,7 @@ fn abrir_capa(capa: &Capa, a: &App) -> Result<(ItemWeak, ItemWeak), String> {
     Ok((base, cima))
 }
 
-/// La de arriba del todo está abierta (la confirmación, si la hay).
+/// The top one is open (the confirmation, if there is one).
 fn arriba_abierta(capa: &Capa, a: &App) -> bool {
     match &capa.encima {
         Some(e) => (e.abierta)(a),
@@ -1188,9 +1183,9 @@ fn arriba_abierta(capa: &Capa, a: &App) -> bool {
     }
 }
 
-/// Da la vuelta a la capa con `tecla` (Tab o Shift+Tab): primero hasta volver
-/// a donde empezó (las paradas de la capa) y luego dos más de las que tiene,
-/// por si se pasa del último control. El foco nunca sale de `cima`.
+/// Goes around the layer with `tecla` (Tab or Shift+Tab): first until it comes back to where
+/// it started (the layer's stops) and then two more than it has, in case it goes past the
+/// last control. The focus never leaves `cima`.
 fn vuelta(a: &App, nombre: &str, cima: &ItemWeak, tecla: Tecla) -> Result<(), String> {
     let inicio = item_con_foco(&a.ui).ok_or(format!("{nombre}: sin foco antes de {tecla:?}"))?;
     let mut paradas = None;
@@ -1209,7 +1204,7 @@ fn vuelta(a: &App, nombre: &str, cima: &ItemWeak, tecla: Tecla) -> Result<(), St
         if paradas.is_none() && item == inicio {
             paradas = Some(paso);
         }
-        // Una vez dada la vuelta, dos pasos más.
+        // Once the round is done, two more steps.
         if paradas.is_some_and(|n| paso >= n + 2) {
             return Ok(());
         }
@@ -1219,10 +1214,9 @@ fn vuelta(a: &App, nombre: &str, cima: &ItemWeak, tecla: Tecla) -> Result<(), St
     ))
 }
 
-/// La tecla que cierra lo de arriba del todo es una de las que deben: Esc
-/// siempre (las confirmaciones se descartan); Intro y Espacio con un botón
-/// enfocado, e Intro además en una confirmación que no es de borrar; el Intro
-/// repetido nunca.
+/// The key that closes the very top is one of those that should: Esc always (confirmations
+/// are dismissed); Enter and Space with a button focused, and Enter also in a confirmation
+/// that is not a delete one; the repeated Enter never.
 fn cierra_con(tipo: Tipo, t: Tecla, boton: bool) -> bool {
     tipo != Tipo::Otra
         && match t {
@@ -1233,9 +1227,9 @@ fn cierra_con(tipo: Tipo, t: Tecla, boton: bool) -> bool {
         }
 }
 
-/// Una tecla en la capa: no cierra la capa de abajo, no cierra la confirmación
-/// salvo como debe, y el foco sigue dentro de la de arriba. `Ok(true)` si la
-/// capa (sin nada debajo) se cerró bien y ahí acaba el caso.
+/// A key on the layer: it does not close the layer below, it does not close the confirmation
+/// except as it should, and the focus stays inside the top one. `Ok(true)` if the layer
+/// (with nothing below) closed properly and the case ends there.
 fn tecla_en_capa(
     capa: &Capa,
     a: &App,
@@ -1262,8 +1256,8 @@ fn tecla_en_capa(
         });
     }
     if arriba_antes && !arriba_abierta(capa, a) {
-        // Cerrarla vale con Esc o con Intro o Espacio sobre un botón; con el
-        // foco en cualquier otro sitio, o con la tecla repetida, no.
+        // Closing it is valid with Esc or with Enter or Space on a button; with the focus anywhere
+        // else, or with the repeated key, it is not.
         if !cierra_con(capa.tipo, t, boton) {
             return Err(format!(
                 "{nombre}: {t:?} cerró la confirmación de borrar sin un botón enfocado"
@@ -1282,8 +1276,8 @@ fn tecla_en_capa(
     Ok(false)
 }
 
-/// Esc cierra la de arriba y nada más, y la capa se cierra con Esc (o no, si
-/// no se descarta), dejando el foco en algo que se ve.
+/// Esc closes the top one and nothing else, and the layer closes with Esc (or not, if it is
+/// not dismissible), leaving the focus on something that is seen.
 fn cerrar_capa(capa: &Capa, a: &App, base: &ItemWeak) -> Result<(), String> {
     let nombre = capa.nombre;
     if capa.encima.is_some() && arriba_abierta(capa, a) {
@@ -1326,16 +1320,16 @@ fn cerrar_capa(capa: &Capa, a: &App, base: &ItemWeak) -> Result<(), String> {
     foco_ok(&a.ui, false).map_err(|e| format!("{nombre}: tras cerrar: {e}"))
 }
 
-/// Un caso de una capa: con `fijo`, antes de las teclas, las comprobaciones de
-/// siempre (Intro repetido, Espacio y la vuelta entera con Tab y Shift+Tab); y
-/// al final, las teclas que se dan y Esc.
+/// A case for one layer: with `fijo`, before the keys, the usual checks (repeated Enter,
+/// Space and the whole round with Tab and Shift+Tab); and at the end, the keys given and
+/// Esc.
 fn caso_capa(capa: &Capa, fijo: bool, secuencia: &[Tecla]) -> Result<(), String> {
     let a = app(Route::Instances);
     let (base, mut cima) = abrir_capa(capa, &a)?;
     let confirma = capa.tipo != Tipo::Otra;
     if fijo {
-        // El foco está en la capa, no en un botón: ni Intro repetido ni
-        // Espacio activan nada.
+        // The focus is on the layer, not on a button: neither repeated Enter nor Space activate
+        // anything.
         if confirma {
             for t in [IntroRepetido, Espacio] {
                 if tecla_en_capa(capa, &a, t, &base, &mut cima)? {
@@ -1345,21 +1339,20 @@ fn caso_capa(capa: &Capa, fijo: bool, secuencia: &[Tecla]) -> Result<(), String>
         }
         vuelta(&a, capa.nombre, &cima, Tab)?;
         vuelta(&a, capa.nombre, &cima, MayusTab)?;
-        // Tras dar las dos vueltas el foco queda donde empezó: en la capa.
+        // After the two rounds the focus is where it started: on the layer.
         if confirma && tecla_en_capa(capa, &a, Intro, &base, &mut cima)? {
             return Ok(());
         }
     }
-    // Las teclas que activan solo se prueban donde hay una confirmación: en
-    // las demás capas cambiarían la capa a mitad de camino.
+    // The activating keys are only tested where there is a confirmation: on the other layers
+    // they would change the layer midway.
     for t in secuencia
         .iter()
         .copied()
         .filter(|t| confirma || !matches!(t, Intro | IntroRepetido | Espacio | Esc))
     {
-        // Cerrada la confirmación de encima, lo de abajo (un panel con sus
-        // cuentas, la Papelera) ya no es una confirmación: Intro y Espacio
-        // harían lo suyo.
+        // Once the confirmation on top is closed, what is below (a panel with its accounts, the
+        // Papelera) is no longer a confirmation: Enter and Space would do their thing.
         if capa.encima.is_some()
             && !arriba_abierta(capa, &a)
             && matches!(t, Intro | IntroRepetido | Espacio | Esc)
@@ -1373,16 +1366,15 @@ fn caso_capa(capa: &Capa, fijo: bool, secuencia: &[Tecla]) -> Result<(), String>
     cerrar_capa(capa, &a, &base)
 }
 
-/// Para toda capa modal (las de siempre y las confirmaciones de borrar, solas o
-/// encima de otra) y toda secuencia de teclas: el foco no sale de la capa de
-/// arriba; Intro (con o sin repetición) y Espacio no aceptan una confirmación
-/// de borrar salvo con un botón enfocado; al cerrarse la de arriba el foco
-/// vuelve a la de abajo; y Esc cierra la capa de arriba y nada más, dejando el
-/// foco en algo visible.
+/// For every modal layer (the usual ones and the delete confirmations, alone or on top of
+/// another) and every key sequence: the focus does not leave the top layer; Enter (with or
+/// without repetition) and Space do not accept a delete confirmation except with a button
+/// focused; when the top one closes, the focus goes back to the one below; and Esc closes
+/// the top layer and nothing else, leaving the focus on something visible.
 fn capas_modales() {
     let n_capas = capas().len();
-    // Tab y Shift+Tab pesan más: es lo que saca el foco de la capa. Intro,
-    // Espacio e Intro repetido, lo que se quiere probar en las confirmaciones.
+    // Tab and Shift+Tab weigh more: it is what takes the focus out of the layer. Enter, Space
+    // and repeated Enter, what is to be tested in the confirmations.
     let tecla = prop_oneof![
         8 => select(vec![Tab, MayusTab]),
         3 => select(vec![Arriba, Abajo, Izquierda, Derecha, Inicio, Fin]),
@@ -1397,11 +1389,10 @@ fn capas_modales() {
     );
 }
 
-/// Lo mismo, una por una y sin azar: cada capa de la tabla da la vuelta
-/// entera con Tab y con Shift+Tab sin salir de ella, y toda confirmación se
-/// niega a Intro repetido y a Espacio (e Intro, si es de borrar) sin un botón
-/// enfocado. Así una capa que sale de la tabla no depende de que el azar la
-/// elija.
+/// The same, one by one and without randomness: each layer in the table makes the whole
+/// round with Tab and Shift+Tab without leaving it, and every confirmation refuses repeated
+/// Enter and Space (and Enter, if it is a delete one) without a button focused. This way a
+/// layer that comes out of the table does not depend on randomness choosing it.
 fn capas_una_por_una() {
     let fallos: Vec<String> = capas()
         .iter()
@@ -1415,15 +1406,13 @@ fn capas_una_por_una() {
     );
 }
 
-/// Las capas de la tabla cubren las que hay en el .slint. Una capa es un
-/// componente que hereda de `ModalScope`, `FormDialog` o `ConfirmDialog`, o
-/// un uso directo de uno de ellos (menos dentro de la definición de estos
-/// mismos, que se apoyan unos en otros). Se cuentan en
-/// todos los .slint a la vez, no por archivo ni por nombre: mover una capa de
-/// archivo o renombrarla no cambia nada, y una capa nueva hace fallar esto
-/// hasta que se suma a `capas()`. Una capa que no pase por estas bases no se
-/// detecta aquí, pero tampoco tendría la trampa de Tab ni el Esc que
-/// `ModalScope` da a todas las demás.
+/// The layers in the table cover those in the .slint. A layer is a component that inherits
+/// from `ModalScope`, `FormDialog` or `ConfirmDialog`, or a direct use of one of them (except
+/// inside the definition of these themselves, which build on one another). They are counted
+/// across all the .slint files at once, not per file or by name: moving a layer to another
+/// file or renaming it changes nothing, and a new layer makes this fail until it is added to
+/// `capas()`. A layer that does not go through these bases is not detected here, but it
+/// would not have the Tab trap or the Esc that `ModalScope` gives all the others either.
 fn capas_cubren_el_slint() {
     use std::path::Path;
     const BASES: [&str; 3] = ["ModalScope", "FormDialog", "ConfirmDialog"];
@@ -1449,14 +1438,14 @@ fn capas_cubren_el_slint() {
             .to_string_lossy()
             .replace('\\', "/");
         let texto = std::fs::read_to_string(&p).unwrap();
-        // El componente de primer nivel (empieza en la columna 0) donde estamos.
+        // The top-level component (it starts at column 0) we are in.
         let mut dentro_de_una_base = false;
         for (n, linea) in texto.lines().enumerate() {
             let l = linea.trim();
             if l.starts_with("//") {
                 continue;
             }
-            // Cualquier declaración de primer nivel cierra la anterior.
+            // Any top-level declaration closes the previous one.
             if !l.is_empty() && !l.starts_with('}') && !linea.starts_with(char::is_whitespace) {
                 dentro_de_una_base = false;
             }
@@ -1499,7 +1488,7 @@ fn capas_cubren_el_slint() {
     );
 }
 
-// ---- B117: activación con Intro y Espacio -----------------------------------
+// ---- B117: activation with Enter and Space ----------------------------------
 
 #[derive(Debug, Clone, Copy)]
 struct Evento {
@@ -1512,7 +1501,7 @@ struct Evento {
 }
 
 fn evento() -> impl Strategy<Value = Evento> {
-    // Las teclas que activan y sin modificadores son las que importan: pesan más.
+    // The activating keys without modifiers are the ones that matter: they weigh more.
     let poco = || prop::bool::weighted(0.15);
     (
         select(vec!["\n", "\n", " ", " ", "a", "\u{f702}"]),
@@ -1546,7 +1535,7 @@ fn enviar(ui: &MainWindow, e: Evento) {
         teclado::pulsar_texto(ui, &mods, e.texto);
         return;
     }
-    // Una tecla mantenida: la pulsación y luego sus repeticiones.
+    // A held key: the press and then its repeats.
     for m in &mods {
         ui.window().dispatch_event(WindowEvent::KeyPressed {
             text: mod_key(*m).into(),
@@ -1575,9 +1564,9 @@ fn mod_key(m: teclado::Mod) -> Key {
     }
 }
 
-/// Un control habilitado con el foco se activa una vez por cada Intro o
-/// Espacio nuevo (sin Ctrl, Alt ni Meta, y sin la repetición de la tecla
-/// mantenida); uno deshabilitado que conserva el foco no se activa nunca.
+/// An enabled control with the focus is activated once for each new Enter or Space (without
+/// Ctrl, Alt or Meta, and without the repeat of the held key); a disabled one that keeps the
+/// focus is never activated.
 fn activacion_con_teclas() {
     probar(
         "activación con teclas",
@@ -1591,7 +1580,7 @@ fn activacion_con_teclas() {
                 })
                 .count();
             if habilitado {
-                // Interruptor «Permitir varias partidas»: cada activación lo cambia y lo guarda.
+                // «Permitir varias partidas» switch: each activation changes it and saves it.
                 let a = app(Route::Settings);
                 cargar_ajustes(&a);
                 tab_hasta(&a.ui, 60, |f| f.etiqueta == "Permitir varias partidas")
@@ -1611,7 +1600,7 @@ fn activacion_con_teclas() {
                     ));
                 }
             } else {
-                // «Importar» se apaga con el foco puesto: no abre su menú.
+                // «Importar» turns off with the focus on it: it does not open its menu.
                 let a = app(Route::Servers);
                 tab_hasta(&a.ui, 20, |f| f.etiqueta == "Importar")
                     .ok_or("Tab no llega a «Importar»")?;
@@ -1632,7 +1621,7 @@ fn activacion_con_teclas() {
     );
 }
 
-// ---- B118: el clic y el foco -------------------------------------------------
+// ---- B118: the click and the focus ------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
 enum Accion {
@@ -1667,24 +1656,24 @@ fn marcas(ui: &MainWindow) -> Vec<(String, Option<bool>)> {
         .collect()
 }
 
-/// Para toda secuencia de clics, Tab, Espacio, Intro y texto en Ajustes: Intro
-/// o Espacio activan solo el interruptor que tiene el foco (ninguno si lo tiene
-/// un campo de texto u otro control); un clic en un interruptor se lleva el
-/// foco de otro control, sin anillo, y a un campo de texto no se lo quita.
-/// Si una tecla saca de Ajustes (Intro en el raíl), se vuelve a ella.
+/// For every sequence of clicks, Tab, Space, Enter and text in Ajustes: Enter or Space
+/// activate only the switch that has the focus (none if a text field or another control has
+/// it); a click on a switch takes the focus from another control, without a ring, and does
+/// not take it from a text field. If a key leaves Ajustes (Enter on the rail), it goes back
+/// to it.
 fn clic_y_foco() {
     probar("clic y foco", 10, vec(accion(), 1..=10), |acciones| {
         let a = app(Route::Settings);
         cargar_ajustes(&a);
         let ui = &a.ui;
         for x in acciones {
-            // Intro o Espacio en la cuenta de la cabecera abren su panel: se
-            // cierra, el modelo es el de la pantalla.
+            // Enter or Space on the header's account open its panel: it closes, the model is the
+            // screen's.
             if ambito(ui).is_some() {
                 teclado::esc(ui);
             }
-            // Intro en un elemento del raíl cambia de pantalla: se vuelve a
-            // Ajustes, y el caso sigue sobre la pantalla que dice ser.
+            // Enter on a rail element changes screen: it goes back to Ajustes, and the case
+            // continues on the screen it claims to be.
             if ui.get_route() != Route::Settings || by_id(ui, "switch").is_empty() {
                 ui.set_route(Route::Settings);
                 ui.invoke_route_changed(Route::Settings);
@@ -1761,19 +1750,18 @@ fn clic_y_foco() {
 
 #[derive(Debug, Clone, Copy)]
 enum Campo {
-    /// `LabeledField` del diálogo «cuenta sin conexión», con el botón «Añadir».
+    /// `LabeledField` of the «cuenta sin conexión» dialog, with the «Añadir» button.
     Cuenta,
-    /// `TextField` del buscador de Instancias, con el botón «Lista».
+    /// `TextField` of the Instancias search box, with the «Lista» button.
     BuscadorInstancias,
-    /// `TextField` del buscador de Contenido, con el botón «Modpacks».
+    /// `TextField` of the Contenido search box, with the «Modpacks» button.
     BuscadorContenido,
 }
 
-/// Si el control enfocado desaparece (Intro o Espacio en «Cancelar» cierra el
-/// diálogo), un campo que toma el foco después lo conserva por muchos clics
-/// que se hagan en un botón: lo que se escribe sigue llegando al campo. Vale
-/// para el campo de un diálogo (`LabeledField`) y para el de un buscador
-/// (`TextField`).
+/// If the focused control disappears (Enter or Space on «Cancelar» closes the dialog), a
+/// field that takes focus afterwards keeps it however many clicks are made on a button: what
+/// is typed still reaches the field. It holds for a dialog's field (`LabeledField`) and for a
+/// search box's (`TextField`).
 fn campo_conserva_el_foco() {
     let letras = || "[a-z]{1,2}";
     probar(
@@ -1813,14 +1801,14 @@ fn campo_conserva_el_foco() {
             if a.ui.get_close_dialog_open() {
                 return Err("el diálogo no se cerró".into());
             }
-            // El campo toma el foco ahora que el botón enfocado ya no existe.
+            // The field takes the focus now that the focused button no longer exists.
             match campo {
                 Campo::Cuenta => {
                     a.ui.global::<AccountsState>().invoke_add_offline();
                     settle();
                 }
-                // Con un clic: Tab pasaría por otros controles, y al dejar cada
-                // uno el anillo se apaga solo; un clic no.
+                // With a click: Tab would go through other controls, and when leaving each one the
+                // ring turns off by itself; a click does not.
                 Campo::BuscadorInstancias | Campo::BuscadorContenido => {
                     click(&by_id(&a.ui, "search")[0]);
                     if !teclado::focused(&a.ui).is_some_and(|f| f.elemento.starts_with("TextInput"))
@@ -1889,22 +1877,21 @@ fn campo_conserva_el_foco() {
     );
 }
 
-// ---- Grupos y listas del árbol vivo ----------------------------------------------
+// ---- Groups and lists of the live tree -------------------------------------------
 
 const FLECHAS: [Tecla; 6] = [Arriba, Abajo, Izquierda, Derecha, Inicio, Fin];
 
-/// Pone el foco en el anillo como lo haría Tab (con el anillo a la vista).
+/// Puts the focus on the ring as Tab would (with the ring in view).
 fn enfocar(ui: &MainWindow, anillo: &ItemRc) {
     WindowInner::from_pub(ui.window()).set_focus_item(anillo, true, FocusReason::TabNavigation);
     settle();
 }
 
-/// Los conjuntos de elementos visibles cuyo primer tipo es `tipo`
-/// (`InstanceCard`, `RailItem`; varios, separados por `|`, si un grupo mezcla
-/// tipos), en orden de árbol. Un componente con nombre es un solo conjunto,
-/// esté donde esté: el raíl cuelga de dos contenedores y es un solo grupo.
-/// `ListCell` y `GroupItem` a secas (los del `for` de una pantalla, sin
-/// componente propio) se separan por quien los contiene.
+/// The sets of visible elements whose first type is `tipo` (`InstanceCard`, `RailItem`;
+/// several, separated by `|`, if a group mixes types), in tree order. A named component is
+/// a single set, wherever it is: the rail hangs from two containers and is a single group.
+/// Bare `ListCell` and `GroupItem` (those of a screen's `for`, without a component of their
+/// own) are separated by what contains them.
 fn conjuntos(ui: &MainWindow, tipo: &str) -> Vec<Vec<ItemRc>> {
     let todos = buscar(ui, &|i| {
         i.is_visible()
@@ -1934,7 +1921,7 @@ fn posicion(item: &ItemRc) -> (f32, f32) {
     (p.x, p.y)
 }
 
-/// Los anillos propios de cada elemento, o el fallo de no tenerlos.
+/// The own rings of each element, or the failure of not having them.
 fn anillos_de(elementos: &[ItemRc]) -> Result<Vec<ItemRc>, String> {
     elementos
         .iter()
@@ -1954,15 +1941,14 @@ fn foco_en(ui: &MainWindow, esperado: &ItemRc) -> bool {
 
 // ---- B127: grupos de opciones -------------------------------------------------
 
-/// Los grupos que se prueban: la vista que los muestra, el tipo de sus
-/// elementos y cuántos grupos de ese tipo (de 2 o más elementos) se esperan.
-/// Entre todas las vistas salen todos los `GroupItem` de la UI: el raíl, las
-/// pestañas del detalle, los tipos de contenido, el filtro de contenido de
-/// una instancia, las frecuencias de las copias, los selectores de «Contenido»
-/// y de «Skins», y en Ajustes los estilos (`StyleOption`) y el acento
-/// (`ModeChip` y `Swatch` son un solo grupo; el fondo, con su botón «Elegir
-/// imagen…», se prueba en `aspecto_con_teclado`). Si no sale un grupo
-/// esperado, la propiedad no prueba nada.
+/// The groups that are tested: the view that shows them, the type of their elements and how
+/// many groups of that type (of 2 or more elements) are expected. Across all the views come
+/// out all the `GroupItem`s of the UI: the rail, the detail tabs, the content types, an
+/// instance's content filter, the backup frequencies, the «Contenido» and «Skins» selectors,
+/// and in Ajustes the styles (`StyleOption`) and the accent (`ModeChip` and `Swatch` are a
+/// single group; the background, with its «Elegir imagen…» button, is tested in
+/// `aspecto_con_teclado`). If an expected group does not come out, the property tests
+/// nothing.
 const GRUPOS: [(Vista, &str, usize); 11] = [
     (Vista::Inicio, "RailItem", 1),
     (Vista::Contenido, "Pill", 1),
@@ -1977,19 +1963,19 @@ const GRUPOS: [(Vista, &str, usize); 11] = [
     (Vista::PestanaRegistros, "TabItem", 1),
 ];
 
-/// Para cada grupo, con toda secuencia de flechas, Inicio y Fin: una sola
-/// opción es parada de Tab (la activa); las flechas del eje del grupo mueven
-/// la selección con envoltura y el foco la acompaña (con anillo), siendo
-/// siempre la única parada; Inicio y Fin van a los extremos; las del otro eje
-/// no hacen nada; y tras salir con Tab, Shift+Tab vuelve a la activa.
+/// For each group, with every sequence of arrows, Home and End: a single option is a Tab
+/// stop (the active one); the arrows of the group's axis move the selection with wraparound
+/// and the focus goes with it (with a ring), always being the only stop; Home and End go to
+/// the extremes; those of the other axis do nothing; and after leaving with Tab, Shift+Tab
+/// goes back to the active one.
 fn grupos_de_opciones() {
-    // Una secuencia fija que da la vuelta a todo y luego el azar.
+    // A fixed sequence that goes all the way around and then randomness.
     let fija = vec![
         Fin, Abajo, Derecha, Inicio, Izquierda, Arriba, Fin, Derecha, Abajo,
     ];
     let mut fallos: Vec<String> = Vec::new();
     for (vista, tipo, esperados) in GRUPOS {
-        // Ajustes, más alto: con 800 el aspecto queda bajo el pliegue.
+        // Ajustes, taller: at 800 the appearance is below the fold.
         let alto = if vista == Vista::Ajustes {
             1800.0
         } else {
@@ -2054,7 +2040,7 @@ fn recorrer_grupo(ui: &MainWindow, miembros: &[ItemRc], secuencia: &[Tecla]) -> 
         }
     };
     let mut modelo = activa(&rings)?;
-    // Vertical si están apiladas en una columna; si no, en fila (o en filas).
+    // Vertical if they are stacked in a column; otherwise, in a row (or rows).
     let (x0, _) = posicion(&miembros[0]);
     let vertical = miembros.iter().all(|m| (posicion(m).0 - x0).abs() < 1.0);
     let (siguiente, anterior) = if vertical {
@@ -2089,7 +2075,7 @@ fn recorrer_grupo(ui: &MainWindow, miembros: &[ItemRc], secuencia: &[Tecla]) -> 
             ));
         }
     }
-    // Una parada por grupo: Tab sale y Shift+Tab vuelve a la activa.
+    // One stop per group: Tab leaves and Shift+Tab goes back to the active one.
     teclado::tab(ui);
     if item_con_foco(ui).is_some_and(|i| rings.contains(&i)) {
         return Err(format!(
@@ -2108,7 +2094,7 @@ fn recorrer_grupo(ui: &MainWindow, miembros: &[ItemRc], secuencia: &[Tecla]) -> 
     Ok(())
 }
 
-/// El anillo está habilitado (es parada de Tab).
+/// The ring is enabled (it is a Tab stop).
 fn habilitado_solo_el_anillo(anillo: &ItemRc) -> bool {
     anillo
         .downcast::<FocusScope>()
@@ -2117,27 +2103,25 @@ fn habilitado_solo_el_anillo(anillo: &ItemRc) -> bool {
 
 // ---- B128: tarjetas y filas ----------------------------------------------------
 
-/// La instancia deja de estar en marcha: con la partida abierta, las copias
-/// (y otras filas) quedan deshabilitadas y no toman el foco.
+/// The instance stops running: with the game session open, the backups (and other rows) are
+/// disabled and do not take focus.
 fn sin_partida(e: &Escena) {
     e.a.ctl
         .set_phase("survival-amigos", shard_ui::instances::Phase::Idle);
     settle();
 }
 
-/// Alto de la ventana de las listas: que quepan todas las filas.
+/// Window height for the lists: so that all the rows fit.
 const ALTO_DE_LISTAS: f32 = 1800.0;
 
-/// Las listas que se prueban: la vista, el tipo de sus celdas (`ListCell` a
-/// secas, las filas de servidores de Inicio), si Intro en una celda abre su
-/// instancia (`abre`) y si la celda se pulsa con el ratón (`clic`: solo las que
-/// tienen un `TouchArea` en la celda; las demás filas solo tienen sus botones).
-/// Entre todas salen los `ListCell` de la UI con datos: Inicio (recientes y
-/// servidores), Instancias (tarjetas y filas), Contenido, Servidores, la
-/// Papelera y los mundos, copias y contenido de una instancia. Falta la lista
-/// «en marcha» de Inicio (una sola celda con los datos de ejemplo). El selector
-/// de instancia del héroe (una ventana emergente) tiene su propia propiedad,
-/// `selector_del_heroe`.
+/// The lists that are tested: the view, the type of their cells (bare `ListCell`, the server
+/// rows of Inicio), whether Enter on a cell opens its instance (`abre`) and whether the cell
+/// is clicked with the mouse (`clic`: only those with a `TouchArea` on the cell; the other
+/// rows only have their buttons). Across all of them come out the `ListCell`s of the UI with
+/// data: Inicio (recent and servers), Instancias (cards and rows), Contenido, Servidores,
+/// the Papelera and the worlds, backups and content of an instance. The "running" list of
+/// Inicio is missing (a single cell with the sample data). The hero's instance selector (a
+/// popup window) has its own property, `selector_del_heroe`.
 const LISTAS: [(Vista, &str, bool, bool); 10] = [
     (Vista::Inicio, "RecentCard", true, true),
     (Vista::Inicio, "ListCell", false, false),
@@ -2151,11 +2135,10 @@ const LISTAS: [(Vista, &str, bool, bool); 10] = [
     (Vista::PestanaCopias, "BackupRow", false, false),
 ];
 
-/// Para cada lista y toda secuencia de flechas, Inicio y Fin: el foco va a la
-/// celda que dice un modelo de rejilla (con las columnas que de verdad se
-/// pintan, y con el anillo); Intro abre la instancia en las que son
-/// instancias; y un clic en una celda se lleva el foco del control que lo
-/// tenía.
+/// For each list and every sequence of arrows, Home and End: the focus goes to the cell a
+/// grid model says (with the columns that are really painted, and with the ring); Enter
+/// opens the instance in the ones that are instances; and a click on a cell takes the focus
+/// from the control that had it.
 fn listas_y_tarjetas() {
     let fija = vec![Fin, Arriba, Inicio, Abajo, Derecha, Izquierda, Abajo, Fin];
     let mut fallos: Vec<String> = Vec::new();
@@ -2203,8 +2186,8 @@ fn listas_y_tarjetas() {
     );
 }
 
-/// En cada lista, en una ventana nueva: Intro abre la instancia (las que son
-/// instancias) y un clic en una celda se lleva el foco de otro control.
+/// In each list, in a new window: Enter opens the instance (those that are instances) and a
+/// click on a cell takes the focus from another control.
 fn listas_intro_y_clic() {
     let mut fallos: Vec<String> = Vec::new();
     for (vista, tipo, abre, clic) in LISTAS {
@@ -2231,7 +2214,7 @@ fn recorrer_lista(
 ) -> Result<(), String> {
     let total = celdas.len();
     let rings = anillos_de(celdas)?;
-    // Las columnas que se pintan: las celdas de la primera fila.
+    // The columns that are painted: the cells of the first row.
     let (_, y0) = posicion(&celdas[0]);
     let columnas = celdas
         .iter()
@@ -2240,8 +2223,8 @@ fn recorrer_lista(
         .max(1);
     let mut modelo = inicio % total;
     enfocar(ui, &rings[modelo]);
-    // En una sola fila (las recientes de Inicio), Arriba y Abajo no tienen a
-    // dónde ir: lo que hacen ahí no es parte de lo que se prueba.
+    // In a single row (Inicio's recent ones), Up and Down have nowhere to go: what they do
+    // there is not part of what is tested.
     let una_fila = columnas == total;
     for t in secuencia {
         if una_fila && matches!(t, Arriba | Abajo) {
@@ -2269,7 +2252,7 @@ fn recorrer_lista(
     Ok(())
 }
 
-/// Intro en una celda de instancia abre esa instancia.
+/// Enter on an instance cell opens that instance.
 fn intro_abre_la_instancia(vista: Vista, tipo: &str) -> Result<(), String> {
     let e = montar_con_alto(vista, true, ALTO_DE_LISTAS);
     sin_partida(&e);
@@ -2297,8 +2280,8 @@ fn intro_abre_la_instancia(vista: Vista, tipo: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Con el foco en otro control, un clic en la celda se lo lleva (sin anillo):
-/// si no, Intro o Espacio activarían luego aquel sin que se vea.
+/// With the focus on another control, a click on the cell takes it (without a ring):
+/// otherwise, Enter or Space would later activate that one without it being seen.
 fn clic_se_lleva_el_foco(vista: Vista, tipo: &str) -> Result<(), String> {
     let e = montar_con_alto(vista, true, ALTO_DE_LISTAS);
     sin_partida(&e);
@@ -2326,9 +2309,9 @@ fn clic_se_lleva_el_foco(vista: Vista, tipo: &str) -> Result<(), String> {
     Ok(())
 }
 
-// ---- B023: ningún botón muerto en Inicio ---------------------------------------
+// ---- B023: no dead button in Inicio ---------------------------------------------
 
-/// Una captura de lo que un botón de Inicio puede cambiar (lo que se ve).
+/// A capture of what a button of Inicio can change (what is seen).
 fn efectos(a: &App) -> String {
     let acc = a.ui.global::<AccountsState>();
     format!(
@@ -2346,9 +2329,9 @@ fn efectos(a: &App) -> String {
     )
 }
 
-/// Los botones visibles y habilitados de Inicio, con su etiqueta y el centro
-/// donde se hace clic. Salen los tres de la ventana y «Añadir servidor», cuyo efecto pone `main.rs`
-/// (`ControllerActions::add_server`) y el `Recorder` no apunta.
+/// The visible and enabled buttons of Inicio, with their label and the center where it is
+/// clicked. The three of the window come out and «Añadir servidor», whose effect is set by
+/// `main.rs` (`ControllerActions::add_server`) and the `Recorder` does not record.
 fn botones(ui: &MainWindow) -> Vec<(String, slint::LogicalPosition)> {
     use i_slint_core::accessibility::{
         AccessibleStringProperty as Prop, SupportedAccessibilityAction,
@@ -2405,8 +2388,8 @@ fn clic_en(ui: &MainWindow, position: slint::LogicalPosition) {
     settle();
 }
 
-/// Deja Inicio como recién abierto sin crear otra ventana: cierra menús, capas
-/// y el detalle de instancia que haya dejado un clic, y vuelve a Inicio.
+/// Leaves Inicio as freshly opened without creating another window: it closes menus,
+/// layers and the instance detail a click may have left, and goes back to Inicio.
 fn reponer(a: &App) {
     WindowInner::from_pub(a.ui.window()).close_all_popups();
     cerrar_todo(a);
@@ -2417,8 +2400,8 @@ fn reponer(a: &App) {
     settle();
 }
 
-/// Hace clic en el `k`-ésimo botón visible con esa etiqueta y dice si cambió
-/// algo que se ve o pidió una acción; `None` si no hay tal botón.
+/// Clicks the `k`-th visible button with that label and says whether something that is seen
+/// changed or an action was requested; `None` if there is no such button.
 fn clic_hace_algo(a: &App, etiqueta: &str, k: usize) -> Option<bool> {
     let (_, centro) = botones(&a.ui)
         .into_iter()
@@ -2430,9 +2413,9 @@ fn clic_hace_algo(a: &App, etiqueta: &str, k: usize) -> Option<bool> {
     Some(efectos(a) != antes || !a.rec.take().is_empty())
 }
 
-/// Para Inicio con o sin cuenta, con 0 a 5 instancias y con o sin servidores:
-/// un clic en cualquier botón visible hace algo que se ve (abre un panel o un
-/// diálogo, cambia de pantalla, mueve el foco) o pide una acción.
+/// For Inicio with or without an account, with 0 to 5 instances and with or without
+/// servers: a click on any visible button does something that is seen (opens a panel or a
+/// dialog, changes screen, moves the focus) or requests an action.
 fn botones_de_inicio() {
     probar(
         "botones de Inicio",
@@ -2453,9 +2436,9 @@ fn botones_de_inicio() {
                 settle();
                 a
             };
-            // Una sola ventana para todos los botones: tras cada clic se
-            // repone Inicio. Los que parecen muertos se confirman en una
-            // ventana nueva, para que lo que dejó otro clic no cuente.
+            // A single window for all the buttons: after each click Inicio is restored. Those that
+            // look dead are confirmed in a new window, so that what another click left does not
+            // count.
             let a = nuevo();
             let mut etiquetas: Vec<(String, usize)> = Vec::new();
             for (e, _) in botones(&a.ui) {
@@ -2487,7 +2470,7 @@ fn botones_de_inicio() {
     );
 }
 
-/// El botón «Cambiar instancia» del héroe de Inicio: su centro, para el clic.
+/// The «Cambiar instancia» button of Inicio's hero: its center, for the click.
 fn centro_del_selector(ui: &MainWindow) -> Option<slint::LogicalPosition> {
     use i_slint_core::accessibility::AccessibleStringProperty as Prop;
     let boton = buscar(ui, &|i| {
@@ -2505,13 +2488,13 @@ fn centro_del_selector(ui: &MainWindow) -> Option<slint::LogicalPosition> {
     ))
 }
 
-/// Para Inicio con 2 a 5 instancias, abierto el selector de instancia del
-/// héroe con Intro o con un clic: se abre un solo menú y Esc lo cierra sin dejar
-/// el foco en una fila que ya no está. Con Intro, además, el foco está en la
-/// primera fila, las flechas se mueven por las filas sin salirse (Inicio y Fin
-/// van a los extremos) y Intro elige la fila con el foco. Con el ratón el menú
-/// no toma el foco (`FocusRing::clicked` no se lo lleva a nadie): ahí solo se
-/// comprueba lo anterior, no las flechas.
+/// For Inicio with 2 to 5 instances, with the hero's instance selector opened with Enter or
+/// with a click: a single menu opens and Esc closes it without leaving the focus on a row
+/// that is no longer there. With Enter, moreover, the focus is on the first row, the arrows
+/// move through the rows without going out (Home and End go to the extremes) and Enter
+/// chooses the row with the focus. With the mouse the menu does not take the focus
+/// (`FocusRing::clicked` does not take it to anyone): there only the above is checked, not
+/// the arrows.
 fn selector_del_heroe() {
     probar(
         "selector del héroe",
@@ -2585,7 +2568,7 @@ fn selector_del_heroe() {
                     ));
                 }
             }
-            // Intro elige la fila con el foco.
+            // Enter chooses the row with the focus.
             let esperado = filas
                 .row_data(k)
                 .map(|f| f.id.to_string())
@@ -2607,8 +2590,8 @@ fn selector_del_heroe() {
     );
 }
 
-/// Abre el selector del héroe, lo cierra con Esc y mira que no quede un menú
-/// abierto ni el foco en una de sus filas.
+/// Opens the hero's selector, closes it with Esc and checks that no menu is left open and
+/// the focus is not on one of its rows.
 fn cerrar_selector(a: &App, abrir: &dyn Fn(&App) -> Result<(), String>) -> Result<(), String> {
     abrir(a)?;
     teclado::esc(&a.ui);

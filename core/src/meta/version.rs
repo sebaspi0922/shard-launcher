@@ -1,4 +1,4 @@
-//! JSON de versión (Mojang, perfiles de loaders e instaladores) y su fusión.
+//! Version JSON (Mojang, loader and installer profiles) and its merge.
 
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +15,7 @@ pub struct VersionInfo {
     pub kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub main_class: Option<String>,
-    /// Formato antiguo (hasta 1.12): argumentos del juego en una cadena.
+    /// Old format (up to 1.12): game arguments in a string.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub minecraft_arguments: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -73,7 +73,7 @@ pub struct AssetIndexRef {
 pub struct VersionDownloads {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client: Option<Download>,
-    /// Jar del servidor: lo pide `horizon-prepare` la primera vez.
+    /// Server jar: `horizon-prepare` requests it the first time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<Download>,
 }
@@ -96,7 +96,7 @@ pub struct JavaVersion {
 }
 
 impl ArgEntry {
-    /// Valores de la entrada si sus reglas la permiten.
+    /// Values of the entry if its rules allow it.
     pub fn values(&self, platform: &Platform, features: &Features) -> Vec<String> {
         match self {
             ArgEntry::Plain(s) => vec![s.clone()],
@@ -114,12 +114,12 @@ impl ArgEntry {
 }
 
 impl VersionInfo {
-    /// Versión mayor de Java requerida (8 si el JSON no lo dice: versiones antiguas).
+    /// Required major Java version (8 if the JSON does not say: old versions).
     pub fn java_major(&self) -> u32 {
         self.java_version.as_ref().map_or(8, |j| j.major_version)
     }
 
-    /// Comprueba que `assetIndex.id` sirve de nombre de archivo o carpeta
+    /// Checks that `assetIndex.id` works as a file or folder name
     /// (`assets/indexes/<id>.json`, `virtual/<id>`).
     pub fn check_asset_index_name(&self) -> crate::Result<()> {
         if let Some(a) = &self.asset_index {
@@ -133,11 +133,11 @@ impl VersionInfo {
         Ok(())
     }
 
-    /// Fusiona este perfil (hijo) sobre `parent` (`inheritsFrom`).
+    /// Merges this profile (child) over `parent` (`inheritsFrom`).
     ///
-    /// El hijo manda en id, clase principal y tipo. Las librerías del hijo van
-    /// primero y sustituyen a las del padre con el mismo grupo, artefacto y
-    /// clasificador. Los argumentos se concatenan: primero los del padre.
+    /// The child wins on id, main class and type. The child's libraries go first and
+    /// replace the parent's with the same group, artifact and classifier. Arguments are
+    /// concatenated: the parent's first.
     pub fn merge_onto(self, parent: VersionInfo) -> VersionInfo {
         let mut libraries = self.libraries;
         let child_keys: Vec<String> = libraries.iter().map(Library::dedup_key).collect();
@@ -175,11 +175,10 @@ impl VersionInfo {
     }
 }
 
-/// `fuzz_json_red`: un JSON de versión cualquiera. Si se lee, se escribe y se
-/// vuelve a leer igual; sus librerías se resuelven en las tres plataformas sin
-/// que ninguna ruta escape de `libraries/`; sus argumentos se filtran sin
-/// inventar valores; y fusionarlo consigo mismo conserva el id y suma los
-/// argumentos.
+/// `fuzz_json_red`: any version JSON. If it is read, written and read again, it
+/// comes out the same; its libraries resolve on the three platforms without any
+/// path escaping `libraries/`; its arguments are filtered without inventing
+/// values; and merging it with itself keeps the id and adds the arguments.
 #[cfg(any(test, fuzzing))]
 pub(crate) fn para_fuzz(bytes: &[u8]) {
     use std::path::Path;
@@ -202,7 +201,7 @@ pub(crate) fn para_fuzz(bytes: &[u8]) {
         );
     }
 
-    // Con todas las `features` que nombra el JSON activadas, y con ninguna.
+    // With all the `features` that the JSON names enabled, and with none.
     let mut todas = Features::new();
     let reglas = info
         .libraries

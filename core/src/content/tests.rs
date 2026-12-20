@@ -1,4 +1,4 @@
-//! Pruebas con servidores simulados (wiremock). Las de red real están `#[ignore]`.
+//! Tests with mock servers (wiremock). The real-network ones are `#[ignore]`.
 
 use std::io::Write;
 use std::sync::Arc;
@@ -89,7 +89,7 @@ async fn index_of(env: &Env, inst: &Instance) -> ContentIndex {
     .unwrap()
 }
 
-// ---- Ayudas para simular Modrinth ----
+// ---- Helpers to mock Modrinth ----
 
 struct Ver<'a> {
     id: &'a str,
@@ -170,7 +170,7 @@ async fn mount_versions(server: &MockServer, project: &str, versions: Vec<Value>
         .await;
 }
 
-/// Proyecto con una versión y su archivo, listo para instalar.
+/// Project with one version and its file, ready to install.
 async fn mount_simple(server: &MockServer, project: &str, ptype: &str, file: &str, data: &[u8]) {
     mount_project(server, project, ptype).await;
     mount_versions(
@@ -196,7 +196,7 @@ fn facets_se_codifican_como_la_api_espera() {
         facets(&q),
         r#"[["project_type:mod"],["versions:1.21.1"],["categories:fabric"]]"#
     );
-    // Quilt acepta también los mods de Fabric (grupo «o»).
+    // Quilt also accepts Fabric mods ("or" group).
     let q = ContentQuery {
         loader: Some(LoaderKind::Quilt),
         ..q
@@ -205,7 +205,7 @@ fn facets_se_codifican_como_la_api_espera() {
         facets(&q),
         r#"[["project_type:mod"],["versions:1.21.1"],["categories:quilt","categories:fabric"]]"#
     );
-    // Los resource packs y shaders no se filtran por loader.
+    // Resource packs and shaders are not filtered by loader.
     let q = ContentQuery {
         kind: ContentKind::Shader,
         ..q
@@ -270,7 +270,7 @@ async fn versiones_se_filtran_por_loader_y_minecraft() {
     old_mc.game = "1.20.1";
     let mut forge = Ver::new("forge", "sodium", "forge.jar", b"forge");
     forge.loader = "forge";
-    // El servidor «ignora» el filtro: el cliente vuelve a filtrar.
+    // The server "ignores" the filter: the client filters again.
     Mock::given(method("GET"))
         .and(path("/v2/project/sodium/version"))
         .and(query_param("loaders", r#"["fabric"]"#))
@@ -301,7 +301,7 @@ async fn versiones_se_filtran_por_loader_y_minecraft() {
     );
 }
 
-// ---- Instalación ----
+// ---- Installation ----
 
 #[tokio::test]
 async fn instala_cadena_de_dependencias_y_salta_las_ya_instaladas() {
@@ -309,7 +309,7 @@ async fn instala_cadena_de_dependencias_y_salta_las_ya_instaladas() {
     let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
     let game = game_dir(&env, &inst);
 
-    // C ya está instalado (y registrado): no se pide ni su lista de versiones.
+    // C is already installed (and registered): not even its version list is requested.
     std::fs::create_dir_all(game.join("mods")).unwrap();
     std::fs::write(game.join("mods/c.jar"), b"c").unwrap();
     let cdir = env.core.instance_dir(&inst.id).unwrap();
@@ -335,7 +335,7 @@ async fn instala_cadena_de_dependencias_y_salta_las_ya_instaladas() {
     .await
     .unwrap();
 
-    // A: dos versiones; la nueva exige B (y recomienda X, que se ignora).
+    // A: two versions; the new one requires B (and recommends X, which is ignored).
     let mut a_new = Ver::new("a2", "A", "a-new.jar", b"a-new");
     a_new.number = "2.0.0";
     a_new.deps = vec![("B", "required"), ("X", "optional")];
@@ -388,7 +388,7 @@ async fn instala_cadena_de_dependencias_y_salta_las_ya_instaladas() {
     }
     assert!(progress);
 
-    // Volver a pedir el mismo proyecto no cambia nada: se omite y lo dice.
+    // Requesting the same project again changes nothing: it is skipped and says so.
     let again = env
         .content
         .install(&inst.id, Source::Modrinth, "A", None, None)
@@ -439,7 +439,7 @@ async fn instala_varios_y_dry_run_no_toca_nada() {
     assert!(game.join("mods/a.jar").is_file());
     assert!(game.join("mods/b.jar").is_file());
 
-    // Repetir es idempotente, también en dry-run.
+    // Repeating is idempotent, also in dry-run.
     for dry_run in [true, false] {
         let again = env
             .content
@@ -451,7 +451,7 @@ async fn instala_varios_y_dry_run_no_toca_nada() {
     }
     assert_eq!(index_of(&env, &inst).await.files.len(), 2);
 
-    // `--version` con varios proyectos no tiene sentido.
+    // `--version` with several projects makes no sense.
     let err = env
         .content
         .install_many(
@@ -573,7 +573,7 @@ async fn no_sobrescribe_archivos_ajenos_salvo_que_sean_identicos() {
     );
     assert!(index_of(&env, &inst).await.files.is_empty());
 
-    // Idéntico (aquí desactivado): se registra sin descargar.
+    // Identical (disabled here): it is registered without downloading.
     std::fs::remove_file(mods.join("a.jar")).unwrap();
     std::fs::write(mods.join("a.jar.disabled"), b"real").unwrap();
     let out = env
@@ -738,7 +738,7 @@ async fn lista_mezcla_disco_y_registro_y_conmuta_y_quita() {
             .unwrap()
             .enabled
     );
-    // Idempotente, y acepta el nombre con `.disabled` y con prefijo de tipo.
+    // Idempotent, and accepts the name with `.disabled` and with a type prefix.
     env.content
         .set_enabled(&inst.id, "mod/a.jar.disabled", false)
         .await
@@ -756,7 +756,7 @@ async fn lista_mezcla_disco_y_registro_y_conmuta_y_quita() {
             .enabled
     );
 
-    // Un archivo sin registrar se renombra sin crear entrada.
+    // An unregistered file is renamed without creating an entry.
     env.content
         .set_enabled(&inst.id, "manual.jar", false)
         .await
@@ -787,7 +787,7 @@ async fn lista_mezcla_disco_y_registro_y_conmuta_y_quita() {
     assert_eq!(err.kind(), "invalid_input");
 }
 
-// ---- Actualizaciones e identificación ----
+// ---- Updates and identification ----
 
 #[tokio::test]
 async fn busca_y_aplica_actualizaciones() {
@@ -838,7 +838,7 @@ async fn busca_y_aplica_actualizaciones() {
         .unwrap();
     assert_eq!(done.file, "a-2.jar");
     assert_eq!(done.to_version, "2.0.0");
-    // Sigue desactivado y el archivo viejo desaparece.
+    // It stays disabled and the old file disappears.
     assert!(game.join("mods/a-2.jar.disabled").is_file());
     assert!(!game.join("mods/a-1.jar.disabled").exists());
     let index = index_of(&env, &inst).await;
@@ -897,7 +897,7 @@ async fn aplicar_actualizaciones_hace_backup_antes_y_dry_run_no_toca_nada() {
     assert!(game.join("mods/a-2.jar").is_file());
     assert!(!game.join("mods/a-1.jar").exists());
 
-    // El backup tiene el archivo viejo: se puede volver atrás.
+    // The backup has the old file: it is possible to go back.
     let zip = std::fs::File::open(
         env.dir
             .path()
@@ -935,7 +935,7 @@ async fn si_una_actualizacion_falla_devuelve_el_backup_previo() {
         )
         .mount(&env.server)
         .await;
-    // `a-2.jar` no se puede descargar: la actualización falla tras el backup.
+    // `a-2.jar` cannot be downloaded: the update fails after the backup.
 
     let mut backup = None;
     env.content
@@ -948,9 +948,9 @@ async fn si_una_actualizacion_falla_devuelve_el_backup_previo() {
     assert_eq!(backups[0].id, backup.id);
 }
 
-/// Una actualización que no se puede aplicar (aquí, un tipo de archivo que no
-/// se admite) se detecta antes del backup: no queda un zip de la instancia
-/// entera ni se cambia nada, ni siquiera lo que sí se podía actualizar.
+/// An update that cannot be applied (here, an unsupported file type) is detected
+/// before the backup: no zip of the whole instance is left and nothing is changed,
+/// not even what could have been updated.
 #[tokio::test]
 async fn actualizacion_invalida_falla_antes_del_backup_y_sin_tocar_nada() {
     let env = env().await;
@@ -991,8 +991,8 @@ async fn actualizacion_invalida_falla_antes_del_backup_y_sin_tocar_nada() {
     assert!(!mods.join("a-2.jar").exists());
 }
 
-/// Una versión nueva sin hash en la API no se descarga ni se hace backup: no
-/// hay con qué comprobarla y el informe no tiene dónde avisar.
+/// A new version without a hash in the API is neither downloaded nor backed up:
+/// there is nothing to check it against and the report has nowhere to warn.
 #[tokio::test]
 async fn actualizacion_sin_hash_se_rechaza_antes_del_backup() {
     let env = env().await;
@@ -1010,7 +1010,7 @@ async fn actualizacion_sin_hash_se_rechaza_antes_del_backup() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ sha1_hex(b"viejo"): v })))
         .mount(&env.server)
         .await;
-    // Si se pidiera, se instalaría sin verificar.
+    // If it were requested, it would be installed without verification.
     Mock::given(method("GET"))
         .and(path("/files/a-2.jar"))
         .respond_with(ResponseTemplate::new(200).set_body_bytes("nuevo"))
@@ -1114,8 +1114,8 @@ async fn iconos_de_lo_instalado_por_proyecto_y_por_sha1_con_cache() {
     let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
     let game = game_dir(&env, &inst);
     std::fs::create_dir_all(game.join("mods")).unwrap();
-    // Uno registrado (se resuelve por proyecto), uno suelto que Modrinth conoce
-    // (por SHA-1) y uno que no conoce nadie.
+    // One registered (resolved by project), one loose file that Modrinth knows
+    // (by SHA-1) and one that nobody knows.
     std::fs::write(game.join("mods/registrado.jar"), b"registrado").unwrap();
     std::fs::write(game.join("mods/suelto.jar"), b"suelto").unwrap();
     std::fs::write(game.join("mods/casero.jar"), b"casero").unwrap();
@@ -1145,7 +1145,7 @@ async fn iconos_de_lo_instalado_por_proyecto_y_por_sha1_con_cache() {
         .respond_with(
             ResponseTemplate::new(200).set_body_json(json!({ h.clone(): v.json(&env.server) })),
         )
-        // La segunda llamada sale de la caché de SHA-1.
+        // The second call comes from the SHA-1 cache.
         .expect(1)
         .mount(&env.server)
         .await;
@@ -1196,7 +1196,7 @@ async fn iconos_sin_red_no_fallan_ni_se_cachean_como_desconocidos() {
         .mount(&env.server)
         .await;
     assert!(env.content.icons(&inst.id).await.unwrap().is_empty());
-    // Un fallo no deja huella: la próxima vez se vuelve a preguntar.
+    // A failure leaves no trace: next time it is asked again.
     assert!(!env.dir.path().join("cache/content-icons.json").exists());
 }
 
@@ -1281,7 +1281,7 @@ async fn serve_pack(env: &Env, name: &str, zip: Vec<u8>) -> String {
 #[tokio::test]
 async fn modpack_con_loader_de_otro_minecraft_se_rechaza_sin_descargar_nada() {
     let env = env().await;
-    // Se pediría si el pack llegara a instalarse.
+    // It would be requested if the pack ended up being installed.
     Mock::given(method("GET"))
         .and(path("/files/ok.jar"))
         .respond_with(ResponseTemplate::new(200).set_body_bytes("x"))
@@ -1337,7 +1337,7 @@ async fn instala_un_mrpack_desde_url() {
     let res = b"resource pack";
     mount_file(&env.server, "ok.jar", ok).await;
     mount_file(&env.server, "rp.zip", res).await;
-    // No se debe pedir: cliente no soportado.
+    // It must not be requested: unsupported client.
     Mock::given(method("GET"))
         .and(path("/files/solo-servidor.jar"))
         .respond_with(ResponseTemplate::new(200).set_body_bytes("x"))
@@ -1359,7 +1359,7 @@ async fn instala_un_mrpack_desde_url() {
             b"x",
             Some("unsupported"),
         ),
-        // Servidor no permitido: se omite con aviso.
+        // Server not allowed: skipped with a warning.
         mr_file(
             "mods/ajeno.jar",
             "https://evil.example.com/ajeno.jar",
@@ -1374,7 +1374,7 @@ async fn instala_un_mrpack_desde_url() {
         ("client-overrides/config/a.txt", b"cliente"),
         ("overrides/../../escape.txt", b"zip-slip"),
     ]);
-    // La entrada maliciosa debe estar de verdad en el zip para que la prueba valga.
+    // The malicious entry must really be in the zip for the test to be valid.
     let archive = zip::ZipArchive::new(std::io::Cursor::new(zip.clone())).unwrap();
     assert!(
         archive
@@ -1391,7 +1391,7 @@ async fn instala_un_mrpack_desde_url() {
     assert_eq!(inst.game.loader, LoaderKind::Fabric);
     assert_eq!(inst.game.loader_version.as_deref(), Some("0.16.5"));
     assert_eq!(out.files_downloaded, 2);
-    // El servidor no permitido y el pack bajado de una URL (sin hash que comprobar).
+    // The disallowed server and the pack downloaded from a URL (no hash to check).
     assert_eq!(out.warnings.len(), 2, "{:?}", out.warnings);
     assert!(
         out.warnings[0].message.contains("ajeno.jar"),
@@ -1421,7 +1421,7 @@ async fn instala_un_mrpack_desde_url() {
         std::fs::read(game.join("config/solo-base.txt")).unwrap(),
         b"base"
     );
-    // Zip-slip: nada fuera de la instancia.
+    // Zip-slip: nothing outside the instance.
     assert!(!env.dir.path().join("escape.txt").exists());
     assert!(
         !env.core
@@ -1437,7 +1437,7 @@ async fn instala_un_mrpack_desde_url() {
     let m = index.find("mod", "ok.jar").unwrap();
     assert_eq!(m.sha1.as_deref(), Some(sha1_hex(ok).as_str()));
     assert!(index.find("resourcepack", "rp.zip").is_some());
-    // Se guardó una copia en la caché de modpacks.
+    // A copy was saved in the modpack cache.
     assert!(env.dir.path().join("cache/modpacks").is_dir());
 
     let mut seen = false;
@@ -1468,14 +1468,14 @@ async fn modpack_por_url_se_descarga_una_vez_y_no_se_queda_en_cache() {
         .await;
     let url = format!("{}/packs/pack.mrpack", env.server.uri());
 
-    // El `--dry-run` que pide la skill y después la instalación de verdad.
+    // The `--dry-run` that the skill asks for, and then the real installation.
     env.content.preview_modpack(&url, None).await.unwrap();
     env.content.install_modpack(&url, None).await.unwrap();
     assert_eq!(cached_packs(&env), Vec::<String>::new());
 }
 
-/// Una URL no publica el hash del pack: el que lo descarga lo ve en los
-/// avisos (instalación y vista previa); un archivo local no avisa.
+/// A URL does not publish the pack's hash: whoever downloads it sees that in the
+/// warnings (installation and preview); a local file does not warn.
 #[tokio::test]
 async fn modpack_por_url_avisa_de_que_no_se_pudo_verificar() {
     let env = env().await;
@@ -1490,7 +1490,7 @@ async fn modpack_por_url_avisa_de_que_no_se_pudo_verificar() {
         let sin: Vec<_> = w.iter().filter(|w| w.kind == "pack_no_hash").collect();
         assert_eq!(sin.len(), 1, "{w:?}");
         assert!(sin[0].message.contains("could not verify"), "{w:?}");
-        // El nombre del archivo de la URL, no el interno de la caché.
+        // The file name from the URL, not the internal name in the cache.
         assert!(sin[0].message.starts_with("pack.mrpack: "), "{w:?}");
         assert_eq!(sin[0].params["name"], "pack.mrpack", "{w:?}");
     };
@@ -1519,8 +1519,8 @@ async fn modpack_por_url_avisa_de_que_no_se_pudo_verificar() {
     assert!(i.warnings.is_empty(), "{:?}", i.warnings);
 }
 
-/// Con el SHA-1 que da la API, un cuerpo distinto no instala nada ni se
-/// queda en la caché; con el bueno no sale el aviso de «no trae hash».
+/// With the SHA-1 that the API gives, a different body installs nothing and does
+/// not stay in the cache; with the right one, the "no hash" warning does not appear.
 #[tokio::test]
 async fn modpack_por_url_con_sha1_se_verifica() {
     let env = env().await;
@@ -1556,8 +1556,8 @@ async fn modpack_por_url_con_sha1_se_verifica() {
     assert_eq!(env.core.list_instances().await.unwrap().len(), 1);
 }
 
-/// Lo que dejó una vista previa en la caché no se reutiliza si no coincide
-/// con el SHA-1 de la API: se descarta y se baja otra vez.
+/// What a preview left in the cache is not reused if it does not match the SHA-1
+/// from the API: it is discarded and downloaded again.
 #[tokio::test]
 async fn la_copia_de_cache_se_comprueba_con_el_sha1() {
     let env = env().await;
@@ -1672,8 +1672,8 @@ async fn mrpack_con_ruta_insegura_se_rechaza_sin_crear_nada() {
     assert!(!env.dir.path().join("evil.jar").exists());
 }
 
-/// `mods/` y `mods/.` pasan `safe_join` pero son la carpeta: la descarga dejaría
-/// un archivo llamado `mods` donde tenía que ir la carpeta.
+/// `mods/` and `mods/.` pass `safe_join` but are the folder itself: the download
+/// would leave a file named `mods` where the folder should be.
 #[tokio::test]
 async fn mrpack_con_ruta_que_nombra_una_carpeta_se_rechaza_sin_crear_nada() {
     let env = env().await;
@@ -1796,7 +1796,7 @@ async fn curseforge_sin_clave_da_error_claro() {
     assert!(matches!(err, crate::Error::CurseForgeKeyMissing));
     assert_eq!(err.kind(), "curseforge_key_missing");
     assert!(!env.core.has_curseforge_key().await.unwrap());
-    // Una clave en blanco no cuenta.
+    // A blank key does not count.
     assert!(env.core.set_curseforge_key("   ").await.is_err());
 }
 
@@ -1934,7 +1934,7 @@ async fn instala_un_modpack_de_curseforge() {
     let zip_path = env.dir.path().join("cf.zip");
     std::fs::write(&zip_path, &zip).unwrap();
 
-    // Sin clave: error antes de crear la instancia.
+    // No key: error before creating the instance.
     let err = env
         .content
         .install_curseforge_pack(&zip_path, None)
@@ -1976,7 +1976,7 @@ async fn instala_un_modpack_de_curseforge() {
     assert_eq!(inst.game.loader, LoaderKind::Forge);
     assert_eq!(inst.game.loader_version.as_deref(), Some("47.2.0"));
     assert_eq!(out.files_downloaded, 2);
-    // El archivo 300 es opcional y ya no existe: solo aviso.
+    // File 300 is optional and no longer exists: only a warning.
     assert!(
         out.warnings
             .iter()
@@ -2002,7 +2002,7 @@ async fn instala_un_modpack_de_curseforge() {
     assert_eq!(e.version_id.as_deref(), Some("100"));
     assert!(index.find("resourcepack", "pack.zip").is_some());
 
-    // Si falta un archivo obligatorio, falla y no deja instancia.
+    // If a required file is missing, it fails and leaves no instance.
     let before = env.core.list_instances().await.unwrap().len();
     let files = json!([{"projectID": 10, "fileID": 777, "required": true}]);
     Mock::given(method("POST"))
@@ -2021,9 +2021,9 @@ async fn instala_un_modpack_de_curseforge() {
     assert_eq!(env.core.list_instances().await.unwrap().len(), before);
 }
 
-/// Un archivo de un modpack de CurseForge sin hash en la API se descarga sin
-/// poder verificarse: el usuario tiene que verlo en los avisos, como al
-/// instalar contenido suelto.
+/// A file from a CurseForge modpack without a hash in the API is downloaded without
+/// being able to verify it: the user has to see it in the warnings, as when
+/// installing loose content.
 #[tokio::test]
 async fn curseforge_sin_hash_avisa_de_que_no_se_pudo_verificar() {
     let env = env().await;
@@ -2081,7 +2081,7 @@ async fn curseforge_con_descarga_incorrecta_falla_y_limpia() {
     let env = env().await;
     env.core.set_curseforge_key("clave").await.unwrap();
     mount_file(&env.server, "bueno.jar", b"bueno").await;
-    // Sirve más bytes de los que anuncia el manifiesto.
+    // It serves more bytes than the manifest announces.
     mount_file(&env.server, "malo.jar", b"contenido distinto").await;
     let url = |n: &str| Some(format!("{}/files/{n}", env.server.uri()));
     Mock::given(method("POST"))
@@ -2202,7 +2202,7 @@ async fn red_real_instala_fabric_api() {
     assert!(list[0].tracked && list[0].source == "modrinth");
 }
 
-// --- Doctor: identificación por hash -------------------------------------------
+// --- Doctor: identification by hash -------------------------------------------
 
 #[tokio::test]
 async fn doctor_identifica_por_sha1_en_lote_y_luego_sin_red() {
@@ -2229,7 +2229,7 @@ async fn doctor_identifica_por_sha1_en_lote_y_luego_sin_red() {
             sha1_hex(b"pack"): pack.json(&env.server),
             sha1_hex(b"sombras"): shader.json(&env.server),
         })))
-        // Una sola consulta en lote; la segunda pasada sale de la caché.
+        // A single batch query; the second pass comes from the cache.
         .expect(1)
         .mount(&env.server)
         .await;
@@ -2255,7 +2255,7 @@ async fn doctor_identifica_por_sha1_en_lote_y_luego_sin_red() {
     assert!(first.by_file("pack.zip").unwrap().origin.is_some());
     assert!(first.by_file("sombras.zip").unwrap().origin.is_some());
 
-    // Sin red: lo ya visto sigue identificado; lo nuevo queda sin identificar.
+    // No network: what was already seen stays identified; what is new stays unidentified.
     std::fs::write(game.join("mods/nuevo.jar"), b"nuevo").unwrap();
     let second = env.content.identify_files(&inst.id, false).await.unwrap();
     assert!(second.offline);
@@ -2265,7 +2265,7 @@ async fn doctor_identifica_por_sha1_en_lote_y_luego_sin_red() {
     assert!(second.by_file("nuevo.jar").unwrap().origin.is_none());
 }
 
-/// Lo de una instancia borrada sale de `cache/doctor-identity.json`.
+/// What belongs to a deleted instance comes from `cache/doctor-identity.json`.
 #[tokio::test]
 async fn doctor_la_cache_olvida_las_instancias_borradas() {
     let env = env().await;
@@ -2298,7 +2298,7 @@ async fn doctor_la_cache_olvida_las_instancias_borradas() {
     assert!(!known.contains_key(&sha1_hex(b"de-b")), "{known:?}");
 }
 
-/// Las candidatas que el doctor bajó hace más de un día se borran.
+/// The candidates that the doctor downloaded more than a day ago are deleted.
 #[tokio::test]
 async fn doctor_borra_las_candidatas_viejas() {
     let env = env().await;
@@ -2367,7 +2367,7 @@ async fn doctor_identifica_sin_red_lo_que_registro_shard() {
             .project_id,
         "Pa.jar"
     );
-    // Lo registrado ya no es ese archivo: no se da por bueno.
+    // What is registered is no longer that file: it is not taken as good.
     assert!(out.by_file("b.jar").unwrap().origin.is_none());
 }
 
@@ -2404,12 +2404,12 @@ async fn doctor_pregunta_a_curseforge_solo_con_clave() {
         .mount(&env.server)
         .await;
 
-    // Sin clave no se pregunta a CurseForge (el mock espera una sola llamada).
+    // With no key, CurseForge is not asked (the mock expects a single call).
     let out = env.content.identify_files(&inst.id, true).await.unwrap();
     assert!(out.by_file("jei.jar").unwrap().origin.is_none());
 
     env.core.set_curseforge_key("clave").await.unwrap();
-    // Lo desconocido se vuelve a preguntar solo cuando caduca: se borra la caché.
+    // What is unknown is asked again only when it expires: the cache is deleted.
     std::fs::remove_file(env.dir.path().join("cache/doctor-identity.json")).unwrap();
     let out = env.content.identify_files(&inst.id, true).await.unwrap();
     let o = out.by_file("jei.jar").unwrap().origin.clone().unwrap();
@@ -2421,17 +2421,17 @@ async fn doctor_pregunta_a_curseforge_solo_con_clave() {
 
 #[test]
 fn huella_de_curseforge_ignora_espacios() {
-    // Valores calculados con una implementación independiente (Python) de
-    // MurmurHash2 con semilla 1.
+    // Values computed with an independent implementation (Python) of MurmurHash2 with
+    // seed 1.
     assert_eq!(curseforge::fingerprint(b"hello world"), 2824650221);
     assert_eq!(curseforge::fingerprint(b"helloworld"), 2824650221);
     assert_eq!(curseforge::fingerprint(b"Shard\tdoctor\r\n jar"), 523299404);
     assert_eq!(curseforge::fingerprint(b""), 1540447798);
 }
 
-// --- Doctor: versión correcta de Modrinth ------------------------------------------
+// --- Doctor: correct version from Modrinth ------------------------------------------
 
-/// Una versión de Modrinth cuyo archivo es un jar de Fabric de verdad.
+/// A Modrinth version whose file is a real Fabric jar.
 struct Cand {
     id: &'static str,
     project: &'static str,
@@ -2497,7 +2497,7 @@ async fn doctor_resuelve_el_caso_real_sodium_iris_en_bloque() {
             beta: true,
             jar: sodium_now.clone(),
         },
-        // La release también rompe Iris 1.11.7: no sirve aunque sea release.
+        // The release also breaks Iris 1.11.7: it is not valid even though it is a release.
         Cand {
             id: "s-rel",
             project: "PS",
@@ -2658,7 +2658,7 @@ async fn doctor_instala_la_dependencia_que_falta_por_su_slug() {
             json!({"provides": ["fabric-screen-api-v1"]}),
         ),
     };
-    // El id de módulo no es un proyecto: se prueba con el slug fabric-api.
+    // The module id is not a project: it is tested with the slug fabric-api.
     Mock::given(method("GET"))
         .and(path("/v2/project/fabric-api/version"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([api.json(&env.server)])))
@@ -2678,9 +2678,9 @@ async fn doctor_instala_la_dependencia_que_falta_por_su_slug() {
     assert_eq!(plan[0].version_id, "fa-1");
 }
 
-/// Instancia con un mod al que le falta `libx`, y el arreglo para instalarlo.
-/// Con `proyecto`, Modrinth tiene `libx`; con `version`, también sirve
-/// `GET /version/{id}`, que el arreglo pide al aplicarse.
+/// Instance with a mod that is missing `libx`, and the fix to install it.
+/// With `proyecto`, Modrinth has `libx`; with `version`, `GET /version/{id}` also
+/// works, which the fix requests when applied.
 async fn falta_libx(
     env: &Env,
     proyecto: bool,
@@ -2741,7 +2741,7 @@ async fn arreglo_de_contenido_hace_un_solo_backup_y_lo_devuelve() {
     assert_eq!(backup.expect("backup").id, backups[0].id);
 }
 
-/// Sin una versión que instalar no hay nada que respaldar.
+/// Without a version to install there is nothing to back up.
 #[tokio::test]
 async fn arreglo_de_contenido_sin_version_que_instalar_no_hace_backup() {
     let env = env().await;
@@ -2755,7 +2755,7 @@ async fn arreglo_de_contenido_sin_version_que_instalar_no_hace_backup() {
     assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
 }
 
-/// Si falla al aplicar, ya con el backup hecho, este queda en `backup`.
+/// If it fails on apply, with the backup already made, the backup stays in `backup`.
 #[tokio::test]
 async fn arreglo_de_contenido_que_falla_despues_del_backup_lo_deja_en_backup() {
     let env = env().await;
@@ -2770,7 +2770,7 @@ async fn arreglo_de_contenido_que_falla_despues_del_backup_lo_deja_en_backup() {
     assert_eq!(backup.expect("backup").id, backups[0].id);
 }
 
-/// Con un backup ya hecho (el de quien llama), no se hace otro.
+/// With a backup already made (the caller's), another is not made.
 #[tokio::test]
 async fn arreglo_de_contenido_con_backup_ya_hecho_no_hace_otro() {
     let env = env().await;
@@ -2850,7 +2850,7 @@ async fn doctor_identifica_y_arregla_con_backup_y_deshacer() {
     mount_project(&env.server, "P7dR8mSH", "mod").await;
     mount_file(&env.server, api.file, &api.jar).await;
 
-    // 1. Solo plan: no cambia nada.
+    // 1. Plan only: changes nothing.
     let plan = env.content.identify_and_fix(&inst.id, true).await.unwrap();
     let kinds: Vec<&str> = plan.actions.iter().map(|a| a.kind.as_str()).collect();
     assert!(kinds.contains(&"missing_dependency"), "{kinds:?}");
@@ -2876,11 +2876,11 @@ async fn doctor_identifica_y_arregla_con_backup_y_deshacer() {
         ["lithium-0.15.jar", "lithium-0.16.jar", "modmenu.jar"]
     );
 
-    // 2. Aplicar: backup, Fabric API instalada y el duplicado viejo desactivado.
+    // 2. Apply: backup, Fabric API installed and the old duplicate disabled.
     let plan = env.content.identify_and_fix(&inst.id, false).await.unwrap();
     assert!(plan.backup.is_some());
     assert!(plan.results.iter().all(|r| r.ok), "{:?}", plan.results);
-    // Un solo backup para todo el plan, no uno por arreglo.
+    // A single backup for the whole plan, not one per fix.
     assert_eq!(env.core.list_backups(&inst.id).await.unwrap().len(), 1);
     assert!(mods.join("fabric-api.jar").exists());
     assert!(mods.join("lithium-0.15.jar.disabled").exists());
@@ -2888,17 +2888,17 @@ async fn doctor_identifica_y_arregla_con_backup_y_deshacer() {
     let after = env.core.diagnose(&inst.id).await.unwrap();
     assert!(after.healthy, "{:?}", after.diagnoses);
 
-    // 3. Deshacer: vuelve todo como estaba.
+    // 3. Undo: everything goes back to how it was.
     env.core.undo_doctor_fix(&inst.id).await.unwrap();
     assert!(!mods.join("fabric-api.jar").exists());
     assert!(mods.join("lithium-0.15.jar").exists());
     assert!(env.core.doctor_undo_info(&inst.id).await.unwrap().is_none());
 }
 
-// ---- Invariante: hay respaldo antes de tocar mods, config u options.txt ----
+// ---- Invariant: there is a backup before touching mods, config or options.txt ----
 
-/// Instancia con los mods `a-1.jar` y `b-1.jar` de Modrinth, ambos con una
-/// versión nueva disponible, y `config/` y `options.txt` sembrados.
+/// Instance with the mods `a-1.jar` and `b-1.jar` from Modrinth, both with a new
+/// version available, and `config/` and `options.txt` seeded.
 async fn instancia_con_dos_actualizaciones(env: &Env) -> Instance {
     let inst = instance(env, "1.21.1", LoaderKind::Fabric).await;
     let mut respuesta = serde_json::Map::new();
@@ -2976,7 +2976,7 @@ async fn actualizar_un_archivo_deja_un_backup_con_lo_anterior() {
 async fn sin_actualizacion_no_hace_backup() {
     let env = env().await;
     let inst = instancia_con_dos_actualizaciones(&env).await;
-    // Ya está al día: el servidor devuelve la misma versión.
+    // It is already up to date: the server returns the same version.
     Mock::given(method("POST"))
         .and(path("/v2/version_files/update"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
@@ -3041,7 +3041,7 @@ async fn actualizar_varios_archivos_comparte_un_solo_backup() {
         1,
         "un backup por actualización llena el disco"
     );
-    // Es el de antes de la primera: trae los dos jars viejos.
+    // It is the one from before the first: it brings the two old jars.
     let nombres = nombres_del_zip(&env, &inst, &backups[0].id);
     for rel in ["mods/a-1.jar", "mods/b-1.jar"] {
         assert!(
@@ -3051,9 +3051,9 @@ async fn actualizar_varios_archivos_comparte_un_solo_backup() {
     }
 }
 
-// ---- Lo mismo para los arreglos del doctor que bajan archivos ----
+// ---- The same for the doctor fixes that download files ----
 
-/// Bytes del archivo `rel` dentro del zip del backup.
+/// Bytes of the file `rel` inside the backup zip.
 fn bytes_del_zip(env: &Env, inst: &Instance, backup: &str, rel: &str) -> Vec<u8> {
     use std::io::Read;
     let zip = std::fs::File::open(
@@ -3078,7 +3078,7 @@ fn bytes_del_zip(env: &Env, inst: &Instance, backup: &str, rel: &str) -> Vec<u8>
     bytes
 }
 
-/// Los archivos de `mods/` con su contenido.
+/// The files of `mods/` with their content.
 fn mods_con_bytes(env: &Env, inst: &Instance) -> std::collections::BTreeMap<String, Vec<u8>> {
     std::fs::read_dir(game_dir(env, inst).join("mods"))
         .unwrap()
@@ -3104,7 +3104,7 @@ fn con_el_juego_abierto(env: &Env, inst: &Instance) {
     );
 }
 
-/// `modmenu.jar` pide `fabric-screen-api-v1` y Fabric API está en el servidor.
+/// `modmenu.jar` requires `fabric-screen-api-v1` and Fabric API is on the server.
 async fn instancia_con_dependencia_por_instalar(
     env: &Env,
 ) -> (Instance, crate::doctor::FixAction, Vec<u8>) {
@@ -3150,7 +3150,7 @@ async fn instancia_con_dependencia_por_instalar(
     (inst, fix, modmenu)
 }
 
-/// Sodium beta 2 rompe Iris: el arreglo lo baja a la beta 3.
+/// Sodium beta 2 breaks Iris: the fix downloads it to beta 3.
 async fn instancia_con_mod_por_bajar(env: &Env) -> (Instance, crate::doctor::FixAction, Vec<u8>) {
     let inst = instance(env, "26.3", LoaderKind::Fabric).await;
     let game = game_dir(env, &inst);
@@ -3254,7 +3254,7 @@ async fn el_arreglo_que_instala_una_dependencia_deja_un_backup_con_lo_anterior()
         bytes_del_zip(&env, &inst, &backups[0].id, "options.txt"),
         b"fov:70\n"
     );
-    // El backup es de antes: no trae el mod nuevo.
+    // The backup is from before: it does not have the new mod.
     assert!(
         !nombres_del_zip(&env, &inst, &backups[0].id)
             .iter()
@@ -3315,16 +3315,16 @@ async fn con_el_juego_abierto_los_arreglos_que_bajan_archivos_no_tocan_nada() {
     }
 }
 
-// ---- Activar o desactivar renombra: excepción, nunca hace backup ----
+// ---- Enabling or disabling renames: exception, never makes a backup ----
 
-/// Que no exista ni la carpeta de backups de la instancia: «sin tocar backups/».
+/// Not even the instance's backups folder exists: "without touching backups/".
 fn sin_carpeta_de_backups(env: &Env, inst: &Instance) {
     let dir = env.dir.path().join("backups").join(&inst.id);
     assert!(!dir.exists(), "creó {}", dir.display());
 }
 
-/// Actualizar un datapack desactivado lo deja desactivado en la misma forma en
-/// que estaba: `.disabled/` (la de ahora) o `<nombre>.disabled` (la antigua).
+/// Updating a disabled datapack leaves it disabled in the same form it was in:
+/// `.disabled/` (the current one) or `<nombre>.disabled` (the old one).
 #[tokio::test]
 async fn actualizar_un_datapack_desactivado_lo_deja_en_su_forma() {
     let env = env().await;
@@ -3392,8 +3392,8 @@ async fn actualizar_un_datapack_desactivado_lo_deja_en_su_forma() {
     );
 }
 
-/// Un datapack desactivado en `.disabled/` sigue instalado: volver a pedirlo
-/// no lo trata como entrada huérfana ni lo instala otra vez.
+/// A datapack disabled in `.disabled/` is still installed: requesting it again does
+/// not treat it as an orphan entry nor install it again.
 #[tokio::test]
 async fn un_datapack_desactivado_sigue_instalado() {
     let env = env().await;
@@ -3425,8 +3425,8 @@ async fn un_datapack_desactivado_sigue_instalado() {
     assert!(!files[0].enabled);
 }
 
-/// Una carpeta `<n>.disabled/` es otro datapack activo: instalar o actualizar
-/// a `<n>` no choca con ella (como en Mundos).
+/// A folder `<n>.disabled/` is another active datapack: installing or updating `<n>`
+/// does not collide with it (as in Worlds).
 #[tokio::test]
 async fn una_carpeta_con_sufijo_no_bloquea_instalar_ni_actualizar() {
     let env = env().await;
@@ -3495,7 +3495,7 @@ async fn activar_o_desactivar_un_mod_no_hace_backup() {
         .set_enabled(&inst.id, "a-1.jar", true)
         .await
         .unwrap();
-    // Reversible y sin pérdida: el mismo contenido de vuelta.
+    // Reversible and lossless: the same content comes back.
     assert_eq!(std::fs::read(game.join("mods/a-1.jar")).unwrap(), antes);
     assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
     sin_carpeta_de_backups(&env, &inst);
@@ -3516,7 +3516,7 @@ async fn activar_o_desactivar_sin_cambio_ni_con_error_no_toca_backups() {
         .set_enabled(&inst.id, "off.jar", false)
         .await
         .unwrap();
-    // Un archivo que no existe tampoco deja nada.
+    // A file that does not exist leaves nothing either.
     let e = env
         .content
         .set_enabled(&inst.id, "no-esta.jar", false)
@@ -3546,8 +3546,8 @@ async fn si_ya_existe_el_destino_no_desactiva_ni_deja_backup() {
     sin_carpeta_de_backups(&env, &inst);
 }
 
-/// Como antes de exigir backups: renombrar no pide el juego cerrado (sería un
-/// backup completo de varios GB por clic) y no deja ningún backup.
+/// As before requiring backups: renaming does not require the game to be closed (it
+/// would be a full backup of several GB per click) and leaves no backup.
 #[tokio::test]
 async fn con_el_juego_abierto_se_activa_y_se_desactiva_sin_backup() {
     let env = env().await;
@@ -3570,8 +3570,8 @@ async fn con_el_juego_abierto_se_activa_y_se_desactiva_sin_backup() {
     sin_carpeta_de_backups(&env, &inst);
 }
 
-/// Con el backup ya hecho no se salta la comprobación del juego cerrado: el
-/// juego pudo abrirse entre el backup y el cambio.
+/// With the backup already made, the check that the game is closed is not skipped:
+/// the game may have opened between the backup and the change.
 #[tokio::test]
 async fn con_un_backup_ya_hecho_y_el_juego_abierto_no_se_actualiza_nada() {
     let env = env().await;
@@ -3591,8 +3591,8 @@ async fn con_un_backup_ya_hecho_y_el_juego_abierto_no_se_actualiza_nada() {
     assert_eq!(env.core.list_backups(&inst.id).await.unwrap().len(), 1);
 }
 
-/// Un pack o un shader no vive en `mods/`, `config/` ni `options.txt`:
-/// activarlo o desactivarlo (la acción más frecuente) no copia la instancia.
+/// A pack or a shader does not live in `mods/`, `config/` or `options.txt`:
+/// enabling or disabling it (the most frequent action) does not copy the instance.
 #[tokio::test]
 async fn activar_y_desactivar_un_pack_o_un_shader_no_deja_backup() {
     let env = env().await;
@@ -3654,10 +3654,10 @@ async fn actualizar_un_archivo_invalido_falla_antes_del_backup() {
     assert!(game_dir(&env, &inst).join("mods/a-1.jar").is_file());
 }
 
-// ---- Un arreglo que falla antes de tocar algo no deja backup ----
+// ---- A fix that fails before touching anything leaves no backup ----
 
-/// Por `Core` (CLI, MCP): si el arreglo falla ya hecho el backup, `backup` lo
-/// lleva, y el aviso de la copia no se pierde.
+/// Through `Core` (CLI, MCP): if the fix fails after the backup is made, `backup`
+/// carries it, and the backup warning is not lost.
 #[tokio::test]
 async fn el_arreglo_del_doctor_que_falla_tras_el_backup_lo_deja_en_backup() {
     let env = env().await;
