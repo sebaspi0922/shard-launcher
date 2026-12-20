@@ -218,6 +218,10 @@ prints as a server address. No server, no port forwarding.
    For now the server listens on this computer only (127.0.0.1).
 5. `host stop <server>` when they are done.
 
+Over MCP: `find_command` with "host", then `run_command`. `host start`, `stop`,
+`invite` and `update-mods` need `confirm: true` after the user agreed; `host eula`
+is not there, because only the person can accept it.
+
 ## Quick reference
 
 - `instance list [--edition E] | show <id> | create <name> --mc <v> [--loader L]`
