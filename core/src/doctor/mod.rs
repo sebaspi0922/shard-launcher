@@ -461,10 +461,17 @@ impl Core {
         let settings = self.settings().await;
 
         // Only what is from the last game session counts (with a margin), if it is known.
-        let since = self.last_launch(instance_id).await.ok().flatten().map(|r| {
-            SystemTime::UNIX_EPOCH
-                + std::time::Duration::from_secs((r.started_at - 60).max(0) as u64)
-        });
+        // A start time past what `SystemTime` holds (Windows) counts as unknown.
+        let since = self
+            .last_launch(instance_id)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|r| {
+                SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(
+                    r.started_at.saturating_sub(60).max(0) as u64,
+                ))
+            });
         let crash_report_path = newest_file(&game_dir.join("crash-reports"), since, |n| {
             n.to_lowercase().ends_with(".txt")
         })

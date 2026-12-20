@@ -490,7 +490,7 @@ fn process_alive(pid: u32, game_dir: &Path, started_at: i64) -> bool {
         // later. From below a wide margin is enough, which discards an unknown `inicio` (0):
         // nothing with that pid could have started before the game and still be alive.
         Proceso::SinArgumentos { inicio } => {
-            (started_at - MARGEN_ARRANQUE..=started_at).contains(&inicio)
+            (started_at.saturating_sub(MARGEN_ARRANQUE)..=started_at).contains(&inicio)
         }
     }
 }
@@ -2036,6 +2036,22 @@ mod tests {
             assert!(!b.is_instance_running(&id).await, "inicio {inicio}");
         }
         assert_eq!(b.reconcile_sessions().await.unwrap(), 1);
+    }
+
+    /// With a process that gives no arguments (macOS), a record that starts at the i64
+    /// minimum does not make the check panic: that pid is another program.
+    #[tokio::test]
+    async fn a_record_from_the_i64_minimum_is_not_the_process_without_arguments() {
+        let mundo = Mundo::nuevo();
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        mundo.pon(4242, Proceso::SinArgumentos { inicio: 5 });
+        let registro = abierta(i64::MIN, Some(4242));
+        core.write_launch_record(&id, &registro).await.unwrap();
+
+        assert!(!core.is_instance_running(&id).await);
+        assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
     }
 
     /// A game that ended and nobody reaped (zombie) does not count, even if it started at
