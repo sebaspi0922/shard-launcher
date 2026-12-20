@@ -45,11 +45,11 @@ fn parse_args() -> Result<Args, String> {
     while let Some(a) = it.next() {
         match a.as_str() {
             "--data-dir" => {
-                out.data_dir = Some(it.next().ok_or("--data-dir necesita una carpeta")?.into())
+                out.data_dir = Some(it.next().ok_or("--data-dir needs a folder")?.into())
             }
-            "--seed" => out.seed = Some(it.next().ok_or("--seed necesita una carpeta")?.into()),
+            "--seed" => out.seed = Some(it.next().ok_or("--seed needs a folder")?.into()),
             "--background" => out.background = true,
-            o => return Err(format!("argumento desconocido: {o}")),
+            o => return Err(format!("unknown argument: {o}")),
         }
     }
     Ok(out)

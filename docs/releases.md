@@ -1,98 +1,98 @@
 # Releases
 
-Cómo se publica una versión y qué ve quien la descarga. La decisión de fondo está en D8 (`docs/decisiones.md`).
+How a version gets published and what people who download it see. The underlying decision is D8 (`docs/decisiones.md`).
 
-## Paquetes
+## Packages
 
-| Plataforma | Archivo | Clave en `latest.json` | Se actualiza |
+| Platform | File | Key in `latest.json` | Updates |
 |---|---|---|---|
-| Linux x86_64 | `Shard-<v>-linux-x86_64.AppImage` | `linux-x86_64-appimage` | Sola, desde el aviso |
-| Linux x86_64 | `Shard-<v>-linux-x86_64.tar.gz` | `linux-x86_64-tar` | Aviso con enlace al `.tar.gz` |
-| Windows x86_64 | `Shard-<v>-windows-x86_64-setup.exe` (NSIS, sin admin) | `windows-x86_64-nsis` | Aviso con enlace al instalador |
-| Windows x86_64 | `Shard-<v>-windows-x86_64.zip` (portable) | `windows-x86_64-zip` | Aviso con enlace al ZIP |
-| macOS universal (arm64 + x86_64) | `Shard-<v>-macos-universal.dmg` | `macos-universal-dmg` | Aviso con enlace al DMG |
+| Linux x86_64 | `Shard-<v>-linux-x86_64.AppImage` | `linux-x86_64-appimage` | By itself, from the notice |
+| Linux x86_64 | `Shard-<v>-linux-x86_64.tar.gz` | `linux-x86_64-tar` | Notice with a link to the `.tar.gz` |
+| Windows x86_64 | `Shard-<v>-windows-x86_64-setup.exe` (NSIS, no admin) | `windows-x86_64-nsis` | Notice with a link to the installer |
+| Windows x86_64 | `Shard-<v>-windows-x86_64.zip` (portable) | `windows-x86_64-zip` | Notice with a link to the ZIP |
+| macOS universal (arm64 + x86_64) | `Shard-<v>-macos-universal.dmg` | `macos-universal-dmg` | Notice with a link to the DMG |
 
-Todos traen la app (`shard-ui`) y el CLI (`shard`, el de `core/src/bin/shard.rs`, de la misma versión): ver [El CLI](#el-cli). Cada archivo lleva su `.minisig` y su entrada en `latest.json` con tamaño, SHA-256 y firma. La app sabe qué paquete es por dónde está el ejecutable (`Package::detect` en `core/src/update.rs`):
+All of them contain the app (`shard-ui`) and the CLI (`shard`, built from `core/src/bin/shard.rs` at the same version): see [The CLI](#the-cli). Each file has its `.minisig` and an entry in `latest.json` with size, SHA-256 and signature. The app tells which package it is from where its executable lives (`Package::detect` in `core/src/update.rs`):
 
-- Junto a `Uninstall.exe` → instalador de Windows.
-- Dentro de `*.app/Contents/MacOS` → DMG de macOS.
-- En una carpeta `Shard-<versión>-…` → ZIP o `.tar.gz` descomprimido.
-- Si no encaja en nada (compilación propia), el aviso enlaza `https://shardlauncher.com/#descargas`.
+- Next to `Uninstall.exe` → Windows installer.
+- Inside `*.app/Contents/MacOS` → macOS DMG.
+- In a `Shard-<version>-…` folder → extracted ZIP or `.tar.gz`.
+- Anything else (a local build): the notice links `https://shardlauncher.com/#descargas`.
 
-En Linux, `shard-ui` y `shard` solo enlazan glibc y libgcc (`tools/release/check-needed.sh` lo comprueba en `release.yml`). El AppImage no lleva bibliotecas: X11, Wayland, xkbcommon y fontconfig se abren con dlopen desde las del sistema. Sin libfontconfig la UI arranca igual, con sus fuentes integradas (Inter, JetBrains Mono), pero sin las del sistema: los caracteres que no estén en ellas (CJK, por ejemplo) se quedan sin fuente.
+On Linux, `shard-ui` and `shard` link only glibc and libgcc (`tools/release/check-needed.sh` checks it in `release.yml`). The AppImage carries no libraries: X11, Wayland, xkbcommon and fontconfig are opened with dlopen from the system's. Without libfontconfig the UI still starts, with its bundled fonts (Inter, JetBrains Mono) but without the system ones: characters those fonts lack (CJK, for example) have no font.
 
-Dependencias de sistema de la UI en Linux (el CLI no necesita ninguna):
+System dependencies of the UI on Linux (the CLI needs none):
 
-| Sesión | Bibliotecas | Debian/Ubuntu | Fedora | Arch |
+| Session | Libraries | Debian/Ubuntu | Fedora | Arch |
 |---|---|---|---|---|
 | X11 | libX11.so.6, libX11-xcb.so.1, libXcursor.so.1, libXi.so.6, libxkbcommon.so.0, libxkbcommon-x11.so.0 | `libx11-6 libx11-xcb1 libxcursor1 libxi6 libxkbcommon0 libxkbcommon-x11-0` | `libX11 libX11-xcb libXcursor libXi libxkbcommon libxkbcommon-x11` | `libx11 libxcursor libxi libxkbcommon libxkbcommon-x11` |
 | Wayland | libwayland-client.so.0, libxkbcommon.so.0 | `libwayland-client0 libxkbcommon0` | `libwayland-client libxkbcommon` | `wayland libxkbcommon` |
-| Opcional | libfontconfig.so.1 (fuentes del sistema) | `libfontconfig1` | `fontconfig` | `fontconfig` |
+| Optional | libfontconfig.so.1 (system fonts) | `libfontconfig1` | `fontconfig` | `fontconfig` |
 
-Antes de abrir la ventana, `ui/src/libs_linux.rs` mira la sesión (la misma regla que winit) y abre esas bibliotecas con dlopen. Si no hay sesión gráfica o falta alguna, lo dice por stderr con la orden para instalarlas según `/etc/os-release` (y con un diálogo de zenity, kdialog, notify-send o xmessage si hay sesión) y sale con código 3. En Wayland sin libwayland-client, si hay `DISPLAY` y X11 completo, abre con X11. Con `SLINT_BACKEND` de otro backend que no sea winit no comprueba nada. El AppRun comprueba antes la glibc (la mínima sale de los binarios al empaquetar; con una más vieja el cargador abortaría antes de main) y sale también con código 3; con `--cli` o el enlace `shard`, solo por stderr, sin diálogo y con 127 (el 3 es «no existe» en el contrato del CLI, `docs/cli-json.md`).
+Before opening the window, `ui/src/libs_linux.rs` looks at the session (the same rule as winit) and opens those libraries with dlopen. If there is no graphical session or one is missing, it says so on stderr with the command that installs them for the distribution in `/etc/os-release` (plus a zenity, kdialog, notify-send or xmessage dialog when there is a session) and exits with code 3. On Wayland without libwayland-client, if `DISPLAY` is set and X11 is complete, it opens with X11. With `SLINT_BACKEND` set to a backend other than winit it checks nothing. Before that, AppRun checks glibc (the minimum comes from the binaries at packaging time; with an older one the loader would abort before main) and also exits with code 3; with `--cli` or the `shard` link, only on stderr, without a dialog and with 127 (3 means "not found" in the CLI contract, `docs/cli-json.md`).
 
-`tools/release/smoke-minimal.sh` lo prueba en `release.yml` con docker y `ubuntu:24.04` (sin X11, xkbcommon ni fontconfig): `--cli` funciona, sin `DISPLAY` y sin bibliotecas sale con 3 y el mensaje, y con las de X11 instaladas llega al primer frame. En local, `smoke-minimal.sh --rootfs <rootfs de Ubuntu> <AppImage>` hace lo mismo con unshare y chroot (`SMOKE_DISPLAY=:N` usa un display que ya esté abierto).
+`tools/release/smoke-minimal.sh` tests this in `release.yml` with docker and `ubuntu:24.04` (no X11, xkbcommon or fontconfig): `--cli` works, without `DISPLAY` and without the libraries it exits with 3 and the message, and with the X11 ones installed it reaches the first frame. Locally, `smoke-minimal.sh --rootfs <Ubuntu rootfs> <AppImage>` does the same with unshare and chroot (`SMOKE_DISPLAY=:N` uses a display that is already open).
 
-## Publicar
+## Publishing
 
-1. Sube `version` en `[workspace.package]` de `Cargo.toml` y actualiza `tools/release/notes.md`.
-2. Tag `v<versión>` en `main` y push. `release.yml` compila los tres sistemas, arranca cada paquete (AppImage, ZIP, instalador y DMG) contra un `latest.json` local, prueba el CLI de los cinco (`tools/release/smoke-cli.sh`: `shard --version` y que `shard update` detecta su paquete), desinstala el instalador de Windows y, en el trabajo «Publicar release», firma con el secreto `MINISIGN_KEY`, escribe `latest.json` y crea la release como **borrador y prerelease**. Así nadie la descarga ni el actualizador la ve mientras se prueba.
-3. Prueba los paquetes del borrador. Para publicarla: `gh release edit v<versión> --draft=false --prerelease=false --latest`. Tiene que quedar como `Latest`: la app lee `latest.json` de `/releases/latest`, que no ve borradores ni prereleases (D8).
-4. Después de publicar, el redeploy de la web.
+1. Bump `version` in `[workspace.package]` of `Cargo.toml` and update `tools/release/notes.md`.
+2. Tag `v<version>` on `main` and push. `release.yml` builds the three systems, starts each package (AppImage, ZIP, installer and DMG) against a local `latest.json`, tests the CLI of all five (`tools/release/smoke-cli.sh`: `shard --version` and that `shard update` detects its package), uninstalls the Windows installer and, in the `Publicar release` job, signs with the `MINISIGN_KEY` secret, writes `latest.json` and creates the release as a **draft and prerelease**. That way nobody downloads it and the updater doesn't see it while it is being tested.
+3. Test the draft's packages. To publish it: `gh release edit v<version> --draft=false --prerelease=false --latest`. It has to end up as `Latest`: the app reads `latest.json` from `/releases/latest`, which doesn't see drafts or prereleases (D8).
+4. After publishing, redeploy the website.
 
 ### Pre-releases
 
-Para una versión de prueba (`0.2.0-beta.1`, `0.2.0-rc.1`), los mismos pasos con `version = "x.y.z-beta.N"` en `Cargo.toml` y el tag `vx.y.z-beta.N`: el workflow y los paquetes son los de siempre. El DMG lleva la versión completa en el nombre, pero en el `Info.plist` solo va `x.y.z` (macOS no admite otra cosa). Al publicarla, que siga como prerelease y no como `Latest`:
+For a test version (`0.2.0-beta.1`, `0.2.0-rc.1`), the same steps with `version = "x.y.z-beta.N"` in `Cargo.toml` and the tag `vx.y.z-beta.N`: the workflow and the packages are the usual ones. The DMG has the full version in its name, but `Info.plist` only gets `x.y.z` (macOS accepts nothing else). When publishing, keep it as a prerelease and not `Latest`:
 
 ```sh
-gh release edit v<versión> --draft=false --prerelease --latest=false
+gh release edit v<version> --draft=false --prerelease --latest=false
 ```
 
-Así la web, AUR, Glama y el actualizador siguen en la última estable: `/releases/latest` no ve prereleases. `server.json`, el `Dockerfile`, `glama.json` y `deploy/mcpb/*` no cambian hasta la estable. Una app con una pre-release instalada recibe el aviso de la estable de esa versión (`0.2.0-beta.1` → `0.2.0`), porque el actualizador ordena las versiones como semver.
+That way the website, AUR, Glama and the updater stay on the latest stable release: `/releases/latest` doesn't see prereleases. `server.json`, the `Dockerfile`, `glama.json` and `deploy/mcpb/*` don't change until the stable release. An app with a pre-release installed gets the notice for that version's stable release (`0.2.0-beta.1` → `0.2.0`), because the updater orders versions as semver.
 
-### Probar sin publicar
+### Testing without publishing
 
-`gh workflow run release.yml --ref <rama>` hace lo mismo pero no crea ninguna release: sube los paquetes (`shard-linux`, `shard-windows`, `shard-macos`) y las firmas con `latest.json` y `SHA256SUMS.txt` (`shard-release-prueba`) como artefactos del workflow. Las URL del manifiesto apuntan al tag de la versión de `Cargo.toml`, que en una prueba no existe.
+`gh workflow run release.yml --ref <branch>` does the same but creates no release: it uploads the packages (`shard-linux`, `shard-windows`, `shard-macos`) and the signatures with `latest.json` and `SHA256SUMS.txt` (`shard-release-prueba`) as workflow artifacts. The manifest URLs point to the tag of the version in `Cargo.toml`, which doesn't exist in a test.
 
-## El CLI
+## The CLI
 
-Cada paquete trae el CLI `shard` junto a la app. Ningún paquete lo pone en el PATH: hazlo a mano si lo quieres usar desde la terminal o desde un agente (`shard mcp`, `skills/shard/SKILL.md`).
+Every package ships the `shard` CLI next to the app. No package puts it on the PATH: do it yourself if you want to use it from a terminal or from an agent (`shard mcp`, `skills/shard/SKILL.md`).
 
-| Paquete | Dónde está | Para tenerlo en el PATH |
+| Package | Where it is | To get it on the PATH |
 |---|---|---|
-| AppImage | Dentro del AppImage (`usr/bin/shard`) | `ln -s /ruta/a/Shard-<v>-linux-x86_64.AppImage ~/.local/bin/shard`, o llamarlo como `Shard-<v>-linux-x86_64.AppImage --cli <orden>` |
-| `.tar.gz` | `Shard-<v>-linux-x86_64/shard` | `ln -s /ruta/a/Shard-<v>-linux-x86_64/shard ~/.local/bin/shard` |
-| Instalador de Windows | `%LOCALAPPDATA%\Programs\Shard\shard.exe` | Añadir esa carpeta al PATH del usuario o usar la ruta completa |
-| ZIP de Windows | `Shard-<v>-windows-x86_64\shard.exe` | Igual, con la carpeta donde lo descomprimiste |
-| DMG de macOS | `/Applications/Shard.app/Contents/MacOS/shard` | `mkdir -p ~/.local/bin && ln -s /Applications/Shard.app/Contents/MacOS/shard ~/.local/bin/shard` (y `~/.local/bin` en el PATH) |
+| AppImage | Inside the AppImage (`usr/bin/shard`) | `ln -s /path/to/Shard-<v>-linux-x86_64.AppImage ~/.local/bin/shard`, or call it as `Shard-<v>-linux-x86_64.AppImage --cli <command>` |
+| `.tar.gz` | `Shard-<v>-linux-x86_64/shard` | `ln -s /path/to/Shard-<v>-linux-x86_64/shard ~/.local/bin/shard` |
+| Windows installer | `%LOCALAPPDATA%\Programs\Shard\shard.exe` | Add that folder to the user PATH or use the full path |
+| Windows ZIP | `Shard-<v>-windows-x86_64\shard.exe` | Same, with the folder you extracted it to |
+| macOS DMG | `/Applications/Shard.app/Contents/MacOS/shard` | `mkdir -p ~/.local/bin && ln -s /Applications/Shard.app/Contents/MacOS/shard ~/.local/bin/shard` (and `~/.local/bin` on the PATH) |
 
-- **AppImage.** `AppRun` abre el CLI si el primer argumento es `--cli` (se quita y el resto va al CLI) o si el AppImage se llama a través de un enlace llamado `shard`. Un AppImage **renombrado** a `shard` sigue abriendo la UI, igual que el reinicio tras actualizar y el autoarranque, que usan la ruta de `$APPIMAGE`. El enlace apunta al archivo, así que el CLI se actualiza con el AppImage (también con `shard update --install`). Si borras el AppImage y descargas otro con otro nombre, rehaz el enlace.
-- **`shard launch --detach` desde el AppImage** funciona: el proceso que se queda leyendo el log hereda el pipe con el que el runtime del AppImage mantiene el montaje, así que el montaje dura lo que dure la partida (comentario en `spawn_log_relay`, `core/src/launch.rs`).
-- **`.tar.gz` y ZIP.** Cada versión se descomprime en una carpeta nueva (`Shard-<v>-…`): un enlace o un PATH a la carpeta vieja se queda en la versión vieja. Rehazlo al actualizar.
-- **Instalador de Windows.** Reinstalar sustituye `shard.exe` en la misma carpeta y desinstalar lo borra. No toca el PATH (NSIS sin plugins puede truncarlo). SmartScreen también puede avisar la primera vez que se ejecuta `shard.exe`. Si `shard.exe` está abierto (por ejemplo `shard mcp` de un agente), el instalador no puede sustituirlo y el desinstalador deja la carpeta: cerrar el agente antes.
-- **macOS.** El CLI va firmado ad hoc como la app. Si macOS lo bloquea al ejecutarlo desde la terminal, abre la app una vez desde el Finder (ver [Gatekeeper](#macos-gatekeeper)) o quita la cuarentena: `xattr -dr com.apple.quarantine /Applications/Shard.app`.
-- Si copias el binario fuera de su paquete (por ejemplo a `~/.local/bin`), `shard update` ya no sabe de qué paquete viene y enlaza la página de descargas.
+- **AppImage.** `AppRun` opens the CLI if the first argument is `--cli` (it is removed and the rest goes to the CLI) or if the AppImage is called through a link named `shard`. An AppImage **renamed** to `shard` still opens the UI, as do the restart after an update and autostart, which use the `$APPIMAGE` path. The link points to the file, so the CLI updates with the AppImage (also with `shard update --install`). If you delete the AppImage and download another one with a different name, recreate the link.
+- **`shard launch --detach` from the AppImage** works: the process that stays behind reading the log inherits the pipe the AppImage runtime uses to keep the mount alive, so the mount lasts as long as the game (comment in `spawn_log_relay`, `core/src/launch.rs`).
+- **`.tar.gz` and ZIP.** Each version extracts into a new folder (`Shard-<v>-…`): a link or a PATH entry to the old folder stays on the old version. Recreate it after updating.
+- **Windows installer.** Reinstalling replaces `shard.exe` in the same folder and uninstalling deletes it. It doesn't touch the PATH (NSIS without plugins can truncate it). SmartScreen can also warn the first time `shard.exe` runs. If `shard.exe` is open (for example an agent's `shard mcp`), the installer can't replace it and the uninstaller leaves the folder behind: close the agent first.
+- **macOS.** The CLI is signed ad hoc like the app. If macOS blocks it when you run it from the terminal, open the app once from the Finder (see [Gatekeeper](#macos-gatekeeper)) or remove the quarantine: `xattr -dr com.apple.quarantine /Applications/Shard.app`.
+- If you copy the binary out of its package (for example into `~/.local/bin`), `shard update` no longer knows which package it came from and links the downloads page.
 
-## Sin firma de código
+## No code signing
 
-Shard no paga certificados de firma de código. minisign protege las actualizaciones (la app rechaza un archivo que no firmó la clave de releases), pero Windows y macOS no conocen esa firma y avisan al abrir la app por primera vez.
+Shard doesn't pay for code-signing certificates. minisign protects the updates (the app rejects a file the release key didn't sign), but Windows and macOS don't know that signature and warn the first time the app opens.
 
 ### Windows: SmartScreen
 
-Al abrir el instalador o `shard-ui.exe` del ZIP, SmartScreen muestra «Windows protegió su PC» porque el archivo no tiene firma Authenticode ni reputación.
+When you open the installer or the ZIP's `shard-ui.exe`, SmartScreen shows "Windows protected your PC" because the file has no Authenticode signature and no reputation.
 
-- Haz clic en **Más información → Ejecutar de todas formas**. Solo hace falta una vez por archivo.
-- Si el navegador bloquea la descarga, elige **Conservar**.
-- Con el ZIP, si Windows marca los archivos extraídos: clic derecho en el ZIP → **Propiedades → Desbloquear** antes de extraer.
+- Click **More info → Run anyway**. It's needed only once per file.
+- If the browser blocks the download, choose **Keep**.
+- With the ZIP, if Windows flags the extracted files: right-click the ZIP → **Properties → Unblock** before extracting.
 
-Opción gratis para más adelante (paso 5d): [SignPath Foundation](https://signpath.org/) firma proyectos de código abierto sin costo. Pide que el repo sea público con licencia OSI (GPLv3 cumple), que la compilación salga de CI y que se firme desde su acción de GitHub. Con un certificado, SmartScreen sigue avisando hasta que el archivo gana reputación, pero el aviso muestra el editor.
+A free option for later (step 5d): [SignPath Foundation](https://signpath.org/) signs open-source projects at no cost. It requires a public repository with an OSI license (GPLv3 qualifies), builds that come out of CI and signing from its GitHub action. With a certificate, SmartScreen keeps warning until the file earns reputation, but the warning shows the publisher.
 
 ### macOS: Gatekeeper
 
-El DMG trae una firma ad hoc (Apple Silicon no arranca binarios sin ninguna firma), pero no tiene Developer ID ni notarización. Gatekeeper dice que «no se puede abrir porque Apple no puede comprobar que no contenga software malicioso».
+The DMG has an ad hoc signature (Apple Silicon doesn't run binaries without any signature), but no Developer ID and no notarization. Gatekeeper says the app "can't be opened because Apple cannot check it for malicious software".
 
-- **macOS 14 o anterior**: en Aplicaciones, clic derecho en Shard → **Abrir** → **Abrir**.
-- **macOS 15 o posterior**: intenta abrirla una vez, después ve a **Ajustes del Sistema → Privacidad y seguridad** y pulsa **Abrir igualmente** junto al aviso de Shard.
-- Por terminal, sin pasar por los menús: `xattr -dr com.apple.quarantine /Applications/Shard.app`.
+- **macOS 14 or earlier**: in Applications, right-click Shard → **Open** → **Open**.
+- **macOS 15 or later**: try to open it once, then go to **System Settings → Privacy & Security** and press **Open Anyway** next to Shard's notice.
+- From the terminal, without the menus: `xattr -dr com.apple.quarantine /Applications/Shard.app`.
 
-No hay opción gratis: notarizar exige el Apple Developer Program (99 USD al año). Sin esa cuenta, el DMG sigue sin notarizar.
+There is no free option: notarizing requires the Apple Developer Program (99 USD a year). Without that account, the DMG stays unnotarized.
