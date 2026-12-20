@@ -29,7 +29,7 @@ use crate::paths::single_segment;
 use crate::{Error, Result};
 
 pub use consent::{ConsentVia, EulaConsent, MICROSOFT_PRIVACY_URL, MINECRAFT_EULA_URL};
-pub use java::{LeftOutMod, LeftOutReason, ServerMods};
+pub use java::{CreatedServer, LeftOutMod, LeftOutReason, ServerGame, ServerMods, ServerPlan};
 pub use process::{
     DEFAULT_STOP_TIMEOUT, HOST_RUN_ARG, HostState, HostStatus, Invitation, Players, RunRecord,
     RunState, ServerLaunch, ServerLog, StopOutcome, run_host_supervisor,

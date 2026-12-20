@@ -461,6 +461,34 @@ to LAN through a relay, and friends join with the domain it prints in the log.
 {"instance_id": "mi-pack", "running": true, "domain": "lobo-gris.cl.e4mc.link"}
 ```
 
+### `host create|list|status|eula|start|stop|invite|logs|update-mods|remove`
+
+Your own Java server for friends (`docs/jugar-con-amigos.md`), made from an instance.
+It runs under its own supervisor and keeps running after Shard closes.
+
+- `host create <inst> [--game same|vanilla] [--world W] [--name N] [--dry-run]`: `same`
+  is Fabric with the instance's mods (those with `"environment": "client"` and e4mc are
+  left out) or Vanilla for a Vanilla instance; other loaders only get `vanilla`. `--world`
+  copies `saves/W`; without it the server makes a new world. Returns `{server, mods:
+  {copied, left_out}, world}`; with `--dry-run`, the plan.
+- `host eula <server>` only works in an interactive terminal: the person reads the link
+  and types `yes`. Without it, `start` fails with `consent_required` (7) before
+  downloading anything.
+- `host start <server>` downloads `server.jar` (and Fabric's libraries) checked by sha1,
+  and Java, writes Shard's keys in `server.properties` (`online-mode=true`, the
+  allowlist on, `server-ip=127.0.0.1`, the port) and returns the state as soon as the
+  process is open; `host status` says `ready`. A taken port moves to the next free one.
+- `host stop <server>` sends `stop` and closes it by force after 60 s (`forced`).
+- `host invite <server> <player>` adds the player to the allowlist of the running server
+  (`server_not_running` when off); `added` is `false` if they were already there.
+- `host remove <server>` moves the folder to `hosting/.trash/`.
+
+```json
+{"server_id": "con-amigos", "state": "running", "ready": true, "pid": 4242,
+ "started_at": 1766250000, "supervised": true,
+ "players": {"online": 1, "max": 20, "names": ["Ana"]}}
+```
+
 ### `doctor <inst> --identify`
 
 Identifica por hash los mods, resource packs y shaders de la instancia: SHA-1

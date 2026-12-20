@@ -388,3 +388,63 @@ fn a_server_mod_that_needs_a_client_only_one_copies_nothing() {
     assert!(e.to_string().contains("addon.jar"), "{e}");
     assert!(!to.exists());
 }
+
+#[tokio::test]
+async fn the_server_game_follows_the_instance_loader() {
+    use crate::instance::{GameVersion, NewInstance};
+    let dir = tempfile::tempdir().unwrap();
+    let core = crate::testutil::core(dir.path()).await;
+    let make = |name: &str, loader: LoaderKind| NewInstance {
+        name: name.into(),
+        game: GameVersion {
+            mc: MC.into(),
+            loader,
+            loader_version: (loader == LoaderKind::Fabric).then(|| LOADER.into()),
+        },
+    };
+    let fabric = core
+        .create_instance(make("Tela", LoaderKind::Fabric))
+        .await
+        .unwrap();
+    let quilt = core
+        .create_instance(make("Colcha", LoaderKind::Quilt))
+        .await
+        .unwrap();
+
+    let plan = core
+        .plan_server(&fabric.id, ServerGame::Same, None, Some("  "))
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            plan.kind,
+            plan.loader_version.as_deref(),
+            plan.name.as_str()
+        ),
+        (ServerKind::Fabric, Some(LOADER), "Tela")
+    );
+    let plan = core
+        .plan_server(&fabric.id, ServerGame::Vanilla, None, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        (plan.kind, plan.loader_version),
+        (ServerKind::Vanilla, None)
+    );
+
+    let e = core
+        .plan_server(&quilt.id, ServerGame::Same, None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), "invalid_input", "{e}");
+    let plan = core
+        .plan_server(&quilt.id, ServerGame::Vanilla, None, None)
+        .await
+        .unwrap();
+    assert_eq!(plan.kind, ServerKind::Vanilla);
+    let e = core
+        .plan_server(&fabric.id, ServerGame::Same, Some("No existe"), None)
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), "invalid_input", "{e}");
+}

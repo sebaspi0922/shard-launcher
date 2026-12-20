@@ -164,6 +164,10 @@ enum Command {
     /// Play with friends over e4mc: open the world to LAN in the game and share the link.
     #[command(subcommand)]
     Lan(LanCmd),
+    /// Your own Minecraft server for friends, made from an instance (Java: Vanilla or
+    /// Fabric). It runs on its own and keeps running after Shard closes.
+    #[command(subcommand)]
+    Host(HostCmd),
     /// Check the release manifest for a new version of the app.
     Update {
         /// Version to compare against (defaults to the core's). One lower than the core's does not
@@ -757,6 +761,86 @@ enum EnginesCmd {
     },
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum HostGameArg {
+    /// The instance's game: Fabric with its mods, or Vanilla.
+    Same,
+    Vanilla,
+}
+
+#[derive(Subcommand)]
+enum HostCmd {
+    /// Make a server from an instance. The person accepts the Minecraft EULA afterwards
+    /// with `shard host eula`; until then it does not start.
+    Create {
+        /// Id, name or id prefix of the instance.
+        instance: String,
+        /// `same` (Fabric with the instance's mods, or Vanilla) or `vanilla`. Instances
+        /// with other loaders only get `vanilla`.
+        #[arg(long, value_enum, default_value = "same")]
+        game: HostGameArg,
+        /// A world of the instance to copy (its folder in saves/). Without it the server
+        /// makes a new one.
+        #[arg(long)]
+        world: Option<String>,
+        /// Name of the server (default: the instance's).
+        #[arg(long)]
+        name: Option<String>,
+        /// Only show the server it would make.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// The servers, with whether each is on and its EULA accepted.
+    List,
+    /// State of a server and, while it runs, who is connected.
+    Status {
+        /// Id of the server.
+        server: String,
+    },
+    /// Show the Minecraft EULA link and ask the person to type `yes`. Only in an
+    /// interactive terminal: the person has to accept it.
+    Eula {
+        /// Id of the server.
+        server: String,
+    },
+    /// Start the server (it downloads the server and Java the first time). It keeps
+    /// running until `shard host stop`.
+    Start {
+        /// Id of the server.
+        server: String,
+    },
+    /// Stop the server: `stop` by its console, and closed by force after 60 s.
+    Stop {
+        /// Id of the server.
+        server: String,
+    },
+    /// Add a player to the running server's allowlist.
+    Invite {
+        /// Id of the server.
+        server: String,
+        /// Minecraft name of the player.
+        player: String,
+    },
+    /// The end of the server's console.
+    Logs {
+        /// Id of the server.
+        server: String,
+        /// How many lines.
+        #[arg(long, default_value_t = 100)]
+        tail: usize,
+    },
+    /// Copy the instance's mods to the server again, replacing its mods (Fabric).
+    UpdateMods {
+        /// Id of the server.
+        server: String,
+    },
+    /// Move the server to the trash (`hosting/.trash`): nothing is deleted.
+    Remove {
+        /// Id of the server.
+        server: String,
+    },
+}
+
 #[derive(Subcommand)]
 enum LanCmd {
     /// Install or re-enable e4mc in a Java instance (Fabric, Quilt, Forge or NeoForge), with
@@ -1276,6 +1360,7 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
         Command::Bedrock(cmd) => bedrock(core, out, cmd).await?,
         Command::Engines(cmd) => engines(core, out, cmd).await?,
         Command::Lan(cmd) => lan(core, out, cmd).await?,
+        Command::Host(cmd) => host(core, out, cmd).await?,
         Command::Update { current, install } => {
             let current = current.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
             let package = lcore::update::Package::detect();
@@ -2167,6 +2252,14 @@ fn parse_edition(s: &str) -> Result<Edition> {
 }
 
 /// La instancia como la imprimen la CLI y el MCP: su JSON más la edición, que se deriva del
+/// A value as JSON, to add fields to it before printing.
+fn to_json(value: impl Serialize, context: &str) -> Result<serde_json::Value> {
+    serde_json::to_value(value).map_err(|e| Error::Json {
+        context: context.into(),
+        source: e,
+    })
+}
+
 /// loader y no se guarda en `instance.json`.
 fn instance_json(i: &Instance) -> Result<serde_json::Value> {
     let mut v = serde_json::to_value(i).map_err(|e| Error::Json {
@@ -2737,6 +2830,204 @@ async fn lan(core: &Core, out: &Out, cmd: LanCmd) -> Result<()> {
                 } else {
                     println!("e4mc is not installed in {id}: nothing to do.");
                 }
+            });
+        }
+    }
+    Ok(())
+}
+
+async fn host(core: &Core, out: &Out, cmd: HostCmd) -> Result<()> {
+    use lcore::hosting::{
+        ConsentVia, DEFAULT_STOP_TIMEOUT, HostState, MINECRAFT_EULA_URL, ServerGame,
+    };
+    match cmd {
+        HostCmd::Create {
+            instance,
+            game,
+            world,
+            name,
+            dry_run,
+        } => {
+            let id = core.find_instance(&instance).await?.id;
+            let game = match game {
+                HostGameArg::Same => ServerGame::Same,
+                HostGameArg::Vanilla => ServerGame::Vanilla,
+            };
+            let plan = core
+                .plan_server(&id, game, world.as_deref(), name.as_deref())
+                .await?;
+            if dry_run {
+                let mut v = to_json(&plan, "plan")?;
+                v["dry_run"] = true.into();
+                out.value(&v, || {
+                    println!(
+                        "Would make {:?}: {:?} {} from {}, {}.",
+                        plan.name,
+                        plan.kind,
+                        plan.mc,
+                        plan.instance_id,
+                        plan.world
+                            .as_deref()
+                            .map_or("new world".to_owned(), |w| format!("copying world {w:?}"))
+                    );
+                });
+                return Ok(());
+            }
+            let made = core.create_server(plan).await?;
+            out.value(&made, || {
+                println!(
+                    "Server {} made ({:?} {}, port {}).",
+                    made.server.id, made.server.kind, made.server.mc, made.server.port
+                );
+                if !made.mods.copied.is_empty() {
+                    println!("{} mods copied.", made.mods.copied.len());
+                }
+                for m in &made.mods.left_out {
+                    println!("{}: left out ({:?}).", m.file, m.reason);
+                }
+                println!(
+                    "Next: `shard host eula {}` (the person accepts the Minecraft EULA), then \
+                     `shard host start {}`.",
+                    made.server.id, made.server.id
+                );
+            });
+        }
+        HostCmd::List => {
+            let mut list = Vec::new();
+            for s in core.hosted_servers().await? {
+                let state = core.hosted_server_status(&s.id).await?.state;
+                let mut v = to_json(&s, "server")?;
+                v["state"] = to_json(state, "state")?;
+                list.push(v);
+            }
+            out.value(&list, || {
+                if list.is_empty() {
+                    println!("No servers: `shard host create <instance>` makes one.");
+                }
+                for v in &list {
+                    println!(
+                        "{}  {} {}  port {}  {}{}",
+                        v["id"].as_str().unwrap_or_default(),
+                        v["kind"].as_str().unwrap_or_default(),
+                        v["mc"].as_str().unwrap_or_default(),
+                        v["port"],
+                        v["state"].as_str().unwrap_or_default(),
+                        if v["eula"].is_null() {
+                            "  (EULA not accepted)"
+                        } else {
+                            ""
+                        }
+                    );
+                }
+            });
+        }
+        HostCmd::Status { server } => {
+            let st = core.hosted_server_status(&server).await?;
+            let players = if st.state == HostState::Running && st.ready {
+                core.hosted_server_players(&st.server_id).await.ok()
+            } else {
+                None
+            };
+            let mut v = to_json(&st, "status")?;
+            v["players"] = to_json(&players, "players")?;
+            out.value(&v, || {
+                let ready = if st.ready { "ready" } else { "starting" };
+                match st.state {
+                    HostState::Stopped => println!("{} is off.", st.server_id),
+                    HostState::Stopping => println!("{} is stopping.", st.server_id),
+                    HostState::Running => println!("{} is on ({ready}).", st.server_id),
+                }
+                if let Some(p) = &players {
+                    println!("Online: {} of {}: {}", p.online, p.max, p.names.join(", "));
+                }
+            });
+        }
+        HostCmd::Eula { server } => {
+            let s = core.hosted_server(&server).await?;
+            if s.eula.is_none() {
+                use std::io::IsTerminal;
+                if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+                    return Err(Error::ConsentRequired(s.id));
+                }
+                eprintln!("Minecraft EULA: {MINECRAFT_EULA_URL}");
+                eprint!("Type yes to accept it for the server {}: ", s.id);
+                let mut answer = String::new();
+                std::io::stdin()
+                    .read_line(&mut answer)
+                    .map_err(|source| Error::Io {
+                        path: "stdin".into(),
+                        source,
+                    })?;
+                if answer.trim() != "yes" {
+                    return Err(Error::ConsentRequired(s.id));
+                }
+            }
+            let s = match s.eula {
+                Some(_) => s,
+                None => core.accept_server_eula(&s.id, ConsentVia::Cli).await?,
+            };
+            out.value(&s, || println!("EULA accepted for {}.", s.id));
+        }
+        HostCmd::Start { server } => {
+            let st = core.start_server(&server).await?;
+            let port = core.hosted_server(&st.server_id).await?.port;
+            out.value(&st, || {
+                println!(
+                    "{} is starting on 127.0.0.1:{port}. `shard host status {}` says when it is \
+                     ready.",
+                    st.server_id, st.server_id
+                )
+            });
+        }
+        HostCmd::Stop { server } => {
+            let r = core
+                .stop_hosted_server(&server, DEFAULT_STOP_TIMEOUT)
+                .await?;
+            out.value(&r, || {
+                if r.forced {
+                    println!("{} did not stop in time: closed by force.", r.server_id);
+                } else {
+                    println!("{} stopped.", r.server_id);
+                }
+            });
+        }
+        HostCmd::Invite { server, player } => {
+            let r = core.invite_to_server(&server, &player).await?;
+            out.value(&r, || {
+                if r.added {
+                    println!("{} can join {}.", r.player, r.server_id);
+                } else {
+                    println!("{} could already join {}.", r.player, r.server_id);
+                }
+                if let Some(a) = &r.address {
+                    println!("Address: {a}");
+                }
+            });
+        }
+        HostCmd::Logs { server, tail } => {
+            let log = core.hosted_server_log(&server, tail).await?;
+            out.value(&log, || {
+                if log.path.is_none() {
+                    println!("{} has not started yet: no console.", log.server_id);
+                }
+                for l in &log.lines {
+                    println!("{l}");
+                }
+            });
+        }
+        HostCmd::UpdateMods { server } => {
+            let r = core.sync_server_mods(&server).await?;
+            out.value(&r, || {
+                println!("{} mods copied to {}.", r.copied.len(), r.server_id);
+                for m in &r.left_out {
+                    println!("{}: left out ({:?}).", m.file, m.reason);
+                }
+            });
+        }
+        HostCmd::Remove { server } => {
+            let r = core.remove_hosted_server(&server).await?;
+            out.value(&r, || {
+                println!("{} moved to {}.", r.server_id, r.trash_path.display())
             });
         }
     }

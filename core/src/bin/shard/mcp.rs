@@ -582,7 +582,8 @@ pub struct FindArgs {
         "enum" = [
             "paths", "settings", "version", "loader", "instance", "launch", "java", "import",
             "backup", "world", "datapack", "screenshot", "content", "modpack", "servers",
-            "logs", "doctor", "horizon", "bedrock", "engines", "lan", "update", null
+            "logs", "doctor", "horizon", "bedrock", "engines", "lan", "host", "update",
+            null
         ]
     ))]
     pub group: Option<String>,
