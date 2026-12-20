@@ -1,5 +1,5 @@
-//! Utilidades de los benches: núcleo sin red en un tempdir y un runtime como
-//! el de la app. Todo se genera aquí; los benches no tocan red ni `~`.
+//! Bench utilities: a network-less core in a tempdir and a runtime like the app's.
+//! Everything is generated here; the benches touch neither the network nor `~`.
 #![allow(dead_code)]
 
 use std::path::Path;
@@ -10,7 +10,7 @@ use lcore::secrets::MemoryStore;
 use lcore::{Core, Options};
 use tokio::runtime::Runtime;
 
-/// Dos hilos, como el runtime de `shard-ui`.
+/// Two threads, like the `shard-ui` runtime.
 pub fn runtime() -> Runtime {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -19,7 +19,7 @@ pub fn runtime() -> Runtime {
         .expect("runtime")
 }
 
-/// Núcleo sobre `dir`, con secretos en memoria. `offline` evita toda red.
+/// Core over `dir`, with secrets in memory. `offline` avoids all network.
 pub async fn core_en(dir: &Path, offline: bool) -> Core {
     Core::open(Options {
         data_dir: Some(dir.to_path_buf()),
@@ -31,8 +31,8 @@ pub async fn core_en(dir: &Path, offline: bool) -> Core {
     .expect("abrir el núcleo")
 }
 
-/// Crea `n` instancias de aspecto real: nombres con tildes, loaders
-/// alternados, partidas jugadas y tiempo de juego. Devuelve sus ids.
+/// Creates `n` realistic-looking instances: names with accents, alternating loaders,
+/// played worlds and play time. Returns their ids.
 pub async fn crear_instancias(core: &Core, n: usize) -> Vec<String> {
     let loaders = [
         (LoaderKind::Vanilla, None),
@@ -54,7 +54,7 @@ pub async fn crear_instancias(core: &Core, n: usize) -> Vec<String> {
             })
             .await
             .expect("crear instancia");
-        // Dos de cada tres ya se han jugado, para que el orden no sea trivial.
+        // Two out of three have already been played, so the order is not trivial.
         if i % 3 != 0 {
             inst.last_played = Some(1_700_000_000 + (i as i64 * 7919) % 86_400);
             inst.playtime_seconds = (i as u64 * 631) % 40_000;
@@ -65,8 +65,8 @@ pub async fn crear_instancias(core: &Core, n: usize) -> Vec<String> {
     ids
 }
 
-/// Ejecutable falso que imprime lo que imprimiría `java -XshowSettings`.
-/// Solo en Unix: en otros sistemas devuelve `None` y el bench se salta.
+/// Fake executable that prints what `java -XshowSettings` would print.
+/// Unix only: on other systems it returns `None` and the bench is skipped.
 #[cfg(unix)]
 pub fn java_falsa(path: &Path, version: &str) -> Option<()> {
     use std::os::unix::fs::PermissionsExt;

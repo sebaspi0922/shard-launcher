@@ -1,5 +1,5 @@
-//! Java gestionada: detección de las instaladas, sondeo de versión e
-//! instalación de JRE de Adoptium en `<datos>/java/<major>/` (docs/arquitectura.md §4).
+//! Managed Java: detection of the installed ones, version probing and installation of
+//! Adoptium JREs in `<datos>/java/<major>/` (docs/arquitectura.md §4).
 
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -30,11 +30,11 @@ use cache::ProbeCache;
 /// API de Adoptium (Eclipse Temurin).
 const ADOPTIUM_API: &str = "https://api.adoptium.net";
 pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
-/// Profundidad máxima al buscar `bin/java` dentro de una Java gestionada
-/// (en macOS vive en `Contents/Home/bin/java`).
+/// Maximum depth when searching for `bin/java` inside a managed Java (on macOS it lives in
+/// `Contents/Home/bin/java`).
 const BIN_SEARCH_DEPTH: u32 = 3;
-/// A partir de esta versión se acepta una Java mayor que la pedida
-/// (Minecraft moderno arranca bien con una Java más nueva).
+/// From this version on, a Java newer than the requested one is accepted (modern Minecraft
+/// starts fine with a newer Java).
 const MIN_MAJOR_FOR_NEWER: u32 = 17;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -42,11 +42,11 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JavaSource {
-    /// Elegida a mano en los ajustes.
+    /// Chosen by hand in the settings.
     Override,
-    /// Instalada por el launcher en `<datos>/java/`.
+    /// Installed by the launcher in `<datos>/java/`.
     Managed,
-    /// Encontrada en el sistema (`JAVA_HOME`, `PATH`, carpetas habituales).
+    /// Found on the system (`JAVA_HOME`, `PATH`, usual folders).
     System,
 }
 
@@ -61,8 +61,7 @@ pub struct JavaInstall {
     pub source: JavaSource,
 }
 
-/// Versión mayor de una cadena `java.version`: `1.8.0_412` → 8, `17.0.2` → 17,
-/// `21-ea` → 21.
+/// Major version of a `java.version` string: `1.8.0_412` → 8, `17.0.2` → 17, `21-ea` → 21.
 pub fn parse_major(version: &str) -> Option<u32> {
     let v = version.trim();
     let (first, rest) = leading_number(v)?;
@@ -81,8 +80,8 @@ fn leading_number(s: &str) -> Option<(u32, &str)> {
     Some((n, &s[end..]))
 }
 
-/// Ejecuta `java -XshowSettings:properties -version` y lee la versión.
-/// La `source` devuelta es `System`; quien llama la ajusta.
+/// Runs `java -XshowSettings:properties -version` and reads the version.
+/// The returned `source` is `System`; the caller adjusts it.
 pub async fn probe(java: &Path) -> Result<JavaInstall> {
     let mut cmd = Command::new(java);
     cmd.arg("-XshowSettings:properties")
@@ -105,7 +104,7 @@ pub async fn probe(java: &Path) -> Result<JavaInstall> {
         })?
         .map_err(|e| Error::io(java, e))?;
 
-    // Las propiedades y la versión salen por stderr; se mira también stdout.
+    // The properties and the version go to stderr; stdout is also checked.
     let mut text = String::from_utf8_lossy(&output.stderr).into_owned();
     text.push('\n');
     text.push_str(&String::from_utf8_lossy(&output.stdout));
@@ -127,8 +126,8 @@ pub async fn probe(java: &Path) -> Result<JavaInstall> {
     })
 }
 
-/// Extrae `(java.version, java.vendor)` de la salida de `-XshowSettings:properties`;
-/// si no hay propiedades, la versión sale de la línea `version "x"`.
+/// Extracts `(java.version, java.vendor)` from the output of `-XshowSettings:properties`;
+/// if there are no properties, the version comes from the `version "x"` line.
 fn parse_probe_output(text: &str) -> Option<(String, Option<String>)> {
     let mut version = None;
     let mut vendor = None;
@@ -174,7 +173,7 @@ fn java_in_home(home: &Path) -> Option<PathBuf> {
     .find(|p| p.is_file())
 }
 
-/// Busca `bin/java` bajando hasta `depth` niveles (sin seguir enlaces).
+/// Searches for `bin/java` going down up to `depth` levels (without following links).
 fn find_java_bin(dir: &Path, depth: u32) -> Option<PathBuf> {
     let bin = dir.join("bin").join(exe_name());
     if bin.is_file() {
@@ -195,7 +194,7 @@ fn find_java_bin(dir: &Path, depth: u32) -> Option<PathBuf> {
         .find_map(|sub| find_java_bin(&sub, depth - 1))
 }
 
-/// Dónde buscar Java en el sistema. Separado de `Core` para poder probarlo.
+/// Where to look for Java on the system. Separate from `Core` so it can be tested.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SystemSearch {
     java_home: Option<OsString>,
@@ -213,7 +212,7 @@ impl SystemSearch {
         }
     }
 
-    /// Ejecutables candidatos, por orden de prioridad y sin repetir rutas.
+    /// Candidate executables, in priority order and without repeated paths.
     fn candidates(&self) -> Vec<PathBuf> {
         let mut out = Vec::new();
         if let Some(home) = self.java_home.as_ref().filter(|h| !h.is_empty())
@@ -224,7 +223,7 @@ impl SystemSearch {
         if let Some(path) = &self.path {
             for dir in std::env::split_paths(path) {
                 let bin = dir.join(exe_name());
-                // En macOS /usr/bin/java es un atajo que abre un diálogo de instalación.
+                // On macOS /usr/bin/java is a shortcut that opens an install dialog.
                 if cfg!(target_os = "macos") && bin == Path::new("/usr/bin/java") {
                     continue;
                 }
@@ -274,8 +273,8 @@ struct Candidate {
     source: JavaSource,
 }
 
-/// Sondea los candidatos en paralelo, descartando duplicados (misma ruta
-/// canónica; gana el primero) y los que no son una Java válida. Conserva el orden.
+/// Probes the candidates in parallel, discarding duplicates (same canonical path; the first
+/// wins) and those that are not a valid Java. Keeps the order.
 async fn probe_candidates(cache: &Arc<ProbeCache>, candidates: Vec<Candidate>) -> Vec<JavaInstall> {
     let mut seen = HashSet::new();
     let mut set = JoinSet::new();
@@ -309,7 +308,7 @@ async fn probe_candidates(cache: &Arc<ProbeCache>, candidates: Vec<Candidate>) -
     found.into_iter().map(|(_, install)| install).collect()
 }
 
-/// `bin/java` de cada Java gestionada, ordenadas por versión mayor.
+/// `bin/java` of each managed Java, sorted by major version.
 fn managed_bins(java_dir: &Path) -> Vec<(u32, PathBuf)> {
     let Ok(entries) = std::fs::read_dir(java_dir) else {
         return Vec::new();
@@ -327,7 +326,7 @@ fn managed_bins(java_dir: &Path) -> Vec<(u32, PathBuf)> {
 }
 
 impl Core {
-    /// Java gestionada, elegida a mano y del sistema, sin duplicados.
+    /// Managed, hand-chosen and system Java, without duplicates.
     pub async fn list_java(&self) -> Result<Vec<JavaInstall>> {
         self.list_java_with(&SystemSearch::from_env()).await
     }
@@ -360,9 +359,9 @@ impl Core {
         Ok(found)
     }
 
-    /// Busca una Java para la versión mayor `major`: la elegida a mano, la
-    /// gestionada, una del sistema con esa versión exacta y, desde Java 17, la
-    /// más baja que sea mayor. Nunca una menor.
+    /// Looks for a Java for the major version `major`: the hand-chosen one, the managed one, a
+    /// system one with that exact version and, from Java 17, the lowest one that is greater.
+    /// Never a smaller one.
     pub async fn find_java(&self, major: u32) -> Result<Option<JavaInstall>> {
         self.find_java_with(major, &SystemSearch::from_env()).await
     }
@@ -378,7 +377,7 @@ impl Core {
         found
     }
 
-    /// Caché de sondeos de este núcleo (`<datos>/cache/java-probe.json`).
+    /// Probe cache of this core (`<datos>/cache/java-probe.json`).
     async fn probe_cache(&self) -> Arc<ProbeCache> {
         Arc::new(ProbeCache::load(self.paths().java_probe_cache_file()).await)
     }
@@ -389,7 +388,7 @@ impl Core {
         search: &SystemSearch,
         cache: &Arc<ProbeCache>,
     ) -> Result<Option<JavaInstall>> {
-        // 1. Ajuste manual, solo si es exactamente esa versión.
+        // 1. Manual setting, only if it is exactly that version.
         if let Some(path) = self.settings().await.java_overrides.get(&major) {
             match cache.probe(path).await {
                 Ok(mut install) if install.major == major => {
@@ -421,7 +420,7 @@ impl Core {
             return Ok(Some(install));
         }
 
-        // 3. Sistema con versión exacta.
+        // 3. System with the exact version.
         let search = search.clone();
         let system = blocking(move || Ok(search.candidates())).await?;
         let system = probe_candidates(
@@ -439,7 +438,7 @@ impl Core {
             return Ok(Some(install.clone()));
         }
 
-        // 4. Una más nueva (la más baja), solo para versiones modernas.
+        // 4. A newer one (the lowest), only for modern versions.
         if major >= MIN_MAJOR_FOR_NEWER {
             let managed = probe_candidates(
                 cache,
@@ -453,7 +452,7 @@ impl Core {
                     .collect(),
             )
             .await;
-            // La gestionada va primero: gana los empates.
+            // The managed one goes first: it wins ties.
             return Ok(managed
                 .into_iter()
                 .chain(system)
@@ -468,16 +467,15 @@ impl Core {
         self.install_java_task(major, next_task_id()).await
     }
 
-    /// Como [`Core::install_java`], con el `task_id` de sus eventos de
-    /// progreso elegido por quien llama (de [`crate::install::next_task_id`]),
-    /// para que una interfaz sepa qué progreso es de esta instalación y no
-    /// de un lanzamiento que también descarga Java.
+    /// Like [`Core::install_java`], with the `task_id` of its progress events chosen by the
+    /// caller (from [`crate::install::next_task_id`]), so that an interface knows which progress
+    /// belongs to this install and not to a launch that also downloads Java.
     pub async fn install_java_task(&self, major: u32, task_id: u64) -> Result<JavaInstall> {
         self.install_java_from(ADOPTIUM_API, major, task_id).await
     }
 
-    /// Como [`Core::install_java`], para la instancia `owner`: el progreso de
-    /// la descarga lleva su id.
+    /// Like [`Core::install_java`], for the instance `owner`: the download progress carries its
+    /// id.
     pub(crate) async fn install_java_para(
         &self,
         owner: Option<&str>,
@@ -487,7 +485,7 @@ impl Core {
             .await
     }
 
-    /// La Java adecuada si existe; si no, la instala.
+    /// The suitable Java if it exists; otherwise, it installs it.
     pub async fn ensure_java(&self, major: u32) -> Result<JavaInstall> {
         match self.find_java(major).await? {
             Some(install) => Ok(install),
@@ -504,8 +502,8 @@ impl Core {
         self.install_java_de(None, api_base, major, task_id).await
     }
 
-    /// Como `install_java_from`, con la instancia que pide la Java: sus
-    /// eventos `Progress` la llevan en `owner`.
+    /// Like `install_java_from`, with the instance that asks for the Java: its `Progress`
+    /// events carry it in `owner`.
     pub(crate) async fn install_java_de(
         &self,
         owner: Option<&str>,
@@ -629,7 +627,7 @@ struct Package {
     size: Option<u64>,
 }
 
-/// `(os, architecture)` en el vocabulario de Adoptium.
+/// `(os, architecture)` in Adoptium's vocabulary.
 fn adoptium_target(platform: &Platform) -> (&'static str, &'static str) {
     let os = match platform.os {
         Os::Linux => "linux",
@@ -644,7 +642,7 @@ fn adoptium_target(platform: &Platform) -> (&'static str, &'static str) {
     (os, arch)
 }
 
-/// Último paquete de Temurin para `major`: JRE y, si no existe, JDK.
+/// Latest Temurin package for `major`: JRE and, if there is none, JDK.
 async fn fetch_package(
     http: &Http,
     api_base: &str,
@@ -686,10 +684,10 @@ async fn fetch_package(
 }
 
 // ---------------------------------------------------------------------------
-// Extracción
+// Extraction
 // ---------------------------------------------------------------------------
 
-/// Descomprime un `.zip` o `.tar.gz` en `dest` (que debe existir).
+/// Unpacks a `.zip` or `.tar.gz` into `dest` (which must exist).
 pub(crate) fn extract_archive(archive: &Path, dest: &Path) -> Result<()> {
     let name = archive
         .file_name()
@@ -708,9 +706,9 @@ pub(crate) fn extract_archive(archive: &Path, dest: &Path) -> Result<()> {
     }
 }
 
-/// Destino de una entrada del archivo dentro de `root`, creando sus carpetas
-/// padre. `None` si la entrada es la propia raíz (`./`). Rechaza `..`, rutas
-/// absolutas y cualquier padre que, por enlaces, acabe fuera de `root`.
+/// Destination of an archive entry inside `root`, creating its parent folders. `None` if the
+/// entry is the root itself (`./`). Rejects `..`, absolute paths and any parent that, through
+/// links, ends up outside `root`.
 fn entry_target(root: &Path, rel: &str) -> Result<Option<PathBuf>> {
     if Path::new(rel)
         .components()
@@ -743,9 +741,9 @@ fn make_dir(root: &Path, out: &Path) -> Result<()> {
     ensure_inside(root, out)
 }
 
-/// Crea un enlace simbólico cuyo destino queda dentro de `root`. Solo se
-/// admiten destinos relativos con `..` al principio (`../../lib/x`), que es lo
-/// que usan los JDK; así el destino se calcula sin seguir otros enlaces.
+/// Creates a symbolic link whose target stays inside `root`. Only relative targets with `..`
+/// at the start (`../../lib/x`) are accepted, which is what the JDKs use; this way the target
+/// is computed without following other links.
 #[cfg(unix)]
 fn make_symlink(root: &Path, link: &Path, target: &str) -> Result<()> {
     let unsafe_link = || {
@@ -828,10 +826,9 @@ fn extract_tar_gz(archive: &Path, root: &Path) -> Result<()> {
                 .ok_or_else(|| Error::InvalidPath(format!("link without a target: {rel:?}")))?;
             let src = safe_join(root, &target)?;
             if std::fs::symlink_metadata(&src).is_ok_and(|m| m.is_symlink()) {
-                // Un enlace duro a un enlace simbólico sería el mismo enlace
-                // en otra carpeta, y su destino relativo apuntaría a otro
-                // sitio (quizá fuera de `root`). Se crea como enlace nuevo,
-                // validado desde su propia carpeta.
+                // A hard link to a symbolic link would be the same link in another folder, and its
+                // relative target would point somewhere else (maybe outside `root`). It is created
+                // as a new link, validated from its own folder.
                 let link = std::fs::read_link(&src).map_err(|e| Error::io(&src, e))?;
                 let link = link
                     .to_str()
@@ -844,7 +841,7 @@ fn extract_tar_gz(archive: &Path, root: &Path) -> Result<()> {
         } else if kind.is_file() {
             entry.unpack(&out).map_err(|e| Error::io(&out, e))?;
         }
-        // Otros tipos (dispositivos, FIFO, cabeceras globales) no se extraen.
+        // Other types (devices, FIFOs, global headers) are not extracted.
     }
     Ok(())
 }
@@ -885,8 +882,8 @@ fn extract_zip(archive: &Path, root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// El único directorio de primer nivel del archivo extraído; si hay varias
-/// entradas, el propio directorio de extracción.
+/// The only top-level directory of the extracted archive; if there are several entries, the
+/// extraction directory itself.
 async fn single_top_dir(extract: &Path) -> Result<PathBuf> {
     let mut entries = tokio::fs::read_dir(extract)
         .await
@@ -907,7 +904,8 @@ async fn single_top_dir(extract: &Path) -> Result<PathBuf> {
     Ok(extract.to_path_buf())
 }
 
-/// Pone `new` en `target`: aparta lo anterior, mueve lo nuevo y borra lo viejo.
+/// Puts `new` at `target`: sets the previous one aside, moves the new one and deletes the
+/// old one.
 async fn replace_dir(new: &Path, target: &Path, tmp: &Path) -> Result<()> {
     let old = if tokio::fs::symlink_metadata(target).await.is_ok() {
         let old = tmp.join(format!("old-{:08x}", fastrand::u32(..)));
@@ -970,7 +968,7 @@ mod tests {
         .unwrap()
     }
 
-    // --- parse_major / salida del sondeo ---
+    // --- parse_major / probe output ---
 
     #[test]
     fn parse_major_cadenas_reales() {
@@ -1032,10 +1030,10 @@ mod tests {
         assert_eq!(parse_probe_output(""), None);
     }
 
-    // --- sondeo con un `java` falso ---
+    // --- probing with a fake `java` ---
 
-    /// Escribe un script ejecutable que imita a `java`. Reintenta si el kernel
-    /// responde ETXTBSY (otro hilo lanzó un proceso mientras se escribía).
+    /// Writes an executable script that imitates `java`. Retries if the kernel answers ETXTBSY
+    /// (another thread launched a process while it was being written).
     #[cfg(unix)]
     fn fake_java(home: &Path, version: &str, vendor: Option<&str>) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
@@ -1103,7 +1101,7 @@ mod tests {
         assert!(matches!(err, Error::Io { .. }), "{err:?}");
     }
 
-    // --- búsqueda ---
+    // --- search ---
 
     #[cfg(unix)]
     struct Fixture {
@@ -1128,7 +1126,7 @@ mod tests {
             }
         }
 
-        /// Solo mira `jvm/` (nada de `PATH` ni `JAVA_HOME` reales).
+        /// Only looks at `jvm/` (no real `PATH` or `JAVA_HOME`).
         fn search(&self) -> SystemSearch {
             SystemSearch {
                 java_home: None,
@@ -1173,12 +1171,12 @@ mod tests {
         let j17 = f.find(17).await.unwrap();
         assert_eq!((j17.major, j17.source), (17, JavaSource::System));
         assert_eq!(f.find(21).await.unwrap().major, 21);
-        // Sin la 21 exacta, la más baja que la supere.
+        // Without the exact 21, the lowest one above it.
         std::fs::remove_dir_all(f.root.join("jdk-21")).unwrap();
         assert_eq!(f.find(21).await.unwrap().major, 25);
-        // Java 9..16 no aceptan una mayor.
+        // Java 9..16 do not accept a greater one.
         assert!(f.find(11).await.is_none());
-        // Nunca una menor.
+        // Never a smaller one.
         assert!(f.find(26).await.is_none());
     }
 
@@ -1205,7 +1203,7 @@ mod tests {
         assert_eq!(found.version, "21.0.9");
         assert_eq!(found.path, bin);
 
-        // Con una gestionada más nueva y otra del sistema, gana la más baja.
+        // With a newer managed one and another from the system, the lowest wins.
         f.managed(25, "jdk-25-jre", "25.0.1");
         std::fs::remove_dir_all(f.data.join("java/21")).unwrap();
         std::fs::remove_dir_all(f.root.join("jdk-21")).unwrap();
@@ -1231,7 +1229,7 @@ mod tests {
         let found = f.find(17).await.unwrap();
         assert_eq!(found.source, JavaSource::Override);
         assert_eq!(found.path, custom);
-        // La override de 21 apunta a una 17: se ignora y no hay 21 válida.
+        // The override for 21 points to a 17: it is ignored and there is no valid 21.
         assert!(
             f.find(21)
                 .await
@@ -1248,9 +1246,9 @@ mod tests {
         f.system("jdk-17", "17.0.2");
         f.managed(8, "jre", "1.8.0_412");
         let mut search = f.search();
-        // JAVA_HOME apunta a la misma Java que ya está en la carpeta.
+        // JAVA_HOME points to the same Java that is already in the folder.
         search.java_home = Some(f.root.join("jdk-21").into_os_string());
-        // PATH con la misma Java más un directorio sin Java.
+        // PATH with the same Java plus a directory without Java.
         search.path = std::env::join_paths([
             f.root.join("jdk-21/bin"),
             f.root.join("jdk-17/bin"),
@@ -1280,7 +1278,7 @@ mod tests {
         assert_eq!(list[1].path, real);
     }
 
-    // --- extracción ---
+    // --- extraction ---
 
     type TarBuilder = tar::Builder<flate2::write::GzEncoder<Vec<u8>>>;
     type BuildTar = Box<dyn FnOnce(&mut TarBuilder)>;
@@ -1294,7 +1292,7 @@ mod tests {
         builder.into_inner().unwrap().finish().unwrap()
     }
 
-    /// Añade una entrada con el nombre en bruto (el `Builder` no deja poner `..`).
+    /// Adds an entry with the raw name (the `Builder` does not allow `..`).
     fn raw_entry(
         b: &mut tar::Builder<flate2::write::GzEncoder<Vec<u8>>>,
         name: &str,
@@ -1566,7 +1564,7 @@ mod tests {
         assert!(matches!(err, Error::InvalidInput(_)), "{err:?}");
     }
 
-    // --- instalación contra un servidor simulado ---
+    // --- install against a simulated server ---
 
     #[cfg(unix)]
     fn fake_jre_tar_gz(version: &str) -> Vec<u8> {
@@ -1582,7 +1580,7 @@ mod tests {
                 0o755,
                 b"",
             );
-            // Sin el bit de ejecución en el archivo: lo pone `install_java`.
+            // Without the execute bit in the archive: `install_java` sets it.
             raw_entry(
                 b,
                 "jdk-fake-jre/bin/java",
@@ -1689,12 +1687,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path()).await;
         let mut events = core.subscribe();
-        // Una instalación previa se reemplaza.
+        // A previous install is replaced.
         let old = dir.path().join("java/21");
         std::fs::create_dir_all(&old).unwrap();
         std::fs::write(old.join("viejo.txt"), "x").unwrap();
 
-        // El id de tarea lo elige quien llama: sus eventos llevan ese id.
+        // The task id is chosen by the caller: its events carry that id.
         let task = next_task_id();
         let mut install = None;
         for _ in 0..20 {
@@ -1715,7 +1713,7 @@ mod tests {
         assert_eq!(install.path, dir.path().join("java/21/bin/java"));
         assert!(!old.join("viejo.txt").exists());
         assert!(dir.path().join("java/21/release").exists());
-        // Sin restos en .tmp.
+        // No leftovers in .tmp.
         let rest: Vec<_> = std::fs::read_dir(dir.path().join("java/.tmp"))
             .unwrap()
             .map(|e| e.unwrap().file_name())
@@ -1909,7 +1907,7 @@ mod tests {
         );
     }
 
-    /// Instala de verdad Java 21 desde Adoptium (red). `cargo test -- --ignored`.
+    /// Really installs Java 21 from Adoptium (network). `cargo test -- --ignored`.
     #[tokio::test]
     #[ignore = "descarga ~50 MB de Adoptium"]
     async fn instala_java_21_real() {
@@ -1920,7 +1918,7 @@ mod tests {
         assert_eq!(install.major, 21);
         assert_eq!(install.source, JavaSource::Managed);
         assert!(install.path.starts_with(dir.path().join("java/21")));
-        // La encuentra después como gestionada.
+        // It finds it afterwards as managed.
         let found = core.find_java(21).await.unwrap().unwrap();
         assert_eq!(found.source, JavaSource::Managed);
         assert_eq!(found.version, install.version);
@@ -1951,7 +1949,7 @@ mod props {
     proptest! {
         #![proptest_config(config(64))]
 
-        /// Las entradas de un JDK descargado no se escriben fuera de la carpeta.
+        /// The entries of a downloaded JDK are not written outside the folder.
         #[test]
         fn entradas_del_jdk_dentro(rel in tricky_path()) {
             let tmp = tempfile::tempdir().unwrap();

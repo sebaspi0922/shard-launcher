@@ -1,5 +1,5 @@
-//! Identificar un archivo grande no lo carga entero en memoria: el pico de
-//! memoria reservada se mide con un asignador que cuenta.
+//! Identifying a large file does not load it entirely into memory: the peak of
+//! reserved memory is measured with a counting allocator.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::Arc;

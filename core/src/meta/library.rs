@@ -1,4 +1,4 @@
-//! Librerías: coordenadas Maven, reglas y resolución para una plataforma.
+//! Libraries: Maven coordinates, rules and resolution for a platform.
 
 use std::collections::BTreeMap;
 
@@ -22,7 +22,7 @@ pub struct Library {
     pub size: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<Vec<Rule>>,
-    /// Formato antiguo: SO → clasificador con natives (`natives-windows-${arch}`).
+    /// Old format: OS → natives classifier (`natives-windows-${arch}`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub natives: Option<BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -55,7 +55,7 @@ pub struct Extract {
     pub exclude: Vec<String>,
 }
 
-/// Coordenada Maven `grupo:artefacto:versión[:clasificador][@extensión]`.
+/// Maven coordinate `group:artifact:version[:classifier][@extension]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Coordinate {
     pub group: String,
@@ -96,7 +96,7 @@ impl Coordinate {
         }
     }
 
-    /// Ruta relativa dentro de `libraries/`, con `/`.
+    /// Relative path inside `libraries/`, with `/`.
     pub fn path(&self) -> String {
         let file = match &self.classifier {
             Some(c) => format!("{}-{}-{c}.{}", self.artifact, self.version, self.extension),
@@ -111,13 +111,13 @@ impl Coordinate {
     }
 }
 
-/// Archivo concreto que hay que tener en `libraries/`.
+/// Specific file that must be present in `libraries/`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedLibrary {
     pub name: String,
     /// Relativa a `libraries/`.
     pub path: String,
-    /// `None` si lo genera un instalador (Forge/NeoForge) y no se descarga.
+    /// `None` if an installer generates it (Forge/NeoForge) and it is not downloaded.
     pub url: Option<String>,
     pub sha1: Option<String>,
     pub size: Option<u64>,
@@ -127,14 +127,14 @@ pub struct ResolvedLibrary {
 #[derive(Debug, Clone, PartialEq)]
 pub enum LibraryKind {
     Classpath,
-    /// Natives antiguos que se extraen en el directorio de natives.
+    /// Old natives that are extracted into the natives directory.
     Natives {
         exclude: Vec<String>,
     },
 }
 
 impl Library {
-    /// Clave para quitar duplicados: grupo, artefacto y clasificador, sin versión.
+    /// Key for removing duplicates: group, artifact and classifier, without the version.
     pub fn dedup_key(&self) -> String {
         match Coordinate::parse(&self.name) {
             Some(c) => format!(
@@ -147,7 +147,7 @@ impl Library {
         }
     }
 
-    /// Archivos de esta librería para la plataforma (vacío si las reglas la excluyen).
+    /// Files of this library for the platform (empty if the rules exclude it).
     pub fn resolve(&self, platform: &Platform, features: &Features) -> Vec<ResolvedLibrary> {
         if let Some(rules) = &self.rules
             && !rules_allow(rules, platform, features)
@@ -170,8 +170,8 @@ impl Library {
                 size: a.size,
                 kind: LibraryKind::Classpath,
             }),
-            // Sin `downloads.artifact`: o es Maven con base (`url`) o una librería
-            // antigua de Mojang. Las de natives antiguos solo tienen clasificadores.
+            // Without `downloads.artifact`: it is either Maven with a base (`url`) or an old
+            // Mojang library. The old natives ones only have classifiers.
             None if self.natives.is_none() || self.url.is_some() || self.downloads.is_none() => {
                 let path = coord.path();
                 let base = self.url.as_deref().unwrap_or(MOJANG_LIBRARIES);
@@ -220,7 +220,7 @@ impl Library {
                     }
                 }
             };
-            // Los natives antiguos no son parte del classpath.
+            // The old natives are not part of the classpath.
             out.retain(|r| r.path != resolved.path);
             out.push(resolved);
         }
@@ -295,7 +295,7 @@ mod tests {
                 .ends_with("lwjgl-platform-2.9.4-nightly-20150209-natives-linux.jar")
         }));
         assert!(natives.iter().all(|l| l.sha1.is_some()));
-        // La 2.9.2 es solo para macOS.
+        // 2.9.2 is only for macOS.
         assert!(!linux.iter().any(|l| l.name.contains("2.9.2-nightly")));
         let win = resolve_all("1.8.9", &Platform::new(Os::Windows, Arch::X86_64));
         assert!(win.iter().any(|l| l.path.contains("natives-windows")));

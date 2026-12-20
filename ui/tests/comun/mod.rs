@@ -1,4 +1,4 @@
-//! Ayudas compartidas por los tests de `ui/tests/` (`mod comun;`).
+//! Helpers shared by the tests in `ui/tests/` (`mod comun;`).
 
 #![allow(dead_code)]
 
@@ -14,7 +14,7 @@ use shard_ui::controller::Actions;
 use slint::ComponentHandle;
 use slint::platform::{PointerEventButton, WindowEvent};
 
-/// `Actions` que no hace nada, para los tests que no miran estas acciones.
+/// `Actions` that does nothing, for the tests that do not look at these actions.
 pub struct NoActions;
 
 impl Actions for NoActions {
@@ -24,12 +24,12 @@ impl Actions for NoActions {
     fn show_trash(&self) {}
 }
 
-/// Corre el bucle de eventos hasta que `cond` se cumpla (10 s como mucho).
+/// Runs the event loop until `cond` holds (10 s at most).
 pub fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
     wait_hasta(what, 10, cond);
 }
 
-/// Como [`wait`], con `secs` segundos de tope.
+/// Like [`wait`], with a cap of `secs` seconds.
 pub fn wait_hasta(what: &str, secs: u64, cond: impl Fn() -> bool + 'static) {
     let start = Instant::now();
     let timer = slint::Timer::default();
@@ -41,9 +41,8 @@ pub fn wait_hasta(what: &str, secs: u64, cond: impl Fn() -> bool + 'static) {
         slint::TimerMode::Repeated,
         Duration::from_millis(10),
         move || {
-            // Un solo `quit` por espera: con la máquina lenta el timer puede
-            // saltar otra vez antes de que el bucle salga, y ese `quit` de más
-            // haría volver al instante la siguiente espera.
+            // A single `quit` per wait: with a slow machine the timer may fire again before the
+            // loop exits, and that extra `quit` would make the next wait return instantly.
             if done_tick.get() {
                 return;
             }
@@ -57,15 +56,15 @@ pub fn wait_hasta(what: &str, secs: u64, cond: impl Fn() -> bool + 'static) {
             }
         },
     );
-    // Y si llega un `quit` de otra espera, se vuelve a esperar: esta solo
-    // termina cuando su propio timer lo decide.
+    // And if a `quit` from another wait arrives, it waits again: this one ends only when its
+    // own timer decides.
     while !done.get() {
         slint::run_event_loop().unwrap();
     }
     assert!(ok.get(), "no llegó: {what}");
 }
 
-/// Los elementos accesibles con ese id, en orden de aparición.
+/// The accessible elements with that id, in order of appearance.
 pub fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
     let id = id.to_owned();
     ui.root_element()
@@ -74,7 +73,7 @@ pub fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
         .find_all()
 }
 
-/// El primer elemento con esa etiqueta accesible.
+/// The first element with that accessible label.
 pub fn by_label(ui: &MainWindow, label: &str) -> ElementHandle {
     ElementHandle::find_by_accessible_label(ui, label)
         .next()
@@ -85,8 +84,8 @@ pub fn click(e: &ElementHandle) {
     e.mock_single_click(PointerEventButton::Left);
 }
 
-/// Como [`click`], y deja pasar un [`settle`] (lo que hacían la mayoría de
-/// los `click` locales de los tests).
+/// Like [`click`], and lets a [`settle`] pass (what most of the tests' local `click`
+/// helpers did).
 pub fn click_y_settle(e: &ElementHandle) {
     click(e);
     settle();
@@ -97,7 +96,7 @@ pub fn settle() {
     i_slint_backend_testing::testing_backend::mock_elapsed_time(500);
 }
 
-/// Pulsa y suelta una tecla (o un carácter) sobre el foco de la ventana.
+/// Presses and releases a key (or a character) on the window's focus.
 pub fn key(ui: &MainWindow, text: slint::SharedString) {
     ui.window()
         .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
@@ -105,7 +104,7 @@ pub fn key(ui: &MainWindow, text: slint::SharedString) {
         .dispatch_event(WindowEvent::KeyReleased { text });
 }
 
-/// Teclea `text` carácter a carácter y deja pasar un [`settle`].
+/// Types `text` character by character and lets a [`settle`] pass.
 pub fn type_text(ui: &MainWindow, text: &str) {
     for ch in text.chars() {
         key(ui, ch.to_string().into());
@@ -113,7 +112,7 @@ pub fn type_text(ui: &MainWindow, text: &str) {
     settle();
 }
 
-/// Teclea `text` y Intro, carácter a carácter, sobre el foco de la ventana.
+/// Types `text` and Enter, character by character, on the window's focus.
 pub fn type_line(ui: &MainWindow, text: &str) {
     for ch in text.chars().chain(['\n']) {
         let t: slint::SharedString = ch.to_string().into();

@@ -1,16 +1,15 @@
-//! Propiedades del actualizador: solo se abren enlaces `https://` del
-//! manifiesto, cada paquete se reconoce por dónde está su ejecutable, cada
-//! paquete empaquetado tiene su clave de archivo en el manifiesto y las
-//! versiones se leen y se ordenan como (mayor, menor, parche, revisión), con
-//! las pre-releases justo antes de su estable.
+//! Updater properties: only `https://` links from the manifest are opened, each
+//! package is recognized by where its executable is, each packaged package has its
+//! file key in the manifest and versions are read and ordered as (major, minor, patch,
+//! revision), with pre-releases right before their stable one.
 
 use proptest::prelude::*;
 
 use super::*;
 use crate::proptest_util::config;
 
-/// Comienzos de enlace con los que se cuela un esquema peligroso: otros
-/// esquemas, `https` con otra forma, espacios y controles delante.
+/// Link beginnings that smuggle in a dangerous scheme: other schemes, `https` in another
+/// form, spaces and controls in front.
 fn comienzo() -> impl Strategy<Value = &'static str> {
     prop::sample::select(
         &[
@@ -83,12 +82,12 @@ fn info(package: Package, url: &str, notes_url: Option<&str>) -> UpdateInfo {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// Del manifiesto solo sale un enlace `https://`: el botón de descargar
-    /// no puede acabar en `ShellExecute` con otro esquema.
+    /// Only an `https://` link comes out of the manifest: the download button cannot end
+    /// in `ShellExecute` with another scheme.
     ///
-    /// Ojo: lo de las notas es casi tautológico, porque `info()` ya pasa
-    /// `notes_url` por `https_only`; quitar ese filtro de `check_update` no lo
-    /// caza este test sino `tests/actualizador_enlaces.rs`.
+    /// Note: the part about notes is almost tautological, because `info()` already passes
+    /// `notes_url` through `https_only`; removing that filter from `check_update` is not
+    /// caught by this test but by `tests/actualizador_enlaces.rs`.
     #[test]
     fn solo_se_abre_https(url in enlace(), package in paquete(), notes in prop::option::of(enlace())) {
         let info = info(package, &url, notes.as_deref());
@@ -111,7 +110,7 @@ proptest! {
     }
 }
 
-/// Una ruta de ejecutable y el paquete que debe salir de ella.
+/// An executable path and the package that must come out of it.
 #[derive(Debug, Clone)]
 struct Instalacion {
     exe: String,
@@ -127,7 +126,7 @@ fn nombre() -> impl Strategy<Value = String> {
     ]
 }
 
-/// Carpetas del instalador: los paquetes cuelgan de `prefijo/…`.
+/// Installer folders: the packages hang from `prefijo/…`.
 fn prefijo() -> impl Strategy<Value = String> {
     prop::collection::vec(nombre(), 0..5).prop_map(|v| {
         let mut partes = vec!["r".to_owned()];
@@ -151,8 +150,8 @@ fn instalacion() -> impl Strategy<Value = Instalacion> {
                 format!("{stem}.{ext}")
             };
             let esperado = (ext == "app" && dir == "MacOS").then_some(Package::MacApp);
-            // Si no es una app, cae al resto de reglas por el nombre del
-            // directorio del ejecutable (`MacOS`/`Resources`: ninguna encaja).
+            // If it is not an app, it falls to the rest of the rules by the name of the
+            // executable's directory (`MacOS`/`Resources`: none fits).
             let esperado = esperado.or(uninstaller.then_some(Package::WindowsInstaller));
             Instalacion {
                 exe: format!("/{pre}/{carpeta}/Contents/{dir}/shard-ui"),
@@ -191,9 +190,9 @@ fn instalacion() -> impl Strategy<Value = Instalacion> {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// El paquete sale de la ruta del ejecutable: `.app/Contents/MacOS` es la
-    /// app de macOS, un `Uninstall.exe` al lado es el instalador de Windows y
-    /// una carpeta `Shard-…` es el archivo descomprimido; el resto, ninguno.
+    /// The package comes from the executable path: `.app/Contents/MacOS` is the macOS app,
+    /// an `Uninstall.exe` next to it is the Windows installer and a `Shard-…` folder is the
+    /// unpacked archive; anything else, none.
     #[test]
     fn el_paquete_sale_de_la_ruta(i in instalacion()) {
         let obtenido = Package::from_exe(Path::new(&i.exe), i.uninstaller);
@@ -204,9 +203,8 @@ proptest! {
 proptest! {
     #![proptest_config(config(128))]
 
-    /// Todo paquete empaquetado tiene clave de archivo, de la forma
-    /// `{os}-{arch}-{tipo}` (la del DMG, universal); solo el que no está
-    /// empaquetado se queda sin ella.
+    /// Every packaged package has a file key, of the form `{os}-{arch}-{type}` (the DMG's,
+    /// universal); only the one that is not packaged has none.
     #[test]
     fn cada_paquete_tiene_su_clave(
         package in paquete(),
@@ -226,14 +224,14 @@ proptest! {
     }
 }
 
-/// Cuatro números de versión: pequeños (para que choquen) y de todo el rango.
+/// Four version numbers: small (so they collide) and across the whole range.
 fn numeros() -> impl Strategy<Value = [u64; 4]> {
     let n = prop_oneof![0u64..4, 0u64..1000, any::<u64>()];
     prop::array::uniform4(n)
 }
 
-/// La versión en texto: `a.b.c` o `a.b.c.rN`, con `v` delante, espacios y
-/// `+meta` detrás, como los que acepta `Version::parse`.
+/// The version as text: `a.b.c` or `a.b.c.rN`, with a leading `v`, spaces and a
+/// trailing `+meta`, like those `Version::parse` accepts.
 fn escrita(
     [a, b, c, r]: [u64; 4],
     con_revision: bool,
@@ -255,10 +253,9 @@ fn escrita(
 proptest! {
     #![proptest_config(config(512))]
 
-    /// Una versión escrita de cualquiera de las formas válidas se lee con sus
-    /// cuatro números, y dos versiones se ordenan como sus tuplas
-    /// (mayor, menor, parche, revisión): es lo que decide si hay que
-    /// actualizar, así que un orden torcido sería una bajada de versión.
+    /// A version written in any of the valid forms is read with its four numbers, and two
+    /// versions are ordered like their tuples (major, minor, patch, revision): it is what
+    /// decides whether to update, so a skewed order would be a version downgrade.
     #[test]
     fn la_version_se_lee_y_se_ordena_como_su_tupla(
         a in numeros(),
@@ -280,9 +277,8 @@ proptest! {
         prop_assert_eq!(va == vb, a == b);
     }
 
-    /// Una pre-release (`-beta.1`, `-rc.2`…) va justo antes de su estable:
-    /// por debajo de ella y por encima de cualquier versión menor. Se
-    /// escribe igual que se lee.
+    /// A pre-release (`-beta.1`, `-rc.2`...) goes right before its stable one: below it and
+    /// above any lower version. It is written the same way it is read.
     #[test]
     fn la_prerelease_va_antes_de_su_estable(
         n in numeros(),
@@ -290,8 +286,8 @@ proptest! {
         pre in "(alpha|beta|rc|[0-9A-Za-z-]{1,5})(\\.(0|[1-9][0-9]{0,3}|[A-Za-z-][0-9A-Za-z-]{0,4})){0,3}",
         meta in prop::option::of("[a-z0-9.]{0,6}"),
     ) {
-        // `[0-9A-Za-z-]{1,5}` también da números con ceros delante (`007`),
-        // que semver no admite.
+        // `[0-9A-Za-z-]{1,5}` also gives numbers with leading zeros (`007`), which semver does
+        // not allow.
         let primero = pre.split('.').next().unwrap_or_default();
         prop_assume!(
             primero.len() == 1
@@ -315,9 +311,9 @@ proptest! {
         }
     }
 
-    /// Una versión de las que no existen (pre-release vacía o mal formada,
-    /// partes de más o de menos, revisión sin `r`, números que no caben) no
-    /// se lee: nunca se toma por otra.
+    /// A version of the kinds that do not exist (empty or malformed pre-release, extra or
+    /// missing parts, revision without `r`, numbers that do not fit) is not read: it is
+    /// never mistaken for another.
     #[test]
     fn las_formas_raras_no_se_leen(
         n in numeros(),
@@ -357,8 +353,8 @@ proptest! {
         prop_assert_eq!(Version::parse(&s), None, "{:?}", s);
     }
 
-    /// Con cualquier texto, `parse` no entra en pánico y lo que lee sale
-    /// igual al escribirlo en su forma canónica y volver a leerlo.
+    /// With any text, `parse` does not panic and what it reads comes out equal when written
+    /// in its canonical form and read again.
     #[test]
     fn cualquier_texto_no_rompe_la_lectura(
         s in prop_oneof![

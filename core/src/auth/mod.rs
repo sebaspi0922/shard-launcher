@@ -1,5 +1,5 @@
-//! Autenticación premium con SISU mediante `minecraft-auth`, cuentas offline
-//! y cuentas Shard (Yggdrasil).
+//! Premium authentication with SISU through `minecraft-auth`, offline accounts and Shard
+//! accounts (Yggdrasil).
 
 pub mod mc;
 pub mod msa;
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::secrets::Secret;
 
-/// Base del servicio de Minecraft; se sustituye en las pruebas.
+/// Base of the Minecraft service; replaced in tests.
 #[derive(Debug, Clone)]
 pub struct Endpoints {
     pub minecraft: String,
@@ -26,7 +26,7 @@ impl Default for Endpoints {
 }
 
 impl Endpoints {
-    /// Base apuntando al servidor dado (pruebas con wiremock).
+    /// Base pointing to the given server (tests with wiremock).
     pub fn all(base: &str) -> Self {
         Self {
             minecraft: base.into(),
@@ -42,8 +42,8 @@ pub(crate) fn join(base: &str, path: &str) -> String {
     )
 }
 
-/// `service` de `AuthError::Unexpected` cuando falla la cuenta Shard: la UI lo
-/// usa para no decir «Microsoft» en ese error.
+/// `service` of `AuthError::Unexpected` when the Shard account fails: the UI uses it to
+/// avoid saying "Microsoft" in that error.
 pub const SERVICIO_SHARD: &str = "Yggdrasil";
 
 #[derive(Debug, thiserror::Error)]
@@ -138,10 +138,10 @@ pub enum AccountKind {
     Shard,
 }
 
-/// Datos públicos de una cuenta (`accounts.json`). Sin tokens.
+/// Public data of an account (`accounts.json`). No tokens.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Account {
-    /// Identificador local. Para Microsoft y offline coincide con el UUID de Minecraft.
+    /// Local identifier. For Microsoft and offline it matches the Minecraft UUID.
     pub id: String,
     pub name: String,
     pub kind: AccountKind,
@@ -159,7 +159,7 @@ pub enum UserType {
 }
 
 impl UserType {
-    /// Valor de `${user_type}` en los argumentos del juego.
+    /// Value of `${user_type}` in the game arguments.
     pub fn as_arg(self) -> &'static str {
         match self {
             UserType::Msa => "msa",
@@ -169,7 +169,7 @@ impl UserType {
     }
 }
 
-/// Lo necesario para lanzar el juego con una cuenta.
+/// What is needed to launch the game with an account.
 #[derive(Debug, Clone)]
 pub struct Session {
     pub uuid: String,

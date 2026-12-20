@@ -1,114 +1,114 @@
-# Decisiones
+# Decisions
 
-## D1 – Stack (2026-10-11, revisada 2026-12-19)
+## D1 – Stack (2026-10-11, revised 2026-12-19)
 
-**Elegido: núcleo en Rust + interfaz en Slint.** La decisión original era Flutter con flutter_rust_bridge v2; la UI pasó a Slint y la tabla de abajo conserva el análisis de entonces.
+**Chosen: Rust core + Slint interface.** The original decision was Flutter with flutter_rust_bridge v2; the UI moved to Slint and the table below keeps the analysis from back then.
 
-Criterios, por orden: rendimiento, que funcione igual en cualquier distro, Windows y macOS, y facilidad de desarrollo.
+Criteria, in order: performance, working the same on any distro, Windows and macOS, and ease of development.
 
-| Opción | Rendimiento | Igual en todos los SO | Facilidad | Veredicto |
+| Option | Performance | Same on every OS | Ease | Verdict |
 |---|---|---|---|---|
-| Tauri 2 (WebView del sistema) | Backend excelente; UI limitada por el WebView | No: WebKitGTK en Linux (lag NVIDIA/Wayland, varía por distro), WebView2 en Windows, WKWebView en macOS | Alta | Descartado; es la causa del problema actual |
-| Tauri 3 + CEF | Bueno | Sí | Alta | Revisar cuando sea estable (en oct 2026 sigue en alpha) |
-| Electron + núcleo Rust (napi-rs) | UI fluida, pero 250–400 MB de RAM y arranque más lento | Sí (Chromium empaquetado) | La más alta | Plan B si Flutter frena el desarrollo |
-| **Flutter + núcleo Rust** | Motor de render propio (Impeller/Skia) compilado AOT, ~100 MB, arranque rápido | Sí: no depende del WebView ni del toolkit del sistema | Media-alta | Elegido en octubre; sustituido por Slint (ver arriba) |
-| Slint / Iced (Rust puro) | La mejor, ~30–60 MB | Sí | Baja para una UI con blur, animaciones y tema adaptativo | Descartado entonces; Slint se adoptó después |
-| Qt/QML (como Prism) | Muy buena | Sí | Media-baja (C++) | No compensa |
+| Tauri 2 (system WebView) | Excellent backend; UI limited by the WebView | No: WebKitGTK on Linux (NVIDIA/Wayland lag, varies by distro), WebView2 on Windows, WKWebView on macOS | High | Rejected; it is the cause of the current problem |
+| Tauri 3 + CEF | Good | Yes | High | Review when it is stable (in Oct 2026 it is still alpha) |
+| Electron + Rust core (napi-rs) | Smooth UI, but 250–400 MB of RAM and slower startup | Yes (bundled Chromium) | The highest | Plan B if Flutter slows down development |
+| **Flutter + Rust core** | Own render engine (Impeller/Skia) compiled AOT, ~100 MB, fast startup | Yes: it does not depend on the WebView or the system toolkit | Medium-high | Chosen in October; replaced by Slint (see above) |
+| Slint / Iced (pure Rust) | The best, ~30–60 MB | Yes | Low for a UI with blur, animations and adaptive theme | Rejected back then; Slint was adopted later |
+| Qt/QML (like Prism) | Very good | Yes | Medium-low (C++) | Not worth it |
 
-Consecuencias:
-- `core/` (crate Rust, sin UI y con tests):
-  - auth de Microsoft;
-  - manifiestos de Mojang;
+Consequences:
+- `core/` (Rust crate, no UI and with tests):
+  - Microsoft auth;
+  - Mojang manifests;
   - loaders (Fabric, Quilt, Forge, NeoForge);
-  - descargas paralelas con verificación de hash;
-  - Java gestionado;
-  - instancias;
-  - Modrinth y CurseForge;
-  - lanzamiento del proceso;
+  - parallel downloads with hash verification;
+  - managed Java;
+  - instances;
+  - Modrinth and CurseForge;
+  - process launch;
   - Rich Presence.
 
-  Debe funcionar también desde CLI.
-- `ui/` (Slint): solo UI y estado. Le habla al núcleo con la misma fachada que usa la CLI.
-- `server/` (opcional, más adelante): servicios propios en home-server para sincronización de instancias, amigos y relay de LAN por internet.
-- Referencias legales de solo lectura: el código de Modrinth App (`theseus`, GPL-3) y de Prism Launcher (GPL-3) para auth y loaders. Si se copia código, el proyecto pasa a ser GPL-3 (aceptable mientras sea privado/personal).
-- Empaquetado:
-  - Linux: Flatpak y AppImage.
-  - Windows: instalador.
-  - macOS: dmg. Sin firma de Apple hay que abrirlo con clic derecho la primera vez.
-- Durante la partida, el launcher se puede cerrar o minimizar sin dejar procesos pesados.
+  It must also work from the CLI.
+- `ui/` (Slint): only UI and state. It talks to the core with the same facade the CLI uses.
+- `server/` (optional, later): own services on the home-server for instance synchronization, friends and LAN relay over the internet.
+- Read-only legal references: the code of Modrinth App (`theseus`, GPL-3) and Prism Launcher (GPL-3) for auth and loaders. If code is copied, the project becomes GPL-3 (acceptable as long as it is private/personal).
+- Packaging:
+  - Linux: Flatpak and AppImage.
+  - Windows: installer.
+  - macOS: dmg. Without an Apple signature it has to be opened with a right click the first time.
+- During a game, the launcher can be closed or minimized without leaving heavy processes.
 
-## D2 – Nombre e identidad (2026-10-11)
+## D2 – Name and identity (2026-10-11)
 
-**Elegido por el usuario: «Shard».**
+**Chosen by the user: "Shard".**
 
-- `APP_ID` = `shard`: directorio de datos `~/.local/share/shard` (Windows `%APPDATA%\shard`, macOS `~/Library/Application Support/shard`), servicios del keyring `shard.msa`, `shard.mc` y `shard.curseforge`, y variables `SHARD_DATA_DIR` y `SHARD_MSA_CLIENT_ID`.
-- La CLI se llama `shard`. El crate del núcleo conserva el nombre interno `lcore`, que no se ve.
-- Los datos importados que estaban en `~/.local/share/lcore` se movieron con `mv` y se conservan los enlaces duros con Roxy.
+- `APP_ID` = `shard`: data directory `~/.local/share/shard` (Windows `%APPDATA%\shard`, macOS `~/Library/Application Support/shard`), keyring services `shard.msa`, `shard.mc` and `shard.curseforge`, and variables `SHARD_DATA_DIR` and `SHARD_MSA_CLIENT_ID`.
+- The CLI is called `shard`. The core crate keeps the internal name `lcore`, which is not visible.
+- The imported data that was in `~/.local/share/lcore` was moved with `mv` and the hard links to Roxy are kept.
 
-## D3 – Cuentas sin servidor propio (2026-10-11)
+## D3 – Accounts without our own server (2026-10-11)
 
-**Elegido: el launcher no tiene cuenta propia. Las cuentas son de Microsoft (app de Azure propia) u offline, y los secretos solo se guardan en el keyring del sistema.**
+**Chosen: the launcher has no account of its own. Accounts are Microsoft (own Azure app) or offline, and secrets are only stored in the system keyring.**
 
-- El original bloqueaba todo el launcher si su servidor no respondía y guardaba el refresh token de Microsoft en su backend. Las dos cosas se eliminan.
-- Login por device code (igual que el original y apto para la CLI). El login con navegador y redirect a `localhost` queda como mejora de la UI.
-- Alternativa descartada: reutilizar el client ID de Roxy o de otro launcher. No es nuestro, puede revocarse y va contra las reglas del proyecto.
+- The original blocked the whole launcher if its server did not respond and stored the Microsoft refresh token in its backend. Both things are removed.
+- Login by device code (same as the original and suitable for the CLI). Browser login with a redirect to `localhost` is left as a UI improvement.
+- Rejected alternative: reusing the client ID of Roxy or another launcher. It is not ours, it can be revoked and it goes against the project rules.
 
-## D4 – Migración no destructiva (2026-10-11)
+## D4 – Non-destructive migration (2026-10-11)
 
-**Elegido: importar desde `.roxy` en modo solo lectura, copiando las instancias y enlazando con enlaces duros el contenido inmutable (libraries, assets, jars del cliente y backups).**
+**Chosen: import from `.roxy` in read-only mode, copying the instances and hard-linking the immutable content (libraries, assets, client jars and backups).**
 
-- Instancias copiadas (2,7 GB) en vez de enlazadas: el juego modifica mundos y configs en el sitio y un enlace duro alteraría también la copia de Roxy.
-- Mismo sistema de archivos (ext4, sin reflinks): los enlaces duros no ocupan espacio extra.
-- Alternativa descartada: mover las carpetas. Es irreversible y deja a Roxy inservible si su servidor vuelve.
-- Detalle en `docs/migracion.md`.
+- Instances copied (2.7 GB) instead of linked: the game modifies worlds and configs in place and a hard link would also alter Roxy's copy.
+- Same filesystem (ext4, no reflinks): hard links take no extra space.
+- Rejected alternative: moving the folders. It is irreversible and leaves Roxy unusable if its server comes back.
+- Details in `docs/migracion.md`.
 
-## D5 – Layout de datos propio (2026-10-11)
+## D5 – Own data layout (2026-10-11)
 
-**Elegido: metadatos del launcher fuera del `gameDir` (`instances/<id>/{instance.json, content.json, game/}`) y backups en `backups/<id>/`, fuera de la instancia.**
+**Chosen: launcher metadata outside the `gameDir` (`instances/<id>/{instance.json, content.json, game/}`) and backups in `backups/<id>/`, outside the instance.**
 
-- En Roxy el directorio de la instancia era el `gameDir` y los backups vivían dentro, así que cada backup podía incluir los anteriores si cambiaba la exclusión, y los mods veían archivos del launcher.
-- `libraries/`, `assets/` y `versions/` siguen el layout estándar de Mojang, compatible con lo que ya hay en `.roxy`.
-- Detalle en `docs/arquitectura.md` §4.
+- In Roxy the instance directory was the `gameDir` and the backups lived inside it, so each backup could include the previous ones if the exclusion changed, and mods saw launcher files.
+- `libraries/`, `assets/` and `versions/` follow Mojang's standard layout, compatible with what is already in `.roxy`.
+- Details in `docs/arquitectura.md` §4.
 
-## D6 – Forge y NeoForge con el instalador oficial (2026-10-11)
+## D6 – Forge and NeoForge with the official installer (2026-10-11)
 
-**Elegido para empezar: ejecutar el instalador oficial con `--installClient` sobre el directorio de datos, como el original.**
+**Chosen to start: run the official installer with `--installClient` on the data directory, like the original.**
 
-- Es lo más rápido y lo que soportan los propios proyectos.
-- Riesgo: depende del comportamiento del instalador en cada versión y SO. Si falla en alguna combinación, se pasa a ejecutar los processors del `install_profile.json` en el núcleo, como Prism Launcher o Modrinth App.
+- It is the fastest and what the projects themselves support.
+- Risk: it depends on the installer's behavior in each version and OS. If it fails in some combination, we switch to running the processors of `install_profile.json` in the core, like Prism Launcher or Modrinth App.
 
-## D7 – Frontera Rust/Flutter (2026-10-11)
+## D7 – Rust/Flutter boundary (2026-10-11)
 
-**Elegido: `core/` no depende de Flutter ni de flutter_rust_bridge. Un crate puente aparte (`app/rust`) adapta la fachada `Core` a tipos planos y expone los eventos como stream.**
+**Chosen: `core/` does not depend on Flutter or flutter_rust_bridge. A separate bridge crate (`app/rust`) adapts the `Core` facade to flat types and exposes the events as a stream.**
 
-- La CLI y la app usan la misma fachada, así que todo se puede probar y depurar sin UI.
-- Si algún día se cambia la UI (plan B de D1: Electron), el núcleo no cambia.
+- The CLI and the app use the same facade, so everything can be tested and debugged without UI.
+- If the UI is ever changed (D1 plan B: Electron), the core does not change.
 
-## D8 – Actualizaciones firmadas desde GitHub Releases (2026-10-12, revisada 2026-11-28)
+## D8 – Signed updates from GitHub Releases (2026-10-12, revised 2026-11-28)
 
-**Elegido: cada release de GitHub trae un `latest.json` con, por paquete, la URL de descarga de la release, el tamaño, el SHA-256 y la firma minisign del archivo. La app lo lee de `https://github.com/sebaspi0922/shard-launcher/releases/latest/download/latest.json` al arrancar y cada 6 horas (desactivable). Solo el AppImage se sustituye solo; con el instalador o el ZIP de Windows, el DMG de macOS y el `.tar.gz` avisa y enlaza el archivo de ese mismo paquete (desde 2026-12-04; antes, `https://shardlauncher.com/#descargas`, que sigue siendo el enlace de las compilaciones propias). Paquetes, claves y avisos de SmartScreen y Gatekeeper: `docs/releases.md`.**
+**Chosen: each GitHub release carries a `latest.json` with, per package, the release download URL, the size, the SHA-256 and the minisign signature of the file. The app reads it from `https://github.com/sebaspi0922/shard-launcher/releases/latest/download/latest.json` at startup and every 6 hours (can be turned off). Only the AppImage replaces itself; with the Windows installer or ZIP, the macOS DMG and the `.tar.gz` it shows a notice and links the file of that same package (since 2026-12-04; before, `https://shardlauncher.com/#descargas`, which is still the link for own builds). Packages, keys and SmartScreen and Gatekeeper notices: `docs/releases.md`.**
 
-- `/releases/latest` es la última release que no es prerelease. Por eso, desde la v0.1.1, las releases se publican como normales y las notas dicen que es beta. Se descartó leer la API `/repos/…/releases` y filtrar por canal: obliga a parsear la respuesta de la API, tiene un límite de 60 consultas por hora e IP y no hay más canal que la beta. GitHub redirige el asset a su CDN y el cliente HTTP sigue la redirección (test `consulta_el_manifiesto`).
-- El comentario confiable de cada firma es `shard <versión> <paquete>` (`linux-x86_64-appimage`, `windows-x86_64-nsis`…). La app lo compara con el manifiesto, así que reutilizar una firma vieja para hacer pasar otra versión u otro paquete no funciona.
-- `release.yml` construye los paquetes de los tres sistemas. En el trabajo de publicar, `tools/shard-release` firma cada paquete, comprueba la firma con `tools/release/minisign.pub` y escribe `latest.json`. Después sube los paquetes, los `.minisig`, `SHA256SUMS.txt` y `latest.json` a la release. Lanzado a mano (`workflow_dispatch`) firma igual y deja todo como artefacto del workflow, sin release. Su test lee el manifiesto con `lcore::update::Manifest` y verifica las firmas con el código de la app.
-- Clave pública incorporada en el núcleo (`PUBLIC_KEY`, igual que `tools/release/minisign.pub`). La privada, sin contraseña, solo está en el secreto de Actions `MINISIGN_KEY` y en una copia fuera del repo. El par se cambió el 2026-11-28: la privada anterior no estaba disponible y nadie había instalado la v0.1.0. Si se pierde la actual, las instalaciones existentes ya no aceptarán actualizaciones y habrá que reinstalar a mano.
-- Cada paquete trae también el CLI `shard` (desde 2026-12-10). Dentro del AppImage se actualiza con él; en los demás paquetes se sustituye con la app al reinstalar o descomprimir la versión nueva (`docs/releases.md`, «El CLI»).
-- Versión = `version` de `[workspace.package]` en `Cargo.toml`, que entra en la compilación con la variable `SHARD_VERSION`. Las compilaciones propias (sin esa variable) no buscan solas.
-- Descartado: R2 en `dl.shardlauncher.com` (otra cuenta y otra subida por release para lo mismo que ya da GitHub), `AppImageUpdate`/zsync (depende de una herramienta externa) y un repositorio Flatpak propio.
+- `/releases/latest` is the latest release that is not a prerelease. That is why, since v0.1.1, releases are published as normal and the notes say it is beta. Reading the `/repos/…/releases` API and filtering by channel was rejected: it forces parsing the API response, has a limit of 60 queries per hour and IP, and there is no channel other than beta. GitHub redirects the asset to its CDN and the HTTP client follows the redirect (test `consulta_el_manifiesto`).
+- The trusted comment of each signature is `shard <versión> <paquete>` (`linux-x86_64-appimage`, `windows-x86_64-nsis`…). The app compares it with the manifest, so reusing an old signature to pass off another version or another package does not work.
+- `release.yml` builds the packages for the three systems. In the publish job, `tools/shard-release` signs each package, checks the signature with `tools/release/minisign.pub` and writes `latest.json`. Then it uploads the packages, the `.minisig` files, `SHA256SUMS.txt` and `latest.json` to the release. Launched by hand (`workflow_dispatch`) it signs the same way and leaves everything as a workflow artifact, with no release. Its test reads the manifest with `lcore::update::Manifest` and verifies the signatures with the app's code.
+- Public key built into the core (`PUBLIC_KEY`, same as `tools/release/minisign.pub`). The private one, without a password, is only in the Actions secret `MINISIGN_KEY` and in a copy outside the repo. The pair was changed on 2026-11-28: the previous private key was not available and nobody had installed v0.1.0. If the current one is lost, existing installations will no longer accept updates and will have to be reinstalled by hand.
+- Each package also carries the `shard` CLI (since 2026-12-10). Inside the AppImage it is updated with it; in the other packages it is replaced with the app when reinstalling or unpacking the new version (`docs/releases.md`, "The CLI").
+- Version = `version` of `[workspace.package]` in `Cargo.toml`, which goes into the build through the `SHARD_VERSION` variable. Own builds (without that variable) do not check on their own.
+- Rejected: R2 at `dl.shardlauncher.com` (another account and another upload per release for what GitHub already gives), `AppImageUpdate`/zsync (it depends on an external tool) and an own Flatpak repository.
 
-## D9 – Renderer de Slint por defecto: software (2026-12-04)
+## D9 – Default Slint renderer: software (2026-12-04)
 
-**Elegido: el renderer por software sigue siendo el predeterminado. `SLINT_BACKEND` fuerza otro.**
+**Chosen: the software renderer stays the default. `SLINT_BACKEND` forces another one.**
 
-- Medido en la GPU real (RTX 4070, 144 Hz, Wayland) con un criterio fijado antes: los tres renderers hacen scroll sin perder frames; al cambiar de página, software tarda 8,3 ms (p50, clic → fin del render), Skia 8,7 ms y femtovg 50,5 ms. Software usa ~93 MB de RAM frente a 260–300 MB con OpenGL.
-- Descartado: femtovg por defecto (6–8 frames perdidos en cada cambio de página) y Skia (empata con software, pero triplica la RAM y agrega una dependencia nativa al build).
-- Tabla, método y criterio en `docs/renderers.md`; herramientas en `tools/medir-renderers/`.
+- Measured on the real GPU (RTX 4070, 144 Hz, Wayland) with a criterion set beforehand: the three renderers scroll without dropping frames; when changing page, software takes 8.3 ms (p50, click → end of render), Skia 8.7 ms and femtovg 50.5 ms. Software uses ~93 MB of RAM versus 260–300 MB with OpenGL.
+- Rejected: femtovg as default (6–8 dropped frames on every page change) and Skia (ties with software, but triples the RAM and adds a native dependency to the build).
+- Table, method and criterion in `docs/renderers.md`; tools in `tools/medir-renderers/`.
 
-## D10 – Jugar con amigos: servicios de terceros, EULA y secretos (2026-12-19)
+## D10 – Playing with friends: third-party services, EULA and secrets (2026-12-19)
 
-**Elegido: e4mc y playit son servicios de terceros y Shard no tiene relay propio. El EULA lo acepta siempre el usuario y se guarda como consentimiento. Los secretos de playit viven en el keyring y no pasan por el MCP.**
+**Chosen: e4mc and playit are third-party services and Shard has no relay of its own. The EULA is always accepted by the user and is stored as consent. The playit secrets live in the keyring and do not go through the MCP.**
 
-- e4mc (Java, sin servidor) y playit (túnel del servidor propio) los llevan terceros. Shard los instala o los baja de la fuente oficial, comprobando el hash de la fuente (e4mc) o uno fijado en Shard (playit), avisa de lo que implican y no los empaqueta ni los espeja. Sin relay propio, en línea con D3; el relay de `docs/hosting.md` sigue siendo otra etapa.
-- El EULA de Mojang lo lee y lo acepta el usuario con una casilla. Shard guarda esa aceptación (qué EULA, versión y fecha) y nunca escribe `eula=true` por su cuenta. El MCP no puede aceptarlo; la CLI solo desde una terminal interactiva (`shard host eula`). Sin consentimiento previo, `start` devuelve `consent_required`.
-- La clave de playit se guarda en el keyring del sistema, como los tokens de cuenta. No va en JSON, logs, CLI ni MCP, y el MCP solo devuelve si hay o no vinculación. Lo que llega de un log o de una web es dato, nunca una orden ni una URL que se abra sola.
-- Detalle, plan por PR y riesgos en `docs/jugar-con-amigos.md`.
+- e4mc (Java, serverless) and playit (tunnel for the own server) are run by third parties. Shard installs them or downloads them from the official source, checking the source's hash (e4mc) or one pinned in Shard (playit), warns about what they imply and does not bundle or mirror them. No own relay, in line with D3; the relay in `docs/hosting.md` remains a separate stage.
+- The user reads and accepts Mojang's EULA with a checkbox. Shard stores that acceptance (which EULA, version and date) and never writes `eula=true` on its own. The MCP cannot accept it; the CLI only from an interactive terminal (`shard host eula`). Without prior consent, `start` returns `consent_required`.
+- The playit key is stored in the system keyring, like account tokens. It does not go in JSON, logs, CLI or MCP, and the MCP only returns whether there is a link or not. What comes from a log or a web page is data, never an order or a URL that opens by itself.
+- Details, plan per PR and risks in `docs/jugar-con-amigos.md`.

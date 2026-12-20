@@ -1,7 +1,7 @@
-// Pestaña Contenido del detalle de instancia (content_tab.dart): mods,
-// paquetes de recursos y shaders con filtro por tipo y texto, avisos de
-// actualizaciones y de archivos desconocidos, y por fila activar/desactivar,
-// actualizar y quitar. Rust (`inst_content.rs`) rellena `InstContentState`.
+// Contenido tab of the instance detail (content_tab.dart): mods,
+// resource packs and shaders with a filter by type and text, notices of
+// updates and of unknown files, and per row enable/disable,
+// update and remove. Rust (`inst_content.rs`) fills in `InstContentState`.
 
 import { GroupItem } from "../../components/group.slint";
 import { Palette, Theme, Type } from "../../theme.slint";
@@ -17,24 +17,24 @@ import { TextField } from "../../components/inputs.slint";
 import { Switch } from "../../components/controls.slint";
 import { LoadState } from "../instances.slint";
 
-// Una fila de la lista (`_ContentRow`).
+// A row of the list (`_ContentRow`).
 export struct ContentRow {
     // `tipo/archivo` (contentKey).
     key: string,
     kind: string,
-    // Nombre del proyecto o, sin él, el archivo.
+    // Project name or, without it, the file.
     name: string,
-    // «archivo  ·  versión  ·  tamaño».
+    // "file  ·  version  ·  size".
     details: string,
     // `modrinth`, `curseforge`, `horizon` o `unknown`.
     source: string,
     enabled: bool,
-    // Icono del proyecto ya descargado (si no, el de su tipo).
+    // Icon of the project already downloaded (otherwise, the one for its type).
     has-icon: bool,
     icon: image,
-    // Versión nueva ("" = al día).
+    // New version ("" = up to date).
     update: string,
-    // Actualizándose (esta fila o «Actualizar todo»).
+    // Updating (this row or "Actualizar todo").
     updating: bool,
 }
 
@@ -42,11 +42,11 @@ export global InstContentState {
     in property <LoadState> load: LoadState.loading;
     in property <string> error;
     in property <string> error-detail;
-    // Filtro por tipo: 0 Todo, 1 Mods, 2 Paquetes de recursos, 3 Shaders.
+    // Filter by type: 0 All, 1 Mods, 2 Resource packs, 3 Shaders.
     in property <int> filter;
-    // Cuántos hay de cada filtro (mismo orden).
+    // How many there are for each filter (same order).
     in property <[int]> counts: [0, 0, 0, 0];
-    // Hay contenido (sin datapacks), aunque el filtro no deje ver nada.
+    // There is content (without datapacks), even if the filter shows nothing.
     in property <bool> any;
     in property <[ContentRow]> rows;
     in property <bool> updates-loading;
@@ -54,9 +54,9 @@ export global InstContentState {
     in property <int> unknown-count;
     in property <bool> updating-all;
     in property <bool> identifying;
-    // Instancia Horizon: «Añadir archivo» y un solo shader activo.
+    // Horizon instance: "Añadir archivo" and a single active shader.
     in property <bool> horizon;
-    // Confirmación de «Quitar» (key "" = cerrada).
+    // Confirmation of "Quitar" (key "" = closed).
     in-out property <string> remove-key;
     in-out property <string> remove-name;
     callback select-filter(int);
@@ -89,12 +89,12 @@ export global InstContentState {
     }
 }
 
-// Píldora de PillTabs (media.dart) con contador.
+// PillTabs pill (media.dart) with a counter.
 component Pill inherits GroupItem {
     in property <string> text;
     in property <int> count;
-    // El ancho del texto de Slint sale redondeado hacia arriba; medio píxel
-    // menos por texto (como TabItem) deja las píldoras donde Flutter.
+    // Slint's text width comes out rounded up; half a pixel
+    // less per text (as in TabItem) leaves the pills where Flutter has them.
     width: row.preferred-width - 1px;
     height: row.preferred-height;
     border-radius: self.height / 2;
@@ -106,7 +106,7 @@ component Pill inherits GroupItem {
     accessible-label: text;
     accessible-item-selected: root.selected;
     accessible-action-default => { root.clicked(); }
-    // Relleno 14 × 8 más el borde (Container lo suma).
+    // Padding 14 × 8 plus the border (Container adds it).
     row := HorizontalLayout {
         padding-left: 15px;
         padding-right: 15px;
@@ -129,14 +129,14 @@ component Pill inherits GroupItem {
     TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
 }
 
-// IconButton estándar (iconButtonTheme): 40 visibles en 48 de toque, icono
-// en texto secundario. `busy` = ruedita y deshabilitado.
+// Standard IconButton (iconButtonTheme): 40 visible in 48 touch, icon
+// in secondary text. `busy` = spinner and disabled.
 export component IconBtn inherits Rectangle {
     in property <string> icon;
     in property <length> icon-size: 20px;
     in property <string> tooltip;
     in property <bool> busy;
-    // accessible-id del área visible (lo que mide Flutter con byTooltip).
+    // accessible-id of the visible area (what Flutter measures with byTooltip).
     in property <string> visible-id;
     callback clicked;
     width: 48px;
@@ -151,7 +151,7 @@ export component IconBtn inherits Rectangle {
         height: 40px;
         border-radius: Theme.radius-control;
         background: ta.has-hover && !root.busy ? Palette.text-secondary.with-alpha(0.08) : transparent;
-        // Solo para medirlo (las cajas del arnés); el botón es el de fuera.
+        // Only to measure it (the harness boxes); the button is the outer one.
         accessible-role: image;
         accessible-id: root.visible-id;
         if root.busy: Spinner { size: 16px; stroke: 2px; }
@@ -164,14 +164,14 @@ export component IconBtn inherits Rectangle {
     }
 }
 
-// Aviso de color con una acción a la derecha (_Banner).
+// Colored notice with an action on the right (_Banner).
 component Banner inherits Rectangle {
     in property <string> icon;
     in property <color> tint;
     in property <string> text;
     in property <string> action;
     in property <bool> busy;
-    // accessible-id de la acción.
+    // accessible-id of the action.
     in property <string> action-id;
     callback act;
     height: lay.preferred-height;
@@ -182,7 +182,7 @@ component Banner inherits Rectangle {
     accessible-role: groupbox;
     accessible-label: text;
     lay := HorizontalLayout {
-        // Relleno 16/8/8/8 más el borde.
+        // Padding 16/8/8/8 plus the border.
         padding-left: 17px;
         padding-right: 9px;
         padding-top: 9px;
@@ -209,8 +209,8 @@ component Banner inherits Rectangle {
     }
 }
 
-// Botón «↑ versión» de una fila (OutlinedButton.icon de acento, 32 visibles
-// en 48 de toque, relleno 12).
+// "↑ versión" button of a row (accent OutlinedButton.icon, 32 visible
+// in 48 touch, padding 12).
 component UpdateButton inherits Rectangle {
     in property <string> version;
     in property <bool> busy;
@@ -251,8 +251,8 @@ component UpdateButton inherits Rectangle {
     }
 }
 
-// Icono de la fila: el del proyecto o, sin él, el de su tipo (ProjectIcon
-// con `fallback`).
+// Row icon: the project's or, without it, its type's (ProjectIcon
+// with `fallback`).
 component RowIcon inherits Rectangle {
     in property <ContentRow> item;
     property <color> kc: InstContentState.kind-color(item.kind);
@@ -316,8 +316,8 @@ component RowView inherits ListCell {
                 }
                 Rectangle { horizontal-stretch: 1; }
             }
-            // SizedBox(height: 2) de Flutter (la línea base de bodySmall la
-            // corrige `TextStyle.nudge`).
+            // Flutter's SizedBox(height: 2) (the baseline of bodySmall is
+            // corrected by `TextStyle.nudge`).
             Rectangle { height: 2px; }
             Txt { text: root.item.details; style: Type.body-small; color: Palette.text-muted; }
         }
@@ -375,10 +375,10 @@ export component ContentTab inherits Rectangle {
                     clicked => { InstContentState.select-filter(i); }
                 }
             }
-            // Hueco mínimo de 8 entre las píldoras y el filtro.
+            // Minimum gap of 8 between the pills and the filter.
             Rectangle { horizontal-stretch: 1; min-width: 8px; }
             TextField {
-                // 230; cede (hasta 120) si la fila no cabe en la ventana.
+                // 230; it yields (down to 120) if the row does not fit in the window.
                 horizontal-stretch: 0;
                 min-width: 120px;
                 preferred-width: 230px;
@@ -398,7 +398,7 @@ export component ContentTab inherits Rectangle {
             }
             if InstContentState.horizon: Rectangle { width: 8px; }
             if InstContentState.horizon: TextButton {
-                // Alto del botón de al lado, centrado como él.
+                // Height of the button next to it, centered like it.
                 height: 44px;
                 horizontal-stretch: 0;
                 text: @tr("contentAddFile");
@@ -416,7 +416,7 @@ export component ContentTab inherits Rectangle {
         if InstContentState.updates-count > 0 || InstContentState.unknown-count > 0: VerticalLayout {
             padding-top: 12px;
             banners := HorizontalLayout {
-                // Expanded: mitad y mitad (o todo el ancho si hay uno).
+                // Expanded: half and half (or the full width if there is only one).
                 property <length> each: InstContentState.updates-count > 0 && InstContentState.unknown-count > 0 ? (self.width - 12px) / 2 : self.width;
                 spacing: 12px;
                 if InstContentState.updates-count > 0: Banner {
@@ -484,9 +484,9 @@ export component ContentTab inherits Rectangle {
                 accessible-id: "content-no-matches";
             }
             if InstContentState.any && InstContentState.rows.length > 0: Rectangle {
-                // Lista ajustada a su contenido (shrinkWrap) y arriba, como
-                // mucho el alto disponible: 1 de borde, 4 de relleno, filas de
-                // 68 con separadores de 1.
+                // List fitted to its content (shrinkWrap) and at the top, at
+                // most the available height: 1 border, 4 padding, rows of
+                // 68 with 1 separators.
                 property <length> list-height: 2px + 8px + InstContentState.rows.length * 69px - 1px;
                 y: 0;
                 height: min(body.height, self.list-height);
@@ -524,8 +524,8 @@ export component ContentTab inherits Rectangle {
     }
 }
 
-// Confirmación de «Quitar» (confirm() de common.dart), por encima de toda la
-// ventana; Escape la cierra.
+// Confirmation of "Quitar" (confirm() from common.dart), above the whole
+// window; Escape closes it.
 export component ContentTabLayer inherits Rectangle {
     if InstContentState.remove-key != "": ConfirmDialog {
         title: @tr("contentRemoveTitle", InstContentState.remove-name);

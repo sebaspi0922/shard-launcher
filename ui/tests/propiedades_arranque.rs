@@ -1,28 +1,26 @@
-//! Decisiones de arranque que vivían en `main.rs` o detrás de un `cfg`, ahora
-//! funciones puras que se prueban sin ventana:
+//! Startup decisions that lived in `main.rs` or behind a `cfg`, now pure functions tested
+//! without a window:
 //!
-//! - `start_hidden` (B018): se arranca oculta solo con `--background`, sin
-//!   asistente pendiente y con bandeja; una ventana oculta siempre tiene
-//!   bandeja, y la bandeja solo se consulta cuando hace falta;
-//! - `registry_exe` (B014): el valor del registro de Windows (`ruta args`) se
-//!   parte, con las reglas de `CommandLineToArgvW`, en [ruta, `--background`],
-//!   sea cual sea la ruta (unidad o UNC, espacios, paréntesis, `&`, unicode).
-//!   En Windows se comprueba además con `autostart_for`, el que usa el
-//!   autoarranque de verdad, y lo que guarda `auto-launch`;
-//! - `APP_ID` (B078): es el `CFBundleIdentifier` de macOS y `main.rs` lo usa
-//!   en vez de su propia copia. Que sea también el nombre del `.desktop` del
-//!   AppImage y el `Icon=` del autoarranque de Linux lo prueba
-//!   `identidad_ventana.rs` (#199), no este archivo;
-//! - `Failure::without_core` (B106): sin núcleo se ve el error real de
-//!   `Core::open`, no el genérico.
+//! - `start_hidden` (B018): it starts hidden only with `--background`, with no pending
+//!   wizard and with a tray; a hidden window always has a tray, and the tray is only
+//!   queried when needed;
+//! - `registry_exe` (B014): the Windows registry value (`ruta args`) is split, with the
+//!   rules of `CommandLineToArgvW`, into [ruta, `--background`], whatever the path (drive
+//!   or UNC, spaces, parentheses, `&`, unicode). On Windows it is also checked with
+//!   `autostart_for`, the one real autostart uses, and what `auto-launch` stores;
+//! - `APP_ID` (B078): it is macOS's `CFBundleIdentifier` and `main.rs` uses it instead of
+//!   its own copy. That it is also the name of the AppImage's `.desktop` and the `Icon=`
+//!   of Linux's autostart is tested by `identidad_ventana.rs` (#199), not this file;
+//! - `Failure::without_core` (B106): without a core, the real error from `Core::open` is
+//!   seen, not the generic one.
 //!
-//! Límites: del `Info.plist` se lee el texto de `tools/release/macos.sh`, no
-//! el paquete ya construido. De `main.rs` solo se lee el texto (el cableado no
-//! se puede llamar desde un test): que ocultar la ventana pase por
-//! `start_hidden`, que `app_id` se enganche a la ventana y use `APP_ID`, y que
-//! las dos ramas sin núcleo pasen el error de `Core::open`. Las pruebas de `start_hidden` y `without_core` prueban la
-//! función, no su uso: ese uso es lo que mira el texto de `main.rs`. El valor
-//! que `auto-launch` escribe en el registro de verdad no se comprueba.
+//! Limits: the text of `tools/release/macos.sh` is read from the `Info.plist`, not the
+//! package already built. Only the text of `main.rs` is read (the wiring cannot be called
+//! from a test): that hiding the window goes through `start_hidden`, that `app_id` is
+//! hooked to the window and uses `APP_ID`, and that the two branches without a core pass
+//! the error from `Core::open`. The tests of `start_hidden` and `without_core` test the
+//! function, not its use: that use is what the text of `main.rs` checks. The value that
+//! `auto-launch` really writes to the registry is not checked.
 
 use proptest::prelude::*;
 #[cfg(windows)]
@@ -54,7 +52,7 @@ fn arranque_oculto_es_la_conjuncion_en_las_8_combinaciones() {
             background && !first_run && tray,
             "background={background} primer_arranque={first_run} bandeja={tray}"
         );
-        // Invariante: si arranca oculta, hay bandeja.
+        // Invariant: if it starts hidden, there is a tray.
         assert!(
             !oculta || tray,
             "oculta sin bandeja (background={background} primer_arranque={first_run})"
@@ -62,10 +60,9 @@ fn arranque_oculto_es_la_conjuncion_en_las_8_combinaciones() {
     }
 }
 
-/// La función se prueba arriba; aquí, que `main` oculta la ventana por ella
-/// y no por su propia condición: la condición del `if` es exactamente la
-/// llamada (sin `args.background ||`, sin `!`, sin otra cosa alrededor), se
-/// escriba la ruta como se escriba.
+/// The function is tested above; here, that `main` hides the window through it and not
+/// through its own condition: the `if` condition is exactly the call (without `args.background
+/// ||`, without `!`, without anything else around it), however the path is written.
 #[test]
 fn main_oculta_la_ventana_con_start_hidden() {
     let main = main_rs();
@@ -79,10 +76,10 @@ fn main_oculta_la_ventana_con_start_hidden() {
     let hasta = antes[si..]
         .find('{')
         .expect("el `if` de `to_background` no abre bloque");
-    // Sin espacios ni saltos y sin la coma final que pone rustfmt al partir
-    // la llamada en líneas.
-    // Tampoco importa cómo se escriba la ruta (`shard_ui::window::start_hidden`,
-    // `window::start_hidden` o un `use`): se quita antes de comparar.
+    // Without spaces or line breaks and without the trailing comma rustfmt adds when splitting
+    // the call into lines.
+    // It does not matter how the path is written either (`shard_ui::window::start_hidden`,
+    // `window::start_hidden` or a `use`): it is stripped before comparing.
     let condicion: String = antes[si + 3..si + hasta]
         .split_whitespace()
         .collect::<String>()
@@ -115,11 +112,10 @@ fn la_bandeja_solo_se_consulta_si_hace_falta() {
 
 // ---------------------------------------------------------------- B014
 
-/// `CommandLineToArgvW` (y `CreateProcess` para el valor de `Run`): el primer
-/// argumento va entre comillas hasta la siguiente comilla, o hasta el primer
-/// espacio o tabulador, sin escapes; el resto, con las reglas de las
-/// barras invertidas ante comillas (2n barras + comilla = n barras y la
-/// comilla abre o cierra; 2n+1 = n barras y una comilla literal).
+/// `CommandLineToArgvW` (and `CreateProcess` for the `Run` value): the first argument is
+/// quoted up to the next quote, or up to the first space or tab, with no escapes; the rest,
+/// with the rules for backslashes before quotes (2n backslashes + quote = n backslashes and
+/// the quote opens or closes; 2n+1 = n backslashes and a literal quote).
 fn partir(linea: &str) -> Vec<String> {
     let c: Vec<char> = linea.chars().collect();
     let es_blanco = |ch: char| ch == ' ' || ch == '\t';
@@ -197,9 +193,9 @@ fn el_partidor_sigue_las_reglas_documentadas() {
     assert_eq!(partir(r#"p "a b c\\" d"#), ["p", r"a b c\", "d"]);
 }
 
-/// Un carácter válido en un nombre de archivo de Windows: letras, cifras,
-/// espacios y signos que el shell trata aparte (`&`, paréntesis…), más
-/// cualquier carácter unicode que no sea de control ni uno de `<>:"/\|?*`.
+/// A valid character in a Windows file name: letters, digits, spaces and signs the shell
+/// treats specially (`&`, parentheses…), plus any unicode character that is neither a
+/// control character nor one of `<>:"/\|?*`.
 fn caracter() -> impl Strategy<Value = char> {
     prop_oneof![
         4 => prop::sample::select(vec![' ', ' ', '(', ')', '&', '^', '%', '!', '\'', ',', ';', '=', '[', ']', '{', '}', '+', '~', '@', '$', '#', '.', '-', '_']),
@@ -208,8 +204,8 @@ fn caracter() -> impl Strategy<Value = char> {
     ]
 }
 
-/// El valor de `Run` que escribe `auto-launch`: `ruta args` unidos con un
-/// espacio, con la ruta como la deja `registry_exe`.
+/// The `Run` value that `auto-launch` writes: `ruta args` joined with a space, with the
+/// path as `registry_exe` leaves it.
 fn valor_de_run(exe: &str, args: &[&str]) -> String {
     format!("{} {}", registry_exe(exe), args.join(" "))
 }
@@ -238,15 +234,15 @@ fn ruta_windows() -> impl Strategy<Value = String> {
 proptest! {
     #![proptest_config(config(2048))]
 
-    /// El valor del registro se parte en [ruta, `--background`], con o sin
-    /// espacios en la ruta.
+    /// The registry value is split into [ruta, `--background`], with or without spaces in the
+    /// path.
     #[test]
     fn el_valor_del_registro_parte_en_ruta_y_argumento(ruta in ruta_windows()) {
         let valor = valor_de_run(&ruta, &["--background"]);
         prop_assert_eq!(partir(&valor), vec![ruta.clone(), "--background".to_owned()], "valor: {}", valor);
     }
 
-    /// Solo se entrecomilla lo que lo necesita: sin espacios, la ruta va tal cual.
+    /// Only what needs it is quoted: without spaces, the path goes as is.
     #[test]
     fn solo_se_entrecomilla_con_espacios(ruta in ruta_windows()) {
         let q = registry_exe(&ruta);
@@ -268,10 +264,9 @@ fn la_ruta_de_program_files_no_parte_en_dos() {
     assert_eq!(partir(&valor).len(), 2);
 }
 
-/// El autoarranque que usa la aplicación en Windows (`autostart_for`, el de
-/// `autostart()` salvo por la ruta del ejecutable), con lo que guarda
-/// `auto-launch` para escribir en `Run`: `ruta args`. Construirlo no escribe
-/// en el registro.
+/// The autostart the application uses on Windows (`autostart_for`, the one in
+/// `autostart()` except for the executable path), with what `auto-launch` stores to write
+/// to `Run`: `ruta args`. Building it does not write to the registry.
 #[cfg(windows)]
 #[test]
 fn el_autoarranque_de_windows_parte_en_ruta_y_argumento() {
@@ -315,13 +310,13 @@ fn el_id_de_la_ventana_es_el_identificador_del_paquete_de_macos() {
     );
 }
 
-/// `main.rs`, con finales de línea normalizados.
+/// `main.rs`, with line endings normalized.
 fn main_rs() -> String {
     include_str!("../src/main.rs").replace("\r\n", "\n")
 }
 
-/// Texto sin saltos ni sangrías repetidas, para buscar una llamada aunque
-/// rustfmt la parta en líneas.
+/// Text without line breaks or repeated indentation, to find a call even if rustfmt splits
+/// it into lines.
 fn compacto(texto: &str) -> String {
     texto.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -329,7 +324,7 @@ fn compacto(texto: &str) -> String {
 #[test]
 fn main_engancha_app_id_a_la_ventana_y_este_usa_la_constante() {
     let main = main_rs();
-    // Sin el gancho winit no pone el nombre: la ventana no se une al .desktop.
+    // Without the winit hook it does not set the name: the window does not join the .desktop.
     assert!(
         compacto(&main).contains(".with_winit_window_attributes_hook(app_id)"),
         "main.rs ya no engancha `app_id` como gancho de atributos de la ventana"
@@ -359,7 +354,7 @@ fn main_engancha_app_id_a_la_ventana_y_este_usa_la_constante() {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// Con el error real de `Core::open` se ve ese, tal cual, en cualquier idioma.
+    /// With the real error from `Core::open`, that one is seen as is, in any language.
     #[test]
     fn sin_nucleo_se_ve_el_error_real(msg in "\\PC{0,40}", en in any::<bool>()) {
         let lang = if en { "en" } else { "es" };
@@ -378,10 +373,10 @@ fn sin_error_real_sale_el_generico_de_entrada_y_salida() {
     }
 }
 
-/// (Que un `Core::open` fallido de verdad dé un error con su motivo ya lo prueba
-/// `propiedades_textos.rs`; aquí solo el cableado.)
-/// Las dos ramas de `main` sin núcleo (la página de Ajustes y Inicio) pasan el
-/// error que dejó `Core::open`; con `None` siempre saldría el genérico.
+/// (That a really failed `Core::open` gives an error with its reason is already tested by
+/// `propiedades_textos.rs`; here only the wiring.)
+/// The two branches of `main` without a core (the Ajustes page and Inicio) pass the error
+/// that `Core::open` left; with `None` the generic one would always appear.
 #[test]
 fn main_pasa_el_error_de_core_open_en_las_dos_ramas_sin_nucleo() {
     let main = main_rs();

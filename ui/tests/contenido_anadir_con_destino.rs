@@ -1,10 +1,8 @@
-//! «Añadir» de la pestaña Contenido de una instancia abre el buscador de
-//! Contenido para esa instancia y el tipo que se veía (con el aviso de
-//! destino); lo que se instala desde ahí va a esa instancia. El buscador
-//! abierto desde el raíl sigue sin destino.
+//! «Añadir» of an instance's Content tab opens the Content browser for that instance and
+//! the type that was being viewed (with the destination notice); what is installed from
+//! there goes to that instance. The browser opened from the rail still has no destination.
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: the Slint test backend starts once per process.
 
 mod comun;
 use comun::{by_id, by_label, click, settle};
@@ -28,7 +26,7 @@ struct App {
     rec: Recorder,
 }
 
-/// La pestaña Contenido de «Survival con amigos», con su lista cargada.
+/// The Content tab of «Survival con amigos», with its list loaded.
 fn app() -> App {
     let ui = MainWindow::new().unwrap();
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
@@ -53,7 +51,7 @@ fn app() -> App {
     }
 }
 
-/// Contesta la búsqueda en curso con los datos de ejemplo.
+/// Answers the search in progress with the sample data.
 fn answer(a: &App) {
     let s = a.content.search_state();
     a.content.page(
@@ -67,7 +65,7 @@ fn answer(a: &App) {
     settle();
 }
 
-/// Pulsa «Add» de la pestaña y entrega la orden como lo hace `CoreContent`.
+/// Presses «Add» of the tab and delivers the order as `CoreContent` does.
 fn anadir(a: &App) {
     click(&by_id(&a.ui, "content-add-play")[0]);
     let asked = a.rec.take();
@@ -89,7 +87,7 @@ fn el_destino() -> Option<Target> {
 }
 
 fn anadir_abre_el_buscador_para_la_instancia() {
-    // Con «Todo» se buscan mods.
+    // With «Todo», mods are searched.
     let a = app();
     anadir(&a);
     assert_eq!(a.ui.get_route(), Route::Content);
@@ -102,7 +100,7 @@ fn anadir_abre_el_buscador_para_la_instancia() {
     a.content.installed_loaded(ID, fixtures::sample_installed());
     answer(&a);
     assert_eq!(by_id(&a.ui, "target").len(), 1);
-    // Lo que se instala desde ahí va a esa instancia.
+    // What is installed from there goes to that instance.
     a.rec.take();
     click(&by_id(&a.ui, "card-play")[3]);
     assert_eq!(
@@ -111,7 +109,7 @@ fn anadir_abre_el_buscador_para_la_instancia() {
     );
     assert!(a.ui.global::<ContentState>().get_items().row_count() > 0);
 
-    // Con el filtro de resource packs, se buscan resource packs.
+    // With the resource packs filter, resource packs are searched.
     let a = app();
     click(&by_id(&a.ui, "filter")[2]);
     anadir(&a);
@@ -120,14 +118,14 @@ fn anadir_abre_el_buscador_para_la_instancia() {
     answer(&a);
     assert_eq!(by_id(&a.ui, "target").len(), 1);
 
-    // Y con el de shaders, shaders.
+    // And with the shaders one, shaders.
     let a = app();
     click(&by_id(&a.ui, "filter")[3]);
     anadir(&a);
     assert_eq!(a.content.filters().kind, "shader");
 
-    // «Volver a la instancia» vuelve al detalle de la instancia, en la
-    // pestaña Contenido (con el `opener` real), y quita el destino.
+    // «Volver a la instancia» goes back to the instance detail, on the Content tab (with the
+    // real `opener`), and removes the destination.
     let a = app();
     anadir(&a);
     answer(&a);
@@ -135,7 +133,7 @@ fn anadir_abre_el_buscador_para_la_instancia() {
     click(&by_id(&a.ui, "back-to-instance")[0]);
     assert_eq!(a.ui.get_route(), Route::Instances);
     assert_eq!(a.ui.global::<InstanceState>().get_id(), ID);
-    // Vuelve a la pestaña de la que salió, no a Ajustes.
+    // It goes back to the tab it came from, not to Settings.
     assert_eq!(
         a.ui.global::<InstanceState>().get_tab(),
         InstanceTab::Content
@@ -144,7 +142,7 @@ fn anadir_abre_el_buscador_para_la_instancia() {
 }
 
 fn el_rail_abre_el_buscador_sin_destino() {
-    // Sin haber pasado por «Añadir».
+    // Without having gone through «Añadir».
     let a = app();
     click(&by_label(&a.ui, "Content"));
     assert_eq!(a.ui.get_route(), Route::Content);
@@ -152,7 +150,7 @@ fn el_rail_abre_el_buscador_sin_destino() {
     answer(&a);
     assert!(by_id(&a.ui, "target").is_empty());
 
-    // Tras «Añadir», salir y volver por el raíl quita el destino.
+    // After «Añadir», leaving and returning through the rail removes the destination.
     let a = app();
     anadir(&a);
     answer(&a);
@@ -164,7 +162,7 @@ fn el_rail_abre_el_buscador_sin_destino() {
     answer(&a);
     assert!(by_id(&a.ui, "target").is_empty());
 
-    // Pulsar Contenido en el raíl estando ya en el buscador con destino, también.
+    // Pressing Content in the rail while already in the browser with a destination, too.
     let a = app();
     anadir(&a);
     answer(&a);

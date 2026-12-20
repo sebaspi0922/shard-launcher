@@ -1,12 +1,10 @@
-//! Pestaña Mundos (worlds_tab.dart y `WorldsController` de
-//! instance_data.dart): lista de mundos de la instancia, el elegido con su
-//! modo, dificultad, hardcore y trucos, renombrar, borrar, abrir la carpeta
-//! y sus datapacks (activar, quitar y añadir `.zip`).
+//! Worlds tab (worlds_tab.dart and `WorldsController` of instance_data.dart): list of the
+//! instance's worlds, the chosen one with its mode, difficulty, hardcore and cheats, rename,
+//! delete, open the folder and its datapacks (enable, remove and add `.zip`).
 //!
-//! `Worlds` corre en el hilo de la UI: copia el estado a `WorldsState` y
-//! atiende sus callbacks. El trabajo con el núcleo lo hace un
-//! [`WorldActions`] ([`CoreWorlds`] en la app, `fixtures::Recorder` en los
-//! tests) que entrega los resultados con [`post`].
+//! `Worlds` runs on the UI thread: it copies the state to `WorldsState` and handles its
+//! callbacks. The work with the core is done by a [`WorldActions`] ([`CoreWorlds`] in the
+//! app, `fixtures::Recorder` in the tests) that delivers the results with [`post`].
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -24,14 +22,14 @@ use crate::instance::{DetailEvent, InstanceDetail};
 use crate::instances::Phase;
 use crate::{DatapackItem, InstanceTab, MainWindow, WorldItem, WorldsState, i18n};
 
-/// Modos en el orden de los segmentos.
+/// Modes in the order of the segments.
 pub const MODES: [GameMode; 4] = [
     GameMode::Survival,
     GameMode::Creative,
     GameMode::Adventure,
     GameMode::Spectator,
 ];
-/// Dificultades en el orden de los segmentos.
+/// Difficulties in the order of the segments.
 pub const DIFFICULTIES: [Difficulty; 4] = [
     Difficulty::Peaceful,
     Difficulty::Easy,
@@ -39,33 +37,33 @@ pub const DIFFICULTIES: [Difficulty; 4] = [
     Difficulty::Hard,
 ];
 
-/// Índice del segmento de un modo (-1 = desconocido: ninguno elegido).
+/// Index of the segment of a mode (-1 = unknown: none chosen).
 pub fn mode_index(m: Option<GameMode>) -> i32 {
     m.and_then(|m| MODES.iter().position(|x| *x == m))
         .map_or(-1, |i| i as i32)
 }
 
-/// Índice del segmento de una dificultad (-1 = desconocida).
+/// Index of the segment of a difficulty (-1 = unknown).
 pub fn difficulty_index(d: Option<Difficulty>) -> i32 {
     d.and_then(|d| DIFFICULTIES.iter().position(|x| *x == d))
         .map_or(-1, |i| i as i32)
 }
 
-/// Segundos desde la última partida (`lastPlayedMs`) hasta `now`; -1 = nunca.
+/// Seconds from the last game (`lastPlayedMs`) to `now`; -1 = never.
 pub fn last_ago(now: i64, last_played_ms: Option<i64>) -> i32 {
     last_played_ms.map_or(-1, |ms| {
         (now - ms.div_euclid(1000)).clamp(0, i32::MAX as i64) as i32
     })
 }
 
-/// Mundo elegido: el de `folder` o, si ya no está, el primero.
+/// Chosen world: that of `folder` or, if it is no longer there, the first one.
 pub fn selected_index(list: &[WorldInfo], folder: Option<&str>) -> usize {
     folder
         .and_then(|f| list.iter().position(|w| w.folder == f))
         .unwrap_or(0)
 }
 
-/// Lo que el controlador pide fuera de la UI. Todas responden con [`post`].
+/// What the controller requests outside the UI. All answer with [`post`].
 pub trait WorldActions {
     /// → [`Worlds::listed`].
     fn list(&self, instance: &str);
@@ -81,8 +79,8 @@ pub trait WorldActions {
     fn set_datapack(&self, instance: &str, world: &str, name: &str, enabled: bool);
     /// → [`Worlds::datapack_done`].
     fn remove_datapack(&self, instance: &str, world: &str, name: &str);
-    /// Elige `.zip` con el selector de archivos y los copia al mundo →
-    /// [`Worlds::datapack_done`] (nada si se cancela).
+    /// Picks `.zip` files with the file selector and copies them to the world →
+    /// [`Worlds::datapack_done`] (nothing if canceled).
     fn add_datapacks(&self, instance: &str, world: &str);
     fn open_folder(&self, path: &Path);
 }
@@ -91,7 +89,7 @@ thread_local! {
     static WORLDS: RefCell<Option<Rc<Worlds>>> = const { RefCell::new(None) };
 }
 
-/// Ejecuta `f` en el hilo de la UI con el controlador de Mundos.
+/// Runs `f` on the UI thread with the Worlds controller.
 pub fn post(f: impl FnOnce(&Worlds) + Send + 'static) {
     crate::slot::post_to(&WORLDS, move |x| f(x));
 }
@@ -100,19 +98,19 @@ pub struct Worlds {
     ui: slint::Weak<MainWindow>,
     detail: Rc<InstanceDetail>,
     actions: Box<dyn WorldActions>,
-    /// Segundos Unix de «ahora» (fijo en las escenas).
+    /// Unix seconds of "now" (fixed in the scenes).
     now: Box<dyn Fn() -> i64>,
-    /// Instancia cuyos mundos están en `list`.
+    /// Instance whose worlds are in `list`.
     instance: RefCell<Option<String>>,
     list: RefCell<Vec<WorldInfo>>,
-    /// Carpeta del mundo elegido.
+    /// Folder of the chosen world.
     selected: RefCell<Option<String>>,
     running: Cell<bool>,
     revision: Cell<i32>,
     items: Rc<VecModel<WorldItem>>,
     packs: Rc<VecModel<DatapackItem>>,
-    /// icon.png ya leídos (`None` = no se pudo: paisaje), de los mundos de la
-    /// lista y como mucho [`ICON_SIDE`]² cada uno.
+    /// icon.png files already read (`None` = could not be done: landscape placeholder), of the
+    /// worlds in the list and at most [`ICON_SIDE`]² each.
     icons: RefCell<HashMap<PathBuf, Option<Image>>>,
 }
 
@@ -174,8 +172,8 @@ impl Worlds {
                 w.on_detail(e);
             }
         });
-        // El juego abierto bloquea la edición; al cerrarse, la lista puede
-        // haber cambiado (invalidateInstanceData).
+        // The open game blocks editing; when it closes, the list may have changed
+        // (invalidateInstanceData).
         let weak = Rc::downgrade(&me);
         detail.controller().on_refresh(move |m| {
             if let Some(w) = weak.upgrade() {
@@ -216,7 +214,7 @@ impl Worlds {
         }
     }
 
-    /// Olvida la lista (otra instancia o vuelta a Instancias).
+    /// Forgets the list (another instance or back to Instances).
     fn reset(&self, id: Option<&str>) {
         *self.instance.borrow_mut() = id.map(str::to_owned);
         self.list.borrow_mut().clear();
@@ -245,7 +243,7 @@ impl Worlds {
         }
     }
 
-    /// Pide la lista (al mostrarse la pestaña).
+    /// Requests the list (when the tab is shown).
     pub fn load(&self) {
         let Some(id) = self.instance.borrow().clone() else {
             return;
@@ -264,7 +262,8 @@ impl Worlds {
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<WorldsState>();
         st.set_loading(false);
-        // El sello va al final: la lista ya está aplicada al modelo (no es el pintado).
+        // The stamp goes at the end: the list is already applied to the model (it is not the
+        // painting).
         let n = result.as_ref().map_or(0, Vec::len);
         match result {
             Ok(list) => {
@@ -275,7 +274,7 @@ impl Worlds {
                 self.refresh(true);
             }
             Err(f) => {
-                // Con datos a la vista se quedan; sin ellos, el error.
+                // With data in view they stay; without it, the error.
                 if self.list.borrow().is_empty() {
                     st.set_error(f.message.into());
                     st.set_error_detail(f.detail.into());
@@ -287,8 +286,7 @@ impl Worlds {
         crate::stamp!("listed", "tab=mundos n={n}");
     }
 
-    /// Copia la lista a la UI; `packs` = volver a pedir los datapacks del
-    /// elegido.
+    /// Copies the list to the UI; `packs` = request the chosen world's datapacks again.
     fn refresh(&self, packs: bool) {
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<WorldsState>();
@@ -312,7 +310,7 @@ impl Worlds {
         }
     }
 
-    /// Los controles del panel vuelven al valor del mundo.
+    /// The panel controls go back to the world's value.
     fn bump(&self) {
         self.revision.set(self.revision.get().wrapping_add(1));
         if let Some(ui) = self.ui.upgrade() {
@@ -324,7 +322,7 @@ impl Worlds {
         let (icon, icon_large) = match self.icon(w.icon.as_deref()) {
             Some(img) => (img.clone(), img),
             None => {
-                // BlockLandscape(seed: carpeta, block: size / 8) dentro del borde.
+                // BlockLandscape(seed: folder, block: size / 8) inside the border.
                 let ctl = self.detail.controller();
                 (
                     ctl.landscape(&w.folder, 52.0 / 8.0, 50.0, 50.0),
@@ -354,7 +352,7 @@ impl Worlds {
         }
     }
 
-    /// icon.png del mundo (64 × 64: se lee aquí, una vez).
+    /// icon.png of the world (64 × 64: it is read here, once).
     fn icon(&self, path: Option<&Path>) -> Option<Image> {
         let path = path?;
         self.icons
@@ -364,7 +362,7 @@ impl Worlds {
             .clone()
     }
 
-    /// Suelta los iconos de mundos que ya no están en la lista.
+    /// Releases the icons of worlds that are no longer in the list.
     fn forget_icons(&self) {
         let list = self.list.borrow();
         self.icons
@@ -372,8 +370,8 @@ impl Worlds {
             .retain(|p, _| list.iter().any(|w| w.icon.as_deref() == Some(p.as_path())));
     }
 
-    /// Bytes de píxeles de los iconos guardados. Es `pub` solo para los
-    /// tests de integración, que no ven `cfg(test)`.
+    /// Bytes of pixels of the stored icons. It is `pub` only for the integration tests, which
+    /// do not see `cfg(test)`.
     #[doc(hidden)]
     pub fn icons_bytes(&self) -> usize {
         let px = |m: &Image| m.size().width as usize * m.size().height as usize * 4;
@@ -392,7 +390,7 @@ impl Worlds {
         Some((id, w))
     }
 
-    /// `f(instancia, carpeta)` del mundo elegido.
+    /// `f(instance, folder)` of the chosen world.
     fn with_world(&self, f: impl FnOnce(&str, &str)) {
         if let Some((id, w)) = self.current() {
             f(&id, &w.folder);
@@ -432,8 +430,8 @@ impl Worlds {
         }
     }
 
-    /// Resultado de renombrar o cambiar un mundo: el mundo nuevo o el error
-    /// (aviso y los controles vuelven a su valor).
+    /// Result of renaming or changing a world: the new world or the error (notice and the
+    /// controls go back to their value).
     pub fn changed(&self, instance: &str, result: Result<WorldInfo, Failure>) {
         if self.instance.borrow().as_deref() != Some(instance) {
             return;
@@ -510,8 +508,8 @@ impl Worlds {
         }
     }
 
-    /// Resultado de activar, quitar o añadir datapacks: aviso si falló y la
-    /// lista de nuevo (como `ref.invalidate(datapacksProvider)`).
+    /// Result of enabling, removing or adding datapacks: notice if it failed and the list again
+    /// (like `ref.invalidate(datapacksProvider)`).
     pub fn datapack_done(&self, instance: &str, world: &str, result: Result<(), Failure>) {
         if self.instance.borrow().as_deref() != Some(instance) {
             return;
@@ -525,10 +523,10 @@ impl Worlds {
     }
 }
 
-/// [`WorldActions`] contra el núcleo.
+/// [`WorldActions`] against the core.
 pub struct CoreWorlds(pub Backend);
 
-/// Traduce el error en el hilo de la UI (con el idioma de ese momento).
+/// Translates the error on the UI thread (with the language of that moment).
 fn fail(w: &Worlds, e: &lcore::Error) -> Failure {
     Failure::new(&w.lang(), e)
 }
@@ -631,8 +629,8 @@ impl WorldActions for CoreWorlds {
     }
 }
 
-/// Copia cada `.zip` al mundo; sigue con los demás si uno falla y devuelve
-/// el primer error.
+/// Copies each `.zip` to the world; continues with the rest if one fails and returns the
+/// first error.
 pub async fn add_all(
     core: &lcore::Core,
     instance: &str,
@@ -678,18 +676,17 @@ impl WorldActions for crate::fixtures::Recorder {
     }
 }
 
-/// Lado del icono de un mundo ya guardado. Se pinta a 52 y 72 px con
-/// `image-fit: cover`: el doble deja nítido un 2x y cada icono ocupa como
-/// mucho 64 KiB, no los 16 MiB que puede decodificar un `icon.png` de
-/// 2048×2048.
+/// Side of an already stored world icon. It is painted at 52 and 72 px with
+/// `image-fit: cover`: double keeps a 2x sharp and each icon takes at most 64 KiB, not the
+/// 16 MiB that a 2048×2048 `icon.png` can decode to.
 pub const ICON_SIDE: u32 = 128;
 
-/// Lee el `icon.png` de un mundo. Un mundo descargado trae el que quiera su
-/// autor: un PNG liso de 8192×8192 pesa unos KB y `Image::load_from_path` lo
-/// decodificaba entero (256 MiB). Aquí pasa por [`crate::media::decode_rgba`]
-/// (tope de [`MAX_DECODED`](crate::media::MAX_DECODED)), el archivo no puede
-/// pasar de [`MAX_BYTES`](crate::media::MAX_BYTES) y lo que sale es el
-/// cuadrado central reducido a [`ICON_SIDE`] como mucho (como lo pinta `cover`).
+/// Reads the `icon.png` of a world. A downloaded world brings whatever its author wants: a
+/// flat 8192×8192 PNG weighs a few KB and `Image::load_from_path` decoded all of it
+/// (256 MiB). Here it goes through [`crate::media::decode_rgba`] (cap of
+/// [`MAX_DECODED`](crate::media::MAX_DECODED)), the file cannot exceed
+/// [`MAX_BYTES`](crate::media::MAX_BYTES) and what comes out is the central square shrunk to
+/// at most [`ICON_SIDE`] (as `cover` paints it).
 pub fn load_icon(path: &Path) -> Option<Image> {
     use std::io::Read as _;
     let mut bytes = Vec::new();

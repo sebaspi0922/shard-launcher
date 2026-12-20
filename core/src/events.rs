@@ -1,6 +1,6 @@
-//! Bus de eventos del núcleo (docs/arquitectura.md §3.3). La CLI los imprime
-//! y las interfaces los reciben con `Core::subscribe` (el bridge antiguo de
-//! flutter_rust_bridge, por un stream).
+//! Core event bus (docs/arquitectura.md §3.3). The CLI prints the events and the
+//! interfaces receive them with `Core::subscribe` (the old flutter_rust_bridge bridge,
+//! through a stream).
 
 use serde::Serialize;
 use tokio::sync::broadcast;
@@ -12,10 +12,9 @@ use crate::Result;
 pub enum Event {
     Progress {
         task_id: u64,
-        /// Instancia a la que pertenece la tarea, si se sabe (p. ej. el
-        /// lanzamiento que descarga librerías, assets o Java). Con dos
-        /// lanzamientos a la vez permite repartir el progreso sin adivinar.
-        /// Se omite del JSON cuando no hay.
+        /// Instance the task belongs to, if known (e.g. the launch that downloads libraries,
+        /// assets or Java). With two launches at once it lets us split the progress without
+        /// guessing. Omitted from the JSON when there is none.
         #[serde(skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
         stage: String,
@@ -28,14 +27,14 @@ pub enum Event {
         ok: bool,
         message: Option<String>,
     },
-    /// Algo que no impide terminar la tarea pero que el usuario debe saber
-    /// (hoy, una descarga que no se pudo verificar). Va con la tarea y la
-    /// etapa de las que sale, como `Progress`.
+    /// Something that does not stop the task from finishing but that the user must know
+    /// (today, a download that could not be verified). It carries the task and the stage
+    /// it comes from, like `Progress`.
     Notice {
         task_id: u64,
         stage: String,
         kind: NoticeKind,
-        /// Lo que lo causa: la URL de la descarga.
+        /// What causes it: the download URL.
         target: String,
     },
     AccountsChanged,
@@ -53,8 +52,8 @@ pub enum Event {
         game_id: u64,
         instance_id: String,
         crash_report: Option<std::path::PathBuf>,
-        /// Señal de Unix que mató al juego (11 = SIGSEGV), salvo que la pidiera
-        /// Shard. El nombre sale de `lcore::launch::signal_name`.
+        /// Unix signal that killed the game (11 = SIGSEGV), unless Shard asked for it. The name
+        /// comes from `lcore::launch::signal_name`.
         #[serde(skip_serializing_if = "Option::is_none")]
         signal: Option<i32>,
     },
@@ -64,31 +63,32 @@ pub enum Event {
         code: Option<i32>,
         seconds_played: u64,
     },
-    /// e4mc publicó el mundo abierto a LAN (`crate::lan`): el dominio que se comparte
-    /// con los amigos. Sale del log y es un dato: nunca una URL que se abra sola.
+    /// e4mc published the world opened to LAN (`crate::lan`): the domain that is shared
+    /// with friends. It comes from the log and is data: never a URL that opens by itself.
     LanLink {
         game_id: u64,
         instance_id: String,
         domain: String,
     },
-    /// El link de e4mc dejó de valer: se paró la publicación, se cerró el mundo o el
-    /// juego (llega antes de `GameExited`).
+    /// The e4mc link is no longer valid: the publication stopped, or the world or the game
+    /// closed (it arrives before `GameExited`).
     LanLinkEnded {
         game_id: u64,
         instance_id: String,
     },
 }
 
-/// Qué avisa un [`Event::Notice`].
+/// What an [`Event::Notice`] reports.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum NoticeKind {
-    /// Se bajó sin comprobar: ni la API ni el Maven (404 en `.sha1`) dan su SHA-1.
+    /// Downloaded without verifying: neither the API nor Maven (404 on `.sha1`) gives its
+    /// SHA-1.
     UnverifiedDownload,
 }
 
 impl NoticeKind {
-    /// El texto del aviso para la CLI.
+    /// The notice text for the CLI.
     pub fn message(self, target: &str) -> String {
         match self {
             NoticeKind::UnverifiedDownload => {
@@ -110,7 +110,7 @@ pub enum LogStream {
 pub enum ProgressUnit {
     Files,
     Bytes,
-    /// Fracción de 0 a 1000 (herramientas que solo dan porcentaje).
+    /// Fraction from 0 to 1000 (tools that only give a percentage).
     Permille,
 }
 
@@ -125,7 +125,7 @@ impl EventBus {
         Self { tx }
     }
 
-    /// Publica sin bloquear; si no hay suscriptores el evento se descarta.
+    /// Publishes without blocking; if there are no subscribers the event is dropped.
     pub fn emit(&self, event: Event) {
         let _ = self.tx.send(event);
     }
@@ -141,11 +141,11 @@ impl Default for EventBus {
     }
 }
 
-/// Cierra una tarea con progreso: todo `task_id` que emitió `Progress` termina
-/// con exactamente un `TaskFinished`, también si la operación falla o si se
-/// suelta el future a medias (la interfaz cancela). Quien abre la tarea crea la
-/// guardia y la cierra con [`TaskGuard::finish`]; si no llega a hacerlo, al
-/// soltarse emite `TaskFinished { ok: false }`.
+/// Closes a task with progress: every `task_id` that emitted `Progress` ends with
+/// exactly one `TaskFinished`, also if the operation fails or if the future is dropped
+/// halfway (the interface cancels). Whoever opens the task creates the guard and closes
+/// it with [`TaskGuard::finish`]; if it never does, on drop it emits
+/// `TaskFinished { ok: false }`.
 pub(crate) struct TaskGuard {
     events: EventBus,
     task_id: u64,
@@ -161,7 +161,7 @@ impl TaskGuard {
         }
     }
 
-    /// Cierra la tarea con el resultado de la operación.
+    /// Closes the task with the result of the operation.
     pub(crate) fn finish<T>(mut self, result: &Result<T>) {
         self.abierta = false;
         self.events.emit(Event::TaskFinished {
@@ -229,7 +229,7 @@ mod tests {
 
     #[test]
     fn el_json_del_progreso_sin_dueno_no_trae_el_campo() {
-        // Lo que ya leían los consumidores: ni un campo más ni uno menos.
+        // What the consumers already read: not one field more or less.
         assert_eq!(
             progreso(None),
             serde_json::json!({
@@ -243,7 +243,7 @@ mod tests {
     fn el_json_del_progreso_con_dueno_solo_suma_owner() {
         let mut con = progreso(Some("survival"));
         assert_eq!(con["owner"], "survival");
-        // Quitado `owner`, es el mismo documento: quien no lo conoce lo ignora.
+        // With `owner` removed, it is the same document: whoever does not know it ignores it.
         con.as_object_mut().unwrap().remove("owner");
         assert_eq!(con, progreso(None));
     }

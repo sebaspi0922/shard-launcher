@@ -1,6 +1,6 @@
-//! Contrato del bus al instalar una versión (la que hace falta para lanzar):
-//! todo `task_id` con `Progress` termina con exactamente un `TaskFinished`,
-//! también si la instalación falla o la interfaz la cancela.
+//! Bus contract when installing a version (the one needed to launch): every `task_id` with
+//! `Progress` ends with exactly one `TaskFinished`, also if the install fails or the
+//! interface cancels it.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -30,18 +30,18 @@ fn write(path: &Path, data: &[u8]) {
     std::fs::write(path, data).unwrap();
 }
 
-/// Qué le pasa a la instalación.
+/// What happens to the install.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Caso {
-    /// Todo sale bien.
+    /// Everything goes well.
     Exito,
-    /// El servidor da ese error en la segunda librería.
+    /// The server gives that error on the second library.
     LibreriaFalla(u16),
-    /// Falta un asset y no hay red: falla en la etapa de assets.
+    /// An asset is missing and there is no network: it fails in the assets stage.
     AssetSinRed,
-    /// La segunda librería tarda: se cancela al verse el primer progreso.
+    /// The second library is slow: it is cancelled when the first progress is seen.
     CancelaEnLaRed,
-    /// Se suelta el future tras tantas consultas, caiga donde caiga.
+    /// The future is dropped after so many polls, wherever that falls.
     CancelaTras(usize),
 }
 
@@ -59,9 +59,9 @@ fn verify() -> impl Strategy<Value = Verify> {
     prop_oneof![Just(Verify::Size), Just(Verify::Full)]
 }
 
-/// Instala una versión con dos librerías y dos assets, con casi todo ya en
-/// disco (así hay progreso antes de que algo falle). Devuelve los eventos y si
-/// la instalación llegó a terminar (`Some(ok)`) o se soltó (`None`).
+/// Installs a version with two libraries and two assets, with almost everything already on
+/// disk (so there is progress before anything fails). Returns the events and whether the
+/// install finished (`Some(ok)`) or was dropped (`None`).
 fn instala(caso: Caso, verify: Verify) -> (Vec<Event>, Option<bool>) {
     let dir = tempfile::tempdir().unwrap();
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -110,7 +110,7 @@ fn instala(caso: Caso, verify: Verify) -> (Vec<Event>, Option<bool>) {
         write(&paths.versions_dir().join("base/base.jar"), CLIENTE);
         write(&paths.libraries_dir().join("org/t/a/1/a-1.jar"), LIB_A);
 
-        // La segunda librería está en disco salvo en los casos que la piden a la red.
+        // The second library is on disk except in the cases that request it from the network.
         let (estado, lenta) = match caso {
             Caso::LibreriaFalla(s) => (s, false),
             Caso::CancelaEnLaRed => (200, true),
@@ -173,13 +173,13 @@ fn instala(caso: Caso, verify: Verify) -> (Vec<Event>, Option<bool>) {
 proptest! {
     #![proptest_config(config(24))]
 
-    /// Sea cual sea el fallo (o la cancelación) y el modo de verificar, cada
-    /// tarea con progreso queda cerrada una sola vez: con éxito si la
-    /// instalación terminó bien y con fallo en cualquier otro caso.
+    /// Whatever the failure (or cancellation) and the verification mode, each task with
+    /// progress is closed exactly once: with success if the install finished well and with
+    /// failure in any other case.
     #[test]
     fn toda_tarea_con_progreso_termina_con_un_task_finished(caso in caso(), verify in verify()) {
         let (eventos, resultado) = instala(caso, verify);
-        // Sin esto el test no probaría lo que dice: cada caso acaba como se espera.
+        // Without this the test would not prove what it says: each case ends as expected.
         match caso {
             Caso::Exito => prop_assert_eq!(resultado, Some(true)),
             Caso::LibreriaFalla(_) | Caso::AssetSinRed => prop_assert_eq!(resultado, Some(false)),
@@ -188,7 +188,8 @@ proptest! {
         }
         let esperado = resultado == Some(true);
         let tareas = tareas_bien_cerradas(&eventos, esperado).map_err(TestCaseError::fail)?;
-        // Con casi todo en disco hay progreso desde el primer momento, salvo si se suelta antes.
+        // With almost everything on disk there is progress from the first moment, unless it is
+        // dropped earlier.
         if !matches!(caso, Caso::CancelaTras(_)) {
             prop_assert!(!tareas.is_empty(), "sin progreso: {eventos:?}");
         }

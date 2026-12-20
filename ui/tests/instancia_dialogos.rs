@@ -1,12 +1,10 @@
-//! Pruebas de interacción de los diálogos de instancias (fase 3): «Nueva
-//! instancia», «Cambiar versión» y la papelera. Clics y teclado de verdad
-//! sobre la UI; lo que se pide al núcleo se apunta (`fixtures::Recorder`) y
-//! el test entrega los resultados al controlador, como haría el núcleo. Las
-//! aserciones son sobre lo pedido y el estado de la UI, no sobre píxeles.
+//! Interaction tests of the instance dialogs (fase 3): «Nueva instancia», «Cambiar versión»
+//! and the trash. Real clicks and keyboard on the UI; what is requested from the core is
+//! recorded (`fixtures::Recorder`) and the test delivers the results to the controller, as
+//! the core would. Assertions are on what was requested and on the UI state, not on pixels.
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso. El mismo recorrido contra `lcore` real está en
-//! `nucleo_dialogos.rs`.
+//! A single `#[test]`: Slint's test backend starts once per process. The same flow against
+//! a real `lcore` is in `nucleo_dialogos.rs`.
 
 mod comun;
 use comun::click_y_settle as click;
@@ -104,14 +102,14 @@ fn version_ids(ui: &MainWindow) -> Vec<String> {
 fn crear_elige_version_loader_y_nombre() {
     let a = app("es");
     let st = a.ui.global::<CreateInstanceState>();
-    // «Nueva instancia» de Instancias abre el diálogo y pide las versiones.
+    // «Nueva instancia» in Instancias opens the dialog and requests the versions.
     click(&by_id(&a.ui, "new")[0]);
     assert!(st.get_open());
     assert_eq!(a.rec.take(), ["versions false"]);
     assert!(st.get_picker().loading);
     assert!(!st.get_can_create(), "sin versión no se crea");
 
-    // Llega la lista: se elige la última release y se propone el nombre.
+    // The list arrives: the latest release is chosen and the name is suggested.
     a.create.versions_loaded(false, Ok(sample_versions(false)));
     settle();
     assert_eq!(st.get_picker().selected, "1.21.5");
@@ -123,7 +121,7 @@ fn crear_elige_version_loader_y_nombre() {
         "«Última» solo en 1.21.5"
     );
 
-    // Fabric: pide sus versiones y cambia el nombre.
+    // Fabric: it requests its versions and the name changes.
     click(&by_label(&a.ui, "Fabric"));
     assert_eq!(a.rec.take(), ["loader-versions fabric 1.21.5"]);
     assert_eq!(st.get_name(), "Fabric 1.21.5");
@@ -134,7 +132,7 @@ fn crear_elige_version_loader_y_nombre() {
     assert_eq!(st.get_picker().lv_state, 2);
     assert_eq!(st.get_picker().lv_label, "La más reciente");
 
-    // Buscar «1.20» y elegir 1.20.4 con el ratón.
+    // Search «1.20» and pick 1.20.4 with the mouse.
     click(&by_id(&a.ui, "field-2")[0]);
     type_text(&a.ui, "1.20");
     assert_eq!(version_ids(&a.ui), ["1.20.6", "1.20.4", "1.20.1"]);
@@ -146,13 +144,13 @@ fn crear_elige_version_loader_y_nombre() {
         .loader_versions_loaded("fabric", "1.20.4", Ok(sample_loader_versions()));
     settle();
 
-    // Versión del loader desde su menú.
+    // Loader version from its menu.
     click(&by_id(&a.ui, "loader-version")[0]);
     assert!(a.ui.global::<SelectMenu>().get_open());
     click(&by_label(&a.ui, "0.16.12"));
     assert_eq!(st.get_picker().lv_label, "0.16.12");
 
-    // El nombre escrito a mano ya no se propone.
+    // A name typed by hand is no longer suggested.
     click(&by_id(&a.ui, "field")[0]);
     erase(&a.ui, 20);
     type_text(&a.ui, "Mi mundo");
@@ -168,7 +166,7 @@ fn crear_elige_version_loader_y_nombre() {
     click(&by_label(&a.ui, "0.16.12"));
     a.rec.take();
 
-    // Crear: falla y se ve el error; el segundo intento sale bien.
+    // Create: it fails and the error is shown; the second attempt works.
     click(&by_label(&a.ui, "Crear"));
     let first = a.rec.take();
     assert_eq!(first.len(), 1);
@@ -199,7 +197,7 @@ fn crear_elige_version_loader_y_nombre() {
 fn crear_valida_el_nombre_snapshots_y_cancelar() {
     let a = app("es");
     let st = a.ui.global::<CreateInstanceState>();
-    // También desde Inicio.
+    // Also from Inicio.
     a.ctl.new_instance();
     settle();
     assert!(st.get_open());
@@ -207,7 +205,7 @@ fn crear_valida_el_nombre_snapshots_y_cancelar() {
     settle();
     a.rec.take();
 
-    // Nombre vacío: «Crear» no pide nada y avisa.
+    // Empty name: «Crear» requests nothing and shows a notice.
     click(&by_id(&a.ui, "field")[0]);
     erase(&a.ui, 30);
     assert_eq!(st.get_name_error(), "", "el aviso sale al pulsar «Crear»");
@@ -220,7 +218,7 @@ fn crear_valida_el_nombre_snapshots_y_cancelar() {
     type_text(&a.ui, "x");
     assert_eq!(st.get_name_error(), "");
 
-    // Snapshots: otra lista; hasta que llega no hay versión elegida.
+    // Snapshots: another list; until it arrives there is no version chosen.
     click(&by_id(&a.ui, "snapshots")[0]);
     assert_eq!(a.rec.take(), ["versions true"]);
     assert!(st.get_picker().snapshots);
@@ -238,8 +236,8 @@ fn crear_valida_el_nombre_snapshots_y_cancelar() {
     assert!(a.rec.take().is_empty());
     assert!(st.get_can_create());
 
-    // Error al leer versiones (diálogo nuevo: la lista se vuelve a pedir):
-    // se ve y no hay versión.
+    // Error reading versions (new dialog: the list is requested again): it is shown and there
+    // is no version.
     click(&by_label(&a.ui, "Cancelar"));
     a.ctl.new_instance();
     settle();
@@ -249,7 +247,7 @@ fn crear_valida_el_nombre_snapshots_y_cancelar() {
     assert_eq!(st.get_picker().error, "Sin conexión");
     assert!(!st.get_can_create());
 
-    // Cancelar cierra; un resultado tardío ya no toca nada.
+    // Cancel closes; a late result no longer touches anything.
     click(&by_label(&a.ui, "Cancelar"));
     assert!(!st.get_open());
     a.create.created(1, Ok(("x".into(), "x".into())));
@@ -270,7 +268,7 @@ fn cambiar_version_con_y_sin_copia() {
     settle();
     a.rec.take();
 
-    // Menú «Más opciones» → «Cambiar versión».
+    // Menu «Más opciones» → «Cambiar versión».
     click(&by_label(&a.ui, "Más opciones"));
     click(&by_label(&a.ui, "Cambiar versión"));
     assert!(st.get_open());
@@ -291,13 +289,13 @@ fn cambiar_version_con_y_sin_copia() {
     assert_eq!(st.get_picker().selected, "1.21.4");
     assert_eq!(st.get_picker().lv_label, "0.16.10");
 
-    // NeoForge: hay cambio y se ve a dónde.
+    // NeoForge: there is a change and it shows where to.
     click(&by_label(&a.ui, "NeoForge"));
     assert!(st.get_changed() && st.get_can_apply());
     assert_eq!(st.get_target(), "1.21.4 · NeoForge");
     assert_eq!(a.rec.take(), ["loader-versions neoforge 1.21.4"]);
 
-    // Con copia previa (etiqueta con la versión de antes).
+    // With a previous backup (label with the previous version).
     click(&by_label(&a.ui, "Cambiar versión"));
     let req = a.rec.take();
     assert_eq!(req.len(), 1);
@@ -314,7 +312,7 @@ fn cambiar_version_con_y_sin_copia() {
     assert_eq!(st.get_error(), "Sin conexión");
     assert!(!st.get_busy());
 
-    // Sin copia (clic en «Copia antes»).
+    // Without a backup (click on «Copia antes»).
     click(&by_label(&a.ui, "Copia antes"));
     assert!(!st.get_backup());
     click(&by_label(&a.ui, "Cambiar versión"));
@@ -334,7 +332,7 @@ fn cambiar_version_con_y_sin_copia() {
         "el detalle se recarga"
     );
 
-    // Vanilla no guarda versión de loader.
+    // Vanilla does not store a loader version.
     a.change
         .open(shard_ui::change_version::Current::from_detail(
             &a.detail.detail().unwrap(),
@@ -362,8 +360,8 @@ fn hay(ui: &MainWindow, label: &str) -> bool {
         .is_some()
 }
 
-/// «Actualizar loader» (decisión de Sebas del 16-dic, punto 2): solo con una
-/// estable más nueva que la fijada, con copia previa, y avisa del resultado.
+/// «Actualizar loader» (Sebas's decision of 16 Dec, point 2): only with a stable version
+/// newer than the pinned one, with a previous backup, and it reports the result.
 fn actualizar_loader_desde_el_menu() {
     let a = app("es");
     let st = a.ui.global::<InstanceState>();
@@ -376,13 +374,13 @@ fn actualizar_loader_desde_el_menu() {
     settle();
     a.rec.take();
 
-    // Sin una estable más nueva no se ofrece.
+    // Without a newer stable version it is not offered.
     click(&by_label(&a.ui, "Más opciones"));
     assert!(st.get_menu_open());
     assert!(!hay(&a.ui, "Actualizar loader a 0.17.0"));
     st.set_menu_open(false);
 
-    // La de otra instancia no cuenta; la de esta sí.
+    // The one from another instance does not count; the one from this instance does.
     a.detail.loader_checked("create-aeronautica", "47.4.0");
     a.detail.loader_checked("survival-amigos", "0.17.0");
     click(&by_label(&a.ui, "Más opciones"));
@@ -400,20 +398,20 @@ fn actualizar_loader_desde_el_menu() {
     );
     st.set_menu_open(false);
 
-    // Falla (p. ej. con el juego abierto): se avisa del motivo.
+    // It fails (e.g. with the game open): the reason is reported.
     a.detail.loader_updated("survival-amigos", Err(failure()));
     settle();
     assert_eq!(toast(&a.ui), "Sin conexión");
     assert!(a.ui.get_toast_error());
 
-    // Sale bien: aviso y el detalle se recarga.
+    // It works: notice, and the detail is reloaded.
     a.detail
         .loader_updated("survival-amigos", Ok("0.17.0".into()));
     settle();
     assert_eq!(toast(&a.ui), "Loader actualizado a 0.17.0");
     assert_eq!(a.rec.take(), ["load-instance survival-amigos"]);
 
-    // En inglés.
+    // In English.
     let en = app("en");
     en.detail
         .open("survival-amigos", Some(InstanceTab::Settings));
@@ -454,7 +452,7 @@ fn papelera_recuperar_borrar_y_vaciar() {
             .is_some()
     );
 
-    // Borrar una: pide confirmación; cancelar no borra.
+    // Delete one: asks for confirmation; cancel does not delete.
     click(&by_id(&a.ui, "trash-purge")[0]);
     assert!(st.get_confirm_open());
     assert_eq!(st.get_confirm_name(), "Pruebas viejas");
@@ -479,7 +477,7 @@ fn papelera_recuperar_borrar_y_vaciar() {
     settle();
     assert_eq!(st.get_items().row_count(), 1);
 
-    // Vaciar: confirmación con el número.
+    // Empty: confirmation with the count.
     a.trash.listed(Ok(list.clone()));
     settle();
     click(&by_label(&a.ui, "Empty trash"));
@@ -518,7 +516,7 @@ fn papelera_recuperar_borrar_y_vaciar() {
         "sin «Vaciar» si no hay nada"
     );
 
-    // Recuperar: aviso, se cierra y abre la instancia.
+    // Recover: notice, it closes and opens the instance.
     a.trash.listed(Ok(list.clone()));
     settle();
     click(&by_id(&a.ui, "outlined")[1]);

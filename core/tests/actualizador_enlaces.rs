@@ -1,6 +1,6 @@
-//! El aviso de versión nueva solo propaga enlaces `https://` del manifiesto,
-//! sea cual sea el paquete que pregunta (`latest.json` no va firmado como
-//! conjunto y sus enlaces acaban en el navegador del sistema).
+//! The new-version notice only propagates `https://` links from the manifest, whatever
+//! package asks (`latest.json` is not signed as a whole and its links end up in the
+//! system browser).
 
 use std::sync::Arc;
 
@@ -12,7 +12,7 @@ use proptest::test_runner::{Config, RngSeed};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-/// Semilla fija y sin persistencia, como `proptest_util::config` del núcleo.
+/// Fixed seed and no persistence, like `proptest_util::config` of the core.
 fn config(cases: u32) -> Config {
     Config {
         cases,
@@ -59,9 +59,9 @@ fn paquete() -> impl Strategy<Value = Package> {
     ])
 }
 
-/// La clave que `tools/shard-release` escribe en el manifiesto para este
-/// paquete en el sistema donde corre la prueba, calculada aquí a mano y no con
-/// `artifact_key`, para que una clave equivocada no pase desapercibida.
+/// The key that `tools/shard-release` writes in the manifest for this package on the
+/// system where the test runs, computed here by hand and not with `artifact_key`, so a
+/// wrong key does not go unnoticed.
 fn clave_del_manifiesto(package: &Package) -> Option<String> {
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
     let tipo = match package {
@@ -80,9 +80,9 @@ fn clave_del_manifiesto(package: &Package) -> Option<String> {
 proptest! {
     #![proptest_config(config(48))]
 
-    /// Con el enlace de descarga y el de las notas que ponga el manifiesto, lo
-    /// que sale de `check_update` es ese enlace si empieza por `https://` y, si
-    /// no, la página de descargas (descarga) o nada (notas).
+    /// With the download link and the notes link that the manifest puts, what comes out of
+    /// `check_update` is that link if it starts with `https://` and, if not, the downloads
+    /// page (download) or nothing (notes).
     #[test]
     fn solo_https_llega_al_aviso(url in enlace(), notes in prop::option::of(enlace()), package in paquete()) {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -111,7 +111,7 @@ proptest! {
                 .respond_with(ResponseTemplate::new(200).set_body_json(&manifest))
                 .mount(&server)
                 .await;
-            // SAFETY: solo esta prueba toca la variable en este proceso.
+            // SAFETY: only this test touches the variable in this process.
             unsafe { std::env::set_var(MANIFEST_URL_ENV, format!("{}/latest.json", server.uri())) };
 
             let info = core.check_update("0.1.0", &package).await.unwrap().unwrap();

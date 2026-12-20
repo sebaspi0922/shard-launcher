@@ -1,42 +1,42 @@
-//! Driver de la medición de la UI. `preparar.sh` lo copia como
-//! `ui/src/bench1b.rs` en la copia instrumentada; no se compila en el
-//! build normal. Repite lo que hacía xdotool, pero con eventos de Slint,
-//! porque en un compositor headless no hay xdotool.
+//! Driver of the UI measurement. `preparar.sh` copies it as
+//! `ui/src/bench1b.rs` in the instrumented copy; it is not compiled in the
+//! normal build. It repeats what xdotool did, but with Slint events,
+//! because a headless compositor has no xdotool.
 //!
-//! `SHARD_BENCH` elige el guion:
-//!   1         renderers: scroll en Instancias y 12 cambios Inicio↔Instancias.
-//!             Es el único valor que lo elige: cualquier otro que no sea uno de
-//!             los de abajo (`true`, un error de escritura…) sale con código 2.
-//!   arranque  espera a `SHARD_READY` y deja asentar 1,5 s.
-//!   instancia abre la instancia `SHARD_BENCH_INSTANCIA` (por defecto
-//!             `pesada`, la de `tools/medir/fixtures.py`), recorre sus seis
-//!             pestañas y la cierra; dos veces (primera apertura y reapertura).
-//!             Con `SHARD_BENCH_ICONOS=N` exige que Contenido reciba N iconos.
-//!   contenido va a Contenido y busca las 20 palabras de `CONSULTAS`
-//!             escribiendo en el campo (teclas de Slint).
-//!   skins     va a Skins y arrastra el visor 120 pasos cada 8 ms.
-//!   memoria   escenario fijo de uso con `SHARD_MEM` en cada punto. Con
-//!             `SHARD_BENCH_PAGINAS=N` (por defecto 10) carga hasta la página N
-//!             de Contenido (con 1 o menos, solo la primera) y con
-//!             `SHARD_BENCH_30S=0` se salta los 30 s de reposo antes de `final`.
-//! Los guiones nuevos esperan hitos con los sellos de `shard_ui::timing`, así
-//! que exigen `SHARD_TIMING=1`. Con `SHARD_BENCH_MAX=1` maximiza la ventana.
-//! Posiciones en la ventana de 1120×640 por defecto: raíl a 76 px, elementos
-//! de 54 px desde y=80 (Inicio 107, Instancias 161, Contenido 215, Skins 323).
-//! Salida: `SHARD_PHASE <nombre> <unix_us>`, `SHARD_MEM …` y `SHARD_BENCH_END …`;
-//! si un hito no llega, `SHARD_BENCH_TIMEOUT <hito>`; si una búsqueda llega con
-//! error (`search_page ok=0`: sin red y sin `precarga`, o caché vencida), el
-//! guion se corta con `SHARD_BENCH_ABORT busqueda` (los números no valdrían).
-//! Una corrida con `TIMEOUT` o `ABORT` no vale: `SHARD_BENCH_END` lleva
-//! `invalida=1` y el proceso sale con código 3 (el visor de `skins` es la
-//! excepción: sin cuenta no hay visor y el guion lo anota y termina).
-//! `SHARD_BENCH_END` lleva también `red=0|1`: 1 si el proceso tiene una ruta
-//! por defecto por una interfaz que no es `lo`. Los guiones que pueden tocar
-//! Modrinth (`instancia`, `contenido`, `memoria`) se niegan a correr con red
-//! (código 2) salvo con `SHARD_BENCH_RED=1`: esos números son otra variante.
-//! `instancia`, `contenido` y `memoria` tocan Modrinth si falta algo en caché:
-//! se corren sin red (`unshare -rn`, ver `tools/medir/README.md`) y con
-//! `precarga` hecha justo antes.
+//! `SHARD_BENCH` picks the script:
+//!   1         renderers: scroll in Instancias and 12 switches Inicio<->Instancias.
+//!             It is the only value that picks it: any other that is not one of
+//!             those below (`true`, a typo...) exits with code 2.
+//!   arranque  waits for `SHARD_READY` and lets it settle for 1.5 s.
+//!   instancia opens the instance `SHARD_BENCH_INSTANCIA` (by default
+//!             `pesada`, the one in `tools/medir/fixtures.py`), goes through its six
+//!             tabs and closes it; twice (first open and reopen).
+//!             With `SHARD_BENCH_ICONOS=N` it requires Contenido to receive N icons.
+//!   contenido goes to Contenido and searches the 20 words of `CONSULTAS`
+//!             typing in the field (Slint keys).
+//!   skins     goes to Skins and drags the viewer 120 steps every 8 ms.
+//!   memoria   fixed usage scenario with `SHARD_MEM` at each point. With
+//!             `SHARD_BENCH_PAGINAS=N` (default 10) it loads up to page N
+//!             of Contenido (with 1 or less, only the first) and with
+//!             `SHARD_BENCH_30S=0` it skips the 30 s of rest before `final`.
+//! The new scripts wait for milestones with the stamps of `shard_ui::timing`, so
+//! they require `SHARD_TIMING=1`. With `SHARD_BENCH_MAX=1` it maximizes the window.
+//! Positions in the default 1120×640 window: rail at 76 px, items
+//! of 54 px from y=80 (Inicio 107, Instancias 161, Contenido 215, Skins 323).
+//! Output: `SHARD_PHASE <nombre> <unix_us>`, `SHARD_MEM ...` and `SHARD_BENCH_END ...`;
+//! if a milestone does not arrive, `SHARD_BENCH_TIMEOUT <hito>`; if a search arrives with
+//! an error (`search_page ok=0`: no network and no `precarga`, or expired cache), the
+//! script is cut with `SHARD_BENCH_ABORT busqueda` (the numbers would not be valid).
+//! A run with `TIMEOUT` or `ABORT` is not valid: `SHARD_BENCH_END` carries
+//! `invalida=1` and the process exits with code 3 (the `skins` viewer is the
+//! exception: without an account there is no viewer and the script notes it and finishes).
+//! `SHARD_BENCH_END` also carries `red=0|1`: 1 if the process has a default route
+//! through an interface that is not `lo`. The scripts that may touch
+//! Modrinth (`instancia`, `contenido`, `memoria`) refuse to run with network
+//! (code 2) unless `SHARD_BENCH_RED=1`: those numbers are another variant.
+//! `instancia`, `contenido` and `memoria` touch Modrinth if something is missing from the
+//! cache: they are run without network (`unshare -rn`, see `tools/medir/README.md`) and with
+//! `precarga` done right before.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -48,8 +48,8 @@ use shard_ui::{ContentState, InstanceState, InstanceTab, MainWindow, SkinsState}
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, SharedString, Timer};
 
-/// Palabras que escribe el guion `contenido`. `tools/medir/fixtures.py
-/// precarga` las lee de aquí para dejar su respuesta en la caché.
+/// Words that the `contenido` script types. `tools/medir/fixtures.py
+/// precarga` reads them from here to leave their response in the cache.
 const CONSULTAS: [&str; 20] = [
     "sodium", "lithium", "iris", "create", "journeymap", "jei", "rei", "fabric", "xaero", "farmers", "waystones",
     "terralith", "biomes", "mekanism", "botania", "sophisticated", "ftb", "architectury", "cloth", "modmenu",
@@ -59,7 +59,7 @@ const RAIL_INICIO: (f32, f32) = (36.0, 107.0);
 const RAIL_INSTANCIAS: (f32, f32) = (36.0, 161.0);
 const RAIL_CONTENIDO: (f32, f32) = (36.0, 215.0);
 const RAIL_SKINS: (f32, f32) = (36.0, 323.0);
-/// Campo de búsqueda de Contenido (sin instancia destino).
+/// Contenido search field (without a target instance).
 const BUSCADOR: (f32, f32) = (228.0, 143.0);
 
 #[derive(Clone)]
@@ -73,28 +73,28 @@ enum Step {
     Stamp(String),
     /// `SHARD_MEM nombre pss_kb rss_kb hwm_kb`.
     Mem(String),
-    /// Recuerda cuántos sellos hay: `Until` solo mira los posteriores.
+    /// Remembers how many stamps there are: `Until` only looks at later ones.
     Mark,
-    /// Espera a un sello cuya línea contenga el texto (máximo, en ms).
+    /// Waits for a stamp whose line contains the text (maximum, in ms).
     Until(&'static str, u64),
-    /// Como `Until`, pero si no llega se salta lo que queda hasta `Quit`.
+    /// Like `Until`, but if it does not arrive it skips what remains up to `Quit`.
     UntilViewer(u64),
-    /// Espera a que la última búsqueda pedida (la de la última tecla o clic)
-    /// tenga su página vigente y sus iconos (`timing::busqueda`). Si su página
-    /// llega con error, aborta el guion.
+    /// Waits until the last requested search (the one from the last key or click)
+    /// has its current page and its icons (`timing::busqueda`). If its page
+    /// arrives with an error, it aborts the script.
     UntilBusqueda(u64),
     Open(String),
     Close,
     Tab(InstanceTab),
-    /// Simula llegar al final de la lista de Contenido (`ContentState.scrolled`).
+    /// Simulates reaching the end of the Contenido list (`ContentState.scrolled`).
     LoadMore,
-    /// Texto con una pulsación por carácter; `Key::Backspace` entra por `Key`.
+    /// Text with one keypress per character; `Key::Backspace` goes in through `Key`.
     Type(String),
     SelectAll,
     Quit,
 }
 
-/// Algún hito no llegó o la búsqueda falló: los números de la corrida no valen.
+/// Some milestone did not arrive or the search failed: the run's numbers are not valid.
 static INVALIDA: AtomicBool = AtomicBool::new(false);
 
 fn unix_us() -> u128 {
@@ -140,15 +140,16 @@ fn script_arranque() -> Vec<Step> {
     vec![Until("ready", 30_000), Stamp("listo".into()), Wait(1500), Quit]
 }
 
-/// Qué esperar tras abrir cada pestaña: sellos de `listed`/`loaded`.
+/// What to wait for after opening each tab: stamps of `listed`/`loaded`.
 fn esperas_de(tab: InstanceTab) -> Vec<Step> {
     use Step::*;
     match tab {
-        // `loaded`: la lista de iconos y todas sus imágenes (`icons_list` es solo la lista).
+        // `loaded`: the icon list and all its images (`icons_list` is just the list).
         InstanceTab::Content => {
             let mut v = vec![Until("listed tab=contenido", 30_000)];
-            // Sin `precarga` y sin red la lista de iconos llega vacía y `loaded` sale igual:
-            // con `SHARD_BENCH_ICONOS=N` la corrida exige que lleguen N (si no, `TIMEOUT`).
+            // Without `precarga` and without network the icon list arrives empty and `loaded` comes
+            // out anyway: with `SHARD_BENCH_ICONOS=N` the run requires N to arrive (otherwise,
+            // `TIMEOUT`).
             if let Some(n) = std::env::var("SHARD_BENCH_ICONOS").ok().and_then(|n| n.parse::<usize>().ok()) {
                 v.push(Until(Box::leak(format!("icons_list tab=contenido n={n}").into_boxed_str()), 20_000));
             }
@@ -158,7 +159,7 @@ fn esperas_de(tab: InstanceTab) -> Vec<Step> {
         InstanceTab::Worlds => vec![Until("listed tab=mundos", 30_000)],
         InstanceTab::Screenshots => vec![Until("listed tab=capturas", 30_000), Until("loaded tab=capturas", 60_000)],
         InstanceTab::Backups => vec![Until("listed tab=copias", 30_000)],
-        // Registros y Ajustes no esperan a ningún núcleo: solo se pinta.
+        // Registros and Ajustes wait for no core: they are only painted.
         InstanceTab::Logs | InstanceTab::Settings => vec![],
     }
 }
@@ -251,9 +252,9 @@ fn script_de(nombre: &str) -> Option<Vec<Step>> {
     })
 }
 
-/// ¿Hay una ruta por defecto por una interfaz que no sea `lo`? Se lee de
-/// `/proc/net/route` (IPv4) y `/proc/net/ipv6_route`, que son los del espacio
-/// de red del proceso: en `unshare -rn` no hay ninguna.
+/// Is there a default route through an interface that is not `lo`? It is read from
+/// `/proc/net/route` (IPv4) and `/proc/net/ipv6_route`, which are those of the
+/// process's network namespace: in `unshare -rn` there is none.
 fn hay_red() -> bool {
     let leer = |ruta: &str| std::fs::read_to_string(ruta).unwrap_or_default();
     ruta_por_defecto(&leer("/proc/net/route"), &leer("/proc/net/ipv6_route"))
@@ -273,7 +274,7 @@ fn ruta_por_defecto(v4: &str, v6: &str) -> bool {
     v4 || v6
 }
 
-/// Guiones que pueden ir a Modrinth si falta algo en la caché.
+/// Scripts that may go to Modrinth if something is missing from the cache.
 fn usa_red(nombre: &str) -> bool {
     matches!(nombre, "instancia" | "contenido" | "memoria")
 }
@@ -282,7 +283,8 @@ pub fn start(ui: &MainWindow) {
     let nombre = std::env::var("SHARD_BENCH").unwrap_or_default();
     let Some(steps) = script_de(&nombre) else {
         eprintln!("SHARD_BENCH={nombre:?} no es un guion (1, arranque, instancia, contenido, skins, memoria)");
-        // `quit_event_loop` antes de `run_event_loop_until_quit` no hace nada: la ventana seguiría abierta.
+        // `quit_event_loop` before `run_event_loop_until_quit` does nothing: the window would
+        // stay open.
         std::process::exit(2);
     };
     if nombre != "1" && !timing::enabled() {
@@ -319,11 +321,11 @@ fn key_event(win: &slint::Window, text: SharedString) {
     win.dispatch_event(WindowEvent::KeyReleased { text });
 }
 
-/// Qué dice una condición de espera.
+/// What a wait condition says.
 enum Espera {
     Seguir,
     Listo,
-    /// Se corta el guion (salta hasta `Quit`).
+    /// The script is cut (jumps to `Quit`).
     Abortar,
 }
 
@@ -333,7 +335,7 @@ impl From<bool> for Espera {
     }
 }
 
-/// Sondea cada 10 ms hasta que `hecho()` o vence el plazo.
+/// Polls every 10 ms until `hecho()` or the deadline expires.
 fn esperar(
     w: slint::Weak<MainWindow>,
     steps: Rc<Vec<Step>>,
@@ -356,7 +358,8 @@ fn esperar(
     }
     if Instant::now() >= limite {
         eprintln!("SHARD_BENCH_TIMEOUT {nombre}");
-        // Sin el visor no hay nada que arrastrar: se salta hasta `Quit` (y no invalida nada).
+        // Without the viewer there is nothing to drag: it skips to `Quit` (and invalidates
+        // nothing).
         if nombre != "viewer" {
             INVALIDA.store(true, Ordering::Relaxed);
         }
@@ -416,12 +419,12 @@ fn run(w: slint::Weak<MainWindow>, steps: Rc<Vec<Step>>, mut i: usize, base: Rc<
                 });
                 return esperar(w, steps, i, base, hecho, limite, "busqueda");
             }
-            // Lo mismo que hace la tarjeta: `InstanceDetail::open` (sin buscar
-            // a ojo la tarjeta en la cuadrícula).
+            // The same as the card does: `InstanceDetail::open` (without hunting
+            // for the card in the grid by eye).
             Step::Open(id) => shard_ui::instance::with(|d| d.open(&id, None)),
             Step::Close => ui.global::<InstanceState>().invoke_close(),
             Step::Tab(tab) => ui.global::<InstanceState>().invoke_select_tab(tab),
-            // 0 px por debajo de lo visible (< `LOAD_MORE_PX`): pide la página siguiente.
+            // 0 px below what is visible (< `LOAD_MORE_PX`): it requests the next page.
             Step::LoadMore => ui.global::<ContentState>().invoke_scrolled(0.0),
             Step::Type(text) => {
                 for c in text.chars() {

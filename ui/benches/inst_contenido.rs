@@ -1,12 +1,12 @@
-//! Pestaña Contenido de la instancia, 150 archivos con icono. Dos cosas:
+//! Instance Contenido tab, 150 files with an icon. Two things:
 //!
-//! - `inst_contenido/iconos_150`: lo que cae en el hilo de la UI al llegar
-//!   150 iconos (un `icon_loaded` por icono). También se escribe cuántas
-//!   veces se rehizo toda la vista.
-//! - `inst_contenido/decodificar_150`: con el mismo runtime que la app (2
-//!   workers), cuánto tarda en contestar una tarea async cualquiera mientras
-//!   se decodifican 150 iconos de 256 px, decodificando dentro de la tarea
-//!   async (antes) o en el pool de bloqueo (ahora).
+//! - `inst_contenido/iconos_150`: what lands on the UI thread when
+//!   150 icons arrive (one `icon_loaded` per icon). It also writes how many
+//!   times the whole view was rebuilt.
+//! - `inst_contenido/decodificar_150`: with the same runtime as the app (2
+//!   workers), how long any async task takes to answer while
+//!   150 icons of 256 px are decoded, decoding inside the async
+//!   task (before) or in the blocking pool (now).
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -41,7 +41,7 @@ fn url(i: usize) -> String {
     format!("https://cdn.modrinth.com/data/p{i}/icon.png")
 }
 
-/// Pestaña abierta con `N` mods, todos con icono (`N` URL distintas).
+/// Tab open with `N` mods, all with an icon (`N` distinct URLs).
 fn app() -> App {
     let ui = MainWindow::new().unwrap();
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
@@ -80,7 +80,7 @@ fn app() -> App {
     }
 }
 
-/// Píxeles que no se comprimen y no se repiten entre iconos.
+/// Pixels that do not compress and do not repeat between icons.
 fn ruido(semilla: u32, lado: u32) -> Vec<u8> {
     let mut x = semilla.wrapping_mul(2_654_435_761) | 1;
     (0..lado * lado * 4)
@@ -112,8 +112,8 @@ fn png(semilla: u32, lado: u32) -> Vec<u8> {
     out
 }
 
-/// Lanza `N` decodificaciones y devuelve lo que tarda en contestar una tarea
-/// trivial lanzada justo después y lo que tardan todas.
+/// Launches `N` decodings and returns how long a trivial task launched right after
+/// takes to answer and how long all of them take.
 fn latencia(rt: &tokio::runtime::Runtime, pngs: &[Vec<u8>], fuera: bool) -> (Duration, Duration) {
     let t0 = Instant::now();
     let tareas: Vec<_> = pngs

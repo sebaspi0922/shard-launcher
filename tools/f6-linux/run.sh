@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
-# Sesión sway headless NOMBRE, sin tocar ninguna sesión gráfica ni el bus de
-# accesibilidad de la máquina (XDG_RUNTIME_DIR y bus de sesión propios).
-#   run.sh NOMBRE start ESCALA [ANCHOxALTO]  arranca sway
-#   run.sh NOMBRE app [ENV=...]       lanza shard-ui (Wayland) con los datos de ejemplo
-#   run.sh NOMBRE x11app [ENV=...]    lanza shard-ui por Xwayland (X11)
-#   run.sh NOMBRE shot ARCHIVO.png    captura con grim
+# Headless sway session NOMBRE, without touching any graphical session or the
+# machine's accessibility bus (own XDG_RUNTIME_DIR and session bus).
+#   run.sh NOMBRE start ESCALA [ANCHOxALTO]  starts sway
+#   run.sh NOMBRE app [ENV=...]       launches shard-ui (Wayland) with the sample data
+#   run.sh NOMBRE x11app [ENV=...]    launches shard-ui through Xwayland (X11)
+#   run.sh NOMBRE shot ARCHIVO.png    captures with grim
 #   run.sh NOMBRE msg ARGS...         swaymsg
-#   run.sh NOMBRE in 'comando'        corre un comando dentro de la sesión
-#   run.sh NOMBRE ptr-start | ptr abs X Y | ptr press | ptr release   puntero virtual
+#   run.sh NOMBRE in 'comando'        runs a command inside the session
+#   run.sh NOMBRE ptr-start | ptr abs X Y | ptr press | ptr release   virtual pointer
 #   run.sh NOMBRE kill | stop
-# Binario: $SHARD_BIN o target/release/shard-ui. Estado en $F6/run/NOMBRE.
+# Binary: $SHARD_BIN or target/release/shard-ui. State in $F6/run/NOMBRE.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 export F6=${F6:-$HOME/f6-tools}
 name=$1 cmd=$2; shift 2
 dir=$F6/run/$name
-# Runtime propio: así el bus de accesibilidad (XDG_RUNTIME_DIR/at-spi/bus)
-# no pisa el de la sesión real de la máquina.
+# Own runtime: that way the accessibility bus (XDG_RUNTIME_DIR/at-spi/bus)
+# does not overwrite the one of the machine's real session.
 export XDG_RUNTIME_DIR=$dir/xdg
 mkdir -p -m 700 "$XDG_RUNTIME_DIR"
 source "$here/env.sh"

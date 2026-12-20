@@ -33,7 +33,7 @@ def huellas(carpeta: Path) -> dict:
 
 class UrlYCache(unittest.TestCase):
     def test_url_igual_a_la_que_pide_el_nucleo(self):
-        # Copiada del error de `shard --offline content search sodium --limit 20`.
+        # Copied from the error of `shard --offline content search sodium --limit 20`.
         self.assertEqual(
             fixtures.url_busqueda("sodium", 0),
             "https://api.modrinth.com/v2/search?query=sodium&facets=%5B%5B%22project_type%3Amod%22%5D%5D"
@@ -43,7 +43,7 @@ class UrlYCache(unittest.TestCase):
         self.assertEqual(fixtures.codificar("a b*c~d/é"), "a+b*c%7Ed%2F%C3%A9")
 
     def test_fnv64_de_referencia(self):
-        # El mismo valor que `media::tests::mismo_hash_que_el_bridge`.
+        # The same value as `media::tests::mismo_hash_que_el_bridge`.
         self.assertEqual(fixtures.fnv64("a"), 0xAF63DC4C8601EC8C)
 
     def test_consultas_vienen_del_driver(self):
@@ -64,11 +64,12 @@ class UrlYCache(unittest.TestCase):
             self.assertTrue(icono.read_bytes().startswith(b"\x89PNG"))
 
     def test_url_de_proyectos_como_la_del_nucleo(self):
-        # `json!(ids).to_string()` va compacto y `build_url` lo codifica como formulario.
+        # `json!(ids).to_string()` is compact and `build_url` encodes it as a form.
         self.assertEqual(fixtures.url_proyectos(["A1", "B2"]), "https://api.modrinth.com/v2/projects?ids=%5B%22A1%22%2C%22B2%22%5D")
 
     def test_precarga_deja_lo_que_pide_la_pestana_contenido(self):
-        # Sin esto, abrir la pestaña Contenido va a la red (iconos por proyecto y por SHA-1).
+        # Without this, opening the Contenido tab goes to the network (icons per project and by
+        # SHA-1).
         with tempfile.TemporaryDirectory() as d:
             destino = Path(d) / "p"
             fixtures_main("pesada", str(destino), "--ligera")
@@ -81,7 +82,8 @@ class UrlYCache(unittest.TestCase):
             self.assertEqual([p["id"] for p in proyectos], ids)
             icono = destino / "cache" / "icons" / f"{fixtures.fnv64(proyectos[0]['icon_url']):016x}"
             self.assertTrue(icono.read_bytes().startswith(b"\x89PNG"))
-            # Los jars sin rastrear (15 - 10) quedan como «Modrinth no los conoce», con SHA-1 en minúsculas.
+            # The untracked jars (15 - 10) stay as "Modrinth does not know them", with lowercase
+            # SHA-1.
             rastreados = {f["file"] for f in indice["files"]}
             sueltos = {hashlib.sha1(j.read_bytes()).hexdigest() for j in (destino / "instances" / "pesada" / "game" / "mods").glob("*.jar")
                        if j.name not in rastreados}
@@ -107,7 +109,7 @@ class Pesada(unittest.TestCase):
                 self.assertEqual(f["sha1"], sha1)
 
     def test_ligera_da_los_mismos_bytes_a_otra_hora(self):
-        # Los jars y zips llevaban la hora actual: dos corridas daban otros bytes.
+        # The jars and zips carried the current time: two runs gave different bytes.
         with tempfile.TemporaryDirectory() as d:
             for nombre, reloj in (("a", 1_700_000_000.0), ("b", 1_700_100_000.0)):
                 with mock.patch("time.time", return_value=reloj):
@@ -117,7 +119,7 @@ class Pesada(unittest.TestCase):
             self.assertEqual(a, b)
 
     def test_zips_iguales_en_windows(self):
-        # `ZipInfo` pone `create_system` según el SO (0 en Windows): se fija a 3.
+        # `ZipInfo` sets `create_system` according to the OS (0 on Windows): it is fixed to 3.
         with tempfile.TemporaryDirectory() as d:
             for nombre, plataforma in (("a", sys.platform), ("b", "win32")):
                 with mock.patch.object(sys, "platform", plataforma):
@@ -128,7 +130,8 @@ class Pesada(unittest.TestCase):
                 self.assertEqual({i.create_system for i in z.infolist()}, {3})
 
     def test_level_dat_no_depende_de_la_zlib(self):
-        # Bloque sin comprimir y cabecera fija: `gzip.compress` varía con la versión de Python y la zlib.
+        # Uncompressed block and fixed header: `gzip.compress` varies with the Python and zlib
+        # version.
         datos = fixtures.level_dat("Mundo", 1_700_000_000_000)
         self.assertEqual(datos[:10], b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff")
         raiz = gzip.decompress(datos)
@@ -158,8 +161,8 @@ class Herramientas(unittest.TestCase):
     def test_frio_suelta_el_archivo_de_la_cache(self):
         if os.environ.get("CI"):
             self.skipTest("en CI el disco es virtual y la caché de páginas no es fiable")
-        # Solo en sistemas de archivos que sueltan la página al instante: en
-        # tmpfs no hay nada que soltar y overlayfs o btrfs lo hacen a su modo.
+        # Only on file systems that release the page at once: on
+        # tmpfs there is nothing to release and overlayfs or btrfs do it in their own way.
         base = Path.home() / ".cache"
         base.mkdir(exist_ok=True)
         tipo = subprocess.run(["stat", "-f", "-c", "%T", str(base)], capture_output=True, text=True).stdout.strip()
@@ -178,7 +181,8 @@ class Herramientas(unittest.TestCase):
             self.assertLess(pct(despues), 10.0, despues)
 
     def test_muestreo_lanza_y_termina_con_el_proceso(self):
-        # Sin exigir un número de muestras (depende de cuánto tarde en arrancar la máquina): con una basta.
+        # Without requiring a number of samples (it depends on how long the machine takes to
+        # start): one is enough.
         r = subprocess.run([sys.executable, str(AQUI / "muestreo.py"), "--lanzar", "--cada", "0.1", "--", "sleep", "1"],
                            capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)

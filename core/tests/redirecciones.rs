@@ -1,6 +1,6 @@
-//! Redirecciones con el cliente de verdad: se siguen entre hosts y como mucho
-//! 10 seguidas. La bajada de https a http se prueba con la función pura
-//! (`net::props`): montar TLS aquí sería caro.
+//! Redirects with the real client: they are followed across hosts and at most
+//! 10 in a row. The downgrade from https to http is tested with the pure function
+//! (`net::props`): setting up TLS here would be expensive.
 
 use lcore::download::{DownloadTask, download_one};
 use lcore::net::Http;
@@ -20,7 +20,7 @@ fn tarea(url: String, dir: &std::path::Path) -> DownloadTask {
     }
 }
 
-/// `n` redirecciones seguidas en `srv`: /r/0 → /r/1 → … → /r/n, que responde.
+/// `n` consecutive redirects on `srv`: /r/0 -> /r/1 -> ... -> /r/n, which answers.
 async fn cadena(srv: &MockServer, n: usize) {
     for i in 0..n {
         Mock::given(method("GET"))
@@ -86,8 +86,8 @@ async fn once_redirecciones_dan_error_sin_reintentar() {
         "{err}"
     );
     assert!(!t.dest.exists());
-    // Cada /r/i se pidió una sola vez (`expect(1)`): un rechazo no se
-    // reintenta. Y el destino final (/r/11) no se llegó a pedir.
+    // Each /r/i was requested only once (`expect(1)`): a rejection is not
+    // retried. And the final destination (/r/11) was never requested.
     let pedidas = srv.received_requests().await.unwrap();
     assert!(
         pedidas.iter().all(|p| p.url.path() != "/r/11"),

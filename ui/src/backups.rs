@@ -1,14 +1,13 @@
-//! F3 copias
-//! Pestaña Copias del detalle de instancia (backups_tab.dart y los
-//! `BackupsController`/`BackupSettingsController` de instance_data.dart):
-//! lista de copias con crear, fijar, etiquetar, borrar y restaurar (todo o
-//! solo los mundos, con una copia previa opcional), y los ajustes de las
-//! copias automáticas, que viven en `Instance.backups`.
+//! F3 backups
+//! Backups tab of the instance detail (backups_tab.dart and the
+//! `BackupsController`/`BackupSettingsController` of instance_data.dart): list of
+//! backups with create, pin, label, delete and restore (everything or only the worlds,
+//! with an optional prior backup), and the settings for automatic backups, which live
+//! in `Instance.backups`.
 //!
-//! `Backups` corre en el hilo de la UI y copia el estado a `BackupsState`.
-//! El trabajo con el núcleo lo hace un [`BackupActions`] ([`CoreBackups`] en
-//! la app, `fixtures::Recorder` en los tests) que entrega los resultados con
-//! [`post`].
+//! `Backups` runs on the UI thread and copies the state to `BackupsState`. The work with
+//! the core is done by a [`BackupActions`] ([`CoreBackups`] in the app,
+//! `fixtures::Recorder` in the tests), which delivers the results with [`post`].
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -26,15 +25,14 @@ use crate::instance::{DetailEvent, InstanceDetail};
 use crate::instances::Phase;
 use crate::{BackupItem, BackupsState, InstanceTab, MainWindow, i18n};
 
-/// Frecuencias que se ofrecen (horas): cada 6 h, 12 h, a diario, cada 3
-/// días y semanal.
+/// Frequencies offered (hours): every 6 h, 12 h, daily, every 3 days and weekly.
 pub const INTERVALS: [u32; 5] = [6, 12, 24, 72, 168];
 
-/// Espera antes de guardar al mover el deslizador de «cuántas se conservan».
+/// Wait before saving when the "how many to keep" slider is moved.
 pub const KEEP_DEBOUNCE: Duration = Duration::from_millis(450);
 
-/// Ajustes de las copias automáticas con los valores por defecto del núcleo
-/// ya aplicados (`BackupSettingsView`).
+/// Automatic backup settings with the core's default values already applied
+/// (`BackupSettingsView`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Auto {
     pub on: bool,
@@ -51,7 +49,7 @@ impl Auto {
         }
     }
 
-    /// Lo que se guarda (al menos 1 hora y 1 copia, como el bridge).
+    /// What is saved (at least 1 hour and 1 backup, like the bridge).
     pub fn to_core(self) -> BackupSettings {
         BackupSettings {
             auto: self.on,
@@ -61,8 +59,8 @@ impl Auto {
     }
 }
 
-/// Frecuencias del selector: las de serie y, al final, la de la instancia si
-/// es otra (`{...intervals, s.intervalHours}`).
+/// Selector frequencies: the stock ones and, at the end, the instance's if it is
+/// different (`{...intervals, s.intervalHours}`).
 pub fn interval_options(current: u32) -> Vec<u32> {
     let mut v = INTERVALS.to_vec();
     if !v.contains(&current) {
@@ -71,8 +69,8 @@ pub fn interval_options(current: u32) -> Vec<u32> {
     v
 }
 
-/// Título de una copia: su etiqueta o «Copia automática» / «Copia manual»
-/// (`backupTitle`).
+/// Title of a backup: its label or «Copia automática» ("Automatic backup") / «Copia manual»
+/// ("Manual backup") (`backupTitle`).
 pub fn title(lang: &str, b: &BackupEntry) -> String {
     match &b.label {
         Some(l) => l.clone(),
@@ -87,15 +85,14 @@ pub fn title(lang: &str, b: &BackupEntry) -> String {
     }
 }
 
-/// Etiqueta escrita por el usuario: sin espacios a los lados; vacía = sin
-/// etiqueta.
+/// Label written by the user: no spaces at the sides; empty = no label.
 pub fn clean_label(s: &str) -> Option<String> {
     let t = s.trim();
     (!t.is_empty()).then(|| t.to_owned())
 }
 
-/// `formatDateTime` (`DateFormat.yMMMd().add_Hm()`): «11 oct 2026 18:30» o
-/// «Oct 11, 2026 18:30», en la hora local que da `utc_offset` (segundos).
+/// `formatDateTime` (`DateFormat.yMMMd().add_Hm()`): «11 oct 2026 18:30» or
+/// «Oct 11, 2026 18:30», in the local time given by `utc_offset` (seconds).
 pub fn format_date_time(lang: &str, unix: i64, utc_offset: i32) -> String {
     let local = unix + i64::from(utc_offset);
     let (y, m, d) = i18n::civil_from_days(local.div_euclid(86_400));
@@ -108,7 +105,7 @@ pub fn format_date_time(lang: &str, unix: i64, utc_offset: i32) -> String {
     }
 }
 
-/// Desfase de la hora local con UTC en el instante `unix` (segundos).
+/// Offset of local time from UTC at the instant `unix` (seconds).
 pub fn local_offset(unix: i64) -> i32 {
     use chrono::{Local, Offset, TimeZone};
     Local
@@ -118,20 +115,19 @@ pub fn local_offset(unix: i64) -> i32 {
         .unwrap_or(0)
 }
 
-/// Paso de una restauración en curso.
+/// Step of a restore in progress.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    /// Copia del estado actual antes de restaurar.
+    /// Backup of the current state before restoring.
     Safety,
     Restore,
 }
 
-/// Lo que la pestaña pide fuera de la UI. Cada resultado vuelve con el id de
-/// la instancia.
+/// What the tab requests outside the UI. Each result comes back with the instance id.
 pub trait BackupActions {
-    /// → [`Backups::listed_seq`] con el mismo `seq`.
+    /// → [`Backups::listed_seq`] with the same `seq`.
     fn list(&self, instance: &str, seq: u64);
-    /// Copia manual → [`Backups::created`]; progreso con [`Backups::progress`].
+    /// Manual backup → [`Backups::created`]; progress with [`Backups::progress`].
     fn create(&self, instance: &str, label: Option<String>, pinned: bool);
     /// → [`Backups::updated`].
     fn set_pinned(&self, instance: &str, id: &str, pinned: bool);
@@ -139,8 +135,8 @@ pub trait BackupActions {
     fn set_label(&self, instance: &str, id: &str, label: Option<String>);
     /// → [`Backups::deleted`].
     fn delete(&self, instance: &str, id: &str);
-    /// Con `safety` (etiqueta), antes una copia del estado actual →
-    /// [`Backups::restore_step`] y [`Backups::restored`].
+    /// With `safety` (label), first a backup of the current state →
+    /// [`Backups::restore_step`] and [`Backups::restored`].
     fn restore(&self, instance: &str, id: &str, worlds_only: bool, safety: Option<String>);
     /// → [`Backups::settings_saved`].
     fn save_settings(&self, instance: &str, settings: BackupSettings);
@@ -150,7 +146,7 @@ thread_local! {
     static BACKUPS: RefCell<Option<Rc<Backups>>> = const { RefCell::new(None) };
 }
 
-/// Ejecuta `f` en el hilo de la UI con el controlador de la pestaña.
+/// Runs `f` on the UI thread with the tab's controller.
 pub fn post(f: impl FnOnce(&Backups) + Send + 'static) {
     crate::slot::post_to(&BACKUPS, move |x| f(x));
 }
@@ -161,27 +157,25 @@ pub struct Backups {
     ui: slint::Weak<MainWindow>,
     detail: Rc<InstanceDetail>,
     actions: Box<dyn BackupActions>,
-    /// Instancia de la lista que se ve.
+    /// Instance of the list being shown.
     instance: RefCell<Option<String>>,
     list: RefCell<Vec<BackupEntry>>,
-    /// Número de la última lectura de la lista pedida: solo su respuesta se
-    /// pinta, las anteriores (que pudieron leer antes de un borrado) se
-    /// descartan, lleguen cuando lleguen.
+    /// Number of the last list read requested: only its response is painted; earlier ones
+    /// (which may have read before a deletion) are discarded, whenever they arrive.
     list_seq: Cell<u64>,
     loading: Cell<bool>,
     error: RefCell<Option<Failure>>,
-    /// Ajustes a la vista (con el cambio sin guardar, si lo hay) y los
-    /// últimos guardados.
+    /// Settings on screen (with the unsaved change, if any) and the last saved ones.
     shown: Cell<Option<Auto>>,
     saved: Cell<Option<Auto>>,
     /// Cambio esperando a guardarse (instancia, ajustes).
     pending: RefCell<Option<(String, Auto)>>,
-    /// Guardados de ajustes pedidos y sin respuesta: solo la última respuesta
-    /// se pinta, para que una vieja no deshaga lo que se acaba de elegir.
+    /// Settings saves requested and without a response: only the last response is painted,
+    /// so an old one does not undo what was just chosen.
     saving_settings: Cell<u32>,
     save_timer: slint::Timer,
     create_busy: Cell<bool>,
-    /// Copia que se está restaurando y paso.
+    /// Backup being restored and step.
     restoring: RefCell<Option<BackupEntry>>,
     step: Cell<Option<Step>>,
     utc_offset: RefCell<Offset>,
@@ -249,7 +243,7 @@ impl Backups {
         me
     }
 
-    /// Hora local de las fechas (los tests y las escenas la fijan).
+    /// Local time of the dates (the tests and scenes fix it).
     pub fn set_utc_offset(&self, f: impl Fn(i64) -> i32 + 'static) {
         *self.utc_offset.borrow_mut() = Box::new(f);
         self.refresh();
@@ -295,8 +289,8 @@ impl Backups {
         }
     }
 
-    /// La pestaña se muestra: la lista se vuelve a leer (como el provider
-    /// `autoDispose` de Flutter al volver a la pestaña).
+    /// The tab is shown: the list is read again (like Flutter's `autoDispose` provider when
+    /// returning to the tab).
     fn show(&self, id: &str) {
         if !self.is_current(id) {
             *self.instance.borrow_mut() = Some(id.to_owned());
@@ -313,15 +307,15 @@ impl Backups {
         self.request_list(id);
     }
 
-    /// Pide la lista otra vez. Solo vale la última respuesta pedida.
+    /// Requests the list again. Only the last requested response counts.
     fn request_list(&self, id: &str) {
         let seq = self.list_seq.get() + 1;
         self.list_seq.set(seq);
         self.actions.list(id, seq);
     }
 
-    /// Ajustes de la instancia (al cargarla o tras guardarlos). Un cambio
-    /// pendiente de guardar manda sobre lo leído.
+    /// Settings of the instance (when loading it or after saving them). A change pending
+    /// save takes precedence over what was read.
     fn settings_loaded(&self, s: &BackupSettings) {
         let a = Auto::from_core(s);
         self.saved.set(Some(a));
@@ -331,21 +325,22 @@ impl Backups {
         self.refresh();
     }
 
-    // --- Resultados del núcleo ---------------------------------------------
+    // --- Results from the core ---------------------------------------------
 
-    /// [`Self::listed_seq`] con la última lectura pedida.
+    /// [`Self::listed_seq`] with the last read requested.
     pub fn listed(&self, instance: &str, result: Result<Vec<BackupEntry>, Failure>) {
         self.listed_seq(instance, self.list_seq.get(), result);
     }
 
-    /// Resultado de [`BackupActions::list`], con el `seq` de su petición: si
-    /// ya se pidió otra lectura, esta respuesta no vale.
+    /// Result of [`BackupActions::list`], with the `seq` of its request: if another read
+    /// was already requested, this response does not count.
     pub fn listed_seq(&self, instance: &str, seq: u64, result: Result<Vec<BackupEntry>, Failure>) {
         if seq != self.list_seq.get() || !self.is_current(instance) {
             return;
         }
         self.loading.set(false);
-        // El sello va al final: la lista ya está aplicada al modelo (no es el pintado).
+        // The stamp goes last: the list is already applied to the model (it is not the painted
+        // one).
         let n = result.as_ref().map_or(0, Vec::len);
         match result {
             Ok(list) => {
@@ -353,7 +348,7 @@ impl Backups {
                 *self.error.borrow_mut() = None;
             }
             Err(f) => {
-                // Como `AsyncValue.guard`: el error se ve si no hay lista.
+                // Like `AsyncValue.guard`: the error is shown if there is no list.
                 tracing::warn!(instance, error = %f.detail, "no se pudieron leer las copias");
                 self.list.borrow_mut().clear();
                 *self.error.borrow_mut() = Some(f);
@@ -416,7 +411,7 @@ impl Backups {
         }
     }
 
-    /// La copia previa terminó: empieza la restauración.
+    /// The prior backup finished: the restore starts.
     pub fn restore_step(&self, instance: &str, step: Step) {
         if !self.is_current(instance) || self.step.get().is_none() {
             return;
@@ -441,7 +436,7 @@ impl Backups {
                     .unwrap_or_default();
                 let msg = i18n::text(&self.lang(), "backupRestored").replace("{name}", &name);
                 self.detail.controller().toast(&msg, false);
-                // Lo restaurado cambia mundos, contenido y quizá la instancia.
+                // What is restored changes worlds, content and perhaps the instance.
                 if self.is_current(instance) {
                     self.detail.reload();
                 }
@@ -452,7 +447,7 @@ impl Backups {
             }
         }
         self.refresh_dialogs();
-        // La copia previa ya está en la lista aunque la restauración fallara.
+        // The prior backup is already in the list even if the restore failed.
         if self.is_current(instance) {
             self.reload();
         }
@@ -462,15 +457,15 @@ impl Backups {
     pub fn settings_saved(&self, instance: &str, result: Result<BackupSettings, Failure>) {
         let left = self.saving_settings.get().saturating_sub(1);
         self.saving_settings.set(left);
-        // Llegan en el orden pedido (`CoreBackups` los escribe uno tras
-        // otro): mientras quede otro en camino, este ya no es lo último.
+        // They arrive in the requested order (`CoreBackups` writes them one after another):
+        // while another is on its way, this one is no longer the latest.
         if !self.is_current(instance) || (left > 0 && result.is_ok()) {
             return;
         }
         match result {
             Ok(s) => {
                 self.settings_loaded(&s);
-                // `Instance.backups` cambió: que el detalle lo sepa.
+                // `Instance.backups` changed: the detail should know.
                 self.detail.reload();
             }
             Err(f) => {
@@ -483,7 +478,7 @@ impl Backups {
         }
     }
 
-    /// Avance de la tarea en curso (etapa `backup` o `restore` del núcleo).
+    /// Progress of the task in progress (core stage `backup` or `restore`).
     pub fn progress(&self, stage: &str, done: u64, total: u64, bytes: bool) {
         let expected = match self.step.get() {
             Some(Step::Restore) => "restore",
@@ -618,8 +613,8 @@ impl Backups {
         self.actions.restore(&id, backup, worlds_only, label);
     }
 
-    /// Cambio en los ajustes: se ve enseguida y se guarda ya o, con
-    /// `debounce`, tras [`KEEP_DEBOUNCE`] sin más cambios.
+    /// Change in the settings: it shows right away and is saved now or, with `debounce`,
+    /// after [`KEEP_DEBOUNCE`] with no further changes.
     fn change(self: &Rc<Self>, f: impl FnOnce(&mut Auto), debounce: bool) {
         let (Some(id), Some(mut a)) = (self.current(), self.shown.get()) else {
             return;
@@ -642,7 +637,7 @@ impl Backups {
         }
     }
 
-    /// Guarda el cambio pendiente, si lo hay.
+    /// Saves the pending change, if there is one.
     pub fn flush(&self) {
         let Some((id, a)) = self.pending.borrow_mut().take() else {
             return;
@@ -693,7 +688,7 @@ impl Backups {
         let st = ui.global::<BackupsState>();
         let list = self.list.borrow();
         let items: Vec<BackupItem> = list.iter().map(|b| self.item(b)).collect();
-        // Fila a fila: sin recrear las que no cambian (hover, menús).
+        // Row by row: without recreating those that do not change (hover, menus).
         for (i, it) in items.iter().enumerate() {
             if i < self.items.row_count() {
                 if self.items.row_data(i).as_ref() != Some(it) {
@@ -736,11 +731,11 @@ impl Backups {
     }
 }
 
-/// [`BackupActions`] contra el núcleo.
+/// [`BackupActions`] against the core.
 pub struct CoreBackups {
     backend: Backend,
-    /// Ajustes de copias por guardar: un solo trabajador los escribe en el
-    /// orden pedido (en tareas sueltas, una vieja podía escribir la última).
+    /// Backup settings to save: a single worker writes them in the requested order (in
+    /// separate tasks, an old one could write last).
     settings: tokio::sync::mpsc::UnboundedSender<(String, BackupSettings)>,
 }
 
@@ -760,8 +755,8 @@ impl CoreBackups {
         }
     }
 
-    /// Reenvía a la pestaña el progreso de las etapas `backup` y `restore`
-    /// hasta que se aborte la tarea devuelta.
+    /// Forwards to the tab the progress of the `backup` and `restore` stages until the
+    /// returned task is aborted.
     fn watch_progress(&self) -> tokio::task::AbortHandle {
         use lcore::events::{Event, ProgressUnit};
         use tokio::sync::broadcast::error::RecvError;
@@ -791,7 +786,7 @@ impl CoreBackups {
     }
 }
 
-/// Error del núcleo traducido en el hilo de la UI.
+/// Core error translated on the UI thread.
 fn fail(b: &Backups, e: &lcore::Error) -> Failure {
     Failure::new(&b.lang(), e)
 }
@@ -880,7 +875,7 @@ impl BackupActions for CoreBackups {
                     let id = id.clone();
                     post(move |b| b.restore_step(&id, Step::Restore));
                 }
-                // La copia previa es la de arriba (o el usuario renunció a ella).
+                // The prior backup is the one above (or the user waived it).
                 core.restore_backup_without_safety_copy(&id, &backup, mode)
                     .await
                     .map(|_| ())

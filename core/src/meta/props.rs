@@ -1,4 +1,4 @@
-//! Propiedades de los JSON de versión: reglas, librerías y argumentos.
+//! Properties of the version JSONs: rules, libraries and arguments.
 
 use proptest::prelude::*;
 use serde_json::Value;
@@ -42,7 +42,7 @@ fn rule() -> impl Strategy<Value = Rule> {
                 .prop_map(str::to_owned),
             weird_string(),
         ]),
-        // Expresiones regulares válidas, rotas y enormes.
+        // Valid, broken and huge regular expressions.
         prop::option::of(prop_oneof![
             Just("^10\\.5\\.\\d$".to_owned()),
             Just("(".to_owned()),
@@ -67,7 +67,7 @@ fn rule() -> impl Strategy<Value = Rule> {
         })
 }
 
-/// Nombre canónico de lo que los JSON escriben de dos formas.
+/// Canonical name of what the JSONs write in two ways.
 fn canonical(rule: &Rule) -> Rule {
     let mut r = rule.clone();
     if let Some(os) = &mut r.os {
@@ -109,7 +109,7 @@ fn library() -> impl Strategy<Value = Library> {
             if let Some(u) = url {
                 v["url"] = Value::String(u);
             }
-            // Si `downloads` no encaja, la librería sin él.
+            // If `downloads` does not fit, the library without it.
             serde_json::from_value(v.clone()).unwrap_or_else(|_| {
                 v.as_object_mut().unwrap().remove("downloads");
                 serde_json::from_value(v).unwrap()
@@ -120,8 +120,8 @@ fn library() -> impl Strategy<Value = Library> {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// Escribir `macos`/`osx`, `amd64`/`x86_64` o `arm64`/`aarch64` da lo mismo,
-    /// y una regla que no coincide no cambia el resultado.
+    /// Writing `macos`/`osx`, `amd64`/`x86_64` or `arm64`/`aarch64` gives the same
+    /// result, and a rule that does not match does not change the outcome.
     #[test]
     fn reglas_equivalentes(
         rules in prop::collection::vec(rule(), 0..5),
@@ -152,13 +152,13 @@ proptest! {
         prop_assert_eq!(&back, &lib);
         let _ = lib.dedup_key();
         for r in lib.resolve(&p, &f) {
-            // La ruta puede ser mala (la rechaza `safe_join` al instalar), pero no
-            // hace entrar en pánico a nadie.
+            // The path may be bad (`safe_join` rejects it on install), but it does not make
+            // anyone panic.
             let _ = safe_join(std::path::Path::new("libs"), &r.path);
         }
     }
 
-    /// Una coordenada se vuelve a leer igual a partir de sus partes.
+    /// A coordinate is read back the same from its parts.
     #[test]
     fn coordenadas_de_ida_y_vuelta(
         g in "[a-z][a-z.]{0,8}", a in "[a-z0-9_-]{1,8}", v in "[0-9][0-9a-z.+-]{0,6}",
@@ -187,7 +187,7 @@ proptest! {
         }
     }
 
-    /// JSON de versión con tipos cambiados: o error, o algo que se puede usar.
+    /// Version JSON with changed types: either an error, or something that can be used.
     #[test]
     fn json_de_version_raro(
         mut v in json_object_with(&[
@@ -216,7 +216,7 @@ proptest! {
 
 #[test]
 fn una_os_version_enorme_no_coincide() {
-    // Compilarla costaba ~1 s por regla y librería: se descarta por tamaño.
+    // Compiling it cost ~1 s per rule and library: it is discarded by size.
     let r = Rule {
         action: RuleAction::Allow,
         os: Some(OsRule {
@@ -233,7 +233,7 @@ fn una_os_version_enorme_no_coincide() {
     assert!(!rules_allow(&[r], &p, &Features::new()));
 }
 
-/// Regla con `os.version` y la acción dadas.
+/// Rule with the given `os.version` and action.
 fn regla_con_version(action: RuleAction, version: &str) -> Rule {
     Rule {
         action,
@@ -256,11 +256,11 @@ fn plataforma(os_version: &str) -> Platform {
 proptest! {
     #![proptest_config(config(16))]
 
-    /// Una `os.version` cuya expresión compilada pasa del tope (500 a 2500
-    /// repeticiones de un grupo anidado: sin tope compilaba hasta ~1 s y casaba)
-    /// no coincide, se resuelva sola o dentro de una regla `disallow`. (El
-    /// tiempo no se mide: es lento en una CI cargada y el bug ya se ve por el
-    /// resultado.)
+    /// An `os.version` whose compiled expression exceeds the cap (500 to 2500
+    /// repetitions of a nested group: without a cap it compiled for up to ~1 s and
+    /// matched) does not match, whether it is resolved alone or inside a `disallow`
+    /// rule. (The time is not measured: it is slow on a loaded CI and the bug is
+    /// already visible in the result.)
     #[test]
     fn una_os_version_gigante_no_coincide(
         unit in prop::sample::select(&["(a+)+", "(a|b)+", "(a|a)+"][..]),
@@ -270,9 +270,9 @@ proptest! {
         let version = unit.repeat(n);
         let p = plataforma(&"a".repeat(n + extra));
         let allow = rules_allow(&[regla_con_version(RuleAction::Allow, &version)], &p, &Features::new());
-        // `allow` suelto: si no coincide queda en "no permitido".
+        // A bare `allow`: if it does not match it stays "not allowed".
         prop_assert!(!allow, "una regla allow con una expresión gigante se aplicó");
-        // Un `disallow` que no coincide no quita lo que el `allow` general permite.
+        // A `disallow` that does not match does not remove what the general `allow` permits.
         let rules = [
             Rule { action: RuleAction::Allow, os: None, features: None },
             regla_con_version(RuleAction::Disallow, &version),
@@ -284,8 +284,8 @@ proptest! {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// Las expresiones normales siguen funcionando: una versión anclada
-    /// coincide con ella misma y no con otra, aunque la del sistema sea larga.
+    /// Normal expressions keep working: an anchored version matches itself and not
+    /// another, even if the system one is long.
     #[test]
     fn una_os_version_normal_coincide_solo_con_ella(
         v in "\\PC{0,60}",
@@ -298,14 +298,14 @@ proptest! {
         if other != v {
             prop_assert!(!rules_allow(&regla, &plataforma(&other), &Features::new()));
         }
-        // Sin anclar, una versión del sistema larga también se recorre bien.
+        // Unanchored, a long system version is also scanned fine.
         let suelta = [regla_con_version(RuleAction::Allow, &regex::escape(&v))];
         let larga = format!("{}{v}{}", "x".repeat(pad), "y".repeat(pad));
         prop_assert!(rules_allow(&suelta, &plataforma(&larga), &Features::new()));
     }
 
-    /// Texto cualquiera como expresión (también inválido o con repeticiones
-    /// enormes): no entra en pánico y, si no compila, la regla `allow` no se aplica.
+    /// Any text as an expression (also invalid or with huge repetitions): it does not
+    /// panic and, if it does not compile, the `allow` rule is not applied.
     #[test]
     fn una_os_version_cualquiera_no_entra_en_panico(
         version in prop_oneof![
@@ -320,9 +320,9 @@ proptest! {
             &plataforma(&os_version),
             &Features::new(),
         );
-        // Con un tope de 1 MiB, no el de 10 de `Regex::new`: compilar hasta el
-        // tope es lo que cuesta aquí, y a más tope, más cuesta. Lo que no cabe en
-        // 1 MiB tampoco cabe en el de la librería, que es menor.
+        // With a cap of 1 MiB, not the 10 of `Regex::new`: compiling up to the cap is what
+        // costs here, and the higher the cap, the more it costs. What does not fit in 1 MiB
+        // does not fit in the library's cap either, which is smaller.
         let compila = regex::RegexBuilder::new(&version)
             .size_limit(1 << 20)
             .build()

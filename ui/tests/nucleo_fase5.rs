@@ -1,10 +1,10 @@
-//! Fase 5 contra el núcleo real (`lcore` en una carpeta temporal, sin red):
-//! clics de verdad sobre Ajustes, Doctor y el primer arranque, el trabajo en
-//! tokio y los resultados de vuelta por `invoke_from_event_loop`. Comprueba
-//! lo que queda en `settings.json`, `ui.json` y las instancias.
+//! Fase 5 against the real core (`lcore` in a temporary folder, no network): real clicks on
+//! Ajustes, Doctor and the first launch, the work in tokio and the results coming back
+//! through `invoke_from_event_loop`. It checks what is left in `settings.json`, `ui.json` and
+//! the instances.
 //!
-//! Un solo `#[test]` (el backend de pruebas de Slint se inicia una vez por
-//! proceso), con hilos y tiempo real para que corra el bucle de eventos.
+//! A single `#[test]` (Slint's test backend starts once per process), with threads and
+//! real time so the event loop runs.
 
 mod comun;
 use comun::*;
@@ -24,12 +24,12 @@ use shard_ui::{DoctorState, FirstRunState, LoadState, MainWindow, Route, Setting
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, Model};
 
-/// Como `comun::wait`, pero con 20 s de tope.
+/// Like `comun::wait`, but with a 20 s limit.
 fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
     comun::wait_hasta(what, 20, cond);
 }
 
-/// Deja correr el bucle `ms` (temporizadores de guardado).
+/// Lets the loop run for `ms` (save timers).
 fn pause(ms: u64) {
     let start = Instant::now();
     wait("pausa", move || {
@@ -102,7 +102,7 @@ fn fase5_con_el_nucleo_real() {
         w.unwrap().global::<shard_ui::InstancesState>().get_total() == 5
     });
 
-    // --- Ajustes: lo que se toca llega a settings.json y ui.json. ----------
+    // --- Ajustes: what is touched reaches settings.json and ui.json. ----------
     ui.set_route(Route::Settings);
     ui.invoke_route_changed(Route::Settings);
     let w = ui.as_weak();
@@ -125,7 +125,7 @@ fn fase5_con_el_nucleo_real() {
             && s.allow_multiple_games
     });
     assert_eq!(ctl.lang(), "en");
-    // Argumentos de JVM: se guardan tras la espera.
+    // JVM arguments: they are saved after the wait.
     settings.scroll_to(900.0);
     pause(100);
     click(&by_id(&ui, "field")[0]);
@@ -157,8 +157,8 @@ fn fase5_con_el_nucleo_real() {
         shard_ui::prefs::load(&data).style,
         shard_ui::theme::Style::Aurora
     );
-    // El backend arrancó en español. Tanto la propuesta como el resultado
-    // deben seguir el idioma que se acaba de elegir.
+    // The backend started in Spanish. Both the suggestion and the result must follow the
+    // language that was just chosen.
     let game = core.instance_game_dir("survival-amigos").unwrap();
     std::fs::create_dir_all(game.join("logs")).unwrap();
     std::fs::write(game.join("logs/latest.log"), "Failed to load options.txt").unwrap();
@@ -192,7 +192,7 @@ fn fase5_con_el_nucleo_real() {
     );
     click(&by_label(&ui, "Close"));
 
-    // Volver a español para los textos de abajo.
+    // Go back to Spanish for the texts below.
     settings.scroll_to(0.0);
     pause(100);
     click(&by_label(&ui, "Español"));
@@ -202,8 +202,8 @@ fn fase5_con_el_nucleo_real() {
         h.block_on(c.settings()).language.as_deref() == Some("es")
     });
 
-    // --- Doctor sobre una instancia que nunca se jugó. ----------------------
-    // Una salida encolada no debe cancelar la espera del informe.
+    // --- Doctor on an instance that was never played. -------------------------
+    // A queued exit must not cancel the wait for the report.
     slint::quit_event_loop().unwrap();
     doctor.open("survival-amigos");
     let w = ui.as_weak();
@@ -221,13 +221,13 @@ fn fase5_con_el_nucleo_real() {
     click(&by_label(&ui, "Cerrar"));
     assert!(!st.get_open());
 
-    // --- Primer arranque: importar un .minecraft de verdad (Linux/macOS:
-    // la carpeta sale de $HOME). ---------------------------------------------
+    // --- First launch: import a real .minecraft (Linux/macOS:
+    // the folder comes from $HOME). -----------------------------------------
     #[cfg(unix)]
     {
         let home = dir.path().join("home");
         let mc = shard_minecraft(&home);
-        // SAFETY: un solo hilo de test toca el entorno, antes de pedir nada.
+        // SAFETY: a single test thread touches the environment, before requesting anything.
         unsafe { std::env::set_var("HOME", &home) };
         assert_eq!(lcore::import::minecraft::default_source_root(), mc);
         first_run.show(1);
@@ -271,7 +271,7 @@ fn fase5_con_el_nucleo_real() {
         wait("6 instancias", move || {
             w.unwrap().global::<shard_ui::InstancesState>().get_total() == 6
         });
-        // Saltar al final: ui.json queda con el asistente hecho.
+        // Skip to the end: ui.json ends up with the wizard done.
         click(&by_label(&ui, "Saltar asistente"));
         let path = ui_json.clone();
         wait("first_run_done", move || {
@@ -282,7 +282,7 @@ fn fase5_con_el_nucleo_real() {
     drop(first_run);
 }
 
-/// Un `.minecraft` mínimo: una versión vanilla instalada y un mundo.
+/// A minimal `.minecraft`: one installed vanilla version and one world.
 #[cfg(unix)]
 fn shard_minecraft(home: &std::path::Path) -> std::path::PathBuf {
     let mc = if cfg!(target_os = "macos") {

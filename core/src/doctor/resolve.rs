@@ -1,9 +1,8 @@
-//! Convierte `InstallDependency` y `UpdateMod` en cambios concretos: qué
-//! versión de Modrinth instalar o por cuál cambiar un mod. Cada candidata se
-//! descarga a una caché y se leen sus metadatos (la API de Modrinth no expone
-//! `breaks`): solo vale si no añade problemas nuevos con el resto de mods. Si
-//! una candidata choca con mods que fijan su versión (`=x.y`), esos mods se
-//! cambian en bloque.
+//! Turns `InstallDependency` and `UpdateMod` into concrete changes: which Modrinth
+//! version to install or which one to swap a mod for. Each candidate is downloaded to a
+//! cache and its metadata is read (the Modrinth API does not expose `breaks`): it is
+//! only valid if it adds no new problems with the rest of the mods. If a candidate
+//! clashes with mods that pin its version (`=x.y`), those mods are swapped as a block.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -23,15 +22,15 @@ use crate::fsutil::blocking;
 use crate::instance::Instance;
 use crate::{Error, Result};
 
-/// Candidatas que se prueban por mod.
+/// Candidates that are tried per mod.
 const MAX_CANDIDATES: usize = 12;
-/// Las candidatas descargadas se borran pasado este tiempo.
+/// Downloaded candidates are deleted after this time.
 const CANDIDATE_TTL: Duration = Duration::from_secs(24 * 3600);
 
-/// Un cambio que aplicar.
+/// A change to apply.
 #[derive(Debug, Clone, Serialize)]
 pub struct PlannedChange {
-    /// Archivo de `mods/` que se reemplaza; `None` si es una instalación nueva.
+    /// File in `mods/` that is replaced; `None` if it is a new installation.
     pub replaces: Option<String>,
     pub project_id: String,
     pub version_id: String,
@@ -61,7 +60,7 @@ impl PlannedChange {
     }
 }
 
-/// Ids de mod que no coinciden con el slug de Modrinth.
+/// Mod ids that do not match the Modrinth slug.
 fn slugs_for(mod_id: &str) -> Vec<String> {
     let id = mod_id.to_ascii_lowercase();
     let alias = match id.as_str() {
@@ -97,7 +96,7 @@ fn slugs_for(mod_id: &str) -> Vec<String> {
     v
 }
 
-/// Releases primero (de la más nueva a la más vieja) y después lo demás.
+/// Releases first (from newest to oldest) and then the rest.
 fn ordered(mut versions: Vec<ContentVersion>) -> Vec<ContentVersion> {
     versions.sort_by(|a, b| {
         (a.release != ReleaseType::Release)
@@ -107,8 +106,8 @@ fn ordered(mut versions: Vec<ContentVersion>) -> Vec<ContentVersion> {
     versions
 }
 
-/// Los problemas graves, como claves comparables: tipo, mod afectado y la
-/// otra parte (dependencia o mod con el que choca).
+/// The serious problems, as comparable keys: type, affected mod and the other party
+/// (dependency or mod it clashes with).
 fn critical_keys(jars: &[JarMeta], t: &Target) -> BTreeSet<String> {
     check(jars, t, &[])
         .into_iter()
@@ -145,26 +144,25 @@ fn jar_file(j: &JarMeta) -> &str {
     }
 }
 
-/// Hilos como máximo al leer jars: cada uno puede llegar a tener descomprimidos
-/// hasta `MAX_NESTED_BYTES` de jars anidados, así que el pico de memoria crece
-/// con este tope.
+/// Threads at most when reading jars: each can end up with up to `MAX_NESTED_BYTES` of
+/// nested jars decompressed, so the memory peak grows with this limit.
 const MAX_READ_THREADS: usize = 4;
 
-/// Lee los metadatos de todos los jars de `mods/`.
+/// Reads the metadata of all the jars in `mods/`.
 pub(crate) async fn read_mods_dir(dir: &Path) -> Result<Vec<JarMeta>> {
     let mods = list_mods(dir).await?;
     read_jars(dir, mods).await
 }
 
-/// Lee los metadatos de `mods` (ya listados) en `dir`, en el mismo orden.
+/// Reads the metadata of `mods` (already listed) in `dir`, in the same order.
 pub(crate) async fn read_jars(dir: &Path, mods: Vec<ModFile>) -> Result<Vec<JarMeta>> {
     let dir = dir.to_path_buf();
     blocking(move || Ok(read_jars_sync(&dir, &mods))).await
 }
 
-/// Reparte los jars entre unos pocos hilos (cada hilo toma el siguiente que
-/// falte, porque unos jars pesan mucho más que otros) y devuelve el resultado
-/// en el orden de `mods`.
+/// Spreads the jars among a few threads (each thread takes the next one that is
+/// missing, because some jars weigh much more than others) and returns the result in
+/// the order of `mods`.
 fn read_jars_sync(dir: &Path, mods: &[ModFile]) -> Vec<JarMeta> {
     let read = |m: &ModFile| read_jar(&dir.join(&m.file_name), &m.file_name, m.enabled);
     let threads = std::thread::available_parallelism()
@@ -213,7 +211,7 @@ impl Content {
             .join("doctor-candidates")
     }
 
-    /// Borra las candidatas descargadas hace más de [`CANDIDATE_TTL`].
+    /// Deletes the candidates downloaded more than [`CANDIDATE_TTL`] ago.
     async fn prune_candidates(&self) {
         let Ok(mut dir) = tokio::fs::read_dir(self.candidates_dir()).await else {
             return;
@@ -232,7 +230,7 @@ impl Content {
         }
     }
 
-    /// Descarga (o toma de la caché) el archivo de una versión y lee sus metadatos.
+    /// Downloads (or takes from the cache) the file of a version and reads its metadata.
     async fn candidate_meta(&self, v: &ContentVersion) -> Result<Option<JarMeta>> {
         let Some(f) = v.primary_file() else {
             return Ok(None);
@@ -270,7 +268,7 @@ impl Content {
         Ok(ordered(v))
     }
 
-    /// Qué cambios hacen falta para aplicar `fix` (sin tocar nada).
+    /// Which changes are needed to apply `fix` (without touching anything).
     pub async fn resolve_content_fix(
         &self,
         instance: &str,
@@ -306,7 +304,7 @@ impl Content {
         mod_id: &str,
     ) -> Result<Vec<PlannedChange>> {
         let t = target(ctx.inst);
-        // Lo que piden los mods instalados de ese id.
+        // What the installed mods of that id require.
         let rules: Vec<_> = jars
             .iter()
             .flat_map(jar_mods)
@@ -333,7 +331,7 @@ impl Content {
                             .chain(m.provides.iter().cloned())
                     })
                     .collect();
-                // Sin metadatos legibles no se puede comprobar: se acepta la primera.
+                // Without readable metadata it cannot be checked: the first one is accepted.
                 if !provided.is_empty() {
                     let Some((_, ver)) = provided.iter().find(|(id, _)| id == mod_id) else {
                         // Este proyecto no es ese mod.
@@ -393,9 +391,8 @@ impl Content {
         }
     }
 
-    /// Busca una versión para `file` que no añada problemas a `others`. Si solo
-    /// choca con mods que dependen de él, intenta cambiarlos también
-    /// (`depth` niveles).
+    /// Looks for a version for `file` that adds no problems to `others`. If it only clashes
+    /// with mods that depend on it, it tries to swap them too (`depth` levels).
     async fn find_replacement(
         &self,
         ctx: &Ctx<'_>,
@@ -442,7 +439,8 @@ impl Content {
             if depth == 0 {
                 continue;
             }
-            // ¿Solo fallan mods que piden otra versión de este? Se cambian en bloque.
+            // Do only mods that ask for another version of this one fail? They are swapped as a
+            // block.
             let ids: Vec<String> = jar_mods(&meta).iter().map(|m| m.id.clone()).collect();
             let dependents: Vec<String> = check(&all, &t, &[])
                 .into_iter()
@@ -491,12 +489,12 @@ impl Content {
         Ok(None)
     }
 
-    /// Resuelve y aplica `InstallDependency` o `UpdateMod`, con un backup
-    /// («antes del doctor») entre resolver y aplicar: si no hay versión que
-    /// instalar o no hay red, falla sin dejar un zip de la instancia. Si
-    /// `backup` ya trae uno, se usa ese; si no, el nuevo queda en `backup`
-    /// aunque aplicar falle después, para que quien llama pueda decir cómo
-    /// volver atrás.
+    /// Resolves and applies `InstallDependency` or `UpdateMod`, with a backup
+    /// ("antes del doctor") between resolving and applying: if there is no version to
+    /// install or there is no network, it fails without leaving a zip of the instance. If
+    /// `backup` already carries one, that one is used; otherwise, the new one stays in
+    /// `backup` even if applying fails afterwards, so that the caller can say how to go
+    /// back.
     pub async fn apply_content_fix_with_backup(
         &self,
         instance: &str,
@@ -567,15 +565,14 @@ impl Content {
 }
 
 impl Content {
-    /// `install` da por instalado un proyecto con su archivo `.disabled`
-    /// (lo omite, o registra el idéntico que ya había desactivado), pero el
-    /// diagnóstico solo cuenta los mods activos: si el proyecto no tiene
-    /// ninguna copia activa, se activa la desactivada de la versión pedida.
-    /// Una desactivada de otra versión no se toca: nadie ha comprobado que
-    /// arregle nada. Es un renombrado sin backup propio: ya lo cubre el del
-    /// arreglo. Si no queda la dependencia (`mod_id`) entre los mods activos
-    /// (se omitió o se instaló, da igual), el arreglo no ha resuelto nada y no
-    /// puede decir «Hecho».
+    /// `install` considers a project installed when it has its `.disabled` file (it skips
+    /// it, or registers the identical one that was already disabled), but the diagnosis
+    /// only counts active mods: if the project has no active copy, the disabled one of the
+    /// requested version is enabled. A disabled one of another version is not touched:
+    /// nobody has checked that it fixes anything. It is a rename with no backup of its own:
+    /// the fix's already covers it. If the dependency (`mod_id`) is not among the active
+    /// mods (it was skipped or installed, it makes no difference), the fix has resolved
+    /// nothing and cannot say "Hecho" (Done).
     async fn activate_installed(
         &self,
         instance: &str,
@@ -594,11 +591,10 @@ impl Content {
             })
             .collect();
         if copies.iter().any(|f| f.enabled) {
-            // Dos dependencias del mismo proyecto (p. ej. dos módulos de
-            // Fabric API): la primera instala y la segunda se omite, pero ya
-            // está cubierta. Se comprueba siempre, también tras instalar un
-            // archivo nuevo: otra copia activa (p. ej. suelta y para otra
-            // versión de Minecraft) puede quitarle el sitio.
+            // Two dependencies of the same project (e.g. two Fabric API modules): the first
+            // installs and the second is skipped, but it is already covered. It is always checked,
+            // also after installing a new file: another active copy (e.g. loose and for another
+            // Minecraft version) can take its place.
             if self.dependency_is_active(instance, mod_id).await? {
                 return Ok(());
             }
@@ -635,8 +631,8 @@ impl Content {
         Ok(())
     }
 
-    /// ¿Algún mod activo es `mod_id` o lo provee, contando los mods como lo
-    /// hace el diagnóstico (`metadata::is_present`)?
+    /// Is any active mod `mod_id` or does it provide it, counting the mods as the diagnosis
+    /// does (`metadata::is_present`)?
     async fn dependency_is_active(&self, instance: &str, mod_id: &str) -> Result<bool> {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(instance)?;
@@ -668,8 +664,8 @@ mod tests {
         read_archive(Cursor::new(fabric_jar(meta)), file, true)
     }
 
-    /// B ya está roto para esta versión de Minecraft: una candidata de A igual
-    /// de rota sí añade un problema nuevo.
+    /// B is already broken for this Minecraft version: a candidate of A that is equally
+    /// broken does add a new problem.
     #[test]
     fn el_mismo_problema_en_otro_mod_cuenta_como_nuevo() {
         let t = Target {
@@ -683,8 +679,8 @@ mod tests {
         assert!(!with_a.is_subset(&baseline));
     }
 
-    /// Con muchos jars (y uno roto, uno desactivado) el resultado es el de leerlos
-    /// uno a uno: mismo orden, mismos metadatos.
+    /// With many jars (and one broken, one disabled) the result is that of reading them one
+    /// by one: same order, same metadata.
     #[tokio::test]
     async fn leer_muchos_jars_da_lo_mismo_que_leerlos_uno_a_uno() {
         let dir = tempfile::tempdir().unwrap();

@@ -1,8 +1,8 @@
-# Genera las semillas de fuzz_json_red: python3 semillas_json_red.py corpus_semilla/fuzz_json_red
-# El primer byte elige el lector (ver `lcore::fuzz_hooks::json_red`); el resto es
-# el cuerpo. Parte de los JSON reales de core/tests/fixtures (versiones de
-# Mojang, perfiles de Fabric, Launch API de Horizon, firma de la actualización)
-# y de formas mínimas del resto a mano.
+# Generates the fuzz_json_red seeds: python3 semillas_json_red.py corpus_semilla/fuzz_json_red
+# The first byte chooses the reader (see `lcore::fuzz_hooks::json_red`); the rest is the
+# body. It starts from the real JSONs in core/tests/fixtures (Mojang versions, Fabric
+# profiles, Horizon Launch API, update signature) and from minimal shapes of the rest by
+# hand.
 import json, os, sys, glob
 out = sys.argv[1]
 os.makedirs(out, exist_ok=True)

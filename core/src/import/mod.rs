@@ -1,5 +1,5 @@
-//! Importadores desde otros launchers: Roxy Launcher 0.6.0 (diseño en
-//! `docs/migracion.md`), el `.minecraft` del launcher oficial y Prism/MultiMC.
+//! Importers from other launchers: Roxy Launcher 0.6.0 (design in `docs/migracion.md`), the
+//! official launcher's `.minecraft` and Prism/MultiMC.
 
 pub(crate) mod common;
 pub mod minecraft;

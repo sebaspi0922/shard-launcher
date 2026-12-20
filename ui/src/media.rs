@@ -1,7 +1,6 @@
-//! Imágenes remotas en caché de disco (compartido entre pantallas: skins,
-//! iconos de mods, servidores). Mismo criterio y misma carpeta que
-//! `cached_image` del bridge de Flutter (`<datos>/cache/icons/<fnv64 url>`),
-//! así las dos UIs comparten caché.
+//! Remote images in a disk cache (shared between screens: skins, mod icons, servers). Same
+//! criterion and same folder as `cached_image` in the Flutter bridge
+//! (`<datos>/cache/icons/<fnv64 url>`), so both UIs share the cache.
 
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -9,17 +8,17 @@ use std::path::PathBuf;
 use image::{ImageDecoder as _, ImageReader, Limits, RgbaImage};
 use lcore::Core;
 
-/// Tamaño máximo de una imagen descargada.
+/// Maximum size of a downloaded image.
 pub const MAX_BYTES: usize = 2 * 1024 * 1024;
 
-/// Lo máximo que ocupa una imagen remota ya decodificada (RGBA). Un PNG liso
-/// de unos KB puede declarar 65535×65535 o 8192×8192: el tamaño de la
-/// descarga no dice cuánta memoria pide al decodificar.
+/// The most a decoded remote image (RGBA) may take. A flat PNG of a few KB can declare
+/// 65535×65535 or 8192×8192: the download size does not say how much memory it asks for
+/// when decoded.
 pub const MAX_DECODED: usize = 16 * 1024 * 1024;
 
-/// Decodifica una imagen (PNG, JPEG, WebP) a RGBA, o `None` si no es una
-/// imagen o decodificada pasaría de [`MAX_DECODED`]. Mira las dimensiones
-/// antes de reservar nada.
+/// Decodes an image (PNG, JPEG, WebP) to RGBA, or `None` if it is not an image or if,
+/// decoded, it would exceed [`MAX_DECODED`]. It looks at the dimensions before reserving
+/// anything.
 pub fn decode_rgba(bytes: &[u8]) -> Option<RgbaImage> {
     let mut dec = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -30,15 +29,15 @@ pub fn decode_rgba(bytes: &[u8]) -> Option<RgbaImage> {
     if u64::from(w) * u64::from(h) * 4 > MAX_DECODED as u64 {
         return None;
     }
-    // Hasta el doble de RGBA 8 bits: el búfer nativo de una imagen de 16 bits
-    // por canal de 2048×2048 ocupa justo eso (32 MiB) y sale.
+    // Up to double the 8-bit RGBA: the native buffer of a 2048×2048 image with 16 bits per
+    // channel takes exactly that (32 MiB) and is accepted.
     let mut limits = Limits::default();
     limits.max_alloc = Some(2 * MAX_DECODED as u64);
     dec.set_limits(limits).ok()?;
     Some(image::DynamicImage::from_decoder(dec).ok()?.into_rgba8())
 }
 
-/// FNV-1a de 64 bits (nombre del archivo en caché).
+/// 64-bit FNV-1a (name of the cache file).
 pub fn fnv64(s: &str) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in s.bytes() {
@@ -48,8 +47,8 @@ pub fn fnv64(s: &str) -> u64 {
     h
 }
 
-/// Descarga (una vez) una imagen `https://` de como mucho 2 MB y devuelve
-/// sus bytes. `None` si no se pudo (sin red, error, demasiado grande).
+/// Downloads (once) an `https://` image of at most 2 MB and returns its bytes. `None` if
+/// it could not be done (no network, error, too large).
 pub async fn cached_image(core: &Core, url: &str) -> Option<Vec<u8>> {
     if !url.starts_with("https://") || url.len() > 2048 {
         return None;
@@ -78,8 +77,8 @@ pub async fn cached_image(core: &Core, url: &str) -> Option<Vec<u8>> {
     if bytes.is_empty() || bytes.len() > MAX_BYTES {
         return None;
     }
-    // La imagen se entrega ya; el disco (con su `sync_all`) va en segundo plano.
-    // Si falla o la app se cierra antes, la próxima vez se vuelve a bajar.
+    // The image is handed over right away; the disk write (with its `sync_all`) goes in the
+    // background. If it fails or the app closes first, it is downloaded again next time.
     let guardar = bytes.clone();
     tokio::spawn(async move {
         if let Err(e) = tokio::fs::create_dir_all(&dir).await {

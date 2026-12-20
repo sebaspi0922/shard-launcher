@@ -1,33 +1,33 @@
-//! Progreso de una descarga: lo que cae en el hilo de la UI según cómo emite
-//! el núcleo (`download_all`) sus `Progress`. El núcleo emite en un hilo, el
-//! relé (`backend::relay`) los pasa a la UI y se mide hasta que el hilo de la
-//! UI atiende el último: el cierre es un `AccountsChanged`, que el relé
-//! entrega después de todo lo anterior y tras el cual llama a la recarga (ahí
-//! se avisa a la UI de que acabó).
+//! Progress of a download: what lands on the UI thread depending on how the
+//! core (`download_all`) emits its `Progress` events. The core emits on one thread, the
+//! relay (`backend::relay`) passes them to the UI and it is measured until the UI
+//! thread handles the last one: the close is an `AccountsChanged`, which the relay
+//! delivers after everything before it and after which it calls the reload (there
+//! the UI is told it finished).
 //!
-//! Patrones de emisión de `download_all`, tal como están hoy en main:
-//! - `stat_64`: lanzamiento normal (`Verify::Size`) con los 4000 assets ya en
-//!   disco. La pasada de `stat` avisa cada 64 archivos (`AVISO_CADA`): unos 63
-//!   `Progress` seguidos en pocos ms, no 4000.
-//! - `ritmo_250` y `ritmo_1000`: un `Progress` por archivo descargado, o por
-//!   cada 128 KiB de una descarga grande (el runtime de Java, el cliente), a
-//!   250 o 1000 por segundo (unos 31 o 125 MB/s). Es lo que deja una descarga
-//!   en frío limitada por la red.
-//! - `rafaga_4000`: 4000 `Progress` en ~7 ms, uno por archivo, sin red: lo que
-//!   hace `Verify::Full` (reparar con hash) sobre archivos buenos. Solo lo
-//!   llama la CLI (`shard launch --verify`); la app no. Es el techo de lo que
-//!   puede ganar la mejora, no un flujo de la app.
+//! Emission patterns of `download_all`, as they are today in main:
+//! - `stat_64`: normal launch (`Verify::Size`) with the 4000 assets already on
+//!   disk. The `stat` pass notifies every 64 files (`AVISO_CADA`): about 63
+//!   `Progress` in a row within a few ms, not 4000.
+//! - `ritmo_250` and `ritmo_1000`: one `Progress` per downloaded file, or per
+//!   128 KiB of a large download (the Java runtime, the client), at
+//!   250 or 1000 per second (about 31 or 125 MB/s). This is what a cold
+//!   download limited by the network leaves.
+//! - `rafaga_4000`: 4000 `Progress` in ~7 ms, one per file, without network: what
+//!   `Verify::Full` (repair with hash) does on good files. Only the CLI
+//!   calls it (`shard launch --verify`); the app does not. It is the ceiling of what
+//!   the improvement can gain, not a flow of the app.
 //!
-//! Se mide el reloj de pared, la latencia del cierre (cuánto tarda la UI en
-//! atenderlo tras emitirse) y, en Linux, la CPU del hilo de la UI
-//! (`/proc/thread-self/schedstat`), que no incluye la espera al productor: es
-//! el trabajo de la UI. Una descarga en la que el relé se retrasa más de 1024
-//! eventos (`Lagged`) se repite.
+//! What is measured is the wall clock, the close latency (how long the UI takes to
+//! handle it after it is emitted) and, on Linux, the CPU of the UI thread
+//! (`/proc/thread-self/schedstat`), which does not include the wait for the producer: it is
+//! the UI's work. A download in which the relay falls behind by more than 1024
+//! events (`Lagged`) is repeated.
 //!
-//! La app tiene los controladores de `main.rs` que escuchan el refresco
-//! (Inicio con `N` instancias, Contenido, Servidores, Ajustes, Detalle) y una
-//! instancia en «Preparando». Se escribe también cuántos refrescos de Inicio
-//! hubo por tanda y el estado final de la barra.
+//! The app has the `main.rs` controllers that listen for the refresh
+//! (Inicio with `N` instances, Contenido, Servidores, Ajustes, Detalle) and one
+//! instance in "Preparando". It also writes how many Inicio refreshes
+//! there were per batch and the final state of the bar.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -49,15 +49,15 @@ use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
 use slint::ComponentHandle;
 
-/// Archivos de una descarga con los 4000 assets de un 1.21.
+/// Files of a download with the 4000 assets of a 1.21.
 const ARCHIVOS: u64 = 4000;
-/// Cuántos emite el hilo del núcleo antes de ceder en la ráfaga (el bus guarda 1024).
+/// How many the core thread emits before yielding in the burst (the bus keeps 1024).
 const RAFAGA: u64 = 64;
 
-/// Cómo emite el núcleo sus `Progress` (ver arriba).
+/// How the core emits its `Progress` events (see above).
 #[derive(Clone, Copy)]
 enum Patron {
-    /// Pasada de `stat`: un aviso cada 64 archivos, con un respiro corto.
+    /// `stat` pass: one notice every 64 files, with a short pause.
     Stat64,
     /// Un `Progress` por archivo, `n` archivos a `por_segundo`.
     Ritmo { n: u64, por_segundo: u64 },
@@ -74,7 +74,7 @@ impl Patron {
         }
     }
 
-    /// Emite el patrón en el bus.
+    /// Emits the pattern on the bus.
     fn emitir(self, bus: &EventBus, task_id: u64) {
         let progreso = |done: u64, total: u64| {
             bus.emit(Event::Progress {
@@ -136,18 +136,18 @@ struct App {
     ctl: Rc<Controller>,
     bus: EventBus,
     _rt: tokio::runtime::Runtime,
-    /// Veces que el relé pidió recargar la lista: una por el `AccountsChanged`
-    /// final y otra por cada `Lagged` (el bus guarda 1024 y el relé no llegó).
+    /// Times the relay asked to reload the list: one for the final `AccountsChanged`
+    /// and one for each `Lagged` (the bus keeps 1024 and the relay did not keep up).
     recargas: Arc<AtomicUsize>,
-    /// El productor ya mandó el cierre (una recarga anterior es de un `Lagged`).
+    /// The producer already sent the close (an earlier reload comes from a `Lagged`).
     cierre: Arc<AtomicBool>,
     /// Descargas repetidas por un `Lagged`.
     lagged: Cell<u64>,
-    /// Repintados de Inicio de la última descarga medida.
+    /// Inicio repaints of the last measured download.
     repintados: Cell<u64>,
-    /// CPU del hilo de la UI de cada descarga medida (ns).
+    /// UI thread CPU of each measured download (ns).
     cpu: std::cell::RefCell<Vec<u64>>,
-    /// Latencia del cierre de cada descarga medida (ns).
+    /// Close latency of each measured download (ns).
     latencia: std::cell::RefCell<Vec<u64>>,
     refrescos: Rc<Cell<u64>>,
     tarea: Cell<u64>,
@@ -235,7 +235,7 @@ fn app(n: usize) -> App {
     }
 }
 
-/// Nanosegundos que lleva corriendo en CPU el hilo actual.
+/// Nanoseconds the current thread has been running on CPU.
 fn cpu_del_hilo() -> Option<u64> {
     std::fs::read_to_string("/proc/thread-self/schedstat")
         .ok()?
@@ -246,9 +246,9 @@ fn cpu_del_hilo() -> Option<u64> {
 }
 
 impl App {
-    /// Una descarga con el patrón `p`: sus progresos, el fin y el cierre.
-    /// Devuelve lo que tardó el hilo de la UI en atender el cierre (se repite
-    /// si el relé perdió eventos) y apunta la CPU de ese hilo y la latencia.
+    /// A download with pattern `p`: its progress events, the end and the close.
+    /// Returns how long the UI thread took to handle the close (repeated
+    /// if the relay lost events) and records that thread's CPU and the latency.
     fn descarga(&self, p: Patron) -> Duration {
         loop {
             let task_id = self.tarea.get() + 1;
@@ -290,7 +290,7 @@ impl App {
         }
     }
 
-    /// Mediana, mínimo y máximo (ms) de las medidas en ns de `v`.
+    /// Median, minimum and maximum (ms) of the measurements in ns of `v`.
     fn resumen(v: &std::cell::RefCell<Vec<u64>>) -> Option<(f64, f64, f64)> {
         let mut v = v.borrow().clone();
         v.sort_unstable();

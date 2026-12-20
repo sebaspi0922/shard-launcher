@@ -1,5 +1,5 @@
-//! Errores de disco vistos desde la CLI: la carpeta de datos sin permiso de
-//! escritura da `io` con causa `permission_denied` y un mensaje en español.
+//! Disk errors seen from the CLI: a data folder without write permission gives `io`
+//! with cause `permission_denied` and a message in Spanish.
 #![cfg(unix)]
 
 use std::os::unix::fs::PermissionsExt;
@@ -9,7 +9,7 @@ use serde_json::Value;
 
 #[test]
 fn carpeta_de_datos_sin_permiso() {
-    // root se salta los permisos.
+    // root skips permissions.
     if unsafe { libc::geteuid() } == 0 {
         return;
     }

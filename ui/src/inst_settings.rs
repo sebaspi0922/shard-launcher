@@ -1,11 +1,11 @@
-//! Pestaña Ajustes de la instancia (instance_settings_tab.dart): nombre,
-//! memoria, argumentos de la JVM y ventana del juego.
+//! Instance Settings tab (instance_settings_tab.dart): name, memory, JVM arguments and game
+//! window.
 //!
-//! [`InstSettings`] corre en el hilo de la UI. El formulario se edita en
-//! `InstSettingsState` (estado de vista); en cada cambio Rust lo lee, lo
-//! valida (anchos de solo dígitos), decide si hay cambios sin guardar y, al
-//! guardar, pide al núcleo `update_instance` con un [`InstSettingsActions`]
-//! ([`CoreInstSettings`] en la app, `fixtures::Recorder` en los tests).
+//! [`InstSettings`] runs on the UI thread. The form is edited in `InstSettingsState` (view
+//! state); on each change Rust reads it, validates it (width fields of digits only),
+//! decides whether there are unsaved changes and, when saving, asks the core for
+//! `update_instance` with an [`InstSettingsActions`] ([`CoreInstSettings`] in the app,
+//! `fixtures::Recorder` in the tests).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -21,8 +21,8 @@ use crate::instance::{DetailEvent, InstanceDetail};
 use crate::settings::split_args;
 use crate::{InstSettingsState, InstanceTab, MainWindow, i18n};
 
-/// Ajustes globales que la pestaña muestra cuando la instancia usa los
-/// suyos, y la RAM del equipo (tope del deslizador).
+/// Global settings that the tab shows when the instance uses its own ones, and the
+/// machine's RAM (slider cap).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Globals {
     pub memory_mb: u32,
@@ -31,7 +31,7 @@ pub struct Globals {
 }
 
 impl Default for Globals {
-    /// Lo que Flutter usa mientras no llegan (`?? 4096`).
+    /// What Flutter uses while they have not arrived (`?? 4096`).
     fn default() -> Self {
         Self {
             memory_mb: 4096,
@@ -41,18 +41,18 @@ impl Default for Globals {
     }
 }
 
-/// Campo numérico: solo dígitos y como mucho 5 (`digitsOnly` +
+/// Numeric field: digits only and at most 5 (`digitsOnly` +
 /// `LengthLimitingTextInputFormatter(5)`).
 pub fn digits(s: &str) -> String {
     s.chars().filter(char::is_ascii_digit).take(5).collect()
 }
 
-/// `int.tryParse` de un campo ya filtrado.
+/// `int.tryParse` of an already filtered field.
 fn number(s: &str) -> Option<u32> {
     s.trim().parse().ok()
 }
 
-/// El formulario tal como se edita.
+/// The form as it is edited.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Form {
     pub name: String,
@@ -65,7 +65,7 @@ pub struct Form {
     pub fullscreen: bool,
 }
 
-/// Lo que se guarda (`None` en memoria/JVM = los globales).
+/// What is saved (`None` in memory/JVM = the globals).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Values {
     pub name: String,
@@ -76,7 +76,7 @@ pub struct Values {
     pub fullscreen: bool,
 }
 
-/// Campos de [`Values`] (los que escribe `Values::apply`).
+/// Fields of [`Values`] (the ones `Values::apply` writes).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Fields(u8);
 
@@ -90,7 +90,7 @@ impl Fields {
     pub const FULLSCREEN: Self = Self(1 << 5);
     pub const ALL: Self = Self(0x3F);
 
-    /// ¿Incluye todos los campos de `other`?
+    /// Does it include all the fields of `other`?
     pub fn has(self, other: Self) -> bool {
         self.0 & other.0 == other.0
     }
@@ -101,10 +101,9 @@ impl Fields {
 }
 
 impl Values {
-    /// Lo que hace `update_instance_settings` del bridge, pero solo con los
-    /// campos de `fields`: lo demás se queda como esté en la instancia (el
-    /// Doctor, la CLI o el MCP pueden haberlo cambiado con el formulario
-    /// abierto).
+    /// What the bridge's `update_instance_settings` does, but only with the fields in
+    /// `fields`: the rest stays as it is on the instance (Doctor, the CLI or the MCP may have
+    /// changed it while the form was open).
     pub fn apply(&self, i: &mut Instance, fields: Fields) {
         if fields.has(Fields::NAME) {
             i.name = self.name.clone();
@@ -126,7 +125,7 @@ impl Values {
         }
     }
 
-    /// Los campos en que `self` difiere de `other`.
+    /// The fields in which `self` differs from `other`.
     pub fn diff(&self, other: &Self) -> Fields {
         let mut f = 0;
         let mut set = |changed: bool, bit: Fields| {
@@ -145,7 +144,7 @@ impl Values {
 }
 
 impl Form {
-    /// `_load`: la instancia, con la memoria global si no tiene la suya.
+    /// `_load`: the instance, with the global memory if it has none of its own.
     pub fn load(i: &Instance, global_memory: u32) -> Self {
         Self {
             name: i.name.clone(),
@@ -170,33 +169,33 @@ impl Form {
         }
     }
 
-    /// `_dirty`: ¿hay algo que guardar? Lo mismo que [`Form::edited`], para
-    /// que la barra «Cambios sin guardar» y lo que se escribe nunca discrepen
-    /// (un `instance.json` sin normalizar no la deja encendida tras guardar).
+    /// `_dirty`: is there anything to save? The same as [`Form::edited`], so that the «Cambios
+    /// sin guardar» ("Unsaved changes") bar and what is written never disagree (an
+    /// un-normalized `instance.json` does not leave it on after saving).
     pub fn dirty(&self, base: &Instance) -> bool {
         !self.edited(base).is_empty()
     }
 
-    /// Los campos que el usuario cambió desde que se abrió el formulario con
-    /// `base`: lo único que se escribe al guardar.
+    /// The fields the user changed since the form was opened with `base`: the only thing that
+    /// is written on save.
     pub fn edited(&self, base: &Instance) -> Fields {
-        // El formulario recién cargado, sin tocar: la memoria global no
-        // influye (sin memoria propia el valor es `None` de todos modos).
+        // The freshly loaded, untouched form: the global memory has no influence (without its own
+        // memory the value is `None` anyway).
         self.values().diff(&Self::load(base, 0).values())
     }
 
-    /// Se puede guardar (`_save` no hace nada con el nombre vacío).
+    /// It can be saved (`_save` does nothing with an empty name).
     pub fn can_save(&self) -> bool {
         !self.name.trim().is_empty()
     }
 }
 
-/// Lo que la pestaña pide fuera de la UI.
+/// What the tab requests outside the UI.
 pub trait InstSettingsActions {
     /// Ajustes globales y RAM → [`InstSettings::globals_loaded`].
     fn load_globals(&self);
-    /// `update_instance` con solo los `fields` editados →
-    /// [`InstSettings::saved`] (y recargar la lista).
+    /// `update_instance` with only the edited `fields` → [`InstSettings::saved`] (and reload
+    /// the list).
     fn save(&self, id: &str, values: &Values, fields: Fields);
 }
 
@@ -204,12 +203,12 @@ thread_local! {
     static SETTINGS: RefCell<Option<Rc<InstSettings>>> = const { RefCell::new(None) };
 }
 
-/// Ejecuta `f` en el hilo de la UI con el controlador de la pestaña.
+/// Runs `f` on the UI thread with the tab's controller.
 pub fn post(f: impl FnOnce(&InstSettings) + Send + 'static) {
     crate::slot::post_to(&SETTINGS, move |x| f(x));
 }
 
-/// Instancia completa abierta en el detalle, si ya llegó.
+/// Complete instance open in the detail, if it has arrived.
 fn current_detail() -> Option<crate::instance::Detail> {
     let mut out = None;
     crate::instance::with(|d| out = d.detail());
@@ -221,7 +220,7 @@ pub struct InstSettings {
     ctl: Rc<Controller>,
     actions: Box<dyn InstSettingsActions>,
     globals: RefCell<Globals>,
-    /// Instancia sobre la que se editan los cambios (`_base`).
+    /// Instance on which the changes are edited (`_base`).
     base: RefCell<Option<Instance>>,
     form: RefCell<Option<Form>>,
     saving: Cell<bool>,
@@ -269,8 +268,8 @@ impl InstSettings {
         detail.on(move |e| {
             let Some(s) = weak.upgrade() else { return };
             match e {
-                // La pestaña se crea de nuevo cada vez que se abre: carga la
-                // instancia tal como está (sin cambios a medias).
+                // The tab is created anew each time it is opened: it loads the instance as it is
+                // (without half-made changes).
                 DetailEvent::Shown {
                     tab: InstanceTab::Settings,
                     ..
@@ -282,9 +281,8 @@ impl InstSettings {
                     }
                 }
                 DetailEvent::Closed => s.forget(),
-                // `didUpdateWidget`: otra instancia (o formulario vacío) se
-                // carga siempre; la misma, si cambió fuera y no hay cambios
-                // propios pendientes.
+                // `didUpdateWidget`: another instance (or an empty form) is always loaded; the same
+                // one, if it changed outside and there are no pending changes of its own.
                 DetailEvent::Loaded(d) => {
                     let base = s.base.borrow().clone();
                     let other = base.as_ref().is_none_or(|b| b.id != d.instance.id);
@@ -318,7 +316,7 @@ impl InstSettings {
         st.set_global_memory_mb(g.memory_mb as i32);
         st.set_global_jvm(g.jvm_args.join(" ").into());
         st.set_total_mb(g.total_mb.min(i32::MAX as u64) as i32);
-        // Sin memoria propia, el deslizador arranca en la global.
+        // Without its own memory, the slider starts at the global one.
         if let Some(f) = self.form.borrow_mut().as_mut()
             && !f.custom_memory
         {
@@ -328,7 +326,7 @@ impl InstSettings {
         *self.globals.borrow_mut() = g;
     }
 
-    /// `_load`: el formulario vuelve a ser la instancia.
+    /// `_load`: the form goes back to being the instance.
     fn load(&self, i: &Instance) {
         let form = Form::load(i, self.globals.borrow().memory_mb);
         *self.base.borrow_mut() = Some(i.clone());
@@ -359,8 +357,8 @@ impl InstSettings {
         self.refresh();
     }
 
-    /// Algo cambió en el formulario: leerlo, filtrar los números y, al
-    /// pasar la JVM a propia con el campo vacío, rellenarla con la global.
+    /// Something changed in the form: read it, filter the numbers and, when the JVM switches to
+    /// its own with the field empty, fill it with the global one.
     fn edited(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<InstSettingsState>();
@@ -409,8 +407,8 @@ impl InstSettings {
         self.actions.save(&id, &form.values(), form.edited(&base));
     }
 
-    /// Resultado de [`InstSettingsActions::save`]: el formulario pasa a ser
-    /// lo guardado, aviso «Cambios guardados» y el detalle se vuelve a leer.
+    /// Result of [`InstSettingsActions::save`]: the form becomes what was saved, a «Cambios
+    /// guardados» ("Changes saved") notice and the detail is read again.
     pub fn saved(&self, id: &str, result: Result<Instance, Failure>) {
         self.saving.set(false);
         let current = self.base.borrow().as_ref().map(|i| i.id.clone());
@@ -444,7 +442,7 @@ impl InstSettings {
     }
 }
 
-/// [`InstSettingsActions`] contra el núcleo.
+/// [`InstSettingsActions`] against the core.
 pub struct CoreInstSettings(pub Backend);
 
 impl InstSettingsActions for CoreInstSettings {
@@ -525,7 +523,7 @@ mod tests {
         assert_eq!(f.jvm, "-XX:+UseG1GC -XX:MaxGCPauseMillis=50");
         assert_eq!((f.width.as_str(), f.height.as_str()), ("1600", "900"));
         assert!(!f.dirty(&i));
-        // Sin memoria propia: la global en el deslizador, y sigue sin cambios.
+        // Without its own memory: the global one in the slider, and still no changes.
         let mut j = i.clone();
         j.java.memory_mb = None;
         j.java.jvm_args = None;
@@ -566,7 +564,7 @@ mod tests {
             "int.tryParse(\"0900\") = 900"
         );
         assert!(changed(|f| f.fullscreen = true));
-        // Memoria global: el valor del deslizador no cuenta.
+        // Global memory: the slider's value does not count.
         let mut f = base.clone();
         f.custom_memory = false;
         let mut g = f.clone();
@@ -599,15 +597,14 @@ mod tests {
 
     #[test]
     fn instancia_sin_normalizar_no_cuenta_como_cambio() {
-        // Un instance.json escrito a mano: nombre con espacios y un argumento
-        // de la JVM con un espacio dentro.
+        // A hand-written instance.json: name with spaces and a JVM argument with a space inside.
         let mut i = amigos();
         i.name = "Survival con amigos ".into();
         i.java.jvm_args = Some(vec!["-Dx=a b".to_owned()]);
         let f = Form::load(&i, 4096);
         assert!(!f.dirty(&i), "sin tocar nada no hay barra de cambios");
         assert!(f.edited(&i).is_empty(), "y no se escribe nada");
-        // Editar un campo sí cuenta, y solo ese.
+        // Editing a field does count, and only that one.
         let mut g = f.clone();
         g.fullscreen = true;
         assert!(g.dirty(&i));
@@ -619,7 +616,7 @@ mod tests {
         let i = amigos();
         let base = Form::load(&i, 4096);
         assert!(base.edited(&i).is_empty());
-        // Lo que no cuenta como cambio tampoco se escribe.
+        // What does not count as a change is not written either.
         let mut f = base.clone();
         f.name = " Survival con amigos ".into();
         f.height = "0900".into();
@@ -630,8 +627,8 @@ mod tests {
         f.fullscreen = true;
         let campos = f.edited(&i);
         assert_eq!(campos, Fields(Fields::NAME.0 | Fields::FULLSCREEN.0));
-        // Otro cambió memoria y ancho; al guardar solo el nombre y la pantalla
-        // completa se ven afectados.
+        // Someone else changed memory and width; on save only the name and the full screen are
+        // affected.
         let mut en_disco = i.clone();
         en_disco.java.memory_mb = Some(2048);
         en_disco.window.width = Some(1111);

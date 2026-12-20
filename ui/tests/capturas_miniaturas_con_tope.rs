@@ -1,11 +1,10 @@
-//! Las miniaturas de la pestaña Capturas no pasan de un tope de bytes por
-//! muchas capturas que haya: 1000 de 16:9 a 600 px eran unos 800 MB. Las que
-//! no caben se quedan con el paisaje y no se vuelven a pedir. Una captura
-//! nueva siempre tiene miniatura: al pasar del tope se sueltan las de las más
-//! viejas. Las de capturas borradas desde fuera dejan de contar.
+//! The thumbnails of the Screenshots tab do not exceed a byte cap however many screenshots
+//! there are: 1000 of 16:9 at 600 px were about 800 MB. Those that do not fit keep the
+//! landscape placeholder and are not requested again. A new screenshot always has a
+//! thumbnail: past the cap, those of the oldest ones are released. Those of screenshots
+//! deleted from outside stop counting.
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: the Slint test backend starts once per process.
 
 use std::path::PathBuf;
 
@@ -37,8 +36,8 @@ fn lista() -> Vec<ScreenshotInfo> {
         .collect()
 }
 
-/// Bytes de las miniaturas que muestra la rejilla (los paisajes de reserva
-/// no miden `THUMB_WIDTH` de ancho).
+/// Bytes of the thumbnails that the grid shows (the placeholder landscapes do not measure
+/// `THUMB_WIDTH` wide).
 fn bytes_de_miniaturas(ui: &MainWindow) -> (usize, usize) {
     let items = ui.global::<ScreenshotsState>().get_items();
     let mut bytes = 0;
@@ -53,8 +52,8 @@ fn bytes_de_miniaturas(ui: &MainWindow) -> (usize, usize) {
     (n, bytes)
 }
 
-/// Capturas con miniatura en la rejilla y si son justo las primeras filas
-/// (la lista va de la más nueva a la más vieja).
+/// Screenshots with a thumbnail in the grid and whether they are exactly the first rows
+/// (the list goes from the newest to the oldest).
 fn miniaturas_en_prefijo(ui: &MainWindow) -> (usize, bool) {
     let items = ui.global::<ScreenshotsState>().get_items();
     let con: Vec<bool> = items
@@ -117,7 +116,7 @@ fn las_miniaturas_de_las_capturas_tienen_tope() {
         .count();
     assert_eq!(pedidas, CAPTURAS, "pide la miniatura de todas");
 
-    // 600×400 = 0,96 MB cada una: 260 son ~250 MB, más que el tope.
+    // 600×400 = 0.96 MB each: 260 are ~250 MB, more than the cap.
     for s in &lista {
         shots.image_loaded(&s.path, THUMB_WIDTH, Some(Pixels::new(THUMB_WIDTH, 400)));
         let (_, bytes) = bytes_de_miniaturas(&ui);
@@ -135,22 +134,22 @@ fn las_miniaturas_de_las_capturas_tienen_tope() {
         bytes + 600 * 400 * 4 > THUMBS_MAX_BYTES,
         "se llena el tope: {bytes} bytes"
     );
-    // Las que se ven son las primeras de la lista.
+    // The ones that are seen are the first ones in the list.
     let items = ui.global::<ScreenshotsState>().get_items();
     assert_eq!(items.row_data(0).unwrap().image.size().width, THUMB_WIDTH);
     assert_ne!(
         items.row_data(CAPTURAS - 1).unwrap().image.size().width,
         THUMB_WIDTH
     );
-    // Las que no cupieron no se vuelven a pedir por mucho que se rehaga la
-    // lista (borrar una captura la rehace entera).
+    // Those that did not fit are not requested again however much the list is rebuilt
+    // (deleting a screenshot rebuilds it whole).
     assert!(
         rec.take().iter().all(|c| !c.starts_with("image ")),
         "no se vuelve a pedir lo que no cupo"
     );
 
-    // Llega una captura nueva con el tope lleno: su miniatura entra y se
-    // suelta la de la más vieja que la tenía (vuelve al paisaje).
+    // A new screenshot arrives with the cap full: its thumbnail goes in and that of the oldest
+    // one that had it is released (it goes back to the landscape placeholder).
     let mut actual = lista.clone();
     actual.insert(0, nueva(0));
     shots.listed(ID, Ok(actual.clone()));
@@ -190,10 +189,10 @@ fn las_miniaturas_de_las_capturas_tienen_tope() {
     assert!(bytes <= THUMBS_MAX_BYTES);
     assert_eq!(n2, n - 1, "se va la borrada y no entra ninguna otra");
 
-    // Se borran 10 capturas con miniatura desde fuera y llegan 3 nuevas: los
-    // bytes de las borradas no cuentan, así que no se suelta ninguna más.
+    // 10 screenshots with a thumbnail are deleted from outside and 3 new ones arrive: the bytes
+    // of the deleted ones do not count, so no more are released.
     let mut restantes = actual.clone();
-    restantes.remove(1); // la que se borró desde el launcher
+    restantes.remove(1); // the one that was deleted from the launcher
     restantes.drain(1..11);
     let mut con_nuevas = vec![nueva(3), nueva(2), nueva(1)];
     con_nuevas.extend(restantes);

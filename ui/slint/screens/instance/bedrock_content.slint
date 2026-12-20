@@ -1,8 +1,8 @@
-// Pestaña Contenido de una instancia Bedrock: los packs (comportamiento, recursos, skins), los
-// mundos y las plantillas del motor, con su tipo y en qué mundos está activo cada pack. Por
-// fila, un menú con los mundos para activarlo o desactivarlo y «Quitar» (sin copia). Arriba,
-// «Importar archivo» y «Añadir» (Explorar en Bedrock). Rust (`bedrock_content.rs`) rellena
-// `BedrockContentState`.
+// Contenido tab of a Bedrock instance: the packs (behavior, resource, skins), the
+// worlds and the engine's templates, with their type and in which worlds each pack is
+// active. Per row, a menu with the worlds to enable or disable it and "Quitar" (without
+// backup). At the top, "Importar archivo" and "Añadir" (Explorar in Bedrock). Rust
+// (`bedrock_content.rs`) fills in `BedrockContentState`.
 
 import { Palette, Theme, Type } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
@@ -17,9 +17,9 @@ import { ModalScope } from "../../components/modal.slint";
 import { LoadState } from "../instances.slint";
 import { IconBtn } from "content.slint";
 
-// Una fila: un pack, un mundo o una plantilla.
+// A row: a pack, a world or a template.
 export struct BedrockRow {
-    // Id del núcleo (`behavior_packs/<carpeta>`, `minecraftWorlds/<carpeta>`…).
+    // Core id (`behavior_packs/<carpeta>`, `minecraftWorlds/<carpeta>`...).
     file: string,
     // behavior_pack, resource_pack, skin_pack, world o world_template.
     kind: string,
@@ -27,15 +27,15 @@ export struct BedrockRow {
     name: string,
     // «1.2.0  ·  Activo en Mi mundo», «3 packs activos»…
     details: string,
-    // De Marketplace: Shard no lo toca.
+    // From Marketplace: Shard does not touch it.
     marketplace: bool,
-    // Se puede quitar (packs y plantillas que no son de Marketplace).
+    // It can be removed (packs and templates that are not from Marketplace).
     removable: bool,
-    // Tiene menú de mundos (packs de comportamiento o recursos, con mundos donde activarlo).
+    // Has a worlds menu (behavior or resource packs, with worlds where to enable it).
     activable: bool,
 }
 
-// Un mundo del menú de una fila.
+// A world in a row's menu.
 export struct BedrockWorld {
     id: string,
     name: string,
@@ -46,23 +46,23 @@ export global BedrockContentState {
     in property <LoadState> load: LoadState.loading;
     in property <string> error;
     in property <string> error-detail;
-    // El motor no deja que Shard instale ("" = sí deja): título y cómo hacerlo en el motor.
+    // The engine does not let Shard install ("" = it does): title and how to do it in the engine.
     in property <string> engine-title;
     in property <string> engine-body;
     in property <[PillItem]> filters;
     in property <string> filter: "all";
-    // Hay algo instalado, aunque el filtro no deje ver nada.
+    // Something is installed, even if the filter shows nothing.
     in property <bool> any;
     in property <[BedrockRow]> rows;
     // Importando un archivo.
     in property <bool> importing;
-    // Confirmación de «Quitar» (file "" = cerrada).
+    // Confirmation of "Quitar" (file "" = closed).
     in-out property <string> remove-file;
     in-out property <string> remove-name;
-    // Solo los packs de comportamiento y de recursos se activan en mundos.
+    // Only behavior and resource packs are enabled in worlds.
     in-out property <bool> remove-activable;
-    // Menú de mundos de una fila (file "" = cerrado) y dónde abrirlo (coordenadas de la ventana:
-    // `menu-x` es el borde derecho del botón, `menu-y` su borde de abajo).
+    // A row's worlds menu (file "" = closed) and where to open it (window coordinates:
+    // `menu-x` is the button's right edge, `menu-y` its bottom edge).
     in-out property <string> menu-file;
     in-out property <length> menu-x;
     in-out property <length> menu-y;
@@ -109,7 +109,7 @@ component Row inherits ListCell {
     accessible-role: list-item;
     accessible-label: item.name;
     accessible-id: "bedrock-row";
-    // Intro en la fila abre su menú de mundos (si lo tiene).
+    // Enter on the row opens its worlds menu (if it has one).
     activate => {
         if root.item.activable {
             BedrockContentState.menu-x = root.absolute-position.x + root.width - 16px;
@@ -132,7 +132,7 @@ component Row inherits ListCell {
                 if root.item.marketplace: ColorBadge { text: "Marketplace"; tint: Palette.text-muted; }
                 Rectangle { horizontal-stretch: 1; }
             }
-            // Sin segunda línea (Marketplace), el nombre queda centrado.
+            // Without a second line (Marketplace), the name stays centered.
             if root.item.details != "": Rectangle { height: 2px; }
             if root.item.details != "": Txt { text: root.item.details; style: Type.body-small; color: Palette.text-muted; accessible-id: "txt-bedrock-details"; }
         }
@@ -225,7 +225,7 @@ export component BedrockContentTab inherits Rectangle {
                 accessible-id: "bedrock-empty";
             }
             if BedrockContentState.any && BedrockContentState.rows.length > 0: Rectangle {
-                // Como la lista de Java: ajustada a su contenido y arriba.
+                // Like the Java list: fitted to its content and at the top.
                 property <length> list-height: 2px + 8px + BedrockContentState.rows.length * 69px - 1px;
                 y: 0;
                 height: min(body.height, self.list-height);
@@ -263,13 +263,14 @@ export component BedrockContentTab inherits Rectangle {
     }
 }
 
-// Menú de mundos de una fila y confirmación de «Quitar», por encima de toda la ventana.
+// A row's worlds menu and the "Quitar" confirmation, above the whole window.
 export component BedrockContentLayer inherits Rectangle {
     if BedrockContentState.menu-file != "": ModalScope {
         dismissed => { BedrockContentState.menu-file = ""; }
         TouchArea { clicked => { BedrockContentState.menu-file = ""; } }
         MenuPanel {
-            // Alineado por la derecha con el botón (menu-x es su borde derecho) y dentro de la ventana.
+            // Aligned to the right with the button (menu-x is its right edge) and inside the
+            // window.
             x: max(8px, min(BedrockContentState.menu-x - self.width, parent.width - self.width - 8px));
             y: min(BedrockContentState.menu-y + 6px, parent.height - self.height - 8px);
             accessible-id: "bedrock-menu";

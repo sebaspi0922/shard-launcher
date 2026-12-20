@@ -1,10 +1,10 @@
-//! Tipos comunes a Modrinth, CurseForge y el registro de Horizon.
+//! Types common to Modrinth, CurseForge and the Horizon registry.
 
 use serde::{Deserialize, Serialize};
 
 use crate::instance::LoaderKind;
 
-/// Plataforma de la que viene un proyecto.
+/// Platform a project comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
@@ -25,8 +25,8 @@ impl Source {
         }
     }
 
-    /// Fuente por defecto para una instancia: el registro de Horizon en las de
-    /// Horizon (Modrinth no tiene sus mods), Modrinth en el resto.
+    /// Default source for an instance: the Horizon registry in Horizon instances
+    /// (Modrinth does not have their mods), Modrinth in the rest.
     pub fn default_for(loader: LoaderKind) -> Self {
         match loader {
             LoaderKind::Horizon => Source::Horizon,
@@ -79,7 +79,7 @@ impl ContentKind {
         })
     }
 
-    /// Carpeta dentro del directorio del juego; los datapacks viven en cada mundo.
+    /// Folder inside the game directory; datapacks live in each world.
     pub fn folder(self) -> Option<&'static str> {
         match self {
             ContentKind::Mod => Some("mods"),
@@ -89,7 +89,7 @@ impl ContentKind {
         }
     }
 
-    /// Si el loader de la instancia filtra las versiones compatibles.
+    /// Whether the instance's loader filters the compatible versions.
     pub fn uses_loader(self) -> bool {
         matches!(self, ContentKind::Mod | ContentKind::Modpack)
     }
@@ -146,7 +146,7 @@ impl SortOrder {
         })
     }
 
-    /// Valor de `index` en la búsqueda de Modrinth.
+    /// Value of `index` in the Modrinth search.
     pub fn modrinth_index(self) -> &'static str {
         match self {
             SortOrder::Relevance => "relevance",
@@ -175,7 +175,7 @@ pub struct ContentQuery {
     pub kind: ContentKind,
     pub text: String,
     pub mc: Option<String>,
-    /// Solo se aplica a los tipos que dependen del loader (mods y modpacks).
+    /// Only applies to the types that depend on the loader (mods and modpacks).
     pub loader: Option<LoaderKind>,
     pub offset: u32,
     pub limit: u32,
@@ -190,14 +190,14 @@ pub struct Page<T> {
     pub total: u32,
 }
 
-/// Proyecto de una búsqueda o ficha de un proyecto.
+/// Project from a search or a project's page.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ProjectHit {
     pub source: Source,
-    /// Id del proyecto (numérico en CurseForge).
+    /// Project id (numeric in CurseForge).
     pub id: String,
     pub slug: String,
-    /// `None` si es un tipo que no se gestiona (plugins, etc.).
+    /// `None` if it is a type that is not managed (plugins, etc.).
     pub kind: Option<ContentKind>,
     pub title: String,
     pub description: String,
@@ -218,7 +218,7 @@ pub enum ReleaseType {
 }
 
 impl ReleaseType {
-    /// Mayor es mejor: se prefiere una release a una beta.
+    /// Higher is better: a release is preferred to a beta.
     pub fn rank(self) -> u8 {
         match self {
             ReleaseType::Release => 2,
@@ -233,12 +233,12 @@ pub struct VersionFile {
     pub filename: String,
     pub url: String,
     pub sha1: Option<String>,
-    /// Solo el registro de Horizon (que no da SHA-1).
+    /// Only the Horizon registry (which gives no SHA-1).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
     pub size: u64,
     pub primary: bool,
-    /// La URL no la dio la API (CurseForge sin `downloadUrl`): puede fallar.
+    /// The URL was not given by the API (CurseForge without `downloadUrl`): it may fail.
     pub fallback_url: bool,
 }
 
@@ -266,7 +266,7 @@ pub struct ContentVersion {
     pub name: String,
     pub version_number: String,
     pub mc_versions: Vec<String>,
-    /// En minúsculas: `fabric`, `forge`, `iris`…
+    /// In lowercase: `fabric`, `forge`, `iris`…
     pub loaders: Vec<String>,
     pub release: ReleaseType,
     pub date_published: String,
@@ -275,7 +275,7 @@ pub struct ContentVersion {
 }
 
 impl ContentVersion {
-    /// Archivo principal (o el primero que parezca un `.jar`/`.zip`).
+    /// Primary file (or the first one that looks like a `.jar`/`.zip`).
     pub fn primary_file(&self) -> Option<&VersionFile> {
         self.files
             .iter()
@@ -296,8 +296,8 @@ impl ContentVersion {
     }
 }
 
-/// Nombres de loader de Modrinth/CurseForge que acepta una instancia.
-/// Quilt también ejecuta los mods de Fabric.
+/// Modrinth/CurseForge loader names that an instance accepts.
+/// Quilt also runs Fabric mods.
 pub fn loader_names(loader: LoaderKind) -> Vec<&'static str> {
     match loader {
         LoaderKind::Fabric => vec!["fabric"],
@@ -308,7 +308,7 @@ pub fn loader_names(loader: LoaderKind) -> Vec<&'static str> {
     }
 }
 
-/// «Loaders» de Modrinth de los tipos que no dependen del loader del juego.
+/// Modrinth "loaders" of the types that do not depend on the game's loader.
 pub const NON_MOD_LOADERS: &[&str] = &[
     "minecraft",
     "datapack",

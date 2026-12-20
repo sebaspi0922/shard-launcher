@@ -10,7 +10,7 @@ compatibles con GPLv3. Sin dependencias: lee `cargo metadata`.
 """
 import collections, json, re, subprocess, sys
 
-# Compatibles con GPLv3 (FSF: https://www.gnu.org/licenses/license-list.html).
+# GPLv3-compatible (FSF: https://www.gnu.org/licenses/license-list.html).
 OK = {
     "MIT", "MIT-0", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause",
     "ISC", "Zlib", "Unicode-3.0", "Unicode-DFS-2016", "MPL-2.0", "CC0-1.0", "0BSD", "Unlicense",
@@ -28,7 +28,7 @@ def compatible(expr: str) -> bool:
     class Mal(Exception):
         pass
 
-    # idstring, o una referencia de otro documento (DocumentRef-x:LicenseRef-y).
+    # idstring, or a reference to another document (DocumentRef-x:LicenseRef-y).
     ident = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+-]*")
     docref = re.compile(r"DocumentRef-[A-Za-z0-9.-]+:LicenseRef-[A-Za-z0-9.-]+")
 
@@ -80,7 +80,7 @@ def compatible(expr: str) -> bool:
     return v and pos == len(tokens)
 
 
-# Casos que no pueden romperse (se comprueban en cada ejecución).
+# Cases that must not break (checked on every run).
 assert compatible("MIT OR Apache-2.0")
 assert compatible("(MIT OR Apache-2.0) AND Unicode-3.0")
 assert compatible("Apache-2.0 WITH LLVM-exception OR MIT")

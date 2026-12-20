@@ -1,7 +1,7 @@
-// Pestaña Capturas del detalle de instancia (screenshots_tab.dart): rejilla
-// de miniaturas, abrir la carpeta y el visor a pantalla completa con
-// flechas, abrir con el visor del sistema y borrar. Rust
-// (`screenshots::Screenshots`) rellena `ScreenshotsState`.
+// Capturas tab of the instance detail (screenshots_tab.dart): thumbnail grid,
+// open the folder and the full-screen viewer with
+// arrows, open with the system viewer and delete. Rust
+// (`screenshots::Screenshots`) fills in `ScreenshotsState`.
 
 import { Palette, Theme, Type } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
@@ -12,9 +12,9 @@ import { TipArea } from "../../components/common.slint";
 
 export struct ShotItem {
     file: string,
-    // Fecha de la captura («11 oct 2026 13:30»; el archivo si no se sabe).
+    // Date of the screenshot ("11 oct 2026 13:30"; the file if unknown).
     caption: string,
-    // Miniatura (o el paisaje del nombre mientras carga o si no se puede).
+    // Thumbnail (or the name's landscape while loading or if it cannot be).
     image: image,
 }
 
@@ -26,22 +26,22 @@ export global ScreenshotsState {
     // Visor.
     in-out property <bool> viewer-open;
     in property <int> viewer-index;
-    // Imagen completa de la captura del visor (vacía mientras carga).
+    // Full image of the viewer's screenshot (empty while loading).
     in property <image> viewer-image;
     in-out property <bool> confirm-delete;
-    // Tamaño de una celda de la rejilla (para los paisajes de reserva).
+    // Size of a grid cell (for the fallback landscapes).
     callback cell-size(length, length);
-    // Abre el visor en la captura `i` (o pasa a ella).
+    // Opens the viewer on screenshot `i` (or moves to it).
     callback view(int);
     callback open-folder;
-    // Abre la captura del visor con el visor del sistema.
+    // Opens the viewer's screenshot with the system viewer.
     callback open-file;
-    // Borra la captura del visor (ya confirmado).
+    // Deletes the viewer's screenshot (already confirmed).
     callback delete;
 }
 
-// Miniatura (_Thumb): imagen, degradado abajo con la fecha y borde del
-// acento al pasar el ratón.
+// Thumbnail (_Thumb): image, gradient at the bottom with the date and accent
+// border on hover.
 component Thumb inherits Rectangle {
     in property <ShotItem> shot;
     callback clicked;
@@ -141,8 +141,8 @@ export component ScreenshotsTab inherits Rectangle {
     }
 }
 
-// Botón del visor (_ViewerButton): 44 × 44, fondo blanco al 8 %, icono
-// blanco de 22.
+// Viewer button (_ViewerButton): 44 × 44, white background at 8 %, white
+// icon of 22.
 component ViewerButton inherits Rectangle {
     in property <string> icon;
     in property <string> tooltip;
@@ -168,9 +168,9 @@ component ViewerButton inherits Rectangle {
     }
 }
 
-// Visor a pantalla completa (_Viewer): velo negro al 85 %, nombre y
-// posición, abrir, borrar y cerrar arriba; flechas a los lados. Teclado:
-// ← → y Escape.
+// Full-screen viewer (_Viewer): black veil at 85 %, name and
+// position, open, delete and close at the top; arrows at the sides. Keyboard:
+// ← → and Escape.
 component Viewer inherits Rectangle {
     property <int> index: ScreenshotsState.viewer-index;
     property <int> count: ScreenshotsState.items.length;
@@ -180,7 +180,7 @@ component Viewer inherits Rectangle {
     accessible-label: shot.file;
     accessible-id: "viewer";
     TouchArea { }
-    // Al cerrar la confirmación de borrado, el teclado vuelve al visor.
+    // When the delete confirmation closes, the keyboard returns to the viewer.
     property <bool> confirming: ScreenshotsState.confirm-delete;
     changed confirming => { if !self.confirming { keys.focus(); } }
     keys := FocusScope {
@@ -246,7 +246,7 @@ component Viewer inherits Rectangle {
             frame := Rectangle {
                 horizontal-stretch: 1;
                 property <image> source: ScreenshotsState.viewer-image.width > 0 ? ScreenshotsState.viewer-image : root.shot.image;
-                // BoxFit.contain con las esquinas redondeadas de la imagen.
+                // BoxFit.contain with the image's rounded corners.
                 property <float> ratio: self.source.height > 0 ? self.source.width / self.source.height : 16 / 9;
                 property <length> w: min(self.width, self.height * ratio);
                 property <length> h: w / ratio;
@@ -273,7 +273,7 @@ component Viewer inherits Rectangle {
     }
 }
 
-// Visor y confirmación de borrado, por encima de toda la ventana.
+// Viewer and delete confirmation, above the whole window.
 export component ScreenshotsLayer inherits Rectangle {
     if ScreenshotsState.viewer-open && ScreenshotsState.items.length > 0: Viewer { }
     if ScreenshotsState.confirm-delete: ConfirmDialog {

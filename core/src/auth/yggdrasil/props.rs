@@ -1,7 +1,7 @@
-//! Propiedades del inicio de sesión Yggdrasil: solo un 403 de
-//! `ForbiddenOperationException` que habla de credenciales se dice «credenciales
-//! no válidas»; el resto de rechazos y fallos nunca lo parecen, y nunca sale una
-//! sesión de una respuesta incompleta.
+//! Properties of the Yggdrasil login: only a 403 `ForbiddenOperationException` that talks
+//! about credentials is reported as «credenciales no válidas» (invalid credentials); the
+//! other rejections and failures never look like it, and a session never comes out of an
+//! incomplete response.
 
 use std::time::Duration;
 
@@ -13,13 +13,13 @@ use super::*;
 use crate::net::RetryPolicy;
 use crate::proptest_util::config;
 
-/// Lo que dice el mensaje de error del servidor.
+/// What the server's error message says.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Frase {
     Credenciales,
-    /// «credential» suelto, sin «invalid credentials» entero.
+    /// A bare "credential", without a whole "invalid credentials".
     Credencial,
-    /// «credentials» en otra frase.
+    /// "credentials" in another sentence.
     Desajuste,
     UsuarioOClave,
     Token,
@@ -36,27 +36,27 @@ enum Caja {
 #[derive(Debug, Clone)]
 enum Cuerpo {
     Vacio,
-    /// Bytes que casi nunca son JSON.
+    /// Bytes that are almost never JSON.
     Bytes(Vec<u8>),
     Lista,
     Error {
         error: Option<&'static str>,
         mensaje: Option<(String, Frase, Caja, String)>,
     },
-    /// Una sesión completa con, como mucho, un campo roto.
+    /// A full session with, at most, one broken field.
     Sesion {
         roto: Option<Campo>,
     },
 }
 
-/// El campo que se rompe en una sesión: cada uno por separado, para que la
-/// validación de cada uno se ejercite en muchos casos.
+/// The field that is broken in a session: each one separately, so that the validation of
+/// each is exercised in many cases.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Campo {
     Access,
     Client,
     IdNulo,
-    /// Nombre vacío o en blanco.
+    /// Empty or blank name.
     Nombre(&'static str),
 }
 
@@ -106,7 +106,7 @@ fn cuerpo() -> impl Strategy<Value = Cuerpo> {
     ]
 }
 
-/// Sesión completa (un tercio) o con un solo campo roto.
+/// Full session (a third) or with a single broken field.
 fn sesion() -> impl Strategy<Value = Cuerpo> {
     prop_oneof![
         1 => Just(None),
@@ -177,7 +177,7 @@ impl Cuerpo {
         }
     }
 
-    /// Un 403 que dice que usuario o contraseña no valen.
+    /// A 403 saying that the user or password is not valid.
     fn dice_credenciales(&self) -> bool {
         matches!(
             self,
@@ -222,7 +222,7 @@ fn http(dir: &std::path::Path) -> Http {
     })
 }
 
-/// Inicia sesión contra un servidor que responde siempre `estado` y `cuerpo`.
+/// Logs in against a server that always answers `estado` and `cuerpo`.
 fn iniciar(estado: u16, cuerpo: &Cuerpo) -> Result<Credentials, Error> {
     let tmp = tempfile::tempdir().unwrap();
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -245,11 +245,11 @@ fn iniciar(estado: u16, cuerpo: &Cuerpo) -> Result<Credentials, Error> {
 proptest! {
     #![proptest_config(config(64))]
 
-    /// Para cualquier respuesta del servidor al iniciar sesión:
-    /// - «credenciales no válidas» solo con un 403 `ForbiddenOperationException`
-    ///   cuyo mensaje (da igual la caja) habla de credenciales o de usuario y
-    ///   contraseña; un 401 o cualquier otro fallo no lo parece nunca;
-    /// - solo hay sesión con un 2xx que trae tokens y un perfil completos.
+    /// For any server response to the login:
+    /// - «credenciales no válidas» only with a 403 `ForbiddenOperationException` whose message
+    ///   (case does not matter) talks about credentials or user and password; a 401 or any
+    ///   other failure never looks like it;
+    /// - there is a session only with a 2xx that brings complete tokens and profile.
     #[test]
     fn el_inicio_de_sesion_distingue_las_credenciales_malas(estado in estado(), cuerpo in cuerpo()) {
         let resultado = iniciar(estado, &cuerpo);
@@ -267,9 +267,9 @@ proptest! {
         }
     }
 
-    /// Con un 2xx y una sesión (completa o con un solo campo roto) el resultado
-    /// es sesión si y solo si no falta nada: sin token de acceso, sin token de
-    /// cliente, con el UUID nulo o con el nombre en blanco no hay sesión.
+    /// With a 2xx and a session (full or with a single broken field) the result is a session
+    /// if and only if nothing is missing: without an access token, without a client token,
+    /// with the null UUID or with a blank name there is no session.
     #[test]
     fn un_2xx_solo_da_sesion_si_esta_completa(estado in 200u16..=299, cuerpo in sesion()) {
         prop_assume!(!matches!(estado, 204 | 205));
@@ -281,12 +281,12 @@ proptest! {
         );
     }
 
-    /// Un 403 es «credenciales no válidas» si y solo si el error es exactamente
-    /// `ForbiddenOperationException` y el mensaje habla de credenciales o de
-    /// usuario y contraseña (da igual la caja ni lo que lo rodee). Fija el
-    /// estado y varía el tipo de error para que cada frase, «invalid username
-    /// or password» incluida, salga con cada tipo, y que un `IllegalArgumentException`
-    /// con «invalid credentials» no se tome por credenciales malas.
+    /// A 403 is «credenciales no válidas» if and only if the error is exactly
+    /// `ForbiddenOperationException` and the message talks about credentials or user and
+    /// password (case and surrounding text do not matter). It fixes the status and varies the
+    /// error type so that each phrase, "invalid username or password" included, comes out with
+    /// each type, and so that an `IllegalArgumentException` with "invalid credentials" is not
+    /// taken for bad credentials.
     #[test]
     fn un_403_reconoce_toda_frase_de_credenciales_solo_con_forbidden(
         error in prop_oneof![
@@ -315,9 +315,9 @@ proptest! {
         );
     }
 
-    /// Con una sesión completa pero un estado que no es 2xx (3xx, 4xx o 5xx,
-    /// 401 y 403 incluidos) nunca sale sesión ni «credenciales no válidas»:
-    /// el cuerpo bueno no salva a una respuesta que no es un éxito.
+    /// With a full session but a status that is not 2xx (3xx, 4xx or 5xx, 401 and 403
+    /// included) neither a session nor «credenciales no válidas» ever comes out: a good body
+    /// does not save a response that is not a success.
     #[test]
     fn un_estado_que_no_es_2xx_nunca_da_sesion(estado in 300u16..=599) {
         let resultado = iniciar(estado, &Cuerpo::Sesion { roto: None });

@@ -1,21 +1,21 @@
-//! Propiedades de la cuenta con la que lanza la UI (`launch_account`, lo que
-//! usa `CoreActions::launch`) contra el núcleo real (carpeta temporal, sin
-//! red y con secretos en memoria). Sea cual sea el `accounts.json` (cuentas
-//! de Microsoft, offline y de Shard en cualquier orden, con la activa vacía,
-//! inexistente o de Shard, y con el nombre de una cuenta igual al id de otra)
-//! y la cuenta que se pida (ninguna, una de la lista, de Shard o no, un id
-//! que no existe, el nombre de una cuenta o un id en mayúsculas):
+//! Properties of the account the UI launches with (`launch_account`, what
+//! `CoreActions::launch` uses) against the real core (temporary folder, no network and with
+//! secrets in memory). Whatever the `accounts.json` (Microsoft, offline and Shard accounts
+//! in any order, with the active one empty, nonexistent or a Shard one, and with the name of
+//! one account equal to the id of another) and whatever account is requested (none, one
+//! from the list, Shard or not, an id that does not exist, an account name or an uppercase
+//! id):
 //!
-//! - el lanzamiento nunca usa una cuenta de Shard;
-//! - si la pedida existe y no es de Shard, usa esa;
-//! - si no, cae a la activa del archivo cuando no es de Shard, y si no a la
-//!   primera que no es de Shard; sin ninguna, falla con «cuenta no encontrada».
+//! - the launch never uses a Shard account;
+//! - if the requested one exists and is not a Shard one, it uses that;
+//! - otherwise, it falls back to the file's active one when it is not a Shard one, and if
+//!   not to the first one that is not a Shard one; with none, it fails with "account not
+//!   found".
 //!
-//! La petición solo se reconoce por id exacto: un nombre o un id en
-//! mayúsculas cae a la activa, como hoy. Límite: la elección vive en una
-//! función que también resuelve contra el núcleo, así que se prueba entera,
-//! no la parte pura por separado; la tarea de tokio que la llama y entrega
-//! el resultado a la UI queda fuera.
+//! The request is only recognized by exact id: a name or an uppercase id falls back to the
+//! active one, as today. Limit: the choice lives in a function that also resolves against
+//! the core, so it is tested whole, not the pure part separately; the tokio task that calls
+//! it and delivers the result to the UI is left out.
 
 use std::sync::Arc;
 
@@ -34,10 +34,10 @@ fn config(cases: u32) -> Config {
     }
 }
 
-/// Nombres que se repiten entre cuentas (también de mayúsculas distintas).
+/// Names that repeat across accounts (also with different case).
 const NOMBRES: [&str; 4] = ["Steve", "steve", "Alex_01", "Notch"];
 
-/// Una cuenta de partida y, a veces, el índice de otra cuyo id pasa a ser su nombre.
+/// A starting account and, sometimes, the index of another one whose id becomes its name.
 fn cuenta_sembrada() -> impl Strategy<Value = (Account, Option<usize>)> {
     let kind = prop::sample::select(vec![
         AccountKind::Msa,
@@ -71,7 +71,7 @@ fn cuenta_sembrada() -> impl Strategy<Value = (Account, Option<usize>)> {
         })
 }
 
-/// Lo que pide el lanzamiento (`opts.account`); los índices son módulo la lista.
+/// What the launch requests (`opts.account`); the indices are modulo the list.
 #[derive(Clone, Debug)]
 enum Pide {
     Nada,
@@ -111,7 +111,7 @@ fn el_lanzamiento_nunca_usa_una_cuenta_de_shard_y_respeta_la_pedida() {
 
     let entrada = (
         prop::collection::vec(cuenta_sembrada(), 0..7),
-        // Sin activa, una de la lista (por posición) o un id que no existe.
+        // No active one, one from the list (by position) or an id that does not exist.
         prop_oneof![Just(None), (0usize..8).prop_map(Some)],
         any::<bool>(),
         pide(),
@@ -119,14 +119,14 @@ fn el_lanzamiento_nunca_usa_una_cuenta_de_shard_y_respeta_la_pedida() {
     let mut runner = TestRunner::new(config(512));
     runner
         .run(&entrada, |(mut semilla, activa, activa_fantasma, pide)| {
-            // Ids únicos: el archivo real nunca repite uno.
+            // Unique ids: the real file never repeats one.
             let mut vistos = std::collections::HashSet::new();
             semilla.retain(|(a, _)| vistos.insert(a.id.clone()));
             let ids: Vec<String> = semilla.iter().map(|(a, _)| a.id.clone()).collect();
             let cuentas: Vec<Account> = semilla
                 .into_iter()
                 .map(|(mut a, otra)| {
-                    // El nombre de una cuenta (los de Shard los pone el servidor) puede ser el id de otra.
+                    // An account's name (Shard names are set by the server) can be another's id.
                     if let Some(i) = otra.filter(|_| !ids.is_empty()) {
                         a.name = ids[i % ids.len()].clone();
                     }
@@ -158,7 +158,7 @@ fn el_lanzamiento_nunca_usa_una_cuenta_de_shard_y_respeta_la_pedida() {
                 Pide::Fantasma => Some("fantasma".into()),
             };
 
-            // Lo que debe salir, escrito con las propiedades y no con la función.
+            // What must come out, written with the properties and not with the function.
             let usable = |a: &&Account| a.kind != AccountKind::Shard;
             let por_id = |id: &str| cuentas.iter().filter(usable).find(|a| a.id == id);
             let esperada = pedida
@@ -187,7 +187,8 @@ fn el_lanzamiento_nunca_usa_una_cuenta_de_shard_y_respeta_la_pedida() {
                     activa
                 ),
             }
-            // Una cuenta pedida que existe y no es de Shard manda sobre la activa y el orden.
+            // A requested account that exists and is not a Shard one wins over the active one and
+            // the order.
             if let Some(a) = pedida.as_deref().and_then(por_id) {
                 let usada = rt.block_on(launch_account(&core, Some(&a.id))).unwrap();
                 prop_assert_eq!(&usada.id, &a.id);

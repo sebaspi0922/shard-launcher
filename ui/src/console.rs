@@ -1,13 +1,11 @@
-//! Pestaña Registros: consola en vivo de la partida de una instancia
-//! (console_view.dart, core/logs.dart).
+//! Logs tab: live console of an instance's game (console_view.dart, core/logs.dart).
 //!
-//! `backend::pump_events` agrupa las líneas `GameLog` con [`Batcher`] (50 ms
-//! o 200 líneas, como el bridge) y las entrega a [`Console`] con [`post`].
-//! `Console` guarda un [`Buffer`] acotado por instancia (su partida más
-//! reciente desde que la app arrancó, como el concentrador del bridge) y
-//! enseña el de la instancia abierta a través de [`LogModel`], un modelo de
-//! Slint que construye cada fila cuando la lista la pide: la lista solo
-//! instancia las que se ven, así 5000 líneas cuestan lo mismo que 20.
+//! `backend::pump_events` groups the `GameLog` lines with [`Batcher`] (50 ms or 200
+//! lines, like the bridge) and delivers them to [`Console`] with [`post`]. `Console`
+//! keeps a bounded [`Buffer`] per instance (its most recent game since the app started,
+//! like the bridge's hub) and shows the open instance's one through [`LogModel`], a
+//! Slint model that builds each row when the list asks for it: the list only
+//! instantiates the ones that are visible, so 5000 lines cost the same as 20.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -20,14 +18,14 @@ use slint::{ComponentHandle, Model, ModelNotify, ModelRc, ModelTracker, VecModel
 use crate::instance::{DetailEvent, InstanceDetail};
 use crate::{ConsoleState, InstanceTab, LogGroup, LogRow, MainWindow};
 
-/// Líneas por instancia, como el anillo del núcleo (`kLogCapacity`).
+/// Lines per instance, like the core's ring (`kLogCapacity`).
 pub const CAPACITY: usize = lcore::logs::DEFAULT_LOG_CAPACITY;
-/// Cada cuánto cruzan las líneas al hilo de la UI (`LOG_FLUSH` del bridge).
+/// How often the lines cross to the UI thread (the bridge's `LOG_FLUSH`).
 pub const FLUSH: Duration = Duration::from_millis(50);
-/// Tope de líneas de un envío (`LOG_BATCH` del bridge).
+/// Cap on the lines of one delivery (the bridge's `LOG_BATCH`).
 pub const BATCH: usize = 200;
 
-/// Nivel de una línea (`LogLevel` de core/logs.dart).
+/// Level of a line (`LogLevel` in core/logs.dart).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
     Trace,
@@ -38,8 +36,7 @@ pub enum Level {
     Other,
 }
 
-/// Grupo de niveles que se oculta desde la barra (`_LevelGroup`), en el
-/// orden de los chips.
+/// Group of levels hidden from the bar (`_LevelGroup`), in the order of the chips.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
     Error = 0,
@@ -67,7 +64,7 @@ impl Level {
     }
 }
 
-/// En el orden de la alternativa de las expresiones de Dart.
+/// In the order of the alternation in the Dart expressions.
 const LEVELS: [&str; 8] = [
     "TRACE", "DEBUG", "INFO", "WARN", "WARNING", "ERROR", "FATAL", "SEVERE",
 ];
@@ -83,7 +80,7 @@ fn level_name(s: &str) -> Level {
     }
 }
 
-/// `[hilo/NIVEL]` o `[NIVEL]` al principio de `s`: el nombre del nivel.
+/// `[thread/LEVEL]` or `[LEVEL]` at the start of `s`: the level name.
 fn bracket(s: &str) -> Option<&str> {
     let inner = s.strip_prefix('[')?;
     let inner = &inner[..inner.find(']')?];
@@ -91,8 +88,8 @@ fn bracket(s: &str) -> Option<&str> {
     LEVELS.contains(&name).then_some(name)
 }
 
-/// `_levelRe`: `^\s*(?:\[[^\]]*\]\s*)?\[(?:[^\]/]*/)?(NIVEL)\]` (el
-/// corchete opcional se prueba primero, como la expresión).
+/// `_levelRe`: `^\s*(?:\[[^\]]*\]\s*)?\[(?:[^\]/]*/)?(NIVEL)\]` (the optional bracket
+/// is tried first, like the expression).
 fn leading_level(line: &str) -> Option<&str> {
     let s = line.trim_start();
     let after_first = s
@@ -101,7 +98,7 @@ fn leading_level(line: &str) -> Option<&str> {
     after_first.and_then(bracket).or_else(|| bracket(s))
 }
 
-/// `_bareLevelRe`: `\b(NIVEL)\]?:` en cualquier sitio (el primero).
+/// `_bareLevelRe`: `\b(NIVEL)\]?:` anywhere (the first one).
 fn bare_level(line: &str) -> Option<&str> {
     let word = |c: char| c.is_alphanumeric() || c == '_';
     for (i, _) in line.char_indices() {
@@ -121,8 +118,7 @@ fn bare_level(line: &str) -> Option<&str> {
     None
 }
 
-/// `_continuationRe`: líneas de un stack trace (`\tat …`, `Caused by: …`,
-/// `... 12 more`).
+/// `_continuationRe`: stack trace lines (`\tat …`, `Caused by: …`, `... 12 more`).
 fn continuation(line: &str) -> bool {
     let trimmed = line.trim_start();
     let indented = trimmed.len() < line.len();
@@ -135,8 +131,7 @@ fn continuation(line: &str) -> bool {
         })
 }
 
-/// Nivel de una línea (`parseLogLevel`). Las continuaciones heredan el de
-/// la anterior.
+/// Level of a line (`parseLogLevel`). Continuations inherit the previous one's.
 pub fn parse_level(line: &str, previous: Option<Level>, stderr: bool) -> Level {
     if let Some(name) = leading_level(line).or_else(|| bare_level(line)) {
         return level_name(name);
@@ -152,7 +147,7 @@ pub fn parse_level(line: &str, previous: Option<Level>, stderr: bool) -> Level {
     if stderr { Level::Warn } else { Level::Other }
 }
 
-/// Una línea tal como sale del juego.
+/// A line as it comes out of the game.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RawLine {
     pub text: String,
@@ -168,12 +163,12 @@ impl RawLine {
     }
 }
 
-/// Líneas pendientes de una partida.
+/// Pending lines of a game.
 pub type Batch = (u64, Vec<RawLine>);
 
-/// Agrupa las líneas antes de cruzar al hilo de la UI (`subscribe_events`
-/// del bridge): una partida sale entera al llegar a [`BATCH`] líneas, y
-/// todas a los [`FLUSH`] de la primera pendiente o antes de otro evento.
+/// Groups the lines before crossing to the UI thread (the bridge's `subscribe_events`): a
+/// game goes out whole on reaching [`BATCH`] lines, and all of them after [`FLUSH`] from
+/// the first pending one or before another event.
 #[derive(Default)]
 pub struct Batcher {
     pending: Vec<Batch>,
@@ -181,7 +176,7 @@ pub struct Batcher {
 }
 
 impl Batcher {
-    /// Apunta una línea; devuelve el lote de su partida si ya está lleno.
+    /// Records a line; returns the batch of its game if it is already full.
     pub fn push(
         &mut self,
         game_id: u64,
@@ -211,33 +206,33 @@ impl Batcher {
         Some(batch)
     }
 
-    /// Cuándo hay que vaciar (`None` = no hay nada pendiente).
+    /// When to flush (`None` = nothing is pending).
     pub fn deadline(&self) -> Option<Instant> {
         self.since.map(|t| t + FLUSH)
     }
 
-    /// Todo lo pendiente, en el orden en que empezó cada partida.
+    /// Everything pending, in the order in which each game started.
     pub fn take(&mut self) -> Vec<Batch> {
         self.since = None;
         std::mem::take(&mut self.pending)
     }
 }
 
-/// Una línea con su nivel.
+/// A line with its level.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub text: String,
     pub level: Level,
 }
 
-/// Últimas líneas de una instancia (`LogBuffer` de core/logs.dart), con la
-/// cuenta por grupo al día.
+/// Latest lines of an instance (`LogBuffer` in core/logs.dart), with the per-group count
+/// kept up to date.
 #[derive(Clone, Debug)]
 pub struct Buffer {
     lines: VecDeque<Entry>,
     counts: [usize; 4],
     capacity: usize,
-    /// Partida de la que son las líneas.
+    /// Game the lines belong to.
     pub game: Option<u64>,
 }
 
@@ -273,12 +268,12 @@ impl Buffer {
         self.lines.iter()
     }
 
-    /// Líneas por grupo (Errores, Avisos, Info, Depuración).
+    /// Lines per group (Errors, Warnings, Info, Debug).
     pub fn counts(&self) -> [usize; 4] {
         self.counts
     }
 
-    /// Añade las líneas; devuelve cuántas viejas se descartaron.
+    /// Adds the lines; returns how many old ones were discarded.
     pub fn push(&mut self, lines: impl IntoIterator<Item = RawLine>) -> usize {
         let mut prev = self.lines.back().map(|e| e.level);
         let mut dropped = 0;
@@ -300,20 +295,20 @@ impl Buffer {
         dropped
     }
 
-    /// Vacía la vista sin olvidar la partida.
+    /// Empties the view without forgetting the game.
     pub fn clear(&mut self) {
         self.lines.clear();
         self.counts = [0; 4];
     }
 
-    /// Partida nueva: líneas vacías.
+    /// New game: empty lines.
     pub fn reset(&mut self, game: u64) {
         self.clear();
         self.game = Some(game);
     }
 }
 
-/// Filtro de la barra: texto (sin mayúsculas) y grupos ocultos.
+/// Bar filter: text (case-folded) and hidden groups.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Filter {
     query: String,
@@ -339,7 +334,7 @@ impl Filter {
     }
 }
 
-/// Lo que se ve: índices de `buffer` que pasan el filtro.
+/// What is shown: indices of `buffer` that pass the filter.
 fn visible(buffer: &Buffer, filter: &Filter) -> Vec<usize> {
     if filter.is_empty() {
         return (0..buffer.len()).collect();
@@ -352,8 +347,7 @@ fn visible(buffer: &Buffer, filter: &Filter) -> Vec<usize> {
         .collect()
 }
 
-/// Texto que copia «Copiar»: las líneas visibles, una por renglón, y
-/// cuántas son.
+/// Text that «Copiar» ("Copy") copies: the visible lines, one per row, and how many there are.
 pub fn copy_text(buffer: &Buffer, filter: &Filter) -> (String, usize) {
     let rows = visible(buffer, filter);
     let text = rows
@@ -365,8 +359,8 @@ pub fn copy_text(buffer: &Buffer, filter: &Filter) -> (String, usize) {
     (text, rows.len())
 }
 
-/// Todas las consolas: búfer por instancia, a qué instancia va cada
-/// partida, cuál se ve, con qué filtro y qué filas pasan.
+/// All the consoles: buffer per instance, which instance each game goes to, which one is
+/// shown, with what filter and which rows pass.
 #[derive(Default)]
 pub struct Hub {
     buffers: HashMap<String, Buffer>,
@@ -376,7 +370,7 @@ pub struct Hub {
     rows: Vec<usize>,
 }
 
-/// Cómo cambió lo que se ve.
+/// How what is shown changed.
 #[derive(Debug, PartialEq)]
 enum Change {
     None,
@@ -393,8 +387,8 @@ impl Hub {
         self.shown.as_deref().and_then(|id| self.buffers.get(id))
     }
 
-    /// `GameStarted` (o partida abierta al arrancar): la partida nueva
-    /// sustituye a la anterior de la instancia.
+    /// `GameStarted` (or a game open at startup): the new game replaces the instance's
+    /// previous one.
     fn started(&mut self, game_id: u64, instance_id: &str) -> Change {
         self.games.insert(game_id, instance_id.to_owned());
         let b = self.buffers.entry(instance_id.to_owned()).or_default();
@@ -410,7 +404,7 @@ impl Hub {
             return Change::None;
         };
         let b = self.buffers.entry(id.clone()).or_default();
-        // Restos de una partida anterior de la instancia: ya no se ven.
+        // Leftovers from a previous game of the instance: they are no longer shown.
         if b.game != Some(game_id) {
             return Change::None;
         }
@@ -464,8 +458,8 @@ impl Hub {
         }
     }
 
-    /// Fila `i` de lo que se ve (número = posición en lo que se ve, como
-    /// el `ListView` de Flutter).
+    /// Row `i` of what is shown (number = position among what is shown, like Flutter's
+    /// `ListView`).
     fn row(&self, i: usize) -> Option<LogRow> {
         let e = self.shown_buffer()?.get(*self.rows.get(i)?)?;
         let level = match e.level.group() {
@@ -482,8 +476,8 @@ impl Hub {
     }
 }
 
-/// Modelo de Slint sobre las filas visibles del [`Hub`]: no copia nada,
-/// cada fila se construye cuando la lista la pide.
+/// Slint model over the [`Hub`]'s visible rows: it copies nothing, each row is built
+/// when the list asks for it.
 pub struct LogModel {
     hub: Rc<RefCell<Hub>>,
     notify: ModelNotify,
@@ -509,13 +503,13 @@ thread_local! {
     static CONSOLE: RefCell<Option<Rc<Console>>> = const { RefCell::new(None) };
 }
 
-/// Ejecuta `f` en el hilo de la UI con la consola.
+/// Runs `f` on the UI thread with the console.
 pub fn post(f: impl FnOnce(&Console) + Send + 'static) {
     crate::slot::post_to(&CONSOLE, move |x| f(x));
 }
 
-/// Controlador de la pestaña Registros (hilo de la UI). No pide nada al
-/// núcleo: las líneas le llegan del bucle de eventos de `backend`.
+/// Controller of the Logs tab (UI thread). It requests nothing from the core: the lines
+/// reach it from `backend`'s event loop.
 pub struct Console {
     ui: slint::Weak<MainWindow>,
     hub: Rc<RefCell<Hub>>,
@@ -523,8 +517,8 @@ pub struct Console {
 }
 
 impl Console {
-    /// Crea la consola, la registra para [`post`] y se entera por el detalle
-    /// de qué instancia se ve.
+    /// Creates the console, registers it for [`post`] and learns from the detail which
+    /// instance is shown.
     pub fn new(ui: &MainWindow, detail: &InstanceDetail) -> Rc<Self> {
         let hub = Rc::new(RefCell::new(Hub::default()));
         let model = Rc::new(LogModel {
@@ -577,9 +571,8 @@ impl Console {
         detail.on(move |e| {
             let Some(k) = weak.upgrade() else { return };
             match e {
-                // Cada vez que se abre la pestaña, la vista empieza de cero
-                // (filtro, niveles y seguir al final), como el widget nuevo
-                // de Flutter.
+                // Each time the tab is opened, the view starts from scratch (filter, levels and
+                // follow the end), like Flutter's new widget.
                 DetailEvent::Shown {
                     id,
                     tab: InstanceTab::Logs,
@@ -591,13 +584,13 @@ impl Console {
         me
     }
 
-    /// Partida nueva de `instance_id` (o abierta al arrancar la app).
+    /// New game of `instance_id` (or one open when the app started).
     pub fn started(&self, game_id: u64, instance_id: &str) {
         let c = self.hub.borrow_mut().started(game_id, instance_id);
         self.apply(c);
     }
 
-    /// Un lote de líneas de `game_id`.
+    /// A batch of lines from `game_id`.
     pub fn lines(&self, game_id: u64, lines: Vec<RawLine>) {
         let c = self.hub.borrow_mut().lines(game_id, lines);
         self.apply(c);
@@ -621,13 +614,13 @@ impl Console {
         self.apply(c);
     }
 
-    /// «Limpiar»: vacía la consola de la instancia que se ve.
+    /// «Limpiar» ("Clear"): empties the console of the instance being shown.
     pub fn clear(&self) {
         let c = self.hub.borrow_mut().clear_shown();
         self.apply(c);
     }
 
-    /// Texto que se copia y cuántas líneas lleva.
+    /// Text that is copied and how many lines it has.
     pub fn copy_text(&self) -> (String, usize) {
         let h = self.hub.borrow();
         match h.shown_buffer() {
@@ -636,7 +629,7 @@ impl Console {
         }
     }
 
-    /// Búfer de una instancia.
+    /// Buffer of an instance.
     pub fn buffer(&self, id: &str) -> Option<Buffer> {
         self.hub.borrow().buffer(id).cloned()
     }
@@ -762,7 +755,7 @@ mod tests {
         let mut b = Buffer::default();
         b.push(crate::fixtures::logs::sample_log());
         assert_eq!(b.len(), 21);
-        // Errores 4, Avisos 2, Info 14, Depuración 1 (instance_logs_es.png).
+        // Errors 4, Warnings 2, Info 14, Debug 1 (instance_logs_es.png).
         assert_eq!(b.counts(), [4, 2, 14, 1]);
     }
 
@@ -777,7 +770,7 @@ mod tests {
         assert_eq!(b.len(), 3);
         assert_eq!(b.get(0).unwrap().text, "[a/INFO] 2");
         assert_eq!(b.counts(), [0, 1, 2, 0]);
-        // La continuación hereda de la última línea, aunque llegue en otro lote.
+        // The continuation inherits from the last line, even if it arrives in another batch.
         b.push([RawLine::new("\tat x", false)]);
         assert_eq!(b.get(2).unwrap().level, Level::Warn);
         b.clear();
@@ -852,7 +845,7 @@ mod tests {
             2,
             "número = posición en lo que se ve"
         );
-        // La misma partida otra vez no borra nada; una nueva, sí.
+        // The same game again deletes nothing; a new one does.
         assert_eq!(h.started(1, "a"), Change::None);
         assert_eq!(h.buffer("a").unwrap().len(), 5);
         assert_eq!(h.started(3, "a"), Change::Reset);
@@ -914,7 +907,7 @@ mod tests {
     }
 }
 
-/// Propiedades: la consola no pierde, inventa ni reordena líneas.
+/// Properties: the console does not lose, invent or reorder lines.
 #[cfg(test)]
 mod propiedades {
     use proptest::prelude::*;
@@ -931,8 +924,8 @@ mod propiedades {
         }
     }
 
-    /// Qué le llega al agrupador: una ráfaga de líneas de una partida (a
-    /// veces más de un lote) o el vaciado.
+    /// What reaches the batcher: a burst of lines from one game (sometimes more than one
+    /// batch) or the flush.
     #[derive(Clone, Debug)]
     enum Op {
         Rafaga { game: u64, n: usize, stderr: bool },
@@ -947,7 +940,7 @@ mod propiedades {
         ]
     }
 
-    /// Apunta lo entregado por partida; devuelve cuántas líneas eran.
+    /// Records what was delivered per game; returns how many lines there were.
     fn entregar(
         batches: Vec<Batch>,
         recibido: &mut HashMap<u64, Vec<RawLine>>,
@@ -962,7 +955,7 @@ mod propiedades {
         Ok(n)
     }
 
-    /// Textos que fuerzan niveles distintos, continuaciones incluidas.
+    /// Texts that force different levels, continuations included.
     fn texto() -> impl Strategy<Value = String> {
         prop_oneof![
             Just("[10:00:00] [main/ERROR]: fallo".to_owned()),
@@ -985,7 +978,7 @@ mod propiedades {
         )
     }
 
-    /// Qué le llega al búfer.
+    /// What reaches the buffer.
     #[derive(Clone, Debug)]
     enum OpBufer {
         Push(Vec<RawLine>),
@@ -995,17 +988,15 @@ mod propiedades {
     proptest! {
         #![proptest_config(config(64))]
 
-        /// Con varias partidas a la vez y vaciados en cualquier momento, lo
-        /// entregado de cada partida son sus líneas, enteras y en orden, y
-        /// hay plazo de vaciado justo mientras quede algo pendiente: a los
-        /// `FLUSH` de la primera línea tras quedar vacío, que no se aplaza
-        /// con las siguientes ni pasa de los `FLUSH` de la más vieja
-        /// pendiente. Fija una conducta concreta del `Batcher`: al salir un lote
-        /// lleno con otra partida pendiente, el plazo sigue contando desde la
-        /// línea más vieja y no se reinicia. Un
-        /// `Batcher` que reiniciara `since` ahí haría esperar a la pendiente
-        /// más de `FLUSH` desde que llegó: rompería la igualdad con `desde` y
-        /// también el tope. Si se cambia a propósito, hay que revisar las dos.
+        /// With several games at once and flushes at any moment, what is delivered for each game
+        /// is its lines, whole and in order, and there is a fair flush deadline while anything is
+        /// pending: `FLUSH` after the first line once empty, which is not postponed by the
+        /// following ones and does not exceed `FLUSH` for the oldest pending one. It fixes a
+        /// specific behavior of the `Batcher`: when a full batch goes out with another game
+        /// pending, the deadline keeps counting from the oldest line and is not reset. A
+        /// `Batcher` that reset `since` there would make the pending one wait more than `FLUSH`
+        /// since it arrived: it would break the equality with `desde` and also the cap. If this
+        /// is changed on purpose, both have to be reviewed.
         #[test]
         fn el_agrupador_entrega_cada_partida_entera_y_en_orden(ops in prop::collection::vec(op(), 0..24)) {
             let t0 = Instant::now();
@@ -1014,8 +1005,8 @@ mod propiedades {
             let mut esperado: HashMap<u64, Vec<RawLine>> = HashMap::new();
             let mut pendientes = 0usize;
             let mut numero = 0u64;
-            // Número (= milisegundos desde `t0`) de cada línea pendiente y el
-            // de la primera llegada con el agrupador vacío.
+            // Number (= milliseconds since `t0`) of each pending line and that of the first arrival
+            // with the batcher empty.
             let mut cola: Vec<(u64, u64)> = Vec::new();
             let mut desde: Option<u64> = None;
             for op in &ops {
@@ -1058,17 +1049,16 @@ mod propiedades {
             prop_assert_eq!(recibido, esperado);
         }
 
-        /// Tras cualquier secuencia de altas y vaciados: nunca pasa de su
-        /// tope, se queda con las últimas líneas en orden, lo descartado es
-        /// justo lo que sobra, los niveles son los de leer el flujo entero y
-        /// los contadores son los de recontar lo que hay.
+        /// After any sequence of additions and flushes: it never exceeds its cap, it keeps the
+        /// last lines in order, what was discarded is exactly the excess, the levels are those of
+        /// reading the whole stream and the counters are those of recounting what is there.
         #[test]
         fn el_bufer_conserva_las_ultimas_y_sus_cuentas(
             capacidad in 1usize..40,
             ops in prop::collection::vec(prop_oneof![5 => lineas().prop_map(OpBufer::Push), 1 => Just(OpBufer::Clear)], 0..40),
         ) {
             let mut b = Buffer::new(capacidad);
-            // Lo que debería haber desde el último vaciado, con su nivel.
+            // What there should be since the last flush, with its level.
             let mut flujo: Vec<(String, Level)> = Vec::new();
             for op in ops {
                 match op {

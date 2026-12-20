@@ -1,13 +1,11 @@
-//! Pestaña Contenido del detalle de instancia (content_tab.dart y la parte
-//! de contenido de instance_data.dart): lista de mods, paquetes de recursos y
-//! shaders con filtro por tipo y texto, iconos de Modrinth/CurseForge,
-//! actualizaciones (una o todas), identificar archivos desconocidos,
-//! activar/desactivar y quitar.
+//! Content tab of the instance detail (content_tab.dart and the content part of
+//! instance_data.dart): list of mods, resource packs and shaders with filter by type and
+//! text, Modrinth/CurseForge icons, updates (one or all), identifying unknown files,
+//! enable/disable and remove.
 //!
-//! `InstContent` corre en el hilo de la UI y copia el estado a
-//! `InstContentState`. El trabajo con el núcleo lo hace un
-//! [`ContentActions`] ([`CoreContent`] en la app, `fixtures::Recorder` en los
-//! tests) que entrega los resultados con [`post`].
+//! `InstContent` runs on the UI thread and copies the state to `InstContentState`. The work
+//! with the core is done by a [`ContentActions`] ([`CoreContent`] in the app,
+//! `fixtures::Recorder` in the tests) which delivers the results with [`post`].
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -21,18 +19,17 @@ use crate::errors::Failure;
 use crate::instance::{DetailEvent, InstanceDetail};
 use crate::{ContentRow, InstContentState, InstanceTab, LoadState, MainWindow, i18n};
 
-/// Identificador sin ambigüedad de un archivo (`tipo/archivo`), el que
-/// aceptan `set_content_enabled`, `remove_content` y `update_content`.
+/// Unambiguous identifier of a file (`type/file`), the one that `set_content_enabled`,
+/// `remove_content` and `update_content` accept.
 pub fn key(kind: &str, file: &str) -> String {
     format!("{kind}/{file}")
 }
 
-/// Un archivo instalado (`InstalledContentView` del bridge, lo que usa la
-/// pestaña).
+/// An installed file (the bridge's `InstalledContentView`, what the tab uses).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub kind: String,
-    /// Nombre sin `.disabled`.
+    /// Name without `.disabled`.
     pub file: String,
     pub enabled: bool,
     /// `modrinth`, `curseforge`, `horizon` o `unknown`.
@@ -61,14 +58,13 @@ impl Item {
         key(&self.kind, &self.file)
     }
 
-    /// Lo que se muestra como título: el proyecto o, si no se conoce, el
-    /// archivo.
+    /// What is shown as the title: the project or, if it is not known, the file.
     pub fn name(&self) -> &str {
         self.project_name.as_deref().unwrap_or(&self.file)
     }
 }
 
-/// Versión nueva de un archivo (`ContentUpdateView`).
+/// New version of a file (`ContentUpdateView`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Update {
     pub kind: String,
@@ -83,7 +79,7 @@ impl Update {
     }
 }
 
-/// Filtro por tipo (`_Filter`), en el orden de las píldoras.
+/// Filter by type (`_Filter`), in the order of the pills.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Filter {
     #[default]
@@ -112,7 +108,7 @@ impl Filter {
         Self::ALL.iter().position(|f| *f == self).unwrap_or(0) as i32
     }
 
-    /// Tipo que deja pasar (`None` = todos).
+    /// Type it lets through (`None` = all).
     pub fn kind(self) -> Option<&'static str> {
         match self {
             Filter::All => None,
@@ -122,18 +118,18 @@ impl Filter {
         }
     }
 
-    /// Qué se busca con «Añadir» (`_add`): con «Todo», mods.
+    /// What is searched with «Añadir» ("Add") (`_add`): with «Todo» ("All"), mods.
     pub fn add_kind(self) -> &'static str {
         self.kind().unwrap_or("mod")
     }
 }
 
-/// Lo que lista la pestaña: todo menos los datapacks (van en Mundos).
+/// What the tab lists: everything except datapacks (they go in Worlds).
 pub fn listed(items: &[Item]) -> impl Iterator<Item = &Item> {
     items.iter().filter(|c| c.kind != "datapack")
 }
 
-/// Cuántos hay de cada filtro, en el orden de [`Filter::ALL`].
+/// How many there are of each filter, in the order of [`Filter::ALL`].
 pub fn counts(items: &[Item]) -> [i32; 4] {
     Filter::ALL.map(|f| {
         listed(items)
@@ -142,7 +138,7 @@ pub fn counts(items: &[Item]) -> [i32; 4] {
     })
 }
 
-/// `_matches`: tipo del filtro y texto en «proyecto archivo», sin mayúsculas.
+/// `_matches`: the filter's type and text in "project file", case-insensitive.
 pub fn matches(c: &Item, filter: Filter, query: &str) -> bool {
     if c.kind == "datapack" || filter.kind().is_some_and(|k| c.kind != k) {
         return false;
@@ -154,16 +150,16 @@ pub fn matches(c: &Item, filter: Filter, query: &str) -> bool {
             .contains(&q)
 }
 
-/// Archivos de origen desconocido (los que «Identificar» intenta reconocer en Modrinth y
-/// CurseForge: un `.hmod` de Horizon no está ahí).
+/// Files of unknown origin (the ones «Identificar» ("Identify") tries to recognize on
+/// Modrinth and CurseForge: a Horizon `.hmod` is not there).
 pub fn unknown(items: &[Item]) -> usize {
     listed(items)
         .filter(|c| c.source == "unknown" && !c.file.ends_with(".hmod"))
         .count()
 }
 
-/// Segunda línea de la fila: archivo (si hay nombre de proyecto), versión y
-/// tamaño (si no es carpeta).
+/// Second line of the row: file (if there is a project name), version and size (if it is
+/// not a folder).
 pub fn details(lang: &str, c: &Item) -> String {
     let mut parts: Vec<String> = Vec::new();
     if c.project_name.is_some() {
@@ -178,8 +174,8 @@ pub fn details(lang: &str, c: &Item) -> String {
     parts.join("  ·  ")
 }
 
-/// Texto de una clave con plural del ARB (`{n, plural, =1{…} other{…}}`)
-/// para `n`, con la variable sustituida. Español e inglés: «one» solo para 1.
+/// Text of an ARB key with a plural (`{n, plural, =1{…} other{…}}`) for `n`, with the
+/// variable substituted. Spanish and English: "one" only for 1.
 pub fn plural(lang: &str, key: &str, n: usize) -> String {
     let msg = i18n::text(lang, key);
     let form = match crate::arb::convert(&msg, &[])
@@ -199,13 +195,12 @@ pub fn plural(lang: &str, key: &str, n: usize) -> String {
     form.replace("{n}", &n.to_string())
 }
 
-/// Ancho al que se decodifican los iconos (`cacheWidth` de ProjectIcon: 40
-/// en pantalla × 2).
+/// Width the icons are decoded at (ProjectIcon's `cacheWidth`: 40 on screen × 2).
 pub const ICON_PX: u32 = 80;
 
-/// Icono de proyecto de `width`×`width` px, en RGBA. Si no es cuadrado se
-/// recorta al cuadrado central (como `BoxFit.cover`, que es como se pinta):
-/// el alto no depende de lo alargada que sea la imagen. `None` si pasaría de
+/// Project icon of `width`×`width` px, in RGBA. If it is not square it is cropped to the
+/// central square (like `BoxFit.cover`, which is how it is painted): the height does not
+/// depend on how elongated the image is. `None` if it would exceed
 /// [`MAX_DECODED`](crate::media::MAX_DECODED).
 pub fn decode_icon(bytes: &[u8], width: u32) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
     let img = crate::media::decode_rgba(bytes)?;
@@ -226,8 +221,8 @@ pub fn decode_icon(bytes: &[u8], width: u32) -> Option<SharedPixelBuffer<Rgba8Pi
     ))
 }
 
-/// [`decode_icon`] en el pool de hilos de bloqueo de tokio: un icono grande
-/// no ocupa uno de los pocos workers async, que atienden el resto de peticiones.
+/// [`decode_icon`] in tokio's blocking thread pool: a large icon does not occupy one of the
+/// few async workers, which serve the rest of the requests.
 pub async fn decode_icon_blocking(
     bytes: Vec<u8>,
     width: u32,
@@ -238,10 +233,10 @@ pub async fn decode_icon_blocking(
         .flatten()
 }
 
-/// Lo que la pestaña pide fuera de la UI. Cada resultado vuelve al
-/// controlador con el mismo `id` de instancia.
+/// What the tab requests outside the UI. Each result returns to the controller with the
+/// same instance `id`.
 pub trait ContentActions {
-    /// Lista → [`InstContent::listed_seq`] con el mismo `seq`.
+    /// List → [`InstContent::listed_seq`] with the same `seq`.
     fn list(&self, id: &str, seq: u64);
     /// Iconos (mejor esfuerzo) → [`InstContent::icons_loaded`].
     fn icons(&self, id: &str);
@@ -255,16 +250,15 @@ pub trait ContentActions {
     fn remove(&self, id: &str, key: &str, name: &str);
     /// → [`InstContent::updated`].
     fn update(&self, id: &str, key: &str, name: &str);
-    /// Una tras otra → [`InstContent::updated_all`].
+    /// One after another → [`InstContent::updated_all`].
     fn update_all(&self, id: &str, keys: &[String]);
     /// → [`InstContent::identified`].
     fn identify(&self, id: &str);
-    /// «Añadir»: la pantalla Contenido para la instancia y el tipo elegidos
+    /// «Añadir» ("Add"): the Content screen for the chosen instance and type
     /// (`/content?instance=&kind=`).
     fn browse(&self, id: &str, kind: &str);
-    /// «Añadir archivo» (instancias Horizon): elige `.zip`/`.hshader` y los
-    /// copia; `kind` = el del filtro (`None` = según la extensión) →
-    /// [`InstContent::files_added`].
+    /// «Añadir archivo» ("Add file") (Horizon instances): chooses `.zip`/`.hshader` and copies
+    /// them; `kind` = the filter's (`None` = by extension) → [`InstContent::files_added`].
     fn add_files(&self, _id: &str, _kind: Option<&str>, _filter_label: &str) {}
 }
 
@@ -272,7 +266,7 @@ thread_local! {
     static CONTENT: RefCell<Option<Rc<InstContent>>> = const { RefCell::new(None) };
 }
 
-/// Ejecuta `f` en el hilo de la UI con el controlador de la pestaña.
+/// Runs `f` on the UI thread with the tab's controller.
 pub fn post(f: impl FnOnce(&InstContent) + Send + 'static) {
     crate::slot::post_to(&CONTENT, move |x| f(x));
 }
@@ -289,38 +283,37 @@ pub struct InstContent {
     ui: slint::Weak<MainWindow>,
     ctl: Rc<Controller>,
     actions: Box<dyn ContentActions>,
-    /// Instancia cuya pestaña Contenido se ve (`None` = otra pestaña).
+    /// Instance whose Content tab is shown (`None` = another tab).
     id: RefCell<Option<String>>,
     items: RefCell<Vec<Item>>,
     load: RefCell<Load>,
-    /// URL del icono por `key`.
+    /// Icon URL by `key`.
     icons: RefCell<HashMap<String, String>>,
-    /// Imagen por URL (`None` = pedida o sin imagen: icono del tipo).
+    /// Image by URL (`None` = requested or without an image: the type's icon).
     images: RefCell<HashMap<String, Option<Image>>>,
-    /// Instancia a la que pertenecen `images`: al ver otra se sueltan.
+    /// Instance that `images` belong to: when another is shown they are dropped.
     images_of: RefCell<Option<String>>,
-    /// URL de imagen pedidas que aún no respondieron (`images` no distingue
-    /// «pedida» de «sin imagen»). Solo para el sello `loaded`.
+    /// Image URLs requested that have not responded yet (`images` does not distinguish
+    /// "requested" from "without an image"). Only for the `loaded` stamp.
     inflight: RefCell<HashSet<String>>,
-    /// La lista de iconos llegó y falta el sello `loaded` (ver `stamp_loaded`).
+    /// The icon list arrived and the `loaded` stamp is missing (see `stamp_loaded`).
     loaded_due: Cell<bool>,
     updates: RefCell<Vec<Update>>,
     updates_loading: Cell<bool>,
     filter: Cell<Filter>,
     query: RefCell<String>,
-    /// Número de la última lista pedida: las respuestas de otras se ignoran.
+    /// Number of the last list requested: responses to others are ignored.
     list_seq: Cell<u64>,
-    /// La última lista pedida aún no ha contestado.
+    /// The last list requested has not answered yet.
     list_pending: Cell<bool>,
-    /// Cambios de estado en vuelo, por (instancia, archivo): lo último que el
-    /// usuario quiere. Un archivo no tiene dos a la vez, así que el núcleo los
-    /// ve en el orden de los clics.
+    /// State changes in flight, per (instance, file): the latest thing the user wants. A file
+    /// does not have two at once, so the core sees them in the order of the clicks.
     toggles: RefCell<HashMap<(String, String), bool>>,
-    /// Filas actualizándose una a una.
+    /// Rows being updated one by one.
     updating: RefCell<HashSet<String>>,
     updating_all: Cell<bool>,
     identifying: Cell<bool>,
-    /// Veces que se rehízo toda la vista (`refresh`). Solo para benches y tests.
+    /// Times the whole view was rebuilt (`refresh`). Only for benches and tests.
     refreshes: Cell<u64>,
     rows: Rc<VecModel<ContentRow>>,
 }
@@ -391,7 +384,7 @@ impl InstContent {
         detail.on(move |e| {
             let Some(c) = weak.upgrade() else { return };
             match e {
-                // Bedrock tiene su propia pestaña (`bedrock_content`).
+                // Bedrock has its own tab (`bedrock_content`).
                 DetailEvent::Shown {
                     id,
                     tab: InstanceTab::Content,
@@ -403,23 +396,23 @@ impl InstContent {
         me
     }
 
-    /// Instancia cuya pestaña se ve.
+    /// Instance whose tab is shown.
     pub fn id(&self) -> Option<String> {
         self.id.borrow().clone()
     }
 
-    /// Lo que hay en la lista (sin filtrar).
+    /// What is in the list (unfiltered).
     pub fn items(&self) -> Vec<Item> {
         self.items.borrow().clone()
     }
 
-    /// Veces que se ha rehecho toda la vista (benches y tests).
+    /// Times the whole view has been rebuilt (benches and tests).
     pub fn refresh_count(&self) -> u64 {
         self.refreshes.get()
     }
 
-    /// Bytes de píxeles de las imágenes guardadas. Es `pub` solo para los
-    /// tests de integración, que no ven `cfg(test)`.
+    /// Pixel bytes of the stored images. It is `pub` only for the integration tests, which do
+    /// not see `cfg(test)`.
     #[doc(hidden)]
     pub fn images_bytes(&self) -> usize {
         let px = |m: &Image| m.size().width as usize * m.size().height as usize * 4;
@@ -434,8 +427,8 @@ impl InstContent {
         self.id.borrow().as_deref() == Some(id)
     }
 
-    /// Se muestra la pestaña de `id`: como Flutter (estado nuevo y datos
-    /// pedidos otra vez), sin filtro y con la lista cargando.
+    /// The tab of `id` is shown: like Flutter (new state and data requested again), without a
+    /// filter and with the list loading.
     fn show(&self, id: &str) {
         *self.id.borrow_mut() = Some(id.to_owned());
         self.items.borrow_mut().clear();
@@ -460,8 +453,8 @@ impl InstContent {
         self.check_updates();
     }
 
-    /// Pide la lista otra vez. Solo vale la última respuesta pedida: una
-    /// anterior, que pudo leer el disco antes de algún cambio, se descarta.
+    /// Requests the list again. Only the last requested response counts: an earlier one,
+    /// which may have read the disk before some change, is discarded.
     fn request_list(&self, id: &str) {
         let seq = self.list_seq.get() + 1;
         self.list_seq.set(seq);
@@ -469,7 +462,7 @@ impl InstContent {
         self.actions.list(id, seq);
     }
 
-    /// Botón de refrescar: versiones nuevas e iconos.
+    /// Refresh button: new versions and icons.
     fn check_updates(&self) {
         let Some(id) = self.id() else { return };
         self.updates_loading.set(true);
@@ -478,8 +471,8 @@ impl InstContent {
         self.refresh();
     }
 
-    /// Tras actualizar o identificar: todo otra vez (lista, versiones,
-    /// iconos), sin volver al estado de carga.
+    /// After updating or identifying: everything again (list, versions, icons), without going
+    /// back to the loading state.
     fn reload_all(&self, id: &str) {
         self.request_list(id);
         self.check_updates();
@@ -491,15 +484,15 @@ impl InstContent {
 
     // --- Resultados -------------------------------------------------------
 
-    /// Respuesta a la última lista pedida. Solo para pruebas y fixtures (son
-    /// otros crates y no ven `#[cfg(test)]`): el núcleo usa
-    /// [`Self::listed_seq`], con el `seq` de su petición.
+    /// Response to the last list requested. Only for tests and fixtures (they are other crates
+    /// and do not see `#[cfg(test)]`): the core uses [`Self::listed_seq`], with the `seq` of
+    /// its request.
     pub fn listed(&self, id: &str, result: Result<Vec<Item>, Failure>) {
         self.listed_seq(id, self.list_seq.get(), result);
     }
 
-    /// Resultado de [`ContentActions::list`]. Si no es de la última petición,
-    /// se descarta: puede traer el disco de antes de un cambio posterior.
+    /// Result of [`ContentActions::list`]. If it is not from the last request, it is
+    /// discarded: it may carry the disk from before a later change.
     pub fn listed_seq(&self, id: &str, seq: u64, result: Result<Vec<Item>, Failure>) {
         if seq != self.list_seq.get() {
             return;
@@ -527,8 +520,8 @@ impl InstContent {
         self.refresh();
     }
 
-    /// Resultado de [`ContentActions::icons`]: `(key, url)`. Sin red no hay
-    /// iconos y se ve el del tipo.
+    /// Result of [`ContentActions::icons`]: `(key, url)`. Without network there are no icons
+    /// and the type's one is shown.
     pub fn icons_loaded(&self, id: &str, icons: Vec<(String, String)>) {
         if !self.is_current(id) {
             return;
@@ -552,8 +545,8 @@ impl InstContent {
         }
     }
 
-    /// Sello `loaded`: la lista de iconos ya llegó y no queda ninguna imagen
-    /// por responder (al instante si no había nada que pedir).
+    /// `loaded` stamp: the icon list already arrived and no image is left to respond (right
+    /// away if there was nothing to request).
     fn stamp_loaded(&self) {
         if self.loaded_due.get() && self.inflight.borrow().is_empty() {
             self.loaded_due.set(false);
@@ -564,7 +557,7 @@ impl InstContent {
     /// Resultado de [`ContentActions::icon_image`].
     pub fn icon_loaded(&self, url: &str, px: Option<SharedPixelBuffer<Rgba8Pixel>>) {
         let image = px.map(Image::from_rgba8);
-        // Solo las que se pidieron: una que llega tarde de otra instancia no.
+        // Only the ones that were requested: one that arrives late from another instance does not.
         match self.images.borrow_mut().get_mut(url) {
             Some(slot) => *slot = image.clone(),
             None => return,
@@ -576,9 +569,9 @@ impl InstContent {
         }
     }
 
-    /// Pone la imagen de `url` en las filas visibles que la usan. Un icono
-    /// solo cambia eso: no hace falta rehacer toda la lista por cada uno (con
-    /// 150 archivos llegan 150 seguidos).
+    /// Puts the image of `url` in the visible rows that use it. An icon only changes that: it
+    /// is not necessary to rebuild the whole list for each one (with 150 files, 150 arrive in
+    /// a row).
     fn paint_icon(&self, url: &str, image: Option<Image>) {
         let icons = self.icons.borrow();
         for i in 0..self.rows.row_count() {
@@ -593,7 +586,7 @@ impl InstContent {
         }
     }
 
-    /// Resultado de [`ContentActions::check_updates`] (un error = sin avisos).
+    /// Result of [`ContentActions::check_updates`] (an error = no notices).
     pub fn updates_loaded(&self, id: &str, result: Result<Vec<Update>, Failure>) {
         if !self.is_current(id) {
             return;
@@ -606,23 +599,23 @@ impl InstContent {
         self.refresh();
     }
 
-    /// Resultado de [`ContentActions::set_enabled`]: si falla, se avisa y se
-    /// vuelve a leer el disco (el núcleo renombra y después escribe el
-    /// índice: puede fallar con el archivo ya cambiado); si sale bien, queda
-    /// lo pedido aunque una lista leída antes lo haya pisado.
+    /// Result of [`ContentActions::set_enabled`]: if it fails, a notice is shown and the disk
+    /// is read again (the core renames and then writes the index: it can fail with the file
+    /// already changed); if it succeeds, what was requested stays even if a list read earlier
+    /// has overwritten it.
     pub fn enabled_set(&self, id: &str, key: &str, enabled: bool, result: Result<(), Failure>) {
         let slot = (id.to_owned(), key.to_owned());
         let want = self.toggles.borrow_mut().remove(&slot);
         if let Err(f) = result {
             if self.is_current(id) {
-                // Hasta que llegue la lista, lo más probable: no cambió nada.
+                // Until the list arrives, the most likely thing: nothing changed.
                 self.patch_enabled(key, !enabled);
                 self.request_list(id);
             }
             self.toast_error(&f);
             return;
         }
-        // Mientras tanto el usuario lo cambió otra vez: ahora se pide eso.
+        // Meanwhile the user changed it again: now that is what is requested.
         if let Some(w) = want.filter(|w| *w != enabled) {
             self.toggles.borrow_mut().insert(slot, w);
             self.actions.set_enabled(id, key, w);
@@ -632,8 +625,8 @@ impl InstContent {
             return;
         }
         self.patch_enabled(key, enabled);
-        // Una lista en vuelo pudo leer el disco antes del cambio. Horizon:
-        // activar un shader apaga el que estaba elegido.
+        // A list in flight could have read the disk before the change. Horizon: enabling a shader
+        // turns off the one that was chosen.
         if self.list_pending.get() || (self.is_horizon(id) && key.starts_with("shader/")) {
             self.request_list(id);
         }
@@ -644,7 +637,7 @@ impl InstContent {
         self.ctl.loader_of(id).as_deref() == Some("horizon")
     }
 
-    /// Resultado de [`ContentActions::add_files`]: cuántos se añadieron.
+    /// Result of [`ContentActions::add_files`]: how many were added.
     pub fn files_added(&self, id: &str, result: Result<usize, Failure>) {
         match result {
             Ok(0) => {}
@@ -662,9 +655,8 @@ impl InstContent {
         }
     }
 
-    /// Resultado de [`ContentActions::remove`]. También con error se lee el
-    /// disco: el núcleo borra el archivo y después escribe el índice, y puede
-    /// fallar con el archivo ya borrado.
+    /// Result of [`ContentActions::remove`]. The disk is read also on error: the core deletes
+    /// the file and then writes the index, and it can fail with the file already deleted.
     pub fn removed(&self, id: &str, name: &str, result: Result<(), Failure>) {
         match result {
             Ok(()) => {
@@ -681,8 +673,7 @@ impl InstContent {
         }
     }
 
-    /// Resultado de [`ContentActions::update`]: versión nueva (`None` = ya
-    /// estaba al día).
+    /// Result of [`ContentActions::update`]: new version (`None` = it was already up to date).
     pub fn updated(
         &self,
         id: &str,
@@ -709,8 +700,7 @@ impl InstContent {
         self.refresh();
     }
 
-    /// Resultado de [`ContentActions::update_all`]: cuántos se actualizaron y
-    /// cuántos fallaron.
+    /// Result of [`ContentActions::update_all`]: how many were updated and how many failed.
     pub fn updated_all(&self, id: &str, ok: usize, failed: usize) {
         self.updating_all.set(false);
         let lang = self.lang();
@@ -730,8 +720,7 @@ impl InstContent {
         self.refresh();
     }
 
-    /// Resultado de [`ContentActions::identify`]: `(reconocidos, sin
-    /// reconocer)`.
+    /// Result of [`ContentActions::identify`]: `(recognized, unrecognized)`.
     pub fn identified(&self, id: &str, result: Result<(usize, usize), Failure>) {
         self.identifying.set(false);
         match result {
@@ -764,11 +753,12 @@ impl InstContent {
             .unwrap_or_default()
     }
 
-    /// Activa o desactiva al momento y avisa al núcleo (setEnabled).
+    /// Enables or disables right away and tells the core (setEnabled).
     fn set_enabled(&self, key: &str, enabled: bool) {
         let Some(id) = self.id() else { return };
         self.patch_enabled(key, enabled);
-        // Si ya hay uno en vuelo, solo se anota: se pedirá al terminar.
+        // If there is already one in flight, it is only noted: it will be requested when it
+        // finishes.
         let busy = self
             .toggles
             .borrow_mut()
@@ -828,23 +818,23 @@ impl InstContent {
         self.refresh();
     }
 
-    /// Confirmado en el diálogo de «Quitar».
+    /// Confirmed in the «Quitar» ("Remove") dialog.
     fn remove(&self, key: &str) {
         let Some(id) = self.id() else { return };
         let name = self.name_of(key);
         self.actions.remove(&id, key, &name);
     }
 
-    /// Va a la pantalla Contenido para esta instancia y este tipo, con el
-    /// aviso de destino (lo pide `CoreContent::browse`).
+    /// Goes to the Content screen for this instance and this type, with the target notice
+    /// (requested by `CoreContent::browse`).
     pub fn go_browse(&self, id: &str, kind: &str) {
         crate::content::with(|c| c.open_for(id, Some(kind), None));
     }
 
     // --- Vista ------------------------------------------------------------
 
-    /// Copia el estado a `InstContentState`. Las filas se actualizan en su
-    /// sitio (sin recrear elementos ni perder el hover).
+    /// Copies the state to `InstContentState`. The rows are updated in place (without
+    /// recreating elements or losing the hover).
     fn refresh(&self) {
         self.refreshes.set(self.refreshes.get() + 1);
         let Some(ui) = self.ui.upgrade() else { return };
@@ -913,10 +903,10 @@ impl InstContent {
     }
 }
 
-/// [`ContentActions`] contra el núcleo.
+/// [`ContentActions`] against the core.
 pub struct CoreContent(pub Backend);
 
-/// Error del núcleo traducido en el hilo de la UI.
+/// Core error translated on the UI thread.
 fn fail(c: &InstContent, e: &lcore::Error) -> Failure {
     Failure::new(&c.lang(), e)
 }
@@ -1022,7 +1012,7 @@ impl ContentActions for CoreContent {
         let (core, id, keys) = (self.0.core.clone(), id.to_owned(), keys.to_vec());
         self.0.rt.spawn(async move {
             let (mut ok, mut failed) = (0, 0);
-            // Un solo backup para todas, el de antes de la primera que cambie.
+            // A single backup for all of them, the one from before the first one that changes.
             let mut backup = None;
             for k in &keys {
                 match core.update_content_with_backup(&id, k, &mut backup).await {
@@ -1102,7 +1092,7 @@ mod tests {
         c.version_number = Some("0.6.13".into());
         c.size = 1180 * 1024;
         assert_eq!(details("es", &c), "sodium.jar  ·  0.6.13  ·  1,2 MB");
-        // Sin proyecto el archivo ya es el título; una carpeta no lleva tamaño.
+        // Without a project the file is already the title; a folder has no size.
         let mut d = item("resourcepack", "pack", None, "unknown");
         d.is_dir = true;
         assert_eq!(details("es", &d), "");
@@ -1136,7 +1126,7 @@ mod tests {
             ["Sodium", "mi-mod.jar", "Fresh Animations", "Complementary"]
         );
         assert_eq!(names(Filter::Mod, ""), ["Sodium", "mi-mod.jar"]);
-        // Busca en el proyecto y en el archivo, sin mayúsculas ni espacios.
+        // Searches the project and the file, case-insensitive and ignoring spaces.
         assert_eq!(names(Filter::All, "  FRESH "), ["Fresh Animations"]);
         assert_eq!(names(Filter::All, "fabric"), ["Sodium"]);
         assert!(names(Filter::Shader, "sodium").is_empty());

@@ -1,11 +1,10 @@
-//! Servidores (servers_page.dart, server_dialog.dart): lista reordenable con
-//! estado en vivo (MOTD, jugadores, ping y favicon), instancia y cuenta por
-//! servidor, «Entrar», añadir, editar, quitar, copiar la dirección e
-//! importar de `servers.dat`.
+//! Servers (servers_page.dart, server_dialog.dart): reorderable list with live status (MOTD,
+//! players, ping and favicon), instance and account per server, «Entrar», add, edit,
+//! remove, copy the address and import from `servers.dat`.
 //!
-//! La lista y los estados los tiene `Controller` (Inicio también los usa);
-//! aquí se pintan, se atienden los callbacks de `ServersState` y se pide al
-//! núcleo con un [`ServerActions`], que contesta con [`post`].
+//! The list and the statuses are kept by `Controller` (Home uses them too); here they are
+//! painted, the `ServersState` callbacks are handled and the core is asked through a
+//! [`ServerActions`], which answers with [`post`].
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -19,7 +18,7 @@ use crate::errors::Failure;
 use crate::home::{self, Server, Status};
 use crate::{MainWindow, ServerCard, ServerMenu, ServersState, i18n};
 
-/// `host`, `host:puerto` o un nombre con puntos y guiones (`_addressRe`).
+/// `host`, `host:puerto` or a name with dots and hyphens (`_addressRe`).
 pub fn valid_address(a: &str) -> bool {
     let a = a.trim();
     !a.is_empty()
@@ -27,7 +26,7 @@ pub fn valid_address(a: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || ".-_[]:".contains(c))
 }
 
-/// Lo que se guarda desde el diálogo.
+/// What is saved from the dialog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Draft {
     /// `None` = servidor nuevo.
@@ -38,19 +37,19 @@ pub struct Draft {
     pub account_id: Option<String>,
 }
 
-/// Lo que la pantalla pide fuera de la UI.
+/// What the screen requests outside the UI.
 pub trait ServerActions {
-    /// → [`Servers::saved`]; si va bien, la lista se vuelve a leer.
+    /// → [`Servers::saved`]; if it goes well, the list is read again.
     fn save(&self, draft: &Draft);
     /// → [`Servers::removed`].
     fn remove(&self, id: &str, name: &str);
     /// Reordena y guarda → [`Servers::moved`].
     fn move_to(&self, id: &str, index: usize);
-    /// `servers.dat` de una instancia → [`Servers::imported`].
+    /// `servers.dat` of an instance → [`Servers::imported`].
     fn import(&self, instance_id: &str, instance_name: &str);
-    /// Vuelve a leer la lista y a consultar los estados.
+    /// Reads the list again and queries the statuses again.
     fn reload(&self);
-    /// Copia la dirección al portapapeles; `false` si no se pudo.
+    /// Copies the address to the clipboard; `false` if it could not be done.
     fn copy_address(&self, address: &str) -> bool;
 }
 
@@ -58,12 +57,12 @@ thread_local! {
     static SERVERS: RefCell<Option<Rc<Servers>>> = const { RefCell::new(None) };
 }
 
-/// Ejecuta `f` en el hilo de la UI con el controlador de Servidores.
+/// Runs `f` on the UI thread with the Servers controller.
 pub fn post(f: impl FnOnce(&Servers) + Send + 'static) {
     crate::slot::post_to(&SERVERS, move |x| f(x));
 }
 
-/// Diálogo abierto.
+/// Open dialog.
 #[derive(Debug, Clone, Default)]
 struct Dialog {
     open: bool,
@@ -81,9 +80,9 @@ pub struct Servers {
     accounts: Rc<Accounts>,
     actions: Box<dyn ServerActions>,
     dialog: RefCell<Dialog>,
-    /// Consultando los estados (botón «Actualizar» con su ruedita).
+    /// Querying the statuses («Actualizar» button with its spinner).
     pinging: Cell<bool>,
-    /// Orden mientras se guarda un arrastre (se ve ya movido).
+    /// Order while a drag is being saved (it already looks moved).
     order: RefCell<Option<Vec<String>>>,
     cards: Rc<VecModel<ServerCard>>,
 }
@@ -145,7 +144,7 @@ impl Servers {
             .find(|s| s.id == id)
     }
 
-    /// Lista en el orden que se ve (con un arrastre a medio guardar).
+    /// List in the order it is seen (with a drag half saved).
     fn list(&self) -> Vec<Server> {
         let mut list = self.shell.servers().unwrap_or_default();
         if let Some(order) = self.order.borrow().as_ref() {
@@ -161,8 +160,8 @@ impl Servers {
 
     // --- Acciones ---
 
-    /// La página se abrió: si falta la lista o algún estado, se consulta
-    /// (el núcleo guarda 30 s cada ping).
+    /// The page was opened: if the list or any status is missing, it is queried (the core
+    /// keeps each ping for 30 s).
     pub fn shown(&self) {
         let missing = match self.shell.servers() {
             None => true,
@@ -174,7 +173,7 @@ impl Servers {
         }
     }
 
-    /// «Actualizar estado»: olvida los estados y vuelve a consultar.
+    /// «Actualizar estado»: forgets the statuses and queries again.
     pub fn refresh_status(&self) {
         if self.pinging.replace(true) {
             return;
@@ -184,7 +183,7 @@ impl Servers {
         self.refresh();
     }
 
-    /// Copia la dirección y avisa.
+    /// Copies the address and notifies.
     fn copy(&self, id: &str) {
         let Some(s) = self.server(id) else { return };
         if self.actions.copy_address(&s.address) {
@@ -237,7 +236,7 @@ impl Servers {
         }
     }
 
-    /// Arrastre soltado: se ve ya en su sitio y se guarda.
+    /// Drag dropped: it already looks in place and is saved.
     pub fn move_to(&self, id: &str, index: usize) {
         let mut ids: Vec<String> = self.list().into_iter().map(|s| s.id).collect();
         let Some(from) = ids.iter().position(|x| x == id) else {
@@ -266,9 +265,9 @@ impl Servers {
         self.refresh();
     }
 
-    // --- Diálogo ---
+    // --- Dialog ---
 
-    /// Añadir (`None`) o editar.
+    /// Add (`None`) or edit.
     pub fn open_dialog(&self, id: Option<String>) {
         let server = id.as_deref().and_then(|id| self.server(id));
         if id.is_some() && server.is_none() {
@@ -425,7 +424,7 @@ impl Servers {
         }
     }
 
-    /// Copia el estado a la UI.
+    /// Copies the state to the UI.
     pub fn refresh(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let lang = self.lang();
@@ -436,7 +435,7 @@ impl Servers {
         let statuses: Vec<Option<Status>> =
             list.iter().map(|s| self.shell.status(&s.address)).collect();
         let online = statuses.iter().flatten().filter(|s| s.online).count();
-        // La consulta termina cuando todas las direcciones tienen estado.
+        // The query ends when all addresses have a status.
         if self.pinging.get() && loaded.is_some() && statuses.iter().all(Option::is_some) {
             self.pinging.set(false);
         }
@@ -463,7 +462,7 @@ impl Servers {
             .map(|(s, st)| self.card(&lang, s, st.as_ref()))
             .collect();
         sync(&self.cards, cards);
-        // Importar: las instancias, como en el menú de Flutter.
+        // Import: the instances, as in the Flutter menu.
         let m = self.shell.model.borrow();
         let imports: Vec<ServerMenu> = m
             .all
@@ -477,7 +476,7 @@ impl Servers {
         st.set_has_instances(!imports.is_empty());
         st.set_import_items(ModelRc::from(Rc::new(VecModel::from(imports))));
 
-        // Diálogo.
+        // Dialog.
         let d = self.dialog.borrow();
         st.set_dialog_open(d.open);
         if !d.open {
@@ -523,7 +522,7 @@ impl Servers {
     }
 }
 
-/// [`ServerActions`] contra el núcleo.
+/// [`ServerActions`] against the core.
 pub struct CoreServers {
     pub backend: crate::backend::Backend,
     pub lang: String,

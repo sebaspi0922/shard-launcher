@@ -4,7 +4,7 @@ use serde_json::json;
 
 use super::*;
 
-/// Un jar en memoria con esos archivos.
+/// An in-memory jar with those files.
 pub(crate) fn jar(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let opts = zip::write::SimpleFileOptions::default();
@@ -173,7 +173,7 @@ fn lee_quilt() {
 
 #[test]
 fn caso_real_sodium_beta_rompe_iris() {
-    // Sodium 0.9.4-beta.2 declara `breaks iris <=1.12.0` y hay Iris 1.11.7.
+    // Sodium 0.9.4-beta.2 declares `breaks iris <=1.12.0` and there is Iris 1.11.7.
     let jars = vec![
         fabric(
             "sodium-fabric-0.9.4-beta.2+mc26.3.jar",
@@ -202,7 +202,7 @@ fn caso_real_sodium_beta_rompe_iris() {
             file_name: Some("sodium-fabric-0.9.4-beta.2+mc26.3.jar".into()),
         })
     );
-    // Sodium 0.9.3-beta.3 ya no lo rompe.
+    // Sodium 0.9.3-beta.3 no longer breaks it.
     let ok = vec![
         fabric(
             "sodium-0.9.3-beta.3.jar",
@@ -260,7 +260,7 @@ fn mod_para_otra_version_de_minecraft() {
     let ds = check(&jars, &MC_26_3, &[]);
     assert_eq!(kinds(&ds), ["dependency_version_mismatch"]);
     assert_eq!(ds[0].culprit.as_deref(), Some("sodium-mc1.21.1.jar"));
-    // Sin identificar en Modrinth solo se puede desactivar.
+    // Without being identified on Modrinth it can only be disabled.
     assert!(matches!(ds[0].fix, Some(FixAction::DisableMod { .. })));
 }
 
@@ -379,8 +379,8 @@ fn lo_que_no_se_entiende_no_se_culpa() {
 
 #[test]
 fn la_copia_descartada_no_genera_mas_avisos() {
-    // Caso visto con jars reales: Sodium para 1.20.1 junto a Sodium 0.8 (que
-    // hace `provides indium`): solo debe salir el duplicado, no un «breaks».
+    // Case seen with real jars: Sodium for 1.20.1 alongside Sodium 0.8 (which does
+    // `provides indium`): only the duplicate should appear, not a "breaks".
     let t = Target {
         mc: "1.21.1",
         ..MC_26_3
@@ -409,8 +409,8 @@ fn la_copia_descartada_no_genera_mas_avisos() {
 
 #[test]
 fn un_mod_de_otra_version_no_arrastra_mas_diagnosticos() {
-    // Caso visto con jars reales: Iris para 1.20.1 en 1.21.1 junto a Sodium 0.8,
-    // que declara `breaks iris <1.8`. Lo único que hay que cambiar es Iris.
+    // Case seen with real jars: Iris for 1.20.1 on 1.21.1 alongside Sodium 0.8, which
+    // declares `breaks iris <1.8`. The only thing to change is Iris.
     let t = Target {
         mc: "1.21.1",
         ..MC_26_3
@@ -434,7 +434,7 @@ fn un_mod_de_otra_version_no_arrastra_mas_diagnosticos() {
 
 #[test]
 fn neoforge_1_20_1_es_forge_para_los_mods_de_forge() {
-    // NeoForge 47.x (1.20.1) carga los mods de Forge y se presenta como `forge`.
+    // NeoForge 47.x (1.20.1) loads Forge mods and presents itself as `forge`.
     let jei = jar(&[(
         "META-INF/mods.toml",
         br#"
@@ -458,8 +458,8 @@ versionRange="[47.1.3,)"
     assert_eq!(kinds(&ds), [] as [&str; 0]);
 }
 
-/// RFC 0002 de Quilt: un `provides` en objeto trae su propia versión (si no,
-/// la del mod) y el id puede llevar `grupo:`.
+/// Quilt RFC 0002: a `provides` as an object brings its own version (otherwise, the
+/// mod's) and the id may carry `grupo:`.
 #[test]
 fn quilt_provides_con_version_propia() {
     let meta = json!({"quilt_loader": {
@@ -476,7 +476,7 @@ fn quilt_provides_con_version_propia() {
     assert!(p.contains(&("sin_version".into(), "1.0".into())), "{p:?}");
 }
 
-/// En `neoforge.mods.toml` una dependencia sin `type` es `required`.
+/// In `neoforge.mods.toml` a dependency without `type` is `required`.
 #[test]
 fn neoforge_dependencia_sin_type_es_obligatoria() {
     let toml = r#"
@@ -498,8 +498,8 @@ versionRange="[4.4,)"
     assert_eq!(d[0].id, "geckolib");
 }
 
-/// Un jar que lista el mismo anidado 200 veces en cada nivel: sin deduplicar
-/// ni tope son unos 8 millones de aperturas y `read_archive` no vuelve.
+/// A jar that lists the same nested one 200 times at each level: without deduplication
+/// or a limit that is about 8 million opens and `read_archive` does not return.
 #[test]
 fn un_jar_hostil_con_anidados_repetidos_no_cuelga() {
     let mut level = fabric_jar(json!({"id": "hoja", "version": "1.0"}));
@@ -523,7 +523,7 @@ fn un_jar_hostil_con_anidados_repetidos_no_cuelga() {
     assert!(m.provides.contains(&("hoja".into(), "1.0".into())));
 }
 
-/// Una entrada que se descomprime a más del tope no se lee entera.
+/// An entry that decompresses to more than the limit is not read whole.
 #[test]
 fn un_metadato_enorme_se_ignora() {
     let mut meta = json!({"id": "gordo", "version": "1.0"}).to_string();
@@ -532,8 +532,8 @@ fn un_metadato_enorme_se_ignora() {
     assert!(mods(&j).is_empty());
 }
 
-/// Caso real (JEI 19.76): pide `minecraft [1.21, 1.21.1)` y NeoForge 1.21.1 lo
-/// carga, porque FML acepta los mods de 1.21 en 1.21.1.
+/// Real case (JEI 19.76): it asks for `minecraft [1.21, 1.21.1)` and NeoForge 1.21.1
+/// loads it, because FML accepts 1.21 mods on 1.21.1.
 #[test]
 fn neoforge_1_21_1_acepta_mods_de_1_21() {
     let toml = r#"
@@ -557,7 +557,7 @@ versionRange="[1.21, 1.21.1)"
         loader_version: Some("21.1.268"),
     };
     assert_eq!(kinds(&check(&jars, &t, &[])), Vec::<&str>::new());
-    // En 1.21.2 ya no vale.
+    // On 1.21.2 it is no longer valid.
     let t = Target { mc: "1.21.2", ..t };
     assert_eq!(
         kinds(&check(&jars, &t, &[])),

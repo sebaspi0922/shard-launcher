@@ -1,12 +1,12 @@
-// Formato de textos (app/lib/core/format.dart) con los ARB como fuente.
+// Text formatting (app/lib/core/format.dart) with the ARBs as the source.
 
 import { LaunchState, LaunchPhase } from "components/buttons.slint";
 
 export global Fmt {
-    // Separador decimal del idioma (Rust lo pone al cambiar de idioma).
+    // Decimal separator of the language (Rust sets it when the language changes).
     in property <string> decimal: ",";
 
-    // Número con un decimal como mucho (NumberFormat('0.#')).
+    // Number with at most one decimal (NumberFormat('0.#')).
     public pure function one-decimal(v: float) -> string {
         let tenths = round(v * 10);
         let whole = floor(tenths / 10);
@@ -35,7 +35,7 @@ export global Fmt {
         return @tr("playtimeHoursMinutes", h, m);
     }
 
-    // formatRelative: segundos transcurridos (< 0 = nunca) → «hace 3 días».
+    // formatRelative: elapsed seconds (< 0 = never) → "hace 3 días" ("3 days ago").
     public pure function relative(ago: int) -> string {
         if ago < 0 {
             return @tr("lastPlayedNever");
@@ -74,7 +74,7 @@ export global Fmt {
         return @tr("loaderCustom");
     }
 
-    // Nombre de la edición (java, bedrock, horizon); es el mismo en los dos idiomas.
+    // Edition name (java, bedrock, horizon); it is the same in both languages.
     public pure function edition(id: string) -> string {
         if id == "bedrock" { return @tr("editionBedrock"); }
         if id == "horizon" { return @tr("editionHorizon"); }
@@ -86,7 +86,7 @@ export global Fmt {
         return mc + " · " + loader(loader-id);
     }
 
-    // Color del punto del loader (loaderColor en format.dart).
+    // Color of the loader dot (loaderColor in format.dart).
     public pure function loader-color(id: string) -> color {
         if id == "vanilla" { return #6CCB5F; }
         if id == "fabric" { return #DBC59C; }
@@ -99,7 +99,7 @@ export global Fmt {
         return #A0A0A0;
     }
 
-    // `instancesCount` (con su caso «=0»).
+    // `instancesCount` (with its "=0" case).
     public pure function instances-count(n: int) -> string {
         if n == 0 {
             return @tr("instancesCount.zero");
@@ -107,7 +107,7 @@ export global Fmt {
         return @tr("instancesCount" | "instancesCount" % n);
     }
 
-    // Texto del botón «Jugar» según la fase (play_button.dart).
+    // Text of the "Jugar" button according to the phase (play_button.dart).
     public pure function launch-label(s: LaunchState) -> string {
         if s.phase == LaunchPhase.preparing { return @tr("launchPreparing"); }
         if s.phase == LaunchPhase.downloading { return @tr("launchDownloading", s.done, s.total); }

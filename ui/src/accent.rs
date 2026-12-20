@@ -1,8 +1,8 @@
-//! Acento extraído de una imagen de fondo (`app/lib/ui/theme/accent.dart`):
-//! la imagen a 96 px de ancho, cuantizador Celebi de 128 colores y la
-//! puntuación de Material. Wu, k-means y el escalado se copian de Dart/Skia
-//! porque `material-colors` redondea distinto y elige otro color; de ese
-//! crate solo se usan Lab/Hct y `Score`, que dan lo mismo que Dart.
+//! Accent extracted from a background image (`app/lib/ui/theme/accent.dart`):
+//! the image at 96 px wide, a 128-color Celebi quantizer and
+//! Material scoring. Wu, k-means and the scaling are copied from Dart/Skia
+//! because `material-colors` rounds differently and picks another color; from that
+//! crate only Lab/Hct and `Score` are used, which give the same as Dart.
 
 use std::path::Path;
 
@@ -16,9 +16,9 @@ mod wu;
 
 type IndexMap<K, V> = indexmap::IndexMap<K, V, std::hash::BuildHasherDefault<ahash::AHasher>>;
 
-/// `accentFromPixels`: color dominante «bonito» de unos píxeles ARGB. `None`
-/// si la imagen no tiene color útil. El alfa importa: Wu solo cuenta los
-/// opacos y k-means separa colores iguales con distinto alfa.
+/// `accentFromPixels`: dominant "nice" color of some ARGB pixels. `None`
+/// if the image has no useful color. Alpha matters: Wu only counts the
+/// opaque ones and k-means separates equal colors with different alpha.
 pub fn from_pixels(pixels: &[u32]) -> Option<u32> {
     if pixels.is_empty() {
         return None;
@@ -33,10 +33,10 @@ pub fn from_pixels(pixels: &[u32]) -> Option<u32> {
     }
 }
 
-/// `QuantizerCelebi` de material_color_utilities (Dart): Wu para los
-/// centros iniciales y k-means ponderado. `material-colors` trae su propio
-/// k-means con 10 iteraciones y el generador aleatorio de Java; el de Dart
-/// hace 5 y usa `Random` de Dart, y eso cambia el color elegido.
+/// material_color_utilities' (Dart) `QuantizerCelebi`: Wu for the
+/// initial centers and weighted k-means. `material-colors` ships its own
+/// k-means with 10 iterations and Java's random generator; Dart's
+/// does 5 and uses Dart's `Random`, and that changes the chosen color.
 fn celebi(pixels: &[u32], max_colors: usize) -> QuantizerResult {
     wsmeans(pixels, max_colors, &wu::quantize(pixels, max_colors))
 }
@@ -73,10 +73,10 @@ fn wsmeans(input: &[u32], max_colors: usize, starting: &[Rgb]) -> QuantizerResul
     }
     let mut cluster_indices: Vec<usize> =
         (0..point_count).map(|i| i % cluster_count.max(1)).collect();
-    // Matriz de distancias entre centros que persiste entre iteraciones y
-    // se ordena por filas en su sitio, como en Dart: después se compara con
-    // la j-ésima menor (no con la del centro j) y la casilla propia arrastra
-    // un valor viejo. Copiado tal cual para elegir el mismo color.
+    // Matrix of distances between centers that persists across iterations and
+    // is sorted by rows in place, as in Dart: afterwards the comparison is with
+    // the j-th smallest (not with the center j's) and the cell's own entry carries
+    // an old value. Copied as is to pick the same color.
     let mut sorted = vec![vec![0f64; cluster_count]; cluster_count];
     let mut sums = vec![0u32; cluster_count];
     for iteration in 0..5 {
@@ -144,10 +144,10 @@ fn wsmeans(input: &[u32], max_colors: usize, starting: &[Rgb]) -> QuantizerResul
     }
 }
 
-/// `accentFromImageBytes`: la imagen a 96 px de ancho (alto proporcional),
-/// sin los píxeles casi transparentes. Como en Flutter, los colores salen
-/// premultiplicados por el alfa (`toByteData(rawRgba)`) y el escalado se hace
-/// sobre píxeles premultiplicados.
+/// `accentFromImageBytes`: the image at 96 px wide (proportional height),
+/// without the almost transparent pixels. As in Flutter, the colors come out
+/// premultiplied by alpha (`toByteData(rawRgba)`) and the scaling is done
+/// on premultiplied pixels.
 pub fn from_image(img: &image::DynamicImage) -> Option<u32> {
     let w = 96u32;
     let h = ((img.height() as f64 * w as f64 / img.width().max(1) as f64).round() as u32).max(1);
@@ -165,11 +165,11 @@ pub fn from_image(img: &image::DynamicImage) -> Option<u32> {
     from_pixels(&pixels)
 }
 
-/// Escalado de `instantiateImageCodec(targetWidth:)`: el `bilerp_clamp_8888`
-/// de Skia sin mipmaps, en f32 y con el mismo orden de operaciones (sin
-/// FMA), y redondeo al par (`cvtps`). Así los bytes salen idénticos a los de
-/// Flutter; con cualquier otro filtro cambian unos pocos píxeles y, con
-/// ellos, el acento.
+/// Scaling of `instantiateImageCodec(targetWidth:)`: Skia's
+/// `bilerp_clamp_8888` without mipmaps, in f32 and with the same order of operations (no
+/// FMA), and round-half-to-even (`cvtps`). That way the bytes come out identical to
+/// Flutter's; with any other filter a few pixels change and, with
+/// them, the accent.
 fn resize_skia(src: &image::RgbaImage, w: u32, h: u32) -> Vec<u32> {
     let (sw, sh) = (src.width() as f32, src.height() as f32);
     let fract = |v: f32| v - v.floor();
@@ -214,8 +214,8 @@ pub fn from_path(path: &Path) -> Option<u32> {
 mod tests {
     use std::path::PathBuf;
 
-    /// Lo que da Flutter (`tools/paridad/flutter/accent_ref_test.dart`) con
-    /// estas imágenes (copias de `app/test` en `ui/tests/data`).
+    /// What Flutter gives (`tools/paridad/flutter/accent_ref_test.dart`) with
+    /// these images (copies of `app/test` in `ui/tests/data`).
     const FLUTTER: [(&str, u32); 6] = [
         ("icons/complementary-reimagined.png", 0xFFBB9199),
         ("icons/fabulously-optimized.png", 0xFFDBCEB3),

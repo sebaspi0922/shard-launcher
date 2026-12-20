@@ -1,12 +1,11 @@
 //! F3 copias
-//! La pestaña Copias contra el núcleo real (`lcore` en una carpeta
-//! temporal): clics y teclado de verdad, el trabajo en tokio
-//! (`CoreBackups`, `CoreInstance`) y los resultados de vuelta por
-//! `invoke_from_event_loop`. Comprueba el efecto en disco: el zip y
-//! `backups.json`, la carpeta del juego tras restaurar y `instance.json`.
+//! The Copias tab against the real core (`lcore` in a temporary folder): real clicks and
+//! keyboard, the work in tokio (`CoreBackups`, `CoreInstance`) and the results coming back
+//! through `invoke_from_event_loop`. It checks the effect on disk: the zip and
+//! `backups.json`, the game folder after restoring, and `instance.json`.
 //!
-//! Un solo `#[test]` (el backend de pruebas de Slint se inicia una vez por
-//! proceso), con hilos y tiempo real para que corra el bucle de eventos.
+//! A single `#[test]` (Slint's test backend starts once per process), with threads and
+//! real time so the event loop runs.
 
 mod comun;
 use comun::*;
@@ -24,7 +23,7 @@ use slint::{ComponentHandle, Model};
 
 const ID: &str = "prueba";
 
-/// Como `comun::wait`, pero con 20 s de tope.
+/// Like `comun::wait`, but with a 20 s limit.
 fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
     comun::wait_hasta(what, 20, cond);
 }
@@ -35,7 +34,7 @@ fn last_label(ui: &MainWindow, label: &str) -> ElementHandle {
         .unwrap_or_else(|| panic!("no hay «{label}»"))
 }
 
-/// Espera a que la UI tenga `n` copias.
+/// Waits for the UI to have `n` backups.
 fn wait_items(ui: &MainWindow, n: usize) {
     let w = ui.as_weak();
     wait(&format!("{n} copias"), move || {
@@ -133,7 +132,7 @@ fn copias_con_el_nucleo_real() {
     assert_eq!(by_id(&ui, "empty").len(), 1);
     assert!(!ui.global::<BackupsState>().get_auto());
 
-    // Crear con etiqueta (Intro en el campo).
+    // Create with a label (Enter in the field).
     click(&by_id(&ui, "create-play")[0]);
     let w = ui.as_weak();
     wait("diálogo de crear", move || {
@@ -170,7 +169,7 @@ fn copias_con_el_nucleo_real() {
     });
     assert!(rt.block_on(core.list_backups(ID)).unwrap()[0].pinned);
 
-    // Cambia el juego y se restauran solo los mundos, con copia previa.
+    // The game changes and only the worlds are restored, with a previous backup.
     std::fs::write(&level, "mundo v2").unwrap();
     std::fs::write(&options, "opciones v2").unwrap();
     click(&by_id(&ui, "restore")[0]);
@@ -196,7 +195,7 @@ fn copias_con_el_nucleo_real() {
         1
     );
 
-    // Restaurar todo sin copia previa: también vuelve options.txt.
+    // Restore everything without a previous backup: options.txt also comes back.
     click(&by_id(&ui, "restore")[1]);
     let w = ui.as_weak();
     wait("diálogo de restaurar", move || {
@@ -215,7 +214,7 @@ fn copias_con_el_nucleo_real() {
     assert_eq!(std::fs::read_to_string(&options).unwrap(), "opciones v1");
     assert_eq!(rt.block_on(core.list_backups(ID)).unwrap().len(), 2);
 
-    // Copias automáticas: encender y elegir semanal queda en instance.json.
+    // Automatic backups: turning on and choosing weekly ends up in instance.json.
     click(&by_id(&ui, "auto-switch")[0]);
     let (c, r) = (core.clone(), rt.handle().clone());
     wait("automáticas encendidas", move || {
@@ -231,7 +230,7 @@ fn copias_con_el_nucleo_real() {
             == Some(168)
     });
 
-    // Cambiar etiqueta y eliminar desde el menú ⋮.
+    // Change label and delete from the ⋮ menu.
     click(&by_id(&ui, "dots")[1]);
     click(&last_label(&ui, "Cambiar etiqueta"));
     let w = ui.as_weak();
@@ -264,8 +263,8 @@ fn copias_con_el_nucleo_real() {
             .exists()
     );
 
-    // Restaurar una copia automática (la «antes de restaurar» que queda) con el
-    // tope lleno: la nueva copia previa no la poda y la restauración termina.
+    // Restore an automatic backup (the «antes de restaurar» one that remains) with the limit
+    // full: the new previous backup does not prune it and the restore finishes.
     let auto = list
         .iter()
         .find(|x| x.automatic)

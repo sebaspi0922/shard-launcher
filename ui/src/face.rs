@@ -1,5 +1,5 @@
-//! Cara pixelada generada a partir del nombre (`_FacePainter` de
-//! avatar.dart), para cuentas sin skin.
+//! Pixelated face generated from the name (`_FacePainter` in avatar.dart), for accounts
+//! without a skin.
 
 use crate::art::{Canvas, Rgba, stable_hash, tone};
 
@@ -21,9 +21,9 @@ fn paints(name: &str) -> [Rgba; 6] {
     ]
 }
 
-/// La cara pintada como en Flutter: un rectángulo con antialias por celda,
-/// medio píxel más grande para tapar la junta (a 5,25 px por celda se ven
-/// costuras finas, igual que allí). `size` lógico, `scale` físico.
+/// The face painted as in Flutter: an antialiased rectangle per cell, half a pixel larger
+/// to cover the joint (at 5.25 px per cell thin seams are visible, same as there). `size`
+/// logical, `scale` physical.
 pub fn painted_face(name: &str, size: f64, scale: f64) -> slint::Image {
     let paints = paints(name);
     let n = ((size * scale).round() as usize).max(1);
@@ -51,7 +51,7 @@ pub fn painted_face(name: &str, size: f64, scale: f64) -> slint::Image {
     ))
 }
 
-/// 8 × 8 píxeles RGBA.
+/// 8 × 8 RGBA pixels.
 pub fn generated_face(name: &str) -> Vec<u8> {
     let paints = paints(name);
     let mut out = Vec::with_capacity(8 * 8 * 4);

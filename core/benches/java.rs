@@ -1,8 +1,8 @@
-//! Detección de Java: sondear un ejecutable (lanza un proceso) y buscar la
-//! Java de una versión mayor, como hace cada lanzamiento. Con ejecutables
-//! falsos en un tempdir (solo Unix: son scripts) y, si hay una Java en el
-//! `PATH`, también con la real, que es lo que nota el usuario: arrancar una
-//! JVM entera cuesta mucho más que un `sh`. Sin red.
+//! Java detection: probing an executable (it launches a process) and looking for the Java
+//! of a major version, as every launch does. With fake executables in a tempdir (Unix
+//! only: they are scripts) and, if there is a Java in the `PATH`, also with the real one,
+//! which is what the user notices: starting a whole JVM costs much more than a `sh`.
+//! No network.
 
 mod comun;
 
@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 
-/// Pone la fecha de modificación de `path` una hora atrás.
+/// Sets the modification date of `path` to one hour ago.
 fn antiguo(path: &std::path::Path) {
     let hace_una_hora = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
     std::fs::File::options()
@@ -20,7 +20,7 @@ fn antiguo(path: &std::path::Path) {
         .expect("envejecer el ejecutable falso");
 }
 
-/// Primera `java` ejecutable del `PATH`, si hay.
+/// First executable `java` in the `PATH`, if any.
 fn java_del_sistema() -> Option<PathBuf> {
     let exe = if cfg!(windows) { "java.exe" } else { "java" };
     std::env::split_paths(&std::env::var_os("PATH")?)
@@ -38,8 +38,8 @@ fn java(c: &mut Criterion) {
         return;
     }
 
-    // Un JDK instalado hace tiempo, no recién creado por el bench; con su
-    // `release`, sin el cual la caché del sondeo no se fía de una Java.
+    // A JDK installed long ago, not just created by the bench; with its `release`, without
+    // which the probe cache does not trust a Java.
     let release = gestionada
         .parent()
         .unwrap()
@@ -58,7 +58,7 @@ fn java(c: &mut Criterion) {
             java
         });
     });
-    // Acierta en la Java gestionada y no mira el sistema.
+    // It hits the managed Java and does not look at the system.
     group.bench_function("find_java_gestionada", |b| {
         b.iter(|| {
             let java = rt.block_on(core.find_java(21)).unwrap().expect("Java 21");
@@ -69,9 +69,9 @@ fn java(c: &mut Criterion) {
     group.finish();
 }
 
-/// Con la Java real del sistema: lo que cuesta de verdad el sondeo de cada
-/// lanzamiento. `find_java(17)` no encuentra gestionada y cae a las del
-/// sistema, como un usuario sin Java descargada por Shard.
+/// With the system's real Java: what the probe of each launch really costs.
+/// `find_java(17)` finds no managed one and falls back to the system ones, like a user
+/// with no Java downloaded by Shard.
 fn java_real(c: &mut Criterion) {
     let Some(bin) = java_del_sistema() else {
         eprintln!("java_real: no hay Java en el PATH; se omite");

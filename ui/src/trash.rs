@@ -1,9 +1,8 @@
-//! Papelera de instancias (trash_dialog.dart): recuperar o borrar para
-//! siempre (con confirmación), vaciarla y cuántos días le quedan a cada una.
-//! El núcleo borra solo lo que lleva más de 30 días.
+//! Instance trash (trash_dialog.dart): recover or delete forever (with confirmation), empty
+//! it and how many days each one has left. The core deletes only what is over 30 days old.
 //!
-//! [`Trash`] corre en el hilo de la UI y copia el estado a `TrashState`; el
-//! trabajo con el núcleo lo hace un [`TrashActions`] que entrega con [`post`].
+//! [`Trash`] runs on the UI thread and copies the state to `TrashState`; the work with the
+//! core is done by a [`TrashActions`] that delivers with [`post`].
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -16,10 +15,10 @@ use crate::controller::Controller;
 use crate::errors::Failure;
 use crate::{MainWindow, TrashItem, TrashState, art, i18n};
 
-/// Días que una instancia pasa en la papelera (`kTrashRetentionDays`).
+/// Days an instance spends in the trash (`kTrashRetentionDays`).
 pub const RETENTION_DAYS: i64 = 30;
 
-/// Una instancia en la papelera (`TrashedView`).
+/// An instance in the trash (`TrashedView`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Trashed {
     pub trash_id: String,
@@ -46,26 +45,26 @@ impl From<lcore::instance::TrashedInstance> for Trashed {
     }
 }
 
-/// Días que le quedan antes de borrarse sola: 30 menos los días enteros
-/// desde que se borró, entre 0 y 30.
+/// Days it has left before deleting itself: 30 minus the whole days since it was deleted,
+/// between 0 and 30.
 pub fn days_left(deleted_at: i64, now: i64) -> i64 {
     (RETENTION_DAYS - (now - deleted_at) / 86_400).clamp(0, RETENTION_DAYS)
 }
 
-/// Qué se está haciendo (`_busy` de Flutter: un id o `'*'`).
+/// What is being done (Flutter's `_busy`: an id or `'*'`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Busy {
     One(String),
     All,
 }
 
-/// Lo que el diálogo pide fuera de la UI.
+/// What the dialog requests outside the UI.
 pub trait TrashActions {
-    /// → [`Trash::listed_seq`] con el mismo `seq`.
+    /// → [`Trash::listed_seq`] with the same `seq`.
     fn list(&self, seq: u64);
     /// Recupera, recarga la lista de instancias y → [`Trash::restored`].
     fn restore(&self, trash_id: &str);
-    /// Borra una a una (para en el primer error) → [`Trash::purged`].
+    /// Deletes one by one (stops at the first error) → [`Trash::purged`].
     fn purge(&self, trash_ids: &[String]);
 }
 
@@ -73,12 +72,12 @@ thread_local! {
     static TRASH: RefCell<Option<Rc<Trash>>> = const { RefCell::new(None) };
 }
 
-/// Ejecuta `f` en el hilo de la UI con el controlador de la papelera.
+/// Runs `f` on the UI thread with the trash controller.
 pub fn post(f: impl FnOnce(&Trash) + Send + 'static) {
     crate::slot::post_to(&TRASH, move |x| f(x));
 }
 
-/// `f` con el controlador de la papelera, ya en el hilo de la UI.
+/// `f` with the trash controller, already on the UI thread.
 pub fn with(f: impl FnOnce(&Trash)) {
     crate::slot::with_slot(&TRASH, |x| f(x));
 }
@@ -95,15 +94,14 @@ struct State {
     open: bool,
     list: List,
     busy: Option<Busy>,
-    /// Pendientes de confirmar «Borrar para siempre».
+    /// Pending confirmation of «Borrar para siempre».
     confirm: Option<Vec<String>>,
-    /// Cuántas veces se abrió el diálogo, y en cuál empezó la operación en
-    /// curso: un resultado tardío no cierra ni navega desde otra apertura.
+    /// How many times the dialog was opened, and in which one the operation in progress
+    /// started: a late result does not close or navigate from another opening.
     session: u64,
     busy_session: u64,
-    /// Número de la última lectura de la lista pedida: solo su respuesta se
-    /// pinta, las anteriores (que pudieron leer antes de un borrado) se
-    /// descartan, lleguen cuando lleguen.
+    /// Number of the last list read requested: only its answer is painted, the earlier ones
+    /// (which may have read before a deletion) are discarded, whenever they arrive.
     list_seq: u64,
 }
 
@@ -116,7 +114,7 @@ pub struct Trash {
 }
 
 impl Trash {
-    /// Crea el controlador y lo registra para [`post`]. `now`: segundos Unix.
+    /// Creates the controller and registers it for [`post`]. `now`: Unix seconds.
     pub fn new(
         ui: &MainWindow,
         shell: Rc<Controller>,
@@ -160,8 +158,8 @@ impl Trash {
         self.state.borrow().open
     }
 
-    /// Abre la papelera y pide la lista.
-    /// La operación en curso (si la hay) sigue: no se puede empezar otra.
+    /// Opens the trash and requests the list.
+    /// The operation in progress (if there is one) continues: another cannot be started.
     pub fn open(&self) {
         {
             let mut s = self.state.borrow_mut();
@@ -174,7 +172,7 @@ impl Trash {
         self.refresh();
     }
 
-    /// Pide la lista otra vez. Solo vale la última respuesta pedida.
+    /// Requests the list again. Only the last requested answer counts.
     fn request_list(&self) {
         let seq = {
             let mut s = self.state.borrow_mut();
@@ -192,14 +190,14 @@ impl Trash {
         self.refresh();
     }
 
-    /// [`Self::listed_seq`] con la última lectura pedida.
+    /// [`Self::listed_seq`] with the last read requested.
     pub fn listed(&self, r: Result<Vec<Trashed>, Failure>) {
         let seq = self.state.borrow().list_seq;
         self.listed_seq(seq, r);
     }
 
-    /// Resultado de [`TrashActions::list`], con el `seq` de su petición: si ya
-    /// se pidió otra lectura, esta respuesta no vale.
+    /// Result of [`TrashActions::list`], with the `seq` of its request: if another read was
+    /// already requested, this answer does not count.
     pub fn listed_seq(&self, seq: u64, r: Result<Vec<Trashed>, Failure>) {
         let mut s = self.state.borrow_mut();
         if seq != s.list_seq {
@@ -247,8 +245,8 @@ impl Trash {
                     self.close();
                     self.shell.open_instance(&id, None);
                 } else if self.is_open() {
-                    // Otra apertura: su lectura pudo ser anterior a la
-                    // recuperación y aún mostrar la instancia.
+                    // Another opening: its read may have been before the recovery and still show
+                    // the instance.
                     self.request_list();
                     self.refresh();
                 }
@@ -260,8 +258,7 @@ impl Trash {
         }
     }
 
-    /// «Borrar para siempre» de una fila (`Some`) o «Vaciar papelera»: pide
-    /// confirmación.
+    /// «Borrar para siempre» of a row (`Some`) or «Vaciar papelera»: asks for confirmation.
     fn ask_purge(&self, trash_id: Option<&str>) {
         let ids: Vec<String> = match trash_id {
             Some(id) => vec![id.to_owned()],
@@ -332,7 +329,7 @@ impl Trash {
                             .map(|t| t.name)
                     })
                     .flatten();
-                // Una sola fila: «¿Borrar «x» para siempre?»; vaciar: el plural.
+                // A single row: "Delete «x» forever?" (in Spanish); empty: the plural.
                 st.set_confirm_name(single.unwrap_or_default().into());
                 st.set_confirm_count(ids.len() as i32);
                 st.set_confirm_open(true);
@@ -359,7 +356,7 @@ fn item(t: &Trashed, now: i64, busy: Option<&Busy>) -> TrashItem {
     }
 }
 
-/// [`TrashActions`] contra el núcleo.
+/// [`TrashActions`] against the core.
 pub struct CoreTrash(pub Backend);
 
 impl TrashActions for CoreTrash {
@@ -427,7 +424,7 @@ mod tests {
         assert_eq!(days_left(NOW, NOW), 30);
         assert_eq!(days_left(NOW - 2 * D, NOW), 28);
         assert_eq!(days_left(NOW - 19 * D, NOW), 11);
-        // Días enteros: a las 23 h sigue contando el día entero.
+        // Whole days: at 23 h the whole day still counts.
         assert_eq!(days_left(NOW - 2 * D - 23 * 3600, NOW), 28);
         assert_eq!(days_left(NOW - 30 * D, NOW), 0);
         assert_eq!(days_left(NOW - 45 * D, NOW), 0, "nunca negativo");

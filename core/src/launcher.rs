@@ -1,4 +1,4 @@
-//! Fachada `Core`: la usan la CLI y el puente de Flutter (D7).
+//! `Core` facade: used by the CLI and the Flutter bridge (D7).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -20,9 +20,9 @@ use crate::{Error, Result};
 pub struct Options {
     /// Directorio de datos; `None` = `Paths::default_root()`.
     pub data_dir: Option<PathBuf>,
-    /// No hacer peticiones de red (solo caché).
+    /// Do not make network requests (cache only).
     pub offline: bool,
-    /// Almacén de secretos; `None` = keyring del sistema.
+    /// Secret store; `None` = the system keyring.
     pub secrets: Option<Arc<dyn SecretStore>>,
     pub endpoints: Endpoints,
     pub retry: Option<RetryPolicy>,
@@ -40,38 +40,38 @@ pub(crate) struct Inner {
     pub events: EventBus,
     pub secrets: Arc<dyn SecretStore>,
     pub endpoints: Endpoints,
-    /// Serializa las lecturas-modificaciones de `accounts.json`.
+    /// Serializes the read-modify-write cycles of `accounts.json`.
     pub accounts_lock: Mutex<()>,
-    /// Serializa las lecturas-modificaciones de `instance.json`.
+    /// Serializes the read-modify-write cycles of `instance.json`.
     pub instances_lock: Mutex<()>,
-    /// Serializa las lecturas-modificaciones de los `server.json` de `hosting/`.
+    /// Serializes the read-modify-write cycles of the `server.json` files under `hosting/`.
     pub hosting_lock: Mutex<()>,
     /// Partidas en marcha por `game_id`.
     pub games: Mutex<HashMap<u64, GameInfo>>,
-    /// Serializa el cierre de partidas (`reconcile_*`, `end_watched_session`):
-    /// así el tiempo de cada una se suma una sola vez en este proceso. Se toma
-    /// antes que `games` e `instances_lock`, nunca después.
+    /// Serializes the closing of game sessions (`reconcile_*`, `end_watched_session`),
+    /// so the time of each one is added only once in this process. It is taken before
+    /// `games` and `instances_lock`, never after.
     pub sessions_lock: Mutex<()>,
-    /// Partidas que Shard pidió cerrar (`Core::stop_game`): su muerte por una
-    /// señal es lo esperado, no un fallo.
+    /// Games that Shard asked to close (`Core::stop_game`): their death by a signal is
+    /// expected, not a failure.
     pub stopped: std::sync::Mutex<HashSet<u64>>,
-    /// Instancias con una bisección en marcha en este proceso.
+    /// Instances with a bisection running in this process.
     pub bisecting: std::sync::Mutex<HashSet<String>>,
-    /// Versión más alta que el actualizador dejó en cada AppImage desde que
-    /// arrancó este proceso: hasta reiniciar, `current` sigue siendo la vieja.
+    /// Highest version that the updater left in each AppImage since this process
+    /// started: until a restart, `current` is still the old one.
     pub instaladas: std::sync::Mutex<BTreeMap<PathBuf, crate::update::Version>>,
-    /// Una instalación de la app a la vez (comprobar y anotar la versión es
-    /// atómico): se mantiene durante todo `install_update`.
+    /// One app install at a time (checking and recording the version is atomic): it is
+    /// held during the whole `install_update`.
     pub instalando: Mutex<()>,
-    /// Una instalación por versión y una copia por carpeta de assets virtuales
-    /// a la vez (ver `Core::install_version_de`).
+    /// One install per version and one copy per virtual assets folder at a time (see
+    /// `Core::install_version_de`).
     pub candados_instalacion: crate::install::CandadosPorClave,
-    /// SHA-1 de los archivos de contenido ya leídos (Contenido de la instancia).
+    /// SHA-1 of the content files already read (instance Content).
     pub hashes: crate::content::HashCache,
-    /// Turnos de las peticiones por lotes a Modrinth, uno por URL base: lo que
-    /// la interfaz pide con `core.content()` distintos comparte el mismo tope.
+    /// Turns for the batch requests to Modrinth, one per base URL: what the interface
+    /// asks for with different `core.content()` calls shares the same cap.
     pub turnos_modrinth: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
-    /// Último `index.json` del registro de Horizon leído (solo en memoria).
+    /// Last `index.json` of the Horizon registry that was read (in memory only).
     pub horizon_index: std::sync::Mutex<Option<crate::content::horizon::IndexCache>>,
 }
 
@@ -134,12 +134,12 @@ impl Core {
         self.inner.events.subscribe()
     }
 
-    /// Ajustes actuales: lo que hay en `settings.json`, que también escriben
-    /// la CLI, el MCP y otras ventanas. Si el archivo no se puede leer, se
-    /// devuelve la copia en memoria, que es la de la apertura o la del último
-    /// guardado de este `Core` y puede estar vieja.
+    /// Current settings: what is in `settings.json`, which the CLI, the MCP and other
+    /// windows also write. If the file cannot be read, the in-memory copy is returned.
+    /// That copy is the one from when this `Core` was opened or from its last save, and
+    /// it may be stale.
     pub async fn settings(&self) -> Settings {
-        // Con el cerrojo de lectura no se lee a medias un `update_settings`.
+        // With the read lock, an `update_settings` is never read half-done.
         let cached = self.inner.settings.read().await;
         match read_json::<Settings>(&self.inner.paths.settings_file()).await {
             Ok(disk) => disk.unwrap_or_default().normalizado(),
@@ -147,14 +147,15 @@ impl Core {
         }
     }
 
-    /// Modifica los ajustes y los guarda. Parte de lo que hay en `settings.json` en este momento,
-    /// no de lo leído al abrir: otra Shard (una CLI, una versión más nueva) pudo reescribirlo, y
-    /// guardar la copia en memoria borraría sus cambios y sus campos desconocidos. Si el archivo
-    /// no existe, parte de los valores por defecto, igual que `settings()` y que un proceso que
-    /// abra la carpeta de cero: si alguien lo borró para restablecer, la copia en memoria lo
-    /// resucitaría. Si existe y no se puede leer (permisos, un bloqueo pasajero, JSON roto)
-    /// devuelve el error y no escribe: la copia en memoria puede ser vieja y pisaría lo que
-    /// guardó otro proceso.
+    /// Modifies the settings and saves them. It starts from what is in `settings.json`
+    /// right now, not from what was read at open: another Shard (a CLI, a newer
+    /// version) may have rewritten it, and saving the in-memory copy would erase its
+    /// changes and its unknown fields. If the file does not exist, it starts from the
+    /// default values, like `settings()` and like a process that opens the folder from
+    /// scratch: if someone deleted it to reset, the in-memory copy would bring it back
+    /// to life. If it exists and cannot be read (permissions, a transient lock, broken
+    /// JSON), it returns the error and writes nothing: the in-memory copy may be stale
+    /// and would overwrite what another process saved.
     pub async fn update_settings(&self, f: impl FnOnce(&mut Settings)) -> Result<Settings> {
         let mut guard = self.inner.settings.write().await;
         let path = self.inner.paths.settings_file();
@@ -226,7 +227,7 @@ mod tests {
             .block_on(f)
     }
 
-    /// Lo que hay en el disco, leído sin pasar por ningún `Core`.
+    /// What is on disk, read without going through any `Core`.
     fn en_disco(dir: &Path) -> Settings {
         let bytes = std::fs::read(dir.join("settings.json")).unwrap();
         serde_json::from_slice(&bytes).unwrap()
@@ -243,8 +244,8 @@ mod tests {
     proptest! {
         #![proptest_config(config(24))]
 
-        /// Un `settings.json` con descargas simultáneas absurdas se acota a 1..=64 y
-        /// con ese valor `download_all` no entra en pánico.
+        /// A `settings.json` with absurd simultaneous downloads is clamped to 1..=64, and
+        /// with that value `download_all` does not panic.
         #[test]
         fn settings_con_numeros_extremos(
             n in prop_oneof![
@@ -259,12 +260,13 @@ mod tests {
                 let leido = core.settings().await.max_concurrent_downloads;
                 let esperado = (n.min(64) as usize).max(1);
                 prop_assert_eq!(leido, esperado);
-                // Lo que se guarda tras otro cambio también va acotado.
+                // What is saved after another change is also clamped.
                 let s = core.update_settings(|s| s.check_updates = false).await.unwrap();
                 prop_assert_eq!(s.max_concurrent_downloads, esperado);
                 prop_assert_eq!(en_disco(dir.path()).max_concurrent_downloads, esperado);
 
-                // Una tarea ya válida en disco: no hay red y no debe haber pánico.
+                // A task that is already valid on disk: there is no network and there must be no
+                // panic.
                 let dest = dir.path().join("ya_esta.bin");
                 std::fs::write(&dest, b"hola").unwrap();
                 let tarea = crate::download::DownloadTask {
@@ -306,10 +308,10 @@ mod tests {
             let disco = en_disco(dir.path());
             assert_eq!(disco.default_memory_mb, 8192);
             assert!(!disco.check_updates);
-            // Lo que devuelve y lo que lee la app es lo que quedó en el disco.
+            // What it returns and what the app reads is what ended up on disk.
             assert_eq!(guardado, disco);
             assert_eq!(app.settings().await, disco);
-            // Un proceso nuevo ve lo mismo.
+            // A new process sees the same.
             assert_eq!(abrir(dir.path()).await.settings().await, disco);
         });
     }
@@ -340,9 +342,10 @@ mod tests {
             app.update_settings(|s| s.default_memory_mb = 8192)
                 .await
                 .unwrap();
-            // Alguien borra `settings.json` para restablecerlo.
+            // Someone deletes `settings.json` to reset it.
             std::fs::remove_file(dir.path().join("settings.json")).unwrap();
-            // Leer y guardar dicen lo mismo: lo que vería un proceso nuevo, no la copia vieja.
+            // Reading and saving say the same thing: what a new process would see, not the old
+            // copy.
             assert_eq!(app.settings().await, Settings::default());
             let guardado = app
                 .update_settings(|s| s.check_updates = false)
@@ -367,13 +370,13 @@ mod tests {
             let r = app.update_settings(|s| s.check_updates = false).await;
             assert!(r.is_err(), "debe avisar y no escribir encima");
             assert_eq!(std::fs::read(&archivo).unwrap(), b"{ esto no es json");
-            // Lo último que se sabía sigue a la vista.
+            // The last thing that was known stays visible.
             assert_eq!(app.settings().await, Settings::default());
         });
     }
 
-    /// Un archivo que existe pero no se puede leer no se pisa con la copia
-    /// en memoria, que puede ser vieja.
+    /// A file that exists but cannot be read is not overwritten with the in-memory
+    /// copy, which may be stale.
     #[cfg(unix)]
     #[test]
     fn archivo_ilegible_no_se_pisa_con_la_copia_vieja() {
@@ -389,7 +392,7 @@ mod tests {
             let archivo = dir.path().join("settings.json");
             let antes = std::fs::read(&archivo).unwrap();
             std::fs::set_permissions(&archivo, std::fs::Permissions::from_mode(0o000)).unwrap();
-            // Como `root` el archivo se lee igual y no hay nada que probar.
+            // As `root` the file is read anyway and there is nothing to test.
             if std::fs::read(&archivo).is_ok() {
                 return;
             }
@@ -401,7 +404,7 @@ mod tests {
         });
     }
 
-    /// Un cambio de un campo, hecho desde el `Core` `quien`.
+    /// A one-field change, made from the `Core` `quien`.
     #[derive(Debug, Clone)]
     enum Cambio {
         Memoria(u32),
@@ -454,9 +457,9 @@ mod tests {
     proptest! {
         #![proptest_config(config(24))]
 
-        /// Con varios procesos abiertos sobre la misma carpeta (la app, la
-        /// CLI, el MCP), cada cambio guardado queda en `settings.json` y
-        /// ninguno de los siguientes lo pierde.
+        /// With several processes open on the same folder (the app, the CLI, the MCP),
+        /// every saved change ends up in `settings.json` and none of the later ones
+        /// loses it.
         #[test]
         fn guardar_ajustes_no_pierde_cambios_de_otros_procesos(
             pasos in prop::collection::vec((0usize..3, cambio()), 1..14),
@@ -482,7 +485,7 @@ mod tests {
             })?;
         }
 
-        /// Cada proceso lee lo que hay en el disco, no su copia de cuando abrió.
+        /// Each process reads what is on disk, not its copy from when it opened.
         #[test]
         fn leer_ajustes_ve_el_disco(
             pasos in prop::collection::vec((0usize..3, cambio()), 1..14),
@@ -497,7 +500,7 @@ mod tests {
                 let mut esperado = Settings::default();
                 for (quien, c) in &pasos {
                     c.aplica(&mut esperado);
-                    // Escribe el archivo directamente: otro proceso cualquiera.
+                    // Writes the file directly: any other process.
                     crate::fsutil::write_json(&dir.path().join("settings.json"), &esperado)
                         .await
                         .unwrap();

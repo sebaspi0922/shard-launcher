@@ -1,9 +1,8 @@
-//! Pruebas de interacción: clics y teclado de verdad (eventos de ventana)
-//! sobre la UI con los datos de ejemplo, y aserciones sobre el estado de
-//! Rust y de la UI, no sobre píxeles.
+//! Interaction tests: real clicks and keyboard (window events) on the UI with the sample
+//! data, and assertions on the state of Rust and of the UI, not on pixels.
 //!
-//! Un solo `#[test]` porque el backend de pruebas de Slint se inicia una vez
-//! por proceso; cada caso usa una ventana nueva.
+//! A single `#[test]` because Slint's test backend starts once per process; each case uses
+//! a new window.
 
 mod comun;
 use comun::{by_id, click_y_settle as click, settle, type_text};
@@ -28,7 +27,7 @@ use shard_ui::{
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
 
-/// Acciones registradas en lugar de ir al núcleo.
+/// Actions recorded instead of going to the core.
 #[derive(Clone, Default)]
 struct Log(Rc<RefCell<Vec<String>>>);
 
@@ -109,7 +108,7 @@ fn buscar_filtra_y_borrar_restaura() {
     assert_eq!(a.ctl.model.borrow().query, "sur");
     assert_eq!(visible_names(&a.ui), ["Survival con amigos"]);
     assert_eq!(by_id(&a.ui, "card").len(), 1);
-    // El contador sigue contando todas.
+    // The counter still counts all of them.
     assert_eq!(a.ui.global::<InstancesState>().get_total(), 5);
 
     // Acentos y varias palabras (nombre + loader).
@@ -126,9 +125,9 @@ fn buscar_filtra_y_borrar_restaura() {
     assert_eq!(by_id(&a.ui, "no-results").len(), 1);
 }
 
-/// La tecla `k` `n` veces seguidas. Para ir al principio o al final del texto
-/// se usan flechas: Inicio y Fin no mueven el cursor en macOS (allí desplazan
-/// la página, como en el sistema).
+/// The key `k` pressed `n` times in a row. Arrow keys are used to go to the start or the
+/// end of the text: Home and End do not move the cursor on macOS (there they scroll the
+/// page, as in the system).
 fn key_times(ui: &MainWindow, k: Key, n: usize) {
     let t: slint::SharedString = k.into();
     for _ in 0..n {
@@ -140,7 +139,7 @@ fn key_times(ui: &MainWindow, k: Key, n: usize) {
     settle();
 }
 
-/// El TextInput de dentro del TextField (sin rol accesible: se busca por id).
+/// The TextInput inside the TextField (no accessible role: it is looked up by id).
 fn text_input(field: &ElementHandle) -> ElementHandle {
     field
         .query_descendants()
@@ -149,15 +148,15 @@ fn text_input(field: &ElementHandle) -> ElementHandle {
         .expect("TextInput del campo")
 }
 
-/// Borde derecho de la parte del campo donde se ve el texto: antes de la ✕
-/// (48) si hay texto, o del margen (14) si no.
+/// Right edge of the part of the field where the text is visible: before the ✕ (48) if
+/// there is text, or before the margin (14) if not.
 fn text_area_right(field: &ElementHandle, clearable: bool) -> f32 {
     field.absolute_position().x + field.size().width - if clearable { 48.0 } else { 14.0 }
 }
 
-// Un texto más largo que el buscador se desplaza para que se vea el final
-// (y el cursor) antes de la ✕; al volver al principio vuelve a su sitio y Limpiar lo deja
-// como estaba.
+// A text longer than the search box scrolls so that its end (and the cursor) is visible
+// before the ✕; when going back to the start it returns to its place and Limpiar leaves it
+// as it was.
 fn buscador_se_desplaza_hasta_el_cursor() {
     let a = app("es");
     let field = by_id(&a.ui, "search").into_iter().next().unwrap();
@@ -168,7 +167,7 @@ fn buscador_se_desplaza_hasta_el_cursor() {
     type_text(&a.ui, long);
     assert_eq!(a.ctl.model.borrow().query, long);
     let right = text_area_right(&field, true);
-    // El TextInput crece con el texto y se corre a la izquierda…
+    // The TextInput grows with the text and shifts to the left…
     assert!(
         input.size().width > field.size().width,
         "ancho {}",
@@ -179,15 +178,15 @@ fn buscador_se_desplaza_hasta_el_cursor() {
         "x {} vs {x0}",
         input.absolute_position().x
     );
-    // …hasta que su final (con el cursor) queda a la vista, antes de la ✕.
+    // …until its end (with the cursor) is in view, before the ✕.
     let end = input.absolute_position().x + input.size().width;
     assert!(
         end <= right + 0.5 && end > right - 4.0,
         "final {end}, visible hasta {right}"
     );
 
-    // Clic en el borde izquierdo de lo visible: el cursor cae a mitad del
-    // texto, no al principio (el clic respeta el desplazamiento).
+    // Click on the left edge of what is visible: the cursor lands in the middle of the text,
+    // not at the start (the click respects the scrolling).
     let p = slint::LogicalPosition::new(
         x0 + 2.0,
         field.absolute_position().y + field.size().height / 2.0,
@@ -210,10 +209,10 @@ fn buscador_se_desplaza_hasta_el_cursor() {
     let at = q.find('#').unwrap();
     assert!(at > 10 && at < long.len() - 10, "«#» en {at}: {q}");
 
-    // Al principio del texto: vuelve a su sitio.
+    // At the start of the text: it returns to its place.
     key_times(&a.ui, Key::LeftArrow, q.chars().count());
     assert_eq!(input.absolute_position().x, x0);
-    // Al final: otra vez el final a la vista.
+    // At the end: the end is in view again.
     key_times(&a.ui, Key::RightArrow, q.chars().count());
     let end = input.absolute_position().x + input.size().width;
     assert!(
@@ -221,14 +220,14 @@ fn buscador_se_desplaza_hasta_el_cursor() {
         "final {end}, visible hasta {right}"
     );
 
-    // Limpiar: el campo vuelve a su sitio y a su ancho.
+    // Clear: the field goes back to its place and its width.
     click(&by_label(&a.ui, "Limpiar"));
     assert_eq!(a.ctl.model.borrow().query, "");
     assert_eq!(input.absolute_position().x, x0);
     assert!(
         input.absolute_position().x + input.size().width <= text_area_right(&field, false) + 0.5
     );
-    // Un clic en el campo vacío sigue dándole el foco.
+    // A click on the empty field still gives it focus.
     comun::teclado::quitar_foco(&a.ui);
     type_text(&a.ui, "x");
     assert_eq!(a.ctl.model.borrow().query, "", "sin foco no se escribe");
@@ -247,7 +246,7 @@ fn cambiar_a_lista_y_jugar() {
     assert_eq!(by_id(&a.ui, "card").len(), 0);
     assert_eq!(by_id(&a.ui, "row").len(), 5);
 
-    // Primera fila = la jugada más reciente.
+    // First row = the most recent play.
     click(&by_id(&a.ui, "row-play")[0]);
     assert_eq!(*a.log.0.borrow(), ["play survival-amigos"]);
 
@@ -315,7 +314,7 @@ fn estados_de_carga_error_y_vacio() {
     ctl.set_instances(vec![]);
     settle();
     assert_eq!(by_id(&ui, "empty").len(), 1);
-    // En inglés.
+    // In English.
     assert_eq!(
         by_id(&ui, "txt-count")[0].accessible_label().as_deref(),
         Some("No instances")
@@ -333,7 +332,7 @@ fn navegar_por_el_rail() {
 }
 
 fn cerrar_pregunta_y_recuerda() {
-    // SAFETY: un solo hilo de test.
+    // SAFETY: a single test thread.
     unsafe { std::env::set_var("SHARD_TRAY", "1") };
     let a = app("es");
     let shell = Shell::new(&a.ui, CloseBehavior::Ask, None);
@@ -343,8 +342,7 @@ fn cerrar_pregunta_y_recuerda() {
     assert!(!a.ui.get_close_dialog_open());
     assert!(a.ui.window().is_visible());
 
-    // «Recordar» + «Dejar en segundo plano»: se oculta y la próxima vez ya
-    // no pregunta.
+    // «Recordar» + «Dejar en segundo plano»: it hides and the next time it no longer asks.
     click(&by_label(&a.ui, "Cerrar"));
     click(&by_label(&a.ui, "Recordar mi elección"));
     click(&by_label(&a.ui, "Dejar en segundo plano"));
@@ -359,7 +357,7 @@ fn cerrar_pregunta_y_recuerda() {
 }
 
 fn sin_bandeja_minimiza_en_vez_de_ocultar() {
-    // SAFETY: un solo hilo de test.
+    // SAFETY: a single test thread.
     unsafe { std::env::set_var("SHARD_TRAY", "0") };
     let a = app("es");
     let shell = Shell::new(&a.ui, CloseBehavior::Tray, None);
@@ -372,7 +370,7 @@ fn sin_bandeja_minimiza_en_vez_de_ocultar() {
     drop(shell);
 }
 
-/// Inicio con los datos de ejemplo.
+/// Inicio with the sample data.
 fn home_app(lang: &str) -> App {
     let a = app(lang);
     a.ctl.set_account(Some(fixtures::ACTIVE_ACCOUNT));
@@ -403,7 +401,7 @@ fn inicio_y_cambiar_instancia() {
             .as_deref(),
         Some("Hola, NadiaK")
     );
-    // La tarjeta grande es la última jugada; las recientes, las tres siguientes.
+    // The large card is the last play; the recent ones are the next three.
     assert_eq!(hero_id(&a.ui), "survival-amigos");
     let recent: Vec<String> = by_id(&a.ui, "recent")
         .iter()
@@ -414,7 +412,7 @@ fn inicio_y_cambiar_instancia() {
         ["Vanilla puro", "Create: Aeronáutica", "Skyblock técnico"]
     );
     click(&by_id(&a.ui, "hero-picker-btn")[0]);
-    // Menú con todas, en orden «recientes».
+    // Menu with all of them, in «recientes» order.
     let items = by_id(&a.ui, "picker-item");
     assert_eq!(items.len(), 5);
     click(&items[3]);
@@ -432,8 +430,8 @@ fn inicio_y_cambiar_instancia() {
     assert_eq!(a.ui.get_route(), Route::Instances);
 }
 
-/// Al arrancar, la ventana pasa por tamaños de paso y el hero avisa de cada
-/// uno: el paisaje se pinta una sola vez, al último tamaño.
+/// On startup, the window goes through intermediate sizes and the hero reports each one:
+/// the landscape is painted only once, at the last size.
 fn paisaje_del_hero_una_vez_por_rafaga() {
     let a = home_app("es");
     settle();
@@ -444,12 +442,12 @@ fn paisaje_del_hero_una_vez_por_rafaga() {
     }
     settle();
     assert_eq!(a.ctl.landscapes_painted(), before + 1);
-    // El que se ve es el del último tamaño (sale de la caché: no se repinta).
+    // The one shown is the one for the last size (it comes from the cache: it is not repainted).
     assert!(hs.get_hero_art() == a.ctl.landscape(&hero_id(&a.ui), 18.0, 936.0, 472.0));
     assert_eq!(a.ctl.landscapes_painted(), before + 1);
 }
 
-/// Lo mismo con la cabecera del detalle de una instancia.
+/// The same with the header of an instance's detail.
 fn paisaje_del_detalle_una_vez_por_rafaga() {
     let a = app("es");
     let _detail = InstanceDetail::new(
@@ -475,10 +473,10 @@ fn jugar_con_progreso_hasta_en_juego() {
     click(&by_id(&a.ui, "hero-play-btn")[0]);
     assert_eq!(*a.log.0.borrow(), ["play survival-amigos"]);
     assert_eq!(hero_phase(&a.ui), LaunchPhase::Preparing);
-    // Segundo clic: ya se está lanzando, no se pide otra vez.
+    // Second click: it is already launching, it is not requested again.
     click(&by_id(&a.ui, "hero-play-btn")[0]);
     assert_eq!(a.log.0.borrow().len(), 1);
-    // Descargas del núcleo (Progress / TaskFinished).
+    // Downloads from the core (Progress / TaskFinished).
     a.ctl.on_event(&Event::Progress {
         task_id: 7,
         owner: None,
@@ -506,7 +504,7 @@ fn jugar_con_progreso_hasta_en_juego() {
         message: None,
     });
     assert_eq!(hero_phase(&a.ui), LaunchPhase::Preparing);
-    // Arranca el proceso y el juego dice que ya abrió su ventana.
+    // The process starts and the game says it has already opened its window.
     a.ctl.launch_done("survival-amigos", Ok(3));
     assert_eq!(hero_phase(&a.ui), LaunchPhase::Starting);
     a.ctl.on_event(&Event::GameLog {
@@ -519,7 +517,7 @@ fn jugar_con_progreso_hasta_en_juego() {
     let running = a.ui.global::<HomeState>().get_running();
     assert_eq!(running.row_count(), 1);
     assert_eq!(running.row_data(0).unwrap().id, "survival-amigos");
-    // Cierre normal: vuelve a «Jugar» y no hay aviso.
+    // Normal exit: back to «Jugar» and no notice.
     a.ctl.on_event(&Event::GameExited {
         game_id: 3,
         instance_id: "survival-amigos".into(),
@@ -575,7 +573,7 @@ fn fallo_al_lanzar_y_cerrar_el_aviso() {
     click(&inside(&by_id(&a.ui, "hero-failure")[0], "Cerrar"));
     assert!(by_id(&a.ui, "hero-failure").is_empty());
     assert_eq!(hero_phase(&a.ui), LaunchPhase::Idle);
-    // Con causa, el texto es el de la causa y el detalle la lleva.
+    // With a cause, the text is the cause's and the detail carries it.
     click(&by_id(&a.ui, "hero-play-btn")[0]);
     a.ctl.launch_done(
         "survival-amigos",
@@ -617,7 +615,7 @@ fn aviso_de_cierre_inesperado() {
         a.log.0.borrow().last().unwrap(),
         "diagnose create-aeronautica"
     );
-    // Otra partida que se cierra mal: «Ver registros».
+    // Another session that closes badly: «Ver registros».
     a.ctl.on_event(&Event::GameCrashed {
         game_id: 10,
         instance_id: "vanilla-puro".into(),
@@ -630,9 +628,9 @@ fn aviso_de_cierre_inesperado() {
     assert_eq!(a.log.0.borrow().last().unwrap(), "logs vanilla-puro");
 }
 
-/// Un juego que muere por una señal (SIGSEGV del driver, OOM killer): el aviso
-/// y la tarjeta dicen cuál, aunque no haya código de salida. Solo Unix conoce
-/// los nombres; fuera de Unix se muestra el número a secas.
+/// A game that dies from a signal (SIGSEGV from the driver, OOM killer): the notice and the
+/// card say which one, even without an exit code. Only Unix knows the names; outside Unix
+/// the bare number is shown.
 fn cierre_por_senal() {
     let senal = if cfg!(unix) { "SIGSEGV (11)" } else { "11" };
     for (lang, aviso, detalle) in [
@@ -702,14 +700,14 @@ fn aviso_de_version_nueva() {
         a.log.0.borrow().last().unwrap(),
         "url https://shardlauncher.com/novedades"
     );
-    // Cerrado no vuelve con la misma versión en una consulta automática.
+    // A dismissed notice does not come back with the same version on an automatic check.
     click(&inside(&by_id(&a.ui, "update-banner")[0], "Cerrar"));
     assert!(!n.get_update_shown());
     a.ctl.update_checked(Some(fixtures::sample_update()), false);
     assert!(!n.get_update_shown());
 }
 
-/// Elemento con esa etiqueta dentro de otro.
+/// Element with that label inside another.
 fn inside(parent: &ElementHandle, label: &str) -> ElementHandle {
     let want = label.to_owned();
     parent
@@ -733,7 +731,7 @@ fn entrar_a_un_servidor() {
         *a.log.0.borrow(),
         ["join survival-amigos mc.amigos.example None"]
     );
-    // Lanzándose: el botón queda ocupado.
+    // While launching: the button stays busy.
     assert!(
         a.ui.global::<HomeState>()
             .get_servers()
@@ -741,7 +739,7 @@ fn entrar_a_un_servidor() {
             .unwrap()
             .busy
     );
-    // Sin instancias no se puede entrar.
+    // Without instances you cannot enter.
     a.ctl.set_instances(vec![]);
     settle();
     assert!(
@@ -756,7 +754,7 @@ fn entrar_a_un_servidor() {
 
 fn jugar_visible_en_ventanas_bajas() {
     let a = home_app("es");
-    // Área útil aproximada con una barra de 40 px, y tamaño mínimo.
+    // Approximate usable area with a 40 px bar, and minimum size.
     for (width, height) in [(1280., 680.), (1366., 728.), (960., 600.)] {
         resize_physical(&a.ui, width, height);
         let play = &by_id(&a.ui, "hero-play-btn")[0];
@@ -789,7 +787,7 @@ fn sin_cuenta_ni_instancias() {
         Some("Welcome")
     );
     assert_eq!(by_id(&a.ui, "no-instances").len(), 1);
-    // Sin cuenta: Microsoft u offline.
+    // No account: Microsoft or offline.
     by_label(&a.ui, "Add offline account");
     click(&by_label(&a.ui, "New instance"));
     assert_eq!(a.log.0.borrow().last().unwrap(), "new");
@@ -824,7 +822,7 @@ fn estilos_y_escala_de_ui() {
     });
     settle();
     let pal = a.ui.global::<Palette>();
-    // Acento de «aurora»: tonos del jade (AccentSet.fromSeed).
+    // «aurora» accent: jade tones (AccentSet.fromSeed).
     assert_ne!(pal.get_accent(), slint::Color::from_rgb_u8(255, 255, 255));
     assert_eq!(a.ui.global::<Backdrop>().get_kind(), BackdropKind::Image);
     assert_eq!(a.ui.global::<Theme>().get_radius_card(), 12.0);
@@ -837,13 +835,13 @@ fn estilos_y_escala_de_ui() {
         BackdropKind::Atmosphere
     );
     assert_eq!(pal.get_accent(), slint::Color::from_rgb_u8(255, 255, 255));
-    // Ventana al mínimo (960 × 600): la UI escala a 0,8 (1200 × 750 lógicos).
+    // Window at the minimum (960 × 600): the UI scales to 0.8 (1200 × 750 logical).
     resize_physical(&a.ui, 960.0, 600.0);
     assert_eq!(a.ui.global::<Theme>().get_ui_scale(), 0.8);
     assert!((a.ui.window().scale_factor() - 0.8).abs() < 1e-4);
-    // El raíl mide el alto lógico de la ventana.
+    // The rail measures the window's logical height.
     assert_eq!(by_id(&a.ui, "rail")[0].size().height, 750.0);
-    // Más grande que el diseño: hasta 1,5.
+    // Larger than the design: up to 1.5.
     resize_physical(&a.ui, 1920.0, 1200.0);
     assert_eq!(a.ui.global::<Theme>().get_ui_scale(), 1.5);
     resize_physical(&a.ui, 1280.0, 800.0);
@@ -851,8 +849,8 @@ fn estilos_y_escala_de_ui() {
     assert!((a.ui.window().scale_factor() - 1.0).abs() < 1e-4);
 }
 
-/// 1366 × 768 a 200 % (o 150 %): la ventana mínima tiene que caber. La UI
-/// encoge hasta una escala total de 0,8, como a 100 %.
+/// 1366 × 768 at 200 % (or 150 %): the minimum window has to fit. The UI shrinks down to a
+/// total scale of 0.8, as at 100 %.
 fn cabe_en_1366x768_con_escala_alta() {
     let a = home_app("es");
     for system in [2.0, 1.5] {
@@ -860,7 +858,7 @@ fn cabe_en_1366x768_con_escala_alta() {
             .dispatch_event(WindowEvent::ScaleFactorChanged {
                 scale_factor: system,
             });
-        // Ventana mínima: 960 × 600 lógicos son 768 × 480 físicos.
+        // Minimum window: 960 × 600 logical is 768 × 480 physical.
         resize_physical(&a.ui, 768.0, 480.0);
         let sf = a.ui.window().scale_factor();
         assert!((sf - 0.8).abs() < 1e-4, "a {system}: escala total {sf}");
@@ -869,7 +867,7 @@ fn cabe_en_1366x768_con_escala_alta() {
             (height - 600.0).abs() < 0.01,
             "a {system}: alto lógico {height}"
         );
-        // Maximizada, sin la barra de tareas: «Jugar» se ve.
+        // Maximized, without the taskbar: «Jugar» is visible.
         resize_physical(&a.ui, 1366.0, 728.0);
         let sf = a.ui.window().scale_factor();
         let play = &by_id(&a.ui, "hero-play-btn")[0];
@@ -881,14 +879,14 @@ fn cabe_en_1366x768_con_escala_alta() {
     resize_physical(&a.ui, 1280.0, 800.0);
 }
 
-/// Borde derecho de un elemento, en píxeles lógicos.
+/// Right edge of an element, in logical pixels.
 fn right(e: &ElementHandle) -> f32 {
     e.absolute_position().x + e.size().width
 }
 
 fn se_adapta_al_ancho_de_la_ventana() {
     let a = home_app("es");
-    // Tamaño de diseño: raíl de 76 y las tres recientes junto a la lateral.
+    // Design size: 76 rail and the three recent ones next to the side one.
     resize_physical(&a.ui, 1280.0, 800.0);
     assert_eq!(by_id(&a.ui, "rail")[0].size().width, 76.0);
     let side = by_id(&a.ui, "session")[0].absolute_position().x;
@@ -899,8 +897,8 @@ fn se_adapta_al_ancho_de_la_ventana() {
         "la tercera reciente pisa la lateral"
     );
 
-    // Ventana mínima (960 × 600 lógicos): el raíl cede sitio y solo caben dos
-    // recientes, anchas para que se lea el nombre; la tercera no se pinta.
+    // Minimum window (960 × 600 logical): the rail gives up space and only two recent ones fit,
+    // wide so the name can be read; the third is not painted.
     resize_physical(&a.ui, 768.0, 480.0);
     assert_eq!(by_id(&a.ui, "rail")[0].size().width, 60.0);
     let side = by_id(&a.ui, "session")[0].absolute_position().x;
@@ -916,9 +914,9 @@ fn se_adapta_al_ancho_de_la_ventana() {
         "la segunda reciente pisa la lateral"
     );
 
-    // Ultrawide (2293 × 960 lógicos): la sección no pasa de 1600 y va centrada.
+    // Ultrawide (2293 × 960 logical): the section does not exceed 1600 and is centered.
     resize_physical(&a.ui, 3440.0, 1440.0);
-    // La barra de título llega al borde derecho de la ventana.
+    // The title bar reaches the right edge of the window.
     let width = right(&by_id(&a.ui, "titlebar")[0]);
     let hero = &by_id(&a.ui, "hero")[0];
     let side = &by_id(&a.ui, "session")[0];
@@ -929,7 +927,7 @@ fn se_adapta_al_ancho_de_la_ventana() {
         "no está centrada: {left} … {end} de {width}"
     );
 
-    // Lista de instancias: dos columnas en ultrawide, una en el tamaño de diseño.
+    // Instance list: two columns on ultrawide, one at the design size.
     click(&by_label(&a.ui, "Instancias"));
     a.ui.global::<InstancesState>().set_grid(false);
     settle();
@@ -941,8 +939,8 @@ fn se_adapta_al_ancho_de_la_ventana() {
     assert!(rows[1].absolute_position().y > rows[0].absolute_position().y);
 }
 
-/// Cambio de tamaño como lo manda winit: tamaño físico convertido con la
-/// escala actual de la ventana (el backend de pruebas usaría escala 1).
+/// Resize as winit sends it: physical size converted with the window's current scale (the
+/// test backend would use scale 1).
 fn resize_physical(ui: &MainWindow, w: f32, h: f32) {
     let sf = ui.window().scale_factor();
     ui.window().dispatch_event(WindowEvent::Resized {

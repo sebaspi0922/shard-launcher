@@ -1,5 +1,5 @@
-//! Propiedades de los errores con causa: la clasificación de la red y del
-//! disco, el detalle técnico y los estados HTTP.
+//! Properties of errors with a cause: the classification of network and disk, the technical
+//! detail and the HTTP statuses.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -11,7 +11,7 @@ use proptest::prelude::*;
 use super::*;
 use crate::proptest_util::{config, tricky_path, weird_string};
 
-/// Eslabón de texto que envuelve a otro error.
+/// Text link that wraps another error.
 #[derive(Debug)]
 struct Capa {
     texto: String,
@@ -32,7 +32,7 @@ impl StdError for Capa {
 
 type Caja = Box<dyn StdError + Send + Sync>;
 
-/// Cadena de eslabones de texto, el primero por fuera.
+/// Chain of text links, the first one outermost.
 fn cadena_de_textos(textos: &[String]) -> Option<Caja> {
     let (primero, resto) = textos.split_first()?;
     Some(Box::new(Capa {
@@ -43,12 +43,12 @@ fn cadena_de_textos(textos: &[String]) -> Option<Caja> {
 
 // --- classify_chain ---------------------------------------------------------
 
-/// Un eslabón de la cadena de un error de red.
+/// A link in a network error's chain.
 #[derive(Debug, Clone)]
 enum Eslabon {
-    /// Error de rustls y la causa que le toca fuera de la preparación del cliente.
+    /// A rustls error and the cause it gets outside client preparation.
     Rustls(rustls::Error, &'static str),
-    /// `io::Error` de ese tipo; con `true` envuelve al siguiente eslabón.
+    /// `io::Error` of that kind; with `true` it wraps the next link.
     Io(K, bool),
     Texto(String),
 }
@@ -152,7 +152,7 @@ const KINDS: &[K] = &[
     K::Other,
 ];
 
-/// Textos que se parecen a «dns error» sin serlo: no dan causa DNS.
+/// Texts that look like "dns error" without being one: they give no DNS cause.
 const CASI_DNS: &[&str] = &[
     "dnsmasq falló",
     "no es un dns error",
@@ -196,8 +196,8 @@ fn construir(links: &[Eslabon]) -> Option<Caja> {
     })
 }
 
-/// Qué causa debe dar la cadena: la del primer eslabón que decide; un
-/// `io::Error` sin interior corta la cadena.
+/// Which cause the chain must give: that of the first link that decides; an `io::Error`
+/// with no inner error cuts the chain.
 fn esperada(links: &[Eslabon], builder: bool) -> Option<&'static str> {
     for l in links {
         match l {
@@ -229,10 +229,9 @@ const PERMANENTES: [&str; 4] = ["no_ca_certs", "tls_cert_time", "tls_cert_untrus
 proptest! {
     #![proptest_config(config(256))]
 
-    /// Para cualquier cadena de errores (rustls, `io::Error` de cualquier
-    /// tipo con o sin interior, textos) la causa es la del primer eslabón que
-    /// decide; TLS y certificados son permanentes (no se reintentan) y las
-    /// de conexión no. Nunca entra en pánico.
+    /// For any error chain (rustls, `io::Error` of any kind with or without an inner error,
+    /// texts) the cause is that of the first link that decides; TLS and certificates are
+    /// permanent (not retried) and the connection ones are not. It never panics.
     #[test]
     fn la_causa_de_red_es_la_del_primer_eslabon_que_decide(
         links in prop::collection::vec(eslabon(), 1..6),
@@ -246,7 +245,7 @@ proptest! {
         }
     }
 
-    /// Un «dns error» al fondo de cualquier número de capas de texto es DNS.
+    /// A "dns error" at the bottom of any number of text layers is DNS.
     #[test]
     fn dns_al_fondo_de_las_capas(capas in prop::collection::vec(weird_string(), 0..5)) {
         let mut textos = capas;
@@ -255,8 +254,8 @@ proptest! {
         prop_assert_eq!(classify_chain(&*cadena, false), Some(NetCause::Dns));
     }
 
-    /// Un texto que solo se parece a «dns error» (lo contiene, le sobra o le
-    /// falta algo, otra capitalización) en cualquier capa no es DNS.
+    /// A text that only looks like "dns error" (contains it, has something extra or missing,
+    /// another capitalization) in any layer is not DNS.
     #[test]
     fn lo_que_se_parece_a_dns_no_es_dns(
         textos in prop::collection::vec(prop::sample::select(CASI_DNS).prop_map(String::from), 1..5),
@@ -267,8 +266,8 @@ proptest! {
 
     // --- chain_detail -------------------------------------------------------
 
-    /// El detalle lleva el texto de cada eslabón, sin repetir los que ya
-    /// salieron ni los vacíos.
+    /// The detail carries the text of each link, without repeating those that already appeared or
+    /// the empty ones.
     #[test]
     fn el_detalle_no_repite_eslabones(
         textos in prop::collection::vec(
@@ -293,8 +292,8 @@ proptest! {
         }
     }
 
-    /// Con textos distintos y que no se contienen, el detalle es la cadena
-    /// entera unida con «: », en orden.
+    /// With distinct texts that do not contain each other, the detail is the whole chain joined
+    /// with ": ", in order.
     #[test]
     fn el_detalle_une_los_eslabones_con_dos_puntos(
         ids in prop::collection::vec(0u8..9, 0..9),
@@ -309,8 +308,8 @@ proptest! {
         prop_assert_eq!(chain_detail(&*cadena), textos.join(": "));
     }
 
-    /// `Error::detail()` de un error de disco baja por todos los `io::Error`
-    /// envueltos: lleva el texto de cada eslabón.
+    /// `Error::detail()` of a disk error descends through all the wrapped `io::Error` values: it
+    /// carries the text of each link.
     #[test]
     fn el_detalle_de_un_error_de_disco_lleva_toda_la_cadena(
         textos in prop::collection::vec("[a-z]{3,8} [0-9]", 1..5),
@@ -326,8 +325,8 @@ proptest! {
 
     // --- HTTP ---------------------------------------------------------------
 
-    /// Para cualquier estado, la causa es la documentada, el mensaje lleva el
-    /// estado (y el host si hay causa) y el detalle es «HTTP <estado> en <url>».
+    /// For any status, the cause is the documented one, the message carries the status (and the
+    /// host if there is a cause) and the detail is "HTTP <status> en <url>".
     #[test]
     fn estados_http(
         status in prop_oneof![any::<u16>(), 400u16..600, prop::sample::select(&[401u16, 403, 404, 429, 499, 500, 503, 599, 600][..])],
@@ -360,7 +359,7 @@ proptest! {
 
 // --- Errores de disco ---------------------------------------------------------
 
-/// Causa de E/S por el tipo (tabla de `docs/cli-json.md`).
+/// I/O cause by kind (table in `docs/cli-json.md`).
 fn causa_por_tipo(k: K) -> Option<&'static str> {
     match k {
         K::StorageFull => Some("disk_full"),
@@ -373,7 +372,7 @@ fn causa_por_tipo(k: K) -> Option<&'static str> {
     }
 }
 
-/// Causa de E/S por el código del sistema.
+/// I/O cause by system code.
 #[cfg(unix)]
 fn causa_por_codigo(c: i32) -> Option<&'static str> {
     match c {
@@ -405,7 +404,7 @@ fn causa_por_codigo(_: i32) -> Option<&'static str> {
     None
 }
 
-/// Un I/O error sin envolver: por tipo o por código del sistema.
+/// An unwrapped I/O error: by kind or by system code.
 fn io_base() -> impl Strategy<Value = io::Error> {
     prop_oneof![
         prop::sample::select(KINDS).prop_map(io::Error::from),
@@ -414,7 +413,7 @@ fn io_base() -> impl Strategy<Value = io::Error> {
     ]
 }
 
-/// Capas de `io::Error` que no dicen nada por sí mismas (tar, zip…).
+/// `io::Error` layers that say nothing by themselves (tar, zip…).
 fn envolver(base: io::Error, capas: &[bool]) -> io::Error {
     capas.iter().fold(base, |e, otro| {
         if *otro {
@@ -428,13 +427,12 @@ fn envolver(base: io::Error, capas: &[bool]) -> io::Error {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// Para todo tipo de I/O error o código del sistema (0..2000), con 0 a
-    /// 3 capas de `io::Error` alrededor: sin pánico; la causa es la que dice
-    /// el tipo o, si no, el código, y envolver no la cambia; el mensaje lleva
-    /// la ruta (o «(ruta desconocida)»), dice lo que corresponde a su causa
-    /// (y nada de las otras); sin causa conserva el texto del origen.
-    /// (`io::Error::from_raw_os_error` ya da un tipo, así que aquí el código
-    /// casi nunca decide: `os_cause` se prueba aparte, con todos los códigos.)
+    /// For every kind of I/O error or system code (0..2000), with 0 to 3 layers of `io::Error`
+    /// around it: no panic; the cause is the one the kind says or, if not, the code, and wrapping
+    /// does not change it; the message carries the path (or "(ruta desconocida)"), says what
+    /// corresponds to its cause (and nothing of the others); with no cause it keeps the origin's
+    /// text. (`io::Error::from_raw_os_error` already gives a kind, so here the code almost never
+    /// decides: `os_cause` is tested separately, with all the codes.)
     #[test]
     fn errores_de_disco(
         base in io_base(),
@@ -460,9 +458,9 @@ proptest! {
             prop_assert!(!msg.contains("I/O error"), "{msg}");
             prop_assert!(!msg.contains("os error"), "{msg}");
         }
-        // El texto corresponde a la causa: dice lo suyo y nada de lo de las otras.
-        // Solo cuenta lo que escribe Shard: el texto del sistema que se cita (en
-        // Windows, en inglés: «…the member does not exist. (os error 1387)») no.
+        // The text corresponds to the cause: it says its own thing and nothing of the others'.
+        // Only what Shard writes counts: the quoted system text (on Windows, in English: "…the
+        // member does not exist. (os error 1387)") does not.
         let propio = msg.replace(&texto_origen, "");
         for (causa, palabra) in PALABRAS_DE_DISCO {
             prop_assert_eq!(
@@ -478,8 +476,8 @@ proptest! {
     }
 }
 
-/// El caso que falló en Windows: sin causa reconocida, el mensaje cita el texto
-/// del sistema, que puede traer palabras de otras causas; lo que agrega Shard no.
+/// The case that failed on Windows: with no recognized cause, the message quotes the system
+/// text, which may carry words from other causes; what Shard adds does not.
 #[test]
 fn citar_el_texto_del_sistema_no_cambia_la_causa() {
     let texto = "A member could not be added because the member does not exist; \
@@ -494,7 +492,7 @@ fn citar_el_texto_del_sistema_no_cambia_la_causa() {
     }
 }
 
-/// Lo que dice el mensaje de cada causa de disco y no dicen los demás.
+/// What the message of each disk cause says and the others do not.
 const PALABRAS_DE_DISCO: &[(&str, &str)] = &[
     ("disk_full", "no space left"),
     ("quota", "quota"),
@@ -504,9 +502,9 @@ const PALABRAS_DE_DISCO: &[(&str, &str)] = &[
     ("not_found", "does not exist"),
 ];
 
-/// El respaldo por código del sistema, directo: con un `io::Error` real el
-/// tipo ya decide casi siempre y esta rama no se alcanza. Todos los códigos
-/// de 0 a 5000 (cubre los de Windows, p. ej. 223 y 1295) y los negativos.
+/// The fallback by system code, directly: with a real `io::Error` the kind almost always
+/// decides and this branch is not reached. All the codes from 0 to 5000 (covers Windows ones,
+/// e.g. 223 and 1295) and the negative ones.
 #[test]
 fn el_codigo_del_sistema_da_su_causa() {
     for codigo in (-5..5000).chain([i32::MAX, i32::MIN]) {
@@ -518,8 +516,8 @@ fn el_codigo_del_sistema_da_su_causa() {
     }
 }
 
-/// Las causas que da el código son exactamente las de la tabla de
-/// `docs/cli-json.md`, ni una más ni una menos.
+/// The causes that the code gives are exactly those of the table in `docs/cli-json.md`, not
+/// one more or one less.
 #[test]
 fn las_causas_son_las_documentadas() {
     let doc = include_str!("../../../docs/cli-json.md");
@@ -574,15 +572,15 @@ fn las_causas_son_las_documentadas() {
 /// Un fallo de red de verdad, provocado contra un servidor local.
 #[derive(Debug, Clone, Copy)]
 enum Fallo {
-    /// https contra un servidor que habla texto plano.
+    /// https against a server that speaks plain text.
     Tls,
     /// Nadie escucha en ese puerto.
     Rechazada,
-    /// Un nombre que no existe (`.invalid` nunca se resuelve).
+    /// A name that does not exist (`.invalid` never resolves).
     Dns,
-    /// El servidor manda unos bytes y se cuelga.
+    /// The server sends a few bytes and hangs.
     Timeout,
-    /// El servidor corta a mitad del cuerpo prometido.
+    /// The server cuts off in the middle of the promised body.
     Cortado,
 }
 
@@ -596,9 +594,9 @@ const FALLOS: [Fallo; 5] = [
 
 const HOST_INEXISTENTE: &str = "shard-no-existe.invalid";
 
-/// El error de `reqwest` de ese fallo.
+/// The `reqwest` error of that failure.
 async fn error_real(fallo: Fallo) -> reqwest::Error {
-    // Solo el fallo por tiempo lleva límite: un DNS lento no debe confundirse con él.
+    // Only the timeout failure carries a limit: a slow DNS must not be confused with it.
     let limite = match fallo {
         Fallo::Timeout => std::time::Duration::from_millis(400),
         _ => std::time::Duration::from_secs(60),
@@ -652,8 +650,8 @@ fn error_de_red(fallo: Fallo) -> Error {
     Error::from(rt.block_on(error_real(fallo)))
 }
 
-/// Los textos de cada eslabón de un error, por fuera primero, bajando
-/// también por los `io::Error` envueltos.
+/// The texts of each link of an error, outermost first, also descending through the wrapped
+/// `io::Error` values.
 fn eslabones(e: &(dyn StdError + 'static)) -> Vec<String> {
     let mut textos = vec![e.to_string()];
     let mut actual = e;
@@ -669,8 +667,8 @@ fn eslabones(e: &(dyn StdError + 'static)) -> Vec<String> {
     textos
 }
 
-/// Con un error de red real, el detalle lleva la cadena entera de eslabones
-/// (no solo el mensaje de arriba), en orden y sin repetir ninguno.
+/// With a real network error, the detail carries the whole chain of links (not just the
+/// message on top), in order and without repeating any.
 #[test]
 fn el_detalle_de_un_error_de_red_real_lleva_toda_la_cadena() {
     for fallo in FALLOS {
@@ -688,18 +686,18 @@ fn el_detalle_de_un_error_de_red_real_lleva_toda_la_cadena() {
         }
         let detalle = e.detail();
         assert_eq!(detalle, esperado.join(": "), "{fallo:?}");
-        // Lo de más abajo no es lo que ya dice el mensaje de arriba.
+        // What is further down is not what the message on top already says.
         assert!(detalle.len() > textos[0].len(), "{fallo:?}: {detalle}");
-        // El mensaje para el usuario no es el detalle técnico.
+        // The user message is not the technical detail.
         assert_ne!(e.to_string(), detalle, "{fallo:?}");
     }
 }
 
-/// Cada causa de red real da su causa y un mensaje que dice lo suyo: el
-/// host, qué pasó y el consejo.
+/// Each real network cause gives its cause and a message that says its own thing: the host,
+/// what happened and the advice.
 #[test]
 fn el_mensaje_de_red_corresponde_a_la_causa() {
-    // (fallo, causa, host, palabras del mensaje)
+    // (failure, cause, host, words of the message)
     let casos: [(Fallo, &str, &str, &[&str]); 5] = [
         (
             Fallo::Tls,

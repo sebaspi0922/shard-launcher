@@ -1,8 +1,7 @@
-//! Al salir de Skins la interfaz suelta el búfer de profundidad del visor
-//! (hasta 32 MB en el hilo de la UI); al volver, la imagen sale igual.
+//! When leaving Skins the interface drops the viewer's depth buffer (up to 32 MB on the UI
+//! thread); when returning, the image comes out the same.
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: Slint's test backend starts once per process.
 
 mod comun;
 use comun::NoActions;
@@ -54,7 +53,7 @@ fn salir_de_skins_suelta_la_profundidad_y_la_imagen_no_cambia() {
         "el visor debe guardar el búfer entre fotogramas"
     );
 
-    // Seguir en Skins no lo suelta.
+    // Staying in Skins does not drop it.
     let antes = profundidad_retenida();
     ir_a(&ui, Route::Skins);
     assert_eq!(profundidad_retenida(), antes);
@@ -76,7 +75,7 @@ fn salir_de_skins_suelta_la_profundidad_y_la_imagen_no_cambia() {
         );
     }
 
-    // Al volver se reserva otra vez y se pinta lo mismo, píxel a píxel.
+    // When returning it is reserved again and the same thing is painted, pixel by pixel.
     ir_a(&ui, Route::Skins);
     assert!(
         pintar() == con_skins,

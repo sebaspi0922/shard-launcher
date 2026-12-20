@@ -1,8 +1,8 @@
-// Pestaña Ajustes del detalle de instancia (instance_settings_tab.dart):
-// General (nombre) y Memoria a la izquierda, Argumentos de JVM y Ventana del
-// juego a la derecha, y la barra «Hay cambios sin guardar». Rust
-// (`inst_settings::InstSettings`) carga el formulario, decide si hay cambios
-// y guarda; aquí se edita (estado de vista) y se avisa con `edited`.
+// Ajustes tab of the instance detail (instance_settings_tab.dart):
+// General (name) and Memoria on the left, JVM Argumentos and game Ventana
+// on the right, and the "Hay cambios sin guardar" bar. Rust
+// (`inst_settings::InstSettings`) loads the form, decides whether there are changes
+// and saves; here it is edited (view state) and `edited` is called.
 
 import { Palette, Theme, Type } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
@@ -16,9 +16,9 @@ import { FilledButton, TextButton } from "../../components/buttons.slint";
 import { FocusRings } from "../../components/focus.slint";
 
 export global InstSettingsState {
-    // `false` hasta que llega la instancia completa.
+    // `false` until the full instance arrives.
     in property <bool> ready;
-    // Formulario (lo edita la vista; Rust lo lee en `edited`).
+    // Form (the view edits it; Rust reads it in `edited`).
     in-out property <string> name;
     in-out property <bool> custom-memory;
     in-out property <int> memory-mb;
@@ -27,14 +27,14 @@ export global InstSettingsState {
     in-out property <string> width;
     in-out property <string> height;
     in-out property <bool> fullscreen;
-    // Globales y RAM del equipo.
+    // Globals and machine RAM.
     in property <int> global-memory-mb: 4096;
     in property <string> global-jvm;
     in property <int> total-mb;
-    // Hay cambios sin guardar / guardando.
+    // There are unsaved changes / saving.
     in property <bool> dirty;
     in property <bool> saving;
-    // Error al guardar ("" = ninguno).
+    // Error on save ("" = none).
     in property <string> error;
     in property <string> error-detail;
     callback edited();
@@ -42,8 +42,8 @@ export global InstSettingsState {
     callback discard();
 }
 
-// _GlobalSwitch: «Usar el valor global» y un Switch al 80 % (escalado sin
-// cambiar su caja de 60 × 48, como Transform.scale).
+// _GlobalSwitch: "Usar el valor global" and a Switch at 80 % (scaled without
+// changing its 60 × 48 box, like Transform.scale).
 component GlobalSwitch inherits HorizontalLayout {
     in-out property <bool> checked;
     callback toggled(bool);
@@ -60,8 +60,8 @@ component GlobalSwitch inherits HorizontalLayout {
     }
 }
 
-// Cabecera de _Section (dentro de un Panel): icono del acento, título,
-// subtítulo opcional y algo a la derecha; 16 debajo va el contenido.
+// Header of _Section (inside a Panel): accent icon, title,
+// optional subtitle and something on the right; the content goes 16 below.
 component SectionHeader inherits HorizontalLayout {
     in property <string> icon;
     in property <string> title;
@@ -77,8 +77,8 @@ component SectionHeader inherits HorizontalLayout {
     @children
 }
 
-// Campo de argumentos (TextField de 2 a 4 líneas, JetBrains Mono 12,5, con
-// pista y sin etiqueta): relleno 14 × 12 y borde del tema.
+// Arguments field (2 to 4 line TextField, JetBrains Mono 12.5, with
+// hint and no label): padding 14 × 12 and theme border.
 component ArgsField inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> hint;
@@ -131,8 +131,8 @@ component ArgsField inherits Rectangle {
     }
 }
 
-// SettingRow: título y descripción a la izquierda, control a la derecha,
-// 12 arriba y abajo.
+// SettingRow: title and description on the left, control on the right,
+// 12 above and below.
 component SettingRow inherits HorizontalLayout {
     in property <string> title;
     in property <string> description;
@@ -151,17 +151,17 @@ component SettingRow inherits HorizontalLayout {
 
 export component SettingsTab inherits Rectangle {
     in property <string> instance-id;
-    // Bedrock: sin memoria, JVM ni ventana (los maneja el motor).
+    // Bedrock: no memory, JVM or window (the engine handles them).
     in property <bool> bedrock;
-    // Horizon: sin memoria ni JVM (es Rust, no Java); la ventana sí.
+    // Horizon: no memory or JVM (it is Rust, not Java); the window yes.
     in property <bool> horizon;
     property <color> field-backdrop: Palette.card(Palette.surface1);
     if InstSettingsState.ready: VerticalLayout {
         fl := Flickable {
             vertical-stretch: 1;
             content-height: cols.height;
-            // Dos columnas; en una ventana estrecha, una debajo de la otra
-            // (a medias las descripciones no caben).
+            // Two columns; in a narrow window, one below the other
+            // (half-width the descriptions do not fit).
             cols := Rectangle {
                 property <bool> single: root.width < 1100px;
                 property <length> col-w: single ? root.width : (root.width - 16px) / 2;
@@ -315,7 +315,7 @@ export component SettingsTab inherits Rectangle {
         }
         if InstSettingsState.dirty: VerticalLayout {
             padding-top: 12px;
-            // Panel de nivel 2 con relleno 16 × 8.
+            // Level 2 panel with 16 × 8 padding.
             Rectangle {
                 border-radius: Theme.radius-card;
                 background: Palette.card(Palette.surface2);

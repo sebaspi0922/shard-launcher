@@ -1,4 +1,4 @@
-//! Lanzamiento: argumentos, proceso del juego, logs y fin de partida.
+//! Launch: arguments, game process, logs and end of game.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -20,10 +20,10 @@ use crate::meta::version::ArgEntry;
 use crate::{Error, Result};
 
 pub const LAUNCHER_NAME: &str = "shard";
-/// Primer argumento con el que el ejecutable actual hace de relé del log en
-/// las partidas desacopladas; quien lo reciba debe llamar a [`run_log_relay`].
+/// First argument with which the current executable acts as the log relay in detached
+/// games; whoever receives it must call [`run_log_relay`].
 pub const LOG_RELAY_ARG: &str = "__mask-log";
-/// El token llega al relé por el entorno, no por la línea de comandos.
+/// The token reaches the relay through the environment, not through the command line.
 const LOG_RELAY_SECRET_ENV: &str = "SHARD_LOG_SECRET";
 const MIN_HEAP_MB: u32 = 512;
 const KEPT_LOGS: usize = 10;
@@ -34,16 +34,16 @@ pub struct LaunchOptions {
     pub account: Option<String>,
     /// Entrar directamente a un servidor (`host[:puerto]`).
     pub server: Option<String>,
-    /// Comprobar hashes de todo lo instalado.
+    /// Check hashes of everything installed.
     pub verify_files: bool,
-    /// Quien lanza no se queda escuchando (CLI con `--detach`): la salida del
-    /// juego va a `logs/latest.log` a través de un relé que oculta el token
-    /// (el ejecutable actual relanzado con [`LOG_RELAY_ARG`]).
+    /// The launcher does not stay listening (CLI with `--detach`): the game's output goes to
+    /// `logs/latest.log` through a relay that hides the token (the current executable relaunched
+    /// with [`LOG_RELAY_ARG`]).
     pub detached: bool,
 }
 
-/// Comando listo para ejecutar. Lleva el token en `args` (Java) o en `stdin`
-/// (Horizon): no se serializa y `Debug` lo oculta; para mostrarlo usar `masked_args`.
+/// Command ready to run. It carries the token in `args` (Java) or in `stdin` (Horizon): it is
+/// not serialized and `Debug` hides it; to show it use `masked_args`.
 #[derive(Clone)]
 pub struct LaunchCommand {
     /// `java` o, en Horizon, `horizon-client`.
@@ -51,20 +51,20 @@ pub struct LaunchCommand {
     pub args: Vec<String>,
     pub cwd: PathBuf,
     secret: String,
-    /// Se escribe en la entrada del proceso y se cierra (sesión de Horizon).
+    /// It is written to the process input and closed (Horizon session).
     stdin: Option<String>,
-    /// Bedrock: argumentos del mismo programa que se ejecutan antes de lanzar y tienen que
-    /// terminar bien (dejar elegida la build). Solo al lanzar de verdad, no con `--print`.
+    /// Bedrock: arguments of the same program that are run before launching and must finish
+    /// well (leaving the build chosen). Only on a real launch, not with `--print`.
     pub setup: Option<Vec<String>>,
 }
 
 impl LaunchCommand {
-    /// Argumentos con el token sustituido por `***`.
+    /// Arguments with the token replaced by `***`.
     pub fn masked_args(&self) -> Vec<String> {
         self.args.iter().map(|a| mask(a, &self.secret)).collect()
     }
 
-    /// La sesión va por la entrada estándar y no en `args`.
+    /// The session goes through standard input and not in `args`.
     pub fn session_on_stdin(&self) -> bool {
         self.stdin.is_some()
     }
@@ -81,7 +81,8 @@ impl std::fmt::Debug for LaunchCommand {
     }
 }
 
-/// Paso previo de un motor de Bedrock (dejar elegida la build). Puede tardar: baja el juego.
+/// Previous step of a Bedrock engine (leaving the build chosen). It may take a while: it
+/// downloads the game.
 async fn run_setup(program: &Path, args: &[String], cwd: &Path) -> Result<()> {
     tracing::info!(program = %program.display(), ?args, "preparing Bedrock");
     let out = Command::new(program)
@@ -94,7 +95,7 @@ async fn run_setup(program: &Path, args: &[String], cwd: &Path) -> Result<()> {
     if out.status.success() {
         return Ok(());
     }
-    // BoL escribe sus errores en la salida estándar: se miran las dos.
+    // BoL writes its errors to standard output: both are checked.
     let text = format!(
         "{}\n{}",
         String::from_utf8_lossy(&out.stdout),
@@ -114,11 +115,12 @@ async fn run_setup(program: &Path, args: &[String], cwd: &Path) -> Result<()> {
     )))
 }
 
-/// Lo que sale de preparar un lanzamiento.
+/// What comes out of preparing a launch.
 enum Prepared {
-    /// Un proceso que Shard lanza y sigue, con la cuenta cuya sesión usa (si usa una).
+    /// A process that Shard launches and follows, with the account whose session it uses (if it
+    /// uses one).
     Command(Instance, LaunchCommand, Option<String>),
-    /// Bedrock abierto por entrega: Shard no lo sigue.
+    /// Bedrock opened by handoff: Shard does not follow it.
     Handoff(Instance, crate::bedrock::Handoff),
 }
 
@@ -138,7 +140,7 @@ pub struct GameInfo {
     pub started_at: i64,
 }
 
-/// Lo que aporta el núcleo para construir los argumentos (separado para probarlo).
+/// What the core contributes to build the arguments (separated to test it).
 pub struct ArgsInput<'a> {
     pub installed: &'a Installed,
     pub instance: &'a Instance,
@@ -151,7 +153,7 @@ pub struct ArgsInput<'a> {
     pub platform: &'a Platform,
 }
 
-/// Construye la lista de argumentos (sin el ejecutable de Java).
+/// Builds the argument list (without the Java executable).
 pub fn build_args(input: &ArgsInput) -> Vec<String> {
     let v = &input.installed.version;
     let platform = input.platform;
@@ -237,7 +239,7 @@ pub fn build_args(input: &ArgsInput) -> Vec<String> {
         format!("-Xms{}M", MIN_HEAP_MB.min(input.memory_mb)),
     ];
 
-    // JVM: del JSON o, en el formato antiguo, los mínimos equivalentes.
+    // JVM: from the JSON or, in the old format, the equivalent minimums.
     match &v.arguments {
         Some(args) if !args.jvm.is_empty() => {
             for e in &args.jvm {
@@ -255,7 +257,7 @@ pub fn build_args(input: &ArgsInput) -> Vec<String> {
             out.push(subst("${classpath}"));
         }
     }
-    // Los del usuario van después para que ganen.
+    // The user's go afterwards so that they win.
     out.extend(input.jvm_args.iter().cloned());
 
     out.push(v.main_class.clone().unwrap_or_default());
@@ -293,7 +295,7 @@ pub fn build_args(input: &ArgsInput) -> Vec<String> {
     out
 }
 
-/// Sustituye `${var}`; las desconocidas se dejan tal cual.
+/// Replaces `${var}`; unknown ones are left as they are.
 fn substitute(arg: &str, vars: &HashMap<&str, String>) -> String {
     let mut out = String::with_capacity(arg.len());
     let mut rest = arg;
@@ -324,7 +326,7 @@ pub fn parse_server(s: &str) -> Result<(String, u16)> {
     if s.is_empty() {
         return Err(Error::InvalidInput("empty server address".into()));
     }
-    // IPv6 entre corchetes: [::1]:25565
+    // IPv6 in brackets: [::1]:25565
     if let Some(rest) = s.strip_prefix('[') {
         let (host, tail) = rest
             .split_once(']')
@@ -349,9 +351,9 @@ pub fn parse_server(s: &str) -> Result<(String, u16)> {
 }
 
 impl Core {
-    /// Instala lo que falte y devuelve el comando de lanzamiento. No toca
-    /// `accounts.json` (salvo un nombre nuevo de Mojang): marcar la cuenta como
-    /// usada es cosa de `launch`, con el juego ya abierto.
+    /// Installs what is missing and returns the launch command. It does not touch
+    /// `accounts.json` (except for a new Mojang name): marking the account as used is up to
+    /// `launch`, once the game is already open.
     pub async fn prepare_launch(
         &self,
         instance_id: &str,
@@ -366,8 +368,8 @@ impl Core {
         }
     }
 
-    /// `prepare_launch` y el id de la cuenta cuya sesión se usó (Bedrock no usa cuenta), o
-    /// la entrega de una instancia Bedrock que no corre como proceso propio.
+    /// `prepare_launch` and the id of the account whose session was used (Bedrock uses no
+    /// account), or the handoff of a Bedrock instance that does not run as its own process.
     async fn prepare_launch_with_account(
         &self,
         instance_id: &str,
@@ -382,7 +384,7 @@ impl Core {
             return self.prepare_bedrock_launch(instance).await;
         }
         let settings = self.settings().await;
-        // Cuenta y sesión primero: sin ellas no se descarga nada.
+        // Account and session first: without them nothing is downloaded.
         let account = self.resolve(opts.account.as_deref()).await?;
         let (session, yggdrasil_base) = self.session_with_account(&account).await?;
         let version_id = self.prepare_instance_loader(&mut instance).await?;
@@ -449,8 +451,8 @@ impl Core {
         ))
     }
 
-    /// Bedrock: el motor da un proceso propio (se lanza como Java, sin cuenta ni secreto)
-    /// o una entrega.
+    /// Bedrock: the engine gives its own process (launched like Java, without account or
+    /// secret) or a handoff.
     async fn prepare_bedrock_launch(&self, instance: Instance) -> Result<Prepared> {
         match self.bedrock_launch(&instance).await? {
             crate::bedrock::Launch::Process {
@@ -476,8 +478,8 @@ impl Core {
         }
     }
 
-    /// Abre una entrega de Bedrock. Para quien escucha es una partida que empieza y termina
-    /// enseguida (código 0, 0 s): Shard no puede seguirla.
+    /// Opens a Bedrock handoff. For whoever listens it is a game that starts and ends right away
+    /// (code 0, 0 s): Shard cannot follow it.
     async fn launch_handoff(
         &self,
         instance: Instance,
@@ -509,7 +511,7 @@ impl Core {
         Ok(info)
     }
 
-    /// Horizon: `horizon-client` con la sesión por stdin (Launch API).
+    /// Horizon: `horizon-client` with the session through stdin (Launch API).
     async fn prepare_horizon_launch(
         &self,
         instance: Instance,
@@ -518,7 +520,7 @@ impl Core {
         use crate::horizon::api;
         let account = self.resolve(opts.account.as_deref()).await?;
         let (session, _) = self.session_with_account(&account).await?;
-        // Antes de preparar: sin cuenta Microsoft no se sigue.
+        // Before preparing: without a Microsoft account it does not continue.
         let session_json = api::session_json(&session)?;
         let build = self
             .horizon_ready_build(&instance, opts.account.as_deref())
@@ -552,9 +554,9 @@ impl Core {
         ))
     }
 
-    /// Java para una versión mayor: la encuentra o, con red, la instala.
+    /// Java for a major version: finds it or, with network, installs it.
     ///
-    /// `owner` es la instancia que la pide, para el progreso de la descarga.
+    /// `owner` is the instance that asks for it, for the download progress.
     pub(crate) async fn java_for(&self, major: u32, owner: Option<&str>) -> Result<PathBuf> {
         if let Some(found) = self.find_java(major).await? {
             return Ok(found.path);
@@ -569,15 +571,15 @@ impl Core {
         self.inner.games.lock().await.values().cloned().collect()
     }
 
-    /// Lanza la instancia. Devuelve al arrancar el proceso; el fin de la
-    /// partida llega como `Event::GameExited`.
+    /// Launches the instance. Returns when the process starts; the end of the game arrives as
+    /// `Event::GameExited`.
     pub async fn launch(&self, instance_id: &str, opts: LaunchOptions) -> Result<GameInfo> {
-        // Si la instancia ya tiene una partida viva (p. ej. el juego de prueba de una
-        // bisección cuyo dueño murió), restaurar mods y `options.txt` bajo ese juego
-        // vivo es peor que negarse: se comprueba antes de tocar nada.
+        // If the instance already has a live game (e.g. the test game of a bisection whose owner
+        // died), restoring mods and `options.txt` under that live game is worse than refusing: it
+        // is checked before touching anything.
         self.check_instance_free(instance_id).await?;
-        // Una bisección interrumpida deja mods desactivados: jugar así un mundo
-        // le quita sus bloques. Primero se deshace.
+        // An interrupted bisection leaves mods disabled: playing a world like that takes its blocks
+        // away. It is undone first.
         crate::doctor::bisect::warn_restored(
             instance_id,
             self.restore_pending_bisect(instance_id).await?,
@@ -585,10 +587,10 @@ impl Core {
         self.launch_now(instance_id, opts).await
     }
 
-    /// Ni otra partida si «varias partidas» está desactivado, ni dos sobre la misma
-    /// instancia: dos juegos sobre la misma carpeta `game/` se pisan `options.txt`,
-    /// `config/` y los registros, aunque se permitan varias partidas o la abriera
-    /// otro proceso (`--detach`, otra CLI, una sesión anterior de la app).
+    /// Neither another game if "varias partidas" (multiple games) is disabled, nor two on the
+    /// same instance: two games on the same `game/` folder overwrite each other's `options.txt`,
+    /// `config/` and logs, even if multiple games are allowed or another process opened it
+    /// (`--detach`, another CLI, a previous session of the app).
     async fn check_instance_free(&self, instance_id: &str) -> Result<()> {
         let allow_multiple = self.settings().await.allow_multiple_games;
         if !allow_multiple && !self.inner.games.lock().await.is_empty() {
@@ -600,7 +602,7 @@ impl Core {
         Ok(())
     }
 
-    /// `launch` sin tocar la instantánea de la bisección (la usa la propia bisección).
+    /// `launch` without touching the bisection snapshot (the bisection itself uses it).
     pub(crate) async fn launch_now(
         &self,
         instance_id: &str,
@@ -612,22 +614,19 @@ impl Core {
                 Prepared::Command(instance, cmd, account) => (instance, cmd, account),
                 Prepared::Handoff(instance, h) => return self.launch_handoff(instance, h).await,
             };
-        // Preparar puede tardar minutos (sesión, descargas, Java): otro proceso o este
-        // mismo pudo abrir la instancia mientras tanto. Se vuelve a mirar justo antes
-        // de abrir el juego, así la ventana pasa de minutos a milisegundos. Entre esta
-        // comprobación y el `.last_launch.json` de más abajo queda una ventana entre
-        // procesos (dos lanzamientos que lleguen aquí a la vez); cerrarla del todo
-        // pide un candado de archivo por instancia.
+        // Preparing can take minutes (session, downloads, Java): another process or this same one
+        // could have opened the instance in the meantime. It is checked again right before opening
+        // the game, so the window goes from minutes to milliseconds. Between this check and the
+        // `.last_launch.json` below there remains a window between processes (two launches that
+        // arrive here at the same time); closing it completely needs a file lock per instance.
         if self.is_instance_running(instance_id).await {
             return Err(Error::InstanceRunning(instance_id.to_owned()));
         }
-        // Un registro `running` de un proceso ya muerto, cuyo vigilante aún vacía
-        // los logs, no se pisa sin sumarlo: el vigilante lo vería reemplazado y no
-        // sumaría nada. Solo esta instancia: las demás las cierran el arranque de
-        // la app y `instance list`, y el sondeo de la UI las que llegó a ver vivas,
-        // sin hacer esperar a este lanzamiento.
-        // Va antes de abrir el juego: su `latest.log` nuevo falsearía el final
-        // estimado.
+        // A `running` record of an already dead process, whose watcher is still draining the logs,
+        // is not overwritten without counting it: the watcher would see it replaced and would add
+        // nothing. Only this instance: the others are closed by the app startup and `instance
+        // list`, and the UI poll closes those it got to see alive, without making this launch wait.
+        // It goes before opening the game: its new `latest.log` would falsify the estimated end.
         if let Err(e) = self
             .reconcile_instances(std::slice::from_ref(&instance.id))
             .await
@@ -652,7 +651,7 @@ impl Core {
                 Stdio::null()
             });
         if opts.detached {
-            // El relé reabre `latest.log` en modo añadir.
+            // The relay reopens `latest.log` in append mode.
             drop(log_file.take());
             let (out, err) = match spawn_log_relay(&logs_dir.join("latest.log"), &cmd.secret) {
                 Ok(writer) => {
@@ -670,10 +669,10 @@ impl Core {
         }
         detach(&mut command);
         let mut child = command.spawn().map_err(|e| Error::io(&cmd.program, e))?;
-        // Suelta las copias del extremo de escritura: el relé termina con el juego.
+        // Drops the copies of the write end: the relay finishes with the game.
         drop(command);
         if let (Some(text), Some(mut stdin)) = (&cmd.stdin, child.stdin.take()) {
-            // Escribir y cerrar: el juego lee la sesión hasta el fin de la entrada.
+            // Write and close: the game reads the session until the end of the input.
             if let Err(e) = stdin.write_all(text.as_bytes()).await {
                 tracing::warn!(error = %e, "could not hand the session to the game");
             }
@@ -751,10 +750,10 @@ impl Core {
             let code = status.as_ref().and_then(|s| s.code());
             let signal = status.as_ref().and_then(exit_signal);
             let asked_here = core.inner.stopped.lock().unwrap().remove(&game_id);
-            // También la cierra Shard desde otro proceso (`stop_instance`).
+            // Shard also closes it from another process (`stop_instance`).
             let asked = asked_here || core.stop_requested(&instance_id, pid, started_at).await;
             let seconds = started.elapsed().as_secs();
-            // Primero se cierra el registro: así otro proceso no la cuenta también.
+            // The record is closed first: this way another process does not count it as well.
             core.end_watched_session(&instance_id, pid, started_at, seconds)
                 .await;
             core.inner.games.lock().await.remove(&game_id);
@@ -776,8 +775,8 @@ impl Core {
                 seconds_played: seconds,
             });
         });
-        // Con el juego ya abierto: escribir `accounts.json` (fsync) y avisar a la UI
-        // antes habría retrasado el arranque. Si falla, la partida sigue.
+        // With the game already open: writing `accounts.json` (fsync) and notifying the UI before
+        // would have delayed the start. If it fails, the game continues.
         if let Some(account_id) = account_id
             && let Err(e) = self.mark_account_used(&account_id).await
         {
@@ -787,8 +786,8 @@ impl Core {
     }
 }
 
-/// El link de e4mc de una partida, según las líneas que van pasando
-/// (`crate::lan::parse_log_line`). Da el evento que toca cuando cambia.
+/// The e4mc link of a game, according to the lines that go by (`crate::lan::parse_log_line`).
+/// It gives the appropriate event when it changes.
 #[derive(Default)]
 struct LanWatch {
     domain: Option<String>,
@@ -812,7 +811,7 @@ impl LanWatch {
         }
     }
 
-    /// Fin de la publicación (o del juego): el evento solo si había link.
+    /// End of publishing (or of the game): the event only if there was a link.
     fn end(&mut self, game_id: u64, instance_id: &str) -> Option<Event> {
         self.domain.take().map(|_| Event::LanLinkEnded {
             game_id,
@@ -821,9 +820,9 @@ impl LanWatch {
     }
 }
 
-/// Si el cierre del juego es un fallo: `Some(señal)` (la señal que lo mató, si
-/// la hubo y no la pidió Shard) cuando hay crash report, un código distinto de
-/// 0 o una señal que no pidió Shard; `None`, un cierre normal.
+/// Whether the game's exit is a failure: `Some(señal)` (the signal that killed it, if there
+/// was one and Shard did not ask for it) when there is a crash report, a non-zero code or a
+/// signal that Shard did not ask for; `None`, a normal exit.
 fn crash_of(
     has_report: bool,
     code: Option<i32>,
@@ -834,7 +833,8 @@ fn crash_of(
     (has_report || code.is_some_and(|c| c != 0) || signal.is_some()).then_some(signal)
 }
 
-/// La señal de Unix que mató al proceso (`None` si salió solo, y siempre en Windows).
+/// The Unix signal that killed the process (`None` if it exited by itself, and always on
+/// Windows).
 fn exit_signal(status: &std::process::ExitStatus) -> Option<i32> {
     #[cfg(unix)]
     {
@@ -848,7 +848,7 @@ fn exit_signal(status: &std::process::ExitStatus) -> Option<i32> {
     }
 }
 
-/// Nombre de una señal de Unix (`11` → `SIGSEGV`); `None` si no es una común.
+/// Name of a Unix signal (`11` → `SIGSEGV`); `None` if it is not a common one.
 pub fn signal_name(signal: i32) -> Option<&'static str> {
     #[cfg(unix)]
     {
@@ -879,9 +879,8 @@ pub fn signal_name(signal: i32) -> Option<&'static str> {
 }
 
 impl Core {
-    /// Cierra el juego `game_id` (y su grupo de procesos) y lo anota como pedido
-    /// por Shard: que muera por la señal no se avisa como fallo. `false` si esa
-    /// partida no está en marcha.
+    /// Closes the game `game_id` (and its process group) and records it as requested by Shard:
+    /// dying from the signal is not reported as a failure. `false` if that game is not running.
     pub async fn stop_game(&self, game_id: u64) -> bool {
         let Some(pid) = self
             .inner
@@ -893,7 +892,7 @@ impl Core {
         else {
             return false;
         };
-        // Antes de la señal: el vigilante mira la marca al saber cómo murió.
+        // Before the signal: the watcher looks at the mark when it learns how it died.
         self.inner.stopped.lock().unwrap().insert(game_id);
         kill_group(pid);
         true
@@ -901,14 +900,14 @@ impl Core {
 }
 
 pub(crate) fn kill_group(pid: u32) {
-    // 0 y 1 no son un juego: `kill(0)` cerraría el grupo de este proceso.
+    // 0 and 1 are not a game: `kill(0)` would close this process's group.
     if pid <= 1 {
         return;
     }
     #[cfg(unix)]
     unsafe {
-        // El juego se lanza en su propio grupo: se cierra entero. Si no es jefe de
-        // un grupo (lo abrió otro programa), al menos el proceso.
+        // The game is launched in its own group: it is closed whole. If it is not a group leader
+        // (another program opened it), at least the process.
         if libc::kill(-(pid as i32), libc::SIGKILL) != 0 {
             libc::kill(pid as i32, libc::SIGKILL);
         }
@@ -921,9 +920,9 @@ pub(crate) fn kill_group(pid: u32) {
     }
 }
 
-/// Tope de bytes de una línea de la salida del juego. Más largo (una barra de
-/// progreso con `\r`, un mod que no escribe `\n`) se corta en trozos, sin perder
-/// bytes, para que la memoria del launcher y del relé no crezca sin límite.
+/// Byte limit of a line of the game output. Longer (a progress bar with `\r`, a mod that does
+/// not write `\n`) is cut into pieces, without losing bytes, so that the memory of the
+/// launcher and of the relay does not grow without limit.
 const MAX_LINE: usize = 64 * 1024;
 
 pub(crate) fn spawn_reader<R>(
@@ -935,7 +934,7 @@ pub(crate) fn spawn_reader<R>(
 {
     tokio::spawn(async move {
         let mut reader = BufReader::new(reader);
-        // Cola de un carácter UTF-8 cortado por el tope, para la línea siguiente.
+        // Tail of a UTF-8 character cut by the limit, for the next line.
         let mut line = Vec::new();
         loop {
             let fin = match read_line_capped(&mut reader, &mut line, MAX_LINE).await {
@@ -954,11 +953,11 @@ pub(crate) fn spawn_reader<R>(
                 && let Err(e) = std::str::from_utf8(&line)
                 && e.error_len().is_none()
             {
-                // Corte a mitad de un carácter: se pasa a la línea siguiente.
-                // Al final de la entrada no hay línea siguiente: queda no UTF-8.
+                // Cut in the middle of a character: it moves on to the next line. At the end of the
+                // input there is no next line: it stays non-UTF-8.
                 tail = line.split_off(e.valid_up_to());
             }
-            // Bytes no UTF-8: se ignora la línea.
+            // Non-UTF-8 bytes: the line is ignored.
             if let Ok(text) = String::from_utf8(std::mem::take(&mut line))
                 && tx.send((stream, text)).await.is_err()
             {
@@ -972,19 +971,18 @@ pub(crate) fn spawn_reader<R>(
     });
 }
 
-/// Qué dejó `read_line_capped` en el búfer.
+/// What `read_line_capped` left in the buffer.
 #[derive(Debug, PartialEq)]
 enum Lectura {
-    /// Nada: la entrada ya había terminado.
+    /// Nothing: the input had already ended.
     Nada,
-    /// Una línea (con `\n`) o un trozo de `cap` bytes; puede haber más detrás.
+    /// A line (with `\n`) or a piece of `cap` bytes; there may be more after it.
     Linea,
-    /// Lo último de la entrada, sin `\n` final.
+    /// The last of the input, without a trailing `\n`.
     Ultima,
 }
 
-/// Añade a `buf` hasta el próximo `\n` (incluido) o hasta que `buf` tenga `cap`
-/// bytes.
+/// Appends to `buf` up to the next `\n` (included) or until `buf` has `cap` bytes.
 async fn read_line_capped<R>(
     reader: &mut BufReader<R>,
     buf: &mut Vec<u8>,
@@ -1003,7 +1001,7 @@ where
             });
         }
         if buf.len() >= cap {
-            // Una línea de justo `cap` bytes no deja una línea vacía detrás.
+            // A line of exactly `cap` bytes does not leave an empty line behind it.
             if avail[0] == b'\n' {
                 buf.push(b'\n');
                 reader.consume(1);
@@ -1021,14 +1019,13 @@ where
     }
 }
 
-/// Arranca el relé de log (desacoplado) y devuelve el extremo de escritura de
-/// su entrada.
+/// Starts the log relay (detached) and returns the write end of its input.
 ///
-/// Dentro del AppImage `current_exe` está en el montaje `/tmp/.mount_*`, y aun así
-/// sirve: el runtime (type2) solo desmonta cuando se cierran todos los extremos de
-/// lectura de su pipe de keepalive, que la CLI recibe como fd 3 sin `O_CLOEXEC`.
-/// `Command` no cierra fds heredados, así que el relé (y el juego) lo heredan y el
-/// montaje sigue vivo hasta que sale el último de ellos, no al salir la CLI.
+/// Inside the AppImage `current_exe` is in the mount `/tmp/.mount_*`, and it still works: the
+/// runtime (type2) only unmounts when all the read ends of its keepalive pipe are closed,
+/// which the CLI receives as fd 3 without `O_CLOEXEC`. `Command` does not close inherited
+/// fds, so the relay (and the game) inherit it and the mount stays alive until the last of
+/// them exits, not when the CLI exits.
 fn spawn_log_relay(log: &Path, secret: &str) -> std::io::Result<std::io::PipeWriter> {
     let (reader, writer) = std::io::pipe()?;
     let mut relay = Command::new(std::env::current_exe()?);
@@ -1044,8 +1041,8 @@ fn spawn_log_relay(log: &Path, secret: &str) -> std::io::Result<std::io::PipeWri
     Ok(writer)
 }
 
-/// Relé de las partidas desacopladas: copia stdin al final de `log` línea a
-/// línea, con el token sustituido por `***`, hasta que el juego cierra su salida.
+/// Relay for detached games: copies stdin to the end of `log` line by line, with the token
+/// replaced by `***`, until the game closes its output.
 pub fn run_log_relay(log: &Path) -> std::io::Result<()> {
     let secret = std::env::var(LOG_RELAY_SECRET_ENV).unwrap_or_default();
     let file = std::fs::OpenOptions::new()
@@ -1066,8 +1063,8 @@ fn relay_masked(
 ) -> std::io::Result<()> {
     use std::io::Read;
     let secret = secret.as_bytes();
-    // Lo pendiente: una línea a medias y, tras un corte por el tope, la cola
-    // que podría ser el principio del token.
+    // What is pending: a half line and, after a cut by the limit, the tail that could be the
+    // start of the token.
     let mut line = Vec::new();
     loop {
         let room = MAX_LINE.saturating_sub(line.len()).max(1) as u64;
@@ -1080,7 +1077,7 @@ fn relay_masked(
             out.write_all(&mask_bytes(&line, secret))?;
             line.clear();
         } else if line.len() >= MAX_LINE {
-            // Corte por el tope: lo que podría ser un token a medias espera.
+            // Cut by the limit: what could be a partial token waits.
             let keep = secret.len().saturating_sub(1).min(MAX_LINE / 2);
             let (head, used) = mask_prefix(&line, secret, keep);
             out.write_all(&head)?;
@@ -1090,9 +1087,9 @@ fn relay_masked(
     out.flush()
 }
 
-/// Enmascara el principio de `line` dejando sin tocar un final de a lo sumo
-/// `keep` bytes que aún podrían ser el comienzo de un token. Devuelve lo
-/// enmascarado y cuántos bytes de `line` se han consumido.
+/// Masks the start of `line`, leaving untouched an ending of at most `keep` bytes that could
+/// still be the beginning of a token. Returns what was masked and how many bytes of `line`
+/// were consumed.
 fn mask_prefix(line: &[u8], secret: &[u8], keep: usize) -> (Vec<u8>, usize) {
     if secret.len() <= 1 {
         return (line.to_vec(), line.len());
@@ -1113,12 +1110,12 @@ fn mask_prefix(line: &[u8], secret: &[u8], keep: usize) -> (Vec<u8>, usize) {
     (out, i)
 }
 
-/// Como `mask`, sobre bytes (la salida del juego puede no ser UTF-8).
+/// Like `mask`, over bytes (the game output may not be UTF-8).
 fn mask_bytes(line: &[u8], secret: &[u8]) -> Vec<u8> {
     mask_prefix(line, secret, 0).0
 }
 
-/// El juego no muere si se cierra el launcher o se pulsa Ctrl+C en la CLI.
+/// The game does not die if the launcher is closed or Ctrl+C is pressed in the CLI.
 pub(crate) fn detach(command: &mut Command) {
     #[cfg(unix)]
     {
@@ -1132,7 +1129,8 @@ pub(crate) fn detach(command: &mut Command) {
     }
 }
 
-/// `(segundo, sufijo)` de un `launch-<dígitos>[-<dígitos>].log`; `None` si el nombre no encaja.
+/// `(segundo, sufijo)` of a `launch-<dígitos>[-<dígitos>].log`; `None` if the name does not
+/// fit.
 fn launch_log_key(name: &str) -> Option<(u64, u64)> {
     let rest = name.strip_prefix("launch-")?.strip_suffix(".log")?;
     let (secs, n) = match rest.split_once('-') {
@@ -1147,7 +1145,7 @@ fn launch_log_key(name: &str) -> Option<(u64, u64)> {
     Some((num(secs)?, num(n)?))
 }
 
-/// Rota `logs/latest.log` y abre uno nuevo; conserva los últimos `KEPT_LOGS`.
+/// Rotates `logs/latest.log` and opens a new one; keeps the last `KEPT_LOGS`.
 async fn open_new_log(dir: &Path) -> Result<Option<tokio::fs::File>> {
     tokio::fs::create_dir_all(dir)
         .await
@@ -1155,7 +1153,7 @@ async fn open_new_log(dir: &Path) -> Result<Option<tokio::fs::File>> {
     let latest = dir.join("latest.log");
     if latest.exists() {
         let stamp = crate::fsutil::now_secs();
-        // Dos lanzamientos en el mismo segundo no deben pisar el log anterior: `rename` sobrescribe.
+        // Two launches in the same second must not overwrite the previous log: `rename` overwrites.
         let mut target = dir.join(format!("launch-{stamp}.log"));
         let mut n = 1;
         while target.exists() {
@@ -1164,7 +1162,8 @@ async fn open_new_log(dir: &Path) -> Result<Option<tokio::fs::File>> {
         }
         let _ = tokio::fs::rename(&latest, target).await;
     }
-    // Solo `launch-<segundo>[-<n>].log`: lo ajeno (`launch-notas.txt`) ni cuenta ni se borra.
+    // Only `launch-<segundo>[-<n>].log`: what is foreign (`launch-notas.txt`) neither counts nor
+    // is deleted.
     let mut old: Vec<((u64, u64), PathBuf)> = std::fs::read_dir(dir)
         .map(|rd| {
             rd.filter_map(|e| e.ok().map(|e| e.path()))
@@ -1175,7 +1174,7 @@ async fn open_new_log(dir: &Path) -> Result<Option<tokio::fs::File>> {
                 .collect()
         })
         .unwrap_or_default();
-    // Por número (segundo y sufijo, ausente = 0): `-2` va antes que `-10`.
+    // By number (second and suffix, absent = 0): `-2` goes before `-10`.
     old.sort();
     while old.len() > KEPT_LOGS {
         let _ = tokio::fs::remove_file(old.remove(0).1).await;
@@ -1281,7 +1280,7 @@ mod tests {
         ));
         assert!(joined.contains("-cp /d/libraries/a.jar:/d/libraries/b.jar:/d/versions/x/x.jar"));
         assert!(!joined.contains("-XstartOnFirstThread"));
-        // Usuario después de los del JSON; clase de Fabric; resolución y quickPlay.
+        // User after those from the JSON; Fabric class; resolution and quickPlay.
         let main = args
             .iter()
             .position(|a| a == "net.fabricmc.loader.impl.launch.knot.KnotClient")
@@ -1409,13 +1408,14 @@ mod tests {
             ("vacia", String::new()),
         ]
         .into();
-        // Adyacentes y vacías.
+        // Adjacent and empty.
         assert_eq!(substitute("${a}${b}", &vars), "12");
         assert_eq!(substitute("x${vacia}y", &vars), "xy");
-        // Desconocidas (incluido el nombre vacío) se dejan tal cual y no cortan las siguientes.
+        // Unknown ones (including the empty name) are left as they are and do not cut the following
+        // ones.
         assert_eq!(substitute("${nada}-${a}", &vars), "${nada}-1");
         assert_eq!(substitute("${}${a}", &vars), "${}1");
-        // `${` sin cerrar: se copia el resto sin tocar.
+        // `${` unclosed: the rest is copied untouched.
         assert_eq!(substitute("pre ${a", &vars), "pre ${a");
         assert_eq!(substitute("${a} ${", &vars), "1 ${");
         // Un `$` o `{` sueltos no son variables.
@@ -1424,17 +1424,17 @@ mod tests {
 
     #[test]
     fn mask_bytes_casos_borde() {
-        // Secreto vacío o de 1 byte: no se enmascara (taparía casi todo el log).
+        // Empty or 1-byte secret: it is not masked (it would cover almost the whole log).
         assert_eq!(mask_bytes(b"abc", b""), b"abc");
         assert_eq!(mask_bytes(b"a0b0", b"0"), b"a0b0");
-        // Al final de la línea, con y sin salto.
+        // At the end of the line, with and without a line break.
         assert_eq!(mask_bytes(b"clave tok\n", b"tok"), b"clave ***\n");
         assert_eq!(mask_bytes(b"x tok", b"tok"), b"x ***");
-        // Repetido y solapado: no se pierde ni se duplica texto.
+        // Repeated and overlapping: no text is lost or duplicated.
         assert_eq!(mask_bytes(b"tok tok", b"tok"), b"*** ***");
         assert_eq!(mask_bytes(b"aaaa", b"aa"), b"******");
         assert_eq!(mask_bytes(b"aaa", b"aa"), b"***a");
-        // Línea más corta que el secreto.
+        // Line shorter than the secret.
         assert_eq!(mask_bytes(b"to", b"tok"), b"to");
     }
 
@@ -1452,8 +1452,8 @@ mod tests {
     async fn open_new_log_no_pierde_logs_en_el_mismo_segundo() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
-        // Tres lanzamientos seguidos: los dos primeros `latest.log` deben quedar archivados aunque
-        // ambos renombres caigan en el mismo segundo.
+        // Three launches in a row: the first two `latest.log` must be archived even if both renames
+        // fall in the same second.
         for contenido in ["primero", "segundo", ""] {
             let file = open_new_log(dir).await.unwrap();
             assert!(file.is_some());
@@ -1479,7 +1479,7 @@ mod tests {
         open_new_log(dir).await.unwrap();
         let quedan = launch_logs(dir);
         assert_eq!(quedan.len(), KEPT_LOGS);
-        // Se borran los más viejos y se conserva el recién archivado.
+        // The oldest are deleted and the newly archived one is kept.
         assert!(!quedan.contains(&"launch-1000000000.log".to_owned()));
         assert!(!quedan.contains(&"launch-1000000002.log".to_owned()));
         assert!(quedan.contains(&"launch-1000000011.log".to_owned()));
@@ -1496,8 +1496,9 @@ mod tests {
     async fn open_new_log_ordena_los_sufijos_por_numero() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
-        // Doce archivados del mismo segundo (`S`, `S-1` … `S-11`) y el `latest.log` que se archiva
-        // ahora: sobran tres, y son los de número más bajo (no `-10` y `-11`, que son más nuevos).
+        // Twelve archived from the same second (`S`, `S-1` … `S-11`) and the `latest.log` that is
+        // archived now: three are in excess, and they are those with the lowest number (not `-10`
+        // and `-11`, which are newer).
         std::fs::write(dir.join("launch-1000000000.log"), "").unwrap();
         for n in 1..=11 {
             std::fs::write(dir.join(format!("launch-1000000000-{n}.log")), "").unwrap();
@@ -1527,7 +1528,8 @@ mod tests {
         for i in 0..KEPT_LOGS - 1 {
             std::fs::write(dir.join(format!("launch-10000000{i:02}.log")), "").unwrap();
         }
-        // Con el archivado hay justo `KEPT_LOGS`: los ajenos no deben empujar el borrado de un log real.
+        // With the archiving there are exactly `KEPT_LOGS`: foreign ones must not push the deletion
+        // of a real log.
         for ajeno in ["launch-notas.txt", "launch-x.log"] {
             std::fs::write(dir.join(ajeno), "ajeno").unwrap();
         }
@@ -1549,7 +1551,7 @@ mod tests {
     async fn open_new_log_rota_primero_el_sin_sufijo() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
-        // `launch-S.log` es anterior a `launch-S-1.log` (mismo segundo, archivado después).
+        // `launch-S.log` is earlier than `launch-S-1.log` (same second, archived later).
         std::fs::write(dir.join("launch-1000000000.log"), "").unwrap();
         std::fs::write(dir.join("launch-1000000000-1.log"), "").unwrap();
         for i in 1..KEPT_LOGS - 1 {
@@ -1571,7 +1573,7 @@ mod props {
     use super::*;
     use crate::proptest_util::{config, weird_string};
 
-    /// Nombres que empiezan por `launch-` pero no son un log de lanzamiento.
+    /// Names that start with `launch-` but are not a launch log.
     const AJENOS: [&str; 7] = [
         "launch-notas.txt",
         "launch-x.log",
@@ -1582,7 +1584,7 @@ mod props {
         "launch-1000000000.log.bak",
     ];
 
-    /// Entrega los bytes en trozos de los tamaños dados (rotando), como un pipe.
+    /// Delivers the bytes in pieces of the given sizes (rotating), like a pipe.
     struct Chunked<'a> {
         data: &'a [u8],
         pos: usize,
@@ -1601,9 +1603,9 @@ mod props {
         }
     }
 
-    /// Trozo de la salida del juego: el token entero, un prefijo o un sufijo
-    /// propios suyos, caracteres sacados de él (formen o no el token) o bytes
-    /// cualquiera. Los índices se resuelven contra el token en `armar`.
+    /// Piece of the game output: the whole token, a prefix or a suffix of its own, characters
+    /// taken from it (whether or not they form the token) or any bytes. The indexes are resolved
+    /// against the token in `armar`.
     #[derive(Debug, Clone)]
     enum Pieza {
         Token,
@@ -1629,9 +1631,9 @@ mod props {
         }
     }
 
-    /// Tokens: hexadecimales cortos (con repeticiones fáciles de pegar entre
-    /// sí), de alfabeto JWT (base64url y `.`) y a veces tan largos como un
-    /// JWT de verdad, que ninguna ventana ni arrastre de tamaño fijo cubre.
+    /// Tokens: short hexadecimals (with repetitions that are easy to paste together), of the JWT
+    /// alphabet (base64url and `.`) and sometimes as long as a real JWT, which no fixed-size
+    /// window or carry-over covers.
     fn token() -> impl Strategy<Value = String> {
         prop_oneof![
             3 => "[0-9a-f]{6,40}",
@@ -1661,8 +1663,8 @@ mod props {
         out
     }
 
-    /// Oráculo: cada aparición del token, de izquierda a derecha y sin solapes,
-    /// por `***`. Como el token no tiene `\n`, da lo mismo hacerlo por líneas.
+    /// Oracle: each occurrence of the token, from left to right and without overlaps, becomes
+    /// `***`. Since the token has no `\n`, it makes no difference to do it by lines.
     fn reemplazar(input: &[u8], secret: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         let mut rest = input;
@@ -1686,7 +1688,7 @@ mod props {
         names
     }
 
-    /// `AsyncRead` que entrega los bytes en trozos de los tamaños dados (rotando).
+    /// `AsyncRead` that delivers the bytes in pieces of the given sizes (rotating).
     struct ChunkedAsync {
         data: Vec<u8>,
         pos: usize,
@@ -1709,9 +1711,8 @@ mod props {
         }
     }
 
-    /// Salida sin saltos de línea (o con pocos): trozos de caracteres de 1, 2 y 4
-    /// bytes repetidos hasta unos 400 KiB, para que el tope caiga en cualquier
-    /// parte, también dentro de un carácter.
+    /// Output without line breaks (or with few): pieces of characters of 1, 2 and 4 bytes
+    /// repeated up to about 400 KiB, so that the limit falls anywhere, also inside a character.
     fn texto_largo() -> impl Strategy<Value = String> {
         let pieza = (
             prop::sample::select(&['a', 'é', '€', '😀', '\n'][..]),
@@ -1727,7 +1728,7 @@ mod props {
         prop::collection::vec(pieza, 1..8).prop_map(|v| v.concat())
     }
 
-    /// Lo que emite `spawn_reader` con esa entrada, en orden.
+    /// What `spawn_reader` emits with that input, in order.
     fn lineas_del_juego(data: Vec<u8>, sizes: Vec<usize>) -> Vec<String> {
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
@@ -1747,15 +1748,15 @@ mod props {
             let mut lines = Vec::new();
             while let Some((_, line)) = rx.recv().await {
                 lines.push(line);
-                // Un lector que no termina llenaría esto sin parar.
+                // A reader that does not finish would fill this endlessly.
                 assert!(lines.len() < 10_000, "el lector no termina");
             }
             lines
         })
     }
 
-    /// Una entrada que acaba a mitad de un carácter UTF-8 (el juego muere en
-    /// plena escritura) termina el lector, sin líneas inventadas.
+    /// An input that ends in the middle of a UTF-8 character (the game dies mid-write) ends the
+    /// reader, without invented lines.
     #[test]
     fn el_lector_termina_si_la_entrada_acaba_en_medio_de_un_caracter() {
         for data in [&b"hola\xc3"[..], b"\xe2\x82", b"\xf0"] {
@@ -1764,12 +1765,12 @@ mod props {
                 "{data:?}"
             );
         }
-        // Las líneas completas de antes sí llegan.
+        // The complete lines from before do arrive.
         let lines = lineas_del_juego(b"uno\ndos\r\nhola\xc3".to_vec(), vec![2]);
         assert_eq!(lines, ["uno", "dos"]);
     }
 
-    /// Cada escritura que hace el relé.
+    /// Each write that the relay makes.
     #[derive(Default)]
     struct Escrituras(Vec<Vec<u8>>);
 
@@ -1786,9 +1787,9 @@ mod props {
     proptest! {
         #![proptest_config(config(24))]
 
-        /// Una línea sin `\n` (o con muy pocos) no llega entera a la consola: cada
-        /// línea tiene como mucho `MAX_LINE` bytes, no se pierde ni se inventa
-        /// nada (salvo los `\n`) y ningún carácter queda partido.
+        /// A line without `\n` (or with very few) does not reach the console whole: each line has
+        /// at most `MAX_LINE` bytes, nothing is lost or invented (except the `\n`) and no character
+        /// is split.
         #[test]
         fn el_lector_acota_las_lineas(
             text in texto_largo(),
@@ -1799,8 +1800,8 @@ mod props {
             prop_assert_eq!(lines.concat(), text.replace('\n', ""));
         }
 
-        /// El relé escribe como mucho `MAX_LINE` bytes de golpe, aunque el token
-        /// caiga justo en el borde de un corte, y solo cambia el token por `***`.
+        /// The relay writes at most `MAX_LINE` bytes at once, even if the token falls exactly on
+        /// the edge of a cut, and only changes the token to `***`.
         #[test]
         fn el_rele_acota_las_lineas_y_enmascara_en_el_corte(
             secret in "[A-Za-z0-9._-]{6,40}",
@@ -1827,8 +1828,8 @@ mod props {
     proptest! {
         #![proptest_config(config(256))]
 
-        /// Sin variables conocidas el argumento queda igual; una conocida se
-        /// sustituye y lo de alrededor no cambia.
+        /// Without known variables the argument stays the same; a known one is substituted and what
+        /// is around it does not change.
         #[test]
         fn sustituciones(
             arg in "([a-z${}_]|\\PC){0,40}",
@@ -1843,7 +1844,7 @@ mod props {
             prop_assert_eq!(out, format!("{pre}{value}{post}"));
         }
 
-        /// El secreto (un token: sin `*`) nunca queda en lo que se escribe.
+        /// The secret (a token: no `*`) never remains in what is written.
         #[test]
         fn el_secreto_no_se_escapa(
             line in prop::collection::vec(prop::sample::select(&[b'a', b'b', b'c', b'*', 0xff][..]), 0..40),
@@ -1855,12 +1856,11 @@ mod props {
             prop_assert!(!mask(&text, &secret).contains(&secret));
         }
 
-        /// El relé de las partidas desacopladas escribe la salida del juego con el
-        /// token cambiado por `***` y nada más, sea cual sea el troceo de las
-        /// lecturas, haya bytes que no son UTF-8 o falte el salto final. El
-        /// resultado se compara con un reemplazo de izquierda a derecha, sin
-        /// solapes, sobre toda la entrada; entre medias hay prefijos y sufijos
-        /// del token y ruido con sus mismos caracteres (`aaab123` con `aab123`).
+        /// The relay of detached games writes the game output with the token replaced by `***` and
+        /// nothing else, whatever the chunking of the reads, whether there are non-UTF-8 bytes or
+        /// the final line break is missing. The result is compared with a left-to-right
+        /// replacement, without overlaps, over the whole input; in between there are prefixes and
+        /// suffixes of the token and noise with the same characters (`aaab123` with `aab123`).
         #[test]
         fn el_rele_solo_cambia_el_token(
             secret in token(),
@@ -1876,12 +1876,11 @@ mod props {
             prop_assert_eq!(out, reemplazar(&input, secret.as_bytes()));
         }
 
-        /// `launch-<stamp>[-<n>].log` que ya existían (también los del mismo
-        /// segundo, `now`) más varios lanzamientos seguidos: ningún log anterior
-        /// se pierde mientras no se rote (menos de `KEPT_LOGS`).
-        /// Los nombres usan el reloj real (`now_secs`): si el segundo cambia a
-        /// mitad del caso la propiedad se sigue cumpliendo, pero ese caso no
-        /// ejercita las colisiones creadas de antemano.
+        /// `launch-<stamp>[-<n>].log` that already existed (also those of the same second, `now`)
+        /// plus several launches in a row: no earlier log is lost as long as it is not rotated
+        /// (fewer than `KEPT_LOGS`). The names use the real clock (`now_secs`): if the second
+        /// changes in the middle of the case the property still holds, but that case does not
+        /// exercise the collisions created beforehand.
         #[test]
         fn los_lanzamientos_seguidos_no_pierden_logs(
             had_latest in any::<bool>(),
@@ -1904,7 +1903,7 @@ mod props {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             for i in 0..launches {
                 prop_assert!(rt.block_on(open_new_log(dir)).unwrap().is_some());
-                // El nuevo `latest.log` empieza vacío.
+                // The new `latest.log` starts empty.
                 prop_assert_eq!(std::fs::read(dir.join("latest.log")).unwrap(), b"");
                 std::fs::write(dir.join("latest.log"), format!("lanzamiento-{i}")).unwrap();
                 if i + 1 < launches {
@@ -1920,15 +1919,14 @@ mod props {
             prop_assert_eq!(archived, expected);
         }
 
-        /// Con más de `KEPT_LOGS` archivados se borran los más antiguos según el
-        /// orden real (segundo, y dentro del segundo el sin sufijo primero y
-        /// luego `-1`, `-2`… como números); el recién archivado y lo que no
-        /// encaja con `launch-<segundo>[-<n>].log` (aunque empiece por
-        /// `launch-`) ni cuenta ni se borra.
+        /// With more than `KEPT_LOGS` archived, the oldest are deleted according to the real order
+        /// (second, and within the second the one without suffix first and then `-1`, `-2`… as
+        /// numbers); the newly archived one and what does not fit `launch-<segundo>[-<n>].log`
+        /// (even if it starts with `launch-`) neither counts nor is deleted.
         #[test]
         fn la_rotacion_borra_los_mas_antiguos(
-            // (segundo, sufijo): 0 = sin sufijo. Pocos segundos y sufijos hasta 40
-            // para que haya más de 10 archivos en el mismo segundo.
+            // (second, suffix): 0 = no suffix. Few seconds and suffixes up to 40 so that there are
+            // more than 10 files in the same second.
             old in prop::collection::btree_set((0u32..4, 0u32..40), 0..45),
             ajenos in prop::collection::btree_set(0usize..AJENOS.len(), 0..AJENOS.len()),
         ) {
@@ -1949,7 +1947,7 @@ mod props {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             rt.block_on(open_new_log(dir)).unwrap();
 
-            // El archivado es de ahora: más nuevo que cualquiera de `old`.
+            // The archive is from now: newer than any of `old`.
             let keep = (KEPT_LOGS - 1).min(old.len());
             let mut expected: Vec<String> = old.iter().rev().take(keep).map(|k| name(*k)).collect();
             let archived: Vec<String> = launch_logs(dir)
@@ -1975,9 +1973,9 @@ mod props {
     proptest! {
         #![proptest_config(config(256))]
 
-        /// Un cierre es un fallo si hay crash report, un código ≠ 0 o una señal
-        /// que no pidió Shard; la señal que se avisa es la que mató al juego,
-        /// y ninguna si la pidió Shard.
+        /// An exit is a failure if there is a crash report, a code ≠ 0 or a signal that Shard did
+        /// not ask for; the signal that is reported is the one that killed the game, and none if
+        /// Shard asked for it.
         #[test]
         fn el_cierre_por_senal_es_un_fallo_salvo_si_lo_pidio_shard(
             has_report in any::<bool>(),

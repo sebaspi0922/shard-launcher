@@ -43,7 +43,7 @@ FECHA_ZIP = (2026, 12, 13, 0, 0, 0)  # `ZipInfo.date_time` de los jars y zips (p
 
 def escribir_json(ruta: Path, valor) -> None:
     ruta.parent.mkdir(parents=True, exist_ok=True)
-    # En binario: `write_text` en Windows cambiaría `\n` por `\r\n`.
+    # In binary: `write_text` on Windows would change `\n` to `\r\n`.
     ruta.write_bytes((json.dumps(valor, ensure_ascii=False, indent=1) + "\n").encode("utf-8"))
 
 
@@ -181,7 +181,8 @@ def cmd_pesada(a) -> None:
     ahora = a.ahora
     escribir_json(dir_inst / "instance.json", instancia(ident, "Instancia pesada", cargador="fabric", version_cargador="0.16.10", ahora=ahora - 60))
 
-    # Mods: 1–5 MB cada uno (en la versión ligera, 100–300 KB); los primeros n_rastreados en content.json.
+    # Mods: 1-5 MB each (in the light version, 100-300 KB); the first n_rastreados in
+    # content.json.
     (juego / "mods").mkdir(parents=True)
     rastreados = []
     for n in range(n_jars):
@@ -196,7 +197,7 @@ def cmd_pesada(a) -> None:
                 "category": None})
     escribir_json(dir_inst / "content.json", {"schema": 1, "files": rastreados})
 
-    # Mundos: el 5.º con n_archivos archivos de región.
+    # Worlds: the 5th one with n_archivos region files.
     for n in range(n_mundos):
         mundo = juego / "saves" / f"Mundo {n + 1:02}"
         mundo.mkdir(parents=True)
@@ -216,7 +217,7 @@ def cmd_pesada(a) -> None:
         nombre = time.strftime("%Y-%m-%d_%H.%M.%S", t) + f"_{n}.png"
         (juego / "screenshots" / nombre).write_bytes(captura(rng))
 
-    # Copias (zips en disco; la lista las toma de ahí aunque no estén en backups.json).
+    # Copies (zips on disk; the list takes them from there even if they are not in backups.json).
     copias = dir_inst.parent.parent / "backups" / ident
     copias.mkdir(parents=True)
     for n in range(n_copias):
@@ -235,7 +236,7 @@ def cmd_pesada(a) -> None:
           f"{n_capturas} capturas, {n_copias} copias, {n_lineas} líneas de registro; {total / mb:.0f} MB")
 
 
-# --- caché de Modrinth e iconos --------------------------------------------------
+# --- Modrinth cache and icons ------------------------------------------------------
 
 def codificar(s: str) -> str:
     """Como `url::form_urlencoded`: se quedan `*-._` y las alfanuméricas; el espacio es `+`."""

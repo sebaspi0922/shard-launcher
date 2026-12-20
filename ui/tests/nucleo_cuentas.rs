@@ -1,10 +1,10 @@
-//! Cuentas contra el núcleo real (`lcore` en una carpeta temporal, sin red y
-//! con secretos en memoria): clics y teclado de verdad sobre la UI, el
-//! trabajo en tokio (`accounts_backend`) y los resultados de vuelta por
-//! `invoke_from_event_loop`. Comprueba lo que queda en `accounts.json`.
+//! Accounts against the real core (`lcore` in a temporary folder, no network and with
+//! secrets in memory): real clicks and keyboard on the UI, the work in tokio
+//! (`accounts_backend`) and the results coming back through `invoke_from_event_loop`. It
+//! checks what is left in `accounts.json`.
 //!
-//! Un solo `#[test]` (el backend de pruebas de Slint se inicia una vez por
-//! proceso), con hilos y tiempo real para que corra el bucle de eventos.
+//! A single `#[test]` (Slint's test backend starts once per process), with threads and
+//! real time so the event loop runs.
 
 mod comun;
 use comun::*;
@@ -27,7 +27,7 @@ fn click_label(ui: &MainWindow, label: &str) {
     by_label(ui, label).mock_single_click(PointerEventButton::Left);
 }
 
-/// Abre el alta offline desde el panel de cuentas.
+/// Opens the offline sign-up from the accounts panel.
 fn open_dialog(ui: &MainWindow) {
     ui.global::<AccountsState>().set_panel_open(true);
     let w = ui.as_weak();
@@ -93,14 +93,14 @@ fn cuentas_con_el_nucleo_real() {
     );
     ui.show().unwrap();
 
-    // Sin cuentas.
+    // No accounts.
     let s = ui.as_weak();
     wait("lista vacía", move || {
         !s.unwrap().global::<AccountsState>().get_loading()
     });
     assert!(!ui.get_account().present);
 
-    // Alta offline desde el panel, con teclado.
+    // Offline sign-up from the panel, with the keyboard.
     for name in ["Steve_01", "Alex"] {
         open_dialog(&ui);
         type_line(&ui, name);
@@ -119,14 +119,14 @@ fn cuentas_con_el_nucleo_real() {
     let active = file.active_account().unwrap().name.clone();
     assert_eq!(ui.get_account().name, active.as_str());
 
-    // Nombre inválido: el núcleo no se toca.
+    // Invalid name: the core is not touched.
     open_dialog(&ui);
     type_line(&ui, "no vale");
     assert!(ui.global::<AccountsState>().get_offline_open());
     click_label(&ui, "Cancelar");
     assert_eq!(rt.block_on(core.accounts()).unwrap().accounts.len(), 2);
 
-    // Cambiar a la otra desde el panel.
+    // Switch to the other one from the panel.
     let other = if active == "Alex" { "Steve_01" } else { "Alex" };
     ui.global::<AccountsState>().set_panel_open(true);
     click_label(&ui, other);
@@ -143,14 +143,14 @@ fn cuentas_con_el_nucleo_real() {
         other
     );
 
-    // Skins con una cuenta offline: el estado vacío de offline.
+    // Skins with an offline account: the empty state for offline.
     ui.set_route(Route::Skins);
     assert!(ui.global::<SkinsState>().get_has_account());
     assert!(!ui.global::<SkinsState>().get_microsoft());
 
-    // Login de Microsoft: no se queda pidiendo el código. Desde el login
-    // SISU el núcleo pide el código aunque esté en modo sin red, así que
-    // vale el error (sin red) o el código (con red); cancelar lo cierra.
+    // Microsoft login: it does not stay asking for the code. From the SISU login the core asks
+    // for the code even in no-network mode, so either the error (no network) or the code (with
+    // network) is valid; cancel closes it.
     ui.global::<AccountsState>().invoke_add_microsoft();
     let s = ui.as_weak();
     wait("respuesta del login", move || {
@@ -167,7 +167,7 @@ fn cuentas_con_el_nucleo_real() {
     click_label(&ui, "Cancelar");
     assert!(!ui.global::<AccountsState>().get_login_open());
 
-    // Quitar con confirmación.
+    // Remove with confirmation.
     ui.global::<AccountsState>().set_panel_open(true);
     let remove = ElementHandle::find_by_accessible_label(&ui, "Quitar")
         .next()

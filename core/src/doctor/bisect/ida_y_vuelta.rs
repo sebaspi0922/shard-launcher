@@ -1,6 +1,6 @@
-//! Desactivar un mod con el Doctor (`DisableMod`) o con la bisección lo
-//! renombra como Contenido: mismo nombre que `disabled_path`, y Contenido lo
-//! lee como el mismo mod desactivado.
+//! Disabling a mod with the Doctor (`DisableMod`) or with the bisection renames it
+//! like Content does: same name as `disabled_path`, and Content reads it as the same
+//! disabled mod.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -15,7 +15,7 @@ use crate::instance::{GameVersion, LoaderKind, NewInstance};
 use crate::proptest_util::config;
 use crate::secrets::MemoryStore;
 
-/// Nombres de mod: con mayúsculas, puntos y `.disabled` dentro del nombre.
+/// Mod names: with capital letters, dots and `.disabled` inside the name.
 fn nombres() -> impl Strategy<Value = String> {
     (
         prop_oneof![
@@ -82,7 +82,7 @@ fn doctor_y_biseccion_dan_el_nombre_de_disabled_path() {
             assert!(!activo.exists());
             std::fs::rename(&esperado, &activo).unwrap();
 
-            // Bisección.
+            // Bisection.
             let universo = vec![nombre.clone()];
             set_enabled(&mods, &universo, &BTreeSet::new())
                 .await

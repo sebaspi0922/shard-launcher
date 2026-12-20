@@ -1,13 +1,12 @@
-//! Los `Progress` que se acumulan mientras la UI está ocupada llegan juntos:
-//! un solo repintado por tanda y no uno por archivo. Lo que se ve no cambia
-//! (la barra acaba en el último valor y el orden con otros eventos se
-//! conserva): un `TaskFinished` entre dos tandas devuelve la instancia a
-//! «Preparando» antes de que la tanda siguiente la ponga a descargar.
+//! The `Progress` events that pile up while the UI is busy arrive together: a single
+//! repaint per batch and not one per file. What is seen does not change (the bar ends at
+//! the last value and the order with other events is kept): a `TaskFinished` between two
+//! batches returns the instance to «Preparando» before the next batch sets it to
+//! downloading.
 //!
-//! Sin red ni Java: el bus es un `EventBus` propio y el runtime de un hilo
-//! solo avanza cuando lo manda el test, así que todos los eventos están en el
-//! relé antes de que el bucle de la UI atienda el primero. Un solo `#[test]`:
-//! el backend de pruebas de Slint se inicia una vez por proceso.
+//! No network or Java: the bus is its own `EventBus` and the single-thread runtime only
+//! advances when the test says so, so all the events are in the relay before the UI loop
+//! handles the first one. A single `#[test]`: Slint's test backend starts once per process.
 
 mod comun;
 use comun::NoActions;
@@ -23,7 +22,7 @@ use shard_ui::controller::Controller;
 use shard_ui::fixtures::sample_instances;
 use shard_ui::instances::Phase;
 
-/// Corre el bucle de eventos hasta que `cond` se cumpla (30 s como mucho).
+/// Runs the event loop until `cond` holds (30 s at most).
 fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
     let start = Instant::now();
     let timer = slint::Timer::default();
@@ -88,10 +87,9 @@ fn los_progress_acumulados_se_pintan_una_vez_por_tanda() {
     rt.spawn(relay(bus.subscribe(), || async { vec![] }, || {}));
     rt.block_on(async { tokio::time::sleep(Duration::from_millis(50)).await });
 
-    // Descarga de librerías (400 archivos y su fin) y luego la de assets, con
-    // otro tamaño. Son 400 + 1 + 400 eventos: caben en el bus (1024), el relé
-    // no pierde ninguno (sin `Lagged`) y el test prueba solo el camino de las
-    // tandas.
+    // Download of libraries (400 files and their end) and then that of assets, with another
+    // size. That is 400 + 1 + 400 events: they fit in the bus (1024), the relay loses none
+    // (no `Lagged`) and the test exercises only the batch path.
     const N: u64 = 400;
     for done in 1..=N {
         bus.emit(progreso(7, "libraries", done, N));
@@ -106,9 +104,9 @@ fn los_progress_acumulados_se_pintan_una_vez_por_tanda() {
     }
     rt.block_on(async { tokio::time::sleep(Duration::from_millis(100)).await });
 
-    // Nada de esto lo ha atendido la UI todavía. Si la tanda de assets se
-    // hubiera juntado con la de librerías, el `TaskFinished` la dejaría en
-    // «Preparando»; así acaba en el último valor de la segunda tarea.
+    // The UI has not handled any of this yet. If the assets batch had merged with the
+    // libraries one, the `TaskFinished` would leave it in «Preparando»; this way it ends at
+    // the last value of the second task.
     let c = ctl.clone();
     let id2 = id.clone();
     wait(
@@ -128,7 +126,7 @@ fn los_progress_acumulados_se_pintan_una_vez_por_tanda() {
         2 * N
     );
 
-    // Lo que llega después, con la UI al día, también se pinta.
+    // What arrives later, with the UI up to date, is painted too.
     bus.emit(progreso(8, "assets", N + 1, N + 1));
     rt.block_on(async { tokio::time::sleep(Duration::from_millis(50)).await });
     let c = ctl.clone();

@@ -1,6 +1,6 @@
-//! Con el núcleo en `--offline`, la UI no consulta servidores: `ping_statuses`
-//! pasa por `Core::ping_servers`, que no abre sockets. El contador es el propio
-//! servidor al que se apunta.
+//! With the core in `--offline`, the UI does not query servers: `ping_statuses` goes through
+//! `Core::ping_servers`, which opens no sockets. The counter is the very server being
+//! pointed at.
 
 use std::net::TcpListener;
 use std::sync::Arc;
@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use lcore::{Core, Options};
 use shard_ui::backend::ping_statuses;
 
-/// Escucha en un puerto local y cuenta las conexiones (las cierra al instante).
+/// Listens on a local port and counts the connections (it closes them instantly).
 fn contador() -> (String, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let direccion = listener.local_addr().unwrap().to_string();
@@ -43,7 +43,8 @@ fn con_offline_la_ui_no_hace_ping() {
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
 
-    // Control: sin `offline` el ping llega al contador; si no, el test no prueba nada.
+    // Control: without `offline` the ping reaches the counter; otherwise, the test proves
+    // nothing.
     let (direccion, visto) = contador();
     let online = abrir(&rt, &dir.path().join("online"), false);
     rt.block_on(ping_statuses(&online, std::slice::from_ref(&direccion)));
@@ -63,7 +64,7 @@ fn con_offline_la_ui_no_hace_ping() {
         0,
         "con offline se abrió una conexión directa"
     );
-    // Cada dirección sale, en orden, como «No responde».
+    // Each address comes out, in order, as «No responde».
     assert_eq!(estados.len(), 2);
     assert_eq!(estados[0].0, direccion);
     assert_eq!(estados[1].0, "no.existe:25565");

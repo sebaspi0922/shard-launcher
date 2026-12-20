@@ -1,5 +1,5 @@
-//! Núcleo del launcher: cuentas, instancias, descargas y lanzamiento.
-//! Diseño en `docs/arquitectura.md`; la CLI está en `src/bin/shard.rs`.
+//! Launcher core: accounts, instances, downloads and launching.
+//! Design in `docs/arquitectura.md`; the CLI is in `src/bin/shard.rs`.
 
 pub mod accounts;
 pub mod auth;

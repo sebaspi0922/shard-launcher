@@ -1,9 +1,9 @@
-//! Con la instancia en marcha, ningún arreglo del Doctor toca `game/` ni
-//! `versions/`: quitar el `session.lock` de un mundo abierto o borrar el loader
-//! que Minecraft tiene cargado haría que el juego aborte el guardado o falle.
+//! With the instance running, no Doctor fix touches `game/` or `versions/`: removing the
+//! `session.lock` of an open world or deleting the loader that Minecraft has loaded
+//! would make the game abort saving or fail.
 //!
-//! Solo en Unix: hace falta un proceso vivo con el `game_dir` en su línea de
-//! comandos (así reconoce el núcleo una partida ajena), y con `sh` es trivial.
+//! Unix only: it needs a live process with the `game_dir` in its command line (that is
+//! how the core recognizes a game started by someone else), and with `sh` it is trivial.
 #![cfg(unix)]
 
 mod comun;
@@ -22,15 +22,15 @@ use lcore::{Core, Error};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed, TestRunner};
 
-/// Id de la versión que deja el instalador de Fabric para el loader de la instancia.
+/// Id of the version that the Fabric installer leaves for the instance's loader.
 const LOADER: &str = "fabric-loader-0.16.0-1.21.1";
 
-/// Proceso que hace de juego de la instancia; se mata al soltarlo.
+/// Process that acts as the instance's game; it is killed when dropped.
 struct Juego(std::process::Child);
 
 impl Juego {
-    /// Lanza `sh` con el `game_dir` en su línea de comandos y vuelve cuando ya
-    /// está quieto (dice «listo» y se queda leyendo su entrada).
+    /// Launches `sh` with the `game_dir` in its command line and returns once it is
+    /// still (it says "listo" and stays reading its input).
     fn abrir(game_dir: &Path) -> Self {
         let mut hijo = std::process::Command::new("sh")
             .args(["-c", "echo listo; read _"])
@@ -54,7 +54,7 @@ impl Juego {
         juego
     }
 
-    /// Cierra el juego (el registro sigue diciendo `running`, pero su proceso ya no existe).
+    /// Closes the game (the registry still says `running`, but its process no longer exists).
     fn cerrar(mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
@@ -77,8 +77,8 @@ struct Escenario {
 }
 
 impl Escenario {
-    /// Instancia `m` con Fabric, el loader instalado, un mundo con su `session.lock`
-    /// y archivos de los que tocan los demás arreglos.
+    /// Instance `m` with Fabric, the loader installed, a world with its `session.lock`
+    /// and files of the kind the other fixes touch.
     async fn nueva() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let core = abrir_sin_red(dir.path()).await;
@@ -120,7 +120,7 @@ impl Escenario {
         }
     }
 
-    /// Marca la instancia como abierta por otro proceso (`--detach`, la app...).
+    /// Marks the instance as opened by another process (`--detach`, the app...).
     fn abrir_juego(&self) -> Juego {
         let juego = Juego::abrir(&self.game);
         let started = std::time::SystemTime::now()
@@ -150,7 +150,7 @@ impl Escenario {
     }
 }
 
-/// Rutas, tipo, tamaño y mtime de todo lo que cuelga de `raiz` (sin seguir enlaces).
+/// Paths, type, size and mtime of everything under `raiz` (without following links).
 fn instantanea(raiz: &Path) -> BTreeMap<PathBuf, (bool, u64, Option<std::time::SystemTime>)> {
     fn recorre(
         dir: &Path,
@@ -171,7 +171,7 @@ fn instantanea(raiz: &Path) -> BTreeMap<PathBuf, (bool, u64, Option<std::time::S
         }
     }
     let mut out = BTreeMap::new();
-    // La propia carpeta cuenta: su mtime cambia si entra o sale algo.
+    // The folder itself counts: its mtime changes if something enters or leaves.
     let meta = std::fs::symlink_metadata(raiz).unwrap();
     out.insert(PathBuf::new(), (meta.is_dir(), 0, meta.modified().ok()));
     recorre(raiz, raiz, &mut out);
@@ -214,11 +214,11 @@ async fn reinstalar_el_loader_con_el_juego_abierto_no_toca_nada() {
     );
 }
 
-/// Contraste: con el juego cerrado los dos arreglos siguen funcionando.
+/// Contrast: with the game closed both fixes still work.
 #[tokio::test]
 async fn con_el_juego_cerrado_los_dos_arreglos_siguen_funcionando() {
     let e = Escenario::nueva().await;
-    // Registro abierto, pero su proceso ya no existe: no hay partida.
+    // Registry open, but its process no longer exists: there is no session.
     let juego = e.abrir_juego();
     juego.cerrar();
     assert!(!e.core.is_instance_running(&e.id).await);
@@ -240,8 +240,8 @@ async fn con_el_juego_cerrado_los_dos_arreglos_siguen_funcionando() {
     assert!(!e.loader().exists());
 }
 
-/// Todas las variantes de `FixAction`, con datos que sí existen en el escenario
-/// (así llegan a tocar algo si nadie se lo impide).
+/// All variants of `FixAction`, with data that does exist in the scenario
+/// (so they do touch something if nobody stops them).
 fn arreglos() -> impl Strategy<Value = FixAction> {
     prop_oneof![
         prop_oneof![Just("a.jar"), Just("b.jar")].prop_map(|f| FixAction::DisableMod {
@@ -280,10 +280,10 @@ fn arreglos() -> impl Strategy<Value = FixAction> {
     ]
 }
 
-/// Con el juego abierto, `game/` y `versions/` quedan exactamente como estaban
-/// (rutas, tamaños y mtime), aplique el arreglo que se aplique y acabe como acabe.
-/// Cada caso parte de un escenario nuevo: así, si uno falla, el encogido no
-/// arrastra lo que borraron los casos anteriores.
+/// With the game open, `game/` and `versions/` stay exactly as they were
+/// (paths, sizes and mtime), whichever fix is applied and however it ends.
+/// Each case starts from a new scenario: that way, if one fails, the shrunk case does not
+/// inherit what the previous cases deleted.
 #[test]
 fn con_el_juego_abierto_ningun_arreglo_cambia_game_ni_versions() {
     let rt = tokio::runtime::Builder::new_multi_thread()

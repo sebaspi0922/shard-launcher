@@ -1,8 +1,7 @@
-//! Propiedades de las máquinas de estado puras de la UI que reciben
-//! respuestas asíncronas: el botón «Jugar» (`Launches`) y el aviso de versión
-//! nueva (`Update`). Las secuencias mezclan acciones del usuario y respuestas
-//! que llegan en cualquier posición, y comprueban lo que se ve (fase, estado,
-//! ruta del paquete), no cómo se guarda por dentro.
+//! Properties of the UI's pure state machines that receive async responses: the «Jugar»
+//! button (`Launches`) and the new-version notice (`Update`). The sequences mix user actions
+//! and responses that arrive at any position, and check what is seen (phase, state, package
+//! path), not how it is stored internally.
 
 use lcore::events::{Event, LogStream, ProgressUnit};
 use proptest::prelude::*;
@@ -11,7 +10,7 @@ use shard_ui::instances::Phase;
 use shard_ui::launch::{Failure, Launches};
 use shard_ui::notices::{Update, UpdateStatus, UpdateView};
 
-/// Semilla fija y sin persistencia: CI determinista.
+/// Fixed seed and no persistence: deterministic CI.
 fn config(cases: u32) -> Config {
     Config {
         cases,
@@ -21,14 +20,14 @@ fn config(cases: u32) -> Config {
     }
 }
 
-// --- Botón «Jugar»: la respuesta de `launch` no pisa un cierre rápido ------
+// --- «Jugar» button: the `launch` response does not overwrite a quick close ------
 
-/// Cómo termina una ronda de lanzamiento.
+/// How a launch round ends.
 #[derive(Debug, Clone)]
 enum Ending {
-    /// `Core::launch` falla.
+    /// `Core::launch` fails.
     Fails,
-    /// El juego arranca; luego, opcionalmente, da la ventana por lista y cierra.
+    /// The game starts; then, optionally, it marks the window as ready and closes.
     Game {
         ready: Option<bool>,
         exit: Option<Exit>,
@@ -41,7 +40,7 @@ enum Exit {
     Crash,
 }
 
-/// Un paso de una ronda: evento del núcleo, respuesta de `launch` o temporizador.
+/// A step of a round: core event, `launch` response or timer.
 #[derive(Debug, Clone)]
 enum Step {
     Event(Event),
@@ -57,9 +56,9 @@ enum Step {
 struct Round {
     downloads: u8,
     ending: Ending,
-    /// Posición de la respuesta de `launch` entre los eventos del juego. Si
-    /// pasa del final y la partida cierra, cae en la ronda siguiente, después
-    /// de su «Jugar» (se reduce al largo real).
+    /// Position of the `launch` response among the game's events. If it goes past the end and
+    /// the session closes, it falls in the next round, after its «Jugar» (reduced to the real
+    /// length).
     reply_at: usize,
 }
 
@@ -80,10 +79,10 @@ fn round() -> impl Strategy<Value = Round> {
     })
 }
 
-/// Pasos de la ronda `n` de una instancia. Los eventos del juego respetan el
-/// orden causal (arranque antes que cierre); la respuesta de `launch` cae en
-/// cualquier punto, también después del cierre. Si cae más allá, se devuelve
-/// aparte, con su posición en la ronda siguiente (1 = justo tras su «Jugar»).
+/// Steps of round `n` of an instance. The game's events respect causal order (start before
+/// close); the `launch` response falls at any point, also after the close. If it falls
+/// beyond, it is returned separately, with its position in the next round (1 = right after
+/// its «Jugar»).
 fn steps(id: &str, n: u64, r: &Round) -> (Vec<Step>, Option<(usize, Step)>) {
     let game = n + 1;
     let mut out = vec![Step::Begin(game)];
@@ -145,12 +144,12 @@ fn steps(id: &str, n: u64, r: &Round) -> (Vec<Step>, Option<(usize, Step)>) {
             out.extend(game_steps);
         }
     }
-    // Un error se descarta antes de volver a intentarlo.
+    // An error is discarded before trying again.
     out.push(Step::Dismiss);
     (out, late)
 }
 
-/// ¿Esta ronda deja el juego cerrado (o sin abrir)?
+/// Does this round leave the game closed (or unopened)?
 fn ends_closed(r: &Round) -> bool {
     matches!(r.ending, Ending::Fails | Ending::Game { exit: Some(_), .. })
 }
@@ -158,19 +157,17 @@ fn ends_closed(r: &Round) -> bool {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// Para toda mezcla de rondas de dos instancias, con la respuesta de
-    /// `launch` en cualquier posición respecto a los eventos del juego:
-    /// tras el cierre de una partida la instancia queda libre (inactiva o con
-    /// error) hasta el próximo «Jugar», nunca retrocede de «En juego» a
-    /// «Iniciando», y la respuesta tardía de una partida ya cerrada no pisa
-    /// el «Jugar» siguiente.
+    /// For any mix of rounds of two instances, with the `launch` response at any position
+    /// relative to the game's events: after a session closes the instance is free (idle or with
+    /// an error) until the next «Jugar», it never goes back from «En juego» to «Iniciando», and
+    /// the late response of an already closed session does not overwrite the next «Jugar».
     #[test]
     fn la_respuesta_de_launch_no_pisa_un_cierre_rapido(
         a in prop::collection::vec(round(), 1..4),
         b in prop::collection::vec(round(), 1..4),
         choices in prop::collection::vec(any::<bool>(), 0..64),
     ) {
-        // Rondas de cada instancia, en orden; solo la última puede quedar abierta.
+        // Rounds of each instance, in order; only the last one can stay open.
         let mut streams: Vec<(String, Vec<Step>)> = Vec::new();
         for (id, rounds) in [("a", &a), ("b", &b)] {
             let mut flat = Vec::new();
@@ -180,27 +177,27 @@ proptest! {
                 if !is_last && !ends_closed(r) {
                     continue;
                 }
-                // Los ids de partida no se repiten entre instancias.
+                // Session ids are not repeated across instances.
                 let k = n as u64 + if id == "a" { 0 } else { 100 };
                 let (mut s, next) = steps(id, k, r);
-                // La respuesta tardía de la ronda anterior, tras este «Jugar».
+                // The late response of the previous round, after this «Jugar».
                 if let Some((at, step)) = late.take() {
                     s.insert(at.min(s.len()), step);
                 }
                 late = next;
                 flat.extend(s);
             }
-            // Sin ronda siguiente, la respuesta llega al final.
+            // With no next round, the response arrives at the end.
             flat.extend(late.map(|(_, s)| s));
             streams.push((id.to_owned(), flat));
         }
 
         let mut l = Launches::default();
         let mut cursors = [0usize, 0usize];
-        // Por instancia: la partida actual ya se cerró (no puede volver a abrirse).
+        // Per instance: the current session has already closed (it cannot be opened again).
         let mut closed = [false, false];
         let mut prev = [Phase::Idle, Phase::Idle];
-        // Partida de la ronda en curso de cada instancia.
+        // Session of the current round of each instance.
         let mut game = [0u64, 0u64];
         let mut pick = choices.iter().copied();
         loop {
@@ -226,7 +223,7 @@ proptest! {
                 Step::Launched(g) => {
                     let timers = l.launched(id, g);
                     if g != game[i] {
-                        // Respuesta de una partida ya cerrada: no cambia nada.
+                        // Response of an already closed session: it changes nothing.
                         prop_assert_eq!(&l.state(id), &before, "{}: la respuesta tardía de la partida {} pisó la ronda {}", id, g, game[i]);
                         prop_assert!(timers.is_empty());
                     }
@@ -262,11 +259,11 @@ proptest! {
     }
 }
 
-// --- Aviso de versión: ninguna consulta pisa la instalación ----------------
+// --- Version notice: no check overwrites the installation ----------------
 
 #[derive(Debug, Clone)]
 enum Op {
-    /// `checked`: versión nueva (0 = ninguna, 1..=3) y si la pidió el usuario.
+    /// `checked`: new version (0 = none, 1..=3) and whether the user requested it.
     Check(u8, bool),
     CheckFailed(bool),
     /// Consulta manual en marcha.
@@ -298,7 +295,7 @@ fn view(v: u8) -> UpdateView {
     }
 }
 
-/// Lo que hace `Controller::update_installed` al terminar la instalación.
+/// What `Controller::update_installed` does when the installation finishes.
 fn install_done(u: &mut Update, ok: bool) {
     if ok {
         u.status = UpdateStatus::Ready;
@@ -312,10 +309,10 @@ fn install_done(u: &mut Update, ok: bool) {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// Mientras se instala o el paquete está listo, ninguna consulta
-    /// (automática o manual, resultado o fallo) cambia lo que se ve, y
-    /// `checked` avisa de que la descartó (#219: el manifiesto no va firmado
-    /// y uno viejo ofrecería una versión menor que la ya instalada).
+    /// While installing or when the package is ready, no check (automatic or manual, result or
+    /// failure) changes what is seen, and `checked` reports that it discarded it (#219: the
+    /// manifest is not signed and an old one would offer a version lower than the one already
+    /// installed).
     #[test]
     fn ninguna_consulta_pisa_la_instalacion(ops in prop::collection::vec(op(), 1..40)) {
         let mut u = Update::default();
@@ -342,8 +339,8 @@ proptest! {
                     }
                 }
                 Op::Checking => {
-                    // El controlador solo lanza consultas manuales desde Ajustes,
-                    // que no se ofrecen durante la instalación.
+                    // The controller only launches manual checks from Ajustes, which are not
+                    // offered during the installation.
                     if busy {
                         continue;
                     }
@@ -360,8 +357,7 @@ proptest! {
                 }
                 Op::Dismiss => u.dismissed = true,
             }
-            // Una instalación lista conserva la ruta del paquete aunque
-            // lleguen consultas.
+            // A ready installation keeps the package path even if checks arrive.
             if before.status == UpdateStatus::Ready && matches!(o, Op::Check(..) | Op::CheckFailed(_)) {
                 prop_assert_eq!(&u.path, &before.path);
             }

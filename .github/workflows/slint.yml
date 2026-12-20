@@ -1,9 +1,9 @@
-# UI Slint (ui/) y núcleo (core/): compila y prueba en Linux y Windows en cada PR;
-# en Linux además corre el arnés de paridad contra las referencias de tools/paridad/ref.
-# macOS no corre aquí: va en main-pesado.yml (main, cada 3 h) y, en un PR con la
-# etiqueta `ci:macos`, en macos-pr.yml.
-# Los tests de lcore van en estos jobs porque son los checks requeridos y ya
-# tienen compiladas sus dependencias.
+# Slint UI (ui/) and core (core/): builds and tests on Linux and Windows on every PR;
+# on Linux it also runs the parity harness against the references in tools/paridad/ref.
+# macOS does not run here: it goes in main-pesado.yml (main, every 3 h) and, on a PR with
+# the `ci:macos` label, in macos-pr.yml.
+# The lcore tests are in these jobs because they are the required checks and already have
+# their dependencies built.
 name: UI Slint
 
 on:
@@ -15,7 +15,7 @@ on:
 permissions:
   contents: read
 
-# En PRs una corrida nueva reemplaza a la vieja; en main no se cancela a medias.
+# On PRs a new run replaces the old one; on main it is not cancelled halfway.
 concurrency:
   group: slint-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -29,9 +29,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      # Los tests de shard-ui y lcore (más de 100 binarios de ~100 MB) y la
-      # paridad llenan el disco del runner: el enlazador muere con «Bus error»
-      # al final. Se quitan SDK que este job no usa (.NET, Android, GHC, CodeQL).
+      # The shard-ui and lcore tests (more than 100 binaries of ~100 MB) and the parity run fill
+      # the runner's disk: the linker dies with "Bus error" at the end. SDKs this job does not
+      # use are removed (.NET, Android, GHC, CodeQL).
       - name: Liberar disco
         run: |
           df -h /

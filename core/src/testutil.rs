@@ -1,10 +1,10 @@
-//! Arnés común de los tests unitarios de lcore (solo se compila en test).
+//! Common harness for the lcore unit tests (only compiled in test).
 //!
-//! Aquí viven las ayudas que antes se copiaban en cada módulo: un `Core`
-//! sin red ni llavero real, una instancia vainilla para colgar pruebas, el
-//! SHA-1 en hexadecimal, un zip en memoria y un JSON de versión de los fixtures.
-//! Las variantes que difieren por algo con sentido (carpeta de datos propia,
-//! política de reintentos, reloj adelantado) se quedan en su módulo.
+//! Here live the helpers that used to be copied into each module: a `Core` without a
+//! network or real keychain, a vanilla instance to hang tests on, the SHA-1 in
+//! hexadecimal, an in-memory zip and a version JSON from the fixtures. The variants
+//! that differ in something meaningful (own data folder, retry policy, advanced clock)
+//! stay in their module.
 
 use crate::instance::{GameVersion, LoaderKind, NewInstance};
 use crate::launcher::{Core, Options};
@@ -16,7 +16,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Un `Core` sin conexión, con los datos en `dir` y el llavero en memoria.
+/// An offline `Core`, with the data in `dir` and the keychain in memory.
 pub(crate) async fn core(dir: &Path) -> Core {
     Core::open(Options {
         data_dir: Some(dir.to_path_buf()),
@@ -28,7 +28,7 @@ pub(crate) async fn core(dir: &Path) -> Core {
     .unwrap()
 }
 
-/// Crea una instancia vainilla 1.21 con ese nombre y devuelve su id.
+/// Creates a vanilla 1.21 instance with that name and returns its id.
 pub(crate) async fn instance(core: &Core, name: &str) -> String {
     core.create_instance(NewInstance {
         name: name.into(),
@@ -43,8 +43,8 @@ pub(crate) async fn instance(core: &Core, name: &str) -> String {
     .id
 }
 
-/// Como [`core`], pero con los datos en `dir/datos`, la red según `offline` y
-/// un solo intento por petición (los tests de descargas fallan sin esperar).
+/// Like [`core`], but with the data in `dir/datos`, the network according to `offline`
+/// and a single attempt per request (the download tests fail without waiting).
 pub(crate) async fn core_un_intento(dir: &Path, offline: bool) -> Core {
     Core::open(Options {
         data_dir: Some(dir.join("datos")),
@@ -61,18 +61,18 @@ pub(crate) async fn core_un_intento(dir: &Path, offline: bool) -> Core {
     .unwrap()
 }
 
-/// El SHA-1 de `data` en hexadecimal minúscula.
+/// The SHA-1 of `data` in lowercase hexadecimal.
 pub(crate) fn sha1_hex(data: &[u8]) -> String {
     hex::encode(<sha1::Sha1 as sha1::Digest>::digest(data))
 }
 
-/// Un zip en memoria con esas entradas (nombre, contenido), sin permisos.
+/// An in-memory zip with those entries (name, content), without permissions.
 pub(crate) fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut buf = std::io::Cursor::new(Vec::new());
     {
         let mut zip = zip::ZipWriter::new(&mut buf);
-        // Fecha fija: con la de ahora, dos llamadas en segundos distintos dan
-        // bytes (y hashes) distintos.
+        // Fixed date: with the current one, two calls in different seconds give different
+        // bytes (and hashes).
         let options =
             zip::write::SimpleFileOptions::default().last_modified_time(zip::DateTime::default());
         for (name, data) in entries {
@@ -84,7 +84,7 @@ pub(crate) fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
     buf.into_inner()
 }
 
-/// Lee un JSON de versión de `core/tests/fixtures/<path>`.
+/// Reads a version JSON from `core/tests/fixtures/<path>`.
 pub(crate) fn load(path: &str) -> VersionInfo {
     let text = std::fs::read_to_string(format!(
         "{}/tests/fixtures/{path}",
@@ -94,9 +94,9 @@ pub(crate) fn load(path: &str) -> VersionInfo {
     serde_json::from_str(&text).unwrap()
 }
 
-/// Contrato del bus: cada `task_id` que emitió `Progress` termina con
-/// exactamente un `TaskFinished`, y con `ok == esperado_ok`. Devuelve los
-/// `task_id` con progreso; el `Err` dice qué tarea quedó mal cerrada.
+/// Bus contract: every `task_id` that emitted `Progress` ends with exactly one
+/// `TaskFinished`, and with `ok == esperado_ok`. Returns the `task_id`s with progress;
+/// the `Err` says which task was badly closed.
 pub(crate) fn tareas_bien_cerradas(
     eventos: &[crate::events::Event],
     esperado_ok: bool,
@@ -127,7 +127,7 @@ pub(crate) fn tareas_bien_cerradas(
     Ok(con_progreso)
 }
 
-/// Lo que haya en el receptor ahora mismo.
+/// Whatever is in the receiver right now.
 pub(crate) fn vaciar(
     rx: &mut tokio::sync::broadcast::Receiver<crate::events::Event>,
 ) -> Vec<crate::events::Event> {
@@ -138,8 +138,8 @@ pub(crate) fn vaciar(
     v
 }
 
-/// Suelta `fut` a la `k`-ésima consulta si aún no ha terminado (la interfaz que
-/// cancela). `None` si se soltó, `Some` con su resultado si acabó antes.
+/// Drops `fut` at the `k`-th poll if it has not finished yet (the interface that
+/// cancels). `None` if it was dropped, `Some` with its result if it finished earlier.
 pub(crate) async fn hasta_k_consultas<F: std::future::Future>(
     fut: F,
     k: usize,

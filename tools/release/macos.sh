@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 version=${SHARD_VERSION:?}
-# El Info.plist solo admite números: la pre-release (`-beta.1`) va en el
-# nombre del DMG, no en la versión del bundle.
+# Info.plist only accepts numbers: the pre-release (`-beta.1`) goes in the
+# DMG name, not in the bundle version.
 bundle_version=${version%%-*}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -13,7 +13,7 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
     rustup target add "$target"
     cargo build --locked --release -p shard-ui -p lcore --target "$target"
 done
-# La app (shard-ui) y el CLI (shard), los dos universales.
+# The app (shard-ui) and the CLI (shard), both universal.
 for bin in shard-ui shard; do
     lipo -create target/{aarch64,x86_64}-apple-darwin/release/"$bin" -output "$app/Contents/MacOS/$bin"
     lipo "$app/Contents/MacOS/$bin" -verify_arch arm64 x86_64
@@ -42,18 +42,18 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"
-# Apple Silicon necesita una firma ad hoc para arrancar. No usa Developer ID.
-# El CLI se firma antes que la app: la firma de la app no firma otros
-# ejecutables de Contents/MacOS y --strict fallaría con uno sin firmar. Sin
-# --deep, que firma a ciegas lo que encuentre.
+# Apple Silicon needs an ad hoc signature to start. It does not use a Developer ID.
+# The CLI is signed before the app: the app's signature does not sign other
+# executables in Contents/MacOS and --strict would fail with an unsigned one. No
+# --deep, which signs blindly whatever it finds.
 codesign --force --sign - "$app/Contents/MacOS/shard"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 ln -s /Applications "$work/dmg/Applications"
-# Tamaño explícito: calculado por hdiutil a veces se queda corto en los runners
-# («No space left on device»), y 20 MB fijos sobre `du` tampoco alcanzaron
-# (#458): el sistema de archivos del volumen ocupa más cuanto más grande es la
-# app. UDZO comprime el espacio libre, así que el margen no agranda el DMG.
+# Explicit size: the one computed by hdiutil sometimes falls short on the runners
+# ("No space left on device"), and a fixed 20 MB on top of `du` was not enough
+# either (#458): the volume's file system takes more the bigger the app is.
+# UDZO compresses the free space, so the margin does not enlarge the DMG.
 size_mb=$(( $(du -sm "$work/dmg" | cut -f1) * 5 / 4 + 64 ))
 hdiutil create -volname Shard -srcfolder "$work/dmg" -size "${size_mb}m" -format UDZO "dist/Shard-$version-macos-universal.dmg"
 hdiutil verify "dist/Shard-$version-macos-universal.dmg"

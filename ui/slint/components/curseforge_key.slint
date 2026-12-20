@@ -1,12 +1,12 @@
-// Clave de API de CurseForge (curseforge_key_dialog.dart): diálogo para
-// guardarla en el llavero del sistema. La usan Contenido (CurseForge solo
-// sale con clave) y Ajustes → Integraciones. Rust (`content.rs`) la guarda y
-// la borra con el núcleo; la clave nunca vuelve a la UI.
+// CurseForge API key (curseforge_key_dialog.dart): dialog to
+// store it in the system keyring. Used by Contenido (CurseForge only
+// appears with a key) and Ajustes → Integraciones. Rust (`content.rs`) stores and
+// deletes it with the core; the key never comes back to the UI.
 //
-//   CurseforgeKey.open-dialog()   abre el diálogo
-//   CurseforgeKey.clear()         borra la clave (sin confirmar: quien llama
-//                                 confirma antes)
-//   CurseforgeKey.has-key         hay clave guardada
+//   CurseforgeKey.open-dialog()   opens the dialog
+//   CurseforgeKey.clear()         deletes the key (without confirming: the caller
+//                                 confirms first)
+//   CurseforgeKey.has-key         there is a stored key
 
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
@@ -22,8 +22,8 @@ export global CurseforgeKey {
     callback clear();
 }
 
-// showTextPrompt de common.dart con `obscure`: campo con etiqueta y ayuda,
-// «Cancelar» y «Guardar» (solo con texto). Intro guarda.
+// showTextPrompt from common.dart with `obscure`: field with label and help,
+// "Cancelar" and "Guardar" (only with text). Enter saves.
 export component CurseforgeKeyLayer inherits Rectangle {
     if CurseforgeKey.dialog-open: FormDialog {
         title: @tr("cfKeyTitle");

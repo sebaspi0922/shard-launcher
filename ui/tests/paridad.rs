@@ -1,22 +1,21 @@
-//! Lado Slint del arnés de paridad: pinta cada escena con el renderer por
-//! software de Slint, sin ventana ni GPU (reproducible en CI), con los datos
-//! de `fixtures` (= fake_bridge.dart), 1280 × 800 a escala 1, y exporta la
-//! captura y las cajas de los elementos clave con los mismos nombres que
-//! las referencias de `tools/paridad/ref` (sacadas de Flutter antes del corte).
+//! Slint side of the parity harness: paints each scene with Slint's software renderer,
+//! with no window or GPU (reproducible in CI), with the data from `fixtures`
+//! (= fake_bridge.dart), 1280 × 800 at scale 1, and exports the capture and the boxes of
+//! the key elements with the same names as the references in `tools/paridad/ref` (taken
+//! from Flutter before the cut).
 //!
 //!   PARIDAD_OUT=dir PARIDAD_SCENES=all|a,b cargo test -p shard-ui --test paridad
 //!
-//! Sin `PARIDAD_OUT` escribe en `target/paridad/slint`. La comparación
-//! (SSIM, cajas, informe) la hace `tools/paridad.sh`.
+//! Without `PARIDAD_OUT` it writes to `target/paridad/slint`. The comparison (SSIM, boxes,
+//! report) is done by `tools/paridad.sh`.
 //!
-//! Para revisar el layout en otras pantallas (no es paridad: no hay
-//! referencia de Flutter), `PARIDAD_VIEWPORT=ANCHOxALTO[@ESCALA]` pinta las
-//! escenas en una ventana de ese tamaño físico con esa escala del sistema:
+//! To check the layout on other screens (this is not parity: there is no Flutter
+//! reference), `PARIDAD_VIEWPORT=ANCHOxALTO[@ESCALA]` paints the scenes in a window of
+//! that physical size with that system scale:
 //!
 //!   PARIDAD_VIEWPORT=3440x1440@1.5 PARIDAD_OUT=dir cargo test -p shard-ui --test paridad
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: Slint's test backend starts once per process.
 
 mod comun;
 use comun::{NoActions, by_id};
@@ -49,7 +48,7 @@ use shard_ui::{change_version, create_instance, trash};
 use slint::ComponentHandle;
 use slint::platform::{PointerEventButton, WindowEvent};
 
-/// Lo que una escena puede tocar.
+/// What a scene can touch.
 struct Ctx<'a> {
     ui: &'a MainWindow,
     ctl: &'a Controller,
@@ -57,11 +56,11 @@ struct Ctx<'a> {
     skins: &'a Skins,
     // Fase 3.
     detail: &'a InstanceDetail,
-    // F3 contenido
+    // F3 content
     inst_content: &'a InstContent,
     console: &'a Console,
     inst_settings: &'a InstSettings,
-    // F3 copias
+    // F3 backups
     backups: &'a Backups,
     worlds: &'a shard_ui::worlds::Worlds,
     shots: &'a shard_ui::screenshots::Screenshots,
@@ -75,8 +74,8 @@ struct Ctx<'a> {
     scroll: f32,
 }
 
-/// Detalle de `id` en la pestaña `tab` con los datos de ejemplo (como
-/// `/instances/:id?tab=`), con la instancia completa ya cargada.
+/// Detail of `id` on tab `tab` with the sample data (like `/instances/:id?tab=`), with the
+/// full instance already loaded.
 fn detail(c: &Ctx, id: &str, tab: InstanceTab) {
     c.ctl.set_instances(fixtures::sample_instances());
     c.detail.open(id, Some(tab));
@@ -86,16 +85,16 @@ fn detail(c: &Ctx, id: &str, tab: InstanceTab) {
     );
 }
 
-/// Una escena: idioma y qué hacer después de cargar los datos de ejemplo.
+/// A scene: language and what to do after loading the sample data.
 struct Scene {
     name: &'static str,
     lang: &'static str,
-    /// Idioma de los ajustes (`None` = el del sistema).
+    /// Settings language (`None` = the system's).
     language: Option<&'static str>,
     setup: fn(&Ctx),
 }
 
-/// Perfil de ejemplo con sus texturas ya descargadas.
+/// Sample profile with its textures already downloaded.
 fn sample_skins(c: &Ctx) {
     c.skins
         .set_profile("a1", c.skins.profile_seq(), Ok(fixtures::sample_profile()));
@@ -109,8 +108,8 @@ fn sample_skins(c: &Ctx) {
     }
 }
 
-/// Inicio con los datos de ejemplo de los goldens (instancias, cuenta de
-/// Microsoft, servidores con su estado).
+/// Inicio with the golden sample data (instances, Microsoft account, servers with their
+/// status).
 fn home(c: &Controller, ui: &MainWindow) {
     ui.set_route(Route::Home);
     c.set_account_kind(true);
@@ -119,7 +118,7 @@ fn home(c: &Controller, ui: &MainWindow) {
     c.set_statuses(fixtures::sample_statuses());
 }
 
-/// `home_style_*`: el estilo con el desenfoque y oscurecido del golden.
+/// `home_style_*`: the style with the golden's blur and darkening.
 fn styled(c: &Controller, ui: &MainWindow, style: Style) {
     c.set_prefs(UiPrefs {
         style,
@@ -131,14 +130,14 @@ fn styled(c: &Controller, ui: &MainWindow, style: Style) {
     home(c, ui);
 }
 
-/// Contenido con clave de CurseForge guardada: la app Flutter siempre enseña
-/// el selector Modrinth | CurseForge; Slint, solo con clave.
+/// Contenido with a saved CurseForge key: the Flutter app always shows the Modrinth |
+/// CurseForge selector; Slint only with a key.
 fn with_key(c: &Ctx) {
     c.ui.global::<shard_ui::CurseforgeKey>().set_has_key(true);
     c.content.key_state(true);
 }
 
-/// Contenido con la búsqueda respondida (FakeBridge) y los iconos cargados.
+/// Contenido with the search answered (FakeBridge) and the icons loaded.
 fn content_ready(c: &Ctx) {
     with_key(c);
     c.ui.set_route(Route::Content);
@@ -146,7 +145,7 @@ fn content_ready(c: &Ctx) {
     answer_search(c);
 }
 
-/// Responde la búsqueda en curso con los datos de ejemplo.
+/// Answers the search in progress with the sample data.
 fn answer_search(c: &Ctx) {
     let s = c.content.search_state();
     c.content.page(
@@ -163,8 +162,8 @@ fn answer_search(c: &Ctx) {
     }
 }
 
-/// `/content?instance=survival-amigos&kind=mod`: como en Flutter, el destino
-/// se configura antes de que lleguen las instancias (filtros sin versión).
+/// `/content?instance=survival-amigos&kind=mod`: as in Flutter, the target is configured
+/// before the instances arrive (filters without a version).
 fn content_target(c: &Ctx) {
     with_key(c);
     c.content.open_for("survival-amigos", Some("mod"), None);
@@ -175,7 +174,7 @@ fn content_target(c: &Ctx) {
     answer_search(c);
 }
 
-/// Servidores con la lista y los estados de `FakeBridge`.
+/// Servers with the list and statuses from `FakeBridge`.
 fn servers_ready(c: &Ctx) {
     c.ctl.set_instances(fixtures::sample_instances());
     c.ctl.set_servers(fixtures::sample_servers());
@@ -183,11 +182,10 @@ fn servers_ready(c: &Ctx) {
     c.ui.set_route(Route::Servers);
 }
 
-/// Ajustes con los datos de fake_bridge.dart, en el desplazamiento de la
-/// referencia.
+/// Ajustes with the data from fake_bridge.dart, at the reference's scroll position.
 fn settings(c: &Ctx, language: Option<&str>) {
     c.ui.set_route(Route::Settings);
-    // Como al llegar por el raíl: abrir Ajustes prepara tarjetas y valores.
+    // As when arriving through the rail: opening Ajustes prepares cards and values.
     c.ui.invoke_route_changed(Route::Settings);
     c.settings.loaded(
         c.settings.last_load(),
@@ -242,7 +240,7 @@ const SCENES: &[Scene] = &[
             type_into(c.ui, "search", "zzz");
         },
     },
-    // Fase 2. Panel y diálogos sobre Instancias (como sus referencias).
+    // Fase 2. Panel and dialogs over Instancias (like their references).
     Scene {
         name: "accounts_panel_es",
         lang: "es",
@@ -399,9 +397,9 @@ const SCENES: &[Scene] = &[
             c.update_checked(Some(fixtures::sample_update()), false);
         },
     },
-    // Fase 3: detalle de instancia. Cada pestaña o diálogo añade sus escenas
-    // debajo de su marca (así las ramas no chocan).
-    // F3 menú
+    // Fase 3: instance detail. Each tab or dialog adds its scenes below its marker (so the
+    // branches do not collide).
+    // F3 menu
     Scene {
         name: "instance_menu_es",
         lang: "es",
@@ -418,7 +416,7 @@ const SCENES: &[Scene] = &[
             by_label(c.ui, "Más opciones").mock_single_click(PointerEventButton::Left);
         },
     },
-    // F3 contenido
+    // F3 content
     Scene {
         name: "instance_content_es",
         lang: "es",
@@ -428,7 +426,7 @@ const SCENES: &[Scene] = &[
             fixtures::inst_content::deliver(c.inst_content, "survival-amigos");
         },
     },
-    // F3 mundos
+    // F3 worlds
     Scene {
         name: "instance_worlds_es",
         lang: "es",
@@ -444,7 +442,7 @@ const SCENES: &[Scene] = &[
             );
         },
     },
-    // F3 capturas
+    // F3 screenshots
     Scene {
         name: "instance_screenshots_es",
         lang: "es",
@@ -457,7 +455,7 @@ const SCENES: &[Scene] = &[
             );
         },
     },
-    // F3 copias
+    // F3 backups
     Scene {
         name: "instance_backups_es",
         lang: "es",
@@ -479,7 +477,7 @@ const SCENES: &[Scene] = &[
             by_id(c.ui, "restore")[1].mock_single_click(PointerEventButton::Left);
         },
     },
-    // F3 registros
+    // F3 logs
     Scene {
         name: "instance_logs_es",
         lang: "es",
@@ -491,7 +489,7 @@ const SCENES: &[Scene] = &[
             c.console.lines(1, fixtures::logs::sample_log());
         },
     },
-    // F3 ajustes
+    // F3 settings
     Scene {
         name: "instance_settings_es",
         lang: "es",
@@ -502,7 +500,7 @@ const SCENES: &[Scene] = &[
                 .globals_loaded(fixtures::logs::sample_globals());
         },
     },
-    // F3 crear instancia
+    // F3 create instance
     Scene {
         name: "create_instance_es",
         lang: "es",
@@ -523,7 +521,7 @@ const SCENES: &[Scene] = &[
             });
         },
     },
-    // F3 cambiar versión
+    // F3 change version
     Scene {
         name: "change_version_es",
         lang: "es",
@@ -545,7 +543,7 @@ const SCENES: &[Scene] = &[
             });
         },
     },
-    // F3 papelera
+    // F3 trash
     Scene {
         name: "trash_en",
         lang: "en",
@@ -617,7 +615,7 @@ const SCENES: &[Scene] = &[
         },
     },
     // Fase 5.
-    // Primer arranque. Bienvenida: idioma del sistema (en el test, inglés).
+    // First launch. Welcome: system language (in the test, English).
     Scene {
         name: "first_run_welcome_es",
         lang: "en",
@@ -640,7 +638,7 @@ const SCENES: &[Scene] = &[
             c.first_run.show(1);
             c.first_run.sources(Ok(fixtures::sample_sources()));
             c.first_run.roxy_plan(Ok(fixtures::sample_roxy_plan()));
-            // Marcar .minecraft (el golden pulsa su icono).
+            // Check .minecraft (the golden clicks its icon).
             let st = c.ui.global::<shard_ui::FirstRunState>();
             st.set_minecraft_selected(true);
             st.invoke_minecraft_toggled(true);
@@ -723,7 +721,7 @@ fn by_label(ui: &MainWindow, label: &str) -> ElementHandle {
         .unwrap_or_else(|| panic!("no hay «{label}»"))
 }
 
-/// Clic en el elemento y teclear `text` (como un usuario).
+/// Click the element and type `text` (like a user).
 fn type_into(ui: &MainWindow, id: &str, text: &str) {
     let field = by_id(ui, id).into_iter().next().expect("campo");
     field.mock_single_click(PointerEventButton::Left);
@@ -742,14 +740,14 @@ fn rect(e: &ElementHandle) -> [f32; 4] {
     [p.x, p.y, s.width, s.height]
 }
 
-/// Cajas con los nombres de la referencia de Flutter.
+/// Boxes with the names from the Flutter reference.
 fn boxes(ui: &MainWindow, wanted: &[String]) -> BTreeMap<String, [f32; 4]> {
     let mut out = BTreeMap::new();
-    // Fase 3 en adelante: cualquier caja de la referencia se busca por su
-    // `accessible-id` exacto o, si acaba en `-<n>`, como el n-ésimo elemento
-    // con el id sin el número (`world-2` = tercer `world`).
+    // Fase 3 onward: any box of the reference is looked up by its exact `accessible-id` or, if
+    // it ends in `-<n>`, as the n-th element with the id without the number (`world-2` =
+    // third `world`).
     for name in wanted {
-        // `*-btn`: se compara sin el ancho (texto); el id no lo lleva.
+        // `*-btn`: compared without the width (text); the id does not carry it.
         let name = name.as_str();
         let (key, name) = (name.to_owned(), name.strip_suffix("-btn").unwrap_or(name));
         let exact = by_id(ui, name);
@@ -832,7 +830,7 @@ fn boxes(ui: &MainWindow, wanted: &[String]) -> BTreeMap<String, [f32; 4]> {
     ] {
         if let Some(e) = by_id(ui, name).first() {
             let r = rect(e);
-            // Los avisos ocultos miden 0 de alto (Flutter no los cuenta).
+            // Hidden notices measure 0 in height (Flutter does not count them).
             if r[3] > 1.0 {
                 out.insert(name.to_owned(), r);
             }
@@ -891,8 +889,8 @@ fn boxes(ui: &MainWindow, wanted: &[String]) -> BTreeMap<String, [f32; 4]> {
     out
 }
 
-/// Un reloj de la referencia de Flutter: segundo del fondo animado
-/// (`atmosphere_s`) o del giro de la esfera (`sphere_s`).
+/// A clock from the Flutter reference: second of the animated background (`atmosphere_s`)
+/// or of the sphere's spin (`sphere_s`).
 fn ref_clock(refs: &Path, scene: &str, key: &str) -> Option<f64> {
     std::fs::read_to_string(refs.join(format!("{scene}.json")))
         .ok()
@@ -900,7 +898,7 @@ fn ref_clock(refs: &Path, scene: &str, key: &str) -> Option<f64> {
         .and_then(|v| v.get(key).and_then(|t| t.as_f64()))
 }
 
-/// Nombres de las cajas de la referencia de Flutter de `scene`.
+/// Names of the boxes of the Flutter reference for `scene`.
 fn ref_box_names(refs: &Path, scene: &str) -> Vec<String> {
     std::fs::read_to_string(refs.join(format!("{scene}.json")))
         .ok()
@@ -924,7 +922,7 @@ fn write_png(path: &Path, buf: &slint::SharedPixelBuffer<slint::Rgba8Pixel>) {
         .unwrap();
 }
 
-/// `PARIDAD_VIEWPORT`: tamaño físico y escala del sistema de la ventana.
+/// `PARIDAD_VIEWPORT`: physical size and system scale of the window.
 fn viewport() -> Option<(u32, u32, f32)> {
     let v = std::env::var("PARIDAD_VIEWPORT").ok()?;
     let (size, scale) = v.split_once('@').unwrap_or((&v, "1"));
@@ -959,8 +957,8 @@ fn render(scene: &Scene, refs: &Path, out: &Path) {
         Box::new(|| fixtures::NOW),
         Box::new(NoActions),
     );
-    // Sin bucle de eventos el `changed width` de la ventana no siempre
-    // llega: la escala de UI se pide a mano, como haría ese aviso.
+    // Without an event loop the window's `changed width` does not always arrive: the UI scale
+    // is requested by hand, as that notice would do.
     if viewport().is_some() {
         let size = ui.window().size().to_logical(ui.window().scale_factor());
         ctl.appearance.resized(size.width, size.height);
@@ -985,13 +983,13 @@ fn render(scene: &Scene, refs: &Path, out: &Path) {
         fixtures::CORE_VERSION,
     );
     acc.set_accounts(Ok(fixtures::sample_accounts()));
-    // Fase 3: detalle, pestañas y diálogos (cada uno añade aquí su controlador).
+    // Fase 3: detail, tabs and dialogs (each one adds its controller here).
     let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
-    // F3 contenido
+    // F3 content
     let inst_content = InstContent::new(&ui, &detail, Box::new(rec.clone()));
     let console = Console::new(&ui, &detail);
     let inst_settings = InstSettings::new(&ui, &detail, Box::new(rec.clone()));
-    // F3 copias
+    // F3 backups
     let backups = Backups::new(&ui, detail.clone(), Box::new(rec.clone()));
     backups.set_utc_offset(|_| fixtures::backups::UTC_OFFSET);
     let worlds = shard_ui::worlds::Worlds::new(
@@ -1006,7 +1004,7 @@ fn render(scene: &Scene, refs: &Path, out: &Path) {
         Box::new(rec.clone()),
         Box::new(|_| fixtures::screenshots::UTC_OFFSET),
     );
-    // F3 crear instancia, cambiar versión y papelera (se alcanzan con `with`).
+    // F3 create instance, change version and trash (reached with `with`).
     let create = create_instance::CreateInstance::new(&ui, ctl.clone(), Box::new(rec.clone()));
     let trash_ctl = trash::Trash::new(
         &ui,
@@ -1046,12 +1044,12 @@ fn render(scene: &Scene, refs: &Path, out: &Path) {
         first_run: &first_run,
         scroll,
     });
-    // El fondo animado de Flutter va quieto en el modo de la escena.
+    // Flutter's animated background stays still in the scene's mode.
     ui.set_animate_background(false);
-    // Que terminen las transiciones (150–260 ms) antes de capturar.
+    // Let the transitions (150–260 ms) finish before capturing.
     i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
-    // Otra vuelta: los paisajes se pintan en un Timer de 0 ms que se arma
-    // con el último tamaño (como el bucle de eventos antes del frame).
+    // Another turn: the landscapes are painted in a 0 ms Timer that is armed with the last
+    // size (like the event loop before the frame).
     i_slint_backend_testing::testing_backend::mock_elapsed_time(0);
     let snap = ui.window().take_snapshot().expect("captura");
     write_png(&out.join(format!("{}.png", scene.name)), &snap);
@@ -1085,8 +1083,8 @@ fn escenas_de_paridad() {
     println!("{done} escenas en {}", out.display());
 }
 
-/// Backend de pruebas con el renderer por software real (no el de métricas
-/// falsas), tiempo simulado y sin hilos.
+/// Test backend with the real software renderer (not the one with fake metrics), simulated
+/// time and no threads.
 fn i_slint_core_platform_init() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
         i_slint_backend_testing::TestingBackendOptions {

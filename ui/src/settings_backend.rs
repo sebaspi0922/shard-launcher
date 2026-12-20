@@ -1,7 +1,6 @@
-//! Ajustes contra el núcleo y el sistema (sustituye a `api/settings.rs`,
-//! `api/java.rs`, `api/ui_prefs.rs` y a los plugins `launch_at_startup` y
-//! `file_selector` de Flutter). Cada acción es una tarea de tokio que entrega
-//! su resultado con `settings::post`.
+//! Settings against the core and the system (replaces `api/settings.rs`, `api/java.rs`,
+//! `api/ui_prefs.rs` and the Flutter plugins `launch_at_startup` and `file_selector`).
+//! Each action is a tokio task that delivers its result with `settings::post`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,7 +10,7 @@ use crate::backend::Backend;
 use crate::errors::Failure;
 use crate::settings::{self, Fields, Java, SettingsActions, Values};
 
-/// Extensiones de fondo admitidas y tamaño máximo (como el bridge).
+/// Supported background extensions and maximum size (like the bridge).
 const BACKGROUND_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 const MAX_BACKGROUND_BYTES: u64 = 64 * 1024 * 1024;
 const BACKGROUNDS_DIR: &str = "backgrounds";
@@ -20,9 +19,8 @@ const BACKGROUNDS_DIR: &str = "backgrounds";
 pub struct CoreSettings {
     pub backend: Backend,
     pub lang: String,
-    /// Guardados de uno en uno, siempre con los últimos valores: así una
-    /// escritura vieja no puede terminar después de una nueva. Las lecturas
-    /// también esperan su turno.
+    /// Saves one at a time, always with the latest values: this way an old write cannot finish
+    /// after a new one. Reads also wait for their turn.
     writer: Arc<tokio::sync::Mutex<()>>,
     pending: Arc<Mutex<Option<(u64, Values, Fields)>>>,
 }
@@ -38,15 +36,15 @@ impl CoreSettings {
     }
 }
 
-/// `Error::Io` con la ruta que falló.
+/// `Error::Io` with the path that failed.
 fn io(path: &Path) -> impl FnOnce(std::io::Error) -> lcore::Error {
     let path = path.to_owned();
     move |source| lcore::Error::Io { path, source }
 }
 
-/// Copia una imagen elegida a `<datos>/backgrounds/` (borra el fondo
-/// anterior) y devuelve la ruta de la copia (`copy_background` del bridge).
-/// Formato o tamaño no válidos dan `InvalidInput`; los fallos de disco, `Io`.
+/// Copies a chosen image to `<datos>/backgrounds/` (deletes the previous background) and
+/// returns the path of the copy (`copy_background` of the bridge). Invalid format or size
+/// give `InvalidInput`; disk failures give `Io`.
 pub fn copy_background(src: &Path, dir: &Path) -> lcore::Result<PathBuf> {
     let ext = src
         .extension()
@@ -68,21 +66,21 @@ pub fn copy_background(src: &Path, dir: &Path) -> lcore::Result<PathBuf> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    // Nombre nuevo aunque el reloj no haya avanzado (Windows va a saltos de
-    // ~15 ms): así la ruta cambia y la UI vuelve a leer la imagen.
+    // New name even if the clock has not advanced (Windows goes in jumps of ~15 ms): this way
+    // the path changes and the UI reads the image again.
     let (mut n, mut dest) = (0u32, dir.join(format!("fondo-{stamp}.{ext}")));
     while dest.exists() {
         n += 1;
         dest = dir.join(format!("fondo-{stamp}-{n}.{ext}"));
     }
     let tmp = dir.join(format!(".fondo-{stamp}-{n}.tmp"));
-    // Abrir antes de crear la copia: así cada error lleva su ruta.
+    // Open before creating the copy: this way each error carries its path.
     let mut from = fs::File::open(src).map_err(io(src))?;
     let mut to = fs::File::create(&tmp).map_err(io(&tmp))?;
     std::io::copy(&mut from, &mut to).map_err(io(&tmp))?;
     drop(to);
     fs::rename(&tmp, &dest).map_err(io(&dest))?;
-    // Solo se conserva el fondo actual.
+    // Only the current background is kept.
     if let Ok(entries) = fs::read_dir(dir) {
         for p in entries.flatten().map(|e| e.path()) {
             if p != dest && p.is_file() {
@@ -93,8 +91,8 @@ pub fn copy_background(src: &Path, dir: &Path) -> lcore::Result<PathBuf> {
     Ok(dest)
 }
 
-/// Ejecutable como va en el valor del registro de Windows: una ruta con
-/// espacios (`C:\Program Files\…`) entre comillas; si no, partiría en dos.
+/// Executable as it goes in the Windows registry value: a path with spaces
+/// (`C:\Program Files\…`) in quotes; otherwise it would split in two.
 pub fn registry_exe(exe: &str) -> String {
     if exe.contains(' ') {
         format!("\"{exe}\"")
@@ -103,9 +101,9 @@ pub fn registry_exe(exe: &str) -> String {
     }
 }
 
-/// Autoarranque con la sesión en Windows (registro) y macOS (LaunchAgent), con
-/// `--background`. En Linux lo lleva `autostart_linux` (directorio XDG,
-/// `Exec` escapado e `Icon=`).
+/// Autostart with the session on Windows (registry) and macOS (LaunchAgent), with
+/// `--background`. On Linux `autostart_linux` handles it (XDG directory, escaped `Exec` and
+/// `Icon=`).
 #[cfg(not(target_os = "linux"))]
 fn autostart() -> Result<auto_launch::AutoLaunch, String> {
     autostart_for(
@@ -116,11 +114,11 @@ fn autostart() -> Result<auto_launch::AutoLaunch, String> {
     )
 }
 
-/// El autoarranque de `exe` (`build()` no toca el registro ni el LaunchAgent).
-/// Separado de `autostart` para poder probarlo con una ruta cualquiera.
+/// The autostart of `exe` (`build()` touches neither the registry nor the LaunchAgent).
+/// Separate from `autostart` so it can be tested with any path.
 #[cfg(not(target_os = "linux"))]
 pub fn autostart_for(exe: &str) -> Result<auto_launch::AutoLaunch, String> {
-    // En macOS la ruta va tal cual (el LaunchAgent la guarda aparte).
+    // On macOS the path goes as is (the LaunchAgent stores it separately).
     let path = if cfg!(windows) {
         registry_exe(exe)
     } else {
@@ -156,8 +154,8 @@ impl SettingsActions for CoreSettings {
     fn load(&self, req: u64) {
         let (core, writer) = (self.backend.core.clone(), self.writer.clone());
         self.backend.rt.spawn(async move {
-            // En el mismo turno que los guardados: una lectura pedida después
-            // de un guardado no lee el disco antes de que se escriba.
+            // In the same turn as the saves: a read requested after a save does not read the disk
+            // before it is written.
             let _turn = writer.lock().await;
             let v = Values::from_core(&core.settings().await);
             settings::post(move |s| s.loaded(req, Ok(v)));
@@ -166,9 +164,8 @@ impl SettingsActions for CoreSettings {
 
     fn save(&self, values: &Values, fields: Fields, seq: u64) {
         {
-            // Un guardado nuevo reemplaza al que aún no se escribió: la UI ya
-            // dio aquel por enviado y no lo reenvía, así que sus campos van
-            // con este.
+            // A new save replaces the one not yet written: the UI already considered that one sent
+            // and does not resend it, so its fields go with this one.
             let mut pending = self.pending.lock().expect("ajustes pendientes");
             let fields = pending.as_ref().map_or(fields, |(_, _, f)| f.union(fields));
             *pending = Some((seq, values.clone(), fields));
@@ -279,7 +276,7 @@ impl SettingsActions for CoreSettings {
 
     fn check_update(&self) {
         let b = self.backend.clone();
-        // En Instalando o Listo no se consulta: el resultado se descartaría.
+        // In Installing or Ready it is not queried: the result would be discarded.
         crate::backend::post(move |c| {
             if c.update_checking() {
                 let rt = b.rt.clone();
@@ -320,13 +317,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("foto.png");
         fs::write(&src, b"x").unwrap();
-        // La carpeta de destino es un archivo: falla al crearla.
+        // The destination folder is a file: creating it fails.
         let out = dir.path().join("backgrounds");
         fs::write(&out, b"").unwrap();
         let e = copy_background(&src, &out).unwrap_err();
         assert_eq!(e.kind(), "io", "{e}");
         assert!(e.to_string().contains("backgrounds"), "{e}");
-        // Origen que no existe: también es de E/S, con su ruta.
+        // A source that does not exist: it is also an I/O error, with its path.
         let e = copy_background(&dir.path().join("no.png"), &dir.path().join("b2")).unwrap_err();
         assert_eq!(e.kind(), "io", "{e}");
         assert!(e.to_string().contains("no.png"), "{e}");
@@ -338,8 +335,7 @@ mod tests {
         fn play(&self, _: &str) {}
     }
 
-    /// Corre el bucle de eventos hasta que `cond` se cumpla o pasen `ms`;
-    /// devuelve si se cumplió.
+    /// Runs the event loop until `cond` holds or `ms` pass; returns whether it held.
     fn correr(ms: u64, cond: impl Fn() -> bool + 'static) -> bool {
         use std::cell::Cell;
         use std::rc::Rc;
@@ -352,7 +348,7 @@ mod tests {
             slint::TimerMode::Repeated,
             Duration::from_millis(5),
             move || {
-                // Un solo `quit` por espera (el timer puede saltar otra vez).
+                // A single `quit` per wait (the timer may fire again).
                 if hecho2.get() {
                     return;
                 }
@@ -369,17 +365,16 @@ mod tests {
         ok.get()
     }
 
-    /// El único test de la biblioteca con ventana: la plataforma de Slint es de
-    /// un solo hilo, así que el caso fijo y la propiedad van seguidos aquí.
+    /// The only test in the library with a window: the Slint platform is single-threaded, so
+    /// the fixed case and the property run one after the other here.
     #[test]
     fn la_lectura_espera_a_los_guardados_en_curso() {
         la_lectura_espera_a_los_guardados_en_curso_fijo();
         lecturas_y_guardados_en_cualquier_orden_convergen_al_ultimo_guardado();
     }
 
-    /// Plataforma de pruebas de Slint, carpeta temporal y un núcleo real sin
-    /// red, en un runtime de un solo hilo: las tareas empiezan en el orden en
-    /// que se lanzan.
+    /// Slint test platform, temporary folder and a real core without network, in a
+    /// single-threaded runtime: tasks start in the order they are launched.
     fn entorno() -> (tempfile::TempDir, tokio::runtime::Runtime, lcore::Core) {
         let _ =
             slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -406,9 +401,9 @@ mod tests {
         (dir, rt, core)
     }
 
-    /// Una lectura pedida después de un guardado espera a que se escriba:
-    /// con el turno de escritura tomado no se publica nada, y al soltarlo la
-    /// primera lectura que llega a la pantalla ya trae lo guardado.
+    /// A read requested after a save waits for it to be written: with the write turn taken
+    /// nothing is published, and when it is released the first read that reaches the screen
+    /// already carries what was saved.
     fn la_lectura_espera_a_los_guardados_en_curso_fijo() {
         use std::cell::Cell;
         use std::rc::Rc;
@@ -431,7 +426,7 @@ mod tests {
         let turno = acciones.writer.clone().try_lock_owned().unwrap();
         acciones.save(&nuevo, Fields::MEMORY, 1);
         settings.open();
-        // Memoria que mostró la pantalla con la primera lectura publicada.
+        // Memory that the screen showed with the first published read.
         let primera = Rc::new(Cell::new(None));
         let (w, p) = (ui.as_weak(), primera.clone());
         let leido = Rc::new(move || {
@@ -457,22 +452,22 @@ mod tests {
         );
     }
 
-    /// Lo que la persona hace a Ajustes sin esperar a nada.
+    /// What the person does in Settings without waiting for anything.
     #[derive(Debug, Clone, Copy)]
     enum Paso {
-        /// Entra (o reentra) en Ajustes: pide una lectura.
+        /// Enters (or re-enters) Settings: requests a read.
         Abrir,
-        /// Guarda otra memoria.
+        /// Saves another memory value.
         Memoria,
-        /// Guarda la casilla de actualizaciones automáticas al revés.
+        /// Saves the automatic updates checkbox inverted.
         Actualizaciones,
     }
 
-    /// Solo lo que ve la persona de los ajustes que cambian los pasos.
+    /// Only what the person sees of the settings that the steps change.
     type Visto = (u32, bool);
 
-    /// `Acciones` de Ajustes que solo pasa al núcleo lo que cambia el disco
-    /// (sin buscar Java ni leer el autoarranque del sistema).
+    /// Settings `Acciones` that only passes to the core what changes the disk (without looking
+    /// for Java or reading the system autostart).
     struct SoloDisco(CoreSettings);
 
     impl SettingsActions for SoloDisco {
@@ -501,10 +496,9 @@ mod tests {
         (st.get_memory_mb() as u32, st.get_auto_updates())
     }
 
-    /// Un caso: los pasos se lanzan seguidos con el turno de escritura
-    /// retenido y luego se suelta. Lo que se ve acaba siendo lo de aplicar los
-    /// guardados en orden, y una lectura pedida después de un guardado no se
-    /// publica mientras el guardado espera su turno.
+    /// One case: the steps are launched back to back with the write turn held and then it is
+    /// released. What is seen ends up being what applying the saves in order gives, and a read
+    /// requested after a save is not published while the save waits for its turn.
     fn caso(
         rt: &tokio::runtime::Runtime,
         core: &lcore::Core,
@@ -535,8 +529,8 @@ mod tests {
             let v = Values::from_core(&rt.block_on(core.settings()));
             (v.memory_mb, v.check_updates)
         };
-        // Lo que la pantalla (y luego el disco) tendría aplicando los pasos en
-        // serie, con los valores completos como los manda Ajustes.
+        // What the screen (and then the disk) would have applying the steps in series, with the
+        // full values as Settings sends them.
         let mut actual = Values::from_core(&rt.block_on(core.settings()));
         let inicial = (actual.memory_mb, actual.check_updates);
 
@@ -563,8 +557,8 @@ mod tests {
         }
         let final_esperado = (actual.memory_mb, actual.check_updates);
 
-        // Con el turno tomado el guardado no se ha escrito: una lectura pedida
-        // después de él no puede publicar nada (sería el valor anterior).
+        // With the turn taken the save has not been written: a read requested after it cannot
+        // publish anything (it would be the previous value).
         let w = ui.as_weak();
         let publicado = correr(40, move || {
             w.unwrap().global::<SettingsState>().get_state() != LoadState::Loading
@@ -579,7 +573,7 @@ mod tests {
         }
 
         drop(turno);
-        // Todas las tareas terminadas y todo lo que publicaron, entregado.
+        // All tasks finished and everything they published, delivered.
         let limite = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while rt.metrics().num_alive_tasks() > reposo {
             assert!(std::time::Instant::now() < limite, "el runtime no termina");
@@ -606,10 +600,10 @@ mod tests {
         Ok(())
     }
 
-    /// Para cualquier mezcla de guardados y lecturas lanzados sin esperar,
-    /// lo que se publica en pantalla converge al último guardado: una lectura
-    /// pedida tras un guardado espera su turno y nunca publica el valor
-    /// anterior, y lo escrito en disco es lo de aplicarlos en serie.
+    /// For any mix of saves and reads launched without waiting, what is published on screen
+    /// converges to the last save: a read requested after a save waits for its turn and never
+    /// publishes the previous value, and what is written to disk is what applying them in
+    /// series gives.
     fn lecturas_y_guardados_en_cualquier_orden_convergen_al_ultimo_guardado() {
         use proptest::prelude::*;
         use proptest::test_runner::{Config, RngSeed, TestError, TestRunner};
@@ -618,7 +612,7 @@ mod tests {
         let acciones = CoreSettings::new(Backend::new(core.clone(), rt.handle().clone()), "es");
         let reposo = rt.metrics().num_alive_tasks();
         let paso = prop_oneof![3 => Just(Paso::Abrir), 2 => Just(Paso::Memoria), 2 => Just(Paso::Actualizaciones)];
-        // Semilla fija y sin persistencia: CI determinista.
+        // Fixed seed and no persistence: deterministic CI.
         let config = Config {
             cases: 24,
             rng_seed: RngSeed::Fixed(0x53_4841_5244),

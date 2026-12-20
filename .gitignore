@@ -1,8 +1,8 @@
-# Binarios y material extraído del original: nunca al repo
+# Binaries and material extracted from the original: never in the repo
 reference/
 extracted/
 *.AppImage
-# Datos locales con tokens
+# Local data with tokens
 **/session.json
 **/launcher_account.json
 node_modules/
@@ -13,12 +13,12 @@ dist/
 .env
 *.log
 /dist/
-# Configuración local de agentes (Claude, Codex); las skills del proyecto sí se versionan
+# Local agent configuration (Claude, Codex); the project's skills are versioned
 .claude/*
 !.claude/skills/
 AGENTS.md
 CLAUDE.md
 !core/tests/fixtures/update/payload.AppImage
 
-# Los logs del corpus del doctor son datos de prueba.
+# The doctor corpus logs are test data.
 !core/tests/doctor_corpus/**/*.log

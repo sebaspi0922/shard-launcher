@@ -1,18 +1,17 @@
-//! Lanzar sin JVM: lo que hace `shard launch <instancia> --print` (resolver
-//! la versión, comprobar librerías y assets en disco, elegir Java y armar la
-//! línea de órdenes), todo sin red.
+//! Launching without a JVM: what `shard launch <instancia> --print` does (resolve the
+//! version, check libraries and assets on disk, choose Java and build the command line),
+//! all with no network.
 //!
-//! Los JSON de versión son los reales de `tests/fixtures` (Mojang 1.20.1: 88
-//! librerías; perfil de Fabric). Los archivos que declaran se crean en un
-//! tempdir con su tamaño (dispersos, sin contenido: con `Verify::Size`, el
-//! modo normal, solo cuenta el tamaño). Los assets son 3 000 objetos con
-//! hash real. La caché HTTP lleva un manifiesto de ~850 versiones, como el
-//! de Mojang.
+//! The version JSONs are the real ones from `tests/fixtures` (Mojang 1.20.1: 88 libraries;
+//! Fabric profile). The files they declare are created in a tempdir with their size
+//! (sparse, no content: with `Verify::Size`, the normal mode, only the size counts). The
+//! assets are 3,000 objects with a real hash. The HTTP cache holds a manifest of ~850
+//! versions, like Mojang's.
 //!
-//! `cuenta_offline` y `cuenta_msa_llavero` miden además lo que la cuenta cuesta
-//! antes de abrir el juego: `accounts.json` (con fsync) y el llavero. En /tmp
-//! (tmpfs en muchas máquinas) el fsync no cuesta nada: con `SHARD_BENCH_DIR`
-//! apuntando a una carpeta en disco real, todo el bench se monta ahí.
+//! `cuenta_offline` and `cuenta_msa_llavero` also measure what the account costs before
+//! the game opens: `accounts.json` (with fsync) and the keychain. In /tmp (tmpfs on many
+//! machines) fsync costs nothing: with `SHARD_BENCH_DIR` pointing to a folder on a real
+//! disk, the whole bench is set up there.
 
 mod comun;
 
@@ -42,10 +41,10 @@ const FABRIC_JSON: &str = include_str!("../tests/fixtures/fabric/fabric-loader-0
 const FABRIC: &str = "0.19.3";
 const ASSETS: usize = 3000;
 const CUENTA_MSA: &str = "11111111222233334444555555555555";
-/// Lo que tarda una llamada al llavero del sistema (D-Bus, Credential Manager).
+/// How long a call to the system keychain takes (D-Bus, Credential Manager).
 const LLAVERO_MS: u64 = 10;
 
-/// Carpeta temporal en `SHARD_BENCH_DIR` (disco real) o, sin ella, en /tmp.
+/// Temporary folder in `SHARD_BENCH_DIR` (real disk) or, without it, in /tmp.
 fn tempdir() -> tempfile::TempDir {
     match std::env::var_os("SHARD_BENCH_DIR") {
         Some(base) => {
@@ -56,7 +55,7 @@ fn tempdir() -> tempfile::TempDir {
     }
 }
 
-/// Llavero que tarda `LLAVERO_MS` por llamada, como uno de verdad.
+/// Keychain that takes `LLAVERO_MS` per call, like a real one.
 #[derive(Debug, Default)]
 struct LlaveroLento(MemoryStore);
 
@@ -89,7 +88,7 @@ fn ahora_ms() -> i64 {
         .as_millis() as i64
 }
 
-/// Sesión SISU con token y perfil vigentes: lanzar no necesita red.
+/// SISU session with a valid token and profile: launching needs no network.
 async fn sesion_msa() -> String {
     use minecraft_auth::java::JavaAuthManager;
     use minecraft_auth::msa::MsaToken;
@@ -115,13 +114,13 @@ fn sha1_hex(data: &[u8]) -> String {
     hex::encode(Sha1::digest(data))
 }
 
-/// Archivo de `size` bytes sin contenido (disperso).
+/// File of `size` bytes with no content (sparse).
 fn crear_vacio(path: &Path, size: u64) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     File::create(path).unwrap().set_len(size).unwrap();
 }
 
-/// Crea en `libraries/` lo que declaran las librerías para esta plataforma.
+/// Creates in `libraries/` what the libraries declare for this platform.
 fn crear_librerias(core: &Core, libs: &[Library]) {
     let platform = Platform::current();
     for lib in libs {
@@ -134,7 +133,7 @@ fn crear_librerias(core: &Core, libs: &[Library]) {
     }
 }
 
-/// Índice de assets con `ASSETS` objetos reales; devuelve su contenido.
+/// Asset index with `ASSETS` real objects; returns its content.
 fn crear_assets(core: &Core) -> Vec<u8> {
     let root = core.paths().assets_dir();
     let mut objetos = serde_json::Map::new();
@@ -142,7 +141,7 @@ fn crear_assets(core: &Core) -> Vec<u8> {
         let datos = vec![(i % 251) as u8; 16 + i % 97];
         let hash = sha1_hex(&[&datos[..], &i.to_le_bytes()].concat());
         let dest = root.join("objects").join(&hash[..2]).join(&hash);
-        // El tamaño declarado es el del archivo; el contenido da igual.
+        // The declared size is the file's; the content does not matter.
         fs::create_dir_all(dest.parent().unwrap()).unwrap();
         fs::write(&dest, &datos).unwrap();
         objetos.insert(
@@ -156,8 +155,8 @@ fn crear_assets(core: &Core) -> Vec<u8> {
     indice
 }
 
-/// Manifiesto de ~850 versiones en la caché HTTP (formato de `net.rs`:
-/// `sha256(url)[..32].json` con el cuerpo como texto), con `MC` dentro.
+/// Manifest of ~850 versions in the HTTP cache (format of `net.rs`:
+/// `sha256(url)[..32].json` with the body as text), with `MC` inside.
 fn sembrar_manifiesto(core: &Core, sha1_mc: &str) {
     let mut versiones: Vec<Value> = (0..850)
         .map(|i| {
@@ -200,7 +199,7 @@ struct Juego {
     core: Core,
 }
 
-/// Todo lo necesario para lanzar `vanilla`, `fabric` y `vanilla-auto` sin red.
+/// Everything needed to launch `vanilla`, `fabric` and `vanilla-auto` with no network.
 fn preparar(rt: &tokio::runtime::Runtime, java: &Path) -> Juego {
     let dir = tempdir();
     let llavero = Arc::new(LlaveroLento::default());
@@ -215,7 +214,7 @@ fn preparar(rt: &tokio::runtime::Runtime, java: &Path) -> Juego {
         .expect("abrir el núcleo")
     });
     rt.block_on(core.add_offline_account("Bench")).unwrap();
-    // Una cuenta Microsoft con su sesión en el llavero, además de la offline.
+    // A Microsoft account with its session in the keychain, besides the offline one.
     llavero
         .0
         .set("shard.sisu", CUENTA_MSA, &rt.block_on(sesion_msa()))
@@ -235,7 +234,7 @@ fn preparar(rt: &tokio::runtime::Runtime, java: &Path) -> Juego {
     )
     .unwrap();
 
-    // Versión de Mojang con el índice de assets y el cliente que creamos.
+    // Mojang version with the asset index and the client that we create.
     let indice = crear_assets(&core);
     let mut v: Value = serde_json::from_str(VANILLA_JSON).unwrap();
     v["assetIndex"]["sha1"] = json!(sha1_hex(&indice));
@@ -260,7 +259,7 @@ fn preparar(rt: &tokio::runtime::Runtime, java: &Path) -> Juego {
     crear_librerias(&core, &perfil.libraries);
     sembrar_manifiesto(&core, &sha1_hex(&bytes));
 
-    // Java: la gestionada (la detecta por 17) y una elegida a mano.
+    // Java: the managed one (detected by 17) and one chosen by hand.
     let gestionada = core.paths().java_dir().join("17").join("bin").join("java");
     comun::java_falsa(&gestionada, "17.0.9").expect("java falsa");
     comun::java_falsa(java, "17.0.9").expect("java falsa");
@@ -299,8 +298,8 @@ fn lanzamiento(c: &mut Criterion) {
     let opts = LaunchOptions::default();
 
     let mut group = c.benchmark_group("lanzamiento");
-    // Hay que seguir dentro de la muestra: son los ms que el usuario espera
-    // entre «Jugar» y que arranque la JVM.
+    // We must stay within the sample: these are the ms the user waits between «Jugar» (Play)
+    // and the JVM starting.
     group.sample_size(30);
     for (nombre, id) in [
         ("vanilla", "vanilla"),
@@ -315,7 +314,7 @@ fn lanzamiento(c: &mut Criterion) {
             });
         });
     }
-    // La cuenta pesa antes de abrir el juego: accounts.json y el llavero.
+    // The account weighs in before the game opens: accounts.json and the keychain.
     for (nombre, cuenta) in [
         ("cuenta_offline", None),
         ("cuenta_msa_llavero", Some(CUENTA_MSA.to_owned())),
@@ -337,9 +336,9 @@ fn lanzamiento(c: &mut Criterion) {
     group.finish();
 }
 
-/// Lo que hace el lanzamiento con los ~4 000 assets cuando ya está todo en
-/// disco: `download_all` con `Verify::Size` y nada que bajar. Mide solo ese
-/// paso (sin Java ni JSON) y cuenta los avisos de progreso que emite.
+/// What the launch does with the ~4,000 assets when everything is already on disk:
+/// `download_all` with `Verify::Size` and nothing to download. It measures only that step
+/// (no Java and no JSON) and counts the progress notices it emits.
 fn todo_valido(c: &mut Criterion) {
     const N: usize = 4000;
     let rt = comun::runtime();

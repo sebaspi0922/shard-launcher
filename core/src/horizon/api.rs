@@ -1,6 +1,6 @@
-//! Launch API de Horizon (docs/api/launch.md de Horizon): lo que responde
-//! `--launch-api`, las líneas de `--progress json`, los argumentos de
-//! `horizon-client` y el JSON de sesión. Todo puro, para probarlo sin la build.
+//! Horizon Launch API (Horizon's docs/api/launch.md): what `--launch-api` answers, the
+//! `--progress json` lines, the `horizon-client` arguments and the session JSON. All
+//! pure, to test it without the build.
 
 use std::path::Path;
 
@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::auth::{Session, UserType};
 use crate::{Error, Result};
 
-/// Línea de la Launch API que Shard entiende: dentro de ella una build nueva solo añade.
+/// Launch API line that Shard understands: within it, a new build only adds.
 pub const SUPPORTED_LINE: &str = "0.1";
 
 #[derive(Debug, Clone, Deserialize)]
@@ -23,9 +23,8 @@ struct RawReply {
     java_major: Option<u32>,
     #[serde(default)]
     options: Vec<RawOption>,
-    /// Solo sirve para filtrar el registro de mods: si una build lo manda con
-    /// otra forma, se ignora (y valen las líneas de reserva) en vez de dejar
-    /// sin instalar la build.
+    /// It only serves to filter the mod registry: if a build sends it with another shape, it
+    /// is ignored (and the fallback lines apply) instead of leaving the build uninstalled.
     #[serde(default, deserialize_with = "lenient_content")]
     content: Option<BuildContent>,
 }
@@ -43,33 +42,33 @@ struct RawOption {
     name: String,
 }
 
-/// Lo que una build dice de sí misma (`horizon-client` y `horizon-prepare`).
+/// What a build says about itself (`horizon-client` and `horizon-prepare`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BuildInfo {
     pub launch_api: String,
-    /// Versión de Horizon que declara la build.
+    /// Horizon version that the build declares.
     pub horizon: Option<String>,
-    /// Versión de Minecraft cuyos archivos necesita (`26.3`).
+    /// Minecraft version whose files it needs (`26.3`).
     pub minecraft: String,
-    /// Java con la que corre `horizon-prepare`.
+    /// Java that `horizon-prepare` runs with.
     pub java_major: u32,
     pub client_options: Vec<String>,
     pub prepare_options: Vec<String>,
-    /// Qué contenido carga la build (`content` de `horizon-client --launch-api`).
-    /// `None` en las builds que no lo declaran y en las que se instalaron antes
-    /// de que Shard lo guardara: ver [`BuildContent::mod_api`].
+    /// What content the build loads (`content` of `horizon-client --launch-api`). `None` in
+    /// builds that do not declare it and in those installed before Shard saved it: see
+    /// [`BuildContent::mod_api`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<BuildContent>,
 }
 
-/// Líneas de la API de contenido que se dan por buenas cuando la build no dice
-/// las suyas. Es la única que publica el registro hoy (todas sus versiones de
-/// mods y shaders son de la 0.2): lo prudente es no ofrecer otra a ciegas.
+/// Content API lines that are taken as good when the build does not give its own. It is
+/// the only one the registry publishes today (all its mod and shader versions are 0.2):
+/// the prudent choice is not to offer another blindly.
 pub const FALLBACK_CONTENT_API: &str = "0.2";
 
-/// La parte de `content` de `--launch-api` que usa Shard: qué líneas de la API
-/// de mods y de shaders carga la build. El resto (formatos de packs, modpacks,
-/// mods nativos) se ignora.
+/// The part of `content` of `--launch-api` that Shard uses: which lines of the mod and
+/// shader APIs the build loads. The rest (pack formats, modpacks, native mods) is
+/// ignored.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct BuildContent {
     #[serde(default, rename = "mod", skip_serializing_if = "Option::is_none")]
@@ -85,12 +84,12 @@ pub struct ApiLines {
 }
 
 impl BuildContent {
-    /// Líneas de mods que carga la build; sin declararlas, solo la de reserva.
+    /// Mod lines that the build loads; if it does not declare them, only the fallback one.
     pub fn mod_api(content: Option<&Self>) -> Vec<String> {
         lines(content.and_then(|c| c.mods.as_ref()))
     }
 
-    /// Líneas de shaders (`.hshader`) que carga la build; ídem.
+    /// Shader lines (`.hshader`) that the build loads; same.
     pub fn shader_api(content: Option<&Self>) -> Vec<String> {
         lines(content.and_then(|c| c.shader.as_ref()))
     }
@@ -104,7 +103,7 @@ fn lines(declared: Option<&ApiLines>) -> Vec<String> {
 }
 
 impl BuildInfo {
-    /// Une las dos respuestas y comprueba que Shard sabe hablar con la build.
+    /// Joins the two answers and checks that Shard can talk to the build.
     pub fn from_replies(client: &str, prepare: &str) -> Result<Self> {
         let parse = |who: &str, text: &str| -> Result<RawReply> {
             serde_json::from_str(text.trim()).map_err(|_| {
@@ -176,13 +175,13 @@ fn line_supported(version: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
-/// Una línea de `horizon-prepare --progress json`.
+/// A line of `horizon-prepare --progress json`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PrepareLine {
     Message(String),
     Fraction(f64),
     Error(String),
-    /// Sin ninguna clave conocida: se ignora.
+    /// Without any known key: it is ignored.
     Other,
 }
 
@@ -205,7 +204,7 @@ pub fn parse_progress_line(line: &str) -> PrepareLine {
     }
 }
 
-/// Lo que hace falta para los argumentos de `horizon-client`.
+/// What is needed for the `horizon-client` arguments.
 pub struct ClientArgs<'a> {
     pub info: &'a BuildInfo,
     pub prepared: &'a Path,
@@ -216,15 +215,15 @@ pub struct ClientArgs<'a> {
     pub server: Option<(String, u16)>,
 }
 
-/// Argumentos de `horizon-client`. Solo los que la build lista; la sesión va
-/// siempre por stdin, nunca aquí.
+/// `horizon-client` arguments. Only those the build lists; the session always goes
+/// through stdin, never here.
 pub fn client_args(a: &ClientArgs) -> Vec<String> {
     let mut out = vec![
         "--resources".to_owned(),
         a.prepared.display().to_string(),
         "--game-dir".to_owned(),
         a.game_dir.display().to_string(),
-        // Logs y crash reports dentro del juego, como en vanilla (`shard logs`).
+        // Logs and crash reports inside the game, as in vanilla (`shard logs`).
         "--home".to_owned(),
         a.game_dir.display().to_string(),
     ];
@@ -251,8 +250,8 @@ pub fn client_args(a: &ClientArgs) -> Vec<String> {
     out
 }
 
-/// JSON de sesión que `horizon-client` lee por stdin. Solo cuentas Microsoft:
-/// es la condición que Horizon pone a los launchers externos.
+/// Session JSON that `horizon-client` reads from stdin. Microsoft accounts only: it is
+/// the condition Horizon puts on external launchers.
 pub fn session_json(session: &Session) -> Result<String> {
     if session.user_type != UserType::Msa {
         return Err(crate::auth::AuthError::MicrosoftRequired.into());
@@ -266,10 +265,11 @@ pub fn session_json(session: &Session) -> Result<String> {
     .to_string())
 }
 
-/// Los SHA-1 de los JSON de `mc` que acepta una build, según su `research-lock.json`:
-/// primero `manifest_sha1` (el que horizon-launcher baja) y después los que Mojang
-/// republicó (`accepted_manifest_sha1`). `None` si el lock es de otra versión o no
-/// trae un `manifest_sha1` válido. Los que no son un SHA-1 se descartan: van a una URL.
+/// The SHA-1s of the `mc` JSONs that a build accepts, according to its
+/// `research-lock.json`: first `manifest_sha1` (the one horizon-launcher downloads) and
+/// then those that Mojang republished (`accepted_manifest_sha1`). `None` if the lock is
+/// for another version or has no valid `manifest_sha1`. Those that are not a SHA-1 are
+/// discarded: they go into a URL.
 pub fn pinned_version_jsons(lock: &serde_json::Value, mc: &str) -> Option<Vec<String>> {
     let game = lock.get("minecraft")?;
     if game.get("version")?.as_str()? != mc {
@@ -294,7 +294,7 @@ pub fn pinned_version_jsons(lock: &serde_json::Value, mc: &str) -> Option<Vec<St
     Some(all)
 }
 
-/// Dónde publica Mojang el JSON de `mc` con ese SHA-1: piston-meta guarda cada uno.
+/// Where Mojang publishes the `mc` JSON with that SHA-1: piston-meta keeps each one.
 pub fn version_json_url(sha1: &str, mc: &str) -> String {
     format!("https://piston-meta.mojang.com/v1/packages/{sha1}/{mc}.json")
 }
@@ -314,8 +314,8 @@ mod tests {
     use super::*;
     use crate::secrets::Secret;
 
-    /// El `minecraft` del `research-lock.json` de la nightly del 13-dic-2026 (7ec3f5b),
-    /// recortado: no conoce el JSON de 26.3 que Mojang publicó el 17-dic (8a56e718…).
+    /// The `minecraft` of the `research-lock.json` of the nightly of 13-Dec-2026 (7ec3f5b),
+    /// trimmed: it does not know the 26.3 JSON that Mojang published on 17-Dec (8a56e718…).
     #[test]
     fn json_fijados_del_lock_de_la_nightly_del_13_dic() {
         let lock = serde_json::json!({"minecraft": {
@@ -342,7 +342,8 @@ mod tests {
             version_json_url(&fijados[0], "26.3"),
             "https://piston-meta.mojang.com/v1/packages/11f1aefe473eefba0af62e3286c33b692807b2eb/26.3.json"
         );
-        // Otra versión, sin `minecraft` o con un `manifest_sha1` que no es un SHA-1: nada.
+        // Another version, without `minecraft` or with a `manifest_sha1` that is not a SHA-1:
+        // nothing.
         assert_eq!(pinned_version_jsons(&lock, "26.4.1"), None);
         assert_eq!(pinned_version_jsons(&serde_json::json!({}), "26.3"), None);
         let roto = serde_json::json!({"minecraft": {"version": "26.3", "manifest_sha1": "x/../y"}});
@@ -368,17 +369,17 @@ mod tests {
         assert_eq!(json["content"]["mod"]["api"], serde_json::json!(["0.2"]));
         let back: BuildInfo = serde_json::from_value(json.clone()).unwrap();
         assert_eq!(back, info);
-        // Un `builds/<tag>.json` de antes no trae `content`.
+        // An older `builds/<tag>.json` has no `content`.
         let mut viejo = json;
         viejo.as_object_mut().unwrap().remove("content");
         let viejo: BuildInfo = serde_json::from_value(viejo).unwrap();
         assert_eq!(viejo.content, None);
         assert_eq!(BuildContent::mod_api(None), [FALLBACK_CONTENT_API]);
-        // Una build que declara otras líneas manda sobre la de reserva.
+        // A build that declares other lines takes precedence over the fallback.
         let otra = CLIENT.replace(r#""0.2""#, r#""0.3""#);
         let info = BuildInfo::from_replies(&otra, PREPARE).unwrap();
         assert_eq!(BuildContent::mod_api(info.content.as_ref()), ["0.3"]);
-        // Un `content` con otra forma no tumba la build: se ignora.
+        // A `content` with another shape does not bring the build down: it is ignored.
         let mut rara: serde_json::Value = serde_json::from_str(CLIENT).unwrap();
         rara["content"]["mod"]["api"] = serde_json::json!("0.2");
         let info = BuildInfo::from_replies(&rara.to_string(), PREPARE).unwrap();
@@ -394,7 +395,7 @@ mod tests {
         let newer = CLIENT.replace("\"0.1.1\"", "\"0.2.0\"");
         let err = BuildInfo::from_replies(&newer, PREPARE).unwrap_err();
         assert_eq!(err.kind(), "horizon_incompatible");
-        // v0.2.97 no tiene `--launch-api`: arranca el juego y no imprime JSON.
+        // v0.2.97 has no `--launch-api`: it starts the game and prints no JSON.
         let err = BuildInfo::from_replies("Horizon 0.2.97\n", PREPARE).unwrap_err();
         assert_eq!(err.kind(), "horizon_incompatible");
         assert!(line_supported("0.1") && line_supported("0.1.9"));

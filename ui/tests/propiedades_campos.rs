@@ -1,52 +1,45 @@
-//! Propiedades de pantallas y campos: «Jugar» a la vista en cualquier
-//! tamaño de ventana, el texto de los campos siguiendo al cursor y el árbol
-//! de accesibilidad sin glifos de iconos ni campos sin nombre.
+//! Properties of screens and fields: «Jugar» in view at any window size, the text of the
+//! fields following the cursor and the accessibility tree without icon glyphs or unnamed
+//! fields.
 //!
-//! Solo se mira posición y tamaño de los elementos con el backend de pruebas
-//! de Slint (no píxeles) y su árbol de elementos, que no es el AT-SPI real:
-//! lo que lee Orca de verdad no se automatiza.
+//! Only the position and size of the elements is looked at, with Slint's test backend (not
+//! pixels), and its element tree, which is not the real AT-SPI: what Orca really reads is
+//! not automated.
 //!
-//! Qué cubre cada una y qué no:
+//! What each one covers and what it does not:
 //!
-//! - «Jugar» a la vista: solo la posición del botón dentro de la ventana. No
-//!   se mide que Inicio se pueda desplazar (su `Flickable` es una red de
-//!   seguridad): la UI se escala con la ventana y en el tamaño mínimo
-//!   (960 × 600 lógicos) todo Inicio cabe sin scroll con los datos de
-//!   ejemplo, así que dejarlo sin scroll no cambia nada medible aquí.
-//! - El texto sigue al cursor: se mide dónde queda el texto del campo (sin
-//!   hueco a la derecha, en su sitio con el cursor al principio, con su final
-//!   al borde con el cursor al final) y dónde queda el cursor: el backend de
-//!   pruebas no lo dice, pero sí el ancho del texto hasta él, que se mide
-//!   antes en el mismo campo tecleando el texto tras un relleno largo (con el
-//!   texto más ancho que el campo, el ancho del `TextInput` es el del texto),
-//!   y tras cada paso el cursor tiene que quedar dentro del recuadro visible.
-//!   Es una medida con 2 px de tolerancia (el cursor mide 1-2 px y el relleno
-//!   resta anchos sin tener en cuenta el kerning).
-//! - El árbol de accesibilidad: «cualquier ruta» son las 6 de la barra
-//!   (Inicio, Instancias, Contenido, Servidores, Skins, Ajustes), los pasos
-//!   0 a 5 del asistente de primer arranque y los 4 diálogos con campos de
-//!   abajo (más el buscador con texto). Es un espacio finito y pequeño: se
-//!   enumeran las 24 combinaciones ruta × idioma × datos (con el tamaño de
-//!   ventana rotando) y los 12 pasos del asistente × idioma, sin muestrear.
-//!   No se visitan las pantallas de detalle de una instancia, ni otros
-//!   campos fuera de esas rutas: los `TextInput` sueltos de
-//!   instance/settings.slint, instance/logs.slint y accounts.slint hoy son
-//!   `accessible-role: none` o llevan etiqueta, pero una regresión ahí no la
-//!   vería esta propiedad.
-//! - CONOCIDO: en los pasos 1 a 5 del asistente, el check de los pasos ya
-//!   hechos (`Text` con `Icons.check`, U+E668, en `StepItem` de
-//!   ui/slint/screens/first_run.slint) no lleva `accessible-role: none` y
-//!   sale como un elemento llamado como el glifo (1, 2, 3, 4 y 4 en los
-//!   pasos 1 a 5, igual en es y en en). Arreglarlo es un cambio de
-//!   producción que se hace en otro PR; mientras, el asistente tolera
-//!   exactamente ese glifo (`CONOCIDO_EN_ASISTENTE`) y cualquier otro falla.
-//!   Al arreglarlo hay que vaciar esa constante.
+//! - «Jugar» in view: only the button's position inside the window. It is not measured
+//!   whether Inicio can scroll (its `Flickable` is a safety net): the UI scales with the
+//!   window and at the minimum size (960 × 600 logical) all of Inicio fits without scroll
+//!   with the sample data, so leaving it without scroll changes nothing measurable here.
+//! - The text follows the cursor: it measures where the field's text ends up (no gap on the
+//!   right, in place with the cursor at the start, with its end at the edge with the cursor
+//!   at the end) and where the cursor ends up: the test backend does not say, but it does
+//!   give the text width up to it, which is measured beforehand in the same field by typing
+//!   the text after a long filler (with the text wider than the field, the `TextInput` width
+//!   is that of the text), and after each step the cursor has to stay inside the visible
+//!   box. It is a measurement with a 2 px tolerance (the cursor is 1-2 px wide and the
+//!   filler subtracts widths without taking kerning into account).
+//! - The accessibility tree: "any route" means the 6 in the bar (Inicio, Instancias,
+//!   Contenido, Servidores, Skins, Ajustes), steps 0 to 5 of the first-launch wizard and the
+//!   4 dialogs with fields below (plus the search box with text). It is a small finite
+//!   space: the 24 combinations of route × language × data are enumerated (with the window
+//!   size rotating) and the 12 wizard steps × language, without sampling. The instance
+//!   detail screens are not visited, nor other fields outside those routes: the loose
+//!   `TextInput`s in instance/settings.slint, instance/logs.slint and accounts.slint today
+//!   are `accessible-role: none` or carry a label, but a regression there would not be seen
+//!   by this property.
+//! - KNOWN: in wizard steps 1 to 5, the check of the already completed steps (`Text` with
+//!   `Icons.check`, U+E668, in `StepItem` of ui/slint/screens/first_run.slint) does not have
+//!   `accessible-role: none` and appears as an element named like the glyph (1, 2, 3, 4 and
+//!   4 in steps 1 to 5, the same in es and en). Fixing it is a production change made in
+//!   another PR; meanwhile, the wizard tolerates exactly that glyph (`CONOCIDO_EN_ASISTENTE`)
+//!   and any other fails. When it is fixed, that constant has to be emptied.
 //!
-//! Un solo `#[test]` porque el backend de pruebas de Slint se inicia una vez
-//! por proceso (de ahí que el archivo entero tarde unos 25-35 s en debug y no
-//! los ~5 s de una propiedad: son cuatro propiedades y el árbol completo);
-//! cada caso usa una ventana nueva y los de proptest corren en este mismo
-//! hilo.
+//! A single `#[test]` because Slint's test backend starts once per process (hence the whole
+//! file takes about 25-35 s in debug and not the ~5 s of one property: there are four
+//! properties and the full tree); each case uses a new window and the proptest ones run on
+//! this same thread.
 
 mod comun;
 use comun::{by_id, click_y_settle as click, settle, type_text};
@@ -71,7 +64,7 @@ use shard_ui::{AccountsState, CreateInstanceState, CurseforgeKey, MainWindow, Ro
 use slint::ComponentHandle;
 use slint::platform::{Key, WindowEvent};
 
-/// Semilla fija y sin persistencia: CI es determinista.
+/// Fixed seed and no persistence: CI is deterministic.
 fn config(cases: u32) -> Config {
     Config {
         cases,
@@ -82,7 +75,7 @@ fn config(cases: u32) -> Config {
     }
 }
 
-/// Corre la propiedad y, si falla, entra en pánico con el caso mínimo.
+/// Runs the property and, if it fails, panics with the minimal case.
 fn comprobar<S: Strategy>(
     cases: u32,
     strategy: S,
@@ -98,7 +91,7 @@ fn comprobar<S: Strategy>(
 struct App {
     ui: MainWindow,
     ctl: Rc<Controller>,
-    // Los controladores viven mientras viva la ventana.
+    // The controllers live as long as the window lives.
     _acc: Rc<Accounts>,
     _content: Rc<Content>,
     _settings: Rc<Settings>,
@@ -110,8 +103,8 @@ struct App {
     create: Rc<CreateInstance>,
 }
 
-/// La app con los controladores de Cuentas, Contenido, Servidores, Skins,
-/// Ajustes, Diagnóstico y el asistente sobre datos de ejemplo (o sin datos si `datos` es falso).
+/// The app with the controllers for Cuentas, Contenido, Servidores, Skins, Ajustes,
+/// Diagnóstico and the wizard over sample data (or without data if `datos` is false).
 fn app(lang: &str, datos: bool) -> App {
     let ui = MainWindow::new().unwrap();
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
@@ -195,8 +188,7 @@ fn key_times(ui: &MainWindow, k: Key, n: usize) {
     settle();
 }
 
-/// Cambio de tamaño como lo manda winit: tamaño físico convertido con la
-/// escala actual de la ventana.
+/// Resize as winit sends it: physical size converted with the window's current scale.
 fn resize_physical(ui: &MainWindow, w: f32, h: f32) {
     let sf = ui.window().scale_factor();
     ui.window().dispatch_event(WindowEvent::Resized {
@@ -207,15 +199,13 @@ fn resize_physical(ui: &MainWindow, w: f32, h: f32) {
 
 // ---- «Jugar» a la vista --------------------------------------------------
 
-/// Para cualquier escala del sistema y cualquier secuencia de tamaños de
-/// ventana, del mínimo (960 × 600 lógicos, 768 × 480 físicos) a ultrawide, el
-/// botón «Jugar» de Inicio queda dentro de la ventana, también en pantallas
-/// bajas como 1366 × 768. Y la ventana nueva arranca con un tamaño que cabe
-/// en el área útil de la pantalla más baja habitual (1280 × 720 menos una
-/// barra de 40).
+/// For any system scale and any sequence of window sizes, from the minimum (960 × 600
+/// logical, 768 × 480 physical) to ultrawide, the «Jugar» button of Inicio stays inside the
+/// window, also on low screens like 1366 × 768. And the new window starts with a size that
+/// fits in the usable area of the lowest common screen (1280 × 720 minus a 40 bar).
 ///
-/// El tope es 3440 × 1440 (ultrawide): con 4K cada caso tarda varios segundos
-/// en pintar el paisaje de Inicio en la CPU.
+/// The cap is 3440 × 1440 (ultrawide): with 4K each case takes several seconds to paint
+/// Inicio's landscape on the CPU.
 fn jugar_siempre_a_la_vista() {
     let nueva = MainWindow::new().unwrap();
     nueva.show().unwrap();
@@ -231,8 +221,8 @@ fn jugar_siempre_a_la_vista() {
     drop(nueva);
 
     let tamano = (768.0f32..=3440.0, 480.0f32..=1440.0);
-    // Una sola ventana para todos los casos: cada uno parte de donde dejó
-    // la anterior, como un usuario que la va redimensionando.
+    // A single window for all the cases: each one starts where the previous one left off, like
+    // a user who keeps resizing it.
     let a = app("es", true);
     click_label(&a.ui, "Inicio");
     comprobar(
@@ -273,9 +263,9 @@ fn jugar_siempre_a_la_vista() {
     );
 }
 
-// ---- El texto sigue al cursor --------------------------------------------
+// ---- The text follows the cursor ----------------------------------------
 
-/// Cómo se mueve el cursor.
+/// How the cursor moves.
 #[derive(Clone, Copy, Debug)]
 enum Tecla {
     Izquierda(u8),
@@ -291,8 +281,8 @@ fn teclas() -> impl Strategy<Value = Tecla> {
     ]
 }
 
-/// Texto de 0 a 120 caracteres de un punto de código cada uno (cada uno es
-/// una tecla y un paso del cursor): ASCII, acentos, CJK, emoji y espacios.
+/// Text of 0 to 120 characters of one code point each (each one is a key and a cursor step):
+/// ASCII, accents, CJK, emoji and spaces.
 fn texto() -> impl Strategy<Value = String> {
     let car = prop_oneof![
         4 => proptest::char::range('a', 'z'),
@@ -306,15 +296,14 @@ fn texto() -> impl Strategy<Value = String> {
     proptest::collection::vec(car, 0..120).prop_map(|v| v.into_iter().collect())
 }
 
-/// Lo que se admite de error al medir dónde queda el cursor.
+/// The error allowed when measuring where the cursor ends up.
 const TOLERANCIA: f32 = 2.0;
 
-/// Con `n` caracteres y el cursor en `cursor`, el TextInput queda donde debe
-/// dentro del recuadro visible [`x0`, `right`]: si cabe, en su sitio; si es
-/// más ancho, nunca más a la derecha de su origen, sin hueco a la derecha, en
-/// su sitio con el cursor al principio y con su final pegado al borde derecho
-/// con el cursor al final. Y el cursor, a `anchos[cursor]` del origen del
-/// texto, queda dentro del recuadro visible.
+/// With `n` characters and the cursor at `cursor`, the TextInput ends up where it should
+/// inside the visible box [`x0`, `right`]: if it fits, in place; if it is wider, never
+/// further right than its origin, with no gap on the right, in place with the cursor at the
+/// start and with its end flush against the right edge with the cursor at the end. And the
+/// cursor, at `anchos[cursor]` from the text origin, stays inside the visible box.
 fn texto_en_su_sitio(
     input: &ElementHandle,
     x0: f32,
@@ -332,7 +321,7 @@ fn texto_en_su_sitio(
         x <= x0 + 0.01,
         "{que}: el texto pasó del origen ({x} > {x0})"
     );
-    // Si se corrió, no deja hueco a la derecha: el final (con el cursor) se ve.
+    // If it shifted, it leaves no gap on the right: the end (with the cursor) is visible.
     prop_assert!(
         x >= x0 - 0.01 || end >= right - 4.0,
         "{que}: hueco a la derecha, final {end}, visible hasta {right}"
@@ -349,7 +338,7 @@ fn texto_en_su_sitio(
             "{que}: cursor al principio y el texto en {x} (origen {x0})"
         );
     }
-    // El cursor a la vista, en mitad del texto o donde esté.
+    // The cursor in view, in the middle of the text or wherever it is.
     let cx = x + anchos[cursor];
     prop_assert!(
         cx >= x0 - TOLERANCIA && cx <= right + TOLERANCIA,
@@ -364,7 +353,7 @@ fn texto_en_su_sitio(
     Ok(())
 }
 
-/// Teclea una letra por tecla sin esperar.
+/// Types one letter per key without waiting.
 fn teclear(ui: &MainWindow, texto: &str) {
     for ch in texto.chars() {
         let t: slint::SharedString = ch.to_string().into();
@@ -375,11 +364,10 @@ fn teclear(ui: &MainWindow, texto: &str) {
     }
 }
 
-/// El ancho del texto hasta cada posición del cursor (`anchos[k]` es el de
-/// los `k` primeros caracteres), medido con el campo vacío y con el foco:
-/// el ancho del `TextInput` solo es el del texto cuando este pasa del campo,
-/// así que se teclea antes un relleno largo y se resta su ancho. Deja el
-/// campo vacío y con el foco.
+/// The text width up to each cursor position (`anchos[k]` is that of the first `k`
+/// characters), measured with the field empty and focused: the `TextInput` width is only
+/// that of the text when it exceeds the field, so a long filler is typed first and its
+/// width is subtracted. It leaves the field empty and focused.
 fn medir_prefijos(
     ui: &MainWindow,
     campo: &ElementHandle,
@@ -405,9 +393,8 @@ fn medir_prefijos(
     anchos
 }
 
-/// Escribe `texto` y mueve el cursor con las teclas: tras cada paso el texto
-/// sigue al cursor. `margen_der(n)`: lo que ocupa a la derecha un campo con
-/// `n` caracteres.
+/// Types `texto` and moves the cursor with the keys: after each step the text follows the
+/// cursor. `margen_der(n)`: what a field with `n` characters takes up on the right.
 fn campo_sigue_al_cursor(
     ui: &MainWindow,
     campo: &ElementHandle,
@@ -436,7 +423,7 @@ fn campo_sigue_al_cursor(
             Tecla::Retroceso(k) => {
                 key_times(ui, Key::Backspace, k as usize);
                 let quita = (k as usize).min(cursor);
-                // Lo que se borra deja de contar en lo que queda a la derecha.
+                // What is deleted stops counting in what is left on the right.
                 let quitado = anchos[cursor] - anchos[cursor - quita];
                 let resto: Vec<f32> = anchos[cursor + 1..].iter().map(|w| w - quitado).collect();
                 anchos.truncate(cursor - quita + 1);
@@ -455,7 +442,8 @@ fn campo_sigue_al_cursor(
             &format!("{que} tras {paso:?}"),
         )?;
     }
-    // Y de punta a punta: al principio todo vuelve a su sitio y al final se ve el final.
+    // And from end to end: at the start everything goes back to its place and at the end the
+    // end is seen.
     key_times(ui, Key::LeftArrow, n);
     texto_en_su_sitio(
         input,
@@ -479,8 +467,8 @@ fn campo_sigue_al_cursor(
     Ok(())
 }
 
-/// Buscador de Instancias (TextField): su ✕ ocupa 48 px a la derecha cuando
-/// hay texto, y 14 de margen cuando no.
+/// Instancias search box (TextField): its ✕ takes 48 px on the right when there is text,
+/// and 14 of margin when there is not.
 fn buscador_sigue_al_cursor() {
     let a = app("es", true);
     a.ui.set_route(Route::Instances);
@@ -496,7 +484,7 @@ fn buscador_sigue_al_cursor() {
         12,
         (texto(), proptest::collection::vec(teclas(), 0..3)),
         |(texto, pasos)| {
-            // Cada caso parte del campo vacío y en su sitio (como tras «Limpiar»).
+            // Each case starts from the empty field in its place (as after «Limpiar»).
             campo.set_accessible_value("");
             settle();
             click(&campo);
@@ -513,7 +501,7 @@ fn buscador_sigue_al_cursor() {
                 &pasos,
                 "buscador",
             )?;
-            // «Limpiar» deja el campo vacío y el texto en su sitio.
+            // «Limpiar» leaves the field empty and the text in its place.
             if let Some(limpiar) = ElementHandle::find_by_accessible_label(&a.ui, "Limpiar").next()
             {
                 click(&limpiar);
@@ -528,7 +516,7 @@ fn buscador_sigue_al_cursor() {
     );
 }
 
-/// Campo con etiqueta (nombre de la cuenta sin conexión): margen de 14 px.
+/// Field with a label (offline account name): 14 px margin.
 fn campo_con_etiqueta_sigue_al_cursor() {
     let a = app("en", true);
     click_label(&a.ui, "NadiaK");
@@ -571,18 +559,17 @@ fn es_glifo(l: &str) -> bool {
     !l.is_empty() && l.chars().all(|c| ('\u{e000}'..='\u{f8ff}').contains(&c))
 }
 
-/// Los glifos que el asistente todavía deja como nombre (ver «CONOCIDO» en la
-/// cabecera): el check de `Icons.check`. Vaciar al ponerle `accessible-role:
-/// none` en `StepItem`.
+/// The glyphs the wizard still leaves as a name (see «CONOCIDO» in the header): the check
+/// of `Icons.check`. Empty it when `accessible-role: none` is set on `StepItem`.
 const CONOCIDO_EN_ASISTENTE: [&str; 1] = ["\u{e668}"];
 
-/// El árbol de accesibilidad visible ahora: ningún elemento se llama como el
-/// glifo de un icono (zona de uso privado) y todo campo de texto tiene nombre.
+/// The accessibility tree visible now: no element is named like an icon glyph (private use
+/// area) and every text field has a name.
 fn revisar_arbol(ui: &MainWindow, donde: &str) -> Result<(), TestCaseError> {
     revisar_arbol_tolerando(ui, donde, &[])
 }
 
-/// Igual, pero sin contar como fallo los glifos de `tolerados`.
+/// Same, but without counting the glyphs of `tolerados` as a failure.
 fn revisar_arbol_tolerando(
     ui: &MainWindow,
     donde: &str,
@@ -620,10 +607,10 @@ fn revisar_arbol_tolerando(
     Ok(())
 }
 
-/// En cualquier pantalla, idioma y con o sin datos: ningún elemento del árbol
-/// se llama como el glifo de un icono y todo campo de texto tiene nombre. Son
-/// 6 rutas × 2 idiomas × 2 (con o sin datos) = 24 combinaciones: se visitan
-/// todas, y el tamaño de la ventana rota entre tres (de mínimo a Full HD).
+/// On any screen, language and with or without data: no element of the tree is named like
+/// an icon glyph and every text field has a name. That is 6 routes × 2 languages × 2 (with
+/// or without data) = 24 combinations: all are visited, and the window size rotates among
+/// three (from minimum to Full HD).
 fn arbol_sin_glifos_y_campos_con_nombre() {
     let rutas = [
         Route::Home,
@@ -655,10 +642,9 @@ fn arbol_sin_glifos_y_campos_con_nombre() {
     assert_eq!(n, 24);
 }
 
-/// Los pasos 0 a 5 del asistente de primer arranque, en los dos idiomas (0
-/// bienvenida, 1 importar, 2 cuenta, 3 listo; el 4 y el 5 no tienen
-/// contenido pero la columna de pasos sigue pintándose). Con el glifo
-/// conocido tolerado (ver la cabecera).
+/// Steps 0 to 5 of the first-launch wizard, in both languages (0 welcome, 1 import,
+/// 2 account, 3 done; 4 and 5 have no content but the steps column is still painted). With
+/// the known glyph tolerated (see the header).
 fn asistente_sin_glifos_y_campos_con_nombre() {
     for idioma in ["es", "en"] {
         for paso in 0..=5 {
@@ -675,10 +661,10 @@ fn asistente_sin_glifos_y_campos_con_nombre() {
     }
 }
 
-/// Los diálogos con campos (crear instancia, clave de CurseForge, cuenta sin
-/// conexión, añadir servidor) y el buscador con texto (con su ✕ de borrar,
-/// que solo existe entonces) también cumplen lo mismo, en los dos idiomas.
-/// Exhaustivo: son pocos y las rutas de arriba no los abren.
+/// The dialogs with fields (create instance, CurseForge key, offline account, add server)
+/// and the search box with text (with its delete ✕, which only exists then) also meet the
+/// same, in both languages. Exhaustive: there are few and the routes above do not open
+/// them.
 fn dialogos_con_campos_con_nombre() {
     for idioma in ["es", "en"] {
         let a = app(idioma, true);

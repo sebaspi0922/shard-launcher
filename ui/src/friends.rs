@@ -1,17 +1,15 @@
-//! Pestaña Amigos (docs/jugar-con-amigos.md, «Java con e4mc»): preparar la
-//! instancia con e4mc (en Vanilla, pasándola antes a Fabric con una copia) y,
-//! con el juego abierto, el link que da e4mc al abrir el mundo a LAN, con
-//! «Copiar invitación».
+//! Friends tab (docs/jugar-con-amigos.md, «Java con e4mc»): prepare the instance with e4mc
+//! (on Vanilla, switching it to Fabric first with a backup) and, with the game open, the
+//! link e4mc gives when the world is opened to LAN, with «Copiar invitación».
 //!
-//! `Friends` corre en el hilo de la UI y copia el estado a `FriendsState`. El
-//! link llega con los eventos `LanLink` y `LanLinkEnded` del núcleo
-//! (`Controller::on_event` los pasa aquí) o, si el juego lo abrió otro proceso
-//! (la CLI, el MCP, una sesión anterior), se lee del log con
-//! [`FriendsActions::read_link`]. El trabajo con el núcleo lo hace un
-//! [`FriendsActions`] ([`CoreFriends`] en la app, `fixtures::Recorder` en los
-//! tests) que entrega los resultados con [`post`].
+//! `Friends` runs on the UI thread and copies the state to `FriendsState`. The link arrives
+//! with the core's `LanLink` and `LanLinkEnded` events (`Controller::on_event` passes them
+//! here) or, if the game was opened by another process (the CLI, the MCP, a previous
+//! session), it is read from the log with [`FriendsActions::read_link`]. The work with the
+//! core is done by a [`FriendsActions`] ([`CoreFriends`] in the app, `fixtures::Recorder`
+//! in the tests) which delivers the results with [`post`].
 //!
-//! El servidor propio llega en otro PR: esta pestaña no lo ofrece todavía.
+//! The own server arrives in another PR: this tab does not offer it yet.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -29,35 +27,34 @@ use crate::instance::{DetailEvent, InstanceDetail};
 use crate::instances::{Phase, loader_label};
 use crate::{FriendsState, FriendsView, InstanceTab, MainWindow, i18n};
 
-/// «Qué es e4mc».
+/// «Qué es e4mc» ("What is e4mc").
 pub const E4MC_URL: &str = "https://e4mc.link";
 
-/// Cada cuánto se mira el log mientras se espera el link (solo hace falta si
-/// el juego lo abrió otro proceso: los de esta sesión avisan con eventos).
+/// How often the log is checked while waiting for the link (only needed if the game was
+/// opened by another process: those of this session notify with events).
 pub const LINK_POLL: Duration = Duration::from_secs(5);
 
-/// Si la pestaña Amigos sale en una instancia con ese loader: Vanilla (se pasa
-/// a Fabric) y los que cargan mods de Modrinth, como decide `lcore::lan`.
-/// Bedrock y Horizon no la tienen todavía: lo suyo llega con los servidores
-/// propios.
+/// Whether the Friends tab appears on an instance with that loader: Vanilla (it is
+/// switched to Fabric) and those that load Modrinth mods, as `lcore::lan` decides. Bedrock
+/// and Horizon do not have it yet: theirs comes with the own servers.
 pub fn available(loader: &str) -> bool {
     LoaderKind::parse(loader).is_some_and(|l| {
         l == LoaderKind::Vanilla || !lcore::content::types::loader_names(l).is_empty()
     })
 }
 
-/// Lo que se sabe de e4mc en la instancia.
+/// What is known about e4mc on the instance.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Check {
-    /// Instalado y activo, con un loader que lo carga.
+    /// Installed and active, with a loader that loads it.
     Enabled,
-    /// No está, está desactivado o la instancia es Vanilla: se puede preparar.
+    /// It is missing, disabled or the instance is Vanilla: it can be prepared.
     Missing,
-    /// e4mc no tiene build para ese loader y esa versión de Minecraft.
+    /// e4mc has no build for that loader and that Minecraft version.
     Unsupported { loader: String, mc: String },
 }
 
-/// `lan_unsupported` no es un fallo de la pestaña: es su estado «sin build».
+/// `lan_unsupported` is not a failure of the tab: it is its "no build" state.
 fn or_unsupported(e: lcore::Error) -> lcore::Result<Check> {
     match e {
         lcore::Error::LanUnsupported { loader, mc, .. } => Ok(Check::Unsupported { loader, mc }),
@@ -65,18 +62,18 @@ fn or_unsupported(e: lcore::Error) -> lcore::Result<Check> {
     }
 }
 
-/// Juego abierto: hay proceso (todavía sin ventana o ya jugando).
+/// Game open: there is a process (still without a window or already playing).
 fn running(phase: Phase) -> bool {
     matches!(phase, Phase::Starting | Phase::Running)
 }
 
-/// «Jugar» en curso: preparando o descargando, aún sin proceso.
+/// «Jugar» ("Play") in progress: preparing or downloading, still without a process.
 fn launching(phase: Phase) -> bool {
     matches!(phase, Phase::Preparing | Phase::Downloading { .. })
 }
 
-/// El estado de la tabla «Java con e4mc» que toca. Con link, el link (e4mc
-/// funciona aunque no se haya comprobado); si no, según e4mc y el juego.
+/// The state of the «Java con e4mc» table that applies. With a link, the link (e4mc works
+/// even if it was not checked); otherwise, according to e4mc and the game.
 pub fn view(check: Option<&Check>, vanilla: bool, phase: Phase, link: bool) -> FriendsView {
     if link {
         return FriendsView::Link;
@@ -91,19 +88,19 @@ pub fn view(check: Option<&Check>, vanilla: bool, phase: Phase, link: bool) -> F
     }
 }
 
-/// Lo que el controlador pide fuera de la UI. Todas responden con [`post`].
+/// What the controller requests outside the UI. All of them respond with [`post`].
 pub trait FriendsActions {
     /// Estado de e4mc → [`Friends::checked`].
     fn check(&self, instance: &str);
-    /// «Preparar para amigos» (`lan_setup`; en Vanilla, con el cambio a Fabric y una
-    /// copia con `backup_label`) → [`Friends::set_up`].
+    /// «Preparar para amigos» ("Prepare for friends") (`lan_setup`; on Vanilla, with the
+    /// switch to Fabric and a backup with `backup_label`) → [`Friends::set_up`].
     fn setup(&self, instance: &str, switch_to_fabric: bool, backup_label: &str);
     /// «Desactivar e4mc» (`lan_off`) → [`Friends::turned_off`].
     fn turn_off(&self, instance: &str);
-    /// Link de la partida abierta, leído de su log (`lan_link`) → [`Friends::link_read`]
-    /// con el mismo `epoch` ([`Friends::epoch`] al pedirlo).
+    /// Link of the open game, read from its log (`lan_link`) → [`Friends::link_read`] with the
+    /// same `epoch` ([`Friends::epoch`] when requesting it).
     fn read_link(&self, instance: &str, epoch: u64);
-    /// Copia al portapapeles; `false` si no se pudo.
+    /// Copies to the clipboard; `false` if it could not.
     fn copy(&self, text: &str) -> bool;
 }
 
@@ -111,12 +108,12 @@ thread_local! {
     static FRIENDS: RefCell<Option<Rc<Friends>>> = const { RefCell::new(None) };
 }
 
-/// Ejecuta `f` en el hilo de la UI con el controlador de Amigos.
+/// Runs `f` on the UI thread with the Friends controller.
 pub fn post(f: impl FnOnce(&Friends) + Send + 'static) {
     crate::slot::post_to(&FRIENDS, move |x| f(x));
 }
 
-/// `f` con el controlador de Amigos, ya en el hilo de la UI.
+/// `f` with the Friends controller, already on the UI thread.
 pub fn with(f: impl FnOnce(&Friends)) {
     crate::slot::with_slot(&FRIENDS, |x| f(x));
 }
@@ -125,21 +122,21 @@ pub struct Friends {
     ui: slint::Weak<MainWindow>,
     detail: Rc<InstanceDetail>,
     actions: Box<dyn FriendsActions>,
-    /// Instancia abierta en el detalle.
+    /// Instance open in the detail.
     instance: RefCell<Option<String>>,
-    /// e4mc en esa instancia (`None` = aún no se sabe).
+    /// e4mc on that instance (`None` = not known yet).
     check: RefCell<Option<Check>>,
-    /// Instancias instalando o desactivando e4mc. No depende de la instancia
-    /// abierta: al volver a una que sigue en curso, el botón sigue ocupado.
+    /// Instances installing or disabling e4mc. It does not depend on the open instance: when
+    /// returning to one that is still in progress, the button is still busy.
     busy: RefCell<HashSet<String>>,
-    /// Link vigente de cada instancia con el juego abierto.
+    /// Current link of each instance with the game open.
     links: RefCell<HashMap<String, String>>,
-    /// Instancias con el juego abierto cuyo log ya se leyó buscando el link.
+    /// Instances with the game open whose log was already read looking for the link.
     asked: RefCell<HashSet<String>>,
-    /// Cuántos `LanLink`/`LanLinkEnded` llegaron por instancia: una lectura del
-    /// log pedida antes de uno de ellos ya no vale.
+    /// How many `LanLink`/`LanLinkEnded` arrived per instance: a log read requested before one
+    /// of them is no longer valid.
     epochs: RefCell<HashMap<String, u64>>,
-    /// Vuelve a mirar el log mientras se espera el link.
+    /// Checks the log again while waiting for the link.
     poll: slint::Timer,
 }
 
@@ -182,7 +179,7 @@ impl Friends {
                 f.on_detail(e);
             }
         });
-        // Abrir o cerrar el juego cambia el estado; al cerrarse, el link se va.
+        // Opening or closing the game changes the state; when it closes, the link goes away.
         let weak = Rc::downgrade(&me);
         detail.controller().on_refresh(move |m| {
             if let Some(f) = weak.upgrade() {
@@ -210,12 +207,12 @@ impl Friends {
         self.detail.controller().model.borrow().phase(id)
     }
 
-    /// Cuántos eventos de link llegaron para `instance` (ver [`Friends::link_read`]).
+    /// How many link events arrived for `instance` (see [`Friends::link_read`]).
     pub fn epoch(&self, instance: &str) -> u64 {
         self.epochs.borrow().get(instance).copied().unwrap_or(0)
     }
 
-    /// La pestaña Amigos de `id` está a la vista.
+    /// The Friends tab of `id` is in view.
     fn shown(&self, id: &str) -> bool {
         self.detail.tab() == InstanceTab::Friends && self.detail.id().as_deref() == Some(id)
     }
@@ -226,13 +223,13 @@ impl Friends {
                 if self.instance.borrow().as_deref() != Some(id) {
                     self.reset(Some(id));
                 }
-                // Sin la instancia completa todavía, la pide `Loaded`.
+                // Without the complete instance yet, `Loaded` requests it.
                 if tab == InstanceTab::Friends && self.detail.detail().is_some() {
                     self.load();
                 }
                 self.render();
             }
-            // También tras pasar a Fabric o cambiar de versión desde el menú.
+            // Also after switching to Fabric or changing version from the menu.
             DetailEvent::Loaded(d) => {
                 if self.shown(&d.instance.id) {
                     self.load();
@@ -243,7 +240,7 @@ impl Friends {
         }
     }
 
-    /// Otra instancia o vuelta a la lista: lo de la anterior no vale.
+    /// Another instance or back to the list: what belonged to the previous one is not valid.
     fn reset(&self, id: Option<&str>) {
         *self.instance.borrow_mut() = id.map(str::to_owned);
         *self.check.borrow_mut() = None;
@@ -254,14 +251,14 @@ impl Friends {
         }
     }
 
-    /// Pide el estado de e4mc (al mostrarse la pestaña o cambiar la instancia).
+    /// Requests e4mc's state (when the tab is shown or the instance changes).
     pub fn load(&self) {
         if let Some(id) = self.id() {
             self.actions.check(&id);
         }
     }
 
-    /// Copia el estado a la UI y, si toca, lee el link del log.
+    /// Copies the state to the UI and, if needed, reads the link from the log.
     fn render(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let Some(id) = self.id() else { return };
@@ -290,8 +287,8 @@ impl Friends {
         self.watch_log(&id, v == FriendsView::Waiting && self.shown(&id));
     }
 
-    /// Esperando el link con la pestaña a la vista: se lee el log ahora (una vez
-    /// por partida) y cada [`LINK_POLL`]; si no, nada.
+    /// Waiting for the link with the tab in view: the log is read now (once per game) and every
+    /// [`LINK_POLL`]; otherwise, nothing.
     fn watch_log(&self, id: &str, waiting: bool) {
         if !waiting {
             self.poll.stop();
@@ -318,8 +315,8 @@ impl Friends {
         if self.busy(&id) || *self.check.borrow() != Some(Check::Missing) {
             return;
         }
-        // El aviso pudo quedar abierto mientras arrancaba el juego: con el juego
-        // abierto no se instala ni se cambia el loader.
+        // The notice could have stayed open while the game started: with the game open, nothing is
+        // installed and the loader is not changed.
         let phase = self.phase(&id);
         if running(phase) || launching(phase) {
             return;
@@ -351,7 +348,7 @@ impl Friends {
         let Some(link) = self.links.borrow().get(&id).cloned() else {
             return;
         };
-        // Solo la dirección: es lo que el amigo pega en Multijugador › Agregar servidor.
+        // Only the address: it is what the friend pastes in Multiplayer › Add Server.
         let ok = self.actions.copy(&link);
         let key = if ok {
             "friendsCopied"
@@ -371,7 +368,7 @@ impl Friends {
         match result {
             Ok(c) => *self.check.borrow_mut() = Some(c),
             Err(f) => {
-                // Se puede intentar igual: «Preparar» dice el fallo real.
+                // It can be tried anyway: «Preparar» ("Prepare") says the real failure.
                 *self.check.borrow_mut() = Some(Check::Missing);
                 self.detail.controller().toast(&f.message, true);
             }
@@ -379,7 +376,7 @@ impl Friends {
         self.render();
     }
 
-    /// Resultado de [`FriendsActions::setup`]: e4mc listo, sin build o el fallo.
+    /// Result of [`FriendsActions::setup`]: e4mc ready, no build, or the failure.
     pub fn set_up(&self, instance: &str, result: Result<Check, Failure>) {
         self.busy.borrow_mut().remove(instance);
         if self.id().as_deref() != Some(instance) {
@@ -388,7 +385,7 @@ impl Friends {
         match result {
             Ok(c) => {
                 *self.check.borrow_mut() = Some(c);
-                // El loader pudo pasar a Fabric: cabecera y etiquetas al día.
+                // The loader may have switched to Fabric: header and labels up to date.
                 self.detail.reload();
             }
             Err(f) => self.detail.controller().toast(&f.message, true),
@@ -413,11 +410,11 @@ impl Friends {
         self.render();
     }
 
-    /// Resultado de [`FriendsActions::read_link`]. Solo suma: el fin de la
-    /// publicación llega con `LanLinkEnded` o al cerrarse el juego, y así una
-    /// lectura que salió antes que un `LanLink` no lo borra. Si entre el pedido
-    /// y la respuesta llegó un `LanLink` o un `LanLinkEnded` (otro `epoch`), la
-    /// lectura es vieja y no trae de vuelta un link que ya terminó.
+    /// Result of [`FriendsActions::read_link`]. It only adds: the end of the publication
+    /// arrives with `LanLinkEnded` or when the game closes, so a read that went out before a
+    /// `LanLink` does not delete it. If a `LanLink` or a `LanLinkEnded` arrived between the
+    /// request and the response (another `epoch`), the read is old and does not bring back a
+    /// link that already ended.
     pub fn link_read(&self, instance: &str, epoch: u64, result: Result<Option<String>, Failure>) {
         match result {
             Ok(Some(domain)) => {
@@ -433,7 +430,7 @@ impl Friends {
         }
     }
 
-    /// Un evento del núcleo (ya en el hilo de la UI).
+    /// A core event (already on the UI thread).
     pub fn on_event(&self, e: &Event) {
         match e {
             Event::LanLink {
@@ -467,11 +464,11 @@ impl Friends {
     }
 }
 
-/// [`FriendsActions`] contra el núcleo.
+/// [`FriendsActions`] against the core.
 pub struct CoreFriends(pub Backend);
 
-/// Estado de e4mc: activo, o si no, un `lan_setup` de prueba dice si hay build
-/// (sin red se da por bueno: «Preparar» dirá el fallo).
+/// e4mc state: active, or otherwise a trial `lan_setup` says whether there is a build
+/// (without network it is assumed fine: «Preparar» ("Prepare") will say the failure).
 pub async fn check_in_core(core: &lcore::Core, instance: &str) -> lcore::Result<Check> {
     if core.lan_status(instance).await?.enabled {
         return Ok(Check::Enabled);
@@ -518,7 +515,7 @@ impl FriendsActions for CoreFriends {
             let r = match core.lan_setup(&id, opts).await {
                 Ok(s) => {
                     if s.switched_to_fabric {
-                        // La lista también muestra el loader.
+                        // The list also shows the loader.
                         crate::create_instance::reload_instances(&core).await;
                     }
                     Ok(if s.status.enabled {
@@ -621,7 +618,7 @@ mod tests {
         );
         assert_eq!(view(on, false, Phase::Running, false), FriendsView::Waiting);
         assert_eq!(view(on, false, Phase::Running, true), FriendsView::Link);
-        // El link manda aunque e4mc aún no se haya comprobado.
+        // The link takes precedence even if e4mc has not been checked yet.
         assert_eq!(view(None, false, Phase::Running, true), FriendsView::Link);
     }
 

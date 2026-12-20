@@ -1,20 +1,19 @@
-//! Pruebas: servidor HTTP a mano para lo que wiremock no sabe hacer (cuerpos
-//! a medias, cortes de conexión, cuerpos pausados) y para contar peticiones.
-//! Una petición por conexión (`connection: close`).
+//! Tests: hand-made HTTP server for what wiremock cannot do (half bodies, connection
+//! cuts, paused bodies) and for counting requests. One request per connection
+//! (`connection: close`).
 //!
-//! Rutas: `/hex/<hex>` responde 200 con esos bytes; `/corta/<hex>` promete
-//! mil bytes más de los que manda y cierra; `/pausa/<hex>` manda la mitad,
-//! espera 60 ms y manda el resto; `/lento` manda unos bytes y se cuelga;
-//! `/malo` responde 200 con otro cuerpo; `/404` y `/500` responden ese estado;
-//! `/infinito/<n>` manda ceros hasta que el cliente cierra (`n` es el
-//! `content-length` que anuncia, 0 si no anuncia ninguno) y se corta solo a
-//! los `TOPE_INFINITO` bytes para que un cliente sin tope falle en vez de
-//! colgarse; `Servidor::max_servidos` dice cuántos mandó en la conexión que
-//! más mandó; `/relleno/<n>` manda un JSON de `n` bytes (`[`, espacios, `]`)
-//! sin `content-length`: el cliente solo sabe el tamaño leyendo el cuerpo.
-//! Con `servidor_esperando(dir, n)`, `/malo`, `/404`, `/500` y `/corta` no
-//! responden hasta que haya `n` archivos `.part` bajo `dir`: así las demás
-//! descargas ya están escribiendo cuando esta falla.
+//! Routes: `/hex/<hex>` answers 200 with those bytes; `/corta/<hex>` promises a
+//! thousand bytes more than it sends and closes; `/pausa/<hex>` sends half, waits 60
+//! ms and sends the rest; `/lento` sends a few bytes and hangs; `/malo` answers 200
+//! with another body; `/404` and `/500` answer that status; `/infinito/<n>` sends
+//! zeros until the client closes (`n` is the `content-length` it announces, 0 if it
+//! announces none) and cuts itself off at `TOPE_INFINITO` bytes so a client without a
+//! cap fails instead of hanging; `Servidor::max_servidos` says how many it sent on the
+//! connection that sent the most; `/relleno/<n>` sends a JSON of `n` bytes (`[`,
+//! spaces, `]`) without `content-length`: the client only knows the size by reading
+//! the body. With `servidor_esperando(dir, n)`, `/malo`, `/404`, `/500` and `/corta`
+//! do not answer until there are `n` `.part` files under `dir`: this way the other
+//! downloads are already writing when this one fails.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,14 +21,14 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-/// Lo máximo que sirve `/infinito` en una conexión (64 MiB).
+/// The most that `/infinito` serves on one connection (64 MiB).
 pub(crate) const TOPE_INFINITO: u64 = 64 << 20;
 
 pub(crate) struct Servidor {
     pub base: String,
-    /// Peticiones recibidas (una por conexión).
+    /// Requests received (one per connection).
     pub peticiones: Arc<AtomicUsize>,
-    /// Bytes de `/infinito` que más ha mandado una sola conexión.
+    /// Bytes of `/infinito` that a single connection has sent at most.
     pub servidos: Arc<AtomicU64>,
 }
 

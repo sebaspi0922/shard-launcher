@@ -1,7 +1,6 @@
-//! Cada componente exportado de Slint tiene una sola definición: dos archivos
-//! con un `Panel` o un `Tag` distintos acaban pintando cada pantalla a su
-//! manera y hay que acordarse de cuál importar. (Los componentes sin
-//! `export` son de su archivo y pueden repetir nombre.)
+//! Each exported Slint component has a single definition: two files with a different
+//! `Panel` or `Tag` end up painting each screen their own way and you have to remember which
+//! one to import. (Components without `export` belong to their file and may repeat a name.)
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -17,8 +16,8 @@ fn slints(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Nombres de los componentes exportados (empiezan en la columna 0) y dónde
-/// se declaran, de todos los .slint a la vez.
+/// Names of the exported components (they start at column 0) and where they are declared,
+/// from all the .slint files at once.
 fn declarados(raiz: &Path) -> BTreeMap<String, Vec<String>> {
     let mut archivos = Vec::new();
     slints(raiz, &mut archivos);
@@ -51,7 +50,7 @@ fn declarados(raiz: &Path) -> BTreeMap<String, Vec<String>> {
 fn ningun_componente_de_slint_se_declara_dos_veces() {
     let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).join("slint");
     let mapa = declarados(&raiz);
-    // Si el recorrido no ve los componentes de siempre, el test no prueba nada.
+    // If the walk does not see the usual components, the test proves nothing.
     for conocido in ["Panel", "Tag", "FormDialog"] {
         assert!(mapa.contains_key(conocido), "no se encontró {conocido}");
     }

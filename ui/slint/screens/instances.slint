@@ -1,5 +1,5 @@
-// Biblioteca de instancias (instances_page.dart): rejilla o lista, búsqueda,
-// estados de carga, error, vacío y sin resultados.
+// Instance library (instances_page.dart): grid or list, search,
+// loading, error, empty and no-results states.
 
 import { ListCell } from "../components/list.slint";
 import { Palette, Theme, Type } from "../theme.slint";
@@ -12,7 +12,7 @@ import { EmptyState, ErrorNote } from "../components/feedback.slint";
 import { TipArea, Tag } from "../components/common.slint";
 import { PillTabs, PillItem } from "../components/pills.slint";
 
-// Una instancia lista para pintar (Rust la prepara en `state::instances`).
+// An instance ready to paint (Rust prepares it in `state::instances`).
 export struct InstanceItem {
     id: string,
     name: string,
@@ -20,10 +20,11 @@ export struct InstanceItem {
     loader: string,
     // «java», «bedrock» o «horizon» (Rust: `LoaderKind::edition`).
     edition: string,
-    // Versión sin la edición: «1.21.4 · Fabric», «BedrockOnLinux», «26.3 · nightly 2026-12-13».
+    // Version without the edition: "1.21.4 · Fabric", "BedrockOnLinux",
+    // "26.3 · nightly 2026-12-13".
     meta: string,
     playtime: int,
-    // Segundos desde la última partida; < 0 = nunca.
+    // Seconds since the last session; < 0 = never.
     last-ago: int,
     initials: string,
     icon-from: color,
@@ -33,21 +34,21 @@ export struct InstanceItem {
 
 export enum LoadState { loading, ready, failed }
 
-// Estado de la pantalla (Rust es la fuente de verdad y lo rellena).
+// Screen state (Rust is the source of truth and fills it in).
 export global InstancesState {
     in property <LoadState> state: LoadState.loading;
     in property <string> error-message;
     in property <string> error-detail;
-    // Ya filtradas por la búsqueda.
+    // Already filtered by the search.
     in property <[InstanceItem]> items;
-    // Todas (para el contador y el estado vacío).
+    // All of them (for the counter and the empty state).
     in property <int> total;
     in-out property <bool> grid: true;
     in-out property <string> query;
-    // Chips de edición (Todas + las que tienen instancias); solo se ven con dos o más ediciones.
+    // Edition chips (All + those that have instances); only shown with two or more editions.
     in property <bool> show-editions;
     in property <[PillItem]> edition-items;
-    // «all» o una edición: la que filtra de verdad.
+    // "all" or an edition: the one that really filters.
     in-out property <string> edition: "all";
     callback search(string);
     callback edition-changed(string);
@@ -56,7 +57,7 @@ export global InstancesState {
     callback play(string);
     callback new-instance;
     callback show-trash;
-    // Paisaje de bloques de la tarjeta (art.dart) para un ancho lógico.
+    // Block landscape of the card (art.dart) for a logical width.
     pure callback art(string, float) -> image;
 }
 
@@ -105,7 +106,7 @@ component InstanceCard inherits ListCell {
     accessible-label: item.name;
     accessible-action-default => { open(); }
     ta := TipArea { tip: name.elided ? root.item.name : ""; mouse-cursor: pointer; clicked => { root.press(); } }
-    // La portada queda detrás del anillo sin cambiar el orden de Tab.
+    // The cover stays behind the ring without changing the Tab order.
     Image {
         z: -1;
         x: 1px;
@@ -116,7 +117,7 @@ component InstanceCard inherits ListCell {
         image-fit: fill;
         accessible-role: none;
     }
-    // Container con borde: Flutter mete el hijo 1 px dentro (BoxDecoration.padding).
+    // Container with border: Flutter puts the child 1 px inside (BoxDecoration.padding).
     inner := Rectangle {
         x: 1px;
         y: 1px;
@@ -173,7 +174,7 @@ component InstanceCard inherits ListCell {
                 color: Palette.text-secondary;
             }
         }
-        // Fila inferior: termina 16 px por encima del final (translate -16).
+        // Bottom row: it ends 16 px above the end (translate -16).
         Rectangle {
             x: 16px;
             y: parent.height - 16px - self.height;
@@ -225,7 +226,7 @@ component InstanceRow inherits ListCell {
         InstanceIcon { item: root.item; size: 40px; accessible-id: "row-icon"; }
         Rectangle { width: 16px; }
         VerticalLayout {
-            // Expanded(flex: 3): reparte el ancho entero, no el sobrante.
+            // Expanded(flex: 3): distributes the entire width, not the leftover.
             preferred-width: 0;
             min-width: 0;
             horizontal-stretch: 3;
@@ -239,7 +240,7 @@ component InstanceRow inherits ListCell {
             }
         }
         VerticalLayout {
-            // Expanded(flex: 2): reparte el ancho entero, no el sobrante.
+            // Expanded(flex: 2): distributes the entire width, not the leftover.
             preferred-width: 0;
             min-width: 0;
             horizontal-stretch: 2;
@@ -248,7 +249,7 @@ component InstanceRow inherits ListCell {
             Txt { text: Fmt.playtime(root.item.playtime); style: Type.body-medium; }
         }
         VerticalLayout {
-            // Expanded(flex: 2): reparte el ancho entero, no el sobrante.
+            // Expanded(flex: 2): distributes the entire width, not the leftover.
             preferred-width: 0;
             min-width: 0;
             horizontal-stretch: 2;
@@ -274,13 +275,13 @@ export component InstancesPage inherits Rectangle {
     property <[InstanceItem]> items: InstancesState.items;
     property <int> total: InstancesState.total;
 
-    // Cabecera: columna de título (31,2 + 4 + 20,25) alineada abajo con los
-    // controles de 48.
-    // Altos redondeados como Flutter: 31 + 4 + 20.
+    // Header: title column (31.2 + 4 + 20.25) aligned at the bottom with the
+    // 48 controls.
+    // Heights rounded like Flutter: 31 + 4 + 20.
     property <length> header-h: 31px + 4px + 20px;
     property <length> pad: 32px;
     property <length> top: 4px;
-    // Fila de chips de edición: 36 de alto y 12 de aire; el cuerpo baja solo si se ve.
+    // Edition chips row: 36 high and 12 of air; the body moves down only if it is shown.
     property <length> chips-y: top + header-h + 24px;
     property <length> chips-h: InstancesState.show-editions ? 36px + 12px : 0px;
     property <length> body-y: chips-y + chips-h;
@@ -288,7 +289,7 @@ export component InstancesPage inherits Rectangle {
     // SliverGridDelegateWithMaxCrossAxisExtent(300, 232, 16, 16).
     property <int> cols: max(1, ceil(avail / (300px + 16px)));
     property <length> card-w: (avail - (cols - 1) * 16px) / cols;
-    // Lista: una columna; dos cuando una fila sola quedaría estirada.
+    // List: one column; two when a single row would end up stretched.
     property <int> row-cols: avail >= 1440px ? 2 : 1;
     property <length> row-w: (avail - (row-cols - 1) * 16px) / row-cols;
 

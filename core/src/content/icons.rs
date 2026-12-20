@@ -1,12 +1,11 @@
-//! Iconos de lo instalado en una instancia.
+//! Icons of what is installed in an instance.
 //!
-//! Los jars no traen el icono del proyecto, así que se resuelve en línea: por
-//! `project_id` si `content.json` lo conoce (Modrinth, CurseForge y el
-//! registro de Horizon) y, si no, por el SHA-1 del archivo contra Modrinth
-//! (`POST /version_files` → `GET /projects`). El resultado por SHA-1 se guarda en
-//! `<datos>/cache/content-icons.json` para no repetir la consulta en cada
-//! apertura. Todo es «mejor esfuerzo»: sin red o sin clave de CurseForge
-//! simplemente no hay icono y la interfaz usa el de su tipo.
+//! The jars do not carry the project's icon, so it is resolved online: by `project_id` if
+//! `content.json` knows it (Modrinth, CurseForge and the Horizon registry) and, if not, by
+//! the file's SHA-1 against Modrinth (`POST /version_files` → `GET /projects`). The result
+//! by SHA-1 is saved in `<datos>/cache/content-icons.json` so the query is not repeated on
+//! every open. Everything is "best effort": without network or without a CurseForge key
+//! there is simply no icon and the interface uses the one for its type.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -18,27 +17,27 @@ use super::{Content, Source};
 use crate::Result;
 use crate::fsutil::{now_secs, read_json, write_json};
 
-/// Cuánto vale un SHA-1 con icono (los proyectos casi nunca lo cambian).
+/// How long a SHA-1 with an icon is valid (projects almost never change it).
 const TTL_FOUND: i64 = 7 * 24 * 3600;
-/// Cuánto vale un SHA-1 que Modrinth no conoce (puede que lo suban luego).
+/// How long a SHA-1 that Modrinth does not know is valid (it may be uploaded later).
 const TTL_MISSING: i64 = 24 * 3600;
-/// Máximo de ids por `GET /projects` (la URL lleva la lista entera).
+/// Maximum ids per `GET /projects` (the URL carries the whole list).
 const PROJECTS_CHUNK: usize = 50;
-/// No se calcula el SHA-1 de archivos mayores (paquetes de recursos enormes).
+/// The SHA-1 of larger files is not computed (huge resource packs).
 const MAX_HASHED_BYTES: u64 = 128 * 1024 * 1024;
 
 /// Icono resuelto de un archivo de contenido.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ContentIcon {
     pub kind: super::types::ContentKind,
-    /// Mismo `file` que en `InstalledContent`.
+    /// Same `file` as in `InstalledContent`.
     pub file: String,
     pub icon_url: String,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct IconCache {
-    /// SHA-1 en minúsculas → icono (o `None` si Modrinth no lo conoce).
+    /// Lowercase SHA-1 → icon (or `None` if Modrinth does not know it).
     #[serde(default)]
     hashes: HashMap<String, CachedIcon>,
 }
@@ -61,8 +60,8 @@ impl CachedIcon {
 }
 
 impl Content {
-    /// Iconos de lo instalado en la instancia. Los archivos sin icono (carpetas,
-    /// los que ninguna fuente reconoce) no aparecen en el resultado.
+    /// Icons of what is installed in the instance. Files without an icon (folders, those no
+    /// source recognizes) do not appear in the result.
     pub async fn icons(&self, instance: &str) -> Result<Vec<ContentIcon>> {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
@@ -81,11 +80,11 @@ impl Content {
             .unwrap_or_default();
         let now = now_secs();
 
-        // Qué proyecto (o qué SHA-1) corresponde a cada archivo.
+        // Which project (or which SHA-1) corresponds to each file.
         let mut modrinth_ids: HashSet<String> = HashSet::new();
         let mut curseforge_ids: HashSet<String> = HashSet::new();
         let mut by_project: Vec<(&InstalledContent, Source, String)> = Vec::new();
-        // Con su SHA-1 de `content.json`, o `None` si hay que leer el archivo.
+        // With its SHA-1 from `content.json`, or `None` if the file has to be read.
         let mut candidatos: Vec<(&InstalledContent, Option<String>)> = Vec::new();
         let mut rutas: Vec<PathBuf> = Vec::new();
         for item in list.iter().filter(|c| !c.is_dir) {
@@ -111,7 +110,7 @@ impl Content {
                 },
             }
         }
-        // Los jars que no se pueden leer se saltan, como antes.
+        // Jars that cannot be read are skipped, as before.
         let mut leidos = self.core.sha1_cached(&rutas).await.into_iter();
         let by_hash: Vec<(&InstalledContent, String)> = candidatos
             .into_iter()
@@ -121,7 +120,7 @@ impl Content {
             })
             .collect();
 
-        // Los SHA-1 que no están en la caché (o caducaron) se preguntan a Modrinth.
+        // The SHA-1s that are not in the cache (or expired) are asked of Modrinth.
         let stale: Vec<String> = by_hash
             .iter()
             .map(|(_, h)| h.clone())
@@ -148,7 +147,7 @@ impl Content {
         let mut ids: Vec<String> = modrinth_ids.into_iter().collect();
         ids.sort();
         let mut modrinth_ok = true;
-        // Todos los trozos a la vez: pedirlos uno tras otro sumaba un viaje por trozo.
+        // All the chunks at once: requesting them one after another added one round trip per chunk.
         for resultado in self.modrinth.projects_en_trozos(&ids, PROJECTS_CHUNK).await {
             match resultado {
                 Ok(projects) => {
@@ -194,8 +193,8 @@ impl Content {
             }
         }
 
-        // Guarda en la caché lo que se pudo averiguar de verdad (no los fallos
-        // de red, que se reintentarán la próxima vez).
+        // Saves in the cache what could really be found out (not network failures, which will be
+        // retried next time).
         let mut dirty = false;
         if hashes_ok {
             for hash in &stale {

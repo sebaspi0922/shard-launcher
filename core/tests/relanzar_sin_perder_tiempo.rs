@@ -1,9 +1,9 @@
-//! Si el juego muere pero su vigilante sigue vaciando los logs (el hijo de Java
-//! dejó la salida heredada abierta) y otro proceso relanza la instancia, el
-//! tiempo de la primera partida no se pierde, aunque otra instancia tenga el
-//! `.last_launch.json` ilegible y `reconcile_sessions` falle entera.
+//! If the game dies but its watcher keeps draining the logs (the Java child left the
+//! inherited output open) and another process relaunches the instance, the time of the
+//! first session is not lost, even if another instance has an unreadable
+//! `.last_launch.json` and `reconcile_sessions` fails entirely.
 //!
-//! Solo en Unix: el «juego» es un script de `sh`.
+//! Unix only: the "game" is an `sh` script.
 #![cfg(unix)]
 
 mod comun;
@@ -39,10 +39,10 @@ async fn relanzar_con_el_vigilante_aun_vaciando_logs_suma_la_partida_anterior() 
     let a = abrir(dir.path()).await;
     let b = abrir(dir.path()).await;
 
-    // Versión sin instalar: el cliente se descarga al preparar el primer lanzamiento.
+    // Version not installed: the client is downloaded when preparing the first launch.
     let paths = a.paths();
-    // Como en un juego real: sin `--gameDir` el «Java» vivo no se reconoce
-    // por sus argumentos y no se espera de verdad a que muera.
+    // As in a real game: without `--gameDir` the live "Java" is not recognized
+    // by its arguments and its death is not really awaited.
     escribir_version_falsa(
         paths,
         &server.uri(),
@@ -51,8 +51,8 @@ async fn relanzar_con_el_vigilante_aun_vaciando_logs_suma_la_partida_anterior() 
     );
     a.add_offline_account("Alex").await.unwrap();
 
-    // El «Java»: muere enseguida pero deja un hijo con la salida abierta hasta
-    // que el test cree `puerta`; mientras, el vigilante no termina.
+    // The "Java": it dies right away but leaves a child with the output open until
+    // the test creates `puerta`; meanwhile, the watcher does not finish.
     let puerta = dir.path().join("puerta");
     let java = dir.path().join("java.sh");
     write(
@@ -66,7 +66,7 @@ async fn relanzar_con_el_vigilante_aun_vaciando_logs_suma_la_partida_anterior() 
     std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     let mut ids = Vec::new();
-    // `list_instances` ordena por nombre: la ilegible («A») va antes que X.
+    // `list_instances` sorts by name: the unreadable one ("A") goes before X.
     for name in ["X", "A"] {
         let id = a
             .create_instance(NewInstance {
@@ -89,17 +89,17 @@ async fn relanzar_con_el_vigilante_aun_vaciando_logs_suma_la_partida_anterior() 
 
     // `a` abre X y vigila su partida.
     let primera = a.launch(x, LaunchOptions::default()).await.unwrap();
-    // Un juego real escribe su log; el final de la partida se estima con él.
+    // A real game writes its log; the end of the session is estimated from it.
     let logs = a.instance_game_dir(x).unwrap().join("logs");
     std::fs::create_dir_all(&logs).unwrap();
     let log = std::fs::File::create(logs.join("latest.log")).unwrap();
     log.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(primera.started_at as u64 + 100))
         .unwrap();
-    // El proceso del juego ya murió, pero `a` sigue vigilándolo.
+    // The game process already died, but `a` keeps watching it.
     esperar("el juego muera", async || !b.is_instance_running(x).await).await;
     assert_eq!(a.running_games().await.len(), 1);
 
-    // Otra instancia con el registro ilegible: `b` no puede reconciliar a la vez todas.
+    // Another instance with an unreadable registry: `b` cannot reconcile all of them at once.
     write(
         a.instance_dir(y).unwrap().join(".last_launch.json"),
         b"{ no es json",
@@ -109,7 +109,7 @@ async fn relanzar_con_el_vigilante_aun_vaciando_logs_suma_la_partida_anterior() 
     // `b` ve X libre y la relanza.
     b.launch(x, LaunchOptions::default()).await.unwrap();
 
-    // Se cierran las salidas: acaban los dos vigilantes.
+    // The outputs are closed: both watchers finish.
     std::fs::write(&puerta, b"").unwrap();
     esperar("acaben los dos vigilantes", async || {
         a.running_games().await.is_empty() && b.running_games().await.is_empty()

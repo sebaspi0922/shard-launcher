@@ -1,4 +1,4 @@
-//! Inicio de sesión Yggdrasil y preparación de authlib-injector.
+//! Yggdrasil login and authlib-injector preparation.
 
 use std::path::Path;
 use std::time::Duration;
@@ -236,10 +236,9 @@ async fn ensure_injector(http: &Http, jar: &Path) -> Result<()> {
     write_atomic(jar, &bytes).await
 }
 
-/// `fuzz_json_red`: la respuesta de `authenticate`/`refresh` de un servidor
-/// Yggdrasil y sus metadatos. Una sesión aceptada trae tokens y nombre de
-/// verdad, se escribe y se lee igual, y los metadatos pasan a base64 sin
-/// cambiar un byte.
+/// `fuzz_json_red`: the response of `authenticate`/`refresh` from a Yggdrasil server and
+/// its metadata. An accepted session brings real tokens and name, is written and read back
+/// the same, and the metadata go to base64 without changing a byte.
 #[cfg(any(test, fuzzing))]
 pub(crate) fn para_fuzz(bytes: &[u8]) {
     use crate::json_red::{acotado, ida_y_vuelta_bytes};

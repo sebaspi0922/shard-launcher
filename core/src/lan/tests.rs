@@ -1,4 +1,4 @@
-//! e4mc con un Modrinth falso (wiremock) y el lector del log. Sin red real.
+//! e4mc with a fake Modrinth (wiremock) and the log reader. No real network.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -57,7 +57,7 @@ async fn env_con(offline: bool) -> Env {
     }
 }
 
-/// Un archivo de una versión de Modrinth.
+/// A file of a Modrinth version.
 struct Build {
     id: &'static str,
     project: &'static str,
@@ -96,8 +96,8 @@ fn version_json(server: &MockServer, b: &Build) -> Value {
     })
 }
 
-/// Las builds de e4mc 6.2.3 como las publica Modrinth (con menos versiones de Minecraft):
-/// Fabric hasta 1.21.11, la `-modern` para 26.x, Forge hasta 1.20.4 y NeoForge.
+/// The e4mc 6.2.3 builds as Modrinth publishes them (with fewer Minecraft versions): Fabric
+/// up to 1.21.11, the `-modern` for 26.x, Forge up to 1.20.4 and NeoForge.
 const E4MC: &[Build] = &[
     Build {
         id: "8wsUJ306",
@@ -170,8 +170,8 @@ async fn mount_project(server: &MockServer, id: &str, slug: &str, title: &str) {
         .await;
 }
 
-/// Modrinth falso con e4mc (sus cuatro builds) y Fabric API. Como el de verdad, la lista
-/// de versiones se vuelve a filtrar en el cliente (aquí no se filtra en el servidor).
+/// Fake Modrinth with e4mc (its four builds) and Fabric API. Like the real one, the list of
+/// versions is filtered again on the client (here it is not filtered on the server).
 async fn modrinth(server: &MockServer) {
     mount_project(server, E4MC_PROJECT, "e4mc", "e4mc").await;
     mount_project(server, FABRIC_API, "fabric-api", "Fabric API").await;
@@ -206,7 +206,7 @@ async fn instancia(env: &Env, mc: &str, loader: LoaderKind) -> Instance {
         .unwrap()
 }
 
-/// Los archivos de `mods/`, ordenados.
+/// The files in `mods/`, sorted.
 fn mods(env: &Env, inst: &Instance) -> Vec<String> {
     let dir = env.core.instance_game_dir(&inst.id).unwrap().join("mods");
     let mut v: Vec<String> = std::fs::read_dir(dir)
@@ -272,7 +272,7 @@ async fn elige_la_build_de_cada_loader_y_version() {
                     .map(|b| b.number.to_owned()),
             }
         );
-        // Fabric API va como dependencia, no como lo pedido.
+        // Fabric API goes as a dependency, not as what was requested.
         let install = r.install.unwrap();
         let deps: Vec<&str> = install
             .installed
@@ -289,7 +289,7 @@ async fn elige_la_build_de_cada_loader_y_version() {
                 vec![]
             }
         );
-        // Queda registrado de dónde viene: `lan_status` lo encuentra.
+        // Where it comes from is recorded: `lan_status` finds it.
         assert_eq!(env.content.lan_status(&inst.id).await.unwrap(), r.status);
     }
 }
@@ -307,7 +307,7 @@ async fn sin_build_para_forge_nuevo_da_su_error_y_no_toca_nada() {
     assert_eq!(e.kind(), "lan_unsupported");
     assert_eq!(e.to_string(), "e4mc has no build for forge 1.21.1");
     assert!(mods(&env, &inst).is_empty());
-    // Un loader sin mods de Modrinth tampoco tiene build.
+    // A loader without Modrinth mods has no build either.
     let laby = instancia(&env, "1.21.4", LoaderKind::LabyMod).await;
     let e = env
         .content
@@ -323,7 +323,7 @@ async fn vanilla_pasa_a_fabric_con_copia_solo_si_se_pide() {
     modrinth(&env.server).await;
     let inst = instancia(&env, "1.21.4", LoaderKind::Vanilla).await;
 
-    // Sin permiso para cambiar el loader: nada cambia.
+    // Without permission to change the loader: nothing changes.
     let e = env
         .content
         .lan_setup(&inst.id, todo(false))
@@ -332,7 +332,7 @@ async fn vanilla_pasa_a_fabric_con_copia_solo_si_se_pide() {
     assert_eq!(e.kind(), "invalid_input");
     assert!(e.to_string().contains("Fabric"), "{e}");
 
-    // Solo el plan: tampoco.
+    // Plan only: neither.
     let plan = env
         .content
         .lan_setup(
@@ -407,7 +407,7 @@ async fn quitar_lo_desactiva_sin_borrarlo_y_preparar_lo_vuelve_a_activar() {
     modrinth(&env.server).await;
     let inst = instancia(&env, "26.1", LoaderKind::Fabric).await;
 
-    // Sin e4mc, quitarlo no hace nada.
+    // Without e4mc, removing it does nothing.
     let nada = env.content.lan_off(&inst.id).await.unwrap();
     assert!(!nada.installed && !nada.enabled);
 
@@ -421,7 +421,7 @@ async fn quitar_lo_desactiva_sin_borrarlo_y_preparar_lo_vuelve_a_activar() {
             "fabric-api-0.140.0+26.1.jar"
         ]
     );
-    // Dos veces es lo mismo.
+    // Twice is the same.
     assert_eq!(env.content.lan_off(&inst.id).await.unwrap(), off);
 
     let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
@@ -436,8 +436,8 @@ async fn quitar_lo_desactiva_sin_borrarlo_y_preparar_lo_vuelve_a_activar() {
     );
 }
 
-/// Cambia el juego de la instancia como lo deja el diálogo de cambiar versión (sin tocar
-/// `mods/`), sin pasar por la validación, que pide los manifiestos a la red.
+/// Changes the instance's game the way the change-version dialog leaves it (without touching
+/// `mods/`), without going through validation, which asks the network for the manifests.
 async fn cambiar_juego(env: &Env, inst: &Instance, mc: &str, loader: LoaderKind) {
     env.core
         .update_instance(&inst.id, |i| {
@@ -460,10 +460,11 @@ async fn pasar_a_vanilla_deja_de_estar_listo() {
     let con_e4mc = mods(&env, &inst);
     cambiar_juego(&env, &inst, "1.21.4", LoaderKind::Vanilla).await;
 
-    // Vanilla no carga e4mc aunque el archivo esté activo.
+    // Vanilla does not load e4mc even if the file is active.
     let st = env.content.lan_status(&inst.id).await.unwrap();
     assert!(st.installed && !st.enabled, "{st:?}");
-    // Sin permiso para volver a Fabric no está listo: lo dice, no da `changed: false`.
+    // Without permission to go back to Fabric it is not ready: it says so, it does not give
+    // `changed: false`.
     let e = env
         .content
         .lan_setup(&inst.id, todo(false))
@@ -471,7 +472,8 @@ async fn pasar_a_vanilla_deja_de_estar_listo() {
         .unwrap_err();
     assert_eq!(e.kind(), "invalid_input");
 
-    // Con permiso, vuelve a Fabric con copia y aprovecha el jar que ya estaba.
+    // With permission, it goes back to Fabric with a backup and reuses the jar that was already
+    // there.
     let r = env.content.lan_setup(&inst.id, todo(true)).await.unwrap();
     assert!(r.changed && r.switched_to_fabric && r.backup.is_some());
     assert!(r.install.is_none() && r.removed.is_empty() && r.status.enabled);
@@ -509,7 +511,7 @@ async fn al_subir_de_version_cambia_la_build_que_no_sirve() {
     env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
     cambiar_juego(&env, &inst, "26.1", LoaderKind::Fabric).await;
 
-    // El plan dice qué quitaría, sin tocar nada.
+    // The plan says what it would remove, without touching anything.
     let plan = env
         .content
         .lan_setup(
@@ -542,7 +544,7 @@ async fn al_subir_de_version_cambia_la_build_que_no_sirve() {
         !ahora.iter().any(|f| f.starts_with("e4mc-fabric-6.2.3.jar")),
         "{ahora:?}"
     );
-    // Y ahora sí está listo.
+    // And now it is ready.
     let otra = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
     assert!(!otra.changed);
 }
@@ -576,7 +578,7 @@ async fn con_un_loader_sin_build_no_esta_listo_aunque_lo_tenga() {
 async fn sin_fabric_api_para_esa_version_no_cambia_el_loader() {
     let env = env_con(false).await;
     modrinth(&env.server).await;
-    // e4mc tiene build Fabric para 1.21.1; el Modrinth falso no tiene Fabric API para ella.
+    // e4mc has a Fabric build for 1.21.1; the fake Modrinth has no Fabric API for it.
     for loader in [LoaderKind::Fabric, LoaderKind::Vanilla] {
         let inst = instancia(&env, "1.21.1", loader).await;
         let e = env
@@ -617,7 +619,7 @@ async fn si_la_descarga_falla_tras_pasar_a_fabric_vuelve_a_vanilla() {
         env.core.get_instance(&inst.id).await.unwrap().game,
         inst.game
     );
-    // La copia queda: se hizo antes del cambio.
+    // The backup stays: it was made before the change.
     assert_eq!(env.core.list_backups(&inst.id).await.unwrap().len(), 1);
     assert!(!mods(&env, &inst).iter().any(|f| f.starts_with("e4mc")));
 }
@@ -662,7 +664,7 @@ async fn con_el_juego_cerrado_no_hay_link_aunque_el_log_lo_tenga() {
     );
 }
 
-// ---- Leer el log ----
+// ---- Reading the log ----
 
 const FABRIC_OK: &str =
     "[18:42:07] [Netty Epoll Client IO #0/INFO] (e4mc) Domain assigned: lobo-gris.cl.e4mc.link";
@@ -677,7 +679,7 @@ fn link(d: &str) -> Option<LanLogLine> {
 fn lee_el_dominio_con_el_formato_de_fabric_y_de_neoforge() {
     assert_eq!(parse_log_line(FABRIC_OK), link("lobo-gris.cl.e4mc.link"));
     assert_eq!(parse_log_line(NEOFORGE_OK), link("rio-azul.cl.e4mc.link"));
-    // Espacios y fin de línea de Windows al final; colores ANSI en la consola.
+    // Spaces and Windows line ending at the end; ANSI colors in the console.
     assert_eq!(
         parse_log_line(&format!("{FABRIC_OK}  \r")),
         link("lobo-gris.cl.e4mc.link")
@@ -686,7 +688,7 @@ fn lee_el_dominio_con_el_formato_de_fabric_y_de_neoforge() {
         parse_log_line(&format!("\x1b[32m{FABRIC_OK}\x1b[0m")),
         link("lobo-gris.cl.e4mc.link")
     );
-    // Un relay sin subdominio propio también vale.
+    // A relay without its own subdomain is valid too.
     assert_eq!(
         parse_log_line(&FABRIC_OK.replace(".cl.e4mc.link", ".e4mc.link")),
         link("lobo-gris.e4mc.link")
@@ -696,16 +698,16 @@ fn lee_el_dominio_con_el_formato_de_fabric_y_de_neoforge() {
 #[test]
 fn el_chat_no_da_link_aunque_copie_la_linea() {
     let falsas = [
-        // Lo que escribe un jugador, tal cual lo guarda el cliente.
+        // What a player writes, as the client saves it.
         "[18:42:07] [Render thread/INFO] (Minecraft) [CHAT] <Ana> Domain assigned: lobo-gris.cl.e4mc.link",
         "[18:42:07] [Render thread/INFO] (Minecraft) [CHAT] (e4mc) Domain assigned: lobo-gris.cl.e4mc.link",
         "[18:42:07] [Render thread/INFO] [minecraft/ChatComponent]: [CHAT] [e4mc/]: Domain assigned: lobo-gris.cl.e4mc.link",
-        // Y como lo guarda el servidor integrado, sin `[CHAT]` (también un jugador llamado e4mc).
+        // And as the integrated server saves it, without `[CHAT]` (also a player named e4mc).
         "[18:42:07] [Server thread/INFO] (Minecraft) <e4mc> Domain assigned: lobo-gris.cl.e4mc.link",
         "[18:42:07] [Server thread/INFO] (Minecraft) <Ana> (e4mc) Domain assigned: lobo-gris.cl.e4mc.link",
         "[18:42:07] [Server thread/INFO] (Minecraft) [Ana] (e4mc) Domain assigned: lobo-gris.cl.e4mc.link",
         "[19Dec2026 18:42:07.512] [Server thread/INFO] [minecraft/MinecraftServer]: <Ana> [e4mc/]: Domain assigned: lobo-gris.cl.e4mc.link",
-        // `[CHAT]` en cualquier sitio de una línea buena.
+        // `[CHAT]` anywhere in a good line.
         &FABRIC_OK.replace("(e4mc) ", "(e4mc) [CHAT] "),
         &format!("{FABRIC_OK} [CHAT]"),
     ];
@@ -731,20 +733,20 @@ fn solo_acepta_dominios_de_e4mc() {
         let l = FABRIC_OK.replace("lobo-gris.cl.e4mc.link", d);
         assert_eq!(parse_log_line(&l), None, "{d}");
     }
-    // Lo mismo dicho por otro logger no cuenta.
+    // The same said by another logger does not count.
     let otro = FABRIC_OK.replace("(e4mc)", "(otromod)");
     assert_eq!(parse_log_line(&otro), None);
-    // Ni algo detrás del dominio.
+    // Nor does something after the domain.
     assert_eq!(parse_log_line(&format!("{FABRIC_OK} y algo")), None);
 }
 
 #[test]
 fn reconoce_el_fin_de_la_publicacion() {
     for l in [
-        // 1.18 y 1.19, sin etiqueta.
+        // 1.18 and 1.19, without a tag.
         "[18:50:00] [Render thread/INFO] (Minecraft) [CHAT] Local game no longer publicly hosted",
         "[19Dec2026 18:50:00.001] [Render thread/INFO] [minecraft/ChatComponent]: [CHAT] Local game no longer publicly hosted",
-        // Desde 1.19.1, con la etiqueta de los mensajes del sistema.
+        // Since 1.19.1, with the system messages tag.
         "[18:50:00] [Render thread/INFO] (Minecraft) [System] [CHAT] Local game no longer publicly hosted",
         "[19Dec2026 18:50:00.001] [Render thread/INFO] [minecraft/ChatComponent]: [System] [CHAT] Local game no longer publicly hosted",
         "[18:50:00] [Netty Epoll Client IO #0/ERROR] (e4mc) error in e4mc",
@@ -753,7 +755,7 @@ fn reconoce_el_fin_de_la_publicacion() {
     ] {
         assert_eq!(parse_log_line(l), Some(LanLogLine::Ended), "{l}");
     }
-    // Un jugador que lo escribe no cierra nada.
+    // A player who writes it does not close anything.
     for l in [
         "[18:50:00] [Render thread/INFO] (Minecraft) [CHAT] <Ana> Local game no longer publicly hosted",
         "[18:50:00] [Render thread/INFO] (Minecraft) [System] [CHAT] <Ana> Local game no longer publicly hosted",
@@ -784,7 +786,7 @@ fn el_link_vigente_es_el_ultimo_que_no_se_cerro() {
     );
 }
 
-/// Una línea buena con `[CHAT]` metido en cualquier sitio.
+/// A good line with `[CHAT]` inserted anywhere.
 fn linea_con_chat() -> impl Strategy<Value = String> {
     (
         prop_oneof![Just(FABRIC_OK), Just(NEOFORGE_OK)],
@@ -801,7 +803,7 @@ fn linea_con_chat() -> impl Strategy<Value = String> {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// Ninguna línea con `[CHAT]` da un link.
+    /// No line with `[CHAT]` gives a link.
     #[test]
     fn ninguna_linea_de_chat_da_link(l in prop_oneof![
         linea_con_chat(),
@@ -811,7 +813,7 @@ proptest! {
         prop_assert!(!matches!(parse_log_line(&l), Some(LanLogLine::Link(_))), "{}", l);
     }
 
-    /// Lo que se acepta como link tiene siempre la forma de un dominio de e4mc.
+    /// What is accepted as a link always has the shape of an e4mc domain.
     #[test]
     fn el_link_siempre_es_un_dominio_de_e4mc(l in prop_oneof![
         "\\PC{0,80}",

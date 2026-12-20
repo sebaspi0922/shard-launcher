@@ -1,9 +1,8 @@
-//! Texturas de skin y capa en ARGB (port de `app/lib/core/skins.dart`), la
-//! cara del avatar (`_SkinFacePainter` de avatar.dart) y la skin y capas de
-//! muestra de los tests de Flutter (`test/support/sample_skin.dart`), con los
-//! mismos píxeles para que las escenas de paridad coincidan.
+//! Skin and cape textures in ARGB (port of `app/lib/core/skins.dart`), the avatar face
+//! (`_SkinFacePainter` in avatar.dart) and the sample skin and capes of the Flutter tests
+//! (`test/support/sample_skin.dart`), with the same pixels so the parity scenes match.
 
-/// Textura en ARGB (skin 64×64 / 64×32 o capa 64×32; las HD se muestrean).
+/// ARGB texture (skin 64×64 / 64×32 or cape 64×32; HD ones are sampled).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SkinTexture {
     pub width: u32,
@@ -12,11 +11,10 @@ pub struct SkinTexture {
 }
 
 impl SkinTexture {
-    /// Decodifica un PNG (paleta, gris y 16 bits incluidos) a ARGB, o `None`
-    /// si no es un PNG o decodificado pasaría de
-    /// [`MAX_DECODED`](crate::media::MAX_DECODED) (una skin HD legítima es
-    /// 64·k px de ancho, así que 2048×2048 sobra). Mira las dimensiones antes
-    /// de reservar nada: un PNG gris de 1 bit de 8192×8192 pesa unos KB.
+    /// Decodes a PNG (palette, gray and 16 bits included) to ARGB, or `None` if it is not a
+    /// PNG or if, decoded, it would exceed [`MAX_DECODED`](crate::media::MAX_DECODED) (a
+    /// legitimate HD skin is 64·k px wide, so 2048×2048 is plenty). It looks at the dimensions
+    /// before reserving anything: a 1-bit gray PNG of 8192×8192 weighs a few KB.
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
         dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
@@ -63,13 +61,13 @@ impl SkinTexture {
         (self.width / 64).clamp(1, 16)
     }
 
-    /// Plantilla antigua (64×32): sin capas en cuerpo y extremidades, y las
-    /// extremidades izquierdas copian las derechas.
+    /// Old template (64×32): no layers on body and limbs, and the left limbs copy the right
+    /// ones.
     pub fn legacy(&self) -> bool {
         self.height * 2 == self.width
     }
 
-    /// Píxel en coordenadas de la plantilla de 64 (0 = transparente).
+    /// Pixel in coordinates of the 64 template (0 = transparent).
     pub fn at(&self, u: i32, v: i32) -> u32 {
         let s = self.scale() as i64;
         let (x, y) = (u as i64 * s, v as i64 * s);
@@ -79,13 +77,13 @@ impl SkinTexture {
         self.argb[(y * self.width as i64 + x) as usize]
     }
 
-    /// Medidas válidas de una skin para subirla.
+    /// Valid dimensions of a skin for uploading it.
     pub fn valid_skin_size(&self) -> bool {
         self.width == 64 && (self.height == 64 || self.height == 32)
     }
 }
 
-/// Las texturas de Mojang llegan por `http://`; la caché solo admite `https://`.
+/// Mojang textures arrive over `http://`; the cache only accepts `https://`.
 pub fn secure_texture_url(url: &str) -> String {
     match url.strip_prefix("http://") {
         Some(rest) => format!("https://{rest}"),
@@ -93,7 +91,7 @@ pub fn secure_texture_url(url: &str) -> String {
     }
 }
 
-/// Cara 8 × 8 en RGBA: la base (8,8) y encima el sombrero (40,8).
+/// 8 × 8 face in RGBA: the base (8,8) and the hat (40,8) on top.
 pub fn face_rgba(skin: &SkinTexture) -> Vec<u8> {
     let mut out = Vec::with_capacity(8 * 8 * 4);
     for y in 0..8 {
@@ -110,7 +108,7 @@ pub fn face_rgba(skin: &SkinTexture) -> Vec<u8> {
     out
 }
 
-/// `fg` sobre `bg` (ARGB sin premultiplicar).
+/// `fg` over `bg` (non-premultiplied ARGB).
 fn over(fg: u32, bg: u32) -> u32 {
     let fa = (fg >> 24) as f64 / 255.0;
     let ba = (bg >> 24) as f64 / 255.0;
@@ -133,7 +131,7 @@ fn hash(x: i64, y: i64) -> i64 {
     ((h ^ (h >> 13)) * 1274126177) & 0x7fffffff
 }
 
-/// Color con algo de ruido para que parezca tela.
+/// Color with some noise so it looks like fabric.
 fn noisy(argb: u32, x: i64, y: i64) -> u32 {
     let amount = 0.07;
     let k = 1.0 + ((hash(x, y) % 1000) as f64 / 1000.0 - 0.5) * 2.0 * amount;
@@ -175,13 +173,13 @@ impl Canvas {
         }
     }
 
-    /// Toda la UV de una caja (las seis caras).
+    /// The whole UV of a box (the six faces).
     fn box_(&mut self, u: i64, v: i64, bw: i64, bh: i64, d: i64, argb: u32) {
         self.fill(u + d, v, bw * 2, d, argb);
         self.fill(u, v + d, 2 * d + 2 * bw, bh, argb);
     }
 
-    /// Franja horizontal en las cuatro caras laterales de una caja.
+    /// Horizontal stripe on the four side faces of a box.
     #[allow(clippy::too_many_arguments)]
     fn band(&mut self, u: i64, v: i64, bw: i64, d: i64, from_row: i64, rows: i64, argb: u32) {
         self.fill(u, v + d + from_row, 2 * d + 2 * bw, rows, argb);
@@ -224,7 +222,7 @@ pub fn sample_skin() -> SkinTexture {
     c.fill(13, 11, 1, 1, HAIR);
     c.fill_n(11, 14, 2, 1, 0xFF9C4A3C, false);
     c.fill(10, 13, 4, 1, SKIN_SHADE);
-    // Gorro (capa del sombrero en 32,0).
+    // Beanie (hat layer at 32,0).
     c.fill(40, 0, 8, 8, BEANIE);
     c.band(32, 0, 8, 8, 0, 3, BEANIE);
     c.band(32, 0, 8, 8, 2, 1, 0xFFB8402D);
@@ -249,16 +247,16 @@ pub fn sample_skin() -> SkinTexture {
     c.box_(16, 48, 4, 12, 4, PANTS);
     c.band(16, 48, 4, 4, 9, 3, SHOE);
     c.band(16, 48, 4, 4, 11, 1, SOLE);
-    // Capucha caída sobre la espalda (capa exterior del cuerpo).
+    // Hood fallen on the back (outer layer of the body).
     c.fill(32, 36, 8, 3, HOODIE_DARK);
     c.texture()
 }
 
-/// Colores (fondo, emblema) de las dos capas de muestra.
+/// Colors (background, emblem) of the two sample layers.
 pub const SAMPLE_CAPE_1: (u32, u32) = (0xFF4B2D7F, 0xFFE5C04A);
 pub const SAMPLE_CAPE_2: (u32, u32) = (0xFF1F5E46, 0xFFE8E4DA);
 
-/// Capa 64×32 con un rombo.
+/// 64×32 layer with a diamond.
 pub fn sample_cape(color: u32, emblem: u32) -> SkinTexture {
     let mut c = Canvas::new(64, 32);
     c.box_(0, 0, 10, 16, 1, color);
@@ -346,13 +344,13 @@ mod tests {
         let mut skin = sample_skin();
         let face = face_rgba(&skin);
         assert_eq!(face.len(), 256);
-        // Abajo el sombrero de la muestra es transparente: se ve la base.
+        // Below, the sample hat is transparent: the base shows.
         let base = skin.at(8, 15);
         assert_eq!(
             &face[224..228],
             &[(base >> 16) as u8, (base >> 8) as u8, base as u8, 255]
         );
-        // Arriba lo tapa el gorro (sombrero opaco en 40,8).
+        // Above, the beanie covers it (opaque hat at 40,8).
         let hat = skin.at(40, 8);
         assert_eq!(
             &face[..4],

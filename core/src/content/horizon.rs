@@ -1,24 +1,22 @@
-//! Registro oficial de mods de Horizon: el `index.json` que publica
-//! horizon-rust/horizon-mods (schema 1; formato en
-//! `docs/modding/src/reference/registry-index.md` de Horizon). Shard lo lee,
-//! ofrece lo que una instancia Horizon puede cargar e instala cada archivo
-//! comprobado: por https desde una release de GitHub, con el tamaño y el
-//! SHA-256 del índice, la firma minisign si el proyecto tiene clave y, en los
-//! `.hmod`, con su `horizon-mod.toml` diciendo lo mismo que el índice.
+//! Official Horizon mod registry: the `index.json` published by horizon-rust/horizon-mods
+//! (schema 1; format in `docs/modding/src/reference/registry-index.md` of Horizon). Shard
+//! reads it, offers what a Horizon instance can load and installs each file checked: over
+//! https from a GitHub release, with the index's size and SHA-256, the minisign signature if
+//! the project has a key and, for `.hmod` files, with its `horizon-mod.toml` saying the same
+//! as the index.
 //!
-//! Qué se ofrece:
-//! - `mod` (paquetes de contenido o wasm, `.hmod`) → `horizon-mods/<id>.hmod`,
-//!   activado con la línea `mod.<id>:true` de `horizon-mods.txt`.
-//! - `shader` (`.hshader`) y `shaderpack` (zip con `shaders/`) → `shaderpacks/`;
-//!   Horizon carga los dos desde ahí.
+//! What is offered:
+//! - `mod` (content or wasm packages, `.hmod`) → `horizon-mods/<id>.hmod`, activated with the
+//!   line `mod.<id>:true` in `horizon-mods.txt`.
+//! - `shader` (`.hshader`) and `shaderpack` (zip with `shaders/`) → `shaderpacks/`; Horizon
+//!   loads both from there.
 //! - `resourcepack` → `resourcepacks/`; `datapack` → `saves/<mundo>/datapacks/`.
 //!
-//! Qué no: `native-mod` (hay que compilar código nativo que corre con los
-//! permisos del jugador), `modpack` ni tipos desconocidos; tampoco lo revocado
-//! ni las versiones que piden capacidades distintas de `registries`, como el
-//! launcher oficial.
+//! What is not: `native-mod` (native code that runs with the player's permissions would have
+//! to be built), `modpack` or unknown types; nor what is revoked, nor versions that ask for
+//! capabilities other than `registries`, like the official launcher.
 //!
-//! El índice se guarda unos minutos en la memoria del proceso, no en disco.
+//! The index is kept for a few minutes in the process's memory, not on disk.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -43,24 +41,24 @@ use crate::instance::{Instance, LoaderKind};
 use crate::paths::single_segment;
 use crate::{Error, Result};
 
-/// `index.json` oficial; el ajuste `horizon_mods_index_url` lo cambia.
+/// Official `index.json`; the `horizon_mods_index_url` setting changes it.
 pub const DEFAULT_INDEX_URL: &str = "https://horizon-rust.github.io/horizon-mods/index.json";
-/// Schema que Shard entiende: uno mayor cambia el significado de algún campo.
+/// Schema that Shard understands: a higher one changes the meaning of some field.
 const SCHEMA: u32 = 1;
-/// Cuánto vale el índice leído (el registro se regenera una vez al día).
+/// How long the read index is valid (the registry is regenerated once a day).
 const CACHE_TTL: Duration = Duration::from_secs(10 * 60);
-/// El archivo más grande que acepta el registro.
+/// The largest file the registry accepts.
 pub const MAX_FILE: u64 = 64 << 20;
-/// Carpeta de los `.hmod`, junto a `options.txt`.
+/// Folder of the `.hmod` files, next to `options.txt`.
 pub(crate) const MODS_DIR: &str = "horizon-mods";
-/// Qué mods están activos (`mod.<id>:true`), junto a `options.txt`.
+/// Which mods are active (`mod.<id>:true`), next to `options.txt`.
 pub(crate) const MOD_LIST: &str = "horizon-mods.txt";
 /// Un `horizon-mod.toml` mayor no es un manifiesto.
 const MAX_MANIFEST: u64 = 64 * 1024;
-/// Las únicas capacidades que se instalan (las del launcher oficial).
+/// The only capabilities that are installed (those of the official launcher).
 const CAPABILITIES: &[&str] = &["registries"];
 
-/// El último índice leído y de dónde.
+/// The last index read and where from.
 pub struct IndexCache {
     url: String,
     at: Instant,
@@ -85,7 +83,7 @@ pub(crate) struct Project {
     pub authors: Vec<String>,
     #[serde(default)]
     pub icon: Option<String>,
-    /// Clave pública minisign: con ella, cada versión va firmada.
+    /// Minisign public key: with it, each version is signed.
     #[serde(default)]
     pub key: Option<String>,
     #[serde(default)]
@@ -98,7 +96,7 @@ pub(crate) struct Project {
     pub categories: Vec<String>,
     #[serde(default)]
     pub tags: Vec<String>,
-    /// La más nueva primero.
+    /// Newest first.
     #[serde(default, deserialize_with = "lenient")]
     pub versions: Vec<Version>,
 }
@@ -108,12 +106,12 @@ pub(crate) struct Version {
     pub version: String,
     #[serde(default)]
     pub published: String,
-    /// Línea de la API de contenido (mods y `.hshader`); en los packs, su formato.
+    /// Line of the content API (mods and `.hshader`); for packs, their format.
     #[serde(default)]
     pub api: String,
     #[serde(default)]
     pub capabilities: Vec<String>,
-    /// Versión de Minecraft.
+    /// Minecraft version.
     pub game: String,
     pub file: FileEntry,
 }
@@ -124,7 +122,7 @@ pub(crate) struct FileEntry {
     pub url: String,
     pub size: u64,
     pub sha256: String,
-    /// Texto del `.minisig` (si el proyecto tiene clave).
+    /// Text of the `.minisig` (if the project has a key).
     #[serde(default)]
     pub signature: Option<String>,
 }
@@ -132,7 +130,7 @@ pub(crate) struct FileEntry {
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct Revoked {
     pub id: String,
-    /// Sin hash: todas las versiones del proyecto.
+    /// Without a hash: all the project's versions.
     #[serde(default)]
     pub sha256: Option<String>,
 }
@@ -150,8 +148,8 @@ struct RawIndex {
     revoked: Vec<Revoked>,
 }
 
-/// Una lista en la que lo que no se entiende se salta: como el lector de
-/// Horizon, un proyecto o una versión mal formados no tumban el índice entero.
+/// A list in which what is not understood is skipped: like Horizon's reader, a malformed
+/// project or version does not bring down the whole index.
 fn lenient<'de, D, T>(d: D) -> std::result::Result<Vec<T>, D::Error>
 where
     D: Deserializer<'de>,
@@ -165,8 +163,8 @@ where
 }
 
 impl Index {
-    /// Lee `index.json`. Un schema mayor que 1 es un error: podría cambiar lo
-    /// que significa un campo. Los campos desconocidos se ignoran.
+    /// Reads `index.json`. A schema higher than 1 is an error: it could change what a field
+    /// means. Unknown fields are ignored.
     pub(crate) fn parse(text: &str, url: &str) -> Result<Self> {
         let head: Head = serde_json::from_str(text).map_err(|e| Error::json(url, e))?;
         if head.schema > SCHEMA {
@@ -186,7 +184,7 @@ impl Index {
         self.projects.iter().find(|p| p.id == id)
     }
 
-    /// ¿Está revocado el proyecto entero (`sha256: None`) o ese archivo?
+    /// Is the whole project (`sha256: None`) or that file revoked?
     fn revoked(&self, id: &str, sha256: Option<&str>) -> bool {
         self.revoked.iter().any(|r| {
             r.id == id
@@ -199,7 +197,7 @@ impl Index {
     }
 }
 
-/// Tipo de contenido de Shard de un `kind` del registro que se ofrece.
+/// Shard content type of a registry `kind` that is offered.
 pub(crate) fn content_kind(kind: &str) -> Option<ContentKind> {
     match kind {
         "mod" => Some(ContentKind::Mod),
@@ -210,8 +208,7 @@ pub(crate) fn content_kind(kind: &str) -> Option<ContentKind> {
     }
 }
 
-/// Qué carga la instancia: Minecraft y las líneas de la API de contenido de
-/// su build.
+/// What the instance loads: Minecraft and the content API lines of its build.
 #[derive(Debug, Clone)]
 pub(crate) struct Compat {
     pub game: Option<String>,
@@ -220,7 +217,7 @@ pub(crate) struct Compat {
 }
 
 impl Compat {
-    /// Sin instancia (una búsqueda suelta): las líneas de reserva.
+    /// Without an instance (a standalone search): the fallback lines.
     fn without_build(game: Option<String>) -> Self {
         Self {
             game,
@@ -230,7 +227,7 @@ impl Compat {
     }
 }
 
-/// Por qué no se ofrece el proyecto entero, si no se ofrece.
+/// Why the whole project is not offered, if it is not offered.
 fn project_refusal(index: &Index, p: &Project) -> Option<String> {
     let why = match p.kind.as_str() {
         "native-mod" => {
@@ -244,7 +241,7 @@ fn project_refusal(index: &Index, p: &Project) -> Option<String> {
     Some(why)
 }
 
-/// Por qué no se ofrece una versión a esa instancia, si no se ofrece.
+/// Why a version is not offered to that instance, if it is not offered.
 fn version_refusal(index: &Index, p: &Project, v: &Version, compat: &Compat) -> Option<String> {
     if index.revoked(&p.id, Some(&v.file.sha256)) {
         return Some("was revoked from the Horizon registry".into());
@@ -281,8 +278,8 @@ fn version_refusal(index: &Index, p: &Project, v: &Version, compat: &Compat) -> 
         (Some(_), None) => {
             return Some("has no signature, and its project signs every version".into());
         }
-        // Como el launcher oficial: una firma sin clave con la que comprobarla
-        // no se da por buena ni se ignora.
+        // Like the official launcher: a signature without a key to check it against is neither
+        // accepted nor ignored.
         (None, Some(_)) => {
             return Some("is signed, but its project has no key to check the signature".into());
         }
@@ -294,8 +291,8 @@ fn version_refusal(index: &Index, p: &Project, v: &Version, compat: &Compat) -> 
     None
 }
 
-/// La versión más nueva que se ofrece a esa instancia; si no hay, el motivo
-/// por el que no se ofrece la más nueva.
+/// The newest version offered to that instance; if there is none, the reason why the newest
+/// one is not offered.
 fn newest_offered<'a>(
     index: &Index,
     p: &'a Project,
@@ -335,7 +332,7 @@ fn hit(p: &Project) -> ProjectHit {
     }
 }
 
-/// Una versión del registro como versión de contenido. Su id es su número.
+/// A registry version as a content version. Its id is its number.
 fn content_version(p: &Project, v: &Version) -> ContentVersion {
     ContentVersion {
         source: Source::Horizon,
@@ -404,8 +401,8 @@ fn search(index: &Index, q: &ContentQuery, compat: &Compat) -> Page<ProjectHit> 
     }
 }
 
-/// Nombre del archivo en su carpeta: un mod es `<id>.hmod` (como lo deja el
-/// launcher de Horizon); el resto, el nombre del índice con su extensión.
+/// Name of the file in its folder: a mod is `<id>.hmod` (as the Horizon launcher leaves it);
+/// the rest, the index name with its extension.
 pub(crate) fn dest_name(kind: ContentKind, project_id: &str, file_name: &str) -> Result<String> {
     if kind == ContentKind::Mod {
         if !valid_mod_id(project_id) {
@@ -432,11 +429,11 @@ pub(crate) fn dest_name(kind: ContentKind, project_id: &str, file_name: &str) ->
     }
 }
 
-/// ¿Es un asset de una release de GitHub
+/// Is it an asset of a GitHub release
 /// (`https://github.com/<dueño>/<repo>/releases/download/<tag>/<archivo>`)?
-/// Es lo único que el registro publica y lo único que acepta el launcher
-/// oficial; GitHub redirige a `*.githubusercontent.com`, que la red del núcleo
-/// ya permite.
+/// It is the only thing the registry publishes and the only thing the official launcher
+/// accepts; GitHub redirects to `*.githubusercontent.com`, which the core's network already
+/// allows.
 pub(crate) fn github_release_asset(url: &str) -> bool {
     let Ok(u) = url::Url::parse(url) else {
         return false;
@@ -464,9 +461,8 @@ pub(crate) fn github_release_asset(url: &str) -> bool {
         if [owner, repo, tag, name].iter().all(|s| plain(s)))
 }
 
-/// ¿Va activo el mod en este `horizon-mods.txt`? (formato de
-/// `horizon_mod_package::mod_list`: líneas `clave:valor`; un mod de contenido
-/// está apagado salvo que diga `mod.<id>:true`).
+/// Is the mod active in this `horizon-mods.txt`? (format of `horizon_mod_package::mod_list`:
+/// `clave:valor` lines; a content mod is off unless it says `mod.<id>:true`).
 pub(crate) fn mod_on(text: &str, id: &str) -> bool {
     let key = format!("mod.{id}");
     text.lines()
@@ -474,9 +470,9 @@ pub(crate) fn mod_on(text: &str, id: &str) -> bool {
         .any(|(k, v)| k.trim() == key && v.trim() == "true")
 }
 
-/// El texto con el mod activado (una sola línea `mod.<id>:true`, en el sitio
-/// de la primera que hubiera) o sin ninguna línea suya. Las demás líneas
-/// quedan tal cual, byte a byte.
+/// The text with the mod activated (a single `mod.<id>:true` line, in the place of the first
+/// one there was) or with no line of its own. The other lines stay as they are, byte for
+/// byte.
 pub(crate) fn with_mod(text: &str, id: &str, on: bool) -> String {
     let key = format!("mod.{id}");
     let mut out = String::with_capacity(text.len() + key.len() + 6);
@@ -501,7 +497,7 @@ pub(crate) fn with_mod(text: &str, id: &str, on: bool) -> String {
     out
 }
 
-/// ¿Es `id` un id de mod de Horizon (`[a-z0-9_]{1,64}`)?
+/// Is `id` a Horizon mod id (`[a-z0-9_]{1,64}`)?
 pub(crate) fn valid_mod_id(id: &str) -> bool {
     (1..=64).contains(&id.len())
         && id
@@ -509,9 +505,9 @@ pub(crate) fn valid_mod_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
-/// Id con el que `horizon-mods.txt` enciende el `.hmod` `file` de
-/// `horizon-mods/`: el de su `horizon-mod.toml`, como Horizon, y si no se
-/// puede leer, el nombre sin `.hmod`. `None` si ninguno es un id válido.
+/// Id with which `horizon-mods.txt` turns on the `.hmod` `file` of `horizon-mods/`: that of
+/// its `horizon-mod.toml`, like Horizon, and if it cannot be read, the name without `.hmod`.
+/// `None` if neither is a valid id.
 pub(crate) async fn hmod_mod_id(game_dir: &Path, file: &str) -> Option<String> {
     let stem = file.strip_suffix(".hmod")?.to_owned();
     let path = game_dir.join(MODS_DIR).join(file);
@@ -527,7 +523,7 @@ pub(crate) async fn hmod_mod_id(game_dir: &Path, file: &str) -> Option<String> {
         .or_else(|| valid_mod_id(&stem).then_some(stem))
 }
 
-/// Serializa las lecturas-modificaciones de `horizon-mods.txt` en el proceso.
+/// Serializes the read-modify cycles of `horizon-mods.txt` in the process.
 static MOD_LIST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub(crate) async fn read_mod_list(game_dir: &Path) -> Result<String> {
@@ -539,7 +535,7 @@ pub(crate) async fn read_mod_list(game_dir: &Path) -> Result<String> {
     }
 }
 
-/// Activa o apaga un mod en `horizon-mods.txt` (apagar es quitar su línea).
+/// Turns a mod on or off in `horizon-mods.txt` (turning off is removing its line).
 pub(crate) async fn set_mod(game_dir: &Path, id: &str, on: bool) -> Result<()> {
     let _guard = MOD_LIST_LOCK.lock().await;
     let text = read_mod_list(game_dir).await?;
@@ -550,8 +546,8 @@ pub(crate) async fn set_mod(game_dir: &Path, id: &str, on: bool) -> Result<()> {
     write_atomic(&game_dir.join(MOD_LIST), new.as_bytes()).await
 }
 
-/// `horizon-mods.txt` tal como está (`None` si no existe), para dejarlo igual
-/// si la operación que lo cambia falla después.
+/// `horizon-mods.txt` as it is (`None` if it does not exist), to leave it the same if the
+/// operation that changes it fails afterwards.
 async fn mod_list_snapshot(game_dir: &Path) -> Result<Option<String>> {
     let path = game_dir.join(MOD_LIST);
     match tokio::fs::read_to_string(&path).await {
@@ -561,8 +557,8 @@ async fn mod_list_snapshot(game_dir: &Path) -> Result<Option<String>> {
     }
 }
 
-/// Deja `horizon-mods.txt` como en [`mod_list_snapshot`] (lo mejor posible:
-/// se llama cuando otra cosa ya falló).
+/// Leaves `horizon-mods.txt` as in [`mod_list_snapshot`] (best effort: it is called when
+/// something else already failed).
 async fn restore_mod_list(game_dir: &Path, before: Option<String>) {
     let _guard = MOD_LIST_LOCK.lock().await;
     let path = game_dir.join(MOD_LIST);
@@ -580,8 +576,8 @@ async fn restore_mod_list(game_dir: &Path, before: Option<String>) {
     }
 }
 
-/// Lo que se comprueba del archivo ya bajado (y con su SHA-256 y tamaño ya
-/// comprobados): la firma, si el proyecto tiene clave, y el manifiesto de un `.hmod`.
+/// What is checked on the already downloaded file (and with its SHA-256 and size already
+/// checked): the signature, if the project has a key, and the manifest of a `.hmod`.
 fn check_downloaded(path: &Path, p: &Project, v: &Version) -> Result<()> {
     if let Some(key) = &p.key {
         let what = format!("{} {}", p.id, v.version);
@@ -601,9 +597,9 @@ fn check_downloaded(path: &Path, p: &Project, v: &Version) -> Result<()> {
     Ok(())
 }
 
-/// Firma minisign con la clave del proyecto. Solo la de prehash (la de
-/// `minisign` desde la 0.8), como el launcher oficial (`verify_stream`): una
-/// firma antigua, sin prehash, se rechaza.
+/// Minisign signature with the project's key. Only the prehash one (that of `minisign` since
+/// 0.8), like the official launcher (`verify_stream`): an old signature, without prehash, is
+/// rejected.
 pub(crate) fn verify_signature(
     path: &Path,
     key: &str,
@@ -637,7 +633,7 @@ struct ManifestId {
     id: String,
 }
 
-/// El `horizon-mod.toml` de un `.hmod`, leído como `T`; el error dice por qué no.
+/// The `horizon-mod.toml` of a `.hmod`, read as `T`; the error says why not.
 fn read_manifest<T: DeserializeOwned>(path: &Path) -> std::result::Result<T, String> {
     use std::io::Read;
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
@@ -657,7 +653,7 @@ fn read_manifest<T: DeserializeOwned>(path: &Path) -> std::result::Result<T, Str
     toml::from_str(&text).map_err(|e| format!("its horizon-mod.toml is invalid ({e})"))
 }
 
-/// El `horizon-mod.toml` del `.hmod` dice el mismo id, versión y API que el índice.
+/// The `.hmod`'s `horizon-mod.toml` says the same id, version and API as the index.
 fn check_manifest(path: &Path, id: &str, version: &str, api: &str) -> Result<()> {
     let name = format!("{id}.hmod");
     let bad = |why: String| Error::InvalidInput(format!("{name}: {why}; not installed"));
@@ -691,19 +687,19 @@ async fn sha256_of(path: &Path) -> Result<String> {
     .await
 }
 
-/// Un archivo que se va a instalar.
+/// A file that is going to be installed.
 struct Planned {
     kind: ContentKind,
     project: Project,
     version: Version,
     entry_file: String,
     dest: PathBuf,
-    /// Ya está en disco idéntico: solo se registra.
+    /// It is already on disk, identical: it is only recorded.
     present: bool,
 }
 
 impl Content {
-    /// URL del índice: la del ajuste o la oficial.
+    /// Index URL: the one from the setting or the official one.
     async fn horizon_index_url(&self) -> (String, bool) {
         match self.core.settings().await.horizon_mods_index_url {
             Some(u) => (u, true),
@@ -711,7 +707,7 @@ impl Content {
         }
     }
 
-    /// El índice del registro (de la memoria si se leyó hace poco).
+    /// The registry index (from memory if it was read recently).
     pub(crate) async fn horizon_index(&self) -> Result<Arc<Index>> {
         let (url, _) = self.horizon_index_url().await;
         {
@@ -738,9 +734,8 @@ impl Content {
         Ok(index)
     }
 
-    /// Qué carga la instancia Horizon. Si su build guardada no declara
-    /// `content` (o ya no está en disco), las líneas de reserva
-    /// ([`crate::horizon::api::FALLBACK_CONTENT_API`]).
+    /// What the Horizon instance loads. If its saved build does not declare `content` (or is no
+    /// longer on disk), the fallback lines ([`crate::horizon::api::FALLBACK_CONTENT_API`]).
     pub(crate) async fn horizon_compat(&self, inst: &Instance) -> Result<Compat> {
         if inst.game.loader != LoaderKind::Horizon {
             return Err(Error::InvalidInput(format!(
@@ -774,9 +769,8 @@ impl Content {
         }
     }
 
-    /// Busca en el registro de Horizon lo que se ofrece: con `instance`, lo
-    /// que carga esa instancia Horizon; sin ella, lo de `q.mc` y la API de
-    /// contenido de reserva.
+    /// Searches the Horizon registry for what is offered: with `instance`, what that Horizon
+    /// instance loads; without it, what matches `q.mc` and the fallback content API.
     pub async fn search_horizon(
         &self,
         q: &ContentQuery,
@@ -787,7 +781,7 @@ impl Content {
         Ok(search(&index, q, &compat))
     }
 
-    /// Ficha de un proyecto del registro.
+    /// Sheet of a registry project.
     pub(crate) async fn horizon_project(&self, id: &str) -> Result<ProjectHit> {
         let index = self.horizon_index().await?;
         index
@@ -796,8 +790,7 @@ impl Content {
             .ok_or_else(|| not_in_registry(id))
     }
 
-    /// Versiones que se ofrecen (la más nueva primero), como en
-    /// [`Content::search_horizon`].
+    /// Versions that are offered (newest first), as in [`Content::search_horizon`].
     pub async fn versions_horizon(
         &self,
         project: &str,
@@ -819,7 +812,7 @@ impl Content {
             .collect())
     }
 
-    /// Una versión del registro (se ofrezca o no).
+    /// A registry version (offered or not).
     pub(crate) async fn horizon_version(
         &self,
         project: &str,
@@ -836,9 +829,8 @@ impl Content {
             .ok_or_else(|| version_not_in_registry(project, version))
     }
 
-    /// Si un archivo del registro se puede bajar de `url`: un asset de una
-    /// release de GitHub (o, con un índice propio, de su mismo servidor, por
-    /// https salvo en loopback).
+    /// Whether a registry file can be downloaded from `url`: a GitHub release asset (or, with
+    /// an index of your own, from its own server, over https except on loopback).
     pub(crate) async fn check_horizon_origin(&self, name: &str, url: &str) -> Result<()> {
         let (index_url, custom) = self.horizon_index_url().await;
         if custom && https_or_loopback(url) && same_origin(&index_url, url) {
@@ -852,8 +844,8 @@ impl Content {
         )))
     }
 
-    /// Baja la versión a `tmp` y la comprueba entera; si algo falla, no deja
-    /// nada en `tmp`.
+    /// Downloads the version to `tmp` and checks it whole; if something fails, it leaves nothing
+    /// in `tmp`.
     pub(crate) async fn horizon_download(
         &self,
         project: &str,
@@ -893,9 +885,9 @@ impl Content {
         checked
     }
 
-    /// Instala proyectos del registro de Horizon en una instancia Horizon
-    /// (todo o nada; lo ya instalado se omite). `version` fija la versión de un
-    /// solo proyecto. Los datapacks necesitan `world`.
+    /// Installs registry projects from Horizon into a Horizon instance (all or nothing; what is
+    /// already installed is skipped). `version` pins the version of a single project. Datapacks
+    /// need `world`.
     pub(crate) async fn install_horizon(
         &self,
         inst: &Instance,
@@ -1034,7 +1026,7 @@ impl Content {
         let events = self.core.inner.events.clone();
         let total = planned.iter().filter(|p| !p.present).count() as u64;
         let mut fresh: Vec<PathBuf> = Vec::new();
-        // Lo que había en `horizon-mods.txt` antes de encender los mods nuevos.
+        // What was in `horizon-mods.txt` before turning on the new mods.
         let mut mods_before: Option<Option<String>> = None;
         let outcome: Result<()> = async {
             for p in planned.iter().filter(|p| !p.present) {
@@ -1118,9 +1110,8 @@ impl Content {
         Ok(result(false, &planned, skipped, warnings))
     }
 
-    /// Actualizaciones de lo que se instaló del registro: la versión más
-    /// nueva que se ofrece a la instancia, si no es la instalada ni una
-    /// anterior a ella.
+    /// Updates for what was installed from the registry: the newest version offered to the
+    /// instance, if it is not the installed one or an earlier one.
     pub(crate) async fn horizon_updates(
         &self,
         inst: &Instance,
@@ -1152,7 +1143,7 @@ impl Content {
             if current == Some(newest.version.as_str()) {
                 continue;
             }
-            // Más nueva primero: la instalada no puede ir antes que la ofrecida.
+            // Newest first: the installed one cannot go before the offered one.
             if let (Some(old), Some(new)) = (current.and_then(pos), pos(&newest.version))
                 && old <= new
             {
@@ -1172,7 +1163,7 @@ impl Content {
     }
 }
 
-/// La copia que hay en disco en el destino (activa o desactivada).
+/// The copy on disk at the destination (active or disabled).
 async fn existing(kind: ContentKind, dest: &Path) -> Option<PathBuf> {
     if tokio::fs::try_exists(dest).await.unwrap_or(false) {
         return Some(dest.to_path_buf());
@@ -1180,9 +1171,9 @@ async fn existing(kind: ContentKind, dest: &Path) -> Option<PathBuf> {
     existing_off(kind, dest)
 }
 
-/// ¿Se puede leer de `url` el índice o sus archivos? Solo https, salvo en
-/// loopback (`127.0.0.1`, `::1`, `localhost`: un espejo local o las pruebas),
-/// donde no hay red que atravesar. Sin TLS, el SHA-256 del índice no protege nada.
+/// Can the index or its files be read from `url`? Only https, except on loopback
+/// (`127.0.0.1`, `::1`, `localhost`: a local mirror or the tests), where there is no network
+/// to cross. Without TLS, the index's SHA-256 protects nothing.
 fn https_or_loopback(url: &str) -> bool {
     let Ok(u) = url::Url::parse(url) else {
         return false;

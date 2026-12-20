@@ -1,11 +1,10 @@
-//! Mantenimiento al abrir la app (#238, C09): en Slint nadie arrancaba el
-//! planificador de backups automáticos ni la caducidad de la papelera (solo lo
-//! hacía `start` del bridge de Flutter). Se prueba `Backend::programar_mantenimiento`
-//! con un núcleo real en una carpeta temporal: con el ajuste de la instancia
-//! encendido hace su copia automática, con él apagado no; lo caducado de la
-//! papelera se purga y lo reciente se queda; y programarlo vuelve al instante,
-//! sin esperar a nada. Sin cubrir: la llamada de `main.rs`
-//! (`schedule_maintenance`) ni la espera real de 5 s.
+//! Maintenance on opening the app (#238, C09): in Slint nobody started the automatic backup
+//! scheduler or the trash expiry (only `start` of the Flutter bridge did). This tests
+//! `Backend::programar_mantenimiento` with a real core in a temporary folder: with the
+//! instance setting on it makes its automatic backup, with it off it does not; expired
+//! items in the trash are purged and recent ones stay; and scheduling it returns right
+//! away, without waiting for anything. Not covered: the call in `main.rs`
+//! (`schedule_maintenance`) nor the real 5 s wait.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -14,7 +13,7 @@ use lcore::instance::{BackupSettings, GameVersion, LoaderKind, NewInstance};
 use lcore::{Core, Options};
 use shard_ui::backend::Backend;
 
-/// 30 días: lo que aguanta la papelera (`TRASH_RETENTION_SECS`).
+/// 30 days: how long the trash keeps things (`TRASH_RETENTION_SECS`).
 const RETENCION: i64 = 30 * 24 * 3600;
 
 fn ahora() -> i64 {
@@ -61,7 +60,7 @@ async fn nueva(core: &Core, nombre: &str, backups_auto: bool) -> String {
     id
 }
 
-/// Espera (hasta 20 s) a que `cond` se cumpla.
+/// Waits (up to 20 s) for `cond` to hold.
 async fn esperar<F, Fut>(mut cond: F) -> bool
 where
     F: FnMut() -> Fut,
@@ -77,8 +76,7 @@ where
     false
 }
 
-/// Una instancia con backups automáticos hace su copia; otra con el ajuste
-/// apagado, ninguna.
+/// An instance with automatic backups makes its backup; another with the setting off, none.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn el_ajuste_decide_si_hay_backups_automaticos() {
     let dir = tempfile::tempdir().unwrap();
@@ -89,8 +87,8 @@ async fn el_ajuste_decide_si_hay_backups_automaticos() {
 
     backend.programar_mantenimiento(Duration::ZERO, Duration::from_secs(3600));
 
-    // El zip llega a disco un momento antes que su entrada en backups.json, y
-    // mientras tanto el listado lo da como manual: se espera a la entrada.
+    // The zip reaches disk a moment before its entry in backups.json, and meanwhile the
+    // listing returns it as manual: we wait for the entry.
     let hecha = esperar(|| async {
         let lista = core.list_backups(&con).await.unwrap();
         lista.first().is_some_and(|b| b.automatic)
@@ -100,12 +98,13 @@ async fn el_ajuste_decide_si_hay_backups_automaticos() {
         hecha,
         "la instancia con backups automáticos no tiene copia automática"
     );
-    // Con la de `con` ya hecha, la pasada del planificador ya acabó para `sin`.
+    // With the one for `con` already done, the scheduler's pass has already finished for `sin`.
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(core.list_backups(&sin).await.unwrap().is_empty());
 }
 
-/// Lo que lleva más de 30 días en la papelera se borra al abrir; lo reciente, no.
+/// Whatever has been in the trash for more than 30 days is deleted on opening; recent items,
+/// not.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_papelera_caducada_se_purga_al_abrir() {
     let dir = tempfile::tempdir().unwrap();
@@ -130,8 +129,8 @@ async fn la_papelera_caducada_se_purga_al_abrir() {
     assert_eq!(quedan[0].instance.id, reciente);
 }
 
-/// Programarlo no espera a nada: vuelve al instante y, mientras dura la
-/// espera, no toca ni la papelera ni los backups.
+/// Scheduling it waits for nothing: it returns right away and, while the wait lasts, it
+/// touches neither the trash nor the backups.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn programarlo_no_bloquea_el_arranque() {
     let dir = tempfile::tempdir().unwrap();

@@ -1,7 +1,7 @@
-//! Invariantes de lo que decide si se ejecuta una build de Horizon bajada de
-//! la red: `SHA256SUMS` solo se acepta con la forma `<64 hex> <espacio> nombre`,
-//! la firma no deja pasar ningún cambio, y las líneas de progreso de
-//! `horizon-prepare` no rompen nada ni se salen de 0..=1.
+//! Invariants of what decides whether a Horizon build downloaded from the network is
+//! run: `SHA256SUMS` is only accepted with the form `<64 hex> <space> name`, the
+//! signature lets no change through, and the `horizon-prepare` progress lines break
+//! nothing and do not go outside 0..=1.
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -54,8 +54,8 @@ fn tag() -> impl Strategy<Value = String> {
     "v[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}"
 }
 
-/// Texto con pinta de `SHA256SUMS` pero con roturas: longitudes, separadores,
-/// caracteres que no son hex y líneas sueltas.
+/// Text that looks like `SHA256SUMS` but with breakage: lengths, separators, non-hex
+/// characters and stray lines.
 fn texto_casi_sums() -> impl Strategy<Value = String> {
     let linea = prop_oneof![
         (hex64(), nombre()).prop_map(|(h, n)| format!("{h}  {n}")),
@@ -81,7 +81,7 @@ proptest! {
                 prop_assert_eq!(hash.len(), 64);
                 prop_assert!(hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
             }
-            // Una entrada por línea no vacía: no se salta ni inventa ninguna.
+            // One entry per non-empty line: none is skipped or invented.
             let no_vacias = texto.lines().filter(|l| !l.trim().is_empty()).count();
             prop_assert_eq!(lista.len(), no_vacias);
         }
@@ -220,8 +220,8 @@ proptest! {
         ],
     ) {
         let (_, public) = par(7);
-        // Una firma de 64 bytes al azar casi nunca vale; lo que sí no puede
-        // pasar es un pánico ni una aceptación sin firma.
+        // A random 64-byte signature almost never validates; what must not happen is a panic or
+        // an acceptance without a signature.
         let (pair, _) = par(7);
         prop_assume!(firma_falsa.trim() != firma(&pair, &t, &sums));
         es_firma_invalida(verify_sums(&t, &sums, &firma_falsa, &[&public]))?;
@@ -247,11 +247,11 @@ proptest! {
             PrepareLine::Fraction(x) => {
                 prop_assert!((0.0..=1.0).contains(&x), "{f} -> {x}");
                 if (0.0..=1.0).contains(&f) {
-                    // serde_json sin `float_roundtrip` puede errar el último bit.
+                    // serde_json without `float_roundtrip` can get the last bit wrong.
                     prop_assert!((x - f).abs() <= f.abs() * 1e-12, "{f} -> {x}");
                 }
             }
-            // NaN e infinito no son JSON: llegan como `null`.
+            // NaN and infinity are not JSON: they arrive as `null`.
             PrepareLine::Other => prop_assert!(!f.is_finite()),
             otro => prop_assert!(false, "{otro:?}"),
         }

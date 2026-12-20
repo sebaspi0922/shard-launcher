@@ -1,11 +1,9 @@
-//! La UI en inglés de verdad: con idioma `en` y los datos de ejemplo, las
-//! pantallas principales no enseñan ninguna clave del ARB (lo que se ve
-//! cuando falta una traducción) ni textos de `app_es.arb`.
+//! The UI really in English: with language `en` and the sample data, the main screens show
+//! no ARB key (what is seen when a translation is missing) and no text from `app_es.arb`.
 //!
-//! Se leen los textos que llegan a la accesibilidad (etiquetas, que en los
-//! `Text` son el propio texto, y placeholders). No se buscan tildes en
-//! general: los datos de ejemplo traen nombres en español («Survival con
-//! amigos»).
+//! The texts that reach accessibility are read (labels, which in `Text` are the text itself,
+//! and placeholders). Accents are not looked for in general: the sample data carry Spanish
+//! names («Survival con amigos»).
 
 mod comun;
 use comun::NoActions;
@@ -26,13 +24,13 @@ fn arb(src: &str) -> HashMap<String, String> {
     shard_ui::arb::parse_arb(src).unwrap().into_iter().collect()
 }
 
-/// Qué delata un texto sin traducir: una clave del ARB (lo que enseña
-/// `@tr` si falta) o un texto de es que no es igual en en (los iguales, como
-/// «Mods» o «Java», no cuentan).
+/// What gives away an untranslated text: an ARB key (what `@tr` shows if it is missing) or a
+/// text in es that is not the same in en (identical ones, like «Mods» or «Java», do not
+/// count).
 struct Delatores {
     keys: HashSet<String>,
-    /// (texto en es, clave, solo el comienzo). Si el mensaje lleva
-    /// argumentos, cuenta lo de antes del primer `{`.
+    /// (text in es, key, only the beginning). If the message carries arguments, what comes
+    /// before the first `{` counts.
     es: Vec<(String, String, bool)>,
 }
 
@@ -46,7 +44,7 @@ impl Delatores {
                 continue;
             }
             let lit = v.split('{').next().unwrap_or("").trim_end();
-            // Un comienzo corto («Sin », «Ver ») daría falsos positivos.
+            // A short beginning («Sin », «Ver ») would give false positives.
             let prefix = lit.chars().count() >= 10;
             if lit == v || prefix {
                 textos.push((lit.to_owned(), key.clone(), prefix));
@@ -70,7 +68,7 @@ impl Delatores {
     }
 }
 
-/// Textos que se ven en la ventana: etiquetas accesibles y placeholders.
+/// Texts seen in the window: accessible labels and placeholders.
 fn textos(ui: &MainWindow) -> Vec<String> {
     let mut out = Vec::new();
     for e in ui.root_element().query_descendants().find_all() {
@@ -142,7 +140,7 @@ fn app() -> App {
     }
 }
 
-/// Comprueba la pantalla actual y devuelve los problemas con su nombre.
+/// Checks the current screen and returns the problems with their name.
 fn revisar(a: &App, d: &Delatores, pantalla: &str, errs: &mut BTreeSet<String>) {
     settle();
     let ts = textos(&a.ui);
@@ -214,8 +212,8 @@ fn pantallas_principales_en_ingles() {
     sin_errores(&errs);
 }
 
-/// El informe tiene que pasar por la misma conversión que en la aplicación.
-/// El ejemplo de paridad ya trae todos los textos resueltos en español.
+/// The report has to go through the same conversion as in the application. The parity
+/// example already carries all the texts resolved in Spanish.
 #[test]
 fn doctor_en_ingles() {
     use lcore::doctor::{DoctorInput, DoctorReport, ModFile, analyze};

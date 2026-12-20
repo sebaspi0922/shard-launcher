@@ -1,12 +1,10 @@
-//! Importador de Roxy Launcher 0.6.0 (docs/migracion.md).
+//! Importer for Roxy Launcher 0.6.0 (docs/migracion.md).
 //!
-//! Principios: solo lectura sobre `.roxy`, sin secretos y primero simular.
-//! Las instancias se localizan listando directorios
-//! (`game/accounts/*/instances/*`); solo se abre `instance.json`,
-//! `.modrinth_sources.json`, `backups/.backups.json` y el icono dentro de cada
-//! instancia, más el contenido compartido (`libraries`, `assets`, `versions`,
-//! `java`). Nunca se abre `session.json`, `launcher_account.json` ni
-//! `latest_launch.log`.
+//! Principles: read-only on `.roxy`, no secrets and simulate first. Instances are located by
+//! listing directories (`game/accounts/*/instances/*`); only `instance.json`,
+//! `.modrinth_sources.json`, `backups/.backups.json` and the icon are opened inside each
+//! instance, plus the shared content (`libraries`, `assets`, `versions`, `java`).
+//! `session.json`, `launcher_account.json` and `latest_launch.log` are never opened.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -18,9 +16,9 @@ use serde::{Deserialize, Serialize};
 
 use super::common::{Progress, alloc_id, copy_file, copy_file_new, guard_overlap, split_jvm_args};
 
-// Formato de `backups/<id>/backups.json`: ahora vive en el módulo de backups.
+// Format of `backups/<id>/backups.json`: it now lives in the backups module.
 pub use crate::backup::{BackupEntry, BackupIndex};
-// Se reexporta para no romper `lcore::import::{ContentFile, ContentIndex}`.
+// It is re-exported so as not to break `lcore::import::{ContentFile, ContentIndex}`.
 pub use crate::content::{ContentFile, ContentIndex};
 use crate::fsutil::{blocking, mtime_secs, now_secs, write_json};
 use crate::instance::{
@@ -32,35 +30,34 @@ use crate::notice::{self, Notice, Warnings};
 use crate::paths::{Paths, safe_join, single_segment};
 use crate::{Error, Result};
 
-/// Valor de `imported_from.kind` de las instancias que vienen de Roxy.
+/// Value of `imported_from.kind` for instances that come from Roxy.
 pub const IMPORT_KIND: &str = "roxy";
-/// Registro del último lanzamiento: puede llevar el token en la línea de
-/// comandos, así que jamás se abre ni se copia.
+/// Log of the last launch: it may carry the token in the command line, so it is never
+/// opened or copied.
 const LAUNCH_LOG: &str = "latest_launch.log";
-/// Tamaño máximo de un icono aceptado.
+/// Maximum size of an accepted icon.
 const MAX_ICON_BYTES: u64 = 16 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------
-// API pública
+// Public API
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub struct RoxyImportOptions {
-    /// Raíz de datos de Roxy (por defecto `~/.local/share/.roxy`).
+    /// Roxy data root (by default `~/.local/share/.roxy`).
     pub source_root: PathBuf,
-    /// Solo calcula el plan; no escribe nada.
+    /// Only computes the plan; writes nothing.
     pub dry_run: bool,
-    /// Incluye las instancias de la papelera de Roxy (`deletedAt`).
+    /// Includes the instances in Roxy's trash (`deletedAt`).
     pub include_trash: bool,
-    /// No importa los backups.
+    /// Does not import the backups.
     pub skip_backups: bool,
     /// No copia `logs/` ni `crash-reports/`.
     pub skip_logs: bool,
-    /// Reimporta aunque la instancia ya se hubiera importado (con id nuevo).
+    /// Reimports even if the instance had already been imported (with a new id).
     pub force: bool,
-    /// Enlaza (o copia, si no se puede enlazar) librerías, assets, jars de
-    /// versión y Java. Con `false` no se importa nada de eso y se volverá a
-    /// descargar.
+    /// Links (or copies, if it cannot link) libraries, assets, version jars and Java. With
+    /// `false` none of that is imported and it will be downloaded again.
     pub link_shared: bool,
 }
 
@@ -78,7 +75,7 @@ impl Default for RoxyImportOptions {
     }
 }
 
-/// `~/.local/share/.roxy` (o el equivalente del SO).
+/// `~/.local/share/.roxy` (or the OS equivalent).
 pub fn default_source_root() -> PathBuf {
     crate::paths::host_data_dir()
         .map(|d| d.join(".roxy"))
@@ -98,23 +95,23 @@ pub struct PlannedInstance {
     pub source_dir: PathBuf,
     pub original_id: String,
     pub name: String,
-    /// Id que tendrá (o que ya tiene, si se omite por estar importada). Vacío
-    /// si se omite por otra causa.
+    /// Id it will have (or already has, if it is skipped because it is imported). Empty if it
+    /// is skipped for another reason.
     pub new_id: String,
     pub mc: String,
     pub loader: String,
-    /// Archivos que se copian a `game/` (sin las exclusiones).
+    /// Files that are copied to `game/` (without the exclusions).
     pub files: u64,
     pub bytes: u64,
     pub backups: usize,
-    /// `Some` = no se importa, con el motivo.
+    /// `Some` = it is not imported, with the reason.
     pub skipped_reason: Option<String>,
-    /// El mismo motivo con su tipo estable (para que la UI lo traduzca).
+    /// The same reason with its stable type (so the UI can translate it).
     pub skipped_notice: Option<Notice>,
 }
 
-/// Contenido compartido que falta en el destino (lo que ya está, con el mismo
-/// tamaño, no se cuenta).
+/// Shared content that is missing at the destination (what is already there, with the same
+/// size, is not counted).
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct SharedPlan {
     pub libraries_files: u64,
@@ -122,26 +119,26 @@ pub struct SharedPlan {
     pub assets_files: u64,
     pub assets_bytes: u64,
     pub version_jars: u64,
-    /// Versiones de Java que se copiarán (las que no existen en el destino).
+    /// Java versions that will be copied (those that do not exist at the destination).
     pub java_majors: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ImportReport {
     pub plan: ImportPlan,
-    /// Ids nuevos de las instancias importadas.
+    /// New ids of the imported instances.
     pub imported: Vec<String>,
     pub linked_files: u64,
     pub copied_files: u64,
 }
 
 impl Core {
-    /// Calcula qué se importaría, sin escribir nada.
+    /// Computes what would be imported, writing nothing.
     pub async fn plan_roxy_import(&self, opts: &RoxyImportOptions) -> Result<ImportPlan> {
         Ok(self.scan_roxy(opts).await?.0)
     }
 
-    /// Importa desde Roxy. Con `dry_run` solo devuelve el plan.
+    /// Imports from Roxy. With `dry_run` it only returns the plan.
     pub async fn import_roxy(&self, opts: &RoxyImportOptions) -> Result<ImportReport> {
         let (mut plan, work) = self.scan_roxy(opts).await?;
         let mut report = ImportReport {
@@ -182,7 +179,7 @@ impl Core {
     ) -> Result<()> {
         for iw in &work.instances {
             let (id, done) = self.import_one(iw, opts, progress).await?;
-            // El id puede diferir del previsto si otro lo ocupó mientras tanto.
+            // The id may differ from the planned one if another took it in the meantime.
             if let Some(p) = plan
                 .instances
                 .iter_mut()
@@ -207,10 +204,10 @@ impl Core {
         Ok(())
     }
 
-    /// Importa una instancia y devuelve su id. La copia (con sus backups) a una carpeta oculta y
-    /// la coloca con el id previsto (si otro lo ocupó, con el siguiente libre). Si se corta o falla
-    /// a medias no queda ninguna carpeta que ocupe el id. Al fallar borra la oculta, que es solo
-    /// suya.
+    /// Imports an instance and returns its id. It copies it (with its backups) to a hidden
+    /// folder and places it with the planned id (if another took it, with the next free one).
+    /// If it is cut or fails halfway, no folder that takes up the id remains. On failure it
+    /// deletes the hidden one, which is only its own.
     async fn import_one(
         &self,
         iw: &Arc<InstWork>,
@@ -232,9 +229,9 @@ impl Core {
         progress: &Arc<Progress>,
         staged: &Path,
     ) -> Result<(String, Done)> {
-        // Los backups van con la instancia y `place_imported` los pasa a `backups/<id>`.
+        // The backups go with the instance and `place_imported` moves them to `backups/<id>`.
         let backups_dst = staged.join(TRASH_BACKUPS);
-        // Los avisos llevan el id previsto: el definitivo se sabe al colocarla.
+        // The warnings carry the planned id: the final one is known when it is placed.
         let id = iw.new_id.as_str();
         let job = iw.clone();
         let (idir, bdst, prog, id_owned) = (
@@ -373,7 +370,7 @@ fn content_type(prefix: &str) -> &str {
     }
 }
 
-/// Quita el `-<epoch>` final del id de Roxy.
+/// Removes the trailing `-<epoch>` from the Roxy id.
 fn strip_epoch(id: &str) -> &str {
     match id.rsplit_once('-') {
         Some((head, tail))
@@ -404,14 +401,14 @@ fn map_instance(raw: &RoxyInstance, original_id: &str, new_id: &str, src_dir: &P
     let mut game = GameVersion {
         mc: raw.mc_version.clone(),
         loader,
-        // Vanilla no tiene versión de loader aunque el archivo traiga una.
+        // Vanilla has no loader version even if the file brings one.
         loader_version: raw
             .loader_version
             .clone()
             .filter(|v| !v.is_empty() && loader != LoaderKind::Vanilla),
     };
-    // Un loader de otra Minecraft (NeoForge 21.1.77 con 1.21.4) se descarta, como en Prism:
-    // la instancia queda con la versión más reciente del loader.
+    // A loader of another Minecraft (NeoForge 21.1.77 with 1.21.4) is discarded, as in Prism:
+    // the instance is left with the most recent version of the loader.
     if crate::loader::check_game(&game).is_err() {
         game.loader_version = None;
     }
@@ -457,7 +454,7 @@ fn display_name(raw: &RoxyInstance, original_id: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Recorrido del disco
+// Disk traversal
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
@@ -465,15 +462,13 @@ enum Kind {
     Dir,
     File,
     Symlink {
-        /// Destino con el que se recrea en la copia: el texto original si es
-        /// relativo, solo sube al principio, no pasa de la raíz y ninguno de
-        /// sus componentes es un enlace; si no, uno relativo recalculado. Un
-        /// enlace que sube por encima de la raíz y vuelve a entrar
-        /// (`../<raíz>/x`), que sube tras pasar por otro enlace (`r/../x`) o
-        /// que pasa por uno que no se recrea (`arriba/x`, con `arriba -> ..`),
-        /// no resolvería igual en la copia. Solo hay enlaces a lo que también
-        /// se copia: uno a algo que el filtro descarta (`logs/`, `backups/`)
-        /// quedaría roto y se omite.
+        /// Target with which it is recreated in the copy: the original text if it is relative,
+        /// only goes up at the start, does not go past the root and none of its components is a
+        /// link; otherwise, a recomputed relative one. A link that goes above the root and comes
+        /// back in (`../<raíz>/x`), that goes up after passing through another link (`r/../x`) or
+        /// that passes through one that is not recreated (`arriba/x`, with `arriba -> ..`), would
+        /// not resolve the same in the copy. There are only links to what is also copied: one to
+        /// something the filter discards (`logs/`, `backups/`) would be broken and is skipped.
         target: PathBuf,
     },
 }
@@ -487,15 +482,15 @@ struct Entry {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Links {
-    /// Ignora los enlaces simbólicos.
+    /// Ignores symbolic links.
     Skip,
-    /// Los conserva si su destino queda dentro de la raíz y también se copia;
-    /// si no, los omite con un aviso.
+    /// Keeps them if their target stays inside the root and is also copied; otherwise, skips
+    /// them with a warning.
     KeepInside,
 }
 
-/// Recorre `root` (sin seguir enlaces) en preorden. `include(rel, es_dir)`
-/// decide qué se descarta.
+/// Walks `root` (without following links) in preorder. `include(rel, es_dir)` decides what
+/// is discarded.
 fn walk_tree(
     root: &Path,
     include: &dyn Fn(&Path, bool) -> bool,
@@ -616,9 +611,9 @@ fn symlink_entry(
     Ok(())
 }
 
-/// Si el recorrido copia `inside` (relativo a la raíz; `canon`, su ruta
-/// absoluta): cada carpeta por la que pasa y él mismo tienen un nombre válido
-/// y pasan el filtro, y es un archivo o una carpeta.
+/// Whether the traversal copies `inside` (relative to the root; `canon`, its absolute
+/// path): each folder it passes through and it itself have a valid name and pass the
+/// filter, and it is a file or a folder.
 fn se_copia(canon: &Path, inside: &Path, include: &dyn Fn(&Path, bool) -> bool) -> bool {
     let Ok(meta) = fs::metadata(canon) else {
         return false;
@@ -649,7 +644,7 @@ fn stats(entries: &[Entry]) -> (u64, u64) {
     })
 }
 
-/// Lo que se descarta al copiar una instancia de Roxy.
+/// What is discarded when copying a Roxy instance.
 fn instance_filter(skip_logs: bool) -> impl Fn(&Path, bool) -> bool {
     move |rel, _is_dir| {
         let name = rel.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -676,7 +671,7 @@ struct InstWork {
     raw: RoxyInstance,
     original_id: String,
     new_id: String,
-    /// Slug del que salió `new_id` (`base` o `base-N`).
+    /// Slug from which `new_id` came (`base` or `base-N`).
     base: String,
     entries: Vec<Entry>,
     backups: Vec<BackupFile>,
@@ -686,7 +681,7 @@ struct InstWork {
 struct BackupFile {
     path: PathBuf,
     name: String,
-    /// Tamaño real del zip.
+    /// Real size of the zip.
     size: u64,
     entry: BackupEntry,
 }
@@ -713,7 +708,7 @@ struct SharedWork {
 struct Work {
     instances: Vec<Arc<InstWork>>,
     shared: SharedWork,
-    /// Archivos que se van a crear (para el progreso).
+    /// Files that are going to be created (for the progress).
     total_units: u64,
 }
 
@@ -762,8 +757,8 @@ fn scan(
     Ok((plan, work))
 }
 
-/// Subdirectorios reales (no enlaces) con nombre válido, ordenados. Si `dir`
-/// no existe, lista vacía.
+/// Real subdirectories (not links) with a valid name, sorted. If `dir` does not exist,
+/// empty list.
 fn list_dirs(dir: &Path, warnings: &mut Warnings) -> Result<Vec<(String, PathBuf)>> {
     let rd = match fs::read_dir(dir) {
         Ok(rd) => rd,
@@ -902,8 +897,8 @@ fn scan_instance(
     Ok(())
 }
 
-/// `backups/backup-*.zip` + `.backups.json`. Los zip sin entrada se
-/// describen a partir del archivo; las entradas sin zip se descartan.
+/// `backups/backup-*.zip` + `.backups.json`. Zips without an entry are described from the
+/// file; entries without a zip are discarded.
 fn scan_backups(dir: &Path, warnings: &mut Warnings) -> Vec<BackupFile> {
     let bdir = dir.join("backups");
     let Ok(rd) = fs::read_dir(&bdir) else {
@@ -976,7 +971,7 @@ fn scan_backups(dir: &Path, warnings: &mut Warnings) -> Vec<BackupFile> {
     out
 }
 
-/// Icono de la instancia, solo si es un archivo normal dentro de ella.
+/// Instance icon, only if it is a regular file inside it.
 fn resolve_icon(dir: &Path, icon: Option<&str>) -> Option<PathBuf> {
     let icon = icon?.trim();
     if icon.is_empty() {
@@ -1046,7 +1041,7 @@ fn scan_shared(game: &Path, paths: &Paths, plan: &mut ImportPlan, work: &mut Wor
         plan.shared.assets_bytes += b;
     }
 
-    // Jars de versión: `versions/<id>/<id>.jar` (Roxy no guarda el JSON).
+    // Version jars: `versions/<id>/<id>.jar` (Roxy does not keep the JSON).
     for (id, dir) in list_dirs(&game.join("versions"), &mut plan.warnings)? {
         let jar = dir.join(format!("{id}.jar"));
         let Ok(meta) = fs::symlink_metadata(&jar) else {
@@ -1067,7 +1062,7 @@ fn scan_shared(game: &Path, paths: &Paths, plan: &mut ImportPlan, work: &mut Wor
         });
     }
 
-    // Java: solo las versiones que no existen en el destino.
+    // Java: only the versions that do not exist at the destination.
     for (name, dir) in list_dirs(&game.join("java"), &mut plan.warnings)? {
         let Ok(major) = name.parse::<u32>() else {
             continue;
@@ -1113,8 +1108,8 @@ enum LinkOutcome {
     Skipped,
 }
 
-/// Enlace duro; si falla (otro disco, permisos), copia. No toca un destino que
-/// ya existe con el mismo tamaño.
+/// Hard link; if it fails (another disk, permissions), copy. It does not touch a
+/// destination that already exists with the same size.
 fn link_or_copy(src: &Path, dst: &Path, size: u64) -> io::Result<LinkOutcome> {
     if let Ok(meta) = fs::metadata(dst) {
         if meta.is_file() && meta.len() == size {
@@ -1147,12 +1142,11 @@ fn make_symlink(_target: &Path, _link: &Path) -> io::Result<()> {
     ))
 }
 
-/// Si el texto de `target` (relativo, desde la carpeta de `rel`) se resuelve
-/// igual en cualquier copia: solo `..` al principio y sin pasar por encima de
-/// la raíz. Los ancestros de `rel` son carpetas reales, así que esos `..` suben
-/// por ellas; un `..` después de un nombre sube desde donde esté ese nombre, y
-/// si es un enlace, desde su destino (`r -> .` o `a/b/q -> ../../c`), que puede
-/// quedar más arriba que el propio enlace y salirse de la raíz.
+/// Whether the text of `target` (relative, from the folder of `rel`) resolves the same in
+/// any copy: only `..` at the start and without going above the root. The ancestors of
+/// `rel` are real folders, so those `..` go up through them; a `..` after a name goes up
+/// from wherever that name is, and if it is a link, from its target (`r -> .` or
+/// `a/b/q -> ../../c`), which may end up higher than the link itself and leave the root.
 fn stays_in_root(rel: &Path, target: &Path) -> bool {
     let mut depth = rel.parent().map_or(0, |p| p.components().count());
     let mut con_nombre = false;
@@ -1171,14 +1165,14 @@ fn stays_in_root(rel: &Path, target: &Path) -> bool {
     true
 }
 
-/// Si el texto de `target`, que ya cumple `stays_in_root`, no pasa por ningún
-/// enlace: con los `..` solo al principio, sube por carpetas reales y luego
-/// baja por nombres, así que si su normalización léxica desde la carpeta de
-/// `rel` (quitando `.` y aplicando `..`) es justo `inside`, la ruta canónica a
-/// la que resuelve, esos nombres no son enlaces. Sin esa condición no basta:
-/// `x/r/../z`, con `x/r -> ../x/sub`, pasa por `r` y su forma léxica también
-/// es `x/z`. Si pasara por un enlace (que quizá el recorrido omita por apuntar
-/// fuera de la raíz), en la copia no existiría y el enlace quedaría roto.
+/// Whether the text of `target`, which already meets `stays_in_root`, does not pass through
+/// any link: with the `..` only at the start, it goes up through real folders and then down
+/// through names, so if its lexical normalization from the folder of `rel` (removing `.`
+/// and applying `..`) is exactly `inside`, the canonical path it resolves to, those names
+/// are not links. That condition alone is not enough: `x/r/../z`, with `x/r -> ../x/sub`,
+/// passes through `r` and its lexical form is also `x/z`. If it passed through a link (which
+/// the traversal may skip because it points outside the root), it would not exist in the
+/// copy and the link would be broken.
 fn sin_enlaces(rel: &Path, target: &Path, inside: &Path) -> bool {
     let mut partes: Vec<&std::ffi::OsStr> = rel
         .parent()
@@ -1204,9 +1198,9 @@ fn sin_enlaces(rel: &Path, target: &Path, inside: &Path) -> bool {
     partes.iter().copied().eq(inside.iter())
 }
 
-/// Destino relativo para que el enlace `rel` resuelva a `inside` (ambos
-/// relativos a la raíz): sube hasta la raíz y baja. Relativo y no absoluto,
-/// para que sobreviva a mover o renombrar la carpeta copiada.
+/// Relative target so that the link `rel` resolves to `inside` (both relative to the
+/// root): goes up to the root and down. Relative and not absolute, so that it survives
+/// moving or renaming the copied folder.
 fn relative_link(rel: &Path, inside: &Path) -> PathBuf {
     let ups = rel.parent().map_or(0, |p| p.components().count());
     let mut target: PathBuf = std::iter::repeat_n("..", ups).collect();
@@ -1217,8 +1211,8 @@ fn relative_link(rel: &Path, inside: &Path) -> PathBuf {
     target
 }
 
-/// Una entrada que ya existe en el destino (vacío al empezar): otra del origen
-/// cayó en el mismo nombre, en un disco que no distingue mayúsculas o acentos.
+/// An entry that already exists at the destination (empty at the start): another one from
+/// the origin fell on the same name, on a disk that does not distinguish case or accents.
 fn choque(src: &Path, path: &Path, e: io::Error) -> Error {
     if e.kind() == io::ErrorKind::AlreadyExists {
         let msg = "two source entries clash at the destination (does the disk ignore letter case?)";
@@ -1228,9 +1222,9 @@ fn choque(src: &Path, path: &Path, e: io::Error) -> Error {
     }
 }
 
-/// Copia las entradas de `src_root` a `dst_root`. Devuelve los archivos creados.
-/// Cada entrada se crea nueva (`create_dir`, `create_new`): si su nombre ya
-/// existe, falla en vez de seguirlo, así nunca escribe a través de un enlace.
+/// Copies the entries from `src_root` to `dst_root`. Returns the files created. Each entry
+/// is created new (`create_dir`, `create_new`): if its name already exists, it fails
+/// instead of following it, so it never writes through a link.
 fn copy_entries(
     src_root: &Path,
     dst_root: &Path,
@@ -1259,8 +1253,8 @@ fn copy_entries(
     Ok(copied)
 }
 
-/// Copia `game/`, el icono y los backups de una instancia (todo menos los
-/// JSON, que escribe quien llama).
+/// Copies `game/`, the icon and the backups of an instance (everything except the JSONs,
+/// which the caller writes).
 fn copy_instance(
     iw: &InstWork,
     id: &str,
@@ -1272,8 +1266,8 @@ fn copy_instance(
     let game_dir = inst_dir.join("game");
     done.copied += copy_entries(&iw.src_dir, &game_dir, &iw.entries, progress)?;
 
-    // Verificación: lo copiado debe coincidir con lo planeado. Las diferencias
-    // se avisan (Roxy puede estar escribiendo), no abortan.
+    // Verification: what was copied must match what was planned. Differences are warned
+    // about (Roxy may be writing), they do not abort.
     let mut ignored = Warnings::default();
     let copied = walk_tree(&game_dir, &|_, _| true, Links::KeepInside, &mut ignored)
         .map_err(|e| Error::io(&game_dir, e))?;
@@ -1308,7 +1302,7 @@ fn copy_instance(
     Ok(done)
 }
 
-/// Enlaza el contenido compartido y copia las versiones de Java que falten.
+/// Links the shared content and copies the Java versions that are missing.
 fn run_shared(shared: &SharedWork, paths: &Paths, progress: &Progress) -> Result<Done> {
     let mut done = Done::default();
     for job in &shared.links {
@@ -1326,7 +1320,7 @@ fn run_shared(shared: &SharedWork, paths: &Paths, progress: &Progress) -> Result
         if dst.exists() {
             continue;
         }
-        // Se copia a un temporal y se renombra: nunca queda una Java a medias.
+        // It is copied to a temporary location and renamed: a half-copied Java never remains.
         let tmp = java_dir.join(format!(".{}.importando", job.major));
         if tmp.exists() {
             fs::remove_dir_all(&tmp).map_err(|e| Error::io(&tmp, e))?;
@@ -1337,10 +1331,10 @@ fn run_shared(shared: &SharedWork, paths: &Paths, progress: &Progress) -> Result
     Ok(done)
 }
 
-/// `fuzz_json_red`: lo que Roxy deja en disco como JSON: `instance.json`,
-/// `.backups.json` y `.modrinth_sources.json`. La instancia que sale de un
-/// `instance.json` se escribe y se lee igual, con un id usable como carpeta; el
-/// `content.json` sale con una entrada por clave y sin romper los `.disabled`.
+/// `fuzz_json_red`: what Roxy leaves on disk as JSON: `instance.json`, `.backups.json` and
+/// `.modrinth_sources.json`. The instance that comes out of an `instance.json` is written
+/// and read back the same, with an id usable as a folder; the `content.json` comes out with
+/// one entry per key and without breaking the `.disabled` ones.
 #[cfg(any(test, fuzzing))]
 pub(crate) fn para_fuzz(bytes: &[u8]) {
     use crate::json_red::{acotado, ida_y_vuelta, leer};
@@ -1398,13 +1392,13 @@ mod tests {
             };
             map_instance(&raw, "x", "x", Path::new("x")).game
         };
-        // Vanilla con una versión de loader sobrante (o vacía): se importa sin ella.
+        // Vanilla with a leftover loader version (or an empty one): it is imported without it.
         for v in [Some("0.16.1"), Some(""), None] {
             let g = juego("vanilla", v, "1.21.1");
             assert_eq!(g.loader_version, None, "{v:?}");
             assert!(crate::loader::check_game(&g).is_ok());
         }
-        // Un loader real conserva su versión.
+        // A real loader keeps its version.
         let g = juego("neoforge", Some("21.1.77"), "1.21.1");
         assert_eq!(g.loader_version.as_deref(), Some("21.1.77"));
         assert!(crate::loader::check_game(&g).is_ok());
@@ -1424,7 +1418,7 @@ mod tests {
         let g = juego("neoforge", "21.1.77", "1.21.4");
         assert_eq!(g.loader_version, None);
         assert!(crate::loader::check_game(&g).is_ok());
-        // 1.20.1 usa las compilaciones 47.x.
+        // 1.20.1 uses the 47.x builds.
         assert_eq!(juego("neoforge", "21.1.77", "1.20.1").loader_version, None);
         assert_eq!(
             juego("neoforge", "47.1.106", "1.20.1")
@@ -1442,8 +1436,8 @@ mod tests {
         proptest! {
             #![proptest_config(config(64))]
 
-            /// Con cualquier mezcla de loader, versión de loader y Minecraft, lo importado
-            /// pasa `check_game`; si ya era coherente, la versión se conserva.
+            /// With any mix of loader, loader version and Minecraft, what is imported passes
+            /// `check_game`; if it was already consistent, the version is kept.
             #[test]
             fn lo_importado_siempre_pasa_check_game(
                 loader in prop::sample::select(vec!["neoforge", "forge", "fabric", "quilt", "vanilla"]),
@@ -1465,7 +1459,7 @@ mod tests {
                 if let Some(v) = &g.loader_version {
                     prop_assert_eq!(v.as_str(), version);
                 }
-                // Si el original ya era coherente, la versión no se pierde.
+                // If the original was already consistent, the version is not lost.
                 let original = GameVersion {
                     mc: mc.into(),
                     loader: LoaderKind::parse(loader).unwrap_or(LoaderKind::Vanilla),
@@ -1527,9 +1521,9 @@ mod tests {
 
 #[cfg(test)]
 mod no_pisa {
-    //! La importación solo escribe (y solo borra) en lo que reservó ella: si
-    //! entre el plan y la copia el usuario crea una instancia con el id previsto
-    //! (o aparecen sus backups), nada de eso se toca, ni al terminar ni al fallar.
+    //! The import only writes (and only deletes) in what it reserved itself: if between the
+    //! plan and the copy the user creates an instance with the planned id (or its backups
+    //! appear), none of that is touched, neither on success nor on failure.
 
     use super::*;
     use crate::Options;
@@ -1541,12 +1535,12 @@ mod no_pisa {
         fs::write(path, contenido).unwrap();
     }
 
-    /// Qué aparece en el destino después del plan.
+    /// What appears at the destination after the plan.
     #[derive(Clone, Copy)]
     enum Ajeno {
-        /// Una instancia con el id previsto.
+        /// An instance with the planned id.
         Instancia,
-        /// Solo `backups/<id>` (restos de una instancia borrada).
+        /// Only `backups/<id>` (leftovers of a deleted instance).
         SoloBackups,
     }
 
@@ -1701,7 +1695,7 @@ mod props {
     proptest! {
         #![proptest_config(config(64))]
 
-        /// El icono solo puede ser un archivo de dentro de la instancia.
+        /// The icon can only be a file from inside the instance.
         #[test]
         fn icono_dentro_de_la_instancia(icon in prop_oneof![
             tricky_path(),
@@ -1724,9 +1718,9 @@ mod props {
     }
 }
 
-/// Los enlaces que se recrean en la copia se resuelven dentro de ella, en el
-/// mismo sitio relativo que en el origen, también tras renombrar la carpeta
-/// copiada; los que no podrían, se omiten.
+/// The links that are recreated in the copy resolve inside it, at the same relative place
+/// as at the origin, also after renaming the copied folder; those that could not, are
+/// skipped.
 #[cfg(all(test, unix))]
 mod enlaces {
     use std::cell::Cell;
@@ -1741,10 +1735,9 @@ mod enlaces {
 
     const RAIZ: &str = "foo";
 
-    /// `<tmp>/instances/foo` con carpetas, un archivo, un enlace interno `s`,
-    /// lo que `instance_filter` descarta (`backups/`, `logs/`) y una carpeta
-    /// hermana `otro` (fuera de la raíz) con un enlace `vuelta` que vuelve a
-    /// entrar.
+    /// `<tmp>/instances/foo` with folders, a file, an internal link `s`, what
+    /// `instance_filter` discards (`backups/`, `logs/`) and a sibling folder `otro` (outside the
+    /// root) with a link `vuelta` that comes back in.
     fn origen(tmp: &Path) -> PathBuf {
         let root = tmp.join("instances").join(RAIZ);
         fs::create_dir_all(root.join("a/b")).unwrap();
@@ -1757,14 +1750,13 @@ mod enlaces {
         fs::create_dir_all(tmp.join("instances/otro")).unwrap();
         fs::write(root.join("a/b/f.txt"), b"x").unwrap();
         symlink("a/b", root.join("s")).unwrap();
-        // Una entrada de la carpeta hermana que vuelve a entrar en la raíz.
+        // An entry of the sibling folder that comes back into the root.
         symlink("../foo/mundos", tmp.join("instances/otro/vuelta")).unwrap();
         root
     }
 
-    /// Recorre `src` (con `instance_filter` si `filtra`), copia a una carpeta
-    /// oculta, la mueve a `dst` como hace la importación y comprueba cada
-    /// enlace recreado. Devuelve cuántos hay.
+    /// Walks `src` (with `instance_filter` if `filtra`), copies to a hidden folder, moves it
+    /// to `dst` as the import does and checks each recreated link. Returns how many there are.
     fn copia_y_comprueba(
         src: &Path,
         dst: &Path,
@@ -1805,7 +1797,7 @@ mod enlaces {
                 ));
             }
         }
-        // Lo que verifica `copy_instance`: la copia tiene lo planeado.
+        // What `copy_instance` verifies: the copy has what was planned.
         let copiado = walk_tree(
             dst,
             &|_, _| true,
@@ -1825,7 +1817,7 @@ mod enlaces {
 
     #[test]
     fn enlace_relativo_que_sale_y_vuelve_a_entrar() {
-        // El caso de la ficha: `saves -> ../foo/mundos` (dentro, en el origen).
+        // The case from the ticket: `saves -> ../foo/mundos` (inside, at the origin).
         let tmp = tempfile::tempdir().unwrap();
         let src = origen(tmp.path());
         symlink("../foo/mundos", src.join("saves")).unwrap();
@@ -1835,13 +1827,13 @@ mod enlaces {
 
     #[test]
     fn sube_tras_un_enlace_interno_a_la_raiz() {
-        // `r -> .` hace que `r/..` sea la carpeta que contiene a la raíz: el
-        // texto parece quedarse dentro, pero resuelve fuera de ella.
+        // `r -> .` makes `r/..` the folder that contains the root: the text seems to stay inside,
+        // but it resolves outside it.
         let tmp = tempfile::tempdir().unwrap();
         let src = origen(tmp.path());
         symlink(".", src.join("r")).unwrap();
         symlink("r/../foo/mundos", src.join("saves")).unwrap();
-        // En la copia existe una carpeta `foo/mundos` hermana de `game/`.
+        // In the copy there is a `foo/mundos` folder, sibling of `game/`.
         let dst = tmp.path().join("shard/instances/foo-2/game");
         fs::create_dir_all(dst.parent().unwrap().join("foo/mundos")).unwrap();
         assert_eq!(copia_y_comprueba(&src, &dst, false), Ok(3));
@@ -1849,8 +1841,8 @@ mod enlaces {
 
     #[test]
     fn sube_tras_un_enlace_interno_a_una_carpeta_mas_alta() {
-        // `a/b/q -> ../../c` resuelve a `c`, dos niveles más arriba que el
-        // enlace; los dos `..` que siguen a `q` suben desde `c`, no desde `a/b`.
+        // `a/b/q -> ../../c` resolves to `c`, two levels higher than the link; the two `..` that
+        // follow `q` go up from `c`, not from `a/b`.
         let tmp = tempfile::tempdir().unwrap();
         let src = origen(tmp.path());
         symlink("../../c", src.join("a/b/q")).unwrap();
@@ -1861,8 +1853,8 @@ mod enlaces {
 
     #[test]
     fn pasa_por_un_enlace_que_sale_y_vuelve_a_entrar() {
-        // `ext` sale de la raíz y se omite; `saves` lo cruza sin ningún `..`
-        // en su texto, pero la copia no tiene `ext` ni `otro`.
+        // `ext` leaves the root and is skipped; `saves` crosses it without any `..` in its text,
+        // but the copy has neither `ext` nor `otro`.
         let tmp = tempfile::tempdir().unwrap();
         let src = origen(tmp.path());
         symlink("../otro", src.join("ext")).unwrap();
@@ -1874,8 +1866,8 @@ mod enlaces {
 
     #[test]
     fn pasa_por_un_enlace_a_la_carpeta_de_la_raiz() {
-        // `arriba -> ..` resuelve fuera de la raíz y se omite; `saves` pasa
-        // por él y vuelve a entrar.
+        // `arriba -> ..` resolves outside the root and is skipped; `saves` passes through it and
+        // comes back in.
         let tmp = tempfile::tempdir().unwrap();
         let src = origen(tmp.path());
         symlink("..", src.join("arriba")).unwrap();
@@ -1895,7 +1887,7 @@ mod enlaces {
         symlink(".", src.join("c/raiz")).unwrap();
         let dst = tmp.path().join("shard/instances/foo-2/game");
         assert_eq!(copia_y_comprueba(&src, &dst, false), Ok(5));
-        // Los relativos que no salen de la raíz conservan su texto.
+        // Relative ones that do not leave the root keep their text.
         assert_eq!(
             fs::read_link(dst.join("saves")).unwrap(),
             Path::new("mundos")
@@ -1913,13 +1905,13 @@ mod enlaces {
         symlink("../otro", src.join("fuera")).unwrap();
         symlink("../../otro", src.join("a/fuera2")).unwrap();
         let dst = tmp.path().join("shard/instances/foo-2/game");
-        assert_eq!(copia_y_comprueba(&src, &dst, false), Ok(1)); // solo `s`
+        assert_eq!(copia_y_comprueba(&src, &dst, false), Ok(1)); // only `s`
         assert!(fs::symlink_metadata(dst.join("fuera")).is_err());
     }
 
     #[test]
     fn sube_tras_una_carpeta_que_no_se_copia() {
-        // `backups/..` es la raíz en el origen, pero `backups/` no se copia.
+        // `backups/..` is the root at the origin, but `backups/` is not copied.
         let tmp = tempfile::tempdir().unwrap();
         let src = origen(tmp.path());
         symlink("backups/../mundos", src.join("saves")).unwrap();
@@ -1956,15 +1948,15 @@ mod enlaces {
             );
         }
         let dst = tmp.path().join("shard/instances/foo-2/game");
-        assert_eq!(copia_y_comprueba(&src, &dst, true), Ok(1)); // solo `s`
-        // Sin filtro (`logs/` se copia) se conservan.
+        assert_eq!(copia_y_comprueba(&src, &dst, true), Ok(1)); // only `s`
+        // Without the filter (`logs/` is copied) they are kept.
         let dst = tmp.path().join("shard/instances/foo-3/game");
         assert_eq!(copia_y_comprueba(&src, &dst, false), Ok(3));
     }
 
     #[test]
     fn java_con_enlaces_sobrevive_al_renombrado() {
-        // Los enlaces se escriben en un temporal que luego se renombra.
+        // The links are written to a temporary location that is then renamed.
         let tmp = tempfile::tempdir().unwrap();
         let paths = Paths::new(tmp.path().join("shard"));
         let jdk = tmp.path().join("roxy/java/17");
@@ -1995,10 +1987,10 @@ mod enlaces {
         }
     }
 
-    /// Enlaces internos que pueden existir en el origen: apuntan a la raíz, a
-    /// carpetas más altas que ellos mismos o a otro enlace, o salen de la raíz.
-    /// Es lo que hace que un `..` posterior suba desde un sitio distinto al
-    /// que dice el texto, o que el texto pase por un enlace que no se recrea.
+    /// Internal links that may exist at the origin: they point to the root, to folders higher
+    /// than themselves or to another link, or leave the root. This is what makes a later `..`
+    /// go up from a place different from what the text says, or the text pass through a link
+    /// that is not recreated.
     const PREVIOS: [(&str, &str); 8] = [
         ("r", "."),
         ("a/b/q", "../../c"),
@@ -2006,26 +1998,24 @@ mod enlaces {
         ("links/h", "../a"),
         ("c/m", "../mundos"),
         ("a/cadena", "b"),
-        // Salen de la raíz: el recorrido los omite, pero los textos que
-        // pasan por ellos (`ext/vuelta`, `arriba/foo/mundos`) siguen
-        // resolviendo en el origen.
+        // They leave the root: the traversal skips them, but the texts that pass through them
+        // (`ext/vuelta`, `arriba/foo/mundos`) still resolve at the origin.
         ("ext", "../otro"),
         ("arriba", ".."),
     ];
 
-    /// Dónde se pone el enlace que se prueba.
+    /// Where the link under test is placed.
     const DONDE: [&str; 5] = ["l", "links/l", "a/b/l", "c/l", "a/l"];
 
     #[derive(Debug, Clone)]
     struct Caso {
         previos: Vec<bool>,
         donde: usize,
-        /// Un destino absoluto (desde la raíz) o relativo (desde la carpeta
-        /// del enlace).
+        /// An absolute target (from the root) or a relative one (from the link's folder).
         absoluto: bool,
-        /// Si se recorre con `instance_filter`, que descarta `backups/` y `logs/`.
+        /// Whether it is traversed with `instance_filter`, which discards `backups/` and `logs/`.
         filtra: bool,
-        /// Cada número elige un paso del recorrido que arma el texto.
+        /// Each number chooses a step of the walk that builds the text.
         pasos: Vec<usize>,
         profundidad_copia: usize,
     }
@@ -2051,11 +2041,10 @@ mod enlaces {
             )
     }
 
-    /// Texto de un destino que resuelve: camina desde `inicio` por el disco
-    /// real, eligiendo en cada paso `..` o una entrada de la carpeta donde
-    /// está (siguiendo los enlaces, como el kernel), sin pasar de `techo`. Así
-    /// salen `..` tras enlaces, subidas por encima de la raíz y vueltas a
-    /// entrar, que un texto al azar casi nunca resuelve.
+    /// Text of a target that resolves: walks from `inicio` over the real disk, choosing at each
+    /// step `..` or an entry of the folder it is in (following links, like the kernel), without
+    /// going past `techo`. This yields `..` after links, climbs above the root and re-entries,
+    /// which a random text almost never resolves.
     fn camina(inicio: &Path, techo: &Path, pasos: &[usize]) -> PathBuf {
         let mut texto = PathBuf::new();
         let mut actual = fs::canonicalize(inicio).unwrap();
@@ -2063,7 +2052,7 @@ mod enlaces {
             if !actual.is_dir() {
                 break;
             }
-            // `..` pesa doble: es lo que más se parece a los casos de interés.
+            // `..` weighs double: it is what most resembles the cases of interest.
             let mut opciones = if actual == techo {
                 Vec::new()
             } else {
@@ -2075,7 +2064,7 @@ mod enlaces {
                 .collect();
             nombres.sort();
             for nombre in nombres {
-                // Los enlaces pesan doble: es por donde se cuelan los `..`.
+                // Links weigh double: that is where the `..` sneak in.
                 let es_enlace = fs::symlink_metadata(actual.join(&nombre))
                     .is_ok_and(|m| m.file_type().is_symlink());
                 if es_enlace {
@@ -2096,19 +2085,19 @@ mod enlaces {
         texto
     }
 
-    /// Qué pasó con el enlace probado.
+    /// What happened to the link under test.
     #[derive(Debug, PartialEq)]
     enum Destino {
-        /// El recorrido lo descartó (roto, fuera de la raíz o a algo que no se
-        /// copia).
+        /// The traversal discarded it (broken, outside the root or to something that is not
+        /// copied).
         Omitido,
-        /// Se recreó con su texto original.
+        /// It was recreated with its original text.
         Conservado,
-        /// Se recreó con otro texto.
+        /// It was recreated with another text.
         Reescrito,
     }
 
-    /// Arma el origen del caso, lo copia y comprueba todos sus enlaces.
+    /// Builds the case's origin, copies it and checks all its links.
     fn ejecuta(caso: &Caso) -> std::result::Result<Destino, String> {
         let tmp = tempfile::tempdir().unwrap();
         let src = origen(tmp.path());
@@ -2129,8 +2118,8 @@ mod enlaces {
             texto = src.join(texto);
         }
         symlink(&texto, src.join(donde)).unwrap();
-        // La copia cuelga de una ruta con otra profundidad y otros nombres;
-        // `foo` existe a su lado para que un enlace que se escapa encuentre algo.
+        // The copy hangs from a path with another depth and other names; `foo` exists next to it
+        // so that a link that escapes finds something.
         let mut dst = tmp.path().join("shard/instances/foo-2");
         for i in 0..caso.profundidad_copia {
             dst = dst.join(format!("n{i}"));
@@ -2148,10 +2137,9 @@ mod enlaces {
     proptest! {
         #![proptest_config(config(1000))]
 
-        /// Cualquier enlace (relativo o absoluto, con `..` tras otros enlaces
-        /// o tras lo que el filtro descarta) que el recorrido acepte queda, en
-        /// la copia ya renombrada, en el mismo sitio relativo que en el origen,
-        /// y la copia tiene lo planeado.
+        /// Any link (relative or absolute, with `..` after other links or after what the filter
+        /// discards) that the traversal accepts ends up, in the already renamed copy, in the same
+        /// relative place as at the origin, and the copy has what was planned.
         #[test]
         fn enlaces_recreados_quedan_dentro(caso in casos()) {
             let res = ejecuta(&caso);
@@ -2159,9 +2147,9 @@ mod enlaces {
         }
     }
 
-    /// La propiedad anterior no pasa en vacío: con su semilla, muchos casos
-    /// recrean el enlace, y de ellos varios conservan el texto y varios lo
-    /// reescriben, también con el filtro de la instancia.
+    /// The previous property does not pass vacuously: with its seed, many cases recreate the
+    /// link, and of those several keep the text and several rewrite it, also with the
+    /// instance's filter.
     #[test]
     fn la_propiedad_ejercita_enlaces_conservados_y_reescritos() {
         let (conservados, reescritos) = (Cell::new(0), Cell::new(0));
@@ -2188,16 +2176,16 @@ mod enlaces {
     }
 }
 
-/// La copia nunca escribe a través de un enlace del destino. En un disco que
-/// no distingue mayúsculas (o acentos), dos entradas del origen pueden caer en
-/// el mismo nombre: si la primera es un enlace, la segunda no debe seguirlo.
+/// The copy never writes through a link at the destination. On a disk that does not
+/// distinguish case (or accents), two entries of the origin can fall on the same name: if
+/// the first is a link, the second must not follow it.
 #[cfg(test)]
 mod choques {
     use super::*;
     use crate::events::EventBus;
 
-    /// Crea el enlace `link -> target`; `Err` si el sistema no deja (Windows
-    /// sin permiso de enlaces).
+    /// Creates the link `link -> target`; `Err` if the system does not allow it (Windows
+    /// without link permission).
     fn enlaza(target: &Path, link: &Path, es_dir: bool) -> io::Result<()> {
         #[cfg(unix)]
         {
@@ -2240,8 +2228,8 @@ mod choques {
         let fuera = tmp.path().join("fuera");
         fs::create_dir(&fuera).unwrap();
         let progress = Progress::new(EventBus::new(), 1);
-        // Como si otra entrada del origen ya hubiera dejado en el destino un
-        // enlace con el mismo nombre (una carpeta y un archivo).
+        // As if another entry of the origin had already left a link with the same name at the
+        // destination (a folder and a file).
         for (nombre, es_dir) in [("x", true), ("g.txt", false)] {
             let game = tmp
                 .path()
@@ -2267,9 +2255,9 @@ mod choques {
         }
     }
 
-    /// El choque real: un origen de Linux con `X -> .` y una carpeta `x/`
-    /// copiado a APFS. Aquí el origen no puede tener los dos nombres, así que
-    /// `X` se añade al plan como lo dejaría el escaneo en Linux.
+    /// The real collision: a Linux origin with `X -> .` and a folder `x/` copied to APFS. Here
+    /// the origin cannot have both names, so `X` is added to the plan as the scan would leave
+    /// it on Linux.
     #[cfg(target_os = "macos")]
     #[test]
     fn choque_por_mayusculas_no_sale_de_game() {
@@ -2304,8 +2292,8 @@ mod choques {
         let game = oculta.join("game");
         let progress = Progress::new(EventBus::new(), 1);
         let r = copy_entries(&src, &game, &entries, &progress);
-        // Nada cae en `game/` a través de `X`, ni queda un `l -> ../m` que
-        // resolvería fuera de `game/`.
+        // Nothing lands in `game/` through `X`, and no `l -> ../m` remains that would resolve
+        // outside `game/`.
         assert_eq!(nombres(&oculta), ["game"]);
         assert!(fs::symlink_metadata(game.join("f.txt")).is_err());
         assert!(fs::symlink_metadata(game.join("l")).is_err());

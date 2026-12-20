@@ -1,6 +1,6 @@
-//! `shard content search|versions|install|list|disable|remove` con el registro de
-//! mods de Horizon, vista desde fuera: el `index.json` y los archivos los sirve
-//! wiremock (ajuste `horizon_mods_index_url`), con datos y `HOME` temporales.
+//! `shard content search|versions|install|list|disable|remove` with the Horizon mod
+//! registry, seen from the outside: `index.json` and the files are served by wiremock
+//! (setting `horizon_mods_index_url`), with temporary data and `HOME`.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -39,7 +39,7 @@ fn shard(dir: &Path, args: &[String]) -> Run {
     }
 }
 
-/// `shard` en un hilo aparte: wiremock sigue contestando en el runtime.
+/// `shard` in a separate thread: wiremock keeps answering in the runtime.
 async fn run(dir: &Path, args: &[&str]) -> Run {
     let dir = dir.to_path_buf();
     let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
@@ -64,7 +64,7 @@ fn hmod(id: &str, version: &str) -> Vec<u8> {
     buf.into_inner()
 }
 
-/// Registro con un mod y un mod nativo; devuelve el servidor y el `.hmod`.
+/// Registry with one mod and one native mod; returns the server and the `.hmod`.
 async fn registro() -> (MockServer, Vec<u8>) {
     let server = MockServer::start().await;
     let data = hmod("lights", "1.0.0");
@@ -100,8 +100,8 @@ async fn registro() -> (MockServer, Vec<u8>) {
     (server, data)
 }
 
-/// Una instancia Horizon (sin build: API de contenido de reserva) y el ajuste
-/// del índice, escritos con el núcleo antes de llamar a la CLI.
+/// A Horizon instance (without a build: fallback content API) and the index setting,
+/// written with the core before calling the CLI.
 async fn preparar(dir: &Path, index_url: String) -> String {
     let core = Core::open(Options {
         data_dir: Some(dir.join("datos")),
@@ -142,14 +142,14 @@ async fn buscar_instalar_y_gestionar_un_mod_del_registro() {
     let game: PathBuf = d.join("datos/instances").join(&id).join("game");
     let id = id.as_str();
 
-    // Con --source horizon y sin instancia; el nativo no se ofrece.
+    // With --source horizon and no instance; the native one is not offered.
     let r = run(d, &["content", "search", "luces", "--source", "horizon"]).await;
     ok(&r);
     assert_eq!(r.json["total"], 1, "{}", r.json);
     assert_eq!(r.json["items"][0]["id"], "lights");
     assert_eq!(r.json["items"][0]["source"], "horizon");
     assert_eq!(r.json["items"][0]["kind"], "mod");
-    // Con una instancia Horizon, el registro es la fuente por defecto.
+    // With a Horizon instance, the registry is the default source.
     let r = run(d, &["content", "search", "luces", "--instance", id]).await;
     ok(&r);
     assert_eq!(r.json["items"][0]["id"], "lights", "{}", r.json);

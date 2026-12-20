@@ -1,11 +1,10 @@
-//! Pestaña Capturas (screenshots_tab.dart): rejilla de miniaturas con la
-//! fecha, abrir la carpeta y el visor a pantalla completa (← →, Escape,
-//! abrir con el visor del sistema y borrar con confirmación).
+//! Screenshots tab (screenshots_tab.dart): thumbnail grid with the date, open the folder
+//! and the full-screen viewer (← →, Escape, open with the system viewer and delete with
+//! confirmation).
 //!
-//! `Screenshots` corre en el hilo de la UI y copia el estado a
-//! `ScreenshotsState`. El núcleo y el disco los toca un
-//! [`ScreenshotActions`] ([`CoreScreenshots`] en la app,
-//! `fixtures::Recorder` en los tests) que responde con [`post`].
+//! `Screenshots` runs on the UI thread and copies the state to `ScreenshotsState`. The core
+//! and the disk are touched by a [`ScreenshotActions`] ([`CoreScreenshots`] in the app,
+//! `fixtures::Recorder` in the tests) that answers with [`post`].
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -28,26 +27,26 @@ use crate::instance::{DetailEvent, InstanceDetail};
 use crate::instances::Phase;
 use crate::{InstanceTab, MainWindow, ScreenshotsState, ShotItem};
 
-/// Ancho de las miniaturas (`cacheWidth: 600`).
+/// Width of the thumbnails (`cacheWidth: 600`).
 pub const THUMB_WIDTH: u32 = 600;
-/// Lo máximo que guardan las miniaturas de una instancia (RGBA): unas 165 de
-/// 16:9 a 600 px. Al pasar del tope, las más viejas (la lista va de nueva a
-/// vieja) se quedan con el paisaje en la rejilla para que quepan las nuevas
-/// (el visor las abre igual, con la imagen completa).
+/// The most that the thumbnails of an instance hold (RGBA): about 165 of 16:9 at 600 px.
+/// Past the limit, the oldest ones (the list goes from new to old) keep the landscape
+/// placeholder in the grid so the new ones fit (the viewer still opens them, with the full
+/// image).
 pub const THUMBS_MAX_BYTES: usize = 128 << 20;
-/// Bytes (RGBA) de una miniatura.
+/// Bytes (RGBA) of a thumbnail.
 fn thumb_cost(img: &Image) -> usize {
     let size = img.size();
     size.width as usize * size.height as usize * 4
 }
-/// Ancho máximo de la imagen del visor (0 = la original).
+/// Maximum width of the viewer image (0 = the original).
 pub const FULL_WIDTH: u32 = 0;
 
-/// Píxeles de una imagen decodificada (cruza de tokio al hilo de la UI).
+/// Pixels of a decoded image (crosses from tokio to the UI thread).
 pub type Pixels = SharedPixelBuffer<Rgba8Pixel>;
 
-/// `formatDateTime` (`DateFormat.yMMMd().add_Hm()`) de segundos Unix ya en
-/// hora local: «11 oct 2026 13:30», «6 oct 2026 0:30» / «Oct 11, 2026 13:30».
+/// `formatDateTime` (`DateFormat.yMMMd().add_Hm()`) of Unix seconds already in local time:
+/// «11 oct 2026 13:30», «6 oct 2026 0:30» / «Oct 11, 2026 13:30».
 pub fn format_datetime(lang: &str, local_secs: i64) -> String {
     let (y, m, d) = i18n::civil_from_days(local_secs.div_euclid(86_400));
     let s = local_secs.rem_euclid(86_400);
@@ -62,22 +61,22 @@ pub fn format_datetime(lang: &str, local_secs: i64) -> String {
     }
 }
 
-/// Índice que queda a la vista tras borrar la captura `index` de una lista
-/// que ahora tiene `left` (`None` = ya no queda ninguna: se cierra).
+/// Index left in view after deleting the screenshot `index` from a list that now has
+/// `left` (`None` = none left: it closes).
 pub fn after_delete(index: usize, left: usize) -> Option<usize> {
     (left > 0).then(|| index.min(left - 1))
 }
 
-/// Lo que el controlador pide fuera de la UI.
+/// What the controller requests outside the UI.
 pub trait ScreenshotActions {
     /// → [`Screenshots::listed`].
     fn list(&self, instance: &str);
-    /// Decodifica y reduce a `max_width` (0 = sin reducir) →
+    /// Decodes and shrinks to `max_width` (0 = no shrinking) →
     /// [`Screenshots::image_loaded`].
     fn load_image(&self, path: &Path, max_width: u32);
     /// → [`Screenshots::deleted`].
     fn delete(&self, instance: &str, file: &str);
-    /// Abre una carpeta o una imagen con el programa del sistema.
+    /// Opens a folder or an image with the system program.
     fn open_path(&self, path: &Path);
 }
 
@@ -85,7 +84,7 @@ thread_local! {
     static SHOTS: RefCell<Option<Rc<Screenshots>>> = const { RefCell::new(None) };
 }
 
-/// Ejecuta `f` en el hilo de la UI con el controlador de Capturas.
+/// Runs `f` on the UI thread with the Screenshots controller.
 pub fn post(f: impl FnOnce(&Screenshots) + Send + 'static) {
     crate::slot::post_to(&SHOTS, move |x| f(x));
 }
@@ -94,24 +93,23 @@ pub struct Screenshots {
     ui: slint::Weak<MainWindow>,
     detail: Rc<InstanceDetail>,
     actions: Box<dyn ScreenshotActions>,
-    /// Desfase de la hora local en segundos para un instante Unix (fijo en
-    /// las escenas).
+    /// Local time offset in seconds for a Unix instant (fixed in the scenes).
     utc_offset: Box<dyn Fn(i64) -> i64>,
     instance: RefCell<Option<String>>,
     list: RefCell<Vec<ScreenshotInfo>>,
     items: Rc<VecModel<ShotItem>>,
-    /// Miniaturas ya decodificadas, con tope de [`THUMBS_MAX_BYTES`] en total
-    /// (la lista las tiene vivas, así que el tope se aplica al aceptarlas:
-    /// para que quepa una se sueltan las de capturas más viejas, y si ni así
-    /// cabe no se guarda; ninguna suelta se vuelve a pedir).
+    /// Already decoded thumbnails, capped at [`THUMBS_MAX_BYTES`] in total (the list keeps them
+    /// alive, so the cap is applied when accepting them: to fit one, those of older screenshots
+    /// are released, and if it still does not fit it is not kept; no released one is requested
+    /// again).
     thumbs: RefCell<HashMap<PathBuf, Image>>,
     thumbs_bytes: Cell<usize>,
-    /// Miniaturas que no cupieron o se soltaron: se quedan con el paisaje.
+    /// Thumbnails that did not fit or were released: they keep the landscape placeholder.
     no_caben: RefCell<HashSet<PathBuf>>,
     pending: RefCell<HashSet<(PathBuf, u32)>>,
-    /// Tamaño de una celda (paisajes de reserva).
+    /// Size of a cell (placeholder landscapes).
     cell: Cell<(f32, f32)>,
-    /// Captura del visor y su imagen completa, si ya llegó.
+    /// Viewer screenshot and its full image, if it has arrived.
     viewing: RefCell<Option<PathBuf>>,
     running: Cell<bool>,
 }
@@ -165,7 +163,7 @@ impl Screenshots {
                 s.on_detail(e);
             }
         });
-        // Al cerrarse el juego puede haber capturas nuevas.
+        // When the game closes there may be new screenshots.
         let weak = Rc::downgrade(&me);
         detail.controller().on_refresh(move |m| {
             if let Some(s) = weak.upgrade() {
@@ -264,12 +262,12 @@ impl Screenshots {
             }
             Err(f) => self.detail.controller().toast(&f.message, true),
         }
-        // Sin capturas (o sin nada nuevo que pedir) no llegará ninguna miniatura.
+        // Without screenshots (or with nothing new to request) no thumbnail will arrive.
         self.stamp_loaded();
     }
 
-    /// Suelta las miniaturas de las capturas que ya no están en `list`
-    /// (borradas desde fuera del launcher): sus bytes dejan de contar.
+    /// Releases the thumbnails of screenshots that are no longer in `list` (deleted from
+    /// outside the launcher): their bytes stop counting.
     fn forget_gone(&self, list: &[ScreenshotInfo]) {
         let alive: HashSet<&Path> = list.iter().map(|s| s.path.as_path()).collect();
         let mut bytes = self.thumbs_bytes.get();
@@ -286,10 +284,10 @@ impl Screenshots {
             .retain(|p| alive.contains(p.as_path()));
     }
 
-    /// Suelta miniaturas de capturas más viejas que la de la fila `i` hasta
-    /// liberar `excess` bytes, empezando por la más vieja (sus filas vuelven al
-    /// paisaje). `None` si ni soltándolas todas cabe (no suelta ninguna);
-    /// `Some(true)` si soltó alguna.
+    /// Releases thumbnails of screenshots older than the one in row `i` until `excess` bytes
+    /// are freed, starting with the oldest (their rows go back to the landscape placeholder).
+    /// `None` if even releasing all of them is not enough (it releases none); `Some(true)` if it
+    /// released any.
     fn make_room(&self, i: usize, excess: usize) -> Option<bool> {
         let mut older: Vec<(usize, PathBuf, usize)> = {
             let thumbs = self.thumbs.borrow();
@@ -322,7 +320,7 @@ impl Screenshots {
         Some(freed > 0)
     }
 
-    /// Copia la lista a la UI y pide las miniaturas que falten.
+    /// Copies the list to the UI and requests the missing thumbnails.
     fn refresh(&self) {
         let lang = self.lang();
         let (w, h) = self.cell.get();
@@ -371,14 +369,14 @@ impl Screenshots {
         }
     }
 
-    /// Resultado de [`ScreenshotActions::load_image`] (`None` = no se pudo:
-    /// se queda el paisaje).
+    /// Result of [`ScreenshotActions::load_image`] (`None` = it could not be done: the
+    /// landscape placeholder stays).
     pub fn image_loaded(&self, path: &Path, max_width: u32, pixels: Option<Pixels>) {
         self.pending
             .borrow_mut()
             .remove(&(path.to_owned(), max_width));
         let Some(px) = pixels else {
-            // Una miniatura que falla también deja de estar pendiente.
+            // A thumbnail that fails also stops being pending.
             if max_width == THUMB_WIDTH {
                 self.stamp_loaded();
             }
@@ -407,7 +405,7 @@ impl Screenshots {
             self.thumbs
                 .borrow_mut()
                 .insert(path.to_owned(), img.clone());
-            // Solo cambia la imagen de su fila (no hace falta rehacer toda la lista).
+            // Only the image of its row changes (the whole list does not need to be rebuilt).
             match self.items.row_data(i) {
                 Some(mut row) if !evicted && self.items.row_count() == self.list.borrow().len() => {
                     row.image = img;
@@ -423,15 +421,15 @@ impl Screenshots {
         }
     }
 
-    /// Sello `loaded`: no queda ninguna miniatura por responder (la última ya
-    /// está en pantalla, falló, o no había ninguna que pedir).
+    /// `loaded` stamp: no thumbnail is left to answer (the last one is already on screen,
+    /// failed, or there was none to request).
     fn stamp_loaded(&self) {
         if crate::timing::enabled() && self.pending.borrow().is_empty() {
             crate::stamp!("loaded", "tab=capturas n={}", self.thumbs.borrow().len());
         }
     }
 
-    /// Abre el visor en la captura `i` (o pasa a ella).
+    /// Opens the viewer on screenshot `i` (or moves to it).
     pub fn view(&self, i: i32) {
         let Some(ui) = self.ui.upgrade() else { return };
         let Some(path) = usize::try_from(i)
@@ -450,8 +448,8 @@ impl Screenshots {
         }
     }
 
-    /// Tras cambiar la lista, el visor sigue en la captura que se ve (`viewing`):
-    /// su índice pasa a la nueva posición, o el visor se cierra si ya no está.
+    /// After the list changes, the viewer stays on the screenshot being seen (`viewing`): its
+    /// index moves to the new position, or the viewer closes if it is no longer there.
     fn follow_viewing(&self, st: &ScreenshotsState<'_>) {
         let Some(path) = self.viewing.borrow().clone() else {
             return;
@@ -467,7 +465,7 @@ impl Screenshots {
         }
     }
 
-    /// Borra la captura que se ve (`viewing`), no la que ocupe el índice del visor.
+    /// Deletes the screenshot being seen (`viewing`), not the one at the viewer index.
     fn delete(&self) {
         let Some(id) = self.instance.borrow().clone() else {
             return;
@@ -486,8 +484,8 @@ impl Screenshots {
         }
     }
 
-    /// Resultado de [`ScreenshotActions::delete`]: fuera de la lista y el
-    /// visor pasa a la siguiente (o se cierra si no quedan).
+    /// Result of [`ScreenshotActions::delete`]: out of the list and the viewer moves to the
+    /// next one (or closes if none are left).
     pub fn deleted(&self, instance: &str, file: &str, result: Result<(), Failure>) {
         if self.instance.borrow().as_deref() != Some(instance) {
             return;
@@ -521,25 +519,23 @@ impl Screenshots {
     }
 }
 
-/// [`ScreenshotActions`] contra el núcleo.
+/// [`ScreenshotActions`] against the core.
 pub struct CoreScreenshots(pub Backend);
 
-/// Lo máximo que se decodifica de una captura (RGBA): el mismo tope de 512 MiB
-/// que ya traía `image`, así que lo que salía antes sigue saliendo. Es una
-/// captura local y solo hay una viva en el visor; lo que se guarda por
-/// captura (la miniatura) tiene el suyo, [`MAX_DECODED`](crate::media::MAX_DECODED).
+/// The most that is decoded from a screenshot (RGBA): the same 512 MiB cap that `image`
+/// already had, so what was accepted before is still accepted. It is a local screenshot
+/// and only one is alive in the viewer; what is kept per screenshot (the thumbnail) has its
+/// own, [`MAX_DECODED`](crate::media::MAX_DECODED).
 pub const MAX_CAPTURA: u64 = 512 << 20;
 
-/// Decodifica `path` y lo reduce a `max_width` de ancho (0 = sin reducir).
-/// `None` si no es una imagen o decodificada pasaría de [`MAX_CAPTURA`]. Una
-/// miniatura (`max_width` > 0) no pasa de
-/// [`MAX_DECODED`](crate::media::MAX_DECODED): una imagen muy alta se recorta
-/// por abajo.
+/// Decodes `path` and shrinks it to `max_width` wide (0 = no shrinking). `None` if it is
+/// not an image or if, decoded, it would exceed [`MAX_CAPTURA`]. A thumbnail
+/// (`max_width` > 0) does not exceed [`MAX_DECODED`](crate::media::MAX_DECODED): a very tall
+/// image is cropped at the bottom.
 ///
-/// Si cambia lo que sale de aquí (el filtro de reducción, el color, el
-/// tamaño), hay que cambiar también [`THUMB_MAGIC`]: la caché de miniaturas
-/// no guarda la versión del algoritmo, y sin eso se seguirían sirviendo las
-/// viejas de capturas que no han cambiado.
+/// If what comes out of here changes (the shrink filter, the color, the size), also change
+/// [`THUMB_MAGIC`]: the thumbnail cache does not store the algorithm version, and without
+/// that the old ones would keep being served for screenshots that have not changed.
 pub fn decode(path: &Path, max_width: u32) -> Option<Pixels> {
     use image::ImageDecoder as _;
     let mut dec = image::ImageReader::open(path)
@@ -552,8 +548,7 @@ pub fn decode(path: &Path, max_width: u32) -> Option<Pixels> {
     if u64::from(w) * u64::from(h) * 4 > MAX_CAPTURA {
         return None;
     }
-    // Los límites por defecto de `image` (512 MiB de reserva), como cuando se
-    // llamaba a `decode()`.
+    // The default limits of `image` (512 MiB reserve), as when `decode()` was called.
     dec.set_limits(image::Limits::default()).ok()?;
     let img = image::DynamicImage::from_decoder(dec).ok()?;
     let mut img = if max_width > 0 && img.width() > max_width {
@@ -577,26 +572,26 @@ pub fn decode(path: &Path, max_width: u32) -> Option<Pixels> {
     ))
 }
 
-/// Caché de miniaturas en disco de una instancia: una por captura, con el
-/// nombre `<hash del archivo>-<mtime en ns>-<bytes>`. Si la captura cambia de
-/// fecha o de tamaño, la miniatura vieja ya no vale. Todo fallo de E/S solo
-/// quita la caché: la miniatura se decodifica de nuevo.
+/// Disk thumbnail cache of an instance: one per screenshot, named
+/// `<hash del archivo>-<mtime en ns>-<bytes>`. If the screenshot changes date or size, the
+/// old thumbnail is no longer valid. Any I/O failure only drops the cache: the thumbnail is
+/// decoded again.
 pub struct ThumbCache {
     dir: PathBuf,
 }
 
-/// Cabecera de una miniatura guardada: marca, ancho, alto y bytes del PNG que
-/// la sigue (comprimida pesa una fracción de los píxeles en bruto).
+/// Header of a saved thumbnail: mark, width, height and bytes of the PNG that follows it
+/// (compressed it weighs a fraction of the raw pixels).
 ///
-/// La marca es también la versión de [`decode`]: súbela (`SHT3`…) cada vez que
-/// cambie su reducción. Las guardadas con otra marca no se aceptan y se
-/// rehacen; el nombre de la entrada solo lleva el estado de la captura.
+/// The mark is also the version of [`decode`]: bump it (`SHT3`...) every time its shrinking
+/// changes. Thumbnails saved with another mark are not accepted and are redone; the entry
+/// name carries only the state of the screenshot.
 const THUMB_MAGIC: &[u8; 4] = b"SHT3";
 const THUMB_HEADER: usize = 16;
-/// Tope de píxeles que se acepta al leer una miniatura guardada.
+/// Pixel cap that is accepted when reading a saved thumbnail.
 const THUMB_MAX_BYTES: u64 = 64 * 1024 * 1024;
-/// Desde cuándo un `.tmp-` sin renombrar se da por una escritura cortada
-/// (la app se cerró o la mataron al guardar) y [`ThumbCache::keep_only`] lo borra.
+/// After how long an unrenamed `.tmp-` is taken as a cut-off write (the app closed or was
+/// killed while saving) and [`ThumbCache::keep_only`] deletes it.
 const TMP_VIEJO: Duration = Duration::from_secs(10 * 60);
 
 fn prefix(file: &str) -> String {
@@ -608,29 +603,28 @@ impl ThumbCache {
         Self { dir }
     }
 
-    /// Carpeta de las miniaturas de la instancia `id` (`<datos>/cache/thumbs/<id>`);
-    /// `None` si `id` no es un nombre de una sola pieza (`..`, `a/b`, vacío…),
-    /// para que nunca apunte fuera de `thumbs`.
+    /// Folder of the thumbnails of instance `id` (`<datos>/cache/thumbs/<id>`); `None` if `id`
+    /// is not a single-piece name (`..`, `a/b`, empty...), so it never points outside `thumbs`.
     pub fn instance_dir(paths: &lcore::paths::Paths, id: &str) -> Option<PathBuf> {
         let id = lcore::paths::single_segment(id).ok()?;
         Some(paths.root().join("cache").join("thumbs").join(id))
     }
 
-    /// La caché de la instancia a la que pertenece la captura `path`
-    /// (`<instancias>/<id>/game/screenshots/<archivo>`); `None` si no cuelga
-    /// de la carpeta de instancias.
+    /// The cache of the instance that screenshot `path` belongs to
+    /// (`<instancias>/<id>/game/screenshots/<archivo>`); `None` if it is not under the
+    /// instances folder.
     pub fn for_screenshot(paths: &lcore::paths::Paths, path: &Path) -> Option<Self> {
         let rel = path.strip_prefix(paths.instances_dir()).ok()?;
         let id = rel.components().next()?.as_os_str().to_str()?;
         Self::for_instance(paths, id)
     }
 
-    /// La caché de la instancia `id`; `None` si el id no es válido.
+    /// The cache of instance `id`; `None` if the id is not valid.
     pub fn for_instance(paths: &lcore::paths::Paths, id: &str) -> Option<Self> {
         Some(Self::new(Self::instance_dir(paths, id)?))
     }
 
-    /// Nombre de la entrada de `path` con su estado actual en disco.
+    /// Name of the entry for `path` with its current state on disk.
     fn entry(&self, path: &Path, max_width: u32) -> Option<PathBuf> {
         let file = path.file_name()?.to_str()?;
         let meta = fs::metadata(path).ok()?;
@@ -686,7 +680,7 @@ impl ThumbCache {
         let mut enc = png::Encoder::new(&mut out, px.width(), px.height());
         enc.set_color(png::ColorType::Rgba);
         enc.set_depth(png::BitDepth::Eight);
-        // Rápida: se guarda en la primera carga y pesa casi lo mismo que la mejor.
+        // Fast: it is saved on the first load and weighs almost the same as the best one.
         enc.set_compression(png::Compression::Fast);
         enc.write_header()?.write_image_data(px.as_bytes())?;
         let len = u32::try_from(out.len() - THUMB_HEADER)
@@ -695,15 +689,14 @@ impl ThumbCache {
         Ok(out)
     }
 
-    /// Guarda la miniatura `px` de la captura `path` como `entry`, salvo que
-    /// la captura ya no esté o haya cambiado desde que se decodificó: así una
-    /// escritura diferida no vuelve a crear lo que `forget` o `forget_instance`
-    /// acaban de borrar. Cada comprobación y la escritura que le sigue van
-    /// bajo [`BORRADO`], que también toman los borrados, y no se pueden cruzar.
+    /// Saves thumbnail `px` of screenshot `path` as `entry`, unless the screenshot is gone or
+    /// has changed since it was decoded: this way a deferred write does not recreate what
+    /// `forget` or `forget_instance` just deleted. Each check and the write that follows it run
+    /// under [`BORRADO`], which deletes also take, and they cannot interleave.
     ///
-    /// Antes de codificar el PNG (lo que cuesta CPU) se comprueba que hay algo
-    /// que guardar y dónde: que la captura sigue igual y que se puede crear
-    /// un archivo en la carpeta. Si no, no se codifica nada.
+    /// Before encoding the PNG (which costs CPU) it checks that there is something to save
+    /// and somewhere to put it: that the screenshot is unchanged and that a file can be
+    /// created in the folder. If not, nothing is encoded.
     fn write(&self, path: &Path, max_width: u32, entry: &Path, px: &Pixels) -> std::io::Result<()> {
         static N: AtomicU64 = AtomicU64::new(0);
         let tmp = self.dir.join(format!(
@@ -727,7 +720,7 @@ impl ThumbCache {
                 if !vigente() {
                     return Ok(false);
                 }
-                // Se escribe aparte y se renombra: nadie lee una miniatura a medias.
+                // It is written separately and renamed: nobody reads a half-written thumbnail.
                 fs::write(&tmp, data)
                     .and_then(|()| fs::rename(&tmp, entry))
                     .map(|()| true)
@@ -738,7 +731,7 @@ impl ThumbCache {
         r.map(drop)
     }
 
-    /// Borra las miniaturas de la captura `file` (todas sus versiones).
+    /// Deletes the thumbnails of screenshot `file` (all its versions).
     pub fn forget(&self, file: &str) {
         let _borrado = BORRADO.lock().unwrap_or_else(|e| e.into_inner());
         let pre = prefix(file);
@@ -752,23 +745,22 @@ impl ThumbCache {
         }
     }
 
-    /// Deja solo las miniaturas de las capturas `files`, y de cada una la
-    /// última escrita (las demás son de un estado anterior de la captura y ya
-    /// no se usan). Se hace al listar, una vez por carpeta, y no al guardar
-    /// cada miniatura: recorrer la carpeta entera por cada una cuesta tanto
-    /// más cuantas más capturas hay.
+    /// Keeps only the thumbnails of the screenshots `files`, and of each one the last written
+    /// (the others are from an earlier state of the screenshot and are no longer used). It is
+    /// done when listing, once per folder, and not when saving each thumbnail: walking the
+    /// whole folder for each one costs more the more screenshots there are.
     pub fn keep_only(&self, files: &[&str]) {
         let keep: HashSet<String> = files.iter().map(|f| prefix(f)).collect();
         let Ok(rd) = fs::read_dir(&self.dir) else {
             return;
         };
-        // (captura, ancho) -> la más nueva: (fecha de escritura, nombre, ruta).
+        // (screenshot, width) -> the newest: (write date, name, path).
         let mut ultima: HashMap<(String, String), (SystemTime, String, PathBuf)> = HashMap::new();
         for e in rd.flatten() {
             let name = e.file_name();
             let Some(name) = name.to_str() else { continue };
-            // Los `.tmp` de una escritura en curso (dura milisegundos) se
-            // respetan; los que dejó una cortada, no.
+            // The `.tmp` files of a write in progress (it lasts milliseconds) are respected; those
+            // left by a cut-off one are not.
             if name.starts_with(".tmp-") {
                 let vieja = e
                     .metadata()
@@ -806,7 +798,7 @@ impl ThumbCache {
         }
     }
 
-    /// Borra la carpeta de la instancia `id` (se borró o se fue a la papelera).
+    /// Deletes the folder of instance `id` (it was deleted or sent to the trash).
     pub fn forget_instance(paths: &lcore::paths::Paths, id: &str) {
         if let Some(dir) = Self::instance_dir(paths, id) {
             let _borrado = BORRADO.lock().unwrap_or_else(|e| e.into_inner());
@@ -814,11 +806,11 @@ impl ThumbCache {
         }
     }
 
-    /// Borra las carpetas de miniaturas de instancias que ya no existen: las
-    /// que no están en `ids` (las instancias listadas). Una instancia borrada
-    /// desde la CLI no pasa por `forget_instance`. Las de la papelera tampoco
-    /// se guardan: al mandarlas allí ya se borraron y, si se restauran, se
-    /// rehacen. Solo mira carpetas; no toca nada si no puede leer `thumbs`.
+    /// Deletes the thumbnail folders of instances that no longer exist: those not in `ids`
+    /// (the listed instances). An instance deleted from the CLI does not go through
+    /// `forget_instance`. Those in the trash are not kept either: when sent there they were
+    /// already deleted and, if restored, they are rebuilt. It only looks at folders; it touches
+    /// nothing if it cannot read `thumbs`.
     pub fn forget_orphans(paths: &lcore::paths::Paths, ids: &[String]) {
         let Ok(rd) = fs::read_dir(paths.root().join("cache").join("thumbs")) else { return };
         for e in rd.flatten() {
@@ -832,8 +824,8 @@ impl ThumbCache {
     }
 }
 
-/// Lo que falta por guardar de una miniatura recién decodificada: la captura,
-/// su entrada en la caché (calculada al decodificar) y los píxeles.
+/// What is left to save of a freshly decoded thumbnail: the screenshot, its cache entry
+/// (computed when decoding) and the pixels.
 struct PorGuardar {
     path: PathBuf,
     max_width: u32,
@@ -847,17 +839,17 @@ impl PorGuardar {
     }
 }
 
-/// Serializa guardar una miniatura con borrar (una captura o una instancia):
-/// sin él, un borrado podía caer entre la comprobación de que la captura sigue
-/// ahí y la escritura, y la entrada reaparecía.
+/// Serializes saving a thumbnail with deleting (a screenshot or an instance): without it,
+/// a delete could land between the check that the screenshot is still there and the write,
+/// and the entry would reappear.
 static BORRADO: Mutex<()> = Mutex::new(());
 
-/// Miniatura de `path` a `max_width`: de la caché si sigue valiendo y, si no,
-/// decodificada. En ese caso devuelve también lo que hay que guardar para la
-/// próxima vez (no se guarda aquí, para poder soltar antes el turno).
+/// Thumbnail of `path` at `max_width`: from the cache if it is still valid and, if not,
+/// decoded. In that case it also returns what must be saved for next time (it is not saved
+/// here, so the turn can be released sooner).
 fn cargar(cache: &ThumbCache, path: &Path, max_width: u32) -> (Option<Pixels>, Option<PorGuardar>) {
-    // El estado se mira antes de leer: si la captura cambia mientras tanto,
-    // la entrada que se guarda ya no coincide con su nuevo estado.
+    // The state is read before reading: if the screenshot changes in the meantime, the entry
+    // that gets saved no longer matches its new state.
     let entry = cache.entry(path, max_width);
     if let Some(px) = entry.as_deref().and_then(ThumbCache::read) {
         return (Some(px), None);
@@ -865,7 +857,7 @@ fn cargar(cache: &ThumbCache, path: &Path, max_width: u32) -> (Option<Pixels>, O
     let Some(px) = decode(path, max_width) else {
         return (None, None);
     };
-    // `clone` comparte los píxeles, no los copia.
+    // `clone` shares the pixels, it does not copy them.
     let guardar = entry.map(|entry| PorGuardar {
         path: path.to_owned(),
         max_width,
@@ -875,9 +867,9 @@ fn cargar(cache: &ThumbCache, path: &Path, max_width: u32) -> (Option<Pixels>, O
     (Some(px), guardar)
 }
 
-/// Miniatura de `path` a `max_width`: de la caché si sigue valiendo y, si no,
-/// decodificada (y guardada para la próxima vez). Las versiones viejas de la
-/// misma captura las quita [`ThumbCache::keep_only`] al listar.
+/// Thumbnail of `path` at `max_width`: from the cache if it is still valid and, if not,
+/// decoded (and saved for next time). Old versions of the same screenshot are removed by
+/// [`ThumbCache::keep_only`] when listing.
 pub fn thumbnail(cache: Option<&ThumbCache>, path: &Path, max_width: u32) -> Option<Pixels> {
     let Some(cache) = cache else {
         return decode(path, max_width);
@@ -889,11 +881,10 @@ pub fn thumbnail(cache: Option<&ThumbCache>, path: &Path, max_width: u32) -> Opt
     px
 }
 
-/// Cuántas miniaturas se decodifican a la vez: una por núcleo. Sin tope, una
-/// instancia con cien capturas lanzaba cien decodificaciones (8 MB cada una)
-/// que se repartían la CPU y llegaban todas al final. Con 2 o 3 turnos por
-/// núcleo la apertura completa tarda menos, pero las primeras llegan más
-/// tarde y la memoria sube (medido en el PR #220).
+/// How many thumbnails are decoded at once: one per core. Without a cap, an instance with a
+/// hundred screenshots launched a hundred decodes (8 MB each) that shared the CPU and all
+/// arrived at the end. With 2 or 3 turns per core the full open takes less time, but the
+/// first ones arrive later and memory goes up (measured in PR #220).
 fn thumb_gate() -> &'static Arc<tokio::sync::Semaphore> {
     static GATE: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
     GATE.get_or_init(|| {
@@ -903,19 +894,19 @@ fn thumb_gate() -> &'static Arc<tokio::sync::Semaphore> {
     })
 }
 
-/// Miniaturas pedidas a [`spawn_load`] cuyo resultado aún no se ha dado.
+/// Thumbnails requested from [`spawn_load`] whose result has not been given yet.
 static EN_CURSO: AtomicUsize = AtomicUsize::new(0);
 
-/// Miniaturas ya decodificadas a la espera de guardarse (la caché, lo que falta).
+/// Already decoded thumbnails waiting to be saved (the cache, what is left).
 static POR_GUARDAR: Mutex<Vec<(Arc<ThumbCache>, PorGuardar)>> = Mutex::new(Vec::new());
 
-/// Tope de miniaturas a la espera de guardarse (unos 0,8 MB cada una): si se
-/// llega, se guardan ya, aunque aún queden por cargar.
+/// Cap of thumbnails waiting to be saved (about 0.8 MB each): if reached, they are saved
+/// now, even if some are still left to load.
 const TOPE_POR_GUARDAR: usize = 64;
 
-/// Una miniatura pedida y aún sin resolver. Al soltarse, si era la última en
-/// curso, guarda las que esperaban: la escritura (codificar el PNG) es CPU
-/// que no tiene prisa, y hecha entre medias retrasa a las que se están viendo.
+/// A thumbnail that was requested and is not yet resolved. When dropped, if it was the last
+/// one in progress, it saves the ones that were waiting: the write (encoding the PNG) is CPU
+/// work that is not urgent, and done in between it delays the ones being viewed.
 struct EnCurso;
 
 impl EnCurso {
@@ -940,15 +931,14 @@ fn guardar_las_pendientes() {
     }
 }
 
-/// Carga `path` en tokio y llama a `done` con el resultado desde un hilo de
-/// fondo. Las miniaturas entran por turno (en el orden en que se piden, o
-/// sea, el de la lista); la imagen del visor no espera a ninguna.
+/// Loads `path` in tokio and calls `done` with the result from a background thread.
+/// Thumbnails enter by turn (in the order they are requested, that is, the list order); the
+/// viewer image waits for none.
 ///
-/// El turno es solo de lo que hace falta para tener la miniatura (leerla o
-/// decodificarla): `done` se llama en cuanto está y se suelta el turno. Las
-/// recién decodificadas se guardan en la caché después, cuando no queda
-/// ninguna otra por cargar. Por eso cuando `done` se llama la miniatura puede
-/// no estar aún en disco.
+/// The turn covers only what is needed to have the thumbnail (reading or decoding it):
+/// `done` is called as soon as it is ready and the turn is released. Freshly decoded ones
+/// are saved to the cache afterwards, when no other is left to load. That is why when
+/// `done` is called the thumbnail may not be on disk yet.
 pub fn spawn_load(
     rt: &tokio::runtime::Handle,
     cache: Option<Arc<ThumbCache>>,
@@ -994,7 +984,7 @@ impl ScreenshotActions for CoreScreenshots {
             if let Ok(list) = &r
                 && let Some(cache) = ThumbCache::for_instance(core.paths(), &id)
             {
-                // Las miniaturas de capturas que ya no están (borradas fuera de Shard).
+                // Thumbnails of screenshots that are no longer there (deleted outside Shard).
                 let files: Vec<String> = list.iter().map(|s| s.file.clone()).collect();
                 tokio::task::spawn_blocking(move || {
                     cache.keep_only(&files.iter().map(String::as_str).collect::<Vec<_>>())
@@ -1020,7 +1010,7 @@ impl ScreenshotActions for CoreScreenshots {
             if r.is_ok()
                 && let Some(cache) = ThumbCache::for_instance(core.paths(), &id)
             {
-                // E/S de disco: fuera de los hilos de tokio.
+                // Disk I/O: off the tokio threads.
                 let file = file.clone();
                 tokio::task::spawn_blocking(move || cache.forget(&file));
             }
@@ -1054,7 +1044,7 @@ mod tests {
 
     #[test]
     fn fechas_como_intl() {
-        // 2026-10-11 13:30 y 2026-10-06 0:30 (UTC, ya «locales»).
+        // 2026-10-11 13:30 and 2026-10-06 0:30 (UTC, already "local").
         let t = 1_791_725_400;
         assert_eq!(format_datetime("es", t), "11 oct 2026 13:30");
         assert_eq!(format_datetime("en", t), "Oct 11, 2026 13:30");

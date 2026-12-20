@@ -1,6 +1,6 @@
-//! Modpacks: `.mrpack` de Modrinth y zip de CurseForge. Crean una instancia,
-//! descargan los archivos con SHA-1 y extraen los `overrides` con protección
-//! contra zip-slip. Si algo falla, la instancia a medias se borra.
+//! Modpacks: Modrinth `.mrpack` and CurseForge zip. They create an instance, download the
+//! files with SHA-1 and extract the `overrides` with zip-slip protection. If something
+//! fails, the half-built instance is deleted.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -21,21 +21,21 @@ use crate::notice::{self, Notice, Warnings};
 use crate::paths::{safe_join, single_segment};
 use crate::{Error, Result};
 
-/// Servidores de los que se aceptan descargas de un `.mrpack`.
+/// Servers from which `.mrpack` downloads are accepted.
 pub const MRPACK_HOSTS: &[&str] = &[
     "cdn.modrinth.com",
     "github.com",
     "raw.githubusercontent.com",
     "gitlab.com",
 ];
-/// Dominios de los que se aceptan descargas de un modpack de CurseForge.
+/// Domains from which downloads of a CurseForge modpack are accepted.
 pub const CURSEFORGE_HOST_SUFFIXES: &[&str] = &["forgecdn.net", "curseforge.com"];
-/// Servidor del que Modrinth sirve los archivos de sus versiones.
+/// Server from which Modrinth serves the files of its versions.
 pub const MODRINTH_FILE_HOSTS: &[&str] = &["cdn.modrinth.com"];
 
-/// Máximo de bytes que se leen de `modrinth.index.json` / `manifest.json`.
+/// Maximum bytes read from `modrinth.index.json` / `manifest.json`.
 const MAX_INDEX_BYTES: u64 = 32 * 1024 * 1024;
-/// Máximo de bytes descomprimidos de los `overrides` (contra bombas zip).
+/// Maximum uncompressed bytes of the `overrides` (against zip bombs).
 const MAX_OVERRIDES_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
@@ -53,11 +53,11 @@ pub struct ModpackInstall {
 pub struct ModpackPreview {
     pub dry_run: bool,
     pub format: PackFormat,
-    /// Nombre que tendría la instancia (el id se decide al crearla).
+    /// Name the instance would have (the id is decided on creation).
     pub name: String,
     pub game: GameVersion,
     pub files_total: usize,
-    /// Rutas dentro de la instancia de los archivos que se descargarían.
+    /// Paths inside the instance of the files that would be downloaded.
     pub files: Vec<String>,
     #[serde(flatten)]
     pub warnings: Warnings,
@@ -70,7 +70,7 @@ pub enum PackFormat {
     CurseForge,
 }
 
-/// Por qué un archivo no se baja: su servidor no es de la fuente o no es https.
+/// Why a file is not downloaded: its server is not from the source or it is not https.
 #[derive(Debug)]
 pub(crate) struct OriginRejected {
     /// `Modrinth` o `CurseForge`.
@@ -89,7 +89,7 @@ impl std::fmt::Display for OriginRejected {
     }
 }
 
-/// Un modpack leído y validado, antes de crear la instancia.
+/// A modpack read and validated, before creating the instance.
 struct PackPlan<T> {
     name: String,
     game: GameVersion,
@@ -97,7 +97,7 @@ struct PackPlan<T> {
     warnings: Warnings,
 }
 
-/// Mira qué índice trae el zip.
+/// Looks at which index the zip brings.
 async fn detect_format(pack: &Path) -> Result<PackFormat> {
     let pack = pack.to_path_buf();
     let (is_mr, is_cf) = blocking(move || {
@@ -190,7 +190,7 @@ fn default_true() -> bool {
     true
 }
 
-/// `dependencies` de un `.mrpack` -> versión de Minecraft y loader.
+/// `dependencies` of a `.mrpack` -> Minecraft version and loader.
 fn mrpack_game(deps: &HashMap<String, String>) -> Result<GameVersion> {
     let mc = deps
         .get("minecraft")
@@ -241,15 +241,15 @@ fn parse_cf_loader(id: &str) -> Option<(LoaderKind, String)> {
     Some((kind, version.to_owned()))
 }
 
-/// Que la ruta acabe en un nombre y no en `/` ni en `.`: `mods/` o `mods/.`
-/// pasan `safe_join` pero apuntan a la carpeta, y bajar ahí un archivo deja un
-/// archivo `mods` donde tenía que ir la carpeta.
+/// That the path ends in a name and not in `/` or `.`: `mods/` or `mods/.` pass `safe_join`
+/// but point to the folder, and downloading a file there leaves a file `mods` where the
+/// folder should go.
 fn nombra_un_archivo(path: &str) -> bool {
     !matches!(path.rsplit('/').next(), None | Some("" | "."))
 }
 
-/// Ruta del juego -> (tipo, nombre en `content.json`, activo). Un nombre (o
-/// mundo) vacío, `.` o con separadores no es de nadie: `None`.
+/// Game path -> (type, name in `content.json`, active). An empty name (or world), `.` or one
+/// with separators belongs to nobody: `None`.
 fn classify_path(path: &str) -> Option<(ContentKind, String, bool)> {
     let parts: Vec<&str> = path.split('/').collect();
     let (kind, prefix, name) = match parts.as_slice() {
@@ -307,8 +307,8 @@ fn read_zip_entry(archive: &Path, name: &str) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
-/// Extrae `prefixes` (en orden: los posteriores pisan a los anteriores) en
-/// `dest`. Devuelve las rutas relativas escritas.
+/// Extracts `prefixes` (in order: later ones overwrite earlier ones) into `dest`. Returns
+/// the relative paths written.
 pub(crate) fn extract_overrides(
     archive: &Path,
     prefixes: &[String],
@@ -336,7 +336,7 @@ pub(crate) fn extract_overrides(
                 continue;
             }
             let rel_str = rel.to_string_lossy().replace('\\', "/");
-            // Defensa extra además de `enclosed_name`.
+            // Extra defense besides `enclosed_name`.
             let out = safe_join(dest, &rel_str)?;
             if entry.is_dir() {
                 std::fs::create_dir_all(&out).map_err(|e| Error::io(&out, e))?;
@@ -359,27 +359,27 @@ pub(crate) fn extract_overrides(
     Ok(written)
 }
 
-/// Lo que un pack descargado puede pasar en `cache/modpacks/` sin usarse.
+/// What a downloaded pack can spend in `cache/modpacks/` without being used.
 const PACK_CACHE_TTL: Duration = Duration::from_secs(24 * 3600);
 
 /// Un modpack en disco.
 struct FetchedPack {
     path: PathBuf,
-    /// Se descargó a la caché (no es una ruta del usuario).
+    /// It was downloaded to the cache (it is not a user path).
     cached: bool,
-    /// Se comprobó contra un SHA-1 conocido (el que da la API).
+    /// It was checked against a known SHA-1 (the one the API gives).
     verified: bool,
-    /// Nombre del archivo de la URL (el de la caché lleva un prefijo propio).
+    /// Name of the URL's file (the cache one carries its own prefix).
     name: String,
 }
 
 impl FetchedPack {
-    /// Una URL sin SHA-1 conocido se baja sin comprobarla y se avisa.
+    /// A URL without a known SHA-1 is downloaded without checking and a warning is given.
     fn aviso_sin_hash(&self) -> Option<Notice> {
         (self.cached && !self.verified).then(|| notice::pack_no_hash(&self.name))
     }
 
-    /// Tras instalarlo (bien o mal), la copia de la caché sobra.
+    /// After installing it (well or badly), the cache copy is no longer needed.
     async fn done(self) {
         if self.cached {
             let _ = tokio::fs::remove_file(&self.path).await;
@@ -387,7 +387,7 @@ impl FetchedPack {
     }
 }
 
-/// Borra de la caché de modpacks lo que lleva más de `PACK_CACHE_TTL`.
+/// Deletes from the modpack cache what is older than `PACK_CACHE_TTL`.
 async fn prune_pack_cache(dir: &Path) {
     let Ok(mut rd) = tokio::fs::read_dir(dir).await else {
         return;
@@ -428,9 +428,9 @@ impl Content {
                     .any(|s| host == *s || host.ends_with(&format!(".{s}"))))
     }
 
-    /// Si un archivo de `source` se puede bajar de `url`: por https y de un
-    /// servidor de esa fuente. Si no, el motivo con el servidor, para poder
-    /// ampliar la lista si resulta ser uno legítimo.
+    /// Whether a file from `source` can be downloaded from `url`: over https and from a server
+    /// of that source. If not, the reason with the server, so the list can be extended if it
+    /// turns out to be a legitimate one.
     pub(crate) fn check_origin(
         &self,
         source: Source,
@@ -442,7 +442,7 @@ impl Content {
                 self.host_allowed(url, &[], CURSEFORGE_HOST_SUFFIXES),
                 "CurseForge",
             ),
-            // Solo assets de releases de GitHub (o los servidores de prueba).
+            // Only GitHub release assets (or the test servers).
             Source::Horizon => (
                 self.host_allowed(url, &[], &[]) || super::horizon::github_release_asset(url),
                 "Horizon",
@@ -464,12 +464,11 @@ impl Content {
         })
     }
 
-    /// Trae el modpack a disco: una ruta se usa tal cual; una URL se descarga a
-    /// `<datos>/cache/modpacks/`, con un nombre por URL para que la
-    /// instalación reutilice lo que bajó la vista previa. Lo que lleva más de
-    /// `PACK_CACHE_TTL` en la caché se borra. Con `sha1` (el de la API) se
-    /// comprueba lo que se baja y también la copia de la caché antes de
-    /// reutilizarla; si no coincide, se descarta y se baja otra vez.
+    /// Brings the modpack to disk: a path is used as it is; a URL is downloaded to
+    /// `<datos>/cache/modpacks/`, with one name per URL so that the installation reuses what the
+    /// preview downloaded. What is older than `PACK_CACHE_TTL` in the cache is deleted. With
+    /// `sha1` (the API's) what is downloaded is checked and so is the cache copy before reusing
+    /// it; if it does not match, it is discarded and downloaded again.
     async fn fetch_pack(&self, source: &str, sha1: Option<&str>) -> Result<FetchedPack> {
         if source.starts_with("http://") || source.starts_with("https://") {
             let url = url::Url::parse(source)
@@ -507,7 +506,7 @@ impl Content {
                     .await
                     .is_ok_and(|h| h.eq_ignore_ascii_case(esperado))
             {
-                // La copia de la caché no es la que la API describe.
+                // The cache copy is not the one the API describes.
                 let _ = tokio::fs::remove_file(&dest).await;
             }
             if !tokio::fs::try_exists(&dest).await.unwrap_or(false) {
@@ -545,7 +544,7 @@ impl Content {
         }
     }
 
-    /// Instala un modpack (ruta o URL) detectando si es de Modrinth o de CurseForge.
+    /// Installs a modpack (path or URL), detecting whether it is from Modrinth or CurseForge.
     pub async fn install_modpack(
         &self,
         source: &str,
@@ -554,8 +553,8 @@ impl Content {
         self.install_modpack_sha1(source, name, None).await
     }
 
-    /// Como [`Self::install_modpack`], con el SHA-1 que la API da del archivo
-    /// de una URL: si no coincide, falla sin crear la instancia.
+    /// Like [`Self::install_modpack`], with the SHA-1 that the API gives for the file of a URL:
+    /// if it does not match, it fails without creating the instance.
     pub async fn install_modpack_sha1(
         &self,
         source: &str,
@@ -576,14 +575,14 @@ impl Content {
         })
     }
 
-    /// Lo que haría `install_modpack` (instancia, versión, archivos y avisos)
-    /// sin crear ni descargar nada salvo el propio pack si es una URL.
+    /// What `install_modpack` would do (instance, version, files and warnings) without creating
+    /// or downloading anything except the pack itself if it is a URL.
     pub async fn preview_modpack(
         &self,
         source: &str,
         name: Option<String>,
     ) -> Result<ModpackPreview> {
-        // El pack descargado se queda en la caché para la instalación que suele seguir.
+        // The downloaded pack stays in the cache for the installation that usually follows.
         let fetched = self.fetch_pack(source, None).await?;
         let aviso = fetched.aviso_sin_hash();
         let pack = fetched.path;
@@ -612,9 +611,9 @@ impl Content {
         })
     }
 
-    /// Esqueleto común a los dos formatos: crea la instancia del plan, instala
-    /// (`armar` da las descargas y las entradas de `content.json` desde los
-    /// archivos planeados) y, si algo falla, la descarta entera.
+    /// Skeleton common to both formats: creates the plan's instance, installs (`armar` gives the
+    /// downloads and the `content.json` entries from the planned files) and, if something fails,
+    /// discards it whole.
     async fn run_pack_install<T>(
         &self,
         plan: PackPlan<T>,
@@ -702,7 +701,7 @@ impl Content {
         .await
     }
 
-    /// Instala un modpack de CurseForge (zip con `manifest.json`). Necesita la clave de API.
+    /// Installs a CurseForge modpack (zip with `manifest.json`). It needs the API key.
     pub async fn install_curseforge_pack(
         &self,
         path: &Path,
@@ -744,7 +743,7 @@ impl Content {
         .await
     }
 
-    /// Lee y valida un `.mrpack` sin crear nada.
+    /// Reads and validates a `.mrpack` without creating anything.
     async fn plan_mrpack(
         &self,
         pack: &Path,
@@ -770,7 +769,7 @@ impl Content {
         }
         let game = mrpack_game(&index.dependencies)?;
 
-        // Todo se valida antes de crear nada.
+        // Everything is validated before creating anything.
         let mut warnings = Warnings::default();
         let mut planned: Vec<(String, MrFile, String)> = Vec::new();
         let mut seen_paths = HashSet::new();
@@ -827,8 +826,8 @@ impl Content {
         })
     }
 
-    /// Lee y resuelve un modpack de CurseForge sin crear nada. Devuelve también
-    /// la carpeta de overrides.
+    /// Reads and resolves a CurseForge modpack without creating anything. It also returns the
+    /// overrides folder.
     async fn plan_curseforge(
         &self,
         path: &Path,
@@ -864,7 +863,7 @@ impl Content {
             Error::InvalidPath(format!("invalid overrides folder: {overrides_dir:?}"))
         })?;
 
-        // Resolver archivos y proyectos antes de crear la instancia.
+        // Resolve files and projects before creating the instance.
         let mut warnings = Warnings::default();
         let mut planned: Vec<(String, super::ContentVersion, super::ProjectHit)> = Vec::new();
         if !manifest.files.is_empty() {
@@ -970,7 +969,7 @@ impl Content {
         ))
     }
 
-    /// Descarga, extrae los overrides y escribe `content.json`.
+    /// Downloads, extracts the overrides and writes `content.json`.
     async fn finish_pack(
         &self,
         instance: &Instance,
@@ -1024,7 +1023,7 @@ impl Content {
             blocking(move || extract_overrides(&pack, &override_prefixes, &game_dir)).await?
         };
         let overwritten: HashSet<&str> = written.iter().map(String::as_str).collect();
-        // Un override que pisa un archivo descargado invalida su procedencia.
+        // An override that overwrites a downloaded file invalidates its provenance.
         let files: Vec<ContentFile> = entries
             .into_iter()
             .filter(|(path, _)| !overwritten.contains(path.as_str()))
@@ -1035,7 +1034,7 @@ impl Content {
         Ok((downloaded, written.len()))
     }
 
-    /// Borra del todo la instancia a medio crear (sin pasar por la papelera).
+    /// Completely deletes the half-created instance (without going through the trash).
     async fn discard_instance(&self, id: &str) {
         if let Ok(dir) = self.core.instance_dir(id)
             && let Err(e) = tokio::fs::remove_dir_all(&dir).await
@@ -1045,9 +1044,9 @@ impl Content {
     }
 }
 
-/// `fuzz_json_red`: un `modrinth.index.json`. Lo que `plan_mrpack` hace con él
-/// sin red: la versión de Minecraft y el loader, y por cada archivo la ruta
-/// (que `safe_join` deja dentro de la instancia) y su entrada en `content.json`.
+/// `fuzz_json_red`: a `modrinth.index.json`. What `plan_mrpack` does with it without
+/// network: the Minecraft version and the loader, and for each file the path (which
+/// `safe_join` keeps inside the instance) and its `content.json` entry.
 #[cfg(any(test, fuzzing))]
 pub(crate) fn mrpack_para_fuzz(bytes: &[u8]) {
     use crate::json_red::{acotado, leer, unida_en_base};
@@ -1077,9 +1076,8 @@ pub(crate) fn mrpack_para_fuzz(bytes: &[u8]) {
     }
 }
 
-/// `fuzz_json_red`: un `manifest.json` de CurseForge. El loader sale del
-/// primero primario, la carpeta de overrides solo vale si es un nombre y los
-/// ids son números.
+/// `fuzz_json_red`: a CurseForge `manifest.json`. The loader comes from the first primary
+/// one, the overrides folder is only valid if it is a name and the ids are numbers.
 #[cfg(any(test, fuzzing))]
 pub(crate) fn curseforge_para_fuzz(bytes: &[u8]) {
     use crate::json_red::leer;
@@ -1106,8 +1104,8 @@ pub(crate) fn curseforge_para_fuzz(bytes: &[u8]) {
     }
 }
 
-/// Lo que se apunta en `content.json` de un archivo del modpack: un tipo, un
-/// nombre sin carpetas (salvo `mundo/nombre` en los datapacks) y nunca vacío.
+/// What is recorded in `content.json` for a modpack file: a type, a name without folders
+/// (except `mundo/nombre` in datapacks) and never empty.
 #[cfg(any(test, fuzzing))]
 fn comprobar_entrada(path: &str) {
     if safe_join(Path::new("/"), path).is_err() {
@@ -1160,7 +1158,7 @@ mod tests {
         );
         assert_eq!(classify_path("config/a.toml"), None);
         assert_eq!(classify_path("mods/sub/a.jar"), None);
-        // Sin nombre (o sin mundo) no hay entrada en `content.json`.
+        // Without a name (or without a world) there is no `content.json` entry.
         for mala in [
             "mods/",
             "mods/.",
@@ -1234,7 +1232,7 @@ mod props {
     use super::*;
     use crate::proptest_util::{config, json_object_with, tricky_path, weird_string};
 
-    /// Todo lo que hay bajo `dir` (sin seguir enlaces).
+    /// Everything under `dir` (without following links).
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         for e in std::fs::read_dir(dir).unwrap().flatten() {
             let p = e.path();
@@ -1278,8 +1276,8 @@ mod props {
     proptest! {
         #![proptest_config(config(64))]
 
-        /// Zip-slip: ninguna entrada de los overrides se escribe fuera del juego,
-        /// con cualquier nombre de entrada y cualquier prefijo.
+        /// Zip-slip: no overrides entry is written outside the game, with any entry name and any
+        /// prefix.
         #[test]
         fn overrides_no_salen_del_destino(
             names in prop::collection::btree_set(

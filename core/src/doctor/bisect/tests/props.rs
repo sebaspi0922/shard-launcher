@@ -1,6 +1,6 @@
-//! Propiedades de la bisección: la sonda frente a un modelo, el candado, la
-//! instantánea vieja, los choques de nombres, jugar con una bisección a medias
-//! y los enlaces de `config/`.
+//! Properties of the bisection: the probe against a model, the lock, the old
+//! snapshot, name clashes, playing with a half-done bisection and the links in
+//! `config/`.
 
 use std::collections::BTreeMap;
 
@@ -39,7 +39,7 @@ enum Ev {
     Sale {
         nuestro: bool,
     },
-    /// Un evento que la sonda no mira.
+    /// An event that the probe does not look at.
     Otro,
 }
 
@@ -53,13 +53,13 @@ fn ruido() -> impl Strategy<Value = String> {
     "[A-Za-z0-9 \\[\\]/:._-]{0,20}"
 }
 
-/// Lo que escribe el juego de verdad (no las constantes de producción, para
-/// que una errata o un marcador que falte en ellas no pase inadvertido).
+/// What the game really writes (not the production constants, so that a typo or a
+/// missing marker in them does not go unnoticed).
 const LINEAS_MENU: [&str; 2] = ["Sound engine started", "OpenAL initialized"];
 const LINEAS_ERROR: [&str; 2] = ["LoadingErrorScreen", "Failed to complete lifecycle event"];
 
-/// Una línea de log con los marcadores (si toca) tal cual salen en el log o en
-/// mayúsculas y minúsculas mezcladas, y con texto alrededor.
+/// A log line with the markers (if applicable) exactly as they appear in the log or
+/// in mixed upper and lower case, and with text around them.
 fn linea() -> impl Strategy<Value = (String, Marca)> {
     (
         ruido(),
@@ -116,10 +116,10 @@ fn evento() -> impl Strategy<Value = Ev> {
     ]
 }
 
-/// Qué debe devolver la sonda: el menú cuenta desde el primer marcador de
-/// nuestro juego; un error de carga o la salida de nuestro juego dan `false`;
-/// pasar el límite (o GRACE tras el menú) sin eventos decide por el menú. Los
-/// tiempos (ms) nunca coinciden con un plazo, así que no hay empates.
+/// What the probe must return: the menu counts from the first marker of our game; a
+/// loading error or the exit of our game give `false`; passing the limit (or GRACE
+/// after the menu) with no events decides by the menu. The times (ms) never coincide
+/// with a deadline, so there are no ties.
 fn modelo(evs: &[(u64, Ev)], timeout_ms: u64, cierra: bool) -> Veredicto {
     let grace = GRACE.as_millis() as u64;
     let vence = |menu: Option<u64>| match menu {
@@ -157,7 +157,7 @@ fn modelo(evs: &[(u64, Ev)], timeout_ms: u64, cierra: bool) -> Veredicto {
     }
 }
 
-/// Alimenta la sonda con los eventos (con pausa de tiempo, sin esperar de verdad).
+/// Feeds the probe with the events (with a time pause, without really waiting).
 fn sonda(evs: &[(u64, Ev)], timeout_ms: u64, cierra: bool) -> Result<Veredicto, String> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_time()
@@ -190,7 +190,7 @@ fn sonda(evs: &[(u64, Ev)], timeout_ms: u64, cierra: bool) -> Result<Veredicto, 
                 };
                 let _ = tx.send(e);
             }
-            // Si no se cierra, el emisor sigue vivo hasta que acabe la sonda.
+            // If it is not closed, the sender stays alive until the probe ends.
             (!cierra).then_some(tx)
         };
         let (r, _tx) = tokio::join!(
@@ -209,9 +209,9 @@ fn sonda(evs: &[(u64, Ev)], timeout_ms: u64, cierra: bool) -> Result<Veredicto, 
 proptest! {
     #![proptest_config(config(200))]
 
-    /// B061 y B062: la sonda sigue al modelo para cualquier orden de líneas
-    /// (ruido, menú y errores de carga con mayúsculas variadas, de nuestro
-    /// juego y de otros), salidas, canal cerrado y límite de tiempo.
+    /// B061 and B062: the probe follows the model for any order of lines (noise, menu and
+    /// loading errors with varied capitalization, from our game and from others), exits,
+    /// closed channel and time limit.
     #[test]
     fn la_sonda_sigue_al_modelo(
         evs in prop::collection::vec(((0..=12u64).prop_map(|a| a * 1000 + 7), evento()), 0..14),
@@ -223,15 +223,15 @@ proptest! {
     }
 }
 
-/// Un pid que no existe en ningún sistema (en Windows son múltiplos de 4 y en
-/// Linux y macOS pasa de `pid_max`), a diferencia del de un proceso que acaba
-/// de terminar, que el sistema puede reutilizar enseguida.
+/// A pid that does not exist on any system (on Windows they are multiples of 4 and on
+/// Linux and macOS it exceeds `pid_max`), unlike that of a process that has just
+/// ended, which the system may reuse right away.
 const PID_MUERTO: u32 = u32::MAX - 1;
 
-// --- instancia con una bisección a medias (B039, B063, B064, B071) -------------------------
+// --- instance with a half-done bisection (B039, B063, B064, B071) -------------------------
 
-/// Lo que se ve de la instancia desde fuera: `mods/`, `config/` y `options*.txt`
-/// (ruta relativa a `game/` y contenido; las carpetas acaban en `/`).
+/// What is seen of the instance from outside: `mods/`, `config/` and `options*.txt`
+/// (path relative to `game/` and content; folders end in `/`).
 type Foto = BTreeMap<String, Vec<u8>>;
 
 fn foto(game: &Path) -> Foto {
@@ -270,8 +270,8 @@ fn foto(game: &Path) -> Foto {
     out
 }
 
-/// `antes` con los mods y `despues` con `options*.txt` y `config/`: lo que
-/// queda al reactivar solo los mods de una instantánea vieja.
+/// `antes` with the mods and `despues` with `options*.txt` and `config/`: what is
+/// left when re-enabling only the mods of an old snapshot.
 fn solo_mods(antes: &Foto, despues: &Foto) -> Foto {
     let mut out: Foto = despues
         .iter()
@@ -333,8 +333,8 @@ fn escribe_ajustes(game: &Path, a: &Ajustes) {
     }
 }
 
-/// Una instancia con mods (`activo`, y si la bisección los dejó apagados) y
-/// ajustes antes y después de la instantánea.
+/// An instance with mods (`activo`, and whether the bisection left them off) and
+/// settings before and after the snapshot.
 #[derive(Debug, Clone)]
 struct Plantilla {
     mods: Vec<(bool, bool)>,
@@ -349,8 +349,8 @@ fn plantilla(max_mods: usize) -> impl Strategy<Value = Plantilla> {
         ajustes(),
     )
         .prop_map(|(mods, antes, mut despues)| {
-            // Lo que no existía al guardar y aparece después no se borra al
-            // restaurar (el juego lo habría creado igual): no es parte de la propiedad.
+            // What did not exist when saving and appears later is not deleted on restore (the
+            // game would have created it anyway): it is not part of the property.
             for (a, d) in antes.options.iter().zip(despues.options.iter_mut()) {
                 if a.is_none() {
                     *d = None;
@@ -368,7 +368,7 @@ fn nombre(i: usize) -> String {
     format!("m{i:02}.jar")
 }
 
-/// Deja la instancia como estaba antes de empezar la bisección.
+/// Leaves the instance as it was before the bisection started.
 fn prepara(game: &Path, p: &Plantilla) {
     let _ = std::fs::remove_dir_all(game.join("mods"));
     std::fs::create_dir_all(game.join("mods")).unwrap();
@@ -383,9 +383,9 @@ fn prepara(game: &Path, p: &Plantilla) {
     escribe_ajustes(game, &p.antes);
 }
 
-/// Guarda la instantánea y simula lo que hace la bisección después: apaga
-/// mods y el juego reescribe ajustes y `config/`. Devuelve la foto de antes y
-/// la de después.
+/// Saves the snapshot and simulates what the bisection does afterwards: turns mods
+/// off and the game rewrites settings and `config/`. Returns the picture from before
+/// and the one from after.
 async fn simula(core: &Core, id: &str, game: &Path, p: &Plantilla) -> (Foto, Foto) {
     let enabled: Vec<String> = (0..p.mods.len())
         .filter(|i| p.mods[*i].0)
@@ -403,7 +403,7 @@ async fn simula(core: &Core, id: &str, game: &Path, p: &Plantilla) -> (Foto, Fot
     (antes, foto(game))
 }
 
-/// Cambia el `state.json` de la instantánea.
+/// Changes the snapshot's `state.json`.
 fn edita_estado(core: &Core, id: &str, f: impl FnOnce(&mut serde_json::Value)) {
     let path = core.bisect_dir(id).unwrap().join("state.json");
     let mut v: serde_json::Value =
@@ -419,9 +419,9 @@ fn hay_instantanea(core: &Core, id: &str) -> bool {
 proptest! {
     #![proptest_config(config(24))]
 
-    /// B039: jugar con una bisección a medias (aunque el arranque falle
-    /// después, aquí sin Java ni cuenta) deja mods, `options*.txt` y `config/`
-    /// como estaban al guardar la instantánea; sin instantánea no toca nada.
+    /// B039: playing with a half-done bisection (even if startup fails afterwards, here
+    /// without Java or account) leaves mods, `options*.txt` and `config/` as they were
+    /// when the snapshot was saved; without a snapshot it touches nothing.
     #[test]
     fn jugar_deshace_la_biseccion_a_medias(
         p in plantilla(30),
@@ -453,9 +453,9 @@ proptest! {
     }
 }
 
-/// Deja la instancia lista para lanzarse sin red: una versión Vanilla ya
-/// instalada y un «java» (script de shell) que apunta, antes de salir, qué
-/// archivos veía en `mods/`. Devuelve dónde los apunta.
+/// Leaves the instance ready to launch without network: an already installed Vanilla
+/// version and a "java" (shell script) that records, before exiting, which files it
+/// saw in `mods/`. Returns where it records them.
 #[cfg(unix)]
 async fn instancia_lanzable(core: &Core, id: &str, dir: &Path) -> PathBuf {
     use sha1::Digest;
@@ -484,7 +484,7 @@ async fn instancia_lanzable(core: &Core, id: &str, dir: &Path) -> PathBuf {
         paths.versions_dir().join("falsa/falsa.json"),
         version.to_string().as_bytes(),
     );
-    // Se escribe en un temporal y se renombra: quien espera nunca lo ve a medias.
+    // It is written to a temporary file and renamed: whoever waits never sees it halfway.
     let visto = dir.join("visto.txt");
     let java = dir.join("java-falso.sh");
     let script = format!(
@@ -511,19 +511,19 @@ const MUCHOS: usize = 1500;
 proptest! {
     #![proptest_config(config(3))]
 
-    /// B039, visto desde el juego: el que arranca encuentra `mods/` como antes
-    /// de la bisección interrumpida, no con mods desactivados; lo que importa
-    /// es el momento del arranque, no lo que quede en disco después. Solo en
-    /// Unix (el «java» es un script de shell). Como el juego arranca a la vez
-    /// que seguiría la restauración tardía, atrapar ese orden es cuestión de
-    /// tiempo, no una certeza: restaurar antes de lanzar nunca falla.
+    /// B039, seen from the game: the one that starts finds `mods/` as before the
+    /// interrupted bisection, not with disabled mods; what matters is the moment of
+    /// startup, not what remains on disk afterwards. Unix only (the "java" is a shell
+    /// script). Since the game starts at the same time as the late restore would proceed,
+    /// catching that order is a matter of timing, not a certainty: restoring before
+    /// launching never fails.
     #[test]
     fn el_juego_arranca_con_los_mods_de_antes_de_la_biseccion(
         mut p in plantilla(10),
         muerto in any::<bool>(),
     ) {
-        // Muchos mods apagados: restaurarlos lleva más que arrancar el «java»,
-        // así que quien restaura después de lanzar se deja ver.
+        // Many mods turned off: restoring them takes longer than starting the "java", so
+        // whoever restores after launching shows itself.
         p.mods.extend([(true, true); MUCHOS]);
         rt().block_on(async {
             let (tmp, core, id, game) = setup().await;
@@ -549,7 +549,7 @@ proptest! {
             }
             let visto = std::fs::read_to_string(&visto).expect("el juego falso no llegó a arrancar");
             let visto: Vec<&str> = visto.lines().collect();
-            // Solo las diferencias: con tantos mods, volcar las dos listas no se lee.
+            // Only the differences: with so many mods, dumping both lists is unreadable.
             let de_mas: Vec<_> = visto.iter().filter(|f| !esperado.iter().any(|e| e == *f)).take(3).collect();
             prop_assert!(
                 de_mas.is_empty() && visto.len() == esperado.len(),
@@ -563,11 +563,11 @@ proptest! {
     }
 }
 
-/// Edades (s) de la instantánea: futuras, recientes, alrededor de
-/// `STALE_AFTER` (con margen para que un segundo de más no cambie el lado) y
-/// de hace meses. La frontera exacta (3598..3602) no se genera a propósito: el
-/// test y el código leen el reloj en momentos distintos y saldría intermitente,
-/// así que `>` frente a `>=` no se distingue aquí.
+/// Ages (s) of the snapshot: in the future, recent, around `STALE_AFTER` (with a
+/// margin so that one extra second does not change the side) and months old. The
+/// exact boundary (3598..3602) is deliberately not generated: the test and the code
+/// read the clock at different moments and it would be flaky, so `>` versus `>=` is
+/// not distinguished here.
 fn edad() -> impl Strategy<Value = i64> {
     prop_oneof![
         -3600..=0i64,
@@ -581,10 +581,10 @@ fn edad() -> impl Strategy<Value = i64> {
 proptest! {
     #![proptest_config(config(24))]
 
-    /// B071: sin instantánea no pasa nada; con ella, hasta `STALE_AFTER`
-    /// vuelve todo (mods, ajustes y `config/`) y más allá solo los mods, con
-    /// `options*.txt` y `config/` tal como los dejó el usuario. Después la
-    /// instantánea ya no está y repetir no cambia nada.
+    /// B071: without a snapshot nothing happens; with one, up to `STALE_AFTER` everything
+    /// comes back (mods, settings and `config/`) and beyond that only the mods, with
+    /// `options*.txt` and `config/` as the user left them. Afterwards the snapshot is gone
+    /// and repeating changes nothing.
     #[test]
     fn la_instantanea_vieja_solo_reactiva_los_mods_siempre(
         p in plantilla(12),
@@ -622,27 +622,27 @@ proptest! {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Dueno {
-    /// Instantánea sin pid (de una versión anterior).
+    /// Snapshot without a pid (from an earlier version).
     SinPid,
-    /// Su proceso ya no existe.
+    /// Its process no longer exists.
     Muerto,
-    /// Su proceso vive y arrancó antes que la instantánea (este proceso, con
-    /// su bisección en marcha; lleva vivo poco: la instantánea es siempre
-    /// reciente).
+    /// Its process is alive and started before the snapshot (this process, with its
+    /// bisection running; it has been alive only a short time: the snapshot is always
+    /// recent).
     Vivo,
-    /// Como `Vivo`, pero con la edad que se pida: el proceso más antiguo del
-    /// equipo, si arrancó antes de la instantánea.
+    /// Like `Vivo`, but with the age requested: the oldest process on the machine, if it
+    /// started before the snapshot.
     Veterano,
-    /// Su proceso es el padre de este (vivo, ajeno y arrancado antes). Corre
-    /// siempre, en cualquier equipo, sea cual sea el tiempo que lleve
-    /// encendido: es el dueño ajeno y vivo que no depende de un veterano.
+    /// Its process is the parent of this one (alive, foreign and started earlier). It
+    /// always runs, on any machine, whatever time it has been on: it is the foreign,
+    /// living owner that does not depend on a veteran.
     Padre,
-    /// El pid es el del padre de este proceso (vivo y ajeno), pero la
-    /// instantánea es de antes de que arrancara: el pid se reutilizó.
+    /// The pid is that of this process's parent (alive and foreign), but the snapshot is
+    /// from before it started: the pid was reused.
     PidReusado,
-    /// La guardó este mismo proceso, pero su bisección ya no existe (acabó sin
-    /// poder restaurar, por ejemplo con un jar bloqueado): la app, que sigue
-    /// viva, no puede quedarse sin lanzar, así que no hay dueño.
+    /// This same process saved it, but its bisection no longer exists (it ended without
+    /// being able to restore, for example with a locked jar): the app, which is still
+    /// alive, cannot be left unable to launch, so there is no owner.
     PropioSinBiseccion,
 }
 
@@ -652,12 +652,12 @@ enum Llamada {
     Diagnosticar,
     Jugar,
     Biseccionar,
-    /// Lo que hace quien guardó la instantánea (no mira el candado).
+    /// What whoever saved the snapshot does (it does not look at the lock).
     Abortar,
 }
 
-/// Cuándo arrancó este proceso (s desde 1970), como lo ve `owner_alive`. Se
-/// consulta una vez: en Windows y macOS preguntar a `sysinfo` es lento.
+/// When this process started (s since 1970), as `owner_alive` sees it. It is queried
+/// once: on Windows and macOS asking `sysinfo` is slow.
 fn inicio_propio() -> i64 {
     use std::sync::OnceLock;
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
@@ -674,10 +674,10 @@ fn inicio_propio() -> i64 {
     })
 }
 
-/// El proceso padre de este: su pid y cuándo arrancó (s desde 1970). Es el
-/// dueño ajeno y vivo de `Padre` y `PidReusado`. `None` si no se ve (el padre
-/// ya terminó); entonces esos dueños se saltan con un aviso. Se consulta una
-/// vez: en Windows y macOS preguntar a `sysinfo` es lento.
+/// The parent process of this one: its pid and when it started (s since 1970). It is
+/// the foreign, living owner of `Padre` and `PidReusado`. `None` if it is not seen
+/// (the parent already ended); then those owners are skipped with a warning. It is
+/// queried once: on Windows and macOS asking `sysinfo` is slow.
 fn padre() -> Option<(u32, i64)> {
     use std::sync::OnceLock;
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
@@ -696,10 +696,9 @@ fn padre() -> Option<(u32, i64)> {
     })
 }
 
-/// El proceso más antiguo que se ve en este equipo (`init` en Linux, `launchd`
-/// en macOS, el sistema en Windows): su pid y cuándo arrancó (s desde 1970).
-/// Es el dueño `Veterano`. Se busca una vez; `None` si no se ve ninguno (algunos
-/// contenedores).
+/// The oldest process visible on this machine (`init` on Linux, `launchd` on macOS,
+/// the system on Windows): its pid and when it started (s since 1970). It is the
+/// `Veterano` owner. It is looked up once; `None` if none is seen (some containers).
 fn veterano() -> Option<(u32, i64)> {
     use std::sync::OnceLock;
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
@@ -719,8 +718,9 @@ fn veterano() -> Option<(u32, i64)> {
     })
 }
 
-/// Si hay un proceso vivo que ya lo estaba hace `edad` s. Si no (un equipo
-/// recién arrancado, como los de la CI), se avisa una vez y se salta ese dueño.
+/// Whether there is a live process that was already alive `edad` s ago. If not (a
+/// freshly started machine, like CI ones), a warning is shown once and that owner is
+/// skipped.
 fn hay_veterano(edad: i64) -> bool {
     use std::sync::Once;
     static AVISO: Once = Once::new();
@@ -750,8 +750,7 @@ const LLAMADAS: [Llamada; 5] = [
     Llamada::Abortar,
 ];
 
-/// Una instantánea de ese dueño y esa edad (s), una llamada, y lo que queda en
-/// disco.
+/// A snapshot of that owner and that age (s), one call, and what remains on disk.
 async fn prueba_candado(
     (core, id, game): &(Core, String, PathBuf),
     p: &Plantilla,
@@ -761,11 +760,11 @@ async fn prueba_candado(
 ) -> Result<(), TestCaseError> {
     let mut p = p.clone();
     if llamada == Llamada::Biseccionar && !p.mods.iter().any(|m| m.0) {
-        // Sin mods activos la bisección falla por eso y no por el candado.
+        // With no active mods the bisection fails because of that and not because of the lock.
         p.mods.push((true, false));
     }
     let ctx = format!("{dueno:?} + {llamada:?}, edad {edad}");
-    // La instancia se reutiliza: se quita la instantánea del caso anterior.
+    // The instance is reused: the snapshot from the previous case is removed.
     let _ = std::fs::remove_dir_all(core.bisect_dir(id).unwrap());
     prepara(game, &p);
     let (antes, despues) = simula(core, id, game, &p).await;
@@ -788,7 +787,7 @@ async fn prueba_candado(
         }
     });
     let vivo = matches!(dueno, Dueno::Vivo | Dueno::Padre | Dueno::Veterano);
-    // Un dueño que es este proceso solo está vivo mientras dure su bisección.
+    // An owner that is this process is only alive for as long as its bisection lasts.
     let _activa = (dueno == Dueno::Vivo).then(|| Activa::marcar(core, id).unwrap());
     let reciente = ahora - creada <= STALE_AFTER.as_secs() as i64;
     let esperado = match llamada {
@@ -856,19 +855,18 @@ async fn prueba_candado(
 proptest! {
     #![proptest_config(config(3))]
 
-    /// B064: con el dueño vivo (y arrancado antes), ni restaurar, ni
-    /// `diagnose`, ni jugar, ni otra bisección tocan `mods/`, `config/`,
-    /// `options*.txt` ni la instantánea, y las que pueden fallan con
-    /// `InvalidInput`; el dueño sí restaura. Sin dueño vivo se restaura todo
-    /// (solo los mods si es de hace más de `STALE_AFTER`) y repetir no cambia
-    /// nada (también si el dueño es este proceso pero ya no bisecciona). Cada
-    /// caso recorre todas las combinaciones de dueño y llamada, con
-    /// una instantánea reciente y otra vieja. Con el dueño `Vivo` la vieja
-    /// queda en realidad reciente (este proceso arrancó hace poco); la de más
-    /// de `STALE_AFTER` con dueño vivo la cubre `Veterano`, que se salta (con un
-    /// aviso) si ningún proceso lleva tanto tiempo vivo. `Padre`, el proceso
-    /// padre de este, corre siempre: es el dueño ajeno y vivo que no depende
-    /// del tiempo que lleve encendido el equipo.
+    /// B064: with the owner alive (and started earlier), neither restoring, nor
+    /// `diagnose`, nor playing, nor another bisection touch `mods/`, `config/`,
+    /// `options*.txt` or the snapshot, and those that can fail with `InvalidInput`; the
+    /// owner does restore. Without a living owner everything is restored (only the mods if
+    /// it is older than `STALE_AFTER`) and repeating changes nothing (also if the owner is
+    /// this process but it is no longer bisecting). Each case goes through all the
+    /// combinations of owner and call, with a recent snapshot and an old one. With the
+    /// `Vivo` owner the old one is in fact recent (this process started a short while
+    /// ago); the one older than `STALE_AFTER` with a living owner is covered by
+    /// `Veterano`, which is skipped (with a warning) if no process has been alive that
+    /// long. `Padre`, the parent process of this one, always runs: it is the foreign,
+    /// living owner that does not depend on how long the machine has been on.
     #[test]
     fn el_candado_protege_la_biseccion_en_curso(
         p in plantilla(10),
@@ -883,8 +881,8 @@ proptest! {
                     if dueno == Dueno::Veterano && !hay_veterano(edad) {
                         continue;
                     }
-                    // Sin padre visible (ya terminó) no hay dueño ajeno vivo
-                    // que no sea el veterano.
+                    // Without a visible parent (it already ended) there is no foreign living owner
+                    // that is not the veteran.
                     if matches!(dueno, Dueno::Padre | Dueno::PidReusado) && padre().is_none() {
                         eprintln!("candado: no se ve el proceso padre; se salta {dueno:?}");
                         continue;
@@ -904,10 +902,10 @@ proptest! {
 proptest! {
     #![proptest_config(config(24))]
 
-    /// B063: si algún mod activo tiene también su copia `.disabled`, la
-    /// bisección se niega con `InvalidInput` que nombra todos esos archivos,
-    /// sin llamar a la sonda y sin tocar `mods/`; si no hay choques acaba y
-    /// `mods/` queda igual que al empezar, sea cual sea el mod que falla.
+    /// B063: if any active mod also has its `.disabled` copy, the bisection refuses with
+    /// `InvalidInput` naming all those files, without calling the probe and without
+    /// touching `mods/`; if there are no clashes it finishes and `mods/` stays the same
+    /// as at the start, whichever mod fails.
     #[test]
     fn la_biseccion_se_niega_si_hay_copias_desactivadas(
         mods in prop::collection::vec(any::<bool>(), 1..8),
@@ -962,7 +960,7 @@ proptest! {
     }
 }
 
-// --- enlaces simbólicos de config/ (B065) ----------------------------------------------
+// --- symbolic links in config/ (B065) ----------------------------------------------
 
 #[cfg(unix)]
 mod enlaces {
@@ -1037,9 +1035,9 @@ mod enlaces {
     proptest! {
         #![proptest_config(config(60))]
 
-        /// B065: copiar un árbol y volver a copiarlo lo deja idéntico: mismos
-        /// nombres, contenidos y destinos de enlace (sin seguirlos ni copiar
-        /// lo que hay fuera, aunque estén rotos o apunten al propio árbol).
+        /// B065: copying a tree and copying it again leaves it identical: same names,
+        /// contents and link targets (without following them or copying what is outside, even
+        /// if they are broken or point to the tree itself).
         #[test]
         fn copiar_el_arbol_conserva_los_enlaces(
             entradas in prop::collection::vec(entrada(), 0..30),

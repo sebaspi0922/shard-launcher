@@ -1,12 +1,13 @@
-//! Pestaña Contenido de una instancia Bedrock: los packs (comportamiento, recursos, skins), los
-//! mundos y las plantillas del motor que lista `bedrock_list_content`, con su tipo y en qué
-//! mundos está activo cada pack. Se puede quitar (sin copia), importar un archivo, activar o
-//! desactivar un pack en un mundo (menú por fila) y «Añadir» abre Explorar en Bedrock. Si el
-//! motor no deja instalar (Blockintosh, mcpelauncher en macOS), lo dice y cómo hacerlo en él.
+//! Content tab of a Bedrock instance: the packs (behavior, resources, skins), the worlds
+//! and the engine templates that `bedrock_list_content` lists, with their type and in
+//! which worlds each pack is active. Items can be removed (without a backup), a file
+//! imported, a pack activated or deactivated in a world (per-row menu), and «Añadir»
+//! ("Add") opens Explore in Bedrock. If the engine does not allow installing
+//! (Blockintosh, mcpelauncher on macOS), it says so and how to do it in the engine.
 //!
-//! `BedrockContent` corre en el hilo de la UI y copia el estado a `BedrockContentState`. El
-//! trabajo lo hace un [`BedrockActions`] ([`CoreBedrock`] en la app, `fixtures::Recorder` en
-//! los tests) que entrega los resultados con [`post`].
+//! `BedrockContent` runs on the UI thread and copies the state to `BedrockContentState`.
+//! The work is done by a [`BedrockActions`] ([`CoreBedrock`] in the app,
+//! `fixtures::Recorder` in the tests) which delivers the results with [`post`].
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -23,19 +24,19 @@ use crate::instance::{DetailEvent, InstanceDetail};
 use crate::{BedrockContentState, BedrockRow, BedrockWorld, InstanceTab, LoadState, MainWindow};
 use crate::{PillItem, i18n};
 
-/// Un pack, mundo o plantilla del motor.
+/// A pack, world or template of the engine.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     /// `behavior_pack`, `resource_pack`, `skin_pack`, `world` o `world_template`.
     pub kind: String,
-    /// Id del núcleo (`behavior_packs/<carpeta>`, `minecraftWorlds/<carpeta>`…).
+    /// Core id (`behavior_packs/<folder>`, `minecraftWorlds/<folder>`...).
     pub file: String,
     pub name: String,
     pub version: Option<String>,
     pub marketplace: bool,
-    /// Packs: ids de los mundos donde está activo.
+    /// Packs: ids of the worlds where it is active.
     pub worlds: Vec<String>,
-    /// Mundos: cuántos packs tiene activos.
+    /// Worlds: how many packs it has active.
     pub packs: usize,
 }
 
@@ -56,13 +57,13 @@ impl Item {
         self.kind == "world" || self.kind == "world_template"
     }
 
-    /// Se activa por mundo (packs de comportamiento y de recursos que no son de Marketplace).
+    /// Activated per world (behavior and resource packs that are not from the Marketplace).
     pub fn activable(&self) -> bool {
         !self.marketplace && matches!(self.kind.as_str(), "behavior_pack" | "resource_pack")
     }
 
-    /// Shard lo puede borrar: los packs y las plantillas que no son de Marketplace. Los mundos
-    /// se borran desde el juego.
+    /// Shard can delete it: packs and templates that are not from the Marketplace. Worlds
+    /// are deleted from the game.
     pub fn removable(&self) -> bool {
         !self.marketplace && self.kind != "world"
     }
@@ -88,23 +89,23 @@ fn kind_key(k: &str) -> &'static str {
     }
 }
 
-/// Lo que dio la lista.
+/// What the list gave.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Listing {
     Items(Vec<Item>),
-    /// El motor guarda el contenido por su cuenta: se importa desde su app (id y nombre).
+    /// The engine keeps the content on its own: it is imported from its app (id and name).
     FromEngine {
         engine: String,
         name: String,
     },
-    /// Falta la carpeta de datos del motor: la instancia nunca se abrió.
+    /// The engine's data folder is missing: the instance was never opened.
     NoDataFolder,
 }
 
-/// Filtro por tipo, en el orden de las píldoras.
+/// Filter by type, in the order of the pills.
 pub const FILTERS: [&str; 3] = ["all", "packs", "worlds"];
 
-/// ¿Pasa el filtro?
+/// Does it pass the filter?
 pub fn matches(c: &Item, filter: &str) -> bool {
     match filter {
         "packs" => !c.is_world(),
@@ -113,8 +114,8 @@ pub fn matches(c: &Item, filter: &str) -> bool {
     }
 }
 
-/// Segunda línea de la fila: la versión y, en un pack, en qué mundos está activo (por su
-/// nombre); en un mundo, cuántos packs tiene.
+/// Second line of the row: the version and, for a pack, in which worlds it is active (by
+/// name); for a world, how many packs it has.
 pub fn details(lang: &str, c: &Item, worlds: &[Item]) -> String {
     let mut parts: Vec<String> = c.version.iter().cloned().collect();
     if c.kind == "world" {
@@ -146,18 +147,18 @@ pub fn details(lang: &str, c: &Item, worlds: &[Item]) -> String {
     parts.join("  ·  ")
 }
 
-/// Lo que se instaló al importar: los nombres y cuántos se omitieron.
+/// What was installed on import: the names and how many were skipped.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Imported {
     pub installed: Vec<String>,
     pub skipped: usize,
 }
 
-/// Lo que la pestaña pide fuera de la UI. Cada resultado vuelve con el mismo `id` de instancia.
+/// What the tab requests outside the UI. Each result comes back with the same instance `id`.
 pub trait BedrockActions {
-    /// → [`BedrockContent::listed`] con el mismo `seq`.
+    /// → [`BedrockContent::listed`] with the same `seq`.
     fn list(&self, id: &str, seq: u64);
-    /// Elegir un archivo y instalarlo → [`BedrockContent::imported`] (nada si se cancela).
+    /// Choose a file and install it → [`BedrockContent::imported`] (nothing if canceled).
     fn import(&self, id: &str, filter_label: &str);
     /// → [`BedrockContent::removed`].
     fn remove(&self, id: &str, file: &str, name: &str);
@@ -169,12 +170,12 @@ thread_local! {
     static BEDROCK: RefCell<Option<Rc<BedrockContent>>> = const { RefCell::new(None) };
 }
 
-/// Ejecuta `f` en el hilo de la UI con el controlador de la pestaña.
+/// Runs `f` on the UI thread with the tab's controller.
 pub fn post(f: impl FnOnce(&BedrockContent) + Send + 'static) {
     crate::slot::post_to(&BEDROCK, move |x| f(x));
 }
 
-/// `f` con el controlador, ya en el hilo de la UI (si existe).
+/// `f` with the controller, already on the UI thread (if it exists).
 pub fn with(f: impl FnOnce(&BedrockContent)) {
     crate::slot::with_slot(&BEDROCK, |x| f(x));
 }
@@ -190,7 +191,7 @@ pub struct BedrockContent {
     ui: slint::Weak<MainWindow>,
     ctl: Rc<Controller>,
     actions: Box<dyn BedrockActions>,
-    /// Instancia Bedrock cuya pestaña Contenido se ve.
+    /// Bedrock instance whose Content tab is shown.
     id: RefCell<Option<String>>,
     load: RefCell<Load>,
     filter: RefCell<String>,
@@ -248,7 +249,7 @@ impl BedrockContent {
         me
     }
 
-    /// Instancia cuya pestaña se ve.
+    /// Instance whose tab is shown.
     pub fn id(&self) -> Option<String> {
         self.id.borrow().clone()
     }
@@ -289,7 +290,7 @@ impl BedrockContent {
 
     // --- Resultados -------------------------------------------------------
 
-    /// Resultado de [`BedrockActions::list`]; solo vale el de la última petición.
+    /// Result of [`BedrockActions::list`]; only the one from the last request counts.
     pub fn listed(&self, id: &str, seq: u64, result: Result<Listing, Failure>) {
         if seq != self.seq.get() || !self.is_current(id) {
             return;
@@ -304,7 +305,7 @@ impl BedrockContent {
         self.refresh();
     }
 
-    /// Como [`Self::listed`], con la última petición (pruebas y escenas).
+    /// Like [`Self::listed`], with the last request (tests and scenes).
     pub fn listed_now(&self, id: &str, result: Result<Listing, Failure>) {
         self.listed(id, self.seq.get(), result);
     }
@@ -330,7 +331,7 @@ impl BedrockContent {
         self.refresh();
     }
 
-    /// Se cerró el selector de archivos sin elegir nada.
+    /// The file picker was closed without choosing anything.
     pub fn import_cancelled(&self) {
         self.importing.set(false);
         self.refresh();
@@ -385,7 +386,7 @@ impl BedrockContent {
         self.actions.remove(&id, file, &name);
     }
 
-    /// Menú de mundos de un pack: cada mundo, con una marca si el pack está activo en él.
+    /// Worlds menu of a pack: each world, with a mark if the pack is active in it.
     fn open_menu(&self, file: &str) {
         let items = self.items();
         let Some(pack) = items.iter().find(|c| c.file == file && c.activable()) else {
@@ -465,7 +466,8 @@ impl BedrockContent {
                     fill(t("bedrockFromEngineApp"), &[("engine", name)])
                 },
             ),
-            // Sin el nombre del motor: «Abre Microsoft Store» diría otra cosa.
+            // Without the engine's name: «Abre Microsoft Store» ("Open Microsoft Store") would say
+            // something else.
             Load::Ready(Listing::NoDataFolder) => {
                 (t("bedrockNoDataFolderTitle"), t("bedrockNoDataFolderBody"))
             }
@@ -485,11 +487,12 @@ impl BedrockContent {
     }
 }
 
-/// [`BedrockActions`] contra el núcleo.
+/// [`BedrockActions`] against the core.
 pub struct CoreBedrock(pub Backend);
 
-/// ¿Falló porque el motor aún no tiene carpeta de datos (la instancia nunca se abrió)? El
-/// núcleo lo da como `invalid_input`, igual que otros errores: se pregunta solo al fallar.
+/// Did it fail because the engine does not have a data folder yet (the instance was never
+/// opened)? The core gives it as `invalid_input`, like other errors: it is only asked on
+/// failure.
 pub async fn data_folder_missing(
     core: &lcore::Core,
     inst: &lcore::instance::Instance,
@@ -502,8 +505,8 @@ pub async fn data_folder_missing(
             .unwrap_or(false)
 }
 
-/// El error de una acción de Bedrock para la UI; si falta la carpeta de datos, dice qué hacer
-/// en vez del texto genérico de `invalid_input`.
+/// The error of a Bedrock action for the UI; if the data folder is missing, it says what
+/// to do instead of the generic text of `invalid_input`.
 pub fn failure(lang: &str, e: &lcore::Error, no_data_folder: bool) -> Failure {
     let mut f = Failure::new(lang, e);
     if no_data_folder {
@@ -523,7 +526,7 @@ impl BedrockActions for CoreBedrock {
             let r = async {
                 let inst = core.find_instance(&id).await?;
                 let engine = lcore::bedrock::engine_of(&inst.game)?;
-                // Blockintosh y mcpelauncher en macOS: se importa desde la app del motor.
+                // Blockintosh and mcpelauncher on macOS: it is imported from the engine's app.
                 if !engine.installs_content(lcore::bedrock::Os::current()) {
                     return Ok(Listing::FromEngine {
                         engine: engine.as_str().into(),
@@ -532,7 +535,7 @@ impl BedrockActions for CoreBedrock {
                 }
                 match core.bedrock_list_content(&inst).await {
                     Ok(list) => Ok(Listing::Items(list.iter().map(Item::from_core).collect())),
-                    // Una instancia nueva: el motor crea su carpeta la primera vez que se abre.
+                    // A new instance: the engine creates its folder the first time it is opened.
                     Err(e) if data_folder_missing(&core, &inst, &e).await => {
                         Ok(Listing::NoDataFolder)
                     }
@@ -654,7 +657,7 @@ mod tests {
         assert_eq!(details("es", &m, &worlds), "Sin packs activos");
         m.packs = 3;
         assert_eq!(details("en", &m, &worlds), "3 active packs");
-        // Los skins no se activan por mundo: solo la versión.
+        // Skins are not activated per world: only the version.
         let skins = item("skin_pack", "skin_packs/s", "Skins");
         assert_eq!(details("es", &skins, &worlds), "");
     }
@@ -666,7 +669,7 @@ mod tests {
         assert_eq!(f.message, i18n::text("es", "bedrockNoDataFolder"));
         assert_eq!(f.kind, "invalid_input");
         assert!(f.detail.contains("data folder"), "{}", f.detail);
-        // Otro `invalid_input`: el texto de siempre.
+        // Another `invalid_input`: the usual text.
         assert_eq!(
             failure("en", &e, false).message,
             i18n::text("en", "errInvalidInput")

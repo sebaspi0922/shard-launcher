@@ -1,9 +1,10 @@
-//! Contenido por edición: Explorar busca en la edición del destino (o la del chip, que se
-//! recuerda), la instancia Bedrock tiene su pestaña Contenido (packs y mundos del motor) y la
-//! Horizon lista sus `.hmod` y no ofrece la JVM en Ajustes. Deja capturas en
-//! `target/ediciones-capturas/` (o `EDICIONES_CAPTURAS`), en español y en inglés.
+//! Content by edition: Explore searches in the destination's edition (or that of the chip,
+//! which is remembered), the Bedrock instance has its Content tab (packs and worlds of the
+//! engine) and the Horizon one lists its `.hmod` files and does not offer the JVM in
+//! Settings. It leaves screenshots in `target/ediciones-capturas/` (or `EDICIONES_CAPTURAS`),
+//! in Spanish and English.
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por proceso.
+//! A single `#[test]`: the Slint test backend starts once per process.
 
 mod comun;
 use comun::teclado;
@@ -31,7 +32,7 @@ use shard_ui::{
 };
 use slint::{ComponentHandle, Model};
 
-/// Como la app real: Explorar ofrece Bedrock y Horizon.
+/// Like the real app: Explore offers Bedrock and Horizon.
 struct ConEdiciones(Recorder);
 
 impl ContentActions for ConEdiciones {
@@ -97,7 +98,7 @@ fn snap(ui: &MainWindow, path: &Path) {
         .unwrap();
 }
 
-/// Las de ejemplo, con `survival-amigos` en Horizon y una instancia Bedrock más.
+/// The sample ones, with `survival-amigos` on Horizon and one more Bedrock instance.
 fn instancias() -> Vec<Record> {
     let mut list = fixtures::sample_instances();
     let h = list.iter_mut().find(|r| r.id == HORIZON).unwrap();
@@ -146,7 +147,7 @@ impl App {
         self.ui.global::<ContentState>()
     }
 
-    /// Contesta la búsqueda en curso con los proyectos de ejemplo de su edición.
+    /// Answers the search in progress with the sample projects of its edition.
     fn contestar(&self) {
         let s = self.content.search_state();
         self.content.page(
@@ -241,8 +242,9 @@ fn hmod(file: &str, name: &str, enabled: bool, source: &str) -> Item {
     }
 }
 
-/// Explorar sin destino: los chips eligen la edición, cada una con su fuente y sus tipos, y la
-/// elegida se recuerda. Bedrock sin clave dice dónde ponerla y no busca.
+/// Explore without a destination: the chips choose the edition, each with its source and its
+/// types, and the chosen one is remembered. Bedrock without a key says where to put it and
+/// does not search.
 fn explorar_por_chips(a: &App, out: &Path, lang: &str) {
     ir_a_contenido(a);
     assert_eq!(a.busquedas(), ["search modrinth mod «» 0 g1"]);
@@ -250,7 +252,7 @@ fn explorar_por_chips(a: &App, out: &Path, lang: &str) {
     let chips = etiquetas(&a.ui, "edition-pill");
     assert_eq!(chips.len(), 3, "Java, Bedrock y Horizon: {chips:?}");
 
-    // Bedrock: CurseForge, add-ons, sin versión ni loader, y lo recuerda.
+    // Bedrock: CurseForge, add-ons, no version or loader, and it remembers it.
     click(&by_id(&a.ui, "edition-pill")[1]);
     assert_eq!(a.st().get_edition(), "bedrock");
     assert_eq!(a.ctl.content_edition(), "bedrock");
@@ -283,7 +285,7 @@ fn explorar_por_chips(a: &App, out: &Path, lang: &str) {
     );
     a.contestar();
 
-    // Sin clave de CurseForge: el estado vacío que dice dónde ponerla, sin buscar.
+    // Without a CurseForge key: the empty state that says where to put it, without searching.
     a.keys.state(false);
     settle();
     assert_eq!(by_id(&a.ui, "needs-key").len(), 1);
@@ -313,7 +315,7 @@ fn explorar_por_chips(a: &App, out: &Path, lang: &str) {
     assert_eq!(a.ctl.content_edition(), "horizon");
     snap(&a.ui, &out.join(format!("explorar-horizon-{lang}.png")));
 
-    // Teclado: los chips son una parada de Tab; las flechas cambian de chip e Intro elige.
+    // Keyboard: the chips are one Tab stop; the arrow keys change chip and Enter chooses.
     teclado::comprobar_acciones(&a.ui, "Explorar Horizon", false);
     let paradas = teclado::recorrer_con_tab(&a.ui, 60);
     let horizon = a
@@ -336,8 +338,8 @@ fn explorar_por_chips(a: &App, out: &Path, lang: &str) {
     a.rec.take();
 }
 
-/// Con destino manda la instancia: Bedrock instala con su API (y el mundo elegido en la
-/// ficha); un archivo que el autor no deja bajar lleva a su página.
+/// With a destination the instance rules: Bedrock installs with its API (and the world
+/// chosen in the detail); a file the author does not allow downloading leads to its page.
 fn explorar_con_destino_bedrock(a: &App, out: &Path, lang: &str) {
     a.content.open_for(BEDROCK, None, None);
     settle();
@@ -357,14 +359,14 @@ fn explorar_con_destino_bedrock(a: &App, out: &Path, lang: &str) {
     a.contestar();
     a.rec.take();
 
-    // «Instalar» de la tarjeta: el add-on más nuevo en la instancia Bedrock.
+    // «Instalar» on the card: the newest add-on in the Bedrock instance.
     let play = by_id(&a.ui, "card-play");
     click(&play[0]);
     assert_eq!(
         a.rec.take(),
         [format!("install bedrock {BEDROCK} 1001 None None")]
     );
-    // El autor no deja bajarlo: se abre la ficha con el aviso y su página.
+    // The author does not allow downloading it: the detail opens with the notice and its page.
     let req = InstallRequest {
         edition: Edition::Bedrock,
         instance_id: BEDROCK.into(),
@@ -422,7 +424,7 @@ fn explorar_con_destino_bedrock(a: &App, out: &Path, lang: &str) {
         "el bloqueado abre su página"
     );
     assert_eq!(by_id(&a.ui, "version-play").len(), 1);
-    // El mundo es opcional: «En ningún mundo» o uno de la instancia.
+    // The world is optional: «En ningún mundo» or one of the instance.
     a.st()
         .invoke_sheet_pick_world("minecraftWorlds/Lm9TtR4wqYs=".into());
     settle();
@@ -445,15 +447,15 @@ fn explorar_con_destino_bedrock(a: &App, out: &Path, lang: &str) {
     );
     a.st().invoke_sheet_close();
     settle();
-    // Otra ficha vuelve a pedir los mundos (pudo entrar o salir alguno) y, mientras tanto,
-    // ofrece los que ya conocía.
+    // Another detail requests the worlds again (one may have come or gone) and, meanwhile,
+    // offers the ones it already knew.
     a.rec.take();
     a.content.open_sheet("1001");
     settle();
     let asked = a.rec.take();
     assert!(asked.contains(&format!("worlds {BEDROCK}")), "{asked:?}");
     assert!(a.st().get_sheet_has_worlds());
-    // El título de la lista es el de la edición de la ficha, aunque la página cambie de edición.
+    // The list title is that of the detail's edition, even if the page changes edition.
     let archivos = shard_ui::i18n::text(lang, "versionsFiles");
     assert_eq!(a.st().get_sheet_versions_title(), archivos);
     a.content.open_for(HORIZON, None, None);
@@ -464,7 +466,7 @@ fn explorar_con_destino_bedrock(a: &App, out: &Path, lang: &str) {
     settle();
     a.rec.take();
 
-    // Horizon con destino: el registro, con la instancia para ver lo que carga su build.
+    // Horizon with a destination: the registry, with the instance to see what its build loads.
     a.content.open_for(HORIZON, Some("shader"), None);
     settle();
     let b = a.busquedas();
@@ -477,9 +479,10 @@ fn explorar_con_destino_bedrock(a: &App, out: &Path, lang: &str) {
     a.rec.take();
 }
 
-/// «Instalar» de una tarjeta que el autor no deja bajar: el aviso va a la ficha de ESE proyecto.
-/// Si no hay ficha que lo diga (el proyecto ya no está en la lista, o hay otra abierta, que no
-/// se pisa), sale el mensaje del fallo en un aviso.
+/// «Instalar» on a card the author does not allow downloading: the notice goes to the
+/// detail of THAT project. If there is no detail to say it (the project is no longer in the
+/// list, or another is open, which is not overwritten), the failure message comes out in a
+/// notice.
 fn descarga_bloqueada_sin_su_ficha(a: &App) {
     a.content.open_for(BEDROCK, None, None);
     settle();
@@ -505,7 +508,7 @@ fn descarga_bloqueada_sin_su_ficha(a: &App) {
     };
     let titulo = |a: &App| etiquetas(&a.ui, "txt-sheet-title");
 
-    // Otra ficha abierta: ni se reemplaza ni recibe el aviso de otro proyecto.
+    // Another detail open: it is neither replaced nor does it receive another project's notice.
     a.content.open_sheet("1002");
     settle();
     let antes = titulo(a);
@@ -519,7 +522,8 @@ fn descarga_bloqueada_sin_su_ficha(a: &App) {
     a.st().invoke_sheet_close();
     settle();
 
-    // Un proyecto que ya no está en la lista: no hay ficha que abrir, pero el fallo no es mudo.
+    // A project that is no longer in the list: there is no detail to open, but the failure is
+    // not silent.
     let (req, f) = bloqueada("9999");
     a.content.install_done(&req, Err(f));
     settle();
@@ -528,8 +532,8 @@ fn descarga_bloqueada_sin_su_ficha(a: &App) {
     a.rec.take();
 }
 
-/// La pestaña Contenido de una instancia Bedrock: packs y mundos, el menú de mundos, quitar
-/// con confirmación (sin copia) e importar; y el motor que no deja instalar.
+/// The Content tab of a Bedrock instance: packs and worlds, the worlds menu, remove with
+/// confirmation (no copy) and import; and the engine that does not allow installing.
 fn contenido_bedrock(a: &App, out: &Path, lang: &str) {
     a.detail.open(BEDROCK, Some(InstanceTab::Content));
     settle();
@@ -560,7 +564,7 @@ fn contenido_bedrock(a: &App, out: &Path, lang: &str) {
     snap(&a.ui, &out.join(format!("contenido-bedrock-{lang}.png")));
     teclado::comprobar_acciones(&a.ui, "Contenido de Bedrock", false);
 
-    // Menú de mundos: activa el pack en «Creativo».
+    // Worlds menu: enables the pack in «Creativo».
     click(&by_id(&a.ui, "bedrock-worlds-menu")[0]);
     let mundos: Vec<(String, bool)> = st
         .get_menu_worlds()
@@ -576,7 +580,7 @@ fn contenido_bedrock(a: &App, out: &Path, lang: &str) {
         &out.join(format!("contenido-bedrock-menu-{lang}.png")),
     );
     teclado::comprobar_acciones(&a.ui, "menú de mundos", true);
-    // Intro sobre la segunda entrada («Creativo»), con las flechas del menú.
+    // Enter on the second entry («Creativo»), with the menu's arrow keys.
     teclado::abajo(&a.ui, &[]);
     teclado::abajo(&a.ui, &[]);
     teclado::enter(&a.ui);
@@ -592,7 +596,7 @@ fn contenido_bedrock(a: &App, out: &Path, lang: &str) {
     st.set_menu_file("".into());
     settle();
 
-    // Quitar pide confirmación y dice que no queda copia.
+    // Remove asks for confirmation and says that no copy remains.
     click(&by_id(&a.ui, "bedrock-remove")[0]);
     assert_eq!(by_id(&a.ui, "bedrock-confirm-remove").len(), 1);
     snap(
@@ -609,7 +613,7 @@ fn contenido_bedrock(a: &App, out: &Path, lang: &str) {
         )
     );
 
-    // Una plantilla no está activa en ningún mundo: el aviso no los menciona.
+    // A template is not active in any world: the notice does not mention them.
     let quitar = by_id(&a.ui, "bedrock-remove");
     click(quitar.last().unwrap());
     assert_eq!(by_id(&a.ui, "bedrock-confirm-remove").len(), 1);
@@ -622,7 +626,7 @@ fn contenido_bedrock(a: &App, out: &Path, lang: &str) {
     settle();
     a.rec.take();
 
-    // Importar y «Añadir» (Explorar en Bedrock con la instancia de destino).
+    // Import and «Añadir» (Explore on Bedrock with the destination instance).
     click(&by_id(&a.ui, "bedrock-import")[0]);
     assert_eq!(a.rec.take()[0], format!("bedrock-import {BEDROCK}"));
     a.bedrock.import_cancelled();
@@ -635,7 +639,7 @@ fn contenido_bedrock(a: &App, out: &Path, lang: &str) {
     assert_eq!(a.content.filters().edition, Edition::Bedrock);
     a.rec.take();
 
-    // Blockintosh: lo dice y cómo hacerlo en el motor, sin una lista vacía muda.
+    // Blockintosh: it says so and how to do it in the engine, without a silent empty list.
     a.detail.open(BEDROCK, Some(InstanceTab::Content));
     settle();
     a.bedrock.listed_now(
@@ -654,8 +658,8 @@ fn contenido_bedrock(a: &App, out: &Path, lang: &str) {
     );
     a.rec.take();
 
-    // Una instancia que nunca se abrió: el motor aún no tiene carpeta de datos. Se dice qué
-    // hacer en vez de un error genérico.
+    // An instance that was never opened: the engine does not have a data folder yet. It says
+    // what to do instead of a generic error.
     a.detail.open(BEDROCK, Some(InstanceTab::Content));
     settle();
     a.bedrock.listed_now(BEDROCK, Ok(Listing::NoDataFolder));
@@ -675,8 +679,8 @@ fn contenido_bedrock(a: &App, out: &Path, lang: &str) {
     a.rec.take();
 }
 
-/// Horizon: los `.hmod` con su interruptor (escribe `horizon-mods.txt` vía el núcleo) y Ajustes
-/// sin memoria ni JVM.
+/// Horizon: the `.hmod` files with their switch (writes `horizon-mods.txt` through the core)
+/// and Settings without memory or JVM.
 fn contenido_horizon(a: &App, out: &Path, lang: &str) {
     a.detail.open(HORIZON, Some(InstanceTab::Content));
     settle();
@@ -705,7 +709,7 @@ fn contenido_horizon(a: &App, out: &Path, lang: &str) {
         a.rec.take(),
         [format!("content-enable {HORIZON} mod/zoom.hmod true")]
     );
-    // «Añadir» abre Explorar en Horizon.
+    // «Añadir» opens Explore on Horizon.
     ist.invoke_add();
     let r = a.rec.take();
     assert!(
@@ -755,7 +759,7 @@ fn contenido_por_edicion() {
         a.ui.hide().unwrap();
     }
 
-    // Al abrir, sin destino, se explora la edición que se eligió la última vez.
+    // On opening, without a destination, the edition chosen last time is explored.
     let a = montar("es");
     a.ctl.set_prefs(UiPrefs {
         content_edition: "horizon".into(),

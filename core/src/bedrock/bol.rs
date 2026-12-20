@@ -1,13 +1,13 @@
-//! BedrockOnLinux (github.com/Wyze3306/BedrockOnLinux, MIT): el port de la versión de
-//! Windows para Linux. Contrato probado con la 3.0.2:
+//! BedrockOnLinux (github.com/Wyze3306/BedrockOnLinux, MIT): the port of the Windows version
+//! for Linux. Contract tested with 3.0.2:
 //!
 //! - `--version` → `BedrockOnLinux 3.0.2`.
-//! - `versions --beta` → por edición una cabecera `Nombre  (--mc <id>)` y una línea por build
+//! - `versions --beta` → per edition a header `Nombre  (--mc <id>)` and one line per build
 //!   (`    1.26.71.1     installed`).
-//! - `play` abre el juego (proceso propio); `setup --mc <release|preview> [--version B]`
-//!   instala una build y la deja elegida.
+//! - `play` opens the game (its own process); `setup --mc <release|preview> [--version B]`
+//!   installs a build and leaves it selected.
 //!
-//! Shard nunca llama a `inject`, `betterrtx` ni a nada de LeviLamina.
+//! Shard never calls `inject`, `betterrtx` or anything from LeviLamina.
 
 use std::path::{Path, PathBuf};
 
@@ -20,10 +20,10 @@ use crate::{Error, Result};
 
 pub const EXE: &str = "bedrock-on-linux";
 pub const FLATPAK_ID: &str = "io.github.wyze3306.BedrockOnLinux";
-/// Releases estables (la API de GitHub da la última que no es prerelease).
+/// Stable releases (the GitHub API gives the latest one that is not a prerelease).
 pub const LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/Wyze3306/BedrockOnLinux/releases/latest";
-/// Donde Shard deja el AppImage que instala (dentro de `bedrock/`).
+/// Where Shard leaves the AppImage it installs (inside `bedrock/`).
 pub const APPIMAGE: &str = "engines/bol/BedrockOnLinux.AppImage";
 
 /// `BedrockOnLinux 3.0.2` → `3.0.2`.
@@ -34,7 +34,7 @@ pub fn parse_version(out: &str) -> Option<String> {
         .then(|| v.to_owned())
 }
 
-/// Versión de `flatpak info <id>` (`Version: 3.0.2`, también traducido: `Versión: …`).
+/// Version from `flatpak info <id>` (`Version: 3.0.2`, also translated: `Versión: …`).
 pub fn parse_flatpak_version(out: &str) -> Option<String> {
     out.lines().find_map(|l| {
         let (k, v) = l.split_once(':')?;
@@ -43,13 +43,13 @@ pub fn parse_flatpak_version(out: &str) -> Option<String> {
     })
 }
 
-/// Builds de `versions --beta`: solo las ediciones release y preview.
+/// Builds from `versions --beta`: only the release and preview editions.
 pub fn parse_versions(out: &str) -> Vec<GameBuild> {
     let mut channel = None;
     let mut list = Vec::new();
     for line in out.lines() {
         if !line.starts_with(' ') {
-            // Cabecera de edición (o una línea de aviso): `Minecraft for Windows  (--mc release)`.
+            // Edition header (or a warning line): `Minecraft for Windows  (--mc release)`.
             channel = match line
                 .rsplit_once("(--mc ")
                 .map(|(_, r)| r.trim_end_matches(')'))
@@ -76,7 +76,7 @@ pub fn parse_versions(out: &str) -> Vec<GameBuild> {
     list
 }
 
-/// Busca BedrockOnLinux: en el `PATH`, como Flatpak y como el AppImage de Shard.
+/// Looks for BedrockOnLinux: in the `PATH`, as Flatpak and as Shard's AppImage.
 pub async fn detect(host: &Host) -> Option<Detected> {
     if let Some(path) = host.which(EXE) {
         let version = host
@@ -116,7 +116,7 @@ pub async fn detect(host: &Host) -> Option<Detected> {
     None
 }
 
-/// Programa y primeros argumentos para hablar con el motor detectado.
+/// Program and first arguments to talk to the detected engine.
 fn command(host: &Host, d: &Detected) -> (PathBuf, Vec<String>) {
     match d.via {
         Via::Flatpak => (
@@ -140,7 +140,7 @@ pub async fn versions(host: &Host, d: &Detected) -> Result<Vec<GameBuild>> {
     Ok(parse_versions(&out))
 }
 
-/// `play`, antes con `setup` si la instancia pide Preview o una build.
+/// `play`, first with `setup` if the instance asks for Preview or a build.
 pub fn launch(host: &Host, d: &Detected, instance: &Instance, channel: Channel) -> Launch {
     let (program, base) = command(host, d);
     let with = |extra: &[&str]| {
@@ -169,7 +169,7 @@ pub fn launch(host: &Host, d: &Detected, instance: &Instance, channel: Channel) 
     }
 }
 
-/// Carpeta de datos del motor (`docs/files.md` de BoL).
+/// The engine's data folder (BoL's `docs/files.md`).
 fn data_dir(host: &Host, d: Option<&Detected>) -> Option<PathBuf> {
     let home = host.home.as_ref()?;
     if d.is_some_and(|d| d.via == Via::Flatpak) {
@@ -186,8 +186,8 @@ fn data_dir(host: &Host, d: Option<&Detected>) -> Option<PathBuf> {
     Some(xdg.join("bedrock-on-linux"))
 }
 
-/// Los mundos están en `compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft
-/// Bedrock` (por cuenta, en `Users/*/games/com.mojang/minecraftWorlds`). Solo si ya existe.
+/// Worlds are in `compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock`
+/// (per account, in `Users/*/games/com.mojang/minecraftWorlds`). Only if it already exists.
 pub fn worlds_dir(host: &Host, d: Option<&Detected>) -> Option<PathBuf> {
     let dir = data_dir(host, d)?
         .join("compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock");
@@ -207,7 +207,7 @@ pub struct Asset {
     pub size: u64,
 }
 
-/// El AppImage de x86_64 y su `SHA256SUMS` de una release.
+/// The x86_64 AppImage and its `SHA256SUMS` from a release.
 pub fn pick(release: &Release) -> Option<(&Asset, &Asset)> {
     let v = release.tag_name.trim_start_matches('v');
     let find = |n: String| release.assets.iter().find(|a| a.name == n);
@@ -227,7 +227,7 @@ pub fn sum_of(sums: &str, name: &str) -> Option<String> {
     })
 }
 
-/// Deja el AppImage ejecutable.
+/// Makes the AppImage executable.
 pub fn make_executable(p: &Path) -> Result<()> {
     #[cfg(unix)]
     {

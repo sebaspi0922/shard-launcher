@@ -1,7 +1,7 @@
-//! Identificación por hash del contenido de una instancia (mods, resource packs
-//! y shaders): SHA-1 contra Modrinth (`POST /version_files`, en lote) y, si hay
-//! clave, la huella de CurseForge. Todo queda en una caché local, así que sin
-//! red se sigue sabiendo lo que ya se identificó una vez.
+//! Identification by hash of an instance's content (mods, resource packs and
+//! shaders): SHA-1 against Modrinth (`POST /version_files`, in batch) and, if there is
+//! a key, the CurseForge fingerprint. Everything is kept in a local cache, so without
+//! network what was identified once is still known.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Seek};
@@ -17,10 +17,10 @@ use crate::fsutil::{blocking, mtime_secs, now_secs, read_json, write_json};
 use crate::{Error, Result};
 
 const CACHE_SCHEMA: u32 = 1;
-/// Un archivo que nadie reconoció se vuelve a preguntar pasado este tiempo.
+/// A file that nobody recognized is asked about again after this time.
 const UNKNOWN_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
 
-/// De qué proyecto y versión es un archivo.
+/// Which project and version a file is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Origin {
     pub source: Source,
@@ -28,7 +28,7 @@ pub struct Origin {
     pub project_name: Option<String>,
     pub version_id: String,
     pub version_number: String,
-    /// Versiones de Minecraft que declara la plataforma (no siempre fiables).
+    /// Minecraft versions that the platform declares (not always reliable).
     pub mc_versions: Vec<String>,
     pub loaders: Vec<String>,
 }
@@ -50,27 +50,27 @@ impl Origin {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct IdentifiedFile {
     pub kind: ContentKind,
-    /// Nombre sin `.disabled`.
+    /// Name without `.disabled`.
     pub file: String,
     pub enabled: bool,
     pub sha1: String,
-    /// `None` si ni Modrinth ni CurseForge lo conocen (o aún no se preguntó).
+    /// `None` if neither Modrinth nor CurseForge knows it (or it has not been asked yet).
     pub origin: Option<Origin>,
-    /// La respuesta salió de la caché, no de la red.
+    /// The response came from the cache, not the network.
     pub cached: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Identification {
     pub files: Vec<IdentifiedFile>,
-    /// No se pudo preguntar a la red (sin conexión o modo offline): lo no
-    /// cacheado queda sin identificar.
+    /// The network could not be asked (no connection or offline mode): what is not cached
+    /// stays unidentified.
     pub offline: bool,
     pub warnings: Vec<String>,
 }
 
 impl Identification {
-    /// El archivo (sin `.disabled`) de un proyecto, si está.
+    /// The file (without `.disabled`) of a project, if present.
     pub fn by_file(&self, file: &str) -> Option<&IdentifiedFile> {
         let file = file.strip_suffix(".disabled").unwrap_or(file);
         self.files.iter().find(|f| f.file == file)
@@ -81,10 +81,10 @@ impl Identification {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Cache {
     schema: u32,
-    /// Ruta absoluta → hash del archivo, válido mientras no cambien tamaño y fecha.
+    /// Absolute path -> file hash, valid as long as size and date do not change.
     #[serde(default)]
     hashes: BTreeMap<String, HashEntry>,
-    /// SHA-1 → lo que se sabe de él.
+    /// SHA-1 -> what is known about it.
     #[serde(default)]
     known: BTreeMap<String, KnownEntry>,
 }
@@ -101,11 +101,11 @@ struct HashEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct KnownEntry {
     origin: Option<Origin>,
-    /// Segundos desde 1970 de la última consulta.
+    /// Seconds since 1970 of the last query.
     checked_at: u64,
 }
 
-/// SHA-1 del archivo y, si se pide, su huella de CurseForge.
+/// SHA-1 of the file and, if requested, its CurseForge fingerprint.
 async fn hash_file(path: &Path, want_fingerprint: bool) -> Result<(String, Option<u32>)> {
     let path = path.to_path_buf();
     blocking(move || {
@@ -149,8 +149,8 @@ impl Content {
             .join("doctor-identity.json")
     }
 
-    /// Identifica por hash los mods, resource packs y shaders de la instancia.
-    /// Con `online = false` (o sin red) usa solo la caché.
+    /// Identifies by hash the instance's mods, resource packs and shaders.
+    /// With `online = false` (or without network) it uses only the cache.
     pub async fn identify_files(&self, instance: &str, online: bool) -> Result<Identification> {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
@@ -165,7 +165,7 @@ impl Content {
         let mut cache: Cache = read_json(&cache_path).await?.unwrap_or_default();
         let use_cf = online && self.core.has_curseforge_key().await.unwrap_or(false);
 
-        // 1. Hash de cada archivo (reutiliza el de la caché si no cambió).
+        // 1. Hash of each file (reuses the one from the cache if it did not change).
         let mut hashed: Vec<(InstalledContent, String, Option<u32>)> = Vec::new();
         for item in items {
             let path = disk_path(&game_dir, item.kind, &item.file, item.enabled)?;
@@ -196,7 +196,7 @@ impl Content {
             hashed.push((item, sha1, fp));
         }
 
-        // 2. Lo que falta por saber (o lo desconocido que ya caducó).
+        // 2. What is still unknown (or the unknown that has already expired).
         let now = now_secs() as u64;
         let pending = |cache: &Cache, sha1: &str| match cache.known.get(sha1) {
             None => true,
@@ -259,7 +259,7 @@ impl Content {
             }
         }
 
-        // 3. Resultado: caché, y si no, lo que diga `content.json`.
+        // 3. Result: cache, and if not, what `content.json` says.
         for (item, sha1, _) in hashed {
             let known = cache.known.get(&sha1).and_then(|k| k.origin.clone());
             let cached = !asked.contains(&sha1);
@@ -274,8 +274,8 @@ impl Content {
             });
         }
 
-        // Solo se guardan los hashes de archivos que siguen existiendo (también
-        // los de otras instancias) y lo que se sabe de esos hashes.
+        // Only the hashes of files that still exist (also those of other instances) and what
+        // is known about those hashes are saved.
         let alive: Vec<String> = result
             .files
             .iter()
@@ -305,7 +305,7 @@ impl Content {
         let mut ids: Vec<String> = versions.values().map(|v| v.project_id.clone()).collect();
         ids.sort();
         ids.dedup();
-        // El nombre es un extra: si falla, se identifica igual.
+        // The name is an extra: if it fails, it is identified anyway.
         let names: HashMap<String, String> = match self.modrinth.projects(&ids).await {
             Ok(p) => p.into_iter().map(|p| (p.id, p.title)).collect(),
             Err(e) => {
@@ -358,8 +358,8 @@ impl Content {
     }
 }
 
-/// Procedencia que ya anotó Shard al instalar (sin versiones de MC).
-/// Solo vale si el archivo no cambió desde entonces.
+/// Provenance that Shard already recorded on install (without MC versions).
+/// It is only valid if the file has not changed since then.
 fn tracked_origin(item: &InstalledContent, sha1: &str) -> Option<Origin> {
     if item
         .sha1

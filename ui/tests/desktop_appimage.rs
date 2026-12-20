@@ -1,7 +1,7 @@
-//! El `.desktop` del AppImage dice a qué ventana corresponde: sin
-//! `StartupWMClass` los entornos X11 que asocian el acceso por la clase de la
-//! ventana (`WM_CLASS`, que Shard pone a `dev.shard.Shard`) no la agrupan con
-//! él. Se lee el texto de `tools/release/linux.sh`, no un AppImage construido.
+//! The AppImage `.desktop` says which window it corresponds to: without `StartupWMClass`,
+//! X11 environments that associate the launcher by the window class (`WM_CLASS`, which Shard
+//! sets to `dev.shard.Shard`) do not group the window with it. The text of
+//! `tools/release/linux.sh` is read, not a built AppImage.
 
 #[test]
 fn el_desktop_del_appimage_lleva_la_clase_de_la_ventana() {

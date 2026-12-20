@@ -1,5 +1,5 @@
-//! Reparar los assets también arregla las copias en `assets/virtual/<id>` y en
-//! `<gameDir>/resources` (índices antiguos), no solo `assets/objects`.
+//! Repairing the assets also fixes the copies in `assets/virtual/<id>` and in
+//! `<gameDir>/resources` (old indexes), not just `assets/objects`.
 
 mod comun;
 
@@ -16,8 +16,8 @@ const CLIENTE: &[u8] = b"cliente";
 const SONIDO: &[u8] = b"sonido bueno";
 const URL: &str = "https://example.invalid/x";
 
-/// Versión sin red con un índice `virtual` + `map_to_resources` de un solo
-/// objeto, ya bien descargado en `assets/objects` (como tras reparar).
+/// Version without a network with a `virtual` + `map_to_resources` index of a single
+/// object, already properly downloaded in `assets/objects` (as after repairing).
 async fn preparar(dir: &Path) -> Core {
     let core = Core::open(Options {
         data_dir: Some(dir.to_path_buf()),
@@ -58,8 +58,8 @@ async fn preparar(dir: &Path) -> Core {
     core
 }
 
-/// Las copias se hicieron con el objeto corrupto (mismo tamaño); después el
-/// objeto se volvió a bajar. Reparar (`Verify::Full`) tiene que rehacerlas.
+/// The copies were made with the corrupt object (same size); afterwards the object was
+/// downloaded again. Repairing (`Verify::Full`) has to rebuild them.
 #[tokio::test]
 async fn reparar_rehace_copias_corruptas_del_mismo_tamano() {
     let dir = tempfile::tempdir().unwrap();
@@ -81,10 +81,10 @@ async fn reparar_rehace_copias_corruptas_del_mismo_tamano() {
     assert_eq!(std::fs::read(&resources_copy).unwrap(), SONIDO);
 }
 
-/// En un arranque normal (`Verify::Size`) no se calcula ningún hash. La copia
-/// de `assets/virtual`, que es del launcher, se rehace si tiene otro tamaño
-/// (p. ej. cortada); la de `<gameDir>/resources` se deja como está, porque ahí
-/// se cambiaban sonidos a mano antes de la 1.6 y solo reparar la sobrescribe.
+/// On a normal startup (`Verify::Size`) no hash is computed. The copy in
+/// `assets/virtual`, which belongs to the launcher, is rebuilt if it has another size
+/// (e.g. cut off); the one in `<gameDir>/resources` is left as it is, because sounds
+/// were changed by hand there before 1.6 and only repairing overwrites it.
 #[tokio::test]
 async fn arranque_normal_rehace_virtual_y_respeta_resources() {
     let dir = tempfile::tempdir().unwrap();
@@ -103,7 +103,7 @@ async fn arranque_normal_rehace_virtual_y_respeta_resources() {
     assert_eq!(std::fs::read(&virtual_copy).unwrap(), SONIDO);
     assert_eq!(std::fs::read(&resources_copy).unwrap(), b"mi sonido de mod");
 
-    // Lo que falta en `resources` sí se copia.
+    // What is missing in `resources` is copied.
     std::fs::remove_file(&resources_copy).unwrap();
     core.map_assets_to_resources(&installed.assets, &game)
         .await

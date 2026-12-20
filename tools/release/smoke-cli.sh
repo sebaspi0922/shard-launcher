@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Prueba el CLI `shard` de un paquete: que es de esta versión y que detecta su
-# paquete (pregunta por actualizaciones a un latest.json local y comprueba el
-# tipo de paquete y el enlace de su clave). Corre en bash de Linux, el 3.2 de
-# macOS y Git Bash de Windows.
-# Uso: smoke-cli.sh <ejecutable de shard> <clave en latest.json> [argumentos
-#      que van antes de los del CLI, p. ej. --cli con el AppImage]
+# Tests the `shard` CLI of a package: that it is of this version and that it detects its
+# package (asks for updates from a local latest.json and checks the package
+# type and the link of its key). Runs on Linux bash, macOS 3.2 and Windows
+# Git Bash.
+# Usage: smoke-cli.sh <ejecutable de shard> <clave en latest.json> [arguments
+#      that go before the CLI's, e.g. --cli with the AppImage]
 set -euo pipefail
 bin=${1:?ruta al ejecutable}
 key=${2:?clave del paquete, p. ej. linux-x86_64-tar}
@@ -17,7 +17,7 @@ case "$key" in
     *) echo "clave desconocida: $key" >&2; exit 2 ;;
 esac
 pre=("$@")
-# Un array vacío con set -u falla en bash 3.2: de ahí el ${pre[@]+…}.
+# An empty array with set -u fails in bash 3.2: hence the ${pre[@]+...}.
 cli() { "$bin" ${pre[@]+"${pre[@]}"} "$@"; }
 
 version=$(cli --version | tr -d '\r')
@@ -51,7 +51,7 @@ if [[ -z "$ready" ]]; then
     cat "$work/http.log" >&2
     exit 1
 fi
-# Ruta nativa para shard.exe en Git Bash.
+# Native path for shard.exe in Git Bash.
 data=$work/data
 if command -v cygpath > /dev/null; then data=$(cygpath -m "$data"); fi
 

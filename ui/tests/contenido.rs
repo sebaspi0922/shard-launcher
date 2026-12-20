@@ -1,10 +1,8 @@
-//! Pruebas de interacción de Contenido y Servidores (fase 4): clics y
-//! teclado de verdad sobre la UI; lo que se pide al núcleo se apunta
-//! (`fixtures::Recorder`) y el test entrega los resultados a los
-//! controladores, como harían `content_backend` y `servers::CoreServers`.
+//! Interaction tests of Content and Servers (phase 4): real clicks and keyboard on the UI;
+//! what is requested from the core is recorded (`fixtures::Recorder`) and the test delivers
+//! the results to the controllers, as `content_backend` and `servers::CoreServers` would.
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: the Slint test backend starts once per process.
 
 mod comun;
 use comun::{by_id, click_y_settle as click, settle, type_text};
@@ -87,7 +85,7 @@ fn fail() -> Failure {
     }
 }
 
-/// Abre Contenido y contesta la primera búsqueda con los datos de ejemplo.
+/// Opens Content and answers the first search with the sample data.
 fn open_content(a: &App) {
     a.ui.set_route(Route::Content);
     a.ui.invoke_route_changed(Route::Content);
@@ -95,7 +93,7 @@ fn open_content(a: &App) {
     answer(a);
 }
 
-/// Contesta la búsqueda en curso (FakeBridge).
+/// Answers the search in progress (FakeBridge).
 fn answer(a: &App) {
     let s = a.content.search_state();
     a.content.page(
@@ -133,7 +131,7 @@ fn busqueda_filtros_y_texto() {
         "6 resultados"
     );
 
-    // Otro tipo: busca ya, y la respuesta vieja no pisa la nueva.
+    // Another type: it searches right away, and the old response does not overwrite the new one.
     let old = a.content.search_state().generation();
     click(&by_label(&a.ui, "Shaders")[0]);
     assert_eq!(searches(&a.rec), ["search modrinth shader «» 0 g2"]);
@@ -153,7 +151,7 @@ fn busqueda_filtros_y_texto() {
     answer(&a);
     assert_eq!(by_id(&a.ui, "card").len(), 1);
 
-    // Texto: espera a dejar de teclear y busca una sola vez.
+    // Text: it waits for typing to stop and searches only once.
     click(&by_label(&a.ui, "Mods")[0]);
     a.rec.take();
     answer(&a);
@@ -174,7 +172,7 @@ fn busqueda_filtros_y_texto() {
     answer(&a);
     assert_eq!(by_id(&a.ui, "card").len(), 1);
 
-    // Orden y error con reintento.
+    // Order and error with retry.
     a.content.set_filters(
         Filters {
             text: String::new(),
@@ -197,7 +195,7 @@ fn mas_resultados_al_bajar() {
     let a = app("es");
     open_content(&a);
     a.rec.take();
-    // 30 en total: al acercarse al final pide desde el 20.
+    // 30 in total: when nearing the end it requests from 20.
     let g = a.content.search_state().generation();
     a.content.set_filters(
         Filters {
@@ -223,12 +221,12 @@ fn mas_resultados_al_bajar() {
         searches(&a.rec),
         [format!("search modrinth mod «x» 20 g{g2}")]
     );
-    // Una sola petición a la vez.
+    // Only one request at a time.
     a.ui.global::<ContentState>().invoke_scrolled(50.0);
     assert!(searches(&a.rec).is_empty());
 
-    // Falla la segunda página: seguir bajando no reintenta solo, pero el
-    // «Reintentar» del pie (retry-more) vuelve a pedir esa misma página y conserva lo visto.
+    // The second page fails: scrolling further does not retry by itself, but the footer's
+    // «Reintentar» (retry-more) requests that same page again and keeps what was seen.
     a.content.page(g2, Err(fail()));
     settle();
     a.ui.global::<ContentState>().invoke_scrolled(50.0);
@@ -251,7 +249,7 @@ fn ficha_e_instalacion() {
     let a = app("es");
     open_content(&a);
     a.rec.take();
-    // Sin destino, «Instalar» abre la ficha con la primera instancia.
+    // Without a destination, «Instalar» opens the detail with the first instance.
     click(&by_id(&a.ui, "card-play")[0]);
     assert!(a.content.sheet_open());
     let asked = a.rec.take();
@@ -284,7 +282,7 @@ fn ficha_e_instalacion() {
             .contains("0.6.13+mc1.21.4")
     );
 
-    // Una versión concreta: se instala esa; mientras, no se puede otra.
+    // A specific version: that one is installed; meanwhile, another cannot be.
     click(&by_id(&a.ui, "version-play")[1]);
     assert_eq!(
         a.rec.take(),
@@ -316,7 +314,7 @@ fn ficha_e_instalacion() {
     assert!(!a.content.sheet_open(), "la ficha se cierra al instalar");
     assert_eq!(a.rec.take(), ["installed survival-amigos"]);
 
-    // Otra instancia en la ficha: versiones de esa.
+    // Another instance in the detail: versions of that one.
     click(&by_id(&a.ui, "card")[1]);
     a.rec.take();
     a.ui.global::<ContentState>()
@@ -329,7 +327,7 @@ fn ficha_e_instalacion() {
             .any(|x| x.starts_with("versions lithium Some(\"1.20.1\") Some(\"forge\")")),
         "{asked:?}"
     );
-    // Error al instalar: aviso en rojo y la ficha sigue abierta.
+    // Install error: red notice and the detail stays open.
     a.content.versions_loaded(
         a.content.versions_seq(),
         Ok(fixtures::sample_versions(
@@ -382,8 +380,8 @@ fn ficha_con_la_instancia_de_inicio_y_respuesta_en_camino() {
             .any(|x| x.starts_with("versions fresh-animations Some(\"1.21.4\") None")),
         "{asked:?}"
     );
-    // Otra instancia con los mismos filtros mientras llega la respuesta: no
-    // se pide de nuevo y la respuesta en camino sigue valiendo.
+    // Another instance with the same filters while the response arrives: it is not requested
+    // again and the response on its way is still valid.
     let seq = a.content.versions_seq();
     a.ui.global::<ContentState>()
         .invoke_sheet_pick_instance("survival-amigos".into());
@@ -400,8 +398,8 @@ fn ficha_con_la_instancia_de_inicio_y_respuesta_en_camino() {
     settle();
     assert_eq!(by_id(&a.ui, "version").len(), 4);
 
-    // Cerrar con una consulta en camino y abrir otra ficha sin instancias:
-    // la respuesta vieja no llega a la nueva, que tampoco se queda cargando.
+    // Closing with a query on the way and opening another detail without instances: the old
+    // response does not reach the new one, which also does not stay loading.
     click(&by_id(&a.ui, "sheet-close")[0]);
     click(&by_id(&a.ui, "card")[0]);
     let seq = a.content.versions_seq();
@@ -438,12 +436,12 @@ fn destino_desde_una_instancia() {
         .installed_loaded("survival-amigos", fixtures::sample_installed());
     answer(&a);
     assert_eq!(by_id(&a.ui, "target").len(), 1);
-    // Sodium ya está: insignia en lugar de botón.
+    // Sodium is already there: badge instead of a button.
     let items = a.ui.global::<ContentState>().get_items();
     assert!(items.row_data(0).unwrap().installed);
     assert!(!items.row_data(3).unwrap().installed);
     a.rec.take();
-    // Con destino, «Instalar» instala ya la compatible más nueva.
+    // With a destination, «Instalar» installs the newest compatible one right away.
     let plays = by_id(&a.ui, "card-play");
     click(&plays[3]);
     assert_eq!(
@@ -451,7 +449,7 @@ fn destino_desde_una_instancia() {
         ["install survival-amigos entityculling None None"]
     );
     assert!(!a.content.sheet_open());
-    // «Volver a la instancia» y quitar el destino.
+    // «Volver a la instancia» and remove the destination.
     click(&by_id(&a.ui, "back-to-instance")[0]);
     assert_eq!(a.rec.take(), ["open-instance survival-amigos"]);
     click(&by_id(&a.ui, "clear-target")[0]);
@@ -462,12 +460,12 @@ fn destino_desde_una_instancia() {
 fn curseforge_solo_con_clave() {
     let a = app("es");
     open_content(&a);
-    // `app()` arranca con clave: hay selector y CurseForge busca.
+    // `app()` starts with a key: there is a selector and CurseForge searches.
     assert_eq!(by_id(&a.ui, "source").len(), 1);
     a.rec.take();
     click(&by_label(&a.ui, "CurseForge")[0]);
     assert_eq!(searches(&a.rec), ["search curseforge mod «» 0 g2"]);
-    // Se quita la clave: no queda nada de CurseForge y se busca en Modrinth.
+    // The key is removed: nothing of CurseForge is left and Modrinth is searched.
     a.keys.cleared(Ok(()));
     settle();
     assert!(by_label(&a.ui, "CurseForge").is_empty());
@@ -475,7 +473,7 @@ fn curseforge_solo_con_clave() {
     assert_eq!(a.content.filters().source, "modrinth");
     assert_eq!(searches(&a.rec), ["search modrinth mod «» 0 g3"]);
     answer(&a);
-    // Sin clave, ni pidiéndolo por código se busca en CurseForge.
+    // Without a key, even asking for it from code, CurseForge is not searched.
     a.content.set_filters(
         Filters {
             source: "curseforge".into(),
@@ -485,8 +483,8 @@ fn curseforge_solo_con_clave() {
     );
     assert_eq!(a.content.filters().source, "modrinth");
     assert!(searches(&a.rec).is_empty());
-    // La clave se guarda desde Ajustes › Integraciones; sin reiniciar,
-    // aparece el selector y CurseForge busca.
+    // The key is saved from Settings › Integraciones; without restarting, the selector appears
+    // and CurseForge searches.
     a.ui.global::<CurseforgeKey>().invoke_open_dialog();
     settle();
     type_text(&a.ui, "  abc123  ");
@@ -509,7 +507,7 @@ fn modpacks() {
     a.rec.take();
     click(&by_id(&a.ui, "import")[0]);
     assert!(a.ui.global::<ContentState>().get_modpack_open());
-    // Sin archivo ni URL no se puede instalar.
+    // Without a file or URL it cannot be installed.
     click(&by_id(&a.ui, "filled").last().unwrap().clone());
     assert!(a.rec.take().is_empty());
     click(&by_id(&a.ui, "modpack-file")[0]);
@@ -525,7 +523,7 @@ fn modpacks() {
         a.ui.global::<ContentState>().get_modpack_phase(),
         ModpackPhase::Installing
     );
-    // Mientras instala no se cierra.
+    // While installing it does not close.
     click(&by_id(&a.ui, "cancel").last().unwrap().clone());
     assert!(a.ui.global::<ContentState>().get_modpack_open());
     a.content.on_event(&lcore::events::Event::Progress {
@@ -537,7 +535,7 @@ fn modpacks() {
         unit: lcore::events::ProgressUnit::Files,
     });
     assert_eq!(a.ui.global::<ContentState>().get_modpack_progress(), 0.5);
-    // Un resultado de un intento viejo se ignora.
+    // A result from an old attempt is ignored.
     a.content.modpack_done(0, Err(fail()));
     assert_eq!(
         a.ui.global::<ContentState>().get_modpack_phase(),
@@ -562,7 +560,7 @@ fn modpacks() {
     assert!(!a.ui.global::<ContentState>().get_modpack_open());
     assert_eq!(a.rec.take(), ["open-instance survival-amigos"]);
 
-    // Error: se ve y se puede reintentar.
+    // Error: it is shown and can be retried.
     click(&by_id(&a.ui, "import")[0]);
     a.content.modpack_picked(Some("/tmp/pack.mrpack".into()));
     settle();
@@ -578,7 +576,7 @@ fn modpacks() {
     click(&by_id(&a.ui, "cancel").last().unwrap().clone());
     assert!(!a.ui.global::<ContentState>().get_modpack_open());
 
-    // Desde la ficha: el SHA-1 que da la API viaja con la URL a la instalación.
+    // From the detail: the SHA-1 that the API gives travels with the URL to the install.
     a.content.open_modpack_sha1(
         Some("https://cdn.modrinth.com/data/fo/pack.mrpack".into()),
         Some("abc123".into()),
@@ -592,7 +590,7 @@ fn modpacks() {
     );
 }
 
-/// Servidores con lista y estados.
+/// Servers with list and statuses.
 fn open_servers(a: &App) {
     a.ctl.set_servers(fixtures::sample_servers());
     a.ctl.set_statuses(fixtures::sample_statuses_all());
@@ -609,7 +607,7 @@ fn servidores_lista_y_entrar() {
         a.ui.global::<ServersState>().get_subtitle(),
         "4 servidores · 3 en línea"
     );
-    // «Entrar» lanza su instancia con la dirección; el de sin instancia no.
+    // «Entrar» launches its instance with the address; the one without an instance does not.
     click(&by_id(&a.ui, "server-play")[0]);
     assert_eq!(
         a.rec.take(),
@@ -617,7 +615,7 @@ fn servidores_lista_y_entrar() {
     );
     click(&by_id(&a.ui, "server-play")[3]);
     assert!(a.rec.take().is_empty());
-    // «Actualizar estado»: olvida los estados y consulta.
+    // «Actualizar estado»: forgets the statuses and queries.
     click(&by_id(&a.ui, "refresh")[0]);
     assert_eq!(a.rec.take(), ["reload-servers"]);
     assert!(a.ui.global::<ServersState>().get_pinging());
@@ -638,7 +636,7 @@ fn servidores_dialogo() {
         a.ui.global::<ServersState>().get_dialog_instance(),
         "survival-amigos"
     );
-    // Dirección vacía o inválida: error y no se guarda.
+    // Empty or invalid address: error and it is not saved.
     click(&by_id(&a.ui, "filled").last().unwrap().clone());
     assert!(a.rec.take().is_empty());
     assert_eq!(
@@ -664,7 +662,7 @@ fn servidores_dialogo() {
         a.rec.take(),
         ["save-server None «» play.nuevo.net Some(\"survival-amigos\") Some(\"a2\")"]
     );
-    // Error del núcleo: se ve y el diálogo sigue.
+    // Core error: it is shown and the dialog stays.
     a.servers.saved(Err(fail()));
     settle();
     assert!(a.servers.dialog_open());
@@ -676,7 +674,7 @@ fn servidores_dialogo() {
     assert!(!a.servers.dialog_open());
     assert_eq!(a.rec.take(), ["reload-servers"]);
 
-    // Editar: campos con lo guardado.
+    // Edit: fields with what was saved.
     click(&by_id(&a.ui, "server-more")[1]);
     click(&by_id(&a.ui, "menu-edit")[0]);
     let st = a.ui.global::<ServersState>();
@@ -700,7 +698,7 @@ fn servidores_dialogo() {
 fn servidores_menu_importar_y_orden() {
     let a = app("es");
     open_servers(&a);
-    // Copiar pide la dirección al portapapeles y avisa; quitar pide confirmación.
+    // Copy requests the address to the clipboard and notifies; remove asks for confirmation.
     click(&by_id(&a.ui, "server-more")[2]);
     click(&by_id(&a.ui, "menu-copy")[0]);
     assert_eq!(a.rec.take(), ["copy-address create.smp.example:25570"]);
@@ -714,7 +712,7 @@ fn servidores_menu_importar_y_orden() {
     a.servers.removed(Ok(()));
     assert_eq!(a.rec.take(), ["reload-servers"]);
 
-    // Importar de una instancia.
+    // Import from an instance.
     click(&by_id(&a.ui, "import")[0]);
     assert_eq!(by_id(&a.ui, "import-menu").len(), 1);
     click(
@@ -736,7 +734,7 @@ fn servidores_menu_importar_y_orden() {
         "Create: Aeronáutica no tiene servidores nuevos"
     );
 
-    // Arrastrar el primero dos puestos abajo: se ve movido y se guarda.
+    // Dragging the first one two places down: it is seen moved and saved.
     let card = &by_id(&a.ui, "server")[0];
     let (p, _) = (card.absolute_position(), card.size());
     let start = LogicalPosition::new(p.x + 20.0, p.y + 42.0);
@@ -761,14 +759,14 @@ fn servidores_menu_importar_y_orden() {
         .map(|i| items.row_data(i).unwrap().id.to_string())
         .collect();
     assert_eq!(order, ["s2", "s3", "s1", "s4"]);
-    // Si falla al guardar, aviso y se vuelve a leer.
+    // If saving fails, notice and it is read again.
     a.servers.moved(Err(fail()));
     assert!(a.ui.get_toast_error());
     assert_eq!(a.rec.take(), ["reload-servers"]);
 }
 
-/// Los avisos de instalar un modpack salen en el idioma de la interfaz (el
-/// núcleo los da en inglés con un `kind`); un `kind` desconocido se ve tal cual.
+/// The notices of installing a modpack come out in the interface language (the core gives
+/// them in English with a `kind`); an unknown `kind` is shown as is.
 fn modpack_avisos_en_el_idioma_de_la_interfaz() {
     for (lang, esperado) in [
         ("es", "• a.jar: la API no da el hash; no se pudo verificar"),

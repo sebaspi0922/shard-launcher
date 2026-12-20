@@ -1,12 +1,12 @@
-//! Apariencia: estilo, acento y fondo (`buildTheme`, `accentProvider` y
-//! `AppBackdrop` de Flutter). Copia los colores a `Palette`, los radios a
-//! `Theme` y pinta el fondo que toque (`backdrop`). Corre en el hilo de la UI.
+//! Appearance: style, accent and background (Flutter's `buildTheme`, `accentProvider`
+//! and `AppBackdrop`). Copies the colors to `Palette`, the radii to `Theme` and paints
+//! the background that applies (`backdrop`). Runs on the UI thread.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-/// Sin entrada durante este tiempo, el fondo animado se queda quieto.
+/// With no input for this long, the animated background stands still.
 pub const IDLE_AFTER: Duration = Duration::from_secs(60);
 
 use slint::ComponentHandle;
@@ -21,16 +21,16 @@ pub fn color(argb: u32) -> slint::Color {
     slint::Color::from_argb_encoded(argb)
 }
 
-/// Escala de la UI para un tamaño de ventana (`uiScaleFor`): 1 a 1280 × 800,
-/// hasta 1,5. Por abajo, la escala total (sistema × UI) no baja de 0,8: a 150 %
-/// o 200 % la UI puede encoger más, y la ventana mínima (960 × 600 lógicos)
-/// mide siempre 768 × 480 píxeles físicos, que caben en 1366 × 768.
+/// UI scale for a window size (`uiScaleFor`): 1 at 1280 × 800, up to 1.5. Below that,
+/// the total scale (system × UI) does not go under 0.8: at 150 % or 200 % the UI can
+/// shrink more, and the minimum window (960 × 600 logical) is always 768 × 480
+/// physical pixels, which fit in 1366 × 768.
 pub fn ui_scale_for(w: f32, h: f32, system: f32) -> f32 {
     let floor = 0.8 / system.max(1.0);
     (w / 1280.0).min(h / 800.0).clamp(floor, 1.5)
 }
 
-/// Fondo que toca según las preferencias (lo que decide `AppBackdrop`).
+/// Background that applies according to the preferences (what `AppBackdrop` decides).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
     Atmosphere,
@@ -52,7 +52,7 @@ pub fn kind_for(p: &UiPrefs) -> Kind {
     }
 }
 
-/// Acento elegido (`accentOverrideProvider`); `None` = el del estilo.
+/// Chosen accent (`accentOverrideProvider`); `None` = the style's.
 pub fn accent_override(p: &UiPrefs, image_accent: Option<u32>) -> Option<u32> {
     match p.accent {
         AccentMode::Style => None,
@@ -66,27 +66,27 @@ pub struct Appearance {
     prefs: RefCell<UiPrefs>,
     image_accent: Cell<Option<u32>>,
     colors: Cell<Colors>,
-    /// Tamaño lógico y escala física con que se pintó el fondo.
+    /// Logical size and physical scale with which the background was painted.
     painted: Cell<(f32, f32, f32)>,
     size: Cell<(f32, f32)>,
     repaint: slint::Timer,
-    /// Ida y vuelta de escala: en el siguiente giro y otra vez a los 150 ms.
+    /// Scale round trip: on the next turn of the loop and again after 150 ms.
     reshape: [slint::Timer; 2],
     sphere: RefCell<Sphere>,
     sphere_timer: slint::Timer,
     /// Segundos de giro fijos (escenas); `None` = su reloj.
     sphere_at: Cell<Option<f64>>,
-    /// Reloj de la esfera: suma un paso por cuadro y se para con el fondo.
+    /// Sphere clock: adds one step per frame and stops with the background.
     sphere_clock: Cell<Duration>,
-    /// Ventana oculta en la bandeja, sin foco o tapada: fondo quieto.
+    /// Window hidden in the tray, unfocused or covered: background still.
     hidden: Cell<bool>,
     unfocused: Cell<bool>,
     occluded: Cell<bool>,
-    /// Sin entrada (ratón, teclado, rueda, foco) durante `IDLE_AFTER`: fondo
-    /// quieto hasta el primer evento. La cuenta vuelve a empezar con cada uno.
+    /// No input (mouse, keyboard, wheel, focus) for `IDLE_AFTER`: background still until
+    /// the first event. The count starts over with each one.
     idle: Cell<bool>,
     idle_timer: slint::Timer,
-    /// Escala de la ventana que puso el sistema y la que aplicamos.
+    /// Scale of the window set by the system and the one we apply.
     base_scale: Cell<f32>,
     applied_scale: Cell<f32>,
 }
@@ -123,15 +123,15 @@ impl Appearance {
         self.prefs.borrow().clone()
     }
 
-    /// Apunta el filtro de edición de la Biblioteca sin repintar nada y devuelve las
-    /// preferencias para guardarlas.
+    /// Records the Library edition filter without repainting anything and returns the
+    /// preferences so they can be saved.
     pub fn set_library_edition(&self, edition: &str) -> UiPrefs {
         let mut p = self.prefs.borrow_mut();
         p.library_edition = edition.to_owned();
         p.clone()
     }
 
-    /// Como [`Self::set_library_edition`], con la edición que explora Contenido.
+    /// Like [`Self::set_library_edition`], with the edition that Content browses.
     pub fn set_content_edition(&self, edition: &str) -> UiPrefs {
         let mut p = self.prefs.borrow_mut();
         p.content_edition = edition.to_owned();
@@ -142,13 +142,13 @@ impl Appearance {
         self.colors.get()
     }
 
-    /// Cambia las preferencias y lo vuelve a aplicar todo.
+    /// Changes the preferences and applies everything again.
     pub fn set_prefs(self: &Rc<Self>, p: UiPrefs) {
         *self.prefs.borrow_mut() = p;
         self.apply();
     }
 
-    /// Acento extraído de la imagen de fondo (llega de un hilo de fondo).
+    /// Accent extracted from the background image (arrives from a background thread).
     pub fn set_image_accent(self: &Rc<Self>, accent: Option<u32>) {
         self.image_accent.set(accent);
         self.apply();
@@ -161,8 +161,8 @@ impl Appearance {
         self.run_motion();
     }
 
-    /// La ventana ganó o perdió el foco. Sin foco (detrás del juego,
-    /// minimizada) el fondo no gasta CPU; con el foco sigue donde estaba.
+    /// The window gained or lost focus. Without focus (behind the game, minimized) the
+    /// background uses no CPU; with focus it continues where it was.
     pub fn set_focused(self: &Rc<Self>, focused: bool) {
         self.unfocused.set(!focused);
         if focused {
@@ -171,9 +171,8 @@ impl Appearance {
         self.run_motion();
     }
 
-    /// El usuario tocó la ventana (ratón, teclado, rueda, foco, o volvió de
-    /// la bandeja): el fondo sigue o se reanuda y la cuenta de `IDLE_AFTER`
-    /// vuelve a empezar.
+    /// The user touched the window (mouse, keyboard, wheel, focus, or came back from the
+    /// tray): the background continues or resumes and the `IDLE_AFTER` count starts over.
     pub fn input(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         self.idle_timer.start(slint::TimerMode::SingleShot, IDLE_AFTER, move || {
@@ -187,9 +186,9 @@ impl Appearance {
         }
     }
 
-    /// La ventana se ocultó en la bandeja o volvió. Al volver se anima
-    /// aunque el sistema no le dé el foco (Windows, Wayland al recrearla):
-    /// la pausa sin foco solo vale tras un `Focused(false)` posterior.
+    /// The window was hidden in the tray or came back. When it comes back it animates even
+    /// if the system does not give it focus (Windows, Wayland when recreating it): the
+    /// pause without focus only applies after a later `Focused(false)`.
     pub fn set_hidden(self: &Rc<Self>, hidden: bool) {
         self.hidden.set(hidden);
         if !hidden {
@@ -199,8 +198,8 @@ impl Appearance {
         self.run_motion();
     }
 
-    /// El sistema dice que la ventana está tapada del todo o minimizada
-    /// (según la plataforma: macOS, X11, Windows).
+    /// The system says the window is fully covered or minimized (depending on the
+    /// platform: macOS, X11, Windows).
     pub fn set_occluded(self: &Rc<Self>, occluded: bool) {
         self.occluded.set(occluded);
         self.run_motion();
@@ -210,8 +209,8 @@ impl Appearance {
         self.hidden.get() || self.unfocused.get() || self.occluded.get() || self.idle.get()
     }
 
-    /// Pone en marcha o para el movimiento del fondo: Grafito con
-    /// `Backdrop.paused` y la esfera con su temporizador.
+    /// Starts or stops the background motion: Grafito with `Backdrop.paused` and the
+    /// sphere with its timer.
     fn run_motion(self: &Rc<Self>) {
         let Some(ui) = self.ui.upgrade() else { return };
         let paused = self.paused();
@@ -276,12 +275,12 @@ impl Appearance {
         th.set_radius_panel(panel);
         th.set_motion(!p.performance);
         ui.set_animate_background(!p.performance);
-        // Fondo: hay que repintarlo.
+        // Background: it has to be repainted.
         self.painted.set((0.0, 0.0, 0.0));
         self.paint_backdrop();
     }
 
-    /// La ventana cambió de tamaño: escala de UI y, sin prisa, el fondo.
+    /// The window changed size: UI scale and, without hurry, the background.
     pub fn resized(self: &Rc<Self>, w: f32, h: f32) {
         self.size.set((w, h));
         self.rescale(w, h);
@@ -289,7 +288,7 @@ impl Appearance {
             self.paint_backdrop();
             return;
         }
-        // Mientras se arrastra el borde se estira la imagen vieja.
+        // While the edge is being dragged, the old image is stretched.
         let weak = Rc::downgrade(self);
         self.repaint.start(
             slint::TimerMode::SingleShot,
@@ -302,17 +301,17 @@ impl Appearance {
         );
     }
 
-    /// `UiScale`: toda la UI escala con la ventana respecto a 1280 × 800.
-    /// Se hace con el factor de escala de la ventana (sistema × UI).
+    /// `UiScale`: the whole UI scales with the window relative to 1280 × 800. It is done
+    /// with the window's scale factor (system × UI).
     fn rescale(&self, w: f32, h: f32) {
         let Some(ui) = self.ui.upgrade() else { return };
         let current = ui.window().scale_factor();
         if (current - self.applied_scale.get()).abs() > 1e-4 {
-            // Lo cambió el sistema (otra pantalla, otro DPI).
+            // The system changed it (another screen, another DPI).
             self.base_scale.set(current);
         }
         let base = self.base_scale.get();
-        // Tamaño a la escala del sistema.
+        // Size at the system scale.
         let (sw, sh) = (w * current / base, h * current / base);
         let u = ui_scale_for(sw, sh, base);
         let target = base * u;
@@ -323,8 +322,8 @@ impl Appearance {
                 .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
                     scale_factor: target,
                 });
-            // Slint conserva el tamaño lógico al cambiar la escala: el mismo
-            // tamaño físico, medido con la escala nueva (lo que haría winit).
+            // Slint keeps the logical size when the scale changes: the same physical size,
+            // measured with the new scale (what winit would do).
             let k = current / target;
             ui.window()
                 .dispatch_event(slint::platform::WindowEvent::Resized {
@@ -334,14 +333,13 @@ impl Appearance {
         }
     }
 
-    /// Con el renderer software, Slint 1.19 deja parte del texto conformado
-    /// a la escala anterior cuando la escala cambia mientras se arma la
-    /// ventana: letras más grandes o más chicas que su caja, y cortadas por
-    /// abajo (se ve al abrir a 125 %, 150 % y 200 %, o con la ventana por
-    /// debajo de 1280 × 800). Otro cambio de escala, ya con todo armado, lo
-    /// vuelve a conformar: ida y vuelta en el siguiente giro del bucle y otra
-    /// vez a los 150 ms (cuando el compositor impone el tamaño, la primera
-    /// llega antes de tiempo). Varios cambios seguidos dan una sola.
+    /// With the software renderer, Slint 1.19 leaves part of the text shaped at the
+    /// previous scale when the scale changes while the window is being set up: letters
+    /// larger or smaller than their box, and cut off at the bottom (seen when opening at
+    /// 125 %, 150 % and 200 %, or with the window below 1280 × 800). Another scale change,
+    /// once everything is set up, shapes it again: a round trip on the next turn of the
+    /// loop and again after 150 ms (when the compositor imposes the size, the first one
+    /// arrives ahead of time). Several changes in a row give a single one.
     fn reshape_text_later(&self) {
         for (timer, ms) in self.reshape.iter().zip([0, 150]) {
             let weak = self.ui.clone();
@@ -398,7 +396,7 @@ impl Appearance {
                 match backdrop::photo(&path, wf, hf, sf, blur) {
                     Ok(px) => bd.set_base(px.image()),
                     Err(e) => {
-                        // Como `errorBuilder`: el fondo de halos.
+                        // Like `errorBuilder`: the halo background.
                         tracing::warn!(path = %path.display(), error = %e, "no se pudo leer la imagen de fondo");
                         bd.set_base(
                             backdrop::aurora(c.accent.glow, c.background_deep, wf, hf, sf).image(),
@@ -465,7 +463,7 @@ mod tests {
         assert_eq!(kind_for(&p), Kind::Atmosphere);
         p.style = Style::Sebaspi;
         assert_eq!(kind_for(&p), Kind::Sphere);
-        // Imagen elegida pero que ya no existe: el del estilo.
+        // Image chosen but it no longer exists: the style's.
         p.background_image = true;
         p.background_path = Some("/no/existe.png".into());
         assert_eq!(kind_for(&p), Kind::Sphere);

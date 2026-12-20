@@ -1,5 +1,5 @@
-//! Propiedades de los backups: recoger `game/` con enlaces simbólicos (unix),
-//! deshacer los ajustes de Java al restaurar y negarse con el juego abierto.
+//! Backup properties: collecting `game/` with symbolic links (unix), undoing the Java
+//! settings on restore and refusing while the game is open.
 
 use proptest::prelude::*;
 use proptest::test_runner::TestRunner;
@@ -20,7 +20,7 @@ fn runtime() -> tokio::runtime::Runtime {
 }
 
 // ---------------------------------------------------------------------------
-// Enlaces simbólicos al recoger `game/` (unix: en Windows crearlos pide permisos)
+// Symbolic links when collecting `game/` (unix: on Windows creating them needs permissions)
 // ---------------------------------------------------------------------------
 
 #[cfg(unix)]
@@ -31,8 +31,8 @@ mod enlaces {
 
     use super::*;
 
-    /// Nombres con lo que el backup trata aparte: `logs` y `crash-reports` en
-    /// la raíz, `*.tmp` en cualquier sitio.
+    /// Names with what the backup treats separately: `logs` and `crash-reports` at the root,
+    /// `*.tmp` anywhere.
     const DIRS: [&str; 6] = ["a", "b", "c", "logs", "crash-reports", "x.tmp"];
     const FILES: [&str; 4] = ["f", "g", "h.tmp", "logs"];
     const EXCLUIDOS: [&str; 2] = ["logs", "crash-reports"];
@@ -41,7 +41,8 @@ mod enlaces {
         prop::collection::vec(prop::sample::select(nombres), 1..=3).prop_map(|v| v.join("/"))
     }
 
-    /// Un árbol: carpetas y archivos con rutas relativas (si chocan se queda lo que se pudo crear).
+    /// A tree: folders and files with relative paths (if they clash, what could be created
+    /// stays).
     fn arbol() -> impl Strategy<Value = (BTreeSet<String>, BTreeSet<String>)> {
         (
             prop::collection::btree_set(ruta(&DIRS), 0..5),
@@ -55,16 +56,16 @@ mod enlaces {
 
     #[derive(Debug, Clone)]
     enum Destino {
-        /// Una carpeta real de `game/` (la raíz incluida) o de un árbol externo.
+        /// A real folder of `game/` (the root included) or of an external tree.
         Dir(usize),
-        /// Una carpeta de un árbol fuera de `game/` (la que da más juego).
+        /// A folder of a tree outside `game/` (the one that gives the most to work with).
         Externo(usize),
         /// Un antecesor de `game/`: la carpeta de la instancia, `instances/` o la de datos.
         Antecesor(usize),
-        /// Un archivo real de cualquier árbol.
+        /// A real file of any tree.
         Archivo(usize),
         Roto,
-        /// Otro enlace creado antes.
+        /// Another link created earlier.
         Enlace(usize),
     }
 
@@ -79,9 +80,9 @@ mod enlaces {
         ]
     }
 
-    /// `a` como ruta relativa a la carpeta `desde`: `..` hasta el antecesor común y de
-    /// ahí hacia abajo (así se enlaza `saves` en la práctica: `../../shared/saves`).
-    /// Las dos son absolutas y `desde` es una carpeta real, sin enlaces en medio.
+    /// `a` as a path relative to the folder `desde`: `..` up to the common ancestor and down
+    /// from there (this is how `saves` is linked in practice: `../../shared/saves`).
+    /// Both are absolute and `desde` is a real folder, with no links in between.
     fn relativa(desde: &Path, a: &Path) -> PathBuf {
         let (d, a): (Vec<_>, Vec<_>) = (desde.components().collect(), a.components().collect());
         let comunes = d.iter().zip(&a).take_while(|(x, y)| x == y).count();
@@ -96,7 +97,7 @@ mod enlaces {
         ruta
     }
 
-    /// Crea el árbol y devuelve sus carpetas (la raíz incluida) y archivos reales.
+    /// Creates the tree and returns its real folders (the root included) and files.
     fn crear(
         raiz: &Path,
         dirs: &BTreeSet<String>,
@@ -114,7 +115,7 @@ mod enlaces {
         escanear(raiz)
     }
 
-    /// Carpetas y archivos reales (sin seguir enlaces) bajo `raiz`, ella incluida.
+    /// Real folders and files (without following links) under `raiz`, itself included.
     fn escanear(raiz: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
         let (mut dirs, mut files) = (vec![raiz.to_path_buf()], Vec::new());
         let mut i = 0;
@@ -134,17 +135,17 @@ mod enlaces {
         (dirs, files)
     }
 
-    /// Lo que tiene que llevar el backup, sin recorrer como él: la clausura de
-    /// carpetas alcanzables desde la raíz (carpetas reales y enlaces a carpetas fuera
-    /// de `game/` que no sean un antecesor de la raíz) y sus archivos (los enlaces a
-    /// archivos, solo si apuntan dentro de `game/`). Devuelve el contenido de todos
-    /// (cada archivo del test tiene uno propio, su ruta, así que lo identifica) y, de
-    /// los que se alcanzan sin pasar por un enlace a una carpeta, su nombre en el zip
-    /// (`game/…`) con su contenido. Los de dentro de una carpeta enlazada tienen el
-    /// nombre del enlace que la metió primero, y eso depende del orden del recorrido.
+    /// What the backup has to carry, without walking it the way it does: the closure of the
+    /// folders reachable from the root (real folders and links to folders outside `game/` that
+    /// are not an ancestor of the root) and their files (links to files, only if they point
+    /// inside `game/`). It returns the content of all of them (each file in the test has its
+    /// own, its path, so that identifies it) and, for those reached without going through a
+    /// link to a folder, their name in the zip (`game/…`) with their content. Those inside a
+    /// linked folder have the name of the link that brought it in first, and that depends on
+    /// the walk order.
     fn esperados(root: &Path) -> (BTreeSet<Vec<u8>>, BTreeMap<String, Vec<u8>>) {
         let mut vistas: HashSet<PathBuf> = HashSet::from([root.to_path_buf()]);
-        // Carpeta y su ruta relativa en `game/` (`None` si se llegó por un enlace).
+        // Folder and its relative path in `game/` (`None` if it was reached through a link).
         let mut pendientes = vec![(root.to_path_buf(), Some(String::new()))];
         let mut contenidos = BTreeSet::new();
         let mut directos = BTreeMap::new();
@@ -175,7 +176,7 @@ mod enlaces {
                         true
                     };
                     if siguiente && vistas.insert(destino.clone()) {
-                        // Un enlace a una carpeta ya no da nombres seguros.
+                        // A link to a folder no longer gives safe names.
                         pendientes.push((destino, if es_enlace { None } else { rel }));
                     }
                 } else if meta.is_file() && (!es_enlace || destino.starts_with(root)) {
@@ -190,8 +191,8 @@ mod enlaces {
         (contenidos, directos)
     }
 
-    /// El nombre del zip (`game/…`) no pasa por ningún enlace salvo, quizá, en el último
-    /// tramo: ya está en el disco con ese mismo nombre bajo `game`.
+    /// The zip name (`game/…`) goes through no link except, maybe, in the last segment: it is
+    /// already on disk with that same name under `game`.
     fn sin_enlaces_intermedios(game: &Path, nombre: &str) -> bool {
         let rel = nombre.strip_prefix("game/").unwrap();
         let segs: Vec<&str> = rel.split('/').collect();
@@ -205,7 +206,7 @@ mod enlaces {
         true
     }
 
-    /// Lo que trae el zip del backup: nombre → contenido (`None` = carpeta).
+    /// What the backup zip carries: name → content (`None` = folder).
     fn leer_zip(zip: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
         let mut zip = zip::ZipArchive::new(fs::File::open(zip).unwrap()).unwrap();
         let mut out = BTreeMap::new();
@@ -225,12 +226,12 @@ mod enlaces {
         out
     }
 
-    /// Con cualquier mezcla de enlaces (absolutos o relativos, a carpetas de otros discos, a antecesores de
-    /// `game/`, a la raíz, a hermanos, a otros enlaces, rotos, a archivos dentro y fuera,
-    /// repetidos) hacer un backup termina bien y el zip: solo tiene nombres limpios bajo
-    /// `game/`, trae todo lo alcanzable (los mundos de un `saves` enlazado a otro disco)
-    /// y nada más, no entra dos veces en la misma carpeta enlazada y no lleva enlaces a
-    /// archivos de fuera.
+    /// With any mix of links (absolute or relative, to folders on other disks, to ancestors of
+    /// `game/`, to the root, to siblings, to other links, broken, to files inside and outside,
+    /// repeated) making a backup ends well and the zip: has only clean names under `game/`,
+    /// carries everything reachable (the worlds of a `saves` linked to another disk) and
+    /// nothing else, does not enter the same linked folder twice and carries no links to files
+    /// outside.
     #[test]
     fn el_backup_sigue_los_enlaces_a_carpetas_externas() {
         let rt = runtime();
@@ -262,9 +263,9 @@ mod enlaces {
                     dirs_ext.extend(d);
                     files.extend(f);
                 }
-                // Siempre una cadena: `game/cadena` → `ext0` y, dentro de ella, `ext0/salto` →
-                // `ext1`. Los enlaces al azar rara vez componen dos saltos, y sin ella no se
-                // nota que un enlace dentro de una carpeta enlazada deje de seguirse.
+                // Always a chain: `game/cadena` → `ext0` and, inside it, `ext0/salto` → `ext1`.
+                // Random links rarely compose two hops, and without it you would not notice a link
+                // inside a linked folder ceasing to be followed.
                 fs::write(fuera.join("ext1/marca"), "ext1:marca").unwrap();
                 symlink(fuera.join("ext0"), game.join("cadena")).unwrap();
                 symlink(fuera.join("ext1"), fuera.join("ext0/salto")).unwrap();
@@ -272,8 +273,8 @@ mod enlaces {
                 let mut creados: Vec<PathBuf> = Vec::new();
                 for (n, (donde, dest, relativo, nombre)) in enlaces.iter().enumerate() {
                     let carpeta = &todas[donde % todas.len()];
-                    // Una de cada cuatro se llama como lo que el backup omite por el nombre
-                    // (`logs`, `crash-reports`, `*.tmp`); si el nombre ya existe, `lk{n}`.
+                    // One in four is named like what the backup omits by name (`logs`,
+                    // `crash-reports`, `*.tmp`); if the name already exists, `lk{n}`.
                     let sitio = match nombre {
                         1 => carpeta.join("logs"),
                         2 => carpeta.join("crash-reports"),
@@ -295,7 +296,7 @@ mod enlaces {
                         }
                         _ => fuera.join("no-existe"),
                     };
-                    // Absoluto o relativo a la carpeta del enlace.
+                    // Absolute or relative to the link's folder.
                     if *relativo {
                         symlink(relativa(carpeta, &objetivo), &sitio).unwrap();
                     } else {
@@ -330,7 +331,7 @@ mod enlaces {
                     }
                 }
 
-                // Todo lo real de `game/` (salvo lo excluido) entra con su nombre.
+                // Everything real in `game/` (except what is excluded) goes in with its name.
                 for d in &dirs_game {
                     let Ok(rel) = d.strip_prefix(&game) else {
                         continue;
@@ -349,7 +350,8 @@ mod enlaces {
                     );
                 }
 
-                // Cada archivo alcanzable está y no hay otros (contenido por ruta, único por archivo).
+                // Each reachable file is there and there are no others (content by path, unique per
+                // file).
                 let tiene: BTreeSet<Vec<u8>> = zip
                     .iter()
                     .filter(|(n, _)| n.starts_with("game/"))
@@ -363,9 +365,9 @@ mod enlaces {
                     prop_assert!(false, "sobra {}", String::from_utf8_lossy(f));
                 }
 
-                // Y con su nombre: lo de `game/` que no pasa por una carpeta enlazada (archivos
-                // reales y enlaces a archivos de dentro, que se guardan con el nombre del enlace)
-                // está con su contenido y el zip no trae más nombres de esos.
+                // And with its name: what is in `game/` and does not go through a linked folder
+                // (real files and links to files inside, which are stored with the link's name) is
+                // there with its content and the zip carries no more names of those.
                 for (nombre, contenido) in &directos {
                     prop_assert_eq!(
                         zip.get(nombre),
@@ -383,8 +385,8 @@ mod enlaces {
                     }
                 }
 
-                // Los enlaces de `game/` (sus nombres se conocen): una carpeta de fuera
-                // entra con su nombre y una sola vez; los demás destinos, no.
+                // The links in `game/` (their names are known): an outside folder goes in with its
+                // name and only once; the other targets do not.
                 let mut metidas = HashSet::new();
                 for sitio in creados.iter().filter(|s| s.starts_with(&game)) {
                     let rel = path_to_slash(sitio.strip_prefix(&game).unwrap());
@@ -433,8 +435,8 @@ mod enlaces {
             .unwrap();
     }
 
-    /// Un enlace a un archivo de `game/` (fuera de las carpetas excluidas) entra con su
-    /// nombre, aunque su contenido ya esté en el zip por el archivo real.
+    /// A link to a file in `game/` (outside the excluded folders) goes in with its name, even if
+    /// its content is already in the zip through the real file.
     #[test]
     fn un_enlace_a_un_archivo_de_game_entra_con_su_nombre() {
         let rt = runtime();
@@ -470,7 +472,7 @@ mod enlaces {
 }
 
 // ---------------------------------------------------------------------------
-// Restaurar devuelve los ajustes de Java
+// Restoring brings back the Java settings
 // ---------------------------------------------------------------------------
 
 fn java() -> impl Strategy<Value = JavaSettings> {
@@ -505,9 +507,10 @@ fn op_java() -> impl Strategy<Value = OpJava> {
     ]
 }
 
-/// Con cualquier ajuste de Java al hacer el backup y cualquier cosa que se le haga después
-/// (arreglos del doctor, cambios directos, renombrar), restaurar todo devuelve los ajustes de
-/// Java de entonces y deja el resto de ajustes como están; restaurar solo los mundos no toca Java.
+/// With any Java setting when the backup was made and anything done to it afterwards
+/// (doctor fixes, direct changes, renaming), restoring everything brings back the Java
+/// settings of that time and leaves the rest of the settings as they are; restoring only
+/// the worlds does not touch Java.
 #[test]
 fn restaurar_devuelve_los_ajustes_de_java() {
     let rt = runtime();
@@ -532,7 +535,8 @@ fn restaurar_devuelve_los_ajustes_de_java() {
                     .block_on(core.create_backup(&id, BackupRequest::default()))
                     .unwrap();
                 for op in ops {
-                    // Un arreglo que no aplica (quitar un argumento que no está) falla sin más.
+                    // A fix that does not apply (removing an argument that is not there) simply
+                    // fails.
                     let _ = match op {
                         OpJava::Memoria(mb) => rt
                             .block_on(core.apply_fix(&id, &FixAction::SetMemory { mb }))
@@ -570,7 +574,7 @@ fn restaurar_devuelve_los_ajustes_de_java() {
 }
 
 // ---------------------------------------------------------------------------
-// Restaurar devuelve la versión y el loader (siempre una pareja compatible)
+// Restoring brings back the version and the loader (always a compatible pair)
 // ---------------------------------------------------------------------------
 
 fn loader() -> impl Strategy<Value = LoaderKind> {
@@ -585,8 +589,8 @@ fn loader() -> impl Strategy<Value = LoaderKind> {
     ])
 }
 
-/// Cualquier combinación, válida o no: NeoForge con una versión de otro Minecraft, vanilla
-/// con versión de loader…
+/// Any combination, valid or not: NeoForge with a version of another Minecraft, vanilla with
+/// a loader version…
 fn juego() -> impl Strategy<Value = GameVersion> {
     (
         prop::sample::select(vec!["1.20.1", "1.21", "1.21.4", "26.1"]),
@@ -602,12 +606,13 @@ fn juego() -> impl Strategy<Value = GameVersion> {
         })
 }
 
-/// Con el `instance.json` de la copia con cualquier combinación y la instancia en otra:
-/// si la combinación es compatible, restaurar todo la devuelve; si no, falla con
-/// `InvalidInput` y no cambia nada (ni la instancia, ni `game/`, ni se hace copia previa).
-/// Si la copia trae la misma combinación que ya tiene la instancia, restaura igual aunque
-/// ya no sea válida: no cambia nada que validar. Restaurar solo los mundos nunca toca la
-/// versión. Lo que cambia la versión de una instancia es siempre compatible.
+/// With the copy's `instance.json` holding any combination and the instance on another: if
+/// the combination is compatible, restoring everything brings it back; if not, it fails with
+/// `InvalidInput` and changes nothing (neither the instance, nor `game/`, and no previous
+/// copy is made). If the copy carries the same combination the instance already has, it
+/// restores anyway even if it is no longer valid: there is nothing changed to validate.
+/// Restoring only the worlds never touches the version. What changes an instance's version
+/// is always compatible.
 #[test]
 fn restaurar_deja_siempre_una_pareja_compatible() {
     let rt = runtime();
@@ -617,11 +622,11 @@ fn restaurar_deja_siempre_una_pareja_compatible() {
         .run(
             &(juego(), juego(), any::<bool>(), any::<bool>()),
             |(guardada, actual, solo_mundos, misma)| {
-                // Sin esto, dos combinaciones iguales (y no válidas) casi nunca coinciden.
+                // Without this, two equal combinations (and not valid) almost never coincide.
                 let guardada = if misma { actual.clone() } else { guardada };
                 let id = rt.block_on(instance(&core, "Pruebas"));
                 let g = actual.clone();
-                // La instancia ya estaba en esa combinación: se guarda sin validar.
+                // The instance was already in that combination: it is saved without validating.
                 let mut inst = rt.block_on(core.get_instance(&id)).unwrap();
                 inst.game = g;
                 rt.block_on(core.save_instance(&inst)).unwrap();
@@ -682,7 +687,7 @@ fn restaurar_deja_siempre_una_pareja_compatible() {
 }
 
 // ---------------------------------------------------------------------------
-// Con el juego abierto: instance_running (código de salida 7) y nada cambia
+// With the game open: instance_running (exit code 7) and nothing changes
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
@@ -720,7 +725,7 @@ const OPS_ABIERTAS: [OpAbierta; 14] = [
     OpAbierta::IdentificarYArreglar,
 ];
 
-/// Todo lo que hay bajo `dir` (ruta → contenido; `None` = carpeta).
+/// Everything under `dir` (path → content; `None` = folder).
 fn arbol(dir: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
     fn go(dir: &Path, out: &mut std::collections::BTreeMap<PathBuf, Option<Vec<u8>>>) {
         for e in fs::read_dir(dir).unwrap().flatten() {
@@ -738,10 +743,11 @@ fn arbol(dir: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
     out
 }
 
-/// Con una partida en marcha, las operaciones que cambian la instancia (backups,
-/// restaurar, borrar la instancia, mundos y datapacks, arreglos del doctor; no las
-/// capturas, que `delete_screenshot` deja borrar con el juego abierto) fallan con `instance_running` (el código de salida 7
-/// de la CLI) y no cambia nada en disco; una instancia vecina sigue igual de operativa.
+/// With a game running, the operations that change the instance (backups, restore, deleting
+/// the instance, worlds and datapacks, doctor fixes; not screenshots, which
+/// `delete_screenshot` lets you delete with the game open) fail with `instance_running` (the
+/// CLI's exit code 7) and nothing changes on disk; a neighboring instance stays just as
+/// operable.
 #[test]
 fn con_el_juego_abierto_todo_da_instance_running_y_no_cambia_nada() {
     let rt = runtime();
@@ -752,8 +758,8 @@ fn con_el_juego_abierto_todo_da_instance_running_y_no_cambia_nada() {
         .run(
             &prop::collection::vec(prop::sample::select(&OPS_ABIERTAS[..]), 1..6),
             |ops| {
-                // Un nombre distinto por caso: si una operación borrara la instancia, el
-                // id no se reutiliza y la partida falsa de este caso no afecta al siguiente.
+                // A different name per case: if an operation deleted the instance, the id is not
+                // reused and this case's fake game does not affect the next one.
                 partida.set(partida.get() + 1);
                 let juego = partida.get().to_string();
                 let id = rt.block_on(instance(&core, &format!("Abierta {juego}")));

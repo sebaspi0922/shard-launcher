@@ -1,14 +1,14 @@
-//! El orden de versiones del doctor es total y los predicados son coherentes
-//! con él: iguales dan lo mismo y lo que cumple un predicado es un tramo
-//! seguido del orden (nunca «cumple, no cumple, cumple» entre dos versiones).
+//! The doctor's version order is total and the predicates are consistent with it: equal
+//! ones give the same, and what satisfies a predicate is a contiguous stretch of the
+//! order (never "satisfies, doesn't, satisfies" between two versions).
 
 use proptest::prelude::*;
 
 use super::*;
 use crate::proptest_util::config;
 
-/// Versiones que chocan a propósito: pocos núcleos (con ceros de relleno y a
-/// la izquierda) y pre-releases numéricas, alfanuméricas, vacías y enormes.
+/// Versions that deliberately collide: few cores (with padding zeros and leading ones)
+/// and numeric, alphanumeric, empty and huge pre-releases.
 fn version() -> impl Strategy<Value = String> {
     let core = prop_oneof![
         Just("1".to_owned()),
@@ -51,7 +51,7 @@ fn parse(s: &str) -> Version {
     Version::parse(s).unwrap_or_else(|| panic!("«{s}» debería ser una versión"))
 }
 
-/// Un término de predicado de Fabric sobre una versión de `version()`.
+/// A Fabric predicate term over a version from `version()`.
 fn termino() -> impl Strategy<Value = String> {
     let op = prop::sample::select(&["", "=", ">=", "<=", ">", "<", "~", "^"][..]);
     prop_oneof![
@@ -61,7 +61,7 @@ fn termino() -> impl Strategy<Value = String> {
     ]
 }
 
-/// Un rango Maven de un solo tramo: `[a,b)`, `(a,]`, `[,b]`, `[a]`…
+/// A single-stretch Maven range: `[a,b)`, `(a,]`, `[,b]`, `[a]`…
 fn rango_maven() -> impl Strategy<Value = String> {
     let open = prop::sample::select(&['[', '('][..]);
     let close = prop::sample::select(&[']', ')'][..]);
@@ -76,7 +76,7 @@ fn rango_maven() -> impl Strategy<Value = String> {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// `cmp` es antisimétrico, transitivo y coherente con `==` y con `PartialOrd`.
+    /// `cmp` is antisymmetric, transitive and consistent with `==` and with `PartialOrd`.
     #[test]
     fn orden_total_con_versiones_que_chocan(a in version(), b in version(), c in version()) {
         let (a, b, c) = (parse(&a), parse(&b), parse(&c));
@@ -92,8 +92,8 @@ proptest! {
         }
     }
 
-    /// Ordenar una lista da lo mismo se parta del orden que se parta (un orden
-    /// que no fuera total haría que `sort` entrara en pánico o dependiera de la entrada).
+    /// Sorting a list gives the same result whatever order it starts from (an order that
+    /// were not total would make `sort` panic or depend on the input).
     #[test]
     fn ordenar_no_depende_de_la_entrada(versions in prop::collection::vec(version(), 0..24)) {
         let mut a: Vec<Version> = versions.iter().map(|s| parse(s)).collect();
@@ -105,8 +105,8 @@ proptest! {
         prop_assert!(a.windows(2).all(|w| w[0] <= w[1]));
     }
 
-    /// Una release es mayor que cualquiera de sus pre-releases y menor que
-    /// la release siguiente; `1.2` y `1.2.0` son la misma versión.
+    /// A release is greater than any of its pre-releases and less than the next release;
+    /// `1.2` and `1.2.0` are the same version.
     #[test]
     fn la_release_gana_a_sus_prereleases(
         core in prop::collection::vec(0u64..40, 1..4),
@@ -127,9 +127,9 @@ proptest! {
         prop_assert_eq!(parse(&con_ceros), release);
     }
 
-    /// Versiones iguales dan siempre el mismo resultado, y lo que cumple un
-    /// predicado de Fabric (`>=`, `<`, `~`, `^`, `1.x`…, varios términos juntos)
-    /// es un tramo del orden: si cumplen `v <= u <= w` y `w`, también `u`.
+    /// Equal versions always give the same result, and what satisfies a Fabric predicate
+    /// (`>=`, `<`, `~`, `^`, `1.x`…, several terms together) is a stretch of the order: if
+    /// `v <= u <= w` and `v` and `w` satisfy it, so does `u`.
     #[test]
     fn fabric_cumplir_es_un_tramo(
         terms in prop::collection::vec(termino(), 1..4),
@@ -145,13 +145,13 @@ proptest! {
         if m(&v) == Some(true) && m(&w) == Some(true) {
             prop_assert_eq!(m(&u), Some(true), "«{}» cumple {} y {} pero no {}", pred, v, w, u);
         }
-        // Dos escrituras de lo mismo no se distinguen.
+        // Two spellings of the same thing are not told apart.
         if parse(&v) == parse(&u) {
             prop_assert_eq!(m(&v), m(&u), "«{}» con {} y {}", pred, v, u);
         }
     }
 
-    /// Lo mismo para un tramo Maven.
+    /// The same for a Maven stretch.
     #[test]
     fn maven_cumplir_es_un_tramo(range in rango_maven(), v in version(), u in version(), w in version()) {
         let mut vs = [v, u, w];
@@ -166,8 +166,8 @@ proptest! {
         }
     }
 
-    /// Un tope inferior (`>=a`, `>a`, `[a,)`) lo cumple todo lo posterior y uno
-    /// superior (`<=a`, `<a`, `(,a]`) todo lo anterior.
+    /// A lower bound (`>=a`, `>a`, `[a,)`) is satisfied by everything later, and an upper one
+    /// (`<=a`, `<a`, `(,a]`) by everything earlier.
     #[test]
     fn los_topes_son_monotonos(a in version(), v in version(), w in version()) {
         let (lo, hi) = if parse(&v) <= parse(&w) { (v, w) } else { (w, v) };

@@ -1,10 +1,10 @@
-//! Fondos animados (Grafito y Sebaspi): van con un reloj propio a pocos
-//! fotogramas por segundo, siguen el mismo recorrido que la escena quieta en
-//! el mismo instante y se quedan quietos con la ventana oculta o sin foco, o
-//! tras 60 s sin entrada (hasta el primer evento de ratón, teclado o foco).
+//! Animated backgrounds (Grafito and Sebaspi): they run on their own clock at a few frames
+//! per second, follow the same path as the still scene at the same instant and stay still
+//! with the window hidden or without focus, or after 60 s without input (until the first
+//! mouse, keyboard or focus event).
 //!
-//! Un solo `#[test]` porque el backend de pruebas de Slint se inicia una vez
-//! por proceso; cada caso usa una ventana nueva.
+//! A single `#[test]` because the Slint test backend starts once per process; each case
+//! uses a new window.
 
 mod comun;
 use comun::NoActions;
@@ -28,8 +28,8 @@ fn sphere_ms() -> u64 {
     1000 / backdrop::SPHERE_FPS as u64
 }
 
-/// Ventana de 1280 × 800 en Instancias con el estilo dado. `animate` =
-/// fondo con reloj (si no, quieto en `still-at`).
+/// 1280 × 800 window on Instances with the given style. `animate` = background with a clock
+/// (otherwise, still at `still-at`).
 fn window(style: Style, animate: bool) -> (MainWindow, std::rc::Rc<Controller>) {
     let ui = MainWindow::new().unwrap();
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
@@ -40,16 +40,16 @@ fn window(style: Style, animate: bool) -> (MainWindow, std::rc::Rc<Controller>) 
         ..UiPrefs::default()
     });
     ctl.appearance.resized(1280.0, 800.0);
-    // Después de las preferencias, que lo encienden (como en las escenas).
+    // After the preferences, which turn it on (as in the scenes).
     ui.set_animate_background(animate);
     ui.set_route(Route::Instances);
     ui.show().unwrap();
     (ui, ctl)
 }
 
-/// Avanza el reloj simulado `ms` en pasos de `step` (los temporizadores
-/// repetidos saltan como mucho una vez por paso). Antes corre los avisos de
-/// cambios pendientes, como el bucle de eventos (arrancan los `Timer`).
+/// Advances the simulated clock `ms` in steps of `step` (repeating timers fire at most once
+/// per step). First it runs the pending change notifications, like the event loop (the
+/// `Timer` objects start).
 fn advance(ms: u64, step: u64) {
     i_slint_backend_testing::testing_backend::mock_elapsed_time(0);
     for _ in 0..ms / step {
@@ -65,7 +65,7 @@ fn snap(ui: &MainWindow) -> Vec<u8> {
         .to_vec()
 }
 
-/// Grafito quieto en `ms` (lo que pintan las escenas y los goldens).
+/// Grafito still at `ms` (what the scenes and the goldens paint).
 fn grafito_still(ms: u64) -> Vec<u8> {
     let (ui, _ctl) = window(Style::Graphite, false);
     ui.set_background_still_at(ms as i64);
@@ -75,7 +75,7 @@ fn grafito_still(ms: u64) -> Vec<u8> {
     s
 }
 
-/// Sebaspi con la esfera quieta en `ms`.
+/// Sebaspi with the sphere still at `ms`.
 fn sebaspi_still(ms: u64) -> Vec<u8> {
     let (ui, ctl) = window(Style::Sebaspi, false);
     ctl.appearance.set_sphere_time(Some(ms as f64 / 1000.0));
@@ -85,8 +85,8 @@ fn sebaspi_still(ms: u64) -> Vec<u8> {
     s
 }
 
-/// Grafito no pide un fotograma por vsync: después de pintar no quedan
-/// animaciones activas (con `animation-tick()` las había siempre).
+/// Grafito does not request a frame per vsync: after painting there are no active
+/// animations (with `animation-tick()` there always were).
 fn grafito_sin_animacion_continua() {
     let (ui, _ctl) = window(Style::Graphite, false);
     advance(1000, 100);
@@ -107,10 +107,10 @@ fn grafito_sin_animacion_continua() {
     ui.hide().unwrap();
 }
 
-/// Mismo recorrido en función del tiempo: tras 3,7 s de reloj el fondo
-/// animado es idéntico al quieto en 3,7 s.
+/// Same path as a function of time: after 3.7 s of clock the animated background is
+/// identical to the still one at 3.7 s.
 fn grafito_mismo_recorrido() {
-    // El reloj del proceso ya va por otro lado: cuenta el de la ventana.
+    // The process clock already goes elsewhere: the window's counts.
     advance(1250, 250);
     let (ui, _ctl) = window(Style::Graphite, true);
     let start = snap(&ui);
@@ -124,7 +124,7 @@ fn grafito_mismo_recorrido() {
     );
 }
 
-/// La esfera avanza con su propio reloj: tras 15 pasos va por 15 × 66 ms.
+/// The sphere advances with its own clock: after 15 steps it is at 15 × 66 ms.
 fn sebaspi_mismo_recorrido() {
     let (ui, _ctl) = window(Style::Sebaspi, true);
     let start = snap(&ui);
@@ -138,8 +138,8 @@ fn sebaspi_mismo_recorrido() {
     );
 }
 
-/// Sin foco (detrás del juego, minimizada) u oculta en la bandeja, Grafito
-/// se queda donde estaba; al volver sigue desde ahí.
+/// Without focus (behind the game, minimized) or hidden in the tray, Grafito stays where it
+/// was; on return it continues from there.
 fn grafito_quieto_sin_foco_u_oculto() {
     advance(1250, 250);
     let (ui, ctl) = window(Style::Graphite, true);
@@ -171,21 +171,21 @@ fn grafito_quieto_sin_foco_u_oculto() {
         "al volver de la bandeja sigue desde donde estaba"
     );
 
-    // Perdió el foco, se ocultó y vuelve sin que el sistema le dé el foco
-    // (Windows, Wayland): se anima igual.
+    // It lost the focus, was hidden and comes back without the system giving it the focus
+    // (Windows, Wayland): it animates all the same.
     ctl.appearance.set_focused(false);
     ctl.appearance.set_hidden(true);
     advance(1000, GRAFITO_MS);
     ctl.appearance.set_hidden(false);
     advance(300, GRAFITO_MS);
-    // 700 + 1000 que avanzó grafito_still(700) con esta ventana animándose.
+    // 700 + 1000 that grafito_still(700) advanced with this window animating.
     let frozen = snap(&ui);
     assert!(
         frozen == grafito_still(2000),
         "al volver de la bandeja se anima aunque no tenga el foco"
     );
 
-    // Tapada por completo (macOS, X11 sin compositor): también quieta.
+    // Fully covered (macOS, X11 without a compositor): also still.
     let (ui, ctl) = window(Style::Graphite, true);
     advance(500, GRAFITO_MS);
     ctl.appearance.set_occluded(true);
@@ -196,10 +196,10 @@ fn grafito_quieto_sin_foco_u_oculto() {
     ui.hide().unwrap();
 }
 
-/// La esfera de Sebaspi tampoco gira sin foco u oculta, y sigue después.
+/// The Sebaspi sphere does not spin without focus or hidden either, and continues after.
 fn sebaspi_quieta_sin_foco_u_oculta() {
     let ms = sphere_ms();
-    // Antes: pintarlas también avanza el reloj simulado.
+    // Before: painting them also advances the simulated clock.
     let [s15, s16, s17] = [15, 16, 17].map(|n| sebaspi_still(n * ms));
     let (ui, ctl) = window(Style::Sebaspi, true);
     advance(10 * ms, ms);
@@ -216,7 +216,7 @@ fn sebaspi_quieta_sin_foco_u_oculta() {
     ctl.appearance.set_hidden(false);
     advance(ms, ms);
     assert!(snap(&ui) == s16, "oculta no gira");
-    // Volver a pintar el fondo con la ventana oculta no la pone en marcha.
+    // Painting the background again with the window hidden does not start it.
     ctl.appearance.set_hidden(true);
     ctl.appearance.set_prefs(UiPrefs {
         style: Style::Sebaspi,
@@ -229,12 +229,12 @@ fn sebaspi_quieta_sin_foco_u_oculta() {
     ui.hide().unwrap();
 }
 
-/// Un evento de winit que llega a la ventana, como lo manda `pause_background`.
+/// A winit event that reaches the window, as `pause_background` sends it.
 fn evento(ctl: &Controller, ev: Ev) {
     apply_window_event(&ctl.appearance, &ev, || None);
 }
 
-/// Lo que hace el usuario con la ventana: mover el ratón, pulsar, rueda.
+/// What the user does with the window: move the mouse, press, wheel.
 fn entradas() -> Vec<(&'static str, Ev)> {
     let device_id = DeviceId::dummy();
     vec![
@@ -250,28 +250,28 @@ fn quieto(ui: &MainWindow) -> bool {
     ui.global::<Backdrop>().get_paused()
 }
 
-/// Grafito con la ventana enfocada y sin tocar nada se queda quieto a los
-/// 60 s; el primer evento lo reanuda y vuelve a contar 60 s desde ahí.
+/// Grafito with the window focused and nothing touched stops at 60 s; the first event
+/// resumes it and it counts 60 s again from there.
 fn grafito_quieto_sin_entrada() {
     for (nombre, ev) in entradas() {
         let (ui, ctl) = window(Style::Graphite, true);
-        // Aún no: a los 59 s el fondo sigue moviéndose.
+        // Not yet: at 59 s the background is still moving.
         advance(SIN_ENTRADA_MS - 1000, GRAFITO_MS);
         let antes = snap(&ui);
         advance(500, GRAFITO_MS);
         assert!(!quieto(&ui) && snap(&ui) != antes, "{nombre}: a los 59 s el fondo aún se mueve");
-        // Pasado el minuto se para y no vuelve solo.
+        // After the minute it stops and does not come back by itself.
         advance(2000, GRAFITO_MS);
         assert!(quieto(&ui), "{nombre}: tras 60 s sin entrada el fondo está pausado");
         let parado = snap(&ui);
         advance(5000, GRAFITO_MS);
         assert!(snap(&ui) == parado, "{nombre}: pausado no se mueve");
-        // El primer evento lo reanuda.
+        // The first event resumes it.
         evento(&ctl, ev.clone());
         assert!(!quieto(&ui), "{nombre}: un evento reanuda el fondo");
         advance(1000, GRAFITO_MS);
         assert!(snap(&ui) != parado, "{nombre}: reanudado se mueve");
-        // Sigue contando desde el último evento: a los 50 s aún se mueve.
+        // It keeps counting from the last event: at 50 s it still moves.
         advance(50_000, GRAFITO_MS);
         assert!(!quieto(&ui), "{nombre}: 50 s después del evento aún no se pausa");
         advance(11_000, GRAFITO_MS);
@@ -279,26 +279,26 @@ fn grafito_quieto_sin_entrada() {
         ui.hide().unwrap();
     }
 
-    // Cada evento reinicia la cuenta: con uno cada 30 s no se pausa nunca.
+    // Each event restarts the count: with one every 30 s it never pauses.
     let (ui, ctl) = window(Style::Graphite, true);
     for _ in 0..4 {
         advance(30_000, GRAFITO_MS);
         evento(&ctl, entradas().remove(0).1);
         assert!(!quieto(&ui), "con entrada cada 30 s el fondo no se pausa");
     }
-    // Lo que no es entrada del usuario no reinicia la cuenta.
+    // What is not user input does not restart the count.
     advance(40_000, GRAFITO_MS);
     evento(&ctl, Ev::Occluded(false));
     evento(&ctl, Ev::CursorLeft { device_id: DeviceId::dummy() });
     advance(21_000, GRAFITO_MS);
     assert!(quieto(&ui), "ni salir del ratón ni destapar la ventana cuentan como entrada");
-    // Volver a enfocar sí.
+    // Focusing again does.
     evento(&ctl, Ev::Focused(true));
     assert!(!quieto(&ui), "recuperar el foco reanuda el fondo");
     ui.hide().unwrap();
 }
 
-/// La esfera de Sebaspi también para su reloj a los 60 s sin entrada.
+/// The Sebaspi sphere also stops its clock after 60 s without input.
 fn sebaspi_quieta_sin_entrada() {
     let ms = sphere_ms();
     let (ui, ctl) = window(Style::Sebaspi, true);
@@ -316,9 +316,9 @@ fn sebaspi_quieta_sin_entrada() {
     ui.hide().unwrap();
 }
 
-/// La ventana avisa al ocultarse en la bandeja (lo que pausa el fondo).
+/// The window notifies when hiding in the tray (what pauses the background).
 fn bandeja_avisa_al_ocultar() {
-    // SAFETY: un solo hilo de test.
+    // SAFETY: a single test thread.
     unsafe { std::env::set_var("SHARD_TRAY", "1") };
     let (ui, _ctl) = window(Style::Graphite, true);
     let shell = Shell::new(&ui, CloseBehavior::Tray, None);

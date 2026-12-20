@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Arranca Shard contra un latest.json local con una versión mayor y comprueba
-# que avisa y enlaza el archivo de su paquete (Windows, macOS y el tar.gz no
-# se sustituyen solos).
-# Uso: smoke-update-notice.sh <ejecutable de shard-ui> <clave en latest.json>
+# Starts Shard against a local latest.json with a higher version and checks
+# that it warns and links its package's file (Windows, macOS and the tar.gz
+# do not replace themselves).
+# Usage: smoke-update-notice.sh <ejecutable de shard-ui> <clave en latest.json>
 set -euo pipefail
 bin=${1:?ruta al ejecutable}
 key=${2:?clave del paquete, p. ej. windows-x86_64-zip}
@@ -26,7 +26,7 @@ cleanup() {
     if [[ "${OS:-}" == Windows_NT ]]; then taskkill //F //IM "$(basename "$bin")" >/dev/null 2>&1 || true; fi
 }
 trap cleanup EXIT
-# La primera consulta sale 20 s después de arrancar.
+# The first check goes out 20 s after startup.
 ok=0
 for _ in $(seq 60); do
     if grep -q '99\.0\.0' "$work/shard.log" && grep -qF "$url" "$work/shard.log"; then

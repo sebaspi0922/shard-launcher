@@ -1,7 +1,6 @@
-//! Error común del núcleo. Cada variante tiene un `kind` estable que la UI usa
-//! para traducir el mensaje y Doctor para reaccionar. `cause` afina el `kind`
-//! (por qué falló la red, qué dijo el servidor, por qué no se pudo escribir) y
-//! `detail` da la cadena técnica.
+//! Common core error. Each variant has a stable `kind` that the UI uses to translate the
+//! message and Doctor to react. `cause` refines the `kind` (why the network failed, what
+//! the server said, why it could not be written) and `detail` gives the technical chain.
 
 use std::error::Error as StdError;
 use std::path::PathBuf;
@@ -62,36 +61,35 @@ pub enum Error {
     )]
     GameAlreadyRunning,
 
-    /// Copias, mundos o borrar: hace falta el juego cerrado.
+    /// Copies, worlds or deleting: the game must be closed.
     #[error("instance {0} has the game running: close it before continuing")]
     InstanceRunning(String),
 
     #[error("instance {0} does not exist")]
     InstanceNotFound(String),
 
-    /// `launch --edition` sin ninguna instancia de esa edición. Mismo `kind` que
-    /// `InstanceNotFound`.
+    /// `launch --edition` with no instance of that edition. Same `kind` as `InstanceNotFound`.
     #[error("No {0} instances. Create one with `shard instance create <name> --edition {0}`.")]
     NoInstanceOfEdition(&'static str),
 
     #[error("'{query}' is ambiguous: it could be {}; use the id", candidates.join(", "))]
     AmbiguousInstance {
         query: String,
-        /// Ids de las instancias que encajan.
+        /// Ids of the instances that match.
         candidates: Vec<String>,
     },
 
-    /// Crear o importar una instancia cuyo id solo se diferencia en mayúsculas del nombre
-    /// de una carpeta de `instances` (con instancia o sin ella): en Windows y macOS serían
-    /// la misma carpeta.
+    /// Creating or importing an instance whose id differs only in capitalization from the name
+    /// of a folder in `instances` (with an instance or without one): on Windows and macOS they
+    /// would be the same folder.
     #[error(
         "{existing} already exists in instances and differs from {id} only in letter case: on \
          Windows and macOS they would be the same name; use another name or rename {existing}"
     )]
     InstanceIdCaseConflict {
-        /// El id que se iba a usar.
+        /// The id that was going to be used.
         id: String,
-        /// El nombre que ya está en `instances` (casi siempre una carpeta; puede ser un archivo).
+        /// The name already in `instances` (almost always a folder; it may be a file).
         existing: String,
     },
 
@@ -116,8 +114,8 @@ pub enum Error {
     #[error("horizon-prepare failed: {0}")]
     HorizonPrepareFailed(String),
 
-    /// e4mc no publica build para ese loader y esa versión de Minecraft, o no la tiene una
-    /// dependencia que su build exige (`dependency`, id de Modrinth).
+    /// e4mc does not publish a build for that loader and that Minecraft version, or a dependency
+    /// that its build requires does not have one (`dependency`, Modrinth id).
     #[error("{}", match dependency {
         None => format!("e4mc has no build for {loader} {mc}"),
         Some(d) => format!("e4mc needs {d}, which has no build for {loader} {mc}"),
@@ -127,12 +125,12 @@ pub enum Error {
         mc: String,
         dependency: Option<String>,
     },
-    /// Servidor propio (`hosting`) que no existe.
+    /// Own server (`hosting`) that does not exist.
     #[error("hosted server {0} does not exist")]
     ServerNotFound(String),
 
-    /// Prender un servidor propio sin el EULA aceptado por la persona en Shard.
-    /// Ni la CLI sin terminal ni el MCP pueden aceptarlo: se pide a la persona.
+    /// Turning on an own server without the EULA accepted by the person in Shard. Neither the
+    /// CLI without a terminal nor the MCP can accept it: the person is asked.
     #[error("The user must accept the Minecraft EULA in Shard before server {0} can start")]
     ConsentRequired(String),
 
@@ -144,7 +142,7 @@ pub enum Error {
 }
 
 impl Error {
-    /// Identificador estable del tipo de error.
+    /// Stable identifier of the error type.
     pub fn kind(&self) -> &'static str {
         match self {
             Error::Io { .. } => "io",
@@ -178,9 +176,9 @@ impl Error {
         }
     }
 
-    /// Subcausa estable y opcional dentro del `kind` (docs/cli-json.md):
-    /// `None` si no se reconoce. Las causas de red e HTTP no se solapan; la
-    /// de E/S `not_found` sí coincide con la de HTTP, pero con otro `kind`.
+    /// Stable, optional subcause within the `kind` (docs/cli-json.md): `None` if it is not
+    /// recognized. The network and HTTP causes do not overlap; the I/O one `not_found` does
+    /// coincide with the HTTP one, but with another `kind`.
     pub fn cause(&self) -> Option<&'static str> {
         match self {
             Error::Network(e) => classify_net(e).map(NetCause::as_str),
@@ -190,8 +188,8 @@ impl Error {
         }
     }
 
-    /// La cadena técnica completa (con las causas de debajo), para `-v`, el
-    /// JSON y el detalle de la UI.
+    /// The complete technical chain (with the causes underneath), for `-v`, the JSON and the
+    /// UI's detail.
     pub fn detail(&self) -> String {
         match self {
             Error::Network(e) => chain_detail(e),
@@ -215,20 +213,20 @@ impl Error {
     }
 }
 
-/// Por qué falló una petición, según su cadena de errores.
+/// Why a request failed, according to its error chain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NetCause {
-    /// No se cargó ningún certificado raíz: el cliente no puede usar HTTPS.
+    /// No root certificate was loaded: the client cannot use HTTPS.
     NoCaCerts,
-    /// Certificado caducado o aún no válido: suele ser el reloj del sistema.
+    /// Expired or not yet valid certificate: it is usually the system clock.
     TlsCertTime,
-    /// Certificado que no es de confianza (proxy que inspecciona HTTPS…).
+    /// Certificate that is not trusted (a proxy that inspects HTTPS…).
     TlsCertUntrusted,
     Tls,
     Dns,
     Timeout,
     Connect,
-    /// La respuesta se cortó a medias.
+    /// The response was cut off halfway.
     Interrupted,
 }
 
@@ -246,7 +244,7 @@ impl NetCause {
         }
     }
 
-    /// Reintentar no lo arregla: certificados, TLS o el propio cliente.
+    /// Retrying does not fix it: certificates, TLS or the client itself.
     pub(crate) fn is_permanent(self) -> bool {
         matches!(
             self,
@@ -265,8 +263,8 @@ pub(crate) fn classify_net(e: &reqwest::Error) -> Option<NetCause> {
     if let Some(cause) = classify_chain(e, e.is_builder()) {
         return Some(cause);
     }
-    // reqwest también marca como «decode» el JSON que no encaja con el tipo
-    // de `Response::json()`: eso no es un corte y reintentar no lo arregla.
+    // reqwest also marks as "decode" the JSON that does not fit the type of `Response::json()`:
+    // that is not a cut-off and retrying does not fix it.
     let json = chain(e).any(|l| l.is::<serde_json::Error>());
     if e.is_body() || (e.is_decode() && !json) {
         Some(NetCause::Interrupted)
@@ -277,10 +275,9 @@ pub(crate) fn classify_net(e: &reqwest::Error) -> Option<NetCause> {
     }
 }
 
-/// Recorre la cadena buscando un error de rustls, un `io::Error` de conexión
-/// o el «dns error» de hyper-util (no expone el tipo). `builder`: el error
-/// viene de preparar el cliente, donde un `General` de rustls es que no hay
-/// certificados.
+/// Walks the chain looking for a rustls error, a connection `io::Error` or hyper-util's
+/// "dns error" (it does not expose the type). `builder`: the error comes from preparing the
+/// client, where a rustls `General` means there are no certificates.
 pub(crate) fn classify_chain(e: &(dyn StdError + 'static), builder: bool) -> Option<NetCause> {
     use std::io::ErrorKind as K;
     for link in chain(e) {
@@ -317,8 +314,8 @@ pub(crate) fn classify_chain(e: &(dyn StdError + 'static), builder: bool) -> Opt
     None
 }
 
-/// La cadena de `source()`. `io::Error::source()` se salta el error que
-/// envuelve, así que ahí se baja por `get_ref()`.
+/// The `source()` chain. `io::Error::source()` skips the error it wraps, so there it descends
+/// through `get_ref()`.
 fn chain<'a>(
     e: &'a (dyn StdError + 'static),
 ) -> impl Iterator<Item = &'a (dyn StdError + 'static)> {
@@ -331,7 +328,7 @@ fn chain<'a>(
     std::iter::successors(Some(e), |e| next(*e))
 }
 
-/// Los textos de la cadena unidos con «: », sin repetir lo que ya se dijo.
+/// The chain's texts joined with ": ", without repeating what was already said.
 fn chain_detail(e: &(dyn StdError + 'static)) -> String {
     let mut out = String::new();
     for link in chain(e) {
@@ -351,7 +348,7 @@ fn net_message(e: &reqwest::Error) -> String {
     let host = e.url().and_then(|u| u.host_str()).unwrap_or("the server");
     let Some(cause) = classify_net(e) else {
         if e.is_redirect() {
-            // El motivo lo pone la política de `net::build_client`.
+            // The reason is set by the policy of `net::build_client`.
             let motivo = e.source().map(ToString::to_string).unwrap_or_default();
             return format!("redirect not followed: {motivo}");
         }
@@ -424,7 +421,7 @@ fn http_message(status: u16, url: &str) -> String {
     }
 }
 
-/// Por qué falló una operación de disco.
+/// Why a disk operation failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum IoCause {
     DiskFull,
@@ -448,8 +445,8 @@ impl IoCause {
     }
 }
 
-/// Por el tipo del error y, si no lo dice, por el código del sistema. Baja
-/// por los `io::Error` envueltos (tar, zip…), que a veces cambian el tipo.
+/// By the error's kind and, if it does not say, by the system code. It descends through the
+/// wrapped `io::Error` values (tar, zip…), which sometimes change the kind.
 fn classify_io(e: &std::io::Error) -> Option<IoCause> {
     use std::io::ErrorKind as K;
     let mut link = Some(e);
@@ -471,7 +468,7 @@ fn classify_io(e: &std::io::Error) -> Option<IoCause> {
     None
 }
 
-/// Respaldo por si el tipo no se reconoció; los códigos cambian por sistema.
+/// Fallback in case the kind was not recognized; the codes change per system.
 #[cfg(unix)]
 fn os_cause(code: i32) -> Option<IoCause> {
     match code {
@@ -506,9 +503,9 @@ fn os_cause(_code: i32) -> Option<IoCause> {
     None
 }
 
-/// Neutro: no se sabe si la operación leía o escribía, ni si `path` es la
-/// ruta que falló o el origen (p. ej. el archivo que se extraía), ni si está
-/// en la carpeta de datos; el texto del sistema va en `detail()`.
+/// Neutral: it is not known whether the operation was reading or writing, nor whether `path`
+/// is the path that failed or the source (e.g. the file being extracted), nor whether it is in
+/// the data folder; the system text goes in `detail()`.
 fn io_message(path: &std::path::Path, source: &std::io::Error) -> String {
     let path = if path.as_os_str().is_empty() {
         "(unknown path)".to_string()
@@ -544,8 +541,8 @@ mod tests {
     use super::*;
     use std::io;
 
-    /// Como llega un error de certificado desde hyper-rustls: un io::Error
-    /// que envuelve otro que envuelve el de rustls.
+    /// How a certificate error arrives from hyper-rustls: an io::Error that wraps another that
+    /// wraps the rustls one.
     fn envuelto(e: rustls::Error) -> io::Error {
         io::Error::other(io::Error::new(io::ErrorKind::InvalidData, e))
     }
@@ -573,7 +570,7 @@ mod tests {
     fn sin_certificados_al_preparar_el_cliente() {
         let e = rustls::Error::General("No CA certificates were loaded from the system".into());
         assert_eq!(causa(&e, true), Some("no_ca_certs"));
-        // Fuera de la preparación del cliente es un error de TLS más.
+        // Outside client preparation it is just another TLS error.
         assert_eq!(causa(&e, false), Some("tls"));
     }
 
@@ -593,7 +590,7 @@ mod tests {
         let e = envuelto(rustls::Error::InvalidCertificate(C::UnknownIssuer));
         let d = chain_detail(&e);
         assert!(d.contains("UnknownIssuer"), "{d}");
-        // Un eslabón repetido (io::Error muestra el suyo) no sale dos veces.
+        // A repeated link (io::Error shows its own) does not appear twice.
         assert_eq!(d.matches("UnknownIssuer").count(), 1, "{d}");
     }
 
@@ -628,7 +625,7 @@ mod tests {
             "{}",
             e(404)
         );
-        // Sin causa conocida, el texto de siempre.
+        // With no known cause, the usual text.
         assert_eq!(
             e(418).to_string(),
             "HTTP 418 at https://api.modrinth.com/v2/x"
@@ -639,7 +636,7 @@ mod tests {
         Error::io("/datos/shard/instances", source)
     }
 
-    /// Los códigos son los de Linux (en macOS EDQUOT es otro).
+    /// The codes are Linux's (on macOS EDQUOT is different).
     #[cfg(target_os = "linux")]
     #[test]
     fn e_s_por_codigo_del_sistema() {
@@ -659,7 +656,7 @@ mod tests {
             assert!(msg.contains("/datos/shard/instances"), "{msg}");
             assert!(msg.contains(texto), "{msg}");
             assert!(!msg.contains("os error"), "{msg}");
-            // El texto del sistema queda en el detalle.
+            // The system text stays in the detail.
             assert!(
                 e.detail().contains(&format!("os error {code}")),
                 "{}",
@@ -684,7 +681,7 @@ mod tests {
             assert_eq!(e.cause(), Some(cause), "{kind:?}");
             assert!(e.to_string().contains("/datos/shard/instances"), "{e}");
         }
-        // Envuelto por otra biblioteca (tar, zip…) con otro tipo.
+        // Wrapped by another library (tar, zip…) with another kind.
         let e = io_err(io::Error::other(io::Error::from(K::StorageFull)));
         assert_eq!(e.cause(), Some("disk_full"));
     }
@@ -697,11 +694,11 @@ mod tests {
             msg(K::StorageFull),
             "no space left on the disk (/datos/shard/instances): free some space and try again"
         );
-        // No se sabe si se leía o se escribía.
+        // It is not known whether it was reading or writing.
         let permiso = msg(K::PermissionDenied);
         assert!(permiso.contains("read or write"), "{permiso}");
-        // Sin consejos del CLI: la ruta puede no ser de la carpeta de datos
-        // y la UI muestra el mismo texto.
+        // Without CLI advice: the path may not be in the data folder and the UI shows the same
+        // text.
         assert!(!permiso.contains("--data-dir"), "{permiso}");
         let ro = msg(K::ReadOnlyFilesystem);
         assert!(
@@ -728,12 +725,12 @@ mod tests {
         assert!(msg.contains("free some space"), "{msg}");
     }
 
-    /// Permiso de verdad: una carpeta en 500 no deja crear nada dentro.
+    /// A real permission: a folder at 500 does not let anything be created inside.
     #[cfg(unix)]
     #[test]
     fn e_s_permiso_real() {
         use std::os::unix::fs::PermissionsExt;
-        // root se salta los permisos.
+        // root skips permissions.
         if unsafe { libc::geteuid() } == 0 {
             return;
         }

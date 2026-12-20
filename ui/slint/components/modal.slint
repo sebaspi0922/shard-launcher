@@ -1,20 +1,20 @@
-// Ámbito de teclado de una capa modal (diálogo, panel, ficha o menú): toma el
-// foco al abrir, Esc la cierra (si es descartable) y Tab da la vuelta dentro
-// sin llegar a lo que hay detrás del velo. No pinta nada.
+// Keyboard scope of a modal layer (dialog, panel, sheet or menu): it takes
+// focus on open, Esc closes it (if dismissible) and Tab wraps around inside
+// without reaching what is behind the veil. It paints nothing.
 //
-// El propio ámbito es una parada de Tab (el «principio» de la capa): Tab
-// desde el último control vuelve a él y Shift+Tab desde él va al último.
-// Para dar el foco a un campo al abrir, hazlo en `opened`, no en un `init`:
-// el orden de los `init` entre componentes no está garantizado y este
-// podría quitárselo después.
+// The scope itself is a Tab stop (the layer's "start"): Tab
+// from the last control goes back to it and Shift+Tab from it goes to the last.
+// To give focus to a field on open, do it in `opened`, not in an `init`:
+// the order of `init` between components is not guaranteed and this one
+// could take it away afterward.
 export component ModalScope inherits FocusScope {
-    // `false` = Esc no cierra (login de Microsoft, servidor guardándose).
+    // `false` = Esc does not close (Microsoft login, server being saved).
     in property <bool> dismissible: true;
-    // Intro que nadie de dentro ha usado llama a `enter` (ConfirmDialog).
+    // An Enter that nobody inside has used calls `enter` (ConfirmDialog).
     in property <bool> enter-accepts;
-    // `true` mientras otra capa (una confirmación) está encima y tiene el
-    // foco; al volver a `false` el foco vuelve aquí, no se queda en la capa
-    // que ya no existe.
+    // `true` while another layer (a confirmation) is on top and has the
+    // focus; when it goes back to `false` the focus returns here, it does not stay on the
+    // layer that no longer exists.
     in property <bool> covered;
     changed covered => {
         if !self.covered {
@@ -23,10 +23,10 @@ export component ModalScope inherits FocusScope {
     }
     callback dismissed;
     callback enter;
-    // Ya tiene el foco: aquí se le puede pasar al primer campo.
+    // It already has the focus: here it can be passed on to the first field.
     callback opened;
-    // Un clic en un hueco (o en un botón desactivado) no le quita el foco
-    // al campo que lo tenga.
+    // A click on a gap (or on a disabled button) does not take the focus away
+    // from the field that has it.
     focus-on-click: false;
     init => {
         self.focus();
@@ -39,7 +39,7 @@ export component ModalScope inherits FocusScope {
             }
             return accept;
         }
-        // Sin repetición: un Intro que se quedó pulsado al abrir no confirma.
+        // Without repeat: an Enter that was left pressed on open does not confirm.
         if root.enter-accepts && e.text == Key.Return && !e.repeat {
             root.enter();
             return accept;
@@ -47,16 +47,16 @@ export component ModalScope inherits FocusScope {
         reject
     }
     capture-key-pressed(e) => {
-        // Shift+Tab desde el principio: se salta al final y Slint sigue
-        // hacia atrás desde ahí, hasta el último control de dentro.
+        // Shift+Tab from the start: it jumps to the end and Slint continues
+        // backward from there, to the last control inside.
         if self.has-focus && (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) {
             end.focus();
         }
         reject
     }
     @children
-    // Centinela del final: Tab desde el último control llega aquí y vuelve
-    // al principio.
+    // End sentinel: Tab from the last control arrives here and goes back
+    // to the start.
     end := FocusScope {
         focus-on-click: false;
         focus-gained(reason) => {

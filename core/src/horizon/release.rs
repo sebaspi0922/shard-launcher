@@ -1,14 +1,13 @@
-//! Releases de Horizon: qué build bajar y cómo comprobarla.
+//! Horizon releases: which build to download and how to verify it.
 //!
-//! Cada release trae el archivo de la plataforma, `SHA256SUMS` y su firma
-//! (Ed25519 sobre `horizon release <versión>\n` + `SHA256SUMS`, una firma en
-//! base64 por línea). Una release normal firma su tag en `SHA256SUMS.sig`. Una
-//! nightly (tag `nightly`, que se mueve) se instala como la versión de su título
-//! (`Nightly 2026-12-13 · 7ec3f5b` → `nightly-2026-12-13-7ec3f5b`) y solo con
-//! `SHA256SUMS.v2.sig`, firmada para esa versión exacta: su `SHA256SUMS.sig`
-//! firma el canal `nightly` y cualquier nightly vieja la tiene (docs/security.md
-//! de Horizon, «Nightly signatures»). Las claves públicas son las de
-//! `crates/horizon-release-sign/release-keys.txt` de Horizon.
+//! Each release has the platform archive, `SHA256SUMS` and its signature
+//! (Ed25519 over `horizon release <version>\n` + `SHA256SUMS`, one base64 signature per
+//! line). A normal release signs its tag in `SHA256SUMS.sig`. A nightly (tag `nightly`,
+//! which moves) is installed as the version in its title (`Nightly 2026-12-13 · 7ec3f5b`
+//! → `nightly-2026-12-13-7ec3f5b`) and only with `SHA256SUMS.v2.sig`, signed for that
+//! exact version: its `SHA256SUMS.sig` signs the `nightly` channel and any old nightly
+//! has it (Horizon's docs/security.md, "Nightly signatures"). The public keys are those
+//! in Horizon's `crates/horizon-release-sign/release-keys.txt`.
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -16,11 +15,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result};
 
-/// Lista de releases de Horizon (API de GitHub). Se cambia con el ajuste
-/// `horizon_releases_url` si el origen se muda.
+/// List of Horizon releases (GitHub API). It is changed with the setting
+/// `horizon_releases_url` if the origin moves.
 pub const DEFAULT_RELEASES_URL: &str = "https://api.github.com/repos/horizon-rust/horizon/releases";
 
-/// Claves con las que Horizon firma sus releases (base64, 32 bytes).
+/// Keys with which Horizon signs its releases (base64, 32 bytes).
 pub const RELEASE_KEYS: &[&str] = &["MU4oiIQcCxkZvbwSjjXs7SySCuM6ywRQ3nGaJYZG0gw="];
 
 pub const SUMS: &str = "SHA256SUMS";
@@ -32,7 +31,7 @@ const NIGHTLY: &str = "nightly";
 #[derive(Debug, Clone, Deserialize)]
 pub struct Release {
     pub tag_name: String,
-    /// Título; el de una nightly dice su versión.
+    /// Title; the one of a nightly states its version.
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
@@ -56,7 +55,7 @@ impl Release {
         self.assets.iter().find(|a| a.name == name)
     }
 
-    /// Si se puede instalar en esta plataforma: con qué versión y qué firma.
+    /// Whether it can be installed on this platform: with which version and which signature.
     fn installable(&self, archive: &str) -> Option<Pick<'_>> {
         if self.draft || self.asset(archive).is_none() || self.asset(SUMS).is_none() {
             return None;
@@ -76,8 +75,8 @@ impl Release {
     }
 }
 
-/// La release elegida, la versión con la que se instala (la que firma) y el
-/// archivo de su firma.
+/// The chosen release, the version it is installed with (the one it signs) and the file
+/// of its signature.
 #[derive(Debug)]
 pub struct Pick<'a> {
     pub release: &'a Release,
@@ -85,7 +84,7 @@ pub struct Pick<'a> {
     pub signature: &'static str,
 }
 
-/// `Nightly <fecha> · <commit>` → `nightly-<fecha>-<commit>`; otro título, nada.
+/// `Nightly <fecha> · <commit>` → `nightly-<fecha>-<commit>`; any other title, nothing.
 fn nightly_version(title: &str) -> Option<String> {
     let (date, commit) = title.strip_prefix("Nightly ")?.split_once(" · ")?;
     let date_ok = date.len() == 10
@@ -103,7 +102,7 @@ fn nightly_version(title: &str) -> Option<String> {
     (date_ok && commit_ok).then(|| format!("{NIGHTLY}-{date}-{commit}"))
 }
 
-/// Nombre del archivo de la build para la plataforma actual.
+/// Name of the build archive for the current platform.
 pub fn platform_archive() -> Option<&'static str> {
     if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         Some("horizon-linux-x86_64.tar.gz")
@@ -120,8 +119,8 @@ pub fn platform_archive() -> Option<&'static str> {
     }
 }
 
-/// Elige la release: `latest` es la instalable publicada más tarde; cualquier
-/// otro valor es una versión (`nightly-2026-12-13-7ec3f5b`) o un tag exacto.
+/// Chooses the release: `latest` is the installable one published most recently; any
+/// other value is a version (`nightly-2026-12-13-7ec3f5b`) or an exact tag.
 pub fn pick<'a>(releases: &'a [Release], wanted: &str, archive: &str) -> Option<Pick<'a>> {
     let mut found = releases.iter().filter_map(|r| r.installable(archive));
     if wanted == "latest" {
@@ -147,8 +146,7 @@ pub fn parse_sums(text: &str) -> Result<Vec<(String, String)>> {
         .collect()
 }
 
-/// Comprueba que alguna de `keys` firmó `sums` para exactamente `tag` y
-/// devuelve la lista.
+/// Checks that one of `keys` signed `sums` for exactly `tag` and returns the list.
 pub fn verify_sums(
     tag: &str,
     sums: &[u8],
@@ -187,7 +185,7 @@ pub(crate) mod tests {
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
 
-    /// Par de claves de prueba determinista y su clave pública en base64.
+    /// Deterministic test key pair and its public key in base64.
     pub(crate) fn test_key() -> (Ed25519KeyPair, String) {
         let pair = Ed25519KeyPair::from_seed_unchecked(&[7u8; 32]).unwrap();
         let public = STANDARD.encode(pair.public_key().as_ref());
@@ -216,11 +214,11 @@ pub(crate) mod tests {
         let sig = sign(&pair, "v0.2.0", SUMS_TEXT.as_bytes());
         let err = verify_sums("v0.3.0", SUMS_TEXT.as_bytes(), &sig, &[&public]).unwrap_err();
         assert_eq!(err.kind(), "signature_invalid");
-        // La clave real de Horizon no firmó esto.
+        // Horizon's real key did not sign this.
         let sig = sign(&pair, "v0.3.0", SUMS_TEXT.as_bytes());
         let err = verify_sums("v0.3.0", SUMS_TEXT.as_bytes(), &sig, RELEASE_KEYS).unwrap_err();
         assert_eq!(err.kind(), "signature_invalid");
-        // Lista cambiada después de firmar.
+        // List changed after signing.
         let tampered = SUMS_TEXT.replace("0000", "1111");
         let err = verify_sums("v0.3.0", tampered.as_bytes(), &sig, &[&public]).unwrap_err();
         assert_eq!(err.kind(), "signature_invalid");
@@ -293,7 +291,7 @@ pub(crate) mod tests {
                 "2026-12-04T00:00:00Z",
                 &nightly,
             ),
-            // Nightly de antes de la v2: ya no se instala.
+            // Nightly from before v2: it is no longer installed.
             release(
                 "nightly-2026-12-03-bbb",
                 "Nightly 2026-12-03 · bbb2222",
@@ -318,7 +316,7 @@ pub(crate) mod tests {
         assert_eq!(latest.release.tag_name, "nightly");
         assert_eq!(latest.version, "nightly-2026-12-13-7ec3f5b");
         assert_eq!(latest.signature, SUMS_SIG_V2);
-        // Por versión o por tag.
+        // By version or by tag.
         let older = pick(&releases, "nightly-2026-12-04-aaa1111", a).unwrap();
         assert_eq!(older.release.tag_name, "nightly-2026-12-04-aaa");
         assert_eq!(
@@ -326,10 +324,10 @@ pub(crate) mod tests {
             latest.version
         );
         assert!(pick(&releases, "nightly-2026-12-03-bbb2222", a).is_none());
-        // Las releases normales se firman para su tag con `SHA256SUMS.sig`.
+        // Normal releases are signed for their tag with `SHA256SUMS.sig`.
         let v = pick(&releases, "v0.2.0", a).unwrap();
         assert_eq!((v.version.as_str(), v.signature), ("v0.2.0", SUMS_SIG));
-        // Sin firma no se puede instalar.
+        // Without a signature it cannot be installed.
         assert!(pick(&releases, "v0.3.0", a).is_none());
         assert!(pick(&releases, "latest", "horizon-macos-arm64.zip").is_none());
     }
@@ -357,8 +355,8 @@ pub(crate) mod tests {
         std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
     }
 
-    /// Respuesta real de la API de releases de `horizon-rust/horizon` (14-dic-2026,
-    /// una de cada clase): `launcher@…`, `sdk-…` y `mod-index-…` no son builds.
+    /// Real response of the `horizon-rust/horizon` releases API (14-Dec-2026, one of each
+    /// kind): `launcher@…`, `sdk-…` and `mod-index-…` are not builds.
     #[test]
     fn releases_reales_de_horizon_eligen_la_nightly() {
         let releases: Vec<Release> =
@@ -382,7 +380,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// Firmas reales de esa nightly, con la clave de Horizon que trae Shard.
+    /// Real signatures of that nightly, with the Horizon key that Shard ships.
     #[test]
     fn firma_v2_real_de_horizon_se_comprueba() {
         let sums = fixture("nightly-SHA256SUMS");
@@ -391,7 +389,7 @@ pub(crate) mod tests {
         let list = verify_sums("nightly-2026-12-13-7ec3f5b", &sums, &v2, RELEASE_KEYS).unwrap();
         assert!(list.iter().any(|(n, h)| n == ARCHIVE
             && h == "d7b952a591caa323d8f02cd7b25d876fc475abf8c60ee658e7c3b4b14d3a3774"));
-        // La v2 no sirve para otra versión y la del canal no sirve para esta.
+        // The v2 is not valid for another version and the channel one is not valid for this one.
         for (tag, sig) in [
             ("nightly-2026-12-12-7ec3f5b", &v2),
             ("nightly", &v2),

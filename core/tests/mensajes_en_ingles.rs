@@ -1,8 +1,7 @@
-//! Lo que lee una máquina va en inglés: mensajes de error del núcleo, avisos
-//! y ayuda de la CLI. La UI no depende de ello (traduce por `kind` y `cause`),
-//! pero la CLI y el MCP se los pasan tal cual a agentes y a desarrolladores.
-//! Aquí no se comprueba el inglés, sino que no queden restos del español: nada
-//! de tildes, `ñ`, `ü`, signos de apertura ni comillas angulares.
+//! What a machine reads is in English: core error messages, warnings and CLI help. The
+//! UI does not depend on it (it translates by `kind` and `cause`), but the CLI and the MCP
+//! pass them as they are to agents and developers. This does not check the English, only
+//! that no Spanish remains: no accents, `ñ`, `ü`, opening punctuation signs or angle quotes.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,9 +23,8 @@ fn restos(texto: &str) -> Option<String> {
     })
 }
 
-/// Palabras sueltas del español sin tilde, para los literales del código
-/// (los mensajes de `tracing`, de `Error::InvalidInput`…). Pocas y poco
-/// ambiguas: no es un detector de idioma.
+/// Loose Spanish words without accents, for code literals (`tracing` messages,
+/// `Error::InvalidInput`...). Few and rarely ambiguous: it is not a language detector.
 const PALABRAS_ES: [&str; 8] = [
     "no se ",
     "no hay ",
@@ -48,8 +46,8 @@ fn restos_en_literal(texto: &str) -> Option<String> {
     })
 }
 
-/// Un error de cada variante de `lcore::Error` y de `AuthError`, más los que
-/// cambian de texto según la causa (disco, HTTP, red).
+/// One error of each variant of `lcore::Error` and `AuthError`, plus those whose text
+/// changes with the cause (disk, HTTP, network).
 fn muestras() -> Vec<Error> {
     let json = serde_json::from_str::<u8>("x").unwrap_err();
     let auth = [
@@ -129,7 +127,7 @@ fn muestras() -> Vec<Error> {
         Error::ServerRunning("s".into()),
         Error::ServerNotRunning("s".into()),
     ]);
-    // Disco: un texto por causa, y el neutro.
+    // Disk: one text per cause, and the neutral one.
     use std::io::ErrorKind as K;
     for kind in [
         K::StorageFull,
@@ -149,14 +147,14 @@ fn muestras() -> Vec<Error> {
         path: "".into(),
         source: std::io::Error::other("e"),
     });
-    // HTTP: un texto por causa conocida y el de siempre.
+    // HTTP: one text per known cause and the usual one.
     for status in [500, 429, 403, 404, 418] {
         v.push(Error::HttpStatus {
             status,
             url: "https://example.org/x".into(),
         });
     }
-    // Red: una petición mal formada falla al construirla, sin tocar la red.
+    // Network: a malformed request fails when it is built, without touching the network.
     let net = reqwest::Client::new()
         .get("http://[::1")
         .build()
@@ -165,7 +163,7 @@ fn muestras() -> Vec<Error> {
     v
 }
 
-/// No compila si el núcleo añade una variante: obliga a ponerla en `muestras`.
+/// Does not compile if the core adds a variant: it forces adding it to `muestras`.
 #[allow(dead_code)]
 fn sin_variantes_olvidadas(e: &Error, a: &AuthError) {
     match e {
@@ -233,17 +231,17 @@ fn los_errores_del_nucleo_no_llevan_espanol() {
 }
 
 // ---------------------------------------------------------------------------
-// Código fuente: ningún literal de texto del núcleo (fuera de pruebas) en español.
+// Source code: no text literal of the core (outside tests) in Spanish.
 // ---------------------------------------------------------------------------
 
-/// Archivos que no se revisan, con el motivo.
+/// Files that are not checked, with the reason.
 const EXCLUIDOS: &[&str] = &[
-    // Las herramientas del MCP y sus mensajes se pasan a inglés en su propio
-    // encargo; cuando eso entre, este archivo debe salir de la lista.
+    // The MCP tools and their messages are moved to English in their own task; when that
+    // lands, this file must leave the list.
     "bin/shard/mcp.rs",
 ];
 
-/// Literales con español que son datos y no mensajes: (archivo, texto exacto).
+/// Literals with Spanish that are data and not messages: (file, exact text).
 const PERMITIDOS: &[(&str, &str, &str)] = &[
     (
         "bedrock/bol.rs",
@@ -269,8 +267,8 @@ enum Tok {
     Str(String, usize),
 }
 
-/// Lexer mínimo de Rust: identificadores, signos y literales de cadena (con
-/// su línea). Los comentarios y los literales de carácter se descartan.
+/// Minimal Rust lexer: identifiers, punctuation and string literals (with their
+/// line). Comments and character literals are discarded.
 fn lex(src: &str) -> Vec<Tok> {
     let c: Vec<char> = src.chars().collect();
     let (mut i, mut linea, mut out) = (0, 1, vec![]);
@@ -304,7 +302,7 @@ fn lex(src: &str) -> Vec<Tok> {
                 }
             }
         } else if ch == 'r' || ch == 'b' {
-            // r"…", r#"…"#, b"…", br"…"; si no, es un identificador.
+            // r"...", r#"..."#, b"...", br"..."; otherwise, it is an identifier.
             let mut j = i;
             if c[j] == 'b' {
                 j += 1;
@@ -379,7 +377,7 @@ fn lex(src: &str) -> Vec<Tok> {
             out.push(Tok::Str(texto, inicio));
             i = j + 1;
         } else if ch == '\'' {
-            // Carácter ('a', '\n', '«') o vida ('a): solo el primero cierra con `'`.
+            // Character ('a', '\n', '«') or lifetime ('a): only the first closes with `'`.
             if at(i + 1) == '\\' {
                 let mut j = i + 2;
                 while j < c.len() && c[j] != '\'' {
@@ -399,8 +397,8 @@ fn lex(src: &str) -> Vec<Tok> {
     out
 }
 
-/// Si los tokens empiezan por un atributo `#[cfg(…)]` que solo vale en
-/// pruebas o fuzzing, cuántos tokens ocupa.
+/// If the tokens start with a `#[cfg(...)]` attribute that only applies in
+/// tests or fuzzing, how many tokens it takes.
 fn cfg_de_pruebas(t: &[Tok]) -> Option<usize> {
     let cabeza = matches!(
         t.get(..4),
@@ -424,10 +422,10 @@ fn cfg_de_pruebas(t: &[Tok]) -> Option<usize> {
     (matches!(t.get(j), Some(Tok::Punct(']'))) && prueba && !no).then_some(j + 1)
 }
 
-/// Literales de código de producción de un archivo y los módulos que declara
-/// bajo `#[cfg(test)]` (archivos de pruebas, que no se revisan).
-/// Devuelve los literales, los módulos que declara bajo `#[cfg(test)]` y todos los
-/// que declara (`mod x;`).
+/// Production code literals of a file and the modules it declares under
+/// `#[cfg(test)]` (test files, which are not checked).
+/// Returns the literals, the modules it declares under `#[cfg(test)]` and all of
+/// those it declares (`mod x;`).
 fn literales(src: &str) -> (Vec<(usize, String)>, Vec<String>, Vec<String>) {
     let toks = lex(src);
     let (mut lits, mut mods_de_prueba) = (vec![], vec![]);
@@ -441,8 +439,8 @@ fn literales(src: &str) -> (Vec<(usize, String)>, Vec<String>, Vec<String>) {
     }
     let mut i = 0;
     while i < toks.len() {
-        // `#[cfg(test)]`, `#[cfg(any(test, fuzzing))]`…: se salta el elemento que
-        // sigue. `cfg(not(test))` es producción y no cuenta.
+        // `#[cfg(test)]`, `#[cfg(any(test, fuzzing))]`...: the element that follows is
+        // skipped. `cfg(not(test))` is production and does not count.
         let largo_cfg = cfg_de_pruebas(&toks[i..]);
         if let Some(largo) = largo_cfg {
             let mut j = i + largo;
@@ -469,7 +467,7 @@ fn literales(src: &str) -> (Vec<(usize, String)>, Vec<String>, Vec<String>) {
             {
                 mods_de_prueba.push(nombre.clone());
             }
-            // Hasta el `;` o el bloque `{…}` que cierra el elemento.
+            // Up to the `;` or the `{...}` block that closes the element.
             let usa = matches!(toks.get(k), Some(Tok::Ident(u)) if u == "use");
             let (mut llaves, mut otros) = (0i32, 0i32);
             while let Some(t) = toks.get(j) {
@@ -520,7 +518,7 @@ fn rs_de(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Los archivos que un `#[cfg(test)] mod x;` deja fuera de producción.
+/// The files that a `#[cfg(test)] mod x;` leaves out of production.
 fn archivos_de_prueba(archivo: &Path, nombres: &[String]) -> Vec<PathBuf> {
     let dir = archivo.parent().unwrap();
     let stem = archivo.file_stem().unwrap().to_string_lossy();
@@ -548,7 +546,7 @@ fn el_codigo_del_nucleo_no_lleva_literales_en_espanol() {
         de_prueba.extend(archivos_de_prueba(p, &mods));
         leidos.push((p.clone(), lits));
     }
-    // Un módulo de pruebas arrastra los que declara: se cierra el conjunto.
+    // A test module drags in the ones it declares: the set is closed.
     loop {
         let antes = de_prueba.len();
         for (p, _) in &leidos {
@@ -573,7 +571,7 @@ fn el_codigo_del_nucleo_no_lleva_literales_en_espanol() {
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
-        // `#[path = "x_tests.rs"] mod tests;` no se sigue: se reconoce por el nombre.
+        // `#[path = "x_tests.rs"] mod tests;` is not followed: it is recognized by name.
         let por_nombre = rel.ends_with("_tests.rs");
         if de_prueba.contains(p) || por_nombre || EXCLUIDOS.contains(&rel.as_str()) {
             continue;
@@ -612,7 +610,7 @@ fn ayuda(args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-/// Los subcomandos que anuncia un texto de ayuda (sección `Commands:`).
+/// The subcommands that a help text announces (`Commands:` section).
 fn subcomandos(ayuda: &str) -> Vec<String> {
     let mut en_seccion = false;
     let mut nombres = vec![];

@@ -38,7 +38,7 @@ def muestrear(pid: int, cada: float, salida, proceso=None) -> int:
     print("unix_us,pss_kb,rss_kb,vmhwm_kb", file=salida)
     siguiente = time.monotonic()
     while True:
-        # Un hijo ya terminado queda zombi hasta el wait(): no sirve /proc.
+        # A child that has already finished stays a zombie until wait(): /proc is no use.
         m = None if proceso is not None and proceso.poll() is not None else leer(pid)
         if m is None:
             break

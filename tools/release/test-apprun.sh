@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Prueba el AppRun que escribe linux.sh sin construir el AppImage: lo saca del
-# heredoc, con binarios, getconf y zenity falsos.
-#   - glibc vieja y UI: código 3 y diálogo;
-#   - glibc vieja y CLI (--cli o enlace `shard`): solo stderr, sin diálogo y
-#     código 127 (el 3 es «no existe» en el contrato del CLI);
-#   - glibc buena: despacha a shard o a shard-ui con los argumentos.
-# Uso: test-apprun.sh
+# Tests the AppRun that linux.sh writes without building the AppImage: it extracts it
+# from the heredoc, with fake binaries, getconf and zenity.
+#   - old glibc and UI: code 3 and a dialog;
+#   - old glibc and CLI (--cli or a `shard` link): stderr only, no dialog and
+#     code 127 (3 is "does not exist" in the CLI contract);
+#   - good glibc: dispatches to shard or to shard-ui with the arguments.
+# Usage: test-apprun.sh
 set -euo pipefail
 here=$(dirname "$(realpath "$0")")
 work=$(mktemp -d)
@@ -31,7 +31,7 @@ chmod +x "$work/bin/getconf" "$work/bin/zenity"
 
 fallos=0
 fallo() { echo "FALLO: $*" >&2; fallos=$((fallos + 1)); }
-# corre <glibc> <ARGV0> <args...>: deja rc, out, err y si se pidió el diálogo.
+# corre <glibc> <ARGV0> <args...>: leaves rc, out, err and whether the dialog was requested.
 corre() {
     local g=$1 argv0=$2
     shift 2

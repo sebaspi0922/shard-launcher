@@ -1,11 +1,9 @@
-//! Teclado: por dónde pasa Tab en cada pantalla, leyendo el foco real
-//! (`comun::teclado`). Reciben foco los campos de texto, los deslizadores y
-//! los botones, casillas, interruptores, segmentados y desplegables (con su
-//! anillo); se comprueba el orden y que Tab no se pierde en paradas
-//! invisibles. Cada pantalla se recorre con sus datos cargados.
+//! Keyboard: where Tab goes on each screen, reading the real focus (`comun::teclado`).
+//! Text fields, sliders and buttons, checkboxes, switches, segmented controls and dropdowns
+//! receive focus (with their ring); the order is checked, and that Tab does not get lost in
+//! invisible stops. Each screen is traversed with its data loaded.
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: Slint's test backend starts once per process.
 
 mod comun;
 #[path = "teclado/propiedades.rs"]
@@ -67,7 +65,7 @@ fn app(route: Route) -> App {
     let servers = Servers::new(&ui, ctl.clone(), acc, Box::new(rec.clone()));
     let keys = Keys::new(&ui, ctl.clone(), Box::new(rec.clone()));
     let content = Content::new(&ui, ctl.clone(), Box::new(rec.clone()));
-    // Como en main.rs: Servidores y Contenido siguen al controlador.
+    // As in main.rs: Servidores and Contenido follow the controller.
     let (s, c) = (Rc::downgrade(&servers), Rc::downgrade(&content));
     ctl.on_refresh(move |_| {
         if let Some(s) = s.upgrade() {
@@ -126,8 +124,8 @@ fn app(route: Route) -> App {
     }
 }
 
-/// Una parada por grupo. Las flechas cambian la vista y llevan el anillo
-/// al elemento que queda seleccionado.
+/// One stop per group. The arrows change the view and take the ring to the element that
+/// ends up selected.
 fn rail_y_pestanas() {
     use slint::platform::Key;
 
@@ -213,14 +211,14 @@ fn rail_y_pestanas() {
     assert_eq!(anillos(&b.ui), 1);
 }
 
-/// Al arrancar nada tiene el foco; Tab no pasa por nada invisible ni mudo.
+/// On startup nothing has focus; Tab does not go through anything invisible or unnamed.
 fn sin_paradas_invisibles() {
     let a = app(Route::Home);
     assert_eq!(teclado::focused(&a.ui), None, "Inicio: foco al arrancar");
     assert_tab_sin_paradas_invisibles(&a.ui, "Inicio");
 }
 
-/// Servidores con la lista y sus estados (botones «más» y menús incluidos).
+/// Servidores with the list and its statuses (including the "more" buttons and menus).
 fn servidores_con_lista() {
     let a = app(Route::Servers);
     a.ctl.set_servers(fixtures::sample_servers());
@@ -239,8 +237,8 @@ fn servidores_con_lista() {
     assert_tab_sin_paradas_invisibles(&a.ui, "Servidores");
 }
 
-/// Ajustes cargados (como en fase5): Tab pasa por los dos deslizadores y el
-/// campo de argumentos JVM, en orden y todos con tamaño y etiqueta.
+/// Ajustes loaded (as in fase5): Tab goes through the two sliders and the JVM arguments
+/// field, in order and all with size and label.
 fn ajustes_cargados() {
     let a = app(Route::Settings);
     a.settings.loaded(
@@ -265,8 +263,8 @@ fn ajustes_cargados() {
             "Al cerrar la ventana",
             "Permitir varias partidas",
             "Abrir al iniciar sesión",
-            // Aspecto: una parada por grupo (estilo, fondo y acento) y el
-            // botón de elegir imagen, que sin imagen no es una opción.
+            // Appearance: one stop per group (style, background and accent) and the choose-image
+            // button, which without an image is not an option.
             "Grafito",
             "El del estilo",
             "Elegir imagen…",
@@ -280,7 +278,7 @@ fn ajustes_cargados() {
             "Java 21",
             "Java 25",
             "Descargas simultáneas",
-            // `app()` arranca con clave de CurseForge guardada.
+            // `app()` starts with a saved CurseForge key.
             "Quitar",
             "Cambiar clave",
             "Buscar",
@@ -290,8 +288,8 @@ fn ajustes_cargados() {
     );
 }
 
-/// Los botones «Java N» de Ajustes son parada de Tab, con anillo, y Intro pide
-/// instalar esa versión.
+/// The «Java N» buttons of Ajustes are Tab stops, with a ring, and Enter requests
+/// installing that version.
 fn instalar_java_con_teclado() {
     let a = app(Route::Settings);
     cargar_ajustes(&a);
@@ -305,8 +303,8 @@ fn instalar_java_con_teclado() {
     );
 }
 
-/// En Instancias, Tab va de izquierda a derecha por la cabecera y luego por
-/// el «Jugar» de cada tarjeta. Shift+Tab vuelve al último.
+/// In Instancias, Tab goes left to right through the header and then through each card's
+/// «Jugar». Shift+Tab goes back to the last one.
 fn instancias_orden() {
     let a = app(Route::Instances);
     assert_orden_tab(
@@ -337,7 +335,7 @@ fn instancias_orden() {
     assert_eq!(nombre_foco(&a.ui), "Jugar");
 }
 
-/// Registros del detalle: el filtro y nada invisible.
+/// Detail Registros: the filter and nothing invisible.
 fn registros_sin_paradas_invisibles() {
     let a = app(Route::Instances);
     a.detail.open("survival-amigos", Some(InstanceTab::Logs));
@@ -345,12 +343,12 @@ fn registros_sin_paradas_invisibles() {
     assert_tab_sin_paradas_invisibles(&a.ui, "Registros");
 }
 
-/// Los casos mínimos de #171, #174, #176 y #177: con un aviso a la vista, en
-/// Skins con cuenta, en Registros y en Ajustes, Tab alcanza todo lo accionable
-/// (el cierre del aviso, «Elegir un PNG…», la cuenta, los filtros y las
-/// herramientas de los registros y el aspecto).
+/// The minimal cases of #171, #174, #176 and #177: with a notice in view, in Skins with an
+/// account, in Registros and in Ajustes, Tab reaches everything actionable (the notice's
+/// close, «Elegir un PNG…», the account, the filters and tools of the logs, and the
+/// appearance).
 fn acciones_de_avisos_skins_registros_y_aspecto() {
-    // Cada escena dice lo que Tab no alcanza; fallan todas juntas.
+    // Each scene says what Tab does not reach; they all fail together.
     let mut fallos: Vec<String> = Vec::new();
     let mut revisar = |escena: &str, ui: &MainWindow| {
         let faltan = teclado::faltan_acciones(ui, false);
@@ -396,10 +394,10 @@ fn acciones_de_avisos_skins_registros_y_aspecto() {
     assert!(b.ui.global::<AccountsState>().get_panel_open());
 }
 
-/// Aspecto de Ajustes sin imagen de fondo: el fondo «del estilo» es su única
-/// opción (las flechas no hacen nada) y «Elegir imagen…» es otra parada de
-/// Tab que abre el selector; las muestras de color se eligen con flechas e
-/// Intro, con una sola parada junto a los modos.
+/// Ajustes appearance without a background image: the "from the style" background is its
+/// only option (the arrows do nothing) and «Elegir imagen…» is another Tab stop that opens
+/// the picker; the color swatches are chosen with arrows and Enter, with a single stop next
+/// to the modes.
 fn aspecto_con_teclado() {
     let a = app(Route::Settings);
     cargar_ajustes(&a);
@@ -431,9 +429,9 @@ fn aspecto_con_teclado() {
     assert_eq!(anillos(&a.ui), 1);
 }
 
-/// Pestaña Amigos solo con teclado: Tab llega a «Preparar para amigos» y a
-/// «Más opciones de e4mc», Intro abre el aviso y lo acepta, Espacio abre el
-/// menú, ↓ recorre sus entradas y Esc lo cierra; con el link, Intro copia.
+/// Amigos tab with the keyboard only: Tab reaches «Preparar para amigos» and «Más opciones
+/// de e4mc», Enter opens the notice and accepts it, Space opens the menu, ↓ goes through its
+/// entries and Esc closes it; with the link, Enter copies.
 fn amigos_con_teclado() {
     use shard_ui::friends::{Check, Friends};
     use shard_ui::{FriendsState, FriendsView};
@@ -497,7 +495,7 @@ fn amigos_con_teclado() {
     assert_eq!(a.rec.take(), ["copy tierra-roja.sa.e4mc.link"]);
 }
 
-/// Pulsa Tab hasta que el foco cumpla `pred` (o `max` veces).
+/// Presses Tab until the focus meets `pred` (or `max` times).
 fn tab_hasta(ui: &MainWindow, max: usize, pred: impl Fn(&Foco) -> bool) -> Option<Foco> {
     for _ in 0..max {
         teclado::tab(ui);
@@ -512,8 +510,8 @@ fn nombre_foco(ui: &MainWindow) -> String {
     teclado::focused(ui).map(|f| f.nombre()).unwrap_or_default()
 }
 
-/// Anillos de foco pintados ahora mismo: 1 si el control enfocado lo
-/// muestra (el `FocusRing` solo tiene un hijo, el anillo, mientras se ve).
+/// Focus rings painted right now: 1 if the focused control shows it (the `FocusRing` only
+/// has one child, the ring, while it is visible).
 fn anillos(ui: &MainWindow) -> usize {
     let item = WindowInner::from_pub(ui.window())
         .focus_item
@@ -543,8 +541,8 @@ fn cargar_ajustes(a: &App) {
     a.rec.take();
 }
 
-/// «¿Cerrar Shard?»: Tab recorre casilla y botones en orden (Shift+Tab al
-/// revés), Espacio marca la casilla e Intro en «Cancelar» cierra.
+/// «¿Cerrar Shard?»: Tab goes through the checkbox and buttons in order (Shift+Tab
+/// backwards), Space checks the checkbox and Enter on «Cancelar» closes.
 fn cerrar_shard() {
     let a = app(Route::Home);
     a.ui.set_close_dialog_open(true);
@@ -591,8 +589,8 @@ fn cerrar_shard() {
     assert!(!a.ui.get_close_dialog_open(), "Intro en «Cancelar» cierra");
 }
 
-/// Ajustes: Tab llega al interruptor «Permitir varias partidas» y Espacio
-/// lo cambia y lo guarda. El anillo sale con Tab, no con un clic.
+/// Ajustes: Tab reaches the «Permitir varias partidas» switch and Space changes it and
+/// saves it. The ring appears with Tab, not with a click.
 fn ajustes_interruptor() {
     let a = app(Route::Settings);
     cargar_ajustes(&a);
@@ -623,8 +621,8 @@ fn ajustes_interruptor() {
         "Intro también: {guardado:?}"
     );
 
-    // Un clic en otro interruptor se lleva el foco, sin anillo: Espacio
-    // cambia el pulsado, no el que tenía el foco antes. Tab sigue desde ahí.
+    // A click on another switch takes the focus, without a ring: Space changes the clicked one,
+    // not the one that had focus before. Tab continues from there.
     let switches = by_id(&a.ui, "switch");
     switches[1].mock_single_click(PointerEventButton::Left);
     settle();
@@ -653,7 +651,7 @@ fn ajustes_interruptor() {
         assert_eq!(nombre_foco(&a.ui), esperado);
         assert_eq!(anillos(&a.ui), 1, "anillo tras Tab en {esperado}");
     }
-    // A un campo de texto el clic no le quita el foco.
+    // A click does not take the focus away from a text field.
     tab_hasta(&a.ui, 10, |f| f.nombre() == "-XX:+UseG1GC").expect("Tab llega al campo");
     switches[1].mock_single_click(PointerEventButton::Left);
     settle();
@@ -664,8 +662,8 @@ fn ajustes_interruptor() {
     );
 }
 
-/// Un botón deshabilitado que conserva el foco no responde a Intro ni a
-/// Espacio (Slint entrega las teclas a un FocusScope deshabilitado).
+/// A disabled button that keeps the focus does not respond to Enter or Space (Slint
+/// delivers keys to a disabled FocusScope).
 fn deshabilitado_con_foco() {
     let a = app(Route::Servers);
     let st = a.ui.global::<ServersState>();
@@ -679,8 +677,8 @@ fn deshabilitado_con_foco() {
     assert_eq!(st.get_menu(), "", "Espacio en un botón deshabilitado");
 }
 
-/// Contenido: el desplegable «Loader» se abre con Intro; ↓ e Intro eligen
-/// la opción siguiente y el foco vuelve al botón.
+/// Contenido: the «Loader» dropdown opens with Enter; ↓ and Enter pick the next option and
+/// the focus goes back to the button.
 fn desplegable_con_teclado() {
     let a = app(Route::Content);
     a.ctl.refresh();
@@ -711,7 +709,7 @@ fn desplegable_con_teclado() {
         opciones[i + 1]
     );
     assert_eq!(nombre_foco(&a.ui), "Loader", "el foco vuelve al botón");
-    // Espacio y Alt+↓ también abren; Esc cierra sin elegir.
+    // Space and Alt+↓ also open it; Esc closes without choosing.
     teclado::espacio(&a.ui);
     assert!(menu.get_open(), "Espacio abre");
     teclado::esc(&a.ui);
@@ -727,8 +725,8 @@ fn desplegable_con_teclado() {
     );
 }
 
-/// Menú ⋮ del detalle: Tab entra en la primera entrada, ↓/↑ recorren las
-/// entradas con anillo (sin salir por arriba) e Intro activa la enfocada.
+/// Detail ⋮ menu: Tab enters the first entry, ↓/↑ go through the entries with a ring (not
+/// leaving at the top) and Enter activates the focused one.
 fn menu_con_flechas() {
     let a = app(Route::Instances);
     a.detail.open("survival-amigos", Some(InstanceTab::Content));
@@ -755,14 +753,14 @@ fn menu_con_flechas() {
     teclado::abajo(&a.ui, &[]);
     teclado::abajo(&a.ui, &[]);
     assert_eq!(nombre_foco(&a.ui), "Abrir carpeta");
-    // (Cada entrada cierra el menú al activarse.)
+    // (Each entry closes the menu when activated.)
     teclado::enter(&a.ui);
     assert!(!st.get_menu_open(), "Intro activa la entrada");
 }
 
-/// Si el control enfocado desaparece (Intro en «Cancelar» cierra el
-/// diálogo), un campo que toma el foco después lo conserva al pulsar un
-/// botón: lo que se escribe sigue llegando al campo.
+/// If the focused control disappears (Enter on «Cancelar» closes the dialog), a field that
+/// takes focus afterwards keeps it when a button is clicked: what is typed still reaches
+/// the field.
 fn foco_tras_cerrar_dialogo() {
     let a = app(Route::Home);
     a.ui.set_close_dialog_open(true);
@@ -796,10 +794,10 @@ fn foco_tras_cerrar_dialogo() {
 
 const BUSCADOR: &str = "Buscar por nombre, versión o loader";
 
-/// Abre la capa con `abrir`; Esc la cierra. Antes, un Tab no la cierra ni
-/// saca el foco de ella (con el foco fuera, Esc no llegaría), y Tab no
-/// alcanza nada de lo que hay detrás del velo. Devuelve el fallo, si lo hay,
-/// para ver todos de una vez.
+/// Opens the layer with `abrir`; Esc closes it. Before that, a Tab neither closes it nor
+/// takes the focus out of it (with the focus outside, Esc would not arrive), and Tab does
+/// not reach anything behind the veil. It returns the failure, if any, to see all of them
+/// at once.
 fn esc_cierra(
     a: &App,
     nombre: &str,
@@ -830,7 +828,7 @@ fn esc_cierra(
         None
     })();
     if r.is_some() {
-        // Cerrar por las malas para seguir con el siguiente.
+        // Close it by force to go on with the next one.
         cerrar_todo(a);
     }
     r.map(|e| format!("{nombre}: {e}"))
@@ -863,7 +861,7 @@ fn cerrar_todo(a: &App) {
     teclado::quitar_foco(ui);
 }
 
-/// Esc cierra cada diálogo, panel y menú, y Tab no se escapa de ellos.
+/// Esc closes each dialog, panel and menu, and Tab does not escape from them.
 fn esc_cierra_dialogos_y_menus() {
     let a = app(Route::Instances);
     let ui = &a.ui;
@@ -994,7 +992,7 @@ fn esc_cierra_dialogos_y_menus() {
         |a| a.content.sheet_open(),
     ));
 
-    // El inicio de sesión de Microsoft no es descartable: Esc no lo cierra.
+    // The Microsoft login cannot be dismissed: Esc does not close it.
     let acc = ui.global::<AccountsState>();
     acc.set_login_open(true);
     settle();
@@ -1012,9 +1010,9 @@ fn esc_cierra_dialogos_y_menus() {
     );
 }
 
-/// Una confirmación encima de otra capa (panel de cuentas, Papelera): al
-/// cerrarla con `cerrar` (Esc o Intro), el foco vuelve a la capa de abajo;
-/// Tab sigue dentro de ella y Esc la cierra.
+/// A confirmation on top of another layer (accounts panel, Papelera): when closing it with
+/// `cerrar` (Esc or Enter), the focus goes back to the layer below; Tab stays inside it and
+/// Esc closes it.
 fn confirmacion_encima(
     a: &App,
     nombre: &str,
@@ -1058,7 +1056,7 @@ fn confirmacion_encima(
     r.map(|e| format!("{nombre}: {e}"))
 }
 
-/// El foco no se queda en el limbo al cerrar una confirmación anidada.
+/// The focus does not end up in limbo when a nested confirmation is closed.
 fn confirmaciones_encima_de_otra_capa() {
     let a = app(Route::Instances);
     let mut fallos: Vec<String> = Vec::new();
@@ -1093,8 +1091,8 @@ fn confirmaciones_encima_de_otra_capa() {
         vaciando,
         esc,
     ));
-    // Las de borrar (`danger`) no se aceptan con Intro: hay que llegar al
-    // botón con Tab. Intro no las cierra y Esc sí.
+    // The delete ones (`danger`) are not accepted with Enter: you have to reach the button
+    // with Tab. Enter does not close them and Esc does.
     for (nombre, abrir, abierto, confirmar, confirmando) in [
         (
             "quitar cuenta",
@@ -1136,8 +1134,8 @@ fn confirmaciones_encima_de_otra_capa() {
     );
 }
 
-/// En «Nueva instancia» el foco empieza en Nombre y Tab no vuelve al
-/// buscador de detrás; al cerrar, el siguiente Tab sí llega a él.
+/// In «Nueva instancia» the focus starts on Nombre and Tab does not go back to the search
+/// box behind; when closing, the next Tab does reach it.
 fn crear_instancia_foco_dentro() {
     let a = app(Route::Instances);
     a.create.open();
@@ -1148,7 +1146,7 @@ fn crear_instancia_foco_dentro() {
         "foco inicial en Nombre"
     );
     let paradas = teclado::recorrer_con_tab(&a.ui, 30);
-    // El diálogo mismo es el principio del ciclo: Tab vuelve a él.
+    // The dialog itself is the start of the cycle: Tab goes back to it.
     assert!(
         paradas.contains(&"Nombre".to_owned()) && paradas.contains(&"Nueva instancia".to_owned()),
         "{paradas:?}"
@@ -1157,8 +1155,8 @@ fn crear_instancia_foco_dentro() {
         !paradas.iter().any(|p| p == BUSCADOR),
         "Tab sale del diálogo: {paradas:?}"
     );
-    // Shift+Tab recorre el mismo ciclo al revés (también desde el principio
-    // al último campo).
+    // Shift+Tab goes through the same cycle backwards (also from the start to the last
+    // field).
     let atras: Vec<String> = paradas
         .iter()
         .map(|_| {
@@ -1172,14 +1170,14 @@ fn crear_instancia_foco_dentro() {
     assert_eq!(atras, esperado, "Shift+Tab");
     teclado::esc(&a.ui);
     assert!(!a.ui.global::<CreateInstanceState>().get_open());
-    // Tras cerrar, Tab recorre la página otra vez (empieza por los botones
-    // de la ventana) y llega al buscador.
+    // After closing, Tab goes through the page again (it starts with the window buttons) and
+    // reaches the search box.
     assert!(
         tab_hasta(&a.ui, 8, |f| f.nombre() == BUSCADOR).is_some(),
         "tras cerrar, Tab sigue funcionando"
     );
 
-    // Los que ya enfocaban su campo al abrir lo siguen haciendo.
+    // The ones that already focused their field when opening still do.
     let acc = a.ui.global::<AccountsState>();
     acc.invoke_add_offline();
     settle();
@@ -1198,9 +1196,9 @@ fn crear_instancia_foco_dentro() {
     );
 }
 
-/// Intro acepta una confirmación que no es de borrar (Restablecer skin);
-/// una tecla repetida (Intro que se quedó pulsado al abrirla) no. En las de
-/// borrar (`danger`, p. ej. quitar servidor) Intro no hace nada.
+/// Enter accepts a confirmation that is not a delete one (Restablecer skin); a repeated key
+/// (Enter that stayed pressed when it opened) does not. In the delete ones (`danger`, e.g.
+/// remove server) Enter does nothing.
 fn intro_confirma() {
     let a = app(Route::Servers);
     a.ctl.set_servers(fixtures::sample_servers());
@@ -1236,9 +1234,9 @@ fn intro_confirma() {
     assert_eq!(st.get_confirm_id(), "", "Esc cierra la confirmación");
 }
 
-/// La pestaña Contenido de una instancia Bedrock con el teclado: Tab llega a todo con su
-/// anillo, Espacio importa, Intro abre el menú de mundos (↓ e Intro activan el pack en un
-/// mundo) y la confirmación de «Quitar»; Esc cierra los dos.
+/// The Contenido tab of a Bedrock instance with the keyboard: Tab reaches everything with
+/// its ring, Space imports, Enter opens the worlds menu (↓ and Enter activate the pack in a
+/// world) and the «Quitar» confirmation; Esc closes both.
 fn contenido_bedrock_con_teclado() {
     use lcore::instance::{GameVersion, LoaderKind};
     use shard_ui::BedrockContentState;
@@ -1303,7 +1301,7 @@ fn contenido_bedrock_con_teclado() {
         )]
     );
 
-    // Intro en la fila de un pack abre su menú.
+    // Enter on a pack's row opens its menu.
     teclado::quitar_foco(&a.ui);
     tab_hasta(&a.ui, 40, |f| f.nombre() == "Clarity 32x").expect("Tab llega a la fila");
     teclado::enter(&a.ui);

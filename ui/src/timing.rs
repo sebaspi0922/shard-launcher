@@ -1,15 +1,14 @@
-//! Sellos de tiempo para medir (`SHARD_TIMING=1`), por stderr y una línea por
-//! hito:
+//! Timestamps for measuring (`SHARD_TIMING=1`), on stderr and one line per milestone:
 //!
 //! ```text
-//! SHARD_T fase=<fase> ms=<desde main, 3 decimales> unix_us=<µs desde epoch> [clave=valor …]
-//! SHARD_READY ms=… unix_us=… n=<instancias>     (una vez: Inicio ya tiene las instancias)
+//! SHARD_T fase=<phase> ms=<since main, 3 decimals> unix_us=<µs since epoch> [key=value …]
+//! SHARD_READY ms=… unix_us=… n=<instances>     (once: Home already has the instances)
 //! ```
 //!
-//! `unix_us` es el mismo reloj que `SHARD_FRAME` y `SHARD_ROUTE` del binario
-//! de `tools/medir-renderers/preparar.sh`, así que se pueden cruzar. Sin la
-//! variable no se imprime nada: se lee una sola vez y cada sello cuesta un
-//! `bool` ya leído (los argumentos de [`stamp!`] no se evalúan).
+//! `unix_us` is the same clock as `SHARD_FRAME` and `SHARD_ROUTE` of the binary of
+//! `tools/medir-renderers/preparar.sh`, so they can be cross-referenced. Without the
+//! variable nothing is printed: it is read only once and each stamp costs an already read
+//! `bool` (the arguments of [`stamp!`] are not evaluated).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -18,18 +17,17 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 static START: OnceLock<Instant> = OnceLock::new();
 static ENABLED: OnceLock<bool> = OnceLock::new();
 static READY: AtomicBool = AtomicBool::new(false);
-/// Sellos ya emitidos (`fase clave=valor…`), para que el guion de
-/// `tools/medir-renderers/bench_driver.rs` espere a un hito. Solo se llena
-/// con la variable definida.
+/// Stamps already emitted (`fase clave=valor…`), so the script of
+/// `tools/medir-renderers/bench_driver.rs` can wait for a milestone. It is filled only with
+/// the variable defined.
 static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// Fija el origen de los `ms` (primera línea de `main`) y devuelve ese
-/// instante.
+/// Sets the origin of the `ms` (first line of `main`) and returns that instant.
 pub fn init() -> Instant {
     *START.get_or_init(Instant::now)
 }
 
-/// `SHARD_TIMING` está definida (se lee una vez).
+/// `SHARD_TIMING` is defined (read once).
 pub fn enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var_os("SHARD_TIMING").is_some())
 }
@@ -40,7 +38,7 @@ fn unix_us() -> u128 {
         .map_or(0, |d| d.as_micros())
 }
 
-/// Texto del sello (sin salto de línea). `extra` ya viene como `k=v k=v`.
+/// Text of the stamp (without a line break). `extra` already comes as `k=v k=v`.
 pub fn line(tag: &str, fase: Option<&str>, ms: f64, unix_us: u128, extra: &str) -> String {
     let mut s = String::from(tag);
     if let Some(f) = fase {
@@ -62,7 +60,7 @@ fn emit(tag: &str, fase: Option<&str>, extra: &str) {
     eprintln!("{}", line(tag, fase, ms, unix_us(), extra));
 }
 
-/// Sello de una fase. Usar [`stamp!`], que no evalúa los argumentos sin la
+/// Stamp of a phase. Use [`stamp!`], which does not evaluate the arguments without the
 /// variable.
 pub fn stamp(fase: &str, extra: &str) {
     if enabled() {
@@ -70,41 +68,39 @@ pub fn stamp(fase: &str, extra: &str) {
     }
 }
 
-/// `SHARD_READY`, solo la primera vez (la primera lista de instancias).
+/// `SHARD_READY`, only the first time (the first instance list).
 pub fn ready(instances: usize) {
     if enabled() && !READY.swap(true, Ordering::Relaxed) {
         emit("SHARD_READY", None, &format!("n={instances}"));
     }
 }
 
-/// Cuántos sellos hay hasta ahora (para [`seen_since`]).
+/// How many stamps there are so far (for [`seen_since`]).
 pub fn mark() -> usize {
     LOG.lock().map_or(0, |l| l.len())
 }
 
-/// ¿Hay un sello posterior a `mark` cuya línea (`fase clave=valor…`) contiene
-/// `needle`?
+/// Is there a stamp after `mark` whose line (`fase clave=valor…`) contains `needle`?
 pub fn seen_since(mark: usize, needle: &str) -> bool {
     LOG.lock()
         .is_ok_and(|l| l.iter().skip(mark).any(|s| s.contains(needle)))
 }
 
-/// Cómo va la última búsqueda de Contenido (ver [`busqueda`]).
+/// How the last Content search is going (see [`busqueda`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Busqueda {
-    /// Aún falta su página o sus iconos.
+    /// Its page or its icons are still missing.
     Pendiente,
-    /// Su página llegó con error (sin red y sin caché, por ejemplo).
+    /// Its page arrived with an error (no network and no cache, for example).
     Fallida,
-    /// Su página llegó bien y los iconos de esa página ya están.
+    /// Its page arrived fine and the icons of that page are already there.
     Lista,
 }
 
-/// Estado de la última búsqueda pedida según los sellos posteriores a un
-/// [`mark`]: la última `search_filters`/`search_fetch` fija la generación y
-/// se espera SU `search_page` (con `vigente=1`) y un `search_icons_done`
-/// posterior a ella; las páginas de otras generaciones y los iconos de la
-/// consulta anterior no valen.
+/// State of the last search requested according to the stamps after a [`mark`]: the last
+/// `search_filters`/`search_fetch` sets the generation and ITS `search_page` (with
+/// `vigente=1`) and a `search_icons_done` after it are awaited; pages of other generations
+/// and icons of the previous query do not count.
 pub fn busqueda(lineas: &[String]) -> Busqueda {
     fn fase(l: &str) -> Option<&str> {
         l.split_whitespace().next()
@@ -140,7 +136,7 @@ pub fn busqueda(lineas: &[String]) -> Busqueda {
     }
 }
 
-/// Estado de la última búsqueda desde `mark` (ver [`busqueda`]).
+/// State of the last search since `mark` (see [`busqueda`]).
 pub fn busqueda_desde(mark: usize) -> Busqueda {
     LOG.lock().map_or(Busqueda::Pendiente, |l| {
         busqueda(l.get(mark..).unwrap_or_default())
@@ -168,8 +164,8 @@ mod tests {
 
     #[test]
     fn stamp_no_evalua_los_argumentos_sin_la_variable() {
-        // Con `SHARD_TIMING` definida en el entorno no hay nada que probar
-        // (la prueba con la variable está en `tests/sellos.rs`).
+        // With `SHARD_TIMING` defined in the environment there is nothing to test (the test with
+        // the variable is in `tests/sellos.rs`).
         if enabled() {
             return;
         }
@@ -200,8 +196,7 @@ mod tests {
 
     #[test]
     fn busqueda_ignora_lo_de_otra_generacion() {
-        // La consulta anterior (gen 3) responde después del `Mark`; la
-        // pedida es la 4.
+        // The previous query (gen 3) answers after the `Mark`; the requested one is 4.
         let v = [
             l("search_page gen=3 vigente=0 ok=1 n=20"),
             l("search_icons_done cache=0 n=10"),
@@ -209,7 +204,7 @@ mod tests {
             l("search_fetch gen=4 offset=0 q=6"),
         ];
         assert_eq!(busqueda(&v), Busqueda::Pendiente);
-        // Su página no vigente tampoco vale, ni unos iconos anteriores a ella.
+        // Its non-current page does not count either, nor icons earlier than it.
         let v = [
             l("search_filters gen=4 debounce=1"),
             l("search_icons_done cache=0 n=10"),

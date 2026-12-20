@@ -1,10 +1,9 @@
-//! Propiedades de los textos de la UI: errores del núcleo (por `kind` y
-//! causa), arreglos y diagnósticos del Doctor (en los dos idiomas, con
-//! valores raros) y cuenta activa. Todo sin ventana: solo las funciones
-//! públicas de `shard_ui` y el núcleo real.
+//! Properties of the UI's texts: core errors (by `kind` and cause), Doctor fixes and
+//! diagnostics (in both languages, with odd values) and active account. All without a
+//! window: only the public functions of `shard_ui` and the real core.
 //!
-//! Las cuentas Shard retiradas se prueban en `active`; que `launch` no las
-//! elija vive dentro de una tarea de tokio y no se alcanza desde aquí.
+//! Retired Shard accounts are tested in `active`; that `launch` does not choose them lives
+//! inside a tokio task and cannot be reached from here.
 
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
@@ -19,7 +18,7 @@ use shard_ui::doctor::{Plan, Report};
 use shard_ui::errors::{self, Failure};
 use shard_ui::{arb, i18n, settings_backend};
 
-/// Semilla fija y sin persistencia: CI es determinista.
+/// Fixed seed and no persistence: CI is deterministic.
 fn config(cases: u32) -> Config {
     Config {
         cases,
@@ -29,8 +28,8 @@ fn config(cases: u32) -> Config {
     }
 }
 
-/// Textos con lo que suele romper plantillas: llaves, marcadores, unicode,
-/// separadores de Windows y vacío.
+/// Texts with what usually breaks templates: braces, placeholders, unicode, Windows
+/// separators and empty.
 fn weird() -> impl Strategy<Value = String> {
     prop_oneof![
         Just(String::new()),
@@ -44,8 +43,8 @@ fn weird() -> impl Strategy<Value = String> {
         Just("{}".to_owned()),
         Just("{{x}}".to_owned()),
         Just("C:\\Program Files\\x y".to_owned()),
-        // Rutas con barras invertidas (y mezcladas) y comas con y sin espacio:
-        // lo que un normalizador o un `contains(",")` confundiría.
+        // Paths with backslashes (and mixed) and commas with and without a space: what a
+        // normalizer or a `contains(",")` would confuse.
         "[a-z]{1,4}(\\\\[a-z .]{1,4}){1,3}",
         "[a-z]{1,4}(/[a-z]{1,4}){0,2}\\\\[a-z]{1,4}",
         "[a-z]{1,3}(,[a-z]{1,3}){1,3}",
@@ -58,7 +57,7 @@ fn weird() -> impl Strategy<Value = String> {
     ]
 }
 
-/// Nunca vacío (una ruta vacía sale como «ruta desconocida»).
+/// Never empty (an empty path comes out as "unknown path").
 fn weird_nonempty() -> impl Strategy<Value = String> {
     weird().prop_map(|s| if s.is_empty() { "x".to_owned() } else { s })
 }
@@ -71,10 +70,10 @@ fn existe(lang: &str, key: &str) -> bool {
     i18n::text(lang, key) != key
 }
 
-// --- Errores del núcleo (B105, B106) -----------------------------------------
+// --- Core errors (B105, B106) ------------------------------------------------
 
-/// Los `=> "kind"` de la función `kind` que empieza en `src[desde..]`. En
-/// Windows el checkout puede traer finales de línea CRLF.
+/// The `=> "kind"` entries of the `kind` function that starts at `src[desde..]`. On
+/// Windows the checkout may bring CRLF line endings.
 fn kinds_de(src: &str, desde: &str) -> Vec<String> {
     let src = src.replace("\r\n", "\n");
     let aviso = "el núcleo cambió la forma de `fn kind`: ajusta `kinds_de` en ui/tests/propiedades_textos.rs";
@@ -92,8 +91,8 @@ fn kinds_de(src: &str, desde: &str) -> Vec<String> {
         .collect()
 }
 
-/// Todos los `Error::kind()` del núcleo, leídos de su código: si aparece uno
-/// nuevo, el test lo recoge solo.
+/// All the core's `Error::kind()`, read from its code: if a new one appears, the test picks
+/// it up on its own.
 fn kinds() -> Vec<String> {
     let mut all = kinds_de(
         include_str!("../../core/src/error.rs"),
@@ -109,7 +108,7 @@ fn kinds() -> Vec<String> {
     all
 }
 
-/// Todas las causas que da `Error::cause` (red, HTTP y disco).
+/// All the causes `Error::cause` gives (network, HTTP and disk).
 const CAUSAS: [&str; 17] = [
     "no_ca_certs",
     "tls_cert_time",
@@ -130,7 +129,7 @@ const CAUSAS: [&str; 17] = [
     "file_too_large",
 ];
 
-/// (kind, causa) → clave propia; el resto de pares, la del kind.
+/// (kind, cause) → its own key; the rest of the pairs, the kind's.
 const PROPIAS: [(&str, &str, &str); 15] = [
     ("network", "no_ca_certs", "errNetCerts"),
     ("network", "tls_cert_time", "errNetTlsCert"),
@@ -160,12 +159,11 @@ fn todo_kind_del_nucleo_tiene_texto_en_los_dos_idiomas() {
     }
 }
 
-/// (kind, clave sin causa) escrita a mano para cada `Error::kind()`, y no
-/// sacada de `errors::key`: así cambiar la clave de un kind (o juntar dos que
-/// deben decir cosas distintas) hace fallar el test. Los agrupados a
-/// propósito comparten clave: `auth_msa`/`auth_unexpected`,
-/// `network`/`http_status`,
-/// `io`/`invalid_path`, `invalid_input`/`json`/`ambiguous_instance` y
+/// (kind, key without cause) written by hand for each `Error::kind()`, and not taken from
+/// `errors::key`: this way changing a kind's key (or merging two that must say different
+/// things) makes the test fail. The ones grouped on purpose share a key:
+/// `auth_msa`/`auth_unexpected`, `network`/`http_status`, `io`/`invalid_path`,
+/// `invalid_input`/`json`/`ambiguous_instance` and
 /// `auth_session_expired`/`auth_refresh_token_missing`.
 const CLAVE_DE_KIND: [(&str, &str); 42] = [
     ("auth_missing_client_id", "errAuthMissingClientId"),
@@ -212,8 +210,8 @@ const CLAVE_DE_KIND: [(&str, &str); 42] = [
     ("microsoft_required", "errMicrosoftRequired"),
 ];
 
-/// Cada kind del núcleo da la clave de la tabla y cada kind de la tabla
-/// existe: un kind nuevo obliga a decidir su texto aquí.
+/// Each core kind gives the table's key and each kind in the table exists: a new kind forces
+/// deciding its text here.
 #[test]
 fn cada_kind_del_nucleo_da_la_clave_escrita_a_mano() {
     let del_nucleo = kinds();
@@ -222,7 +220,7 @@ fn cada_kind_del_nucleo_da_la_clave_escrita_a_mano() {
             panic!("kind nuevo del núcleo sin clave en CLAVE_DE_KIND: {kind}");
         };
         assert_eq!(errors::key(kind, None), *esperada, "clave de {kind}");
-        // Y sin causa, el mensaje que ve la persona es el de esa clave.
+        // And without a cause, the message the person sees is that of that key.
         for lang in i18n::LANGS {
             assert!(existe(lang, esperada), "{lang}: {kind} → {esperada}");
         }
@@ -235,8 +233,8 @@ fn cada_kind_del_nucleo_da_la_clave_escrita_a_mano() {
     }
 }
 
-/// Una cuenta Shard con credenciales malas no habla de Microsoft; un fallo de
-/// Microsoft sí lo dice.
+/// A Shard account with bad credentials does not talk about Microsoft; a Microsoft failure
+/// does say it.
 #[test]
 fn el_error_de_la_cuenta_shard_no_menciona_microsoft() {
     use lcore::auth::AuthError;
@@ -254,8 +252,8 @@ fn el_error_de_la_cuenta_shard_no_menciona_microsoft() {
     }
 }
 
-/// Un fallo inesperado de la cuenta Shard o una acción que una cuenta sin
-/// conexión no admite tampoco hablan de Microsoft (#403); uno de Microsoft sí.
+/// An unexpected failure of the Shard account or an action that an offline account does not
+/// support do not talk about Microsoft either (#403); one from Microsoft does.
 #[test]
 fn los_errores_de_cuenta_nombran_el_servicio_que_fallo() {
     use lcore::auth::AuthError;
@@ -282,7 +280,7 @@ fn los_errores_de_cuenta_nombran_el_servicio_que_fallo() {
     }
 }
 
-/// Clave que debe salir para (kind, causa) según `PROPIAS`.
+/// Key that must come out for (kind, cause) according to `PROPIAS`.
 fn esperada_de(kind: &str, causa: &str) -> &'static str {
     PROPIAS
         .iter()
@@ -290,10 +288,9 @@ fn esperada_de(kind: &str, causa: &str) -> &'static str {
         .map_or_else(|| errors::key(kind, None), |p| p.2)
 }
 
-/// Todos los pares, sin azar: cada causa propia da su clave (certificados,
-/// DNS, tiempo agotado…) y la misma causa en cualquier otro kind da la del
-/// kind. `Failure` no puede construir un `Error::Network`, así que esta es la
-/// única defensa de esas filas.
+/// All the pairs, without randomness: each own cause gives its key (certificates, DNS,
+/// timeout…) and the same cause in any other kind gives the kind's. `Failure` cannot build
+/// an `Error::Network`, so this is the only defense of those rows.
 #[test]
 fn cada_causa_propia_da_su_clave_y_en_otro_kind_la_del_kind() {
     let kinds = kinds();
@@ -331,12 +328,12 @@ fn cada_causa_propia_da_su_clave_y_en_otro_kind_la_del_kind() {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// Con causas inventadas o raras, o de otro kind, sale una clave que
-    /// existe; la causa solo cuenta si es de ese kind.
+    /// With made-up or odd causes, or from another kind, a key that exists comes out; the cause
+    /// only counts if it is of that kind.
     #[test]
     fn la_causa_solo_afina_el_kind_al_que_pertenece(
         (kind, causa) in prop_oneof![
-            // Un par propio, para que la causa llegue a afinar su kind.
+            // An own pair, so that the cause gets to refine its kind.
             prop::sample::select(&PROPIAS[..]).prop_map(|(k, c, _)| (k.to_owned(), c.to_owned())),
             (
                 prop::sample::select(kinds()),
@@ -349,14 +346,14 @@ proptest! {
         for lang in i18n::LANGS {
             prop_assert!(existe(lang, key), "{}: falta {}", lang, key);
         }
-        // «Disco lleno» solo para fallos de disco por falta de espacio.
+        // "Disk full" only for disk failures from lack of space.
         if key == "errIoDiskFull" {
             prop_assert!(kind == "io" && (causa == "disk_full" || causa == "quota"));
         }
     }
 
-    /// Un fallo de disco real, sea cual sea su tipo, se explica con el texto
-    /// de su causa y el detalle conserva la ruta y el texto del sistema.
+    /// A real disk failure, whatever its type, is explained with the text of its cause and the
+    /// detail keeps the path and the system text.
     #[test]
     fn un_error_de_disco_dice_su_causa(
         kind in prop::sample::select(vec![
@@ -396,10 +393,10 @@ proptest! {
         prop_assert!(f.detail.contains(&sistema), "texto del sistema: {}", f.detail);
     }
 
-    /// Un fallo HTTP distingue servidor caído y límite de peticiones del resto.
+    /// An HTTP failure distinguishes a server that is down and the request limit from the rest.
     #[test]
     fn un_error_http_dice_su_causa(
-        // Los códigos con causa propia y sus vecinos, o cualquiera.
+        // The codes with their own cause and their neighbors, or any.
         status in prop_oneof![prop::sample::select(vec![401u16, 403, 404, 429, 499, 500, 503, 599, 600]), 0u16..1000],
         url in weird_nonempty(),
         lang in lang(),
@@ -420,7 +417,7 @@ proptest! {
         prop_assert!(f.detail.contains(&url) && f.detail.contains(&status.to_string()), "{}", f.detail);
     }
 
-    /// Los errores sin causa: texto del kind y detalle «kind: …» con el dato.
+    /// Errors without a cause: the kind's text and the detail "kind: …" with the datum.
     #[test]
     fn un_error_sin_causa_usa_el_texto_de_su_kind(
         s in weird_nonempty(),
@@ -428,7 +425,7 @@ proptest! {
         cual in 0usize..10,
         lang in lang(),
     ) {
-        // (error, clave que debe salir), escrita a mano y no con `errors::key`.
+        // (error, key that must come out), written by hand and not with `errors::key`.
         let (e, clave) = match cual {
             0 => (Error::InvalidPath(s.clone()), "errIo"),
             1 => (Error::Secrets(s.clone()), "errSecrets"),
@@ -451,17 +448,16 @@ proptest! {
     }
 }
 
-/// B106: si no se puede abrir la carpeta de datos, la pantalla recibe
-/// `Failure::new` del error real de `Core::open` (no «Algo salió mal»).
-/// El cableado de `main.rs` (pasar ese fallo a Inicio y Ajustes) queda fuera:
-/// es el binario y necesita ventana.
+/// B106: if the data folder cannot be opened, the screen receives `Failure::new` of the real
+/// `Core::open` error (not "Algo salió mal"). The wiring of `main.rs` (passing that failure
+/// to Inicio and Ajustes) is left out: it is the binary and needs a window.
 #[test]
 fn abrir_la_carpeta_de_datos_con_un_archivo_en_medio_dice_el_error_real() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let mut runner = proptest::test_runner::TestRunner::new(config(12));
     runner
-        // Empieza por una letra fija: «con», «nul»… son nombres de dispositivo en
-        // Windows; y no acaba en espacio, que Windows recorta.
+        // It starts with a fixed letter: "con", "nul"… are device names on Windows; and it does not
+        // end in a space, which Windows trims.
         .run(&("f[a-z ñ{}]{0,7}[a-zñ{}]", lang()), |(nombre, lang)| {
             let dir = tempfile::tempdir().unwrap();
             let archivo = dir.path().join(&nombre);
@@ -495,13 +491,12 @@ fn abrir_la_carpeta_de_datos_con_un_archivo_en_medio_dice_el_error_real() {
 proptest! {
     #![proptest_config(config(48))]
 
-    /// Fallos del sistema de archivos → `io`; formato o tamaño no válido →
-    /// `invalid_input`; nunca un fallo de disco disfrazado de dato no válido.
+    /// File system failures → `io`; invalid format or size → `invalid_input`; never a disk
+    /// failure disguised as invalid data.
     #[test]
     fn copiar_el_fondo_distingue_disco_de_formato(
-        // Empieza por una letra fija: «con», «nul»… son nombres de dispositivo
-        // en Windows (también con extensión); y no acaba en espacio, que
-        // Windows recorta.
+        // It starts with a fixed letter: "con", "nul"… are device names on Windows (also with an
+        // extension); and it does not end in a space, which Windows trims.
         stem in "f[a-z ñ{}]{0,7}[a-zñ{}]",
         ext in prop::sample::select(vec!["png", "PNG", "jpg", "JPeG", "webp", "gif", "txt", "pngx", ""]),
         origen in 0u8..4,
@@ -511,7 +506,7 @@ proptest! {
         let t = tempfile::tempdir().unwrap();
         let nombre = if ext.is_empty() { stem.clone() } else { format!("{stem}.{ext}") };
         let src = t.path().join(&nombre);
-        // 0: archivo, 1: no existe, 2: es una carpeta, 3: ilegible (solo Unix).
+        // 0: file, 1: does not exist, 2: is a folder, 3: unreadable (Unix only).
         match origen {
             0 | 3 => std::fs::write(&src, &bytes).unwrap(),
             2 => std::fs::create_dir(&src).unwrap(),
@@ -524,7 +519,7 @@ proptest! {
         }
         let dir = t.path().join("fondos");
         if destino_roto {
-            // La carpeta de destino es un archivo: no se puede crear.
+            // The destination folder is a file: it cannot be created.
             std::fs::write(&dir, b"").unwrap();
         }
         let valido = matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp");
@@ -541,25 +536,25 @@ proptest! {
             Err(e) => {
                 prop_assert!(!legible || destino_roto || origen == 1, "falló {nombre}: {e}");
                 prop_assert_eq!(e.kind(), "io", "{}", e);
-                // Y el fallo lleva una ruta (la del origen o la del destino).
+                // And the failure carries a path (the source's or the destination's).
                 prop_assert!(e.to_string().contains("fondos") || e.to_string().contains(&nombre), "{}", e);
             }
         }
     }
 }
 
-/// Tope de tamaño del fondo (`MAX_BACKGROUND_BYTES`, 64 MiB).
+/// Size cap of the background (`MAX_BACKGROUND_BYTES`, 64 MiB).
 const MAX_FONDO: u64 = 64 * 1024 * 1024;
 
-/// Un origen de `bytes` bytes hecho con `set_len` (disperso: no escribe nada).
+/// A source of `bytes` bytes made with `set_len` (sparse: it writes nothing).
 fn imagen_de(dir: &std::path::Path, bytes: u64) -> PathBuf {
     let src = dir.join("grande.png");
     std::fs::File::create(&src).unwrap().set_len(bytes).unwrap();
     src
 }
 
-/// Una imagen que pasa del tope no es un fallo de disco: es una imagen no
-/// válida; con el tope justo, se copia entera.
+/// An image over the cap is not a disk failure: it is an invalid image; with the cap exactly
+/// met, it is copied whole.
 #[test]
 fn copiar_el_fondo_rechaza_lo_que_pasa_del_tope_y_acepta_el_tope() {
     let t = tempfile::tempdir().unwrap();
@@ -576,8 +571,8 @@ fn copiar_el_fondo_rechaza_lo_que_pasa_del_tope_y_acepta_el_tope() {
     assert_eq!(std::fs::metadata(copia).unwrap().len(), MAX_FONDO);
 }
 
-/// Si no se puede crear la copia en la carpeta de destino (solo lectura) es
-/// un fallo de disco con ruta, no un dato no válido.
+/// If the copy cannot be created in the destination folder (read-only) it is a disk failure
+/// with a path, not invalid data.
 #[cfg(unix)]
 #[test]
 fn copiar_el_fondo_en_una_carpeta_de_solo_lectura_dice_io() {
@@ -592,7 +587,7 @@ fn copiar_el_fondo_en_una_carpeta_de_solo_lectura_dice_io() {
     let puede_escribir = std::fs::File::create(dir.join("prueba")).is_ok();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     if puede_escribir {
-        return; // root: los permisos no impiden nada
+        return; // root: permissions prevent nothing
     }
     let e = r.expect_err("la carpeta no deja escribir");
     assert_eq!(e.kind(), "io", "{e}");
@@ -602,7 +597,7 @@ fn copiar_el_fondo_en_una_carpeta_de_solo_lectura_dice_io() {
 // --- Cuenta activa (B020) ----------------------------------------------------
 
 fn account() -> impl Strategy<Value = Account> {
-    // Pocos ids y nombres para que se repitan y se crucen entre cuentas.
+    // Few ids and names so that they repeat and cross between accounts.
     let texto = prop::sample::select(vec!["a", "b", "c", "Steve", "", "{x}", "ñ"]);
     (
         texto.clone(),
@@ -624,8 +619,8 @@ fn account() -> impl Strategy<Value = Account> {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// La cuenta activa es la marcada si está disponible; si no, la primera
-    /// disponible; si no hay ninguna disponible, ninguna. Jamás una retirada.
+    /// The active account is the marked one if it is available; otherwise, the first available
+    /// one; if none is available, none. Never a retired one.
     #[test]
     fn la_cuenta_activa_nunca_es_una_no_disponible(list in prop::collection::vec(account(), 0..8)) {
         let esperada = list
@@ -637,8 +632,8 @@ proptest! {
         prop_assert!(got.is_none_or(|i| !list[i].unavailable));
     }
 
-    /// Las cuentas Shard del núcleo llegan marcadas como no disponibles y
-    /// solo la que tiene el id activo sale marcada.
+    /// The core's Shard accounts arrive marked as unavailable and only the one with the active
+    /// id comes out marked.
     #[test]
     fn solo_las_cuentas_shard_salen_no_disponibles(
         kind in prop::sample::select(vec![
@@ -676,7 +671,7 @@ fn fix_action() -> impl Strategy<Value = FixAction> {
     ]
 }
 
-/// (nombre de la clave, valor que se interpola) de cada arreglo.
+/// (key name, value interpolated) of each fix.
 fn nombre_y_valor(fix: &FixAction) -> (&'static str, Option<String>) {
     use FixAction::*;
     match fix {
@@ -707,8 +702,7 @@ fn report_vacio() -> DoctorReport {
     }
 }
 
-/// Códigos de error del núcleo (kind, causa) y la clave que les toca, escrita
-/// a mano.
+/// Core error codes (kind, cause) and the key they get, written by hand.
 const CODIGOS: [((&str, Option<&str>), &str); 6] = [
     (("network", Some("dns")), "errNetDns"),
     (("io", Some("disk_full")), "errIoDiskFull"),
@@ -718,18 +712,18 @@ const CODIGOS: [((&str, Option<&str>), &str); 6] = [
     (("network", None), "errNetwork"),
 ];
 
-/// Una acción del plan y todo lo que la UI traduce de ella.
+/// A plan action and everything the UI translates from it.
 #[derive(Clone, Debug)]
 struct Escenario {
     fix: FixAction,
-    /// El informe del plan trae el diagnóstico de la acción (su título sale
-    /// del catálogo); si no, vale el título del núcleo.
+    /// The plan report carries the action's diagnosis (its title comes from the catalog);
+    /// otherwise, the core's title is used.
     con_diagnostico: bool,
-    /// Cambios de contenido: (archivo, versión, archivo que reemplaza).
+    /// Content changes: (file, version, file it replaces).
     cambios: Vec<(String, String, Option<String>)>,
-    /// Código de error de la acción (no se puede aplicar).
+    /// Action error code (it cannot be applied).
     error: Option<usize>,
-    /// Resultado ya aplicado: (bien, código de error).
+    /// Already applied result: (ok, error code).
     resultado: Option<(bool, Option<usize>)>,
 }
 
@@ -799,8 +793,8 @@ fn plan_de(e: &Escenario) -> FixPlan {
     }
 }
 
-/// La plantilla con su único `{value}` sustituido por `valor`, sin volver a
-/// mirar el valor.
+/// The template with its single `{value}` replaced by `valor`, without looking at the value
+/// again.
 fn con_valor(plantilla: &str, valor: Option<&str>) -> String {
     match (plantilla.split_once("{value}"), valor) {
         (Some((a, b)), Some(v)) => format!("{a}{v}{b}"),
@@ -809,18 +803,18 @@ fn con_valor(plantilla: &str, valor: Option<&str>) -> String {
     }
 }
 
-/// Lo que la UI debe mostrar del plan de `e` en `lang`, sacado del catálogo.
+/// What the UI must show for the plan of `e` in `lang`, taken from the catalog.
 fn comprobar_plan(e: &Escenario, lang: &str) -> Result<(), TestCaseError> {
     let (nombre, valor) = nombre_y_valor(&e.fix);
     let accion = Plan::localized(&plan_de(e), lang).actions.remove(0);
-    // Título: el del diagnóstico en el catálogo, o el del núcleo si no hay.
+    // Title: the diagnosis's in the catalog, or the core's if there is none.
     let titulo = if e.con_diagnostico {
         i18n::text(lang, "diagAccessDeniedWritingTitle")
     } else {
         "Título del núcleo".to_owned()
     };
     prop_assert_eq!(&accion.title, &titulo);
-    // Propuesta: la del arreglo, o la lista de cambios.
+    // Proposal: the fix's, or the list of changes.
     let propuesta = if e.cambios.is_empty() {
         con_valor(&i18n::text(lang, &format!("fix{nombre}")), valor.as_deref())
     } else {
@@ -843,12 +837,12 @@ fn comprobar_plan(e: &Escenario, lang: &str) -> Result<(), TestCaseError> {
     };
     prop_assert_eq!(&accion.description, &propuesta);
     prop_assert_ne!(&accion.description, "Descripción en español del núcleo");
-    // Error de la acción: el texto de su código en el idioma, no el del núcleo.
+    // Action error: the text of its code in the language, not the core's.
     prop_assert_eq!(
         &accion.error,
         &e.error.map(|i| i18n::text(lang, CODIGOS[i].1))
     );
-    // Resultado: el estado tal cual, y el texto del código o el del arreglo.
+    // Result: the status as is, and the text of the code or of the fix.
     let resultado = e.resultado.map(|(ok, code)| {
         let texto = match code {
             Some(i) => i18n::text(lang, CODIGOS[i].1),
@@ -863,12 +857,12 @@ fn comprobar_plan(e: &Escenario, lang: &str) -> Result<(), TestCaseError> {
     if let Some((_, texto)) = &accion.result {
         prop_assert_ne!(texto, "Hecho, en español");
     }
-    // En español no sale la frase del núcleo (en inglés coincide con el
-    // catálogo, y ya se comprobó arriba que sale el del catálogo).
+    // In Spanish the core's sentence does not come out (in English it matches the catalog, and
+    // it was already checked above that the catalog's comes out).
     if lang == "es" && e.cambios.is_empty() {
         prop_assert_ne!(&accion.description, &e.fix.describe());
     }
-    // Y los dos idiomas dicen cosas distintas.
+    // And the two languages say different things.
     let otro = if lang == "en" { "es" } else { "en" };
     if e.cambios.is_empty() {
         prop_assert_ne!(
@@ -882,18 +876,18 @@ fn comprobar_plan(e: &Escenario, lang: &str) -> Result<(), TestCaseError> {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// La propuesta, el título, los errores y el resultado de cada acción
-    /// del plan salen del catálogo del idioma (con el valor puesto una sola
-    /// vez), con o sin diagnóstico, cambios de contenido, error y resultado.
+    /// The proposal, title, errors and result of each plan action come from the language's
+    /// catalog (with the value put in only once), with or without diagnosis, content changes,
+    /// error and result.
     #[test]
     fn cada_arreglo_sale_en_el_idioma_de_la_interfaz(e in escenario(), lang in lang()) {
         comprobar_plan(&e, lang)?;
     }
 }
 
-/// Valores que el azar no siempre alcanza: rutas de Windows con barras
-/// invertidas, comas con y sin espacio, marcadores y llaves, en las 12
-/// variantes y en los dos idiomas.
+/// Values that randomness does not always reach: Windows paths with backslashes, commas
+/// with and without a space, placeholders and braces, in the 12 variants and in both
+/// languages.
 #[test]
 fn los_valores_dificiles_salen_enteros_en_cada_arreglo() {
     let valores = [
@@ -947,10 +941,10 @@ fn los_valores_dificiles_salen_enteros_en_cada_arreglo() {
     }
 }
 
-// --- Doctor: diagnósticos (B125, B126) ---------------------------------------
+// --- Doctor: diagnostics (B125, B126) ----------------------------------------
 
-/// Variantes del catálogo (`diag<Variante>Title`), en snake_case: el `kind`
-/// con el que el Doctor busca sus claves.
+/// Catalog variants (`diag<Variante>Title`), in snake_case: the `kind` the Doctor uses to
+/// look up its keys.
 fn variantes() -> Vec<String> {
     let mut claves: Vec<String> = arb::parse_arb(include_str!("../i18n/app_es.arb"))
         .unwrap()
@@ -979,7 +973,7 @@ fn variantes() -> Vec<String> {
     out
 }
 
-/// Parámetros que usa una variante en alguno de sus textos o idiomas.
+/// Parameters a variant uses in some of its texts or languages.
 fn parametros(variante: &str) -> Vec<String> {
     let prefijo: String = std::iter::once("diag".to_owned())
         .chain(
@@ -1005,7 +999,7 @@ fn parametros(variante: &str) -> Vec<String> {
     names
 }
 
-/// Plantilla con sus marcadores sustituidos por `valores`, de una pasada.
+/// Template with its placeholders replaced by `valores`, in one pass.
 fn esperado(plantilla: &str, valores: &BTreeMap<String, String>) -> Option<String> {
     let mut out = String::new();
     let mut resto = plantilla;
@@ -1019,8 +1013,8 @@ fn esperado(plantilla: &str, valores: &BTreeMap<String, String>) -> Option<Strin
     Some(out)
 }
 
-/// Valor de un parámetro: texto raro, con llaves y con marcadores de la
-/// propia plantilla (`{file}`, `{expected}`…) que no deben reinterpretarse.
+/// Value of a parameter: odd text, with braces and with placeholders of the template itself
+/// (`{file}`, `{expected}`…) that must not be reinterpreted.
 fn valor_de(names: Vec<String>) -> impl Strategy<Value = String> {
     let marcadores: Vec<String> = names
         .iter()
@@ -1040,10 +1034,9 @@ fn valor_de(names: Vec<String>) -> impl Strategy<Value = String> {
         prop::collection::vec(trozo, 0..4).prop_map(|v| v.concat())
     ]
 }
-/// Variantes que el Doctor elige a partir del `kind` y de los datos del
-/// diagnóstico: (variante, kind del núcleo, datos extra que la seleccionan o
-/// que no deben hacerla saltar a otra, sin aparecer en su texto). El resto de
-/// variantes son su propio kind.
+/// Variants the Doctor chooses from the `kind` and the diagnosis data: (variant, core kind,
+/// extra data that selects them or that must not make it jump to another, without
+/// appearing in its text). The rest of the variants are their own kind.
 type Compuesta = (
     &'static str,
     &'static str,
@@ -1092,11 +1085,11 @@ fn compuesta(variante: &str) -> Option<&'static Compuesta> {
     COMPUESTAS.iter().find(|c| c.0 == variante)
 }
 
-/// Deja en `params` lo que el Doctor necesita para elegir justo esta
-/// variante cuando depende del valor y no solo de que el dato exista.
+/// Leaves in `params` what the Doctor needs to choose exactly this variant when it depends
+/// on the value and not only on the datum existing.
 fn ajustar(variante: &str, params: &mut BTreeMap<String, String>) {
     match variante {
-        // Con «, » es la pareja; sin él, un solo culpable.
+        // With ", " it is the pair; without it, a single culprit.
         "bisect_culprit_pair" => {
             if let Some(v) = params.get_mut("files") {
                 *v = format!("a, {v}");
@@ -1107,7 +1100,7 @@ fn ajustar(variante: &str, params: &mut BTreeMap<String, String>) {
                 *v = v.replace(", ", " ");
             }
         }
-        // Un argumento que no es «-Xmx» (da igual la mayúscula) tiene su variante.
+        // An argument that is not "-Xmx" (case does not matter) has its own variant.
         "bad_jvm_flag_arg" => {
             if let Some(v) = params.get_mut("flag") {
                 *v = format!("-Dx{v}");
@@ -1117,9 +1110,9 @@ fn ajustar(variante: &str, params: &mut BTreeMap<String, String>) {
     }
 }
 
-/// Diagnóstico con el `kind` real del núcleo y los datos que seleccionan la
-/// variante. `world_tick_crash_known` y `bad_jvm_flag` llevan su dato en
-/// `culprit` y no en los parámetros (como el núcleo).
+/// Diagnosis with the core's real `kind` and the data that select the variant.
+/// `world_tick_crash_known` and `bad_jvm_flag` carry their datum in `culprit` and not in the
+/// parameters (like the core).
 fn diagnostico(variante: &str, params: &BTreeMap<String, String>) -> lcore::doctor::Diagnosis {
     let mut params = params.clone();
     let (kind, extras) = compuesta(variante).map_or((variante, &[][..]), |c| (c.1, c.2));
@@ -1149,10 +1142,10 @@ fn diagnostico(variante: &str, params: &BTreeMap<String, String>) -> lcore::doct
 proptest! {
     #![proptest_config(config(256))]
 
-    /// Para todo diagnóstico del catálogo, con parámetros raros, en los dos
-    /// idiomas: título y cuerpo salen del catálogo con cada valor puesto una
-    /// vez (aunque lleve llaves o marcadores) o, si falta un parámetro,
-    /// caen al texto del núcleo sin romper nada.
+    /// For every diagnosis in the catalog, with odd parameters, in both languages: title and
+    /// body come from the catalog with each value put in once (even if it carries braces or
+    /// placeholders) or, if a parameter is missing, fall back to the core's text without
+    /// breaking anything.
     #[test]
     fn los_diagnosticos_salen_del_catalogo_con_cada_valor_una_vez(
         (variante, nombres, valores, quitar) in prop::sample::select(variantes()).prop_flat_map(|v| {
@@ -1164,12 +1157,12 @@ proptest! {
         lang in lang(),
     ) {
         let mut params: BTreeMap<String, String> = nombres.iter().cloned().zip(valores).collect();
-        // `expected` tiene tratamiento propio («*» y «||»): se prueba aparte.
+        // `expected` has its own handling ("*" and "||"): it is tested separately.
         if let Some(v) = params.get_mut("expected") {
             *v = v.replace('|', "!").replace('*', "+");
         }
         ajustar(&variante, &mut params);
-        // En las variantes que se eligen por sus datos, quitar uno elige otra.
+        // In the variants chosen by their data, removing one chooses another.
         if let Some(q) = quitar.and_then(|i| nombres.get(i)).filter(|_| compuesta(&variante).is_none_or(|c| c.0 == c.1)) {
             params.remove(q);
         }
@@ -1187,7 +1180,7 @@ proptest! {
         }
     }
 
-    /// Con todos los parámetros, el informe en inglés no es el del español.
+    /// With all the parameters, the English report is not the Spanish one.
     #[test]
     fn el_informe_en_ingles_no_sale_en_espanol(
         (variante, valores) in prop::sample::select(variantes()).prop_flat_map(|v| {
@@ -1207,8 +1200,9 @@ proptest! {
     }
 }
 
-/// Un solo culpable o una pareja según haya «, » (con coma sola es uno): se
-/// comprueba con valores fijos porque con azar la coma sin espacio sale poco.
+/// A single culprit or a pair depending on whether there is ", " (with a bare comma it is
+/// one): it is checked with fixed values because with randomness the comma without a space
+/// comes up rarely.
 #[test]
 fn bisect_distingue_la_pareja_por_la_coma_con_espacio() {
     for files in ["a,b", "a, b", "a,b, c", "a ,b", "a,  b", ",", ", ", "x"] {
@@ -1219,7 +1213,7 @@ fn bisect_distingue_la_pareja_por_la_coma_con_espacio() {
             "bisect_culprit"
         };
         for lang in i18n::LANGS {
-            // `files` va siempre: es lo que decide entre una variante y otra.
+            // `files` is always present: it is what decides between one variant and another.
             let mut params: BTreeMap<String, String> = parametros(variante)
                 .into_iter()
                 .map(|n| (n, "z".to_owned()))

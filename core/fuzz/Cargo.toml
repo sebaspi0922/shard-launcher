@@ -20,7 +20,7 @@ zip = "9.0.1"
 path = ".."
 default-features = false
 
-# Fuera del workspace del repo: cargo-fuzz compila con nightly y sus banderas.
+# Outside the repo's workspace: cargo-fuzz builds with nightly and its flags.
 [workspace]
 
 [[bin]]

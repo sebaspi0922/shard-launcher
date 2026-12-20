@@ -1,5 +1,5 @@
-//! Ajustes: lecturas y guardados que llegan fuera de orden no pisan lo que el
-//! usuario acaba de editar.
+//! Ajustes: reads and saves that arrive out of order do not overwrite what the user just
+//! edited.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -48,19 +48,18 @@ impl SettingsActions for Rec {
 
 #[derive(Debug, Clone)]
 enum Op {
-    /// Entra en Ajustes (pide una lectura nueva).
+    /// Enters Ajustes (requests a new read).
     Open,
-    /// Mueve el deslizador de memoria (se guarda tras una espera).
+    /// Moves the memory slider (it is saved after a wait).
     Memory(u8),
-    /// Invierte «varias partidas» (se guarda al momento).
+    /// Toggles «varias partidas» (it is saved right away).
     Toggle,
-    /// Pasa el tiempo de la espera de guardado.
+    /// The save wait time passes.
     Wait,
-    /// Contesta una lectura (módulo las pendientes) con memoria y casilla dadas.
+    /// Answers a read (modulo the pending ones) with the given memory and checkbox.
     Loaded(u8, u8, bool),
-    /// Contesta un guardado (módulo los pendientes); `true` = bien. Los
-    /// anteriores que siguen pendientes ya no se contestan: el núcleo los
-    /// juntó con este.
+    /// Answers a save (modulo the pending ones); `true` = ok. Earlier ones still pending are no
+    /// longer answered: the core merged them with this one.
     Saved(u8, bool),
 }
 
@@ -86,17 +85,16 @@ fn values(memory: u8, multiple: bool) -> Values {
     }
 }
 
-/// Para toda mezcla de entradas a Ajustes, ediciones y respuestas del núcleo
-/// en cualquier orden:
-/// - lo que se ve nunca vuelve a un valor anterior a una edición: una lectura
-///   solo se acepta si es la última pedida, no hubo ediciones desde que se
-///   pidió y no hay un guardado pendiente o en camino;
-/// - el aviso de «no se pudo guardar» solo sale para el último guardado.
+/// For any mix of entries into Ajustes, edits and core responses in any order:
+/// - what is shown never goes back to a value earlier than an edit: a read is only
+///   accepted if it is the last one requested, there were no edits since it was requested
+///   and there is no save pending or on its way;
+/// - the «could not save» notice only appears for the last save.
 ///
-/// Los guardados se contestan en orden, como los entrega el backend (escribe
-/// uno a la vez y junta los que aún no escribió). Lo que el núcleo devuelve al
-/// guardar es lo enviado: que lo que otro cambió en el disco llegue a la
-/// pantalla lo cubre `ajustes_externos.rs`.
+/// Saves are answered in order, as the backend delivers them (it writes one at a time and
+/// merges those it has not yet written). What the core returns on saving is what was sent:
+/// that what someone else changed on disk reaches the screen is covered by
+/// `ajustes_externos.rs`.
 pub fn lecturas_y_guardados_viejos() {
     comun::run(100, ops(), caso);
 }
@@ -115,12 +113,12 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
     ui.show().unwrap();
     let st = ui.global::<SettingsState>();
 
-    // Lo mostrado (memoria, casilla).
+    // What is shown (memory, checkbox).
     let mut shown: Option<(u32, bool)>;
     let mut asked: Vec<Ask> = Vec::new();
-    // Ediciones hechas; para cada lectura, las que había al pedirla.
+    // Edits made; for each read, the ones there were when it was requested.
     let mut edits = 0u64;
-    let mut read_at: Vec<(u64, u64)> = Vec::new(); // (req, ediciones al pedirla)
+    let mut read_at: Vec<(u64, u64)> = Vec::new(); // (req, edits when it was requested)
     let mut latest_req = 0u64;
     let mut pending_loads: Vec<usize> = Vec::new();
     let mut pending_saves: Vec<usize> = Vec::new();
@@ -153,7 +151,7 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
         }
     };
 
-    // Ajustes ya abiertos y leídos una vez (sin eso no hay nada que editar).
+    // Ajustes already open and read once (without that there is nothing to edit).
     settings.open();
     drain(
         &mut asked,
@@ -189,14 +187,14 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
                 if let Some((_, multi)) = shown.as_mut() {
                     *multi = !*multi;
                     edits += 1;
-                    // Guarda al momento, con lo que hubiera de la memoria.
+                    // Saves right away, with whatever there was of the memory.
                     waiting_edit = false;
                     st.invoke_multiple_changed(*multi);
                 }
             }
             Op::Wait => {
                 if waiting_edit {
-                    // La espera de guardado más un margen.
+                    // The save wait plus a margin.
                     let wait = SAVE_DEBOUNCE + std::time::Duration::from_millis(100);
                     i_slint_backend_testing::testing_backend::mock_elapsed_time(
                         wait.as_millis() as u64
@@ -218,8 +216,8 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
                     .find(|(r, _)| *r == req)
                     .map(|(_, e)| *e)
                     .unwrap();
-                // El núcleo escribe en orden y el último guardado gana: con el
-                // último hecho, lo anterior que quede en camino ya no cuenta.
+                // The core writes in order and the last save wins: once the last is done, any
+                // earlier one still on its way no longer counts.
                 let in_flight = waiting_edit || !latest_done;
                 if req == latest_req && (shown.is_none() || (at == edits && !in_flight)) {
                     shown = Some((values(m, b).memory_mb, b));
@@ -229,7 +227,7 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
                 if pending_saves.is_empty() {
                     continue;
                 }
-                // Este y los anteriores pendientes, que el núcleo juntó con él.
+                // This one and the earlier pending ones, which the core merged with it.
                 let k = i as usize % pending_saves.len();
                 let n = pending_saves.drain(..=k).next_back().unwrap();
                 let Ask::Save { seq, ref values } = asked[n] else {

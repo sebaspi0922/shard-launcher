@@ -1,8 +1,8 @@
-//! Sellos `loaded` de `timing` (los que espera el guion de `tools/medir`):
-//! salen cuando lo último pedido ya llegó, también si falla o no había nada.
+//! `loaded` stamps of `timing` (the ones the `tools/medir` script waits for): they come out
+//! when the last thing requested has already arrived, also if it fails or there was nothing.
 //!
-//! Un solo `#[test]`: la variable se lee una vez por proceso y el backend de
-//! pruebas de Slint se inicia una vez por proceso.
+//! A single `#[test]`: the variable is read once per process and Slint's test backend starts
+//! once per process.
 
 mod comun;
 use comun::NoActions;
@@ -60,8 +60,8 @@ fn miniatura() -> Pixels {
 }
 
 fn contenido() {
-    // Con iconos: `icons_list` al llegar la lista; `loaded`, con la última
-    // imagen (una que falla también cuenta).
+    // With icons: `icons_list` when the list arrives; `loaded`, with the last image (one that
+    // fails also counts).
     let a = app(InstanceTab::Content);
     let lista = icons();
     let m = mark();
@@ -81,12 +81,12 @@ fn contenido() {
     }
     assert!(seen_since(m, "loaded tab=contenido"));
 
-    // Sin iconos: al instante.
+    // Without icons: immediately.
     let m = mark();
     a.content.icons_loaded(ID, Vec::new());
     assert!(seen_since(m, "loaded tab=contenido n=0"));
 
-    // Con todas las imágenes ya en memoria: al instante también.
+    // With all the images already in memory: also immediately.
     let m = mark();
     a.content.icons_loaded(ID, lista);
     assert!(seen_since(m, "loaded tab=contenido"));
@@ -94,12 +94,12 @@ fn contenido() {
 
 fn capturas() {
     let a = app(InstanceTab::Screenshots);
-    // 0 capturas: no llegará ninguna miniatura, el sello sale al listar.
+    // 0 screenshots: no thumbnail will arrive, the stamp comes out when listing.
     let m = mark();
     a.shots.listed(ID, Ok(Vec::new()));
     assert!(seen_since(m, "loaded tab=capturas n=0"));
 
-    // Varias: sale con la última, aunque esa falle.
+    // Several: it comes out with the last one, even if that one fails.
     let lista = fixtures::screenshots::sample_screenshots();
     let m = mark();
     a.shots.listed(ID, Ok(lista.clone()));
@@ -116,7 +116,7 @@ fn capturas() {
     }
     assert!(seen_since(m, "loaded tab=capturas n=8"));
 
-    // Fallan todas: sale igual (antes se esperaba un TIMEOUT).
+    // All fail: it comes out anyway (before, a TIMEOUT was waited for).
     let a = app(InstanceTab::Screenshots);
     let m = mark();
     a.shots.listed(ID, Ok(lista.clone()));
@@ -128,7 +128,7 @@ fn capturas() {
 
 #[test]
 fn sellos_de_carga() {
-    // Antes de que nada lea `timing::enabled()`.
+    // Before anything reads `timing::enabled()`.
     unsafe { std::env::set_var("SHARD_TIMING", "1") };
     assert!(shard_ui::timing::enabled());
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -140,7 +140,7 @@ fn sellos_de_carga() {
     )))
     .unwrap();
 
-    // Con la variable, los argumentos de `stamp!` sí se evalúan y el sello queda.
+    // With the variable, the arguments of `stamp!` are evaluated and the stamp is left.
     let m = mark();
     let mut evaluado = false;
     shard_ui::stamp!("prueba", "ok={}", {

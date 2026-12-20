@@ -14,7 +14,7 @@ _IP_CONTEXT = (
 )
 
 _RULES = [
-    # Rutas de usuario en Linux, macOS y Windows (antes que el resto).
+    # User paths on Linux, macOS and Windows (before the rest).
     (re.compile(r"/home/[^/\s\"':]+"), "/home/user"),
     (re.compile(r"/Users/[^/\s\"':]+"), "/Users/user"),
     (re.compile(r"(?i)([A-Z]:[\\/]+(?:Users|Documents and Settings)[\\/]+)[^\\/\s\"':]+"), r"\1user"),
@@ -22,25 +22,26 @@ _RULES = [
     # Tokens y sesiones.
     (re.compile(r"(?i)(--accessToken,?\s+|accessToken[=:]\s*|token[=:]\s*)[^\s,\]]+"), r"\1<token>"),
     (re.compile(r"\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-.]+"), "<token>"),
-    # Los argumentos pueden ir separados por espacios o, en ModLauncher, por «, ».
+    # Arguments may be separated by spaces or, in ModLauncher, by ", ".
     (re.compile(r"(?i)(--uuid,?\s+|--xuid,?\s+|--clientId,?\s+)[^\s,]+"), r"\1<id>"),
     # Nombre de jugador.
     (re.compile(r"(Setting user: )\S+"), r"\1Player"),
     (re.compile(r"(?i)(--username,?\s+)[^\s,]+"), r"\1Player"),
     (re.compile(r"(Player(?:Name)?[=:]\s*)\w+"), r"\1Player"),
-    # UUID (con y sin guiones de 32 hex).
+    # UUID (with and without hyphens, 32 hex).
     (re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"),
      "00000000-0000-0000-0000-000000000000"),
     (re.compile(r"(?<![0-9a-fA-F])[0-9a-f]{32}(?![0-9a-fA-F])"), "0" * 32),
-    # Correos e IP (v4 y v6 sencillas).
-    # El dominio empieza por letra: así no toca «minecraft@1.21.1» de ModLauncher.
+    # Emails and IPs (simple v4 and v6).
+    # The domain starts with a letter: that way it does not touch ModLauncher's
+    # "minecraft@1.21.1".
     (re.compile(r"[\w.+-]+@[A-Za-z][\w-]*(?:\.[\w-]+)*\.[A-Za-z]{2,}\b"), "user@example.com"),
-    # Una IP se distingue de una versión («26.3.0.113») por el contexto: puerto,
-    # «/» delante o palabras como ip/host/address.
+    # An IP is told apart from a version ("26.3.0.113") by context: port,
+    # "/" before it or words like ip/host/address.
     (re.compile(_IP_CONTEXT), "0.0.0.0"),
     # Nombre de equipo en hs_err / crash reports.
     (re.compile(r"(?im)^(Host: |\s*Host Name: |uname: Linux )\S+"), r"\1host"),
-    # La zona horaria del hs_err dice dónde vive el usuario.
+    # The hs_err time zone says where the user lives.
     (re.compile(r"(?m)^(Time: \w{3} \w{3} +\d+ [\d:]+ \d{4}) .*?( elapsed time)"), r"\1 UTC\2"),
 ]
 

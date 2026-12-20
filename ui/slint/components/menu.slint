@@ -1,19 +1,19 @@
-// Menú desplegable de Material (MenuAnchor + MenuItemButton con el
-// menuTheme de app_theme.dart): panel surface3 sobre el fondo, borde fuerte,
-// radio de tarjeta, 6 px de relleno; entradas de 180 × 38 como mínimo con
-// icono 18 y texto bodyMedium.
+// Material dropdown menu (MenuAnchor + MenuItemButton with the
+// menuTheme of app_theme.dart): surface3 panel over the background, strong border,
+// card radius, 6 px padding; entries of at least 180 × 38 with
+// 18 icon and bodyMedium text.
 //
-// Uso: un `MenuPanel` con `MenuEntry`/`MenuDivider` como hijos, en una capa
-// por encima de la ventana (ver `InstanceLayer` en screens/instance.slint:
-// clic fuera o Escape cierran).
+// Use: a `MenuPanel` with `MenuEntry`/`MenuDivider` as children, in a layer
+// above the window (see `InstanceLayer` in screens/instance.slint:
+// a click outside or Escape close it).
 
 import { Palette, Theme, Type } from "../theme.slint";
 import { Txt, Icon } from "base.slint";
 import { FocusRing } from "focus.slint";
 
-// ↑/↓ entre las entradas del menú abierto: cada entrada toma un número al
-// crearse (en orden) y la del número pedido se enfoca. Solo hay un menú
-// abierto a la vez.
+// ↑/↓ between the entries of the open menu: each entry takes a number when
+// created (in order) and the one with the requested number is focused. There is only
+// one menu open at a time.
 global MenuNav {
     property <int> next;
     out property <int> target;

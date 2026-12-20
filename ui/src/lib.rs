@@ -1,11 +1,11 @@
-//! Interfaz de Shard en Slint. `main.rs` es una capa fina; la lógica está
-//! aquí para que los tests (paridad, interacción) usen el mismo código.
+//! Shard UI in Slint. `main.rs` is a thin layer; the logic lives here so the tests
+//! (parity, interaction) use the same code.
 
 slint::include_modules!();
 
-/// Conecta un callback de Slint con un objeto de la UI (referencia débil):
-/// `on!(me, st, on_x, |c, arg| c.hacer(arg))`. Va antes de los `mod` para que
-/// todos los módulos la vean.
+/// Connects a Slint callback to a UI object (weak reference):
+/// `on!(me, st, on_x, |c, arg| c.hacer(arg))`. It goes before the `mod` items so that every
+/// module sees it.
 macro_rules! on {
     ($me:expr, $st:expr, $set:ident, | $c:ident $(, $arg:ident)* | $body:expr) => {{
         let weak = Rc::downgrade(&$me);
@@ -61,7 +61,7 @@ pub mod theme;
 pub mod timing;
 pub mod window;
 
-// Fase 3: detalle de instancia, sus pestañas y los diálogos de instancias.
+// Phase 3: instance detail, its tabs and the instance dialogs.
 pub mod backups;
 pub mod bedrock_content;
 pub mod change_version;

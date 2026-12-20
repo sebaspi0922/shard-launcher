@@ -1,6 +1,7 @@
-//! Cortar una importación a medias (cerrar la app, cancelar desde la UI o el MCP) no deja en
-//! `instances/` una carpeta sin `instance.json` que ocupe el id sin salir en la lista, ni un
-//! `backups/<id>` sin instancia, y no toca el origen. Se corta tras 0, 1, 2… despertares.
+//! Cutting an import midway (closing the app, cancelling from the UI or the MCP) does not
+//! leave in `instances/` a folder without `instance.json` that takes up the id without
+//! appearing in the list, nor a `backups/<id>` without an instance, and does not touch the
+//! source. It is cut after 0, 1, 2... wakeups.
 
 mod comun;
 
@@ -15,7 +16,7 @@ use lcore::instance::Instance;
 use lcore::{Core, Options};
 use serde_json::json;
 
-/// Todos los archivos bajo `root` con su contenido (rutas con `/` en todos los SO).
+/// All files under `root` with their content (paths with `/` on all OSes).
 fn contenido(root: &Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(dir: &Path, root: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
         for e in fs::read_dir(dir).unwrap() {
@@ -38,8 +39,9 @@ fn contenido(root: &Path) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
-/// Corre `f` en un runtime propio y lo suelta tras `cortes` despertares. `true` si terminó
-/// antes. Abrir el Core no cuenta. Soltar el runtime espera a la E/S que quedó en marcha.
+/// Runs `f` in its own runtime and drops it after `cortes` wakeups. `true` if it finished
+/// earlier. Opening the Core does not count. Dropping the runtime waits for the I/O that
+/// was left running.
 fn cortar_tras<F, Fut>(datos: &Path, cortes: usize, f: F) -> bool
 where
     F: FnOnce(Core) -> Fut,
@@ -73,9 +75,9 @@ where
     terminada
 }
 
-/// Lo que queda tras cortar: cada carpeta visible de `instances/` es una instancia entera con su
-/// id, y cada `backups/<id>` es de una de ellas. Las ocultas (`.algo`) no pueden llevar
-/// `instance.json`: no salen en la lista ni ocupan un id. Devuelve los ids.
+/// What remains after cutting: each visible folder in `instances/` is a whole instance with
+/// its id, and each `backups/<id>` belongs to one of them. Hidden ones (`.algo`) cannot
+/// carry `instance.json`: they do not show in the list or take an id. Returns the ids.
 fn instancias_coherentes(datos: &Path, corte: usize) -> Vec<String> {
     let mut ids = Vec::new();
     if let Ok(entradas) = fs::read_dir(datos.join("instances")) {
@@ -114,8 +116,8 @@ fn instancias_coherentes(datos: &Path, corte: usize) -> Vec<String> {
     ids
 }
 
-/// Corta `importar` tras cada número de despertares hasta que termina. Comprueba tras cada
-/// corte lo de `instancias_coherentes`, que el origen sigue igual y, al terminar, los ids.
+/// Cuts `importar` after each number of wakeups until it finishes. After each cut it
+/// checks `instancias_coherentes`, that the source is unchanged and, at the end, the ids.
 fn cortar_cada_vez<F, Fut>(construir: fn(&Path), esperados: &[&str], importar: F)
 where
     F: Fn(Core, PathBuf) -> Fut,
@@ -149,7 +151,7 @@ fn pack(mc: &str) -> String {
     json!({"components": [{"uid": "net.minecraft", "version": mc}], "formatVersion": 1}).to_string()
 }
 
-/// Prism con dos instancias: el corte también cae entre una y otra.
+/// Prism with two instances: the cut also falls between one and the other.
 fn construir_prism(root: &Path) {
     for (carpeta, nombre) in [("uno", "Mundo Uno"), ("dos", "Mundo Dos")] {
         let d = root.join("instances").join(carpeta);
@@ -179,7 +181,8 @@ fn prism_cortado_no_deja_carpetas_sin_instancia() {
     );
 }
 
-/// Roxy con una instancia con backups (van a `backups/<id>`) y su `.modrinth_sources.json`.
+/// Roxy with one instance with backups (they go to `backups/<id>`) and its
+/// `.modrinth_sources.json`.
 fn construir_roxy(root: &Path) {
     let d = root.join("game/accounts/acc/instances/principal-1700000000");
     write(
@@ -217,8 +220,9 @@ fn roxy_cortado_no_deja_carpetas_sin_instancia() {
     });
 }
 
-/// Crea una instancia ajena `principal` con su `backups/principal`, como las dejaría Shard, si
-/// el id está libre (otro proceso no podría quitárselo a una instancia). `true` si la creó.
+/// Creates a foreign instance `principal` with its `backups/principal`, as Shard would
+/// leave them, if the id is free (another process could not take it from an instance).
+/// `true` if it created it.
 fn ocupar_principal(datos: &Path) -> bool {
     let d = datos.join("instances/principal");
     fs::create_dir_all(datos.join("instances")).unwrap();
@@ -236,7 +240,7 @@ fn ocupar_principal(datos: &Path) -> bool {
     true
 }
 
-/// Lo ajeno (`instances/principal` y `backups/principal`), byte a byte.
+/// The foreign data (`instances/principal` and `backups/principal`), byte for byte.
 fn ajeno(datos: &Path) -> [BTreeMap<String, Vec<u8>>; 2] {
     [
         contenido(&datos.join("instances/principal")),
@@ -244,9 +248,10 @@ fn ajeno(datos: &Path) -> [BTreeMap<String, Vec<u8>>; 2] {
     ]
 }
 
-/// Roxy con el id `principal` de otra instancia: ya ocupado al empezar (`antes`) o, si no,
-/// ocupado a mitad, justo antes del despertar `cortes / 2` de la importación. Tras cada corte
-/// lo ajeno sigue igual byte a byte y, al terminar, la importada está en `principal-2`.
+/// Roxy with the id `principal` of another instance: already taken at the start (`antes`)
+/// or, if not, taken midway, right before wakeup `cortes / 2` of the import. After each
+/// cut the foreign data stays the same byte for byte and, at the end, the imported one is
+/// in `principal-2`.
 fn roxy_con_el_id_ocupado(antes: bool) {
     let referencia = tempfile::tempdir().unwrap();
     assert!(ocupar_principal(referencia.path()));
@@ -289,7 +294,7 @@ fn roxy_con_el_id_ocupado(antes: bool) {
                     return;
                 }
             }
-            // Se ocupa después de terminar: ya se probaron todos los momentos.
+            // It is taken after finishing: all the moments were already tested.
             (true, false) => return,
             (false, _) => assert!(
                 ids.iter()

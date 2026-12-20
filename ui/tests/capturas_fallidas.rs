@@ -1,9 +1,8 @@
-//! Pestaña Capturas: una miniatura que falla (captura rota) no se vuelve a
-//! pedir cada vez que llega otra; sí al volver a listar. Las filas de las que
-//! llegan cambian de una en una y las demás se quedan como estaban.
+//! Screenshots tab: a thumbnail that fails (broken screenshot) is not requested again each
+//! time another arrives; it is when listing again. The rows of those that arrive change one
+//! at a time and the others stay as they were.
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: the Slint test backend starts once per process.
 
 mod comun;
 use comun::NoActions;
@@ -19,14 +18,14 @@ use slint::ComponentHandle;
 
 const ID: &str = "survival-amigos";
 
-/// Lado de las miniaturas «buenas» de la prueba (el paisaje de relleno no mide esto).
+/// Side of the "good" thumbnails of the test (the filler landscape does not measure this).
 const LADO: u32 = 4;
 
 fn miniatura() -> Pixels {
     Pixels::new(LADO, LADO)
 }
 
-/// Miniaturas pedidas desde la última vez, por el nombre del archivo.
+/// Thumbnails requested since the last time, by file name.
 fn pedidas(rec: &Recorder) -> Vec<String> {
     rec.take()
         .iter()
@@ -92,7 +91,7 @@ fn una_captura_que_falla_no_se_pide_en_cada_llegada() {
     );
     assert_eq!(con_miniatura(&ui), vec![false; lista.len()]);
 
-    // Llegan en desorden; las rotas fallan. Ninguna llegada pide otra vez nada.
+    // They arrive out of order; the broken ones fail. No arrival requests anything again.
     let mut esperado = vec![false; lista.len()];
     for i in [4usize, 2, 0, 7, 5, 8, 1, 3, 6] {
         let rota = rotas.contains(&i);
@@ -106,12 +105,12 @@ fn una_captura_que_falla_no_se_pide_en_cada_llegada() {
         assert_eq!(con_miniatura(&ui), esperado, "tras la llegada de {i}");
     }
 
-    // Al volver a listar sí se intentan otra vez, y solo las que faltan.
+    // When listing again they are tried again, and only the missing ones.
     shots.listed(ID, Ok(lista.clone()));
     assert_eq!(pedidas(&rec), vec![todas[2].clone(), todas[5].clone()]);
     assert_eq!(con_miniatura(&ui), esperado);
 
-    // Si esta vez se decodifican, entran en su fila y ya no se piden más.
+    // If this time they decode, they go into their row and are no longer requested.
     for i in rotas {
         shots.image_loaded(&lista[i].path, THUMB_WIDTH, Some(miniatura()));
     }

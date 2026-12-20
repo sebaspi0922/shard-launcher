@@ -1,11 +1,11 @@
-//! Arte procedural de `app/lib/ui/widgets/art.dart`, portado 1:1: mismo hash,
-//! mismo generador aleatorio que Dart y mismos colores HCT, para que los
-//! paisajes salgan iguales que en Flutter. Se rasteriza en CPU a una imagen
-//! BGRA (GPUI no tiene degradados radiales).
+//! Procedural art from `app/lib/ui/widgets/art.dart`, ported 1:1: same hash, same
+//! random generator as Dart and same HCT colors, so the landscapes come out the same
+//! as in Flutter. It is rasterized on the CPU into a BGRA image (GPUI has no radial
+//! gradients).
 
 use material_colors::{color::Rgb, hct::Hct};
 
-/// FNV-1a sobre unidades UTF-16, como `stableHash` en Dart.
+/// FNV-1a over UTF-16 units, like `stableHash` in Dart.
 pub fn stable_hash(s: &str) -> u32 {
     let mut h: u32 = 0x811c9dc5;
     for unit in s.encode_utf16() {
@@ -184,7 +184,7 @@ const BIOMES: [Biome; 6] = [
     },
 ];
 
-/// Lienzo RGBA en CPU con mezcla "source over" y cobertura de borde.
+/// RGBA canvas on the CPU with "source over" blending and edge coverage.
 pub struct Canvas {
     pub w: usize,
     pub h: usize,
@@ -216,7 +216,7 @@ impl Canvas {
         p[3] = out_a;
     }
 
-    /// Rectángulo con cobertura fraccional en los bordes (antialias).
+    /// Rectangle with fractional coverage at the edges (antialiasing).
     pub fn rect(&mut self, l: f64, t: f64, r: f64, b: f64, color: impl Fn(f64, f64) -> Rgba) {
         let (x0, x1) = (
             l.max(0.0).floor() as usize,
@@ -236,7 +236,7 @@ impl Canvas {
         }
     }
 
-    /// Píxeles en BGRA premultiplicado no; GPUI espera BGRA.
+    /// Pixels in BGRA, not premultiplied; GPUI expects BGRA.
     pub fn to_bgra(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.w * self.h * 4);
         for p in &self.px {
@@ -247,8 +247,8 @@ impl Canvas {
     }
 }
 
-/// Paisaje de bloques (`_LandscapePainter.paint`). `scale` = píxeles físicos
-/// por píxel lógico.
+/// Block landscape (`_LandscapePainter.paint`). `scale` = physical pixels per logical
+/// pixel.
 pub fn landscape(seed: &str, block: f64, w: f64, h: f64, scale: f64) -> Canvas {
     let hash = stable_hash(seed);
     let sky_hue = (hash % 360) as f64;
@@ -330,7 +330,7 @@ pub fn landscape(seed: &str, block: f64, w: f64, h: f64, scale: f64) -> Canvas {
         }
     }
 
-    // Viñeta inferior: transparente hasta el 45 % y negro al 45 % abajo.
+    // Bottom vignette: transparent up to 45 % and black from 45 % down.
     let ph_f = ph as f64;
     cv.rect(0.0, 0.0, pw as f64, ph_f, |_, y| {
         let t = ((y / ph_f - 0.45) / 0.55).clamp(0.0, 1.0);
@@ -339,13 +339,13 @@ pub fn landscape(seed: &str, block: f64, w: f64, h: f64, scale: f64) -> Canvas {
     cv
 }
 
-/// Colores del degradado del icono de instancia (arriba-izq., abajo-der.).
+/// Colors of the instance icon gradient (top-left, bottom-right).
 pub fn icon_colors(id: &str) -> (Rgba, Rgba) {
     let hue = hue_for(id);
     (tone(hue + 25.0, 45.0, 62.0), tone(hue - 15.0, 45.0, 34.0))
 }
 
-/// Iniciales como `InstanceIcon._initials`.
+/// Initials like `InstanceIcon._initials`.
 pub fn initials(name: &str) -> String {
     let s: String = name
         .split_whitespace()
@@ -373,7 +373,7 @@ mod tests {
         let mut r = DartRandom::new(42);
         let got = [r.next_int(100), r.next_int(100), r.next_int(100)];
         assert_eq!(got, [87, 58, 4]);
-        // Semilla real de una tarjeta: `Random(stableHash('survival-amigos'))`.
+        // Real seed of a card: `Random(stableHash('survival-amigos'))`.
         let mut r = DartRandom::new(stable_hash("survival-amigos") as i64);
         assert_eq!(r.next_double(), 0.4945766371811895);
         assert_eq!((r.next_int(5), r.next_int(3)), (1, 0));

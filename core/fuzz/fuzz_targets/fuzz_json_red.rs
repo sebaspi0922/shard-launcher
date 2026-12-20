@@ -1,15 +1,14 @@
-//! Invariante: ningún JSON ni texto que llega de la red o de otro launcher
-//! entra en pánico, gasta memoria sin tope ni deja salir una ruta de su
-//! carpeta. El primer byte elige el lector (versión de Mojang, índice de
-//! assets, manifiesto, Fabric, promociones y Maven de Forge, Modrinth,
-//! CurseForge, `.mrpack`, `manifest.json` de CurseForge, `latest.json`, Prism,
-//! `.minecraft`, Roxy, Horizon y Yggdrasil: ver `lcore::fuzz_hooks::json_red`)
-//! y el resto es el cuerpo tal cual. Lo que se lee se vuelve a escribir y a
-//! leer igual (donde el tipo se puede escribir) y los textos que salen no
-//! crecen sin tope respecto de la entrada.
+//! Invariant: no JSON or text that arrives from the network or from another launcher
+//! panics, uses unbounded memory or lets a path out of its folder. The first byte chooses
+//! the reader (Mojang version, asset index, manifest, Fabric, Forge promotions and Maven,
+//! Modrinth, CurseForge, `.mrpack`, CurseForge `manifest.json`, `latest.json`, Prism,
+//! `.minecraft`, Roxy, Horizon and Yggdrasil: see `lcore::fuzz_hooks::json_red`) and the
+//! rest is the body as is. What is read is written again and read back the same (where the
+//! type can be written) and the texts that come out do not grow without bound relative to
+//! the input.
 //!
-//! El tope de memoria lo ponen las banderas de libFuzzer. Con `-max_len=262144`
-//! las semillas (los JSON reales de `core/tests/fixtures`) caben enteras.
+//! The memory cap is set by the libFuzzer flags. With `-max_len=262144` the seeds (the real
+//! JSONs in `core/tests/fixtures`) fit whole.
 //!
 //! ```text
 //! cargo +nightly fuzz run fuzz_json_red corpus corpus_semilla/fuzz_json_red -- \
@@ -17,7 +16,7 @@
 //!     -max_len=262144 -timeout=20
 //! ```
 //!
-//! `corpus_semilla/fuzz_json_red` sale de `semillas_json_red.py`.
+//! `corpus_semilla/fuzz_json_red` comes from `semillas_json_red.py`.
 
 #![no_main]
 

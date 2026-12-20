@@ -1,7 +1,6 @@
-//! Contenido de las instancias: mods, resource packs, shaders y datapacks de
-//! Modrinth, CurseForge y el registro de Horizon, registro de procedencia
-//! (`content.json`) y modpacks.
-//! Diseño en `docs/arquitectura.md`.
+//! Instance content: mods, resource packs, shaders and datapacks from Modrinth, CurseForge
+//! and the Horizon registry, provenance record (`content.json`) and modpacks.
+//! Design in `docs/arquitectura.md`.
 
 pub mod curseforge;
 mod dependencia_puesta;
@@ -46,20 +45,19 @@ use crate::{Error, Result};
 use curseforge::CurseForge;
 use modrinth::Modrinth;
 
-/// Valor de `source` de lo que no se sabe de dónde viene.
+/// Value of `source` for what is not known to come from anywhere.
 pub const SOURCE_UNKNOWN: &str = "unknown";
 const INDEX_SCHEMA: u32 = 1;
 
-/// Archivo de contenido de una instancia (`content.json`).
+/// Content file of an instance (`content.json`).
 ///
-/// Para los datapacks, `file` es `<mundo>/<archivo>` (viven en
-/// `saves/<mundo>/datapacks/`).
+/// For datapacks, `file` is `<mundo>/<archivo>` (they live in `saves/<mundo>/datapacks/`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ContentFile {
     /// `mod`, `resourcepack`, `shader`, `datapack`…
     #[serde(rename = "type")]
     pub kind: String,
-    /// Nombre del archivo sin el sufijo `.disabled`.
+    /// Name of the file without the `.disabled` suffix.
     pub file: String,
     pub enabled: bool,
     /// `modrinth`, `curseforge`, `horizon` o `unknown`.
@@ -95,7 +93,7 @@ impl ContentIndex {
         self.files.iter().find(|f| f.kind == kind && f.file == file)
     }
 
-    /// Añade la entrada o sustituye la que tenga el mismo tipo y archivo.
+    /// Adds the entry or replaces the one with the same type and file.
     pub fn upsert(&mut self, entry: ContentFile) {
         match self
             .files
@@ -115,7 +113,7 @@ impl ContentIndex {
         Some(self.files.remove(pos))
     }
 
-    /// Las entradas de ese proyecto, estén o no sus archivos en disco.
+    /// The entries of that project, whether or not their files are on disk.
     pub fn files_of<'a>(
         &'a self,
         source: &'a str,
@@ -127,7 +125,7 @@ impl ContentIndex {
     }
 }
 
-/// Lee `content.json`; si no existe, un índice vacío.
+/// Reads `content.json`; if it does not exist, an empty index.
 pub async fn load_index(path: &Path) -> Result<ContentIndex> {
     Ok(read_json(path).await?.unwrap_or_default())
 }
@@ -138,11 +136,11 @@ pub async fn save_index(path: &Path, index: &ContentIndex) -> Result<()> {
     write_json(path, &index).await
 }
 
-/// Serializa las lecturas-modificaciones de cualquier `content.json`.
+/// Serializes the read-modify cycles of any `content.json`.
 static INDEX_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Lee, modifica y guarda `content.json` de forma atómica respecto a otras
-/// operaciones de este proceso.
+/// Reads, modifies and saves `content.json` atomically with respect to other operations of
+/// this process.
 pub(crate) async fn update_index<T>(
     path: &Path,
     f: impl FnOnce(&mut ContentIndex) -> Result<T>,
@@ -154,7 +152,7 @@ pub(crate) async fn update_index<T>(
     Ok(out)
 }
 
-/// Construye `base/seg1/seg2?clave=valor…` codificando cada parte.
+/// Builds `base/seg1/seg2?clave=valor…` encoding each part.
 pub(crate) fn build_url(
     base: &str,
     segments: &[&str],
@@ -176,7 +174,7 @@ pub(crate) fn build_url(
     Ok(url.to_string())
 }
 
-/// GET de un JSON con la cabecera `x-api-key` (sin caché: lleva credenciales).
+/// GET of a JSON with the `x-api-key` header (no cache: it carries credentials).
 pub(crate) async fn get_json_keyed<T: DeserializeOwned>(
     http: &Http,
     url: &str,
@@ -190,7 +188,7 @@ pub(crate) async fn get_json_keyed<T: DeserializeOwned>(
     serde_json::from_str(&text).map_err(|e| Error::json(url, e))
 }
 
-/// POST con cuerpo JSON y respuesta JSON; `key` añade `x-api-key`.
+/// POST with a JSON body and JSON response; `key` adds `x-api-key`.
 pub(crate) async fn post_json<T: DeserializeOwned>(
     http: &Http,
     url: &str,
@@ -213,7 +211,7 @@ pub(crate) async fn post_json<T: DeserializeOwned>(
     serde_json::from_str(&text).map_err(|e| Error::json(url, e))
 }
 
-/// URLs base de las APIs (cambiables para las pruebas).
+/// Base URLs of the APIs (changeable for tests).
 #[derive(Debug, Clone)]
 pub struct ContentEndpoints {
     pub modrinth: String,
@@ -229,14 +227,14 @@ impl Default for ContentEndpoints {
     }
 }
 
-/// Asa de la gestión de contenido: `core.content()`.
+/// Handle for content management: `core.content()`.
 #[derive(Clone)]
 pub struct Content {
     pub(crate) core: Core,
     pub(crate) modrinth: Modrinth,
     pub(crate) curseforge: CurseForge,
-    /// Servidores extra permitidos (también por http) al descargar archivos de
-    /// contenido y de modpacks (pruebas).
+    /// Extra servers allowed (also over http) when downloading content and modpack files
+    /// (tests).
     pub(crate) extra_hosts: Vec<String>,
 }
 
@@ -245,9 +243,8 @@ impl Core {
         Content::new(self.clone(), ContentEndpoints::default())
     }
 
-    /// Los turnos de peticiones por lotes a la Modrinth de `base`: son los mismos
-    /// para todos los `Content` de este núcleo, así que el tope no se multiplica
-    /// por cada `core.content()`.
+    /// The turns of batched requests to the Modrinth at `base`: they are the same for all the
+    /// `Content` of this core, so the cap is not multiplied by each `core.content()`.
     fn turnos_modrinth(&self, base: &str) -> Arc<Semaphore> {
         let mut turnos = self.inner.turnos_modrinth.lock().unwrap();
         turnos
@@ -271,7 +268,7 @@ impl Content {
         }
     }
 
-    /// Cambia las URLs base de Modrinth y CurseForge.
+    /// Changes the Modrinth and CurseForge base URLs.
     pub fn with_endpoints(self, endpoints: ContentEndpoints) -> Self {
         Self {
             extra_hosts: self.extra_hosts,
@@ -279,8 +276,8 @@ impl Content {
         }
     }
 
-    /// Permite descargar contenido y archivos de modpacks también de estos hosts
-    /// (además de la lista fija). Pensado para las pruebas con un servidor local.
+    /// Allows downloading content and modpack files from these hosts too (besides the fixed
+    /// list). Meant for tests with a local server.
     pub fn with_extra_download_hosts(mut self, hosts: Vec<String>) -> Self {
         self.extra_hosts = hosts;
         self
@@ -298,7 +295,7 @@ impl Content {
         Ok(self.core.instance_dir(instance_id)?.join("content.json"))
     }
 
-    /// Busca proyectos. En el registro de Horizon, sin instancia: ver
+    /// Searches projects. In the Horizon registry, without an instance: see
     /// [`Content::search_horizon`].
     pub async fn search(&self, q: &ContentQuery) -> Result<Page<ProjectHit>> {
         match q.source {
@@ -332,10 +329,10 @@ impl Content {
         }
     }
 
-    /// Versiones compatibles con `mc` y `loader` (la más nueva primero).
-    /// El loader solo se aplica si se pasa: quien llama decide si el tipo de
-    /// contenido depende de él (los resource packs y shaders, no). En el
-    /// registro de Horizon, sin instancia: ver [`Content::versions_horizon`].
+    /// Versions compatible with `mc` and `loader` (newest first).
+    /// The loader is only applied if passed: the caller decides whether the content type depends
+    /// on it (resource packs and shaders do not). In the Horizon registry, without an instance:
+    /// see [`Content::versions_horizon`].
     pub async fn versions(
         &self,
         source: Source,
@@ -372,7 +369,7 @@ impl Content {
         Ok(versions)
     }
 
-    /// Una versión concreta. CurseForge necesita también el proyecto.
+    /// A specific version. CurseForge also needs the project.
     pub async fn version(
         &self,
         source: Source,
@@ -387,8 +384,8 @@ impl Content {
     }
 }
 
-/// ¿Sirve la versión para ese Minecraft y alguno de esos loaders? Lo que la API
-/// no declara (listas vacías) se acepta.
+/// Does the version work for that Minecraft and any of those loaders? What the API does not
+/// declare (empty lists) is accepted.
 pub(crate) fn is_compatible(v: &ContentVersion, mc: Option<&str>, loaders: &[String]) -> bool {
     let mc_ok = match mc {
         Some(mc) => v.mc_versions.is_empty() || v.mc_versions.iter().any(|x| x == mc),
@@ -402,8 +399,8 @@ pub(crate) fn is_compatible(v: &ContentVersion, mc: Option<&str>, loaders: &[Str
     mc_ok && loader_ok
 }
 
-/// La mejor versión: una release antes que una beta, y la más nueva primero. Es la que se
-/// instala si no se pide una (la UI la usa para saber antes qué archivo bajaría).
+/// The best version: a release before a beta, and the newest first. It is the one installed
+/// if none is requested (the UI uses it to know beforehand which file it would download).
 pub fn pick_best(versions: Vec<ContentVersion>) -> Option<ContentVersion> {
     versions.into_iter().max_by(|a, b| {
         a.release
@@ -413,10 +410,10 @@ pub fn pick_best(versions: Vec<ContentVersion>) -> Option<ContentVersion> {
     })
 }
 
-/// Qué ofrecer al actualizar `instalada`: `ultima` (lo que Modrinth da como más
-/// nuevo) si su canal es igual o más estable; si no, la más nueva de `todas`
-/// con un canal así que además sea posterior a la instalada. Nunca se baja de
-/// canal (release > beta > alpha).
+/// What to offer when updating `instalada`: `ultima` (what Modrinth gives as newest) if its
+/// channel is the same or more stable; if not, the newest of `todas` with such a channel
+/// that is also later than the installed one. It never goes down a channel (release > beta >
+/// alpha).
 pub(crate) fn elegir_actualizacion(
     instalada: &ContentVersion,
     ultima: ContentVersion,
@@ -436,7 +433,7 @@ pub(crate) fn elegir_actualizacion(
         .max_by(|a, b| a.date_published.cmp(&b.date_published))
 }
 
-// Fachada con nombres planos para la CLI y el puente de Flutter.
+// Facade with flat names for the CLI and the Flutter bridge.
 impl Core {
     pub async fn search_content(&self, q: &ContentQuery) -> Result<Page<ProjectHit>> {
         self.content().search(q).await
@@ -469,7 +466,7 @@ impl Core {
         self.content().list(instance).await
     }
 
-    /// Iconos (mejor esfuerzo) de lo instalado: ver `Content::icons`.
+    /// Icons (best effort) of what is installed: see `Content::icons`.
     pub async fn content_icons(&self, instance: &str) -> Result<Vec<ContentIcon>> {
         self.content().icons(instance).await
     }
@@ -495,7 +492,7 @@ impl Core {
         self.content().check_updates(instance).await
     }
 
-    /// Actualiza un archivo con un backup antes (ver `Content::update`).
+    /// Updates a file with a backup first (see `Content::update`).
     pub async fn update_content(
         &self,
         instance: &str,
@@ -504,7 +501,7 @@ impl Core {
         self.content().update(instance, file).await
     }
 
-    /// Como `update_content`, para actualizar varios archivos con un solo backup.
+    /// Like `update_content`, to update several files with a single backup.
     pub async fn update_content_with_backup(
         &self,
         instance: &str,
@@ -529,7 +526,7 @@ impl Core {
         self.content().install_modpack(source, name).await
     }
 
-    /// Como [`Core::install_modpack`], con el SHA-1 que la API da del archivo.
+    /// Like [`Core::install_modpack`], with the SHA-1 that the API gives for the file.
     pub async fn install_modpack_sha1(
         &self,
         source: &str,

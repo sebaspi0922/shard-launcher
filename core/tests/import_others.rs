@@ -1,5 +1,5 @@
-//! Importadores de `.minecraft` y de Prism/MultiMC contra árboles falsos.
-//! Nunca se toca un launcher real.
+//! Importers for `.minecraft` and Prism/MultiMC against fake trees.
+//! A real launcher is never touched.
 
 mod comun;
 
@@ -25,8 +25,8 @@ struct Env {
     core: Core,
 }
 
-/// Un archivo con secretos que nadie debe abrir: en Unix, sin permisos de
-/// lectura (si algo lo abriera, la importación fallaría).
+/// A file with secrets that nobody should open: on Unix, without read permissions
+/// (if anything opened it, the import would fail).
 fn secret(path: impl AsRef<Path>) {
     let path = path.as_ref();
     write(path, format!("{{\"accessToken\":\"{SENTINEL}\"}}"));
@@ -57,7 +57,7 @@ async fn env(build: impl FnOnce(&Path)) -> Env {
     }
 }
 
-/// Todos los archivos bajo `root`, relativos.
+/// All files under `root`, relative.
 fn tree(root: &Path) -> BTreeSet<String> {
     fn walk(dir: &Path, root: &Path, out: &mut BTreeSet<String>) {
         let Ok(rd) = fs::read_dir(dir) else { return };
@@ -66,7 +66,7 @@ fn tree(root: &Path) -> BTreeSet<String> {
             if e.file_type().unwrap().is_dir() {
                 walk(&p, root, out);
             } else {
-                // Con `/` también en Windows, como las rutas que se esperan.
+                // With `/` on Windows too, like the expected paths.
                 let rel = p.strip_prefix(root).unwrap().components();
                 let rel: Vec<_> = rel.map(|c| c.as_os_str().to_string_lossy()).collect();
                 out.insert(rel.join("/"));
@@ -78,7 +78,7 @@ fn tree(root: &Path) -> BTreeSet<String> {
     out
 }
 
-/// Ningún archivo bajo `root` contiene el centinela.
+/// No file under `root` contains the sentinel.
 fn assert_no_sentinel(root: &Path) {
     for rel in tree(root) {
         let bytes = fs::read(root.join(&rel)).unwrap();
@@ -112,7 +112,7 @@ fn build_dot_minecraft(root: &Path) {
         root.join("versions/OptiFine_1.20.1_HD_U_I6/OptiFine_1.20.1_HD_U_I6.jar"),
         b"jar",
     );
-    fs::create_dir_all(root.join("versions/vacia")).unwrap(); // sin JSON
+    fs::create_dir_all(root.join("versions/vacia")).unwrap(); // no JSON
 
     write(
         root.join("launcher_profiles.json"),
@@ -132,7 +132,7 @@ fn build_dot_minecraft(root: &Path) {
         })
         .to_string(),
     );
-    // Cuentas del launcher oficial: no deben abrirse.
+    // Official launcher accounts: they must not be opened.
     secret(root.join("launcher_accounts.json"));
     secret(root.join("launcher_accounts_microsoft_store.json"));
     secret(root.join("launcher_msa_credentials.bin"));
@@ -150,7 +150,7 @@ fn build_dot_minecraft(root: &Path) {
     write(root.join("screenshots/2024-01-01.png"), b"png");
     write(root.join("options.txt"), b"fov:90\n");
     write(root.join("servers.dat"), b"nbt");
-    // Fuera de las secciones: no se copia.
+    // Outside the sections: it is not copied.
     write(root.join("logs/latest.log"), b"log");
     write(root.join("usercache.json"), format!("[\"{SENTINEL}\"]"));
     write(root.join("versions/1.20.1/1.20.1.jar"), b"vanilla-jar");
@@ -199,7 +199,7 @@ fn deduce_version_y_loader() {
         g("neoforge-47.1.106", Some("1.20.1")),
         game("1.20.1", NeoForge, Some("47.1.106"))
     );
-    // Sin forma de saber la versión de Minecraft: queda como versión propia.
+    // No way to know the Minecraft version: it stays as a custom version.
     assert_eq!(
         g("neoforge-99.9.9", None),
         game("neoforge-99.9.9", Custom, Some("neoforge-99.9.9"))
@@ -253,11 +253,11 @@ async fn inspecciona_dot_minecraft() {
     assert!(section(Section::Options).present);
     assert!(info.sections.iter().all(|s| s.present));
 
-    // La salida no arrastra nada de las cuentas.
+    // The output carries nothing from the accounts.
     let dump = serde_json::to_string(&info).unwrap();
     assert!(!dump.contains(SENTINEL));
 
-    // Una carpeta cualquiera no es un .minecraft.
+    // Any folder is not a .minecraft.
     let vacio = e.src.parent().unwrap().join("vacio");
     fs::create_dir_all(&vacio).unwrap();
     assert!(inspect_dot_minecraft(&vacio).await.is_err());
@@ -299,7 +299,7 @@ async fn importa_todo_y_no_toca_cuentas() {
         .unwrap();
     let id = report.imported.clone().unwrap();
     assert_eq!(id, "mi-mundo");
-    // El perfil usado más recientemente con versión instalada es p2 (Fabric).
+    // The most recently used profile with an installed version is p2 (Fabric).
     assert_eq!(report.plan.game.loader, LoaderKind::Fabric);
     assert_eq!(report.plan.game.mc, "1.20.1");
     assert_eq!(report.plan.game.loader_version.as_deref(), Some("0.15.11"));
@@ -334,18 +334,18 @@ async fn importa_todo_y_no_toca_cuentas() {
     .map(String::from)
     .collect();
     assert_eq!(copied, expected);
-    assert!(game.join("saves/Vacio/data").is_dir()); // carpetas vacías incluidas
+    assert!(game.join("saves/Vacio/data").is_dir()); // empty folders included
     assert_eq!(fs::read(game.join("mods/a.jar")).unwrap(), b"mod-a");
     assert_eq!(report.copied_files, 11);
 
-    // Es una copia: el origen sigue igual.
+    // It is a copy: the source stays the same.
     assert!(e.src.join("mods/a.jar").exists());
     assert_ne!(
         fs::canonicalize(game.join("mods/a.jar")).unwrap(),
         fs::canonicalize(e.src.join("mods/a.jar")).unwrap()
     );
 
-    // Nada de las cuentas ni de launcher_profiles.json llega al destino.
+    // Nothing from the accounts or from launcher_profiles.json reaches the destination.
     assert_no_sentinel(&e.data);
     assert!(!serde_json::to_string(&report).unwrap().contains(SENTINEL));
     for name in [
@@ -386,7 +386,7 @@ async fn secciones_version_y_loader_a_medida() {
     );
     assert!(copied.contains("options.txt") && copied.contains("saves/Mundo2/level.dat"));
 
-    // Versión de Minecraft escrita a mano + loader forzado; también por nombre de perfil.
+    // Minecraft version written by hand + forced loader; also by profile name.
     let report = e
         .core
         .import_dot_minecraft(&DotMinecraftImport {
@@ -416,7 +416,7 @@ async fn secciones_version_y_loader_a_medida() {
     assert_eq!(report.plan.game.loader, LoaderKind::Vanilla);
     assert_eq!(report.plan.game.mc, "1.20.1");
 
-    // Pedir una sección que no existe avisa.
+    // Asking for a section that does not exist warns.
     fs::remove_dir_all(e.src.join("shaderpacks")).unwrap();
     let report = e
         .core
@@ -473,7 +473,7 @@ async fn sin_perfiles_usa_la_version_mas_nueva_y_rechaza_solapes() {
         .unwrap();
     assert_eq!(report.plan.game.mc, "1.19.2");
 
-    // Sin versiones ni perfiles hay que indicar la versión.
+    // Without versions or profiles the version must be given.
     let e2 = env(|root| write(root.join("mods/a.jar"), b"x")).await;
     let err = e2
         .core
@@ -482,7 +482,7 @@ async fn sin_perfiles_usa_la_version_mas_nueva_y_rechaza_solapes() {
         .unwrap_err();
     assert!(err.to_string().contains("--version"), "{err}");
 
-    // El origen no puede contener los datos de la app.
+    // The source cannot contain the app's data.
     let tmp = tempfile::tempdir().unwrap();
     version_json(tmp.path(), "1.20.1", None);
     let core = Core::open(Options {
@@ -512,7 +512,7 @@ fn pack(components: &[(&str, &str)]) -> String {
 }
 
 fn build_prism(root: &Path) {
-    // Cuentas y ajustes de Prism: no se abren.
+    // Prism accounts and settings: they are not opened.
     secret(root.join("accounts.json"));
     secret(root.join("prismlauncher.cfg"));
     write(root.join("instgroups.json"), b"{}");
@@ -572,7 +572,7 @@ fn build_prism(root: &Path) {
         pack(&[("net.minecraft", "1.21.1"), ("net.neoforged", "21.1.77")]),
     );
 
-    // Sin mmc-pack.json: no importable.
+    // Without mmc-pack.json: not importable.
     write(root.join("instances/rota/instance.cfg"), "name=Rota\n");
     // Carpetas internas y sueltas.
     write(
@@ -718,7 +718,7 @@ async fn importa_prism_completo_e_idempotente() {
     assert_eq!(from.kind, "prism");
     assert!(Path::new(&from.original_id).ends_with("instances/Mi Fabric"));
 
-    // Se copia todo el directorio del juego, logs incluidos.
+    // The whole game directory is copied, logs included.
     let game = e.core.instance_game_dir("mi-fabric").unwrap();
     let copied = tree(&game);
     assert!(copied.contains("mods/sodium.jar") && copied.contains("logs/latest.log"));
@@ -733,7 +733,7 @@ async fn importa_prism_completo_e_idempotente() {
             .join("mods/x.jar")
             .is_file()
     );
-    // Sin carpeta de juego: instancia con `game/` vacía.
+    // Without a game folder: instance with an empty `game/`.
     assert!(e.core.instance_game_dir("neo").unwrap().is_dir());
 
     // Cuentas y ajustes de Prism, ni abiertos ni copiados.
@@ -758,7 +758,7 @@ async fn importa_prism_completo_e_idempotente() {
     }));
     assert_eq!(e.core.list_instances().await.unwrap().len(), 4);
 
-    // Con --force se reimporta con id nuevo.
+    // With --force it is re-imported with a new id.
     let forced = e
         .core
         .import_prism(&PrismImport {
@@ -789,7 +789,7 @@ async fn importa_prism_una_instancia_y_valida_nombres() {
     assert!(err.to_string().contains("Mi Fabric"), "{err}");
     assert!(e.core.list_instances().await.unwrap().is_empty());
 
-    // Por carpeta (sin distinguir mayúsculas) y por nombre.
+    // By folder (case-insensitive) and by name.
     let report = e
         .core
         .import_prism(&PrismImport {
@@ -801,7 +801,7 @@ async fn importa_prism_una_instancia_y_valida_nombres() {
         .unwrap();
     assert_eq!(report.imported, ["quilt", "forge-vieja"]);
 
-    // Una instancia suelta.
+    // A single instance.
     let single = e
         .core
         .import_prism(&PrismImport {
@@ -814,7 +814,7 @@ async fn importa_prism_una_instancia_y_valida_nombres() {
     let neo = e.core.get_instance("neo").await.unwrap();
     assert_eq!(neo.game.loader, LoaderKind::NeoForge);
 
-    // Una instancia sin mmc-pack.json se omite y no falla.
+    // An instance without mmc-pack.json is skipped and does not fail.
     let broken = e
         .core
         .import_prism(&PrismImport {

@@ -1,10 +1,10 @@
-// Píldoras seleccionables (PillTabs de media.dart): una fila de píldoras con
-// icono y contador opcionales; la elegida con el contenedor del acento.
+// Selectable pills (PillTabs from media.dart): a row of pills with
+// optional icon and counter; the chosen one with the accent container.
 //
 //   PillTabs {
-//       items: [{ value: "mod", label: "Mods", icon: Icons.extension, count: -1 }, …];
+//       items: [{ value: "mod", label: "Mods", icon: Icons.extension, count: -1 }, ...];
 //       selected: "mod";
-//       changed(v) => { … }
+//       changed(v) => { ... }
 //   }
 
 import { GroupItem } from "group.slint";
@@ -14,9 +14,9 @@ import { Txt, Icon } from "base.slint";
 export struct PillItem {
     value: string,
     label: string,
-    // "" = sin icono.
+    // "" = no icon.
     icon: string,
-    // < 0 = sin contador.
+    // < 0 = no counter.
     count: int,
 }
 
@@ -24,7 +24,7 @@ component Pill inherits GroupItem {
     in property <PillItem> item;
     property <bool> on: root.selected;
     height: 36px;
-    // El texto de Slint mide medio píxel más que el de Flutter.
+    // Slint's text measures half a pixel more than Flutter's.
     width: row.preferred-width + 1.5px;
     border-radius: self.height / 2;
     background: on ? Palette.accent-container : Palette.surface1;
@@ -36,7 +36,7 @@ component Pill inherits GroupItem {
     accessible-checkable: true;
     accessible-checked: on;
     accessible-action-default => { root.clicked(); }
-    // Container con borde: el contenido va 1 px dentro.
+    // Container with border: the content goes 1 px inside.
     row := HorizontalLayout {
         x: 1px;
         padding-left: 14px;
@@ -69,7 +69,7 @@ export component PillTabs inherits HorizontalLayout {
     property <int> destination: -1;
     in property <[PillItem]> items;
     in-out property <string> selected;
-    // `accessible-id` de cada píldora (cambia si dos pantallas usan estas píldoras).
+    // `accessible-id` of each pill (it changes if two screens use these pills).
     in property <string> pill-id: "kind-pill";
     callback changed(string);
     spacing: 8px;

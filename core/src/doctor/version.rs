@@ -1,12 +1,12 @@
-//! Versiones y rangos de los metadatos de mods: el formato de Fabric/Quilt
-//! (`>=1.2 <2`, `~1.20`, `1.20.x`, `*`) y los rangos Maven de Forge/NeoForge
-//! (`[1.20.1,1.21)`). Ante algo que no se entiende se responde «no sé» (`None`):
-//! el doctor prefiere callar a culpar sin pruebas.
+//! Versions and ranges of mod metadata: the Fabric/Quilt format (`>=1.2 <2`, `~1.20`,
+//! `1.20.x`, `*`) and the Maven ranges of Forge/NeoForge (`[1.20.1,1.21)`). When
+//! something is not understood the answer is "don't know" (`None`): the doctor prefers
+//! to stay quiet over blaming without evidence.
 
 use std::cmp::Ordering;
 
-/// Una versión troceada: números de la parte principal, pre-release y nada más
-/// (el `+build` no cuenta). `1.2` y `1.2.0` son la misma versión.
+/// A split-up version: numbers of the main part, pre-release and nothing else (the
+/// `+build` does not count). `1.2` and `1.2.0` are the same version.
 #[derive(Debug, Clone)]
 pub struct Version {
     core: Vec<u64>,
@@ -79,7 +79,7 @@ impl PartialOrd for Version {
     }
 }
 
-/// ¿`version` cumple alguno de los predicados de Fabric/Quilt? (`any` de una lista).
+/// Does `version` satisfy any of the Fabric/Quilt predicates? (`any` of a list).
 pub fn fabric_matches_any(preds: &[String], version: &str) -> Option<bool> {
     let mut unknown = false;
     for p in preds {
@@ -92,7 +92,7 @@ pub fn fabric_matches_any(preds: &[String], version: &str) -> Option<bool> {
     if unknown { None } else { Some(false) }
 }
 
-/// Un predicado de Fabric: varios términos separados por espacios (todos deben cumplirse).
+/// A Fabric predicate: several terms separated by spaces (all must be satisfied).
 pub fn fabric_matches(pred: &str, version: &str) -> Option<bool> {
     let pred = pred.trim();
     if pred.is_empty() || pred == "*" {
@@ -117,7 +117,7 @@ fn term_matches(term: &str, v: &Version) -> Option<bool> {
         .iter()
         .find_map(|op| term.strip_prefix(op).map(|r| (*op, r)))
         .unwrap_or(("", term));
-    // `1.20.x` o `1.x`: comodín en un número.
+    // `1.20.x` or `1.x`: wildcard in a number.
     if rest.contains(['x', 'X', '*']) && matches!(op, "" | "=") {
         let fixed: Vec<&str> = rest
             .split('.')
@@ -134,8 +134,8 @@ fn term_matches(term: &str, v: &Version) -> Option<bool> {
         "<=" => v <= &target,
         ">" => v > &target,
         "<" => v < &target,
-        // ~1.20.1: mismo mayor y menor; ^1.2: mismo mayor (también en 0.x,
-        // como Fabric Loader y no como npm).
+        // ~1.20.1: same major and minor; ^1.2: same major (also in 0.x, like Fabric Loader and
+        // not like npm).
         "~" => {
             v >= &target && v.core_at(0) == target.core_at(0) && v.core_at(1) == target.core_at(1)
         }
@@ -144,9 +144,8 @@ fn term_matches(term: &str, v: &Version) -> Option<bool> {
     })
 }
 
-/// Rango Maven de Forge/NeoForge: `[a,b)`, `(,b]`, `[a,]`, `[a]`, uniones
-/// separadas por comas. Una versión suelta («1.0») es solo una recomendación y
-/// la acepta cualquier versión.
+/// Maven range of Forge/NeoForge: `[a,b)`, `(,b]`, `[a,]`, `[a]`, unions separated by
+/// commas. A bare version ("1.0") is only a recommendation and any version accepts it.
 pub fn maven_matches(range: &str, version: &str) -> Option<bool> {
     let range = range.trim();
     if range.is_empty() || range == "*" {
@@ -217,13 +216,13 @@ mod tests {
         assert_eq!(m("~1.20.1", "1.20.6"), Some(true));
         assert_eq!(m("~1.20.1", "1.21"), Some(false));
         assert_eq!(m("^0.9.0", "0.9.4"), Some(true));
-        // En Fabric `^` es «mismo mayor», también en 0.x (no es el de npm).
+        // In Fabric `^` is "same major", also in 0.x (it is not npm's).
         assert_eq!(m("^0.14.0", "0.16.10"), Some(true));
         assert_eq!(m("^0.14.0", "0.13.9"), Some(false));
         assert_eq!(m("^0.14.0", "1.0.0"), Some(false));
         assert_eq!(m("1.21.1", "1.21.1"), Some(true));
         assert_eq!(m("1.21.1", "1.21"), Some(false));
-        // Lo que no es una versión: no se sabe.
+        // What is not a version: unknown.
         assert_eq!(m(">=1.0", "24w10a"), None);
     }
 
@@ -244,7 +243,7 @@ mod tests {
 
     #[test]
     fn escrituras_de_la_misma_version_son_iguales() {
-        // `cmp` ya las daba por iguales; `==` tiene que decir lo mismo.
+        // `cmp` already treated them as equal; `==` has to say the same.
         assert_eq!(Version::parse("0"), Version::parse("0.0"));
         assert_eq!(Version::parse("1.20"), Version::parse("01.20.0"));
     }
@@ -261,7 +260,7 @@ mod tests {
         assert_eq!(m("[1.21.1]", "1.21.1"), Some(true));
         assert_eq!(m("[1.19,1.20),[1.21,)", "1.21.1"), Some(true));
         assert_eq!(m("[1.19,1.20),[1.21,)", "1.20.4"), Some(false));
-        // Versión suelta: recomendación, vale cualquiera.
+        // Bare version: recommendation, any is valid.
         assert_eq!(m("1.0", "0.1"), Some(true));
         assert_eq!(m("*", "3"), Some(true));
     }
@@ -274,12 +273,12 @@ mod props {
     use super::*;
     use crate::proptest_util::config;
 
-    /// Versiones parecidas a las reales (ceros a la izquierda, pre-releases, `+build`).
+    /// Versions similar to the real ones (leading zeros, pre-releases, `+build`).
     fn version() -> impl Strategy<Value = String> {
         "[vV]?0?[0-9]{1,2}(\\.0?[0-9]{1,2}){0,3}(-[a-z0-9]{1,3}([.-][a-z0-9]{1,3}){0,2})?(\\+[a-z0-9.]{1,4})?"
     }
 
-    /// Una versión solo numérica, con o sin ceros a la izquierda al escribirla.
+    /// A purely numeric version, with or without leading zeros when written.
     #[derive(Debug, Clone)]
     struct Numeric(Vec<u64>, Vec<bool>);
 
@@ -295,7 +294,7 @@ mod props {
     }
 
     fn numeric() -> impl Strategy<Value = Numeric> {
-        // Componentes pequeños (a menudo 0): ahí `0.0.x` y `0.x` se distinguen de npm.
+        // Small components (often 0): there `0.0.x` and `0.x` are told apart from npm.
         let component = prop_oneof![3 => 0u64..3, 1 => 0u64..30];
         prop::collection::vec((component, any::<bool>()), 1..5).prop_map(|c| {
             Numeric(
@@ -305,7 +304,7 @@ mod props {
         })
     }
 
-    /// Componente `i` con ceros a la derecha implícitos (`1.2` es `1.2.0`).
+    /// Component `i` with implicit trailing zeros (`1.2` is `1.2.0`).
     fn padded(c: &[u64], i: usize) -> u64 {
         c.get(i).copied().unwrap_or(0)
     }
@@ -317,8 +316,8 @@ mod props {
             .unwrap_or(Ordering::Equal)
     }
 
-    /// Una versión cercana a `t` (siete de cada ocho veces): igual, con un componente
-    /// una unidad arriba o abajo, con ceros de relleno o con el mismo prefijo y otra cola.
+    /// A version close to `t` (seven times out of eight): equal, with one component one
+    /// unit up or down, with padding zeros or with the same prefix and another tail.
     fn near(t: &Numeric, other: &Numeric, mode: u8, at: usize) -> Numeric {
         let mut v = t.clone();
         let i = at % v.0.len();
@@ -360,7 +359,7 @@ mod props {
             let _ = fabric_matches(&pred, &v);
         }
 
-        /// `cmp` es un orden total y coherente con `==`.
+        /// `cmp` is a total order and consistent with `==`.
         #[test]
         fn orden_total(a in version(), b in version(), c in version()) {
             let (a, b, c) = (
@@ -375,8 +374,8 @@ mod props {
             }
         }
 
-        /// #32: `^` es «mismo mayor» y `~` «mismo mayor y menor» también en 0.x
-        /// (Fabric Loader, no npm); ambos incluyen `>=` el objetivo.
+        /// #32: `^` is "same major" and `~` "same major and minor" also in 0.x (Fabric Loader,
+        /// not npm); both include `>=` the target.
         #[test]
         fn caret_y_tilde_de_fabric(
             t in numeric(),
@@ -386,7 +385,7 @@ mod props {
             t_zero in any::<bool>(),
             minor_zero in any::<bool>(),
         ) {
-            // Mucho 0.x y 0.0.x: es donde npm y Fabric discrepan.
+            // Plenty of 0.x and 0.0.x: that is where npm and Fabric disagree.
             let mut t = t;
             if t_zero {
                 t.0[0] = 0;
@@ -394,8 +393,8 @@ mod props {
             if minor_zero && t.0.len() > 1 {
                 t.0[1] = 0;
             }
-            // `v` nace de `t` (igual, un componente arriba o abajo, mismo prefijo con otra
-            // cola): si fuera independiente casi nunca compartiría mayor y menor con `t`.
+            // `v` is born from `t` (equal, one component up or down, same prefix with another
+            // tail): if it were independent it would almost never share major and minor with `t`.
             let v = near(&t, &other, mode, at);
             let (ts, vs) = (t.render(), v.render());
             let (ge, major, minor) = (
@@ -405,7 +404,7 @@ mod props {
             );
             prop_assert_eq!(fabric_matches(&format!("^{ts}"), &vs), Some(ge && major), "^{} con {}", ts, vs);
             prop_assert_eq!(fabric_matches(&format!("~{ts}"), &vs), Some(ge && major && minor), "~{} con {}", ts, vs);
-            // El propio objetivo casa con ambos.
+            // The target itself matches both.
             prop_assert_eq!(fabric_matches(&format!("^{ts}"), &ts), Some(true));
             prop_assert_eq!(fabric_matches(&format!("~{ts}"), &ts), Some(true));
         }
@@ -426,7 +425,7 @@ mod props {
             );
         }
 
-        /// Dos escrituras de la misma versión (`1.2` y `1.2.0`, `01` y `1`) son iguales.
+        /// Two spellings of the same version (`1.2` and `1.2.0`, `01` and `1`) are equal.
         #[test]
         fn escrituras_equivalentes(core in prop::collection::vec(0u64..50, 1..4), zeros in 1usize..3) {
             let a = core.iter().map(u64::to_string).collect::<Vec<_>>().join(".");

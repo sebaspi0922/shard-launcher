@@ -1,10 +1,10 @@
-//! Importador del directorio `.minecraft` del launcher oficial.
+//! Importer for the `.minecraft` directory of the official launcher.
 //!
-//! Solo lectura sobre el origen. De `launcher_profiles.json` se deserializa
-//! únicamente `profiles.*.{name,lastVersionId,gameDir,type,lastUsed}`; el resto
-//! del archivo (incluida `authenticationDatabase`) se descarta sin guardarse.
-//! Nunca se abren `launcher_accounts*.json`, `launcher_msa_credentials*.bin`
-//! ni nada fuera de la lista de secciones copiables.
+//! Read-only on the origin. From `launcher_profiles.json` only
+//! `profiles.*.{name,lastVersionId,gameDir,type,lastUsed}` is deserialized; the rest of the
+//! file (including `authenticationDatabase`) is discarded without being stored.
+//! `launcher_accounts*.json`, `launcher_msa_credentials*.bin` and anything outside the list
+//! of copyable sections are never opened.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -26,14 +26,14 @@ use crate::notice::{self, Warnings};
 use crate::paths::single_segment;
 use crate::{Error, Result};
 
-/// Valor de `imported_from.kind` de las instancias que vienen de `.minecraft`.
+/// Value of `imported_from.kind` for instances that come from `.minecraft`.
 pub const IMPORT_KIND: &str = "dot-minecraft";
 
 // ---------------------------------------------------------------------------
 // Secciones
 // ---------------------------------------------------------------------------
 
-/// Parte de `.minecraft` que se puede copiar a la instancia.
+/// Part of `.minecraft` that can be copied to the instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Section {
     #[serde(rename = "saves")]
@@ -66,7 +66,7 @@ impl Section {
         Section::Servers,
     ];
 
-    /// Nombre estable (el de la CLI y el JSON).
+    /// Stable name (the one of the CLI and the JSON).
     pub fn as_str(self) -> &'static str {
         match self {
             Section::Saves => "saves",
@@ -106,7 +106,7 @@ pub struct SectionInfo {
 }
 
 // ---------------------------------------------------------------------------
-// Inspección
+// Inspection
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -125,9 +125,9 @@ pub struct LauncherProfile {
 pub struct InstalledVersion {
     pub id: String,
     pub inherits_from: Option<String>,
-    /// Versión y loader deducidos del id y de `inheritsFrom`.
+    /// Version and loader deduced from the id and from `inheritsFrom`.
     pub game: GameVersion,
-    /// Fecha de modificación del JSON de la versión (segundos Unix).
+    /// Modification date of the version JSON (Unix seconds).
     pub modified_at: Option<i64>,
 }
 
@@ -141,7 +141,7 @@ pub struct DotMinecraftInfo {
     pub warnings: Warnings,
 }
 
-/// Directorio `.minecraft` por defecto del sistema.
+/// Default `.minecraft` directory of the system.
 pub fn default_source_root() -> PathBuf {
     let dirs = directories::BaseDirs::new();
     #[cfg(target_os = "windows")]
@@ -161,14 +161,14 @@ pub fn default_source_root() -> PathBuf {
     }
 }
 
-/// Examina un `.minecraft`: perfiles, versiones instaladas y secciones
-/// copiables con su tamaño.
+/// Examines a `.minecraft`: profiles, installed versions and copyable sections with their
+/// size.
 pub async fn inspect_dot_minecraft(path: &Path) -> Result<DotMinecraftInfo> {
     let path = path.to_path_buf();
     blocking(move || inspect(&path).map(|(info, _)| info)).await
 }
 
-/// `launcher_profiles.json`: solo el mapa `profiles`.
+/// `launcher_profiles.json`: only the `profiles` map.
 #[derive(Debug, Default, Deserialize)]
 struct ProfilesFile {
     #[serde(default)]
@@ -186,14 +186,14 @@ struct RawProfile {
     last_used: Option<String>,
 }
 
-/// `versions/<id>/<id>.json`: solo `inheritsFrom`.
+/// `versions/<id>/<id>.json`: only `inheritsFrom`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct RawVersion {
     inherits_from: Option<String>,
 }
 
-/// Lo que la inspección deja listo para copiar.
+/// What the inspection leaves ready to copy.
 struct Scanned {
     sections: Vec<(Section, Tree)>,
 }
@@ -305,7 +305,7 @@ fn read_versions(root: &Path, warnings: &mut Warnings) -> Vec<InstalledVersion> 
         }
         let json = dir.join(&id).join(format!("{id}.json"));
         let Ok(meta) = fs::metadata(&json) else {
-            continue; // carpeta sin JSON: no es una versión instalada
+            continue; // folder without JSON: not an installed version
         };
         let inherits_from = match read_capped(&json, MAX_META_BYTES)
             .map_err(|e| e.to_string())
@@ -329,12 +329,12 @@ fn read_versions(root: &Path, warnings: &mut Warnings) -> Vec<InstalledVersion> 
     out
 }
 
-/// Versión y loader a partir del id de una versión instalada.
+/// Version and loader from the id of an installed version.
 ///
-/// Reconoce `fabric-loader-<v>-<mc>`, `quilt-loader-<v>-<mc>`,
-/// `<mc>-forge-<v>` (y el antiguo `<mc>-forge<mc>-<v>`) y `neoforge-<v>`.
-/// Un id con `inheritsFrom` que no encaja es `Custom`: se conserva el id en
-/// `loader_version` para poder copiar esa versión tal cual.
+/// Recognizes `fabric-loader-<v>-<mc>`, `quilt-loader-<v>-<mc>`, `<mc>-forge-<v>` (and the
+/// old `<mc>-forge<mc>-<v>`) and `neoforge-<v>`. An id with `inheritsFrom` that does not
+/// fit is `Custom`: the id is kept in `loader_version` so that version can be copied as
+/// it is.
 pub fn infer_game(id: &str, inherits_from: Option<&str>) -> GameVersion {
     let custom = |mc: &str| GameVersion {
         mc: mc.to_owned(),
@@ -397,20 +397,20 @@ pub fn infer_game(id: &str, inherits_from: Option<&str>) -> GameVersion {
     }
 }
 
-/// Minecraft de una versión de NeoForge, al revés que `neoforge_prefix`:
-/// `21.1.77` -> `1.21.1`; `20.2.3` -> `1.20.2`; `21.0.5` -> `1.21`; y por año
-/// (`<mc>.<compilación>`) `26.2.0.5` -> `26.2`; `26.2.1.5` -> `26.2.1`. Otras
-/// numeraciones (sin `inheritsFrom`) quedan sin mc.
+/// Minecraft of a NeoForge version, the reverse of `neoforge_prefix`: `21.1.77` ->
+/// `1.21.1`; `20.2.3` -> `1.20.2`; `21.0.5` -> `1.21`; and by year (`<mc>.<build>`)
+/// `26.2.0.5` -> `26.2`; `26.2.1.5` -> `26.2.1`. Other numberings (without `inheritsFrom`)
+/// are left without mc.
 fn neoforge_mc(version: &str) -> Option<String> {
     let mut parts = version.split('.');
     let major: u32 = parts.next()?.parse().ok()?;
     let minor: u32 = parts.next()?.parse().ok()?;
     match major {
-        // NeoForge no ha publicado compilaciones `20.1.x`: 1.20.1 usa la numeración de Forge (`47.x`).
+        // NeoForge has not published `20.1.x` builds: 1.20.1 uses Forge numbering (`47.x`).
         20 if minor == 1 => None,
         19..=21 if minor == 0 => Some(format!("1.{major}")),
         19..=21 => Some(format!("1.{major}.{minor}")),
-        // Hasta el 46: el 47 es el NeoForge de 1.20.1, que sigue la numeración de Forge.
+        // Up to 46: 47 is the NeoForge of 1.20.1, which follows Forge numbering.
         26..=46 => {
             let patch: u32 = parts.next()?.parse().ok()?;
             parts.next()?;
@@ -425,24 +425,23 @@ fn neoforge_mc(version: &str) -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------
-// Importación
+// Import
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub struct DotMinecraftImport {
     /// Carpeta `.minecraft`.
     pub source: PathBuf,
-    /// Nombre de la instancia; `None` = `Minecraft <versión>`.
+    /// Name of the instance; `None` = `Minecraft <versión>`.
     pub name: Option<String>,
-    /// Id de una versión instalada, id o nombre de un perfil, o una versión de
-    /// Minecraft. `None` = la del perfil usado más recientemente (o la
-    /// versión instalada más nueva).
+    /// Id of an installed version, id or name of a profile, or a Minecraft version. `None` =
+    /// the one of the most recently used profile (or the newest installed version).
     pub mc_version: Option<String>,
-    /// Fuerza el loader. Si difiere del deducido, se descarta su versión.
+    /// Forces the loader. If it differs from the deduced one, its version is discarded.
     pub loader: Option<LoaderKind>,
-    /// Qué copiar; vacío = todo lo que haya.
+    /// What to copy; empty = everything that exists.
     pub sections: Vec<Section>,
-    /// Solo calcula el plan.
+    /// Only computes the plan.
     pub dry_run: bool,
 }
 
@@ -463,14 +462,14 @@ impl DotMinecraftImport {
 pub struct DotMinecraftPlan {
     pub source: PathBuf,
     pub name: String,
-    /// Id que tendrá la instancia.
+    /// Id the instance will have.
     pub new_id: String,
     pub game: GameVersion,
-    /// Las secciones pedidas (con `present: false` las que no existen).
+    /// The requested sections (with `present: false` those that do not exist).
     pub sections: Vec<SectionInfo>,
     pub files: u64,
     pub bytes: u64,
-    /// Se copia también `versions/<id>` (loader `Custom`).
+    /// `versions/<id>` is also copied (`Custom` loader).
     pub copies_version_dir: bool,
     #[serde(flatten)]
     pub warnings: Warnings,
@@ -479,21 +478,21 @@ pub struct DotMinecraftPlan {
 #[derive(Debug, Clone, Serialize)]
 pub struct DotMinecraftReport {
     pub plan: DotMinecraftPlan,
-    /// Id de la instancia creada; `None` en simulación.
+    /// Id of the created instance; `None` in a dry run.
     pub imported: Option<String>,
     pub copied_files: u64,
 }
 
 struct Work {
-    /// Slug del nombre, del que salió `plan.new_id` (`base` o `base-N`).
+    /// Slug of the name, from which `plan.new_id` came (`base` or `base-N`).
     base: String,
     tree: Tree,
     version_dir: Option<(PathBuf, Tree)>,
 }
 
 impl Core {
-    /// Importa un `.minecraft` como instancia nueva (copia, no enlaza). Con
-    /// `dry_run` solo devuelve el plan.
+    /// Imports a `.minecraft` as a new instance (copies, does not link). With `dry_run` it only
+    /// returns the plan.
     pub async fn import_dot_minecraft(
         &self,
         opts: &DotMinecraftImport,
@@ -512,9 +511,9 @@ impl Core {
         self.run_planned_dot_minecraft(report, work).await
     }
 
-    /// Copia lo que dice el plan a una carpeta oculta y la coloca como instancia. Si otro ocupó
-    /// el id previsto mientras tanto, usa el siguiente libre (queda en el informe). Si se corta o
-    /// falla a medias no queda ninguna carpeta que ocupe el id.
+    /// Copies what the plan says into a hidden folder and places it as an instance. If another
+    /// took the planned id in the meantime, it uses the next free one (it goes in the report).
+    /// If it is cut or fails halfway, no folder that takes up the id remains.
     async fn run_planned_dot_minecraft(
         &self,
         mut report: DotMinecraftReport,
@@ -528,7 +527,7 @@ impl Core {
                     .run_dot_minecraft(&report.plan, work, &staged, &progress)
                     .await;
                 if r.is_err() {
-                    // La carpeta oculta es solo de esta importación.
+                    // The hidden folder belongs only to this import.
                     let _ = tokio::fs::remove_dir_all(&staged).await;
                 }
                 r
@@ -602,7 +601,7 @@ fn plan(
 
     let game = resolve_game(&info, opts)?;
 
-    // Secciones elegidas, sin repetir y en el orden canónico.
+    // Chosen sections, without repeats and in canonical order.
     let wanted: HashSet<Section> = if opts.sections.is_empty() {
         Section::ALL.into_iter().collect()
     } else {
@@ -637,8 +636,8 @@ fn plan(
         }
     }
 
-    // Una versión Custom (OptiFine, perfiles a mano…) solo existe aquí: se
-    // copia su carpeta a `versions/` de la app si aún no está.
+    // A Custom version (OptiFine, hand-made profiles…) exists only here: its folder is
+    // copied to the app's `versions/` if it is not there yet.
     let mut version_dir = None;
     if game.loader == LoaderKind::Custom
         && let Some(id) = game.loader_version.as_deref()
@@ -683,8 +682,8 @@ fn plan(
     ))
 }
 
-/// Versión de la instancia: la pedida o, por defecto, la del perfil usado
-/// más recientemente (o la versión instalada más nueva).
+/// Version of the instance: the requested one or, by default, the one of the most
+/// recently used profile (or the newest installed version).
 fn resolve_game(info: &DotMinecraftInfo, opts: &DotMinecraftImport) -> Result<GameVersion> {
     let installed = |id: &str| info.versions.iter().find(|v| v.id == id);
     let from_profile = |p: &LauncherProfile| {
@@ -738,15 +737,15 @@ fn resolve_game(info: &DotMinecraftInfo, opts: &DotMinecraftImport) -> Result<Ga
     {
         game.loader = loader;
         game.loader_version = None;
-        // Horizon necesita una build (`shard horizon create`): sin ella no existe.
+        // Horizon needs a build (`shard horizon create`): without one it does not exist.
         crate::loader::check_game(&game)?;
     }
     Ok(game)
 }
 
-/// `fuzz_json_red`: un `launcher_profiles.json` y un JSON de versión de
-/// `.minecraft`. De un id de versión sale siempre un juego con Minecraft, y si
-/// la versión trae `inheritsFrom` esa es la Minecraft.
+/// `fuzz_json_red`: a `launcher_profiles.json` and a `.minecraft` version JSON. A version
+/// id always yields a game with Minecraft, and if the version has `inheritsFrom` that is
+/// the Minecraft.
 #[cfg(any(test, fuzzing))]
 pub(crate) fn para_fuzz(bytes: &[u8]) {
     use crate::json_red::leer;
@@ -768,7 +767,7 @@ pub(crate) fn para_fuzz(bytes: &[u8]) {
             assert_eq!(g.mc, mc);
         }
     }
-    // Y el id suelto, que es lo que más se parece a los nombres de carpeta.
+    // And the bare id, which is what most resembles folder names.
     let id = String::from_utf8_lossy(bytes);
     let g = infer_game(&id, None);
     let _ = crate::loader::check_game(&g);
@@ -777,9 +776,9 @@ pub(crate) fn para_fuzz(bytes: &[u8]) {
 
 #[cfg(test)]
 mod no_pisa {
-    //! La importación solo escribe (y solo borra) en la carpeta que reservó ella:
-    //! si entre el plan y la copia el usuario crea una instancia con el id
-    //! previsto, la suya no se toca, ni al terminar ni al fallar.
+    //! The import only writes (and only deletes) in the folder it reserved itself: if between
+    //! the plan and the copy the user creates an instance with the planned id, theirs is not
+    //! touched, neither on success nor on failure.
 
     use std::sync::Arc;
 
@@ -820,7 +819,7 @@ mod no_pisa {
             fs::remove_file(src.join("mods/a.jar")).unwrap();
         }
 
-        // El usuario crea «Mi mundo» mientras tanto.
+        // The user creates "Mi mundo" in the meantime.
         let suya = core
             .create_instance(NewInstance {
                 name: "Mi mundo".into(),
@@ -882,8 +881,8 @@ mod no_pisa {
         caso(true).await;
     }
 
-    /// Un nombre que acaba en número sigue desde su propio id: `survival-2024` ocupado da
-    /// `survival-2024-2` (como al crear), no `survival-2025`.
+    /// A name that ends in a number continues from its own id: `survival-2024` taken gives
+    /// `survival-2024-2` (as on create), not `survival-2025`.
     #[tokio::test]
     async fn nombre_acabado_en_numero_sigue_desde_su_id() {
         let tmp = tempfile::tempdir().unwrap();
@@ -948,10 +947,11 @@ mod tests {
             loader: Some(loader),
             ..DotMinecraftImport::new(".")
         };
-        // Horizon sin build no existe: se rechaza en vez de guardar una instancia que no lanza.
+        // Horizon without a build does not exist: it is rejected instead of saving an instance
+        // that does not launch.
         let err = resolve_game(&info, &con(LoaderKind::Horizon)).unwrap_err();
         assert_eq!(err.kind(), "invalid_input");
-        // Los demás loaders quedan con su versión por elegir.
+        // The other loaders are left with their version to be chosen.
         for loader in [LoaderKind::Fabric, LoaderKind::NeoForge, LoaderKind::Forge] {
             let g = resolve_game(&info, &con(loader)).unwrap();
             assert!(crate::loader::check_game(&g).is_ok());
@@ -965,11 +965,11 @@ mod tests {
             ("neoforge-21.1.77", Some("1.21.1")),
             ("neoforge-21.0.5", Some("1.21")),
             ("neoforge-20.2.3", Some("1.20.2")),
-            // Esquema por año: `<mc>.<compilación>`, con parche 0 implícito.
+            // Year scheme: `<mc>.<build>`, with an implicit patch 0.
             ("neoforge-26.2.0.5", Some("26.2")),
             ("neoforge-26.2.1.5", Some("26.2.1")),
             ("neoforge-26.1.0.0-beta", Some("26.1")),
-            // Sin mc deducible (numeración de Forge o a medias): Custom.
+            // No deducible mc (Forge numbering or partial): Custom.
             ("neoforge-47.1.106", None),
             ("neoforge-26.2", None),
             ("neoforge-26.2.0", None),
@@ -1008,12 +1008,13 @@ mod props {
             let _ = neoforge_mc(&id);
         }
 
-        /// Lo que se infiere de ids con la forma de los reales cumple la invariante de las
-        /// instancias (`loader::check_game`): las importaciones guardan sin pasar por ella.
+        /// What is inferred from ids shaped like the real ones meets the invariant of instances
+        /// (`loader::check_game`): imports save without going through it.
         #[test]
         fn lo_inferido_es_coherente(
             mc in "1\\.(1[6-9]|2[0-1])(\\.[0-9]{1,2})?",
-            // `20.1.x` aparte: es el límite entre NeoForge y la numeración de Forge de 1.20.1.
+            // `20.1.x` apart: it is the boundary between NeoForge and the Forge numbering of
+            // 1.20.1.
             loader in prop_oneof![
                 "[1-9][0-9]?\\.(0|[1-9][0-9]?)\\.[0-9]{1,3}",
                 "20\\.[01]\\.[0-9]{1,3}",
@@ -1024,7 +1025,7 @@ mod props {
                 format!("fabric-loader-{loader}-{mc}"),
                 format!("quilt-loader-{loader}-{mc}"),
                 format!("{mc}-forge-{loader}"),
-                // Sin `inheritsFrom` la mc sale del número de NeoForge.
+                // Without `inheritsFrom` the mc comes from the NeoForge number.
                 format!("neoforge-{loader}"),
                 vanilla,
             ];
@@ -1034,14 +1035,14 @@ mod props {
             }
         }
 
-        /// `neoforge_mc` deshace `neoforge_prefix`: de la versión de Minecraft que
-        /// el instalador usa para elegir el loader se vuelve a la misma al importar
-        /// un perfil `neoforge-<versión>` sin `inheritsFrom`, sea cual sea el esquema.
+        /// `neoforge_mc` undoes `neoforge_prefix`: from the Minecraft version that the installer
+        /// uses to choose the loader we get back to the same one when importing a
+        /// `neoforge-<versión>` profile without `inheritsFrom`, whatever the scheme.
         #[test]
         fn neoforge_ida_y_vuelta(
             mc in prop_oneof![
                 "1\\.(19|20|21)",
-                // Sin 1.20.1: NeoForge no publicó `20.1.x` (usa la numeración de Forge).
+                // Without 1.20.1: NeoForge did not publish `20.1.x` (it uses Forge numbering).
                 "1\\.(19|21)\\.[1-9]",
                 "1\\.20\\.[2-9]",
                 "2[6-9]\\.[1-4]",
@@ -1052,13 +1053,13 @@ mod props {
             let prefix = crate::loader::forge::neoforge_prefix(&mc).expect("tiene prefijo");
             let version = format!("{prefix}{build}");
             prop_assert_eq!(neoforge_mc(&version), Some(mc.clone()), "{}", version);
-            // Y el perfil se reconoce como NeoForge de esa mc, no como Custom.
+            // And the profile is recognized as NeoForge of that mc, not as Custom.
             let g = infer_game(&format!("neoforge-{version}"), None);
             prop_assert_eq!(g.loader, LoaderKind::NeoForge);
             prop_assert_eq!(g.mc, mc);
         }
 
-        /// `fabric-loader-<loader>-<mc>` se entiende siempre igual.
+        /// `fabric-loader-<loader>-<mc>` is always understood the same way.
         #[test]
         fn ids_de_fabric(loader in "[0-9][0-9a-z.+]{0,8}", mc in "[0-9a-z.-]{1,10}") {
             let g = infer_game(&format!("fabric-loader-{loader}-{mc}"), None);

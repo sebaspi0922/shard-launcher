@@ -1,5 +1,5 @@
-// Una sola parada de Tab por grupo. Cada grupo comparte el índice de
-// destino entre sus elementos, incluso cuando están en filas distintas.
+// A single Tab stop per group. Each group shares the target index
+// among its elements, even when they are in different rows.
 import { FocusRing } from "focus.slint";
 
 export component GroupItem inherits Rectangle {
@@ -8,11 +8,11 @@ export component GroupItem inherits Rectangle {
     in property <bool> vertical;
     in property <bool> selected;
     in property <bool> available: true;
-    // Una opción que no se elige, sino que hace algo (p. ej. abrir un selector
-    // de archivos): es parada de Tab aunque no esté elegida.
+    // An option that is not chosen but does something (e.g. open a file
+    // picker): it is a Tab stop even if not selected.
     in property <bool> button: false;
     in property <length> inset: 0px;
-    // Espacio vacío a la izquierda que el anillo no rodea.
+    // Empty space on the left that the ring does not surround.
     in property <length> lead: 0px;
     in-out property <int> target: -1;
     callback clicked;

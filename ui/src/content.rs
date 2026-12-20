@@ -1,19 +1,18 @@
-//! Contenido (content/*.dart): buscador de Modrinth (y de CurseForge si hay
-//! clave guardada) con filtros y scroll infinito, ficha del proyecto con sus
-//! versiones, instalación en una instancia (con destino fijo al entrar desde
-//! una instancia), modpacks con progreso y la clave de API de CurseForge.
+//! Content (content/*.dart): Modrinth search (and CurseForge if there is a saved key) with
+//! filters and infinite scroll, project page with its versions, installation into an
+//! instance (with a fixed target when entering from an instance), modpacks with progress
+//! and the CurseForge API key.
 //!
-//! Se explora una edición a la vez ([`Filters::edition`]): Java como siempre,
-//! Bedrock en CurseForge (add-ons, texturas y mundos) y Horizon en su registro.
-//! El destino manda; sin él, los chips de edición eligen y se recuerda.
+//! One edition is browsed at a time ([`Filters::edition`]): Java as always, Bedrock on
+//! CurseForge (add-ons, textures and worlds) and Horizon in its registry. The target
+//! decides; without one, the edition chips choose and it is remembered.
 //!
-//! La lógica pura (filtros, búsqueda por generaciones, formatos) va arriba y
-//! tiene tests; `Content` corre en el hilo de la UI, copia el estado a
-//! `ContentState`/`CurseforgeKey` y atiende sus callbacks. El trabajo con el
-//! núcleo lo hace un [`ContentActions`] (`content_backend::CoreContent` en la
-//! app, un registro en los tests) que entrega los resultados con [`post`].
-//! La clave de CurseForge la lleva `curseforge::Keys`; aquí solo se mira si
-//! hay una.
+//! The pure logic (filters, search by generations, formats) goes at the top and has
+//! tests; `Content` runs on the UI thread, copies the state to `ContentState`/`CurseforgeKey`
+//! and handles its callbacks. The work with the core is done by a [`ContentActions`]
+//! (`content_backend::CoreContent` in the app, a recorder in the tests) which delivers the
+//! results with [`post`]. The CurseForge key is held by `curseforge::Keys`; here we only
+//! check whether there is one.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -33,34 +32,34 @@ use crate::{
     ProjectItem, Route, SelectOption, SheetVersion, art, i18n,
 };
 
-// --- Lógica pura ---------------------------------------------------------
+// --- Pure logic ---------------------------------------------------------
 
-/// Tipos de contenido que se pueden buscar en Java (valor del núcleo).
+/// Content types that can be searched in Java (core value).
 pub const KINDS: [&str; 5] = ["mod", "resourcepack", "shader", "datapack", "modpack"];
-/// Tipos de Bedrock: las clases de CurseForge que ofrece el núcleo (`BedrockClass`).
+/// Bedrock types: the CurseForge classes that the core offers (`BedrockClass`).
 pub const BEDROCK_KINDS: [&str; 3] = ["addon", "texture", "world"];
-/// Tipos del registro de Horizon, en el orden de sus píldoras.
+/// Types in the Horizon registry, in the order of their pills.
 pub const HORIZON_KINDS: [&str; 4] = ["mod", "shader", "resourcepack", "datapack"];
-/// Causa de un [`Failure`] que pone la UI cuando el autor de un proyecto de CurseForge no deja
-/// bajarlo desde otras apps: la ficha ofrece abrir su página.
+/// Cause of a [`Failure`] set by the UI when the author of a CurseForge project does not
+/// allow downloading it from other apps: the page offers to open its page.
 pub const DOWNLOAD_BLOCKED: &str = "download_blocked";
-/// Órdenes de búsqueda.
+/// Search orders.
 pub const SORTS: [&str; 5] = ["relevance", "downloads", "follows", "newest", "updated"];
-/// Loaders por los que se puede filtrar.
+/// Loaders that can be filtered by.
 pub const FILTER_LOADERS: [&str; 4] = ["fabric", "quilt", "forge", "neoforge"];
-/// Resultados por página.
+/// Results per page.
 pub const PAGE: u32 = 20;
-/// Espera tras teclear antes de buscar.
+/// Wait after typing before searching.
 pub const DEBOUNCE: Duration = Duration::from_millis(350);
-/// Se pide la página siguiente cuando quedan menos de estos px por debajo.
+/// The next page is requested when fewer than this many px remain below.
 pub const LOAD_MORE_PX: f32 = 600.0;
 
-/// ¿El loader filtra este tipo? (solo mods y modpacks).
+/// Does the loader filter this type? (only mods and modpacks).
 pub fn kind_uses_loader(kind: &str) -> bool {
     kind == "mod" || kind == "modpack"
 }
 
-/// Tipos que se exploran en una edición; el primero es el de entrada.
+/// Types browsed in an edition; the first is the entry one.
 pub fn edition_kinds(edition: Edition) -> &'static [&'static str] {
     match edition {
         Edition::Java => &KINDS,
@@ -69,13 +68,13 @@ pub fn edition_kinds(edition: Edition) -> &'static [&'static str] {
     }
 }
 
-/// Edición de una instancia de la lista.
+/// Edition of an instance in the list.
 pub fn record_edition(r: &Record) -> Edition {
     Edition::parse(&r.edition).unwrap_or(Edition::Java)
 }
 
-/// Línea de versión de una instancia: «1.21.4 · Fabric» en Java; en Bedrock y Horizon, la de
-/// la Biblioteca (el motor, la build).
+/// Version line of an instance: «1.21.4 · Fabric» in Java; in Bedrock and Horizon, the
+/// Library's (the engine, the build).
 pub fn record_line(lang: &str, r: &Record) -> String {
     match record_edition(r) {
         Edition::Java => version_line(lang, &r.mc, &r.loader),
@@ -85,7 +84,7 @@ pub fn record_line(lang: &str, r: &Record) -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Filters {
-    /// Qué edición se explora: decide la fuente, los tipos y los filtros que aplican.
+    /// Which edition is browsed: it decides the source, the types and the filters that apply.
     pub edition: Edition,
     pub source: String,
     pub kind: String,
@@ -93,7 +92,7 @@ pub struct Filters {
     pub mc: Option<String>,
     pub loader: Option<String>,
     pub sort: String,
-    /// Horizon: la instancia de destino, para ofrecer lo que carga su build.
+    /// Horizon: the target instance, to offer what its build loads.
     pub instance: Option<String>,
 }
 
@@ -113,16 +112,17 @@ impl Default for Filters {
 }
 
 impl Filters {
-    /// Loader que se manda al núcleo (solo si el tipo lo usa).
+    /// Loader sent to the core (only if the type uses it).
     pub fn query_loader(&self) -> Option<&str> {
         self.loader
             .as_deref()
             .filter(|_| kind_uses_loader(&self.kind))
     }
 
-    /// Fuera lo que no aplica a su edición. Java busca en Modrinth o CurseForge; Bedrock, en
-    /// CurseForge sin versión ni loader; Horizon, en su registro, sin loader ni versión (es la
-    /// del juego de Horizon). Un tipo de otra edición pasa al primero de la suya.
+    /// Out with what does not apply to its edition. Java searches Modrinth or CurseForge;
+    /// Bedrock, CurseForge with no version or loader; Horizon, its registry, with no loader or
+    /// version (it is the Horizon game's). A type from another edition goes to the first of
+    /// its own.
     pub fn normalized(mut self) -> Self {
         let kinds = edition_kinds(self.edition);
         if !kinds.contains(&self.kind.as_str()) {
@@ -145,7 +145,7 @@ impl Filters {
         self
     }
 
-    /// Los mismos texto y orden en otra edición (al elegir su chip).
+    /// The same text and order in another edition (when its chip is chosen).
     pub fn in_edition(&self, edition: Edition) -> Self {
         Filters {
             edition,
@@ -157,13 +157,13 @@ impl Filters {
     }
 }
 
-/// Un proyecto de la búsqueda o de la ficha (`ProjectView`).
+/// A project from the search or the project page (`ProjectView`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Project {
     pub source: String,
     pub id: String,
     pub slug: String,
-    /// `None` = un tipo que no se gestiona (se trata como mod).
+    /// `None` = a type that is not managed (treated as a mod).
     pub kind: Option<String>,
     pub title: String,
     pub description: String,
@@ -172,8 +172,8 @@ pub struct Project {
     pub downloads: u64,
     pub follows: u64,
     pub categories: Vec<String>,
-    /// Página del proyecto (Bedrock: la de CurseForge, para bajarlo a mano si el autor no deja
-    /// hacerlo desde otras apps).
+    /// Project page (Bedrock: the CurseForge one, to download it by hand if the author does
+    /// not allow doing it from other apps).
     pub page_url: Option<String>,
 }
 
@@ -202,14 +202,14 @@ impl From<lcore::content::ProjectHit> for Project {
     }
 }
 
-/// Una página de resultados.
+/// A page of results.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Page {
     pub items: Vec<Project>,
     pub total: u32,
 }
 
-/// Versión de un proyecto (`ContentVersionView`).
+/// Version of a project (`ContentVersionView`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Version {
     pub id: String,
@@ -220,14 +220,15 @@ pub struct Version {
     pub release: String,
     pub date_published: String,
     pub file_url: Option<String>,
-    /// SHA-1 del archivo, si la API lo da.
+    /// SHA-1 of the file, if the API provides it.
     pub file_sha1: Option<String>,
     pub file_size: u64,
 }
 
 impl Version {
-    /// El autor no deja bajar el archivo desde otras apps (CurseForge da su URL vacía). Una
-    /// versión sin ningún archivo no es «bloqueada»: no hay nada que el autor haya negado.
+    /// The author does not allow downloading the file from other apps (CurseForge gives its URL
+    /// empty). A version with no file at all is not «bloqueada» ("blocked"): there is nothing
+    /// the author denied.
     pub fn blocked(&self) -> bool {
         self.file_url.as_deref() == Some("")
     }
@@ -255,7 +256,7 @@ impl From<lcore::content::ContentVersion> for Version {
     }
 }
 
-/// Lo instalado en una instancia que importa aquí (proyecto y versión).
+/// What is installed in an instance that is imported here (project and version).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Installed {
     pub project_id: Option<String>,
@@ -263,16 +264,16 @@ pub struct Installed {
     pub file: String,
 }
 
-/// Resultado de una instalación (`InstallOutcomeView` resumido).
+/// Result of an installation (`InstallOutcomeView` summarized).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Outcome {
-    /// Dependencias instaladas que no estaban.
+    /// Installed dependencies that were not there.
     pub new_dependencies: usize,
     pub skipped: usize,
 }
 
-/// Búsqueda con filtros y páginas (`ContentSearchController`). Cada búsqueda
-/// nueva sube la generación: las respuestas de las anteriores se descartan.
+/// Search with filters and pages (`ContentSearchController`). Each new search raises the
+/// generation: the responses of earlier ones are discarded.
 #[derive(Debug, Clone, Default)]
 pub struct Search {
     pub filters: Filters,
@@ -280,7 +281,7 @@ pub struct Search {
     pub total: u32,
     pub loading: bool,
     pub error: Option<Failure>,
-    /// Ya hubo una respuesta con estos filtros.
+    /// There was already a response with these filters.
     pub started: bool,
     generation: u64,
 }
@@ -294,8 +295,8 @@ impl Search {
         (self.items.len() as u32) < self.total
     }
 
-    /// Filtros nuevos: vacía y devuelve la generación a pedir (`None` si no
-    /// cambió nada y ya había resultados).
+    /// New filters: empties and returns the generation to request (`None` if nothing changed
+    /// and there were already results).
     pub fn set_filters(&mut self, f: Filters) -> Option<u64> {
         if f == self.filters && self.started {
             return None;
@@ -308,12 +309,12 @@ impl Search {
         Some(self.reload())
     }
 
-    /// Primera búsqueda al abrir la página.
+    /// First search when the page opens.
     pub fn ensure_loaded(&mut self) -> Option<u64> {
         (!self.started && !self.loading).then(|| self.reload())
     }
 
-    /// Vuelve a empezar con los mismos filtros.
+    /// Starts over with the same filters.
     pub fn reload(&mut self) -> u64 {
         self.generation += 1;
         self.loading = true;
@@ -323,7 +324,7 @@ impl Search {
         self.generation
     }
 
-    /// Página siguiente: (generación, desde).
+    /// Next page: (generation, from).
     pub fn load_more(&mut self) -> Option<(u64, u32)> {
         if self.loading || !self.has_more() || self.error.is_some() {
             return None;
@@ -332,9 +333,9 @@ impl Search {
         Some((self.generation, self.items.len() as u32))
     }
 
-    /// «Reintentar» del pie tras fallar una página que no era la primera:
-    /// vuelve a pedir esa misma página, sin vaciar lo que ya se ve. Desplazarse
-    /// no reintenta solo ([`Self::load_more`] se detiene con el error).
+    /// «Reintentar» ("Retry") in the footer after a page that was not the first failed:
+    /// it requests that same page again, without emptying what is already shown. Scrolling does
+    /// not retry on its own ([`Self::load_more`] stops on the error).
     pub fn retry_more(&mut self) -> Option<(u64, u32)> {
         if self.error.is_some() && !self.items.is_empty() {
             self.error = None;
@@ -342,7 +343,7 @@ impl Search {
         self.load_more()
     }
 
-    /// Llegó una página. `false` si era de una búsqueda vieja.
+    /// A page arrived. `false` if it was from an old search.
     pub fn page(&mut self, generation: u64, result: Result<Page, Failure>) -> bool {
         if generation != self.generation {
             return false;
@@ -362,9 +363,9 @@ impl Search {
     }
 }
 
-/// `formatDate` (DateFormat.yMMMd) de una fecha ISO: «7 oct 2026» o
-/// «Oct 7, 2026». Solo mira la fecha (como `DateTime.tryParse`, sin pasar a
-/// hora local). `None` si no se entiende.
+/// `formatDate` (DateFormat.yMMMd) of an ISO date: «7 oct 2026» or «Oct 7, 2026». It only
+/// looks at the date (like `DateTime.tryParse`, without converting to local time). `None`
+/// if it is not understood.
 pub fn format_date(lang: &str, iso: &str) -> Option<String> {
     let d = iso.get(..10)?;
     let mut it = d.split('-');
@@ -393,7 +394,7 @@ pub fn loader_name(lang: &str, id: &str) -> String {
         "neoforge" => "NeoForge".into(),
         "labymod" => "LabyMod".into(),
         other => {
-            // Loaders de shaders y otros que da Modrinth («iris», «optifine»).
+            // Shader loaders and others that Modrinth gives («iris», «optifine»).
             let mut c = other.chars();
             c.next()
                 .map(|f| f.to_uppercase().chain(c).collect())
@@ -402,7 +403,7 @@ pub fn loader_name(lang: &str, id: &str) -> String {
     }
 }
 
-/// Línea de datos de una versión: «1.21.4  ·  Fabric  ·  7 oct 2026  ·  1,1 MB».
+/// Data line of a version: «1.21.4  ·  Fabric  ·  7 oct 2026  ·  1,1 MB».
 pub fn version_meta(lang: &str, v: &Version) -> String {
     let mc = if v.mc_versions.len() > 3 {
         format!(
@@ -435,8 +436,8 @@ pub fn version_meta(lang: &str, v: &Version) -> String {
     parts.join("  ·  ")
 }
 
-/// Mensaje ICU del ARB con argumentos y, si hay, un plural
-/// (`=0`, `=1`, `one`, `other`). Para los pocos textos que arma Rust.
+/// ICU message from the ARB with arguments and, if there is one, a plural (`=0`, `=1`,
+/// `one`, `other`). For the few texts that Rust builds.
 pub fn message(lang: &str, key: &str, args: &[(&str, &str)]) -> String {
     let src = i18n::text(lang, key);
     let mut out = String::new();
@@ -467,7 +468,7 @@ pub fn message(lang: &str, key: &str, args: &[(&str, &str)]) -> String {
     out
 }
 
-/// Texto del caso que toca en `=1{…} other{…}`.
+/// Text of the applicable case in `=1{…} other{…}`.
 fn plural_case(cases: &str, n: i64) -> &str {
     let mut found: HashMap<&str, &str> = HashMap::new();
     let mut rest = cases;
@@ -496,7 +497,7 @@ fn message_inline(text: &str, args: &[(&str, &str)], var: &str, value: &str) -> 
     s
 }
 
-/// Texto del aviso tras instalar (`installAndReport`).
+/// Text of the notice after installing (`installAndReport`).
 pub fn install_toast(lang: &str, project: &str, instance: &str, out: &Outcome) -> (String, bool) {
     if out.skipped > 0 {
         let n = out.skipped.to_string();
@@ -526,9 +527,9 @@ pub fn install_toast(lang: &str, project: &str, instance: &str, out: &Outcome) -
     }
 }
 
-// --- Acciones contra el núcleo -------------------------------------------
+// --- Actions against the core -------------------------------------------
 
-/// Versiones que pide la ficha.
+/// Versions requested by the project page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionsQuery {
     pub edition: Edition,
@@ -536,20 +537,20 @@ pub struct VersionsQuery {
     pub project: String,
     pub mc: Option<String>,
     pub loader: Option<String>,
-    /// Horizon: la instancia, para ofrecer lo que carga su build.
+    /// Horizon: the instance, to offer what its build loads.
     pub instance: Option<String>,
 }
 
-/// Una instalación pedida.
+/// A requested installation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallRequest {
-    /// Bedrock instala desde CurseForge con su propia instalación (`bedrock_install_content`).
+    /// Bedrock installs from CurseForge with its own installation (`bedrock_install_content`).
     pub edition: Edition,
     pub instance_id: String,
     pub source: String,
     pub project: String,
     pub project_title: String,
-    /// `None` = la compatible más nueva.
+    /// `None` = the newest compatible one.
     pub version: Option<String>,
     pub world: Option<String>,
 }
@@ -571,10 +572,10 @@ pub struct Rgba {
     pub pixels: Vec<u8>,
 }
 
-/// Lo que la pantalla pide fuera de la UI. Cada método entrega su resultado
-/// llamando a `Content` con [`post`].
+/// What the screen requests outside the UI. Each method delivers its result by calling
+/// `Content` with [`post`].
 pub trait ContentActions {
-    /// → [`Content::page`] con la misma generación.
+    /// → [`Content::page`] with the same generation.
     fn search(&self, filters: &Filters, offset: u32, generation: u64);
     /// → [`Content::versions_loaded`].
     fn versions(&self, query: &VersionsQuery, seq: u64);
@@ -586,20 +587,20 @@ pub trait ContentActions {
     fn load_worlds(&self, instance_id: &str);
     /// Versiones de Minecraft (releases) → [`Content::releases_loaded`].
     fn load_releases(&self);
-    /// Icono ya escalado a la escala de ventana `scale` → [`Content::icon_scaled`]
-    /// (o, sin escalar, [`Content::icon_loaded`]).
+    /// Icon already scaled to the window scale `scale` → [`Content::icon_scaled`] (or,
+    /// unscaled, [`Content::icon_loaded`]).
     fn load_icon(&self, url: &str, scale: f32);
     /// Elegir un `.mrpack`/`.zip` → [`Content::modpack_picked`].
     fn pick_modpack(&self, filter_label: &str);
-    /// → [`Content::modpack_done`] con el mismo `attempt`. `sha1` es el que la
-    /// API da del archivo de una URL: si no coincide, no se instala.
+    /// → [`Content::modpack_done`] with the same `attempt`. `sha1` is the one the API gives for
+    /// the file at a URL: if it does not match, it is not installed.
     fn install_modpack(&self, source: &str, sha1: Option<&str>, name: Option<&str>, attempt: u64);
-    /// Se ofrecen Bedrock y Horizon: sin destino salen los chips de edición (no en las escenas
-    /// de paridad, como «Nueva instancia»).
+    /// Bedrock and Horizon are offered: without a target the edition chips appear (not in the
+    /// parity scenes, like «Nueva instancia»).
     fn editions(&self) -> bool {
         false
     }
-    /// Abre la página de un proyecto en el navegador.
+    /// Opens a project's page in the browser.
     fn open_page(&self, _url: &str) {}
 }
 
@@ -607,24 +608,24 @@ thread_local! {
     static CONTENT: RefCell<Option<Rc<Content>>> = const { RefCell::new(None) };
 }
 
-/// Ejecuta `f` en el hilo de la UI con el controlador de Contenido.
+/// Runs `f` on the UI thread with the Content controller.
 pub fn post(f: impl FnOnce(&Content) + Send + 'static) {
     crate::slot::post_to(&CONTENT, move |x| f(x));
 }
 
-/// El shell avisa de un cambio de ruta (el raíl, o `open_for`).
+/// The shell reports a route change (the rail, or `open_for`).
 pub(crate) fn route_changed() {
     with(Content::route_changed);
 }
 
-/// `f` con el controlador, ya en el hilo de la UI (si existe).
+/// `f` with the controller, already on the UI thread (if it exists).
 pub fn with(f: impl FnOnce(&Content)) {
     crate::slot::with_slot(&CONTENT, |x| f(x));
 }
 
 // --- Controlador (hilo de la UI) -----------------------------------------
 
-/// Destino de la instalación al entrar desde una instancia.
+/// Target of the installation when entering from an instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     pub instance_id: String,
@@ -641,26 +642,26 @@ enum Load<T> {
 /// Ficha abierta.
 #[derive(Debug, Clone)]
 struct Sheet {
-    /// Edición del proyecto (la de la búsqueda de la que salió).
+    /// Edition of the project (that of the search it came from).
     edition: Edition,
     project: Project,
     instance: Option<String>,
     world: Option<String>,
     query: Option<VersionsQuery>,
     versions: Load<Vec<Version>>,
-    /// Versión instalándose (`Some("")` = la última).
+    /// Version being installed (`Some("")` = the latest).
     installing: Option<String>,
-    /// Instalar falló porque el autor no deja bajarlo desde otras apps.
+    /// Installing failed because the author does not allow downloading it from other apps.
     blocked: bool,
 }
 
-/// Diálogo del modpack.
+/// Modpack dialog.
 #[derive(Debug, Clone, Default)]
 struct Modpack {
     open: bool,
-    /// Fuente fija (desde la ficha): URL del archivo.
+    /// Fixed source (from the project page): URL of the file.
     fixed: Option<String>,
-    /// SHA-1 que la API da del archivo de `fixed`.
+    /// SHA-1 that the API gives for the file of `fixed`.
     fixed_sha1: Option<String>,
     title_name: String,
     file: Option<String>,
@@ -670,39 +671,38 @@ struct Modpack {
     attempt: u64,
 }
 
-/// Iconos que se guardan como mucho; los de la página y la ficha que se ven
-/// no se sueltan nunca.
+/// Icons kept at most; those of the visible page and project page are never dropped.
 ///
-/// Memoria en el peor caso: de cada icono se guardan siempre la tarjeta y la
-/// ficha ya escaladas, sin importar la fuente. Con el tope lleno son
-/// 200 x (64² + 76²) x 4 x escala² bytes: 7,5 MiB a escala 1, 30 MiB a
-/// escala 2 y unos 68 MiB a escala 3 (Windows al 300 %). Escalar la ficha solo
-/// para el icono de la ficha abierta lo reduciría, pero obliga a releer el
-/// icono al abrirla (parpadeo); queda como decisión de producto.
+/// Memory in the worst case: for each icon the card and the project page versions, already
+/// scaled, are always kept, whatever the source. With the cap full that is
+/// 200 x (64² + 76²) x 4 x scale² bytes: 7.5 MiB at scale 1, 30 MiB at scale 2 and about
+/// 68 MiB at scale 3 (Windows at 300 %). Scaling the project page one only for the open
+/// page's icon would reduce it, but it forces re-reading the icon when opening it
+/// (flicker); it stays as a product decision.
 pub const ICONS_CAP: usize = 200;
-/// Lado lógico del icono de una tarjeta y del de la ficha.
+/// Logical side of a card's icon and of the project page's.
 pub const CARD_ICON: f32 = 64.0;
 pub const SHEET_ICON: f32 = 76.0;
 
-/// Icono ya escalado al tamaño en que se pinta (no se guarda el original).
+/// Icon already scaled to the size at which it is painted (the original is not kept).
 struct Scaled {
     card: Image,
     sheet: Image,
-    /// Escala de la ventana con que se hizo.
+    /// Window scale it was made with.
     scale: f32,
 }
 
-/// Icono pedido: aún sin llegar (`loading`), sin imagen (`scaled` vacío) o
-/// listo. Si cambia la escala de la ventana se vuelve a leer a su tamaño y
-/// mientras tanto se sigue viendo el anterior (también si la relectura falla).
+/// Requested icon: not yet arrived (`loading`), without an image (`scaled` empty) or
+/// ready. If the window scale changes it is read again at its size and meanwhile the
+/// previous one stays visible (also if the re-read fails).
 #[derive(Default)]
 struct Icon {
     scaled: Option<Scaled>,
     loading: bool,
-    /// Última escala de ventana para la que se pidió, para no insistir en
-    /// cada refresco si la relectura falló.
+    /// Last window scale for which it was requested, so as not to insist on every refresh if
+    /// the re-read failed.
     asked: f32,
-    /// Último uso, para soltar primero los más viejos.
+    /// Last use, to drop the oldest first.
     used: u64,
 }
 
@@ -710,26 +710,27 @@ pub struct Content {
     ui: slint::Weak<MainWindow>,
     shell: Rc<Controller>,
     actions: Box<dyn ContentActions>,
-    /// Se ofrecen otras ediciones (chips de edición sin destino).
+    /// Other editions are offered (edition chips without a target).
     editions: bool,
-    /// Ya se tomó la edición guardada en `ui.json` (al abrir la página por primera vez).
+    /// The edition saved in `ui.json` was already taken (when the page was opened for the
+    /// first time).
     edition_restored: Cell<bool>,
     search: RefCell<Search>,
     target: RefCell<Option<Target>>,
-    /// `open_for` está cambiando la ruta: ese cambio no quita el destino.
+    /// `open_for` is changing the route: that change does not remove the target.
     entering: Cell<bool>,
-    /// Lo instalado por instancia (para «Instalado» y «Ya está instalado»).
+    /// What is installed per instance (for «Instalado» and «Ya está instalado»).
     installed: RefCell<HashMap<String, Vec<Installed>>>,
     worlds: RefCell<HashMap<String, Vec<(String, String)>>>,
     releases: RefCell<Option<Vec<String>>>,
     releases_asked: Cell<bool>,
-    /// `None` = sin saber aún.
+    /// `None` = not known yet.
     has_key: Cell<Option<bool>>,
     icons: RefCell<HashMap<String, Icon>>,
     icons_tick: Cell<u64>,
-    /// Veces que se ha copiado todo el estado a la UI (solo para medir).
+    /// Times the whole state has been copied to the UI (only for measuring).
     refreshes: Cell<u64>,
-    /// Proyectos instalándose desde su tarjeta.
+    /// Projects being installed from their card.
     busy: RefCell<HashSet<String>>,
     sheet: RefCell<Option<Sheet>>,
     sheet_seq: Cell<u64>,
@@ -741,7 +742,7 @@ pub struct Content {
     versions: Rc<VecModel<SheetVersion>>,
 }
 
-/// Icono de instancia (iniciales y degradado) para la UI.
+/// Instance icon (initials and gradient) for the UI.
 pub fn instance_badge(r: &Record) -> InstanceItem {
     let (from, to) = art::icon_colors(&r.id);
     InstanceItem {
@@ -759,7 +760,7 @@ pub fn instance_badge(r: &Record) -> InstanceItem {
     }
 }
 
-/// Opción de un desplegable con el icono de la instancia.
+/// Option of a dropdown with the instance's icon.
 pub fn instance_option(lang: &str, r: &Record) -> SelectOption {
     let (from, to) = art::icon_colors(&r.id);
     SelectOption {
@@ -781,8 +782,8 @@ pub fn plain_option(value: &str, label: &str) -> SelectOption {
     }
 }
 
-/// La ficha deja elegir un mundo: los datapacks van en uno y los packs de Bedrock se pueden
-/// dejar activos en uno.
+/// The project page lets you choose a world: datapacks go in one and Bedrock packs can be
+/// left active in one.
 fn wants_world(edition: Edition, kind: &str) -> bool {
     match edition {
         Edition::Bedrock => kind != "world",
@@ -790,7 +791,7 @@ fn wants_world(edition: Edition, kind: &str) -> bool {
     }
 }
 
-/// Sin mundo no se instala (los datapacks; en Bedrock el mundo es opcional).
+/// Without a world it is not installed (datapacks; in Bedrock the world is optional).
 fn needs_world(edition: Edition, kind: &str) -> bool {
     edition != Edition::Bedrock && wants_world(edition, kind)
 }
@@ -831,21 +832,21 @@ fn kind_singular_key(k: &str) -> &'static str {
     }
 }
 
-/// Icono ya escalado a los dos tamaños en que se pinta (tarjeta y ficha) y a
-/// la escala de ventana `scale`. Se hace fuera del hilo de la UI
-/// ([`scale_icon_px`]) y no guarda el original.
+/// Icon already scaled to the two sizes at which it is painted (card and project page)
+/// and to the window scale `scale`. It is done off the UI thread ([`scale_icon_px`]) and
+/// does not keep the original.
 pub struct IconPx {
     card: SharedPixelBuffer<Rgba8Pixel>,
     sheet: SharedPixelBuffer<Rgba8Pixel>,
     scale: f32,
 }
 
-/// Escala un icono a los tamaños físicos de la tarjeta y la ficha (como Flutter
-/// con `cacheWidth` y filtro medio: bilineal desde el original).
+/// Scales an icon to the physical sizes of the card and the project page (like Flutter
+/// with `cacheWidth` and medium filter: bilinear from the original).
 pub fn scale_icon_px(src: Rgba, scale: f32) -> Option<IconPx> {
     let (w, h) = (src.width, src.height);
     let img = image::RgbaImage::from_raw(w, h, src.pixels)?;
-    // `BoxFit.cover`: recorta al cuadrado central.
+    // `BoxFit.cover`: crops to the central square.
     let side = w.min(h);
     let square = if w == h {
         img
@@ -872,7 +873,7 @@ pub fn scale_icon_px(src: Rgba, scale: f32) -> Option<IconPx> {
     })
 }
 
-/// Decodifica una imagen (PNG, JPEG, WebP) a RGBA (`None` si pasaría de
+/// Decodes an image (PNG, JPEG, WebP) to RGBA (`None` if it would exceed
 /// [`MAX_DECODED`](crate::media::MAX_DECODED)).
 pub fn decode_icon(bytes: &[u8]) -> Option<Rgba> {
     let img = crate::media::decode_rgba(bytes)?;
@@ -884,7 +885,7 @@ pub fn decode_icon(bytes: &[u8]) -> Option<Rgba> {
 }
 
 impl Content {
-    /// Crea el controlador y lo registra para [`post`].
+    /// Creates the controller and registers it for [`post`].
     pub fn new(
         ui: &MainWindow,
         shell: Rc<Controller>,
@@ -977,10 +978,10 @@ impl Content {
         self.ui.upgrade()
     }
 
-    // --- Búsqueda ---
+    // --- Search ---
 
-    /// La página se abrió: primera búsqueda y versiones de Minecraft. La primera vez, sin
-    /// destino, explora la edición que se eligió la última vez.
+    /// The page was opened: first search and Minecraft versions. The first time, without a
+    /// target, it browses the edition that was chosen last time.
     pub fn shown(&self) {
         if !self.releases_asked.replace(true) {
             self.actions.load_releases();
@@ -1006,7 +1007,8 @@ impl Content {
         self.refresh();
     }
 
-    /// Bedrock se busca en CurseForge: sin clave no se pide nada (se ve dónde ponerla).
+    /// Bedrock is searched on CurseForge: without a key nothing is requested (it shows where to
+    /// put it).
     fn needs_key(&self) -> bool {
         self.search.borrow().filters.edition == Edition::Bedrock && self.has_key.get() != Some(true)
     }
@@ -1024,7 +1026,7 @@ impl Content {
         self.actions.search(&f, offset, generation);
     }
 
-    /// Cambia los filtros y busca (con espera si es texto).
+    /// Changes the filters and searches (with a wait if it is text).
     fn update_filters(&self, change: impl FnOnce(&mut Filters), debounce: bool) {
         let mut f = self.search.borrow().filters.clone();
         change(&mut f);
@@ -1033,7 +1035,7 @@ impl Content {
 
     pub fn set_filters(&self, f: Filters, debounce: bool) {
         let mut f = f.normalized();
-        // Sin clave de CurseForge, Java solo busca en Modrinth.
+        // Without a CurseForge key, Java only searches Modrinth.
         if f.edition == Edition::Java
             && f.source == "curseforge"
             && self.has_key.get() != Some(true)
@@ -1070,7 +1072,7 @@ impl Content {
         self.search.borrow().filters.clone()
     }
 
-    /// Chip de edición (sin destino): explora esa edición y lo recuerda.
+    /// Edition chip (without a target): browses that edition and remembers it.
     pub fn choose_edition(&self, edition: &str) {
         let Some(e) = Edition::parse(edition) else {
             return;
@@ -1119,7 +1121,7 @@ impl Content {
         );
         if self.search.borrow_mut().page(generation, result) {
             self.request_icons();
-            // Todos los iconos ya estaban en memoria: no hay nada que esperar.
+            // All the icons were already in memory: there is nothing to wait for.
             if crate::timing::enabled() && self.icons_pending() == 0 {
                 crate::stamp!("search_icons_done", "cache=1");
             }
@@ -1132,11 +1134,10 @@ impl Content {
         self.refresh();
     }
 
-    // --- Destino (desde una instancia) ---
+    // --- Target (from an instance) ---
 
-    /// Entra a Contenido para añadir a una instancia (`/content?instance=…
-    /// &kind=…&world=…`). Ajusta tipo, versión y loader a la instancia (si
-    /// ya se conoce).
+    /// Enters Content to add to an instance (`/content?instance=…&kind=…&world=…`). It
+    /// adjusts type, version and loader to the instance (if it is already known).
     pub fn open_for(&self, instance_id: &str, kind: Option<&str>, world: Option<&str>) {
         *self.target.borrow_mut() = Some(Target {
             instance_id: instance_id.into(),
@@ -1145,7 +1146,7 @@ impl Content {
         let record = self.shell.model.borrow().by_id(instance_id).cloned();
         let mut f = self.filters();
         if let Some(r) = &record {
-            // El destino manda: se explora la edición de la instancia.
+            // The target decides: the instance's edition is browsed.
             let edition = record_edition(r);
             if edition != f.edition {
                 f = f.in_edition(edition);
@@ -1177,8 +1178,8 @@ impl Content {
         self.refresh();
     }
 
-    /// Cualquier otro cambio de ruta (el raíl, el detalle…) deja el buscador
-    /// sin destino, como `/content` sin parámetros.
+    /// Any other route change (the rail, the detail...) leaves the search without a target,
+    /// like `/content` with no parameters.
     fn route_changed(&self) {
         if !self.entering.get() && self.target.borrow().is_some() {
             self.clear_target();
@@ -1191,7 +1192,7 @@ impl Content {
 
     fn clear_target(&self) {
         *self.target.borrow_mut() = None;
-        // Horizon buscaba lo que carga la build de la instancia: ahora, todo el registro.
+        // Horizon used to search for what the instance's build loads: now, the whole registry.
         if self.search.borrow().filters.instance.is_some() {
             self.set_filters(
                 Filters {
@@ -1238,8 +1239,9 @@ impl Content {
         s.items.iter().find(|p| p.id == id).cloned()
     }
 
-    /// «Instalar» de una tarjeta: con destino instala ya la compatible más
-    /// nueva; sin él (o modpack, o datapack sin mundo) abre la ficha.
+    /// «Instalar» ("Install") on a card: with a target it installs the newest compatible one
+    /// right away; without one (or a modpack, or a datapack with no world) it opens the project
+    /// page.
     fn install_from_card(&self, id: &str) {
         let Some(p) = self.project(id) else { return };
         let t = self.target.borrow().clone();
@@ -1281,9 +1283,10 @@ impl Content {
                 let (text, error) = install_toast(&lang, &req.project_title, &name, &out);
                 self.shell.toast(&text, error);
             }
-            // El autor no deja bajarlo desde otras apps: la ficha dice cómo y abre su página.
-            // Solo se toca la ficha de este proyecto, y sin pisar la de otro: si no hay ficha
-            // que lo diga (el proyecto ya no está en la lista, o hay otra abierta), va al toast.
+            // The author does not allow downloading it from other apps: the project page says how
+            // and opens its page. Only this project's page is touched, and without overwriting
+            // another's: if there is no page to say it (the project is no longer in the list, or
+            // another is open), it goes to the toast.
             Err(f) if f.cause.as_deref() == Some(DOWNLOAD_BLOCKED) => {
                 if self.sheet.borrow().is_none() {
                     self.open_sheet(&req.project);
@@ -1324,7 +1327,7 @@ impl Content {
         let Some(p) = self.project(id) else { return };
         let t = self.target.borrow().clone();
         let edition = self.search.borrow().filters.edition;
-        // Sin destino, la instancia de Inicio (`homeInstanceProvider`) si es de esta edición.
+        // Without a target, the Home instance (`homeInstanceProvider`) if it is of this edition.
         let instance = t.as_ref().map(|t| t.instance_id.clone()).or_else(|| {
             self.shell.home_instance_id().filter(|id| {
                 self.shell
@@ -1344,13 +1347,13 @@ impl Content {
             installing: None,
             blocked: false,
         });
-        // Una respuesta de la ficha anterior no es de esta.
+        // A response from the previous project page does not belong to this one.
         self.sheet_seq.set(self.sheet_seq.get() + 1);
         self.sheet_changed();
     }
 
-    /// Instancia o mundo de la ficha cambiaron: lo instalado, los mundos y
-    /// las versiones que tocan.
+    /// The project page's instance or world changed: what is installed, the worlds and the
+    /// versions that apply.
     fn sheet_changed(&self) {
         let Some((edition, project, instance)) = self
             .sheet
@@ -1369,9 +1372,9 @@ impl Content {
             if !pack && !self.installed.borrow().contains_key(id) {
                 self.actions.load_installed(id);
             }
-            // Siempre se vuelven a pedir: desde la última ficha se pudo instalar, importar o
-            // quitar un mundo (o abrir el juego por primera vez, en Bedrock). Mientras llegan,
-            // vale la lista que había.
+            // They are always requested again: since the last project page, a world could have been
+            // installed, imported or removed (or the game opened for the first time, in Bedrock).
+            // While they arrive, the list that was there is valid.
             if wants_world(edition, &kind) {
                 self.actions.load_worlds(id);
             }
@@ -1388,9 +1391,9 @@ impl Content {
             };
         let query = match edition {
             _ if pack => Some(ask(f.mc.clone(), f.loader.clone(), None)),
-            // Los archivos de un proyecto de Bedrock no dependen de la instancia.
+            // The files of a Bedrock project do not depend on the instance.
             Edition::Bedrock => Some(ask(None, None, None)),
-            // Horizon ofrece lo que carga la build de la instancia.
+            // Horizon offers what the instance's build loads.
             Edition::Horizon => record.as_ref().map(|r| ask(None, None, Some(r.id.clone()))),
             Edition::Java => record.as_ref().map(|r| {
                 ask(
@@ -1400,8 +1403,8 @@ impl Content {
                 )
             }),
         };
-        // Solo una consulta nueva invalida la que esté en camino: con los
-        // mismos filtros (otra instancia igual) la respuesta sigue valiendo.
+        // Only a new query invalidates the one in flight: with the same filters (another
+        // identical instance) the response is still valid.
         let mut ask = None;
         if let Some(s) = self.sheet.borrow_mut().as_mut() {
             if s.query != query || matches!(s.versions, Load::Failed(_)) {
@@ -1440,7 +1443,7 @@ impl Content {
         self.refresh();
     }
 
-    /// Cierra la ficha y descarta la respuesta de versiones que esté en camino.
+    /// Closes the project page and discards the versions response that is in flight.
     fn drop_sheet(&self) {
         *self.sheet.borrow_mut() = None;
         self.sheet_seq.set(self.sheet_seq.get() + 1);
@@ -1454,7 +1457,7 @@ impl Content {
         self.sheet_changed();
     }
 
-    /// Mundo de la ficha ("" = ninguno, donde es opcional).
+    /// World of the project page ("" = none, where it is optional).
     fn sheet_world(&self, world: &str) {
         if let Some(s) = self.sheet.borrow_mut().as_mut() {
             s.world = Some(world.to_owned()).filter(|w| !w.is_empty());
@@ -1462,8 +1465,8 @@ impl Content {
         self.refresh();
     }
 
-    /// «Instalar» de una versión (`""` = la última) o, en un modpack, el
-    /// diálogo del modpack con el archivo de esa versión.
+    /// «Instalar» ("Install") of a version (`""` = the latest) or, for a modpack, the modpack
+    /// dialog with that version's file.
     fn sheet_install(&self, version: &str) {
         let Some(s) = self.sheet.borrow().clone() else {
             return;
@@ -1508,7 +1511,8 @@ impl Content {
         self.refresh();
     }
 
-    /// «Abrir página» de la ficha (proyecto que no se deja bajar desde otras apps).
+    /// «Abrir página» ("Open page") on the project page (a project that cannot be downloaded
+    /// from other apps).
     fn open_page(&self) {
         let url = self
             .sheet
@@ -1520,7 +1524,7 @@ impl Content {
         }
     }
 
-    /// Número de la última petición de versiones de la ficha.
+    /// Number of the last versions request from the project page.
     pub fn versions_seq(&self) -> u64 {
         self.sheet_seq.get()
     }
@@ -1531,13 +1535,13 @@ impl Content {
 
     // --- Modpacks ---
 
-    /// Diálogo del modpack: con `fixed` (URL de la ficha) instala esa; sin
-    /// ella deja elegir archivo o URL.
+    /// Modpack dialog: with `fixed` (the project page's URL) it installs that one; without
+    /// it, it lets you choose a file or URL.
     pub fn open_modpack(&self, fixed: Option<String>, name: &str) {
         self.open_modpack_sha1(fixed, None, name);
     }
 
-    /// Como [`Self::open_modpack`], con el SHA-1 que la API da del archivo.
+    /// Like [`Self::open_modpack`], with the SHA-1 that the API gives for the file.
     pub fn open_modpack_sha1(&self, fixed: Option<String>, fixed_sha1: Option<String>, name: &str) {
         let attempt = self.modpack.borrow().attempt + 1;
         *self.modpack.borrow_mut() = Modpack {
@@ -1630,7 +1634,7 @@ impl Content {
             m.open = false;
             m.fixed.is_some()
         };
-        // Al cerrarse el del modpack se cierra también la ficha.
+        // When the modpack's one closes, the project page closes too.
         if fixed {
             self.drop_sheet();
         }
@@ -1650,7 +1654,7 @@ impl Content {
         }
     }
 
-    /// Progreso de las tareas del núcleo (etapa `modpack`).
+    /// Progress of the core tasks (stage `modpack`).
     pub fn on_event(&self, e: &lcore::events::Event) {
         if let lcore::events::Event::Progress {
             stage, done, total, ..
@@ -1663,7 +1667,7 @@ impl Content {
         }
     }
 
-    /// Fija el progreso (escenas; `tasksProvider.debugSet`).
+    /// Sets the progress (scenes; `tasksProvider.debugSet`).
     pub fn set_modpack_progress(&self, done: u64, total: u64) {
         self.modpack_progress.set(Some((done, total)));
         self.refresh();
@@ -1671,13 +1675,13 @@ impl Content {
 
     // --- Clave de CurseForge ---
 
-    /// Se supo si hay clave (`curseforge::Keys::on_change`). Si se quitó con
-    /// CurseForge elegido, la búsqueda pasa a Modrinth.
+    /// It became known whether there is a key (`curseforge::Keys::on_change`). If it was
+    /// removed with CurseForge selected, the search switches to Modrinth.
     pub fn key_state(&self, has: bool) {
         let before = self.has_key.replace(Some(has));
         let f = self.filters();
         if f.edition == Edition::Bedrock {
-            // Con la clave recién puesta, Bedrock ya puede buscar.
+            // With the key just set, Bedrock can now search.
             if has && before != Some(true) {
                 self.retry();
             }
@@ -1689,7 +1693,7 @@ impl Content {
 
     // --- Iconos ---
 
-    /// Iconos pedidos que aún no llegaron (solo para los sellos de `timing`).
+    /// Requested icons that have not arrived yet (only for the `timing` stamps).
     fn icons_pending(&self) -> usize {
         self.icons.borrow().values().filter(|i| i.loading).count()
     }
@@ -1704,7 +1708,7 @@ impl Content {
         t
     }
 
-    /// Urls de los iconos que se ven: los de la página y el de la ficha.
+    /// URLs of the icons that are shown: those of the page and the project page's.
     fn visible_icon_urls(&self) -> Vec<String> {
         let mut urls: Vec<String> = self
             .search
@@ -1722,8 +1726,8 @@ impl Content {
         urls
     }
 
-    /// Pide los iconos que se ven y no están, o están hechos a otra escala
-    /// (mientras llegan se sigue viendo el anterior).
+    /// Requests the icons that are shown and are missing, or were made at another scale
+    /// (while they arrive the previous one stays visible).
     fn request_icons(&self) {
         let scale = self.window_scale();
         let tick = self.next_tick();
@@ -1763,18 +1767,18 @@ impl Content {
         }
     }
 
-    /// Icono leído y sin escalar (`None` = sin icono): lo escala aquí, a la
-    /// escala de la ventana. [`content_backend`](crate::content_backend) lo
-    /// escala antes, en su hilo, y entrega [`Content::icon_scaled`].
+    /// Icon read and unscaled (`None` = no icon): it scales it here, to the window scale.
+    /// [`content_backend`](crate::content_backend) scales it earlier, on its thread, and
+    /// delivers [`Content::icon_scaled`].
     pub fn icon_loaded(&self, url: &str, icon: Option<Rgba>) {
         let scale = self.window_scale();
         self.icon_scaled(url, icon.and_then(|src| scale_icon_px(src, scale)));
     }
 
-    /// Resultado de [`ContentActions::load_icon`] (`None` = sin icono).
+    /// Result of [`ContentActions::load_icon`] (`None` = no icon).
     ///
-    /// Guarda el icono ya escalado (no el original) y pinta solo las filas y
-    /// la ficha que lo muestran, sin rehacer el resto de la pantalla.
+    /// It stores the already scaled icon (not the original) and paints only the rows and the
+    /// project page that show it, without redoing the rest of the screen.
     pub fn icon_scaled(&self, url: &str, px: Option<IconPx>) {
         let scaled = px.map(|p| Scaled {
             card: Image::from_rgba8(p.card),
@@ -1788,7 +1792,7 @@ impl Content {
         let repaint = {
             let mut icons = self.icons.borrow_mut();
             match (scaled, icons.get_mut(url)) {
-                // Falló la relectura a otra escala: se sigue viendo el que había.
+                // The re-read at another scale failed: the one that was there stays visible.
                 (None, Some(i)) if i.scaled.is_some() => {
                     i.loading = false;
                     i.used = tick;
@@ -1821,14 +1825,14 @@ impl Content {
         if repaint {
             self.paint_icon(url);
         }
-        // Llegó hecho a una escala que ya no es la de la ventana: se ve así y se
-        // vuelve a pedir a la actual.
+        // It arrived made at a scale that is no longer the window's: it is shown like that and
+        // requested again at the current one.
         if stale {
             self.request_icons();
         }
     }
 
-    /// Suelta los iconos más viejos que no se ven si pasan del tope.
+    /// Drops the oldest icons that are not shown if they exceed the cap.
     fn trim_icons(&self) {
         let mut n = self
             .icons
@@ -1856,7 +1860,7 @@ impl Content {
         }
     }
 
-    /// Pone el icono de `url` en las filas y en la ficha que lo muestran.
+    /// Puts the icon of `url` in the rows and in the project page that show it.
     fn paint_icon(&self, url: &str) {
         use slint::Model as _;
         let Some(ui) = self.ui() else { return };
@@ -1876,7 +1880,7 @@ impl Content {
                 .map(|(i, p)| (i, p.id.clone()))
                 .collect()
         };
-        // Si la lista de la UI no es la de la búsqueda, se rehace entera.
+        // If the UI's list is not the search's, it is rebuilt whole.
         if self.items.row_count() != self.search.borrow().items.len() {
             return self.refresh();
         }
@@ -1908,15 +1912,15 @@ impl Content {
         }
     }
 
-    /// Veces que se ha llamado a [`Content::refresh`]. Es `pub` solo para los
-    /// tests de integración y el bench, que no ven `cfg(test)`.
+    /// Times [`Content::refresh`] has been called. It is `pub` only for the integration
+    /// tests and the bench, which do not see `cfg(test)`.
     #[doc(hidden)]
     pub fn refresh_count(&self) -> u64 {
         self.refreshes.get()
     }
 
-    /// Bytes de píxeles que guarda la caché de iconos. Es `pub` solo para los
-    /// tests de integración y el bench, que no ven `cfg(test)`.
+    /// Bytes of pixels held by the icon cache. It is `pub` only for the integration tests and
+    /// the bench, which do not see `cfg(test)`.
     #[doc(hidden)]
     pub fn icons_bytes(&self) -> usize {
         let px = |m: &Image| m.size().width as usize * m.size().height as usize * 4;
@@ -1928,7 +1932,7 @@ impl Content {
             .sum()
     }
 
-    /// Icono de la tarjeta o de la ficha, al tamaño en que se pinta.
+    /// Icon of the card or the project page, at the size it is painted.
     fn icon(&self, url: Option<&str>, sheet: bool) -> Option<Image> {
         let icons = self.icons.borrow();
         let s = icons.get(url?)?.scaled.as_ref()?;
@@ -1967,7 +1971,7 @@ impl Content {
         }
     }
 
-    /// Copia el estado a la UI.
+    /// Copies the state to the UI.
     pub fn refresh(&self) {
         let Some(ui) = self.ui() else { return };
         self.refreshes.set(self.refreshes.get() + 1);
@@ -2006,7 +2010,7 @@ impl Content {
             )
             .into(),
         );
-        // Versión: «Cualquiera», la del filtro si no está en la lista y las releases.
+        // Version: «Cualquiera» ("Any"), the filter's if it is not in the list, and the releases.
         let releases = self.releases.borrow().clone().unwrap_or_default();
         let mut mc_opts = vec![plain_option("", &t("filterAny"))];
         if let Some(m) = &f.mc
@@ -2074,7 +2078,7 @@ impl Content {
 
         self.refresh_sheet(&ui, &lang);
         self.refresh_modpack(&ui, &lang);
-        // Si cambió la escala de la ventana, los iconos se vuelven a leer a su tamaño.
+        // If the window scale changed, the icons are read again at their size.
         self.request_icons();
     }
 
@@ -2124,7 +2128,7 @@ impl Content {
         if s.instance.is_none() {
             opts.push(plain_option("", &t("chooseInstance")));
         }
-        // Solo las instancias de la edición del proyecto.
+        // Only the instances of the project's edition.
         opts.extend(
             m.all
                 .iter()
@@ -2219,8 +2223,8 @@ impl Content {
             }
             .into(),
         );
-        // Bedrock: archivos que el autor no deja bajar desde otras apps. El aviso sale si se
-        // negó una instalación o si no queda ninguno que se pueda bajar.
+        // Bedrock: files that the author does not allow downloading from other apps. The notice
+        // appears if an installation was denied or if none is left that can be downloaded.
         let all_blocked = !versions.is_empty() && versions.iter().all(Version::blocked);
         st.set_sheet_can_latest(
             !pack
@@ -2409,7 +2413,7 @@ mod tests {
         let g1 = s.ensure_loaded().unwrap();
         assert!(s.loading);
         assert_eq!(s.ensure_loaded(), None, "no repite si ya está cargando");
-        // Cambia el filtro antes de que llegue: la respuesta vieja se ignora.
+        // The filter changes before it arrives: the old response is ignored.
         let g2 = s
             .set_filters(Filters {
                 kind: "shader".into(),
@@ -2432,7 +2436,7 @@ mod tests {
             })
         ));
         assert!(s.has_more());
-        // Siguiente página, sin repetir ids.
+        // Next page, without repeating ids.
         let (g, offset) = s.load_more().unwrap();
         assert_eq!((g, offset), (g2, 2));
         assert_eq!(s.load_more(), None, "una a la vez");
@@ -2449,7 +2453,7 @@ mod tests {
         );
         assert!(!s.has_more());
         assert_eq!(s.load_more(), None);
-        // Mismos filtros: no busca otra vez.
+        // Same filters: it does not search again.
         assert_eq!(s.set_filters(s.filters.clone()), None);
     }
 
@@ -2464,7 +2468,7 @@ mod tests {
         assert!(g2 > g && s.error.is_none() && s.loading);
     }
 
-    /// Semilla fija y sin persistencia, para que CI sea determinista.
+    /// Fixed seed and no persistence, so CI is deterministic.
     fn config(cases: u32) -> proptest::test_runner::Config {
         proptest::test_runner::Config {
             cases,
@@ -2474,18 +2478,18 @@ mod tests {
         }
     }
 
-    /// Lo que puede pasar con la búsqueda: el usuario y las respuestas del
-    /// núcleo, que llegan en cualquier orden.
+    /// What can happen to the search: the user and the core's responses, which arrive in any
+    /// order.
     #[derive(Debug, Clone)]
     enum Op {
-        /// Cambia a los filtros n (2 posibles).
+        /// Switches to filters n (2 possible).
         Filtros(u8),
         Recargar,
         Abrir,
         Bajar,
-        /// «Reintentar» del pie.
+        /// «Reintentar» ("Retry") in the footer.
         Pie,
-        /// Contesta la petición abierta n (módulo las abiertas).
+        /// Answers open request n (modulo the open ones).
         Responde(usize, Option<(Vec<u8>, u32)>),
     }
 
@@ -2496,7 +2500,7 @@ mod tests {
             Just(Op::Abrir),
             Just(Op::Bajar),
             Just(Op::Pie),
-            // Pocos ids para que se repitan (también dentro de una página).
+            // Few ids so that they repeat (also within a page).
             (
                 any::<usize>(),
                 prop::option::weighted(0.75, (prop::collection::vec(0u8..6, 0..5), 0u32..9))
@@ -2509,15 +2513,15 @@ mod tests {
     proptest! {
         #![proptest_config(config(256))]
 
-        /// Búsqueda de Contenido, con respuestas en cualquier orden: sin ids
-        /// repetidos, solo con lo de la búsqueda vigente, sin ruedita de más ni
-        /// de menos, y «Reintentar» del pie siempre pide la página que falló.
+        /// Content search, with responses in any order: no repeated ids, only with what belongs
+        /// to the current search, no spinner too many or too few, and the footer's «Reintentar»
+        /// ("Retry") always requests the page that failed.
         #[test]
         fn la_busqueda_queda_coherente(ops in ops()) {
             let mut s = Search::default();
-            // Peticiones sin contestar: (generación, desde).
+            // Unanswered requests: (generation, from).
             let mut abiertas: Vec<(u64, u32)> = Vec::new();
-            // Ids que contestó la búsqueda vigente.
+            // Ids that the current search answered.
             let mut vigentes: HashSet<String> = HashSet::new();
             for op in ops {
                 let antes = s.generation();
@@ -2566,7 +2570,7 @@ mod tests {
         }
     }
 
-    /// Lo que hace el botón «Reintentar» del pie de la lista.
+    /// What the footer's «Reintentar» ("Retry") button of the list does.
     fn pie(s: &mut Search) -> Option<(u64, u32)> {
         s.retry_more()
     }
@@ -2609,7 +2613,7 @@ mod tests {
         }
         .in_edition(Edition::Horizon);
         assert_eq!((h.source.as_str(), h.kind.as_str()), ("horizon", "mod"));
-        // Al normalizar, Horizon conserva su instancia y su tipo; las demás no llevan instancia.
+        // When normalizing, Horizon keeps its instance and its type; the others carry no instance.
         let h = Filters {
             edition: Edition::Horizon,
             kind: "shader".into(),

@@ -1,5 +1,5 @@
-//! Preferencias de la UI en `<datos>/ui.json` (las mismas que lee y escribe
-//! Flutter: `app/lib/core/ui_prefs.dart`). Se leen al arrancar.
+//! UI preferences in `<datos>/ui.json` (the same ones Flutter reads and writes:
+//! `app/lib/core/ui_prefs.dart`). They are read at startup.
 
 use std::path::{Path, PathBuf};
 
@@ -7,21 +7,21 @@ use lcore::instance::Edition;
 
 use crate::theme::Style;
 
-/// Tamaño máximo que se lee (como el bridge).
+/// Maximum size that is read (like the bridge).
 const MAX_BYTES: u64 = 256 * 1024;
 
-/// Valor de `library_edition` que no filtra.
+/// Value of `library_edition` that does not filter.
 pub const ALL_EDITIONS: &str = "all";
 
-/// De dónde sale el color de acento.
+/// Where the accent color comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AccentMode {
-    /// El propio del estilo.
+    /// The style's own.
     #[default]
     Style,
-    /// Extraído de la imagen de fondo.
+    /// Extracted from the background image.
     Auto,
-    /// Uno de los presets.
+    /// One of the presets.
     Preset,
 }
 
@@ -29,23 +29,23 @@ pub enum AccentMode {
 pub struct UiPrefs {
     pub style: Style,
     pub accent: AccentMode,
-    /// ARGB del preset elegido.
+    /// ARGB of the chosen preset.
     pub accent_preset: u32,
-    /// Imagen propia elegida como fondo (`background == "image"`).
+    /// Own image chosen as background (`background == "image"`).
     pub background_image: bool,
     /// Copia de la imagen de fondo dentro de la carpeta de datos.
     pub background_path: Option<PathBuf>,
-    /// Desenfoque del fondo (0–40).
+    /// Background blur (0–40).
     pub blur: f64,
-    /// Oscurecido del fondo (0–0,85).
+    /// Background dimming (0–0.85).
     pub dim: f64,
-    /// Modo rendimiento: sin desenfoque ni animaciones de fondo.
+    /// Performance mode: no blur and no background animations.
     pub performance: bool,
-    /// `None` = nunca se marcó.
+    /// `None` = never set.
     pub first_run_done: Option<bool>,
-    /// Filtro de la Biblioteca: `all` o una edición (`lcore::instance::Edition::as_str`).
+    /// Library filter: `all` or an edition (`lcore::instance::Edition::as_str`).
     pub library_edition: String,
-    /// Edición que explora Contenido sin destino (`lcore::instance::Edition::as_str`).
+    /// Edition that Content explores without a destination (`lcore::instance::Edition::as_str`).
     pub content_edition: String,
 }
 
@@ -78,7 +78,7 @@ impl UiPrefs {
     }
 }
 
-/// `UiPrefs.parse`: archivo dañado = valores por defecto.
+/// `UiPrefs.parse`: damaged file = default values.
 pub fn parse(json: &str) -> UiPrefs {
     let d = UiPrefs::default();
     let Ok(serde_json::Value::Object(j)) = serde_json::from_str::<serde_json::Value>(json) else {
@@ -90,8 +90,8 @@ pub fn parse(json: &str) -> UiPrefs {
             .map(|v| v.clamp(min, max))
             .unwrap_or(def)
     };
-    // Los archivos anteriores a los estilos no tienen `style`: empiezan con
-    // el acento del estilo y conservan su imagen.
+    // Files from before the styles have no `style`: they start with the style's accent and
+    // keep their image.
     let legacy = !j.contains_key("style");
     UiPrefs {
         style: Style::parse(j.get("style").and_then(|v| v.as_str()).unwrap_or("")),
@@ -135,7 +135,7 @@ pub fn parse(json: &str) -> UiPrefs {
 }
 
 impl UiPrefs {
-    /// `UiPrefs.toJson` (mismas claves y valores que escribe Flutter).
+    /// `UiPrefs.toJson` (same keys and values that Flutter writes).
     pub fn to_json(&self) -> serde_json::Value {
         let mut j = serde_json::Map::new();
         j.insert("style".into(), self.style.name().into());
@@ -182,7 +182,7 @@ impl UiPrefs {
     }
 }
 
-/// Guarda `<datos>/ui.json` (archivo temporal y renombrado, como el bridge).
+/// Saves `<datos>/ui.json` (temporary file and rename, like the bridge).
 pub fn save(root: &Path, p: &UiPrefs) -> std::io::Result<()> {
     let text = serde_json::to_string_pretty(&p.to_json()).map_err(std::io::Error::other)?;
     let path = root.join("ui.json");
@@ -225,7 +225,7 @@ mod tests {
         };
         save(&dir, &p).unwrap();
         assert_eq!(load(&dir), p);
-        // Sin imagen ni marca de primer arranque, esas claves no se escriben.
+        // Without an image or a first-start mark, those keys are not written.
         let j = UiPrefs::default().to_json();
         assert!(j.get("background_path").is_none() && j.get("first_run_done").is_none());
         assert_eq!(j["style"], "graphite");

@@ -1,7 +1,7 @@
-//! `shard content import|list|enable|disable|remove` sobre una instancia Bedrock de
-//! BedrockOnLinux, vista desde fuera. Todo con un directorio de datos, `HOME` y
-//! `XDG_DATA_HOME` temporales y un `PATH` vacío: no se detecta ni se abre ningún motor
-//! de verdad. Solo en Linux (es el sistema donde existe BedrockOnLinux).
+//! `shard content import|list|enable|disable|remove` on a BedrockOnLinux Bedrock
+//! instance, seen from the outside. Everything uses a temporary data directory, `HOME`
+//! and `XDG_DATA_HOME`, and an empty `PATH`: no real engine is detected or opened. Linux
+//! only (it is the system where BedrockOnLinux exists).
 #![cfg(target_os = "linux")]
 
 use std::io::Write;
@@ -29,7 +29,7 @@ impl Env {
         self.dir.path().join("home")
     }
 
-    /// `Minecraft Bedrock` dentro del prefijo de Wine de BedrockOnLinux.
+    /// `Minecraft Bedrock` inside the BedrockOnLinux Wine prefix.
     fn root(&self) -> PathBuf {
         self.home().join(
             ".local/share/bedrock-on-linux/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock",
@@ -101,7 +101,7 @@ fn importar_listar_activar_y_quitar_en_bedrock_on_linux() {
     ]);
     assert_eq!(create.code, 0, "{}", create.stderr);
 
-    // Sin la carpeta del motor: error claro, sin tocar nada.
+    // Without the engine folder: a clear error, nothing touched.
     let pack = env.file("Armas.mcpack", &[("manifest.json", &manifest())]);
     let sin_juego = env.shard(&["content", "import", "bedrock", s(&pack)]);
     assert_eq!(sin_juego.code, 2, "{}", sin_juego.stderr);
@@ -115,7 +115,7 @@ fn importar_listar_activar_y_quitar_en_bedrock_on_linux() {
         sin_juego.json
     );
 
-    // El prefijo con una cuenta y un mundo.
+    // The prefix with one account and one world.
     let account = env.root().join("Users/4242/games/com.mojang");
     std::fs::create_dir_all(account.join("minecraftpe")).unwrap();
     std::fs::write(account.join("minecraftpe/options.txt"), "x").unwrap();
@@ -124,7 +124,7 @@ fn importar_listar_activar_y_quitar_en_bedrock_on_linux() {
     std::fs::write(world.join("level.dat"), "nbt").unwrap();
     std::fs::write(world.join("levelname.txt"), "Survival").unwrap();
 
-    // Importar y activar en el mismo paso.
+    // Import and enable in the same step.
     let imp = env.shard(&[
         "content",
         "import",
@@ -153,7 +153,7 @@ fn importar_listar_activar_y_quitar_en_bedrock_on_linux() {
             .unwrap();
     assert_eq!(activos, json!([{"pack_id": BP, "version": [1, 2, 0]}]));
 
-    // Repetir no cambia nada.
+    // Repeating changes nothing.
     let otra = env.shard(&["content", "import", "bedrock", s(&pack)]);
     assert_eq!(otra.code, 0, "{}", otra.stderr);
     assert_eq!(otra.json["installed"], json!([]));
@@ -217,7 +217,7 @@ fn importar_listar_activar_y_quitar_en_bedrock_on_linux() {
     assert_eq!(on.code, 0, "{}", on.stderr);
     assert_eq!(on.json["worlds"], json!(["minecraftWorlds/Ab12Cd34Ef56"]));
 
-    // Quitar: la carpeta y la entrada del mundo; los mundos no se quitan.
+    // Remove: the folder and the world entry; worlds are not removed.
     let mundo = env.shard(&[
         "content",
         "remove",
@@ -274,8 +274,9 @@ fn en_java_no_cambia_nada_y_world_no_vale() {
     assert_eq!(off.json["enabled"], false);
 }
 
-/// `content search|versions|install` de Bedrock van a CurseForge: sin clave fallan antes de la
-/// red, y lo que es de Java (`--mc`, `--source modrinth`, `--type mod`) da `invalid_input`.
+/// Bedrock `content search|versions|install` go to CurseForge: without a key they fail
+/// before the network, and anything Java-only (`--mc`, `--source modrinth`, `--type mod`)
+/// gives `invalid_input`.
 #[test]
 fn curseforge_de_bedrock_sin_clave_y_con_opciones_de_java() {
     let env = Env {
@@ -292,7 +293,7 @@ fn curseforge_de_bedrock_sin_clave_y_con_opciones_de_java() {
     let java = env.shard(&["instance", "create", "Java", "--mc", "1.21.1"]);
     assert_eq!(java.code, 0, "{}", java.stderr);
 
-    // Sin clave (o sin llavero en esta máquina), nunca llega a la red.
+    // Without a key (or without a keyring on this machine), it never reaches the network.
     for args in [
         &["content", "search", "armas", "--edition", "bedrock"][..],
         &[

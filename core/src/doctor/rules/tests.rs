@@ -23,7 +23,7 @@ fn fabric_log(log: &str, files: &[&str]) -> DoctorInput {
 
 #[test]
 fn evidencia_con_la_linea_del_log() {
-    // Caso real de Sebas (Sodium 0.9.4-beta.2 con Iris 1.11.7 en 26.3).
+    // Real case from Sebas (Sodium 0.9.4-beta.2 with Iris 1.11.7 on 26.3).
     let log = "[12:00:00] [main/INFO]: Loading Minecraft 26.3 with Fabric Loader 0.20.1\n\
 [12:00:01] [main/ERROR]: Incompatible mods found!\n\
 net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!\n\
@@ -45,7 +45,7 @@ net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible 
 
 #[test]
 fn resource_packs_renombrados_por_la_actualizacion() {
-    // Caso real: el actualizador cambió el nombre del zip y el juego lo quitó.
+    // Real case: the updater changed the zip's name and the game removed it.
     let log = "[Render thread/INFO]: Removed resource pack file/Default-Dark-Mode-26.2-2026.6.0.zip from options because it doesn't seem to exist anymore\n\
 [Render thread/INFO]: Removed resource pack file/Mod Menu Helper.zip from options because it is no longer compatible\n";
     let mut input = fabric_log(log, &[]);
@@ -106,7 +106,7 @@ fn clave_de_pack_sin_version() {
         pack_key("file/Default-Dark-Mode-26.2-2026.6.0.zip"),
         "defaultdarkmode"
     );
-    // Si hay dos candidatos no se adivina.
+    // If there are two candidates it is not guessed.
     let files = vec!["Fresh_v2.zip".to_owned(), "Fresh_v3.zip".to_owned()];
     assert_eq!(renamed_to("Fresh_v1.zip", &files), None);
 }
@@ -123,7 +123,7 @@ fn dueno_de_una_clase() {
         ..Default::default()
     };
     let owner = |c: &str| class_owner(&input, c).map(|m| m.file_name.clone());
-    // `sodium` y `sodium-extra` encajan; gana el nombre exacto.
+    // `sodium` and `sodium-extra` both fit; the exact name wins.
     assert_eq!(
         owner("net/caffeinemc/mods/sodium/api/texture/SpriteUtil").as_deref(),
         Some("sodium-0.5.8+mc1.20.1.jar")
@@ -144,7 +144,7 @@ fn dueno_de_una_clase() {
 fn dueno_de_una_clase_por_los_paquetes_del_jar() {
     use crate::doctor::metadata::read_archive;
     use crate::doctor::metadata::tests::jar;
-    // El paquete (`cc.cassian.cauldrons`) no se parece al archivo: solo lo sabe el jar.
+    // The package (`cc.cassian.cauldrons`) does not look like the file: only the jar knows.
     let bytes = jar(&[
         (
             "fabric.mod.json",
@@ -185,7 +185,7 @@ fn mod_compilado_para_una_java_mas_nueva() {
     assert_eq!(d.kind, "java_version_mismatch");
     assert_eq!(d.culprit.as_deref(), Some("toil_and_trouble-1.5.0.jar"));
     assert!(matches!(d.fix, Some(FixAction::UpdateMod { .. })));
-    // Si es Minecraft el que pide esa Java, sigue siendo instalar Java.
+    // If it is Minecraft that asks for that Java, it is still installing Java.
     let input = DoctorInput {
         required_java: Some(25),
         ..input
@@ -261,7 +261,7 @@ fn suspected_mods_no_culpa_a_otro_mod_con_el_mismo_prefijo() {
     assert_eq!(d.kind, "mod_code_crash");
     assert_eq!(d.params["mod_file"], files[1]);
 
-    // Sin metadatos y con dos candidatos no se adivina.
+    // Without metadata and with two candidates it is not guessed.
     let input = DoctorInput {
         jars: None,
         ..input
@@ -269,8 +269,8 @@ fn suspected_mods_no_culpa_a_otro_mod_con_el_mismo_prefijo() {
     assert!(analyze(&input).iter().all(|d| d.kind != "mod_code_crash"));
 }
 
-/// Un primer marco en una biblioteca (Kotlin, ASM, MixinExtras, SLF4J, JOML)
-/// no es del mod que la trae: el culpable es el siguiente marco.
+/// A first frame in a library (Kotlin, ASM, MixinExtras, SLF4J, JOML) does not belong to
+/// the mod that ships it: the culprit is the next frame.
 #[test]
 fn un_marco_de_biblioteca_no_culpa_a_quien_la_trae() {
     for (lib, jar) in [

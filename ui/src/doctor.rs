@@ -1,9 +1,9 @@
-//! Doctor (doctor/doctor_dialog.dart): informe de la última partida de una
-//! instancia, con arreglos automáticos.
+//! Doctor (doctor/doctor_dialog.dart): report on an instance's last game, with automatic
+//! fixes.
 //!
-//! `Doctor` corre en el hilo de la UI y rellena `DoctorState`; el trabajo con
-//! el núcleo lo hace un `DoctorActions` (`CoreDoctor` en la app, un registro
-//! en los tests), que entrega los resultados con [`post`].
+//! `Doctor` runs on the UI thread and fills `DoctorState`; the work with the core is done
+//! by a `DoctorActions` (`CoreDoctor` in the app, a recorder in the tests), which delivers
+//! the results with [`post`].
 
 mod texts;
 
@@ -17,8 +17,8 @@ use crate::controller::Controller;
 use crate::errors::Failure;
 use crate::{DiagnosisItem, DoctorState, LoadState, MainWindow, PlanItem, i18n};
 
-/// El núcleo devuelve una frase en español para el CLI. La UI usa la
-/// acción que se aplicó tras volver a analizar, incluso si cambió el informe.
+/// The core returns a sentence in Spanish for the CLI. The UI uses the action that was
+/// applied after re-analyzing, even if the report changed.
 fn fix_text(lang: &str, fix: &FixAction, done: bool) -> String {
     use FixAction::*;
     let (name, value) = match fix {
@@ -41,7 +41,7 @@ fn fix_text(lang: &str, fix: &FixAction, done: bool) -> String {
     i18n::text(lang, &format!("fix{name}{suffix}")).replace("{value}", &value)
 }
 
-/// Un diagnóstico (`DiagnosisView`).
+/// A diagnosis (`DiagnosisView`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Diagnosis {
     pub id: String,
@@ -61,28 +61,28 @@ pub struct Report {
     pub diagnoses: Vec<Diagnosis>,
     pub crash_excerpt: Option<String>,
     pub crash_report_path: Option<String>,
-    /// Hay un «Identificar y arreglar» que se puede deshacer.
+    /// There is an «Identificar y arreglar» ("Identify and fix") that can be undone.
     pub can_undo: bool,
 }
 
-/// Una acción de «Identificar y arreglar».
+/// An action of «Identificar y arreglar» ("Identify and fix").
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlanAction {
     pub title: String,
     pub description: String,
-    /// No se puede aplicar: por qué.
+    /// It cannot be applied: why.
     pub error: Option<String>,
-    /// Ya aplicada: (bien, mensaje).
+    /// Already applied: (ok, message).
     pub result: Option<(bool, String)>,
 }
 
-/// `FixPlan` del núcleo, para la UI.
+/// The core's `FixPlan`, for the UI.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Plan {
     pub actions: Vec<PlanAction>,
-    /// Se aplicó (hay backup para deshacer).
+    /// It was applied (there is a backup to undo it).
     pub applied: bool,
-    /// La identificación no tuvo red.
+    /// The identification had no network.
     pub offline: bool,
 }
 
@@ -131,8 +131,8 @@ enum Auto {
     Ready = 2,
     Applying = 3,
     Done = 4,
-    /// «Deshacer» en vuelo: se ve como «aplicando» (3) pero su petición no
-    /// lleva `seq`, así que `analyze` no la reinicia.
+    /// «Deshacer» ("Undo") in flight: it is seen as "applying" (3) but its request carries no
+    /// `seq`, so `analyze` does not reset it.
     Undoing = 5,
 }
 
@@ -145,7 +145,8 @@ impl Auto {
         }
     }
 
-    /// Hay una petición de «Identificar y arreglar» o de «Deshacer» en camino.
+    /// There is an «Identificar y arreglar» ("Identify and fix") or «Deshacer» ("Undo")
+    /// request in flight.
     fn busy(self) -> bool {
         matches!(self, Auto::Planning | Auto::Applying | Auto::Undoing)
     }
@@ -200,19 +201,18 @@ impl Report {
     }
 }
 
-/// Lo que Doctor pide fuera de la UI.
+/// What Doctor requests outside the UI.
 pub trait DoctorActions {
-    /// Analiza → [`Doctor::report`] con el mismo `seq`.
+    /// Analyzes → [`Doctor::report`] with the same `seq`.
     fn diagnose(&self, instance_id: &str, seq: u64);
-    /// Aplica el arreglo de un diagnóstico → [`Doctor::fixed`] con la misma
-    /// instancia.
+    /// Applies the fix of a diagnosis → [`Doctor::fixed`] with the same instance.
     fn apply_fix(&self, instance_id: &str, diagnosis_id: &str);
-    /// Abre el crash report con la aplicación del sistema.
+    /// Opens the crash report with the system application.
     fn open_path(&self, path: &str);
-    /// «Identificar y arreglar»: plan (`apply = false`) o plan aplicado con
-    /// backup → [`Doctor::planned`] con el mismo `seq`.
+    /// «Identificar y arreglar» ("Identify and fix"): plan (`apply = false`) or plan applied
+    /// with a backup → [`Doctor::planned`] with the same `seq`.
     fn auto_fix(&self, instance_id: &str, seq: u64, apply: bool);
-    /// Deshace el último «Identificar y arreglar» → [`Doctor::undone`].
+    /// Undoes the last «Identificar y arreglar» ("Identify and fix") → [`Doctor::undone`].
     fn undo(&self, instance_id: &str);
 }
 
@@ -220,12 +220,12 @@ thread_local! {
     static DOCTOR: RefCell<Option<Rc<Doctor>>> = const { RefCell::new(None) };
 }
 
-/// Ejecuta `f` en el hilo de la UI con el controlador de Doctor.
+/// Runs `f` on the UI thread with the Doctor controller.
 pub fn post(f: impl FnOnce(&Doctor) + Send + 'static) {
     crate::slot::post_to(&DOCTOR, move |x| f(x));
 }
 
-/// `f` con el controlador, ya en el hilo de la UI.
+/// `f` with the controller, already on the UI thread.
 pub fn with(f: impl FnOnce(&Doctor)) {
     crate::slot::with_slot(&DOCTOR, |x| f(x));
 }
@@ -235,11 +235,11 @@ pub struct Doctor {
     shell: Rc<Controller>,
     actions: Box<dyn DoctorActions>,
     instance: RefCell<Option<String>>,
-    /// Último análisis pedido (los viejos no pisan).
+    /// Last analysis requested (old ones do not overwrite).
     seq: Cell<u64>,
     report: RefCell<Option<Report>>,
-    /// Arreglo en curso: (instancia, diagnóstico). Sobrevive a cerrar el
-    /// diálogo: hay uno a la vez.
+    /// Fix in progress: (instance, diagnosis). It survives closing the dialog: there is one at
+    /// a time.
     applying: RefCell<Option<(String, String)>>,
     items: Rc<VecModel<DiagnosisItem>>,
     auto: Cell<Auto>,
@@ -328,7 +328,7 @@ impl Doctor {
         me
     }
 
-    /// Abre Doctor para una instancia (`showDoctor`).
+    /// Opens Doctor for an instance (`showDoctor`).
     pub fn open(&self, instance_id: &str) {
         let name = self
             .shell
@@ -359,8 +359,8 @@ impl Doctor {
         };
         let seq = self.seq.get() + 1;
         self.seq.set(seq);
-        // `seq` descarta la respuesta de «Identificar y arreglar» que venía en
-        // camino: sin esto, la pantalla se quedaría esperándola (#148).
+        // `seq` discards the «Identificar y arreglar» ("Identify and fix") response that was in
+        // flight: without this, the screen would stay waiting for it (#148).
         if matches!(self.auto.get(), Auto::Planning | Auto::Applying) {
             self.reset_auto();
         }
@@ -369,7 +369,7 @@ impl Doctor {
         self.actions.diagnose(&id, seq);
     }
 
-    /// Resultado del análisis.
+    /// Result of the analysis.
     pub fn report(&self, seq: u64, r: Result<Report, Failure>) {
         if seq != self.seq.get() {
             return;
@@ -388,8 +388,8 @@ impl Doctor {
         *self.plan.borrow_mut() = None;
     }
 
-    /// Pide el plan (o aplicarlo). Comparte `seq` con el análisis: si se vuelve
-    /// a analizar o se cambia de instancia, el resultado viejo no pisa.
+    /// Requests the plan (or applying it). It shares `seq` with the analysis: if it is
+    /// analyzed again or the instance changes, the old result does not overwrite.
     fn start_auto(&self, apply: bool) {
         if self.applying.borrow().is_some() || self.auto.get().busy() {
             return;
@@ -423,7 +423,7 @@ impl Doctor {
                     let lang = self.shell.lang();
                     self.shell
                         .toast(&i18n::text(&lang, "doctorAutoDone"), false);
-                    // El informe cambia: se analiza otra vez sin perder el resumen.
+                    // The report changes: it is analyzed again without losing the summary.
                     if let Some(id) = self.instance.borrow().clone() {
                         let seq = self.seq.get() + 1;
                         self.seq.set(seq);
@@ -477,11 +477,11 @@ impl Doctor {
         self.actions.apply_fix(&id, diagnosis_id);
     }
 
-    /// Resultado del arreglo: aviso y nuevo análisis (memoria, JVM o loader
-    /// cambian la instancia: la lista se recarga en `CoreDoctor`).
+    /// Result of the fix: notice and new analysis (memory, JVM or loader change the instance:
+    /// the list is reloaded in `CoreDoctor`).
     pub fn fixed(&self, instance_id: &str, r: Result<String, Failure>) {
         *self.applying.borrow_mut() = None;
-        // Solo se vuelve a analizar si el diálogo sigue en esa instancia.
+        // It is only analyzed again if the dialog is still on that instance.
         let current = self.instance.borrow().as_deref() == Some(instance_id);
         let lang = self.shell.lang();
         match r {
@@ -505,8 +505,8 @@ impl Doctor {
                 }
             }
         }
-        // Otra instancia abierta: sus botones vuelven a estar libres; su
-        // informe (o su error) no se toca.
+        // Another instance is open: its buttons are free again; its report (or its error) is not
+        // touched.
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<DoctorState>().set_applying(false);
         }
@@ -592,7 +592,7 @@ impl Doctor {
     }
 }
 
-/// Doctor contra el núcleo.
+/// Doctor against the core.
 pub struct CoreDoctor {
     pub backend: crate::backend::Backend,
     pub lang: String,
@@ -631,8 +631,8 @@ impl DoctorActions for CoreDoctor {
             diagnosis_id.to_owned(),
         );
         self.backend.rt.spawn(async move {
-            // Como el bridge: se vuelve a analizar y se aplica el arreglo de
-            // ese diagnóstico si sigue ahí.
+            // Like the bridge: it is analyzed again and that diagnosis's fix is applied if it is
+            // still there.
             let r = async {
                 let report = b.core.diagnose(&id).await?;
                 let d = report

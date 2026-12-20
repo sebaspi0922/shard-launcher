@@ -1,13 +1,13 @@
-//! Propiedad de Contenido sin clave de CurseForge: sea cual sea la secuencia
-//! de eventos (elegir fuente, quitar o guardar la clave, cambiar tipo o
-//! texto, contestar búsquedas), CurseForge solo está elegido y solo se busca
-//! con clave guardada, y el selector de fuentes solo se ve con clave.
+//! Property of Contenido without a CurseForge key: whatever the sequence of events (choose
+//! source, remove or save the key, change type or text, answer searches), CurseForge is only
+//! selected and only searched with a saved key, and the source selector is only seen with a
+//! key.
 //!
-//! Los eventos de fuente, tipo y texto entran por los callbacks de Slint
-//! (`ContentState`), como en la ventana real.
+//! The source, type and text events enter through Slint's callbacks (`ContentState`), as in
+//! the real window.
 //!
-//! Un solo `#[test]` (el backend de pruebas de Slint se inicia una vez por
-//! proceso) que corre el modelo de proptest a mano.
+//! A single `#[test]` (Slint's test backend starts once per process) that runs the proptest
+//! model by hand.
 
 mod comun;
 use comun::settle;
@@ -22,16 +22,16 @@ use shard_ui::fixtures::{self, Recorder};
 use shard_ui::{ContentState, MainWindow, Route};
 use slint::ComponentHandle;
 
-/// Qué le pasa a Contenido.
+/// What happens to Contenido.
 #[derive(Clone, Debug)]
 enum Evento {
-    /// Elegir la fuente (por código, como el selector).
+    /// Choose the source (by code, like the selector).
     Fuente(&'static str),
-    /// Cambia la clave guardada (se guarda o se quita).
+    /// Changes the saved key (it is saved or removed).
     Clave(bool),
     Tipo(&'static str),
     Texto(String),
-    /// Llega la respuesta de la búsqueda en curso.
+    /// The response of the search in progress arrives.
     Responder,
 }
 
@@ -53,7 +53,7 @@ fn selector(ui: &MainWindow) -> usize {
         .len()
 }
 
-/// Aplica la secuencia y comprueba el invariante tras cada evento.
+/// Applies the sequence and checks the invariant after each event.
 fn corre(eventos: &[Evento]) -> Result<(), TestCaseError> {
     let ui = MainWindow::new().unwrap();
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
@@ -74,11 +74,11 @@ fn corre(eventos: &[Evento]) -> Result<(), TestCaseError> {
     settle();
     rec.take();
 
-    // Lo que Contenido sabe de la clave: nada hasta que llega `state`.
+    // What Contenido knows about the key: nothing until `state` arrives.
     let mut clave: Option<bool> = None;
     for (i, e) in eventos.iter().enumerate() {
         match e {
-            // Por los callbacks de Slint, como el selector y el campo de búsqueda.
+            // Through Slint's callbacks, like the selector and the search field.
             Evento::Fuente(s) => ui
                 .global::<ContentState>()
                 .invoke_source_changed((*s).into()),
@@ -140,8 +140,8 @@ fn curseforge_solo_con_clave_sea_cual_sea_el_orden() {
         },
     )))
     .unwrap();
-    // Los casos que el azar no siempre alcanza con pocas secuencias: elegir
-    // CurseForge con clave y luego quitarla, y elegirlo sin clave.
+    // The cases that randomness does not always reach with few sequences: choose CurseForge
+    // with a key and then remove it, and choose it without a key.
     corre(&[
         Evento::Clave(true),
         Evento::Fuente("curseforge"),

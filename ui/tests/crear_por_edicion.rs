@@ -1,8 +1,8 @@
-//! «Nueva instancia» empieza por elegir la edición (Java, Bedrock u Horizon) y muestra solo
-//! las opciones de esa edición. Deja capturas en `target/ediciones-capturas/` (o
-//! `EDICIONES_CAPTURAS`) para revisarlas.
+//! «Nueva instancia» starts by choosing the edition (Java, Bedrock or Horizon) and shows
+//! only the options of that edition. It leaves screenshots in `target/ediciones-capturas/`
+//! (or `EDICIONES_CAPTURAS`) for review.
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por proceso.
+//! A single `#[test]`: the Slint test backend starts once per process.
 
 mod comun;
 use comun::teclado;
@@ -19,7 +19,7 @@ use shard_ui::fixtures::{self, Recorder};
 use shard_ui::{CreateInstanceState, MainWindow, Route, trash};
 use slint::{ComponentHandle, Model};
 
-/// Como la app real: ofrece Horizon y Bedrock.
+/// Like the real app: it offers Horizon and Bedrock.
 struct ComoLaApp(Recorder);
 
 impl CreateActions for ComoLaApp {
@@ -88,7 +88,7 @@ fn engine(id: &str, name: &str, available: bool, version: Option<&str>) -> Engin
     }
 }
 
-/// Linux con BedrockOnLinux 4.0.0 cuando Shard se probó con la 3.0.2.
+/// Linux with BedrockOnLinux 4.0.0 when Shard was tested with 3.0.2.
 fn con_aviso_de_version() -> Vec<Engine> {
     let mut motores = linux(Some("4.0.0"));
     motores[1].version_warning = Some(lcore::notice::bedrock_version_untested(
@@ -99,7 +99,7 @@ fn con_aviso_de_version() -> Vec<Engine> {
     motores
 }
 
-/// Lo que ve Linux; `bol` = versión instalada de BedrockOnLinux.
+/// What Linux sees; `bol` = installed version of BedrockOnLinux.
 fn linux(bol: Option<&str>) -> Vec<Engine> {
     vec![
         engine("windows_store", "Microsoft Store", false, None),
@@ -109,7 +109,7 @@ fn linux(bol: Option<&str>) -> Vec<Engine> {
     ]
 }
 
-/// Lo que ve Windows con el juego de la Store.
+/// What Windows sees with the Store game.
 fn windows() -> Vec<Engine> {
     vec![
         engine(
@@ -124,7 +124,7 @@ fn windows() -> Vec<Engine> {
     ]
 }
 
-/// Un sistema donde no hay con qué abrir Bedrock.
+/// A system where there is nothing to open Bedrock with.
 fn sin_motor() -> Vec<Engine> {
     vec![
         engine("windows_store", "Microsoft Store", false, None),
@@ -142,7 +142,7 @@ struct App {
 }
 
 impl App {
-    /// Abre «Nueva instancia» con la lista de versiones y los motores ya cargados.
+    /// Opens «Nueva instancia» with the version list and the engines already loaded.
     fn abrir(&self, motores: Vec<Engine>) {
         self.rec.take();
         self.ctl.new_instance();
@@ -156,7 +156,7 @@ impl App {
         self.ui.global::<CreateInstanceState>()
     }
 
-    /// Los textos de las tarjetas: `(edición, nombre, línea, estado)`.
+    /// The texts of the cards: `(edition, name, line, state)`.
     fn tarjetas(&self) -> Vec<(String, String, String, String)> {
         self.st()
             .get_editions()
@@ -216,7 +216,7 @@ fn crear_por_edicion() {
     let a = montar("es");
     let st = a.st();
 
-    // Primer paso: tres tarjetas y nada más (ni nombre ni Crear).
+    // First step: three cards and nothing else (no name and no Crear).
     a.abrir(linux(Some("3.0.2")));
     assert!(st.get_picking());
     assert_eq!(
@@ -252,7 +252,8 @@ fn crear_por_edicion() {
         by_id(&a.ui, "filled").is_empty(),
         "«Crear» solo está en el formulario"
     );
-    // Al abrir, el foco ya está en la primera tarjeta: flechas e Intro sirven sin pulsar Tab.
+    // On opening, the focus is already on the first card: arrow keys and Enter work without
+    // pressing Tab.
     teclado::settle();
     assert_eq!(
         teclado::focused(&a.ui).map(|f| f.nombre()).as_deref(),
@@ -261,8 +262,8 @@ fn crear_por_edicion() {
     );
     snap(&a.ui, &out.join("crear-0-ediciones.png"));
 
-    // Teclado: Tab recorre las tarjetas en orden (y acaba en su primera parada), las
-    // flechas pasan de una tarjeta a otra e Intro elige.
+    // Keyboard: Tab walks the cards in order (and ends at its first stop), the arrow keys move
+    // from one card to another and Enter chooses.
     teclado::assert_orden_tab(
         &a.ui,
         &["Bedrock", "Horizon", "Cancelar", "Nueva instancia", "Java"],
@@ -280,7 +281,7 @@ fn crear_por_edicion() {
     assert_eq!(st.get_edition(), "bedrock");
     assert_eq!(a.create.pending().unwrap().loader, "bedrock");
 
-    // Atrás conserva el nombre que se escribió; elegir otra edición fija su loader.
+    // Back keeps the name that was typed; choosing another edition sets its loader.
     st.set_name("Mi mundo".into());
     st.invoke_name_edited("Mi mundo".into());
     click(&by_label(&a.ui, "Atrás"));
@@ -303,7 +304,7 @@ fn crear_por_edicion() {
         by_id(&a.ui, "version").len() > 1,
         "Java trae la lista de versiones"
     );
-    // Solo los cinco loaders de Java.
+    // Only the five Java loaders.
     let loaders: Vec<String> = by_id(&a.ui, "loader")
         .iter()
         .map(|e| e.accessible_label().unwrap().to_string())
@@ -311,7 +312,7 @@ fn crear_por_edicion() {
     assert_eq!(loaders, ["Vanilla", "Fabric", "Quilt", "Forge", "NeoForge"]);
     a.create.close();
 
-    // Bedrock en Linux con BedrockOnLinux: su fila, «Cambiar motor» y las builds.
+    // Bedrock on Linux with BedrockOnLinux: its row, «Cambiar motor» and the builds.
     a.abrir(linux(Some("3.0.2")));
     a.rec.take();
     click(&tarjeta(&a.ui, "Bedrock"));
@@ -336,7 +337,7 @@ fn crear_por_edicion() {
     snap(&a.ui, &out.join("crear-1-bedrock-cambiar-motor.png"));
     a.create.close();
 
-    // Windows: solo la Store; al desplegar se explica por qué no está la vía Android.
+    // Windows: only the Store; when expanded, it explains why the Android route is not there.
     a.abrir(windows());
     click(&tarjeta(&a.ui, "Bedrock"));
     assert_eq!(by_id(&a.ui, "engine").len(), 1);
@@ -345,7 +346,7 @@ fn crear_por_edicion() {
     snap(&a.ui, &out.join("crear-1-bedrock-windows.png"));
     a.create.close();
 
-    // Horizon: la build y qué es, sin loaders ni lista de versiones.
+    // Horizon: the build and what it is, without loaders or a version list.
     a.abrir(linux(Some("3.0.2")));
     click(&tarjeta(&a.ui, "Horizon"));
     create_instance::with(|d| {
@@ -355,7 +356,7 @@ fn crear_por_edicion() {
     snap(&a.ui, &out.join("crear-1-horizon.png"));
     a.create.close();
 
-    // Sin ningún motor para este sistema: la tarjeta se puede elegir y el paso 1 dice por qué.
+    // Without any engine for this system: the card can be chosen and step 1 says why.
     a.abrir(sin_motor());
     assert_eq!(
         a.tarjetas()[1].3,
@@ -375,7 +376,8 @@ fn crear_por_edicion() {
     snap(&a.ui, &out.join("crear-1-bedrock-sin-motor.png"));
     a.create.close();
 
-    // Un motor con una versión que Shard no probó: el aviso sale en el idioma de la interfaz.
+    // An engine with a version that Shard did not test: the notice comes out in the interface
+    // language.
     let aviso = |a: &App, esperado: &str| {
         a.abrir(con_aviso_de_version());
         click(&tarjeta(&a.ui, "Bedrock"));
@@ -389,7 +391,7 @@ fn crear_por_edicion() {
         "Shard se probó con BedrockOnLinux 3.0.2 y tienes la 4.0.0: si algo no abre, avisa.",
     );
 
-    // En inglés.
+    // In English.
     a.ctl.set_language("en");
     a.abrir(linux(None));
     assert_eq!(
@@ -406,7 +408,7 @@ fn crear_por_edicion() {
     );
     a.ui.hide().unwrap();
 
-    // Sin otras ediciones (escenas de paridad): abre directo en el formulario de Java.
+    // Without other editions (parity scenes): it opens straight on the Java form.
     let j = montar_con("es", |rec| Box::new(rec));
     j.ctl.new_instance();
     create_instance::with(|d| {
@@ -424,8 +426,8 @@ fn crear_por_edicion() {
     j.ui.hide().unwrap();
 }
 
-/// La tarjeta de una edición en «Nueva instancia». Por etiqueta sola chocaría con la insignia de
-/// edición de las tarjetas de la Biblioteca, que va antes en el árbol.
+/// The card of an edition in «Nueva instancia». By label alone it would collide with the
+/// edition badge of the Library cards, which comes earlier in the tree.
 fn tarjeta(ui: &MainWindow, edicion: &str) -> i_slint_backend_testing::ElementHandle {
     by_id(ui, "edition")
         .into_iter()

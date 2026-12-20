@@ -1,10 +1,9 @@
-//! Propiedades de los topes al leer jars: los anidados repetidos se abren una
-//! sola vez, se abren como mucho 256 por jar, el trabajo no
-//! depende de cuántas veces se repita un nombre (#46), un archivo de
-//! metadatos que pasa de 1 MiB descomprimido se ignora (#46), lo que se lee
-//! de los anidados (bytes y texto) tiene tope aunque la lectura falle, los
-//! registros del directorio central que declaran también, y lo que sale de un
-//! jar tiene un tope aunque sus metadatos se copien en cada mod.
+//! Properties of the limits when reading jars: repeated nested ones are opened only
+//! once, at most 256 per jar are opened, the work does not depend on how many times a
+//! name is repeated (#46), a metadata file that exceeds 1 MiB uncompressed is ignored
+//! (#46), what is read from nested ones (bytes and text) has a limit even if the read
+//! fails, the central directory records that they declare do too, and what comes out
+//! of a jar has a limit even if its metadata is copied into each mod.
 
 use std::io::{Cursor, Read, Write};
 
@@ -15,8 +14,8 @@ use super::tests::jar;
 use super::*;
 use crate::proptest_util::config;
 
-/// Un zip sin comprimir: los jars anidados no necesitan compresión y así
-/// construir cientos de ellos por caso no domina el tiempo del test.
+/// An uncompressed zip: nested jars do not need compression and this way building
+/// hundreds of them per case does not dominate the test time.
 fn jar_sin_comprimir(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let opts =
@@ -32,25 +31,25 @@ fn fabric_jar(meta: serde_json::Value) -> Vec<u8> {
     jar_sin_comprimir(&[("fabric.mod.json", meta.to_string().as_bytes())])
 }
 
-// Los topes por jar y por archivo se fijan aquí con su valor: si el producto
-// los cambia, estos tests tienen que decirlo (es una decisión de producto, no
-// un detalle). Los totales en bytes siguen al código.
-/// Niveles de jars dentro de jars que se leen por debajo del principal.
+// The per-jar and per-file limits are fixed here with their value: if the product
+// changes them, these tests have to say so (it is a product decision, not a detail).
+// The totals in bytes follow the code.
+/// Levels of jars inside jars that are read below the main one.
 const NIVELES: usize = 3;
-/// Jars anidados que se abren como mucho por jar.
+/// Nested jars that are opened at most per jar.
 const ANIDADOS: usize = 256;
-/// Bytes sin comprimir que se leen como mucho de un archivo de metadatos.
+/// Uncompressed bytes that are read at most from a metadata file.
 const ENTRADA: u64 = 1 << 20;
-/// Bytes de metadatos que se leen como mucho en total de los jars anidados.
+/// Metadata bytes that are read at most in total from the nested jars.
 const TEXTO_ANIDADOS: usize = super::MAX_NESTED_TEXT as usize;
-/// Bytes que ocupan como mucho los mods que salen de un jar.
+/// Bytes that the mods coming out of a jar occupy at most.
 const SALIDA: usize = super::MAX_OUTPUT_BYTES as usize;
 
 fn leer(file: &str, bytes: Vec<u8>) -> JarMeta {
     read_archive(Cursor::new(bytes), file, true)
 }
 
-/// Los mods de un jar leído, o fallo si no era un zip.
+/// The mods of a jar that was read, or a failure if it was not a zip.
 fn mods_de(j: &JarMeta) -> &[ModMeta] {
     match j {
         JarMeta::Mods { mods, .. } => mods,
@@ -58,14 +57,14 @@ fn mods_de(j: &JarMeta) -> &[ModMeta] {
     }
 }
 
-/// Lo que el mod principal del jar dice que cubre, ordenado.
+/// What the jar's main mod says it covers, sorted.
 fn cubre(j: &JarMeta) -> Vec<(String, String)> {
     let mut v = mods_de(j)[0].provides.clone();
     v.sort();
     v
 }
 
-/// Un jar fabric con el mismo id y la lista de jars anidados dada.
+/// A fabric jar with the same id and the given list of nested jars.
 fn con_anidados(id: &str, rutas: &[String], extra: &[(String, Vec<u8>)]) -> Vec<u8> {
     let meta = json!({
         "id": id, "version": "1",
@@ -77,7 +76,7 @@ fn con_anidados(id: &str, rutas: &[String], extra: &[(String, Vec<u8>)]) -> Vec<
     jar_sin_comprimir(&entries)
 }
 
-/// Qué hay detrás de un nombre de jar anidado.
+/// What is behind a nested jar name.
 #[derive(Debug, Clone, Copy)]
 enum Anidado {
     Valido,
@@ -88,10 +87,10 @@ enum Anidado {
 proptest! {
     #![proptest_config(config(48))]
 
-    /// Un nombre repetido (y en cualquier orden) cuenta como uno: lo que cubre
-    /// el jar no tiene duplicados y solo depende de qué nombres hay, no de
-    /// cuántas veces ni en qué orden. Los anidados que no existen o no son
-    /// zip se saltan sin más. Vale con la lista de Fabric y con la de JarJar.
+    /// A repeated name (and in any order) counts as one: what the jar covers has no
+    /// duplicates and depends only on which names there are, not on how many times or in
+    /// what order. Nested ones that do not exist or are not zips are simply skipped. It
+    /// holds for Fabric's list and for JarJar's.
     #[test]
     fn los_anidados_repetidos_se_abren_una_vez(
         pool in prop::collection::vec(
@@ -150,9 +149,8 @@ proptest! {
         prop_assert_eq!(con_repetidos, esperado);
     }
 
-    /// Un jar hostil que lista el mismo anidado cientos de veces en cada nivel
-    /// se lee en poco tiempo y cubre cada nivel una sola vez, hasta
-    /// 3 niveles.
+    /// A hostile jar that lists the same nested one hundreds of times at each level is
+    /// read in a short time and covers each level only once, up to 3 levels.
     #[test]
     fn una_cadena_con_repeticiones_termina(
         repeticiones in prop::collection::vec(1usize..400, 1..6),
@@ -168,8 +166,8 @@ proptest! {
             );
             ids.push(id);
         }
-        // `ids` va de abajo arriba: el último es el principal; le quedan
-        // `NIVELES` niveles de anidados por debajo.
+        // `ids` goes from bottom to top: the last one is the main one; it has `NIVELES`
+        // levels of nested ones below it.
         ids.pop();
         ids.reverse();
         ids.truncate(NIVELES);
@@ -190,9 +188,8 @@ proptest! {
         prop_assert_eq!(cubre(&j), esperado);
     }
 
-    /// Por jar se abren como mucho 256 anidados, cuenten como
-    /// cuenten los niveles: `a` hojas distintas más un jar intermedio con `b`
-    /// hojas propias.
+    /// At most 256 nested ones are opened per jar, however the levels count: `a` distinct
+    /// leaves plus an intermediate jar with `b` leaves of its own.
     #[test]
     fn se_abren_como_mucho_max_nested_jars(a in 0usize..400, b in 0usize..400) {
         let hoja = |i: usize| (format!("META-INF/jars/h{i:04}.jar"), fabric_jar(json!({"id": format!("h{i}"), "version": "1"})));
@@ -201,7 +198,7 @@ proptest! {
         let intermedio = con_anidados("medio", &rutas_b, &hojas_b);
 
         let mut extra: Vec<(String, Vec<u8>)> = (0..a).map(hoja).collect();
-        // El intermedio se abre el último (los nombres se ordenan).
+        // The intermediate one is opened last (the names are sorted).
         extra.push(("META-INF/jars/zz.jar".to_owned(), intermedio));
         let rutas: Vec<String> = extra.iter().map(|(n, _)| n.clone()).collect();
         let j = leer("fuera.jar", con_anidados("fuera", &rutas, &extra));
@@ -211,11 +208,11 @@ proptest! {
     }
 }
 
-/// Cientos de anidados con metadatos casi de 1 MiB no se parsean enteros: el
-/// texto que se lee de ellos tiene un tope total, y no 256 jars × 6 archivos ×
-/// 1 MiB (un jar de 1 MB tardaba más de 40 s en leerse, hallado con cargo-fuzz).
-/// El relleno va en una clave que no se usa, así que no gasta del tope de
-/// salida: solo lo para el tope de texto.
+/// Hundreds of nested ones with metadata of almost 1 MiB are not parsed whole: the
+/// text read from them has a total limit, and not 256 jars × 6 files × 1 MiB (a 1 MB
+/// jar took more than 40 s to read, found with cargo-fuzz). The filler goes in a key
+/// that is not used, so it does not spend any of the output limit: only the text limit
+/// stops it.
 #[test]
 fn el_texto_de_los_anidados_tiene_tope_total() {
     const GRANDE: usize = 512 << 10;
@@ -234,25 +231,24 @@ fn el_texto_de_los_anidados_tiene_tope_total() {
         leidos <= TEXTO_ANIDADOS / GRANDE,
         "se leyeron {leidos} anidados de {GRANDE} bytes de metadatos"
     );
-    // El tope no deja sin leer lo razonable.
+    // The limit does not leave reasonable content unread.
     assert!(
         leidos >= TEXTO_ANIDADOS / GRANDE / 2,
         "solo {leidos} anidados"
     );
 }
 
-/// Los metadatos de anidados que pasan de 1 MiB se rechazan, pero descomprimir
-/// lo suficiente para saberlo también gasta del tope total: tras 16 rechazos
-/// ya no se lee nada más de los anidados (sin esto, 256 anidados con
-/// archivos de 1 MiB + 1 descomprimían más de 1 GiB aunque el tope sea
-/// 16 MiB; hallado con cargo-fuzz).
+/// Nested metadata over 1 MiB is rejected, but decompressing enough to find that out
+/// also spends from the total limit: after 16 rejections nothing more is read from the
+/// nested ones (without this, 256 nested ones with files of 1 MiB + 1 decompressed
+/// more than 1 GiB even though the limit is 16 MiB; found with cargo-fuzz).
 #[test]
 fn los_metadatos_rechazados_de_los_anidados_gastan_del_tope() {
     let enorme = json!({"id": "enorme", "version": "1", "name": "x".repeat(ENTRADA as usize)});
     let enorme = jar(&[("fabric.mod.json", enorme.to_string().as_bytes())]);
     let sano = |id: &str| fabric_jar(json!({"id": id, "version": "1"}));
 
-    // Por orden de nombre: uno sano, 20 que se rechazan y otro sano.
+    // In name order: one healthy, 20 that are rejected and another healthy one.
     let mut hojas: Vec<(String, Vec<u8>)> = vec![("META-INF/jars/a.jar".into(), sano("primero"))];
     for i in 0..20 {
         hojas.push((format!("META-INF/jars/b{i:02}.jar"), enorme.clone()));
@@ -264,13 +260,12 @@ fn los_metadatos_rechazados_de_los_anidados_gastan_del_tope() {
     assert_eq!(cubre(&j), vec![("primero".to_owned(), "1".to_owned())]);
 }
 
-/// Rompe el CRC de todas las entradas de un zip (en el encabezado local y en
-/// el directorio central) sin tocar los datos.
+/// Breaks the CRC of all the entries of a zip (in the local header and in the central
+/// directory) without touching the data.
 fn con_crc_roto(mut zip: Vec<u8>, entradas: usize) -> Vec<u8> {
     let mut rotos = 0;
     for i in 0..zip.len().saturating_sub(20) {
-        // El CRC está a 14 bytes del inicio del encabezado local y a 16 del
-        // central.
+        // The CRC is 14 bytes from the start of the local header and 16 from the central one.
         let desplazamiento = match &zip[i..i + 4] {
             b"PK\x03\x04" => 14,
             b"PK\x01\x02" => 16,
@@ -285,17 +280,17 @@ fn con_crc_roto(mut zip: Vec<u8>, entradas: usize) -> Vec<u8> {
     zip
 }
 
-/// Un metadato de justo 1 MiB con el CRC roto se descomprime entero y falla
-/// al llegar al final: lo descomprimido gasta del tope igual que si se
-/// rechazara (sin esto, 256 anidados con 6 archivos así descomprimían 1,5 GiB
-/// sin gastar nada del tope; hallado en la revisión del fuzz).
+/// A metadata file of exactly 1 MiB with a broken CRC is decompressed whole and fails
+/// at the end: what was decompressed spends from the limit just as if it were rejected
+/// (without this, 256 nested ones with 6 such files decompressed 1.5 GiB without
+/// spending anything from the limit; found in the fuzz review).
 #[test]
 fn los_metadatos_con_crc_roto_de_los_anidados_gastan_del_tope() {
     let justo = vec![b' '; ENTRADA as usize];
     let roto = con_crc_roto(jar(&[("fabric.mod.json", &justo)]), 1);
     let sano = |id: &str| fabric_jar(json!({"id": id, "version": "1"}));
 
-    // Por orden de nombre: uno sano, 20 con el CRC roto y otro sano.
+    // In name order: one healthy, 20 with a broken CRC and another healthy one.
     let mut hojas: Vec<(String, Vec<u8>)> = vec![("META-INF/jars/a.jar".into(), sano("primero"))];
     for i in 0..20 {
         hojas.push((format!("META-INF/jars/b{i:02}.jar"), roto.clone()));
@@ -307,11 +302,11 @@ fn los_metadatos_con_crc_roto_de_los_anidados_gastan_del_tope() {
     assert_eq!(cubre(&j), vec![("primero".to_owned(), "1".to_owned())]);
 }
 
-/// Un jar con un anidado sano (`a.jar`), `n` nombres (`b00.jar`…) que
-/// apuntan a los mismos `tam` bytes de ceros, con el CRC roto si `roto`, y otro
-/// sano al final (`z.jar`). Los ceros se guardan una vez: el crate zip no mira
-/// que el nombre del encabezado local coincida con el del directorio central,
-/// así que un jar de pocos KB comprimido puede repetir un anidado enorme.
+/// A jar with a healthy nested one (`a.jar`), `n` names (`b00.jar`…) that point to the
+/// same `tam` bytes of zeros, with a broken CRC if `roto`, and another healthy one at
+/// the end (`z.jar`). The zeros are stored once: the zip crate does not check that the
+/// local header name matches the central directory one, so a jar of a few compressed KB
+/// can repeat a huge nested one.
 fn con_anidados_compartidos(n: usize, tam: u64, roto: bool) -> Vec<u8> {
     let b = |i: usize| format!("META-INF/jars/b{i:02}.jar");
     let mut rutas = vec![
@@ -352,13 +347,13 @@ fn con_anidados_compartidos(n: usize, tam: u64, roto: bool) -> Vec<u8> {
     zip
 }
 
-/// Un anidado que no cabe en lo que queda del tope de bytes de los anidados
-/// se rechaza, pero lo descomprimido para saberlo gasta del tope: tras él no
-/// se abre nada más (sin esto, 256 nombres que apuntan a 200 MiB de ceros
-/// descomprimían unos 14 GiB en un jar de 230 KB; hallado en la revisión del fuzz).
+/// A nested one that does not fit in what remains of the nested bytes limit is
+/// rejected, but what was decompressed to find out spends from the limit: after it
+/// nothing more is opened (without this, 256 names pointing to 200 MiB of zeros
+/// decompressed about 14 GiB in a 230 KB jar; found in the fuzz review).
 #[test]
 fn los_anidados_rechazados_gastan_del_tope_de_bytes() {
-    // El primero cabe y gasta la mitad; el segundo ya no cabe.
+    // The first fits and spends half; the second no longer fits.
     let j = leer(
         "fuera.jar",
         con_anidados_compartidos(3, super::MAX_NESTED_BYTES / 2 + 1, false),
@@ -366,13 +361,13 @@ fn los_anidados_rechazados_gastan_del_tope_de_bytes() {
     assert_eq!(cubre(&j), vec![("primero".to_owned(), "1".to_owned())]);
 }
 
-/// Un anidado con el CRC roto se descomprime entero y falla al final: gasta
-/// del tope de bytes de los anidados igual que si se leyera bien (sin esto,
-/// 256 nombres que apuntan a 128 MiB con el CRC roto descomprimían 32 GiB;
-/// hallado en la revisión del fuzz).
+/// A nested one with a broken CRC is decompressed whole and fails at the end: it
+/// spends from the nested bytes limit just as if it were read correctly (without this,
+/// 256 names pointing to 128 MiB with a broken CRC decompressed 32 GiB; found in the
+/// fuzz review).
 #[test]
 fn los_anidados_con_crc_roto_gastan_del_tope_de_bytes() {
-    // Los cuatro primeros agotan el tope; el quinto ya no se lee.
+    // The first four exhaust the limit; the fifth is no longer read.
     let j = leer(
         "fuera.jar",
         con_anidados_compartidos(5, super::MAX_NESTED_BYTES / 4, true),
@@ -380,13 +375,13 @@ fn los_anidados_con_crc_roto_gastan_del_tope_de_bytes() {
     assert_eq!(cubre(&j), vec![("primero".to_owned(), "1".to_owned())]);
 }
 
-/// Un zip con un solo archivo vacío (`a`) y `n` registros del directorio
-/// central que apuntan a él, en zip64 si `zip64` (si no, `n` cabe en 16 bits).
-/// El crate zip guarda cada registro antes de quitar los repetidos.
+/// A zip with a single empty file (`a`) and `n` central directory records that point to
+/// it, in zip64 if `zip64` (otherwise, `n` fits in 16 bits). The zip crate stores each
+/// record before removing the duplicates.
 fn con_registros_repetidos(n: u64, zip64: bool) -> Vec<u8> {
     let mut z = Vec::new();
-    // Encabezado local: firma, versión, flags, método, hora, fecha, CRC,
-    // tamaños, largo del nombre y del extra.
+    // Local header: signature, version, flags, method, time, date, CRC, sizes, length of
+    // the name and of the extra.
     z.extend(b"PK\x03\x04\x14\0\0\0\0\0\0\0\x21\0");
     z.extend([0; 12]);
     z.extend(b"\x01\0\0\0a");
@@ -421,8 +416,8 @@ fn con_registros_repetidos(n: u64, zip64: bool) -> Vec<u8> {
     z
 }
 
-/// Un jar con un anidado sano (`a.jar`), los `malos` y otro sano al final
-/// (`z.jar`).
+/// A jar with a healthy nested one (`a.jar`), the `malos` and another healthy one at
+/// the end (`z.jar`).
 fn con_anidados_malos(malos: &[Vec<u8>]) -> Vec<u8> {
     let sano = |id: &str| fabric_jar(json!({"id": id, "version": "1"}));
     let mut extra = vec![
@@ -447,11 +442,10 @@ fn el_zip_de_prueba_con_registros_repetidos_se_abre() {
     }
 }
 
-/// Un anidado de pocos KB comprimido puede declarar millones de registros
-/// repetidos en zip64, y el crate zip los guarda todos antes de quitar los
-/// repetidos (más de 1 GiB con un jar de 2,3 KB; hallado en la revisión del
-/// fuzz). Si los registros no caben en el tope, el anidado no se abre y desde
-/// ahí no se abre nada más.
+/// A nested one of a few compressed KB can declare millions of repeated records in
+/// zip64, and the zip crate stores them all before removing the duplicates (more than
+/// 1 GiB with a 2.3 KB jar; found in the fuzz review). If the records do not fit in
+/// the limit, the nested one is not opened and from there nothing more is opened.
 #[test]
 fn los_registros_de_un_anidado_tienen_tope() {
     let malo = con_registros_repetidos(super::MAX_NESTED_ENTRIES + 1, true);
@@ -459,8 +453,8 @@ fn los_registros_de_un_anidado_tienen_tope() {
     assert_eq!(cubre(&j), vec![("primero".to_owned(), "1".to_owned())]);
 }
 
-/// El tope de registros es para todos los anidados del jar: cada uno cabe en
-/// zip32, pero juntos lo agotan y el último sano ya no se lee.
+/// The record limit applies to all the jar's nested ones: each fits in zip32, but
+/// together they exhaust it and the last healthy one is no longer read.
 #[test]
 fn los_registros_de_los_anidados_tienen_tope_total() {
     let n = u64::from(u16::MAX);
@@ -470,10 +464,9 @@ fn los_registros_de_los_anidados_tienen_tope_total() {
     assert_eq!(cubre(&j), vec![("primero".to_owned(), "1".to_owned())]);
 }
 
-/// Un zip de `registros` entradas vacías con el último registro del
-/// directorio central roto y `fines` fines de directorio zip32 seguidos que
-/// apuntan todos a él: ninguno sirve, así que el crate zip prueba uno tras
-/// otro.
+/// A zip of `registros` empty entries with the last central directory record broken
+/// and `fines` consecutive zip32 end-of-directory records that all point to it: none
+/// works, so the zip crate tries one after another.
 fn con_fines_repetidos(registros: usize, fines: usize) -> Vec<u8> {
     let nombres: Vec<String> = (0..registros).map(|i| format!("c/{i:04}")).collect();
     let entradas: Vec<(&str, &[u8])> = nombres.iter().map(|n| (n.as_str(), &b""[..])).collect();
@@ -492,7 +485,7 @@ fn con_fines_repetidos(registros: usize, fines: usize) -> Vec<u8> {
     z
 }
 
-/// Lee `bytes` en otro hilo y falla si tarda más de `tope`.
+/// Reads `bytes` on another thread and fails if it takes longer than `tope`.
 fn leer_con_tope(bytes: Vec<u8>, tope: std::time::Duration) -> (JarMeta, std::time::Duration) {
     let (tx, rx) = std::sync::mpsc::channel();
     let inicio = std::time::Instant::now();
@@ -503,9 +496,9 @@ fn leer_con_tope(bytes: Vec<u8>, tope: std::time::Duration) -> (JarMeta, std::ti
     (j, inicio.elapsed())
 }
 
-/// Con R registros y K fines de directorio que fallan, zip 9.0.1 volvía a
-/// leer el directorio entero por cada fin: R×K registros (2000×2000 tardaba
-/// segundos). Leer el jar no depende de K y da un jar roto.
+/// With R records and K end-of-directory records that fail, zip 9.0.1 read the whole
+/// directory again for each end: R×K records (2000×2000 took seconds). Reading the jar
+/// does not depend on K and gives a broken jar.
 #[test]
 fn muchos_fines_de_directorio_no_releen_el_directorio() {
     let (j, t) = leer_con_tope(
@@ -516,8 +509,8 @@ fn muchos_fines_de_directorio_no_releen_el_directorio() {
     assert!(matches!(j, JarMeta::Corrupt { .. }), "{j:?}");
 }
 
-/// Lo mismo con el jar hostil anidado en uno sano: se salta y los demás
-/// anidados se leen.
+/// The same with the hostile jar nested in a healthy one: it is skipped and the other
+/// nested ones are read.
 #[test]
 fn muchos_fines_de_directorio_en_un_anidado_no_releen_el_directorio() {
     let malo = con_fines_repetidos(2000, 2000);
@@ -536,14 +529,14 @@ fn muchos_fines_de_directorio_en_un_anidado_no_releen_el_directorio() {
     );
 }
 
-/// Qué archivo de metadatos se llena hasta pasar el tope.
+/// Which metadata file is filled past the limit.
 #[derive(Debug, Clone, Copy)]
 enum Archivo {
     Fabric,
     Quilt,
     Forge,
     NeoForge,
-    /// El manifiesto da la versión de un mod de Forge (`${file.jarVersion}`).
+    /// The manifest gives the version of a Forge mod (`${file.jarVersion}`).
     Manifiesto,
 }
 
@@ -557,7 +550,7 @@ fn archivo() -> impl Strategy<Value = Archivo> {
     ]
 }
 
-/// Tamaños sin descomprimir: los bordes del tope y cualquiera hasta 4 MiB.
+/// Uncompressed sizes: the edges of the limit and any up to 4 MiB.
 fn tamano() -> impl Strategy<Value = u64> {
     let tope = ENTRADA;
     prop_oneof![Just(tope - 1), Just(tope), Just(tope + 1), 0..4 * tope,]
@@ -566,9 +559,9 @@ fn tamano() -> impl Strategy<Value = u64> {
 proptest! {
     #![proptest_config(config(24))]
 
-    /// Los metadatos se leen si descomprimidos caben en 1 MiB y se
-    /// ignoran si no, sea cual sea el archivo (incluido el manifiesto) y lo
-    /// muy comprimida que esté la entrada (relleno de espacios: un zip bomb).
+    /// The metadata is read if, uncompressed, it fits in 1 MiB and is ignored if not,
+    /// whatever the file (including the manifest) and however compressed the entry is
+    /// (filler of spaces: a zip bomb).
     #[test]
     fn un_metadato_solo_se_lee_si_cabe_en_el_tope(archivo in archivo(), tam in tamano()) {
         let (nombre, base) = match archivo {
@@ -578,7 +571,7 @@ proptest! {
             Archivo::NeoForge => ("META-INF/neoforge.mods.toml", "[[mods]]\nmodId=\"gordo\"\nversion=\"1.0\"\n".to_owned()),
             Archivo::Manifiesto => ("META-INF/MANIFEST.MF", "Implementation-Version: 3.4.5\n".to_owned()),
         };
-        // Un tamaño menor que el contenido mínimo no se puede construir.
+        // A size smaller than the minimum content cannot be built.
         let tam = tam.max(base.len() as u64) as usize;
         let relleno = " ".repeat(tam - base.len());
         let grande = format!("{base}{relleno}");
@@ -596,7 +589,7 @@ proptest! {
         };
         let mods = mods_de(&j);
         match archivo {
-            // Sin manifiesto legible el mod sigue ahí, sin versión.
+            // Without a readable manifest the mod is still there, with no version.
             Archivo::Manifiesto => {
                 prop_assert_eq!(mods.len(), 1);
                 prop_assert_eq!(mods[0].version.as_str(), if cabe { "3.4.5" } else { "" });
@@ -606,10 +599,10 @@ proptest! {
     }
 }
 
-// --- lo que sale de un jar -----------------------------------------------------------
+// --- what comes out of a jar -----------------------------------------------------------
 
-/// Bytes de texto y reglas de todos los mods de un jar: ids, versiones,
-/// nombres, `provides` y reglas.
+/// Bytes of text and rules of all the mods in a jar: ids, versions, names, `provides`
+/// and rules.
 fn salida(j: &JarMeta) -> (usize, usize) {
     let mut texto = 0;
     let mut reglas = 0;
@@ -628,8 +621,8 @@ fn salida(j: &JarMeta) -> (usize, usize) {
     (texto, reglas)
 }
 
-/// La salida cabe en el tope: el texto, y las reglas aunque estén vacías
-/// (cada una ocupa memoria igual).
+/// The output fits in the limit: the text, and the rules even if empty (each takes up
+/// memory all the same).
 fn cabe_en_el_tope(j: &JarMeta) -> Result<(), TestCaseError> {
     let (texto, reglas) = salida(j);
     prop_assert!(texto <= SALIDA, "{texto} bytes de texto (tope {SALIDA})");
@@ -641,7 +634,7 @@ fn cabe_en_el_tope(j: &JarMeta) -> Result<(), TestCaseError> {
     Ok(())
 }
 
-/// Un `MANIFEST.MF` cuya `Implementation-Version` lo llena hasta 1 MiB.
+/// A `MANIFEST.MF` whose `Implementation-Version` fills it up to 1 MiB.
 fn manifiesto_de(version_len: usize) -> String {
     format!(
         "Manifest-Version: 1.0\nImplementation-Version: {}\n",
@@ -649,8 +642,8 @@ fn manifiesto_de(version_len: usize) -> String {
     )
 }
 
-/// Un `mods.toml` con `n` mods de ids `ids(i)` y versión `version`, y `deps`
-/// dependencias del id `a`.
+/// A `mods.toml` with `n` mods of ids `ids(i)` and version `version`, and `deps`
+/// dependencies of the id `a`.
 fn mods_toml(n: usize, ids: impl Fn(usize) -> String, version: &str, deps: usize) -> String {
     let mut t = String::new();
     for i in 0..n {
@@ -663,10 +656,9 @@ fn mods_toml(n: usize, ids: impl Fn(usize) -> String, version: &str, deps: usize
     t
 }
 
-/// 1500 `[[mods]]` con `${file.jarVersion}` y un manifiesto de 1 MiB: cada
-/// mod copiaba la versión, 1,5 GiB de salida desde un jar de 5 KB (OOM en
-/// fuzz_jar, hallado en la revisión del fuzz). La salida cabe en el tope y
-/// los primeros mods conservan la versión entera.
+/// 1500 `[[mods]]` with `${file.jarVersion}` and a 1 MiB manifest: each mod copied the
+/// version, 1.5 GiB of output from a 5 KB jar (OOM in fuzz_jar, found in the fuzz
+/// review). The output fits in the limit and the first mods keep the whole version.
 #[test]
 fn la_version_del_jar_en_cada_mod_tiene_tope() {
     let largo = ENTRADA as usize - 64;
@@ -691,10 +683,9 @@ fn la_version_del_jar_en_cada_mod_tiene_tope() {
     assert_eq!(mods[0].version.len(), largo);
 }
 
-/// 8000 `[[mods]]` con el mismo `modId` y 8000 `[[dependencies]]` de ese id:
-/// cada mod copiaba todas, 64 millones de reglas desde un jar de 2 KB (OOM en
-/// fuzz_jar, hallado en la revisión del fuzz). Las reglas caben en el tope y
-/// el primer mod tiene las suyas.
+/// 8000 `[[mods]]` with the same `modId` and 8000 `[[dependencies]]` of that id: each
+/// mod copied all of them, 64 million rules from a 2 KB jar (OOM in fuzz_jar, found in
+/// the fuzz review). The rules fit in the limit and the first mod has its own.
 #[test]
 fn las_dependencias_de_un_id_repetido_tienen_tope() {
     let toml = mods_toml(8000, |_| "a".into(), "1", 8000);
@@ -705,8 +696,8 @@ fn las_dependencias_de_un_id_repetido_tienen_tope() {
     assert_eq!(mods[0].depends.len(), 8000);
 }
 
-/// Fabric y Quilt copian la versión del mod en cada `provides` sin versión
-/// propia: una versión de 1 MiB con miles de `provides` también tiene tope.
+/// Fabric and Quilt copy the mod's version into each `provides` without its own
+/// version: a 1 MiB version with thousands of `provides` also has a limit.
 #[test]
 fn la_version_en_cada_provides_tiene_tope() {
     let version = "9".repeat(ENTRADA as usize / 2);
@@ -726,9 +717,9 @@ fn la_version_en_cada_provides_tiene_tope() {
 proptest! {
     #![proptest_config(config(16))]
 
-    /// Sea cual sea el número de `[[mods]]`, cuántos repiten id, cuántos toman
-    /// la versión del manifiesto y cuántas dependencias hay, lo que sale del
-    /// jar cabe en el tope y el primer mod sigue ahí.
+    /// Whatever the number of `[[mods]]`, how many repeat the id, how many take the
+    /// manifest's version and how many dependencies there are, what comes out of the jar
+    /// fits in the limit and the first mod is still there.
     #[test]
     fn lo_que_sale_de_un_mods_toml_tiene_tope(
         n in 1usize..3000,

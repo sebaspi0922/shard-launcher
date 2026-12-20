@@ -1,7 +1,7 @@
-//! El texto que viene de la red (MOTD, versión y jugadores de un servidor,
-//! notas de `latest.json`) no llega a la terminal con secuencias de escape:
-//! un servidor hostil no puede cambiar el título de la ventana ni escribir en
-//! el portapapeles. La salida `--json` no cambia: va escapada.
+//! Text that comes from the network (MOTD, server version and players, notes from
+//! `latest.json`) does not reach the terminal with escape sequences: a hostile server
+//! cannot change the window title or write to the clipboard. The `--json` output does
+//! not change: it is escaped.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-/// Título de ventana, portapapeles (OSC 52) y borrado de pantalla.
+/// Window title, clipboard (OSC 52) and screen clear.
 const TITULO: &str = "\u{1b}]0;pwned\u{7}";
 const PORTAPAPELES: &str = "\u{1b}]52;c;cm0gLXJmIH4=\u{1b}\\";
 const BORRAR: &str = "\u{1b}[2J";
@@ -62,7 +62,7 @@ fn paquete(cuerpo: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Servidor de Minecraft falso que contesta el ping de lista con `estado`.
+/// Fake Minecraft server that answers the list ping with `estado`.
 fn servidor_falso(estado: Value) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let direccion = listener.local_addr().unwrap().to_string();
@@ -80,7 +80,7 @@ fn servidor_falso(estado: Value) -> String {
 
 fn atender(s: &mut TcpStream, texto: &str) -> Option<()> {
     leer_paquete(s)?; // handshake
-    leer_paquete(s)?; // petición de estado
+    leer_paquete(s)?; // status request
     let mut cuerpo = vec![0x00];
     cuerpo.extend(encode_varint(texto.len() as i32));
     cuerpo.extend_from_slice(texto.as_bytes());
@@ -121,10 +121,10 @@ fn el_ping_no_imprime_escapes_del_servidor() {
         !stdout.bytes().any(|b| b == 0x1b),
         "ESC en stdout: {stdout:?}"
     );
-    // Ni siquiera la carga de un OSC suelto queda como texto.
+    // Not even the payload of a lone OSC stays as text.
     assert!(!stdout.contains("pwned"), "{stdout:?}");
     assert!(!stdout.contains("cm0gLXJm"), "{stdout:?}");
-    // Solo el salto de línea de la propia salida: nada de C0 ni C1.
+    // Only the newline of the output itself: no C0 or C1 at all.
     assert!(
         !stdout.chars().any(|c| c.is_control() && c != '\n'),
         "{stdout:?}"

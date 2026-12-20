@@ -1,5 +1,6 @@
-//! «Instalar dependencia» del doctor con la dependencia ya en `content.json`
-//! pero desactivada: la reactiva, y el diagnóstico desaparece.
+//! The doctor's "Instalar dependencia" (Install dependency) with the dependency
+//! already in `content.json` but disabled: it re-enables it, and the diagnosis
+//! disappears.
 
 use proptest::prelude::*;
 use proptest::test_runner::TestRunner;
@@ -26,15 +27,15 @@ fn jar_de_la_dependencia() -> Vec<u8> {
     )
 }
 
-/// Una versión vieja de Fabric API que no da la dependencia.
+/// An old version of Fabric API that does not provide the dependency.
 fn jar_de_la_version_vieja() -> Vec<u8> {
     fabric_mod("fabric-api", "0.100.0", json!({}))
 }
 
-/// Modrinth con Fabric API (que provee la dependencia) y su archivo; además,
-/// su versión vieja (`fa-0`), que solo se instala si se pide por id.
-/// Devuelve los bytes exactos que sirve para la dependencia: un jar nuevo
-/// llevaría otra hora en el zip y otro sha1.
+/// Modrinth with Fabric API (which provides the dependency) and its file; also its
+/// old version (`fa-0`), which is only installed if requested by id.
+/// It returns the exact bytes it serves for the dependency: a new jar would carry
+/// another time in the zip and another sha1.
 async fn montar_modrinth(env: &Env) -> Vec<u8> {
     let vieja = Cand {
         id: "fa-0",
@@ -77,7 +78,7 @@ async fn montar_modrinth(env: &Env) -> Vec<u8> {
     jar
 }
 
-/// Instancia con un mod que pide la dependencia.
+/// Instance with a mod that requires the dependency.
 async fn instancia_con_modmenu(env: &Env) -> Instance {
     let inst = instance(env, "26.3", LoaderKind::Fabric).await;
     let mods = game_dir(env, &inst).join("mods");
@@ -97,7 +98,7 @@ async fn instalar_dependencia(env: &Env, inst: &Instance) {
         .unwrap();
 }
 
-/// Instala la versión vieja (`fa-0`) y, si se pide, la desactiva.
+/// Installs the old version (`fa-0`) and, if requested, disables it.
 async fn instalar_version_vieja(env: &Env, inst: &Instance, desactivada: bool) {
     env.content
         .install(&inst.id, Source::Modrinth, PROYECTO, Some("fa-0"), None)
@@ -148,9 +149,9 @@ async fn instalar_la_dependencia_desactivada_la_reactiva() {
     assert!(!pide_la_dependencia(
         &env.core.diagnose(&inst.id).await.unwrap()
     ));
-    // Un solo backup, el del arreglo (activar no hace otro).
+    // A single backup, the fix's (enabling does not make another).
     assert_eq!(env.core.list_backups(&inst.id).await.unwrap().len(), 1);
-    // La entrada de `content.json` sigue siendo una y ya activa.
+    // The entry in `content.json` is still one and now active.
     let lista = env.content.list(&inst.id).await.unwrap();
     let api: Vec<_> = lista
         .iter()
@@ -160,8 +161,8 @@ async fn instalar_la_dependencia_desactivada_la_reactiva() {
     assert!(api[0].enabled && api[0].tracked);
 }
 
-/// Dos dependencias del mismo proyecto (dos módulos de Fabric API): la
-/// primera instala y la segunda ya está cubierta, no es un fallo.
+/// Two dependencies of the same project (two Fabric API modules): the first
+/// installs and the second is already covered, it is not a failure.
 #[tokio::test]
 async fn dos_dependencias_del_mismo_proyecto_se_arreglan_las_dos() {
     let env = env().await;
@@ -188,8 +189,8 @@ async fn dos_dependencias_del_mismo_proyecto_se_arreglan_las_dos() {
     assert!(!pide_la_dependencia(&informe), "{:?}", informe.diagnoses);
 }
 
-/// Una activa de otra versión que no da la dependencia: el arreglo no la
-/// resuelve y no dice «Hecho».
+/// An active one of another version that does not provide the dependency: the fix
+/// does not resolve it and does not say "Hecho" (Done).
 #[tokio::test]
 async fn si_la_activa_es_de_otra_version_y_no_da_la_dependencia_falla() {
     let env = env().await;
@@ -200,8 +201,8 @@ async fn si_la_activa_es_de_otra_version_y_no_da_la_dependencia_falla() {
     assert!(matches!(err, Error::InvalidInput(_)), "{err:?}");
 }
 
-/// Sobrescribe `fabric-api.jar` con una copia hecha para otra versión de
-/// Minecraft: da la dependencia, pero el diagnóstico no la cuenta.
+/// Overwrites `fabric-api.jar` with a copy made for another Minecraft version: it
+/// provides the dependency, but the diagnosis does not count it.
 fn poner_fabric_api_de_otro_minecraft(env: &Env, inst: &Instance) {
     std::fs::write(
         game_dir(env, inst).join("mods/fabric-api.jar"),
@@ -217,9 +218,9 @@ fn poner_fabric_api_de_otro_minecraft(env: &Env, inst: &Instance) {
     .unwrap();
 }
 
-/// #328: una copia activa del proyecto para otra versión de Minecraft no
-/// carga, así que el diagnóstico sigue pidiendo la dependencia; el arreglo no
-/// puede decir «Hecho» sin haber cambiado nada.
+/// #328: an active copy of the project for another Minecraft version does not load,
+/// so the diagnosis keeps asking for the dependency; the fix cannot say "Hecho"
+/// (Done) without having changed anything.
 #[tokio::test]
 async fn si_la_activa_es_para_otro_minecraft_el_arreglo_no_dice_hecho() {
     let env = env().await;
@@ -236,8 +237,8 @@ async fn si_la_activa_es_para_otro_minecraft_el_arreglo_no_dice_hecho() {
     assert!(matches!(err, Error::InvalidInput(_)), "{err:?}");
 }
 
-/// Un jar suelto (que `content.json` no conoce), activo, de la misma mod pero
-/// con versión mayor y para otro Minecraft: gana como duplicado y no carga.
+/// A loose jar (unknown to `content.json`), active, of the same mod but with a
+/// higher version and for another Minecraft: it wins as a duplicate and does not load.
 fn poner_fabric_api_suelta_para_otro_minecraft_mayor(env: &Env, inst: &Instance) {
     std::fs::write(
         game_dir(env, inst).join("mods/fabric-api-1.21.jar"),
@@ -253,8 +254,8 @@ fn poner_fabric_api_suelta_para_otro_minecraft_mayor(env: &Env, inst: &Instance)
     .unwrap();
 }
 
-/// #328, la otra rama: el arreglo instala un archivo nuevo, pero un jar suelto
-/// de versión mayor para otro Minecraft le quita el sitio. Tampoco es «Hecho».
+/// #328, the other branch: the fix installs a new file, but a loose jar of a higher
+/// version for another Minecraft takes its place. It is not "Hecho" (Done) either.
 #[tokio::test]
 async fn si_una_suelta_para_otro_minecraft_gana_al_instalar_el_arreglo_falla() {
     let env = env().await;
@@ -271,8 +272,8 @@ async fn si_una_suelta_para_otro_minecraft_gana_al_instalar_el_arreglo_falla() {
     assert!(err.to_string().contains("was installed"), "{err}");
 }
 
-/// Una desactivada de otra versión no se activa a ciegas: nadie ha
-/// comprobado que sirva, y el arreglo falla sin tocar nada.
+/// A disabled one of another version is not enabled blindly: nobody has checked
+/// that it works, and the fix fails without touching anything.
 #[tokio::test]
 async fn una_desactivada_de_otra_version_no_se_activa() {
     let env = env().await;
@@ -293,20 +294,20 @@ enum Escenario {
     Activa,
     Desactivada,
     Ausente,
-    /// Un `.disabled` en disco que `content.json` no conoce.
+    /// A `.disabled` on disk that `content.json` does not know.
     SinProcedencia,
-    /// Otra versión (que no da la dependencia), instalada y desactivada.
+    /// Another version (that does not provide the dependency), installed and disabled.
     DesactivadaDeOtraVersion,
-    /// Otra versión (que no da la dependencia), instalada y activa.
+    /// Another version (that does not provide the dependency), installed and active.
     ActivaDeOtraVersion,
-    /// La dependencia, activa pero para otra versión de Minecraft (#328).
+    /// The dependency, active but for another Minecraft version (#328).
     ActivaParaOtroMinecraft,
-    /// Un jar suelto activo de versión mayor y para otro Minecraft (#328).
+    /// A loose active jar with a higher version and for another Minecraft (#328).
     SueltaParaOtroMinecraftMayor,
 }
 
-/// Sea cual sea el estado de la dependencia: si el arreglo da Ok, el
-/// diagnóstico siguiente ya no lo pide.
+/// Whatever the state of the dependency: if the fix returns Ok, the next diagnosis
+/// no longer asks for it.
 #[test]
 fn si_el_arreglo_de_dependencia_da_ok_el_diagnostico_ya_no_lo_pide() {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -357,13 +358,13 @@ fn si_el_arreglo_de_dependencia_da_ok_el_diagnostico_ya_no_lo_pide() {
                         poner_fabric_api_suelta_para_otro_minecraft_mayor(&env, &inst);
                     }
                     Escenario::SinProcedencia => {
-                        // Los mismos bytes que sirve Modrinth, no un jar nuevo.
+                        // The same bytes that Modrinth serves, not a new jar.
                         std::fs::write(mods.join("fabric-api.jar.disabled"), &jar).unwrap();
                     }
                 }
                 let resultado = aplicar(&env, &inst).await;
                 if matches!(escenario, Escenario::SinProcedencia) {
-                    // El archivo idéntico se reactiva: no puede ser un fallo.
+                    // The identical file is re-enabled: it cannot be a failure.
                     prop_assert!(resultado.is_ok(), "{resultado:?}");
                     prop_assert!(mods.join("fabric-api.jar").is_file());
                     prop_assert!(!mods.join("fabric-api.jar.disabled").exists());

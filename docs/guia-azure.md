@@ -1,57 +1,57 @@
-# Guía: app de Azure, acceso a la API de Minecraft y claves opcionales (2026-10-11)
+# Guide: Azure app, access to the Minecraft API and optional keys (2026-10-11)
 
-Shard usa una aplicación propia de Microsoft Entra (Azure) con acceso a `api.minecraftservices.com`. [Decisión sobre cuentas](decisiones.md#d3--cuentas-sin-servidor-propio-2026-10-11).
+Shard uses its own Microsoft Entra (Azure) application with access to `api.minecraftservices.com`. [Decision on accounts](decisiones.md#d3--accounts-without-own-server-2026-10-11).
 
-Si ya tienes el client ID aprobado para Shard, pasa directamente a [configurarlo](#configurar-el-client-id-en-shard).
+If you already have the approved client ID for Shard, go straight to [configuring it](#configure-the-client-id-in-shard).
 
-El client ID no es secreto (va dentro de cualquier launcher). Puedes pasármelo por el chat o por Telegram. **No hace falta ningún secreto ni contraseña** y no debes compartir ninguno.
+The client ID is not a secret (it ships inside any launcher). You can send it to me by chat or by Telegram. **No secret or password is needed** and you must not share any.
 
-Los menús del portal cambian con frecuencia: si algún nombre no coincide, busca el equivalente.
+The portal menus change often: if a name does not match, look for the equivalent.
 
-## 1. Registrar la app en Microsoft Entra
+## 1. Register the app in Microsoft Entra
 
-1. **Tenant.** Entra en <https://entra.microsoft.com> con tu cuenta de Microsoft (puede ser la misma de Minecraft o otra).
-   - Si ves «Entra ID → App registrations», ya tienes directorio: sigue al paso 2.
-   - Si te dice que la cuenta no tiene directorio o pide suscripción, crea una cuenta gratuita de Azure en <https://azure.microsoft.com/free>. Pide tarjeta para verificar identidad, pero registrar apps no cuesta nada. No actives servicios de pago.
-2. **Nueva app.** Entra ID → App registrations → **New registration**.
-   - **Name**: el que quieras, sin «Roxy» (p. ej. el nombre provisional del launcher). Lo verás tú al aceptar permisos.
-   - **Supported account types**: **«Personal Microsoft accounts only»**.
-   - **Redirect URI**: déjalo vacío.
-   - Pulsa **Register**.
-3. **Copia el «Application (client) ID»** de la pantalla Overview (un UUID). Ese es el dato que necesito. El «Directory (tenant) ID» no hace falta: el login usa el tenant `consumers`.
-4. **Habilita el flujo de cliente público** (lo usa el device code): menú **Authentication** → **Advanced settings** → **Allow public client flows** = **Yes** → **Save**.
-   - Si aparece una opción «Live SDK support», actívala también; si no existe, no pasa nada.
-5. **(Opcional, para el futuro)** En Authentication → **Add a platform** → **Mobile and desktop applications** → marca o añade `http://localhost`. Permitirá más adelante un login con navegador sin copiar códigos. No es necesario para empezar.
-6. **No hagas nada más**: ni «Certificates & secrets», ni «API permissions». El permiso `XboxLive.signin` lo pide el launcher al iniciar sesión; no se añade desde la lista.
+1. **Tenant.** Sign in at <https://entra.microsoft.com> with your Microsoft account (it can be the same one you use for Minecraft or another).
+   - If you see "Entra ID → App registrations", you already have a directory: go on to step 2.
+   - If it says the account has no directory or asks for a subscription, create a free Azure account at <https://azure.microsoft.com/free>. It asks for a card to verify identity, but registering apps costs nothing. Do not turn on paid services.
+2. **New app.** Entra ID → App registrations → **New registration**.
+   - **Name**: whatever you want, without "Roxy" (e.g. the launcher's provisional name). You will see it yourself when you accept permissions.
+   - **Supported account types**: **"Personal Microsoft accounts only"**.
+   - **Redirect URI**: leave it empty.
+   - Click **Register**.
+3. **Copy the "Application (client) ID"** from the Overview screen (a UUID). That is the value I need. The "Directory (tenant) ID" is not needed: the login uses the `consumers` tenant.
+4. **Enable the public client flow** (the device code uses it): **Authentication** menu → **Advanced settings** → **Allow public client flows** = **Yes** → **Save**.
+   - If a "Live SDK support" option appears, turn it on too; if it does not exist, nothing happens.
+5. **(Optional, for the future)** In Authentication → **Add a platform** → **Mobile and desktop applications** → check or add `http://localhost`. This will later allow a browser login without copying codes. It is not needed to start.
+6. **Do nothing else**: no "Certificates & secrets", no "API permissions". The launcher requests the `XboxLive.signin` permission at sign-in; it is not added from the list.
 
-## 2. Pedir acceso a la API de Minecraft
+## 2. Request access to the Minecraft API
 
-1. Abre el formulario de revisión de Mojang/Microsoft: <https://aka.ms/mce-reviewappid> (artículo de ayuda relacionado: <https://help.minecraft.net/hc/en-us/articles/16254801392141>).
-2. Rellénalo con datos reales. Lo habitual que piden: correo de contacto, el **Application (client) ID** del paso 1.3, nombre de la app y una descripción. Una descripción honesta y suficiente:
-   > Launcher de Minecraft: Java Edition de uso personal y no comercial. Inicia sesión con cuentas Microsoft que poseen el juego mediante el flujo device code (tenant consumers, scope XboxLive.signin) para obtener el token de Minecraft y lanzar el juego oficial. No se distribuye públicamente ni almacena credenciales fuera del equipo del usuario.
-3. Envíalo y guarda el correo de confirmación si llega.
-4. **Plazo**: no hay uno publicado. Hay reportes de días a semanas, y de solicitudes sin respuesta; algún foro de Microsoft sugiere además el programa de Xbox para desarrolladores, pero eso no es una respuesta oficial. Mientras tanto:
-   - El launcher se desarrolla con pruebas simuladas y se prueba en real hasta el paso de Xbox (XSTS), que no depende de la aprobación.
-   - Las partidas se prueban con cuentas offline (un jugador y servidores en modo offline).
+1. Open the Mojang/Microsoft review form: <https://aka.ms/mce-reviewappid> (related help article: <https://help.minecraft.net/hc/en-us/articles/16254801392141>).
+2. Fill it in with real data. What they usually ask for: a contact email, the **Application (client) ID** from step 1.3, the app name and a description. An honest and sufficient description:
+   > Minecraft: Java Edition launcher for personal, non-commercial use. It signs in with Microsoft accounts that own the game through the device code flow (tenant consumers, scope XboxLive.signin) to obtain the Minecraft token and launch the official game. It is not distributed publicly and does not store credentials outside the user's machine.
+3. Submit it and keep the confirmation email if one arrives.
+4. **Timeframe**: none is published. There are reports of days to weeks, and of requests that got no answer; some Microsoft forum also suggests the Xbox developer program, but that is not an official answer. Meanwhile:
+   - The launcher is developed with simulated tests and tested for real up to the Xbox step (XSTS), which does not depend on the approval.
+   - Games are tested with offline accounts (a single player and servers in offline mode).
 
-### Configurar el client ID en Shard
+### Configure the client ID in Shard
 
-`shard settings set msa-client-id <UUID>` guarda el identificador en los ajustes. Para una prueba temporal, define `SHARD_MSA_CLIENT_ID` en el entorno con el que arrancas Shard. La variable tiene prioridad sobre el ajuste guardado. [Validación desde la app](plan.md#próximo-paso-2026-11-20).
+`shard settings set msa-client-id <UUID>` saves the identifier in the settings. For a temporary test, set `SHARD_MSA_CLIENT_ID` in the environment you start Shard with. The variable takes priority over the saved setting. [Validation from the app](plan.md#next-step-2026-11-20).
 
-**Errores que puedes ver después:**
-- `403 Invalid app registration` en `login_with_xbox`: la app aún no está aprobada.
-- XErr `2148916233`: la cuenta no tiene perfil de Xbox (se crea entrando una vez en xbox.com).
-- XErr `2148916238`: cuenta de menor que debe estar en una familia de Microsoft (con apps propias pasa más que con el launcher oficial).
+**Errors you may see afterwards:**
+- `403 Invalid app registration` in `login_with_xbox`: the app is not approved yet.
+- XErr `2148916233`: the account has no Xbox profile (it is created by signing in once at xbox.com).
+- XErr `2148916238`: minor's account that must belong to a Microsoft family (this happens more with your own apps than with the official launcher).
 
-## 3. (Opcional) Discord Rich Presence
+## 3. (Optional) Discord Rich Presence
 
-1. <https://discord.com/developers/applications> → **New Application** con el nombre que quieres que aparezca como «Jugando a …».
-2. Copia el **Application ID** (público) y pásamelo.
-3. En **Rich Presence → Art Assets** sube imágenes propias (p. ej. `launcher`, `minecraft`); no uses el arte de Roxy.
+1. <https://discord.com/developers/applications> → **New Application** with the name you want to appear as "Playing …".
+2. Copy the **Application ID** (public) and send it to me.
+3. Under **Rich Presence → Art Assets** upload your own images (e.g. `launcher`, `minecraft`); do not use Roxy's art.
 
-## 4. (Opcional) Clave de API de CurseForge
+## 4. (Optional) CurseForge API key
 
-1. <https://console.curseforge.com> → inicia sesión → solicita una API key para un proyecto personal (también pasa por revisión).
-2. Esta clave **sí es secreta**: no la pegues en el chat. El launcher te la pedirá en Ajustes (o con `shard settings set-curseforge-key`) y la guardará en el keyring.
+1. <https://console.curseforge.com> → sign in → request an API key for a personal project (it also goes through review).
+2. This key **is** secret: do not paste it in the chat. The launcher will ask for it in Settings (or with `shard settings set-curseforge-key`) and will store it in the keyring.
 
-Sin clave, el launcher funciona solo con Modrinth.
+Without a key, the launcher works with Modrinth only.

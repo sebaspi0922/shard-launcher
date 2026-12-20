@@ -1,18 +1,17 @@
-//! Una dependencia que el usuario ya puso a mano en `mods/` no se instala otra
-//! vez con otro nombre de archivo: el loader se quejaría de «Duplicate mod».
-//! El mod se reconoce por el id que declara su jar, no por el nombre.
+//! A dependency that the user already put by hand in `mods/` is not installed again with
+//! another file name: the loader would complain about «Duplicate mod».
+//! The mod is recognized by the id its jar declares, not by the name.
 
 use crate::doctor::metadata::ModMeta;
 
-/// La copia que ya hay en `mods/` de alguno de los mods de la dependencia
-/// recién bajada (`nuevo`), si sirve para lo que piden los mods bajados
-/// (`bajados`, dependencia incluida).
+/// The copy already in `mods/` of any of the mods of the just-downloaded dependency
+/// (`nuevo`), if it works for what the downloaded mods ask for (`bajados`, dependency
+/// included).
 ///
-/// `presentes` son los mods de los jars activos de `mods/` que no se acaban de
-/// bajar: uno desactivado no lo carga el juego y no cuenta. Una copia cuya
-/// versión incumple lo que pide algún mod bajado no sirve: entonces no se
-/// omite la dependencia (se conserva lo de siempre, instalarla). Si la regla no
-/// se puede decidir, la copia sirve.
+/// `presentes` are the mods of the active jars in `mods/` that were not just downloaded: a
+/// disabled one is not loaded by the game and does not count. A copy whose version fails
+/// what some downloaded mod asks for is no good: then the dependency is not skipped (the
+/// usual behavior is kept, installing it). If the rule cannot be decided, the copy is good.
 pub(super) fn copia_puesta<'a>(
     nuevo: &[ModMeta],
     presentes: &'a [ModMeta],

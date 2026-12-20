@@ -1,12 +1,11 @@
-//! Propiedades de la comprobación de bibliotecas gráficas de Linux
-//! (`libs_linux`): para cualquier entorno y cualquier conjunto de
-//! bibliotecas presentes, el diagnóstico dice con exactitud qué falta, y el
-//! mensaje nombra el paquete de cada distro. Todo con el entorno y la sonda
-//! inyectados: sin pantalla ni dlopen.
+//! Properties of the Linux graphics library check (`libs_linux`): for any environment and
+//! any set of present libraries, the diagnosis says exactly what is missing, and the message
+//! names the package for each distro. All with the environment and the probe injected: no
+//! display or dlopen.
 //!
-//! Queda fuera lo que exige una máquina sin bibliotecas de verdad: que winit
-//! abra o no esas mismas sonames (aquí la lista es la que dice el módulo) y
-//! el diálogo de zenity/kdialog.
+//! What is left out is what needs a machine without the real libraries: whether winit opens
+//! those same sonames (here the list is the one the module says) and the zenity/kdialog
+//! dialog.
 
 #![cfg(target_os = "linux")]
 
@@ -18,7 +17,7 @@ use shard_ui::libs_linux::{
     Diagnostico, Distro, Sesion, diagnosticar, diagnosticar_error, distro, mensaje_faltan,
 };
 
-/// Semilla fija y sin persistencia: CI es determinista.
+/// Fixed seed and no persistence: CI is deterministic.
 fn config(cases: u32) -> Config {
     Config {
         cases,
@@ -28,7 +27,7 @@ fn config(cases: u32) -> Config {
     }
 }
 
-/// Lo que winit 0.30 abre con dlopen en X11, en este orden.
+/// What winit 0.30 opens with dlopen on X11, in this order.
 const X11: [&str; 6] = [
     "libX11.so.6",
     "libX11-xcb.so.1",
@@ -39,7 +38,7 @@ const X11: [&str; 6] = [
 ];
 /// Y en Wayland.
 const WAYLAND: [&str; 2] = ["libwayland-client.so.0", "libxkbcommon.so.0"];
-/// Todas, sin repetir.
+/// All of them, without repeats.
 const TODAS: [&str; 7] = [
     "libX11.so.6",
     "libX11-xcb.so.1",
@@ -50,7 +49,7 @@ const TODAS: [&str; 7] = [
     "libwayland-client.so.0",
 ];
 
-/// Paquete de cada soname en Debian/Ubuntu, Fedora, Arch y openSUSE.
+/// Package of each soname on Debian/Ubuntu, Fedora, Arch and openSUSE.
 fn paquete(soname: &str, d: Distro) -> &'static str {
     let fila = match soname {
         "libX11.so.6" => ["libx11-6", "libX11", "libx11", "libX11-6"],
@@ -94,7 +93,7 @@ fn comando(d: Distro) -> &'static str {
     }
 }
 
-/// Valor de una variable de sesión: sin poner, vacía o con texto.
+/// Value of a session variable: unset, empty or with text.
 fn variable(con_texto: &'static [&'static str]) -> impl Strategy<Value = Option<String>> {
     prop_oneof![
         Just(None),
@@ -103,7 +102,7 @@ fn variable(con_texto: &'static [&'static str]) -> impl Strategy<Value = Option<
     ]
 }
 
-/// SLINT_BACKEND y si winit es el que se usa (con alias y mayúsculas).
+/// SLINT_BACKEND and whether winit is the one used (with aliases and uppercase).
 fn backend() -> impl Strategy<Value = (Option<String>, bool)> {
     let usa_winit = vec![
         "",
@@ -142,7 +141,7 @@ fn entorno(pares: Vec<(&'static str, Option<String>)>) -> impl Fn(&str) -> Optio
     move |k| m.get(k).cloned()
 }
 
-/// Qué bibliotecas hay: una por cada soname de `TODAS`.
+/// Which libraries are present: one per soname of `TODAS`.
 fn presentes() -> impl Strategy<Value = BTreeSet<&'static str>> {
     proptest::collection::vec(any::<bool>(), TODAS.len()).prop_map(|v| {
         TODAS
@@ -164,10 +163,10 @@ fn no_vacia(v: &Option<String>) -> bool {
 proptest! {
     #![proptest_config(config(512))]
 
-    /// Para todo entorno y toda combinación de bibliotecas: el diagnóstico
-    /// es el que corresponde a la sesión que elegirá winit, `faltan` es
-    /// justo lo que no hay (en orden) y solo se cae a X11 cuando solo falta
-    /// libwayland-client y X11 está completo.
+    /// For any environment and any combination of libraries: the diagnosis is the one that
+    /// corresponds to the session winit will choose, `faltan` is exactly what is not there (in
+    /// order) and it only falls back to X11 when only libwayland-client is missing and X11 is
+    /// complete.
     #[test]
     fn el_diagnostico_dice_justo_lo_que_falta(
         wl_display in variable(&["wayland-0"]),
@@ -204,11 +203,10 @@ proptest! {
         prop_assert_eq!(d, esperado);
     }
 
-    /// El caso central del bug: sesión Wayland sin libwayland-client y con las
-    /// de X11 completas (o con unas pocas menos): se pide forzar X11 solo si
-    /// hay DISPLAY (el que sea) y no falta nada de X11; si no, se dice qué
-    /// falta de Wayland. El caso general casi no llega aquí (1 de cada 512),
-    /// por eso tiene su propia estrategia.
+    /// The central case of the bug: Wayland session without libwayland-client and with the X11
+    /// ones complete (or with a few fewer): forcing X11 is requested only if there is a DISPLAY
+    /// (whichever) and nothing from X11 is missing; otherwise, it says what is missing from
+    /// Wayland. The general case almost never gets here (1 in 512), so it has its own strategy.
     #[test]
     fn solo_falta_libwayland_client(
         wl_display in variable(&["wayland-0"]),
@@ -242,8 +240,8 @@ proptest! {
         prop_assert_eq!(diagnosticar(var, |s| hay.contains(s)), esperado);
     }
 
-    /// El error de xlib de winit no dice cuál falta: se vuelve a sondear y
-    /// se nombra lo que falta; si no falta nada, no se inventa nada.
+    /// winit's xlib error does not say which one is missing: it probes again and names what is
+    /// missing; if nothing is missing, nothing is invented.
     #[test]
     fn el_error_de_xlib_nombra_lo_que_falta(hay in presentes()) {
         let error = "Error initializing winit event loop: Failed to load one of xlib's shared libraries";
@@ -252,15 +250,13 @@ proptest! {
         prop_assert_eq!(diagnosticar_error(error, |s| hay.contains(s)), esperado);
     }
 
-    /// Para cualquier lista no vacía de bibliotecas, en cualquier distro e
-    /// idioma, el mensaje nombra cada biblioteca y su paquete (una vez y en
-    /// orden) en la orden de instalación de esa distro (y de las otras tres
-    /// si no se conoce), en el idioma pedido.
+    /// For any non-empty list of libraries, in any distro and language, the message names each
+    /// library and its package (once and in order) in that distro's install command (and in the
+    /// other three if it is not known), in the requested language.
     #[test]
     fn el_mensaje_nombra_el_paquete_de_cada_distro(
-        // Barajadas: el orden real de Wayland (libwayland-client antes que
-        // libxkbcommon) no es el de `TODAS`, y el mensaje debe seguir el de
-        // la lista que recibe.
+        // Shuffled: the real Wayland order (libwayland-client before libxkbcommon) is not that of
+        // `TODAS`, and the message must follow the order of the list it receives.
         faltan in proptest::sample::subsequence(&TODAS[..], 1..=TODAS.len()).prop_shuffle(),
         d in proptest::sample::select(vec![Distro::Debian, Distro::Fedora, Distro::Arch, Distro::Suse, Distro::Desconocida]),
         en in any::<bool>(),
@@ -269,7 +265,8 @@ proptest! {
         let sesion = if wayland { Sesion::Wayland } else { Sesion::X11 };
         let m = mensaje_faltan(sesion, &faltan, d, en, "shard");
         prop_assert!(m.contains(&faltan.join(", ")), "{m}");
-        // El idioma: el inglés pide «Install» y nunca «Instálalas», y al revés.
+        // The language: English asks for «Install» and never «Instálalas», and the other way
+        // around.
         let (propio, ajeno) = if en { ("Install", "Instálalas") } else { ("Instálalas", "Install") };
         prop_assert!(m.contains(propio), "sin «{propio}» (en = {en}) en:\n{m}");
         prop_assert!(!m.contains(ajeno), "«{ajeno}» en un mensaje con en = {en}:\n{m}");
@@ -280,8 +277,8 @@ proptest! {
             let linea = m.lines().find(|l| l.trim_start().starts_with(cmd) || l.contains(&format!(": {cmd}")));
             let linea = linea.unwrap_or_else(|| panic!("sin orden «{cmd}» en:\n{m}"));
             let tras = &linea[linea.find(cmd).unwrap() + cmd.len()..];
-            // Cada paquete una vez y en el orden en que faltan (libx11 sirve
-            // a dos bibliotecas en Arch: no se repite).
+            // Each package once and in the order they are missing (libx11 serves two libraries on
+            // Arch: it is not repeated).
             let puestos: Vec<&str> = tras.split_whitespace().collect();
             let mut debidos: Vec<&str> = Vec::new();
             for p in faltan.iter().map(|s| paquete(s, d)) {
@@ -293,8 +290,8 @@ proptest! {
         }
     }
 
-    /// Un `/etc/os-release` cualquiera nunca da pánico, y un ID conocido
-    /// (con comillas o mayúsculas) siempre da su distro.
+    /// Any `/etc/os-release` never panics, and a known ID (with quotes or uppercase) always
+    /// gives its distro.
     #[test]
     fn la_distro_no_entra_en_panico(texto in "\\PC{0,200}", ruido in "[A-Za-z_=\"' \\n-]{0,60}") {
         let _ = distro(&texto);
@@ -316,8 +313,8 @@ proptest! {
         prop_assert_eq!(distro(&format!("{antes}ID={comillas}{id}{comillas}\n")), esperada);
     }
 
-    /// Los otros errores conocidos de winit se reconocen con cualquier texto
-    /// alrededor y con cualquier sonda: sin sesión y sin libwayland.
+    /// The other known winit errors are recognized with any text around them and with any
+    /// probe: without a session and without libwayland.
     #[test]
     fn los_errores_de_sesion_y_de_wayland_se_reconocen(
         antes in "\\PC{0,40}",
@@ -340,8 +337,8 @@ proptest! {
         prop_assert_eq!(diagnosticar_error(&error, |s| hay.contains(s)), Some(esperado));
     }
 
-    /// Un ID desconocido toma la distro del primer término conocido de
-    /// `ID_LIKE` (con o sin comillas); y un ID conocido gana sobre `ID_LIKE`.
+    /// An unknown ID takes the distro of the first known term of `ID_LIKE` (with or without
+    /// quotes); and a known ID wins over `ID_LIKE`.
     #[test]
     fn id_like_decide_cuando_el_id_no_se_conoce(
         id in proptest::sample::select(vec!["linuxmint", "rocky", "endeavouros", "nixos", ""]),

@@ -1,9 +1,8 @@
-//! Un `Progress` que llega antes de que haya controlador no se queda
-//! esperando una entrega que nunca ocurrirá: el aviso a la UI se descarta y
-//! los `Progress` siguientes, ya con controlador, se pintan.
+//! A `Progress` that arrives before there is a controller does not wait for a delivery that
+//! will never happen: the notice to the UI is discarded and the following `Progress`
+//! events, already with a controller, are painted.
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: Slint's test backend starts once per process.
 
 mod comun;
 use comun::NoActions;
@@ -19,7 +18,7 @@ use shard_ui::controller::Controller;
 use shard_ui::fixtures::sample_instances;
 use shard_ui::instances::Phase;
 
-/// Corre el bucle de eventos hasta que `cond` se cumpla (30 s como mucho).
+/// Runs the event loop until `cond` holds (30 s at most).
 fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
     let start = Instant::now();
     let timer = slint::Timer::default();
@@ -52,7 +51,7 @@ fn progreso(done: u64) -> Event {
     }
 }
 
-/// Deja que el relé procese lo emitido y que la UI atienda lo que le mandó.
+/// Lets the relay process what was emitted and the UI handle what it was sent.
 fn asentar(rt: &tokio::runtime::Runtime) {
     rt.block_on(async { tokio::time::sleep(Duration::from_millis(100)).await });
     let timer = slint::Timer::default();
@@ -90,11 +89,11 @@ fn un_progress_sin_controlador_no_traga_los_siguientes() {
     rt.spawn(relay(bus.subscribe(), || async { vec![] }, || {}));
     rt.block_on(async { tokio::time::sleep(Duration::from_millis(50)).await });
 
-    // Sin controlador instalado: la UI atiende el aviso y no hay a quién dárselo.
+    // No controller installed: the UI handles the notice and there is nobody to give it to.
     bus.emit(progreso(1));
     asentar(&rt);
 
-    // Ya con controlador, sin ningún evento de otro tipo entre medias.
+    // Now with a controller, with no event of another kind in between.
     backend::install(ctl.clone());
     bus.emit(progreso(2));
     bus.emit(progreso(3));

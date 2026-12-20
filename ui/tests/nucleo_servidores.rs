@@ -1,11 +1,10 @@
-//! Servidores y Contenido contra el núcleo real (`lcore` en una carpeta
-//! temporal, sin red): clics y teclado de verdad sobre la UI, el trabajo en
-//! tokio (`servers::CoreServers`, `content_backend`) y los resultados de
-//! vuelta por `invoke_from_event_loop`. Comprueba lo que queda en
-//! `servers.json`.
+//! Servers and Contenido against the real core (`lcore` in a temporary folder, no network):
+//! real clicks and keyboard on the UI, the work in tokio (`servers::CoreServers`,
+//! `content_backend`) and the results coming back through `invoke_from_event_loop`. It
+//! checks what is left in `servers.json`.
 //!
-//! Un solo `#[test]` (el backend de pruebas de Slint se inicia una vez por
-//! proceso), con hilos y tiempo real para que corra el bucle de eventos.
+//! A single `#[test]` (Slint's test backend starts once per process), with threads and
+//! real time so the event loop runs.
 
 mod comun;
 use comun::*;
@@ -38,14 +37,14 @@ fn names(ui: &MainWindow) -> Vec<String> {
         .collect()
 }
 
-/// Abre el diálogo de añadir, escribe la dirección y pulsa Intro.
+/// Opens the add dialog, types the address and presses Enter.
 fn add(ui: &MainWindow, address: &str) {
     click_id(ui, "add", 0);
     let w = ui.as_weak();
     wait("diálogo", move || {
         w.unwrap().global::<ServersState>().get_dialog_open()
     });
-    // Que el campo exista y tome el foco antes de teclear.
+    // Make sure the field exists and takes focus before typing.
     let w = ui.as_weak();
     wait("campo", move || {
         by_id(&w.unwrap(), "field")
@@ -130,14 +129,14 @@ fn servidores_con_el_nucleo_real() {
     ui.set_route(Route::Servers);
     ui.show().unwrap();
 
-    // Sin servidores: estado vacío.
+    // No servers: empty state.
     let w = ui.as_weak();
     wait("lista vacía", move || {
         w.unwrap().global::<ServersState>().get_loaded()
     });
     assert_eq!(by_id(&ui, "empty").len(), 1);
 
-    // Dos altas con teclado; el nombre sale de la dirección.
+    // Two sign-ups with the keyboard; the name comes from the address.
     add(&ui, "127.0.0.1:1");
     add(&ui, "localhost:2");
     let w = ui.as_weak();
@@ -149,7 +148,7 @@ fn servidores_con_el_nucleo_real() {
         saved.iter().map(|s| s.address.as_str()).collect::<Vec<_>>(),
         ["127.0.0.1:1", "localhost:2"]
     );
-    // El ping sin servidor al otro lado acaba en «No responde».
+    // A ping with no server on the other end ends in «No responde».
     let w = ui.as_weak();
     wait("estado", move || {
         w.unwrap()
@@ -159,11 +158,11 @@ fn servidores_con_el_nucleo_real() {
             .is_some_and(|c| c.known && !c.online)
     });
 
-    // Reordenar guarda el orden nuevo.
+    // Reordering saves the new order.
     let second = saved[1].id.clone();
     let first = names(&ui)[0].clone();
     ui.global::<ServersState>().invoke_move(second.into(), 0);
-    // Se ve movido ya, antes de que el núcleo conteste.
+    // It already shows as moved, before the core answers.
     assert_eq!(names(&ui)[1], first);
     let c = core.clone();
     let h = rt.handle().clone();
@@ -171,7 +170,7 @@ fn servidores_con_el_nucleo_real() {
         h.block_on(c.list_servers()).unwrap()[0].address == "localhost:2"
     });
 
-    // Editar el nombre.
+    // Edit the name.
     click_id(&ui, "server-more", 0);
     let w = ui.as_weak();
     wait("menú", move || !by_id(&w.unwrap(), "menu-edit").is_empty());
@@ -189,7 +188,7 @@ fn servidores_con_el_nucleo_real() {
     });
     assert_eq!(rt.block_on(core.list_servers()).unwrap()[0].name, "Pruebas");
 
-    // Quitar con confirmación.
+    // Remove with confirmation.
     click_id(&ui, "server-more", 0);
     let w = ui.as_weak();
     wait("menú", move || {
@@ -210,11 +209,11 @@ fn servidores_con_el_nucleo_real() {
     });
     assert_eq!(rt.block_on(core.list_servers()).unwrap().len(), 1);
 
-    // Contenido: la primera búsqueda contesta (resultados o, sin red, el
-    // error con su mensaje).
+    // Contenido: the first search answers (results or, without network, the error with its
+    // message).
     ui.set_route(Route::Content);
     let w = ui.as_weak();
-    // Sin pintar, la página no se crea hasta que algo recorre el árbol.
+    // Without painting, the page is not created until something walks the tree.
     assert_eq!(by_id(&ui, "search").len(), 1);
     wait("búsqueda", move || {
         let ui = w.unwrap();

@@ -1,6 +1,6 @@
-//! Caché de imágenes con tope de bytes: al pasarse, saca las que llevan más
-//! tiempo sin usarse. Las imágenes que la UI ya muestra siguen vivas (Slint
-//! las comparte); solo se pierde la copia guardada.
+//! Image cache with a byte cap: when it goes over, it evicts those that have gone
+//! longest without being used. Images the UI already shows stay alive (Slint shares
+//! them); only the stored copy is lost.
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -39,7 +39,7 @@ impl<K: Eq + Hash + Clone> Capped<K> {
             self.bytes -= old;
         }
         self.bytes += cost;
-        // Siempre queda al menos la recién guardada.
+        // At least the one just stored always remains.
         while self.bytes > self.max_bytes && self.entries.len() > 1 {
             let oldest = self
                 .entries
@@ -150,17 +150,17 @@ mod tests {
         proptest! {
             #![proptest_config(config(256))]
 
-            /// Con cualquier secuencia de inserciones (tamaños de 0 a 63) y
-            /// lecturas, la caché respeta su tope (salvo que quede una sola),
-            /// la última insertada sigue ahí, reinsertar no cuenta doble y
-            /// expulsa siempre la que lleva más tiempo sin usarse.
+            /// With any sequence of insertions (sizes 0 to 63) and reads, the cache respects its
+            /// cap (unless only one is left), the last one inserted is still there, reinserting
+            /// does not count twice and it always evicts the one that has gone longest without
+            /// being used.
             #[test]
             fn respeta_el_tope_y_expulsa_la_menos_usada(
                 tope in 0usize..40_000,
                 ops in prop::collection::vec(op(), 0..200),
             ) {
                 let mut c = Capped::new(tope);
-                // Modelo: (clave, coste), de la menos a la más usada.
+                // Model: (key, cost), from least to most recently used.
                 let mut modelo: Vec<(u8, usize)> = Vec::new();
                 for op in ops {
                     match op {
@@ -173,7 +173,7 @@ mod tests {
                                 modelo.remove(0);
                             }
                             prop_assert!(c.get(&k).is_some(), "la recién insertada tiene que estar");
-                            // El `get` de arriba también cuenta como uso.
+                            // The `get` above also counts as a use.
                             let e = modelo.iter().position(|(m, _)| *m == k).unwrap();
                             let e = modelo.remove(e);
                             modelo.push(e);

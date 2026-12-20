@@ -1,4 +1,4 @@
-//! Instalar, actualizar e identificar contenido con dependencias.
+//! Install, update and identify content with dependencies.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -27,7 +27,7 @@ use crate::instance::Instance;
 use crate::paths::single_segment;
 use crate::{Error, Result};
 
-/// Niveles de dependencias que se siguen (la raíz es el nivel 0).
+/// Levels of dependencies that are followed (the root is level 0).
 const MAX_DEPTH: u32 = 3;
 
 #[derive(Debug, Clone, Serialize)]
@@ -37,11 +37,11 @@ pub struct InstalledItem {
     pub project_name: String,
     pub version_id: String,
     pub version_number: String,
-    /// Nombre en `content.json` (en los datapacks, `<mundo>/<archivo>`).
+    /// Name in `content.json` (for datapacks, `<mundo>/<archivo>`).
     pub file: String,
-    /// Se instaló por ser dependencia de otro.
+    /// It was installed because it is a dependency of another.
     pub dependency: bool,
-    /// Ya estaba en disco idéntico: solo se registró.
+    /// It was already on disk, identical: it was only recorded.
     pub already_present: bool,
 }
 
@@ -55,7 +55,7 @@ pub struct SkippedItem {
 #[derive(Debug, Clone, Serialize)]
 pub struct InstallOutcome {
     pub instance_id: String,
-    /// Solo se planificó: no se descargó ni se registró nada.
+    /// It was only planned: nothing was downloaded or recorded.
     pub dry_run: bool,
     pub installed: Vec<InstalledItem>,
     pub skipped: Vec<SkippedItem>,
@@ -87,8 +87,8 @@ pub struct UpdatedContent {
 pub struct UpdatesReport {
     pub instance_id: String,
     pub dry_run: bool,
-    /// Backup hecho antes de cambiar nada (no hay si no había nada que hacer
-    /// o si era un `dry_run`).
+    /// Backup made before changing anything (there is none if there was nothing to do or if it
+    /// was a `dry_run`).
     pub backup: Option<BackupEntry>,
     pub updates: Vec<UpdateAvailable>,
     pub applied: Vec<UpdatedContent>,
@@ -106,7 +106,7 @@ pub struct IdentifiedContent {
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct IdentifyReport {
     pub identified: Vec<IdentifiedContent>,
-    /// Archivos que Modrinth no conoce.
+    /// Files that Modrinth does not know.
     pub unmatched: Vec<String>,
 }
 
@@ -118,7 +118,7 @@ struct Work {
 
 enum DestState {
     Free,
-    /// Ya existe idéntico (`true` si está como `.disabled`).
+    /// Already exists, identical (`true` if it is as `.disabled`).
     Identical {
         disabled: bool,
     },
@@ -144,7 +144,7 @@ struct Plan {
 }
 
 impl Plan {
-    /// Un problema del que se puede seguir si no es el proyecto pedido.
+    /// A problem that can be continued past if it is not the requested project.
     fn soft(&mut self, root: bool, msg: String) -> Result<()> {
         if root {
             Err(Error::InvalidInput(msg))
@@ -155,7 +155,7 @@ impl Plan {
     }
 }
 
-/// Los mods de cada jar leído (un jar roto no da ninguno).
+/// The mods of each jar read (a broken jar gives none).
 fn mods_de(jars: Vec<JarMeta>) -> Vec<Vec<ModMeta>> {
     jars.into_iter()
         .map(|j| match j {
@@ -165,10 +165,10 @@ fn mods_de(jars: Vec<JarMeta>) -> Vec<Vec<ModMeta>> {
         .collect()
 }
 
-/// Con las dependencias ya bajadas: quita (del plan y de disco) las que el
-/// usuario tenía puestas a mano en `mods/` con otro nombre de archivo. El mod
-/// se reconoce por el id que declara su jar. Si no se puede leer `mods/` o
-/// borrar el archivo, la dependencia se queda como estaba.
+/// With the dependencies already downloaded: removes (from the plan and from disk) those
+/// that the user had put by hand in `mods/` with another file name. The mod is recognized by
+/// the id its jar declares. If `mods/` cannot be read or the file cannot be deleted, the
+/// dependency stays as it was.
 async fn quitar_puestas_a_mano(game_dir: &Path, plan: &mut Plan) {
     let nuevas: Vec<(usize, String)> = plan
         .planned
@@ -217,7 +217,7 @@ async fn quitar_puestas_a_mano(game_dir: &Path, plan: &mut Plan) {
             quitar.push((*i, copia.file.clone()));
         }
     }
-    // De atrás adelante para que los índices sigan valiendo.
+    // Back to front so that the indices remain valid.
     for (i, copia) in quitar.into_iter().rev() {
         let p = plan.planned.remove(i);
         plan.skipped.push(SkippedItem {
@@ -228,7 +228,7 @@ async fn quitar_puestas_a_mano(game_dir: &Path, plan: &mut Plan) {
     }
 }
 
-/// Nombre de archivo apto para escribirlo en una carpeta de contenido.
+/// File name suitable to write into a content folder.
 fn validate_filename(name: &str) -> Result<()> {
     single_segment(name)?;
     let lower = name.to_ascii_lowercase();
@@ -241,7 +241,7 @@ fn validate_filename(name: &str) -> Result<()> {
     }
 }
 
-/// Dónde queda una actualización en disco, ya comprobada.
+/// Where an update ends up on disk, already checked.
 struct UpdatePlan {
     new_file: VersionFile,
     old_disk: PathBuf,
@@ -249,13 +249,13 @@ struct UpdatePlan {
     new_entry_file: String,
     new_active: PathBuf,
     new_disk: PathBuf,
-    /// El archivo cambia de nombre (y hay que borrar el viejo).
+    /// The file changes name (and the old one must be deleted).
     renamed: bool,
 }
 
-/// Todo lo que se puede comprobar de una actualización sin tocar nada: que la
-/// versión nueva tenga un archivo admitido, que se baje por https de un
-/// servidor de su fuente y que su destino no esté ocupado.
+/// Everything that can be checked about an update without touching anything: that the new
+/// version has a supported file, that it is downloaded over https from a server of its
+/// source and that its destination is not taken.
 async fn check_update(
     content: &Content,
     game_dir: &Path,
@@ -267,8 +267,8 @@ async fn check_update(
         .cloned()
         .ok_or_else(|| Error::InvalidInput("the new version has no files".into()))?;
     if update.latest.source == Source::Horizon {
-        // El registro de Horizon da SHA-256 (y firma); el nombre en disco de
-        // un mod es `<id>.hmod`.
+        // The Horizon registry gives SHA-256 (and signature); the on-disk name of a mod is
+        // `<id>.hmod`.
         new_file.filename =
             super::horizon::dest_name(update.kind, &update.project_id, &new_file.filename)?;
         content
@@ -276,8 +276,8 @@ async fn check_update(
             .await?;
     } else {
         validate_filename(&new_file.filename)?;
-        // Sin hash no hay con qué comprobar lo que se baje, y el informe no tiene
-        // dónde avisar: se rechaza (Modrinth siempre lo da).
+        // Without a hash there is nothing to check what is downloaded against, and the report has
+        // nowhere to warn: it is rejected (Modrinth always gives it).
         if new_file.sha1.is_none() {
             return Err(Error::InvalidInput(format!(
                 "cannot update {}: the new version has no hash; could not verify",
@@ -303,7 +303,7 @@ async fn check_update(
     let new_disk = if update.enabled {
         new_active.clone()
     } else {
-        // Desactivado en la misma forma que el viejo (su carpeta ya existe).
+        // Disabled in the same form as the old one (its folder already exists).
         new_off
             .iter()
             .find(|p| p.parent() == old_disk.parent())
@@ -311,8 +311,8 @@ async fn check_update(
             .clone()
     };
     let renamed = new_disk != old_disk;
-    // Choca la copia activa o la desactivada que hay de verdad (una carpeta
-    // `<n>.disabled/` es otro datapack activo, no una copia de `<n>`).
+    // The active or disabled copy that really exists clashes (a folder `<n>.disabled/` is
+    // another active datapack, not a copy of `<n>`).
     if renamed
         && (tokio::fs::try_exists(&new_active).await.unwrap_or(false)
             || existing_off(update.kind, &new_active).is_some())
@@ -332,7 +332,7 @@ async fn check_update(
     })
 }
 
-/// ¿Está el archivo de la entrada en disco, activo o `.disabled`?
+/// Is the entry's file on disk, active or `.disabled`?
 async fn entry_on_disk(game_dir: &Path, entry: &ContentFile) -> bool {
     let Some(kind) = ContentKind::parse(&entry.kind) else {
         return false;
@@ -340,13 +340,13 @@ async fn entry_on_disk(game_dir: &Path, entry: &ContentFile) -> bool {
     let Ok(path) = content_path(game_dir, kind, &entry.file) else {
         return false;
     };
-    // Un datapack desactivado puede estar en `.disabled/` o como `<n>.disabled`.
+    // A disabled datapack may be in `.disabled/` or as `<n>.disabled`.
     tokio::fs::try_exists(&path).await.unwrap_or(false) || existing_off(kind, &path).is_some()
 }
 
-/// ¿Está el proyecto instalado de verdad? No basta la entrada de `content.json`:
-/// su archivo (activo o `.disabled`) tiene que estar en disco. Una entrada
-/// huérfana (archivo borrado a mano) se ignora y la instalación la sustituye.
+/// Is the project really installed? The `content.json` entry is not enough: its file (active
+/// or `.disabled`) must be on disk. An orphan entry (file deleted by hand) is ignored and
+/// the installation replaces it.
 pub(super) async fn installed_on_disk(
     game_dir: &Path,
     index: &super::ContentIndex,
@@ -361,8 +361,8 @@ pub(super) async fn installed_on_disk(
     false
 }
 
-/// Entradas (tipo, archivo) del proyecto cuyo archivo no está en disco: al
-/// instalarlo se quitan para que no queden dos entradas del mismo proyecto.
+/// Entries (type, file) of the project whose file is not on disk: when installing it they
+/// are removed so that two entries of the same project do not remain.
 pub(super) async fn orphan_entries(
     game_dir: &Path,
     index: &super::ContentIndex,
@@ -453,12 +453,11 @@ fn outcome(instance_id: String, dry_run: bool, plan: Plan) -> InstallOutcome {
 }
 
 impl Content {
-    /// Instala un proyecto y sus dependencias obligatorias (hasta 3 niveles).
+    /// Installs a project and its required dependencies (up to 3 levels).
     ///
-    /// Elige la versión más nueva compatible con el Minecraft y el loader de la
-    /// instancia (los resource packs, shaders y datapacks no se filtran por
-    /// loader). Con `version` se fuerza esa versión. Los datapacks necesitan
-    /// `world`.
+    /// It chooses the newest version compatible with the instance's Minecraft and loader
+    /// (resource packs, shaders and datapacks are not filtered by loader). With `version` that
+    /// version is forced. Datapacks need `world`.
     pub async fn install(
         &self,
         instance: &str,
@@ -471,10 +470,10 @@ impl Content {
             .await
     }
 
-    /// Como `install`, con varios proyectos a la vez (todo o nada) y la opción
-    /// de solo planificar (`dry_run`). Un proyecto pedido que ya está
-    /// instalado se omite en vez de dar error, así repetir la orden no cambia
-    /// nada. `version` solo vale con un proyecto.
+    /// Like `install`, with several projects at once (all or nothing) and the option to only
+    /// plan (`dry_run`). A requested project that is already installed is skipped instead of
+    /// giving an error, so repeating the command changes nothing. `version` only applies with a
+    /// single project.
     pub async fn install_many(
         &self,
         instance: &str,
@@ -518,7 +517,7 @@ impl Content {
             .await?;
         }
 
-        // Destinos repetidos con distinto contenido: dos proyectos que traen el mismo nombre.
+        // Repeated destinations with different content: two projects that bring the same name.
         let mut dests = HashSet::new();
         for p in &plan.planned {
             if !dests.insert(p.dest.clone()) {
@@ -593,8 +592,8 @@ impl Content {
                         )
                     })
                     .collect();
-                // Las entradas huérfanas de esos proyectos (otro nombre de archivo
-                // que la versión nueva) se quitan; `upsert` solo sustituye por nombre.
+                // The orphan entries of those projects (another file name than the new version) are
+                // removed; `upsert` only replaces by name.
                 let mut orphans = Vec::new();
                 for p in &plan.planned {
                     orphans.extend(
@@ -695,7 +694,7 @@ impl Content {
             );
         }
 
-        // Mundo de los datapacks.
+        // World of the datapacks.
         let target_world = if kind == ContentKind::Datapack {
             match world {
                 None => {
@@ -720,7 +719,7 @@ impl Content {
             None
         };
 
-        // Filtro de loader: solo mods (y modpacks).
+        // Loader filter: only mods (and modpacks).
         let loader = kind.uses_loader().then_some(inst.game.loader);
         if let Some(l) = loader
             && loader_names(l).is_empty()
@@ -739,7 +738,7 @@ impl Content {
             .map(|l| loader_names(l).into_iter().map(str::to_owned).collect())
             .unwrap_or_default();
 
-        // Versión: la fijada o la mejor compatible.
+        // Version: the pinned one or the best compatible one.
         let pinned = match (pre, &work.version) {
             (Some(v), _) => Some(v),
             (None, Some(vid)) => Some(self.version(source, &project.id, vid).await?),
@@ -850,17 +849,16 @@ impl Content {
         Ok(())
     }
 
-    /// Busca actualizaciones de los archivos de Modrinth de la instancia
-    /// (`POST /version_files/update` con el SHA-1 de cada archivo) y, en una
-    /// instancia Horizon, de los que vienen de su registro.
+    /// Looks for updates of the instance's Modrinth files (`POST /version_files/update` with each
+    /// file's SHA-1) and, in a Horizon instance, of those that come from its registry.
     pub async fn check_updates(&self, instance: &str) -> Result<Vec<UpdateAvailable>> {
         let inst = self.core.find_instance(instance).await?;
         let list = self.list_disk(&inst.id).await?;
         self.updates_for(&inst, list).await
     }
 
-    /// La versión más nueva de cada archivo del grupo (nada si no hay archivos
-    /// o loaders: no hace falta preguntar).
+    /// The newest version of each file in the group (nothing if there are no files or loaders:
+    /// there is no need to ask).
     async fn latest_de_grupo(
         &self,
         group: &[(InstalledContent, String)],
@@ -881,8 +879,8 @@ impl Content {
     ) -> Result<Vec<UpdateAvailable>> {
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let de_horizon = self.horizon_updates(inst, &items).await?;
-        // La búsqueda es por hash: no hace falta el id de proyecto (los
-        // archivos de modpacks importados de Roxy no lo tienen).
+        // The search is by hash: the project id is not needed (the files of modpacks imported from
+        // Roxy do not have it).
         let archivos: Vec<InstalledContent> = items
             .into_iter()
             .filter(|i| i.source == Source::Modrinth.as_str() && !i.is_dir)
@@ -908,8 +906,8 @@ impl Content {
             .map(str::to_owned)
             .collect();
         let other_loaders: Vec<String> = NON_MOD_LOADERS.iter().map(|s| (*s).to_owned()).collect();
-        // Los dos grupos a la vez (cada uno es un viaje a Modrinth). Si fallan los
-        // dos se devuelve el error de los mods, como cuando iban uno tras otro.
+        // Both groups at once (each is a trip to Modrinth). If both fail, the mods' error is
+        // returned, as when they went one after the other.
         let (de_mods, de_otros) = tokio::join!(
             self.latest_de_grupo(&mods, &mod_loaders, &mc),
             self.latest_de_grupo(&others, &other_loaders, &mc),
@@ -918,7 +916,7 @@ impl Content {
             (mods, de_mods?, &mod_loaders),
             (others, de_otros?, &other_loaders),
         ] {
-            // Solo si lo «último» es beta o alpha hace falta saber el canal instalado.
+            // Only if the "latest" is beta or alpha is the installed channel needed.
             let menos_estables: Vec<String> = latest
                 .iter()
                 .filter(|(_, v)| v.release != ReleaseType::Release)
@@ -970,16 +968,16 @@ impl Content {
         Ok(out)
     }
 
-    /// Actualiza un archivo; `None` si ya está al día o no es de Modrinth ni
-    /// del registro de Horizon.
-    /// Hace antes un backup (solo si hay algo que actualizar) y falla sin tocar
-    /// nada si no se puede, p. ej. con el juego abierto.
+    /// Updates a file; `None` if it is already up to date or is neither from Modrinth nor from
+    /// the Horizon registry.
+    /// It first makes a backup (only if there is something to update) and fails without touching
+    /// anything if it cannot, e.g. with the game open.
     pub async fn update(&self, instance: &str, file: &str) -> Result<Option<UpdatedContent>> {
         self.update_with_backup(instance, file, &mut None).await
     }
 
-    /// Como `update`, para varias llamadas seguidas con un solo backup: lo crea
-    /// la primera que tenga algo que actualizar y las demás reutilizan `backup`.
+    /// Like `update`, for several calls in a row with a single backup: the first one that has
+    /// something to update creates it and the others reuse `backup`.
     pub async fn update_with_backup(
         &self,
         instance: &str,
@@ -993,16 +991,16 @@ impl Content {
         let Some(u) = updates.first() else {
             return Ok(None);
         };
-        // Antes del backup: una actualización que no se puede aplicar no debe
-        // dejar un zip de la instancia entera.
+        // Before the backup: an update that cannot be applied must not leave a zip of the whole
+        // instance.
         check_update(self, &self.core.instance_game_dir(&inst.id)?, u).await?;
         self.backup_once(&inst.id, "antes de actualizar contenido", backup)
             .await?;
         Ok(Some(self.apply_update(&inst.id, u).await?))
     }
 
-    /// Backup manual completo antes de tocar archivos de la instancia; falla
-    /// (sin que se haya tocado nada) si no se puede, p. ej. con el juego abierto.
+    /// Full manual backup before touching the instance's files; fails (without anything
+    /// touched) if it cannot, e.g. with the game open.
     pub(crate) async fn backup_before(
         &self,
         instance_id: &str,
@@ -1020,10 +1018,9 @@ impl Content {
             .await
     }
 
-    /// Deja en `backup` el de antes de tocar la instancia: lo hace si no hay
-    /// uno y, si ya viene hecho (se reutiliza), solo comprueba que el juego
-    /// siga cerrado, porque `create_backup` es lo que lo comprueba. Falla sin
-    /// que se haya tocado nada.
+    /// Leaves in `backup` the one from before touching the instance: it makes it if there is
+    /// none and, if it is already made (it is reused), it only checks that the game is still
+    /// closed, because `create_backup` is what checks that. It fails without anything touched.
     pub(crate) async fn backup_once(
         &self,
         instance_id: &str,
@@ -1037,10 +1034,10 @@ impl Content {
         Ok(())
     }
 
-    /// Aplica todas las actualizaciones de la instancia con un backup antes
-    /// (falla sin tocar nada si el backup no se puede hacer, p. ej. con el
-    /// juego abierto). Con `dry_run` solo dice qué haría. Si una actualización
-    /// falla, para ahí: `backup` queda con el backup previo para volver atrás.
+    /// Applies all the instance's updates with a backup first (fails without touching anything
+    /// if the backup cannot be made, e.g. with the game open). With `dry_run` it only says what
+    /// it would do. If an update fails, it stops there: `backup` is left with the previous
+    /// backup to go back.
     pub async fn apply_updates(
         &self,
         instance: &str,
@@ -1059,8 +1056,8 @@ impl Content {
         if dry_run || report.updates.is_empty() {
             return Ok(report);
         }
-        // Antes del backup: una actualización que no se puede aplicar no debe
-        // dejar un zip de la instancia entera ni cambios a medias.
+        // Before the backup: an update that cannot be applied must not leave a zip of the whole
+        // instance or half-done changes.
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         for u in &report.updates {
             check_update(self, &game_dir, u).await?;
@@ -1076,9 +1073,9 @@ impl Content {
         Ok(report)
     }
 
-    /// Descarga la versión nueva y sustituye el archivo y su entrada. No hace
-    /// backup: solo `pub(crate)` para quien ya lo hizo (`update_with_backup`,
-    /// `apply_updates`, los arreglos del doctor).
+    /// Downloads the new version and replaces the file and its entry. It makes no backup:
+    /// `pub(crate)` only for whoever already made one (`update_with_backup`, `apply_updates`,
+    /// the doctor's fixes).
     pub(crate) async fn apply_update(
         &self,
         instance: &str,
@@ -1095,10 +1092,10 @@ impl Content {
             new_disk,
             renamed,
         } = check_update(self, &game_dir, update).await?;
-        // Se descarga junto al destino y se renombra: nunca queda a medias.
+        // It is downloaded next to the destination and renamed: it is never left half done.
         let tmp = new_active.with_file_name(format!(".{}.update", new_file.filename));
         let downloaded = if update.latest.source == Source::Horizon {
-            // SHA-256, tamaño, firma y manifiesto del registro.
+            // SHA-256, size, signature and manifest from the registry.
             self.horizon_download(&update.project_id, &update.latest.id, &tmp)
                 .await
         } else {
@@ -1145,8 +1142,8 @@ impl Content {
             Ok(())
         })
         .await?;
-        // Horizon elige su shader por nombre de archivo: si el elegido cambia de
-        // nombre, la elección lo sigue.
+        // Horizon chooses its shader by file name: if the chosen one changes name, the choice
+        // follows it.
         if update.file != new_entry_file {
             self.follow_horizon_shader(&inst, update.kind, &update.file, Some(&new_entry_file))
                 .await?;
@@ -1159,8 +1156,8 @@ impl Content {
         })
     }
 
-    /// Reconoce por SHA-1 (Modrinth) los archivos de origen desconocido y rellena
-    /// su procedencia en `content.json`.
+    /// Recognizes by SHA-1 (Modrinth) the files of unknown origin and fills in their provenance
+    /// in `content.json`.
     pub async fn identify(&self, instance: &str) -> Result<IdentifyReport> {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
@@ -1169,8 +1166,8 @@ impl Content {
             .into_iter()
             .filter(|i| i.source == SOURCE_UNKNOWN && !i.is_dir)
             .collect();
-        // Este hash se guarda en `content.json`: se lee siempre del disco, para
-        // que un error de la caché de hashes nunca quede persistido.
+        // This hash is stored in `content.json`: it is always read from disk, so that an error in
+        // the hash cache is never persisted.
         let hashes = self
             .core
             .sha1_de_contenido(&game_dir, &archivos, true)

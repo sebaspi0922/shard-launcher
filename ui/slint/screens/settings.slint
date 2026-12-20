@@ -1,7 +1,7 @@
-// Ajustes (settings/settings_page.dart, appearance_group.dart,
-// java_group.dart): general, apariencia, juego, Java, descargas,
-// integraciones y acerca de. Rust (`settings.rs`) rellena `SettingsState` y
-// guarda cada cambio.
+// Settings (settings/settings_page.dart, appearance_group.dart,
+// java_group.dart): general, appearance, game, Java, downloads,
+// integrations and about. Rust (`settings.rs`) fills in `SettingsState` and
+// saves each change.
 
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
@@ -20,35 +20,35 @@ import { FocusRing } from "../components/focus.slint";
 import { GroupItem } from "../components/group.slint";
 import { LoadState } from "instances.slint";
 
-// Miniatura de un estilo (StylePreview): su fondo quieto pintado por Rust a
-// escala de 1280 × 800 y el botón de su acento.
+// Thumbnail of a style (StylePreview): its still background painted by Rust at
+// a 1280 × 800 scale and the button of its accent.
 export struct StyleCard {
     name: string,
     art: image,
-    // Graphite pinta sus formas en Slint (`Atmosphere`), no con imagen.
+    // Graphite paints its shapes in Slint (`Atmosphere`), not with an image.
     atmosphere: bool,
     background: color,
     accent: color,
-    // Radio del control del estilo (el botón de muestra usa ×3).
+    // Radius of the style control (the sample button uses ×3).
     radius: length,
 }
 
-// Una Java detectada (JavaView).
+// A detected Java (JavaView).
 export struct JavaItem {
     major: int,
     // «21.0.5 · Eclipse Adoptium».
     title: string,
     path: string,
-    // 0 gestionada, 1 elegida a mano, 2 del sistema.
+    // 0 managed, 1 chosen by hand, 2 from the system.
     source: int,
 }
 
-// Botón «Java N» de instalar.
+// "Java N" install button.
 export struct JavaInstallItem {
     major: int,
     installed: bool,
     installing: bool,
-    // 0..1; < 0 = sin progreso conocido.
+    // 0..1; < 0 = no known progress.
     fraction: float,
 }
 
@@ -56,11 +56,11 @@ export global SettingsState {
     in property <LoadState> state: LoadState.loading;
     in property <string> error-message;
     in property <string> error-detail;
-    // Desplazamiento de la página (las escenas lo fijan).
+    // Page scroll (the scenes fix it).
     in-out property <length> scroll;
 
-    // General. Idioma: 0 sistema, 1 español, 2 inglés. Cierre: 0 preguntar,
-    // 1 segundo plano, 2 salir.
+    // General. Language: 0 system, 1 Spanish, 2 English. Close: 0 ask,
+    // 1 background, 2 quit.
     in property <int> language;
     in property <int> close-behavior;
     in-out property <bool> multiple-games;
@@ -74,15 +74,15 @@ export global SettingsState {
     // Apariencia.
     in property <[StyleCard]> styles;
     in property <int> style;
-    // Hay imagen propia guardada; `uses-image` = está elegida.
+    // There is a stored custom image; `uses-image` = it is chosen.
     in property <bool> has-image;
     in property <bool> uses-image;
     in property <image> image-thumb;
-    // 0 del estilo, 1 automático (de la imagen), 2 preset.
+    // 0 from the style, 1 automatic (from the image), 2 preset.
     in property <int> accent-mode;
     in property <[color]> presets;
     in property <int> preset: -1;
-    // 0..1 del máximo (40 de desenfoque, 0,85 de oscurecido).
+    // 0..1 of the maximum (40 blur, 0.85 darkening).
     in property <float> blur;
     in property <float> dim;
     in property <bool> tunable;
@@ -122,7 +122,7 @@ export global SettingsState {
 
     // Acerca de.
     in property <string> core-version;
-    // Fila de actualizaciones sin versión nueva: texto y «Buscando…».
+    // Updates row without a new version: text and "Buscando...".
     in property <bool> update-details;
     in property <string> update-description;
     in property <bool> update-checking;
@@ -134,8 +134,8 @@ export global SettingsState {
     in property <bool> msa-configured;
 }
 
-// SettingsGroup: icono y título (titleMedium) encima de un panel con relleno
-// 20 × 8.
+// SettingsGroup: icon and title (titleMedium) above a panel with 20 × 8
+// padding.
 component SettingsGroup inherits VerticalLayout {
     in property <string> title;
     in property <string> icon;
@@ -165,21 +165,21 @@ component SettingsGroup inherits VerticalLayout {
     }
 }
 
-// Tarjeta de estilo o de fondo (_BackgroundOption): miniatura de 92 de alto
-// con borde (2 y acento si está elegida) y el nombre debajo. Cada fila de
-// tarjetas es un grupo de opciones: una sola parada de Tab (la elegida) y
-// flechas.
+// Style or background card (_BackgroundOption): 92 high thumbnail
+// with border (2 and accent if chosen) and the name below. Each row of
+// cards is an option group: a single Tab stop (the chosen one) and
+// arrows.
 component BackgroundOption inherits GroupItem {
     in property <string> label;
-    // Contenido: miniatura de estilo, imagen propia o «añadir imagen».
+    // Content: style thumbnail, custom image or "añadir imagen".
     in property <StyleCard> card;
     in property <bool> is-style: true;
     in property <image> photo;
     in property <bool> has-photo;
-    // Botón de lápiz para cambiar la imagen.
+    // Pencil button to change the image.
     in property <bool> editable;
     callback edit;
-    // Todas del mismo ancho (Expanded).
+    // All the same width (Expanded).
     min-width: 0;
     preferred-width: 0;
     height: lay.preferred-height;
@@ -189,7 +189,7 @@ component BackgroundOption inherits GroupItem {
     accessible-checkable: !root.button;
     accessible-checked: root.selected;
     accessible-action-default => { root.clicked(); }
-    // El nombre también elige el fondo.
+    // The name also chooses the background.
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
     lay := VerticalLayout {
         spacing: 8px;
@@ -274,10 +274,10 @@ component BackgroundOption inherits GroupItem {
     }
 }
 
-// Tarjeta de estilo: las de la fila forman un grupo de opciones.
+// Style card: those in the row form an option group.
 component StyleOption inherits BackgroundOption { }
 
-// Chip de modo del acento (_ModeChip). Va en el mismo grupo que las muestras.
+// Accent mode chip (_ModeChip). It goes in the same group as the swatches.
 component ModeChip inherits GroupItem {
     in property <string> icon;
     in property <string> label;
@@ -305,7 +305,7 @@ component ModeChip inherits GroupItem {
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
 }
 
-// Muestra de color del acento (_Swatch): 26 con 6 delante.
+// Accent color swatch (_Swatch): 26 with 6 in front.
 component Swatch inherits GroupItem {
     in property <color> swatch;
     width: 32px;
@@ -337,7 +337,7 @@ component Swatch inherits GroupItem {
     }
 }
 
-// Deslizador con el porcentaje a la derecha (_PercentSlider).
+// Slider with the percentage on the right (_PercentSlider).
 component PercentSlider inherits HorizontalLayout {
     in property <float> value;
     in property <bool> enabled;
@@ -360,7 +360,7 @@ component PercentSlider inherits HorizontalLayout {
     }
 }
 
-// Fila de una Java detectada (_JavaRow).
+// Row of a detected Java (_JavaRow).
 component JavaRow inherits HorizontalLayout {
     in property <JavaItem> java;
     padding-top: 6px;
@@ -396,7 +396,7 @@ component JavaRow inherits HorizontalLayout {
     }
 }
 
-// «Java N»: instalada (✓), instalándose (ruedita) o por instalar.
+// "Java N": installed (✓), installing (spinner) or to install.
 component InstallButton inherits Rectangle {
     in property <JavaInstallItem> item;
     in property <bool> enabled;
@@ -440,12 +440,12 @@ component InstallButton inherits Rectangle {
 
 export component SettingsPage inherits Rectangle {
     property <bool> confirm-cf;
-    // Destino de las flechas en cada grupo de opciones de Aspecto.
+    // Arrow target in each Aspecto option group.
     property <int> style-target: -1;
     property <int> background-target: -1;
     property <int> accent-target: -1;
-    // Modo y muestras son un solo grupo: el modo de estilo, el automático (si
-    // hay imagen) y una muestra por color.
+    // Mode and swatches are a single group: the style mode, the automatic one (if
+    // there is an image) and one swatch per color.
     property <int> accent-swatches: SettingsState.uses-image ? 2 : 1;
     property <int> accent-total: root.accent-swatches + SettingsState.presets.length;
     if SettingsState.state == LoadState.loading: Spinner { }
@@ -573,7 +573,7 @@ export component SettingsPage inherits Rectangle {
                                 BackgroundOption {
                                     position: 1;
                                     total: SettingsState.has-image ? 2 : 1;
-                                    // Sin imagen es un botón que abre el selector.
+                                    // Without an image it is a button that opens the picker.
                                     button: !SettingsState.has-image;
                                     target <=> root.background-target;
                                     horizontal-stretch: 1;
@@ -593,7 +593,7 @@ export component SettingsPage inherits Rectangle {
                                     }
                                     edit => { SettingsState.pick-image(); }
                                 }
-                                // Mismo ancho de tarjeta que los estilos.
+                                // Same card width as the styles.
                                 Rectangle { horizontal-stretch: 1; min-width: 0; preferred-width: 0; }
                                 Rectangle { horizontal-stretch: 1; min-width: 0; preferred-width: 0; }
                             }
@@ -613,7 +613,7 @@ export component SettingsPage inherits Rectangle {
                                     y: (parent.height - self.height) / 2;
                                     icon: Icons.style;
                                     label: @tr("appearanceAccentStyle");
-                                    // El modo automático sin imagen cae en el del estilo.
+                                    // Automatic mode without an image falls back to the style's.
                                     selected: SettingsState.accent-mode == 0 || (SettingsState.accent-mode == 1 && !SettingsState.uses-image);
                                     clicked => { SettingsState.accent-style(); }
                                 }

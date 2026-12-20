@@ -1,6 +1,5 @@
-//! Cliente de la API oficial de CurseForge. La clave la pone el usuario y vive
-//! en el keyring (`<APP_ID>.curseforge`, usuario `api-key`); nunca se escribe en
-//! JSON ni en logs.
+//! Client of the official CurseForge API. The key is supplied by the user and lives in the
+//! keyring (`<APP_ID>.curseforge`, user `api-key`); it is never written to JSON or logs.
 
 use serde::Deserialize;
 use serde_json::json;
@@ -21,7 +20,7 @@ pub const GAME_ID: u32 = 432;
 pub const BEDROCK_GAME_ID: u32 = 78022;
 const KEY_USER: &str = "api-key";
 const PAGE_SIZE: u32 = 50;
-/// Máximo de ids por petición masiva.
+/// Maximum ids per bulk request.
 const BULK_CHUNK: usize = 400;
 
 fn key_service() -> String {
@@ -29,7 +28,7 @@ fn key_service() -> String {
 }
 
 impl Core {
-    /// Guarda la clave de CurseForge en el keyring.
+    /// Saves the CurseForge key in the keyring.
     pub async fn set_curseforge_key(&self, key: &str) -> Result<()> {
         let key = key.trim();
         if key.is_empty() {
@@ -55,21 +54,23 @@ impl Core {
 pub struct CurseForge {
     core: Core,
     base: String,
-    /// Juego de las búsquedas y las huellas: [`GAME_ID`] o [`BEDROCK_GAME_ID`].
+    /// Game of the searches and the fingerprints: [`GAME_ID`] or [`BEDROCK_GAME_ID`].
     game_id: u32,
 }
 
-/// Un proyecto con lo que la ficha común no guarda: de qué juego y clase es y su página.
+/// A project with what the common sheet does not store: which game and class it is from and
+/// its page.
 #[derive(Debug, Clone)]
 pub(crate) struct CfProject {
     pub hit: ProjectHit,
     pub game_id: Option<u32>,
     pub class_id: Option<u32>,
-    /// `links.websiteUrl`: donde se baja a mano lo que el autor no deja bajar por la API.
+    /// `links.websiteUrl`: where you download by hand what the author does not allow downloading
+    /// through the API.
     pub website_url: Option<String>,
 }
 
-/// `modLoaderType` de CurseForge para un nombre de loader.
+/// CurseForge `modLoaderType` for a loader name.
 pub fn loader_type(name: &str) -> Option<u32> {
     match name {
         "forge" => Some(1),
@@ -80,7 +81,7 @@ pub fn loader_type(name: &str) -> Option<u32> {
     }
 }
 
-/// URL de descarga cuando la API no la da (autor sin permiso de distribución).
+/// Download URL when the API does not give one (author without distribution permission).
 pub fn fallback_url(file_id: u64, file_name: &str) -> String {
     format!(
         "https://edge.forgecdn.net/files/{}/{}/{}",
@@ -99,7 +100,7 @@ impl CurseForge {
         }
     }
 
-    /// El mismo cliente (base y clave) para otro juego de CurseForge.
+    /// The same client (base and key) for another CurseForge game.
     pub fn for_game(mut self, game_id: u32) -> Self {
         self.game_id = game_id;
         self
@@ -142,7 +143,7 @@ impl CurseForge {
         post_json(self.core.http(), &url, body, Some(&key)).await
     }
 
-    /// Parámetros comunes de `GET /mods/search` y el tamaño de página que se pide.
+    /// Common parameters of `GET /mods/search` and the page size that is requested.
     fn search_params(
         &self,
         class_id: u32,
@@ -206,7 +207,7 @@ impl CurseForge {
         })
     }
 
-    /// `GET /mods/search` en una clase, sin filtro de versión ni de loader.
+    /// `GET /mods/search` in a class, with no version or loader filter.
     pub(crate) async fn search_class(
         &self,
         class_id: u32,
@@ -225,12 +226,12 @@ impl CurseForge {
         })
     }
 
-    /// `GET /mods/{id}`; si `project` no es numérico se busca por slug.
+    /// `GET /mods/{id}`; if `project` is not numeric it is looked up by slug.
     pub async fn project(&self, project: &str) -> Result<ProjectHit> {
         Ok(self.project_info(project).await?.hit)
     }
 
-    /// Como [`CurseForge::project`], con el juego, la clase y la página del proyecto.
+    /// Like [`CurseForge::project`], with the game, the class and the project's page.
     pub(crate) async fn project_info(&self, project: &str) -> Result<CfProject> {
         if project.bytes().all(|b| b.is_ascii_digit()) && !project.is_empty() {
             let raw: RawOne<RawMod> = self.get(&["mods", project], &[]).await?;
@@ -249,7 +250,7 @@ impl CurseForge {
             .ok_or_else(|| Error::InvalidInput(format!("project {project:?} does not exist")))
     }
 
-    /// `POST /mods` (información de varios proyectos).
+    /// `POST /mods` (information on several projects).
     pub async fn projects(&self, ids: &[String]) -> Result<Vec<ProjectHit>> {
         let mut out = Vec::new();
         for chunk in ids.chunks(BULK_CHUNK) {
@@ -262,8 +263,8 @@ impl CurseForge {
         Ok(out)
     }
 
-    /// `GET /mods/{id}/files` (la más nueva primero). Con varios loaders se
-    /// piden por separado y se juntan sin repetir.
+    /// `GET /mods/{id}/files` (newest first). With several loaders they are requested
+    /// separately and merged without repeats.
     pub async fn project_versions(
         &self,
         mod_id: &str,
@@ -305,8 +306,9 @@ impl CurseForge {
         Ok(raw.data.into_version())
     }
 
-    /// `GET /mods/{id}/files` sin filtros: los archivos que se pueden bajar (`isAvailable`), el
-    /// más nuevo primero. Sin `downloadUrl` no se inventa la del CDN: `url` queda vacía.
+    /// `GET /mods/{id}/files` without filters: the files that can be downloaded
+    /// (`isAvailable`), newest first. Without `downloadUrl` the CDN one is not invented: `url`
+    /// stays empty.
     pub(crate) async fn available_files(&self, mod_id: &str) -> Result<Vec<ContentVersion>> {
         let params = [("pageSize", PAGE_SIZE.to_string())];
         let raw: RawList<RawFile> = self.get(&["mods", mod_id, "files"], &params).await?;
@@ -320,8 +322,8 @@ impl CurseForge {
         Ok(out)
     }
 
-    /// `GET /mods/{modId}/files/{fileId}` como [`CurseForge::available_files`]: `None` si el
-    /// archivo no está disponible.
+    /// `GET /mods/{modId}/files/{fileId}` like [`CurseForge::available_files`]: `None` if the
+    /// file is not available.
     pub(crate) async fn available_file(
         &self,
         mod_id: &str,
@@ -331,8 +333,8 @@ impl CurseForge {
         Ok(raw.data.is_available.then(|| raw.data.into_api_version()))
     }
 
-    /// `POST /fingerprints/432`: el archivo de cada huella que CurseForge
-    /// conoce exactamente (ver [`fingerprint`]).
+    /// `POST /fingerprints/432`: the file for each fingerprint that CurseForge knows exactly
+    /// (see [`fingerprint`]).
     pub async fn files_by_fingerprints(
         &self,
         fingerprints: &[u32],
@@ -386,15 +388,15 @@ struct RawFingerprintFile {
     file: RawFile,
 }
 
-/// Huella de CurseForge de un archivo: MurmurHash2 (semilla 1) de su contenido
-/// sin los bytes de espacio en blanco (tab, salto de línea, retorno y espacio).
+/// CurseForge fingerprint of a file: MurmurHash2 (seed 1) of its content without the
+/// whitespace bytes (tab, newline, carriage return and space).
 pub fn fingerprint(data: &[u8]) -> u32 {
     let mut r = std::io::Cursor::new(data);
     fingerprint_reader(&mut r).expect("reading from memory cannot fail")
 }
 
-/// [`fingerprint`] leyendo en trozos: dos pasadas (el largo sin espacios va
-/// al principio del hash) y nunca el archivo entero en memoria.
+/// [`fingerprint`] reading in chunks: two passes (the length without whitespace goes at the
+/// start of the hash) and never the whole file in memory.
 pub fn fingerprint_reader<R: std::io::Read + std::io::Seek>(r: &mut R) -> std::io::Result<u32> {
     let start = r.stream_position()?;
     let mut len = 0u32;
@@ -634,8 +636,9 @@ impl RawFile {
         self.into_version_or(fallback)
     }
 
-    /// Como [`RawFile::into_version`], sin URL del CDN cuando la API no da `downloadUrl`: el
-    /// autor no deja bajarlo desde otras apps (`url` vacía, `fallback_url: true`).
+    /// Like [`RawFile::into_version`], without a CDN URL when the API gives no `downloadUrl`:
+    /// the author does not allow downloading it from other apps (empty `url`,
+    /// `fallback_url: true`).
     fn into_api_version(self) -> ContentVersion {
         self.into_version_or(String::new())
     }
@@ -703,9 +706,9 @@ impl RawFile {
     }
 }
 
-/// `fuzz_json_red`: las respuestas de la API de CurseForge (proyectos, archivos,
-/// huellas) y lo que el núcleo saca de ellas. La URL de respaldo, si se puede
-/// leer, sigue siendo del CDN de CurseForge sea cual sea el nombre del archivo.
+/// `fuzz_json_red`: the responses of the CurseForge API (projects, files, fingerprints) and
+/// what the core extracts from them. The fallback URL, if it can be read, is still from the
+/// CurseForge CDN whatever the file name is.
 #[cfg(any(test, fuzzing))]
 pub(crate) fn para_fuzz(bytes: &[u8]) {
     use super::modrinth::comprobar_version;

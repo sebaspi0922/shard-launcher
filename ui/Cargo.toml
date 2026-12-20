@@ -6,7 +6,7 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
-# Sin benches de libtest: así `cargo bench -- --quick` solo corre los de criterion.
+# Without libtest benches: that way `cargo bench -- --quick` only runs the criterion ones.
 [lib]
 bench = false
 
@@ -25,65 +25,65 @@ slint = { version = "=1.19.0", default-features = false, features = [
     "renderer-femtovg",
     "accessibility",
     "system-tray",
-    # Redimensionar desde el borde de la ventana sin marco (drag_resize_window).
+    # Resize from the edge of the frameless window (drag_resize_window).
     "unstable-winit-030",
 ] }
 tokio = { version = "1.53.2", features = ["rt-multi-thread", "sync", "time"] }
 material-colors = { version = "=0.5.0", features = ["quantize"] }
-# Fondos (imagen propia, favicons de servidores) y acento desde imagen.
+# Backgrounds (own image, server favicons) and accent from an image.
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 base64 = "0.22.1"
-# Mismo tipo de mapa que `material-colors` usa en `Score::score`.
+# Same kind of map that `material-colors` uses in `Score::score`.
 indexmap = "2.14.2"
 ahash = { version = "0.8.13", default-features = false }
-# Glifos de la esfera ASCII del estilo «sebaspi», pintada en CPU.
+# Glyphs of the ASCII sphere of the "sebaspi" style, painted on the CPU.
 ab_glyph = "0.2.32"
-# Abrir enlaces (novedades, descarga de la versión nueva, login de Microsoft).
+# Open links (news, download of the new version, Microsoft login).
 webbrowser = "1.2.7"
 serde_json = "1.0.154"
 # Texturas de skin y capa.
 png = "0.18"
 tracing = "0.1.44"
-# Hora local de las fechas absolutas (copias de seguridad). Ya la usa Slint.
+# Local time for absolute dates (backups). Slint already uses it.
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
-# Elegir el PNG de la skin.
+# Choose the skin PNG.
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
-# Copiar al portapapeles (carpeta de datos).
+# Copy to the clipboard (data folder).
 arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
-# RAM del equipo (tope del deslizador de memoria), como el bridge.
+# Machine RAM (cap of the memory slider), like the bridge.
 sysinfo = { version = "0.39.6", default-features = false, features = ["system"] }
-# Abrir el crash report con la aplicación del sistema (url_launcher con file:).
+# Open the crash report with the system application (url_launcher with file:).
 open = "5.3"
 
-# Abrir al iniciar sesión en Windows y macOS (launch_at_startup en Flutter).
-# En Linux lo hace `autostart_linux`: el crate no respeta XDG_CONFIG_HOME.
+# Open at login on Windows and macOS (launch_at_startup in Flutter).
+# On Linux `autostart_linux` does it: the crate does not respect XDG_CONFIG_HOME.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 auto-launch = { version = "0.6.0", default-features = false }
 
-# Saber si hay host de bandeja (StatusNotifierWatcher) antes de ocultar la
-# ventana: Slint no avisa si no pudo crear el icono. Misma versión que ksni.
+# Know whether there is a tray host (StatusNotifierWatcher) before hiding the
+# window: Slint does not report if it could not create the icon. Same version as ksni.
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
-# fontconfig por dlopen y no como NEEDED: sin libfontconfig el cargador
-# abortaba antes de main; ahora arranca con las fuentes integradas.
-# Misma versión que slint.
+# fontconfig through dlopen and not as NEEDED: without libfontconfig the loader
+# aborted before main; now it starts with the built-in fonts.
+# Same version as slint.
 i-slint-common = { version = "=1.19.0", features = ["fontconfig-dlopen"] }
-# dlopen para comprobar X11/Wayland antes de abrir la ventana (libs_linux).
+# dlopen to check X11/Wayland before opening the window (libs_linux).
 libc = "0.2.190"
 
 [dev-dependencies]
-# Benches de CPU pura (`cargo bench -p shard-ui`); sin gráficos ni rayon.
+# Pure CPU benches (`cargo bench -p shard-ui`); no graphics or rayon.
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 i-slint-backend-testing = { version = "=1.19.0", features = ["renderer-software"] }
-# Leer el foco en los tests de teclado (`WindowInner::focus_item`). Misma
-# versión que slint.
+# Read the focus in keyboard tests (`WindowInner::focus_item`). Same
+# version as slint.
 i-slint-core = "=1.19.0"
-# Tests de propiedades (misma versión que lcore).
+# Property tests (same version as lcore).
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 tempfile = "3.27.0"
 
-# Mediciones del paso 0 del plan de rendimiento (no las corre CI).
+# Measurements of step 0 of the performance plan (CI does not run them).
 [[bench]]
 name = "inst_contenido"
 harness = false

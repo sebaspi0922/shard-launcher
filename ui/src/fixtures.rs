@@ -1,10 +1,10 @@
-//! Datos falsos de `app/test/support/fake_bridge.dart` (los de los goldens),
-//! para el arnés de paridad y los tests de interacción. Mismos ids, nombres,
-//! versiones, tiempos y fechas relativas a `NOW`.
+//! Fake data from `app/test/support/fake_bridge.dart` (the golden ones), for the parity
+//! harness and the interaction tests. Same ids, names, versions, times and dates relative
+//! to `NOW`.
 
 use crate::instances::Record;
 
-// Fase 3: un archivo por pestaña o diálogo (`fixtures/<nombre>.rs`).
+// Phase 3: one file per tab or dialog (`fixtures/<name>.rs`).
 pub mod backups;
 pub mod detail;
 pub mod inst_content;
@@ -14,7 +14,7 @@ pub mod trash;
 pub mod versions;
 pub mod worlds;
 
-/// «Ahora» de las escenas. Solo importan las diferencias con él.
+/// "Now" of the scenes. Only the differences from it matter.
 pub const NOW: i64 = 1_791_822_600;
 
 const H: i64 = 3600;
@@ -93,13 +93,12 @@ pub fn sample_instances() -> Vec<Record> {
     ]
 }
 
-/// Cuenta activa de `sampleAccounts()` (Microsoft, sin skin: cara generada).
+/// Active account of `sampleAccounts()` (Microsoft, no skin: generated face).
 pub const ACTIVE_ACCOUNT: &str = "NadiaK";
 
-/// Escribe con `lcore` las instancias de ejemplo en una carpeta de datos
-/// (fechas relativas a la hora real), con «cerrar a la bandeja» y español.
-/// `tools/medir.sh` la usa (`shard-ui --seed`) para medir siempre con los
-/// mismos datos.
+/// Writes the sample instances with `lcore` into a data folder (dates relative to the real
+/// time), with "close to tray" and Spanish. `tools/medir.sh` uses it (`shard-ui --seed`) to
+/// always measure with the same data.
 pub async fn seed(core: &lcore::Core) -> lcore::Result<()> {
     use lcore::instance::{GameVersion, INSTANCE_SCHEMA, Instance, LoaderKind};
     let now = std::time::SystemTime::now()
@@ -140,7 +139,7 @@ pub async fn seed(core: &lcore::Core) -> lcore::Result<()> {
         s.language = Some("es".into());
     })
     .await?;
-    // Flutter: sin primer arranque (tema grafito, el de los goldens).
+    // Flutter: no first run (graphite theme, the goldens' one).
     std::fs::write(
         core.paths().root().join("ui.json"),
         br#"{"firstRunDone":true}"#,
@@ -152,7 +151,7 @@ pub async fn seed(core: &lcore::Core) -> lcore::Result<()> {
     Ok(())
 }
 
-/// `sampleServers()` (el cuarto no tiene instancia).
+/// `sampleServers()` (the fourth has no instance).
 pub fn sample_servers() -> Vec<crate::home::Server> {
     let s = |id: &str, name: &str, address: &str, instance: Option<&str>| crate::home::Server {
         id: id.into(),
@@ -179,7 +178,7 @@ pub fn sample_servers() -> Vec<crate::home::Server> {
     ]
 }
 
-/// `sampleStatuses()` (sin favicon: se ve el paisaje de la dirección).
+/// `sampleStatuses()` (without a favicon: the address's landscape is shown).
 pub fn sample_statuses() -> Vec<(String, crate::home::Status)> {
     let st =
         |latency_ms, players_online, players_max, version: &str, motd: &str, sample: &[&str]| {
@@ -272,7 +271,7 @@ pub fn sample_accounts() -> Vec<Account> {
     ]
 }
 
-/// Solo la cuenta offline, activa (escena `skins_offline_en`).
+/// Only the offline account, active (scene `skins_offline_en`).
 pub fn offline_accounts() -> Vec<Account> {
     vec![account("o1", "Pruebas_01", false, true)]
 }
@@ -281,7 +280,7 @@ pub const SKIN_URL: &str = "http://textures.minecraft.net/texture/muestra-skin";
 pub const CAPE_1_URL: &str = "http://textures.minecraft.net/texture/muestra-capa-1";
 pub const CAPE_2_URL: &str = "http://textures.minecraft.net/texture/muestra-capa-2";
 
-/// `sampleProfile()`: skin delgada y dos capas, la primera puesta.
+/// `sampleProfile()`: slim skin and two layers, the first one worn.
 pub fn sample_profile() -> Profile {
     Profile {
         skins: vec![SkinRef {
@@ -306,8 +305,8 @@ pub fn sample_profile() -> Profile {
     }
 }
 
-/// Textura de ejemplo de una URL (como `skinTextureProvider` en los tests de
-/// Flutter: capa-2, capa o skin).
+/// Sample texture of a URL (like `skinTextureProvider` in the Flutter tests: layer-2,
+/// layer or skin).
 pub fn sample_texture(url: &str) -> SkinTexture {
     if url.contains("capa-2") {
         sample_cape(SAMPLE_CAPE_2.0, SAMPLE_CAPE_2.1)
@@ -318,7 +317,7 @@ pub fn sample_texture(url: &str) -> SkinTexture {
     }
 }
 
-/// Código de `FakeBridge.beginMicrosoftLogin`.
+/// Code of `FakeBridge.beginMicrosoftLogin`.
 pub fn sample_device_code() -> DeviceCode {
     DeviceCode {
         user_code: "K7QF-M2XP".into(),
@@ -327,8 +326,8 @@ pub fn sample_device_code() -> DeviceCode {
     }
 }
 
-/// Acciones de cuentas y skins que solo se apuntan (tests y escenas): el
-/// test entrega los resultados llamando al controlador.
+/// Accounts and skins actions that are only recorded (tests and scenes): the test delivers
+/// the results by calling the controller.
 #[derive(Clone, Default)]
 pub struct Recorder(pub Rc<RefCell<Vec<String>>>);
 
@@ -337,7 +336,7 @@ impl Recorder {
         self.0.borrow_mut().push(s);
     }
 
-    /// Lo apuntado hasta ahora (y lo vacía).
+    /// What has been recorded so far (and empties it).
     pub fn take(&self) -> Vec<String> {
         std::mem::take(&mut self.0.borrow_mut())
     }
@@ -415,8 +414,8 @@ use crate::content::{
     ContentActions, Filters, InstallRequest, Installed, Page, Project, Rgba, Version, VersionsQuery,
 };
 
-/// Base de las URLs de los iconos de ejemplo (`kFixtureIconBase`): se sirven
-/// desde `ui/tests/data/icons/<slug>.png`, sin red.
+/// Base of the sample icon URLs (`kFixtureIconBase`): they are served from
+/// `ui/tests/data/icons/<slug>.png`, without network.
 pub const ICON_BASE: &str = "https://cdn.modrinth.com/data/test/";
 
 fn project(
@@ -449,7 +448,7 @@ fn project(
     }
 }
 
-/// Proyectos de Bedrock (CurseForge, `gameId` 78022) para las pruebas: su clase es su tipo.
+/// Bedrock projects (CurseForge, `gameId` 78022) for the tests: their class is their type.
 pub fn sample_bedrock_projects() -> Vec<Project> {
     let cf =
         |id: &str, title: &str, author: &str, description: &str, downloads, kind: &str| Project {
@@ -496,7 +495,7 @@ pub fn sample_bedrock_projects() -> Vec<Project> {
     ]
 }
 
-/// Proyectos del registro de Horizon para las pruebas.
+/// Projects of the Horizon registry for the tests.
 pub fn sample_horizon_projects() -> Vec<Project> {
     let hz =
         |id: &str, title: &str, author: &str, description: &str, downloads, kind: &str| Project {
@@ -628,7 +627,7 @@ pub fn sample_projects() -> Vec<Project> {
     ]
 }
 
-/// `FakeBridge.searchContent`: por tipo y título.
+/// `FakeBridge.searchContent`: by type and title.
 pub fn search_page(f: &Filters, offset: u32, limit: u32) -> Page {
     let text = f.text.trim().to_lowercase();
     let projects = match f.edition {
@@ -652,7 +651,7 @@ pub fn search_page(f: &Filters, offset: u32, limit: u32) -> Page {
     }
 }
 
-/// `sampleVersions()`: cuatro versiones a 4, 26, 41 y 63 días del 11 oct 2026.
+/// `sampleVersions()`: four versions at 4, 26, 41 and 63 days before 11 Oct 2026.
 pub fn sample_versions(project: &str, mc: Option<&str>, loader: Option<&str>) -> Vec<Version> {
     let dates = ["2026-10-07", "2026-09-15", "2026-08-31", "2026-08-09"];
     [
@@ -677,8 +676,8 @@ pub fn sample_versions(project: &str, mc: Option<&str>, loader: Option<&str>) ->
     .collect()
 }
 
-/// Lo instalado en `survival-amigos` (`sampleContent()`): el proyecto es lo
-/// que va antes del primer `-`, `_` o `.` del archivo.
+/// What is installed in `survival-amigos` (`sampleContent()`): the project is what comes
+/// before the first `-`, `_` or `.` of the file.
 pub fn sample_installed() -> Vec<Installed> {
     let c = |file: &str, version: Option<&str>, known: bool| Installed {
         project_id: known.then(|| {
@@ -715,7 +714,7 @@ pub fn sample_installed() -> Vec<Installed> {
     ]
 }
 
-/// Icono de ejemplo de una URL (`fixtureIconPath`), o `None` (iniciales).
+/// Sample icon of a URL (`fixtureIconPath`), or `None` (initials).
 pub fn sample_icon(url: &str) -> Option<Rgba> {
     let name = url.strip_prefix(ICON_BASE)?;
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -724,7 +723,7 @@ pub fn sample_icon(url: &str) -> Option<Rgba> {
     crate::content::decode_icon(&std::fs::read(path).ok()?)
 }
 
-/// Prefijo de las líneas del registro que no son de Java («bedrock », «horizon h1 »).
+/// Prefix of the log lines that are not Java's («bedrock », «horizon h1 »).
 fn edition_tag(e: lcore::instance::Edition, instance: Option<&str>) -> String {
     match (e, instance) {
         (lcore::instance::Edition::Java, _) => String::new(),
@@ -803,8 +802,8 @@ impl crate::bedrock_content::BedrockActions for Recorder {
     }
 }
 
-/// Lo que lista una instancia Bedrock de ejemplo: dos packs (uno activo en un mundo), una
-/// textura de Marketplace, dos mundos y una plantilla.
+/// What a sample Bedrock instance lists: two packs (one active in a world), a Marketplace
+/// texture, two worlds and a template.
 pub fn sample_bedrock_content() -> Vec<crate::bedrock_content::Item> {
     let it =
         |kind: &str, file: &str, name: &str, version: Option<&str>| crate::bedrock_content::Item {
@@ -865,7 +864,7 @@ impl crate::curseforge::KeyActions for Recorder {
         self.push("check-key".into());
     }
     fn set(&self, key: &str) {
-        // Solo el largo: una clave no se apunta.
+        // Only the length: a key is not recorded.
         self.push(format!("set-key ({} caracteres)", key.chars().count()));
     }
     fn clear(&self) {
@@ -898,8 +897,8 @@ impl crate::servers::ServerActions for Recorder {
     }
 }
 
-/// Estados de `sampleStatuses()` más `localhost` sin conexión (lo que
-/// devuelve `FakeBridge.pingServers` para las que no conoce).
+/// Statuses of `sampleStatuses()` plus `localhost` offline (what `FakeBridge.pingServers`
+/// returns for the ones it does not know).
 pub fn sample_statuses_all() -> Vec<(String, crate::home::Status)> {
     let mut v = sample_statuses();
     v.push(("localhost".into(), crate::home::Status::default()));
@@ -924,7 +923,7 @@ impl crate::controller::Actions for Recorder {
 
 use crate::settings::{Fields, Java, SettingsActions, Values};
 
-/// RAM del equipo de ejemplo (`systemMemoryMb`).
+/// RAM of the sample machine (`systemMemoryMb`).
 pub const TOTAL_MB: u64 = 16384;
 pub const DATA_DIR: &str = "/home/user/.local/share/shard";
 pub const CORE_VERSION: &str = "0.1.0";
@@ -978,7 +977,7 @@ pub fn sample_javas() -> Vec<Java> {
     ]
 }
 
-/// `flatpakUpdate` (se actualiza a mano).
+/// `flatpakUpdate` (updated by hand).
 pub fn flatpak_update() -> crate::notices::UpdateView {
     crate::notices::UpdateView {
         version: "0.2.0.r40".into(),
@@ -1096,7 +1095,7 @@ impl DoctorActions for Recorder {
     }
 }
 
-/// Plan de «Identificar y arreglar» para las pruebas.
+/// «Identificar y arreglar» ("Identify and fix") plan for the tests.
 pub fn sample_plan(applied: bool) -> crate::doctor::Plan {
     use crate::doctor::{Plan, PlanAction};
     let done = |m: &str| applied.then(|| (true, m.to_owned()));
@@ -1161,7 +1160,7 @@ pub fn sample_roxy_plan() -> RoxyPlan {
         loader: loader.into(),
         bytes,
         backups,
-        // Un `kind` que la UI no conoce enseña el texto tal cual (el de Flutter).
+        // A `kind` the UI does not know shows the text as is (Flutter's).
         skipped: skipped.map(|m| Notice {
             kind: "ejemplo",
             params: Default::default(),

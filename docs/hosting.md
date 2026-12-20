@@ -1,44 +1,44 @@
-# Hosting y dominio (plan para H5, 2026-10-12)
+# Hosting and domain (plan for H5, 2026-10-12)
 
-Investigación completa: `target/agents/hosting/informe.md` (no versionado). Precios en USD, comprobados el 2026-10-11.
+Full research: `target/agents/hosting/informe.md` (not versioned). Prices in USD, checked on 2026-10-11.
 
-## Dominio
+## Domain
 
-`shard.com` está registrado desde 1995 y no aparece a la venta; habría que ofertar sin precio de referencia. `shard.gg`, `shard.app`, `getshard.com` y `shardmc.com` también están ocupados.
+`shard.com` has been registered since 1995 and is not for sale; we would have to make an offer with no reference price. `shard.gg`, `shard.app`, `getshard.com` and `shardmc.com` are also taken.
 
-Libres:
+Available:
 
-| Dominio | Cloudflare (1.er año / renovación) | Nota |
+| Domain | Cloudflare (1st year / renewal) | Note |
 |---|---|---|
-| shardlauncher.com | 10,46 / 10,46 | El más reconocible. |
-| shardlauncher.app | 8,20 / 14,20 | Solo HTTPS (HSTS preload). |
-| shardlauncher.dev | 8,20 / 12,20 | Solo HTTPS. |
-| shardlauncher.net | 11,86 / 11,86 | |
+| shardlauncher.com | 10.46 / 10.46 | The most recognizable. |
+| shardlauncher.app | 8.20 / 14.20 | HTTPS only (HSTS preload). |
+| shardlauncher.dev | 8.20 / 12.20 | HTTPS only. |
+| shardlauncher.net | 11.86 / 11.86 | |
 
-Cloudflare Registrar vende a coste y no admite `.gg` (en Porkbun, 51,80 al año).
+Cloudflare Registrar sells at cost and does not support `.gg` (at Porkbun, 51.80 a year).
 
-## Arquitectura propuesta (Cloudflare, salvo las descargas)
+## Proposed architecture (Cloudflare, except downloads)
 
-| Servicio | Producto | Coste |
+| Service | Product | Cost |
 |---|---|---|
-| Web | Worker con assets estáticos (repo `shard-web`) | 0 |
-| Descargas y `latest.json` del actualizador | GitHub Releases, fuera de Cloudflare (D8) | 0 |
-| API (`api.`): amigos, presencia, instancias compartidas, informes de cierre | Worker + D1 + R2 + un Durable Object por sala | 0 (plan gratuito) o 5 USD/mes |
-| LAN por internet | Prototipo: túnel TCP sobre WebSocket en un Durable Object. Alternativa: relay estilo e4mc en un VPS (~6 EUR/mes) | 0 a 6 EUR/mes |
+| Web | Worker with static assets (repo `shard-web`) | 0 |
+| Downloads and the updater's `latest.json` | GitHub Releases, outside Cloudflare (D8) | 0 |
+| API (`api.`): friends, presence, shared instances, closing reports | Worker + D1 + R2 + one Durable Object per room | 0 (free plan) or 5 USD/month |
+| LAN over the internet | Prototype: TCP tunnel over WebSocket in a Durable Object. Alternative: e4mc-style relay on a VPS (~6 EUR/month) | 0 to 6 EUR/month |
 
-- **Identidad sin contraseñas propias:** el launcher hace `join` en el sessionserver de Mojang con un `serverId` que da la API. La API comprueba `hasJoined` y emite su propio token. La API nunca recibe el token de Minecraft. Hay que cachear la verificación, porque Mojang limita las peticiones por IP y los Workers comparten IPs.
-- **Descartados para la LAN:**
-  - Spectrum: TCP arbitrario solo en Enterprise.
-  - TURN de Cloudflare: no hace TCP.
-  - Tunnel + `cloudflared`: obliga a instalarlo en cada extremo.
-- **Actualizaciones (D8):** `latest.json` es un asset de cada release de GitHub, con versión, URL, SHA-256 y firma minisign por paquete. El launcher lo lee de `releases/latest/download/latest.json` y verifica la firma con la clave pública incorporada. Lo publica `release.yml` al empujar un tag `v*`; no hay bucket ni subida a mano.
+- **Identity without our own passwords:** the launcher does `join` on the Mojang sessionserver with a `serverId` given by the API. The API checks `hasJoined` and issues its own token. The API never receives the Minecraft token. The verification must be cached, because Mojang limits requests per IP and Workers share IPs.
+- **Ruled out for LAN:**
+  - Spectrum: arbitrary TCP only on Enterprise.
+  - Cloudflare TURN: it does not do TCP.
+  - Tunnel + `cloudflared`: it forces installing it at each end.
+- **Updates (D8):** `latest.json` is an asset of each GitHub release, with version, URL, SHA-256 and a minisign signature per package. The launcher reads it from `releases/latest/download/latest.json` and verifies the signature with the built-in public key. `release.yml` publishes it when a `v*` tag is pushed; there is no bucket and no manual upload.
 
-## Pasos
+## Steps
 
-1. Elegir el dominio y comprarlo en Cloudflare (necesita la cuenta y el pago del usuario).
-2. Publicar la web (repo `shard-web`, Astro) con `wrangler`.
-3. Descargas y actualizaciones en GitHub Releases (D8): hecho. La clave minisign está en el secreto `MINISIGN_KEY`.
-4. Actualizador en la app con verificación de firma: hecho (D8).
-5. API con identidad por `hasJoined`; luego amigos y presencia.
-6. Prototipo de LAN sobre Durable Objects; medir con 3–4 jugadores.
-7. Registrar la decisión en `docs/decisiones.md` antes de empezar H5.
+1. Choose the domain and buy it at Cloudflare (needs the user's account and payment).
+2. Publish the web (repo `shard-web`, Astro) with `wrangler`.
+3. Downloads and updates on GitHub Releases (D8): done. The minisign key is in the `MINISIGN_KEY` secret.
+4. Updater in the app with signature verification: done (D8).
+5. API with identity through `hasJoined`; then friends and presence.
+6. LAN prototype on Durable Objects; measure with 3-4 players.
+7. Record the decision in `docs/decisiones.md` before starting H5.

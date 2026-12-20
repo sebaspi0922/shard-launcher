@@ -1,7 +1,7 @@
-//! Propiedades de los mods duplicados: el loader se queda con una copia y las
-//! demás no deben generar ningún otro aviso (#27); la copia que se conserva
-//! es la de versión más alta, la ilegible cuenta como la más vieja y el
-//! resultado no depende del orden de los jars (#97).
+//! Properties of duplicate mods: the loader keeps one copy and the others must not
+//! generate any other warning (#27); the copy that is kept is the one with the highest
+//! version, the unreadable one counts as the oldest, and the result does not depend on
+//! the order of the jars (#97).
 
 use std::io::Cursor;
 
@@ -12,7 +12,7 @@ use super::tests::jar;
 use super::*;
 use crate::proptest_util::config;
 
-/// Formato de metadatos con el que se escribe cada jar (y loader de la instancia).
+/// Metadata format each jar is written with (and the instance's loader).
 #[derive(Debug, Clone, Copy)]
 enum Formato {
     Fabric,
@@ -38,7 +38,7 @@ impl Formato {
     }
 }
 
-/// Rango de versiones de una regla `depends` o `breaks`.
+/// Version range of a `depends` or `breaks` rule.
 #[derive(Debug, Clone, Copy)]
 enum Rango {
     Cualquiera,
@@ -64,7 +64,7 @@ impl Rango {
     }
 }
 
-/// Lo que declara un jar: un mod con sus reglas.
+/// What a jar declares: a mod with its rules.
 #[derive(Debug, Clone)]
 struct Mod {
     id: String,
@@ -73,7 +73,7 @@ struct Mod {
     breaks: Vec<(&'static str, Rango)>,
 }
 
-/// Escribe el jar de `m` con los metadatos de `formato` y lo lee como el doctor.
+/// Writes the jar of `m` with the metadata of `formato` and reads it as the doctor does.
 fn leer(formato: Formato, file: &str, m: &Mod) -> JarMeta {
     let entries: Vec<(&str, String)> = match formato {
         Formato::Fabric => {
@@ -128,20 +128,20 @@ fn rango() -> impl Strategy<Value = Rango> {
     ]
 }
 
-/// Ids a los que apuntan las reglas: el mod duplicado, otros mods instalados
-/// y uno que no está.
+/// Ids that the rules point to: the duplicate mod, other installed mods and one that
+/// is not there.
 const OBJETIVOS: &[&str] = &["m", "o0", "o1", "o2", "fantasma"];
 
 fn reglas() -> impl Strategy<Value = Vec<(&'static str, Rango)>> {
     prop::collection::vec((prop::sample::select(OBJETIVOS), rango()), 0..3).prop_map(|mut v| {
-        // Un id no se repite dentro de depends o de breaks.
+        // An id is not repeated within depends or breaks.
         v.sort_by_key(|(id, _)| *id);
         v.dedup_by_key(|(id, _)| *id);
         v
     })
 }
 
-/// Versiones de las copias: legibles (con o sin ceros finales) e ilegibles.
+/// Versions of the copies: readable (with or without trailing zeros) and unreadable.
 fn version_de_copia() -> impl Strategy<Value = String> {
     prop_oneof![
         3 => "[0-9]{1,2}(\\.[0-9]{1,2}){0,2}",
@@ -150,7 +150,7 @@ fn version_de_copia() -> impl Strategy<Value = String> {
     ]
 }
 
-/// Una copia de `m` (sin su archivo) con reglas hacia otros mods.
+/// A copy of `m` (without its file) with rules toward other mods.
 fn copia() -> impl Strategy<Value = Mod> {
     (version_de_copia(), reglas(), reglas()).prop_map(|(version, depends, breaks)| Mod {
         id: "m".into(),
@@ -160,7 +160,7 @@ fn copia() -> impl Strategy<Value = Mod> {
     })
 }
 
-/// Otro mod instalado (`o0`, `o1`…), de versión pequeña y con reglas hacia cualquiera.
+/// Another installed mod (`o0`, `o1`…), with a small version and with rules toward any.
 fn otro(i: usize) -> impl Strategy<Value = Mod> {
     (0u8..9, reglas(), reglas()).prop_map(move |(v, depends, breaks)| Mod {
         id: format!("o{i}"),
@@ -178,7 +178,7 @@ fn formato() -> impl Strategy<Value = Formato> {
     ]
 }
 
-/// Todo lo que un diagnóstico dice de archivos y ids.
+/// Everything a diagnosis says about files and ids.
 fn menciones(d: &Diagnosis) -> impl Iterator<Item = &str> {
     d.culprit
         .as_deref()
@@ -189,9 +189,9 @@ fn menciones(d: &Diagnosis) -> impl Iterator<Item = &str> {
 proptest! {
     #![proptest_config(config(48))]
 
-    /// #27: con k >= 2 copias de un mod, `check` avisa una sola vez del
-    /// duplicado y, aparte de eso, da lo mismo que si solo estuviera la copia
-    /// que el loader conserva: las descartadas no arrastran avisos.
+    /// #27: with k >= 2 copies of a mod, `check` warns only once about the duplicate and,
+    /// apart from that, gives the same as if only the copy that the loader keeps were
+    /// there: the discarded ones drag in no warnings.
     #[test]
     fn la_copia_descartada_no_genera_mas_avisos(
         formato in formato(),
@@ -211,8 +211,8 @@ proptest! {
             .collect();
         jars.extend(de_otros.iter().cloned());
 
-        // Se conserva la de versión más alta (la ilegible, la más baja; a
-        // igualdad, la de nombre mayor).
+        // The one with the highest version is kept (the unreadable one, the lowest; on a
+        // tie, the one with the greater name).
         let clave = |i: usize| (Version::parse(&copias[i].version), ficheros[i].as_str());
         let ganadora = (0..copias.len()).max_by_key(|&i| clave(i)).unwrap();
 
@@ -240,9 +240,9 @@ proptest! {
         }
     }
 
-    /// #97: la copia que se conserva es siempre una de versión máxima entre
-    /// las legibles (la ilegible solo gana si no hay ninguna legible) y no
-    /// depende del orden en que lleguen los jars.
+    /// #97: the copy that is kept is always one of maximum version among the readable ones
+    /// (the unreadable one only wins if there is no readable one) and does not depend on
+    /// the order in which the jars arrive.
     #[test]
     fn la_copia_que_se_conserva_no_depende_del_orden(
         versiones in prop::collection::vec(
@@ -259,8 +259,8 @@ proptest! {
         ),
         orden in Just((0usize..6).collect::<Vec<_>>()).prop_shuffle(),
     ) {
-        // `observador` rompe con cualquier `m`: el otro archivo que nombra su
-        // aviso es la copia que el loader conserva.
+        // `observador` breaks with any `m`: the other file that its warning names is the
+        // copy that the loader keeps.
         let observador = leer(Formato::Fabric, "observador.jar", &Mod {
             id: "observador".into(),
             version: "1".into(),
@@ -288,15 +288,15 @@ proptest! {
         let (dup, otro) = conservada(&base);
         let ganadora = otro.expect("el observador nombra la copia conservada");
         let i: usize = ganadora.trim_start_matches("copia").trim_end_matches(".jar").parse().unwrap();
-        // Ninguna copia legible tiene versión mayor que la conservada.
+        // No readable copy has a version higher than the one kept.
         let v = |i: usize| Version::parse(&versiones[i]);
         for j in 0..versiones.len() {
             prop_assert!(v(j) <= v(i), "{:?} gana a la conservada {:?}", versiones[j], versiones[i]);
         }
-        // Y el aviso nunca propone quitarla.
+        // And the warning never proposes removing it.
         let dup = dup.unwrap();
         prop_assert_ne!(&dup.fix, &Some(FixAction::DisableMod { file_name: ganadora.clone() }));
-        // Mismo resultado con los jars en otro orden.
+        // Same result with the jars in another order.
         prop_assert_eq!(conservada(&en_orden), (Some(dup), Some(ganadora)));
     }
 }

@@ -1,18 +1,17 @@
-//! Lógica de Inicio (`app/lib/ui/home/home_page.dart`), sin Slint ni núcleo:
-//! instancia de la tarjeta grande, recientes y servidores rápidos con su
-//! estado de ping.
+//! Home logic (`app/lib/ui/home/home_page.dart`), without Slint or core: instance of the
+//! big card, recents and quick servers with their ping status.
 
 use crate::instances::Record;
 
-/// `homeInstanceProvider`: la elegida si sigue existiendo; si no, la última
-/// jugada. `recent` ya viene en orden «recientes».
+/// `homeInstanceProvider`: the chosen one if it still exists; otherwise, the last one
+/// played. `recent` already comes in "recents" order.
 pub fn home_instance<'a>(recent: &'a [Record], selected: Option<&str>) -> Option<&'a Record> {
     selected
         .and_then(|id| recent.iter().find(|r| r.id == id))
         .or_else(|| recent.first())
 }
 
-/// Las tres siguientes a la de la tarjeta grande.
+/// The three after the big card's.
 pub fn recent_cards<'a>(recent: &'a [Record], home: Option<&str>) -> Vec<&'a Record> {
     recent
         .iter()
@@ -21,7 +20,7 @@ pub fn recent_cards<'a>(recent: &'a [Record], home: Option<&str>) -> Vec<&'a Rec
         .collect()
 }
 
-/// Servidor guardado (lo que Inicio necesita de `lcore::servers::Server`).
+/// Saved server (what Home needs from `lcore::servers::Server`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Server {
     pub id: String,
@@ -43,7 +42,7 @@ impl From<lcore::servers::Server> for Server {
     }
 }
 
-/// Estado en vivo de una dirección.
+/// Live status of an address.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Status {
     pub online: bool,
@@ -51,8 +50,7 @@ pub struct Status {
     pub players_online: u32,
     pub players_max: u32,
     pub favicon_png_base64: Option<String>,
-    /// Lo que usa Servidores (fase 4): versión, MOTD sin colores y nombres
-    /// de jugadores de muestra.
+    /// What Servers uses (phase 4): version, MOTD without colors and sample player names.
     pub version_name: String,
     pub motd: String,
     pub sample: Vec<String>,
@@ -73,7 +71,7 @@ impl From<lcore::servers::ServerStatus> for Status {
     }
 }
 
-/// Barras de señal (`PingBars`): 0 sin conexión, 4 = menos de 60 ms.
+/// Signal bars (`PingBars`): 0 offline, 4 = under 60 ms.
 pub fn ping_level(s: Option<&Status>) -> i32 {
     match s {
         Some(s) if s.online => match s.latency_ms {
@@ -86,8 +84,8 @@ pub fn ping_level(s: Option<&Status>) -> i32 {
     }
 }
 
-/// `NumberFormat.compact` de intl para es y en (solo se usa desde 10 000):
-/// tres cifras significativas, «mil»/«M» en español y «K»/«M»/«B» en inglés.
+/// intl's `NumberFormat.compact` for es and en (only used from 10 000): three significant
+/// digits, «mil»/«M» in Spanish and «K»/«M»/«B» in English.
 pub fn compact(lang: &str, n: u64) -> String {
     let es = lang == "es";
     let (div, suffix) = match n {
@@ -114,7 +112,7 @@ pub fn compact(lang: &str, n: u64) -> String {
     format!("{s}{suffix}")
 }
 
-/// `serverPlayers`: «3 / 20», «31,8 mil / 200 mil», «Sin conexión» o «…».
+/// `serverPlayers`: «3 / 20», «31,8 mil / 200 mil», «Sin conexión» or «…».
 pub fn players(lang: &str, s: Option<&Status>) -> String {
     let Some(s) = s else { return "…".into() };
     if !s.online {
@@ -132,7 +130,7 @@ pub fn players(lang: &str, s: Option<&Status>) -> String {
         .replace("{max}", &n(s.players_max))
 }
 
-/// `serverPlayers` + latencia: «3 / 20 · 23 ms», «Sin conexión» o «…».
+/// `serverPlayers` + latency: «3 / 20 · 23 ms», «Sin conexión» or «…».
 pub fn status_line(lang: &str, s: Option<&Status>) -> String {
     let t = |k| crate::i18n::text(lang, k);
     let Some(s) = s else { return "…".into() };

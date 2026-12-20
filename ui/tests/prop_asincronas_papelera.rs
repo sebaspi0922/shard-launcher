@@ -1,12 +1,12 @@
-//! Propiedades de «una respuesta asíncrona vieja no pisa el estado nuevo» de
-//! la Papelera, con la UI de verdad (backend de pruebas de Slint). Las acciones
-//! del usuario son clics sobre los controles y las respuestas del núcleo las
-//! entrega el test en cualquier orden; las aserciones son sobre lo que se ve.
+//! Properties of "an old async response does not overwrite the new state" for the Papelera,
+//! with the real UI (Slint's test backend). The user's actions are clicks on the controls
+//! and the core's responses are delivered by the test in any order; the assertions are on
+//! what is seen.
 //!
-//! Un binario por pantalla y un solo `#[test]`: el backend de pruebas de Slint
-//! se inicia una vez por proceso, y así cada binario tarda unos pocos segundos.
+//! One binary per screen and a single `#[test]`: Slint's test backend starts once per
+//! process, and this way each binary takes a few seconds.
 
-// Cada binario usa solo parte de lo común.
+// Each binary uses only part of the common code.
 #[allow(dead_code)]
 #[path = "prop_asincronas/comun.rs"]
 mod comun;

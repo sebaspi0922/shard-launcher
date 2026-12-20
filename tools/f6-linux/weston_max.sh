@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Weston headless (escritorio con maximizar de verdad): pulsa «Maximizar» por
-# AT-SPI y captura con weston-screenshooter.
+# Headless Weston (desktop with a real maximize): presses "Maximizar" through
+# AT-SPI and captures with weston-screenshooter.
 #   weston_max.sh SALIDA_DIR
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)

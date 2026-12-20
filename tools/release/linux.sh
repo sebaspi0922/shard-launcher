@@ -28,15 +28,15 @@ Terminal=false
 StartupWMClass=dev.shard.Shard
 DESKTOP
 install -Dm644 "$app/dev.shard.Shard.desktop" "$app/usr/share/applications/dev.shard.Shard.desktop"
-# El AppImage abre la UI salvo con `--cli` delante o si se llama por un enlace
-# llamado `shard` (ARGV0 lo pone el runtime). Un AppImage renombrado a `shard`
-# sigue abriendo la UI: su nombre es el de $APPIMAGE (reinicio tras actualizar
-# y autoarranque lo lanzan por esa ruta).
-# Antes de exec, para los dos, la glibc: con una más vieja que la que piden los
-# binarios el cargador aborta antes de main (en inglés y, desde el
-# escritorio, sin que se vea nada). La mínima sale de los propios binarios.
-# El CLI solo avisa por stderr y sale con 127, como el cargador: un diálogo
-# dejaría esperando al script y el 3 es «no existe» en docs/cli-json.md.
+# The AppImage opens the UI except with `--cli` in front or if it is called through a link
+# named `shard` (ARGV0 is set by the runtime). An AppImage renamed to `shard`
+# still opens the UI: its name is that of $APPIMAGE (restart after updating
+# and autostart launch it through that path).
+# Before exec, for both, glibc: with one older than the binaries require, the loader
+# aborts before main (in English and, from the desktop, with nothing visible).
+# The minimum comes from the binaries themselves.
+# The CLI only warns on stderr and exits with 127, like the loader: a dialog
+# would leave the script waiting and 3 is "does not exist" in docs/cli-json.md.
 glibc=$(readelf -V --wide "$bundle/shard-ui" "$bundle/shard" | grep -o 'GLIBC_[0-9]*\.[0-9]*' | sed 's/GLIBC_//' | sort -uV | tail -n1)
 [[ "$glibc" =~ ^2\.[0-9]+$ ]] || { echo "glibc mínima ilegible: «$glibc»" >&2; exit 1; }
 cat > "$app/AppRun" <<'APPRUN'

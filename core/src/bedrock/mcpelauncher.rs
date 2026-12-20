@@ -1,16 +1,16 @@
-//! mcpelauncher (github.com/minecraft-linux, GPL-3.0): la versión de Android en Linux, y
-//! mcpelauncher-swift (github.com/hugonote/mcpelauncher-swift, MIT) en macOS.
+//! mcpelauncher (github.com/minecraft-linux, GPL-3.0): the Android version on Linux, and
+//! mcpelauncher-swift (github.com/hugonote/mcpelauncher-swift, MIT) on macOS.
 //!
-//! Shard solo los detecta y abre la app que el usuario ya instaló: la descarga de la APK
-//! (con su cuenta de Google), los módulos de compatibilidad y el inicio de sesión son cosa
-//! de la app. Shard no llama a `mcpelauncher-client` ni toca la protección PairIP.
+//! Shard only detects them and opens the app the user already installed: downloading the APK
+//! (with their Google account), the compatibility modules and the login are the app's
+//! business. Shard does not call `mcpelauncher-client` or touch the PairIP protection.
 
 use std::path::{Path, PathBuf};
 
 use super::host::Host;
 use super::{Detected, Handoff, Launch, Via, blockintosh, bol};
 
-/// La UI de Linux, que baja las versiones y lanza el cliente.
+/// The Linux UI, which downloads the versions and launches the client.
 pub const EXE: &str = "mcpelauncher-ui-qt";
 pub const FLATPAK_ID: &str = "io.mrarm.mcpelauncher";
 /// La app de mcpelauncher-swift (`Scripts/build-app-bundle.sh`).
@@ -24,8 +24,8 @@ pub async fn detect(host: &Host) -> Option<Detected> {
     }
 }
 
-/// Flatpak de Flathub, la UI en el `PATH` o un AppImage suelto en `~/Applications`.
-/// La UI no tiene `--version`: la versión solo se sabe con el Flatpak.
+/// Flatpak from Flathub, the UI in the `PATH` or a loose AppImage in `~/Applications`.
+/// The UI has no `--version`: the version is only known with the Flatpak.
 async fn detect_linux(host: &Host) -> Option<Detected> {
     if let Some(flatpak) = host.which("flatpak")
         && let Some(info) = host.output(&flatpak, &["info", FLATPAK_ID]).await
@@ -90,7 +90,7 @@ async fn detect_mac(host: &Host) -> Option<Detected> {
     })
 }
 
-/// Abre la app tal cual: ella elige la versión y pide la cuenta.
+/// Opens the app as it is: it chooses the version and asks for the account.
 pub fn launch(host: &Host, d: &Detected) -> Launch {
     Launch::Handoff(match d.via {
         Via::Flatpak => Handoff::Program(
@@ -102,8 +102,8 @@ pub fn launch(host: &Host, d: &Detected) -> Launch {
     })
 }
 
-/// Carpeta de datos de mcpelauncher en Linux (la del Flatpak, si es el que se usa). En macOS
-/// no se sabe.
+/// mcpelauncher data folder on Linux (the Flatpak's, if that is the one in use). On macOS it
+/// is not known.
 pub fn data_dir(host: &Host, d: Option<&Detected>) -> Option<PathBuf> {
     let home = host.home.as_deref()?;
     match (host.os, d.map(|d| d.via)) {
@@ -122,8 +122,8 @@ pub fn data_dir(host: &Host, d: Option<&Detected>) -> Option<PathBuf> {
     }
 }
 
-/// Mundos en Linux: `<datos>/games/com.mojang/minecraftWorlds` (según la wiki del proyecto;
-/// no verificado con el juego instalado). En macOS no se sabe.
+/// Worlds on Linux: `<datos>/games/com.mojang/minecraftWorlds` (according to the project's
+/// wiki; not verified with the game installed). On macOS it is not known.
 pub fn worlds_dir(host: &Host, d: Option<&Detected>) -> Option<PathBuf> {
     Some(data_dir(host, d)?.join("games/com.mojang/minecraftWorlds"))
 }

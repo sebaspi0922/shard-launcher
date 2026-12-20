@@ -1,7 +1,7 @@
-//! Propiedad de la bisección: pase lo que pase en las pruebas (llegar al menú,
-//! fallar, error de la sonda), la instancia queda como estaba: mods activos y
-//! desactivados, `options*.txt` y `config/` (también si no existían), sin
-//! `.doctor-bisect/` y con la instancia lista para lanzar de nuevo.
+//! Bisection property: whatever happens in the tests (reaching the menu, failing,
+//! probe error), the instance is left as it was: active and disabled mods,
+//! `options*.txt` and `config/` (also if they did not exist), without
+//! `.doctor-bisect/` and with the instance ready to launch again.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -19,13 +19,13 @@ const RUTAS: [&str; 4] = ["a.json", "sub/b.toml", "sub/hondo/c.txt", "d.cfg"];
 
 type Bytes = Vec<u8>;
 
-/// Lo que se ve desde fuera de la instancia (sin `logs/`, `saves/`…).
+/// What is seen from outside the instance (without `logs/`, `saves/`…).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Estado {
     mods: Vec<String>,
     opciones: Vec<Option<Bytes>>,
-    /// `None` si no existe `config/`; si no, cada ruta relativa (con `/`) y su
-    /// contenido (`None` en las carpetas).
+    /// `None` if `config/` does not exist; otherwise, each relative path (with `/`) and
+    /// its content (`None` for folders).
     config: Option<BTreeMap<String, Option<Bytes>>>,
 }
 
@@ -78,7 +78,7 @@ struct Inicio {
     config: Option<Vec<(usize, Bytes)>>,
 }
 
-/// Lo que hace el juego durante una prueba.
+/// What the game does during a test.
 #[derive(Debug, Clone)]
 enum Accion {
     EscribeOpcion(usize, Bytes),
@@ -106,7 +106,7 @@ fn inicio() -> impl Strategy<Value = Inicio> {
         prop::option::of(prop::collection::vec((0..RUTAS.len(), bytes()), 0..4)),
     )
         .prop_map(|(mut mods, opciones, config)| {
-            // Con ningún mod activo la bisección ni empieza.
+            // With no active mod the bisection does not even start.
             mods[0] = true;
             Inicio {
                 mods,
@@ -134,7 +134,7 @@ fn resultado() -> impl Strategy<Value = Resultado> {
     ]
 }
 
-/// Qué hace la sonda en cada llamada (se repite en ciclo).
+/// What the probe does on each call (repeats in a cycle).
 fn guion() -> impl Strategy<Value = Vec<(Vec<Accion>, Resultado)>> {
     prop::collection::vec((prop::collection::vec(accion(), 0..4), resultado()), 1..8)
 }
@@ -216,8 +216,8 @@ async fn instancia() -> (tempfile::TempDir, Core, String, PathBuf) {
 proptest! {
     #![proptest_config(config(40))]
 
-    /// Termine como termine (menú, fallo o error de la sonda), la instancia
-    /// queda igual y sin bisección pendiente.
+    /// However it ends (menu, failure or probe error), the instance stays the same and
+    /// with no pending bisection.
     #[test]
     fn la_biseccion_deja_la_instancia_como_estaba(ini in inicio(), guion in guion()) {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();

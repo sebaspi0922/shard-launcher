@@ -1,11 +1,12 @@
-//! Contenido de Bedrock desde CurseForge (docs/bedrock.md, «Contenido»): buscar, ver las
-//! versiones de un proyecto e instalarlo con la clave del usuario. Es el cliente de Java con
-//! otro `gameId` ([`BEDROCK_GAME_ID`]); la instalación es la de un archivo (`content.rs`).
+//! Bedrock content from CurseForge (docs/bedrock.md, «Contenido»): search, see a project's
+//! versions and install it with the user's key. It is the Java client with another `gameId`
+//! ([`BEDROCK_GAME_ID`]); the installation is that of a file (`content.rs`).
 //!
-//! - Nada de la API se guarda en disco (condiciones de uso de CurseForge, 3.1(e)): el archivo
-//!   se baja a una carpeta temporal que se borra siempre.
-//! - Si la API no da `downloadUrl`, el autor no deja bajarlo desde otras apps: no se arma la
-//!   URL del CDN a mano, se da la página del proyecto para bajarlo e importarlo.
+//! - Nothing from the API is stored on disk (CurseForge terms of use, 3.1(e)): the file is
+//!   downloaded to a temporary folder that is always deleted.
+//! - If the API gives no `downloadUrl`, the author does not allow downloading it from other
+//!   apps: the CDN URL is not built by hand, the project page is given so it can be
+//!   downloaded and imported.
 
 use serde::{Deserialize, Serialize};
 
@@ -22,8 +23,8 @@ use crate::launcher::Core;
 use crate::paths::single_segment;
 use crate::{Error, Result};
 
-/// Clases de CurseForge que Shard ofrece en Bedrock. Scripts (6940) y Skins (6925), no por
-/// ahora.
+/// CurseForge classes that Shard offers in Bedrock. Scripts (6940) and Skins (6925), not for
+/// now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BedrockClass {
@@ -76,7 +77,7 @@ impl BedrockClass {
     }
 }
 
-/// Una búsqueda de Bedrock: sin versión ni loader, que CurseForge no usa para Bedrock.
+/// A Bedrock search: no version or loader, which CurseForge does not use for Bedrock.
 #[derive(Debug, Clone, Default)]
 pub struct BedrockQuery {
     pub class: BedrockClass,
@@ -86,19 +87,19 @@ pub struct BedrockQuery {
     pub limit: u32,
 }
 
-/// Un proyecto de Bedrock: la ficha común (con `kind: null`) más su clase y su página.
+/// A Bedrock project: the common sheet (with `kind: null`) plus its class and its page.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BedrockProject {
     #[serde(flatten)]
     pub project: ProjectHit,
-    /// `addon`, `texture` o `world`; `None` si es de una clase que Shard no ofrece.
+    /// `addon`, `texture` or `world`; `None` if it is of a class that Shard does not offer.
     #[serde(rename = "type")]
     pub class: Option<BedrockClass>,
-    /// Página del proyecto en CurseForge.
+    /// Project page on CurseForge.
     pub website_url: Option<String>,
 }
 
-/// Un proyecto instalado (o, con `dry_run`, el que se instalaría).
+/// An installed project (or, with `dry_run`, the one that would be installed).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ProjectInstall {
     pub project_id: String,
@@ -106,14 +107,14 @@ pub struct ProjectInstall {
     pub version_id: String,
     pub version_number: String,
     pub filename: String,
-    /// SHA-1 de la API con el que se comprobó la descarga.
+    /// SHA-1 from the API against which the download was checked.
     pub sha1: Option<String>,
-    /// Lo que dejó la instalación del archivo (vacío con `dry_run`).
+    /// What the installation of the file left (empty with `dry_run`).
     #[serde(flatten)]
     pub report: ImportReport,
 }
 
-/// Resultado de `shard content install` en una instancia Bedrock (docs/cli-json.md).
+/// Result of `shard content install` on a Bedrock instance (docs/cli-json.md).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BedrockInstall {
     pub instance_id: String,
@@ -122,14 +123,14 @@ pub struct BedrockInstall {
     pub warnings: Vec<String>,
 }
 
-/// Lo que se va a bajar de un proyecto, ya comprobado.
+/// What is going to be downloaded from a project, already checked.
 struct Planned {
     project: CfProject,
     version: ContentVersion,
     file: VersionFile,
 }
 
-/// El proyecto, si es de Bedrock; si es de otro juego, `invalid_input`.
+/// The project, if it is a Bedrock one; if it is from another game, `invalid_input`.
 async fn bedrock_project(cf: &CurseForge, project: &str) -> Result<CfProject> {
     let p = cf.project_info(project).await?;
     if p.game_id != Some(BEDROCK_GAME_ID) {
@@ -142,13 +143,13 @@ async fn bedrock_project(cf: &CurseForge, project: &str) -> Result<CfProject> {
     Ok(p)
 }
 
-/// Un archivo que la instalación de Bedrock sabe abrir (por su extensión).
+/// A file that the Bedrock installation knows how to open (by its extension).
 fn installable(v: &ContentVersion) -> bool {
     v.primary_file().is_some_and(|f| is_archive(&f.filename))
 }
 
 impl Content {
-    /// El cliente de CurseForge de estas URLs y esta clave, para Bedrock.
+    /// The CurseForge client for these URLs and this key, for Bedrock.
     fn bedrock_curseforge(&self) -> CurseForge {
         self.curseforge.clone().for_game(BEDROCK_GAME_ID)
     }
@@ -181,9 +182,9 @@ impl Content {
         })
     }
 
-    /// Archivos de un proyecto de Bedrock que se pueden instalar: disponibles y con extensión
-    /// de Bedrock, el más nuevo primero. Los que el autor no deja bajar desde otras apps salen
-    /// con `url` vacía y `fallback_url: true`.
+    /// Files of a Bedrock project that can be installed: available and with a Bedrock
+    /// extension, newest first. Those that the author does not allow downloading from other
+    /// apps come out with an empty `url` and `fallback_url: true`.
     pub async fn bedrock_versions(&self, project: &str) -> Result<Vec<ContentVersion>> {
         let cf = self.bedrock_curseforge();
         let p = bedrock_project(&cf, project).await?;
@@ -192,7 +193,7 @@ impl Content {
         Ok(versions)
     }
 
-    /// El archivo de un proyecto que se instalaría, comprobado sin bajar nada.
+    /// The file of a project that would be installed, checked without downloading anything.
     async fn bedrock_plan(
         &self,
         cf: &CurseForge,
@@ -253,8 +254,8 @@ impl Content {
         })
     }
 
-    /// Baja el archivo a una carpeta temporal (comprobando el SHA-1 de la API, si lo da), lo
-    /// instala y borra la carpeta, también si algo falla.
+    /// Downloads the file to a temporary folder (checking the API's SHA-1, if it gives one),
+    /// installs it and deletes the folder, also if something fails.
     async fn bedrock_download_and_import(
         &self,
         host: &Host,
@@ -280,10 +281,11 @@ impl Content {
             .await
     }
 
-    /// Instala proyectos de CurseForge en una instancia Bedrock, uno tras otro. Antes de bajar
-    /// nada comprueba todos (que sean de Bedrock, que tengan un archivo instalable y que el
-    /// autor deje bajarlo). Con `world`, deja los packs activos en ese mundo. Con `dry_run`
-    /// solo devuelve qué archivo se bajaría de cada uno.
+    /// Installs CurseForge projects into a Bedrock instance, one after another. Before
+    /// downloading anything it checks all of them (that they are Bedrock ones, that they have an
+    /// installable file and that the author allows downloading it). With `world`, it leaves the
+    /// packs active in that world. With `dry_run` it only returns which file would be downloaded
+    /// for each one.
     pub(crate) async fn bedrock_install_with(
         &self,
         host: &Host,
@@ -301,7 +303,7 @@ impl Content {
                 "A version id only works with a single project.".into(),
             ));
         }
-        // Sin red todavía: que el motor tenga dónde instalar y que el juego esté cerrado.
+        // No network yet: that the engine has somewhere to install and that the game is closed.
         self.core.bedrock_content_dirs(host, instance).await?;
         self.core.ensure_instance_stopped(&instance.id).await?;
         let cf = self.bedrock_curseforge();
@@ -357,9 +359,9 @@ impl Core {
         self.content().bedrock_versions(project).await
     }
 
-    /// Instala proyectos de CurseForge en una instancia Bedrock (ver
-    /// [`Content::bedrock_install_with`]). Con el juego abierto falla (`instance_running`) si
-    /// Shard puede saberlo.
+    /// Installs CurseForge projects into a Bedrock instance (see
+    /// [`Content::bedrock_install_with`]). With the game open it fails (`instance_running`) if
+    /// Shard can tell.
     pub async fn bedrock_install_content(
         &self,
         instance: &Instance,

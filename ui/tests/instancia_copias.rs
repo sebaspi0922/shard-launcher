@@ -1,12 +1,10 @@
 //! F3 copias
-//! Pruebas de interacción de la pestaña Copias (backups_tab.dart): clics y
-//! teclado de verdad sobre la UI; lo que se pide al núcleo se apunta
-//! (`fixtures::Recorder`) y el test entrega los resultados al controlador,
-//! como haría `CoreBackups`. Aserciones sobre lo pedido y sobre el estado de
-//! la UI, no sobre píxeles.
+//! Interaction tests of the Copias tab (backups_tab.dart): real clicks and keyboard on the
+//! UI; what is requested from the core is recorded (`fixtures::Recorder`) and the test
+//! delivers the results to the controller, as `CoreBackups` would. Assertions are on what
+//! was requested and on the UI state, not on pixels.
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: Slint's test backend starts once per process.
 
 mod comun;
 use comun::click_y_settle as click;
@@ -47,8 +45,8 @@ impl App {
     }
 }
 
-/// Detalle de «Survival con amigos» en la pestaña Copias con las copias y
-/// los ajustes de ejemplo ya cargados.
+/// Detail of «Survival con amigos» in the Copias tab with the sample backups and settings
+/// already loaded.
 fn app(lang: &str) -> App {
     let ui = MainWindow::new().unwrap();
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
@@ -123,7 +121,7 @@ fn lista_resumen_y_ajustes() {
     assert!(second.pinned && !second.automatic);
     assert_eq!(a.item(3).date, "20 sept 2026 18:30");
     assert!(!by_label(&a.ui, "Fijada").is_empty());
-    // Ajustes de la instancia: a diario, se conservan 5.
+    // Instance settings: daily, keep 5.
     assert!(st.get_settings_ready() && st.get_auto());
     assert_eq!((st.get_interval(), st.get_keep()), (24, 5));
     assert_eq!(
@@ -134,13 +132,13 @@ fn lista_resumen_y_ajustes() {
         1
     );
 
-    // Al volver a la pestaña se vuelve a leer la lista (sin vaciarla).
+    // When returning to the tab the list is read again (without emptying it).
     a.detail.select_tab(InstanceTab::Worlds);
     a.detail.select_tab(InstanceTab::Backups);
     assert_eq!(a.rec.take(), [format!("backups {ID}")]);
     assert_eq!(st.get_items().row_count(), 4);
 
-    // Vacía: estado vacío; con error: la nota de error.
+    // Empty: empty state; with an error: the error note.
     a.b.listed(ID, Ok(vec![]));
     settle();
     assert_eq!(by_id(&a.ui, "empty").len(), 1);
@@ -149,7 +147,7 @@ fn lista_resumen_y_ajustes() {
     settle();
     assert_eq!(st.get_error(), "No se pudo leer");
     assert!(by_id(&a.ui, "empty").is_empty());
-    // Un resultado de otra instancia no cuenta.
+    // A result from another instance does not count.
     a.b.listed("otra", Ok(fixtures::backups::sample_backups()));
     assert_eq!(st.get_items().row_count(), 0);
 }
@@ -163,7 +161,7 @@ fn fijar_y_desfijar() {
     // La fijada ofrece «Dejar de fijar».
     click(&by_label(&a.ui, "Dejar de fijar")[0]);
     assert_eq!(a.rec.take(), [format!("backup-pin {ID} backup-4 false")]);
-    // Un error se avisa y la lista no cambia.
+    // An error is reported and the list does not change.
     a.b.updated(ID, Err(failure("Sin permiso")));
     assert_eq!(a.ui.get_toast_message(), "Sin permiso");
     assert!(a.ui.get_toast_error());
@@ -175,7 +173,7 @@ fn crear_con_etiqueta_fijada_y_progreso() {
     let st = a.st();
     click(&by_id(&a.ui, "create-play")[0]);
     assert!(st.get_create_open());
-    // El campo de la etiqueta tiene el foco al abrir.
+    // The label field has focus when opened.
     type_text(&a.ui, "  Antes de Create ");
     click(&by_id(&a.ui, "pin-on-create")[0]);
     let dialog = &by_id(&a.ui, "create-dialog")[0];
@@ -191,12 +189,12 @@ fn crear_con_etiqueta_fijada_y_progreso() {
         )]
     );
     assert!(st.get_create_busy());
-    // Mientras se crea no se cierra ni se pide otra.
+    // While one is being created, the dialog is not closed and no other is requested.
     click(&by_id(&a.ui, "cancel")[0]);
     key(&a.ui, "\n".into());
     assert!(st.get_create_open());
     assert!(a.rec.take().is_empty());
-    // Progreso de la etapa `backup` (la de `restore` no cuenta aquí).
+    // Progress of the `backup` stage (the `restore` one does not count here).
     a.b.progress("restore", 1, 2, false);
     assert!(st.get_progress() < 0.0);
     a.b.progress("backup", 32, 64, false);
@@ -206,13 +204,13 @@ fn crear_con_etiqueta_fijada_y_progreso() {
     );
     assert_eq!(by_id(&a.ui, "progress").len(), 1);
 
-    // Error: se ve en el diálogo, que sigue abierto.
+    // Error: it shows in the dialog, which stays open.
     a.b.created(ID, Err(failure("Disco lleno")));
     settle();
     assert!(st.get_create_open() && !st.get_create_busy());
     assert_eq!(st.get_create_error(), "Disco lleno");
 
-    // Reintento con Intro: hecho, aviso y la lista se vuelve a leer.
+    // Retry with Enter: done, notice, and the list is read again.
     by_id(&a.ui, "field")[0].mock_single_click(PointerEventButton::Left);
     key(&a.ui, "\n".into());
     settle();
@@ -228,7 +226,7 @@ fn crear_con_etiqueta_fijada_y_progreso() {
     assert_eq!(a.ui.get_toast_message(), "Copia creada");
     assert_eq!(a.rec.take(), [format!("backups {ID}")]);
 
-    // Sin etiqueta = `None`; Cancelar cierra sin pedir nada.
+    // No label = `None`; Cancel closes without requesting anything.
     click(&by_id(&a.ui, "create-play")[0]);
     assert!(st.get_create_error().is_empty());
     click(&by_id(&a.ui, "cancel")[0]);
@@ -247,7 +245,7 @@ fn restaurar_solo_mundos_con_copia_previa() {
         by_id(&a.ui, "filled-play")[0].accessible_label().unwrap(),
         "Restaurar todo"
     );
-    // Solo los mundos.
+    // Worlds only.
     click(&by_id(&a.ui, "mode")[1]);
     assert!(st.get_restore_worlds());
     let go = &by_id(&a.ui, "filled-play")[0];
@@ -260,7 +258,7 @@ fn restaurar_solo_mundos_con_copia_previa() {
         )]
     );
     assert_eq!(st.get_restore_step(), 1);
-    // En curso: no se cierra, no se cambia de modo.
+    // In progress: it does not close, the mode does not change.
     click(&by_id(&a.ui, "cancel")[0]);
     click(&by_id(&a.ui, "mode")[0]);
     assert!(st.get_restore_open() && st.get_restore_worlds());
@@ -278,13 +276,13 @@ fn restaurar_solo_mundos_con_copia_previa() {
         a.ui.get_toast_message(),
         "Copia «Antes de la actualización 1.21.4» restaurada"
     );
-    // El detalle (mundos, contenido) y la lista (la copia previa) se releen.
+    // The detail (worlds, content) and the list (the previous backup) are read again.
     assert_eq!(
         a.rec.take(),
         [format!("load-instance {ID}"), format!("backups {ID}")]
     );
 
-    // Todo, sin copia previa; un error se queda en el diálogo.
+    // Everything, without a previous backup; an error stays in the dialog.
     click(&by_id(&a.ui, "restore")[0]);
     assert!(!st.get_restore_worlds() && st.get_restore_safety());
     click(&by_id(&a.ui, "safety")[0]);
@@ -305,7 +303,7 @@ fn restaurar_solo_mundos_con_copia_previa() {
     click(&by_id(&a.ui, "cancel")[0]);
     assert!(!st.get_restore_open());
 
-    // Con el juego abierto no se restaura ni se crea.
+    // With the game open, nothing is restored or created.
     a.ctl.set_phase(ID, Phase::Running);
     settle();
     assert!(st.get_locked());
@@ -320,7 +318,7 @@ fn restaurar_solo_mundos_con_copia_previa() {
 fn menu_cambiar_etiqueta_y_eliminar() {
     let a = app("es");
     let st = a.st();
-    // ⋮ de la copia con etiqueta: el campo trae la etiqueta.
+    // ⋮ of the backup with a label: the field holds the label.
     click(&by_id(&a.ui, "dots")[1]);
     assert!(st.get_menu_open());
     assert_eq!(by_id(&a.ui, "backup-menu").len(), 1);
@@ -331,7 +329,7 @@ fn menu_cambiar_etiqueta_y_eliminar() {
             .unwrap(),
     );
     assert!(st.get_rename_open() && !st.get_menu_open());
-    // El texto empieza seleccionado: lo escrito lo sustituye.
+    // The text starts selected: what is typed replaces it.
     type_text(&a.ui, "Mundo nuevo\n");
     assert!(!st.get_rename_open());
     assert_eq!(
@@ -341,7 +339,7 @@ fn menu_cambiar_etiqueta_y_eliminar() {
     a.b.updated(ID, Ok(entry("backup-3", true, Some("Mundo nuevo"))));
     assert_eq!(a.item(1).title, "Mundo nuevo");
 
-    // Vacía = quitar la etiqueta (la automática sin etiqueta empieza vacía).
+    // Empty = remove the label (an automatic backup without a label starts empty).
     click(&by_id(&a.ui, "dots")[0]);
     click(
         &by_label(&a.ui, "Cambiar etiqueta")
@@ -355,13 +353,13 @@ fn menu_cambiar_etiqueta_y_eliminar() {
     settle();
     assert_eq!(a.rec.take(), [format!("backup-label {ID} backup-4 None")]);
 
-    // Escape cierra el menú.
+    // Escape closes the menu.
     click(&by_id(&a.ui, "dots")[0]);
     key(&a.ui, Key::Escape.into());
     settle();
     assert!(!st.get_menu_open());
 
-    // Eliminar pide confirmación; cancelar no borra.
+    // Delete asks for confirmation; cancel does not delete.
     click(&by_id(&a.ui, "dots")[3]);
     click(&by_label(&a.ui, "Eliminar").into_iter().last().unwrap());
     assert!(st.get_delete_open());
@@ -382,7 +380,7 @@ fn menu_cambiar_etiqueta_y_eliminar() {
 fn ajustes_automaticos() {
     let a = app("es");
     let st = a.st();
-    // El interruptor guarda enseguida y se ve ya apagado.
+    // The switch saves right away and already shows as off.
     click(&by_id(&a.ui, "auto-switch")[0]);
     assert!(!st.get_auto());
     assert_eq!(
@@ -391,15 +389,15 @@ fn ajustes_automaticos() {
             "backup-settings {ID} auto=false h=Some(24) max=Some(5)"
         )]
     );
-    // Apagadas, las opciones no responden.
+    // When off, the options do not respond.
     click(&by_id(&a.ui, "interval")[0]);
     assert!(a.rec.take().is_empty());
-    // Si falla, se avisa y vuelve a lo guardado.
+    // If it fails, a notice is shown and it goes back to what was saved.
     a.b.settings_saved(ID, Err(failure("Sin permiso")));
     assert!(st.get_auto());
     assert_eq!(a.ui.get_toast_message(), "Sin permiso");
 
-    // Frecuencia: cada 12 h.
+    // Frequency: every 12 h.
     click(&by_label(&a.ui, "Cada 12 h")[0]);
     assert_eq!(st.get_interval(), 12);
     assert_eq!(
@@ -408,7 +406,7 @@ fn ajustes_automaticos() {
             "backup-settings {ID} auto=true h=Some(12) max=Some(5)"
         )]
     );
-    // Guardado: el detalle se relee para tener `Instance.backups` al día.
+    // Saved: the detail is read again to keep `Instance.backups` up to date.
     a.b.settings_saved(
         ID,
         Ok(BackupSettings {
@@ -419,14 +417,14 @@ fn ajustes_automaticos() {
     );
     assert_eq!(a.rec.take(), [format!("load-instance {ID}")]);
 
-    // Cuántas se conservan: con el teclado, guarda una vez tras 450 ms.
+    // How many are kept: with the keyboard, it saves once after 450 ms.
     let slider = &by_id(&a.ui, "keep")[0];
     slider.invoke_accessible_increment_action();
     slider.invoke_accessible_increment_action();
     i_slint_backend_testing::testing_backend::mock_elapsed_time(200);
     assert_eq!(st.get_keep(), 7);
     assert!(a.rec.take().is_empty());
-    // Llega una lectura vieja del detalle: no pisa el cambio pendiente.
+    // An old read of the detail arrives: it does not overwrite the pending change.
     a.detail
         .loaded(ID, Ok(fixtures::detail::sample_detail(ID).unwrap()));
     assert_eq!(st.get_keep(), 7);
@@ -438,7 +436,7 @@ fn ajustes_automaticos() {
         )]
     );
 
-    // Una frecuencia propia de la instancia sale al final.
+    // A frequency specific to the instance goes last.
     let mut d = fixtures::detail::sample_detail(ID).unwrap();
     d.instance.backups.interval_hours = Some(48);
     a.detail.loaded(ID, Ok(d));

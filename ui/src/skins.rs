@@ -1,7 +1,6 @@
-//! Pantalla Skins (skins/skins_page.dart): perfil de la cuenta de Microsoft,
-//! texturas, cambiar skin (PNG o URL, clásica o delgada), restablecer y
-//! capas. La lógica de qué se puede aplicar está en `Model` (pura); `Skins`
-//! la copia a `SkinsState` y pinta el visor con `skin_mesh`.
+//! Skins screen (skins/skins_page.dart): Microsoft account profile, textures, change skin
+//! (PNG or URL, classic or slim), reset and capes. The logic of what can be applied is in
+//! `Model` (pure); `Skins` copies it to `SkinsState` and paints the viewer with `skin_mesh`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -32,7 +31,7 @@ pub struct CapeRef {
     pub active: bool,
 }
 
-/// Skins y capas de una cuenta (`ProfileView`).
+/// Skins and capes of an account (`ProfileView`).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Profile {
     pub skins: Vec<SkinRef>,
@@ -64,7 +63,7 @@ impl Profile {
         }
     }
 
-    /// La activa o, si ninguna lo está, la primera.
+    /// The active one or, if none is, the first.
     pub fn active_skin(&self) -> Option<&SkinRef> {
         self.skins.iter().find(|s| s.active).or(self.skins.first())
     }
@@ -74,12 +73,12 @@ impl Profile {
     }
 }
 
-/// Una textura pedida.
+/// A requested texture.
 #[derive(Clone, Debug)]
 pub enum Tex {
     Loading,
     Ready(Rc<SkinTexture>),
-    /// No se pudo descargar o no es una imagen.
+    /// It could not be downloaded or it is not an image.
     Missing,
 }
 
@@ -100,7 +99,7 @@ pub enum ProfileLoad {
     Failed(Failure),
 }
 
-/// Qué hace «Aplicar skin».
+/// What «Aplicar skin» does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Apply {
     Upload {
@@ -111,17 +110,17 @@ pub enum Apply {
         url: String,
         slim: bool,
     },
-    /// Solo cambia el modelo: la misma textura con otros brazos.
+    /// Only the model changes: the same texture with other arms.
     Model {
         url: String,
         slim: bool,
     },
-    /// El PNG elegido no es una skin válida.
+    /// The chosen PNG is not a valid skin.
     InvalidPng,
     Nothing,
 }
 
-/// Estado de la pantalla (lo que en Flutter es `_SkinsBodyState` + providers).
+/// State of the screen (what in Flutter is `_SkinsBodyState` + providers).
 #[derive(Default)]
 pub struct Model {
     pub account: Option<Account>,
@@ -133,28 +132,28 @@ pub struct Model {
     pub file: Option<String>,
     pub local: Option<Tex>,
     pub url: String,
-    /// Modelo elegido; `None` = el de la skin actual.
+    /// Chosen model; `None` = that of the current skin.
     pub slim: Option<bool>,
     pub busy: bool,
-    /// Capa que se está aplicando (`""` = quitar capa).
+    /// Cape being applied (`""` = remove cape).
     pub cape_busy: Option<String>,
-    /// Último turno repartido a una escritura (skin o capa).
+    /// Last turn handed to a write (skin or cape).
     pub write_seq: u64,
-    /// Turno de la aplicación o restablecimiento en vuelo (0 = ninguno). Solo
-    /// su resultado apaga `busy` y cambia el perfil: el de otra visita a la
-    /// cuenta o el de una escritura que ya no está en vuelo se descarta.
+    /// Turn of the apply or reset in flight (0 = none). Only its result turns off `busy` and
+    /// changes the profile: that of another visit to the account or of a write that is no longer
+    /// in flight is discarded.
     pub apply_turn: u64,
-    /// Lo mismo para la capa en vuelo (`cape_busy`).
+    /// The same for the cape in flight (`cape_busy`).
     pub cape_turn: u64,
-    /// Sube con cada textura que llega (para la huella del visor).
+    /// Goes up with each texture that arrives (for the viewer's fingerprint).
     pub tex_seq: u64,
-    /// Turno de la última lectura del perfil pedida. Un resultado de
-    /// aplicar/restablecer/capa lo sube: las lecturas pedidas antes ya no valen.
+    /// Turn of the last profile read requested. A result from apply/reset/cape raises it: reads
+    /// requested earlier are no longer valid.
     pub profile_seq: u64,
 }
 
 impl Model {
-    /// Marca una aplicación o restablecimiento en vuelo y devuelve su turno.
+    /// Marks an apply or reset in flight and returns its turn.
     fn start_apply(&mut self) -> u64 {
         self.busy = true;
         self.write_seq += 1;
@@ -190,12 +189,12 @@ impl Model {
         self.local.as_ref().and_then(Tex::ready)
     }
 
-    /// Hay un PNG válido a la vista (en lugar de la skin actual).
+    /// There is a valid PNG in view (instead of the current skin).
     pub fn show_preview(&self) -> bool {
         self.preview_tex().is_some_and(|t| t.valid_skin_size())
     }
 
-    /// El PNG elegido ya se leyó y no sirve.
+    /// The chosen PNG was already read and is not usable.
     pub fn preview_error(&self) -> bool {
         !self.from_url
             && self.file.is_some()
@@ -211,7 +210,7 @@ impl Model {
         self.current().and_then(|s| self.textures.get(&s.url))
     }
 
-    /// Textura que pinta el visor.
+    /// Texture that the viewer paints.
     pub fn shown(&self) -> Option<Rc<SkinTexture>> {
         if self.show_preview() {
             return self.preview_tex().cloned();
@@ -261,22 +260,21 @@ impl Model {
     }
 }
 
-/// Lo que la pantalla pide fuera de la UI. Cada método entrega su resultado
-/// con [`post`].
+/// What the screen requests outside the UI. Each method delivers its result with [`post`].
 pub trait SkinActions {
-    /// → [`Skins::set_profile`] con el mismo `seq`.
+    /// → [`Skins::set_profile`] with the same `seq`.
     fn load_profile(&self, account: &str, seq: u64);
     /// → [`Skins::texture_loaded`].
     fn load_texture(&self, url: &str);
-    /// Diálogo de archivo → [`Skins::file_picked`].
+    /// File dialog → [`Skins::file_picked`].
     fn pick_file(&self, filter_label: &str);
     /// → [`Skins::local_loaded`].
     fn load_local(&self, path: &str);
-    /// Subir, URL o cambiar el modelo → [`Skins::changed`] con el mismo `turn`.
+    /// Upload, URL or change the model → [`Skins::changed`] with the same `turn`.
     fn apply(&self, account: &str, what: &Apply, turn: u64);
-    /// Restablecer → [`Skins::changed`] con el mismo `turn`.
+    /// Reset → [`Skins::changed`] with the same `turn`.
     fn reset(&self, account: &str, turn: u64);
-    /// `None` = sin capa → [`Skins::cape_done`] con el mismo `turn`.
+    /// `None` = no cape → [`Skins::cape_done`] with the same `turn`.
     fn cape(&self, account: &str, id: Option<&str>, turn: u64);
 }
 
@@ -284,15 +282,15 @@ thread_local! {
     static SKINS: RefCell<Option<Rc<Skins>>> = const { RefCell::new(None) };
 }
 
-/// Ejecuta `f` en el hilo de la UI con el controlador de Skins.
+/// Runs `f` on the UI thread with the Skins controller.
 pub fn post(f: impl FnOnce(&Skins) + Send + 'static) {
     crate::slot::post_to(&SKINS, move |x| f(x));
 }
 
-/// Clave de la última imagen pintada por vista.
+/// Key of the last image painted by view.
 type RenderKey = (i32, u32, u32, i64, i64, i32);
 
-/// Tope de las vistas previas de capas (una por capa y escala).
+/// Cap of the cape previews (one per cape and scale).
 const CAPE_PREVIEW_BYTES: usize = 16 << 20;
 
 pub struct Skins {
@@ -313,8 +311,8 @@ fn image(p: &Pixels) -> Image {
     ))
 }
 
-/// Huella de lo que pinta el visor (textura a la vista, capa y modelo): si
-/// cambia, Slint vuelve a pedir la imagen.
+/// Fingerprint of what the viewer paints (texture in view, cape and model): if it changes,
+/// Slint requests the image again.
 fn visual_revision(m: &Model) -> i32 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -325,9 +323,9 @@ fn visual_revision(m: &Model) -> i32 {
     h.finish() as i32
 }
 
-/// Fondo de «estudio» (SkinStage): `RadialGradient` centrado en (0, −0,2),
-/// radio 0,9 del lado corto, del acento al 16 % a la superficie 1. Los dos
-/// colores son blancos en Grafito: solo cambia el alfa.
+/// "Studio" background (SkinStage): `RadialGradient` centered at (0, −0.2), radius 0.9 of
+/// the short side, from the accent at 16 % to surface 1. Both colors are white in Grafito:
+/// only the alpha changes.
 pub fn stage_pixels(
     w: f64,
     h: f64,
@@ -470,7 +468,7 @@ impl Skins {
         self.model.borrow().account.as_ref().map(|a| a.id.clone())
     }
 
-    /// Cuenta activa nueva (o la misma con otra cara).
+    /// New active account (or the same one with another face).
     fn set_account(&self, a: Option<Account>, chip: AccountChip) {
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<SkinsState>().set_chip(chip);
@@ -488,8 +486,8 @@ impl Skins {
                 m.url.clear();
                 m.slim = None;
                 m.from_url = false;
-                // Lo que estaba en marcha era de la otra cuenta: su resultado
-                // ya no vale ni al volver a esta (otra visita).
+                // What was under way belonged to the other account: its result is no longer valid,
+                // not even when coming back to this one (another visit).
                 m.busy = false;
                 m.cape_busy = None;
                 m.apply_turn = 0;
@@ -517,14 +515,14 @@ impl Skins {
         }
     }
 
-    /// Turno de la última lectura del perfil (tests y escenas).
+    /// Turn of the last profile read (tests and scenes).
     pub fn profile_seq(&self) -> u64 {
         self.model.borrow().profile_seq
     }
 
-    /// Perfil leído. Solo vale la última lectura pedida para la cuenta activa:
-    /// una lectura vieja (otra cuenta, o anterior a un cambio que ya llegó) no
-    /// pisa lo nuevo.
+    /// Profile read. Only the last read requested for the active account counts: an old read
+    /// (another account, or before a change that already arrived) does not overwrite the new
+    /// one.
     pub fn set_profile(&self, account: &str, seq: u64, r: Result<Profile, Failure>) {
         if self.account_id().as_deref() != Some(account) || seq != self.model.borrow().profile_seq {
             return;
@@ -538,14 +536,14 @@ impl Skins {
         }
     }
 
-    /// Perfil nuevo: pide las texturas que falten.
+    /// New profile: requests the missing textures.
     fn use_profile(&self, p: Profile) {
         let mut want: Vec<String> = p.active_skin().map(|s| s.url.clone()).into_iter().collect();
         want.extend(p.capes.iter().map(|c| c.url.clone()));
         {
             let mut m = self.model.borrow_mut();
             m.profile = ProfileLoad::Ready(p);
-            // Pide lo que falta y vuelve a pedir lo que falló (sin red, etc.).
+            // Requests what is missing and requests again what failed (no network, etc.).
             want.retain(|u| matches!(m.textures.get(u), None | Some(Tex::Missing)));
             for u in &want {
                 m.textures.insert(u.clone(), Tex::Loading);
@@ -607,7 +605,7 @@ impl Skins {
         }
     }
 
-    /// Turno de la aplicación o restablecimiento en vuelo (tests y escenas).
+    /// Turn of the apply or reset in flight (tests and scenes).
     pub fn apply_turn(&self) -> u64 {
         self.model.borrow().apply_turn
     }
@@ -617,17 +615,17 @@ impl Skins {
         self.model.borrow().cape_turn
     }
 
-    /// Resultado de aplicar o restablecer la skin en `account`. Si entretanto
-    /// se cambió de cuenta (también si se volvió a ella), no es de esta
-    /// pantalla: `turn` ya no es el de la escritura en vuelo y se descarta.
-    /// Efecto aceptado: la escritura de esa visita sí llegó al servidor, pero su
-    /// perfil (o su error) no se muestra; la siguiente lectura del perfil lo trae.
+    /// Result of applying or resetting the skin on `account`. If meanwhile the account was
+    /// changed (also if it was returned to), it is not from this screen: `turn` is no longer
+    /// that of the write in flight and it is discarded. Accepted effect: the write of that
+    /// visit did reach the server, but its profile (or its error) is not shown; the next
+    /// profile read brings it.
     pub fn changed(&self, account: &str, turn: u64, reset: bool, r: Result<Profile, Failure>) {
         if self.account_id().as_deref() != Some(account) || turn != self.apply_turn() {
             return;
         }
         if r.is_ok() {
-            // Este perfil es más nuevo que cualquier lectura en curso.
+            // This profile is newer than any read in progress.
             self.model.borrow_mut().profile_seq += 1;
         }
         {
@@ -656,7 +654,7 @@ impl Skins {
                     ),
                     false,
                 );
-                // La cara del avatar sale de la cuenta guardada.
+                // The avatar face comes from the saved account.
                 self.accounts.reload();
             }
             Err(f) => {
@@ -682,14 +680,14 @@ impl Skins {
             .cape(&account, (!id.is_empty()).then_some(id), turn);
     }
 
-    /// Resultado de poner o quitar la capa en `account`; como [`Self::changed`],
-    /// solo vale el de la capa en vuelo (`turn`).
+    /// Result of setting or removing the cape on `account`; like [`Self::changed`], only that
+    /// of the cape in flight (`turn`) counts.
     pub fn cape_done(&self, account: &str, turn: u64, r: Result<Profile, Failure>) {
         if self.account_id().as_deref() != Some(account) || turn != self.cape_turn() {
             return;
         }
         if r.is_ok() {
-            // Este perfil es más nuevo que cualquier lectura en curso.
+            // This profile is newer than any read in progress.
             self.model.borrow_mut().profile_seq += 1;
         }
         {
@@ -761,7 +759,7 @@ impl Skins {
         {
             return img.clone();
         }
-        // Se pinta directo en el búfer de la imagen, sin copiarlo después.
+        // It is painted directly into the image buffer, without copying it afterwards.
         let img = Image::from_rgba8(skin_mesh::render_buffer(
             &skin,
             cape.as_deref(),
@@ -802,7 +800,7 @@ impl Skins {
             None => Image::default(),
         };
         let mut stages = self.stages.borrow_mut();
-        // Al redimensionar la ventana cambian los tamaños: no guardar todos.
+        // When the window is resized the sizes change: do not keep all of them.
         if stages.len() >= 8 {
             stages.clear();
         }
@@ -821,7 +819,7 @@ impl Skins {
         img
     }
 
-    /// Copia el modelo a la UI.
+    /// Copies the model to the UI.
     pub fn refresh(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<SkinsState>();
@@ -970,7 +968,8 @@ mod tests {
         m.file = Some("/tmp/a.png".into());
         m.local = Some(Tex::Loading);
         assert!(!m.can_apply() && !m.preview_error());
-        // Una capa (64 × 32 pero no de skin… sí mide 64 × 32): vale como plantilla antigua.
+        // A cape (64 × 32 but not a skin... it does measure 64 × 32): it is valid as an old
+        // template.
         m.local = Some(Tex::Ready(Rc::new(SkinTexture {
             width: 32,
             height: 32,
@@ -987,7 +986,7 @@ mod tests {
                 slim: true
             }
         );
-        // Con «URL» elegido, el PNG no cuenta.
+        // With «URL» chosen, the PNG does not count.
         m.from_url = true;
         assert!(!m.show_preview());
     }

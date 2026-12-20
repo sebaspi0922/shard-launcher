@@ -1,14 +1,14 @@
-//! Avisos del núcleo con un tipo estable.
+//! Core notices with a stable type.
 //!
-//! El texto de un aviso está en inglés (lo leen agentes y scripts por la CLI
-//! y el MCP). La UI no lo muestra: busca el texto en su idioma por `kind` y
-//! rellena los marcadores con `params`. Un `kind` es el nombre de su función
-//! en `notices!`, que da a la vez el aviso y la entrada de [`KINDS`]; así la
-//! lista que usa la prueba de la UI no se desincroniza.
+//! The text of a notice is in English (agents and scripts read it through the CLI and
+//! the MCP). The UI does not show it: it looks up the text in its language by `kind`
+//! and fills in the placeholders with `params`. A `kind` is the name of its function
+//! in `notices!`, which produces both the notice and the entry in [`KINDS`]; this way
+//! the list that the UI test uses does not get out of sync.
 //!
-//! En el JSON, `warnings` sigue siendo una lista de textos y `warning_details`
-//! (junto a ella) trae `{kind, params, message}` de cada uno; un motivo de
-//! omisión o un error de lectura lleva su aviso aparte, en un campo `*_notice`.
+//! In the JSON, `warnings` is still a list of strings and `warning_details` (next to
+//! it) carries `{kind, params, message}` for each one; a skip reason or a read error
+//! carries its notice separately, in a `*_notice` field.
 
 use std::collections::BTreeMap;
 use std::ops::{Deref, DerefMut};
@@ -16,7 +16,7 @@ use std::ops::{Deref, DerefMut};
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 
-/// Un aviso: tipo estable, valores para el texto de la UI y texto en inglés.
+/// A notice: stable type, values for the UI text and English text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Notice {
     pub kind: &'static str,
@@ -40,14 +40,14 @@ impl std::fmt::Display for Notice {
     }
 }
 
-/// Lista de avisos. Se serializa como los dos campos que lleva el JSON
-/// (`warnings` y `warning_details`), así que va con `#[serde(flatten)]` en un
-/// campo de la estructura que la contiene.
+/// List of notices. It is serialized as the two fields that the JSON carries
+/// (`warnings` and `warning_details`), so it goes with `#[serde(flatten)]` in a field
+/// of the struct that contains it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Warnings(Vec<Notice>);
 
 impl Warnings {
-    /// Los textos en inglés, en orden.
+    /// The English texts, in order.
     pub fn messages(&self) -> impl Iterator<Item = &str> {
         self.0.iter().map(|n| n.message.as_str())
     }
@@ -91,9 +91,9 @@ impl Serialize for Warnings {
     }
 }
 
-/// Una función por aviso: `nombre(parámetros) => "texto en inglés"`. El texto
-/// puede usar los parámetros por su nombre (`{path}`). Genera también
-/// [`KINDS`], con cada `kind` y los nombres de sus parámetros.
+/// One function per notice: `nombre(parameters) => "English text"`. The text can use
+/// the parameters by name (`{path}`). It also generates [`KINDS`], with each `kind`
+/// and the names of its parameters.
 macro_rules! notices {
     ($( $(#[$doc:meta])* $name:ident($($p:ident),*) => $msg:literal; )*) => {
         $(
@@ -108,8 +108,8 @@ macro_rules! notices {
             }
         )*
 
-        /// Cada `kind` que el núcleo puede emitir y los nombres de sus
-        /// parámetros (la UI tiene un texto por `kind`, con esos marcadores).
+        /// Each `kind` that the core can emit and the names of its parameters (the UI has one
+        /// text per `kind`, with those placeholders).
         pub const KINDS: &[(&str, &[&str])] = &[
             $((stringify!($name), &[$(stringify!($p)),*])),*
         ];
@@ -124,18 +124,18 @@ notices! {
         "symbolic link outside the instance, skipped: {path} -> {target}";
     invalid_name_skipped(path) => "invalid name, skipped: {path}";
 
-    // --- Importar desde .minecraft -------------------------------------------
+    // --- Import from .minecraft -------------------------------------------
     launcher_profiles_unreadable(error) => "unreadable launcher_profiles.json: {error}";
     launcher_profiles_invalid(error) => "invalid launcher_profiles.json: {error}";
     versions_dir_unreadable(error) => "could not read versions/: {error}";
     version_json_invalid(id, error) => "invalid versions/{id}/{id}.json: {error}";
     section_missing(section) => "{section} does not exist; skipped";
 
-    // --- Importar desde Prism/MultiMC ----------------------------------------
+    // --- Import from Prism/MultiMC ----------------------------------------
     prism_no_instance_cfg(folder) => "{folder}: no instance.cfg; skipped";
     prism_no_game_dir(folder) => "{folder}: has no .minecraft folder; created empty";
 
-    // --- Importar desde Roxy -------------------------------------------------
+    // --- Import from Roxy -------------------------------------------------
     roxy_no_instance_json(folder) => "{folder}: has no instance.json; skipped";
     modrinth_sources_invalid(id, error) =>
         "{id}: invalid .modrinth_sources.json ({error}); content.json is not generated";
@@ -146,7 +146,7 @@ notices! {
         "{id}: the copy does not match the source ({copied_files} files/{copied_bytes} bytes vs {planned_files}/{planned_bytes})";
     icon_copy_failed(id, error) => "{id}: could not copy the icon: {error}";
 
-    // --- Motivos por los que no se importa una instancia ---------------------
+    // --- Reasons why an instance is not imported ---------------------
     already_imported(id) => "already imported as {id} (use --force)";
     in_roxy_trash() => "in the Roxy trash (use --include-trash)";
     unknown_loader(loader) => "unknown loader: {loader:?}";
@@ -216,7 +216,7 @@ mod tests {
         assert_eq!(kinds.len(), KINDS.len(), "un kind repetido");
     }
 
-    /// El JSON conserva `warnings` como lista de textos y añade el detalle.
+    /// The JSON keeps `warnings` as a list of strings and adds the detail.
     #[test]
     fn el_json_conserva_warnings_y_anade_el_detalle() {
         #[derive(Serialize)]

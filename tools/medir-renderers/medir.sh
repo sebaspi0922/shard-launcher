@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Mide software, femtovg y Skia con el binario de preparar.sh, en ventana de
-# tamaño típico y maximizada, con el orden de renderers rotado en cada corrida.
+# Measures software, femtovg and Skia with the preparar.sh binary, in a window of
+# typical size and maximized, with the renderer order rotated on each run.
 #
 #   WAYLAND_DISPLAY=<socket> tools/medir-renderers/medir.sh SALIDA
-#   (SHARD_RUNS=4, RENDERERS="software femtovg skia", SHARD_BENCH_BIN=…)
+#   (SHARD_RUNS=4, RENDERERS="software femtovg skia", SHARD_BENCH_BIN=...)
 #
-# SLINT_SCALE_FACTOR=1.5 imita la pantalla de 1920x1080 a escala 1,5. Luego:
+# SLINT_SCALE_FACTOR=1.5 imitates the 1920x1080 screen at scale 1.5. Then:
 #   python3 tools/medir-renderers/resumen.py SALIDA
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -49,8 +49,8 @@ for size in tipica max; do
                 femtovg) launch+=(SLINT_BACKEND=winit-femtovg) ;;
                 skia) launch+=(SLINT_BACKEND=winit-skia-opengl) ;;
             esac
-            # femtovg y Skia pueden dar SIGSEGV al salir en Wayland (hilo del
-            # portapapeles de smithay); el log ya está completo en ese punto.
+            # femtovg and Skia may give SIGSEGV on exit in Wayland (smithay's
+            # clipboard thread); the log is already complete at that point.
             "${launch[@]}" timeout 60 "$bin" --data-dir "$tag-data" > "$tag.log" 2>&1 || echo "salida $? en $size-$renderer-$i"
             printf 'hecho %s-%s-%s\n' "$size" "$renderer" "$i"
             sleep 1

@@ -1,6 +1,6 @@
-//! Un JSON de versión ajeno (perfil `Custom` importado de `.minecraft`) no
-//! puede sacar rutas de la carpeta de datos (`assetIndex.id`) ni tocar la
-//! carpeta de otra versión (`id`): las rutas salen del nombre de la carpeta.
+//! A foreign version JSON (a `Custom` profile imported from `.minecraft`) cannot
+//! take paths out of the data folder (`assetIndex.id`) nor touch another version's
+//! folder (`id`): the paths come from the folder name.
 
 mod comun;
 
@@ -21,7 +21,7 @@ use serde_json::json;
 const URL: &str = "http://sin-red.invalid/x";
 const CLIENTE: &[u8] = b"jar del cliente";
 const SONIDO: &[u8] = b"OggS sonido";
-/// Se sustituye por una carpeta hermana de los datos, para probar rutas absolutas.
+/// Replaced by a sibling folder of the data, to test absolute paths.
 const FUERA: &str = "{FUERA}";
 
 fn config(cases: u32) -> Config {
@@ -33,7 +33,7 @@ fn config(cases: u32) -> Config {
     }
 }
 
-/// Resuelve `.` y `..` a mano, sin tocar el disco ni los enlaces simbólicos.
+/// Resolves `.` and `..` by hand, without touching the disk or symbolic links.
 fn normalizar(p: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for c in p.components() {
@@ -50,7 +50,7 @@ fn normalizar(p: &Path) -> PathBuf {
     out
 }
 
-/// Nombre y contenido de cada archivo bajo `dir` (vacío si no existe).
+/// Name and content of each file under `dir` (empty if it does not exist).
 fn contenido(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut out = BTreeMap::new();
     let mut pendientes = vec![dir.to_path_buf()];
@@ -71,7 +71,7 @@ fn contenido(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     out
 }
 
-/// Todo lo que hay en `dir` salvo la carpeta de datos.
+/// Everything in `dir` except the data folder.
 fn fuera_de_datos(dir: &Path, datos: &Path) -> BTreeSet<PathBuf> {
     let mut out = BTreeSet::new();
     let mut pendientes = vec![dir.to_path_buf()];
@@ -95,19 +95,19 @@ struct Resultado {
     datos: PathBuf,
     antes: BTreeSet<PathBuf>,
     despues: BTreeSet<PathBuf>,
-    /// Archivos de la versión ajena `1.0-otra` (carpeta y natives) antes y después.
+    /// Files of the foreign version `1.0-otra` (folder and natives) before and after.
     otra_antes: BTreeMap<PathBuf, Vec<u8>>,
     otra_despues: BTreeMap<PathBuf, Vec<u8>>,
-    /// `${version_name}` que vería el juego: el `id` de la versión resuelta.
+    /// `${version_name}` as the game would see it: the `id` of the resolved version.
     version_name: Option<String>,
 }
 
-/// Instala sin red un perfil `hijo` (con ese `id` y ese `assetIndex.id`, tal
-/// como estarían en el `.json` copiado de un `.minecraft`) sobre una base.
+/// Installs without network a `hijo` profile (with that `id` and that `assetIndex.id`, as
+/// they would be in the `.json` copied from a `.minecraft`) on top of a base.
 fn instalar(id: &str, asset_id: &str) -> Resultado {
     let dir = tempfile::tempdir().unwrap();
-    // Hondo, para que ni los `../` del proptest (hasta 5) ni los fijos (3)
-    // saquen las rutas del tempdir: si el arreglo falta, `fuera_de_datos` lo ve.
+    // Deep, so that neither the proptest's `../` (up to 5) nor the fixed ones (3)
+    // take the paths out of the tempdir: if the fix is missing, `fuera_de_datos` sees it.
     let datos = dir.path().join("a/b/c/d/e/x/datos");
     let fuera = dir.path().join("fuera");
     let id = id.replace(FUERA, &fuera.display().to_string());
@@ -127,7 +127,7 @@ fn instalar(id: &str, asset_id: &str) -> Resultado {
         .unwrap();
     let paths = core.paths();
 
-    // Base: cliente, una librería y un índice de assets `virtual`.
+    // Base: client, one library and a `virtual` asset index.
     let hash = sha1_hex(SONIDO);
     write(paths.versions_dir().join("1.0-base/1.0-base.jar"), CLIENTE);
     write(paths.libraries_dir().join("org/t/a/1/a-1.jar"), b"aaa");
@@ -152,10 +152,10 @@ fn instalar(id: &str, asset_id: &str) -> Resultado {
             .join("indexes")
             .join(format!("{asset_id}.json")),
     );
-    // `indexes/` existe, para que un `..` en el nombre se resuelva de verdad.
+    // `indexes/` exists, so that a `..` in the name actually resolves.
     std::fs::create_dir_all(paths.assets_dir().join("indexes")).unwrap();
-    // El índice ya está donde lo buscaría el instalador (así no hace falta red),
-    // salvo que esa ruta caiga fuera del tempdir del test.
+    // The index is already where the installer would look for it (so no network is needed),
+    // unless that path falls outside the test's tempdir.
     if indice_ruta.starts_with(dir.path()) {
         write(&indice_ruta, &indice);
     }
@@ -171,7 +171,7 @@ fn instalar(id: &str, asset_id: &str) -> Resultado {
         paths.versions_dir().join("1.0-base/1.0-base.json"),
         serde_json::to_vec(&base).unwrap(),
     );
-    // El perfil importado se copia tal cual a `versions/hijo/`, sin pasar por
+    // The imported profile is copied as is to `versions/hijo/`, without going through
     // `save_version_json`.
     let hijo = json!({ "id": id, "inheritsFrom": "1.0-base" });
     write(
@@ -179,7 +179,7 @@ fn instalar(id: &str, asset_id: &str) -> Resultado {
         serde_json::to_vec(&hijo).unwrap(),
     );
 
-    // Otra versión ya instalada, con su cliente y sus natives.
+    // Another version already installed, with its client and its natives.
     write(
         paths.versions_dir().join("1.0-otra/1.0-otra.jar"),
         b"jar de otra version",
@@ -220,12 +220,12 @@ fn comprobar(asset_id: &str, r: &Resultado) -> Result<(), TestCaseError> {
     let nuevos: Vec<_> = r.despues.difference(&r.antes).collect();
     prop_assert!(nuevos.is_empty(), "se creó fuera de los datos: {nuevos:?}");
     prop_assert_eq!(&r.antes, &r.despues, "se borró algo fuera de los datos");
-    // La carpeta y los natives de otra versión no cambian, sea cual sea el `id`.
+    // The folder and natives of another version do not change, whatever the `id`.
     prop_assert_eq!(&r.otra_antes, &r.otra_despues, "se tocó la versión ajena");
     match &r.instalada {
         Ok(i) => {
             prop_assert!(asset_ok, "aceptó assetIndex {asset_id:?}");
-            // Las rutas salen de la carpeta `hijo`, no del `id` del JSON.
+            // The paths come from the `hijo` folder, not from the JSON's `id`.
             prop_assert_eq!(&i.client_jar, &r.datos.join("versions/hijo/hijo.jar"));
             prop_assert_eq!(&i.natives_dir, &r.datos.join("natives/hijo"));
             let rutas = [
@@ -249,7 +249,7 @@ fn comprobar(asset_id: &str, r: &Resultado) -> Result<(), TestCaseError> {
             prop_assert!(!asset_ok, "assetIndex válido rechazado: {e:?}");
         }
     }
-    // Un `assetIndex.id` que no es un segmento nunca se acepta.
+    // An `assetIndex.id` that is not a single segment is never accepted.
     if !asset_ok {
         prop_assert!(r.instalada.is_err(), "aceptó assetIndex {asset_id:?}");
     }
@@ -268,7 +268,7 @@ fn nombre_malo() -> impl Strategy<Value = String> {
         Just("a/b".to_owned()),
         (1usize..6, "[a-z]{1,6}").prop_map(|(n, x)| format!("{}{x}", "../".repeat(n))),
         "[a-z]{1,3}/\\.\\./\\.\\./[a-z]{1,6}",
-        // Cualquier cosa sin barra inicial (una absoluta real solo sale de FUERA).
+        // Anything without a leading slash (a real absolute path only comes from OUTSIDE).
         "[a-z./\\\\]{0,10}".prop_filter("sin ruta absoluta", |s| !s.starts_with('/')),
     ]
 }
@@ -281,7 +281,7 @@ fn nombre() -> impl Strategy<Value = String> {
     prop_oneof![nombre_bueno(), nombre_bueno(), nombre_malo()]
 }
 
-/// El `id` del JSON: cualquier cosa, incluido el de otra versión instalada.
+/// The JSON's `id`: anything, including that of another installed version.
 fn id_json() -> impl Strategy<Value = String> {
     prop_oneof![nombre(), Just("1.0-otra".to_owned())]
 }
@@ -289,8 +289,8 @@ fn id_json() -> impl Strategy<Value = String> {
 proptest! {
     #![proptest_config(config(48))]
 
-    /// Ni el `id` del JSON ni `assetIndex.id` escriben o borran fuera de los
-    /// datos ni en la carpeta de otra versión; los válidos se instalan igual.
+    /// Neither the JSON's `id` nor `assetIndex.id` write or delete outside the
+    /// data or in another version's folder; the valid ones are installed just the same.
     #[test]
     fn id_y_asset_index_no_salen_de_su_carpeta(id in id_json(), asset_id in nombre()) {
         let r = instalar(&id, &asset_id);
@@ -298,8 +298,8 @@ proptest! {
     }
 }
 
-/// El contraejemplo de la ficha: `id` con `..` en un perfil `Custom` importado.
-/// Ya no hace falta rechazarlo: el `id` del JSON no forma ninguna ruta.
+/// The counterexample from the ticket: `id` with `..` in an imported `Custom` profile.
+/// It no longer needs to be rejected: the JSON's `id` forms no path.
 #[test]
 fn id_con_punto_punto_no_forma_rutas() {
     let r = instalar("../../../fuera/x", "legacy");
@@ -307,14 +307,14 @@ fn id_con_punto_punto_no_forma_rutas() {
     assert!(r.instalada.is_ok(), "{:?}", r.instalada);
 }
 
-/// Un `id` válido pero de otra versión ya instalada no puede pisar su jar ni
-/// sus natives: el perfil `hijo` instala en `hijo`.
+/// A valid `id` but one of another installed version cannot overwrite its jar or
+/// its natives: the `hijo` profile installs into `hijo`.
 #[test]
 fn id_de_otra_version_no_pisa_su_jar_ni_sus_natives() {
     let r = instalar("1.0-otra", "legacy");
     comprobar("legacy", &r).unwrap();
     let i = r.instalada.as_ref().expect("se instala");
-    // Lo instalado (jar del cliente) va a `hijo`; lo de `1.0-otra` sigue igual.
+    // What is installed (client jar) goes to `hijo`; what belongs to `1.0-otra` stays the same.
     assert!(i.client_jar.ends_with("versions/hijo/hijo.jar"));
     assert!(i.natives_dir.ends_with("natives/hijo"));
     let jar_otra = r.datos.join("versions/1.0-otra/1.0-otra.jar");
@@ -325,8 +325,8 @@ fn id_de_otra_version_no_pisa_su_jar_ni_sus_natives() {
     );
 }
 
-/// `${version_name}` coincide con el nombre del jar (`-DignoreList` de Forge
-/// 1.17+) aunque el JSON diga otro `id`.
+/// `${version_name}` matches the jar name (Forge 1.17+ `-DignoreList`)
+/// even if the JSON says another `id`.
 #[test]
 fn version_name_es_el_nombre_del_jar() {
     let r = instalar("1.0-otra", "legacy");
@@ -336,8 +336,8 @@ fn version_name_es_el_nombre_del_jar() {
     assert_eq!(v, nombre);
 }
 
-/// Lo mismo con `assetIndex.id`, que decide dónde se descarga el índice y
-/// dónde se copian los assets `virtual`.
+/// The same with `assetIndex.id`, which decides where the index is downloaded and
+/// where the `virtual` assets are copied.
 #[test]
 fn asset_index_con_punto_punto_se_rechaza() {
     let r = instalar("hijo", "../../../fuera/idx");

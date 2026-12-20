@@ -1,6 +1,5 @@
-//! Datos de ejemplo de fake_bridge.dart: instancias completas
-//! (`fakeInstance` con versión del loader, memoria, argumentos, ventana y
-//! carpeta de juego). Fase 3.
+//! Sample data from fake_bridge.dart: complete instances (`fakeInstance` with loader
+//! version, memory, arguments, window and game folder). Phase 3.
 
 use std::path::PathBuf;
 
@@ -11,7 +10,7 @@ use lcore::instance::{
 use super::sample_instances;
 use crate::instance::Detail;
 
-/// `fakeInstance(...)` de `id` tal como lo da `sampleInstances()`.
+/// `fakeInstance(...)` of `id` as `sampleInstances()` gives it.
 pub fn sample_detail(id: &str) -> Option<Detail> {
     let r = sample_instances().into_iter().find(|r| r.id == id)?;
     let loader = LoaderKind::parse(&r.loader).unwrap_or(LoaderKind::Vanilla);

@@ -1,10 +1,8 @@
-//! Los avisos de error de las pantallas dicen el motivo que da el núcleo
-//! (`errors::Failure`), no un «Algo salió mal» fijo: borrar una instancia con
-//! el juego abierto pide cerrarlo; cambiar o quitar una cuenta enseña su
-//! causa.
+//! The error notices of the screens give the reason that the core provides
+//! (`errors::Failure`), not a fixed «Algo salió mal»: deleting an instance with the game
+//! open asks to close it; switching or removing an account shows its cause.
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: the Slint test backend starts once per process.
 
 mod comun;
 use comun::NoActions;
@@ -40,7 +38,7 @@ fn app(lang: &str) -> App {
     App { ui, detail, acc }
 }
 
-/// El fallo ya traducido, como lo construye el backend con `Failure::new`.
+/// The already translated failure, as the backend builds it with `Failure::new`.
 fn fallo(lang: &str, e: lcore::Error) -> Failure {
     Failure::new(lang, &e)
 }
@@ -64,7 +62,7 @@ fn los_avisos_de_error_dicen_el_motivo() {
         let a = app(lang);
         let texto = |k| i18n::text(lang, k);
 
-        // Borrar con el juego abierto: pide cerrarlo.
+        // Deleting with the game open: it asks to close it.
         a.detail.deleted(
             "survival-amigos",
             "Survival",
@@ -79,7 +77,7 @@ fn los_avisos_de_error_dicen_el_motivo() {
             "{lang}: borrar con el juego abierto"
         );
 
-        // Cambiar de cuenta que ya no existe.
+        // Switching to an account that no longer exists.
         a.acc
             .activated(Err(fallo(lang, lcore::Error::AccountNotFound("a2".into()))));
         assert_eq!(
@@ -88,7 +86,7 @@ fn los_avisos_de_error_dicen_el_motivo() {
             "{lang}: cambiar de cuenta"
         );
 
-        // Quitar una cuenta cuando el almacén de secretos falla.
+        // Removing an account when the secret store fails.
         a.acc.removed(
             "NadiaK",
             Err(fallo(lang, lcore::Error::Secrets("sin llavero".into()))),

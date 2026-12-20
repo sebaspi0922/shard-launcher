@@ -1,7 +1,7 @@
 #!/bin/sh
-# Exporta las capturas de la app (escenas de paridad de Slint) a la web, en WebP.
-# Uso: tools/export-web-shots.sh ../shard-web
-# Pintar antes las escenas (dejan los PNG en target/paridad/slint):
+# Exports the app screenshots (Slint parity scenes) to the web, as WebP.
+# Usage: tools/export-web-shots.sh ../shard-web
+# Render the scenes first (they leave the PNGs in target/paridad/slint):
 #   tools/paridad.sh all
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -21,7 +21,7 @@ for pair in \
   skins_es:skins; do
   magick "$escenas/${pair%%:*}.png" -quality 82 "$out/${pair##*:}.webp"
 done
-# Sin fondo: la web anima los anillos detrás (conserva la transparencia).
+# No background: the web animates the rings behind (keeps the transparency).
 magick "$escenas/web_home_graphite_es.png" -quality 85 -define webp:alpha-quality=100 \
   "$out/home_graphite_live.webp"
 echo "capturas en $out"

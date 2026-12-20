@@ -1,6 +1,6 @@
-//! Ayudas compartidas por los tests de integración (`mod comun;`).
+//! Helpers shared by the integration tests (`mod comun;`).
 //!
-//! Cada archivo de `tests/` es su propio crate y solo usa parte de esto.
+//! Each file in `tests/` is its own crate and uses only part of this.
 #![allow(dead_code)]
 
 use std::path::Path;
@@ -12,19 +12,19 @@ use lcore::{Core, Options};
 use serde_json::{Value, json};
 use sha1::Digest;
 
-/// SHA-1 en hexadecimal minúscula, como lo piden los manifiestos de Mojang.
+/// SHA-1 in lowercase hexadecimal, as the Mojang manifests require.
 pub fn sha1_hex(data: &[u8]) -> String {
     hex::encode(sha1::Sha1::digest(data))
 }
 
-/// Escribe `content` en `path`, creando las carpetas que falten.
+/// Writes `content` to `path`, creating any missing folders.
 pub fn write(path: impl AsRef<Path>, content: impl AsRef<[u8]>) {
     let path = path.as_ref();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, content).unwrap();
 }
 
-/// Abre un `Core` en `dir` con secretos en memoria.
+/// Opens a `Core` in `dir` with in-memory secrets.
 pub async fn abrir(dir: &Path) -> Core {
     Core::open(Options {
         data_dir: Some(dir.to_path_buf()),
@@ -35,7 +35,7 @@ pub async fn abrir(dir: &Path) -> Core {
     .unwrap()
 }
 
-/// Como [`abrir`], pero sin red.
+/// Like [`abrir`], but without network.
 pub async fn abrir_sin_red(dir: &Path) -> Core {
     Core::open(Options {
         data_dir: Some(dir.to_path_buf()),
@@ -47,10 +47,10 @@ pub async fn abrir_sin_red(dir: &Path) -> Core {
     .unwrap()
 }
 
-/// Versión `falsa` sin instalar: un índice de assets vacío (`vacio`) ya en
-/// disco y un `falsa.json` cuyo cliente y cuyo índice se bajarían de `base`
-/// (`{base}/cliente.jar` y `{base}/vacio.json`). `minecraft_arguments`, si
-/// hay, se escribe tal cual.
+/// Version `falsa`, not installed: an empty assets index (`vacio`) already on disk and a
+/// `falsa.json` whose client and index would be downloaded from `base`
+/// (`{base}/cliente.jar` and `{base}/vacio.json`). `minecraft_arguments`, if
+/// present, is written as is.
 pub fn escribir_version_falsa(
     paths: &Paths,
     base: &str,
@@ -78,11 +78,11 @@ pub fn escribir_version_falsa(
     );
 }
 
-/// Para los tests con `harness = false`, que no tienen el arnés de libtest: de
-/// `pruebas`, las que piden los argumentos (filtros, `--exact`, `--skip`, `--ignored`).
-/// Con `--list` las nombra y no devuelve ninguna.
+/// For tests with `harness = false`, which lack the libtest harness: from `pruebas`,
+/// the ones the arguments ask for (filters, `--exact`, `--skip`, `--ignored`).
+/// With `--list` it names them and returns none.
 pub fn pruebas_pedidas<'a>(args: &[String], pruebas: &[&'a str]) -> Vec<&'a str> {
-    // Opciones de libtest que llevan su valor en el argumento siguiente.
+    // libtest options that take their value in the next argument.
     const CON_VALOR: [&str; 6] = [
         "--test-threads",
         "--format",

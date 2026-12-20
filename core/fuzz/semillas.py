@@ -1,8 +1,8 @@
-# Genera las semillas de fuzz_nbt: python3 semillas.py corpus_semilla/fuzz_nbt
-# (NBT a mano: un level.dat, un servers.dat y dos entradas hostiles; con el
-# byte de modo delante: 0 = tal cual, 1 = lo comprime el objetivo). Las
-# `*_gzip` son gzip de verdad en modo 0 (el fuzzer no acierta con el CRC):
-# incluidas las «bombas», que ocupan pocos KB y declaran millones de elementos.
+# Generates the fuzz_nbt seeds: python3 semillas.py corpus_semilla/fuzz_nbt
+# (NBT by hand: a level.dat, a servers.dat and two hostile entries; with the mode byte in
+# front: 0 = as is, 1 = the target compresses it). The `*_gzip` ones are real gzip in
+# mode 0 (the fuzzer does not hit the CRC): including the "bombs", which take a few KB and
+# declare millions of elements.
 import struct, os, sys, gzip
 out = sys.argv[1]
 os.makedirs(out, exist_ok=True)
@@ -35,21 +35,20 @@ for n,b in [("level_clasico",level),("servers",srv),("lista_end",mal_end),("long
     open(os.path.join(out,n),"wb").write(b"\0"+b)  # modo 0 = tal cual
     open(os.path.join(out,n+"_gz"),"wb").write(b"\1"+b)  # modo 1 = el objetivo lo comprime
 
-# Textos en UTF-8 corriente que al escribirse en CESU-8 ocupan más (NUL: 2 bytes,
-# emoji: 6): `write_level` rechaza los que pasan de 65535 y escribe los que caben.
+# Plain UTF-8 texts that take more when written in CESU-8 (NUL: 2 bytes, emoji: 6):
+# `write_level` rejects those over 65535 and writes those that fit.
 for n,t in [("texto_nul_40000",tag(8,"x",s("\0"*40000))),
             ("texto_emoji_16383",tag(8,"x",s("\U0001F600"*16383))),
             ("texto_nul_justo",tag(8,"x",s("\0"*32767))),
             ("texto_emoji_justo",tag(8,"x",s("\U0001F600"*10922)))]:
     open(os.path.join(out,n),"wb").write(b"\0"+tag(10,"",comp([t])))
 
-# gzip ya hecho, en modo 0 (mtime fijo: la semilla sale siempre igual).
+# gzip already made, in mode 0 (fixed mtime: the seed always comes out the same).
 def gz(b): return gzip.compress(b, 9, mtime=0)
-# nbt::check suma lo que ocuparía en memoria (MAX_COSTE = 64 MiB): 56 bytes por
-# hueco de lista (el Vec se duplica: 4, 8, ... 2^20), unos 360 por tabla de
-# compuesto no vacío, 24 por lista no vacía. Cada «en el tope» es lo más que cabe
-# de su forma (con margen); cada bomba, lo que el tope de elementos de antes
-# (2^20 en total) dejaba pasar.
+# nbt::check adds up what it would take in memory (MAX_COSTE = 64 MiB): 56 bytes per list
+# slot (the Vec doubles: 4, 8, ... 2^20), about 360 per non-empty compound table, 24 per
+# non-empty list. Each "at the cap" is the most that fits of its shape (with margin); each
+# bomb, what the earlier element cap (2^20 in total) let through.
 TOPE = 1 << 20  # bytes en una lista: 56 cada uno (con 2^20 + 1 serían 112 MiB de una vez)
 ENTRADAS = 7 << 16  # entradas de un solo compuesto: 7/8 de 2^19 huecos (42 MB de tabla)
 UN_CAMPO = 143000  # compuestos {"": 0b}: 14 MB de la lista y 364 por tabla

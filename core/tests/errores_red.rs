@@ -1,6 +1,6 @@
-//! Sin certificados del sistema: las órdenes sin red funcionan y las de red
-//! dicen qué pasa. `SSL_CERT_FILE`/`SSL_CERT_DIR` apuntando a nada hacen que
-//! rustls-platform-verifier no cargue ningún certificado (solo Linux).
+//! Without system certificates: commands that need no network work and the ones that do
+//! say what is happening. `SSL_CERT_FILE`/`SSL_CERT_DIR` pointing to nothing make
+//! rustls-platform-verifier load no certificates at all (Linux only).
 #![cfg(target_os = "linux")]
 
 use std::path::Path;
@@ -58,7 +58,7 @@ fn sin_certificados_una_orden_de_red_explica_que_hacer() {
         "{body}"
     );
 
-    // En texto, el mensaje claro; con -v, también el detalle técnico.
+    // In text, the clear message; with -v, also the technical detail.
     let out = shard(dir.path(), &["-v", "version", "list"]);
     assert_eq!(out.status.code(), Some(5));
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -69,14 +69,14 @@ fn sin_certificados_una_orden_de_red_explica_que_hacer() {
     assert!(stderr.contains("detail: "), "{stderr}");
 }
 
-/// De dónde salen (o no) los certificados: ninguno de los tres carga uno.
+/// Where certificates come from (or not): none of the three loads one.
 #[derive(Debug, Clone, Copy)]
 enum Certs {
-    /// `SSL_CERT_FILE` y `SSL_CERT_DIR` a rutas que no existen.
+    /// `SSL_CERT_FILE` and `SSL_CERT_DIR` set to paths that do not exist.
     Nada,
-    /// `SSL_CERT_FILE` a un archivo con basura.
+    /// `SSL_CERT_FILE` set to a file with garbage.
     Basura,
-    /// `SSL_CERT_DIR` a una carpeta vacía.
+    /// `SSL_CERT_DIR` set to an empty folder.
     Vacio,
 }
 
@@ -121,11 +121,11 @@ const ORDENES: [Orden; 5] = [
     Orden::VersionesConRed,
 ];
 
-/// Sin ningún certificado cargado (de la forma que sea), lo que no usa la
-/// red sale bien y de lo que sí la usa solo falla la petición: con
-/// `no_ca_certs`, y con `--offline` es «sin conexión», no un error de red.
-/// Se prueban las 15 combinaciones (3 formas de no tener certificados por 5
-/// órdenes), no una muestra.
+/// With no certificate loaded (in whatever way), what does not use the network
+/// succeeds, and of what does use it only the request fails: with
+/// `no_ca_certs`, and with `--offline` it is "no connection" ("sin conexión"), not a
+/// network error. All 15 combinations are tested (3 ways of having no certificates
+/// times 5 commands), not a sample.
 #[test]
 fn sin_certificados_solo_falla_la_peticion_real() {
     for certs in CERTS {
@@ -155,7 +155,7 @@ fn sin_certificados_solo_falla_la_peticion_real() {
                     assert_eq!(body["cause"], causa, "{caso}: {body}");
                     assert_eq!(out.status.code(), Some(5), "{caso}");
                     if error == "network" {
-                        // El mensaje explica qué hacer, no solo la causa.
+                        // The message explains what to do, not just the cause.
                         let msg = body["message"].as_str().unwrap_or_default();
                         assert!(msg.contains("certificates"), "{caso}: {body}");
                         assert!(

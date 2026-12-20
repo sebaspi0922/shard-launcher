@@ -1,6 +1,6 @@
-//! Cuentas y skins contra el núcleo (sustituye a `api/accounts.rs` y
-//! `api/skins.rs` del bridge): cada acción es una tarea de tokio que entrega
-//! su resultado al hilo de la UI con `accounts::post` / `skins::post`.
+//! Accounts and skins against the core (replaces `api/accounts.rs` and
+//! `api/skins.rs` of the bridge): each action is a tokio task that delivers its
+//! result to the UI thread with `accounts::post` / `skins::post`.
 
 use std::sync::{Arc, Mutex};
 
@@ -14,7 +14,7 @@ use crate::media;
 use crate::skin::{SkinTexture, secure_texture_url};
 use crate::skins::{self, Apply, Profile, SkinActions};
 
-/// Idioma de los textos de error (el de la UI al arrancar).
+/// Language of the error texts (the UI's at startup).
 fn fail(lang: &str, e: &lcore::Error) -> Failure {
     Failure::new(lang, e)
 }
@@ -23,10 +23,10 @@ fn fail(lang: &str, e: &lcore::Error) -> Failure {
 pub struct CoreAccounts {
     pub backend: Backend,
     pub lang: String,
-    /// Login en curso (se aborta al cancelar).
+    /// Login in progress (aborted on cancel).
     login: Arc<Mutex<Option<AbortHandle>>>,
-    /// Las lecturas de la lista van de una en una: así llegan a la UI en el
-    /// orden en que se leyeron y una vieja no pisa a una nueva.
+    /// List reads go one at a time: this way they reach the UI in the order they were
+    /// read and an old one does not overwrite a new one.
     loads: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -170,7 +170,7 @@ fn variant(slim: bool) -> SkinVariant {
     }
 }
 
-/// Tamaño máximo de un PNG local para la vista previa.
+/// Maximum size of a local PNG for the preview.
 const MAX_LOCAL: u64 = 2 * 1024 * 1024;
 
 impl SkinActions for CoreSkins {

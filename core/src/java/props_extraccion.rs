@@ -1,5 +1,5 @@
-//! Invariante: extraer el `.zip` o el `.tar.gz` de un JDK nunca crea, cambia
-//! ni borra nada fuera de su carpeta, sea cual sea la secuencia de entradas.
+//! Invariant: extracting the `.zip` or `.tar.gz` of a JDK never creates, changes or deletes
+//! anything outside its folder, whatever the sequence of entries.
 
 use proptest::prelude::*;
 
@@ -8,7 +8,7 @@ use crate::proptest_util::config;
 use crate::proptest_util::extraccion::{entrada, extrae_y_comprueba, tar_gz_de, zip_de};
 
 proptest! {
-    // Con menos casos no aparece el enlace duro a un enlace simbólico.
+    // With fewer cases the hard link to a symbolic link does not show up.
     #![proptest_config(config(3000))]
 
     #[test]
@@ -26,9 +26,9 @@ proptest! {
     }
 }
 
-/// Enlace simbólico legítimo (apunta dentro) y enlace duro a él desde una
-/// carpeta más alta: el duro es otro enlace con el mismo texto, que desde
-/// allí apunta fuera. Después, un archivo que pasa por él.
+/// Legitimate symbolic link (points inside) and a hard link to it from a higher folder: the
+/// hard one is another link with the same text, which from there points outside. Then, a file
+/// that goes through it.
 #[cfg(unix)]
 #[test]
 fn enlace_duro_a_un_simbolico_no_saca_de_la_carpeta() {

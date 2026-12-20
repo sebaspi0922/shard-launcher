@@ -1,5 +1,5 @@
-//! Propiedades de la red: lo que no se reintenta y cómo se clasifica un
-//! cuerpo que no llega bien.
+//! Network properties: what is not retried and how a body that does not arrive
+//! properly is classified.
 
 use std::time::Duration;
 
@@ -27,7 +27,7 @@ fn politica(intentos: u32) -> RetryPolicy {
     }
 }
 
-/// Cuerpos de una respuesta 200 que no son un `Vec<u32>` en JSON.
+/// Bodies of a 200 response that are not a `Vec<u32>` in JSON.
 fn cuerpo_que_no_encaja() -> impl Strategy<Value = String> {
     prop_oneof![
         Just("<html>mantenimiento</html>".to_owned()),
@@ -44,8 +44,8 @@ fn cuerpo_que_no_encaja() -> impl Strategy<Value = String> {
     })
 }
 
-/// Estados de error HTTP: los que importan fijos (408, 429, 403, 404, 500,
-/// 503) y el resto del rango 400..600.
+/// HTTP error statuses: the ones that matter fixed (408, 429, 403, 404, 500, 503)
+/// and the rest of the 400..600 range.
 fn estado_de_error() -> impl Strategy<Value = u16> {
     prop_oneof![
         Just(408u16),
@@ -58,11 +58,10 @@ fn estado_de_error() -> impl Strategy<Value = u16> {
     ]
 }
 
-/// Un error de TLS (https contra un servidor en texto plano) cuesta una
-/// sola conexión, con cualquier política de reintentos y por cualquier
-/// camino: `send`, `get_json`, `download_one` o `download_sha256`. Se
-/// enumeran los cuatro caminos con 1 a 5 intentos (no se muestrean: un
-/// camino sin cubrir dejaría pasar el mismo bug en él).
+/// A TLS error (https against a plain-text server) costs a single connection, with
+/// any retry policy and through any path: `send`, `get_json`, `download_one` or
+/// `download_sha256`. The four paths are enumerated with 1 to 5 attempts (not
+/// sampled: an uncovered path would let the same bug through in it).
 #[test]
 fn un_error_de_tls_cuesta_una_conexion() {
     for camino in 0u8..4 {
@@ -108,9 +107,9 @@ fn un_error_de_tls_cuesta_una_conexion() {
 proptest! {
     #![proptest_config(config(12))]
 
-    /// Un cuerpo que llega entero pero no es el JSON esperado no es una
-    /// descarga cortada: sin causa (`cause` ausente), ni una palabra de
-    /// «se cortó», y una sola petición. Con `get_json` es `Error::Json`.
+    /// A body that arrives whole but is not the expected JSON is not a cut-off download:
+    /// no cause (`cause` absent), not the word "se cortó" (it was cut off), and a single
+    /// request. With `get_json` it is `Error::Json`.
     #[test]
     fn un_json_que_no_encaja_no_es_un_corte(cuerpo in cuerpo_que_no_encaja()) {
         let dir = tempfile::tempdir().unwrap();
@@ -135,9 +134,9 @@ proptest! {
         prop_assert_eq!(peticiones, 2);
     }
 
-    /// Si el servidor corta la conexión a mitad del cuerpo prometido, sea el
-    /// cuerpo que sea (incluso un JSON válido), la causa es `interrupted` al
-    /// leerlo como bytes o como JSON.
+    /// If the server cuts the connection in the middle of the promised body, whatever
+    /// the body (even valid JSON), the cause is `interrupted` when reading it as bytes
+    /// or as JSON.
     #[test]
     fn un_cuerpo_cortado_es_interrupted(
         cuerpo in prop_oneof![cuerpo_que_no_encaja(), Just("[1,2,3]".to_owned())],
@@ -163,9 +162,9 @@ proptest! {
         }
     }
 
-    /// Con una copia que sirve, un fallo pasajero del servidor (408, 429 o
-    /// 5xx) nunca es peor que no tener red: se devuelve la copia y se
-    /// conserva en disco. Los demás errores (403, 404…) siguen siendo error.
+    /// With a usable copy, a transient server failure (408, 429 or 5xx) is never worse
+    /// than having no network: the copy is returned and kept on disk. Other errors (403,
+    /// 404...) are still errors.
     #[test]
     fn con_copia_un_fallo_pasajero_sirve_la_copia(
         estado in estado_de_error(),
@@ -196,9 +195,9 @@ proptest! {
         prop_assert_eq!(guardado.as_deref(), Some(cuerpo.as_str()));
     }
 
-    /// Una copia que ya no encaja con el tipo (cambió la estructura entre
-    /// versiones) no bloquea nada: con red sana se vuelve a pedir y la caché
-    /// queda reparada, aunque su TTL no haya vencido.
+    /// A copy that no longer fits the type (the structure changed between versions)
+    /// blocks nothing: with a healthy network it is requested again and the cache is
+    /// repaired, even if its TTL has not expired.
     #[test]
     fn una_copia_ilegible_se_repara_con_red(viejo in cuerpo_que_no_encaja()) {
         let dir = tempfile::tempdir().unwrap();
@@ -222,9 +221,9 @@ proptest! {
         prop_assert_eq!(guardado.as_deref(), Some("[1,2,3]"));
     }
 
-    /// Una copia ilegible sin red (offline o conexión rechazada) da el error
-    /// de red, no un `Json` que no dice nada de lo que pasa; y con un
-    /// servidor que falla no se cambia por el error de la copia.
+    /// An unreadable copy without a network (offline or refused connection) gives the
+    /// network error, not a `Json` that says nothing about what is happening; and with a
+    /// failing server it is not swapped for the copy's error.
     #[test]
     fn una_copia_ilegible_sin_red_da_error_de_red(
         viejo in cuerpo_que_no_encaja(),
@@ -270,8 +269,8 @@ proptest! {
         );
     }
 
-    /// Nunca se guarda en caché un cuerpo que no encaja: ni sin copia previa
-    /// (no se crea el archivo) ni con ella (se queda la de antes).
+    /// A body that does not fit is never cached: neither without a previous copy (the
+    /// file is not created) nor with one (the earlier one stays).
     #[test]
     fn un_cuerpo_que_no_encaja_no_llega_a_la_cache(nuevo in cuerpo_que_no_encaja()) {
         let dir = tempfile::tempdir().unwrap();
@@ -297,8 +296,8 @@ proptest! {
     }
 }
 
-/// El cuerpo guardado en la caché de `url`, si hay entrada legible (tras
-/// esperar a las escrituras que quedaron en segundo plano).
+/// The body saved in the cache of `url`, if there is a readable entry (after waiting
+/// for the writes left in the background).
 async fn cuerpo_en_cache(http: &Http, url: &str) -> Option<String> {
     http.esperar_escrituras().await;
     let texto = std::fs::read_to_string(http.cache_path(url)).ok()?;
@@ -306,8 +305,8 @@ async fn cuerpo_en_cache(http: &Http, url: &str) -> Option<String> {
     v["body"].as_str().map(str::to_owned)
 }
 
-/// Una URL de http o https en uno de unos pocos hosts (de la lista, de fuera
-/// y con trampas de sufijo), para que se repitan.
+/// An http or https URL on one of a few hosts (from the list, from outside, and with
+/// suffix traps), so that they repeat.
 fn url_de_prueba() -> impl Strategy<Value = reqwest::Url> {
     const HOSTS: &[&str] = &[
         "github.com",
@@ -327,8 +326,8 @@ fn url_de_prueba() -> impl Strategy<Value = reqwest::Url> {
     })
 }
 
-/// Los hosts de `url_de_prueba` que están en la lista, escritos aparte de la
-/// implementación.
+/// The hosts of `url_de_prueba` that are in the list, written apart from the
+/// implementation.
 fn en_la_lista(url: &reqwest::Url) -> bool {
     matches!(
         url.host_str(),
@@ -354,10 +353,10 @@ fn al_origen_original(previas: &[reqwest::Url], siguiente: &reqwest::Url) -> boo
 proptest! {
     #![proptest_config(config(512))]
 
-    /// Se sigue la redirección si y solo si nada de lo pedido antes iba por
-    /// https y ahora se baja a http, van menos de 10 saltos y se va al host
-    /// de origen o a uno de la lista. `previas` lleva la URL inicial, así que
-    /// los saltos son uno menos.
+    /// The redirect is followed if and only if nothing requested before went over https
+    /// and now it drops to http, there are fewer than 10 hops and it goes to the origin
+    /// host or to one in the list. `previas` carries the initial URL, so the hops are
+    /// one less.
     #[test]
     fn una_redireccion_nunca_baja_de_https_ni_sale_de_la_lista(
         previas in prop::collection::vec(url_de_prueba(), 1..=14),
@@ -374,8 +373,8 @@ proptest! {
         );
     }
 
-    /// Con credenciales solo se sigue al mismo origen (y con las mismas
-    /// reglas de https y de saltos), esté o no el host en la lista.
+    /// With credentials it is only followed to the same origin (and with the same https
+    /// and hop rules), whether or not the host is in the list.
     #[test]
     fn con_credenciales_solo_se_redirige_al_mismo_origen(
         previas in prop::collection::vec(url_de_prueba(), 1..=14),
@@ -392,7 +391,7 @@ proptest! {
     }
 }
 
-/// Los casos que importan, a mano: GitHub sigue funcionando.
+/// The cases that matter, by hand: GitHub keeps working.
 #[test]
 fn redirecciones_de_github_y_bajadas_a_http() {
     let u = |s: &str| reqwest::Url::parse(s).unwrap();
@@ -406,12 +405,12 @@ fn redirecciones_de_github_y_bajadas_a_http() {
         "https://release-assets.githubusercontent.com/x"
     ));
     assert!(!ok(&github, "http://objects.githubusercontent.com/x"));
-    // Fuera de la lista, o con el nombre de uno de la lista como trampa.
+    // Outside the list, or with the name of one in the list as a trap.
     assert!(!ok(&github, "https://ejemplo.org/x"));
     assert!(!ok(&github, "https://xgithubusercontent.com/x"));
     assert!(!ok(&github, "https://githubusercontent.com.ejemplo.org/x"));
     assert!(!ok(&github, "https://127.0.0.1/x"));
-    // Una vez en https, tampoco se vuelve a http más adelante.
+    // Once on https, it does not go back to http later either.
     let cadena = [
         u("http://a.test/1"),
         u("https://b.test/2"),
@@ -419,12 +418,13 @@ fn redirecciones_de_github_y_bajadas_a_http() {
     ];
     assert!(!ok(&cadena, "http://a.test/4"));
     assert!(ok(&cadena[..1], "https://a.test/2"));
-    // La inicial y 9 saltos: falta el décimo, que se sigue; el undécimo no.
+    // The initial one and 9 hops: the tenth is missing, which is followed; the eleventh
+    // is not.
     let diez: Vec<_> = (0..10).map(|i| u(&format!("http://a.test/{i}"))).collect();
     assert!(ok(&diez, "http://a.test/10"));
     let once: Vec<_> = (0..11).map(|i| u(&format!("http://a.test/{i}"))).collect();
     assert!(!ok(&once, "http://a.test/11"));
-    // Un host extra (pruebas) también vale.
+    // An extra host (tests) is valid too.
     assert!(
         rechazo_de_redireccion(
             &github,
@@ -437,14 +437,13 @@ fn redirecciones_de_github_y_bajadas_a_http() {
 }
 
 proptest! {
-    // Cada caso lee hasta unas decenas de MiB de loopback.
+    // Each case reads up to a few dozen MiB over loopback.
     #![proptest_config(config(12))]
 
-    /// Un cuerpo sin fin (con o sin `content-length`, que miente o no) no
-    /// llena la RAM: leerlo como JSON (con y sin caché) o como SHA-1 de Maven
-    /// da un error de entrada no válida, no deja copia en caché y el
-    /// servidor no llega a mandar todo lo que tenía (con la lectura entera,
-    /// sí lo manda).
+    /// An endless body (with or without `content-length`, which lies or not) does not
+    /// fill the RAM: reading it as JSON (with and without a cache) or as a Maven SHA-1
+    /// gives an invalid-input error, leaves no copy in the cache and the server does not
+    /// get to send everything it had (with a full read, it does).
     #[test]
     fn un_cuerpo_sin_fin_no_se_lee_entero(
         camino in 0u8..3,
@@ -483,10 +482,10 @@ proptest! {
     }
 }
 
-/// En el borde: un JSON de justo `TOPE_CUERPO` bytes se lee y uno de un byte
-/// más no. Sin `content-length` (servidor a mano, `/relleno`), así que el
-/// corte lo decide la lectura por trozos; con `content-length` (wiremock), la
-/// cabecera ya basta para rechazar el de un byte más.
+/// At the edge: a JSON of exactly `TOPE_CUERPO` bytes is read and one of a byte more
+/// is not. Without `content-length` (hand-made server, `/relleno`), so the cut is
+/// decided by the chunked read; with `content-length` (wiremock), the header already
+/// suffices to reject the one-byte-larger one.
 #[test]
 fn el_tope_es_exacto() {
     let dir = tempfile::tempdir().unwrap();
@@ -518,7 +517,7 @@ fn el_tope_es_exacto() {
     }
 }
 
-/// Un JSON con BOM inicial se sigue leyendo (como antes con `Response::text`).
+/// A JSON with an initial BOM is still read (as before with `Response::text`).
 #[test]
 fn un_json_con_bom_se_lee() {
     let dir = tempfile::tempdir().unwrap();

@@ -1,6 +1,5 @@
-//! Arnés de teclado: qué tiene el foco (leído de `WindowInner::focus_item`,
-//! que `ElementHandle` no expone), Tab y Shift+Tab, y teclas con
-//! modificadores.
+//! Keyboard harness: what has the focus (read from `WindowInner::focus_item`, which
+//! `ElementHandle` does not expose), Tab and Shift+Tab, and keys with modifiers.
 
 #![allow(dead_code)]
 
@@ -14,11 +13,11 @@ use i_slint_core::window::WindowInner;
 use slint::ComponentHandle;
 use slint::platform::{Key, WindowEvent};
 
-/// El elemento con el foco y lo accesible de su antepasado más cercano con
-/// etiqueta (o id).
+/// The element with the focus and the accessible properties of its nearest ancestor with a
+/// label (or id).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Foco {
-    /// Tipo e id del elemento en el .slint, p. ej. `TextInput#input`.
+    /// Type and id of the element in the .slint, e.g. `TextInput#input`.
     pub elemento: String,
     pub rol: String,
     pub etiqueta: String,
@@ -28,7 +27,7 @@ pub struct Foco {
 }
 
 impl Foco {
-    /// Cómo se nombra en los recorridos: la etiqueta, o `#id`, o el elemento.
+    /// How it is named in the walks: the label, or `#id`, or the element.
     pub fn nombre(&self) -> String {
         if !self.etiqueta.is_empty() {
             self.etiqueta.clone()
@@ -39,7 +38,7 @@ impl Foco {
         }
     }
 
-    /// Se ve y un lector de pantalla puede nombrarlo.
+    /// It is visible and a screen reader can name it.
     pub fn es_valido(&self) -> bool {
         self.ancho > 0.0 && self.alto > 0.0 && !self.etiqueta.is_empty()
     }
@@ -61,11 +60,11 @@ impl fmt::Display for Foco {
     }
 }
 
-/// Lo que tiene el foco ahora, o `None`.
+/// What has the focus now, or `None`.
 ///
-/// Ojo: si Tab no encuentra a nadie que acepte el foco, Slint deja en
-/// `focus_item` el último elemento que lo rechazó (p. ej. un `TouchArea`).
-/// Por eso solo cuenta un `TextInput` o `FocusScope` con `has-focus`.
+/// Careful: if Tab finds nobody that accepts focus, Slint leaves in `focus_item` the last
+/// element that rejected it (e.g. a `TouchArea`). That is why only a `TextInput` or
+/// `FocusScope` with `has-focus` counts.
 pub fn focused<C: ComponentHandle>(ui: &C) -> Option<Foco> {
     let item = WindowInner::from_pub(ui.window())
         .focus_item
@@ -125,7 +124,7 @@ pub fn focused<C: ComponentHandle>(ui: &C) -> Option<Foco> {
     Some(foco)
 }
 
-/// Quita el foco a quien lo tenga (como `clear-focus()` en el .slint).
+/// Removes the focus from whoever has it (like `clear-focus()` in the .slint).
 pub fn quitar_foco<C: ComponentHandle>(ui: &C) {
     let inner = WindowInner::from_pub(ui.window());
     let item = inner.focus_item.borrow().upgrade();
@@ -140,7 +139,7 @@ pub fn settle() {
     i_slint_backend_testing::testing_backend::mock_elapsed_time(500);
 }
 
-/// Modificadores que se mantienen pulsados alrededor de una tecla.
+/// Modifiers that are held down around a key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mod {
     Shift,
@@ -169,7 +168,7 @@ fn release<C: ComponentHandle>(ui: &C, text: slint::SharedString) {
         .dispatch_event(WindowEvent::KeyReleased { text });
 }
 
-/// Pulsa y suelta `texto` (una tecla o un carácter) con `mods` pulsados.
+/// Presses and releases `texto` (a key or a character) with `mods` held.
 pub fn pulsar_texto<C: ComponentHandle>(ui: &C, mods: &[Mod], texto: &str) {
     for m in mods {
         press(ui, m.tecla().into());
@@ -182,7 +181,7 @@ pub fn pulsar_texto<C: ComponentHandle>(ui: &C, mods: &[Mod], texto: &str) {
     settle();
 }
 
-/// Pulsa y suelta `k` con `mods` pulsados.
+/// Presses and releases `k` with `mods` held.
 pub fn pulsar<C: ComponentHandle>(ui: &C, mods: &[Mod], k: Key) {
     let t: slint::SharedString = k.into();
     pulsar_texto(ui, mods, &t);
@@ -192,7 +191,7 @@ pub fn tab<C: ComponentHandle>(ui: &C) {
     pulsar(ui, &[], Key::Tab);
 }
 
-/// Shift+Tab llega como `Backtab` con Shift pulsado.
+/// Shift+Tab arrives as `Backtab` with Shift held.
 pub fn shift_tab<C: ComponentHandle>(ui: &C) {
     pulsar(ui, &[Mod::Shift], Key::Backtab);
 }
@@ -225,8 +224,8 @@ pub fn derecha<C: ComponentHandle>(ui: &C, mods: &[Mod]) {
     pulsar(ui, mods, Key::RightArrow);
 }
 
-/// Pulsa Tab hasta volver al primer elemento alcanzado (o `max` veces) y
-/// devuelve cada parada. Vacío si Tab no lleva a ningún sitio.
+/// Presses Tab until it returns to the first element reached (or `max` times) and returns
+/// each stop. Empty if Tab leads nowhere.
 pub fn recorrer_con_tab_focos<C: ComponentHandle>(ui: &C, max: usize) -> Vec<Foco> {
     let mut paradas: Vec<Foco> = Vec::new();
     for _ in 0..max {
@@ -240,7 +239,7 @@ pub fn recorrer_con_tab_focos<C: ComponentHandle>(ui: &C, max: usize) -> Vec<Foc
     paradas
 }
 
-/// Como [`recorrer_con_tab_focos`], con el nombre de cada parada.
+/// Like [`recorrer_con_tab_focos`], with the name of each stop.
 pub fn recorrer_con_tab<C: ComponentHandle>(ui: &C, max: usize) -> Vec<String> {
     recorrer_con_tab_focos(ui, max)
         .iter()
@@ -248,14 +247,14 @@ pub fn recorrer_con_tab<C: ComponentHandle>(ui: &C, max: usize) -> Vec<String> {
         .collect()
 }
 
-/// El ciclo de Tab es exactamente `esperado` (por nombre).
+/// The Tab cycle is exactly `esperado` (by name).
 #[track_caller]
 pub fn assert_orden_tab<C: ComponentHandle>(ui: &C, esperado: &[&str]) {
     let visto = recorrer_con_tab(ui, esperado.len() * 2 + 4);
     assert_eq!(visto, esperado, "orden de Tab");
 }
 
-/// Ninguna parada de Tab es invisible (tamaño 0) ni le falta etiqueta.
+/// No Tab stop is invisible (size 0) or lacks a label.
 #[track_caller]
 pub fn assert_tab_sin_paradas_invisibles<C: ComponentHandle>(ui: &C, donde: &str) {
     let malas: Vec<String> = recorrer_con_tab_focos(ui, 40)
@@ -266,16 +265,16 @@ pub fn assert_tab_sin_paradas_invisibles<C: ComponentHandle>(ui: &C, donde: &str
     assert!(malas.is_empty(), "{donde}: Tab pasa por {malas:?}");
 }
 
-/// Compara los objetos reales, no sus etiquetas: varias tarjetas tienen
-/// un botón «Jugar». En un diálogo solo cuenta el contenido de esa capa.
+/// Compares the real objects, not their labels: several cards have a «Jugar» button. In a
+/// dialog only the content of that layer counts.
 #[track_caller]
 pub fn comprobar_acciones<C: ComponentHandle>(ui: &C, pantalla: &str, dialogo: bool) {
     let nombres = faltan_acciones(ui, dialogo);
     assert!(nombres.is_empty(), "{pantalla}: Tab no llegó a {nombres:?}");
 }
 
-/// Lo que hace `comprobar_acciones`, devolviendo lo que Tab no alcanza (vacío
-/// si lo alcanza todo).
+/// What `comprobar_acciones` does, returning what Tab does not reach (empty if it reaches
+/// everything).
 pub fn faltan_acciones<C: ComponentHandle>(ui: &C, dialogo: bool) -> Vec<String> {
     use i_slint_core::accessibility::{
         AccessibleStringProperty as Prop, SupportedAccessibilityAction,
@@ -284,7 +283,7 @@ pub fn faltan_acciones<C: ComponentHandle>(ui: &C, dialogo: bool) -> Vec<String>
     use i_slint_core::items::AccessibleRole;
 
     fn acciones(item: &ItemRc, out: &mut Vec<ItemRc>) {
-        // Tab entra en la opción activa. rail_y_pestanas prueba las flechas.
+        // Tab enters the active option. rail_y_pestanas tests the arrow keys.
         let id = item.accessible_string_property(Prop::Id);
         let checked = item.accessible_string_property(Prop::Checked);
         if item.accessible_role() == AccessibleRole::Tab {
@@ -298,7 +297,7 @@ pub fn faltan_acciones<C: ComponentHandle>(ui: &C, dialogo: bool) -> Vec<String>
         {
             return;
         }
-        // Un grupo de opciones tiene una sola parada, la opción elegida.
+        // A group of options has a single stop, the chosen option.
         if checked.as_deref() == Some("false")
             && item
                 .element_type_names_and_ids(0)
@@ -306,7 +305,7 @@ pub fn faltan_acciones<C: ComponentHandle>(ui: &C, dialogo: bool) -> Vec<String>
         {
             return;
         }
-        // Estos controles segmentados toman el foco como unidad.
+        // These segmented controls take the focus as a unit.
         if matches!(
             id.as_deref(),
             Some("view-toggle" | "mode" | "difficulty" | "seg")

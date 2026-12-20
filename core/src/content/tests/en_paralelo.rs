@@ -1,21 +1,21 @@
-//! Las peticiones a Modrinth de la pestaña Contenido (iconos y versiones
-//! nuevas) salen a la vez, con tope, y dan lo mismo que si fueran una tras
-//! otra. Se mide cuándo llega cada petición al servidor (no cuándo termina):
-//! en serie, la siguiente llega una latencia después de la anterior.
+//! The Modrinth requests of the Content tab (icons and new versions) go out at the
+//! same time, with a limit, and give the same result as if they were one after
+//! another. What is measured is when each request reaches the server (not when it
+//! finishes): in series, the next one arrives one latency after the previous one.
 
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use super::*;
 
-/// Latencia de cada respuesta: mucho mayor que lo que tarda en salir una petición.
+/// Latency of each response: much greater than the time it takes for a request to go out.
 const RETARDO: Duration = Duration::from_millis(400);
-/// Peticiones a la vez que se permiten por pestaña.
+/// Simultaneous requests allowed per tab.
 const TOPE: usize = 4;
 
 type Llegadas = Arc<Mutex<Vec<Instant>>>;
 
-/// `n` mods registrados de Modrinth con proyectos `P0000`, `P0001`…
+/// `n` registered Modrinth mods with projects `P0000`, `P0001`…
 async fn mods_de_modrinth(env: &Env, inst: &Instance, n: usize) {
     let dir = game_dir(env, inst).join("mods");
     std::fs::create_dir_all(&dir).unwrap();
@@ -48,8 +48,8 @@ async fn mods_de_modrinth(env: &Env, inst: &Instance, n: usize) {
     .unwrap();
 }
 
-/// `GET /v2/projects` con un proyecto con icono por id. Anota cada llegada y
-/// los ids de cada petición; las que traen `fallo` responden 404 sin esperar.
+/// `GET /v2/projects` with one project with an icon per id. It records each arrival
+/// and the ids of each request; those that carry `fallo` answer 404 without waiting.
 async fn montar_proyectos(
     env: &Env,
     llegadas: &Llegadas,
@@ -90,9 +90,9 @@ async fn montar_proyectos(
         .await;
 }
 
-/// Comprueba que las llegadas salen juntas y que nunca hay más de `TOPE` a la vez
-/// (una petición no termina antes de `RETARDO`, así que cuenta como en curso
-/// hasta entonces).
+/// Checks that the arrivals go out together and that there are never more than
+/// `TOPE` at once (a request does not finish before `RETARDO`, so it counts as in
+/// flight until then).
 fn a_la_vez_con_tope(llegadas: &Llegadas, total: usize) {
     let mut t = llegadas.lock().unwrap().clone();
     t.sort();
@@ -112,7 +112,7 @@ fn a_la_vez_con_tope(llegadas: &Llegadas, total: usize) {
 async fn los_iconos_por_proyecto_se_piden_a_la_vez_y_salen_igual() {
     let env = env().await;
     let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
-    // 300 proyectos = 6 trozos de 50, más de los que caben a la vez.
+    // 300 projects = 6 chunks of 50, more than fit at once.
     mods_de_modrinth(&env, &inst, 300).await;
     let llegadas = Llegadas::default();
     let pedidos = Arc::default();
@@ -120,7 +120,7 @@ async fn los_iconos_por_proyecto_se_piden_a_la_vez_y_salen_igual() {
 
     let icons = env.content.icons(&inst.id).await.unwrap();
 
-    // Mismas peticiones que en serie: los ids ordenados, de 50 en 50.
+    // Same requests as in series: the sorted ids, 50 at a time.
     let mut trozos = pedidos.lock().unwrap().clone();
     trozos.sort();
     let todos: Vec<String> = (0..300).map(|i| format!("P{i:04}")).collect();
@@ -142,11 +142,11 @@ async fn los_iconos_por_proyecto_se_piden_a_la_vez_y_salen_igual() {
 
 #[tokio::test]
 async fn un_trozo_de_iconos_que_falla_no_cambia_el_resto() {
-    // Con 120 mods y un jar suelto que Modrinth conoce como `PZ`, los ids
-    // ordenados son 121: trozos de 50, 50 y 21 (`PZ` va en el último).
+    // With 120 mods and a loose jar that Modrinth knows as `PZ`, the sorted ids are
+    // 121: chunks of 50, 50 and 21 (`PZ` goes in the last one).
     for (fallo, sin_icono) in [
         ("P0075", 50..100),
-        // El último trozo: también se pierde el icono del suelto.
+        // The last chunk: the loose file's icon is also lost.
         ("PZ", 100..120),
     ] {
         let env = env().await;
@@ -178,16 +178,16 @@ async fn un_trozo_de_iconos_que_falla_no_cambia_el_resto() {
         esperado.sort();
         let got: Vec<String> = icons.into_iter().map(|i| i.file).collect();
         assert_eq!(got, esperado, "falla el trozo con {fallo}");
-        // Con un trozo caído no se da por buena la respuesta de los SHA-1:
-        // se volverá a preguntar la próxima vez.
+        // With a failed chunk, the SHA-1 response is not taken as good:
+        // it will be asked again next time.
         assert!(!env.dir.path().join("cache/content-icons.json").exists());
     }
 }
 
-/// Mods y paquetes de recursos de Modrinth, con una versión nueva de cada uno
-/// según `POST /v2/version_files/update`. Devuelve las llegadas de las peticiones
-/// de cada grupo (mods, resto) y cuántas fueron; `falla` es el `loaders[0]`
-/// de la petición que responde 404.
+/// Modrinth mods and resource packs, with a new version of each according to
+/// `POST /v2/version_files/update`. It returns the arrivals of the requests of each
+/// group (mods, the rest) and how many there were; `falla` is the `loaders[0]` of
+/// the request that answers 404.
 async fn montar_actualizaciones(env: &Env, falla: Option<&'static str>) -> Llegadas {
     let llegadas = Llegadas::default();
     let anotadas = llegadas.clone();
@@ -306,14 +306,15 @@ async fn si_falla_un_grupo_de_versiones_nuevas_falla_todo_como_antes() {
     }
 }
 
-/// Lo que hace la interfaz: iconos y versiones nuevas por dos `core.content()`
-/// distintos, lanzados a la vez. El tope vale para los dos juntos, no por asa.
+/// What the interface does: icons and new versions through two different
+/// `core.content()` instances, launched at the same time. The limit applies to both
+/// together, not per handle.
 #[tokio::test]
 async fn iconos_y_versiones_nuevas_por_asas_distintas_comparten_el_tope() {
     let env = env().await;
     let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
-    // 298 mods y 2 paquetes = 300 proyectos, 6 trozos de iconos, más 2 grupos
-    // de versiones nuevas.
+    // 298 mods and 2 packs = 300 projects, 6 icon chunks, plus 2 groups of new
+    // versions.
     mods_y_paquetes(&env, &inst, 298).await;
     let iconos = Llegadas::default();
     montar_proyectos(&env, &iconos, &Arc::default(), None).await;

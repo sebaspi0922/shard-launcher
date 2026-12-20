@@ -1,10 +1,10 @@
-//! Pestaña Ajustes de la instancia (fase 3): clics y teclado de verdad.
-//! Primero con las acciones apuntadas (`fixtures::Recorder`): qué se pide
-//! al núcleo y cómo queda la UI; después contra `lcore` real en una carpeta
-//! temporal: el `instance.json` cambia, la lista y la cabecera también.
+//! Instance Settings tab (phase 3): real clicks and keyboard. First with the actions
+//! recorded (`fixtures::Recorder`): what is requested from the core and how the UI ends up;
+//! then against a real `lcore` in a temporary folder: `instance.json` changes, and the list
+//! and the header too.
 //!
-//! Un solo `#[test]` (el backend de pruebas de Slint se inicia una vez por
-//! proceso), con hilos y tiempo real para que corra el bucle de eventos.
+//! A single `#[test]` (the Slint test backend starts once per process), with threads and
+//! real time so that the event loop runs.
 
 mod comun;
 use comun::*;
@@ -50,7 +50,7 @@ fn type_text(ui: &MainWindow, text: &str) {
     }
 }
 
-/// Clic en el campo, al final, borra `erase` caracteres y escribe `text`.
+/// Click in the field, at the end, erases `erase` characters and types `text`.
 fn edit(ui: &MainWindow, id: &str, erase: usize, text: &str) {
     click(&one(ui, id));
     key(ui, Key::End, 1);
@@ -58,7 +58,7 @@ fn edit(ui: &MainWindow, id: &str, erase: usize, text: &str) {
     type_text(ui, text);
 }
 
-/// Interruptores «Usar el valor global» (0 = memoria, 1 = JVM).
+/// «Usar el valor global» switches (0 = memory, 1 = JVM).
 fn global_switch(ui: &MainWindow, i: usize) -> ElementHandle {
     let group = &by_id(ui, "global-switch")[i];
     let (x, y) = (
@@ -85,7 +85,7 @@ fn ajustes_de_la_instancia() {
         },
     )))
     .unwrap();
-    // La primera ventana sigue abierta: cerrar la última pide salir del bucle.
+    // The first window stays open: closing the last one asks to leave the loop.
     let _first = con_acciones_apuntadas();
     con_el_nucleo_real();
 }
@@ -128,7 +128,7 @@ fn con_acciones_apuntadas() -> MainWindow {
     assert!(!st.get_dirty());
     assert!(by_id(&ui, "unsaved").is_empty());
 
-    // Cambiar el nombre saca la barra; «Descartar» la quita.
+    // Changing the name brings out the bar; «Descartar» removes it.
     edit(&ui, "name-field", 0, " II");
     assert_eq!(st.get_name(), "Survival con amigos II");
     assert!(st.get_dirty());
@@ -136,20 +136,20 @@ fn con_acciones_apuntadas() -> MainWindow {
     assert_eq!(st.get_name(), "Survival con amigos");
     assert!(!st.get_dirty());
 
-    // Ancho: solo dígitos, como mucho 5.
+    // Width: digits only, at most 5.
     edit(&ui, "width-field", 4, "1x28a0");
     assert_eq!(st.get_width(), "1280");
     edit(&ui, "height-field", 3, "1234567");
     assert_eq!(st.get_height(), "12345");
     edit(&ui, "height-field", 5, "900");
-    // Memoria global: el texto «Global: 4 GB» en lugar del deslizador.
+    // Global memory: the text «Global: 4 GB» instead of the slider.
     click(&global_switch(&ui, 0));
     assert!(!st.get_custom_memory());
     assert_eq!(
         one(&ui, "memory-global").accessible_label().unwrap(),
         "Global: 4 GB"
     );
-    // JVM global y vuelta a propia con el campo vacío: se rellena con la global.
+    // Global JVM and back to own with the empty field: it is filled with the global one.
     click(&global_switch(&ui, 1));
     assert!(!st.get_custom_jvm());
     st.set_jvm("".into());
@@ -160,7 +160,7 @@ fn con_acciones_apuntadas() -> MainWindow {
     assert!(st.get_fullscreen());
     assert!(st.get_dirty());
 
-    // Guardar: lo que se pide al núcleo.
+    // Save: what is requested from the core.
     click(&one(&ui, "save"));
     assert_eq!(
         rec.take(),
@@ -172,7 +172,7 @@ fn con_acciones_apuntadas() -> MainWindow {
     click(&one(&ui, "save"));
     assert!(rec.take().is_empty(), "no se guarda dos veces a la vez");
 
-    // Error: nota con el motivo, el formulario sigue igual.
+    // Error: note with the reason, the form stays the same.
     let err = Failure {
         kind: "io".into(),
         cause: None,
@@ -188,7 +188,7 @@ fn con_acciones_apuntadas() -> MainWindow {
     );
     assert!(st.get_dirty());
 
-    // Guardado: el formulario pasa a ser lo guardado, aviso y el detalle se relee.
+    // Saved: the form becomes what was saved, a notice and the detail is re-read.
     click(&one(&ui, "save"));
     rec.take();
     let mut saved = fixtures::detail::sample_detail("survival-amigos")
@@ -205,13 +205,13 @@ fn con_acciones_apuntadas() -> MainWindow {
     assert!(!st.get_dirty());
     assert_eq!(st.get_error(), "");
 
-    // Nombre vacío: no se guarda.
+    // Empty name: it is not saved.
     edit(&ui, "name-field", 40, "   ");
     assert!(st.get_dirty());
     click(&one(&ui, "save"));
     assert!(rec.take().is_empty());
 
-    // Al volver a la pestaña, lo que no se guardó se pierde (widget nuevo).
+    // On returning to the tab, what was not saved is lost (new widget).
     ui.global::<InstanceState>()
         .invoke_select_tab(InstanceTab::Logs);
     ui.global::<InstanceState>()
@@ -260,7 +260,7 @@ fn con_el_nucleo_real() {
         w.unwrap().global::<InstSettingsState>().get_ready()
     });
     let st = ui.global::<InstSettingsState>();
-    // La instancia sembrada usa los valores globales (4 GB por defecto).
+    // The seeded instance uses the global values (4 GB by default).
     assert_eq!(st.get_name(), "Survival con amigos");
     assert!(!st.get_custom_memory());
     let w = ui.as_weak();
@@ -295,7 +295,7 @@ fn con_el_nucleo_real() {
         json.contains("\"name\": \"Survival con amigos II\""),
         "{json}"
     );
-    // La lista y la cabecera se recargan.
+    // The list and the header reload.
     let w = ui.as_weak();
     wait("cabecera", move || {
         w.unwrap().global::<InstanceState>().get_item().name == "Survival con amigos II"

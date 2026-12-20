@@ -1,11 +1,10 @@
-//! La caché de paisajes tiene tope (#20, B026): 64 MiB. Con un paisaje chico
-//! y otro que por sí solo pasa del tope, el chico se saca y hay que pintarlo
-//! otra vez, y el grande sigue guardado. Sin tope, nunca se repintaría el chico.
+//! The landscape cache has a cap (#20, B026): 64 MiB. With a small landscape and another
+//! that alone exceeds the cap, the small one is evicted and has to be painted again, and the
+//! large one stays stored. Without a cap, the small one would never be repainted.
 //!
-//! Es el único test que pinta tanto: para pasar de 64 MiB hacen falta más de
-//! 16,8 millones de píxeles (el lienzo es de f64, así que ocupa más de 500 MB
-//! un momento y tarda unos segundos en debug); no se puede probar con menos
-//! sin tocar la constante.
+//! It is the only test that paints this much: to go over 64 MiB more than 16.8 million
+//! pixels are needed (the canvas is f64, so it takes more than 500 MB for a moment and takes
+//! a few seconds in debug); it cannot be tested with less without touching the constant.
 
 mod comun;
 use comun::NoActions;
@@ -26,7 +25,7 @@ fn la_cache_de_paisajes_tiene_tope() {
     .unwrap();
     let ui = MainWindow::new().unwrap();
     let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
-    // A escala 1, 4400x4000 son 70,4 MB (más que los 64 MiB).
+    // At scale 1, 4400x4000 is 70.4 MB (more than the 64 MiB).
     ctl.landscape("chico", 18.0, 100.0, 100.0);
     ctl.landscape("grande", 18.0, 4400.0, 4000.0);
     assert_eq!(ctl.landscapes_painted(), 2);

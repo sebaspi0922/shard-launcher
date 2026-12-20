@@ -1,18 +1,15 @@
-//! Invariante de la pestaña Contenido del detalle: cuando no queda nada en
-//! vuelo, la lista que se ve es la del disco (mismos archivos, mismo estado
-//! activado), sea cual sea el orden en que el núcleo ejecuta y contesta las
-//! peticiones.
+//! Invariant of the detail's Content tab: when nothing is left in flight, the list that is
+//! seen is the one on disk (same files, same enabled state), whatever the order in which
+//! the core executes and answers the requests.
 //!
-//! El «núcleo» de la prueba guarda el disco en un mapa y cada petición se
-//! ejecuta por pasos (la lectura y la escritura de un cambio de estado van
-//! separadas, como en `manage.rs::set_enabled`), de modo que dos peticiones
-//! pueden intercalarse. La propiedad genera acciones del usuario y pasos del
-//! núcleo mezclados, también fallos al escribir el índice después de renombrar
-//! o borrar (el archivo ya cambió pero la petición devuelve error) y, en una
-//! instancia Horizon, la exclusión de shaders (activar uno apaga el otro).
+//! The test's "core" keeps the disk in a map and each request runs in steps (the read and
+//! the write of a state change are separate, as in `manage.rs::set_enabled`), so two
+//! requests can interleave. The property generates mixed user actions and core steps, also
+//! failures when writing the index after renaming or deleting (the file already changed but
+//! the request returns an error) and, in a Horizon instance, the shader exclusion (enabling
+//! one turns the other off).
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: the Slint test backend starts once per process.
 
 mod comun;
 use comun::*;
@@ -32,10 +29,10 @@ use shard_ui::{InstContentState, InstanceTab, MainWindow};
 use slint::ComponentHandle;
 
 const ID: &str = "survival-amigos";
-/// Claves de los archivos del disco: dos mods y dos shaders.
+/// Keys of the files on disk: two mods and two shaders.
 const ARCHIVOS: [&str; 4] = ["mod/a.jar", "mod/b.jar", "shader/s1.zip", "shader/s2.zip"];
 
-/// Semilla fija y sin persistencia, para que CI sea determinista.
+/// Fixed seed and no persistence, so CI is deterministic.
 fn config(cases: u32) -> Config {
     Config {
         cases,
@@ -68,13 +65,13 @@ fn item(key: &str, enabled: bool) -> Item {
     }
 }
 
-/// Lo que el núcleo ya empezó a hacer con una petición.
+/// What the core has already started doing with a request.
 #[derive(Clone, Debug)]
 enum Fase {
     Nueva,
-    /// Cambio de estado: ya leyó el estado y decidió si renombra.
+    /// State change: it already read the state and decided whether to rename.
     Leida(bool),
-    /// Ya hecho; falta que la UI reciba la respuesta.
+    /// Already done; the UI has yet to receive the response.
     Hecha(Resultado),
 }
 
@@ -94,12 +91,12 @@ enum Peticion {
 
 #[derive(Default)]
 struct Nucleo {
-    /// Archivo (sin `.disabled`) → activado.
+    /// File (without `.disabled`) → enabled.
     disco: BTreeMap<String, bool>,
-    /// Instancia Horizon: activar un shader deja los demás apagados.
+    /// Horizon instance: enabling a shader leaves the others off.
     horizon: bool,
-    /// Escribir `content.json` falla (disco lleno, permisos…): lo que ya se
-    /// renombró o borró queda hecho.
+    /// Writing `content.json` fails (full disk, permissions...): what was already renamed or
+    /// deleted stays done.
     indice_roto: bool,
     tareas: Vec<(Peticion, Fase)>,
 }
@@ -145,8 +142,8 @@ struct App {
     nucleo: Falso,
 }
 
-/// Detalle abierto en Contenido, con el disco dado y la primera lista pedida.
-/// En Horizon solo puede haber un shader activado (el primero que lo esté).
+/// Detail open on Content, with the given disk and the first list requested. On Horizon
+/// there can be only one enabled shader (the first one that is).
 fn app(horizon: bool, disco: &[bool]) -> App {
     let ui = MainWindow::new().unwrap();
     let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
@@ -188,7 +185,7 @@ impl App {
         self.ui.global::<InstContentState>()
     }
 
-    /// Lo que se ve, por archivo.
+    /// What is seen, per file.
     fn visto(&self) -> BTreeMap<String, bool> {
         self.content
             .items()
@@ -215,13 +212,12 @@ impl App {
         self.estado().invoke_remove(ARCHIVOS[i].into());
     }
 
-    /// Cuántas cosas puede hacer el núcleo ahora (ejecutar un paso o
-    /// contestar).
+    /// How many things the core can do now (run a step or answer).
     fn pendientes(&self) -> usize {
         self.nucleo.0.borrow().tareas.len()
     }
 
-    /// Da un paso con la `i`-ésima petición pendiente (módulo las que hay).
+    /// Takes a step with the `i`-th pending request (modulo how many there are).
     fn avanza(&self, i: usize) {
         let n = self.pendientes();
         if n == 0 {
@@ -237,7 +233,7 @@ impl App {
                 ))
             }
             (Peticion::Cambia { key, enabled }, Fase::Nueva) => {
-                // Lee el estado; si ya es el pedido, no hace nada.
+                // Reads the state; if it is already the requested one, it does nothing.
                 match self.nucleo.0.borrow().disco.get(key) {
                     Some(actual) => Fase::Leida(actual != enabled),
                     None => Fase::Hecha(Resultado::Cambio(Err(()))),
@@ -249,7 +245,7 @@ impl App {
                 let r = if !renombra {
                     Ok(())
                 } else if shader_horizon {
-                    // Se elige el shader (o ninguno): no toca el índice.
+                    // The shader (or none) is chosen: it does not touch the index.
                     if n.disco.contains_key(key) {
                         n.disco
                             .iter_mut()
@@ -261,11 +257,11 @@ impl App {
                         Err(())
                     }
                 } else if n.disco.get(key) == Some(&!enabled) {
-                    // Renombra y después escribe el índice.
+                    // Renames and then writes the index.
                     n.disco.insert(key.clone(), *enabled);
                     if n.indice_roto { Err(()) } else { Ok(()) }
                 } else {
-                    // El archivo ya no está como se leyó.
+                    // The file is no longer as it was read.
                     Err(())
                 };
                 Fase::Hecha(Resultado::Cambio(r))
@@ -304,8 +300,8 @@ impl App {
         }
     }
 
-    /// Deja que el núcleo termine todo, en el orden que marquen `ordenes`
-    /// (después, en el de llegada).
+    /// Lets the core finish everything, in the order marked by `ordenes` (afterwards, in arrival
+    /// order).
     fn termina(&self, ordenes: &[usize]) -> Result<(), TestCaseError> {
         let mut ordenes = ordenes.iter().copied();
         for _ in 0..500 {
@@ -322,13 +318,13 @@ impl App {
 
 #[derive(Clone, Debug)]
 enum Paso {
-    /// Sale de la pestaña y vuelve (pide la lista otra vez).
+    /// Leaves the tab and comes back (requests the list again).
     Abrir,
     Alterna(usize, bool),
     Quita(usize),
-    /// El núcleo da un paso con una petición.
+    /// The core takes a step with a request.
     Avanza(usize),
-    /// Escribir el índice empieza o deja de fallar.
+    /// Writing the index starts or stops failing.
     IndiceRoto(bool),
 }
 
@@ -372,31 +368,31 @@ fn comprueba(
     Ok(())
 }
 
-/// El caso de la ficha: se abre la pestaña y se desactiva un archivo antes de
-/// que llegue la lista; el núcleo lee, renombra y la respuesta de la lista (leída
-/// antes del renombrado) llega la última.
+/// The case from the detail: the tab is opened and a file is disabled before the list
+/// arrives; the core reads, renames and the list response (read before the rename) arrives
+/// last.
 fn lista_vieja_tras_el_cambio() {
     let a = app(false, &[true; 4]);
     a.alterna(0, false);
     // tareas: [lista, cambia]
-    a.avanza(0); // lista leída (a.jar activado)
+    a.avanza(0); // list read (a.jar enabled)
     a.avanza(1); // cambia lee
     a.avanza(1); // cambia renombra
-    a.avanza(1); // entrega el cambio
+    a.avanza(1); // delivers the change
     a.avanza(0); // entrega la lista vieja
     a.termina(&[]).unwrap();
     assert_eq!(a.visto(), a.disco());
     assert_eq!(a.visto().get("mod/a.jar"), Some(&false));
 }
 
-/// Doble clic rápido: apagar y volver a encender el mismo archivo.
+/// Fast double click: turn off and back on the same file.
 fn doble_clic_en_el_mismo_archivo() {
     let a = app(false, &[true; 4]);
     a.avanza(0);
     a.avanza(0); // lista entregada
     a.alterna(0, false);
     a.alterna(0, true);
-    // Los dos cambios leen antes de que cualquiera renombre.
+    // Both changes read before either one renames.
     for _ in 0..4 {
         a.avanza(0);
         a.avanza(1);
@@ -406,9 +402,8 @@ fn doble_clic_en_el_mismo_archivo() {
     assert_eq!(a.visto().get("mod/a.jar"), Some(&true));
 }
 
-/// El núcleo renombra el archivo y después falla al escribir el índice: la
-/// petición devuelve error con el archivo ya cambiado. La pestaña no puede
-/// quedarse con lo contrario del disco.
+/// The core renames the file and then fails to write the index: the request returns an
+/// error with the file already changed. The tab cannot end up with the opposite of the disk.
 fn indice_roto_tras_renombrar() {
     let a = app(false, &[true; 4]);
     a.termina(&[]).unwrap(); // lista inicial
@@ -423,7 +418,7 @@ fn indice_roto_tras_renombrar() {
     assert_eq!(a.visto(), a.disco());
 }
 
-/// Igual al quitar: el archivo se borra y el índice falla.
+/// The same when removing: the file is deleted and the index fails.
 fn indice_roto_tras_quitar() {
     let a = app(false, &[true; 4]);
     a.termina(&[]).unwrap();
@@ -434,12 +429,12 @@ fn indice_roto_tras_quitar() {
     assert_eq!(a.visto(), a.disco());
 }
 
-/// Horizon: activar un shader apaga el que estaba elegido. Dos activaciones
-/// de shaders distintos en vuelo a la vez, en cualquier orden de ejecución y de
-/// respuesta, dejan en la pestaña el mismo y único shader que en el disco.
+/// Horizon: enabling a shader turns off the one that was chosen. Two activations of
+/// different shaders in flight at once, in any order of execution and response, leave the
+/// tab with the same single shader as on disk.
 fn shaders_horizon_concurrentes() {
-    // Las 6 formas de intercalar las dos peticiones (cada una: leer,
-    // aplicar y contestar) y las dos listas del principio y del final.
+    // The 6 ways to interleave the two requests (each one: read, apply and answer) and the
+    // two lists at the start and at the end.
     let ordenes: [&[usize]; 6] = [
         &[0, 0, 0, 0, 0, 0],
         &[1, 1, 1, 0, 0, 0],
@@ -449,8 +444,8 @@ fn shaders_horizon_concurrentes() {
         &[1, 1, 0, 0, 1, 0],
     ];
     for orden in ordenes {
-        // El shader 1 está elegido; el usuario elige el 2 y luego el 1 otra vez
-        // y otra vez el 2, sin esperar al núcleo.
+        // Shader 1 is chosen; the user chooses 2, then 1 again and 2 again, without waiting for
+        // the core.
         let a = app(true, &[false, false, true, false]);
         a.alterna(3, true);
         a.alterna(2, true);
@@ -464,8 +459,8 @@ fn shaders_horizon_concurrentes() {
             .collect();
         assert_eq!(activos.len(), 1, "orden {orden:?}: {activos:?}");
     }
-    // Dos shaders distintos pedidos a la vez (el 1 y el 2 en una instancia sin
-    // ninguno elegido) y la lista del final llega la última.
+    // Two different shaders requested at once (1 and 2 in an instance with none chosen) and
+    // the list at the end arrives last.
     for orden in [
         [0usize, 1, 0, 1, 0, 1],
         [1, 0, 1, 0, 1, 0],

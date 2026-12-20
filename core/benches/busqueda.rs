@@ -1,7 +1,6 @@
-//! Búsqueda de contenido en Modrinth contra un servidor local (wiremock):
-//! sin red. `fallo` = consulta nueva (HTTP local + parseo + escritura de la
-//! caché); `acierto` = misma consulta dentro del TTL (lectura de la caché y
-//! parseo, sin HTTP).
+//! Content search on Modrinth against a local server (wiremock): no network.
+//! `fallo` (miss) = a new query (local HTTP + parsing + cache write); `acierto` (hit) = the
+//! same query within the TTL (cache read and parsing, no HTTP).
 
 mod comun;
 
@@ -14,8 +13,8 @@ use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-/// Respuesta de `GET /search` con la forma de la real: 20 resultados con
-/// su lista de versiones de Minecraft, categorías y galería.
+/// Response of `GET /search` shaped like the real one: 20 results, each with its list of
+/// Minecraft versions, categories and gallery.
 fn respuesta(hits: usize) -> Value {
     let versiones: Vec<String> = (0..60)
         .map(|v| format!("1.{}.{}", 16 + v / 4, v % 4))
@@ -67,7 +66,7 @@ fn consulta(texto: String) -> ContentQuery {
 fn busqueda(c: &mut Criterion) {
     let rt = comun::runtime();
     let dir = tempfile::tempdir().unwrap();
-    // En línea (hacia el servidor local): fuera de línea no pediría nada.
+    // Online (towards the local server): offline it would not request anything.
     let core = rt.block_on(comun::core_en(dir.path(), false));
     let http = core.http().clone();
     let server = rt.block_on(async {
@@ -89,15 +88,14 @@ fn busqueda(c: &mut Criterion) {
 
     let mut group = c.benchmark_group("busqueda");
     let n = AtomicU64::new(0);
-    // Se mide lo que espera quien busca: hasta tener la página. La caché se
-    // guarda en segundo plano, así que entre muestras (sin cronometrar) se
-    // espera a que el disco la alcance: no se acumulan escrituras de una
-    // muestra a la siguiente.
+    // It measures what the person searching waits for: until the page is there. The cache is
+    // saved in the background, so between samples (not timed) we wait for the disk to catch
+    // up: writes do not pile up from one sample to the next.
     group.bench_function("fallo", |b| {
         b.iter_custom(|iters| {
             let mut total = Duration::ZERO;
             for _ in 0..iters {
-                // Texto distinto cada vez: nunca está en la caché.
+                // Different text each time: it is never in the cache.
                 let q = consulta(format!("sodium {}", n.fetch_add(1, Ordering::Relaxed)));
                 let inicio = Instant::now();
                 let page = rt.block_on(content.search(&q)).unwrap();
@@ -109,7 +107,7 @@ fn busqueda(c: &mut Criterion) {
         });
     });
     let fija = consulta("sodium".into());
-    rt.block_on(content.search(&fija)).unwrap(); // deja la caché caliente
+    rt.block_on(content.search(&fija)).unwrap(); // leaves the cache warm
     rt.block_on(http.esperar_escrituras());
     group.bench_function("acierto", |b| {
         b.iter(|| {
@@ -120,7 +118,7 @@ fn busqueda(c: &mut Criterion) {
     });
     group.finish();
 
-    // Los «fallos» llegaron de verdad al servidor local y los «aciertos» no.
+    // The "misses" really reached the local server and the "hits" did not.
     let pedidas = rt.block_on(server.received_requests()).unwrap().len() as u64;
     assert_eq!(
         pedidas,

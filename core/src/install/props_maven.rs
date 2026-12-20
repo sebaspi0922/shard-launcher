@@ -1,6 +1,6 @@
-//! Las librerías Maven que el JSON da sin SHA-1 (las de Quilt) no llegan a
-//! `libraries/` sin que el `.sha1` del Maven las haya comprobado, salvo que el
-//! Maven no lo publique (404).
+//! The Maven libraries that the JSON gives without a SHA-1 (Quilt's) do not reach
+//! `libraries/` without the Maven's `.sha1` having verified them, unless the Maven does not
+//! publish it (404).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -28,13 +28,13 @@ fn write(path: &Path, data: &[u8]) {
     std::fs::write(path, data).unwrap();
 }
 
-/// Qué contesta el Maven en `<librería>.sha1`.
+/// What the Maven answers at `<librería>.sha1`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Sha1Resp {
     Bueno,
-    /// Un SHA-1 bien formado que no es el de la librería.
+    /// A well-formed SHA-1 that is not the library's.
     Otro,
-    /// Texto que no es un SHA-1 (página de error con 200, vacío).
+    /// Text that is not a SHA-1 (error page with 200, empty).
     Basura(&'static str),
     Estado(u16),
 }
@@ -48,12 +48,12 @@ fn sha1_resp() -> impl Strategy<Value = Sha1Resp> {
     ]
 }
 
-/// Lo que ya hay en `libraries/` antes de instalar.
+/// What is already in `libraries/` before installing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Previo {
     Ninguno,
     Bueno,
-    /// Mismo tamaño, otro contenido.
+    /// Same size, other content.
     Corrupto,
 }
 
@@ -69,8 +69,8 @@ fn verify() -> impl Strategy<Value = Verify> {
     prop_oneof![Just(Verify::Size), Just(Verify::Full)]
 }
 
-/// Instala un perfil con una librería Maven sin SHA-1 contra un Maven de
-/// mentira. Devuelve el resultado y dónde habría quedado la librería.
+/// Installs a profile with a Maven library without SHA-1 against a fake Maven. Returns the
+/// result and where the library would have ended up.
 fn intenta(
     resp: Sha1Resp,
     jar_ok: bool,
@@ -81,7 +81,7 @@ fn intenta(
     (res, dest, dir)
 }
 
-/// Como `intenta`, y además los eventos que emitió la instalación.
+/// Like `intenta`, and also the events that the install emitted.
 fn intenta_con_eventos(
     resp: Sha1Resp,
     jar_ok: bool,
@@ -133,8 +133,8 @@ fn intenta_con_eventos(
         .await
         .unwrap();
         let paths = core.paths();
-        // `base` no hereda de nada y se resuelve como vanilla: con el manifiesto
-        // en caché no sale a Mojang y el test no depende de la red.
+        // `base` inherits from nothing and is resolved as vanilla: with the manifest in cache it
+        // does not go out to Mojang and the test does not depend on the network.
         core.http()
             .seed_cache(
                 crate::meta::MANIFEST_URL,
@@ -142,8 +142,8 @@ fn intenta_con_eventos(
             )
             .await;
 
-        // Base completa en disco (cliente e índice de assets con hash): lo único
-        // que puede pedir la red es la librería.
+        // Complete base on disk (client and assets index with hash): the only thing the network
+        // can be asked for is the library.
         write(&paths.versions_dir().join("base/base.jar"), CLIENTE);
         let index = serde_json::to_vec(&json!({ "objects": {} })).unwrap();
         write(&paths.assets_dir().join("indexes/idx.json"), &index);
@@ -153,7 +153,7 @@ fn intenta_con_eventos(
             "downloads": { "client": { "url": url, "sha1": sha1_hex(CLIENTE), "size": CLIENTE.len() } },
             "assetIndex": { "id": "idx", "url": url, "sha1": sha1_hex(&index), "size": index.len() },
         });
-        // Como el perfil de Quilt: solo `name` y `url`.
+        // Like the Quilt profile: only `name` and `url`.
         let perfil = json!({
             "id": "q",
             "inheritsFrom": "base",
@@ -183,8 +183,8 @@ fn intenta_con_eventos(
     (res, dest, dir, eventos)
 }
 
-/// El caso del PR: con el `.sha1` bueno, una librería sin hash en el JSON se
-/// baja y se comprueba; con uno que no es el suyo no llega a `libraries/`.
+/// The PR's case: with the good `.sha1`, a library without a hash in the JSON is downloaded
+/// and verified; with one that is not its own it does not reach `libraries/`.
 #[test]
 fn libreria_sin_sha1_en_el_json_se_comprueba_con_el_del_maven() {
     let (res, dest, _dir) = intenta(Sha1Resp::Bueno, true, Previo::Ninguno, Verify::Size);
@@ -196,7 +196,7 @@ fn libreria_sin_sha1_en_el_json_se_comprueba_con_el_del_maven() {
     assert!(!dest.exists());
 }
 
-/// Si el Maven no publica el `.sha1` (404) se baja igualmente.
+/// If the Maven does not publish the `.sha1` (404) it is downloaded anyway.
 #[test]
 fn libreria_sin_sha1_publicado_se_instala() {
     let (res, dest, _dir) = intenta(Sha1Resp::Estado(404), false, Previo::Ninguno, Verify::Size);
@@ -204,8 +204,8 @@ fn libreria_sin_sha1_publicado_se_instala() {
     assert_eq!(std::fs::read(&dest).unwrap(), b"PK otro contenido");
 }
 
-/// Sin `.sha1` publicado la librería se baja, y la tarea lo dice con un
-/// `Event::Notice` (no solo en el log); con el `.sha1` bueno no hay aviso.
+/// Without a published `.sha1` the library is downloaded, and the task says so with a
+/// `Event::Notice` (not only in the log); with the good `.sha1` there is no notice.
 #[test]
 fn libreria_sin_sha1_publicado_avisa_con_un_evento() {
     let (res, _dest, _dir, eventos) =
@@ -228,7 +228,7 @@ fn libreria_sin_sha1_publicado_avisa_con_un_evento() {
     assert_eq!(stage, "libraries");
     assert_eq!(kind, NoticeKind::UnverifiedDownload);
     assert!(target.ends_with(LIB_PATH), "{target}");
-    // Es de la misma tarea que el progreso de la instalación.
+    // It belongs to the same task as the install progress.
     assert!(
         eventos
             .iter()
@@ -245,7 +245,7 @@ fn libreria_sin_sha1_publicado_avisa_con_un_evento() {
     );
 }
 
-/// El evento viaja a la CLI y al MCP como JSON con `type: "notice"`.
+/// The event travels to the CLI and the MCP as JSON with `type: "notice"`.
 #[test]
 fn el_aviso_se_serializa_como_notice() {
     let e = Event::Notice {
@@ -261,7 +261,7 @@ fn el_aviso_se_serializa_como_notice() {
     );
 }
 
-/// Reparar sustituye la librería corrupta cuando el Maven publica su hash.
+/// Repairing replaces the corrupt library when the Maven publishes its hash.
 #[test]
 fn reparar_cambia_la_libreria_corrupta() {
     let (res, dest, _dir) = intenta(Sha1Resp::Bueno, true, Previo::Corrupto, Verify::Full);
@@ -272,10 +272,10 @@ fn reparar_cambia_la_libreria_corrupta() {
 proptest! {
     #![proptest_config(config(24))]
 
-    /// Sea cual sea el `.sha1` del Maven, lo que hubiera en `libraries/` y el
-    /// modo: si se instala, lo que se baja coincide con el hash publicado (o el
-    /// Maven no publica ninguno, 404); con un hash que no es el suyo, o sin una
-    /// respuesta clara, da error y no deja nada nuevo.
+    /// Whatever the Maven's `.sha1`, what was in `libraries/` and the mode: if it installs, what
+    /// is downloaded matches the published hash (or the Maven publishes none, 404); with a hash
+    /// that is not its own, or without a clear response, it gives an error and leaves nothing
+    /// new.
     #[test]
     fn libreria_sin_sha1_valido_no_se_instala(
         resp in sha1_resp(),
@@ -284,7 +284,7 @@ proptest! {
         verify in verify(),
     ) {
         let (res, dest, _dir) = intenta(resp, jar_ok, previo, verify);
-        // El arranque rápido deja como están los archivos que ya existen.
+        // The quick start leaves the files that already exist as they are.
         let se_queda = verify == Verify::Size && previo != Previo::Ninguno;
         let sin_hash_publicado = resp == Sha1Resp::Estado(404);
         match res {

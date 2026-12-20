@@ -1,12 +1,12 @@
-//! Copias de seguridad de instancias.
+//! Instance backups.
 //!
-//! Disco: `backups/<instancia>/backup-<epoch>.zip` + `backups.json`.
-//! Contenido de un backup nuevo: `instance.json`, `content.json` (si existe) y
-//! `game/**`, sin `game/logs/`, `game/crash-reports/` ni `*.tmp`. De los enlaces
-//! simbólicos se siguen los que van a carpetas fuera del juego (p. ej. `saves`
-//! enlazado a otro disco), que entran como carpetas normales, y los de archivos
-//! dentro del juego; los de archivos fuera se omiten. Los zip heredados de Roxy
-//! llevan el directorio entero de la instancia en la raíz (sin `game/`).
+//! Disk: `backups/<instancia>/backup-<epoch>.zip` + `backups.json`.
+//! Content of a new backup: `instance.json`, `content.json` (if it exists) and `game/**`,
+//! without `game/logs/`, `game/crash-reports/` or `*.tmp`. Of the symbolic links, those
+//! that go to folders outside the game are followed (e.g. `saves` linked to another disk),
+//! and they enter as normal folders, and so are those to files inside the game; those to
+//! files outside are omitted. Zips inherited from Roxy carry the whole instance directory
+//! at the root (without `game/`).
 
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -30,27 +30,27 @@ use crate::paths::{is_plain_relative, single_segment};
 use crate::{Error, Result};
 
 pub const BACKUP_SCHEMA: u32 = 1;
-/// Copias automáticas que se conservan si la instancia no fija `max_count`.
+/// Automatic copies that are kept if the instance does not set `max_count`.
 pub const DEFAULT_MAX_AUTOMATIC: u32 = 5;
-/// Horas entre copias automáticas si la instancia no fija `interval_hours`.
+/// Hours between automatic copies if the instance does not set `interval_hours`.
 pub const DEFAULT_INTERVAL_HOURS: u32 = 24;
 
-/// Serializa las lecturas-modificaciones de todos los `backups.json`.
+/// Serializes the read-modify cycles of all the `backups.json` files.
 static INDEX_LOCK: Mutex<()> = Mutex::const_new(());
 
-/// Directorios y archivos que no entran en un backup (relativos a `game/`).
+/// Directories and files that do not go into a backup (relative to `game/`).
 const EXCLUDED_TOP_LEVEL: [&str; 2] = ["logs", "crash-reports"];
 
 // ---------------------------------------------------------------------------
-// Tipos públicos
+// Public types
 // ---------------------------------------------------------------------------
 
 /// Entrada de `backups/<id>/backups.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BackupEntry {
-    /// `backup-<epoch de inicio>`; el zip es `<id>.zip`.
+    /// `backup-<start epoch>`; the zip is `<id>.zip`.
     pub id: String,
-    /// Segundos Unix en que terminó la copia.
+    /// Unix seconds at which the copy finished.
     pub created_at: i64,
     pub size_bytes: u64,
     #[serde(default)]
@@ -78,9 +78,9 @@ pub struct BackupRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RestoreMode {
-    /// Sustituye todo `game/`.
+    /// Replaces all of `game/`.
     Full,
-    /// Sustituye solo `saves/`.
+    /// Replaces only `saves/`.
     WorldsOnly,
 }
 
@@ -89,7 +89,7 @@ pub enum RestoreMode {
 pub enum BackupLayout {
     /// `instance.json` + `content.json` + `game/**`.
     Current,
-    /// Directorio de instancia de Roxy en la raíz del zip.
+    /// Roxy instance directory at the root of the zip.
     LegacyRoxy,
 }
 
@@ -98,12 +98,12 @@ pub struct RestoreReport {
     pub backup_id: String,
     pub mode: RestoreMode,
     pub layout: BackupLayout,
-    /// Archivos extraídos.
+    /// Extracted files.
     pub files: u64,
-    /// Se aplicó el `content.json` del backup.
+    /// The backup's `content.json` was applied.
     pub content_restored: bool,
-    /// El backup traía `instance.json`: se aplican sus ajustes de Java y, si lo
-    /// trae, la versión de Minecraft y el loader; el resto de ajustes actuales se conserva.
+    /// The backup carried `instance.json`: its Java settings are applied and, if it has them,
+    /// the Minecraft version and the loader; the rest of the current settings are kept.
     pub instance_settings_kept: bool,
     pub notes: Vec<String>,
 }
@@ -113,8 +113,7 @@ pub struct RestoreReport {
 // ---------------------------------------------------------------------------
 
 impl Core {
-    /// Falla con `InstanceRunning` (código de salida 7) si hay una partida
-    /// de esa instancia en marcha.
+    /// Fails with `InstanceRunning` (exit code 7) if a game of that instance is running.
     pub(crate) async fn ensure_instance_stopped(&self, instance_id: &str) -> Result<()> {
         if self.is_instance_running(instance_id).await {
             Err(Error::InstanceRunning(instance_id.to_owned()))
@@ -130,7 +129,7 @@ impl Core {
             .join(single_segment(instance_id)?))
     }
 
-    /// Crea un backup. Falla si la instancia tiene el juego en marcha.
+    /// Creates a backup. Fails if the instance has the game running.
     pub async fn create_backup(
         &self,
         instance_id: &str,
@@ -140,11 +139,11 @@ impl Core {
             .await
     }
 
-    /// La copia del estado actual que va antes de restaurar `backup_id`: la
-    /// misma que hace [`Core::restore_backup`], para quien restaura con
-    /// [`Core::restore_backup_without_safety_copy`] (UI, MCP). Es automática y
-    /// sin fijar (entra en la retención), pero la poda nunca toca `backup_id`,
-    /// que es justo el que se va a restaurar.
+    /// The copy of the current state that goes before restoring `backup_id`: the same one that
+    /// [`Core::restore_backup`] makes, for whoever restores with
+    /// [`Core::restore_backup_without_safety_copy`] (UI, MCP). It is automatic and unpinned
+    /// (it counts toward retention), but pruning never touches `backup_id`, which is exactly
+    /// the one about to be restored.
     pub async fn create_backup_before_restore(
         &self,
         instance_id: &str,
@@ -163,7 +162,7 @@ impl Core {
         .await
     }
 
-    /// Como [`Core::create_backup`]; la retención no poda `protegido`.
+    /// Like [`Core::create_backup`]; retention does not prune `protegido`.
     async fn create_backup_protegiendo(
         &self,
         instance_id: &str,
@@ -216,7 +215,7 @@ impl Core {
         {
             let _guard = INDEX_LOCK.lock().await;
             let mut entries = self.load_entries(&instance.id).await?;
-            // El zip ya está en disco, así que el listado lo trae como huérfano.
+            // The zip is already on disk, so the listing picks it up as an orphan.
             entries.retain(|e| e.id != entry.id);
             entries.push(entry.clone());
             if request.automatic {
@@ -225,8 +224,8 @@ impl Core {
                     .max_count
                     .unwrap_or(DEFAULT_MAX_AUTOMATIC)
                     .max(1);
-                // `now` se toma aquí, dentro del bloqueo: `entry.created_at` se fijó antes
-                // de esperarlo y otra copia pudo entrar mientras tanto.
+                // `now` is taken here, inside the lock: `entry.created_at` was set before waiting
+                // for it and another copy may have come in meanwhile.
                 let now = now_secs().max(entry.created_at);
                 let keep: Vec<&str> = std::iter::once(entry.id.as_str())
                     .chain(protegido)
@@ -243,8 +242,8 @@ impl Core {
         Ok(entry)
     }
 
-    /// Backups de la instancia, del más reciente al más antiguo. Incluye como
-    /// manuales y sin fijar los zip que están en disco pero no en `backups.json`.
+    /// Backups of the instance, from newest to oldest. It includes, as manual and unpinned, the
+    /// zips that are on disk but not in `backups.json`.
     pub async fn list_backups(&self, instance_id: &str) -> Result<Vec<BackupEntry>> {
         self.load_entries(instance_id).await
     }
@@ -277,7 +276,7 @@ impl Core {
             .await
     }
 
-    /// Cambia la etiqueta; `None` o vacía la quita.
+    /// Changes the label; `None` or empty removes it.
     pub async fn set_backup_label(
         &self,
         instance_id: &str,
@@ -289,7 +288,7 @@ impl Core {
             .await
     }
 
-    /// Guarda los ajustes de backups automáticos de la instancia.
+    /// Saves the instance's automatic backup settings.
     pub async fn update_backup_settings(
         &self,
         instance_id: &str,
@@ -311,15 +310,14 @@ impl Core {
         Ok(instance.backups)
     }
 
-    /// Restaura un backup (formato nuevo o heredado de Roxy). Falla si el juego
-    /// de la instancia está en marcha.
+    /// Restores a backup (new format or inherited from Roxy). Fails if the instance's game is
+    /// running.
     ///
-    /// Antes guarda el estado actual en otro backup («antes de restaurar <id>»,
-    /// automático y sin fijar: entra en la retención, pero no poda el que se
-    /// restaura), para que restaurar siempre se pueda deshacer; su id va en las
-    /// notas del informe. Cuesta una copia más de `game/`: quien ya
-    /// guardó la suya, o el usuario que renuncia a ella, usa
-    /// [`Core::restore_backup_without_safety_copy`].
+    /// Before that it saves the current state in another backup («antes de restaurar <id>»,
+    /// automatic and unpinned: it counts toward retention, but does not prune the one being
+    /// restored), so that restoring can always be undone; its id goes in the report's notes. It
+    /// costs one more copy of `game/`: whoever already saved their own, or the user who waives
+    /// it, uses [`Core::restore_backup_without_safety_copy`].
     pub async fn restore_backup(
         &self,
         instance_id: &str,
@@ -329,7 +327,7 @@ impl Core {
         let instance = self.get_instance(instance_id).await?;
         self.ensure_instance_stopped(&instance.id).await?;
         let zip = self.existing_backup_zip(&instance.id, backup_id).await?;
-        // Antes de la copia de seguridad: si la versión guardada ya no vale, no se empieza.
+        // Before the backup copy: if the saved version is no longer valid, it does not start.
         self.backup_game(&zip, mode, &instance.game).await?;
         let safety = self
             .create_backup_before_restore(
@@ -348,9 +346,9 @@ impl Core {
         Ok(report)
     }
 
-    /// Como [`Core::restore_backup`], pero sin guardar antes el estado actual:
-    /// lo que haya ahora en `game/` (o en `saves/`) se pierde. Solo para quien
-    /// ya lo guardó por su cuenta o porque el usuario lo pidió.
+    /// Like [`Core::restore_backup`], but without saving the current state first: whatever is in
+    /// `game/` (or in `saves/`) now is lost. Only for whoever already saved it on their own or
+    /// because the user asked for it.
     pub async fn restore_backup_without_safety_copy(
         &self,
         instance_id: &str,
@@ -373,8 +371,8 @@ impl Core {
         let task_id = job.task_id;
         let report = match blocking(move || job.run(), &zip).await {
             Ok((mut report, Some(java))) => {
-                // La versión y el loader vuelven con los archivos: los mods de la copia no
-                // valen sobre otro Minecraft. `backup_game` ya los comprobó antes de extraer.
+                // The version and the loader come back with the files: the copy's mods are no good
+                // on another Minecraft. `backup_game` already checked them before extracting.
                 if let Some(g) = &game {
                     report.notes.push(format!(
                         "restoring the Minecraft version and loader from the backup: {} {:?}",
@@ -401,12 +399,12 @@ impl Core {
         report
     }
 
-    /// La versión de Minecraft y el loader que guarda el `instance.json` de un backup
-    /// completo, ya comprobados contra el loader (I14). `None` si no restaura ajustes
-    /// (solo mundos, formato de Roxy), la copia no trae ese dato o es la misma que ya
-    /// tiene la instancia `actual` (no cambia nada, así que no se valida, como en
-    /// `update_instance`). Si la combinación guardada cambia y ya no vale, falla antes
-    /// de tocar nada.
+    /// The Minecraft version and loader that the `instance.json` of a full backup holds, already
+    /// checked against the loader (I14). `None` if it does not restore settings (worlds only,
+    /// Roxy format), the copy does not carry that data or it is the same one the `actual`
+    /// instance already has (nothing changes, so it is not validated, as in `update_instance`).
+    /// If the saved combination changes and is no longer valid, it fails before touching
+    /// anything.
     async fn backup_game(
         &self,
         zip: &Path,
@@ -433,7 +431,7 @@ impl Core {
         }
     }
 
-    /// El zip de un backup, o `no_backup` si no está en disco.
+    /// The zip of a backup, or `no_backup` if it is not on disk.
     async fn existing_backup_zip(&self, instance_id: &str, backup_id: &str) -> Result<PathBuf> {
         let zip = backup_zip(&self.backups_dir_of(instance_id)?, backup_id)?;
         if tokio::fs::try_exists(&zip).await.unwrap_or(false) {
@@ -443,9 +441,9 @@ impl Core {
         }
     }
 
-    /// Una pasada del planificador: crea un backup automático en cada instancia
-    /// con `backups.auto` cuyo último automático sea más viejo que su intervalo.
-    /// Las instancias con el juego en marcha se saltan.
+    /// One pass of the scheduler: creates an automatic backup in each instance with
+    /// `backups.auto` whose last automatic one is older than its interval.
+    /// Instances with the game running are skipped.
     pub async fn run_backup_scheduler_once(&self) -> Vec<(String, Result<BackupEntry>)> {
         let mut out = Vec::new();
         let instances = match self.list_instances().await {
@@ -472,13 +470,13 @@ impl Core {
                     continue;
                 }
             };
-            // `now` se toma después de listar: así el filtro `created_at <= now` no
-            // descarta como «futura» una copia que ya estaba en la lista.
+            // `now` is taken after listing: this way the `created_at <= now` filter does not
+            // discard as "future" a copy that was already in the list.
             let now = now_secs();
             let newest = list
                 .iter()
-                // Una fecha futura (reloj adelantado, índice importado) no cuenta:
-                // bloquearía las copias hasta que el reloj la alcance.
+                // A future date (clock set ahead, imported index) does not count: it would block
+                // copies until the clock reaches it.
                 .filter(|b| b.automatic && !es_futura(b.created_at, now))
                 .map(|b| b.created_at)
                 .max();
@@ -500,8 +498,8 @@ impl Core {
         out
     }
 
-    /// Lanza el planificador en segundo plano: una pasada ya y otra cada `every`.
-    /// Para detenerlo, `abort()` sobre el manejador.
+    /// Launches the scheduler in the background: one pass now and another every `every`.
+    /// To stop it, `abort()` on the handle.
     pub fn spawn_backup_scheduler(&self, every: Duration) -> tokio::task::JoinHandle<()> {
         let core = self.clone();
         tokio::spawn(async move {
@@ -521,16 +519,16 @@ impl Core {
         })
     }
 
-    // -- índice -----------------------------------------------------------
+    // -- index -----------------------------------------------------------
 
-    /// `backups.json` combinado con lo que hay en disco, del más nuevo al más viejo.
+    /// `backups.json` combined with what is on disk, from newest to oldest.
     async fn load_entries(&self, instance_id: &str) -> Result<Vec<BackupEntry>> {
         let dir = self.backups_dir_of(instance_id)?;
         let index_path = dir.join("backups.json");
         let known = match read_json::<BackupIndex>(&index_path).await {
             Ok(index) => index.map(|i| i.entries).unwrap_or_default(),
             Err(Error::Json { .. }) => {
-                // Índice corrupto: se aparta y se reconstruye desde los zip.
+                // Corrupt index: it is set aside and rebuilt from the zips.
                 let aside = dir.join(format!("backups.json.corrupto-{}", now_secs()));
                 tracing::warn!(path = %index_path.display(), "unreadable backups.json; set aside");
                 let _ = tokio::fs::rename(&index_path, &aside).await;
@@ -628,8 +626,8 @@ fn clean_label(label: Option<String>) -> Option<String> {
     label.map(|l| l.trim().to_owned()).filter(|l| !l.is_empty())
 }
 
-/// Epoch de inicio libre en `dir`: nunca repite uno ya dado en este proceso (aunque
-/// se haya borrado el backup) ni el de un zip existente.
+/// Free start epoch in `dir`: it never repeats one already given in this process (even if
+/// the backup was deleted) or that of an existing zip.
 fn unique_epoch(dir: &Path) -> i64 {
     static LAST: AtomicI64 = AtomicI64::new(0);
     let mut n = now_secs().max(LAST.load(Ordering::Relaxed) + 1);
@@ -642,22 +640,22 @@ fn unique_epoch(dir: &Path) -> i64 {
     n
 }
 
-/// Margen, en segundos, antes de tratar una fecha como «futura». Cubre una carrera
-/// entre dos procesos (CLI y UI), dos copias que cruzan un segundo o un salto del
-/// reloj (NTP) de unos segundos: esas copias son reales y recientes.
+/// Margin, in seconds, before treating a date as "future". It covers a race between two
+/// processes (CLI and UI), two copies that cross a second or a clock jump (NTP) of a few
+/// seconds: those copies are real and recent.
 const TOLERANCIA_FUTURO_SECS: i64 = 300;
 
-/// Una fecha posterior a `now` más la tolerancia (reloj adelantado, `createdAt` de
-/// Roxy) no es fiable.
+/// A date later than `now` plus the tolerance (clock set ahead, Roxy's `createdAt`) is not
+/// reliable.
 fn es_futura(created_at: i64, now: i64) -> bool {
     created_at > now.saturating_add(TOLERANCIA_FUTURO_SECS)
 }
 
-/// Deja como mucho `max` automáticos sin fijar (los más nuevos). Manuales y
-/// fijados no se tocan jamás, ni tampoco los de `keep` (la copia recién hecha y,
-/// si la hay, el backup que se va a restaurar). Una
-/// fecha futura (ver `es_futura`) cuenta como la más vieja: así no hace pasar por
-/// vieja a la recién hecha ni ocupa para siempre uno de los `max` sitios.
+/// Leaves at most `max` unpinned automatic ones (the newest). Manual and pinned ones are
+/// never touched, nor are those in `keep` (the copy just made and, if there is one, the
+/// backup about to be restored). A future date (see `es_futura`) counts as the oldest: this
+/// way it does not make the one just made look old or take up one of the `max` slots
+/// forever.
 async fn apply_retention(
     dir: &Path,
     entries: &mut Vec<BackupEntry>,
@@ -669,7 +667,7 @@ async fn apply_retention(
         .iter()
         .filter(|e| e.automatic && !e.pinned && !keep.contains(&e.id.as_str()))
         .collect();
-    // Los de `keep` que cuentan como automáticos sin fijar ocupan sitios de los `max`.
+    // Those in `keep` that count as unpinned automatic ones take slots out of the `max`.
     let keep_cuenta = entries
         .iter()
         .filter(|e| keep.contains(&e.id.as_str()) && e.automatic && !e.pinned)
@@ -719,7 +717,7 @@ fn zip_error(path: &Path, e: zip::result::ZipError) -> Error {
     }
 }
 
-/// Emite `Progress` cada 32 archivos y al terminar.
+/// Emits `Progress` every 32 files and at the end.
 struct Ticker {
     events: EventBus,
     task_id: u64,
@@ -745,7 +743,7 @@ impl Ticker {
 }
 
 // ---------------------------------------------------------------------------
-// Crear el zip
+// Creating the zip
 // ---------------------------------------------------------------------------
 
 struct ZipJob {
@@ -764,7 +762,7 @@ enum ItemKind {
 
 struct Item {
     abs: PathBuf,
-    /// Nombre dentro del zip (con `/`).
+    /// Name inside the zip (with `/`).
     name: String,
     kind: ItemKind,
 }
@@ -823,7 +821,7 @@ impl ZipJob {
                 ItemKind::File { size, mode } => {
                     let mut src = match fs::File::open(&item.abs) {
                         Ok(f) => f,
-                        // Desapareció entre el listado y la copia.
+                        // It disappeared between the listing and the copy.
                         Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                         Err(e) => return Err(Error::io(&item.abs, e)),
                     };
@@ -859,8 +857,8 @@ fn mode_of(_meta: &fs::Metadata) -> u32 {
     0o644
 }
 
-/// Lista ordenada de lo que entra en el backup bajo `game/`. Devuelve lo que
-/// deja fuera y está de verdad bajo `game/` (no tras un enlace), con su ruta.
+/// Sorted list of what goes into the backup under `game/`. It returns what it leaves out
+/// that is really under `game/` (not behind a link), with its path.
 fn collect_game_items(game_dir: &Path, items: &mut Vec<Item>) -> Result<Vec<PathBuf>> {
     let root = match fs::canonicalize(game_dir) {
         Ok(r) => r,
@@ -877,11 +875,11 @@ fn collect_game_items(game_dir: &Path, items: &mut Vec<Item>) -> Result<Vec<Path
     Ok(walk.omitted)
 }
 
-/// Si el backup deja fuera esta entrada de `game/` (con lo que tenga dentro).
-/// Es el único criterio: lo usan el backup y la restauración completa, que
-/// devuelve a su sitio lo omitido en vez de borrarlo. `visited` (carpetas
-/// canónicas ya recorridas) gana las carpetas de fuera enlazadas que entran,
-/// para no entrar en bucles por enlaces que apuntan a un antecesor.
+/// Whether the backup leaves out this entry of `game/` (with whatever is inside it).
+/// It is the only criterion: the backup and the full restore both use it, and the restore
+/// puts back in place what was omitted instead of deleting it. `visited` (canonical folders
+/// already walked) gains the linked outside folders that get in, to avoid loops through
+/// links that point to an ancestor.
 fn omitted_by_backup(
     name: &OsStr,
     top_level: bool,
@@ -898,7 +896,7 @@ fn omitted_by_backup(
         return true;
     }
     if !meta.file_type().is_symlink() {
-        // Tuberías, sockets y dispositivos no entran.
+        // Pipes, sockets and devices are not included.
         return !meta.is_dir() && !meta.is_file();
     }
     // Enlace roto.
@@ -906,7 +904,7 @@ fn omitted_by_backup(
         return true;
     };
     if tmeta.is_dir() {
-        // Dentro del juego su contenido ya entra por su ruta real.
+        // Inside the game its content already enters through its real path.
         if target.starts_with(root) {
             return true;
         }
@@ -934,8 +932,8 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    /// `via_link`: se llegó a `dir` por un enlace a una carpeta de fuera; lo
-    /// omitido ahí dentro no es de `game/` y no se apunta.
+    /// `via_link`: `dir` was reached through a link to a folder outside; what is omitted in
+    /// there does not belong to `game/` and is not recorded.
     fn dir(&mut self, dir: &Path, prefix: &str, via_link: bool) -> Result<()> {
         let mut children = fs::read_dir(dir)
             .map_err(|e| Error::io(dir, e))?
@@ -974,7 +972,7 @@ impl Walk<'_> {
             let zip_name = format!("game/{rel}");
             let is_link = meta.file_type().is_symlink();
             let meta = if is_link {
-                // Lo que hay al otro lado; si desapareció, nada.
+                // What is on the other side; if it disappeared, nothing.
                 match fs::metadata(&path) {
                     Ok(m) => m,
                     Err(_) => continue,
@@ -1020,12 +1018,12 @@ struct RestoreJob {
 
 struct Extracted {
     files: u64,
-    /// Había alguna entrada bajo el prefijo (aunque fuera solo el directorio).
+    /// There was some entry under the prefix (even if it was only the directory).
     matched: bool,
 }
 
 impl RestoreJob {
-    /// Devuelve también los ajustes de Java del `instance.json` del backup, si los trae.
+    /// It also returns the Java settings from the backup's `instance.json`, if it carries them.
     fn run(self) -> Result<(RestoreReport, Option<JavaSettings>)> {
         let open = || -> Result<zip::ZipArchive<fs::File>> {
             let file = fs::File::open(&self.archive).map_err(|e| Error::io(&self.archive, e))?;
@@ -1074,7 +1072,7 @@ impl RestoreJob {
         };
         let legacy_filter = layout == BackupLayout::LegacyRoxy && self.mode == RestoreMode::Full;
 
-        // Dónde se extrae y qué se sustituye.
+        // Where it is extracted and what is replaced.
         let (target, parent) = match self.mode {
             RestoreMode::Full => (self.game_dir.clone(), self.instance_dir.clone()),
             RestoreMode::WorldsOnly => (self.game_dir.join("saves"), self.game_dir.clone()),
@@ -1089,7 +1087,7 @@ impl RestoreJob {
         remove_any(&staging)?;
         fs::create_dir_all(&staging).map_err(|e| Error::io(&staging, e))?;
 
-        // Lo extraído, más `content.json` e `instance.json` del backup.
+        // What was extracted, plus the backup's `content.json` and `instance.json`.
         type Extras = (Extracted, Option<Vec<u8>>, Option<Vec<u8>>);
         let extracted = (|| -> Result<Extras> {
             let mut zip = open()?;
@@ -1101,7 +1099,7 @@ impl RestoreJob {
                 |rel| !legacy_filter || !legacy_excluded(rel),
                 &mut ticker,
             )?;
-            // `content.json` e `instance.json` solo en formato nuevo y restauración completa.
+            // `content.json` and `instance.json` only in new format and full restore.
             let full = layout == BackupLayout::Current && self.mode == RestoreMode::Full;
             let mut read = |name: &str| -> Result<Vec<u8>> {
                 let mut entry = zip.by_name(name).map_err(|e| zip_error(&self.archive, e))?;
@@ -1137,9 +1135,9 @@ impl RestoreJob {
             ));
         }
 
-        // Lo que el backup nunca guarda (logs, `*.tmp`, enlaces omitidos…) se
-        // mira antes del intercambio, con el mismo criterio que el backup. Si
-        // no se puede ver, no se restaura: tampoco se podría hacer un backup.
+        // What the backup never stores (logs, `*.tmp`, omitted links…) is looked at before the
+        // swap, with the same criterion as the backup. If it cannot be seen, it is not restored:
+        // a backup could not be made either.
         let omitted = match self.mode {
             RestoreMode::Full => {
                 collect_game_items(&self.game_dir, &mut Vec::new()).inspect_err(|_| {
@@ -1149,7 +1147,8 @@ impl RestoreJob {
             RestoreMode::WorldsOnly => Vec::new(),
         };
 
-        // Intercambio: lo actual se aparta, lo restaurado entra y solo después se borra lo viejo.
+        // Swap: the current one is set aside, the restored one goes in and only then is the old one
+        // deleted.
         let old = swap_in(&target, &staging, epoch).inspect_err(|_| {
             let _ = fs::remove_dir_all(&staging);
         })?;
@@ -1163,8 +1162,8 @@ impl RestoreJob {
             content_restored = true;
         }
         if let Some(old) = &old {
-            // Lo que el backup nunca guarda se conserva. Si algo no vuelve a su
-            // sitio, la copia previa se queda para no perderlo.
+            // What the backup never stores is kept. If something does not go back in its place, the
+            // previous copy stays so as not to lose it.
             let failed = bring_back_omitted(old, &target, &self.game_dir, &omitted);
             if !failed.is_empty() {
                 notes.extend(failed);
@@ -1178,8 +1177,8 @@ impl RestoreJob {
         }
 
         let instance_settings_kept = layout == BackupLayout::Current && has_instance_json;
-        // Los arreglos del doctor cambian `java` (memoria, argumentos JVM): el
-        // backup tiene que poder deshacerlos.
+        // The doctor's fixes change `java` (memory, JVM arguments): the backup must be able to undo
+        // them.
         let java = match instance_json.map(|b| backup_java(&b)) {
             Some(Ok(java)) => Some(java),
             Some(Err(e)) => {
@@ -1225,9 +1224,9 @@ impl RestoreJob {
     }
 }
 
-/// Devuelve de `old` (el `game/` apartado) a `target` lo que el backup dejó
-/// fuera: `omitted` son rutas bajo `game_dir`, vistas antes del intercambio.
-/// Devuelve los fallos: lo que no vuelve se queda en `old`.
+/// Returns from `old` (the `game/` set aside) to `target` what the backup left out:
+/// `omitted` are paths under `game_dir`, seen before the swap.
+/// It returns the failures: what does not go back stays in `old`.
 fn bring_back_omitted(
     old: &Path,
     target: &Path,
@@ -1243,9 +1242,9 @@ fn bring_back_omitted(
     failed
 }
 
-/// Mueve `src` a `dst` (creando las carpetas que falten). Si el backup ya
-/// trae algo en `dst` gana lo restaurado: dos carpetas se juntan, con lo que
-/// falte dentro, y cualquier otro choque cuenta como fallo.
+/// Moves `src` to `dst` (creating the missing folders). If the backup already brings
+/// something at `dst`, the restored one wins: two folders are merged, with whatever is
+/// missing inside, and any other clash counts as a failure.
 fn bring_back(src: &Path, dst: &Path, failed: &mut Vec<String>) {
     let Ok(src_meta) = fs::symlink_metadata(src) else {
         return;
@@ -1279,8 +1278,8 @@ fn bring_back(src: &Path, dst: &Path, failed: &mut Vec<String>) {
     }
 }
 
-/// El `game` del `instance.json` de un backup en formato nuevo; `None` si no hay
-/// `instance.json`, no trae `game` o no se puede leer (se queda lo actual).
+/// The `game` of the `instance.json` of a new-format backup; `None` if there is no
+/// `instance.json`, it has no `game` or it cannot be read (the current one stays).
 fn read_backup_game(archive: &Path) -> Result<Option<GameVersion>> {
     #[derive(Deserialize)]
     struct OnlyGame {
@@ -1314,7 +1313,7 @@ fn read_backup_game(archive: &Path) -> Result<Option<GameVersion>> {
         .and_then(|o| o.game))
 }
 
-/// El bloque `java` de un `instance.json`.
+/// The `java` block of an `instance.json`.
 fn backup_java(bytes: &[u8]) -> serde_json::Result<JavaSettings> {
     #[derive(Deserialize)]
     struct OnlyJava {
@@ -1324,7 +1323,7 @@ fn backup_java(bytes: &[u8]) -> serde_json::Result<JavaSettings> {
     serde_json::from_slice::<OnlyJava>(bytes).map(|o| o.java)
 }
 
-/// Lo que un zip heredado de Roxy lleva y no es del juego.
+/// What a zip inherited from Roxy carries that is not part of the game.
 fn legacy_excluded(rel: &str) -> bool {
     if rel == "instance.json"
         || rel == ".modrinth_sources.json"
@@ -1345,8 +1344,8 @@ fn path_to_slash(p: &Path) -> String {
         .join("/")
 }
 
-/// Extrae en `dest` las entradas bajo `strip` (sin ese prefijo) que cumplan `select`.
-/// Una ruta insegura aborta toda la extracción.
+/// Extracts into `dest` the entries under `strip` (without that prefix) that satisfy
+/// `select`. An unsafe path aborts the whole extraction.
 fn extract_filtered(
     zip: &mut zip::ZipArchive<fs::File>,
     archive: &Path,
@@ -1409,7 +1408,7 @@ fn extract_filtered(
     Ok(out)
 }
 
-/// Gancho de `core/fuzz`: `extract_filtered` sobre un zip en disco, sin filtro.
+/// Hook for `core/fuzz`: `extract_filtered` on a zip on disk, with no filter.
 #[cfg(fuzzing)]
 pub(crate) fn extraer_para_fuzz(archive: &Path, dest: &Path, strip: &str) {
     let Ok(file) = fs::File::open(archive) else {
@@ -1437,8 +1436,9 @@ fn remove_any(path: &Path) -> Result<()> {
     }
 }
 
-/// Aparta `current` a `<current>.old-<epoch>` y pone `new` en su sitio.
-/// Devuelve dónde quedó lo anterior (si existía). Si falla, deja todo como estaba.
+/// Sets `current` aside as `<current>.old-<epoch>` and puts `new` in its place.
+/// Returns where the previous one ended up (if it existed). If it fails, it leaves
+/// everything as it was.
 fn swap_in(current: &Path, new: &Path, epoch: i64) -> Result<Option<PathBuf>> {
     let name = current
         .file_name()
@@ -1467,7 +1467,7 @@ fn swap_in(current: &Path, new: &Path, epoch: i64) -> Result<Option<PathBuf>> {
     Ok(old)
 }
 
-/// Deshace [`swap_in`] cuando algo posterior falla.
+/// Undoes [`swap_in`] when something afterwards fails.
 fn rollback_swap(current: &Path, old: Option<&Path>) {
     let _ = remove_any(current);
     if let Some(old) = old {
@@ -1509,7 +1509,7 @@ mod tests {
         fs::write(path, contents).unwrap();
     }
 
-    /// Contenido de un árbol como mapa ruta → texto (`None` = directorio).
+    /// Content of a tree as a path → text map (`None` = directory).
     fn snapshot(dir: &Path) -> BTreeMap<String, Option<String>> {
         fn go(base: &Path, dir: &Path, out: &mut BTreeMap<String, Option<String>>) {
             for e in fs::read_dir(dir).unwrap() {
@@ -1584,7 +1584,7 @@ mod tests {
             std::os::unix::fs::symlink(&outside, game.join("enlace-fuera")).unwrap();
             std::os::unix::fs::symlink(game.join("options.txt"), game.join("enlace-dentro"))
                 .unwrap();
-            // Carpeta de mundos en otro sitio, con un enlace de vuelta a sí misma.
+            // Worlds folder elsewhere, with a link back to itself.
             let mundos = tmp.path().join("mundos-fuera");
             put(&mundos.join("Otro/level.dat"), "nbt");
             std::os::unix::fs::symlink(&mundos, mundos.join("bucle")).unwrap();
@@ -1637,7 +1637,7 @@ mod tests {
                     .any(|n| n.contains("/bucle") || n.contains("game/raiz"))
             );
         }
-        // Sin restos .part.
+        // No .part leftovers.
         let leftovers: Vec<_> = fs::read_dir(zip_path.parent().unwrap())
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -1655,7 +1655,7 @@ mod tests {
             }
         }
         assert!(progress && finished);
-        // Se lista.
+        // It is listed.
         let list = core.list_backups(&id).await.unwrap();
         assert_eq!(list, vec![entry]);
     }
@@ -1680,7 +1680,7 @@ mod tests {
             .await
             .unwrap();
 
-        // Se modifica todo.
+        // Everything is modified.
         put(&game.join("options.txt"), "v2");
         fs::remove_file(game.join("mods/a.jar")).unwrap();
         put(&game.join("mods/b.jar"), "jar-b");
@@ -1695,7 +1695,7 @@ mod tests {
         inst.name = "Renombrada".into();
         core.save_instance(&inst).await.unwrap();
 
-        // Solo mundos.
+        // Worlds only.
         let report = core
             .restore_backup(&id, &backup.id, RestoreMode::WorldsOnly)
             .await
@@ -1722,7 +1722,7 @@ mod tests {
             .unwrap();
         assert!(report.content_restored && report.instance_settings_kept);
         let mut after = snapshot(&game);
-        // Los logs actuales se conservan; fuera de eso, el árbol es idéntico al original.
+        // The current logs are kept; apart from that, the tree is identical to the original.
         assert_eq!(
             after.remove("logs/latest.log"),
             Some(Some("mi log".to_owned()))
@@ -1734,7 +1734,7 @@ mod tests {
             fs::read_to_string(inst_dir.join("content.json")).unwrap(),
             "{\"v\":1}"
         );
-        // Los ajustes actuales no se tocan.
+        // The current settings are not touched.
         assert_eq!(core.get_instance(&id).await.unwrap().name, "Renombrada");
         let stray: Vec<_> = fs::read_dir(&inst_dir)
             .unwrap()
@@ -1774,7 +1774,7 @@ mod tests {
         let inst = core.get_instance(&id).await.unwrap();
         assert_eq!(inst.java.jvm_args, Some(vec!["-XX:+UseG1GC".to_owned()]));
         assert_eq!(inst.java.memory_mb, Some(3072));
-        // El resto de ajustes sigue siendo el actual.
+        // The rest of the settings stay as the current ones.
         assert_eq!(inst.name, "Renombrada");
     }
 
@@ -1882,7 +1882,7 @@ mod tests {
         let inst = core.get_instance(&id).await.unwrap();
         assert_eq!(inst.game, nueva);
         assert_eq!(inst.java.memory_mb, Some(3072));
-        // La versión no volvió: el informe no puede decir que sí.
+        // The version did not come back: the report cannot say it did.
         assert!(
             !rep.notes
                 .iter()
@@ -1936,7 +1936,7 @@ mod tests {
             fs::read_to_string(gamedir.join("options.txt")).unwrap(),
             "actual"
         );
-        // Ni siquiera la copia de seguridad: no se llegó a empezar.
+        // Not even the backup copy: it never started.
         assert_eq!(core.list_backups(&id).await.unwrap().len(), 1);
     }
 
@@ -1945,7 +1945,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let core = core(tmp.path()).await;
         let id = instance(&core, "Pruebas").await;
-        // La instancia ya estaba en una combinación que hoy no vale (guardada sin validar).
+        // The instance was already in a combination that is not valid today (saved without
+        // validating).
         let mut inst = core.get_instance(&id).await.unwrap();
         inst.game = GameVersion {
             mc: "1.21.4".into(),
@@ -1969,7 +1970,7 @@ mod tests {
                     .await
             };
             let r = r.unwrap();
-            // No cambia la versión, así que no hay nota de versión.
+            // The version does not change, so there is no version note.
             assert!(
                 !r.notes
                     .iter()
@@ -2008,7 +2009,7 @@ mod tests {
                 ("mods/m.jar", "jar"),
             ],
         );
-        // Sin entrada en backups.json: aparece como manual.
+        // No entry in backups.json: it shows up as manual.
         let list = core.list_backups(&id).await.unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].created_at, 1_700_000_000);
@@ -2034,7 +2035,7 @@ mod tests {
             assert!(!game.join(bad).exists(), "{bad} no debería estar en game/");
         }
 
-        // Solo mundos desde formato heredado.
+        // Worlds only from the inherited format.
         put(&game.join("saves/Mundo/level.dat"), "cambiado");
         core.restore_backup(&id, "backup-1700000000", RestoreMode::WorldsOnly)
             .await
@@ -2088,7 +2089,7 @@ mod tests {
             .await
             .unwrap();
         fake_game(&core, "7", &id);
-        // `instance_running` es el código de salida 7 de la CLI.
+        // `instance_running` is exit code 7 of the CLI.
         let e = core
             .create_backup(&id, BackupRequest::default())
             .await
@@ -2101,7 +2102,7 @@ mod tests {
         assert_eq!(e.kind(), "instance_running", "{e}");
         let e = core.delete_instance(&id).await.unwrap_err();
         assert_eq!(e.kind(), "instance_running", "{e}");
-        // Otra instancia no se ve afectada.
+        // Another instance is not affected.
         let other = core
             .create_instance(NewInstance {
                 name: "Otra".into(),
@@ -2158,7 +2159,7 @@ mod tests {
         let mut autos = Vec::new();
         for n in 0..4 {
             let e = core.create_backup(&id, auto()).await.unwrap();
-            // Se espacian en el tiempo para que el orden sea determinista.
+            // They are spaced out in time so that the order is deterministic.
             let _guard = INDEX_LOCK.lock().await;
             let mut entries = core.load_entries(&id).await.unwrap();
             entries
@@ -2183,7 +2184,7 @@ mod tests {
         assert!(!dir.join(format!("{}.zip", autos[0])).exists());
         assert!(dir.join(format!("{}.zip", manual.id)).exists());
         assert_eq!(ids.len(), 4);
-        // Fijar uno automático lo salva de la próxima poda.
+        // Pinning an automatic one saves it from the next prune.
         core.set_backup_pinned(&id, &autos[2], true).await.unwrap();
         core.create_backup(&id, auto()).await.unwrap();
         core.create_backup(&id, auto()).await.unwrap();
@@ -2290,7 +2291,7 @@ mod tests {
             .await
             .unwrap();
         }
-        // Primera pasada: ambas sin copia previa.
+        // First pass: both without a previous copy.
         let first = core.run_backup_scheduler_once().await;
         assert_eq!(first.len(), 2);
         assert!(
@@ -2298,10 +2299,10 @@ mod tests {
                 .iter()
                 .all(|(_, r)| r.as_ref().is_ok_and(|e| e.automatic))
         );
-        // Inmediatamente después, nada que hacer.
+        // Immediately afterwards, nothing to do.
         assert!(core.run_backup_scheduler_once().await.is_empty());
 
-        // Se envejece el de `a` 5 h (aún dentro del intervalo) y el de `b` 7 h.
+        // The one of `a` is aged by 5 h (still within the interval) and that of `b` by 7 h.
         {
             let _g = INDEX_LOCK.lock().await;
             for (id, hours) in [(&a, 5), (&b, 7)] {
@@ -2314,7 +2315,7 @@ mod tests {
         assert_eq!(second.len(), 1);
         assert_eq!(second[0].0, b);
 
-        // Con el juego de `a` en marcha se salta aunque le toque.
+        // With the game of `a` running it is skipped even if it is due.
         {
             let _g = INDEX_LOCK.lock().await;
             let mut entries = core.load_entries(&a).await.unwrap();
@@ -2361,13 +2362,13 @@ mod tests {
         assert!(!legacy_excluded("saves/instance.json"));
     }
 
-    // --- Helpers de restauración y retención ---
+    // --- Restore and retention helpers ---
 
     fn leer(path: &Path) -> String {
         fs::read_to_string(path).unwrap()
     }
 
-    /// Carpeta `name` dentro de `base` con un `marca.txt` que dice `contenido`.
+    /// Folder `name` inside `base` with a `marca.txt` that says `contenido`.
     fn carpeta(base: &Path, name: &str, contenido: &str) -> PathBuf {
         let dir = base.join(name);
         fs::create_dir_all(&dir).unwrap();
@@ -2375,7 +2376,7 @@ mod tests {
         dir
     }
 
-    /// Nombres de `dir` que empiezan por `prefijo`, ordenados.
+    /// Names in `dir` that start with `prefijo`, sorted.
     fn nombres(dir: &Path, prefijo: &str) -> Vec<String> {
         let mut v: Vec<String> = fs::read_dir(dir)
             .unwrap()
@@ -2420,7 +2421,7 @@ mod tests {
         assert_eq!(old, tmp.path().join("game.old-7-3"));
         assert_eq!(leer(&old.join("marca.txt")), "viejo");
         assert_eq!(leer(&current.join("marca.txt")), "nuevo");
-        // Lo que ya estaba apartado sigue intacto.
+        // What was already set aside stays intact.
         assert_eq!(leer(&tmp.path().join("game.old-7/marca.txt")), "previo");
         assert_eq!(leer(&tmp.path().join("game.old-7-2")), "archivo previo");
     }
@@ -2429,7 +2430,7 @@ mod tests {
     fn swap_in_si_falla_lo_nuevo_devuelve_lo_actual() {
         let tmp = tempfile::tempdir().unwrap();
         let current = carpeta(tmp.path(), "game", "viejo");
-        // `new` no existe: el segundo rename falla después de apartar `current`.
+        // `new` does not exist: the second rename fails after setting `current` aside.
         let new = tmp.path().join("staging");
         assert!(swap_in(&current, &new, 7).is_err());
         assert_eq!(leer(&current.join("marca.txt")), "viejo");
@@ -2466,7 +2467,7 @@ mod tests {
         assert_eq!(old, None);
         rollback_swap(&current, None);
         assert!(fs::symlink_metadata(&current).is_err());
-        // También con un archivo suelto en lugar de carpeta.
+        // Also with a loose file instead of a folder.
         fs::write(&current, "x").unwrap();
         rollback_swap(&current, None);
         assert!(fs::symlink_metadata(&current).is_err());
@@ -2479,10 +2480,10 @@ mod tests {
         fs::write(tmp.path().join(format!("backup-{}.zip", a + 1)), "").unwrap();
         fs::write(tmp.path().join(format!("backup-{}.zip.part", a + 2)), "").unwrap();
         let b = unique_epoch(tmp.path());
-        // Nunca repite (aunque `a` no llegó a usarse) ni pisa lo que hay en disco.
+        // It never repeats (even if `a` was never used) or overwrites what is on disk.
         assert!(b >= a + 3, "a={a} b={b}");
         assert!(!tmp.path().join(format!("backup-{b}.zip")).exists());
-        // Una carpeta que no existe no deja el bucle colgado.
+        // A folder that does not exist does not leave the loop hanging.
         assert!(unique_epoch(&tmp.path().join("no-existe")) > b);
     }
 
@@ -2525,7 +2526,7 @@ mod tests {
             entrada("backup-2", 20, true, false),
             entrada("backup-3", 30, true, false),
         ];
-        // Solo queda en disco el más nuevo: los otros dos dan NotFound al borrarlos.
+        // Only the newest one is left on disk: the other two give NotFound when deleted.
         fs::write(tmp.path().join("backup-3.zip"), "").unwrap();
         apply_retention(tmp.path(), &mut entries, 1, &[], i64::MAX).await;
         assert_eq!(ids(&entries), ["backup-3"]);
@@ -2554,7 +2555,7 @@ mod tests {
             nombres(tmp.path(), "backup-"),
             ["backup-1.zip", "backup-2.zip"]
         );
-        // Con sitio de sobra no se toca nada.
+        // With plenty of room nothing is touched.
         let mut entries = base.clone();
         apply_retention(tmp.path(), &mut entries, 5, &[], i64::MAX).await;
         assert_eq!(entries, base);
@@ -2579,8 +2580,8 @@ mod props {
         }
     }
 
-    /// Escribe un backup con esas entradas (`true`: carpeta) y lo extrae en
-    /// `<tmp>/dest`. Devuelve el resultado, la carpeta temporal y el zip.
+    /// Writes a backup with those entries (`true`: folder) and extracts it into `<tmp>/dest`.
+    /// Returns the result, the temporary folder and the zip.
     fn extract(
         entries: &[(&str, bool)],
         strip: &str,
@@ -2613,8 +2614,8 @@ mod props {
         (r, tmp, archive)
     }
 
-    /// En Windows, zip 9.0 da `C:prueba` como nombre «seguro» de
-    /// `a/C:/prueba`, y `dest.join` lo dejaba en la unidad C:.
+    /// On Windows, zip 9.0 gives `C:prueba` as the "safe" name for `a/C:/prueba`, and
+    /// `dest.join` left it on the C: drive.
     #[cfg(windows)]
     #[test]
     fn restaurar_no_sigue_una_unidad_de_windows() {
@@ -2630,8 +2631,8 @@ mod props {
     proptest! {
         #![proptest_config(config(64))]
 
-        /// Zip-slip: restaurar un backup con cualquier nombre de entrada no
-        /// escribe nada fuera del destino (o falla entero).
+        /// Zip-slip: restoring a backup with any entry name does not write anything outside the
+        /// destination (or fails entirely).
         #[test]
         fn restaurar_no_sale_del_destino(
             names in prop::collection::btree_set(

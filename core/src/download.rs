@@ -1,4 +1,4 @@
-//! Descargas en paralelo con verificación de hash, `.part` + rename y reintentos.
+//! Parallel downloads with hash verification, `.part` + rename and retries.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,11 +14,11 @@ use crate::net::{Http, check_status};
 use crate::{Error, Result};
 
 const ATTEMPTS: u32 = 3;
-/// Espera base entre intentos (se multiplica por el número de intento). Corta en
-/// los tests para que los reintentos no los alarguen.
+/// Base wait between attempts (multiplied by the attempt number). Short in the tests so
+/// that retries do not lengthen them.
 const RETRY_DELAY: std::time::Duration =
     std::time::Duration::from_millis(if cfg!(test) { 1 } else { 300 });
-/// Cada cuántos bytes se informa del progreso en las descargas grandes.
+/// How many bytes pass between progress reports in large downloads.
 const PROGRESS_STEP: u64 = 128 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -29,16 +29,16 @@ pub struct DownloadTask {
     pub size: Option<u64>,
 }
 
-/// Cómo se decide que un archivo existente es válido.
+/// How an existing file is judged to be valid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verify {
-    /// Existe y, si se conoce, coincide el tamaño. Rápido: para cada arranque.
+    /// It exists and, if known, the size matches. Fast: for every startup.
     Size,
-    /// Se calcula el SHA-1 de lo que hay en disco. Para reparar.
+    /// The SHA-1 of what is on disk is computed. For repairing.
     Full,
 }
 
-/// Comprueba si `task.dest` ya es válido.
+/// Checks whether `task.dest` is already valid.
 pub async fn is_valid(task: &DownloadTask, verify: Verify) -> bool {
     let Ok(meta) = tokio::fs::metadata(&task.dest).await else {
         return false;
@@ -77,10 +77,10 @@ pub async fn sha1_file(path: &Path) -> Result<String> {
     .await
 }
 
-/// SHA-1 que un Maven publica en `<url>.sha1`. Solo un 404 vale como «no hay
-/// hash» (`None`); cualquier otra cosa (5xx, 403, una página de error con 200,
-/// un texto que no es un SHA-1) es un error: no se puede decir que el archivo
-/// no tenga hash si la respuesta no lo asegura.
+/// SHA-1 that a Maven publishes at `<url>.sha1`. Only a 404 counts as "no hash"
+/// (`None`); anything else (5xx, 403, an error page with 200, a text that is not a
+/// SHA-1) is an error: it cannot be said that the file has no hash if the response does
+/// not assure it.
 pub async fn maven_sha1(http: &Http, url: &str) -> Result<Option<String>> {
     let sha_url = format!("{url}.sha1");
     let resp = http.send(|c| c.get(&sha_url)).await?;
@@ -95,7 +95,7 @@ pub async fn maven_sha1(http: &Http, url: &str) -> Result<Option<String>> {
         .ok_or_else(|| Error::InvalidInput(format!("{sha_url}: the response is not a SHA-1")))
 }
 
-/// Descarga un archivo verificando el hash al vuelo.
+/// Downloads a file verifying the hash on the fly.
 pub async fn download_one(http: &Http, task: &DownloadTask) -> Result<()> {
     retrying(http, &task.url, || {
         stream_to_part::<Sha1>(
@@ -110,8 +110,8 @@ pub async fn download_one(http: &Http, task: &DownloadTask) -> Result<()> {
     .await
 }
 
-/// Repite `attempt` mientras falle con un error de [`is_retryable`], hasta
-/// `ATTEMPTS` veces y esperando más cada vez. Sin red no lo intenta.
+/// Repeats `attempt` while it fails with an error from [`is_retryable`], up to `ATTEMPTS`
+/// times and waiting longer each time. Without network it does not try.
 async fn retrying<F, Fut>(http: &Http, url: &str, mut attempt: F) -> Result<()>
 where
     F: FnMut() -> Fut,
@@ -140,11 +140,11 @@ where
     Err(last_err.expect("at least one attempt"))
 }
 
-/// Baja `url` a un `.part` junto a `dest`, comprueba el hash (`expected`, en
-/// hexadecimal, si se conoce) y después el tamaño, y lo mueve a `dest`. Si se
-/// conoce el tamaño, deja de leer en cuanto el cuerpo lo pasa (o lo anuncia más
-/// grande): un flujo sin fin no llena el disco.
-/// `progress(escritos, total)` se llama cada `PROGRESS_STEP` bytes y al acabar.
+/// Downloads `url` to a `.part` next to `dest`, checks the hash (`expected`, in
+/// hexadecimal, if known) and then the size, and moves it to `dest`. If the size is
+/// known, it stops reading as soon as the body exceeds it (or announces a larger one): an
+/// endless stream does not fill the disk.
+/// `progress(escritos, total)` is called every `PROGRESS_STEP` bytes and at the end.
 async fn stream_to_part<D: Digest>(
     http: &Http,
     url: &str,
@@ -172,9 +172,9 @@ async fn stream_to_part<D: Digest>(
     }
     let total = size.or(resp.content_length()).unwrap_or(0);
 
-    // Sin `.await` entre el guardia y la creación: con `tokio::fs::File::create`
-    // un aborto mientras el pool creaba el archivo borraba antes de que
-    // existiera y el `.part` quedaba huérfano.
+    // No `.await` between the guard and the creation: with `tokio::fs::File::create` an abort
+    // while the pool was creating the file deleted before it existed and the `.part` was left
+    // orphaned.
     let out = std::fs::File::create(&part).map_err(|e| Error::io(&part, e))?;
     let mut out = tokio::fs::File::from_std(out);
     let mut hasher = D::new();
@@ -230,8 +230,8 @@ fn tamano_distinto(url: &str, esperado: u64, recibido: u64) -> Error {
     }
 }
 
-/// Errores que vale la pena repetir: de red (salvo TLS y certificados), 5xx y
-/// hashes que no coinciden.
+/// Errors worth repeating: network ones (except TLS and certificates), 5xx and hashes that
+/// do not match.
 fn is_retryable(e: &Error) -> bool {
     match e {
         Error::Network(e) => !crate::net::is_permanent(e),
@@ -241,9 +241,9 @@ fn is_retryable(e: &Error) -> bool {
     }
 }
 
-/// Borra el `.part` al soltarse. Así no queda basura ni si la descarga falla ni
-/// si se aborta a medias (`download_all` aborta las demás tras el primer error);
-/// tras el `rename` ya no existe y no hace nada.
+/// Deletes the `.part` when dropped. That way no garbage is left whether the download
+/// fails or is aborted halfway (`download_all` aborts the others after the first error);
+/// after the `rename` it no longer exists and does nothing.
 struct PartGuard(PathBuf);
 
 impl Drop for PartGuard {
@@ -253,13 +253,14 @@ impl Drop for PartGuard {
 }
 
 fn part_path(dest: &Path) -> PathBuf {
-    // Único por descarga: dos descargas del mismo destino a la vez no se pisan.
+    // Unique per download: two downloads to the same destination at once do not overwrite
+    // each other.
     let mut name = dest.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".{:08x}.part", fastrand::u32(..)));
     dest.with_file_name(name)
 }
 
-/// Archivo con SHA-256 conocido (Java de Adoptium, actualizaciones).
+/// File with a known SHA-256 (Adoptium Java, updates).
 #[derive(Debug, Clone, Copy)]
 pub struct Sha256File<'a> {
     pub url: &'a str,
@@ -268,9 +269,8 @@ pub struct Sha256File<'a> {
     pub size: Option<u64>,
 }
 
-/// Descarga un archivo grande con progreso en bytes y comprobación de
-/// SHA-256 (y tamaño, si se conoce) antes de moverlo a `dest`. Reintenta
-/// errores de red, 5xx y hashes que no coinciden.
+/// Downloads a large file with progress in bytes and a SHA-256 check (and size, if known)
+/// before moving it to `dest`. Retries network errors, 5xx and hashes that do not match.
 pub async fn download_sha256(
     http: &Http,
     file: &Sha256File<'_>,
@@ -290,34 +290,34 @@ pub async fn download_sha256(
     .await
 }
 
-/// Si `task.dest` se da por válido solo mirando el disco (un `stat`): existe,
-/// es un archivo y, si se conoce, coincide el tamaño.
+/// Whether `task.dest` is considered valid just by looking at the disk (one `stat`): it
+/// exists, is a file and, if known, the size matches.
 fn valido_por_stat(task: &DownloadTask) -> bool {
     std::fs::metadata(&task.dest)
         .is_ok_and(|meta| meta.is_file() && task.size.is_none_or(|size| meta.len() == size))
 }
 
-/// Cada cuántos archivos mirados avisa un hilo de los que ya estaban bien.
+/// How many files looked at between notices from a thread for those that were already fine.
 const AVISO_CADA: usize = 64;
 
-/// Quita de `tasks` lo que [`valido_por_stat`] da por bueno, conservando el
-/// orden (con `Verify::Full` y algún SHA-1 conocido, nada). Hasta `concurrency` hilos de bloqueo (no una tarea por archivo) van
-/// tomando el siguiente archivo de la lista hasta acabarla, así que el trabajo
-/// se reparte sobre la marcha como con el semáforo de las descargas: con
-/// `stat` caros (disco en frío, antivirus, red), aunque solo sea en una parte
-/// de los archivos, ningún hilo se queda con un montón de ellos.
-/// `al_avanzar(n)` se llama, durante la pasada, con cada `n` > 0 archivos más
-/// que ya estaban bien.
+/// Removes from `tasks` what [`valido_por_stat`] considers good, keeping the order (with
+/// `Verify::Full` and any known SHA-1, nothing). Up to `concurrency` blocking threads (not
+/// one task per file) take the next file from the list until it is finished, so the work is
+/// spread on the fly like with the downloads' semaphore: with expensive `stat` calls (cold
+/// disk, antivirus, network), even if only on part of the files, no thread is left with a
+/// pile of them.
+/// `al_avanzar(n)` is called, during the pass, with each `n` > 0 more files that were
+/// already fine.
 async fn pendientes_por_stat(
     tasks: Vec<DownloadTask>,
     concurrency: usize,
     verify: Verify,
     mut al_avanzar: impl FnMut(u64),
 ) -> Result<Vec<DownloadTask>> {
-    // Con `Verify::Full`, lo que tiene SHA-1 hay que leerlo (lo hace
-    // `is_valid`) y no basta un `stat`. Si hay algo así, todo va como antes por
-    // `is_valid`: la pasada solo retrasaría el inicio de los hashes, que son
-    // lo que cuesta (y daría un `stat` de más a cada uno).
+    // With `Verify::Full`, what has a SHA-1 has to be read (`is_valid` does it) and a `stat`
+    // is not enough. If there is anything like that, everything goes as before through
+    // `is_valid`: the pass would only delay the start of the hashes, which are what costs (and
+    // would give one extra `stat` to each).
     if verify == Verify::Full && tasks.iter().any(|t| t.sha1.is_some()) {
         return Ok(tasks);
     }
@@ -345,7 +345,7 @@ async fn pendientes_por_stat(
                 }
                 mirados += 1;
                 if mirados == AVISO_CADA {
-                    // Si ya nadie espera (se soltó el futuro), no sigue.
+                    // If nobody is waiting anymore (the future was dropped), it does not continue.
                     if avisos.is_closed() {
                         return;
                     }
@@ -360,7 +360,7 @@ async fn pendientes_por_stat(
             }
         });
     }
-    // Se cierra cuando acaban todos los hilos.
+    // It closes when all the threads finish.
     drop(avisos);
     while let Some(n) = recibidos.recv().await {
         al_avanzar(n);
@@ -376,11 +376,11 @@ async fn pendientes_por_stat(
         .collect())
 }
 
-/// Desde cuántas tareas compensa ordenar por clave en vez de comparar rutas.
+/// From how many tasks it pays off to sort by key instead of comparing paths.
 const MIN_PARA_CLAVE: usize = 64;
 
-/// Ordena por `dest` (el orden de [`Path`]) y quita los destinos repetidos,
-/// dejando el primero de cada uno.
+/// Sorts by `dest` (the order of [`Path`]) and removes repeated destinations, keeping the
+/// first of each.
 fn ordenar_por_destino(tasks: &mut Vec<DownloadTask>) {
     if tasks.len() < MIN_PARA_CLAVE || !ordenar_por_clave(tasks) {
         tasks.sort_by(|a, b| a.dest.cmp(&b.dest));
@@ -388,32 +388,29 @@ fn ordenar_por_destino(tasks: &mut Vec<DownloadTask>) {
     tasks.dedup_by(|a, b| a.dest == b.dest);
 }
 
-/// ¿Es `trozo` un nombre de carpeta o archivo normal (ni vacío, ni `.`, ni
-/// `..`, ni con NUL)? Lo que no lo es hace que `Path` ordene distinto que los
-/// bytes.
+/// Is `trozo` a normal folder or file name (not empty, not `.`, not `..`, not with NUL)?
+/// What is not makes `Path` sort differently from the bytes.
 #[cfg(unix)]
 fn nombre_normal(trozo: &[u8]) -> bool {
     !trozo.is_empty() && trozo != b"." && trozo != b".." && !trozo.contains(&0)
 }
 
-/// Como `tasks.sort_by(|a, b| a.dest.cmp(&b.dest))`, pero sin comparar
-/// componentes de `Path` en cada paso: con miles de rutas largas que solo se
-/// distinguen al final (los assets), esa comparación era lo que más costaba de
-/// `download_all`. Ordena por los 8 primeros bytes de lo que las rutas no
-/// comparten y solo desempata con `Path::cmp`.
+/// Like `tasks.sort_by(|a, b| a.dest.cmp(&b.dest))`, but without comparing `Path`
+/// components at each step: with thousands of long paths that differ only at the end (the
+/// assets), that comparison was what cost the most in `download_all`. It sorts by the first
+/// 8 bytes of what the paths do not share and only breaks ties with `Path::cmp`.
 ///
-/// En Unix, si el resto de cada ruta tiene componentes normales (sin `//`, `.`,
-/// `..`, NUL ni `/` al final), `Path` ordena como los bytes con `/` por debajo
-/// de cualquier otro. Si alguna no es así, o no comparten ni un `/`, devuelve
-/// `false` sin tocar nada.
+/// On Unix, if the rest of each path has normal components (without `//`, `.`, `..`, NUL
+/// or a trailing `/`), `Path` sorts like the bytes with `/` below any other. If any is not
+/// like that, or they do not even share a `/`, it returns `false` without touching anything.
 #[cfg(unix)]
 fn ordenar_por_clave(tasks: &mut Vec<DownloadTask>) -> bool {
     use std::os::unix::ffi::OsStrExt;
     fn bytes(t: &DownloadTask) -> &[u8] {
         t.dest.as_os_str().as_bytes()
     }
-    // Lo común a todas, recortado hasta su último `/`: ahí empieza un
-    // componente igual en todas, así que da igual cómo sea y solo cuenta el resto.
+    // What all have in common, trimmed to its last `/`: a component equal in all starts there,
+    // so it does not matter what it is like and only the rest counts.
     let primera = bytes(&tasks[0]);
     let mut comun = primera.len();
     for t in &tasks[1..] {
@@ -451,20 +448,19 @@ fn ordenar_por_clave(tasks: &mut Vec<DownloadTask>) -> bool {
     true
 }
 
-/// Fuera de Unix `Path` entiende más separadores y prefijos: se compara como siempre.
+/// Outside Unix `Path` understands more separators and prefixes: it is compared as usual.
 #[cfg(not(unix))]
 #[allow(clippy::ptr_arg)]
 fn ordenar_por_clave(_: &mut Vec<DownloadTask>) -> bool {
     false
 }
 
-/// Descarga lo que falte de `tasks` con `concurrency` descargas a la vez.
-/// Primero mira el disco con unos pocos hilos (no una tarea por archivo) y
-/// solo crea tareas para lo que falta o hay que hashear.
-/// `progress(hechas, total)` se llama durante esa pasada a medida que se ven
-/// archivos que ya estaban bien, y luego tras cada archivo descargado o
-/// comprobado con hash.
-/// Devuelve el número de archivos descargados.
+/// Downloads what is missing from `tasks` with `concurrency` downloads at once.
+/// First it looks at the disk with a few threads (not one task per file) and only creates
+/// tasks for what is missing or needs hashing.
+/// `progress(hechas, total)` is called during that pass as files that were already fine are
+/// seen, and then after each file downloaded or checked with a hash.
+/// It returns the number of files downloaded.
 pub async fn download_all(
     http: &Http,
     tasks: Vec<DownloadTask>,
@@ -574,7 +570,7 @@ mod tests {
             std::fs::read(dir.path().join("out/sub3/f3")).unwrap(),
             b"data3"
         );
-        // Segunda vez: nada que descargar (expect(1) lo comprueba al soltar el servidor).
+        // Second time: nothing to download (expect(1) checks it when the server is dropped).
         let n = download_all(&http, tasks, 2, Verify::Full, |_, _| {})
             .await
             .unwrap();
@@ -595,7 +591,7 @@ mod tests {
 
     type Vistos = Arc<std::sync::Mutex<Vec<(u64, u64)>>>;
 
-    /// Anota cada aviso de progreso `(hechas, total)`.
+    /// Records each progress notice `(hechas, total)`.
     fn avisos() -> (Vistos, impl Fn(u64, u64) + Send + Sync + 'static) {
         let v = Arc::new(std::sync::Mutex::new(Vec::new()));
         let w = v.clone();
@@ -605,7 +601,8 @@ mod tests {
     #[tokio::test]
     async fn si_ya_esta_todo_no_toca_la_red_y_el_progreso_llega_al_total() {
         let dir = tempfile::tempdir().unwrap();
-        // Sin red: si intentara bajar algo fallaría con «sin conexión».
+        // Without network: if it tried to download something it would fail with "sin conexión"
+        // (offline).
         let http = Http::new(dir.path().join("cache"), true);
         let tasks = tareas_de("http://127.0.0.1:9", dir.path(), 40);
         for t in &tasks {
@@ -649,7 +646,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(pendientes, tasks);
-        // Sin SHA-1 conocido, el tamaño sí basta.
+        // Without a known SHA-1, the size is enough.
         let sin_sha1: Vec<_> = tasks
             .into_iter()
             .map(|t| DownloadTask { sha1: None, ..t })
@@ -677,9 +674,9 @@ mod tests {
         for (i, t) in tasks.iter().enumerate() {
             std::fs::create_dir_all(t.dest.parent().unwrap()).unwrap();
             match i % 3 {
-                // Falta (se baja).
+                // Missing (it is downloaded).
                 0 if i % 2 == 0 => {}
-                // Con otro tamaño (se baja).
+                // With another size (it is downloaded).
                 0 => std::fs::write(&t.dest, b"demasiado largo").unwrap(),
                 _ => std::fs::write(&t.dest, format!("d{i:04}")).unwrap(),
             }
@@ -690,7 +687,7 @@ mod tests {
             .unwrap();
         assert_eq!(n, 4);
         let visto = visto.lock().unwrap();
-        // Primero los 6 que ya estaban (durante la pasada) y luego uno por cada bajado.
+        // First the 6 that were already there (during the pass) and then one for each downloaded.
         assert!(
             visto.ends_with(&[(6, 10), (7, 10), (8, 10), (9, 10), (10, 10)]),
             "{visto:?}"
@@ -712,7 +709,7 @@ mod tests {
         let tasks = tareas_de(&server.uri(), dir.path(), 1);
         std::fs::create_dir_all(tasks[0].dest.parent().unwrap()).unwrap();
         std::fs::write(&tasks[0].dest, b"XXXXX").unwrap();
-        // Por tamaño se da por bueno; con el hash completo, no.
+        // By size it is considered good; with the full hash, not.
         let n = download_all(&http, tasks.clone(), 1, Verify::Size, |_, _| {})
             .await
             .unwrap();
@@ -779,8 +776,8 @@ mod tests {
         assert_eq!(count.load(Ordering::SeqCst), 1, "{err}");
     }
 
-    /// `Http` sin reintentos propios: cada petición que llega al servidor es un
-    /// intento de `download_one`/`download_sha256`.
+    /// `Http` without retries of its own: each request that reaches the server is an attempt
+    /// of `download_one`/`download_sha256`.
     fn http_sin_reintentos(dir: &Path) -> Http {
         Http::new(dir.join("cache"), false).with_retry(crate::net::RetryPolicy {
             max_attempts: 1,
@@ -798,7 +795,7 @@ mod tests {
         }
     }
 
-    /// Nombres de los `.part` que queden en `dir`.
+    /// Names of the `.part` files left in `dir`.
     fn parts(dir: &Path) -> Vec<String> {
         std::fs::read_dir(dir)
             .map(|rd| {
@@ -941,7 +938,7 @@ mod tests {
     async fn is_valid_size_no_lee_el_contenido_y_full_si() {
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join("f");
-        // Mismo tamaño que "bueno" pero otro contenido: un archivo corrupto.
+        // Same size as "good" but other content: a corrupt file.
         std::fs::write(&dest, b"malo!").unwrap();
         let task = DownloadTask {
             url: String::new(),
@@ -952,7 +949,7 @@ mod tests {
         assert!(is_valid(&task, Verify::Size).await);
         assert!(!is_valid(&task, Verify::Full).await);
 
-        // El hash se compara sin distinguir mayúsculas.
+        // The hash is compared case-insensitively.
         std::fs::write(&dest, b"bueno").unwrap();
         let mayus = DownloadTask {
             sha1: Some(sha1_hex(b"bueno").to_uppercase()),
@@ -960,14 +957,14 @@ mod tests {
         };
         assert!(is_valid(&mayus, Verify::Full).await);
 
-        // Sin hash conocido, `Full` se queda en el tamaño.
+        // Without a known hash, `Full` stays at the size.
         let sin_hash = DownloadTask {
             sha1: None,
             ..task.clone()
         };
         assert!(is_valid(&sin_hash, Verify::Full).await);
 
-        // Tamaño distinto: inválido en los dos modos, sin llegar a leer.
+        // Different size: invalid in both modes, without even reading.
         let otro_tamano = DownloadTask {
             size: Some(6),
             ..task.clone()
@@ -1016,7 +1013,7 @@ mod tests {
 
     #[tokio::test]
     async fn download_sha256_informa_progreso_hasta_el_total() {
-        // Más de dos `PROGRESS_STEP` para que haya avisos intermedios.
+        // More than two `PROGRESS_STEP` so that there are intermediate notices.
         let data: Vec<u8> = (0..300 * 1024).map(|i| (i % 251) as u8).collect();
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -1237,10 +1234,9 @@ mod tests {
         assert_eq!(calls, (1..=5).map(|d| (d, 5)).collect::<Vec<_>>());
     }
 
-    /// Servidor HTTP a mano (wiremock no sabe dejar un cuerpo a medias):
-    /// `/lento` manda las cabeceras y unos bytes y se queda colgado; el resto
-    /// responde 404 en cuanto hay un `.part` en `dir`, es decir, cuando la
-    /// descarga lenta ya está escribiendo.
+    /// Hand-made HTTP server (wiremock cannot leave a body half-sent): `/lento` sends the
+    /// headers and a few bytes and hangs; the rest answers 404 as soon as there is a `.part` in
+    /// `dir`, that is, when the slow download is already writing.
     async fn servidor_a_medias(dir: PathBuf) -> String {
         use tokio::io::AsyncReadExt;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

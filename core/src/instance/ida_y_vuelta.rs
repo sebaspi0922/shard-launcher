@@ -1,5 +1,5 @@
-//! I22: una instancia guardada y leída vuelve idéntica. Sin copiar la estructura: se usan los
-//! tipos reales de `instance.rs` y se compara con `PartialEq`.
+//! I22: an instance saved and read comes back identical. Without copying the structure: the
+//! real types of `instance.rs` are used and compared with `PartialEq`.
 
 use std::path::PathBuf;
 
@@ -16,7 +16,7 @@ fn run<F: std::future::Future>(f: F) -> F::Output {
         .block_on(f)
 }
 
-/// Textos de cualquier tipo: vacíos, con espacios, Unicode, controles, NUL y rutas raras.
+/// Texts of any kind: empty, with spaces, Unicode, control characters, NUL and odd paths.
 fn texto() -> impl Strategy<Value = String> {
     prop_oneof![
         weird_string(),
@@ -88,7 +88,7 @@ fn importada() -> impl Strategy<Value = Option<ImportedFrom>> {
     opcion((texto(), texto()).prop_map(|(kind, original_id)| ImportedFrom { kind, original_id }))
 }
 
-/// Instancia con todos los campos al azar, en todo su rango.
+/// Instance with all fields random, across their whole range.
 fn instancia() -> impl Strategy<Value = Instance> {
     (
         (any::<u32>(), texto(), texto(), juego()),
@@ -118,7 +118,7 @@ fn instancia() -> impl Strategy<Value = Instance> {
         )
 }
 
-/// Ids válidos como carpeta, para pasar por `Core::save_instance`.
+/// Ids valid as a folder, to go through `Core::save_instance`.
 fn id_de_carpeta() -> impl Strategy<Value = String> {
     "[a-z0-9][a-z0-9-]{0,20}"
 }
@@ -126,14 +126,14 @@ fn id_de_carpeta() -> impl Strategy<Value = String> {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// `from_slice(to_vec_pretty(i)) == i`, y también con `to_vec` y `to_string`.
+    /// `from_slice(to_vec_pretty(i)) == i`, and also with `to_vec` and `to_string`.
     #[test]
     fn json_ida_y_vuelta(i in instancia()) {
         let bonito = serde_json::to_vec_pretty(&i).unwrap();
         prop_assert_eq!(&serde_json::from_slice::<Instance>(&bonito).unwrap(), &i);
         let compacto = serde_json::to_vec(&i).unwrap();
         prop_assert_eq!(&serde_json::from_slice::<Instance>(&compacto).unwrap(), &i);
-        // Tras volver, escribirla otra vez da los mismos bytes: no hay deriva.
+        // After coming back, writing it again gives the same bytes: there is no drift.
         let otra: Instance = serde_json::from_slice(&bonito).unwrap();
         prop_assert_eq!(serde_json::to_vec_pretty(&otra).unwrap(), bonito);
     }
@@ -142,7 +142,7 @@ proptest! {
 proptest! {
     #![proptest_config(config(24))]
 
-    /// Lo que escribe Shard en `instance.json` (asíncrono y síncrono) se lee igual.
+    /// What Shard writes to `instance.json` (async and sync) is read back the same.
     #[test]
     fn archivo_ida_y_vuelta(i in instancia()) {
         let dir = tempfile::tempdir().unwrap();
@@ -164,7 +164,7 @@ proptest! {
 proptest! {
     #![proptest_config(config(12))]
 
-    /// Por la API del núcleo: `save_instance` y luego `get_instance`/`list_instances`.
+    /// Through the core API: `save_instance` and then `get_instance`/`list_instances`.
     #[test]
     fn guardar_y_leer_con_el_nucleo(mut i in instancia(), id in id_de_carpeta()) {
         run(async {
@@ -186,10 +186,10 @@ proptest! {
     }
 }
 
-/// Un `instance.json` de una versión más nueva, con campos que esta no conoce, se lee. Los de
-/// primer nivel se conservan al reescribirlo (`Instance.extra`); los de dentro de `game`, `java`,
-/// `window`, `backups` e `imported_from` se pierden (#232): queda fijado aquí para que un cambio
-/// de comportamiento sea una decisión y no un accidente.
+/// An `instance.json` from a newer version, with fields this one does not know, is read.
+/// The top-level ones are kept when rewriting it (`Instance.extra`); those inside `game`,
+/// `java`, `window`, `backups` and `imported_from` are lost (#232): it is pinned here so that
+/// a change of behavior is a decision and not an accident.
 #[test]
 fn campos_desconocidos_se_leen_y_los_anidados_se_pierden_al_reescribir() {
     let json = r#"{
@@ -227,12 +227,12 @@ fn campos_desconocidos_se_leen_y_los_anidados_se_pierden_al_reescribir() {
             "`{conservado}` se perdió al reescribir: {texto}"
         );
     }
-    // Lo conocido sí vuelve igual.
+    // What is known does come back the same.
     assert_eq!(serde_json::from_value::<Instance>(reescrito).unwrap(), i);
 }
 
-/// Un `instance.json` mínimo (solo lo obligatorio) se lee con los valores por defecto y esos
-/// valores vuelven iguales.
+/// A minimal `instance.json` (only what is mandatory) is read with the default values and
+/// those values come back the same.
 #[test]
 fn instancia_minima_vuelve_igual() {
     let json = r#"{"schema":1,"id":"a","name":"A",
@@ -247,7 +247,8 @@ fn instancia_minima_vuelve_igual() {
     assert_eq!(otra, i);
 }
 
-/// `Some(vec![])` («ningún argumento») y `None` («los globales») no se confunden al volver.
+/// `Some(vec![])` ("no arguments") and `None` ("the global ones") are not confused when
+/// coming back.
 #[test]
 fn argumentos_vacios_no_se_confunden_con_los_globales() {
     for args in [None, Some(vec![]), Some(vec![String::new()])] {
@@ -262,8 +263,8 @@ fn argumentos_vacios_no_se_confunden_con_los_globales() {
     }
 }
 
-/// Una ruta de Java que no es Unicode (posible en Linux con `--java <ruta>`) no se guarda en
-/// silencio como otra: guardar falla y el archivo de antes queda intacto.
+/// A Java path that is not Unicode (possible on Linux with `--java <ruta>`) is not silently
+/// saved as another: saving fails and the previous file stays intact.
 #[cfg(unix)]
 #[test]
 fn java_con_ruta_no_unicode_falla_sin_tocar_el_archivo() {

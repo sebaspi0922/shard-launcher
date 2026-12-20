@@ -1,9 +1,9 @@
-# Banco de pruebas del doctor (core/tests/doctor_bench.rs): falla si el % de
-# acierto baja respecto a core/tests/doctor_corpus/linea-base.json.
+# Doctor benchmark (core/tests/doctor_bench.rs): fails if the hit rate drops below
+# core/tests/doctor_corpus/linea-base.json.
 name: Doctor bench
 
 on:
-  # Corre sobre main desde main-pesado.yml (cada 3 h) o a mano.
+  # Runs on main from main-pesado.yml (every 3 h) or by hand.
   workflow_call:
   workflow_dispatch:
 

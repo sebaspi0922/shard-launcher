@@ -1,10 +1,9 @@
-//! Una imagen remota (icono de Modrinth, favicon de un servidor) nunca se
-//! decodifica a más de 16 MiB, por pequeño que sea el archivo: un PNG de
-//! 1×65535 o de 8192×8192 lisos pesa unos KB y pedía de 1,6 GB a 256 MiB.
-//! Lo mismo vale para las texturas de skin y las caras (`SkinTexture::decode`,
-//! que baja de la red), el `icon.png` de un mundo (que puede venir en el
-//! mundo descargado) y la miniatura de una captura de pantalla. Los iconos,
-//! skins y capturas normales siguen saliendo.
+//! A remote image (Modrinth icon, a server's favicon) is never decoded to more than 16 MiB,
+//! however small the file: a flat PNG of 1×65535 or 8192×8192 weighs a few KB and asked
+//! for from 1.6 GB to 256 MiB. The same goes for skin textures and faces
+//! (`SkinTexture::decode`, which downloads from the network), the `icon.png` of a world
+//! (which can come in the downloaded world) and the thumbnail of a screenshot. Normal icons,
+//! skins and screenshots still come out.
 
 use std::io::Cursor;
 
@@ -24,7 +23,7 @@ const TOPE: usize = 16 << 20;
 fn config(casos: u32) -> Config {
     Config {
         cases: casos,
-        // Sin reducción: con el fallo presente cada caso cuesta segundos.
+        // Without shrinking: with the bug present each case takes seconds.
         max_shrink_iters: 0,
         rng_seed: RngSeed::Fixed(0x53_4841_5244),
         failure_persistence: None,
@@ -46,8 +45,8 @@ fn png(w: u32, h: u32) -> Vec<u8> {
     out
 }
 
-/// PNG de `w`×`h` de un solo tono de gris a 1 bit por píxel: de 8192×8192
-/// pesa unos KB, y al decodificarlo son 64 MiB en gris y 256 MiB en RGBA.
+/// PNG of `w`×`h` of a single gray tone at 1 bit per pixel: at 8192×8192 it weighs a few
+/// KB, and decoded it is 64 MiB in gray and 256 MiB in RGBA.
 fn png_gris_1_bit(w: u32, h: u32) -> Vec<u8> {
     let mut out = Vec::new();
     let mut enc = png::Encoder::new(&mut out, w, h);
@@ -61,8 +60,8 @@ fn png_gris_1_bit(w: u32, h: u32) -> Vec<u8> {
     out
 }
 
-/// PNG de 16 bits por canal en RGBA de `w`×`h`: su búfer nativo ocupa
-/// `w·h·8` bytes (32 MiB a 2048×2048).
+/// 16-bit-per-channel RGBA PNG of `w`×`h`: its native buffer takes `w·h·8` bytes (32 MiB at
+/// 2048×2048).
 fn png_rgba_16_bits(w: u32, h: u32) -> Vec<u8> {
     let mut out = Vec::new();
     let mut enc = png::Encoder::new(&mut out, w, h);
@@ -76,8 +75,8 @@ fn png_rgba_16_bits(w: u32, h: u32) -> Vec<u8> {
     out
 }
 
-/// PNG entrelazado (Adam7) de `w`×`h` en gris de 8 bits. El codificador de
-/// `png` no los escribe: se arma a mano (deflate sin comprimir).
+/// Interlaced (Adam7) PNG of `w`×`h` in 8-bit gray. The `png` encoder does not write them:
+/// it is assembled by hand (uncompressed deflate).
 fn png_entrelazado(w: u32, h: u32) -> Vec<u8> {
     fn crc32(trozos: &[&[u8]]) -> u32 {
         let mut c = !0u32;
@@ -99,7 +98,7 @@ fn png_entrelazado(w: u32, h: u32) -> Vec<u8> {
         out.extend(datos);
         out.extend(crc32(&[tipo, datos]).to_be_bytes());
     }
-    // Siete pasadas: (x0, y0, salto x, salto y). Cada línea lleva su filtro (0).
+    // Seven passes: (x0, y0, x step, y step). Each line carries its filter (0).
     let mut crudo = Vec::new();
     for (x0, y0, dx, dy) in [
         (0, 0, 8, 8),
@@ -133,7 +132,7 @@ fn png_entrelazado(w: u32, h: u32) -> Vec<u8> {
     let mut ihdr = Vec::new();
     ihdr.extend(w.to_be_bytes());
     ihdr.extend(h.to_be_bytes());
-    ihdr.extend([8, 0, 0, 0, 1]); // 8 bits, gris, deflate, sin filtro, Adam7
+    ihdr.extend([8, 0, 0, 0, 1]); // 8 bits, gray, deflate, no filter, Adam7
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
     trozo(&mut out, b"IHDR", &ihdr);
     trozo(&mut out, b"IDAT", &z);
@@ -155,7 +154,7 @@ fn jpeg(w: u32, h: u32) -> Vec<u8> {
     out
 }
 
-/// WebP liso (sin pérdida) en RGB de `w`×`h`.
+/// Flat (lossless) RGB WebP of `w`×`h`.
 fn webp(w: u32, h: u32) -> Vec<u8> {
     let mut out = Vec::new();
     image::codecs::webp::WebPEncoder::new_lossless(&mut out)
@@ -169,7 +168,7 @@ fn webp(w: u32, h: u32) -> Vec<u8> {
     out
 }
 
-/// Bytes que ocupa lo que devuelve cada decodificador (`None` = lo rechaza).
+/// Bytes taken by what each decoder returns (`None` = it rejects it).
 fn bytes_en_instancia(png: &[u8]) -> Option<usize> {
     decodificar_en_instancia(png, ICON_PX).map(|b| b.width() as usize * b.height() as usize * 4)
 }
@@ -210,7 +209,7 @@ fn una_imagen_enorme_pero_lisa_no_se_decodifica() {
     assert!(b <= TOPE, "Contenido reserva {b} bytes");
 }
 
-/// Bytes que ocupa una skin decodificada (`None` = la rechaza).
+/// Bytes taken by a decoded skin (`None` = it rejects it).
 fn bytes_en_skin(png: &[u8]) -> Option<usize> {
     SkinTexture::decode(png).map(|t| t.argb.len() * 4)
 }
@@ -228,7 +227,7 @@ fn una_skin_enorme_pero_lisa_no_se_decodifica() {
             b <= TOPE,
             "{w}x{h}: la textura reserva {b} bytes (tope {TOPE})"
         );
-        // Una textura alargada pero pequeña (1×65535) no pasa del tope.
+        // An elongated but small texture (1×65535) does not exceed the cap.
         if w as usize * h as usize * 4 > TOPE {
             assert!(
                 face_from_png(&datos).is_none(),
@@ -256,8 +255,8 @@ fn una_skin_entrelazada_de_2048_sale() {
     assert_eq!((t.width, t.height), (64, 64));
 }
 
-/// Un RGBA de 16 bits de 2048×2048 (32 MiB de búfer nativo) sale en todos los
-/// decodificadores: el límite de reserva de `decode_rgba` deja justo eso.
+/// A 2048×2048 16-bit RGBA (32 MiB of native buffer) comes out in all the decoders: the
+/// reserve limit of `decode_rgba` allows exactly that.
 #[test]
 fn un_rgba_de_16_bits_de_2048_sale() {
     let datos = png_rgba_16_bits(2048, 2048);
@@ -269,11 +268,11 @@ fn un_rgba_de_16_bits_de_2048_sale() {
     assert_eq!(bytes_en_skin(&datos), Some(TOPE));
 }
 
-/// El tope sale de las dimensiones del archivo, no del códec: JPEG y WebP se
-/// comportan como PNG.
+/// The cap comes from the file dimensions, not from the codec: JPEG and WebP behave like
+/// PNG.
 #[test]
 fn jpeg_y_webp_tienen_el_mismo_tope() {
-    // 2049×2049 son 16 MiB + 16 KB en RGBA; 65535×65 también.
+    // 2049×2049 are 16 MiB + 16 KB in RGBA; 65535×65 too.
     let normales: [(&str, Vec<u8>); 4] = [
         ("jpeg 64x48", jpeg(64, 48)),
         ("jpeg 1024x1024", jpeg(1024, 1024)),
@@ -311,7 +310,7 @@ fn jpeg_y_webp_tienen_el_mismo_tope() {
     }
 }
 
-/// Escribe `datos` como `icon.png` de un mundo y lo lee como la lista de mundos.
+/// Writes `datos` as the `icon.png` of a world and reads it as the world list does.
 fn icono_de_mundo(datos: &[u8]) -> Option<(u32, u32)> {
     let dir = tempfile::tempdir().unwrap();
     let ruta = dir.path().join("icon.png");
@@ -321,8 +320,8 @@ fn icono_de_mundo(datos: &[u8]) -> Option<(u32, u32)> {
 
 #[test]
 fn el_icono_de_un_mundo_enorme_pero_liso_no_se_decodifica() {
-    // 8192×8192 a 1 bit pesa 57 KB y `Image::load_from_path` lo decodificaba
-    // entero (256 MiB RGBA).
+    // 8192×8192 at 1 bit weighs 57 KB and `Image::load_from_path` decoded all of it
+    // (256 MiB RGBA).
     for (w, h) in [(8192, 8192), (1, 65_535), (65_535, 1)] {
         let datos = png_gris_1_bit(w, h);
         let px = icono_de_mundo(&datos).map_or(0, |(w, h)| w as usize * h as usize * 4);
@@ -334,7 +333,7 @@ fn el_icono_de_un_mundo_enorme_pero_liso_no_se_decodifica() {
 #[test]
 fn el_icono_de_un_mundo_normal_sale() {
     assert_eq!(icono_de_mundo(&png(64, 64)), Some((64, 64)));
-    // Más ancho que alto: el cuadrado central (como lo pinta `cover`).
+    // Wider than tall: the central square (as `cover` paints it).
     assert_eq!(icono_de_mundo(&png(128, 96)), Some((96, 96)));
     assert_eq!(
         icono_de_mundo(&png(ICON_SIDE, ICON_SIDE)),
@@ -347,9 +346,9 @@ fn el_icono_de_un_mundo_normal_sale() {
 
 #[test]
 fn los_iconos_de_muchos_mundos_suman_poco() {
-    // Un `icon.png` liso de 2048×2048 pesa unos KB (cabe en los 2 MiB) pero
-    // decodificado son 16 MiB: 20 mundos así eran 320 MiB vivos. Se guarda el
-    // tamaño al que se pinta (52 y 72 px).
+    // A flat 2048×2048 `icon.png` weighs a few KB (it fits in the 2 MiB) but decoded it is 16
+    // MiB: 20 worlds like that were 320 MiB alive. The size at which it is painted is kept (52
+    // and 72 px).
     let dir = tempfile::tempdir().unwrap();
     let mut datos = Vec::new();
     image::RgbaImage::from_pixel(2048, 2048, image::Rgba([90, 90, 90, 255]))
@@ -374,7 +373,7 @@ fn los_iconos_de_muchos_mundos_suman_poco() {
 
 #[test]
 fn el_icono_de_un_mundo_de_mas_de_2_mib_no_se_lee() {
-    // PNG válido pero de ruido: no comprime y pasa de los 2 MiB.
+    // Valid PNG but noise: it does not compress and goes over 2 MiB.
     let mut x = 0x9E37_79B9u32;
     let ruido: Vec<u8> = (0..1000 * 1000 * 4)
         .map(|_| {
@@ -400,7 +399,7 @@ fn el_icono_de_un_mundo_de_mas_de_2_mib_no_se_lee() {
     assert_eq!(icono_de_mundo(&datos), None);
 }
 
-/// Escribe `datos` en un archivo temporal y lo decodifica como captura.
+/// Writes `datos` to a temporary file and decodes it as a screenshot.
 fn captura(datos: &[u8], max_width: u32) -> Option<usize> {
     let dir = tempfile::tempdir().unwrap();
     let ruta = dir.path().join("captura.png");
@@ -410,8 +409,8 @@ fn captura(datos: &[u8], max_width: u32) -> Option<usize> {
 
 #[test]
 fn la_miniatura_de_una_captura_muy_alta_tiene_tope() {
-    // 600×12000 son 28,8 MB decodificada y su miniatura de 600 px igual: se
-    // recorta por abajo a lo que cabe en 16 MiB (la captura se ve entera en el visor).
+    // 600×12000 is 28.8 MB decoded and its 600 px thumbnail the same: it is cropped at the
+    // bottom to what fits in 16 MiB (the screenshot is seen whole in the viewer).
     let datos = png_gris_1_bit(600, 12_000);
     let b = captura(&datos, 600).expect("la miniatura sale");
     assert!(
@@ -419,10 +418,10 @@ fn la_miniatura_de_una_captura_muy_alta_tiene_tope() {
         "la miniatura reserva {b} bytes (tope {TOPE})"
     );
     assert_eq!(captura(&datos, 0), Some(600 * 12_000 * 4));
-    // Más ancha que la miniatura: primero se reduce a 600 px y luego se recorta.
+    // Wider than the thumbnail: first it is shrunk to 600 px and then cropped.
     let b = captura(&png_gris_1_bit(660, 11_000), 600).expect("la miniatura sale");
     assert!(b <= TOPE && b + 600 * 4 > TOPE, "reserva {b} bytes");
-    // Una muy alargada también (1×65535, sin recorte: son 262 KB).
+    // A very elongated one too (1×65535, no cropping: it is 262 KB).
     assert_eq!(captura(&png_gris_1_bit(1, 65_535), 600), Some(65_535 * 4));
 }
 
@@ -440,7 +439,7 @@ fn las_capturas_normales_siguen_saliendo() {
     let datos = png_gris_1_bit(3840, 2160);
     assert_eq!(captura(&datos, 0), Some(3840 * 2160 * 4));
     assert_eq!(captura(&datos, 600), Some(600 * 337 * 4));
-    // 8K UHD y 16K×8K caben en el tope (no se decodifican aquí: tardan segundos).
+    // 8K UHD and 16K×8K fit in the cap (they are not decoded here: they take seconds).
     const _: () = assert!(7680 * 4320 * 4 <= MAX_CAPTURA);
     const _: () = assert!(16_384 * 8192 * 4 <= MAX_CAPTURA);
 }
@@ -448,8 +447,8 @@ fn las_capturas_normales_siguen_saliendo() {
 proptest! {
     #![proptest_config(config(8))]
 
-    /// Sea cual sea la forma de una textura de skin, lo decodificado (y la
-    /// cara) no pasa de 16 MiB.
+    /// Whatever the shape of a skin texture, what is decoded (and the face) does not exceed 16
+    /// MiB.
     #[test]
     fn la_textura_decodificada_tiene_tope(
         (w, h) in prop_oneof![
@@ -465,7 +464,7 @@ proptest! {
         }
     }
 
-    /// Una captura no pasa de su tope ni su miniatura de 16 MiB, sea alta o ancha.
+    /// A screenshot does not exceed its cap, nor its thumbnail 16 MiB, whether tall or wide.
     #[test]
     fn la_captura_decodificada_tiene_tope(
         (w, h) in prop_oneof![
@@ -483,8 +482,8 @@ proptest! {
 proptest! {
     #![proptest_config(config(16))]
 
-    /// Sea cual sea la forma (muy alargada, enorme o normal), lo decodificado
-    /// no pasa de 16 MiB.
+    /// Whatever the shape (very elongated, huge or normal), what is decoded does not exceed 16
+    /// MiB.
     #[test]
     fn lo_decodificado_tiene_tope(
         (w, h) in prop_oneof![
@@ -502,8 +501,8 @@ proptest! {
 proptest! {
     #![proptest_config(config(48))]
 
-    /// Un icono normal (hasta 700 px de lado y como mucho 4:1) se sigue
-    /// viendo, y a 80 px de ancho como pide la pestaña.
+    /// A normal icon (up to 700 px per side and at most 4:1) is still seen, and at 80 px wide as
+    /// the tab asks.
     #[test]
     fn los_iconos_normales_siguen_saliendo(
         w in 16u32..=700,

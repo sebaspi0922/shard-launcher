@@ -1,7 +1,7 @@
-//! Reglas de 5b-3: la línea del log que prueba cada diagnóstico, el mod dueño
-//! de una clase que aparece en el error (mod compilado para otra Java, clase
-//! que falta, código de un mod en la traza) y los casos reales de packs y
-//! shaders (resource packs que desaparecen, shader más nuevo que el juego).
+//! 5b-3 rules: the log line that proves each diagnosis, the owner mod of a class that
+//! appears in the error (mod compiled for another Java, missing class, a mod's code in
+//! the trace) and the real cases of packs and shaders (resource packs that disappear,
+//! shader newer than the game).
 
 use std::sync::LazyLock;
 
@@ -17,17 +17,17 @@ macro_rules! re {
     };
 }
 
-/// La línea que respalda un diagnóstico.
+/// The line that backs a diagnosis.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Evidence {
     /// `crash_report`, `hs_err` o `latest.log`.
     pub source: String,
-    /// Número de línea (desde 1) dentro de lo leído; en `latest.log` es la cola.
+    /// Line number (from 1) within what was read; in `latest.log` it is the tail.
     pub line: usize,
     pub text: String,
 }
 
-/// Palabras que delatan cada tipo de diagnóstico en el texto (en minúsculas).
+/// Words that give away each type of diagnosis in the text (in lowercase).
 fn needles(kind: &str) -> &'static [&'static str] {
     match kind {
         "java_version_mismatch" => &[
@@ -93,8 +93,8 @@ fn needles(kind: &str) -> &'static [&'static str] {
     }
 }
 
-/// Busca en el crash report, el `hs_err` y el log la primera línea con alguna
-/// de las palabras del tipo (y, si se puede, con el culpable).
+/// Looks in the crash report, the `hs_err` and the log for the first line with any of
+/// the type's words (and, if possible, with the culprit).
 pub(crate) fn attach_evidence(d: &mut Diagnosis, input: &DoctorInput) {
     if d.evidence.is_some() {
         return;
@@ -132,16 +132,16 @@ pub(crate) fn attach_evidence(d: &mut Diagnosis, input: &DoctorInput) {
     d.evidence = find(true).or_else(|| find(false));
 }
 
-// --- el mod dueño de una clase ----------------------------------------------------------
+// --- the owner mod of a class ----------------------------------------------------------
 
-/// Segmentos de paquete que no dicen nada del mod.
+/// Package segments that say nothing about the mod.
 const GENERIC_SEGMENTS: [&str; 24] = [
     "com", "net", "org", "me", "io", "dev", "de", "fr", "uk", "mods", "mod", "client", "common",
     "api", "impl", "mixin", "mixins", "core", "main", "util", "utils", "github", "server", "lib",
 ];
 
-/// Paquetes de la plataforma y de las bibliotecas que trae (Kotlin, ASM,
-/// MixinExtras, SLF4J, JOML): un marco de estos no es de un mod.
+/// Packages of the platform and of the libraries it ships (Kotlin, ASM, MixinExtras,
+/// SLF4J, JOML): a frame from these does not belong to a mod.
 const PLATFORM_PREFIXES: [&str; 23] = [
     "java.",
     "javax.",
@@ -183,14 +183,14 @@ fn stem_tokens(file: &str) -> Vec<String> {
         .collect()
 }
 
-/// El mod activo dueño de la clase (`a/b/C` o `a.b.C`), si solo hay uno.
+/// The active mod that owns the class (`a/b/C` or `a.b.C`), if there is only one.
 pub(crate) fn class_owner<'m>(input: &'m DoctorInput, class: &str) -> Option<&'m ModFile> {
     let class = class.replace('/', ".").to_lowercase();
     if PLATFORM_PREFIXES.iter().any(|p| class.starts_with(p)) {
         return None;
     }
     let enabled = || input.mods.iter().filter(|m| m.enabled);
-    // Con los jars leídos: el jar que trae ese paquete.
+    // With the jars read: the jar that ships that package.
     if let Some(jars) = &input.jars {
         let owners: Vec<&str> = jars
             .iter()
@@ -209,14 +209,14 @@ pub(crate) fn class_owner<'m>(input: &'m DoctorInput, class: &str) -> Option<&'m
             return enabled().find(|m| m.file_name == *one);
         }
     }
-    // Sin el último segmento (la clase).
+    // Without the last segment (the class).
     let parts: Vec<&str> = class.split('.').collect();
     let segments: Vec<&str> = parts[..parts.len().saturating_sub(1)]
         .iter()
         .copied()
         .filter(|s| s.len() >= 4 && !GENERIC_SEGMENTS.contains(s))
         .collect();
-    // `toil_and_trouble` → `toilandtrouble` (con las palabras cortas).
+    // `toil_and_trouble` -> `toilandtrouble` (with the short words).
     let joined = |m: &ModFile| -> String {
         m.file_name
             .to_lowercase()
@@ -224,7 +224,7 @@ pub(crate) fn class_owner<'m>(input: &'m DoctorInput, class: &str) -> Option<&'m
             .take_while(|t| !t.chars().any(|c| c.is_ascii_digit()))
             .collect()
     };
-    // Primero el nombre entero (`sodium` antes que `sodium-extra`), después una palabra.
+    // The whole name first (`sodium` before `sodium-extra`), then a word.
     let exact: Vec<&ModFile> = enabled()
         .filter(|m| {
             let j = joined(m);
@@ -251,8 +251,8 @@ re!(
     r"(?i)([\w/.$]+) has been compiled by a more recent version of the java runtime \(class file version (\d+)\.\d+\)"
 );
 
-/// Un mod compilado para una Java más nueva que la que pide Minecraft: hay que
-/// cambiar el mod, no la Java.
+/// A mod compiled for a newer Java than the one Minecraft asks for: the mod has to be
+/// changed, not the Java.
 pub(crate) fn mod_compiled_for_newer_java(input: &DoctorInput, found: &mut [Diagnosis]) {
     let Some(d) = found.iter_mut().find(|d| d.kind == "java_version_mismatch") else {
         return;
@@ -276,7 +276,7 @@ pub(crate) fn mod_compiled_for_newer_java(input: &DoctorInput, found: &mut [Diag
     let Some(owner) = class_owner(input, &c[1]) else {
         return;
     };
-    // Si Minecraft ya pide esa Java, lo que falta es la Java.
+    // If Minecraft already asks for that Java, what is missing is the Java.
     if input.required_java.is_some_and(|mc| mc >= needed) {
         return;
     }
@@ -300,8 +300,8 @@ re!(
     r"(?i)(?:noclassdeffounderror|classnotfoundexception|nosuchmethoderror|nosuchfielderror):\s*'?(?:[\w$<>\[\]]+\s+)?([a-z][\w$]*(?:[./][\w$]+){2,})"
 );
 
-/// Falta una clase (o un método) de un mod instalado: ese mod está en una
-/// versión distinta de la que esperan los demás.
+/// A class (or a method) of an installed mod is missing: that mod is in a different
+/// version than the one the others expect.
 pub(crate) fn missing_class_of_installed_mod(input: &DoctorInput) -> Option<Diagnosis> {
     let text = format!(
         "{}\n{}",
@@ -345,9 +345,9 @@ re!(SUSPECTED, r"(?im)^\s*suspected mods?:\s*(.+)$");
 re!(PAREN, r"\(([a-z0-9_\-]+)\)");
 re!(FRAME, r"(?m)^\s*at ([\w$.]+)\.[\w$<>]+\(");
 
-/// El archivo activo del mod con ese id: por los metadatos del jar o, sin
-/// ellos, el único cuyo nombre empieza por el id (con dos no se adivina:
-/// `sodium` también es prefijo de `sodium-extra`).
+/// The active file of the mod with that id: by the jar's metadata or, without it, the
+/// only one whose name starts with the id (with two it is not guessed: `sodium` is also
+/// a prefix of `sodium-extra`).
 fn suspected_file<'m>(input: &'m DoctorInput, id: &str) -> Option<&'m ModFile> {
     let enabled = || input.mods.iter().filter(|m| m.enabled);
     let by_meta = input.jars.iter().flatten().find_map(|j| match j {
@@ -374,8 +374,8 @@ fn suspected_file<'m>(input: &'m DoctorInput, id: &str) -> Option<&'m ModFile> {
     matches.next().is_none().then_some(first)
 }
 
-/// El crash ocurrió en el código de un mod: el que nombra el crash report
-/// («Suspected Mods») o el dueño del primer marco que no es de la plataforma.
+/// The crash happened in a mod's code: the one the crash report names
+/// ("Suspected Mods") or the owner of the first frame that is not from the platform.
 pub(crate) fn mod_code_crash(input: &DoctorInput) -> Option<Diagnosis> {
     let crash = input.crash_text.as_deref()?;
     let mut culprit: Option<&ModFile> = None;
@@ -438,7 +438,8 @@ re!(
     r"(?im)removed resource pack (.+?) from options because (it doesn't seem to exist anymore|it is no longer compatible)"
 );
 
-/// La parte del nombre que no cambia entre versiones (`FreshAnimations_v1.10.5` → `freshanimations`).
+/// The part of the name that does not change between versions
+/// (`FreshAnimations_v1.10.5` -> `freshanimations`).
 pub(crate) fn pack_key(name: &str) -> String {
     let lower = name.to_lowercase();
     let base = lower.strip_prefix("file/").unwrap_or(&lower);
@@ -456,7 +457,7 @@ pub(crate) fn pack_key(name: &str) -> String {
     key
 }
 
-/// Otro archivo de la lista con la misma «clave» que `old` (solo si hay uno).
+/// Another file in the list with the same "key" as `old` (only if there is one).
 pub(crate) fn renamed_to<'a>(old: &str, files: &'a [String]) -> Option<&'a String> {
     let key = pack_key(old);
     if key.len() < 4 {
@@ -473,7 +474,7 @@ pub(crate) fn renamed_to<'a>(old: &str, files: &'a [String]) -> Option<&'a Strin
     }
 }
 
-/// Resource packs que el juego quitó de `options.txt`.
+/// Resource packs that the game removed from `options.txt`.
 pub(crate) fn resource_packs(input: &DoctorInput, out: &mut Vec<Diagnosis>) {
     let Some(log) = input.log_tail.as_deref() else {
         return;
@@ -527,7 +528,7 @@ pub(crate) fn resource_packs(input: &DoctorInput, out: &mut Vec<Diagnosis>) {
     }
 }
 
-/// Shaders: el pack elegido ya no existe, o usa biomas de una versión más nueva.
+/// Shaders: the chosen pack no longer exists, or it uses biomes from a newer version.
 pub(crate) fn shaders(input: &DoctorInput, out: &mut Vec<Diagnosis>) {
     let Some(selected) = input.shader_pack.as_deref().filter(|s| !s.is_empty()) else {
         return;
@@ -582,8 +583,8 @@ pub(crate) fn shaders(input: &DoctorInput, out: &mut Vec<Diagnosis>) {
     }
 }
 
-/// `OpenGL is not supported` con Iris: avisa de que Iris no sirve con Vulkan y
-/// de probar sin mods antes de culpar a uno (caso real: era el entorno).
+/// `OpenGL is not supported` with Iris: warns that Iris does not work with Vulkan and to
+/// try without mods before blaming one (real case: it was the environment).
 pub(crate) fn opengl_hint(input: &DoctorInput, found: &mut [Diagnosis]) {
     let Some(d) = found
         .iter_mut()

@@ -1,7 +1,7 @@
-//! Cada importador (Prism, Roxy y `.minecraft`) rechaza con `instance_id_case_conflict` una
-//! instancia cuyo id solo se diferencia en mayúsculas de una que ya está en `instances/`,
-//! también en `--dry-run`, y no copia nada. La propiedad con pares de ids está en
-//! `instance/mayusculas.rs`; aquí se ve que el error llega por la API de cada uno.
+//! Each importer (Prism, Roxy and `.minecraft`) rejects with `instance_id_case_conflict` an
+//! instance whose id differs only in case from one already in `instances/`, also in
+//! `--dry-run`, and copies nothing. The property with id pairs is in
+//! `instance/mayusculas.rs`; here we see that the error arrives through each one's API.
 
 use std::fs;
 use std::path::Path;
@@ -29,7 +29,7 @@ async fn abrir(dir: &Path) -> Core {
     .unwrap()
 }
 
-/// `instances/MUNDO` hecha a mano: el id de «Mundo» (`mundo`) choca con ella.
+/// `instances/MUNDO` made by hand: the id of "Mundo" (`mundo`) collides with it.
 fn mundo_a_mano(core: &Core) {
     escribir(
         &core.paths().instances_dir().join("MUNDO/instance.json"),
@@ -37,7 +37,7 @@ fn mundo_a_mano(core: &Core) {
     );
 }
 
-/// Error propio con los dos ids, y en `instances/` sigue solo la hecha a mano.
+/// Own error with both ids, and in `instances/` only the hand-made one remains.
 async fn comprobar<T: std::fmt::Debug>(core: &Core, r: crate::Result<T>) {
     match r {
         Err(Error::InstanceIdCaseConflict { id, existing }) => {

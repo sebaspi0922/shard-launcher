@@ -1,10 +1,10 @@
-//! Topes de las cachés de imágenes (#20, B026), vistos desde fuera: los
-//! favicons de servidores, las vistas previas de capas y los fondos del visor
-//! de skins no crecen sin límite. Una imagen que sigue en la caché sale con el
-//! mismo búfer de píxeles; si salió, se vuelve a crear y el búfer es otro.
+//! Caps of the image caches (#20, B026), seen from outside: server favicons, cape previews
+//! and skin viewer backgrounds do not grow without limit. An image that stays in the cache
+//! comes out with the same pixel buffer; if it was evicted, it is created again and the
+//! buffer is another one.
 //!
-//! Un solo `#[test]` (el backend de pruebas de Slint se inicia una vez por
-//! proceso). El tope de los paisajes (64 MiB) está en `tope_de_paisajes.rs`.
+//! A single `#[test]` (Slint's test backend starts once per process). The landscape cap
+//! (64 MiB) is in `tope_de_paisajes.rs`.
 
 use std::io::Cursor;
 use std::rc::Rc;
@@ -19,15 +19,15 @@ use shard_ui::{MainWindow, SkinsState};
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, Image, Model, Rgba8Pixel};
 
-/// Acciones que no hacen nada: aquí solo importan las cachés.
+/// Actions that do nothing: only the caches matter here.
 struct Nada;
 
 impl Actions for Nada {
     fn play(&self, _: &str) {}
 }
 
-/// Dónde están los píxeles de la imagen: dos imágenes que salen de la misma
-/// caché comparten búfer; una creada de nuevo, no.
+/// Where the image's pixels are: two images that come out of the same cache share a buffer;
+/// one created anew does not.
 fn bufer(img: &Image) -> *const Rgba8Pixel {
     img.to_rgba8()
         .expect("imagen de píxeles")
@@ -35,7 +35,7 @@ fn bufer(img: &Image) -> *const Rgba8Pixel {
         .as_ptr()
 }
 
-/// PNG de `lado`×`lado` de un solo color (distinto para cada `n`), en base64.
+/// `lado`×`lado` PNG of a single color (different for each `n`), in base64.
 fn favicon_png(n: u32, lado: u32) -> String {
     let color = image::Rgba([n as u8, (n >> 8) as u8, 99, 255]);
     let img = image::RgbaImage::from_pixel(lado, lado, color);
@@ -45,7 +45,7 @@ fn favicon_png(n: u32, lado: u32) -> String {
     base64::engine::general_purpose::STANDARD.encode(png)
 }
 
-/// Controlador y Skins sobre una cuenta de Microsoft activa, como en la app.
+/// Controller and Skins over an active Microsoft account, as in the app.
 fn app() -> (MainWindow, Rc<Controller>, Rc<Skins>) {
     let ui = MainWindow::new().unwrap();
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
@@ -58,8 +58,8 @@ fn app() -> (MainWindow, Rc<Controller>, Rc<Skins>) {
     (ui, ctl, skins)
 }
 
-/// Favicons de servidores: el tope es de 8 MiB. Con favicons de 1 MiB (512x512)
-/// el primero ya no está al llegar al noveno, y el último sí.
+/// Server favicons: the cap is 8 MiB. With 1 MiB favicons (512x512) the first one is no
+/// longer there when the ninth arrives, and the last one is.
 fn los_favicons_tienen_tope() {
     let (_ui, ctl, _skins) = app();
     let b64: Vec<String> = (0..12).map(|n| favicon_png(n, 512)).collect();
@@ -85,9 +85,9 @@ fn los_favicons_tienen_tope() {
     );
 }
 
-/// Un favicon liso de 8192×8192 (1 bit) cabe en pocos KB pero ocuparía 256 MiB en
-/// RGBA: no se decodifica (o, si se decodificara, no pasaría de 16 MiB).
-/// Auxiliar (sin `#[test]`): la llama `las_caches_de_imagenes_tienen_tope`.
+/// A plain 8192×8192 favicon (1 bit) fits in a few KB but would take 256 MiB in RGBA: it is
+/// not decoded (or, if it were decoded, it would not exceed 16 MiB).
+/// Helper (without `#[test]`): it is called by `las_caches_de_imagenes_tienen_tope`.
 fn un_favicon_enorme_no_se_decodifica() {
     let (_ui, ctl, _skins) = app();
     let mut png = Vec::new();
@@ -109,8 +109,8 @@ fn un_favicon_enorme_no_se_decodifica() {
     );
 }
 
-/// Fondos del visor de skins (`stage`): la caché guarda hasta 8 tamaños y no
-/// más, aunque la ventana se redimensione sin parar.
+/// Skin viewer backgrounds (`stage`): the cache keeps up to 8 sizes and no more, even if the
+/// window is resized nonstop.
 fn los_fondos_del_visor_tienen_tope() {
     let (ui, _ctl, _skins) = app();
     let st = ui.global::<SkinsState>();
@@ -134,8 +134,8 @@ fn los_fondos_del_visor_tienen_tope() {
     );
 }
 
-/// Vistas previas de capas: el tope es de 16 MiB. A escala 4 cada una pesa unos
-/// 340 KB: con unas pocas siguen guardadas y con sesenta ya se sacaron.
+/// Cape previews: the cap is 16 MiB. At scale 4 each one weighs about 340 KB: with a few
+/// they are still stored and with sixty they were already evicted.
 fn las_vistas_previas_de_capas_tienen_tope() {
     let (ui, _ctl, skins) = app();
     ui.window()
@@ -157,7 +157,7 @@ fn las_vistas_previas_de_capas_tienen_tope() {
         capes: capas.clone(),
     };
     skins.set_profile("a1", skins.profile_seq(), Ok(perfil));
-    // La primera fila es «sin capa»: la capa i está en la fila i + 1.
+    // The first row is "no cape": cape i is in row i + 1.
     let previa = |i: usize| {
         ui.global::<SkinsState>()
             .get_capes()

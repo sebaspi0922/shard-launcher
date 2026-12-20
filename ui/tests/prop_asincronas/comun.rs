@@ -1,6 +1,6 @@
-//! Piezas comunes de las propiedades con la UI de verdad: la configuración de
-//! proptest, la ventana de pruebas y un registro estructurado de lo que la UI
-//! pide al núcleo (con los números de turno que el backend devolvería).
+//! Common pieces of the properties with the real UI: the proptest configuration, the test
+//! window and a structured record of what the UI requests from the core (with the turn
+//! numbers the backend would return).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -13,7 +13,7 @@ use shard_ui::fixtures;
 use shard_ui::skins::{Apply, SkinActions, Skins};
 use slint::ComponentHandle;
 
-/// Semilla fija y sin persistencia: CI determinista.
+/// Fixed seed and no persistence: deterministic CI.
 pub fn config(cases: u32) -> Config {
     Config {
         cases,
@@ -23,7 +23,7 @@ pub fn config(cases: u32) -> Config {
     }
 }
 
-/// Backend de pruebas de Slint (una vez por proceso, antes de crear nada).
+/// Slint test backend (once per process, before creating anything).
 pub fn iniciar_backend() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
         i_slint_backend_testing::TestingBackendOptions {
@@ -35,7 +35,7 @@ pub fn iniciar_backend() {
     .unwrap();
 }
 
-/// Corre una propiedad y, si falla, se detiene con el caso mínimo.
+/// Runs a property and, if it fails, stops with the minimal case.
 pub fn run<S: proptest::strategy::Strategy>(
     cases: u32,
     strategy: S,
@@ -60,7 +60,7 @@ impl Actions for NoActions {
     fn show_trash(&self) {}
 }
 
-/// Ventana y controlador de pruebas, sin cuentas ni nada más.
+/// Test window and controller, without accounts or anything else.
 pub fn shell() -> (MainWindow, Rc<Controller>) {
     let ui = MainWindow::new().unwrap();
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
@@ -71,7 +71,7 @@ pub fn shell() -> (MainWindow, Rc<Controller>) {
     (ui, ctl)
 }
 
-/// Lo que la UI pidió al núcleo.
+/// What the UI requested from the core.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Req {
     LoadAccounts,
@@ -110,7 +110,7 @@ impl Rec {
         self.0.borrow_mut().push(r);
     }
 
-    /// Lo pedido desde la última vez (y lo vacía).
+    /// What was requested since the last time (and empties it).
     pub fn take(&self) -> Vec<Req> {
         std::mem::take(&mut self.0.borrow_mut())
     }
@@ -168,7 +168,7 @@ impl SkinActions for Rec {
     }
 }
 
-/// Cuentas y Skins con el registro `Rec`; el reloj del login lo mueve el test.
+/// Cuentas and Skins with the `Rec` record; the login clock is moved by the test.
 pub struct App {
     pub ui: MainWindow,
     pub acc: Rc<Accounts>,
@@ -177,8 +177,8 @@ pub struct App {
     pub clock: Rc<std::cell::Cell<u64>>,
 }
 
-/// `ids` = cuentas de Microsoft; la primera está activa. Lo pedido al crear
-/// la ventana queda en `rec` (la lista y el perfil de la primera).
+/// `ids` = Microsoft accounts; the first one is active. What was requested when creating
+/// the window stays in `rec` (the list and the first one's profile).
 pub fn app(ids: &[&str]) -> App {
     let (ui, ctl) = shell();
     let rec = Rec::default();
@@ -202,7 +202,7 @@ pub fn app(ids: &[&str]) -> App {
     }
 }
 
-/// Cuentas de Microsoft con la `active`-ésima marcada.
+/// Microsoft accounts with the `active`-th one marked.
 pub fn accounts(ids: &[&str], active: usize) -> Vec<shard_ui::accounts::Account> {
     ids.iter()
         .enumerate()
@@ -226,9 +226,9 @@ pub fn failure(kind: &str) -> shard_ui::errors::Failure {
     }
 }
 
-/// Secuencias por rondas: unas cuantas acciones del usuario y después algunas
-/// respuestas (que así llegan tarde, cuando ya cambió lo que se pidió). Una
-/// mezcla uniforme casi nunca junta «pedir, cambiar, y que llegue la vieja».
+/// Sequences by rounds: a few user actions and then some responses (which this way arrive
+/// late, when what was requested has already changed). A uniform mix almost never brings
+/// together "request, change, and the old one arrives".
 pub fn rounds<T: std::fmt::Debug + 'static>(
     actions: impl proptest::strategy::Strategy<Value = T> + 'static,
     answers: impl proptest::strategy::Strategy<Value = T> + 'static,

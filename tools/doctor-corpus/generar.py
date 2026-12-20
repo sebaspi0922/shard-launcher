@@ -118,7 +118,7 @@ def strip_fabric_deps(jar):
     tmp.replace(jar)
 
 
-# Lo que lee `core/src/doctor/metadata.rs` de cada formato.
+# What `core/src/doctor/metadata.rs` reads from each format.
 FABRIC_KEYS = ("schemaVersion", "id", "version", "name", "provides", "depends", "breaks",
                "conflicts", "jars")
 QUILT_KEYS = ("group", "id", "version", "provides", "depends", "breaks", "jars")
@@ -273,7 +273,7 @@ def build(case):
             found = shard("java", "find", value, "--json", check=False).stdout
             value = json.loads(found)["path"] if found.strip().startswith("{") else value
         shard("instance", "set", name, key, "--", value)
-    # Instala todo antes de cronometrar.
+    # Installs everything before timing.
     shard("launch", name, "--print", timeout=1800, check=False)
     return name
 
@@ -284,12 +284,12 @@ def run(case):
     started = time.time()
     proc = subprocess.Popen([SHARD, "launch", name], env=env, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
-    # Si llega al menú principal (atlas de la GUI creado) no hubo crash al
-    # arrancar: se espera un poco más por si cae justo después y se corta.
+    # If it reaches the main menu (GUI atlas created) there was no crash at startup:
+    # wait a bit longer in case it falls right after and cut.
     log = instance_dir(name) / "logs" / "latest.log"
     deadline = started + case.get("timeout", TIMEOUT)
-    # Si el log deja de crecer sin llegar al menú, el loader está mostrando
-    # su ventana de error (Fabric, Forge): también es un crash.
+    # If the log stops growing without reaching the menu, the loader is showing
+    # its error window (Fabric, Forge): that is also a crash.
     crashed, ready_at = False, None
     last_size, last_change = -1, time.time()
     while time.time() < deadline:
@@ -381,7 +381,7 @@ def rebuild_skeletons(cases, wanted):
                     missing.append(m["file"])
                     continue
                 shutil.copy(src, mods / m["file"])
-            # Lo que el caso le hizo al jar al generarlo (como en `build`).
+            # What the case did to the jar when generating it (as in `build`).
             norm = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())  # noqa: E731
             for m in case.get("mods", []):
                 if not (m.get("strip_deps") or m.get("truncate")):

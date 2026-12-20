@@ -1,5 +1,5 @@
-//! Lista y lectura de instancias (Inicio e Instancias de la UI, `shard instance list`).
-//! Con 17 (el caso típico), 200 y 1000 instancias en un tempdir, sin red.
+//! List and read of instances (Home and Instances in the UI, `shard instance list`).
+//! With 17 (the typical case), 200 and 1000 instances in a tempdir, no network.
 
 mod comun;
 

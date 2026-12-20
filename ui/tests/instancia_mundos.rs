@@ -1,11 +1,10 @@
-//! Pruebas de interacción de las pestañas Mundos y Capturas del detalle de
-//! instancia (fase 3): clics y teclado de verdad sobre la UI; lo que se
-//! pide al núcleo se apunta (`fixtures::Recorder`) y el test entrega los
-//! resultados al controlador, como haría `CoreWorlds`/`CoreScreenshots`.
-//! Las aserciones son sobre lo pedido al núcleo y el estado de la UI.
+//! Interaction tests of the Mundos and Capturas tabs of the instance detail (fase 3): real
+//! clicks and keyboard on the UI; what is requested from the core is recorded
+//! (`fixtures::Recorder`) and the test delivers the results to the controller, as
+//! `CoreWorlds`/`CoreScreenshots` would. Assertions are on what was requested from the core
+//! and on the UI state.
 //!
-//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
-//! proceso.
+//! A single `#[test]`: Slint's test backend starts once per process.
 
 mod comun;
 use comun::click_y_settle as click;
@@ -42,8 +41,8 @@ fn app() -> App {
 
 fn app_in(lang: &str) -> App {
     let ui = MainWindow::new().unwrap();
-    // Alta: el panel del mundo entero a la vista (la búsqueda de
-    // elementos no ve lo que el Flickable deja fuera).
+    // Add: the whole world panel in view (the element search does not see what the Flickable
+    // leaves out).
     ui.window()
         .set_size(slint::LogicalSize::new(1280.0, 1400.0));
     let ctl = Controller::new(&ui, lang, Box::new(|| fixtures::NOW), Box::new(NoActions));
@@ -74,7 +73,7 @@ fn app_in(lang: &str) -> App {
     }
 }
 
-/// Detalle de la instancia en `tab`, con la instancia completa ya cargada.
+/// Instance detail on `tab`, with the full instance already loaded.
 fn open(a: &App, tab: InstanceTab) {
     a.detail.open(ID, Some(tab));
     a.detail
@@ -82,7 +81,7 @@ fn open(a: &App, tab: InstanceTab) {
     settle();
 }
 
-/// Botón (o segmento) con ese nombre accesible.
+/// Button (or segment) with that accessible name.
 fn button(ui: &MainWindow, label: &str) -> ElementHandle {
     ElementHandle::find_by_accessible_label(ui, label)
         .filter(|e| e.accessible_role() == Some(AccessibleRole::Button))
@@ -111,7 +110,7 @@ fn toast(ui: &MainWindow) -> String {
     ui.get_toast_message().to_string()
 }
 
-/// Mundos cargados con los datos de ejemplo y los datapacks del primero.
+/// Worlds loaded with the sample data and the datapacks of the first one.
 fn worlds_loaded(a: &App) {
     open(a, InstanceTab::Worlds);
     assert_eq!(
@@ -138,14 +137,14 @@ fn mundos_lista_y_seleccion() {
     assert_eq!(by_id(&a.ui, "world").len(), 3);
     assert_eq!(st.get_selected(), 0);
     assert_eq!(by_id(&a.ui, "datapack").len(), 3);
-    // Tarjeta: modo · dificultad y hace cuánto · tamaño.
+    // Card: mode · difficulty and how long ago · size.
     let w = st.get_items().row_data(2).unwrap();
     assert_eq!(
         (w.mode, w.difficulty, w.hardcore, w.size.as_str()),
         (0, 3, true, "311 MB")
     );
 
-    // Elegir otro mundo pide sus datapacks y cambia el panel.
+    // Choosing another world requests its datapacks and changes the panel.
     click(&by_id(&a.ui, "world")[1]);
     assert_eq!(st.get_selected(), 1);
     assert_eq!(a.rec.take(), [format!("datapacks {ID} Creativo-pruebas")]);
@@ -154,7 +153,7 @@ fn mundos_lista_y_seleccion() {
         .datapacks_listed(ID, "Creativo-pruebas", Ok(vec![]));
     settle();
     assert_eq!(by_id(&a.ui, "datapacks-empty").len(), 1);
-    // Una respuesta vieja (de otro mundo) no se mezcla.
+    // An old response (from another world) is not mixed in.
     a.worlds.datapacks_listed(
         ID,
         "Mundo de verano",
@@ -163,7 +162,7 @@ fn mundos_lista_y_seleccion() {
     settle();
     assert_eq!(by_id(&a.ui, "datapack").len(), 0);
 
-    // Al volver a la pestaña se recarga y se conserva el elegido.
+    // When returning to the tab it reloads and keeps the selected one.
     a.detail.select_tab(InstanceTab::Content);
     a.detail.select_tab(InstanceTab::Worlds);
     assert_eq!(a.rec.take(), [format!("worlds {ID}")]);
@@ -171,7 +170,7 @@ fn mundos_lista_y_seleccion() {
     assert_eq!(st.get_selected(), 1);
     a.rec.take();
 
-    // Abrir la carpeta del mundo.
+    // Open the world folder.
     click(&by_id(&a.ui, "world-folder")[0]);
     let game_dir = fixtures::detail::sample_detail(ID).unwrap().game_dir;
     let world_dir = game_dir.join("saves").join("Creativo-pruebas");
@@ -194,7 +193,7 @@ fn mundos_modo_dificultad_hardcore_y_trucos() {
             "update-world {ID} Mundo de verano WorldPatch {{ game_mode: Some(Creative), difficulty: None, hardcore: None, allow_commands: None }}"
         )]
     );
-    // El núcleo lo guarda: el mundo nuevo sustituye al anterior.
+    // The core saves it: the new world replaces the previous one.
     let mut w = fixtures::worlds::sample_worlds().remove(0);
     w.game_mode = Some(lcore::world::GameMode::Creative);
     a.worlds.changed(ID, Ok(w));
@@ -203,7 +202,7 @@ fn mundos_modo_dificultad_hardcore_y_trucos() {
 
     click(&button(&a.ui, "Difícil"));
     assert!(a.rec.take()[0].contains("difficulty: Some(Hard)"));
-    // El núcleo falla: aviso y el segmento vuelve a «Normal».
+    // The core fails: notice, and the segment goes back to «Normal».
     a.worlds.changed(
         ID,
         Err(fail("game_already_running", "El juego ya está abierto")),
@@ -218,7 +217,7 @@ fn mundos_modo_dificultad_hardcore_y_trucos() {
     assert!(a.rec.take()[0].contains("hardcore: Some(true)"));
     click(&switches[1]);
     assert!(a.rec.take()[0].contains("allow_commands: Some(true)"));
-    // Sin respuesta buena todavía: al fallar, el interruptor se apaga.
+    // No good response yet: when it fails, the switch turns off.
     a.worlds.changed(ID, Err(fail("io", "Error de disco")));
     settle();
     assert_eq!(by_id(&a.ui, "switch")[1].accessible_checked(), Some(false));
@@ -230,8 +229,8 @@ fn mundos_renombrar_y_borrar() {
     let st = a.ui.global::<WorldsState>();
     a.rec.take();
 
-    // Renombrar: el nombre viene escrito y seleccionado; se reemplaza al
-    // escribir. Vacío no se puede guardar.
+    // Rename: the name comes typed and selected; it is replaced when typing. Empty cannot be
+    // saved.
     click(&by_id(&a.ui, "rename")[0]);
     assert!(st.get_rename_open());
     for _ in 0..1 {
@@ -260,7 +259,7 @@ fn mundos_renombrar_y_borrar() {
     assert!(!st.get_rename_open());
     assert!(a.rec.take().is_empty());
 
-    // Borrar con confirmación: aviso y queda el siguiente elegido.
+    // Delete with confirmation: notice, and the next one stays selected.
     click(&by_id(&a.ui, "delete-world")[0]);
     assert_eq!(by_id(&a.ui, "confirm-delete-world").len(), 1);
     click(&button(&a.ui, "Cancelar"));
@@ -281,7 +280,7 @@ fn mundos_renombrar_y_borrar() {
     );
     assert_eq!(a.rec.take(), [format!("datapacks {ID} Creativo-pruebas")]);
 
-    // Un error al borrar no quita nada.
+    // An error when deleting removes nothing.
     click(&by_id(&a.ui, "delete-world")[0]);
     click(&button(&a.ui, "Borrar para siempre"));
     a.rec.take();
@@ -303,7 +302,7 @@ fn mundos_datapacks() {
     let rows = by_id(&a.ui, "datapack");
     assert_eq!(rows.len(), 3);
 
-    // Activar el desactivado: se pide y la lista se vuelve a leer.
+    // Enable the disabled one: it is requested and the list is read again.
     let switch = |name: &str| {
         ElementHandle::find_by_accessible_label(&a.ui, name)
             .find(|e| e.accessible_role() == Some(AccessibleRole::Switch))
@@ -334,7 +333,7 @@ fn mundos_datapacks() {
         "vuelve a como está en disco"
     );
 
-    // Quitar con confirmación.
+    // Remove with confirmation.
     let remove = ElementHandle::find_by_accessible_label(&a.ui, "Quitar")
         .next()
         .unwrap();
@@ -352,7 +351,7 @@ fn mundos_datapacks() {
     );
     assert_eq!(a.ui.global::<WorldsState>().get_remove_pack(), "");
 
-    // Añadir abre el selector de archivos (en el núcleo).
+    // Add opens the file picker (in the core).
     click(&by_id(&a.ui, "add-datapacks")[0]);
     assert_eq!(
         a.rec.take(),
@@ -369,7 +368,7 @@ fn mundos_con_el_juego_abierto_y_estados() {
     settle();
     assert!(st.get_running());
     assert_eq!(by_id(&a.ui, "running-note").len(), 1);
-    // Nada se puede editar.
+    // Nothing can be edited.
     click(&button(&a.ui, "Creativo"));
     click(&by_id(&a.ui, "rename")[0]);
     click(&by_id(&a.ui, "switch")[0]);
@@ -377,12 +376,12 @@ fn mundos_con_el_juego_abierto_y_estados() {
     click(&by_id(&a.ui, "add-datapacks")[0]);
     assert!(a.rec.take().is_empty());
     assert!(!st.get_rename_open() && !st.get_delete_open());
-    // Al cerrar el juego la lista se vuelve a leer.
+    // When the game closes, the list is read again.
     a.ctl.set_phase(ID, Phase::Idle);
     assert!(!st.get_running());
     assert_eq!(a.rec.take(), [format!("worlds {ID}")]);
 
-    // Sin mundos: estado vacío; con error y sin datos: el error.
+    // No worlds: empty state; with an error and no data: the error.
     a.worlds.listed(ID, Ok(vec![]));
     settle();
     assert_eq!(by_id(&a.ui, "empty").len(), 1);
@@ -391,7 +390,7 @@ fn mundos_con_el_juego_abierto_y_estados() {
     settle();
     assert_eq!(by_id(&a.ui, "worlds-error").len(), 1);
 
-    // Otra instancia: no se mezclan los resultados de la anterior.
+    // Another instance: the results of the previous one are not mixed.
     a.detail.open("vanilla-puro", Some(InstanceTab::Worlds));
     a.worlds.listed(ID, Ok(fixtures::worlds::sample_worlds()));
     assert_eq!(st.get_items().row_count(), 0);
@@ -408,7 +407,7 @@ fn capturas_rejilla_y_visor() {
     a.shots
         .listed(ID, Ok(fixtures::screenshots::sample_screenshots()));
     settle();
-    // Se piden las nueve miniaturas (600 de ancho).
+    // The nine thumbnails are requested (600 wide).
     let asked = a.rec.take();
     assert_eq!(asked.len(), 9);
     assert_eq!(asked[0], "image /tmp/shard-test/screenshots/shot-0.png 600");
@@ -419,9 +418,9 @@ fn capturas_rejilla_y_visor() {
         st.get_items().row_data(7).unwrap().caption,
         "6 oct 2026 0:30"
     );
-    // Mientras tanto, el paisaje del tamaño de la celda.
+    // Meanwhile, the landscape at the cell size.
     assert_eq!(first.image.size().width, 274);
-    // Llega una miniatura: sustituye al paisaje.
+    // A thumbnail arrives: it replaces the landscape.
     let px = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(600, 375);
     a.shots.image_loaded(
         std::path::Path::new("/tmp/shard-test/screenshots/shot-0.png"),
@@ -439,7 +438,7 @@ fn capturas_rejilla_y_visor() {
         [format!("open {}", screenshots_dir.display())]
     );
 
-    // Visor: clic en la tercera, flechas, límites y Escape.
+    // Viewer: click on the third, arrows, limits and Escape.
     click(&by_id(&a.ui, "shot")[2]);
     assert!(st.get_viewer_open());
     assert_eq!(st.get_viewer_index(), 2);
@@ -460,7 +459,7 @@ fn capturas_rejilla_y_visor() {
     click(&button(&a.ui, "Siguiente"));
     assert_eq!(st.get_viewer_index(), 1);
     a.rec.take();
-    // La imagen completa de otra captura (llegó tarde) no se pone.
+    // The full image of another screenshot (it arrived late) is not set.
     let px = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(1920, 1080);
     a.shots.image_loaded(
         std::path::Path::new("/tmp/shard-test/screenshots/shot-3.png"),
@@ -483,7 +482,7 @@ fn capturas_rejilla_y_visor() {
     settle();
     assert!(!st.get_viewer_open());
 
-    // Borrar desde el visor: confirmación, y pasa a la siguiente.
+    // Delete from the viewer: confirmation, and it moves to the next one.
     click(&by_id(&a.ui, "shot")[8]);
     a.rec.take();
     click(&button(&a.ui, "Eliminar"));
@@ -502,11 +501,11 @@ fn capturas_rejilla_y_visor() {
     assert_eq!(st.get_items().row_count(), 8);
     assert!(st.get_viewer_open());
     assert_eq!(st.get_viewer_index(), 7, "la última pasa a la anterior");
-    // El teclado vuelve al visor tras la confirmación.
+    // The keyboard goes back to the viewer after the confirmation.
     key(&a.ui, Key::LeftArrow);
     settle();
     assert_eq!(st.get_viewer_index(), 6);
-    // Un error no quita nada.
+    // An error removes nothing.
     a.shots.deleted(
         ID,
         "2026-10-04_18.07.21.png",
@@ -515,7 +514,7 @@ fn capturas_rejilla_y_visor() {
     assert_eq!(toast(&a.ui), "Error de disco");
     assert_eq!(st.get_items().row_count(), 8);
 
-    // Si se borra la única, el visor se cierra.
+    // If the only one is deleted, the viewer closes.
     a.shots.listed(
         ID,
         Ok(fixtures::screenshots::sample_screenshots()[..1].to_vec()),
@@ -528,8 +527,8 @@ fn capturas_rejilla_y_visor() {
     assert_eq!(by_id(&a.ui, "empty").len(), 1);
 }
 
-/// Un mundo cuyo `level.dat` no se lee enseña el motivo en el idioma de la
-/// interfaz (el núcleo lo da en inglés con un `kind`).
+/// A world whose `level.dat` cannot be read shows the reason in the interface language (the
+/// core gives it in English with a `kind`).
 fn mundo_ilegible_en_el_idioma_de_la_interfaz() {
     for (lang, esperado) in [
         ("es", "level.dat está incompleto: le falta la sección Data"),

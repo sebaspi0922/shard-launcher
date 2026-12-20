@@ -1,7 +1,7 @@
-//! Quitar o actualizar un shader de Horizon que no es el elegido en
-//! `horizon-graphics.txt` actúa sobre su archivo real, no sobre un `.disabled`
-//! inventado: la lista marca como «no activo» a todo shader no elegido, pero en
-//! disco puede estar sin sufijo.
+//! Removing or updating a Horizon shader that is not the one chosen in
+//! `horizon-graphics.txt` acts on its real file, not on an invented `.disabled`: the
+//! list marks every unchosen shader as "not active", but on disk it may have no
+//! suffix.
 
 use std::path::{Path, PathBuf};
 
@@ -28,7 +28,7 @@ fn elegir(game: &Path, nombre: Option<&str>) {
     std::fs::write(game.join("horizon-graphics.txt"), texto).unwrap();
 }
 
-/// Una instancia Horizon sin build: para el contenido solo cuenta el loader.
+/// A Horizon instance without a build: for content only the loader counts.
 async fn instancia_horizon(env: &Env) -> Instance {
     let mut inst = instance(env, "1.21.1", LoaderKind::Fabric).await;
     inst.game.loader = LoaderKind::Horizon;
@@ -37,7 +37,7 @@ async fn instancia_horizon(env: &Env) -> Instance {
     inst
 }
 
-/// Dónde puede estar un archivo en disco: activo y desactivado.
+/// Where a file can be on disk: active and disabled.
 struct Sitio {
     /// Argumento de `remove`.
     consulta: String,
@@ -60,7 +60,7 @@ async fn quitar_un_shader_de_horizon_no_elegido_borra_su_archivo() {
     escribe(&game.join("shaderpacks/b.zip"), "b");
     elegir(&game, Some("a.zip"));
 
-    // La lista dice «no activo» para b.zip, pero en disco está sin sufijo.
+    // The list says "not active" for b.zip, but on disk it has no suffix.
     let lista = env.content.list(&inst.id).await.unwrap();
     let b = lista.iter().find(|c| c.file == "b.zip").unwrap();
     assert!(!b.enabled);
@@ -69,7 +69,7 @@ async fn quitar_un_shader_de_horizon_no_elegido_borra_su_archivo() {
     assert_eq!(quitado.file, "b.zip");
     assert!(!game.join("shaderpacks/b.zip").exists());
     assert!(!game.join("shaderpacks/b.zip.disabled").exists());
-    // El elegido no se toca.
+    // The chosen one is not touched.
     assert!(game.join("shaderpacks/a.zip").is_file());
     let lista = env.content.list(&inst.id).await.unwrap();
     assert_eq!(lista.len(), 1);
@@ -92,7 +92,7 @@ async fn quitar_el_shader_elegido_y_uno_desactivado_de_horizon() {
 }
 
 // ---------------------------------------------------------------------------
-// Propiedad: todo lo listado se puede quitar, sea cual sea su estado en disco
+// Property: everything listed can be removed, whatever its state on disk
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug)]
@@ -100,7 +100,7 @@ enum Forma {
     Activo,
     /// `x.zip.disabled`.
     Sufijo,
-    /// `datapacks/.disabled/x.zip` (solo datapacks).
+    /// `datapacks/.disabled/x.zip` (datapacks only).
     Carpeta,
 }
 
@@ -130,7 +130,7 @@ fn tipo() -> impl Strategy<Value = Tipo> {
     ]
 }
 
-/// Crea el archivo y dice dónde está. El índice hace único el nombre.
+/// Creates the file and says where it is. The index makes the name unique.
 fn crear(game: &Path, i: usize, tipo: Tipo, forma: Forma) -> Sitio {
     let (carpeta, ext, prefijo) = match tipo {
         Tipo::Shader if i.is_multiple_of(2) => ("shaderpacks", "zip", "shader"),
@@ -150,7 +150,7 @@ fn crear(game: &Path, i: usize, tipo: Tipo, forma: Forma) -> Sitio {
     }
     let real = match (tipo, forma) {
         (_, Forma::Activo) => activo.clone(),
-        // Solo los datapacks tienen `.disabled/`; en el resto es el sufijo.
+        // Only datapacks have `.disabled/`; for the rest it is the suffix.
         (Tipo::Datapack, Forma::Carpeta) => en_carpeta,
         _ => sufijo,
     };
@@ -171,10 +171,10 @@ fn todo_lo_listado_en_horizon_se_puede_quitar() {
     let mut runner = TestRunner::new(config(24));
     let estrategia = (
         proptest::collection::vec((tipo(), forma()), 1..8),
-        // Qué shader elige `horizon-graphics.txt`: un índice (puede no ser
-        // shader ni existir) o ninguno.
+        // Which shader `horizon-graphics.txt` chooses: an index (may not be a shader or
+        // may not exist) or none.
         proptest::option::of(0usize..10),
-        // Orden en que se quitan.
+        // Order in which they are removed.
         any::<u64>(),
     );
     runner
@@ -200,8 +200,8 @@ fn todo_lo_listado_en_horizon_se_puede_quitar() {
 
                 let lista = env.content.list(&inst.id).await.unwrap();
                 prop_assert_eq!(lista.len(), sitios.len());
-                // Lo que se ve: solo el shader elegido (y activo en disco) cuenta
-                // como activo entre los shaders.
+                // What is seen: only the chosen shader (and active on disk) counts as active among
+                // the shaders.
                 for c in lista.iter().filter(|c| c.kind == ContentKind::Shader) {
                     let sitio = sitios
                         .iter()
@@ -211,7 +211,7 @@ fn todo_lo_listado_en_horizon_se_puede_quitar() {
                     prop_assert_eq!(c.enabled, elegido && sitio.activo.exists());
                 }
 
-                // Se quitan todos, en un orden que sale de la semilla.
+                // All are removed, in an order that comes from the seed.
                 let mut orden: Vec<usize> = (0..sitios.len()).collect();
                 let mut s = semilla;
                 for i in (1..orden.len()).rev() {
@@ -246,8 +246,8 @@ fn todo_lo_listado_en_horizon_se_puede_quitar() {
         .unwrap();
 }
 
-/// Dos shaders de Modrinth instalados (`a-1.zip` y `b-1.zip`), cada uno con
-/// una versión nueva de otro nombre (`a-2.zip`, `b-2.zip`).
+/// Two installed Modrinth shaders (`a-1.zip` and `b-1.zip`), each with a new version
+/// of another name (`a-2.zip`, `b-2.zip`).
 async fn montar_shaders_con_actualizacion(env: &Env, inst: &Instance) {
     let mut respuesta = serde_json::Map::new();
     for (p, viejo, nuevo) in [("A", "a-1.zip", "a-2.zip"), ("B", "b-1.zip", "b-2.zip")] {
@@ -286,7 +286,8 @@ async fn actualizar_un_shader_de_horizon_no_elegido_sustituye_su_archivo() {
 
     let hay = env.content.check_updates(&inst.id).await.unwrap();
     assert_eq!(hay.len(), 2);
-    // El no elegido se actualiza igual y no deja el viejo junto al nuevo.
+    // The unchosen one is updated the same way and does not leave the old one next to
+    // the new one.
     let hecho = env
         .content
         .update(&inst.id, "b-1.zip")
@@ -308,9 +309,9 @@ fn elegido(game: &Path) -> Option<String> {
     crate::horizon::graphics::picked_shader(&texto)
 }
 
-/// #327: quitar el shader elegido deja la instancia sin shader, no apuntando a
-/// un archivo que ya no está (que volvería a quedar elegido si se instala otro
-/// con ese nombre).
+/// #327: removing the chosen shader leaves the instance with no shader, not pointing
+/// to a file that is no longer there (which would become chosen again if another one
+/// with that name were installed).
 #[tokio::test]
 async fn quitar_el_shader_elegido_de_horizon_deja_la_instancia_sin_shader() {
     let env = env().await;
@@ -320,7 +321,7 @@ async fn quitar_el_shader_elegido_de_horizon_deja_la_instancia_sin_shader() {
     escribe(&game.join("shaderpacks/b.hshader"), "b");
     elegir(&game, Some("a.hshader"));
 
-    // Quitar uno que no es el elegido no cambia la elección.
+    // Removing one that is not the chosen one does not change the choice.
     env.content.remove(&inst.id, "b.hshader").await.unwrap();
     assert_eq!(elegido(&game).as_deref(), Some("a.hshader"));
 
@@ -331,8 +332,8 @@ async fn quitar_el_shader_elegido_de_horizon_deja_la_instancia_sin_shader() {
     assert!(!lista[0].enabled, "{lista:?}");
 }
 
-/// #327: al actualizar el shader elegido a un archivo con otro nombre, la
-/// elección pasa al nuevo (y no cambia si el que se actualiza es otro).
+/// #327: when updating the chosen shader to a file with another name, the choice
+/// moves to the new one (and does not change if the one being updated is another).
 #[tokio::test]
 async fn actualizar_el_shader_elegido_de_horizon_pasa_la_eleccion_al_nuevo() {
     let env = env().await;
@@ -361,7 +362,7 @@ async fn actualizar_el_shader_elegido_de_horizon_pasa_la_eleccion_al_nuevo() {
     assert!(a.enabled, "{lista:?}");
 }
 
-/// Lo mismo con «actualizar todo».
+/// The same with "actualizar todo" (update all).
 #[tokio::test]
 async fn actualizar_todo_en_horizon_deja_elegido_el_shader_nuevo() {
     let env = env().await;

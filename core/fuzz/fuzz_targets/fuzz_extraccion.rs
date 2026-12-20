@@ -1,11 +1,10 @@
-//! Invariante: extraer un `.zip` o un `.tar.gz` (JDK, builds de Horizon,
-//! natives, overrides de un modpack, restauración de un backup) no crea,
-//! cambia ni borra nada fuera de la carpeta de destino.
+//! Invariant: extracting a `.zip` or a `.tar.gz` (JDK, Horizon builds, natives, a modpack's
+//! overrides, restoring a backup) does not create, change or delete anything outside the
+//! destination folder.
 //!
-//! La entrada son secuencias de entradas de archivo (carpetas, archivos,
-//! enlaces simbólicos y duros) con rutas armadas con trozos peligrosos.
-//! Se empaquetan como zip y como tar.gz y se extraen con cada extractor;
-//! si algo fuera del destino cambia, el objetivo entra en pánico.
+//! The input is sequences of archive entries (folders, files, symbolic and hard links) with
+//! paths built from dangerous pieces. They are packed as zip and as tar.gz and extracted
+//! with each extractor; if anything outside the destination changes, the target panics.
 
 #![no_main]
 
@@ -19,9 +18,9 @@ const TROZOS: &[&str] = &[
     "a", "b", "x", "l", "l2", "sub", "..", "..", ".", "", "C:", "c:..", "~", "\\", "a\\..",
 ];
 
-/// Ruta: trozos del repertorio de arriba o el nombre de una entrada anterior
-/// (con más trozos detrás), para que haya enlaces a lo ya extraído y archivos
-/// que pasen por esos enlaces.
+/// Path: pieces from the repertoire above or the name of a previous entry (with more pieces
+/// after it), so that there are links to what was already extracted and files that go
+/// through those links.
 #[derive(Debug, Arbitrary)]
 enum Ruta {
     Suelta(Vec<(u8, bool)>),
@@ -141,14 +140,14 @@ fn zip(entradas: &[Resuelta]) -> Vec<u8> {
             Tipo::Enlace => {
                 let _ = z.add_symlink(e.nombre.as_str(), e.destino.as_str(), archivo);
             }
-            // El zip no tiene enlaces duros.
+            // The zip has no hard links.
             Tipo::Duro => {}
         }
     }
     z.finish().unwrap().into_inner()
 }
 
-/// Todo lo que cuelga de `dir` sin seguir enlaces, con su contenido si es archivo.
+/// Everything under `dir` without following links, with its content if it is a file.
 fn instantanea(base: &Path, dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
     for e in std::fs::read_dir(dir).unwrap().flatten() {
         let p = e.path();
@@ -171,14 +170,14 @@ fn instantanea(base: &Path, dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
     }
 }
 
-/// Si `enlaces_dentro`, además todo enlace simbólico del destino apunta dentro
-/// o está roto (el extractor de JDK los valida; `tar::unpack` no).
+/// If `enlaces_dentro`, also every symbolic link in the destination points inside or is
+/// broken (the JDK extractor validates them; `tar::unpack` does not).
 fn extrae(bytes: &[u8], nombre: &str, enlaces_dentro: bool, extractor: impl Fn(&Path, &Path)) {
     let tmp = tempfile::tempdir().unwrap();
     let base = std::fs::canonicalize(tmp.path()).unwrap();
     let destino = base.join("raiz/destino");
     std::fs::create_dir_all(&destino).unwrap();
-    // Vecinos del destino que un `..` o un enlace podrían alcanzar.
+    // Neighbors of the destination that a `..` or a link could reach.
     for sitio in [base.clone(), base.join("raiz")] {
         std::fs::write(sitio.join("fuera.txt"), b"intacto").unwrap();
         for d in ["a", "b", "x", "l"] {
@@ -214,9 +213,9 @@ fn extrae(bytes: &[u8], nombre: &str, enlaces_dentro: bool, extractor: impl Fn(&
     }
 }
 
-/// Enlaces simbólicos que cuelgan de `dir`, sin seguirlos.
+/// Symbolic links under `dir`, without following them.
 fn enlaces(dir: &Path, out: &mut Vec<PathBuf>) {
-    // Una carpeta sin permiso de lectura (modo del archivo) no tiene enlaces que ver.
+    // A folder without read permission (file mode) has no links to see.
     let Ok(lista) = std::fs::read_dir(dir) else {
         return;
     };
@@ -245,12 +244,12 @@ fuzz_target!(|entradas: Vec<Entrada>| {
     extrae(&z, "natives.zip", true, |a, d| {
         let _ = lcore::install::extract_zip(a, d, &[]);
     });
-    // Overrides de un modpack: dos prefijos (el segundo pisa al primero).
+    // Overrides of a modpack: two prefixes (the second overwrites the first).
     extrae(&z, "modpack.zip", true, |a, d| {
         let prefijos = ["x".to_owned(), "sub".to_owned()];
         lcore::fuzz_hooks::extraer_overrides(a, &prefijos, d);
     });
-    // Restauración de un backup: entera y desde una subcarpeta.
+    // Restoring a backup: whole and from a subfolder.
     for strip in ["", "x/"] {
         extrae(&z, "backup.zip", true, |a, d| {
             lcore::fuzz_hooks::restaurar_backup(a, d, strip);

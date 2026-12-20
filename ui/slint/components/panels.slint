@@ -1,13 +1,13 @@
-// Superficies y etiquetas de common.dart y media.dart: Panel, SectionTitle y
-// ColorBadge. Compartidas por todas las pantallas. (Tag está en common.slint.)
+// Surfaces and labels from common.dart and media.dart: Panel, SectionTitle and
+// ColorBadge. Shared by all screens. (Tag is in common.slint.)
 
 import { Palette, Theme, Type } from "../theme.slint";
 import { Txt, Icon } from "base.slint";
 
-// Panel (common.dart): superficie translúcida con borde fino. El contenido va
-// como hijo; el relleno por defecto es 20 más el borde de 1.
+// Panel (common.dart): translucent surface with a thin border. The content goes
+// as a child; the default padding is 20 plus the 1 border.
 export component Panel inherits Rectangle {
-    // 1, 2 o 3: superficie 1/2/3 sobre la base del estilo.
+    // 1, 2 or 3: surface 1/2/3 over the style's base.
     in property <int> level: 1;
     in property <length> pad: 20px;
     in property <length> radius: Theme.radius-card;
@@ -21,7 +21,7 @@ export component Panel inherits Rectangle {
     }
 }
 
-// SectionTitle: título (titleMedium) y algo opcional a la derecha, 12 debajo.
+// SectionTitle: title (titleMedium) and something optional on the right, 12 below.
 export component SectionTitle inherits HorizontalLayout {
     in property <string> text;
     padding-bottom: 12px;
@@ -29,7 +29,7 @@ export component SectionTitle inherits HorizontalLayout {
     @children
 }
 
-// ColorBadge (media.dart): píldora tenue de un color.
+// ColorBadge (media.dart): faint pill of one color.
 export component ColorBadge inherits Rectangle {
     in property <string> text;
     in property <string> icon;

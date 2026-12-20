@@ -1,15 +1,15 @@
-//! Prueba a mano del flujo de lanzamiento con el núcleo real: abre Inicio
-//! con una carpeta de datos de verdad, pulsa «Jugar» con un clic sobre la UI
-//! y guarda una captura en cada fase (Preparando, Descargando x/y, Iniciando,
-//! En juego). Con el juego abierto lo cierra (como si se cerrara mal) y
-//! captura el aviso de cierre inesperado.
+//! Manual test of the launch flow with the real core: opens Inicio
+//! with a real data folder, presses "Jugar" with a click on the UI
+//! and saves a screenshot at each phase (Preparando, Descargando x/y, Iniciando,
+//! En juego). With the game open it closes it (as if it were closed badly) and
+//! captures the unexpected-close notice.
 //!
 //!   cargo run -p shard-ui --example lanzar_real -- DATOS SALIDA
 //!
-//! DATOS necesita una instancia y una cuenta (`shard account add-offline`,
-//! `shard instance create`). El juego abre su ventana en `DISPLAY`. Usa el
-//! backend de pruebas de Slint (sin ventana) porque en un weston sin pantalla
-//! Xwayland se cae con los clics sintéticos de xdotool.
+//! DATOS needs an instance and an account (`shard account add-offline`,
+//! `shard instance create`). The game opens its window on `DISPLAY`. It uses the
+//! Slint test backend (no window) because in a weston without a screen
+//! Xwayland crashes with xdotool's synthetic clicks.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -121,8 +121,8 @@ fn main() {
             if hero.launch.phase == LaunchPhase::Running && running_since.get().is_none() {
                 running_since.set(Some(Instant::now()));
             }
-            // Con el juego en marcha un rato, se cierra a la fuerza: el núcleo
-            // avisa GameExited con código ≠ 0 y sale el aviso de cierre.
+            // With the game running for a while, it is force-closed: the core
+            // reports GameExited with code ≠ 0 and the close notice appears.
             if let Some(t) = running_since.get()
                 && t.elapsed() > Duration::from_secs(8)
                 && !killed.get()
@@ -156,6 +156,6 @@ fn main() {
         },
     );
     slint::run_event_loop().unwrap();
-    // Sin esperar a las tareas del núcleo que siguen escuchando eventos.
+    // Without waiting for the core tasks that keep listening for events.
     std::process::exit(0);
 }

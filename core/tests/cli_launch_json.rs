@@ -1,6 +1,6 @@
-//! `shard launch <instancia> --json` sin `--detach`: si la CLI deja de esperar
-//! al juego (Ctrl+C), stdout lleva igualmente un único documento JSON. Con un
-//! Java falso (un script que duerme), sin red.
+//! `shard launch <instancia> --json` without `--detach`: if the CLI stops waiting for
+//! the game (Ctrl+C), stdout still carries a single JSON document. With a fake Java (a
+//! script that sleeps), no network.
 
 #![cfg(unix)]
 
@@ -38,7 +38,7 @@ fn escribe(path: &Path, datos: &[u8]) {
     std::fs::write(path, datos).unwrap();
 }
 
-/// Una versión vanilla ya instalada, sin librerías ni assets que bajar.
+/// An already installed vanilla version, with no libraries or assets to download.
 fn instala_version_falsa(data: &Path) {
     let cliente: &[u8] = b"jar del cliente";
     let indice = serde_json::to_vec(&json!({ "objects": {} })).unwrap();
@@ -68,7 +68,7 @@ fn espera(mut cond: impl FnMut() -> bool, que: &str) {
     }
 }
 
-/// Pase lo que pase en el test, ni la CLI ni el Java falso se quedan vivos.
+/// Whatever happens in the test, neither the CLI nor the fake Java stays alive.
 struct Procesos {
     cli: Child,
     pidfile: PathBuf,
@@ -80,8 +80,8 @@ impl Drop for Procesos {
             .ok()
             .and_then(|t| t.trim().parse::<i32>().ok())
         {
-            // SAFETY: señal al pid que escribió el juego falso; si ya no
-            // existe, kill falla sin más efecto.
+            // SAFETY: signal to the pid written by the fake game; if it no longer
+            // exists, kill fails with no further effect.
             unsafe { libc::kill(juego, libc::SIGKILL) };
         }
         let _ = self.cli.kill();
@@ -96,7 +96,7 @@ fn ctrl_c_mientras_el_juego_sigue_deja_un_documento() {
     let tmp = dir.path();
     instala_version_falsa(&data);
 
-    // Java falso: anota su pid y se queda dormido.
+    // Fake Java: records its pid and goes to sleep.
     let pidfile = tmp.join("juego.pid");
     let java = tmp.join("java");
     escribe(
@@ -126,9 +126,9 @@ fn ctrl_c_mientras_el_juego_sigue_deja_un_documento() {
     cmd.args(["launch", "falsa"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // SAFETY: solo llama a signal(2), seguro entre fork y exec. Con SIGINT
-    // ignorado desde el principio, uno que llegue antes de que la CLI
-    // instale su manejador de Ctrl+C no la mata: se reintenta hasta que salga.
+    // SAFETY: it only calls signal(2), which is safe between fork and exec. With SIGINT
+    // ignored from the start, one that arrives before the CLI installs its Ctrl+C handler
+    // does not kill it: it is retried until it exits.
     unsafe {
         cmd.pre_exec(|| {
             libc::signal(libc::SIGINT, libc::SIG_IGN);
@@ -145,7 +145,7 @@ fn ctrl_c_mientras_el_juego_sigue_deja_un_documento() {
         || {
             estado = procesos.cli.try_wait().unwrap();
             if estado.is_none() {
-                // SAFETY: señal a un hijo nuestro que aún no hemos recogido.
+                // SAFETY: signal to a child of ours that we have not reaped yet.
                 unsafe { libc::kill(procesos.cli.id() as i32, libc::SIGINT) };
             }
             estado.is_some()

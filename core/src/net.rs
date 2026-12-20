@@ -1,5 +1,5 @@
-//! Cliente HTTP único: User-Agent propio, timeouts, reintentos con backoff y
-//! caché de JSON con validación (ETag / Last-Modified) para trabajar sin red.
+//! Single HTTP client: own User-Agent, timeouts, retries with backoff and a JSON
+//! cache with validation (ETag / Last-Modified) to work without a network.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -19,8 +19,8 @@ pub const USER_AGENT: &str = concat!(
     " (fast, open-source Minecraft launcher)"
 );
 
-/// Lo máximo que se lee en memoria de una respuesta (JSON, texto, SHA-1…).
-/// Los archivos van a disco con `download`, que tiene su propio tope.
+/// The most that is read into memory from a response (JSON, text, SHA-1...). Files
+/// go to disk with `download`, which has its own cap.
 pub(crate) const TOPE_CUERPO: u64 = 32 << 20;
 
 #[derive(Debug, Clone)]
@@ -41,7 +41,7 @@ impl Default for RetryPolicy {
 }
 
 impl RetryPolicy {
-    /// Espera antes del intento `attempt` (1 = primer reintento), con jitter.
+    /// Wait before attempt `attempt` (1 = first retry), with jitter.
     fn delay(&self, attempt: u32) -> Duration {
         let exp = self
             .base_delay
@@ -54,38 +54,37 @@ impl RetryPolicy {
 
 #[derive(Debug, Clone)]
 pub struct Http {
-    /// Se crea en el primer uso y, si falla, se vuelve a probar en cada uno:
-    /// sin certificados del sistema no se puede crear, y eso no debe impedir
-    /// lo que no usa la red (rutas, instancias, `--offline`). Compartido con
-    /// los clones: el primero que lo necesita lo crea para todos.
+    /// It is created on first use and, if that fails, it is tried again on each one:
+    /// without system certificates it cannot be created, and that must not prevent what
+    /// does not use the network (paths, instances, `--offline`). Shared with the clones:
+    /// the first that needs it creates it for all.
     client: Arc<ClientePerezoso>,
     cache_dir: PathBuf,
     offline: bool,
     retry: RetryPolicy,
-    /// Pruebas: hosts a los que también se puede redirigir.
+    /// Tests: hosts that can also be redirected to.
     hosts_extra: Vec<String>,
-    /// Escrituras de caché en curso (van en segundo plano).
+    /// Cache writes in progress (they run in the background).
     escrituras: Arc<Escrituras>,
 }
 
-/// Cuenta de las escrituras de caché pendientes y aviso de que acabaron.
+/// Count of pending cache writes and a notice that they finished.
 #[derive(Debug, Default)]
 struct Escrituras {
     en_curso: AtomicUsize,
     acabada: tokio::sync::Notify,
 }
 
-/// El cliente y el cerrojo que serializa su construcción: sin él, varias
-/// tareas que piden el cliente a la vez (`download_all` lanza una por
-/// archivo) construirían uno cada una y descartarían todos menos uno.
+/// The client and the lock that serializes its construction: without it, several
+/// tasks asking for the client at once (`download_all` launches one per file) would
+/// each build one and discard all but one.
 #[derive(Debug, Default)]
 struct ClientePerezoso {
     cliente: OnceLock<reqwest::Client>,
-    /// El de las peticiones con credenciales: solo sigue redirecciones al
-    /// mismo origen.
+    /// The one for requests with credentials: it only follows redirects to the same origin.
     credenciales: OnceLock<reqwest::Client>,
     construccion: Mutex<()>,
-    /// Pruebas: cuántas veces se llegó a construir un cliente.
+    /// Tests: how many times a client was actually built.
     #[cfg(test)]
     construidos: std::sync::atomic::AtomicUsize,
 }
@@ -100,9 +99,9 @@ struct CacheEntry {
 }
 
 impl Http {
-    /// No falla ni toca la red: el cliente (que carga los certificados) se
-    /// crea en el primer `client()`, así que lo que no usa la red (rutas,
-    /// instancias, `--offline`) no paga por él.
+    /// It neither fails nor touches the network: the client (which loads the
+    /// certificates) is created on the first `client()`, so what does not use the network
+    /// (paths, instances, `--offline`) does not pay for it.
     pub fn new(cache_dir: PathBuf, offline: bool) -> Self {
         Self {
             client: Arc::default(),
@@ -114,7 +113,7 @@ impl Http {
         }
     }
 
-    /// Pruebas: usa este cliente (timeouts cortos, otro resolver DNS…).
+    /// Tests: uses this client (short timeouts, another DNS resolver...).
     #[cfg(test)]
     pub(crate) fn with_client(mut self, client: reqwest::Client) -> Self {
         self.client = Arc::new(ClientePerezoso {
@@ -124,8 +123,8 @@ impl Http {
         self
     }
 
-    /// Pruebas: además de `HOSTS_REDIRECCION`, se redirige a estos hosts. Hay
-    /// que llamarlo antes del primer uso del cliente.
+    /// Tests: besides `HOSTS_REDIRECCION`, redirects to these hosts are allowed. It must
+    /// be called before the first use of the client.
     #[cfg(test)]
     pub(crate) fn with_hosts_de_redireccion(mut self, hosts: Vec<String>) -> Self {
         self.hosts_extra = hosts;
@@ -137,18 +136,17 @@ impl Http {
         self
     }
 
-    /// El cliente HTTP; si aún no existe, se intenta crear. Con `offline` es
-    /// un cliente que no resuelve nombres y cuyo único camino es un proxy
-    /// inexistente: ni nombres ni IP literales llegan a conectar. También
-    /// sirve para el código de otros crates (SISU) que hace sus propias
-    /// peticiones.
+    /// The HTTP client; if it does not exist yet, creation is attempted. With `offline`
+    /// it is a client that does not resolve names and whose only path is a nonexistent
+    /// proxy: neither names nor literal IPs manage to connect. It also serves the code
+    /// of other crates (SISU) that make their own requests.
     pub fn client(&self) -> Result<&reqwest::Client> {
         let perezoso = &*self.client;
         if let Some(c) = perezoso.cliente.get() {
             return Ok(c);
         }
-        // Un solo hilo construye; los demás esperan y ven el resultado. Si
-        // falla, el error vuelve a quien lo pidió y el siguiente lo reintenta.
+        // One thread builds; the others wait and see the result. If it fails, the error goes
+        // back to whoever asked and the next one retries.
         let _turno = perezoso
             .construccion
             .lock()
@@ -164,7 +162,7 @@ impl Http {
         Ok(perezoso.cliente.get_or_init(|| c))
     }
 
-    /// El cliente de las peticiones con credenciales (ver `lleva_credenciales`).
+    /// The client for requests with credentials (see `lleva_credenciales`).
     fn client_credenciales(&self) -> Result<&reqwest::Client> {
         let perezoso = &*self.client;
         if let Some(c) = perezoso.credenciales.get() {
@@ -181,13 +179,13 @@ impl Http {
         Ok(perezoso.credenciales.get_or_init(|| c))
     }
 
-    /// Pruebas: si ya se construyó el cliente.
+    /// Tests: whether the client was already built.
     #[cfg(test)]
     pub(crate) fn client_built(&self) -> bool {
         self.client.cliente.get().is_some()
     }
 
-    /// Pruebas: cuántos clientes se construyeron de verdad.
+    /// Tests: how many clients were really built.
     #[cfg(test)]
     pub(crate) fn clientes_construidos(&self) -> usize {
         self.client
@@ -195,8 +193,8 @@ impl Http {
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// Si el cliente ya está construido (la primera petición no pagará por
-    /// él). No lo construye.
+    /// Whether the client is already built (the first request will not pay for it). It
+    /// does not build it.
     pub fn client_listo(&self) -> bool {
         self.client.cliente.get().is_some()
     }
@@ -205,7 +203,7 @@ impl Http {
         self.offline
     }
 
-    /// Un error de red cuando se trabaja sin red es, en realidad, `Offline`.
+    /// A network error when working without a network is, in fact, `Offline`.
     pub(crate) fn offline_error(&self, e: Error) -> Error {
         match e {
             Error::Network(ref n) if self.offline => Error::Offline {
@@ -215,10 +213,9 @@ impl Http {
         }
     }
 
-    /// Envía la petición que construye `build`, reintentando errores de
-    /// conexión, 429 y 5xx (no los de TLS ni certificados). Devuelve la última
-    /// respuesta sea cual sea su estado. Con `offline` no sale nada: falla con
-    /// `Error::Offline`.
+    /// Sends the request that `build` builds, retrying connection errors, 429 and 5xx
+    /// (not TLS or certificate ones). Returns the last response whatever its status.
+    /// With `offline` nothing goes out: it fails with `Error::Offline`.
     pub async fn send(
         &self,
         build: impl Fn(&reqwest::Client) -> RequestBuilder,
@@ -259,7 +256,7 @@ impl Http {
         }
     }
 
-    /// GET de un JSON con reintentos, sin caché.
+    /// GET of a JSON with retries, without a cache.
     pub async fn get_json<T: DeserializeOwned>(&self, url: &str) -> Result<T> {
         if self.offline {
             return Err(Error::Offline { url: url.into() });
@@ -269,10 +266,10 @@ impl Http {
         serde_json::from_str(&text).map_err(|e| Error::json(url, e))
     }
 
-    /// GET de un JSON con caché en disco. Si la copia tiene menos de `ttl`, no
-    /// se pide; si no, se revalida. Sin red, o si el servidor falla de forma
-    /// pasajera (408, 429 o 5xx), se usa la copia aunque esté vieja. Una copia
-    /// que ya no encaja con `T` se trata como si no existiera.
+    /// GET of a JSON with a disk cache. If the copy is younger than `ttl`, it is not
+    /// requested; otherwise it is revalidated. Without a network, or if the server fails
+    /// transiently (408, 429 or 5xx), the copy is used even if it is old. A copy that no
+    /// longer fits `T` is treated as if it did not exist.
     pub async fn get_json_cached<T: DeserializeOwned>(
         &self,
         url: &str,
@@ -280,7 +277,7 @@ impl Http {
     ) -> Result<T> {
         let path = self.cache_path(url);
         let leida: Option<CacheEntry> = read_json(&path).await.ok().flatten();
-        // La copia solo cuenta si se lee como `T`: si no, pedir de nuevo.
+        // The copy only counts if it reads as `T`: if not, request again.
         let mut cached = leida.and_then(|entry| {
             let valor = serde_json::from_str::<T>(&entry.body).ok()?;
             Some((entry, valor))
@@ -314,7 +311,7 @@ impl Http {
         let resp = match result {
             Ok(resp) => resp,
             Err(e) => {
-                // Sin red: la copia vieja es mejor que nada.
+                // Without a network: the old copy is better than nothing.
                 if let Some((_, valor)) = cached {
                     tracing::warn!(%url, error = %e, "using the cached copy");
                     return Ok(valor);
@@ -334,7 +331,7 @@ impl Http {
         let resp = match check_status(resp) {
             Ok(resp) => resp,
             Err(e) => {
-                // 408, 429 y 5xx pasan solos; 403 o 404 no (podrían ser reales).
+                // 408, 429 and 5xx pass by themselves; 403 or 404 do not (they could be real).
                 if let Error::HttpStatus { status, .. } = e
                     && (status == 408 || status == 429 || status >= 500)
                     && let Some((_, valor)) = cached
@@ -360,10 +357,10 @@ impl Http {
         Ok(value)
     }
 
-    /// Guarda la entrada sin hacer esperar a quien pidió el JSON: con la
-    /// escritura atómica de siempre (temporal, `sync_all` y renombrado), pero
-    /// en un hilo bloqueante, que sigue aunque el programa acabe justo
-    /// después. Si falla, se avisa en el log y se vuelve a pedir la próxima vez.
+    /// Saves the entry without making the caller of the JSON wait: with the usual atomic
+    /// write (temp file, `sync_all` and rename), but on a blocking thread, which keeps
+    /// going even if the program ends right after. If it fails, a warning goes in the
+    /// log and it is requested again next time.
     fn guardar_en_segundo_plano(&self, path: PathBuf, entry: CacheEntry) {
         let escrituras = Arc::clone(&self.escrituras);
         escrituras.en_curso.fetch_add(1, Ordering::SeqCst);
@@ -381,13 +378,13 @@ impl Http {
         });
     }
 
-    /// Espera a que terminen las escrituras de caché que quedaron en segundo
-    /// plano (las pruebas y quien necesite leer la caché a continuación).
+    /// Waits for the cache writes left in the background to finish (tests and whoever
+    /// needs to read the cache next).
     pub async fn esperar_escrituras(&self) {
         loop {
             let acabada = self.escrituras.acabada.notified();
             tokio::pin!(acabada);
-            // Se apunta antes de mirar la cuenta para no perder un aviso.
+            // It is registered before looking at the count so a notice is not lost.
             acabada.as_mut().enable();
             if self.escrituras.en_curso.load(Ordering::SeqCst) == 0 {
                 return;
@@ -396,8 +393,8 @@ impl Http {
         }
     }
 
-    /// Pruebas: deja `body` en la caché de `url` como recién pedido, para
-    /// probar sin red lo que lee URLs fijas (el manifiesto de Mojang…).
+    /// Tests: leaves `body` in the cache of `url` as if just requested, to test without
+    /// a network what reads fixed URLs (the Mojang manifest...).
     #[cfg(test)]
     pub(crate) async fn seed_cache(&self, url: &str, body: &str) {
         let entry = CacheEntry {
@@ -428,11 +425,10 @@ fn build_client(
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(60));
     if offline {
-        // Ningún nombre se resuelve (`SinRed`) y todo el tráfico va a un proxy
-        // que tampoco se resuelve: así una IP literal no conecta directo, sino
-        // que falla al buscar el proxy. Sin raíces de certificados: no hay
-        // conexión que verificar y así no se leen del sistema (`send` lo crea
-        // solo para armar la URL del error).
+        // No name is resolved (`SinRed`) and all traffic goes to a proxy that does not
+        // resolve either: so a literal IP does not connect directly, but fails when looking
+        // up the proxy. Without certificate roots: there is no connection to verify and so
+        // they are not read from the system (`send` creates it only to build the error URL).
         return builder
             .dns_resolver(SinRed)
             .proxy(reqwest::Proxy::all("http://sin-red.invalid:1")?)
@@ -444,16 +440,16 @@ fn build_client(
         .build()
 }
 
-/// Como mucho tantas redirecciones seguidas por petición (las de reqwest).
+/// At most this many consecutive redirects per request (reqwest's).
 const MAX_REDIRECCIONES: usize = 10;
 
-/// Servidores (y sus subdominios) a los que se puede saltar desde otro host:
-/// los de cada fuente (Modrinth, CurseForge, Mojang, Fabric, Quilt, Forge,
-/// NeoForge, Adoptium, la actualización de Shard y las cuentas de Microsoft)
-/// y los de GitHub y GitLab, cuyas descargas acaban en
-/// `objects.githubusercontent.com` o `release-assets.githubusercontent.com`.
-/// Es lo que tocan hoy las descargas, comprobado con `curl -sI -L`; un host
-/// legítimo que falte se añade aquí. Redirigir al host de origen siempre vale.
+/// Servers (and their subdomains) that can be jumped to from another host: those of
+/// each source (Modrinth, CurseForge, Mojang, Fabric, Quilt, Forge, NeoForge,
+/// Adoptium, the Shard update and Microsoft accounts) and those of GitHub and GitLab,
+/// whose downloads end up at `objects.githubusercontent.com` or
+/// `release-assets.githubusercontent.com`. This is what downloads touch today,
+/// checked with `curl -sI -L`; a legitimate host that is missing is added here.
+/// Redirecting to the origin host is always valid.
 const HOSTS_REDIRECCION: &[&str] = &[
     "modrinth.com",
     "forgecdn.net",
@@ -484,16 +480,15 @@ fn es_host_de(host: &str, lista: &[&str]) -> bool {
         .any(|d| host == *d || host.strip_suffix(d).is_some_and(|p| p.ends_with('.')))
 }
 
-/// Por qué no se sigue una redirección a `siguiente`, o `None` si se sigue;
-/// `previas` son las URLs ya pedidas, la inicial incluida. Reglas:
-/// - Nunca de https a otro esquema: la regla «solo https» mira la URL inicial
-///   y un 302 a http se la saltaría.
-/// - Solo al host de la URL inicial o a uno de `HOSTS_REDIRECCION` (o de
-///   `extra`): un servidor comprometido no manda las descargas a cualquier
-///   sitio.
-/// - Con `credenciales` (la petición lleva `x-api-key`, `authorization`…)
-///   solo al mismo origen: reqwest solo quita `authorization` y `cookie` al
-///   cambiar de host, no el resto.
+/// Why a redirect to `siguiente` is not followed, or `None` if it is followed;
+/// `previas` are the URLs already requested, the initial one included. Rules:
+/// - Never from https to another scheme: the "https only" rule looks at the initial
+///   URL and a 302 to http would skip it.
+/// - Only to the host of the initial URL or to one of `HOSTS_REDIRECCION` (or of
+///   `extra`): a compromised server does not send downloads anywhere.
+/// - With `credenciales` (the request carries `x-api-key`, `authorization`...) only
+///   to the same origin: reqwest only strips `authorization` and `cookie` when
+///   changing host, not the rest.
 pub(crate) fn rechazo_de_redireccion(
     previas: &[reqwest::Url],
     siguiente: &reqwest::Url,
@@ -528,8 +523,8 @@ pub(crate) fn rechazo_de_redireccion(
     (!conocido).then(|| format!("redirects to {host}, which is not a known server"))
 }
 
-/// Sigue las redirecciones que permite `rechazo_de_redireccion`; las demás
-/// son un error (con `stop()` el 302 llegaría como si fuera la respuesta).
+/// Follows the redirects that `rechazo_de_redireccion` allows; the others are an
+/// error (with `stop()` the 302 would arrive as if it were the response).
 fn politica_redirecciones(extra: Vec<String>, credenciales: bool) -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(move |intento| {
         match rechazo_de_redireccion(intento.previous(), intento.url(), &extra, credenciales) {
@@ -539,7 +534,7 @@ fn politica_redirecciones(extra: Vec<String>, credenciales: bool) -> reqwest::re
     })
 }
 
-/// Si la petición lleva algo que no debe llegar a otro servidor.
+/// Whether the request carries something that must not reach another server.
 fn lleva_credenciales(req: &reqwest::Request) -> bool {
     !req.url().username().is_empty()
         || req.url().password().is_some()
@@ -552,7 +547,7 @@ fn lleva_credenciales(req: &reqwest::Request) -> bool {
         })
 }
 
-/// Resolutor de nombres que siempre falla (modo `--offline`).
+/// Name resolver that always fails (`--offline` mode).
 struct SinRed;
 
 impl reqwest::dns::Resolve for SinRed {
@@ -561,9 +556,8 @@ impl reqwest::dns::Resolve for SinRed {
     }
 }
 
-/// Errores que fallarían igual al repetir: TLS, certificados, el propio
-/// cliente (sin certificados del sistema no se puede crear) o una
-/// redirección rechazada.
+/// Errors that would fail the same on repeat: TLS, certificates, the client itself
+/// (without system certificates it cannot be created) or a rejected redirect.
 pub(crate) fn is_permanent(e: &reqwest::Error) -> bool {
     e.is_builder()
         || e.is_redirect()
@@ -596,10 +590,10 @@ fn header_string(resp: &Response, name: header::HeaderName) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Lee el cuerpo de `resp` por trozos y corta en cuanto pasa de
-/// `TOPE_CUERPO`: un servidor roto o hostil que no acaba de mandar no llena
-/// la RAM. Un `content-length` que ya pasa del tope ni se empieza a leer.
-/// El error es `InvalidInput`: no se reintenta.
+/// Reads the body of `resp` in chunks and stops as soon as it goes past
+/// `TOPE_CUERPO`: a broken or hostile server that never finishes sending does not
+/// fill the RAM. A `content-length` that already goes past the cap is not even
+/// started. The error is `InvalidInput`: it is not retried.
 pub(crate) async fn leer_cuerpo(mut resp: Response) -> Result<Vec<u8>> {
     let demasiado = |resp: &Response| {
         Error::InvalidInput(format!(
@@ -612,7 +606,7 @@ pub(crate) async fn leer_cuerpo(mut resp: Response) -> Result<Vec<u8>> {
     if anunciado.is_some_and(|n| n > TOPE_CUERPO) {
         return Err(demasiado(&resp));
     }
-    // El anunciado solo orienta la reserva; no se fía de él.
+    // The announced one only guides the reservation; it is not trusted.
     let mut cuerpo = Vec::with_capacity(anunciado.unwrap_or(0).min(1 << 20) as usize);
     while let Some(trozo) = resp.chunk().await? {
         if (cuerpo.len() + trozo.len()) as u64 > TOPE_CUERPO {
@@ -623,8 +617,8 @@ pub(crate) async fn leer_cuerpo(mut resp: Response) -> Result<Vec<u8>> {
     Ok(cuerpo)
 }
 
-/// Como `leer_cuerpo`, como texto UTF-8 (lo no válido se sustituye y un BOM
-/// inicial se quita, como hace `Response::text`).
+/// Like `leer_cuerpo`, as UTF-8 text (invalid bytes are replaced and an initial BOM is
+/// removed, as `Response::text` does).
 pub(crate) async fn leer_texto(resp: Response) -> Result<String> {
     let cuerpo = leer_cuerpo(resp).await?;
     let texto = String::from_utf8_lossy(&cuerpo);
@@ -644,11 +638,11 @@ pub fn check_status(resp: Response) -> Result<Response> {
     }
 }
 
-/// Pruebas: servidor que responde en texto plano a todo lo que llegue y
-/// cuenta las conexiones. A su URL https:// le toca un error de TLS.
-/// Lee el ClientHello antes de responder y no cierra hasta el EOF del
-/// cliente: si quedaran datos sin leer, el cierre sería un RST, y Windows
-/// descarta lo recibido (el cliente vería ConnectionReset, no TLS).
+/// Tests: server that answers in plain text to everything that arrives and counts the
+/// connections. Its https:// URL gets a TLS error. It reads the ClientHello before
+/// answering and does not close until the client's EOF: if unread data remained, the
+/// close would be an RST, and Windows discards what was received (the client would
+/// see ConnectionReset, not TLS).
 #[cfg(test)]
 pub(crate) async fn servidor_texto_plano()
 -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
@@ -716,7 +710,7 @@ mod tests {
 
     #[tokio::test]
     async fn conexion_rechazada_da_connect() {
-        // Un puerto que estaba libre y se cierra: nadie escucha.
+        // A port that was free and is closed: nobody listens.
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
@@ -763,8 +757,8 @@ mod tests {
 
     #[tokio::test]
     async fn un_json_que_no_encaja_no_es_una_descarga_cortada() {
-        // Como en auth/mc.rs: `check_status(resp)?.json()` con un cuerpo
-        // completo que no es el JSON esperado. Reintentar no lo arregla.
+        // As in auth/mc.rs: `check_status(resp)?.json()` with a complete body that is not
+        // the expected JSON. Retrying does not fix it.
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .respond_with(ResponseTemplate::new(200).set_body_string("<html>mantenimiento</html>"))
@@ -789,7 +783,7 @@ mod tests {
     #[tokio::test]
     async fn un_cuerpo_cortado_da_interrupted() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        // Promete 100 bytes, manda 5 y cierra tras leer la petición.
+        // Promises 100 bytes, sends 5 and closes after reading the request.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         tokio::spawn(async move {
@@ -810,7 +804,7 @@ mod tests {
         assert!(err.to_string().contains("was cut off"), "{err}");
     }
 
-    /// Resolver que nunca encuentra nada, como un DNS caído.
+    /// Resolver that never finds anything, like a DNS that is down.
     struct SinDns;
 
     impl reqwest::dns::Resolve for SinDns {
@@ -857,8 +851,8 @@ mod tests {
         assert_eq!(v, vec![7]);
     }
 
-    // Los tests de `client()` necesitan que reqwest pueda construir el cliente
-    // (certificados raíz del sistema); en CI de las tres plataformas los hay.
+    // The `client()` tests need reqwest to be able to build the client (system root
+    // certificates); on CI for the three platforms they exist.
     #[test]
     fn un_http_nuevo_no_ha_construido_el_cliente() {
         let dir = tempfile::tempdir().unwrap();
@@ -941,7 +935,7 @@ mod tests {
             "{err:?}"
         );
 
-        // El cliente que se entrega a otros crates tampoco conecta.
+        // The client that is handed to other crates does not connect either.
         let err = offline
             .client()
             .unwrap()
@@ -955,7 +949,7 @@ mod tests {
             Error::Offline { .. }
         ));
 
-        // Tampoco con una IP literal (no pasa por el resolutor de nombres).
+        // Not with a literal IP either (it does not go through the name resolver).
         let ip = format!("{}/x", server.uri());
         assert!(ip.contains("127.0.0.1"), "{ip}");
         let err = offline.client().unwrap().get(&ip).send().await.unwrap_err();
@@ -1024,7 +1018,7 @@ mod tests {
         let http = Http::new(dir.path().into(), false).with_retry(fast());
         let v: serde_json::Value = http.get_json_cached(&url, Duration::ZERO).await.unwrap();
         assert_eq!(v["a"], 1);
-        // La caché se guarda en segundo plano: hay que esperarla para revalidar.
+        // The cache is saved in the background: it has to be awaited before revalidating.
         http.esperar_escrituras().await;
         // TTL cero: revalida y recibe 304.
         let v: serde_json::Value = http.get_json_cached(&url, Duration::ZERO).await.unwrap();
@@ -1040,7 +1034,7 @@ mod tests {
         assert!(matches!(err, Error::Offline { .. }));
     }
 
-    /// Nombres de los archivos de la caché (sin temporales sueltos).
+    /// Names of the cache files (without stray temp files).
     fn archivos(dir: &std::path::Path) -> Vec<String> {
         let mut v: Vec<String> = std::fs::read_dir(dir)
             .unwrap()
@@ -1064,14 +1058,14 @@ mod tests {
         let server = servidor_con(r#"{"a":1,"b":[1,2]}"#).await;
         let url = format!("{}/m.json", server.uri());
         let dir = tempfile::tempdir().unwrap();
-        // La carpeta de la caché aún no existe (primer uso de la app).
+        // The cache folder does not exist yet (first use of the app).
         let cache = dir.path().join("http").join("cache");
         let http = Http::new(cache.clone(), false).with_retry(fast());
         let v: serde_json::Value = http.get_json_cached(&url, Duration::ZERO).await.unwrap();
         assert_eq!(v["b"][1], 2);
         http.esperar_escrituras().await;
 
-        // Un solo archivo, sin temporales, con la entrada completa.
+        // A single file, without temp files, with the complete entry.
         let nombres = archivos(&cache);
         assert_eq!(nombres.len(), 1, "{nombres:?}");
         assert!(nombres[0].ends_with(".json") && !nombres[0].starts_with('.'));
@@ -1080,7 +1074,7 @@ mod tests {
         assert_eq!(entrada.url, url);
         assert_eq!(entrada.body, r#"{"a":1,"b":[1,2]}"#);
 
-        // Dentro del TTL no se vuelve a pedir; sin red se sirve igual.
+        // Within the TTL it is not requested again; without a network it is served anyway.
         let v: serde_json::Value = http
             .get_json_cached(&url, Duration::from_secs(300))
             .await
@@ -1146,7 +1140,7 @@ mod tests {
     async fn si_no_se_puede_guardar_la_cache_la_respuesta_llega_igual() {
         let server = servidor_con(r#"{"a":1}"#).await;
         let dir = tempfile::tempdir().unwrap();
-        // Un archivo donde debería estar la carpeta de la caché.
+        // A file where the cache folder should be.
         let ocupado = dir.path().join("cache");
         std::fs::write(&ocupado, b"x").unwrap();
         let http = Http::new(ocupado.clone(), false).with_retry(fast());

@@ -1,20 +1,20 @@
-//! Estilos de serie y colores del tema (`app/lib/ui/theme/{styles,tokens}.dart`):
-//! paleta de cada estilo, acento propio o elegido y tonos HCT derivados.
-//! `controller` copia el resultado a los globals `Palette` y `Theme`.
+//! Built-in styles and theme colors (`app/lib/ui/theme/{styles,tokens}.dart`): palette of
+//! each style, own or chosen accent and derived HCT tones. `controller` copies the result
+//! to the `Palette` and `Theme` globals.
 
 use material_colors::{hct::Hct, palette::TonalPalette};
 
 /// `AppStyle`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Style {
-    /// Gris neutro y plano, acento blanco y anillos que derivan.
+    /// Neutral flat gray, white accent and rings that derive from it.
     #[default]
     Graphite,
-    /// Negro con dorado y una esfera ASCII que gira.
+    /// Black with gold and a spinning ASCII sphere.
     Sebaspi,
-    /// Paisaje de bloques al atardecer.
+    /// Landscape of blocks at sunset.
     Landscape,
-    /// Halos suaves del acento.
+    /// Soft halos of the accent.
     Aurora,
 }
 
@@ -46,7 +46,7 @@ impl Style {
         }
     }
 
-    /// Acento propio del estilo (ARGB).
+    /// Own accent of the style (ARGB).
     pub fn accent(self) -> u32 {
         match self {
             Self::Graphite => 0xFFFFFFFF,
@@ -85,7 +85,7 @@ fn hct(argb_: u32) -> Hct {
 }
 
 impl AccentSet {
-    /// `AccentSet.fromSeed`: tonos de la semilla con croma 40–90.
+    /// `AccentSet.fromSeed`: tones of the seed with chroma 40–90.
     pub fn from_seed(seed: u32) -> Self {
         let h = hct(seed);
         let p = TonalPalette::of(h.get_hue(), h.get_chroma().clamp(40.0, 90.0));
@@ -207,8 +207,8 @@ impl Colors {
         }
     }
 
-    /// `StyleSpec.palette`: colores del estilo con el acento elegido
-    /// (`None` = el del estilo).
+    /// `StyleSpec.palette`: colors of the style with the chosen accent (`None` = that of the
+    /// style).
     pub fn for_style(style: Style, accent: Option<u32>) -> Self {
         match style {
             Style::Graphite => Self::graphite(accent.map(AccentSet::from_seed)),
@@ -218,14 +218,14 @@ impl Colors {
     }
 }
 
-/// Tonos de la marca (`BrandMarkPainter`): HCT del acento a 88/72/56/42.
+/// Brand tones (`BrandMarkPainter`): HCT of the accent at 88/72/56/42.
 pub fn brand_tones(accent: u32) -> [u32; 4] {
     let h = hct(accent);
     [88.0, 72.0, 56.0, 42.0].map(|t| argb(Hct::from(h.get_hue(), h.get_chroma(), t).into()))
 }
 
-/// Color con el tono desplazado (`HSLColor.withHue(hue + delta)`), para el
-/// segundo halo del fondo «aurora».
+/// Color with the hue shifted (`HSLColor.withHue(hue + delta)`), for the second halo of the
+/// "aurora" background.
 pub fn rotate_hue(argb_: u32, delta: f64) -> u32 {
     let (r, g, b) = (
         ((argb_ >> 16) & 0xff) as f64 / 255.0,
@@ -286,7 +286,7 @@ mod tests {
 
     #[test]
     fn marca_gris_con_acento_blanco() {
-        // `Hct.from(hue, chroma, tono)` del blanco en Dart.
+        // `Hct.from(hue, chroma, tone)` of white in Dart.
         assert_eq!(
             brand_tones(0xFFFFFFFF),
             [0xFFDCDDDD, 0xFFB0B1B1, 0xFF858687, 0xFF626364]

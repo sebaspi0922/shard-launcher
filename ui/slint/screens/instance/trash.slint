@@ -1,6 +1,6 @@
-// Papelera (trash_dialog.dart): instancias borradas, recuperar, borrar para
-// siempre (con confirmación) y vaciar. Rust (trash.rs) lleva la lista, lo
-// que está en curso y la confirmación.
+// Trash (trash_dialog.dart): deleted instances, recover, delete
+// forever (with confirmation) and empty. Rust (trash.rs) keeps the list, what
+// is in progress and the confirmation.
 
 import { FocusRing } from "../../components/focus.slint";
 import { ListCell } from "../../components/list.slint";
@@ -20,19 +20,19 @@ export struct TrashItem {
     mc: string,
     loader: string,
     playtime: int,
-    // Segundos desde que se borró.
+    // Seconds since it was deleted.
     ago: int,
     days-left: int,
     initials: string,
     icon-from: color,
     icon-to: color,
-    // Recuperando o borrando esta (ruedita en «Recuperar»).
+    // Recovering or deleting this one (spinner on "Recuperar").
     busy: bool,
 }
 
 export global TrashState {
     in property <bool> open;
-    // 0 = cargando, 1 = vacía, 2 = lista, 3 = error.
+    // 0 = loading, 1 = empty, 2 = list, 3 = error.
     in property <int> state;
     in property <[TrashItem]> items;
     // Algo en curso: botones desactivados.
@@ -40,7 +40,7 @@ export global TrashState {
     in property <string> error;
     in property <string> error-detail;
     in property <bool> confirm-open;
-    // Una fila: su nombre; vaciar: "" y cuántas.
+    // A row: its name; empty: "" and how many.
     in property <string> confirm-name;
     in property <int> confirm-count;
     callback close();
@@ -51,8 +51,8 @@ export global TrashState {
     callback cancel-confirm();
 }
 
-// OutlinedButton.icon de «Recuperar», con ruedita mientras se recupera y
-// desactivado si hay algo en curso.
+// "Recuperar" OutlinedButton.icon, with a spinner while recovering and
+// disabled if something is in progress.
 component RestoreButton inherits Rectangle {
     in property <bool> busy;
     in property <bool> enabled: true;
@@ -89,12 +89,12 @@ component RestoreButton inherits Rectangle {
     ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
-// _TrashRow: icono atenuado, nombre y detalle, días que quedan, borrar y
-// recuperar.
+// _TrashRow: dimmed icon, name and detail, days left, delete and
+// recover.
 component TrashRow inherits ListCell {
     Panel { pad: 0px; z: -1; }
     available: root.enabled;
-    // Intro lleva a Recuperar. La operación necesita otra pulsación.
+    // Enter leads to Recuperar. The operation needs another press.
     activate => { if root.enabled { restore.grab(); } }
     accessible-action-default => { root.activate(); }
     accessible-enabled: root.enabled;
@@ -106,7 +106,7 @@ component TrashRow inherits ListCell {
     accessible-role: list-item;
     accessible-label: item.name;
     accessible-id: "trash-row";
-    // La primera fila también es la caja `code` de la referencia.
+    // The first row is also the reference's `code` box.
     Rectangle { accessible-role: groupbox; accessible-id: "code"; }
     HorizontalLayout {
         padding: 13px;

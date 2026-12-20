@@ -1,7 +1,7 @@
-// Servidores (servers_page.dart, server_widgets.dart, server_dialog.dart):
-// lista reordenable con estado en vivo, «Entrar», menú por servidor,
-// importar de una instancia y el diálogo de añadir/editar. Rust
-// (`servers.rs`) es la fuente de verdad: aquí solo hay vista.
+// Servers (servers_page.dart, server_widgets.dart, server_dialog.dart):
+// reorderable list with live status, "Entrar", per-server menu,
+// import from an instance and the add/edit dialog. Rust
+// (`servers.rs`) is the source of truth: only the view is here.
 
 import { FocusRing } from "../components/focus.slint";
 import { ListCell } from "../components/list.slint";
@@ -16,20 +16,20 @@ import { TipArea, PingBars } from "../components/common.slint";
 import { SelectButton, SelectOption } from "../components/select.slint";
 import { InstanceIcon, InstanceItem } from "instances.slint";
 
-// Un servidor listo para pintar.
+// A server ready to paint.
 export struct ServerCard {
     id: string,
     name: string,
     address: string,
     // MOTD, «Consultando…», «No responde» o "".
     motd: string,
-    // Ya hay estado (punto gris si no).
+    // There is already a status (gray dot if not).
     known: bool,
     online: bool,
     version: string,
-    // «3 / 20», «Sin conexión» o «…».
+    // "3 / 20", "Sin conexión" or "...".
     players: string,
-    // Jugadores de muestra (globo), uno por línea.
+    // Sample players (tooltip), one per line.
     sample: string,
     level: int,
     // «23 ms» o «—».
@@ -43,7 +43,7 @@ export struct ServerCard {
     join-tooltip: string,
 }
 
-// Una entrada del menú «Importar» (las instancias).
+// An entry of the "Importar" menu (the instances).
 export struct ServerMenu {
     value: string,
     label: string,
@@ -51,7 +51,7 @@ export struct ServerMenu {
 }
 
 export global ServersState {
-    // Ya se leyó la lista.
+    // The list was already read.
     in property <bool> loaded;
     in property <string> subtitle;
     in property <bool> pinging;
@@ -59,17 +59,17 @@ export global ServersState {
     in property <bool> has-instances;
     in property <[ServerMenu]> import-items;
 
-    // Menú abierto: "" ninguno, "import" o el id de un servidor; posición
-    // en la ventana.
+    // Open menu: "" none, "import" or a server id; position
+    // in the window.
     in-out property <string> menu;
     in-out property <length> menu-x;
     in-out property <length> menu-y;
     in-out property <string> menu-name;
-    // Servidor a quitar (confirmación).
+    // Server to remove (confirmation).
     in-out property <string> confirm-id;
     in-out property <string> confirm-name;
 
-    // Diálogo.
+    // Dialog.
     in property <bool> dialog-open;
     in property <bool> dialog-editing;
     in property <bool> dialog-busy;
@@ -92,7 +92,7 @@ export global ServersState {
     callback copy(string);
     callback remove(string);
     callback import(string);
-    // Servidor y posición nueva.
+    // Server and new position.
     callback move(string, int);
     callback dialog-instance-changed(string);
     callback dialog-account-changed(string);
@@ -101,7 +101,7 @@ export global ServersState {
     callback address-edited();
 }
 
-// IconButton estándar (40 visibles en 48) con globo.
+// Standard IconButton (40 visible in 48) with tooltip.
 component IconAction inherits Rectangle {
     in property <string> icon;
     in property <length> icon-size: 20px;
@@ -127,7 +127,7 @@ component IconAction inherits Rectangle {
     ta := TipArea { tip: root.tooltip; enabled: root.enabled && !root.busy; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
-// Favicon del servidor o el paisaje de su dirección.
+// Server favicon or the landscape of its address.
 component Favicon inherits Rectangle {
     in property <image> icon;
     in property <length> size: 56px;
@@ -155,9 +155,9 @@ component Favicon inherits Rectangle {
 component ServerCardView inherits ListCell {
     activate => { root.more(more-btn.absolute-position.x, more-btn.absolute-position.y + more-btn.height); }
     in property <ServerCard> item;
-    // Desplazamiento mientras se arrastra.
-    // Desplazamiento mientras se arrastra (en coordenadas de la ventana: la
-    // tarjeta se mueve con el puntero).
+    // Offset while dragging.
+    // Offset while dragging (in window coordinates: the
+    // card moves with the pointer).
     out property <length> drag-dy;
     out property <bool> dragging: handle.pressed;
     property <length> drag-start;
@@ -184,7 +184,7 @@ component ServerCardView inherits ListCell {
         padding-right: 12px;
         padding-top: 12px;
         padding-bottom: 12px;
-        // Asa para arrastrar.
+        // Handle to drag.
         Rectangle {
             width: 28px;
             accessible-role: none;
@@ -213,7 +213,7 @@ component ServerCardView inherits ListCell {
             Favicon { icon: root.item.icon; accessible-id: "server-icon"; }
         }
         Rectangle { width: 16px; }
-        // Nombre, punto, versión, dirección y MOTD.
+        // Name, dot, version, address and MOTD.
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
@@ -418,7 +418,7 @@ export component ServersPage inherits Rectangle {
             for it[i] in ServersState.items: card := ServerCardView {
                 total: ServersState.items.length;
                 destination <=> root.destination;
-                // Mientras se arrastra va encima y sigue al ratón.
+                // While dragging it goes on top and follows the mouse.
                 y: i * 96px + self.drag-dy;
                 z: self.dragging ? 1 : 0;
                 width: parent.width;
@@ -442,7 +442,7 @@ export component ServersPage inherits Rectangle {
     }
 }
 
-// Entrada de un menú (MenuItemButton).
+// A menu entry (MenuItemButton).
 component MenuRow inherits Rectangle {
     in property <string> icon;
     in property <string> text;
@@ -470,7 +470,7 @@ component MenuRow inherits Rectangle {
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.activated(); } }
 }
 
-// Panel de un menú abierto.
+// Panel of an open menu.
 component MenuPanel inherits Rectangle {
     background: Theme.blend(Palette.surface2, Palette.background-deep);
     border-radius: 10px;
@@ -492,7 +492,7 @@ component MenuPanel inherits Rectangle {
     }
 }
 
-// Diálogo de añadir o editar (ServerDialog).
+// Add or edit dialog (ServerDialog).
 component ServerDialog inherits Rectangle {
     FormDialog {
         title: ServersState.dialog-editing ? @tr("serverEdit") : @tr("serverAdd");
@@ -570,7 +570,7 @@ component ServerDialog inherits Rectangle {
     }
 }
 
-// Lo que va encima de toda la ventana: menús, confirmación y diálogo.
+// What goes above the whole window: menus, confirmation and dialog.
 export component ServersLayer inherits Rectangle {
     if ServersState.menu != "": ModalScope {
         dismissed => { ServersState.menu = ""; }

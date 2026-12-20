@@ -1,7 +1,7 @@
-//! «Identificar y arreglar»: identifica el contenido por hash, diagnostica,
-//! convierte cada diagnóstico con arreglo en una acción concreta (con la
-//! versión exacta de Modrinth cuando toca) y, si no es `dry_run`, hace un
-//! backup y las aplica. El backup queda anotado para poder deshacer.
+//! "Identificar y arreglar" (Identify and fix): identifies the content by hash,
+//! diagnoses, turns each diagnosis that has a fix into a concrete action (with the
+//! exact Modrinth version when needed) and, if not `dry_run`, makes a backup and
+//! applies them. The backup is recorded so it can be undone.
 
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +14,7 @@ use crate::{Error, Result};
 pub(crate) const UNDO_FILE: &str = "doctor-undo.json";
 const BACKUP_LABEL: &str = "Doctor: identificar y arreglar";
 
-/// Código para localizar un error sin interpretar el mensaje del CLI.
+/// Code to locate an error without parsing the CLI message.
 pub type ErrorCode = (&'static str, Option<&'static str>);
 
 #[derive(Debug, Clone, Serialize)]
@@ -24,9 +24,9 @@ pub struct PlannedAction {
     pub title: String,
     pub fix: FixAction,
     pub description: String,
-    /// Cambios concretos de contenido (versión exacta de Modrinth).
+    /// Concrete content changes (exact Modrinth version).
     pub changes: Vec<PlannedChange>,
-    /// No se puede aplicar: por qué (sin red, sin versión compatible…).
+    /// It cannot be applied: why (no network, no compatible version…).
     pub error: Option<String>,
     #[serde(skip)]
     pub error_code: Option<ErrorCode>,
@@ -46,15 +46,15 @@ pub struct FixPlan {
     pub instance_id: String,
     pub dry_run: bool,
     pub report: DoctorReport,
-    /// La identificación por hash no pudo consultar la red.
+    /// The identification by hash could not query the network.
     pub offline: bool,
     pub actions: Vec<PlannedAction>,
-    /// Backup previo (solo si se aplicó algo).
+    /// Previous backup (only if something was applied).
     pub backup: Option<BackupEntry>,
     pub results: Vec<ActionResult>,
 }
 
-/// `instances/<id>/doctor-undo.json`: el backup al que vuelve «Deshacer».
+/// `instances/<id>/doctor-undo.json`: the backup that "Deshacer" (Undo) goes back to.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UndoInfo {
     pub backup_id: String,
@@ -62,7 +62,7 @@ pub struct UndoInfo {
     pub applied: Vec<String>,
 }
 
-/// Archivo de `mods/` sobre el que actúa un arreglo (para no pisar dos veces el mismo).
+/// File in `mods/` that a fix acts on (so the same one is not overwritten twice).
 fn target_file(fix: &FixAction) -> Option<&str> {
     match fix {
         FixAction::DisableMod { file_name } => Some(file_name),
@@ -72,7 +72,7 @@ fn target_file(fix: &FixAction) -> Option<&str> {
 }
 
 impl Content {
-    /// Identifica, diagnostica y propone (y con `dry_run = false`, aplica).
+    /// Identifies, diagnoses and proposes (and with `dry_run = false`, applies).
     pub async fn identify_and_fix(&self, instance: &str, dry_run: bool) -> Result<FixPlan> {
         let inst = self.core.find_instance(instance).await?;
         self.core.ensure_instance_stopped(&inst.id).await?;
@@ -156,7 +156,7 @@ impl Content {
                 },
             )
             .await?;
-        // Ya hay backup para todos: los arreglos que tocan archivos lo reutilizan.
+        // There is already a backup for all: the fixes that touch files reuse it.
         let mut shared = Some(backup.clone());
         for a in &runnable {
             let result = self
@@ -199,14 +199,14 @@ impl Content {
 }
 
 impl crate::launcher::Core {
-    /// [`Content::identify_and_fix`] con las APIs por defecto.
+    /// [`Content::identify_and_fix`] with the default APIs.
     pub async fn identify_and_fix(&self, instance: &str, dry_run: bool) -> Result<FixPlan> {
         self.content().identify_and_fix(instance, dry_run).await
     }
 
-    /// Lo que «Deshacer» devolvería, si hay algo. Si el backup al que volvería
-    /// ya no existe (se borró, o lo quitó la retención), no hay nada que
-    /// deshacer: se quita la anotación y da `None`.
+    /// What "Deshacer" (Undo) would restore, if there is anything. If the backup it
+    /// would go back to no longer exists (it was deleted, or retention removed it),
+    /// there is nothing to undo: the record is removed and it gives `None`.
     pub async fn doctor_undo_info(&self, instance: &str) -> Result<Option<UndoInfo>> {
         let inst = self.find_instance(instance).await?;
         let path = self.instance_dir(&inst.id)?.join(UNDO_FILE);
@@ -220,7 +220,8 @@ impl crate::launcher::Core {
         Ok(None)
     }
 
-    /// Vuelve la instancia al backup previo al último «Identificar y arreglar».
+    /// Returns the instance to the backup made before the last "Identificar y arreglar"
+    /// (Identify and fix).
     pub async fn undo_doctor_fix(&self, instance: &str) -> Result<RestoreReport> {
         let inst = self.find_instance(instance).await?;
         let path = self.instance_dir(&inst.id)?.join(UNDO_FILE);
@@ -233,8 +234,8 @@ impl crate::launcher::Core {
         {
             Ok(report) => report,
             Err(e) => {
-                // Sin su backup el botón fallaría siempre: se quita. Otros
-                // errores (instancia en marcha, disco…) se pueden reintentar.
+                // Without its backup the button would always fail: it is removed. Other errors
+                // (running instance, disk…) can be retried.
                 if !self.has_backup(&inst.id, &info.backup_id).await? {
                     forget_undo(&path).await?;
                 }
@@ -254,7 +255,7 @@ impl crate::launcher::Core {
     }
 }
 
-/// Borra `doctor-undo.json`; que ya no esté no es un error.
+/// Deletes `doctor-undo.json`; it not being there is not an error.
 async fn forget_undo(path: &std::path::Path) -> Result<()> {
     match tokio::fs::remove_file(path).await {
         Ok(()) => Ok(()),

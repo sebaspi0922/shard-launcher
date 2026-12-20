@@ -1,34 +1,33 @@
-// Campos de texto con el `inputDecorationTheme` de app_theme.dart.
+// Text fields with the `inputDecorationTheme` of app_theme.dart.
 
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icon, Txt } from "base.slint";
 import { FocusRings } from "focus.slint";
 
-// Desplazamiento horizontal de un TextInput de una línea dentro de un
-// recorte de ancho `view`, como LineEditBase de Slint 1.19 (TextInput no se
-// desplaza solo).
+// Horizontal scroll of a single-line TextInput inside a clip of width
+// `view`, like Slint 1.19's LineEditBase (TextInput does not scroll by itself).
 global TextScroll {
-    // x del TextInput: nunca más a la derecha que el origen ni más a la
-    // izquierda que el final del texto (con el cursor).
+    // x of the TextInput: never further right than the origin nor further
+    // left than the end of the text (with the cursor).
     pure public function x(computed: length, width: length, cursor: length, view: length) -> length {
         min(0px, max(view - width - cursor, computed))
     }
-    // Nuevo desplazamiento si el cursor (en `cursor-x` dentro del TextInput)
-    // sale del recorte por la izquierda o por la derecha.
+    // New scroll if the cursor (at `cursor-x` inside the TextInput)
+    // leaves the clip on the left or on the right.
     pure public function follow(computed: length, cursor-x: length, cursor: length, view: length) -> length {
         cursor-x + computed < 0px ? -cursor-x : cursor-x + computed > view - cursor ? view - cursor-x - cursor : computed
     }
 }
 
-// TextField relleno (superficie 1), borde de 1 px que pasa al acento con el
-// foco, icono opcional delante y botón de borrar detrás.
+// Filled TextField (surface 1), 1 px border that turns to the accent on
+// focus, optional leading icon and trailing clear button.
 export component TextField inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> placeholder;
     in property <string> prefix-icon;
     in property <bool> clearable;
     in property <string> clear-label;
-    // Fuente del texto (p. ej. «JetBrains Mono» a 12,5 para argumentos).
+    // Text font (e.g. "JetBrains Mono" at 12.5 for arguments).
     in property <string> font-family: "Inter";
     in property <length> font-size: Type.body-medium.size;
     out property <bool> has-focus: input.has-focus;
@@ -40,8 +39,8 @@ export component TextField inherits Rectangle {
     border-width: input.has-focus ? 1.5px : 1px;
     border-color: input.has-focus ? Palette.accent : Palette.border;
     accessible-role: text-input;
-    // Sin etiqueta visible: el lector de pantalla nombra el campo por la
-    // pista («Buscar instancias…»); AT-SPI no da nombre con solo la pista.
+    // No visible label: the screen reader names the field by its
+    // hint ("Buscar instancias..."); AT-SPI gives no name from the hint alone.
     accessible-label: placeholder;
     accessible-placeholder-text: placeholder;
     accessible-value: text;
@@ -69,8 +68,8 @@ export component TextField inherits Rectangle {
         overflow: elide;
         accessible-role: none;
     }
-    // TextInput no se desplaza solo: como LineEdit de Slint, va dentro de un
-    // recorte y se corre a mano para que el cursor quede a la vista.
+    // TextInput does not scroll by itself: like Slint's LineEdit, it goes inside a
+    // clip and is shifted by hand so that the cursor stays in view.
     Rectangle {
         x: root.lead + 4px;
         width: parent.width - self.x - root.trail;
@@ -79,7 +78,7 @@ export component TextField inherits Rectangle {
         input := TextInput {
             property <length> computed-x;
             x: TextScroll.x(self.computed-x, self.width, self.text-cursor-width, parent.width);
-            // Al menos 1 px: si no, no recibe el foco con el clic.
+            // At least 1 px: otherwise it does not receive focus on click.
             width: max(1px, parent.width - self.text-cursor-width, self.preferred-width);
             height: parent.height;
             font-family: root.font-family;
@@ -117,24 +116,24 @@ export component TextField inherits Rectangle {
     }
 }
 
-// TextField con etiqueta flotante, texto de ayuda y error (InputDecoration
-// con labelText/helperText/errorText y OutlineInputBorder del tema): caja de
-// 48 con borde de 1 (1,5 con foco), la etiqueta sube al borde con foco o con
-// texto, y debajo, 4 más abajo, la ayuda o el error.
+// TextField with floating label, help text and error (InputDecoration
+// with labelText/helperText/errorText and the theme's OutlineInputBorder): box of
+// 48 with a 1 border (1.5 on focus), the label rises to the border with focus or
+// with text, and below, 4 further down, the help or the error.
 export component LabeledField inherits VerticalLayout {
     in-out property <string> text <=> input.text;
     in property <string> label;
     in property <string> placeholder;
     in property <string> helper;
-    // No vacío = en rojo en lugar de la ayuda.
+    // Not empty = in red in place of the help.
     in property <string> error;
     in property <string> prefix-icon;
-    // Texto oculto (contraseña).
+    // Hidden text (password).
     in property <bool> password;
     in property <bool> enabled: true;
-    // Tamaño del texto escrito (bodyLarge, como Flutter).
+    // Size of the typed text (bodyLarge, like Flutter).
     in property <length> text-size: Type.body-large.size;
-    // Color de lo que hay detrás (hueco de la etiqueta sobre el borde).
+    // Color of what is behind (label gap over the border).
     in property <color> backdrop: Theme.blend(Palette.surface2, Palette.background);
     out property <bool> has-focus: input.has-focus;
     callback edited(string);
@@ -152,7 +151,7 @@ export component LabeledField inherits VerticalLayout {
     property <color> edge: root.error != "" ? Palette.danger : input.has-focus ? Palette.accent : Palette.border;
     property <length> lead: root.prefix-icon != "" ? 48px : 14px;
     box := Rectangle {
-        // Denso: 47; el icono delante pide 48 (BoxConstraints del prefijo).
+        // Dense: 47; the leading icon asks for 48 (the prefix's BoxConstraints).
         height: root.prefix-icon != "" ? 48px : 47px;
         border-radius: Theme.radius-control;
         background: Palette.surface1;
@@ -173,7 +172,7 @@ export component LabeledField inherits VerticalLayout {
         }
         lab := Txt {
             x: root.floating ? 18px : root.lead + 4px;
-            // Arriba, la etiqueta flotante se encoge al 75 % (Material).
+            // Up top, the floating label shrinks to 75 % (Material).
             y: root.floating ? 0.75px - self.height / 2 : (parent.height - self.height) / 2 - 2.5px;
             width: self.preferred-width;
             text: root.label;
@@ -192,8 +191,8 @@ export component LabeledField inherits VerticalLayout {
             overflow: elide;
             accessible-role: none;
         }
-        // El recorte va aquí dentro y no en `box`, que cortaría la etiqueta
-        // flotante (sube por encima del borde).
+        // The clip goes in here and not in `box`, which would cut the floating
+        // label (it rises above the border).
         Rectangle {
             x: root.lead + 4px;
             width: parent.width - self.x - 14px;
@@ -206,7 +205,7 @@ export component LabeledField inherits VerticalLayout {
                 height: parent.height;
                 font-family: "Inter";
                 font-size: root.text-size;
-                // Deshabilitado: el texto al 38 % (Material).
+                // Disabled: text at 38 % (Material).
                 color: root.enabled ? Palette.text : Palette.text.with-alpha(0.38);
                 selection-background-color: Palette.accent.with-alpha(0.35);
                 selection-foreground-color: Palette.text;
@@ -232,6 +231,6 @@ export component LabeledField inherits VerticalLayout {
         }
     }
     public function focus-input() { input.focus(); }
-    // Selecciona todo el texto (TextSelection de todo el valor inicial).
+    // Selects all the text (TextSelection of the whole initial value).
     public function select-all() { input.select-all(); }
 }

@@ -1,7 +1,7 @@
-//! La cuenta no estorba al lanzar: preparar el comando (`launch --print`) no
-//! escribe `accounts.json` ni el llavero si nada cambió, `last_used` se marca al
-//! abrir el juego y, como en main, sin cuenta o sin sesión válida no se
-//! descarga nada.
+//! The account does not get in the way of launching: preparing the command
+//! (`launch --print`) does not write `accounts.json` or the keyring if nothing changed,
+//! `last_used` is set when the game opens and, as in main, without an account or
+//! without a valid session nothing is downloaded.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -26,7 +26,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 const UUID: &str = "11111111222233334444555555555555";
 const CLIENTE: &[u8] = b"cliente";
 
-/// Llavero en memoria que cuenta las escrituras.
+/// In-memory keyring that counts writes.
 #[derive(Debug, Default)]
 struct Llavero {
     dentro: MemoryStore,
@@ -62,7 +62,7 @@ fn ahora_ms() -> i64 {
         .as_millis() as i64
 }
 
-/// Sesión SISU con token y perfil vigentes: no necesita red.
+/// SISU session with a valid token and profile: it needs no network.
 async fn sesion_guardada() -> serde_json::Value {
     let manager = JavaAuthManager::builder(reqwest::Client::new()).login_msa_token(MsaToken {
         expire_time_ms: ahora_ms() + 3_600_000,
@@ -82,7 +82,7 @@ async fn sesion_guardada() -> serde_json::Value {
     json
 }
 
-/// Lo que guarda la app: la sesión tal como la serializa el núcleo.
+/// What the app stores: the session as the core serializes it.
 async fn sesion_canonica() -> String {
     let json = sesion_guardada().await;
     let manager =
@@ -98,8 +98,8 @@ struct Env {
 }
 
 impl Env {
-    /// Instancia vanilla `falsa`. `cliente_url` es de donde se bajaría el jar;
-    /// `instalada` lo deja ya en disco. Sin cuentas.
+    /// Vanilla instance `falsa`. `cliente_url` is where the jar would be downloaded from;
+    /// `instalada` leaves it already on disk. No accounts.
     async fn nuevo(cliente_url: &str, instalada: bool, offline: bool) -> Env {
         let dir = tempfile::tempdir().unwrap();
         let llavero = Arc::new(Llavero::default());
@@ -163,7 +163,7 @@ impl Env {
         self
     }
 
-    /// Cuenta Microsoft con su sesión en el llavero (`sesion` tal cual).
+    /// Microsoft account with its session in the keyring (`sesion` as is).
     async fn con_cuenta_msa(&self, nombre: &str, sesion: &str) {
         self.llavero.dentro.set("shard.sisu", UUID, sesion).unwrap();
         let mut cuentas = self.core.accounts().await.unwrap();
@@ -193,7 +193,7 @@ impl Env {
     }
 }
 
-/// Eventos de cuentas pendientes en la suscripción.
+/// Pending account events in the subscription.
 fn cambios_de_cuentas(rx: &mut tokio::sync::broadcast::Receiver<Event>) -> usize {
     let mut n = 0;
     while let Ok(e) = rx.try_recv() {
@@ -260,7 +260,7 @@ async fn sesion_distinta_a_la_guardada_se_reescribe_una_sola_vez() {
         .await
         .con_java(Path::new("java-de-prueba"))
         .await;
-    // Misma sesión, otro formato: lo guardado no coincide con lo que serializa el núcleo.
+    // Same session, other format: what is stored does not match what the core serializes.
     let valor = sesion_guardada().await;
     let pretty = serde_json::to_string_pretty(&valor).unwrap();
     env.con_cuenta_msa("Jugador", &pretty).await;
@@ -321,7 +321,7 @@ async fn el_nombre_nuevo_de_la_cuenta_se_guarda_al_preparar() {
     );
 }
 
-/// El «juego» sale al instante y bien; `sh` basta (solo Unix).
+/// The "game" exits instantly and cleanly; `sh` is enough (Unix only).
 #[cfg(unix)]
 fn java_que_sale(dir: &Path) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
@@ -434,7 +434,7 @@ async fn si_el_juego_no_abre_no_se_marca_la_cuenta() {
     assert_eq!(env.cuenta(&steve.id).await.last_used, None);
 }
 
-/// Servidor que anota cada petición y contesta 404.
+/// Server that records every request and answers 404.
 async fn servidor_mudo() -> MockServer {
     let server = MockServer::start().await;
     Mock::given(any())
@@ -495,8 +495,8 @@ async fn sin_sesion_guardada_no_se_descarga_nada() {
     );
 }
 
-/// Con la sesión caducada el error es el de la sesión (volver a iniciar sesión)
-/// y no se baja nada antes: la cuenta va antes que la descarga.
+/// With the session expired the error is the session one (sign in again) and nothing is
+/// downloaded beforehand: the account goes before the download.
 #[tokio::test]
 async fn con_la_sesion_caducada_no_se_descarga_nada() {
     let server = MockServer::start().await;
@@ -510,8 +510,9 @@ async fn con_la_sesion_caducada_no_se_descarga_nada() {
         })))
         .mount(&server)
         .await;
-    // Comprobar la sesión tarda: si la descarga fuera a la vez, en ese rato
-    // pediría el cliente (con 0,5 s no llegaba a pedirlo en debug).
+    // Checking the session takes time: if the download ran at the same time, in that
+    // interval it would request the client (with 0.5 s it did not get to request it in
+    // debug).
     Mock::given(method("POST"))
         .and(path("/authserver/validate"))
         .respond_with(ResponseTemplate::new(403).set_delay(Duration::from_secs(4)))
@@ -605,8 +606,9 @@ fn config(cases: u32) -> Config {
 proptest! {
     #![proptest_config(config(12))]
 
-    /// Preparar el comando las veces que sea, con cualquier cuenta, deja
-    /// `accounts.json` byte a byte igual, sin avisos y sin escribir el llavero.
+    /// Preparing the command as many times as needed, with any account, leaves
+    /// `accounts.json` byte for byte the same, with no warnings and without writing the
+    /// keyring.
     #[test]
     fn preparar_nunca_toca_las_cuentas(
         msa in prop::bool::ANY,

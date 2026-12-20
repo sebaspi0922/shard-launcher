@@ -1,5 +1,5 @@
-//! `horizon-graphics.txt` del juego: Horizon carga un solo shader pack, el de
-//! `pickedShaderPack:<archivo>` (vacío = ninguno). Las demás líneas no se tocan.
+//! `horizon-graphics.txt` of the game: Horizon loads a single shader pack, the one in
+//! `pickedShaderPack:<archivo>` (empty = none). The other lines are not touched.
 
 use crate::instance::{Instance, LoaderKind};
 use crate::launcher::Core;
@@ -8,7 +8,7 @@ use crate::{Error, Result};
 pub const GRAPHICS_FILE: &str = "horizon-graphics.txt";
 const KEY: &str = "pickedShaderPack";
 
-/// Shader elegido (`None` si no hay línea o está vacía).
+/// Chosen shader (`None` if there is no line or it is empty).
 pub fn picked_shader(text: &str) -> Option<String> {
     text.lines()
         .filter_map(|l| l.split_once(':'))
@@ -17,7 +17,7 @@ pub fn picked_shader(text: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-/// `text` con el shader cambiado; añade la línea si no estaba.
+/// `text` with the shader changed; adds the line if it was not there.
 pub fn with_picked_shader(text: &str, file: Option<&str>) -> String {
     let line = format!("{KEY}:{}", file.unwrap_or(""));
     let mut found = false;
@@ -40,7 +40,7 @@ pub fn with_picked_shader(text: &str, file: Option<&str>) -> String {
 }
 
 impl Core {
-    /// Shader activo de una instancia Horizon.
+    /// Active shader of a Horizon instance.
     pub async fn horizon_shader(&self, instance: &Instance) -> Result<Option<String>> {
         let path = self.instance_game_dir(&instance.id)?.join(GRAPHICS_FILE);
         match tokio::fs::read_to_string(&path).await {
@@ -50,7 +50,7 @@ impl Core {
         }
     }
 
-    /// Elige el shader (o ninguno). Lo lee el juego al arrancar.
+    /// Chooses the shader (or none). The game reads it on startup.
     pub async fn set_horizon_shader(&self, instance: &Instance, file: Option<&str>) -> Result<()> {
         if instance.game.loader != LoaderKind::Horizon {
             return Err(Error::InvalidInput(format!(

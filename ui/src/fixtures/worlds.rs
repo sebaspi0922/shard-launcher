@@ -1,5 +1,5 @@
-//! Datos de ejemplo de fake_bridge.dart: mundos (sampleWorlds) y datapacks
-//! (sampleDatapacks, los de «Mundo de verano»). Fase 3.
+//! Sample data from fake_bridge.dart: worlds (sampleWorlds) and datapacks (sampleDatapacks,
+//! those of «Mundo de verano»). Phase 3.
 
 use lcore::world::{DatapackInfo, Difficulty, GameMode, WorldInfo};
 

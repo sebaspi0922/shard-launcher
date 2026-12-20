@@ -1,10 +1,10 @@
-//! Clave de API de CurseForge (curseforge_key_dialog.dart y
-//! `curseforgeKeyProvider`): saber si hay una, guardarla desde el diálogo
-//! (`CurseforgeKey` en `components/curseforge_key.slint`) y borrarla. La
-//! clave va al llavero del sistema por el núcleo y nunca vuelve a la UI.
+//! CurseForge API key (curseforge_key_dialog.dart and `curseforgeKeyProvider`): know
+//! whether there is one, save it from the dialog (`CurseforgeKey` in
+//! `components/curseforge_key.slint`) and delete it. The key goes to the system keyring
+//! through the core and never comes back to the UI.
 //!
-//! Lo usan Contenido (CurseForge solo sale con clave) y Ajustes → Integraciones.
-//! Quien necesite saber si hay clave se apunta con [`Keys::on_change`].
+//! Used by Content (CurseForge only appears with a key) and Settings → Integrations.
+//! Whoever needs to know whether there is a key subscribes with [`Keys::on_change`].
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -15,9 +15,9 @@ use crate::controller::Controller;
 use crate::errors::Failure;
 use crate::{CurseforgeKey, MainWindow, i18n};
 
-/// Lo que se pide al núcleo; cada método entrega su resultado con [`post`].
+/// What is requested from the core; each method delivers its result with [`post`].
 pub trait KeyActions {
-    /// ¿Hay clave? → [`Keys::state`].
+    /// Is there a key? → [`Keys::state`].
     fn check(&self);
     /// → [`Keys::saved`].
     fn set(&self, key: &str);
@@ -29,7 +29,7 @@ thread_local! {
     static KEYS: RefCell<Option<Rc<Keys>>> = const { RefCell::new(None) };
 }
 
-/// Ejecuta `f` en el hilo de la UI con el controlador de la clave.
+/// Runs `f` on the UI thread with the key's controller.
 pub fn post(f: impl FnOnce(&Keys) + Send + 'static) {
     crate::slot::post_to(&KEYS, move |x| f(x));
 }
@@ -40,13 +40,13 @@ pub struct Keys {
     ui: slint::Weak<MainWindow>,
     shell: Rc<Controller>,
     actions: Box<dyn KeyActions>,
-    /// `None` = aún sin saber.
+    /// `None` = not known yet.
     has: Cell<Option<bool>>,
     listeners: RefCell<Vec<Listener>>,
 }
 
 impl Keys {
-    /// Crea el controlador, lo registra para [`post`] y pregunta si hay clave.
+    /// Creates the controller, registers it for [`post`] and asks whether there is a key.
     pub fn new(ui: &MainWindow, shell: Rc<Controller>, actions: Box<dyn KeyActions>) -> Rc<Self> {
         let me = Rc::new(Self {
             ui: ui.as_weak(),
@@ -79,12 +79,12 @@ impl Keys {
         me
     }
 
-    /// `None` mientras no se sabe.
+    /// `None` while it is not known.
     pub fn has_key(&self) -> Option<bool> {
         self.has.get()
     }
 
-    /// Llama a `f` cada vez que cambia si hay clave.
+    /// Calls `f` every time whether there is a key changes.
     pub fn on_change(&self, f: impl Fn(bool) + 'static) {
         self.listeners.borrow_mut().push(Box::new(f));
     }
@@ -138,7 +138,7 @@ impl Keys {
     }
 }
 
-/// [`KeyActions`] contra el núcleo (llavero del sistema).
+/// [`KeyActions`] against the core (system keyring).
 pub struct CoreKeys {
     pub backend: crate::backend::Backend,
     pub lang: String,
@@ -150,7 +150,7 @@ impl KeyActions for CoreKeys {
         self.backend.rt.spawn(async move {
             match core.has_curseforge_key().await {
                 Ok(has) => post(move |k| k.state(has)),
-                // Sin llavero legible se trata como sin clave (Flutter: `?? false`).
+                // Without a readable keyring it is treated as no key (Flutter: `?? false`).
                 Err(e) => {
                     tracing::warn!(error = %e, "no se pudo saber si hay clave de CurseForge");
                     post(|k| k.state(false));
@@ -182,7 +182,7 @@ impl KeyActions for CoreKeys {
     }
 }
 
-/// Sin núcleo: sin clave.
+/// Without a core: no key.
 pub struct NoKeys;
 
 impl KeyActions for NoKeys {

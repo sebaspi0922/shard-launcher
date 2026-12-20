@@ -1,9 +1,9 @@
-//! Asistente de primer arranque (first_run/first_run_page.dart): idioma,
-//! importar de Roxy y de `.minecraft` (simulando antes), cuenta y resumen.
+//! First-run wizard (first_run/first_run_page.dart): language, import from Roxy and from
+//! `.minecraft` (simulating first), account and summary.
 //!
-//! `FirstRun` corre en el hilo de la UI y rellena `FirstRunState`; el trabajo
-//! con el núcleo lo hace un `FirstRunActions` (`CoreFirstRun` en la app, un
-//! registro en los tests), que entrega los resultados con [`post`].
+//! `FirstRun` runs on the UI thread and fills `FirstRunState`; the work with the core is
+//! done by a `FirstRunActions` (`CoreFirstRun` in the app, a recorder in the tests), which
+//! delivers the results with [`post`].
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -17,8 +17,8 @@ use crate::errors::Failure;
 use crate::prefs::UiPrefs;
 use crate::{FirstRunState, LoadState, MainWindow, Route, RoxyRow, art, core_notice, i18n};
 
-/// ¿Hay que mostrar el asistente? Explícitamente pendiente, o sin marcar y
-/// sin instancias ni cuentas (`needsFirstRun`).
+/// Must the wizard be shown? Explicitly pending, or unmarked and with no instances or
+/// accounts (`needsFirstRun`).
 pub fn needs_first_run(prefs: &UiPrefs, has_instances: bool, has_accounts: bool) -> bool {
     match prefs.first_run_done {
         Some(done) => !done,
@@ -26,14 +26,14 @@ pub fn needs_first_run(prefs: &UiPrefs, has_instances: bool, has_accounts: bool)
     }
 }
 
-/// Orígenes encontrados (`ImportSourcesView`).
+/// Sources found (`ImportSourcesView`).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Sources {
     pub roxy: Option<String>,
     pub minecraft: Option<String>,
 }
 
-/// Instancia del plan de Roxy (`PlannedInstanceView`).
+/// Instance of the Roxy plan (`PlannedInstanceView`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Planned {
     pub original_id: String,
@@ -42,7 +42,7 @@ pub struct Planned {
     pub loader: String,
     pub bytes: u64,
     pub backups: u32,
-    /// Por qué no se importa; el texto sale en el idioma de la UI al dibujarla.
+    /// Why it is not imported; the text comes out in the UI's language when drawn.
     pub skipped: Option<Notice>,
 }
 
@@ -53,7 +53,7 @@ pub struct RoxyPlan {
     pub warnings: Vec<Notice>,
 }
 
-/// Sección del plan de `.minecraft` (`SectionView`).
+/// Section of the `.minecraft` plan (`SectionView`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Section {
     pub section: String,
@@ -114,7 +114,7 @@ impl From<lcore::import::DotMinecraftPlan> for MinecraftPlan {
     }
 }
 
-/// Nombre visible de una sección de `.minecraft` (`_section`).
+/// Display name of a `.minecraft` section (`_section`).
 fn section_key(s: &str) -> Option<&'static str> {
     Some(match s {
         "saves" => "sectionSaves",
@@ -129,7 +129,7 @@ fn section_key(s: &str) -> Option<&'static str> {
     })
 }
 
-/// Lo que el asistente pide fuera de la UI.
+/// What the wizard requests outside the UI.
 pub trait FirstRunActions {
     /// → [`FirstRun::sources`].
     fn detect(&self);
@@ -137,14 +137,14 @@ pub trait FirstRunActions {
     fn plan_roxy(&self);
     /// → [`FirstRun::minecraft_plan`].
     fn plan_minecraft(&self);
-    /// Importa lo elegido, en orden → [`FirstRun::importing`] por origen y
-    /// [`FirstRun::imported`] al final.
+    /// Imports what was chosen, in order → [`FirstRun::importing`] per source and
+    /// [`FirstRun::imported`] at the end.
     fn import(&self, roxy: bool, minecraft: bool);
-    /// Guarda el idioma (`None` = el del sistema).
+    /// Saves the language (`None` = the system's).
     fn save_language(&self, language: Option<String>);
     /// Guarda `ui.json` (marca de asistente hecho).
     fn save_prefs(&self, prefs: &UiPrefs);
-    /// Vuelve a leer las instancias (tras importar).
+    /// Reads the instances again (after importing).
     fn reload(&self);
 }
 
@@ -152,7 +152,7 @@ thread_local! {
     static FIRST_RUN: RefCell<Option<Rc<FirstRun>>> = const { RefCell::new(None) };
 }
 
-/// Ejecuta `f` en el hilo de la UI con el asistente.
+/// Runs `f` on the UI thread with the wizard.
 pub fn post(f: impl FnOnce(&FirstRun) + Send + 'static) {
     crate::slot::post_to(&FIRST_RUN, move |x| f(x));
 }
@@ -171,14 +171,14 @@ pub struct FirstRun {
     minecraft: RefCell<Option<Result<MinecraftPlan, Failure>>>,
     /// 0 eligiendo, 1 importando, 2 hecho.
     phase: Cell<i32>,
-    /// Origen que se importa ahora.
+    /// Source being imported now.
     current: RefCell<Option<&'static str>>,
     started: Cell<bool>,
     rows: Rc<VecModel<RoxyRow>>,
 }
 
 impl FirstRun {
-    /// `language` = ajuste actual del núcleo (`None` = el del sistema).
+    /// `language` = the core's current setting (`None` = the system's).
     pub fn new(
         ui: &MainWindow,
         shell: Rc<Controller>,
@@ -223,7 +223,7 @@ impl FirstRun {
                 f.run_import();
             }
         });
-        // El plan de un origen se calcula al elegirlo.
+        // A source's plan is computed when it is chosen.
         let weak = Rc::downgrade(&me);
         st.on_roxy_toggled(move |_| {
             if let Some(f) = weak.upgrade() {
@@ -243,8 +243,7 @@ impl FirstRun {
         me
     }
 
-    /// Muestra el asistente en `step` (0 = bienvenida) y empieza a buscar
-    /// qué importar.
+    /// Shows the wizard at `step` (0 = welcome) and starts looking for what to import.
     pub fn show(&self, step: i32) {
         let Some(ui) = self.ui.upgrade() else { return };
         ui.global::<FirstRunState>().set_step(step);
@@ -268,7 +267,7 @@ impl FirstRun {
         self.refresh();
     }
 
-    /// Saltar o «Ir a Shard»: se marca hecho y se va a Inicio.
+    /// Skip or «Ir a Shard» ("Go to Shard"): it is marked done and goes to Home.
     fn finish(&self) {
         let mut p = self.shell.appearance.prefs();
         p.first_run_done = Some(true);
@@ -290,8 +289,8 @@ impl FirstRun {
                 if roxy {
                     self.actions.plan_roxy();
                 }
-                // Si solo está .minecraft, se marca (Flutter empieza con
-                // Roxy marcado y .minecraft no).
+                // If only .minecraft is there, it gets checked (Flutter starts with Roxy checked
+                // and not .minecraft).
                 let wants_mc = self
                     .ui
                     .upgrade()
@@ -347,7 +346,7 @@ impl FirstRun {
         self.refresh();
     }
 
-    /// Terminó: instancias nuevas y el primer error, si hubo.
+    /// Finished: new instances and the first error, if there was one.
     pub fn imported(&self, count: u32, error: Option<Failure>) {
         self.phase.set(2);
         *self.current.borrow_mut() = None;
@@ -365,7 +364,7 @@ impl FirstRun {
         self.refresh();
     }
 
-    /// Progreso de la importación (etapa `import`).
+    /// Import progress (stage `import`).
     pub fn on_event(&self, e: &Event) {
         if let Event::Progress {
             stage, done, total, ..
@@ -387,7 +386,7 @@ impl FirstRun {
         }
     }
 
-    /// Copia el estado a la UI.
+    /// Copies the state to the UI.
     pub fn refresh(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<FirstRunState>();
@@ -489,7 +488,7 @@ impl FirstRun {
     }
 }
 
-/// Los avisos del núcleo en el idioma de la UI.
+/// The core's notices in the UI's language.
 fn notices(lang: &str, list: &[Notice]) -> Vec<String> {
     list.iter().map(|n| core_notice::text(lang, n)).collect()
 }
@@ -502,7 +501,7 @@ fn strings(list: &[String]) -> ModelRc<slint::SharedString> {
     ))
 }
 
-/// El asistente contra el núcleo (sustituye a `api/import.rs`).
+/// The wizard against the core (replaces `api/import.rs`).
 pub struct CoreFirstRun {
     pub backend: crate::backend::Backend,
     pub lang: String,
@@ -606,7 +605,7 @@ impl FirstRunActions for CoreFirstRun {
     }
 
     fn save_prefs(&self, prefs: &UiPrefs) {
-        // En el hilo de la UI, como Ajustes: sin escrituras cruzadas.
+        // On the UI thread, like Settings: no crossed writes.
         if let Err(e) = crate::prefs::save(self.backend.core.paths().root(), prefs) {
             tracing::warn!(error = %e, "no se pudo guardar ui.json");
         }

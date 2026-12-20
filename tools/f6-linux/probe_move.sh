@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mover la ventana arrastrando la zona de título y maximizar con doble clic.
+# Move the window by dragging the title area and maximize with a double click.
 #   probe_move.sh NOMBRE [x11]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)

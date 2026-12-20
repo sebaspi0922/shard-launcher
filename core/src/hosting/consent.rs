@@ -1,10 +1,10 @@
-//! El EULA de Minecraft de cada servidor propio (docs/jugar-con-amigos.md, «EULA»).
+//! The Minecraft EULA of each own server (docs/jugar-con-amigos.md, "EULA").
 //!
-//! Lo acepta la persona, nunca Shard ni un agente: el registro solo se escribe cuando
-//! marca la casilla en la UI o escribe «yes» en una terminal interactiva (`ConsentVia`
-//! no tiene otra vía), y sin él el servidor no arranca (`Error::ConsentRequired`). Se
-//! pide por servidor, igual que Mojang lo pide en cada `eula.txt`, y ese `eula.txt` se
-//! escribe justo antes de arrancar, nunca de antemano.
+//! The person accepts it, never Shard or an agent: the record is only written when they
+//! tick the checkbox in the UI or type "yes" in an interactive terminal (`ConsentVia` has
+//! no other way), and without it the server does not start (`Error::ConsentRequired`). It
+//! is asked per server, just as Mojang asks it in each `eula.txt`, and that `eula.txt` is
+//! written right before starting, never in advance.
 
 use std::path::Path;
 
@@ -15,38 +15,38 @@ use crate::Result;
 use crate::fsutil::{now_secs, write_atomic};
 use crate::launcher::Core;
 
-/// El EULA que se enseña junto a la casilla.
+/// The EULA that is shown next to the checkbox.
 pub const MINECRAFT_EULA_URL: &str = "https://www.minecraft.net/en-us/eula";
-/// La política de privacidad que el servidor de Bedrock pide aceptar junto al EULA
-/// (minecraft.net la pone al lado de la descarga).
+/// The privacy policy that the Bedrock server asks to accept along with the EULA
+/// (minecraft.net puts it next to the download).
 pub const MICROSOFT_PRIVACY_URL: &str = "https://go.microsoft.com/fwlink/?LinkId=521839";
 
-/// Dónde dijo que sí la persona.
+/// Where the person said yes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConsentVia {
-    /// Marcó la casilla del diálogo «Crear servidor».
+    /// Ticked the checkbox of the «Crear servidor» dialog.
     Ui,
-    /// Escribió «yes» en `shard host eula`, en una terminal interactiva.
+    /// Typed "yes" in `shard host eula`, in an interactive terminal.
     Cli,
 }
 
-/// Quién (por qué vía), cuándo y qué aceptó.
+/// Who (by which way), when and what they accepted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EulaConsent {
     pub accepted_at: i64,
-    /// El EULA que se le enseñó.
+    /// The EULA that was shown to them.
     pub url: String,
-    /// Solo en Bedrock: la política de privacidad que se acepta con el EULA.
+    /// Bedrock only: the privacy policy that is accepted with the EULA.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub privacy_url: Option<String>,
     pub via: ConsentVia,
 }
 
 impl Core {
-    /// Anota que la persona aceptó el EULA de este servidor (y, en Bedrock, la política
-    /// de privacidad de Microsoft). Llamarla solo como respuesta a ese sí explícito:
-    /// nunca por defecto, ni desde el MCP o una orden sin terminal.
+    /// Records that the person accepted the EULA of this server (and, in Bedrock, Microsoft's
+    /// privacy policy). Call it only as an answer to that explicit yes: never by default, nor
+    /// from the MCP or a command without a terminal.
     pub async fn accept_server_eula(&self, id: &str, via: ConsentVia) -> Result<HostedServer> {
         self.update_hosted_server(id, |s| {
             s.eula = Some(EulaConsent {
@@ -61,8 +61,8 @@ impl Core {
     }
 }
 
-/// `eula.txt` con `eula=true` en la carpeta de trabajo de un servidor de Java. Solo
-/// con el consentimiento anotado, que es lo que pide el tipo.
+/// `eula.txt` with `eula=true` in the working folder of a Java server. Only with the
+/// consent recorded, which is what the type requires.
 pub(super) async fn write_eula_txt(work_dir: &Path, consent: &EulaConsent) -> Result<()> {
     let text = format!(
         "# Accepted by the user in Shard ({:?}) at {} (Unix time): {}\neula=true\n",

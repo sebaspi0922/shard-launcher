@@ -1,10 +1,10 @@
-//! El tipo es estable, pero el mismo diagnóstico puede tener distintas
-//! explicaciones según los datos que pudo reunir el núcleo.
+//! The type is stable, but the same diagnosis can have different explanations depending
+//! on the data the core was able to gather.
 use crate::i18n;
 use lcore::doctor::{Diagnosis, PlannedAction};
 
-// En estas dos firmas el dato ya viene en el campo que identifica
-// al culpable. Solo el catálogo necesita darle un nombre al interpolarlo.
+// In these two signatures the data already comes in the field that identifies the
+// culprit. Only the catalog needs to give it a name when interpolating it.
 fn param<'a>(d: &'a Diagnosis, name: &str) -> Option<&'a str> {
     match (d.kind.as_str(), name) {
         ("bad_jvm_flag", "flag") | ("world_tick_crash_known", "entity") => d.culprit.as_deref(),
@@ -44,7 +44,7 @@ fn variant(d: &Diagnosis) -> &str {
     }
 }
 
-// Interpolar una sola vez. Un nombre de archivo puede contener llaves.
+// Interpolate only once. A file name can contain braces.
 fn render(template: &str, value: impl Fn(&str) -> Option<String>) -> Option<String> {
     let mut parts = template.split('{');
     let mut out = parts.next()?.to_owned();
@@ -129,7 +129,7 @@ mod propiedades {
         }
     }
 
-    /// Un trozo de plantilla: texto sin `{` (puede llevar `}`) o un marcador.
+    /// A piece of template: text without `{` (it may carry `}`) or a placeholder.
     #[derive(Clone, Debug)]
     enum Trozo {
         Texto(String),
@@ -144,7 +144,7 @@ mod propiedades {
         prop::collection::vec(trozo, 0..6)
     }
 
-    /// Valores con llaves y con marcadores de la plantilla: no se reinterpretan.
+    /// Values with braces and with template placeholders: they are not reinterpreted.
     fn valor() -> impl Strategy<Value = String> {
         prop_oneof![
             "\\PC{0,8}",
@@ -167,8 +167,8 @@ mod propiedades {
     proptest! {
         #![proptest_config(config(512))]
 
-        /// Cada marcador se sustituye una sola vez por su valor tal cual; si
-        /// hay uno sin valor, no hay texto (el llamador cae al del núcleo).
+        /// Each placeholder is replaced only once by its value as is; if there is one without a
+        /// value, there is no text (the caller falls back to the core's).
         #[test]
         fn render_pone_cada_valor_una_vez_y_sin_reinterpretarlo(trozos in plantilla(), vals in valores()) {
             let texto: String = trozos
@@ -188,7 +188,7 @@ mod propiedades {
             prop_assert_eq!(render(&texto, |n| vals.get(n).cloned()), esperado);
         }
 
-        /// Una llave que no se cierra no se interpola: ni texto a medias ni pánico.
+        /// A brace that is not closed is not interpolated: neither half a text nor a panic.
         #[test]
         fn render_con_una_llave_sin_cerrar_no_da_texto(
             antes in "[^{]{0,6}",

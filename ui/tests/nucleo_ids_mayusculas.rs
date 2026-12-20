@@ -1,8 +1,8 @@
-//! Instancias cuyo id solo cambia en mayúsculas (`Mundo` y `mundo`, copiadas a mano en
-//! un disco que las distingue): la lista las trae las dos y la UI lo avisa una vez, con
-//! los ids, contra el núcleo real en una carpeta temporal.
+//! Instances whose id differs only in case (`Mundo` and `mundo`, copied by hand onto a disk
+//! that tells them apart): the list brings both and the UI warns once, with the ids, against
+//! the real core in a temporary folder.
 //!
-//! Un solo `#[test]` (el backend de pruebas de Slint se inicia una vez por proceso).
+//! A single `#[test]` (Slint's test backend starts once per process).
 
 mod comun;
 use comun::*;
@@ -13,8 +13,8 @@ use shard_ui::backend::Backend;
 use shard_ui::controller::Controller;
 use slint::ComponentHandle;
 
-/// `instance.json` hecho a mano en `instances/<carpeta>`; `false` si la carpeta ya existe
-/// (en un disco que no distingue mayúsculas, otra variante del nombre).
+/// `instance.json` made by hand in `instances/<carpeta>`; `false` if the folder already
+/// exists (on a case-insensitive disk, another variant of the name).
 fn a_mano(data: &std::path::Path, carpeta: &str) -> bool {
     let dir = data.join("instances").join(carpeta);
     if dir.exists() {
@@ -41,7 +41,7 @@ fn la_lista_avisa_de_ids_que_solo_cambian_en_mayusculas() {
     let dir = tempfile::tempdir().unwrap();
     assert!(a_mano(dir.path(), "Mundo"));
     if !a_mano(dir.path(), "mundo") {
-        return; // Disco que no distingue mayúsculas: no caben las dos.
+        return; // Case-insensitive disk: both do not fit.
     }
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -74,7 +74,7 @@ fn la_lista_avisa_de_ids_que_solo_cambian_en_mayusculas() {
     assert!(aviso.contains("mayúsculas"), "{aviso}");
     assert!(!ui.get_toast_error());
 
-    // Una lectura atrasada (`seq` 0: anterior a todas) no cambia la lista ni el aviso.
+    // A stale read (`seq` 0: earlier than all) changes neither the list nor the notice.
     let viejos = vec![vec!["Otra".to_owned(), "otra".to_owned()]];
     ctl.set_instances_read(0, Vec::new(), viejos);
     assert_eq!(ui.global::<shard_ui::InstancesState>().get_total(), 2);

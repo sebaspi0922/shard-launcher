@@ -1,5 +1,6 @@
-//! Propiedades de las dependencias que lee el log: lo que no es un mod (Minecraft, el loader,
-//! Java) nunca se pide como «mod que falta». La culpa es del mod que lo pide.
+//! Properties of the dependencies that the log reads: what is not a mod (Minecraft, the
+//! loader, Java) is never requested as a "missing mod". The blame is on the mod that
+//! asks for it.
 
 use proptest::prelude::*;
 
@@ -7,8 +8,8 @@ use super::super::{Diagnosis, DoctorInput, FixAction, ModFile, analyze};
 use crate::doctor::Category;
 use crate::proptest_util::config;
 
-/// Ids que pone la plataforma, escritos a mano (no se importa `PLATFORM_IDS` para que quitar
-/// uno de ahí haga fallar el test).
+/// Ids that the platform sets, written by hand (`PLATFORM_IDS` is not imported so that
+/// removing one from there makes the test fail).
 const PLATAFORMA: [&str; 7] = [
     "minecraft",
     "fabricloader",
@@ -19,7 +20,7 @@ const PLATAFORMA: [&str; 7] = [
     "javafml",
 ];
 
-/// Cómo cuenta cada loader que a un mod le falta algo o tiene la versión equivocada.
+/// How each loader reports that a mod is missing something or has the wrong version.
 #[derive(Debug, Clone, Copy)]
 enum Formato {
     FabricFalta,
@@ -45,7 +46,7 @@ fn rango() -> impl Strategy<Value = &'static str> {
     prop::sample::select(vec!["1.20.1", "0.15.11", "21", "47.1.79"])
 }
 
-/// La línea con la que el loader dice que `por` pide `dep` y no se cumple.
+/// The line with which the loader says that `por` requires `dep` and it is not met.
 fn linea(f: Formato, por: &str, dep: &str, rango: &str) -> String {
     match f {
         Formato::FabricFalta => format!(
@@ -94,9 +95,10 @@ fn dependencia(d: &Diagnosis) -> Option<&str> {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// Un mod para otra versión del juego o del loader: el arreglo es del mod que lo pide
-    /// (se desactiva su archivo) y nada pide instalar `minecraft`, `forge`, etc. Además, lo
-    /// que a ese mismo mod le falte de otros mods no se reporta, pero lo de un mod ajeno sí.
+    /// A mod for another game or loader version: the fix belongs to the mod that asks for it
+    /// (its file is disabled) and nothing asks to install `minecraft`, `forge`, etc. Also,
+    /// what that same mod is missing from other mods is not reported, but what a foreign mod
+    /// is missing is.
     #[test]
     fn la_plataforma_nunca_es_un_mod_que_falta(
         f in formato(),
@@ -107,7 +109,7 @@ proptest! {
         falta in "fa[a-z]{3,8}",
     ) {
         let mut texto = linea(f, &por, dep, r);
-        // Lo que le falta a ese mismo mod, y lo que le falta a otro.
+        // What that same mod is missing, and what another one is missing.
         texto.push_str(&linea(Formato::FabricFalta, &por, &falta, "1.0"));
         texto.push_str(&linea(Formato::FabricFalta, &ajeno, "libreria", "1.0"));
         let ds = analyze(&entrada(texto, &[&por, &ajeno]));
@@ -135,7 +137,7 @@ proptest! {
         prop_assert!(mod_ajeno, "se perdió la dependencia que falta de otro mod: {ds:?}");
     }
 
-    /// Java pedida por un mod es un problema de Java (con su arreglo), no de mods.
+    /// Java requested by a mod is a Java problem (with its fix), not a mods one.
     #[test]
     fn java_pedida_por_un_mod_es_un_problema_de_java(
         f in formato(),
@@ -155,7 +157,7 @@ proptest! {
     }
 }
 
-/// Argumentos de la instancia que no tienen nada que ver con el que falla.
+/// Instance arguments that have nothing to do with the one that fails.
 fn otros_argumentos() -> impl Strategy<Value = Vec<String>> {
     prop::collection::vec(
         prop::sample::select(vec!["-Xss1M", "-Dfoo=bar", "-XX:+UseG1GC", "-Xms512M"]),
@@ -167,8 +169,9 @@ fn otros_argumentos() -> impl Strategy<Value = Vec<String>> {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// «Initial heap size set to a larger value than the maximum heap size»: el culpable es el
-    /// último `-Xmx` de los argumentos (con cualquier mayúscula) y se propone quitarlo.
+    /// "Initial heap size set to a larger value than the maximum heap size": the culprit is
+    /// the last `-Xmx` among the arguments (in any capitalization) and removing it is
+    /// proposed.
     #[test]
     fn xmx_menor_que_xms_culpa_al_ultimo_xmx(
         mut args in otros_argumentos(),
@@ -193,9 +196,9 @@ proptest! {
         prop_assert_eq!(d.fix.clone(), ultimo.map(|arg| FixAction::RemoveJvmArg { arg }));
     }
 
-    /// Una opción que la JVM no conoce: si no está en los argumentos de la instancia la puso
-    /// el launcher (problema de Java, no del usuario); si está, se quita esa; si hay otros
-    /// argumentos pero no ella, no se adivina.
+    /// An option that the JVM does not know: if it is not in the instance's arguments the
+    /// launcher set it (a Java problem, not the user's); if it is, that one is removed; if
+    /// there are other arguments but not it, it is not guessed.
     #[test]
     fn opcion_desconocida_se_atribuye_a_quien_la_puso(
         flag in "zz[a-z]{4,10}",
@@ -232,8 +235,8 @@ proptest! {
         }
     }
 
-    /// «Mod A is incompatible with version X of mod B»: A declara el `breaks`, así que el
-    /// arreglo es actualizar A (no B), con el archivo de A.
+    /// "Mod A is incompatible with version X of mod B": A declares the `breaks`, so the fix
+    /// is to update A (not B), with A's file.
     #[test]
     fn breaks_de_fabric_culpa_a_quien_lo_declara(
         a in "ba[a-z]{3,8}",
@@ -253,10 +256,10 @@ proptest! {
         );
     }
 
-    /// «Duplicate mandatory mod ids» (Quilt): se nombra el id y se propone desactivar una de
-    /// las copias, fueran dos, tres o cuatro. Una copia que ya está desactivada (y que el
-    /// log también nombra, y que por nombre sería la primera) no es candidata: ni se
-    /// propone desactivarla ni se cuenta entre las copias.
+    /// "Duplicate mandatory mod ids" (Quilt): the id is named and disabling one of the
+    /// copies is proposed, whether there were two, three or four. A copy that is already
+    /// disabled (and that the log also names, and that by name would be the first) is not a
+    /// candidate: it is neither proposed for disabling nor counted among the copies.
     #[test]
     fn quilt_ids_duplicados(
         id in "du[a-z]{3,8}",

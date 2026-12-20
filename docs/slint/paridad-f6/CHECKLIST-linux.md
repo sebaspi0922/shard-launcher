@@ -1,151 +1,151 @@
-# Fase 6 en Linux: checklist de lo que el arnés no ve
+# Phase 6 on Linux: checklist of what the harness does not see
 
-Probado el 10-dic-2026 en el servidor Bash (Debian 13, sin GPU ni sesión gráfica), con el binario release
-(`cargo build --release -p shard-ui`, renderer software, el de por defecto) y los datos de ejemplo
-(`shard-ui --seed`). Cada prueba corre en un compositor propio y headless, con su `XDG_RUNTIME_DIR`, bus de sesión y
-bus de accesibilidad: no toca ninguna sesión gráfica.
+Tested on 2026-12-10 on the Bash server (Debian 13, no GPU or graphical session), with the release binary
+(`cargo build --release -p shard-ui`, software renderer, the default one) and the sample data
+(`shard-ui --seed`). Each test runs in its own headless compositor, with its own `XDG_RUNTIME_DIR`, session bus and
+accessibility bus: it does not touch any graphical session.
 
-| Entorno | Para qué |
+| Environment | What for |
 |---|---|
-| sway 1.10 headless (wlroots, pixman), escala 1 / 1,25 / 1,5 / 2 | Wayland: bordes, mover, HiDPI, AT-SPI, teclado |
-| Xwayland dentro de ese sway, `WAYLAND_DISPLAY` vacío | X11 (winit x11) con gestor de ventanas |
-| Weston 14 headless (escritorio con maximizar) | maximizar |
+| sway 1.10 headless (wlroots, pixman), scale 1 / 1.25 / 1.5 / 2 | Wayland: borders, move, HiDPI, AT-SPI, keyboard |
+| Xwayland inside that sway, empty `WAYLAND_DISPLAY` | X11 (winit x11) with a window manager |
+| Weston 14 headless (desktop with maximize) | maximize |
 
-Entrada: un puntero virtual (`zwlr_virtual_pointer_v1`, `tools/f6-linux/vpointer.py`) da eventos reales de
-`wl_pointer`; teclado con `wtype` (Wayland) y `xdotool` (X11); controles por AT-SPI como haría Orca. Guiones en
-`tools/f6-linux/` (ver «Repetirlo» al final).
+Input: a virtual pointer (`zwlr_virtual_pointer_v1`, `tools/f6-linux/vpointer.py`) gives real `wl_pointer`
+events; keyboard with `wtype` (Wayland) and `xdotool` (X11); controls through AT-SPI, as Orca would do. Scripts in
+`tools/f6-linux/` (see "Repeat it" at the end).
 
-## Resumen
+## Summary
 
-| Punto | Resultado |
+| Item | Result |
 |---|---|
-| Redimensionar sin marco por los 8 bordes (Wayland y X11, 1 / 1,25 / 1,5 / 2) | ok |
-| Mover arrastrando la barra de título (Wayland y X11) | ok |
-| Maximizar (Weston) | ok |
-| HiDPI 1 / 1,25 / 1,5 / 2: texto nítido y nada cortado | **arreglado** en [#74](https://github.com/sebaspi0922/shard-launcher/pull/74) |
-| Tamaño impuesto por el compositor cruzando 1280 × 800 | **arreglado** en #74 |
-| Accesibilidad: nombres y roles en el árbol AT-SPI | **arreglado** en [#75](https://github.com/sebaspi0922/shard-launcher/pull/75) |
-| Nombre de la ventana para el escritorio (app_id / WM_CLASS) | **arreglado** en [#76](https://github.com/sebaspi0922/shard-launcher/pull/76) |
-| Texto con acentos, teclas muertas y Compose (Wayland y X11) | ok |
-| IME (ibus, fcitx5) | pendiente: no hay IME instalable sin sudo |
-| Autoarranque: `.desktop` en `~/.config/autostart` | ok; `XDG_CONFIG_HOME`, `Icon=` y salto final **arreglados** |
-| Orca con voz, niri, GNOME/KDE reales | pendiente: Sebas (abajo) |
+| Resize the frameless window from the 8 borders (Wayland and X11, 1 / 1.25 / 1.5 / 2) | ok |
+| Move by dragging the title bar (Wayland and X11) | ok |
+| Maximize (Weston) | ok |
+| HiDPI 1 / 1.25 / 1.5 / 2: sharp text and nothing cut off | **fixed** in [#74](https://github.com/sebaspi0922/shard-launcher/pull/74) |
+| Size imposed by the compositor crossing 1280 × 800 | **fixed** in #74 |
+| Accessibility: names and roles in the AT-SPI tree | **fixed** in [#75](https://github.com/sebaspi0922/shard-launcher/pull/75) |
+| Window name for the desktop (app_id / WM_CLASS) | **fixed** in [#76](https://github.com/sebaspi0922/shard-launcher/pull/76) |
+| Text with accents, dead keys and Compose (Wayland and X11) | ok |
+| IME (ibus, fcitx5) | pending: no IME can be installed without sudo |
+| Autostart: `.desktop` in `~/.config/autostart` | ok; `XDG_CONFIG_HOME`, `Icon=` and final newline **fixed** |
+| Orca with speech, niri, real GNOME/KDE | pending: Sebas (below) |
 
-## 1. Redimensionar la ventana sin marco
+## 1. Resize the frameless window
 
-**Cómo.** `probe_resize.sh`: por cada borde y esquina, abre Shard, pone el puntero 1-3 px dentro del borde, pulsa,
-arrastra 150 × 100 px en 5 pasos y suelta; compara el rectángulo de la ventana en sway antes y después. Igual en X11
+**How.** `probe_resize.sh`: for each border and corner, it opens Shard, puts the pointer 1-3 px inside the border, presses,
+drags 150 × 100 px in 5 steps and releases; it compares the window rectangle in sway before and after. Same on X11
 (`probe_resize.sh NOMBRE x11`).
 
-**Resultado: ok.** Los 8 bordes cambian el tamaño en la dirección correcta en Wayland a 1, 1,25, 1,5 y 2, y en X11
-a 1. Ejemplo a 1,5: `se 1120x640 → 1270x740`, `nw 200,150 1120x640 → 50,50 1270x740`, `w → 50,150 1240x640`. Achicar
-también va (`se −120,−30 → 1024x616`). El cursor cambia a la flecha de redimensionar en la esquina
-([captura](redimensionar-esquina.png)).
+**Result: ok.** The 8 borders change the size in the right direction on Wayland at 1, 1.25, 1.5 and 2, and on X11
+at 1. Example at 1.5: `se 1120x640 → 1270x740`, `nw 200,150 1120x640 → 50,50 1270x740`, `w → 50,150 1240x640`. Shrinking
+also works (`se −120,−30 → 1024x616`). The cursor changes to the resize arrow at the corner
+([screenshot](redimensionar-esquina.png)).
 
-`probe_move.sh`: arrastrar la barra de título mueve la ventana (Wayland y X11: `400,220 → 480,260`). El doble clic
-no maximiza en sway porque sway no tiene maximizar; en Weston, «Maximizar» (pulsado por AT-SPI) llena la pantalla
-debajo del panel y el botón pasa a «Restaurar» ([captura](weston-maximizar.png)).
+`probe_move.sh`: dragging the title bar moves the window (Wayland and X11: `400,220 → 480,260`). Double click
+does not maximize in sway because sway has no maximize; in Weston, «Maximizar» (Maximize, pressed through AT-SPI) fills the screen
+below the panel and the button becomes «Restaurar» (Restore) ([screenshot](weston-maximizar.png)).
 
-Xvfb sin gestor de ventanas no sirve para esto: mover y redimensionar los pide la app al gestor
-(`_NET_WM_MOVERESIZE`), y sin gestor nadie los hace. Por eso X11 se probó con Xwayland dentro de sway.
+Xvfb without a window manager is no use for this: the app asks the manager to move and resize
+(`_NET_WM_MOVERESIZE`), and without a manager nobody does it. That is why X11 was tested with Xwayland inside sway.
 
-## 2. HiDPI 1 / 1,25 / 1,5 / 2
+## 2. HiDPI 1 / 1.25 / 1.5 / 2
 
-**Cómo.** sway headless con `output … scale` 1 (1920×1080), 1,25 y 1,5 (2560×1440) y 2 (3840×2160); captura con grim
-de la ventana recién abierta; después, tamaños impuestos por el compositor (`swaymsg resize set`, como un gestor en
-mosaico) y arrastre de la esquina cruzando 1280 × 800 (donde cambia la escala de UI de #24/#71).
+**How.** Headless sway with `output … scale` 1 (1920×1080), 1.25 and 1.5 (2560×1440) and 2 (3840×2160); capture with grim
+of the freshly opened window; then, sizes imposed by the compositor (`swaymsg resize set`, like a tiling
+manager) and dragging the corner crossing 1280 × 800 (where the UI scale of #24/#71 changes).
 
-**Antes: fallaba.** Con el renderer software, parte del texto se pintaba a otra escala que su caja: más grande y
-cortado por abajo (`¿A qué jugamos hoy?`, `jugar`, `amigos`, `¿` sin la parte de arriba), o más chico (iconos del
-raíl, `SESIÓN`). Pasaba al abrir con la ventana por debajo de 1280 × 800 (escala de UI < 1; la pantalla de Sebas
-es de 1280 × 720, así que siempre) y al abrir a 125, 150 y 200 %. Con un tamaño impuesto de 1300×800 → 1200×760
-faltaban Maximizar y Cerrar. El arnés de paridad no lo ve porque fija la escala antes del primer layout; con
-femtovg no pasaba.
+**Before: it failed.** With the software renderer, part of the text was painted at a different scale than its box: bigger and
+cut off at the bottom (`¿A qué jugamos hoy?`, `jugar`, `amigos`, `¿` without the top part), or smaller (rail
+icons, `SESIÓN`). It happened when opening with the window below 1280 × 800 (UI scale < 1; Sebas's screen
+is 1280 × 720, so always) and when opening at 125, 150 and 200 %. With an imposed size of 1300×800 → 1200×760
+the «Maximizar» and «Cerrar» buttons were missing. The parity harness does not see it because it fixes the scale before the first layout; with
+femtovg it did not happen.
 
-![antes, 150 %](hidpi-150-antes.png)
+![before, 150 %](hidpi-150-antes.png)
 
-**Causa.** La escala de UI se aplica con `ScaleFactorChanged`; si cambia mientras la ventana se arma, Slint 1.19
-deja entradas de su caché de texto conformadas a la escala vieja (abierto upstream: slint-ui/slint#15411 y #15414).
+**Cause.** The UI scale is applied with `ScaleFactorChanged`; if it changes while the window is being built, Slint 1.19
+leaves entries of its text cache shaped at the old scale (open upstream: slint-ui/slint#15411 and #15414).
 
-**Arreglo (#74).** Tras cada cambio de escala, otro de ida y vuelta (`× 1,001` y vuelta) en el siguiente giro del
-bucle y otra vez a los 150 ms. Se puede quitar cuando Slint lo arregle.
+**Fix (#74).** After each scale change, another round-trip one (`× 1,001` and back) on the next turn of the
+loop and again after 150 ms. It can be removed when Slint fixes it.
 
-**Después: ok.** Texto a su tamaño y nítido a las cuatro escalas, nada cortado; barra de título completa en los
-tres tamaños impuestos y en el arrastre en los dos sentidos.
+**After: ok.** Text at its size and sharp at the four scales, nothing cut off; full title bar in the
+three imposed sizes and in the drag in both directions.
 
-![después, 150 %](hidpi-150-despues.png)
+![after, 150 %](hidpi-150-despues.png)
 
-![1 / 1,25 / 1,5 / 2](hidpi-1-125-150-2.png)
+![1 / 1.25 / 1.5 / 2](hidpi-1-125-150-2.png)
 
-![barra de título con tamaño impuesto: 1000×620, 1300×800→1000×620, 1300×800→1200×760, arrastre](barra-titulo-tamano-impuesto.png)
+![title bar with imposed size: 1000×620, 1300×800→1000×620, 1300×800→1200×760, drag](barra-titulo-tamano-impuesto.png)
 
-## 3. Accesibilidad (árbol AT-SPI)
+## 3. Accessibility (AT-SPI tree)
 
-**Cómo.** `probe_atspi.sh` pone `org.a11y.Status.IsEnabled = true` (lo que hace Orca al arrancar), abre Shard y lee
-el árbol con pyatspi. `atspi_tabs.py` activa cada pestaña del raíl con su acción por defecto (como Orca) y cuenta
-los controles visibles, los que no tienen nombre y los nodos cuyo nombre es un glifo. Resultado en
+**How.** `probe_atspi.sh` sets `org.a11y.Status.IsEnabled = true` (what Orca does on startup), opens Shard and reads
+the tree with pyatspi. `atspi_tabs.py` activates each tab of the rail with its default action (like Orca) and counts
+the visible controls, the ones without a name and the nodes whose name is a glyph. Result in
 [atspi-pestanas.json](atspi-pestanas.json).
 
-**Antes.** Botones con rol y nombre: bien. Pero cada icono salía como nodo `unknown` con el glifo de nombre (29
-solo en Inicio, `\ue037`, `\ue5cd`…; Orca los leería como caracteres sueltos), y el buscador de Instancias y
-Contenido era un `entry` sin nombre.
+**Before.** Buttons with role and name: fine. But each icon came out as an `unknown` node with the glyph as its name (29
+in Home alone, `\ue037`, `\ue5cd`…; Orca would read them as loose characters), and the search box of Instances and
+Content was an `entry` without a name.
 
-**Arreglo (#75).** `Icon` lleva el `Text` dentro con `accessible-role: none` (como `Txt`); `TextField` toma la pista
-como nombre.
+**Fix (#75).** `Icon` carries the `Text` inside with `accessible-role: none` (like `Txt`); `TextField` takes the hint
+as its name.
 
-**Después: ok.**
+**After: ok.**
 
-| Pestaña | controles | sin nombre | glifos |
+| Tab | controls | unnamed | glyphs |
 |---|---|---|---|
-| Inicio | 28 | 0 | 0 |
-| Instancias | 30 | 0 | 0 |
-| Contenido | 43 | 1 | 0 |
-| Servidores | 19 | 0 | 0 |
+| Home | 28 | 0 | 0 |
+| Instances | 30 | 0 | 0 |
+| Content | 43 | 1 | 0 |
+| Servers | 19 | 0 | 0 |
 | Skins | 16 | 0 | 0 |
-| Ajustes | 29 | 0 | 0 |
+| Settings | 29 | 0 | 0 |
 
-Roles: `page tab` (raíl y subpestañas), `button` (Jugar, Cambiar instancia, Minimizar/Maximizar/Cerrar, Añadir
-cuenta…), `toggle button` (interruptores y segmentados de Ajustes), `combo box`, `entry`, `list item` (instancias,
-mods). Queda sin nombre el desplegable de orden de Contenido (no tiene prefijo); Orca lee su valor
+Roles: `page tab` (rail and subtabs), `button` («Jugar», «Cambiar instancia», «Minimizar», «Maximizar», «Cerrar», «Añadir
+cuenta»…), `toggle button` (switches and segmented controls in Settings), `combo box`, `entry`, `list item` (instances,
+mods). The sort dropdown of Content stays unnamed (it has no prefix); Orca reads its value
 («Relevancia»).
 
-Notas para mejorar más adelante: los tres «Jugar» de Recientes se llaman igual (el contexto lo da la fila, que es
-`list item` con el nombre de la instancia).
+Notes for later improvement: the three «Jugar» buttons in Recent have the same name (the context comes from the row, which is a
+`list item` with the instance name).
 
-## 4. Texto: acentos, teclas muertas y Compose
+## 4. Text: accents, dead keys and Compose
 
-**Cómo.** Foco en el buscador de Instancias por AT-SPI; teclado virtual con `wtype` (Wayland) y `xdotool` (X11); se
-lee lo escrito por AT-SPI (`atspi_entry.py read`). Las teclas muertas y Compose las resuelve winit con xkbcommon y la
-tabla Compose del sistema.
+**How.** Focus in the Instances search box through AT-SPI; virtual keyboard with `wtype` (Wayland) and `xdotool` (X11); what was
+typed is read through AT-SPI (`atspi_entry.py read`). Dead keys and Compose are resolved by winit with xkbcommon and the
+system Compose table.
 
-**Resultado: ok.**
+**Result: ok.**
 
-| Entrada | Wayland | X11 |
+| Input | Wayland | X11 |
 |---|---|---|
-| `íñá` directo | `íñá` | `íñá` |
+| `íñá` direct | `íñá` | `íñá` |
 | `dead_acute` + `e` | `é` | `é` |
 | `Multi_key` `n` `~` | `ñ` | `ñ` |
-| `dead_diaeresis` + `u` | `ü` | no probado |
+| `dead_diaeresis` + `u` | `ü` | not tested |
 
 ![Wayland](ime-wayland.png) ![X11](ime-x11.png)
 
-Las mayúsculas con tilde (`Ñ`, `Ú`) salieron en minúscula, pero es cosa de las herramientas: `wtype` y `xdotool`
-suben su propio mapa de teclado con una sola letra por tecla y XKB pone la minúscula sin Mayúsculas. `ÑANDÚ`
-escrito directo con wtype sí entró bien. Comprobarlo con el teclado de Sebas.
+Capital letters with an accent (`Ñ`, `Ú`) came out in lowercase, but that is the tools' doing: `wtype` and `xdotool`
+upload their own keymap with a single letter per key and XKB gives the lowercase without Shift. `ÑANDÚ`
+typed directly with wtype did go in correctly. Check it with Sebas's keyboard.
 
-**IME (ibus, fcitx5): pendiente.** No hay paquete instalable sin sudo y la prueba necesita el método de entrada
-corriendo (`text-input-v3` en Wayland, XIM en X11).
+**IME (ibus, fcitx5): pending.** No package can be installed without sudo and the test needs the input method
+running (`text-input-v3` on Wayland, XIM on X11).
 
-Visto de paso, ya arreglado: cuando el texto no cabía en el buscador, el campo no se desplazaba hasta el cursor y
-el final de lo escrito quedaba tapado (ver la captura de Wayland). Ahora `TextField` y `LabeledField` se desplazan
-como el `LineEdit` de Slint.
+Seen in passing, already fixed: when the text did not fit in the search box, the field did not scroll to the cursor and
+the end of what was typed stayed hidden (see the Wayland screenshot). Now `TextField` and `LabeledField` scroll
+like Slint's `LineEdit`.
 
-## 5. Autoarranque
+## 5. Autostart
 
-**Cómo.** Con `HOME` en una carpeta de prueba, se activa «Abrir al iniciar sesión» en Ajustes (por AT-SPI), se lee el
-archivo, se reabre Shard para ver que el interruptor lo refleja y se desactiva.
+**How.** With `HOME` in a test folder, «Abrir al iniciar sesión» (Open at login) is turned on in Settings (through AT-SPI), the
+file is read, Shard is reopened to see that the switch reflects it, and it is turned off.
 
-**Resultado: ok.** Crea `~/.config/autostart/Shard.desktop` (el de la prueba original, antes del arreglo de abajo):
+**Result: ok.** It creates `~/.config/autostart/Shard.desktop` (the one from the original test, before the fix below):
 
 ```ini
 [Desktop Entry]
@@ -158,65 +158,65 @@ StartupNotify=false
 Terminal=false
 ```
 
-Al reabrir, el interruptor sale activado; al desactivarlo, el archivo se borra. En el AppImage, `Exec` lleva
-`$APPIMAGE` (la ruta estable, no el montaje) y entre comillas si tiene espacios. `--background` solo oculta la
-ventana si hay bandeja (`StatusNotifierWatcher`); sin bandeja abre normal. ([captura](autoarranque-ajustes.png))
+On reopening, the switch shows as on; when turned off, the file is deleted. In the AppImage, `Exec` carries
+`$APPIMAGE` (the stable path, not the mount) and in quotes if it has spaces. `--background` only hides the
+window if there is a tray (`StatusNotifierWatcher`); without a tray it opens normally. ([screenshot](autoarranque-ajustes.png))
 
-Detalles menores, **arreglados**: el crate `auto-launch` escribía en `~/.config/autostart` aunque hubiera
-`XDG_CONFIG_HOME`, y el `.desktop` no llevaba `Icon=` ni salto de línea final. Ahora Linux no usa el crate (queda
-para Windows y macOS): `ui/src/autostart_linux.rs` escribe en `$XDG_CONFIG_HOME/autostart` si es absoluto y no
-vacío, o en `~/.config/autostart`; en Flatpak usa `$HOST_XDG_CONFIG_HOME` (nunca el `XDG_CONFIG_HOME` del sandbox).
-El `.desktop` lleva `Icon=dev.shard.Shard` y salto final, el `Exec` va escapado según la spec Desktop Entry
-(pasa `desktop-file-validate`) y la escritura es atómica. Migración: el `~/.config/autostart/Shard.desktop` de
-versiones anteriores cuenta como activado y se borra al activar o desactivar, solo si lo escribió Shard.
+Minor details, **fixed**: the `auto-launch` crate wrote to `~/.config/autostart` even if
+`XDG_CONFIG_HOME` was set, and the `.desktop` had no `Icon=` or final newline. Now Linux does not use the crate (it stays
+for Windows and macOS): `ui/src/autostart_linux.rs` writes to `$XDG_CONFIG_HOME/autostart` if it is absolute and not
+empty, or to `~/.config/autostart`; in Flatpak it uses `$HOST_XDG_CONFIG_HOME` (never the sandbox's `XDG_CONFIG_HOME`).
+The `.desktop` carries `Icon=dev.shard.Shard` and a final newline, the `Exec` is escaped according to the Desktop Entry spec
+(it passes `desktop-file-validate`) and the write is atomic. Migration: the `~/.config/autostart/Shard.desktop` of
+earlier versions counts as on and is deleted when turning it on or off, only if Shard wrote it.
 
-## 6. Nombre de la ventana para el escritorio
+## 6. Window name for the desktop
 
-Visto en las pruebas: sin `app_id` en Wayland y con clase `shard-ui` en X11, el escritorio no une la ventana con
-`dev.shard.Shard.desktop` (icono genérico en la barra y en Alt+Tab). **Arreglado en #76**: `app_id` y `WM_CLASS`
-`dev.shard.Shard` (medido con `swaymsg -t get_tree`, también con femtovg).
+Seen in the tests: with no `app_id` on Wayland and with class `shard-ui` on X11, the desktop does not link the window to
+`dev.shard.Shard.desktop` (generic icon in the bar and in Alt+Tab). **Fixed in #76**: `app_id` and `WM_CLASS`
+`dev.shard.Shard` (measured with `swaymsg -t get_tree`, also with femtovg).
 
-## Lo que necesita a Sebas
+## What needs Sebas
 
-En su PC (niri, 1280 × 720, monitor MSI), con el AppImage que incluya #74-#76:
+On his PC (niri, 1280 × 720, MSI monitor), with the AppImage that includes #74-#76:
 
-1. Abrir Shard: el texto del Inicio no sale cortado (sobre todo `¿A qué jugamos hoy?` y las `g`/`j`).
-2. Redimensionar por un borde y una esquina; achicar y agrandar cruzando el tamaño de la pantalla.
-3. Escribir `canción`, `Ñandú` y `pingüino` en el buscador con su teclado (mayúsculas con tilde incluidas).
-4. Activar «Abrir al iniciar sesión», cerrar sesión y volver: Shard arranca en la bandeja de Noctalia.
-5. Que la barra de Noctalia muestre el icono de Shard para su ventana.
-6. Orca (`orca`, con voz): pasar con Tab por el Inicio y por Ajustes; que lea «Jugar, botón», «Abrir al iniciar
-   sesión, interruptor» y no lea caracteres raros.
-7. Si usa ibus o fcitx5, escribir con él en un campo.
+1. Open Shard: the Home text is not cut off (above all `¿A qué jugamos hoy?` and the `g`/`j`).
+2. Resize from one border and one corner; shrink and enlarge crossing the screen size.
+3. Type `canción`, `Ñandú` and `pingüino` in the search box with his keyboard (capital letters with an accent included).
+4. Turn on «Abrir al iniciar sesión», log out and back in: Shard starts in the Noctalia tray.
+5. Check that the Noctalia bar shows the Shard icon for its window.
+6. Orca (`orca`, with speech): Tab through Home and through Settings; it should read «Jugar, botón», «Abrir al iniciar
+   sesión, interruptor» and no strange characters.
+7. If he uses ibus or fcitx5, type with it in a field.
 
-## Windows y macOS: qué probar a mano
+## Windows and macOS: what to test by hand
 
-No se puede desde Linux. Por plataforma:
+It cannot be done from Linux. By platform:
 
-- **Ventana sin marco:** redimensionar por los 8 bordes, mover por la barra, doble clic para maximizar; en Windows,
-  Aero Snap (Win+flechas y arrastrar al borde de la pantalla) y que la ventana maximizada no tape la barra de tareas;
-  en macOS, que no salgan los semáforos del sistema encima de los botones propios y que el doble clic respete la
-  preferencia del sistema.
-- **HiDPI:** Windows a 125, 150 y 175 % y pasar la ventana entre dos monitores con escalas distintas (aquí es donde
-  winit manda `ScaleFactorChanged`: comprobar que el texto no queda de otro tamaño, #74); macOS Retina y un monitor
-  externo a 1×.
-- **Bandeja:** icono en la bandeja de Windows (Shell_NotifyIcon) y en la barra de menús de macOS (NSStatusItem);
-  «Segundo plano» al cerrar, volver desde el icono, «Jugar …» y «Salir» del menú.
-- **Autoarranque:** Windows, entrada en `HKCU\…\Run` con la ruta entre comillas si tiene espacios; macOS, LaunchAgent
-  en `~/Library/LaunchAgents`; en los dos, que arranque oculto con `--background`.
-- **Accesibilidad:** Narrador (Windows) y VoiceOver (macOS): mismos recorridos que con Orca.
-- **Texto:** Windows con teclado español (tildes con tecla muerta) e IME de Microsoft (japonés); macOS con
-  Opción+e, e y la paleta de acentos al mantener una tecla.
-- **Empaquetado:** instalador o zip de Windows (icono del exe, SmartScreen), `.app`/`.dmg` de macOS (icono,
-  Gatekeeper sin firma), y que la actualización integrada funcione en los dos.
+- **Frameless window:** resize from the 8 borders, move by the bar, double click to maximize; on Windows,
+  Aero Snap (Win+arrows and dragging to the screen edge) and that the maximized window does not cover the taskbar;
+  on macOS, that the system traffic lights do not appear over the own buttons and that double click respects the
+  system preference.
+- **HiDPI:** Windows at 125, 150 and 175 % and moving the window between two monitors with different scales (this is where
+  winit sends `ScaleFactorChanged`: check that the text does not end up at another size, #74); macOS Retina and an
+  external monitor at 1×.
+- **Tray:** icon in the Windows tray (Shell_NotifyIcon) and in the macOS menu bar (NSStatusItem);
+  «Segundo plano» (Background) on close, coming back from the icon, «Jugar …» and «Salir» (Quit) in the menu.
+- **Autostart:** Windows, entry in `HKCU\…\Run` with the path in quotes if it has spaces; macOS, LaunchAgent
+  in `~/Library/LaunchAgents`; on both, that it starts hidden with `--background`.
+- **Accessibility:** Narrator (Windows) and VoiceOver (macOS): same walkthroughs as with Orca.
+- **Text:** Windows with a Spanish keyboard (accents with a dead key) and Microsoft IME (Japanese); macOS with
+  Option+e, e and the accent palette when holding a key.
+- **Packaging:** Windows installer or zip (exe icon, SmartScreen), macOS `.app`/`.dmg` (icon,
+  unsigned Gatekeeper), and that the built-in update works on both.
 
-## Repetirlo
+## Repeat it
 
 ```sh
-tools/f6-linux/preparar.sh                       # una vez: sway, grim, wtype, pyatspi… sin sudo, en ~/f6-tools
+tools/f6-linux/preparar.sh                       # once: sway, grim, wtype, pyatspi… without sudo, in ~/f6-tools
 cargo build --release -p shard-ui
-tools/f6-linux/run.sh s15 start 1.5 2560x1440    # sway headless a 150 %
-tools/f6-linux/probe_resize.sh s15               # 8 bordes (añade x11 para X11)
+tools/f6-linux/run.sh s15 start 1.5 2560x1440    # headless sway at 150 %
+tools/f6-linux/probe_resize.sh s15               # 8 borders (add x11 for X11)
 tools/f6-linux/probe_move.sh s15
 tools/f6-linux/probe_configure.sh s15 /tmp/t.png "1300x800 1000x620"
 tools/f6-linux/probe_cross.sh s15 /tmp/c.png
