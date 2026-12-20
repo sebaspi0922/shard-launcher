@@ -58,6 +58,7 @@ fn game(loader: LoaderKind, mc: &str, loader_version: Option<&str>) -> GameVersi
         mc: mc.into(),
         loader,
         loader_version: loader_version.map(Into::into),
+        extra: Default::default(),
     }
 }
 

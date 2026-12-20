@@ -75,6 +75,7 @@ async fn relanzar_con_el_vigilante_aun_vaciando_logs_suma_la_partida_anterior() 
                     mc: "falsa".into(),
                     loader: LoaderKind::Vanilla,
                     loader_version: None,
+                    extra: Default::default(),
                 },
             })
             .await

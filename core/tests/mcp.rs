@@ -691,6 +691,7 @@ fn restaurar_un_automatico_con_el_tope_lleno_no_lo_pierde() {
             auto: true,
             interval_hours: None,
             max_count: Some(2),
+            extra: Default::default(),
         },
     ))
     .unwrap();

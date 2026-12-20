@@ -33,6 +33,7 @@ async fn instancia_con(dir: &std::path::Path, script: &str) -> (Core, String) {
                 mc: "falsa".into(),
                 loader: LoaderKind::Vanilla,
                 loader_version: None,
+                extra: Default::default(),
             },
         })
         .await

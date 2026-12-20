@@ -267,6 +267,7 @@ fn bedrock_en_crear_y_en_el_detalle() {
         mc: "latest".into(),
         loader: lcore::instance::LoaderKind::Bedrock,
         loader_version: Some("bedrock_on_linux".into()),
+        extra: Default::default(),
     };
     let worlds = PathBuf::from(
         "/home/ana/.local/share/bedrock-on-linux/profiles/shard-survival-amigos/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock",

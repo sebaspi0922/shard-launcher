@@ -220,6 +220,7 @@ fn con_tope(max_count: Option<u32>) -> BackupSettings {
         auto: true,
         interval_hours: None,
         max_count,
+        extra: Default::default(),
     }
 }
 

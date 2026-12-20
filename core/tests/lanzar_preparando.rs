@@ -119,6 +119,7 @@ async fn otro_proceso_abre_la_instancia_mientras_se_prepara() {
                 mc: "falsa".into(),
                 loader: LoaderKind::Vanilla,
                 loader_version: None,
+                extra: Default::default(),
             },
         })
         .await

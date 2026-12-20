@@ -368,6 +368,7 @@ pub async fn change_in_core(
         mc: c.mc,
         loader: lcore::instance::LoaderKind::parse_or_err(&c.loader)?,
         loader_version: c.loader_version,
+        extra: Default::default(),
     };
     let (instance, _) = core
         .change_instance_version(&c.id, game, c.backup_label)

@@ -33,6 +33,7 @@ fn instance(
         loader: lcore::instance::LoaderKind::parse(loader)
             .unwrap_or(lcore::instance::LoaderKind::Vanilla),
         loader_version: None,
+        extra: Default::default(),
     };
     Record {
         id: id.into(),
@@ -122,6 +123,7 @@ pub async fn seed(core: &lcore::Core) -> lcore::Result<()> {
                 mc: r.mc,
                 loader,
                 loader_version: None,
+                extra: Default::default(),
             },
             created_at: r.created_at - NOW + now,
             last_played: r.last_played.map(|t| t - NOW + now),

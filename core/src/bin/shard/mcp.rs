@@ -932,6 +932,7 @@ impl Shard {
                                 mc,
                                 loader,
                                 loader_version: a.loader_version,
+                                extra: Default::default(),
                             },
                         })
                         .await?
