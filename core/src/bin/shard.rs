@@ -903,7 +903,7 @@ enum SettingsCmd {
         /// Setting to change.
         key: SettingKey,
         /// New value. language: e.g. "es" or "none" for the system one. close-behavior: ask,
-        /// tray or quit. allow-multiple-games, discord-rpc, check-updates: true or false.
+        /// tray or quit. allow-multiple-games, check-updates: true or false.
         /// default-memory-mb: at least 512. max-concurrent-downloads: 1 to 64.
         value: String,
     },

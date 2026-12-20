@@ -1227,7 +1227,7 @@ mod tests {
     const ARGUMENTOS_DECIDIDOS: &str = "\
 paths:\n\
 settings show:\n\
-settings set: key[msa-client-id,language,close-behavior,allow-multiple-games,default-memory-mb,max-concurrent-downloads,discord-rpc,check-updates] value\n\
+settings set: key[msa-client-id,language,close-behavior,allow-multiple-games,default-memory-mb,max-concurrent-downloads,check-updates] value\n\
 version list: all snapshots\n\
 version install: id verify\n\
 loader versions: loader mc\n\
