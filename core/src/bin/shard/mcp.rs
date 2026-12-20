@@ -1,6 +1,6 @@
 //! `shard mcp`: servidor MCP por stdio. Ofrece unas pocas herramientas
-//! gruesas sobre el núcleo (no un espejo de cada subcomando) y la skill
-//! `shard` como recurso. Las que cambian una instancia existente se marcan con
+//! gruesas sobre el núcleo para lo frecuente, `find_command`/`run_command` para el
+//! resto de la CLI (el catálogo de `catalog.rs`) y la skill `shard` como recurso. Las que cambian una instancia existente se marcan con
 //! `destructiveHint` y, en Java y Horizon, casi todas hacen un backup antes; cada
 //! descripción dice cuáles no. Todo lo que lee la IA (descripciones, parámetros,
 //! instrucciones, recursos, etiquetas de backup y los errores que arma este
@@ -309,6 +309,22 @@ pub struct InstallEngineArgs {
     pub dry_run: Option<bool>,
 }
 
+/// Descripción del parámetro `confirm` de las herramientas destructivas.
+macro_rules! confirm_doc {
+    () => {
+        "Must be true, after the user agreed, or the call fails with invalid_input and \
+         changes nothing."
+    };
+}
+
+/// Lo mismo, para las que no lo piden con `dry_run: true`.
+macro_rules! confirm_doc_dry_run {
+    () => {
+        "Must be true, after the user agreed, to really change the instance; without it the \
+         call fails with invalid_input and changes nothing. Not needed with `dry_run: true`."
+    };
+}
+
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct InstallArgs {
     #[doc = instance_doc!()]
@@ -326,6 +342,10 @@ pub struct InstallArgs {
     /// Default: none, the packs are installed but not turned on. Example: "Survival".
     #[serde(default)]
     pub world: Option<String>,
+    #[doc = confirm_doc_dry_run!()]
+    #[serde(default)]
+    #[schemars(extend("default" = false))]
+    pub confirm: bool,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -336,6 +356,10 @@ pub struct DryRunArgs {
     #[serde(default)]
     #[schemars(extend("default" = false))]
     pub dry_run: bool,
+    #[doc = confirm_doc_dry_run!()]
+    #[serde(default)]
+    #[schemars(extend("default" = false))]
+    pub confirm: bool,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -378,6 +402,10 @@ pub struct ImportArgs {
     /// active. Not allowed for Java or Horizon.
     #[serde(default)]
     pub world: Option<String>,
+    #[doc = confirm_doc!()]
+    #[serde(default)]
+    #[schemars(extend("default" = false))]
+    pub confirm: bool,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -387,6 +415,10 @@ pub struct RemoveArgs {
     /// Content item to delete, as listed in instance_details `content[].file`, e.g.
     /// "sodium.jar" (Java) or "resource_packs/Textures_55555555" (Bedrock).
     pub file: String,
+    #[doc = confirm_doc!()]
+    #[serde(default)]
+    #[schemars(extend("default" = false))]
+    pub confirm: bool,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -395,6 +427,10 @@ pub struct FixArgs {
     pub instance: String,
     /// `id` of a diagnosis returned by diagnose whose `fix` is not null.
     pub diagnosis_id: String,
+    #[doc = confirm_doc!()]
+    #[serde(default)]
+    #[schemars(extend("default" = false))]
+    pub confirm: bool,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -409,6 +445,81 @@ pub struct RestoreArgs {
     #[serde(default)]
     #[schemars(extend("default" = false))]
     pub worlds_only: bool,
+    #[doc = confirm_doc!()]
+    #[serde(default)]
+    #[schemars(extend("default" = false))]
+    pub confirm: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct LogsArgs {
+    #[doc = instance_doc!()]
+    pub instance: String,
+    /// How many lines from the end to return; values outside 1-2000 are clamped.
+    #[serde(default)]
+    #[schemars(extend("default" = 200))]
+    pub lines: Option<usize>,
+    /// Read the newest crash report instead of latest.log.
+    #[serde(default)]
+    #[schemars(extend("default" = false))]
+    pub crash: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct StopArgs {
+    #[doc = instance_doc!()]
+    pub instance: String,
+    #[doc = confirm_doc!()]
+    #[serde(default)]
+    #[schemars(extend("default" = false))]
+    pub confirm: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct FindArgs {
+    /// Words to look for in command paths and descriptions; every word must match, e.g.
+    /// "world delete" or "datapack". Omit it and `group` to list the groups.
+    #[serde(default)]
+    #[schemars(extend("default" = null))]
+    pub query: Option<String>,
+    /// Only the commands of this group (the first word of the path), all of them, e.g.
+    /// "backup".
+    #[serde(default)]
+    #[schemars(extend(
+        "enum" = [
+            "paths", "settings", "version", "loader", "instance", "launch", "java", "import",
+            "backup", "world", "datapack", "screenshot", "content", "modpack", "servers",
+            "logs", "doctor", "horizon", "bedrock", "engines", "update", null
+        ]
+    ))]
+    pub group: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct RunArgs {
+    /// Command path exactly as find_command returns it in `command`, e.g. "instance set"
+    /// or "world list".
+    pub command: String,
+    /// Arguments by name, as in the command's find_command `args.properties`: strings,
+    /// numbers, true/false for flags and arrays for repeatable ones. Default: {}. Example:
+    /// {"instance": "my-pack", "key": "memory-mb", "value": "4096"}.
+    #[serde(default)]
+    #[schemars(extend("default" = {}))]
+    pub args: serde_json::Map<String, serde_json::Value>,
+    /// Must be true, after the user agreed, to run a command whose `confirm_required` is
+    /// true or whose arguments match its `confirm_when` (a `dry_run: true` never needs it);
+    /// without it the call fails with invalid_input and nothing runs. Ignored otherwise.
+    #[serde(default)]
+    #[schemars(extend("default" = false))]
+    pub confirm: bool,
+}
+
+/// `invalid_input` de una herramienta destructiva llamada sin `confirm: true`.
+fn sin_confirmar(tool: &str) -> lcore::Result<()> {
+    Err(Error::InvalidInput(format!(
+        "{tool} is destructive: nothing was done. Ask the user, then call it again with \
+         \"confirm\": true"
+    )))
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -1024,8 +1135,9 @@ impl Shard {
                        Horizon: `installed`, `skipped`, `warnings`; Bedrock: `projects`, \
                        `warnings`). On Java and Horizon it backs up the instance first \
                        (returned as `backup`; undo with restore_backup), unless everything is \
-                       already on disk; Bedrock makes no backup. Needs network. The game must \
-                       be closed.",
+                       already on disk; Bedrock makes no backup and replaces a pack with the \
+                       same uuid. Without dry_run it needs `confirm: true`. Needs network. \
+                       The game must be closed.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -1034,6 +1146,12 @@ impl Shard {
         )
     )]
     async fn install_content(&self, Parameters(a): Parameters<InstallArgs>) -> ToolResult {
+        if !a.dry_run
+            && !a.confirm
+            && let Err(e) = sin_confirmar("install_content")
+        {
+            return fail(e.into());
+        }
         if let Ok(instance) = self.core.find_instance(&a.instance).await
             && instance.game.loader == LoaderKind::Bedrock
         {
@@ -1098,9 +1216,9 @@ impl Shard {
                        alpha; to update only some projects, use remove_content and then \
                        install_content for those. Returns {updates (as check_updates lists \
                        them), applied: [{kind, file, from_version, to_version}], backup}. \
-                       Without dry_run it backs up the instance before changing anything \
-                       (undo with restore_backup) and stops at the first update that fails. \
-                       Needs network and a closed game.",
+                       Without dry_run it needs `confirm: true`, backs up the instance \
+                       before changing anything (undo with restore_backup) and stops at the \
+                       first update that fails. Needs network and a closed game.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -1109,6 +1227,12 @@ impl Shard {
         )
     )]
     async fn update_content(&self, Parameters(a): Parameters<DryRunArgs>) -> ToolResult {
+        if !a.dry_run
+            && !a.confirm
+            && let Err(e) = sin_confirmar("update_content")
+        {
+            return fail(e.into());
+        }
         let mut backup = None;
         let r = self
             .core
@@ -1158,7 +1282,8 @@ impl Shard {
                        extension or an unknown `world` fails before anything is copied. \
                        Returns the new item {kind, file, enabled} or, in Bedrock, {installed, \
                        skipped, activated, world}. Makes no backup, and none covers Bedrock \
-                       packs (they live in the engine's folder). Close the game first.",
+                       packs (they live in the engine's folder). Needs `confirm: true`; \
+                       close the game first.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -1168,6 +1293,9 @@ impl Shard {
     )]
     async fn import_content(&self, Parameters(a): Parameters<ImportArgs>) -> ToolResult {
         let r = async {
+            if !a.confirm {
+                sin_confirmar("import_content")?;
+            }
             let instance = self.core.find_instance(&a.instance).await?;
             let path = std::path::Path::new(&a.path);
             if instance.game.loader == LoaderKind::Bedrock {
@@ -1204,7 +1332,7 @@ impl Shard {
                        Marketplace content are removed in the game); the pack also leaves the \
                        worlds that used it, and the item {type, file, name, uuid, worlds} is \
                        returned. Bedrock removal cannot be undone: the engine's folder is in \
-                       no backup. Fails if the game is open.",
+                       no backup. Needs `confirm: true`; fails if the game is open.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -1214,6 +1342,9 @@ impl Shard {
     )]
     async fn remove_content(&self, Parameters(a): Parameters<RemoveArgs>) -> ToolResult {
         let r = async {
+            if !a.confirm {
+                sin_confirmar("remove_content")?;
+            }
             let instance = self.core.find_instance(&a.instance).await?;
             if instance.game.loader == LoaderKind::Bedrock {
                 return Ok(WithBackup {
@@ -1326,9 +1457,9 @@ impl Shard {
                        set_memory, remove_jvm_arg and clear_jvm_args only change settings; \
                        clear_world_locks, reinstall_loader and install_java delete lock \
                        files, the shared loader install or add a Java runtime, with no \
-                       backup. Returns {applied, fix, message, backup}. Fixes that touch \
-                       files fail if the game is open; install_java, install_dependency and \
-                       update_mod need network.",
+                       backup. Returns {applied, fix, message, backup}. Needs `confirm: \
+                       true`. Fixes that touch files fail if the game is open; install_java, \
+                       install_dependency and update_mod need network.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -1338,6 +1469,9 @@ impl Shard {
     )]
     async fn apply_fix(&self, Parameters(a): Parameters<FixArgs>) -> ToolResult {
         let r = async {
+            if !a.confirm {
+                sin_confirmar("apply_fix")?;
+            }
             let id = self.id(&a.instance).await?;
             let report = self.core.diagnose(&id).await?;
             let fix = report
@@ -1423,8 +1557,8 @@ impl Shard {
                        which no backup covers. Before restoring it saves the current state in \
                        a new backup, returned as `backup`, so the restore can be undone too. \
                        Returns {backup_id, mode, files (extracted), content_restored \
-                       (content.json was restored), notes, backup}. Fails if the game is \
-                       open.",
+                       (content.json was restored), notes, backup}. Needs `confirm: true`; \
+                       fails if the game is open.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -1434,6 +1568,9 @@ impl Shard {
     )]
     async fn restore_backup(&self, Parameters(a): Parameters<RestoreArgs>) -> ToolResult {
         let r = async {
+            if !a.confirm {
+                sin_confirmar("restore_backup")?;
+            }
             let id = self.id(&a.instance).await?;
             let mode = if a.worlds_only {
                 RestoreMode::WorldsOnly
@@ -1469,6 +1606,173 @@ impl Shard {
         .await;
         done_after(r)
     }
+
+    #[tool(
+        title = "Read the game log",
+        description = "Returns the last lines of an instance's latest.log, from the game that \
+                       is running or the last one that ran, or of its newest crash report \
+                       (`crash`). Use it to see what the game is doing or printed; to find \
+                       out why it crashed, use diagnose, which adds the doctor's diagnoses. \
+                       Returns {instance_id, source, path, lines, truncated}; `path` is null \
+                       and `lines` empty if the instance has no such file yet. Session \
+                       tokens the game writes there (Minecraft 1.7 does) come back as ***. \
+                       Read-only, local; it does not follow the log as it grows, so call it \
+                       again.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn read_logs(&self, Parameters(a): Parameters<LogsArgs>) -> ToolResult {
+        // Lo mismo que `shard logs` (Command::Logs).
+        let r = async {
+            let id = self.id(&a.instance).await?;
+            let source = if a.crash {
+                LogSource::Crash
+            } else {
+                LogSource::Latest
+            };
+            let lines = a.lines.unwrap_or(200).clamp(1, 2000);
+            self.core.read_log(&id, source, lines).await
+        }
+        .await;
+        done(r)
+    }
+
+    #[tool(
+        title = "Stop the game",
+        description = "Closes the running game of an instance, also one opened by the Shard \
+                       app or another shard process. Use it only when the user asks to close \
+                       the game or a change needs it closed (instance_running errors); \
+                       launch_instance opens it again. It kills the game's whole process \
+                       group at once: progress since the last autosave is lost, so it needs \
+                       `confirm: true`. Returns {instance_id, stopped, pid}; `stopped` is \
+                       false, with nothing done, if Shard sees no running game (Bedrock opened \
+                       through the Microsoft Store cannot be stopped); if the game is still \
+                       alive 5 s later it fails with instance_running. Local, no network.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn stop_instance(&self, Parameters(a): Parameters<StopArgs>) -> ToolResult {
+        // Lo mismo que `shard instance stop` (InstanceCmd::Stop).
+        let r = async {
+            if !a.confirm {
+                sin_confirmar("stop_instance")?;
+            }
+            let id = self.id(&a.instance).await?;
+            self.core.stop_instance(&id).await
+        }
+        .await;
+        done(r)
+    }
+
+    #[tool(
+        title = "Find a CLI command",
+        description = "Searches the catalog of Shard CLI commands that run_command can run: \
+                       settings, instance settings (memory, Java, JVM args, window), \
+                       duplicate, delete and trash, worlds, datapacks, backups, servers, \
+                       imports from Prism, MultiMC and .minecraft, Java, versions, Horizon \
+                       and Bedrock engines and more. Use it before run_command, for anything \
+                       the other tools do not cover. Without `query` or `group` it returns \
+                       {groups: [{group, description, commands}]}; with them, {commands, \
+                       total}, each command with {command, description, status \
+                       (available, use_tool, excluded, pending), access (read, write, \
+                       destructive), confirm_required (with confirm_reason when the \
+                       command is not destructive), confirm_when (argument values that \
+                       also need confirm), tool (a dedicated tool to prefer), args (JSON \
+                       schema), example}. Excluded commands and values (accounts, secrets, \
+                       skins, Java paths) say why. Read-only, local.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn find_command(&self, Parameters(a): Parameters<FindArgs>) -> ToolResult {
+        done(crate::catalog::find(a.query.as_deref(), a.group.as_deref()))
+    }
+
+    #[tool(
+        title = "Run a CLI command",
+        description = "Runs one command of the Shard CLI catalog in this process and returns \
+                       its `shard --json` result, the same document the CLI prints. Call \
+                       find_command first for the exact `command` path and its `args`; prefer \
+                       a dedicated tool when find_command names one in `tool`. It only runs \
+                       catalog commands, with no shell and no other programs; unknown or \
+                       excluded commands and arguments outside the schema fail with \
+                       invalid_input before anything runs; it takes no Java path and no \
+                       Horizon build from disk. Commands with `confirm_required` (delete an \
+                       instance, world, backup or datapack, purge the trash, restore a backup, \
+                       stop the game, install, import or remove content, import from Prism \
+                       or Roxy) and arguments in \
+                       `confirm_when` (doctor fixes, applying updates, JVM args) need \
+                       `confirm: true`, except with `dry_run: true`. Annotations are the worst \
+                       case: commands may write, delete or use the network; read the \
+                       command's `access` instead.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn run_command(&self, Parameters(a): Parameters<RunArgs>) -> ToolResult {
+        let command = match crate::catalog::parse(&a.command, &a.args, a.confirm) {
+            Ok(c) => c,
+            Err(e) => return fail(e.into()),
+        };
+        // En un hilo aparte con `block_on`: el futuro de la CLI no es `Send` para todas
+        // las vidas que pide rmcp. Si el cliente se va a medias, la orden termina igual.
+        let core = self.core.clone();
+        let hecho = tokio::task::spawn_blocking(move || {
+            let out = crate::Out::capturing();
+            let r = tokio::runtime::Handle::current()
+                .block_on(crate::execute(&core, &out, command))
+                .and_then(|()| out.take_failure().map_or(Ok(()), Err));
+            (
+                r,
+                out.take_captured(),
+                out.take_warnings(),
+                out.take_backup(),
+            )
+        })
+        .await;
+        let (r, captured, warnings, backup) =
+            hecho.map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        let mut result = match r {
+            Ok(()) => {
+                let text = captured.unwrap_or_else(|| "{}".to_owned());
+                CallToolResult::success(vec![ContentBlock::text(text)])
+            }
+            Err(error) => {
+                let mut body = super::error_body(&error);
+                if let Some(backup) = backup {
+                    body["backup"] = serde_json::json!(backup);
+                }
+                if !warnings.is_empty() {
+                    body["warnings"] = serde_json::json!(warnings);
+                }
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    body.to_string(),
+                )]));
+            }
+        };
+        // Los avisos de un resultado que es una lista, como la línea `{"warnings": [...]}`
+        // que la CLI escribe en stderr.
+        if !warnings.is_empty() {
+            result.content.push(ContentBlock::text(
+                serde_json::json!({ "warnings": warnings }).to_string(),
+            ));
+        }
+        Ok(result)
+    }
 }
 
 #[tool_handler(router = self.tool_router)]
@@ -1501,8 +1805,14 @@ impl ServerHandler for Shard {
              instance back it up first and return that `backup`, which restore_backup undoes; \
              import_content and the Bedrock side of install_content, remove_content and \
              set_content_enabled make none, and no backup covers Bedrock packs and worlds. Before a risky change no tool \
-             backs up, call create_backup. Open the game (launch_instance) or install an engine \
-             (install_engine) only when the user asks.",
+             backs up, call create_backup. Open or close the game (launch_instance, \
+             stop_instance) or install an engine (install_engine) only when the user asks. For \
+             the rest of the CLI (instance settings, worlds, datapacks, backups, servers, \
+             imports, Java, trash) use find_command, then run_command. Calls that delete, \
+             replace or install something (remove_content, restore_backup, stop_instance, \
+             import_content, install_content, update_content, apply_fix and the catalog \
+             commands with confirm_required) need `confirm: true`, given only after the user \
+             agreed; a dry run never needs it.",
         )
     }
 
@@ -1591,6 +1901,112 @@ mod tests {
                     automatic,
                 }
             })
+    }
+
+    /// Las herramientas que nombra el catálogo existen, y los grupos que anuncia el
+    /// esquema de `find_command` son los del catálogo.
+    #[test]
+    fn el_catalogo_nombra_herramientas_que_existen() {
+        use crate::catalog::{Cover, TABLE};
+        let router = Shard::tool_router();
+        for e in TABLE {
+            let tool = match e.cover {
+                Cover::Tool(t) => Some(t),
+                Cover::Run { tool, .. } => tool,
+                Cover::Excluded(_) | Cover::Pending(_) => None,
+            };
+            if let Some(t) = tool {
+                assert!(router.has_route(t), "{}: no hay herramienta {t}", e.path);
+            }
+        }
+        let v = serde_json::to_value(schemars::schema_for!(FindArgs)).unwrap();
+        let del_esquema: Vec<String> = v["properties"]["group"]["enum"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|x| x.as_str().map(str::to_owned))
+            .collect();
+        assert_eq!(del_esquema, crate::catalog::groups());
+    }
+
+    /// La misma operación pide lo mismo por las dos entradas: una herramienta dedicada
+    /// tiene `confirm` justo cuando la orden del catálogo que hace lo mismo lo pide.
+    #[test]
+    fn confirm_igual_en_la_herramienta_y_en_run_command() {
+        let tools = Shard::tool_router().list_all();
+        let tiene_confirm = |nombre: &str| {
+            let t = tools
+                .iter()
+                .find(|t| t.name == nombre)
+                .unwrap_or_else(|| panic!("no hay herramienta {nombre}"));
+            t.input_schema
+                .get("properties")
+                .and_then(|p| p.get("confirm"))
+                .is_some()
+        };
+        for (herramienta, ruta, args) in [
+            (
+                "remove_content",
+                "content remove",
+                r#"{"instance": "x", "file": "a.jar"}"#,
+            ),
+            (
+                "restore_backup",
+                "backup restore",
+                r#"{"instance": "x", "backup_id": "backup-1"}"#,
+            ),
+            ("stop_instance", "instance stop", r#"{"instance": "x"}"#),
+            (
+                "import_content",
+                "content import",
+                r#"{"instance": "x", "file": "/a.zip"}"#,
+            ),
+            (
+                "install_content",
+                "content install",
+                r#"{"instance": "x", "projects": ["a"]}"#,
+            ),
+            (
+                "update_content",
+                "content updates",
+                r#"{"instance": "x", "apply": true}"#,
+            ),
+            (
+                "apply_fix",
+                "doctor",
+                r#"{"instance": "x", "fix": "missing_dependency"}"#,
+            ),
+            (
+                "set_content_enabled",
+                "content enable",
+                r#"{"instance": "x", "file": "a.jar"}"#,
+            ),
+            ("diagnose", "doctor", r#"{"instance": "x"}"#),
+            ("check_updates", "content updates", r#"{"instance": "x"}"#),
+            ("create_backup", "backup create", r#"{"instance": "x"}"#),
+            (
+                "create_instance",
+                "instance create",
+                r#"{"name": "x", "mc": "1.21.1"}"#,
+            ),
+            (
+                "install_modpack",
+                "modpack install",
+                r#"{"source": "/a.mrpack"}"#,
+            ),
+            (
+                "install_engine",
+                "engines install",
+                r#"{"engine": "bedrock_on_linux"}"#,
+            ),
+        ] {
+            let args = serde_json::from_str(args).unwrap();
+            assert_eq!(
+                tiene_confirm(herramienta),
+                crate::catalog::confirm_required(ruta, &args),
+                "{herramienta} y `{ruta}` no piden lo mismo"
+            );
+        }
     }
 
     proptest! {

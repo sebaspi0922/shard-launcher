@@ -11,7 +11,7 @@ use crate::content::Content;
 use crate::fsutil::{read_json, write_json};
 use crate::{Error, Result};
 
-const UNDO_FILE: &str = "doctor-undo.json";
+pub(crate) const UNDO_FILE: &str = "doctor-undo.json";
 const BACKUP_LABEL: &str = "Doctor: identificar y arreglar";
 
 /// Código para localizar un error sin interpretar el mensaje del CLI.

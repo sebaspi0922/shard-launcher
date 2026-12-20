@@ -343,7 +343,9 @@ sin crear la instancia:
 
 El final de `latest.log` (200 líneas por defecto; `--tail 0` = todo, hasta
 4 MiB) o, con `--crash`, el crash report más reciente. Sin archivo no es un
-error: `path` es `null` y hay un aviso.
+error: `path` es `null` y hay un aviso. Los tokens de sesión que el juego escribe en
+su log (Minecraft 1.7 pone `Session ID is token:…`; también `--accessToken …`,
+`accessToken: …` y los JWT de Microsoft) salen como `***`.
 
 ```json
 {
@@ -403,6 +405,34 @@ Si ya está en ella, o en una más nueva elegida a mano, `updated` es `false`.
 {"instance_id": "mi-pack", "dry_run": false, "from": "0.16.10", "to": "0.17.0",
  "updated": true, "backup": {"id": "…", "label": "antes de actualizar el loader desde 0.16.10", "...": "..."}}
 ```
+
+### `instance stop <inst>`
+
+Cierra la partida en marcha de la instancia, también la que abrió otro proceso de
+Shard (la app, `launch --detach`, otra CLI): mata su grupo de procesos entero, como
+el botón «Detener» de la app, y la deja marcada como cerrada por Shard
+(`stop_requested` en `.last_launch.json`) para que quien la vigila no la avise como
+un fallo. Solo cierra un proceso que es el juego de esa instancia (su línea de
+comandos lleva la carpeta del juego; el pid pudo reutilizarse). Lo no guardado desde
+el último autoguardado se pierde. Sin partida que Shard pueda ver (o Bedrock abierto
+por la Store, que no deja pid) no hace nada: `stopped` es `false`, con un aviso. Si
+a los 5 s el juego sigue vivo (la señal no llegó: sin permiso, `taskkill` denegado),
+quita la marca y falla con `instance_running` (7).
+
+```json
+{"instance_id": "mi-pack", "stopped": true, "pid": 12345}
+```
+
+### `instance duplicate <inst> [--name N]`
+
+Copia la instancia en una nueva con su propio id: `game/` (mundos, mods, config),
+`content.json` y los ajustes. No copia sus backups, el registro de su partida, el
+deshacer de Doctor, una bisección a medias ni los enlaces simbólicos (como al
+importar), y el tiempo de juego empieza de cero. El nombre por defecto es
+«<nombre> (copia)»; el id sale del nombre como al crear (`-2`, `-3`… si está
+ocupado), así que nunca pisa otra instancia. Con el juego abierto, `instance_running`
+(7). En Bedrock solo se copia la ficha: los packs y mundos están en la carpeta del
+motor, que comparten. Devuelve la instancia nueva, como `instance show`.
 
 ### `doctor <inst> --identify`
 
@@ -826,8 +856,8 @@ saberlo.
 ## `shard mcp`
 
 Servidor [MCP](https://modelcontextprotocol.io) por stdio con herramientas
-gruesas sobre el núcleo (no un espejo de los subcomandos) y la skill como
-recurso `shard://skill/SKILL.md`. Usa `--data-dir` y `--offline` igual que el
+gruesas sobre el núcleo para lo frecuente, `find_command` y `run_command` para el
+resto de la CLI y la skill como recurso `shard://skill/SKILL.md`. Usa `--data-dir` y `--offline` igual que el
 resto del CLI. Configuración típica de un cliente:
 
 ```json
@@ -846,14 +876,103 @@ resto del CLI. Configuración típica de un cliente:
 | `engines_status` | motores de Bedrock y builds de Horizon, con su `edition`; con `edition`, solo los de esa edición; con `engine` (un motor de Bedrock), las versiones que deja elegir (lo que daba `bedrock_engines`) | solo lectura, red con `engine` |
 | `install_engine` | descarga y comprueba un motor (`engine`, `build`, `dry_run`) | escribe, no destructiva, red |
 | `install_modpack` | instala un modpack en una instancia **nueva** (`dry_run`) | escribe, no destructiva |
-| `install_content` | instala proyectos y dependencias (`dry_run`); en una instancia Horizon, del registro de Horizon; con una instancia Bedrock, proyectos de CurseForge (`world` los activa en ese mundo) | backup antes (no en Bedrock), destructiva |
-| `update_content` | aplica todas las actualizaciones (`dry_run`) | backup antes, destructiva |
-| `import_content` | instala un archivo local (`world` activa los packs en un mundo de Bedrock) | escribe; destructiva porque en Bedrock reemplaza un pack con el mismo uuid |
+| `install_content` | instala proyectos y dependencias (`dry_run`); en una instancia Horizon, del registro de Horizon; con una instancia Bedrock, proyectos de CurseForge (`world` los activa en ese mundo); sin `dry_run` pide `confirm: true` | backup antes (no en Bedrock), destructiva |
+| `update_content` | aplica todas las actualizaciones (`dry_run`); sin `dry_run` pide `confirm: true` | backup antes, destructiva |
+| `import_content` | instala un archivo local (`world` activa los packs en un mundo de Bedrock); pide `confirm: true` | escribe; destructiva porque en Bedrock reemplaza un pack con el mismo uuid |
 | `set_content_enabled` | activa o desactiva un archivo (Bedrock: un pack en el mundo `world`) | backup antes si cambia algo (no en Bedrock), destructiva |
-| `remove_content` | borra un archivo de contenido (en Bedrock, packs y plantillas) | backup antes (no en Bedrock), destructiva |
-| `apply_fix` | aplica el arreglo de un diagnóstico | backup antes si toca archivos, destructiva |
+| `remove_content` | borra un archivo de contenido (en Bedrock, packs y plantillas); pide `confirm: true` | backup antes (no en Bedrock), destructiva |
+| `apply_fix` | aplica el arreglo de un diagnóstico; pide `confirm: true` | backup antes si toca archivos, destructiva |
 | `create_backup` | backup manual de una instancia (`label` opcional), como `backup create` | escribe, no destructiva |
-| `restore_backup` | vuelve a un backup | guarda el estado actual antes, destructiva |
+| `restore_backup` | vuelve a un backup; pide `confirm: true` | guarda el estado actual antes, destructiva |
+| `read_logs` | final de `latest.log` de la partida en marcha o la última (`lines`, 200 por defecto, hasta 2000) o, con `crash`, del crash report más reciente; lo mismo que `logs` (tokens de sesión como `***`), sin seguir el archivo | solo lectura |
+| `stop_instance` | cierra la partida en marcha de una instancia, la haya abierto quien la haya abierto; lo mismo que `instance stop`; pide `confirm: true` | destructiva |
+| `find_command` | busca en el catálogo de órdenes de la CLI que corre `run_command` (por texto con `query` o un grupo entero con `group`; sin nada, los grupos) y devuelve el esquema de cada una | solo lectura |
+| `run_command` | corre una orden del catálogo en el proceso y devuelve su JSON de `--json`; las destructivas piden `confirm: true` | anotaciones del peor caso: destructiva, no idempotente, red |
+
+`confirm` es nuevo en `remove_content`, `restore_backup`, `import_content`,
+`apply_fix` y, salvo con `dry_run: true`, `install_content` y `update_content` (cambio
+de contrato): sin `confirm: true` dan `invalid_input` y no tocan nada. Lo piden las
+que borran, reemplazan o instalan algo; la misma operación por `run_command` lo pide
+igual (un test compara cada herramienta con su orden del catálogo). `destructiveHint`
+es más amplio: también lo llevan las que cambian una instancia de forma reversible
+(`set_content_enabled`, `diagnose`, `launch_instance`), que no piden `confirm`. Con 22
+herramientas, lo que no tiene una propia va por `find_command` + `run_command`.
+
+### `find_command` y `run_command`
+
+El catálogo sale del árbol de clap de la CLI: cada subcomando hoja es una orden, con
+la ayuda de clap como descripción. Qué es de solo lectura, escritura o destructivo,
+el ejemplo y lo que queda fuera se declaran en `core/src/bin/shard/catalog.rs`
+(`TABLE`, con `ARG_RULES` para los valores de argumentos que cambian lo que se pide);
+un test recorre el árbol y falla si aparece una orden sin decidir o marcada como
+pendiente que ya existe, y otro guarda los argumentos de cada orden y falla si
+aparece uno nuevo sin decidir.
+
+1. `find_command` sin argumentos da `{groups: [{group, description, commands}]}`.
+   Con `query` (todas sus palabras en la ruta o la descripción) o `group`, da
+   `{commands, total}` y por orden: `command` (la ruta, p. ej. `instance set`),
+   `description`, `status` (`available`, `use_tool`, `excluded`, `pending`),
+   `access` (`read`, `write`, `destructive`), `confirm_required` (con
+   `confirm_reason` si la orden no es destructiva y aun así lo pide), `tool` (una
+   herramienta dedicada que hace lo mismo y conviene más), `args` (esquema JSON con
+   tipo, `enum`, `default` y descripción de cada argumento), `example` y, si hay,
+   `excluded_args`, `confirm_when` (valores de argumentos que también piden
+   `confirm`, con `reason`) y `excluded_values` (valores que no se aceptan, con
+   `reason`; tampoco salen en el `enum`). Las excluidas traen `reason`.
+2. `run_command` con `command` (la ruta), `args` (objeto con los argumentos por su
+   nombre del esquema: textos, números, `true`/`false` en los flags y listas en los
+   repetibles) y `confirm`. Construye el argv (`shard --json <ruta> --opcion=valor
+   -- <posicionales>`, sin shell) y corre la misma función que la CLI en el
+   proceso del servidor. Devuelve el documento de `--json`; los avisos de un
+   resultado que es una lista van en un segundo bloque `{"warnings": [...]}`, y un
+   error, con el cuerpo de arriba (más `backup` si se llegó a hacer uno).
+3. Antes de correr nada da `invalid_input` si la orden no está en el catálogo (o es
+   inventada), si un argumento no es de su esquema o tiene un valor excluido, si
+   falta `confirm: true` donde se pide o si clap no acepta los valores. Con
+   `dry_run: true` nunca se pide `confirm`.
+
+```json
+{"command": "instance set", "args": {"instance": "mi-pack", "key": "memory-mb", "value": "4096"}}
+{"command": "world delete", "args": {"instance": "mi-pack", "folder": "New World"}, "confirm": true}
+```
+
+Destructivas (piden `confirm: true`): `instance delete`, `instance purge`,
+`instance stop`, `backup restore`, `backup delete`, `world delete` (pone el `--yes`
+de la CLI), `datapack remove`, `content remove`, `content import`, `content install`
+(salvo `--dry-run`) y `servers remove`. Además piden `confirm` según sus argumentos
+(`confirm_when`): `doctor` con `--fix`, `--auto` o `--undo` (sin ellos diagnostica,
+como `diagnose`), `content updates --apply` (como `update_content`) e `instance set
+jvm-args` (los argumentos de la JVM pueden cargar código con `-javaagent`). También
+`import prism` e `import roxy` (salvo `--dry-run`), con `confirm_required` y
+`confirm_reason`: traen de una carpeta ajena a Shard los argumentos de la JVM de las
+instancias, y Roxy además sus Java (sin `--no-link`), que luego ejecuta
+`launch_instance`. `launch`
+y `logs` no van por `run_command`: tienen `launch_instance` y `read_logs`.
+
+`run_command` no acepta rutas de programas: `instance set java-path` (la Java que
+luego ejecuta `launch_instance`) sale de `excluded_values` y `horizon import` (una
+build local sin firma comprobada que pasa a ser el programa que se lanza) está
+excluida.
+
+Fuera a propósito, con su motivo:
+
+| Orden | Motivo |
+|---|---|
+| `account *` | cuentas, inicio de sesión y tokens se quedan con el usuario |
+| `settings set-curseforge-key`, `settings clear-curseforge-key` | guardan o borran la clave de CurseForge: los agentes no leen ni escriben secretos |
+| `skin *`, `cape *` | cambian la skin o la capa en los servidores de Mojang |
+| `mcp` | arranca este mismo servidor |
+| `skill install` | escribe en las carpetas del propio agente (`~/.claude`, `~/.codex`) |
+| `skill show` | es el recurso `shard://skill/SKILL.md` |
+| `backup run-scheduler` | una pasada del programador, para un temporizador del sistema; para un backup ya, `create_backup` |
+| `update --install` | instalar una versión nueva reemplaza el programa en marcha; comprobar sí se puede |
+| `doctor --bisect` (y `--timeout`) | lanza el juego una y otra vez durante minutos: se corre en una terminal |
+| `horizon import` | la build local no lleva firma comprobada y pasa a ser el programa que lanza Horizon; `horizon install` baja una firmada |
+| `instance set java-path` | apunta la instancia a un programa que luego se ejecuta: lo cambia el usuario en la app o en una terminal |
+
+Pendiente: `modpack export` (exportar una instancia Java como `.mrpack`, con los
+archivos de Modrinth por hash y URL en `modrinth.index.json` y el resto en
+`overrides/`) aún no existe en la CLI; el catálogo lo lista como `pending`.
 
 Las descripciones de las herramientas y de sus parámetros, las `instructions` y
 los recursos van en inglés, con `title` y las cuatro anotaciones

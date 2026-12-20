@@ -669,6 +669,81 @@ impl Core {
         }
     }
 
+    /// Copia la instancia `id` en una nueva con su propio id: `game/` (mundos, mods,
+    /// config), `content.json` y los ajustes. No copia sus backups, ni el registro de su
+    /// partida, ni el deshacer de Doctor (apunta a backups de la original), ni una
+    /// bisección a medias (es de la original), ni los enlaces simbólicos; el tiempo de
+    /// juego empieza de cero. El nombre por defecto es «<nombre> (copia)» y el id sale de
+    /// él como al crear (`-2`, `-3`… si está ocupado): nunca se escribe sobre otra
+    /// instancia. Con el juego abierto falla con `instance_running` (los mundos se
+    /// copiarían a medio guardar). En Bedrock solo se copia la ficha: los packs y mundos
+    /// viven en la carpeta del motor, que comparten las dos.
+    pub async fn duplicate_instance(&self, id: &str, name: Option<&str>) -> Result<Instance> {
+        let original = self.get_instance(id).await?;
+        self.ensure_instance_stopped(&original.id).await?;
+        let name = match name.map(str::trim) {
+            Some("") => return Err(Error::InvalidInput("the name cannot be empty".into())),
+            Some(n) => n.to_owned(),
+            None => format!("{} (copia)", original.name),
+        };
+        let planned = self.unique_instance_id(&name).await?;
+        let staged = self.import_staging_dir().await?;
+        let (from, to) = (self.instance_dir(&original.id)?, staged.clone());
+        let original_id = original.id.clone();
+        let copiada = blocking(move || {
+            use crate::import::common::{Progress, Tree, copy_tree};
+            // Como al importar: sin seguir enlaces simbólicos (uno absoluto seguiría
+            // apuntando a la original y escribir en la copia la cambiaría).
+            let propios = [
+                crate::sessions::RECORD_FILE,
+                crate::doctor::autofix::UNDO_FILE,
+                crate::doctor::bisect::SNAPSHOT_DIR,
+                TRASH_BACKUPS,
+            ];
+            let (mut tree, mut enlaces) = (Tree::default(), crate::notice::Warnings::default());
+            let mut nombres: Vec<std::ffi::OsString> = std::fs::read_dir(&from)
+                .map_err(|e| Error::io(&from, e))?
+                .map(|e| e.map(|e| e.file_name()))
+                .collect::<std::io::Result<_>>()
+                .map_err(|e| Error::io(&from, e))?;
+            nombres.sort();
+            for nombre in nombres.iter().filter(|n| !propios.iter().any(|p| n == p)) {
+                tree.add_path(&from, Path::new(nombre), &mut enlaces)
+                    .map_err(|e| Error::io(from.join(nombre), e))?;
+            }
+            for aviso in enlaces.messages() {
+                tracing::warn!(instance = %original_id, "{aviso}");
+            }
+            copy_tree(
+                &from,
+                &to,
+                &tree,
+                &Progress::new(crate::events::EventBus::new(), tree.files),
+            )?;
+            Ok(())
+        })
+        .await;
+        let copia = Instance {
+            name,
+            created_at: now_secs(),
+            last_played: None,
+            playtime_seconds: 0,
+            imported_from: None,
+            ..original
+        };
+        let colocada = match copiada {
+            Ok(()) => {
+                self.place_imported(&staged, &planned, &slugify(&copia.name), copia)
+                    .await
+            }
+            Err(e) => Err(e),
+        };
+        if colocada.is_err() {
+            let _ = tokio::fs::remove_dir_all(&staged).await;
+        }
+        colocada
+    }
+
     pub async fn save_instance(&self, instance: &Instance) -> Result<()> {
         write_json(
             &self.instance_dir(&instance.id)?.join("instance.json"),
@@ -1425,6 +1500,118 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(c.id, "otra-2");
+    }
+
+    /// Duplicar copia `game/`, `content.json` y los ajustes en una instancia nueva, sin
+    /// los backups, el registro de la partida ni el tiempo jugado, y sin tocar la original.
+    #[tokio::test]
+    async fn duplicar_copia_la_instancia_sin_sus_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let mut a = instancia(&core, "Survival", Some(1_700_000_000)).await;
+        a.java.memory_mb = Some(4096);
+        a.playtime_seconds = 600;
+        core.save_instance(&a).await.unwrap();
+        let carpeta = core.instance_dir(&a.id).unwrap();
+        std::fs::create_dir_all(carpeta.join("game/saves/Mundo")).unwrap();
+        std::fs::write(carpeta.join("game/saves/Mundo/level.dat"), "nivel").unwrap();
+        std::fs::write(carpeta.join("content.json"), "{\"schema\":1,\"files\":[]}").unwrap();
+        std::fs::write(carpeta.join(crate::sessions::RECORD_FILE), "{}").unwrap();
+        let backups = core.paths().backups_dir().join(&a.id);
+        std::fs::create_dir_all(&backups).unwrap();
+        std::fs::write(backups.join("backup-1.zip"), "zip").unwrap();
+        let antes = std::fs::read(carpeta.join("instance.json")).unwrap();
+
+        let b = core.duplicate_instance(&a.id, None).await.unwrap();
+        assert_eq!(b.id, "survival-copia");
+        assert_eq!(b.name, "Survival (copia)");
+        assert_eq!(b.game, a.game);
+        assert_eq!(b.java.memory_mb, Some(4096));
+        assert_eq!((b.playtime_seconds, b.last_played), (0, None));
+        assert_eq!(core.get_instance(&b.id).await.unwrap().name, b.name);
+        let copia = core.instance_dir(&b.id).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(copia.join("game/saves/Mundo/level.dat")).unwrap(),
+            "nivel"
+        );
+        assert!(copia.join("content.json").is_file());
+        assert!(!copia.join(crate::sessions::RECORD_FILE).exists());
+        assert!(!core.paths().backups_dir().join(&b.id).exists());
+        // La original, intacta.
+        assert_eq!(std::fs::read(carpeta.join("instance.json")).unwrap(), antes);
+        assert!(backups.join("backup-1.zip").is_file());
+        // Ni carpetas de copia a medias.
+        let sueltas: Vec<_> = std::fs::read_dir(core.paths().instances_dir())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with('.'))
+            .collect();
+        assert!(sueltas.is_empty(), "{sueltas:?}");
+    }
+
+    /// Duplicar no copia enlaces simbólicos (escribir a través de la copia cambiaría la
+    /// original) ni una bisección a medias de la original.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn duplicar_no_copia_enlaces_ni_la_biseccion() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = nueva(&core, "Survival").await;
+        let carpeta = core.instance_dir(&a.id).unwrap();
+        let fuera = dir.path().join("fuera");
+        std::fs::create_dir_all(&fuera).unwrap();
+        std::fs::create_dir_all(carpeta.join("game/mods")).unwrap();
+        std::fs::write(carpeta.join("game/mods/a.jar"), "jar").unwrap();
+        std::os::unix::fs::symlink(&fuera, carpeta.join("game/saves")).unwrap();
+        std::os::unix::fs::symlink(fuera.join("x"), carpeta.join("game/mods/enlace.jar")).unwrap();
+        std::fs::create_dir_all(carpeta.join(".doctor-bisect")).unwrap();
+        std::fs::write(carpeta.join(".doctor-bisect/state.json"), "{}").unwrap();
+
+        let b = core.duplicate_instance(&a.id, None).await.unwrap();
+        let copia = core.instance_dir(&b.id).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(copia.join("game/mods/a.jar")).unwrap(),
+            "jar"
+        );
+        for sin in ["game/saves", "game/mods/enlace.jar", ".doctor-bisect"] {
+            assert!(std::fs::symlink_metadata(copia.join(sin)).is_err(), "{sin}");
+        }
+        assert!(carpeta.join(".doctor-bisect/state.json").is_file());
+    }
+
+    /// Con un nombre cuyo id ya existe, la copia toma el siguiente libre: no pisa nada.
+    #[tokio::test]
+    async fn duplicar_no_pisa_otra_instancia() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = nueva(&core, "Survival").await;
+        let otra = nueva(&core, "Otra").await;
+        let json_otra =
+            std::fs::read(core.instance_dir(&otra.id).unwrap().join("instance.json")).unwrap();
+
+        let b = core.duplicate_instance(&a.id, Some("Otra")).await.unwrap();
+        assert_eq!(b.id, "otra-2");
+        assert_eq!(b.name, "Otra");
+        assert_eq!(
+            std::fs::read(core.instance_dir(&otra.id).unwrap().join("instance.json")).unwrap(),
+            json_otra
+        );
+        // Otra copia con el nombre por defecto tampoco choca con la primera.
+        let c = core.duplicate_instance(&a.id, None).await.unwrap();
+        let d = core.duplicate_instance(&a.id, None).await.unwrap();
+        assert_eq!(
+            (c.id.as_str(), d.id.as_str()),
+            ("survival-copia", "survival-copia-2")
+        );
+        assert!(matches!(
+            core.duplicate_instance(&a.id, Some("  ")).await,
+            Err(Error::InvalidInput(_))
+        ));
+        assert!(matches!(
+            core.duplicate_instance("nada", None).await,
+            Err(Error::InstanceNotFound(_))
+        ));
     }
 
     #[tokio::test]
