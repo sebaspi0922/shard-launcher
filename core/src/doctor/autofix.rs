@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::{DoctorReport, FixAction, PlannedChange, Severity};
 use crate::backup::{BackupEntry, BackupRequest, RestoreMode, RestoreReport};
 use crate::content::Content;
-use crate::fsutil::{read_json, write_json};
+use crate::fsutil::{now_secs, read_json, write_json};
 use crate::{Error, Result};
 
 pub(crate) const UNDO_FILE: &str = "doctor-undo.json";
@@ -210,7 +210,7 @@ impl crate::launcher::Core {
     pub async fn doctor_undo_info(&self, instance: &str) -> Result<Option<UndoInfo>> {
         let inst = self.find_instance(instance).await?;
         let path = self.instance_dir(&inst.id)?.join(UNDO_FILE);
-        let Some(info) = read_json::<UndoInfo>(&path).await? else {
+        let Some(info) = read_undo(&path).await? else {
             return Ok(None);
         };
         if self.has_backup(&inst.id, &info.backup_id).await? {
@@ -225,7 +225,7 @@ impl crate::launcher::Core {
     pub async fn undo_doctor_fix(&self, instance: &str) -> Result<RestoreReport> {
         let inst = self.find_instance(instance).await?;
         let path = self.instance_dir(&inst.id)?.join(UNDO_FILE);
-        let info: UndoInfo = read_json(&path)
+        let info: UndoInfo = read_undo(&path)
             .await?
             .ok_or_else(|| Error::InvalidInput("there is no doctor fix to undo".into()))?;
         let report = match self
@@ -252,6 +252,20 @@ impl crate::launcher::Core {
             .await?
             .iter()
             .any(|b| b.id == backup_id))
+    }
+}
+
+/// The undo note, if there is one. An unreadable one (a crash mid-write, a hand edit) is set
+/// aside like an unreadable `backups.json`, and there is nothing to undo.
+async fn read_undo(path: &std::path::Path) -> Result<Option<UndoInfo>> {
+    match read_json::<UndoInfo>(path).await {
+        Err(Error::Json { .. }) => {
+            let aside = path.with_extension(format!("json.corrupto-{}", now_secs()));
+            tracing::warn!(path = %path.display(), "unreadable doctor-undo.json; set aside");
+            let _ = tokio::fs::rename(path, &aside).await;
+            Ok(None)
+        }
+        other => other,
     }
 }
 
