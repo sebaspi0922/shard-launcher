@@ -1,0 +1,46 @@
+---
+name: mods-and-packs
+description: Add, update, turn off or remove mods, resource packs, shaders and Bedrock add-ons in a Shard instance, or install a modpack, with Shard's MCP tools. Use when the user asks for content.
+---
+
+# Mods, packs and modpacks
+
+1. Call `instance_details` with `instance`: it gives the edition, the game version, the loader
+   and the installed content with each `file`.
+2. Search with `search_content`: `query` plus `instance` filters by that instance's version and
+   loader (Modrinth for Java, the official registry for Horizon, CurseForge for Bedrock).
+   Prefer projects with many `downloads` and a recent `date_modified`.
+3. Install with `install_content`: `instance`, `projects` (each a `slug` or `id` from the
+   search) and `dry_run: true` first. Show the user the plan (`installed`, `skipped` and
+   `warnings` for Java and Horizon, where dependencies come on their own; `projects` and
+   `warnings` for Bedrock), then call it again with `confirm: true`. Java and Horizon are
+   backed up first. For Bedrock, `world` turns the packs on in that world.
+4. A file the user already has: `import_content` with `path` and `confirm: true`. It makes no
+   backup.
+5. A modpack: `install_modpack` with `source` (a .mrpack or CurseForge zip, by path or https
+   URL) and `dry_run: true` first. It always creates a new instance and never touches the
+   others. A modpack found with `search_content` cannot be installed by its slug: ask the
+   user for the file or its download URL.
+
+## Updates
+
+`check_updates` lists them without changing anything. Warn the user about any `latest.release`
+that is `beta` or `alpha`. `update_content` applies all of them: `dry_run: true` first, then
+`confirm: true`. It backs up the instance before changing anything; `restore_backup` undoes it.
+
+## Turning something off or removing it
+
+- `set_content_enabled` with `file` and `enabled: false` turns an item off without deleting it.
+  Prefer it when a mod gets in the way.
+- `remove_content` deletes, only when the user asks for that, with `confirm: true`. Java and
+  Horizon removals are backed up. Bedrock packs live in the engine's folder, which no backup
+  covers, so removing one cannot be undone.
+
+## Common errors
+
+| `error` | What to do |
+|---|---|
+| `curseforge_key_missing` | Bedrock content and CurseForge modpacks need the user's CurseForge key. Only the user can save it, in Shard. |
+| `hash_mismatch` | A download did not match its checksum. Nothing was installed. Retry later. |
+| `instance_running` | Close the game first. |
+| `offline`, `network` | No connection. |

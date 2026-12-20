@@ -45,7 +45,8 @@ hand unless the user asks.
 ## Over MCP
 
 With the `shard mcp` server connected, use its tools instead of the CLI; the
-rules below still apply. They return the same JSON as `--json`, and an error
+rules below still apply. Clients with MCP skills also get three short ones from
+the server: `create-and-launch`, `crash-doctor` and `mods-and-packs`. They return the same JSON as `--json`, and an error
 comes as a result with `isError` and the same `{"error", "message"}` body. Most
 tools that change a Java or Horizon instance back it up first and return that
 `backup`; if one fails after the backup, the error carries `backup.id`.

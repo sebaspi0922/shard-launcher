@@ -2214,3 +2214,168 @@ fn lan_link_reads_the_domain_of_the_running_game() {
     assert!(!err, "{l}");
     assert_eq!(l["domain"], "lobo-gris.cl.e4mc.link", "{l}");
 }
+
+/// Words the MCP skills write in backticks that are neither tools nor tool parameters:
+/// result fields, error kinds and doctor fix types. A tool's old name must never be here.
+const SKILL_WORDS: &[&str] = &[
+    "game_id",
+    "instance_id",
+    "started_at",
+    "crash_report",
+    "latest_log",
+    "date_modified",
+    "invalid_input",
+    "version_not_found",
+    "account_not_found",
+    "instance_running",
+    "game_already_running",
+    "java_required",
+    "curseforge_key_missing",
+    "hash_mismatch",
+    "disable_mod",
+    "delete_instance_file",
+    "select_resource_pack",
+    "set_shader_pack",
+    "install_dependency",
+    "update_mod",
+    "set_memory",
+    "remove_jvm_arg",
+    "clear_jvm_args",
+    "clear_world_locks",
+    "reinstall_loader",
+    "install_java",
+];
+
+/// The server announces the skills extension, lists one skill per folder of `skills/mcp`,
+/// serves each `SKILL.md` with the size, digest and frontmatter its entry promises, and every
+/// snake_case name a skill cites is a tool, a tool parameter or one of [`SKILL_WORDS`]: renaming
+/// a tool that a skill names fails here.
+#[test]
+fn skills_are_announced_and_cite_tools_that_exist() {
+    use sha2::{Digest, Sha256};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = Client::start(dir.path());
+    // How a 2026-07-28 client, such as Claude Code, finds the extension.
+    let discover = c.call(
+        1,
+        "server/discover",
+        json!({"_meta": {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+        }}),
+    );
+    assert!(
+        discover["capabilities"]["extensions"]["io.modelcontextprotocol/skills"].is_object(),
+        "{discover}"
+    );
+    assert!(
+        discover["capabilities"]["resources"].is_object(),
+        "{discover}"
+    );
+    c.call(
+        2,
+        "initialize",
+        json!({"protocolVersion": "2025-11-25", "capabilities": {},
+               "clientInfo": {"name": "test", "version": "0"}}),
+    );
+    c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+
+    let tools = c.call(3, "tools/list", json!({}))["tools"].clone();
+    let tools = tools.as_array().unwrap();
+    let tool_names: std::collections::BTreeSet<&str> =
+        tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    let params: std::collections::BTreeSet<&str> = tools
+        .iter()
+        .flat_map(|t| {
+            t["inputSchema"]["properties"]
+                .as_object()
+                .into_iter()
+                .flatten()
+        })
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert!(
+        SKILL_WORDS.iter().all(|w| !tool_names.contains(w)),
+        "a tool name is in SKILL_WORDS"
+    );
+
+    let folders: std::collections::BTreeSet<String> =
+        std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../skills/mcp"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+    let list = c.call(4, "skills/list", json!({}));
+    let skills = list["skills"].as_array().unwrap();
+    let listed: std::collections::BTreeSet<String> = skills
+        .iter()
+        .map(|s| s["frontmatter"]["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(listed, folders, "one skill per folder of skills/mcp");
+
+    let snake = regex::Regex::new(r"`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`").unwrap();
+    for (i, entry) in skills.iter().enumerate() {
+        let id = 10 + 2 * i as u64;
+        let uri = entry["uri"].as_str().unwrap();
+        let name = entry["frontmatter"]["name"].as_str().unwrap();
+        assert_eq!(uri, format!("skill://{name}/SKILL.md"));
+        let got = c.call(id, "skills/get", json!({"uri": uri}));
+        assert_eq!(
+            got["skill"], *entry,
+            "skills/get answers what skills/list lists"
+        );
+
+        let read = c.call(id + 1, "resources/read", json!({"uri": uri}));
+        let text = read["contents"][0]["text"].as_str().unwrap();
+        let file = &entry["resources"].as_array().unwrap()[0];
+        assert_eq!(file["uri"], uri);
+        assert_eq!(file["size"], text.len());
+        assert_eq!(
+            file["digest"],
+            format!(
+                "sha256:{}",
+                Sha256::digest(text.as_bytes())
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            ),
+            "{uri}"
+        );
+        let head = text
+            .strip_prefix("---\n")
+            .and_then(|rest| rest.split_once("\n---\n"))
+            .map(|(head, _)| head)
+            .unwrap_or_else(|| panic!("{uri} opens with frontmatter"));
+        let fields: Vec<(&str, &str)> = head
+            .lines()
+            .map(|l| l.split_once(": ").expect("one `key: value` per line"))
+            .collect();
+        assert_eq!(
+            fields,
+            vec![
+                ("name", name),
+                (
+                    "description",
+                    entry["frontmatter"]["description"].as_str().unwrap()
+                ),
+            ],
+            "{uri}: the entry's frontmatter is the file's"
+        );
+        assert!(text.is_ascii(), "{uri} is plain English");
+
+        let cited: Vec<&str> = snake
+            .captures_iter(text)
+            .map(|c| c.get(1).unwrap().as_str())
+            .collect();
+        let unknown: Vec<&str> = cited
+            .iter()
+            .copied()
+            .filter(|w| !tool_names.contains(w) && !params.contains(w) && !SKILL_WORDS.contains(w))
+            .collect();
+        assert!(unknown.is_empty(), "{uri} cites unknown names: {unknown:?}");
+        assert!(
+            cited.iter().filter(|w| tool_names.contains(*w)).count() >= 2,
+            "{uri} names the tools it uses"
+        );
+    }
+}

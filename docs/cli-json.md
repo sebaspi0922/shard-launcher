@@ -891,6 +891,13 @@ resto del CLI. Configuración típica de un cliente:
 {"mcpServers": {"shard": {"command": "shard", "args": ["mcp"]}}}
 ```
 
+It also serves three short skills through the MCP Skills extension
+(`io.modelcontextprotocol/skills`, SEP-2640): `create-and-launch`, `crash-doctor` and
+`mods-and-packs`, each one `skill://<name>/SKILL.md` from `skills/mcp/`, read with
+`resources/read`. Claude Code (generally available since 2.1.353) shows them as
+`<server>:<name>`: `shard:crash-doctor` with the configuration above. Clients without the
+extension get the same guidance from the tools and `shard://skill/SKILL.md`.
+
 | Herramienta | Qué hace | Anotaciones |
 |---|---|---|
 | `list_instances` | instancias, cada una con su `edition`; con `edition`, solo las de esa edición | solo lectura |
