@@ -177,7 +177,6 @@ impl App {
             memory_mb: st.get_memory_mb() as u32,
             jvm_args: shard_ui::settings::split_args(&st.get_jvm_args()),
             concurrency: st.get_concurrency() as u32,
-            discord: st.get_discord(),
             check_updates: st.get_auto_updates(),
             msa_set: false,
         }
@@ -192,7 +191,6 @@ enum Campo {
     Memoria,
     Args,
     Concurrencia,
-    Discord,
     Actualizaciones,
 }
 
@@ -226,7 +224,6 @@ fn escribe(s: &mut Disco, campo: Campo, n: u8) {
                 .clone()
         }
         Campo::Concurrencia => s.max_concurrent_downloads = 1 + (n as usize % 32),
-        Campo::Discord => s.discord_rpc = n % 2 == 1,
         Campo::Actualizaciones => s.check_updates = n % 2 == 1,
     }
 }
@@ -250,7 +247,6 @@ impl App {
                 st.invoke_jvm_changed(texto);
             }
             Campo::Concurrencia => st.invoke_concurrency_changed(v.concurrency as i32),
-            Campo::Discord => st.invoke_discord_changed(v.discord),
             Campo::Actualizaciones => st.invoke_auto_updates_changed(v.check_updates),
         }
     }
@@ -267,7 +263,6 @@ impl App {
             Campo::Memoria => nuevo.memory_mb == visto.memory_mb,
             Campo::Args => nuevo.jvm_args == visto.jvm_args,
             Campo::Concurrencia => nuevo.concurrency == visto.concurrency,
-            Campo::Discord => nuevo.discord == visto.discord,
             Campo::Actualizaciones => nuevo.check_updates == visto.check_updates,
         }
     }
@@ -302,7 +297,6 @@ fn campo() -> impl Strategy<Value = Campo> {
         Campo::Memoria,
         Campo::Args,
         Campo::Concurrencia,
-        Campo::Discord,
         Campo::Actualizaciones,
     ])
 }
@@ -422,9 +416,9 @@ fn comprobar(pasos: &[Paso]) -> Result<(), TestCaseError> {
     a.nucleo.fallar.set(false);
     a.entregar();
     m.entrega();
-    let n = if a.visto().discord { 0 } else { 1 };
-    a.edita(Campo::Discord, n);
-    m.edita(Campo::Discord, n);
+    let n = if a.visto().check_updates { 0 } else { 1 };
+    a.edita(Campo::Actualizaciones, n);
+    m.edita(Campo::Actualizaciones, n);
     prop_assert_eq!(&*a.nucleo.guardados.borrow(), &[true], "el último guardado");
     m.guardados(&a);
     a.entregar();
@@ -450,18 +444,22 @@ fn secuencias_fijas() {
     use Campo::*;
     use Paso::*;
     let casos: [&[Paso]; 4] = [
-        &[Edita(Idioma, 1), Externo(Idioma, 2), Edita(Discord, 0)],
+        &[
+            Edita(Idioma, 1),
+            Externo(Idioma, 2),
+            Edita(Actualizaciones, 0),
+        ],
         &[
             Edita(Memoria, 3),
             Espera,
             Externo(Memoria, 7),
-            Edita(Discord, 0),
+            Edita(Actualizaciones, 0),
         ],
         &[
             Edita(Cierre, 1),
             Externo(Cierre, 2),
             Abre,
-            Edita(Discord, 0),
+            Edita(Actualizaciones, 0),
         ],
         // Un fallo viejo no reenvía lo que otro guardado ya escribió.
         &[
@@ -470,7 +468,7 @@ fn secuencias_fijas() {
             Edita(Idioma, 2),
             Externo(Idioma, 0),
             Entrega,
-            Edita(Discord, 0),
+            Edita(Actualizaciones, 0),
         ],
     ];
     let fallos: Vec<_> = casos
@@ -499,16 +497,16 @@ fn guardados_juntados() {
         .unwrap();
     let acciones = CoreSettings::new(Backend::new(core.clone(), rt.handle().clone()), "es");
     let mut v = Values::from_core(&rt.block_on(core.settings()));
-    let discord = v.discord;
+    let actualiza = v.check_updates;
     v.memory_mb = 8192;
     acciones.save(&v, Fields::MEMORY, 1);
-    v.discord = !discord;
-    acciones.save(&v, Fields::DISCORD, 2);
+    v.check_updates = !actualiza;
+    acciones.save(&v, Fields::CHECK_UPDATES, 2);
     let limite = Instant::now() + Duration::from_secs(20);
     loop {
         rt.block_on(async { tokio::time::sleep(Duration::from_millis(10)).await });
         let s = rt.block_on(core.settings());
-        if s.discord_rpc != discord {
+        if s.check_updates != actualiza {
             assert_eq!(
                 s.default_memory_mb, 8192,
                 "el guardado juntado pierde la memoria"
@@ -593,11 +591,14 @@ fn cierre_recordado_con_guardado_en_vuelo() {
         .on_close_changed(move |c| visto.borrow_mut().push(c));
     let _shell = Shell::new(&a.ui, CloseBehavior::Ask, None);
     a.mostrar();
-    a.edita(Campo::Discord, 0);
+    a.edita(Campo::Actualizaciones, 0);
     assert!(
-        !a.nucleo.disco.borrow().discord_rpc,
+        !a.nucleo.disco.borrow().check_updates,
         "el primer guardado se escribió"
     );
+    // Editar resuelve el idioma «automático» con el del sistema (en macOS,
+    // inglés): se vuelve a español para buscar los botones por su texto.
+    a._ctl.set_language("es");
     // Aún sin entregar su resultado (con `close: Ask`), se elige y se recuerda.
     click(&by_label(&a.ui, "Cerrar"));
     click(&by_label(&a.ui, "Recordar mi elección"));
@@ -618,7 +619,7 @@ fn cierre_recordado_con_guardado_en_vuelo() {
         Some(&CloseBehavior::Tray),
         "la ventana vuelve a preguntar al cerrar"
     );
-    assert!(!a.nucleo.disco.borrow().discord_rpc);
+    assert!(!a.nucleo.disco.borrow().check_updates);
 }
 
 /// La CLI cambió el cierre y el idioma con Ajustes ya cargado: al abrirlos de
@@ -692,14 +693,14 @@ fn fallo_y_reabrir() {
         None,
         "la pantalla no enseña lo que no se guardó"
     );
-    a.edita(Campo::Discord, 0);
+    a.edita(Campo::Actualizaciones, 0);
     a.entregar();
     assert_eq!(
         a.nucleo.disco.borrow().language,
         None,
         "no se reenvía la edición descartada"
     );
-    assert!(!a.nucleo.disco.borrow().discord_rpc);
+    assert!(!a.nucleo.disco.borrow().check_updates);
 }
 
 #[test]
@@ -719,7 +720,7 @@ fn ajustes_externos() {
     // SAFETY: un solo hilo de test.
     unsafe { std::env::set_var("LC_ALL", "es_ES.UTF-8") };
     // 96 casos bastan con esta semilla: atrapan reenviar lo no confirmado en
-    // el guardado siguiente (mínimo: Edita(Idioma, 1), Edita(Discord, _)); los
+    // el guardado siguiente (mínimo: Edita(Idioma, 1), Edita(Actualizaciones, _)); los
     // caminos largos van como secuencias fijas. Con 256 pasaba de los 5 s.
     let mut runner = TestRunner::new(config(96));
     runner

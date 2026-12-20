@@ -38,7 +38,6 @@ fn values() -> impl Strategy<Value = Values> {
         prop::collection::vec("[-A-Za-z0-9:+=.]{1,12}", 0..4),
         0..100u32,
         any::<bool>(),
-        any::<bool>(),
     )
         .prop_map(
             |(
@@ -48,7 +47,6 @@ fn values() -> impl Strategy<Value = Values> {
                 memory_mb,
                 jvm_args,
                 concurrency,
-                discord,
                 check_updates,
             )| Values {
                 language,
@@ -61,7 +59,6 @@ fn values() -> impl Strategy<Value = Values> {
                 memory_mb,
                 jvm_args,
                 concurrency,
-                discord,
                 check_updates,
                 ..sample_values(None)
             },
