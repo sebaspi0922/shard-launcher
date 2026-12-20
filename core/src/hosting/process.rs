@@ -1,21 +1,20 @@
-//! Proceso de un servidor propio: el supervisor `__host-run`, la parada ordenada y el
-//! registro entre procesos (`.run.json`). Ver docs/jugar-con-amigos.md, «Procesos».
+//! Process of an own server: the `__host-run` supervisor, the orderly stop and the
+//! cross-process record (`.run.json`). See docs/jugar-con-amigos.md, «Procesos».
 //!
-//! El servidor no depende de la ventana ni de la CLI que lo prende:
-//! `Core::start_hosted_server` lanza desacoplado el propio ejecutable con
-//! [`HOST_RUN_ARG`], igual que el relé del log de `launch --detach`. Ese supervisor abre
-//! el servidor con la entrada en tubería y la mantiene abierta, copia su salida a
-//! `server/logs/shard-console.log` y atiende órdenes tipadas por el canal de control
-//! (`control.rs`). Con `stop` escribe `stop` en la consola, espera el plazo y, si el
-//! servidor no salió, cierra su grupo de procesos.
+//! The server does not depend on the window or the CLI that starts it:
+//! `Core::start_hosted_server` launches the own executable detached with [`HOST_RUN_ARG`], like
+//! the log relay of `launch --detach`. That supervisor opens the server with piped input and
+//! keeps it open, copies its output to `server/logs/shard-console.log` and serves typed
+//! commands over the control channel (`control.rs`). With `stop` it writes `stop` to the
+//! console, waits for the deadline and, if the server did not exit, kills its process group.
 //!
-//! Mientras vive, el supervisor tiene tomado `.run.lock`. El sistema suelta el candado
-//! cuando el proceso muere, así que saber si sigue vivo no depende de un pid que se pudo
-//! reutilizar, y dos supervisores del mismo servidor no pueden convivir. Es además el
-//! único que escribe `.run.json`: no hay dos escrituras del registro a la vez. Si el
-//! supervisor muere de golpe y el servidor sigue vivo, el registro guarda el pid del
-//! servidor con su hora de arranque y su ejecutable, que se comparan con los del
-//! sistema antes de darlo por vivo o de cerrarlo.
+//! While it lives, the supervisor holds `.run.lock`. The system releases the lock when the
+//! process dies, so knowing whether it is still alive does not depend on a pid that may have
+//! been reused, and two supervisors of the same server cannot coexist. It is also the only one
+//! that writes `.run.json`: there are no two writes of the record at once. If the supervisor
+//! dies suddenly and the server stays alive, the record keeps the server's pid with its start
+//! time and its executable, which are compared with the system's before treating it as alive or
+//! killing it.
 
 use std::ffi::OsString;
 use std::io;
@@ -39,31 +38,31 @@ use crate::launch::{detach, kill_group, spawn_reader};
 use crate::launcher::Core;
 use crate::{Error, Result};
 
-/// Primer argumento del modo supervisor: `<exe> __host-run <carpeta> -- <programa> [args…]`.
-/// Todo ejecutable que llame a `Core::start_hosted_server` debe atenderlo en su `main`,
-/// antes de leer sus argumentos, con [`run_host_supervisor`].
+/// First argument of supervisor mode: `<exe> __host-run <carpeta> -- <programa> [args…]`. Every
+/// executable that calls `Core::start_hosted_server` must handle it in its `main`, before
+/// reading its arguments, with [`run_host_supervisor`].
 pub const HOST_RUN_ARG: &str = "__host-run";
-/// Plazo de la parada ordenada antes de cerrar el servidor a la fuerza.
+/// Deadline of the orderly stop before the server is killed.
 pub const DEFAULT_STOP_TIMEOUT: Duration = Duration::from_secs(60);
 
 const RUN_FILE: &str = ".run.json";
 const LOCK_FILE: &str = ".run.lock";
-/// Salida del servidor, dentro de su carpeta de trabajo.
+/// Server output, inside its working folder.
 const CONSOLE_LOG: &str = "logs/shard-console.log";
 const CONSOLE_LOG_PREVIOUS: &str = "logs/shard-console.1.log";
 /// Size at which the console log moves to `.1` and starts again: a server left on for
 /// days keeps at most twice this on disk.
 const CONSOLE_LOG_MAX: u64 = 16 << 20;
-/// Código de salida del supervisor cuando otro ya tiene el candado.
+/// Supervisor exit code when another one already holds the lock.
 const EXIT_ALREADY_RUNNING: i32 = 3;
-/// Cuánto se espera a que el supervisor abra el servidor.
+/// How long to wait for the supervisor to open the server.
 const START_TIMEOUT: Duration = Duration::from_secs(20);
-/// Cuánto se espera la respuesta a `list` y a `status`.
+/// How long to wait for the response to `list` and `status`.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
-/// Margen sobre el plazo de parada para la respuesta de `stop`.
+/// Margin over the stop deadline for the response to `stop`.
 const STOP_MARGIN: Duration = Duration::from_secs(15);
 
-/// Lo que se ejecuta como servidor, con la carpeta de trabajo como directorio actual.
+/// What is run as the server, with the working folder as the current directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerLaunch {
     pub program: PathBuf,
@@ -76,33 +75,33 @@ pub enum RunState {
     Running,
     Stopping,
     Stopped,
-    /// El servidor no llegó a arrancar (`error`).
+    /// The server never started (`error`).
     Failed,
 }
 
-/// `.run.json`: lo escribe solo el supervisor.
+/// `.run.json`: only the supervisor writes it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RunRecord {
     pub supervisor_pid: u32,
     pub started_at: i64,
     #[serde(default)]
     pub server_pid: Option<u32>,
-    /// Hora de arranque del proceso del servidor según el sistema (segundos Unix).
+    /// Start time of the server process according to the system (Unix seconds).
     #[serde(default)]
     pub server_started_at: Option<i64>,
     #[serde(default)]
     pub server_exe: Option<PathBuf>,
-    /// Socket o tubería del canal de control.
+    /// Socket or pipe of the control channel.
     pub control: PathBuf,
     pub state: RunState,
-    /// El servidor ya dijo que está listo.
+    /// The server already said it is ready.
     #[serde(default)]
     pub ready: bool,
     #[serde(default)]
     pub ended_at: Option<i64>,
     #[serde(default)]
     pub exit_code: Option<i32>,
-    /// Hubo que cerrarlo: no salió con `stop` dentro del plazo.
+    /// It had to be killed: it did not exit with `stop` within the deadline.
     #[serde(default)]
     pub forced: bool,
     #[serde(default)]
@@ -116,7 +115,7 @@ pub struct RunRecord {
 pub enum HostState {
     Stopped,
     Running,
-    /// Recibió `stop` y todavía no salió.
+    /// It received `stop` and has not exited yet.
     Stopping,
 }
 
@@ -124,13 +123,13 @@ pub enum HostState {
 pub struct HostStatus {
     pub server_id: String,
     pub state: HostState,
-    /// El servidor ya dijo que está listo: `Done (…)! For help, type "help"` en Java,
-    /// `Server started.` en Bedrock [VERIFICAR ambos con un servidor real].
+    /// The server already said it is ready: `Done (…)! For help, type "help"` on Java, `Server
+    /// started.` on Bedrock [VERIFICAR both with a real server].
     pub ready: bool,
     pub pid: Option<u32>,
     pub started_at: Option<i64>,
-    /// `false` con el servidor vivo: su supervisor murió de golpe, así que no hay
-    /// consola ni parada ordenada; `stop` lo cierra.
+    /// `false` with the server alive: its supervisor died suddenly, so there is no console or
+    /// orderly stop; `stop` kills it.
     pub supervised: bool,
 }
 
@@ -145,18 +144,18 @@ pub struct Players {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StopOutcome {
     pub server_id: String,
-    /// Se cerró a la fuerza: no salió con `stop` dentro del plazo, o no tenía supervisor.
+    /// Killed by force: it did not exit with `stop` within the deadline, or it had no supervisor.
     pub forced: bool,
     pub exit_code: Option<i32>,
 }
 
 impl Core {
-    /// Prende el servidor con `launch` bajo un supervisor desacoplado y devuelve su
-    /// estado en cuanto el proceso está abierto (sin esperar a que esté listo).
+    /// Starts the server with `launch` under a detached supervisor and returns its state as soon as
+    /// the process is open (without waiting for it to be ready).
     ///
-    /// Sin el EULA aceptado por la persona falla con `consent_required` sin tocar
-    /// nada; con el servidor ya prendido, con `server_running`. En los servidores de
-    /// Java escribe `eula=true` en `eula.txt` justo antes de arrancar.
+    /// Without the EULA accepted by the person it fails with `consent_required` without touching
+    /// anything; with the server already running, with `server_running`. On Java servers it writes
+    /// `eula=true` to `eula.txt` right before starting.
     pub async fn start_hosted_server(&self, id: &str, launch: ServerLaunch) -> Result<HostStatus> {
         let server = self.hosted_server(id).await?;
         let Some(consent) = &server.eula else {
@@ -192,7 +191,7 @@ impl Core {
         let this_run =
             |r: &RunRecord| Some(r.supervisor_pid) == supervisor_pid && r.started_at >= spawned_at;
         loop {
-            // Primero si salió: así el registro que se lee después ya es el último.
+            // First whether it exited: that way the record read afterwards is already the last one.
             if let Some(status) = supervisor.try_wait().map_err(|e| Error::io(&exe, e))? {
                 if status.code() == Some(EXIT_ALREADY_RUNNING) {
                     return Err(Error::ServerRunning(server.id));
@@ -226,8 +225,8 @@ impl Core {
         }
     }
 
-    /// Estado del servidor, lo haya prendido este proceso u otro (la app, la CLI, una
-    /// sesión anterior del launcher).
+    /// State of the server, whether this process or another started it (the app, the CLI, an
+    /// earlier launcher session).
     pub async fn hosted_server_status(&self, id: &str) -> Result<HostStatus> {
         let server = self.hosted_server(id).await?;
         let dir = self.hosted_server_dir(&server.id)?;
@@ -253,8 +252,8 @@ impl Core {
                     status.pid = pid;
                     status.started_at = Some(started_at);
                 }
-                // Sin respuesta (arranca o está cerrando): lo que diga su registro,
-                // que lo escribe al tomar el candado y al terminar.
+                // No response (it is starting or shutting down): what its record says, which it
+                // writes when taking the lock and when finishing.
                 _ => match read_record(&dir).await {
                     Some(r) => {
                         status.state = r.state.into();
@@ -275,10 +274,10 @@ impl Core {
         Ok(status)
     }
 
-    /// Parada ordenada: `stop` por la consola y, si a los `timeout` el servidor sigue
-    /// abierto, se cierra su grupo de procesos. Sin supervisor (murió de golpe) solo
-    /// queda cerrarlo, tras comprobar que el pid sigue siendo el del servidor (si no se
-    /// deja cerrar, `server_running`). `server_not_running` si está apagado.
+    /// Orderly stop: `stop` through the console and, if after `timeout` the server is still open,
+    /// its process group is killed. Without a supervisor (it died suddenly) the only thing left is
+    /// to kill it, after checking that the pid is still the server's (if it cannot be killed,
+    /// `server_running`). `server_not_running` if it is off.
     pub async fn stop_hosted_server(&self, id: &str, timeout: Duration) -> Result<StopOutcome> {
         let server = self.hosted_server(id).await?;
         let dir = self.hosted_server_dir(&server.id)?;
@@ -320,8 +319,8 @@ impl Core {
         })
     }
 
-    /// Quién está conectado, con `list` por la consola [VERIFICAR el formato en cada
-    /// versión; en Bedrock los nombres van en la línea siguiente].
+    /// Who is connected, with `list` through the console [VERIFICAR the format in each version; on
+    /// Bedrock the names go on the next line].
     pub async fn hosted_server_players(&self, id: &str) -> Result<Players> {
         let server = self.hosted_server(id).await?;
         let dir = self.hosted_server_dir(&server.id)?;
@@ -443,14 +442,13 @@ impl From<RunState> for HostState {
 }
 
 impl RunRecord {
-    /// El proceso del servidor de este registro sigue vivo: mismo pid, misma hora de
-    /// arranque (con un segundo de margen) y mismo ejecutable. Un pid reutilizado por
-    /// otro programa no pasa.
+    /// The server process of this record is still alive: same pid, same start time (with one second
+    /// of margin) and same executable. A pid reused by another program does not pass.
     fn server_alive(&self) -> bool {
         let (Some(pid), Some(started_at)) = (self.server_pid, self.server_started_at) else {
             return false;
         };
-        // Un registro roto con el pid de init o del planificador no es un servidor.
+        // A broken record with the pid of init or the scheduler is not a server.
         if pid <= 1 {
             return false;
         }
@@ -459,7 +457,7 @@ impl RunRecord {
         };
         let same_exe = match (&self.server_exe, exe) {
             (Some(expected), Some(actual)) => *expected == actual,
-            // Sin poder leer su ejecutable (otro usuario) no es el nuestro.
+            // If its executable cannot be read (another user), it is not ours.
             (Some(_), None) => false,
             (None, _) => true,
         };
@@ -467,7 +465,7 @@ impl RunRecord {
     }
 }
 
-/// El error de un arranque fallido, con lo que dejó el supervisor en el registro.
+/// The error of a failed start, with what the supervisor left in the record.
 fn start_error(record: Option<RunRecord>, program: &Path) -> Error {
     let source = match record {
         Some(RunRecord {
@@ -497,14 +495,14 @@ async fn read_record(dir: &Path) -> Option<RunRecord> {
     }
 }
 
-/// El supervisor ya dejó el servidor apagado y está terminando (o no llegó a abrirlo).
+/// The supervisor already left the server off and is finishing (or never opened it).
 async fn closing(dir: &Path) -> bool {
     read_record(dir)
         .await
         .is_some_and(|r| matches!(r.state, RunState::Stopped | RunState::Failed))
 }
 
-/// Registro de un servidor vivo cuyo supervisor ya no está.
+/// Record of a live server whose supervisor is gone.
 async fn orphan_server(dir: &Path) -> Option<RunRecord> {
     let record = read_record(dir).await?;
     let alive =
@@ -512,20 +510,20 @@ async fn orphan_server(dir: &Path) -> Option<RunRecord> {
     alive.then_some(record)
 }
 
-/// Hay un supervisor vivo para la carpeta `dir`: tiene tomado `.run.lock`.
+/// There is a live supervisor for the folder `dir`: it holds `.run.lock`.
 fn supervisor_alive(dir: &Path) -> bool {
     let Ok(file) = std::fs::File::open(dir.join(LOCK_FILE)) else {
         return false;
     };
-    // Tomarlo un instante en modo compartido no molesta al supervisor, que reintenta.
+    // Taking it for an instant in shared mode does not bother the supervisor, which retries.
     matches!(
         file.try_lock_shared(),
         Err(std::fs::TryLockError::WouldBlock)
     )
 }
 
-/// Toma `.run.lock` para este supervisor. `None`: lo tiene otro (reintenta un poco,
-/// por si es solo la comprobación de `supervisor_alive`).
+/// Takes `.run.lock` for this supervisor. `None`: another one has it (retries a little, in case
+/// it is just the check in `supervisor_alive`).
 async fn take_lock(dir: &Path) -> io::Result<Option<std::fs::File>> {
     let file = std::fs::OpenOptions::new()
         .create(true)
@@ -564,10 +562,10 @@ fn process_identity(pid: u32) -> Option<(i64, Option<PathBuf>)> {
     ))
 }
 
-/// Línea con la que el servidor dice que ya acepta jugadores. The text has to be the
-/// server's own message: in Java the one right after the first `]: ` (after
-/// `[time] [Server thread/INFO]`, Paper's `[time INFO]` or Forge's extra `[logger]`),
-/// in Bedrock the one after `[… INFO] `. A player's chat line has `<name>` there.
+/// Line with which the server says it already accepts players. The text has to be the server's
+/// own message: in Java the one right after the first `]: ` (after `[time] [Server
+/// thread/INFO]`, Paper's `[time INFO]` or Forge's extra `[logger]`), in Bedrock the one after
+/// `[… INFO] `. A player's chat line has `<name>` there.
 pub(super) fn is_ready_line(line: &str) -> bool {
     let java = line.split_once("]: ").map_or(line, |(_, message)| message);
     if java.starts_with("Done (") && java.contains("For help, type") {
@@ -577,10 +575,10 @@ pub(super) fn is_ready_line(line: &str) -> bool {
     bedrock.trim_end() == "Server started."
 }
 
-/// La respuesta de `list`: `There are 1 of a max of 20 players online: Ana` (Java
-/// 1.13+), `There are 1/20 players online:` (Java antiguo y Bedrock). Tiene que venir
-/// del servidor (`]: ` delante o principio de línea): un jugador que escriba eso en el
-/// chat sale como `]: <Beto> There are…` y no cuenta.
+/// The response to `list`: `There are 1 of a max of 20 players online: Ana` (Java 1.13+),
+/// `There are 1/20 players online:` (old Java and Bedrock). It has to come from the server (`]:
+/// ` before it or start of line): a player who types that in the chat comes out as `]: <Beto>
+/// There are…` and does not count.
 pub(super) fn parse_list(line: &str) -> Option<Players> {
     static LIST: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(r"(?:^|\]: )There are (\d+)(?: of a max of |/)(\d+) players online:(.*)$")
@@ -599,8 +597,8 @@ pub(super) fn parse_list(line: &str) -> Option<Players> {
     })
 }
 
-/// Modo supervisor: `args` son los que siguen a [`HOST_RUN_ARG`]
-/// (`<carpeta> -- <programa> [args…]`). Devuelve el código de salida del proceso.
+/// Supervisor mode: `args` are those that follow [`HOST_RUN_ARG`] (`<carpeta> -- <programa>
+/// [args…]`). Returns the process's exit code.
 pub async fn run_host_supervisor(args: impl IntoIterator<Item = OsString>) -> i32 {
     let mut args = args.into_iter();
     let (Some(dir), Some(separator), Some(program)) = (args.next(), args.next(), args.next())
@@ -629,7 +627,7 @@ pub async fn run_host_supervisor(args: impl IntoIterator<Item = OsString>) -> i3
     Supervisor::new(dir, lock).run(launch).await
 }
 
-/// Una orden del canal de control con su respuesta pendiente.
+/// A control channel command with its pending response.
 struct Order {
     request: Request,
     reply: oneshot::Sender<Reply>,
@@ -638,7 +636,7 @@ struct Order {
 struct Supervisor {
     dir: PathBuf,
     record: RunRecord,
-    /// `.run.lock`, tomado mientras este supervisor responde por el servidor.
+    /// `.run.lock`, held while this supervisor answers for the server.
     lock: Option<std::fs::File>,
 }
 
@@ -682,7 +680,7 @@ impl Supervisor {
     }
 
     async fn run(mut self, launch: ServerLaunch) -> i32 {
-        // Lo primero: el registro que haya es de la vez anterior.
+        // First thing: whatever record exists is from the previous run.
         self.save().await;
         let listener = match control::Listener::bind(&self.record.control) {
             Ok(l) => l,
@@ -697,7 +695,7 @@ impl Supervisor {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        // En su propio grupo: `kill_group` lo cierra con lo que haya abierto.
+        // In its own group: `kill_group` kills it along with whatever it has open.
         detach(&mut command);
         let mut child = match command.spawn() {
             Ok(c) => c,
@@ -719,10 +717,10 @@ impl Supervisor {
         if let Some(err) = child.stderr.take() {
             spawn_reader(err, LogStream::Stderr, line_tx);
         }
-        // Las líneas, para quien espera una respuesta de la consola (`list`).
+        // The lines, for whoever waits for a console response (`list`).
         let (seen, _) = broadcast::channel::<String>(256);
         let (order_tx, mut orders) = mpsc::channel::<Order>(16);
-        // Cada conexión lleva una copia: al cerrarse todas, ya respondieron.
+        // Each connection carries a copy: when all are closed, they have already answered.
         let (alive_tx, mut alive_rx) = mpsc::channel::<()>(1);
         let accept = tokio::spawn(accept_loop(listener, order_tx, alive_tx));
 
@@ -771,7 +769,7 @@ impl Supervisor {
                             self.record.state = RunState::Stopping;
                             self.save().await;
                         }
-                        // Con dos paradas a la vez manda el plazo más corto.
+                        // With two stops at once, the shorter deadline wins.
                         deadline = Some(deadline.map_or(new, |d| d.min(new)));
                     }
                 },
@@ -787,7 +785,7 @@ impl Supervisor {
             }
         };
         let exit_code = status.ok().and_then(|s| s.code());
-        // Lo último que escribió, si llega enseguida.
+        // The last thing it wrote, if it arrives right away.
         if lines_open {
             let _ = tokio::time::timeout(Duration::from_secs(1), async {
                 while let Some((_, line)) = lines.recv().await {
@@ -803,9 +801,8 @@ impl Supervisor {
         self.record.forced = forced;
         self.save().await;
 
-        // Primero se deja de aceptar conexiones (se borra el socket) y se suelta el
-        // candado: quien reciba la respuesta de `stop` ya ve el servidor apagado y
-        // puede volver a prenderlo.
+        // First it stops accepting connections (the socket is deleted) and releases the lock:
+        // whoever receives the `stop` response already sees the server off and can start it again.
         accept.abort();
         let _ = accept.await;
         drop(self.lock.take());
@@ -814,7 +811,7 @@ impl Supervisor {
         for reply in waiting {
             let _ = reply.send(stopped.clone());
         }
-        // Lo que llegó mientras tanto.
+        // What arrived in the meantime.
         orders.close();
         while let Ok(order) = orders.try_recv() {
             let _ = order.reply.send(match order.request {
@@ -825,7 +822,7 @@ impl Supervisor {
                 },
             });
         }
-        // Las conexiones abiertas terminan de responder.
+        // Open connections finish responding.
         let _ = tokio::time::timeout(Duration::from_secs(2), alive_rx.recv()).await;
         0
     }
@@ -847,7 +844,7 @@ async fn accept_loop(
 ) {
     loop {
         let Ok(conn) = listener.accept().await else {
-            // Un fallo puntual (sin descriptores libres…) no tumba al supervisor.
+            // A one-off failure (no free descriptors…) does not bring the supervisor down.
             tokio::time::sleep(Duration::from_millis(100)).await;
             continue;
         };
@@ -855,7 +852,7 @@ async fn accept_loop(
     }
 }
 
-/// Una conexión: una orden y su respuesta.
+/// A connection: one command and its response.
 async fn serve(
     conn: Box<dyn control::Conn>,
     orders: mpsc::Sender<Order>,
@@ -883,7 +880,7 @@ async fn serve(
     let _ = write.shutdown().await;
 }
 
-/// Espera la línea de `list` que sigue a la orden.
+/// Waits for the `list` line that follows the command.
 async fn answer_list(mut lines: broadcast::Receiver<String>, reply: oneshot::Sender<Reply>) {
     let found = tokio::time::timeout(ANSWER_TIMEOUT, async {
         loop {
@@ -961,8 +958,8 @@ pub(super) fn parse_allow(line: &str, player: &str) -> Option<Reply> {
     }
 }
 
-/// Una orden por la consola del servidor. Si no la lee (se está cerrando), da igual:
-/// el plazo de parada cubre ese caso.
+/// A command through the server console. If it does not read it (it is shutting down), it does
+/// not matter: the stop deadline covers that case.
 async fn send_line(stdin: &mut Option<ChildStdin>, line: &str) {
     let Some(pipe) = stdin.as_mut() else {
         return;

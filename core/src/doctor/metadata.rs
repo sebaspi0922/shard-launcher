@@ -1,8 +1,7 @@
-//! Metadatos de los mods leídos del propio jar: `fabric.mod.json`,
-//! `quilt.mod.json`, `META-INF/mods.toml` y `META-INF/neoforge.mods.toml`
-//! (id, versión, depends, breaks, conflicts y los jars anidados). Con eso
-//! [`check`] encuentra antes de lanzar lo que el loader rechazaría: faltantes,
-//! duplicados, versiones incompatibles y mods de otro loader.
+//! Mod metadata read from the jar itself: `fabric.mod.json`, `quilt.mod.json`,
+//! `META-INF/mods.toml` and `META-INF/neoforge.mods.toml` (id, version, depends, breaks,
+//! conflicts and nested jars). With that, [`check`] finds before launch what the loader would
+//! reject: missing mods, duplicates, incompatible versions and mods of another loader.
 
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Seek};
@@ -15,38 +14,36 @@ use super::version::{Version, fabric_matches_any, maven_matches};
 use super::{Category, Diagnosis, FixAction, Severity};
 use crate::instance::LoaderKind;
 
-/// Profundidad máxima de jars dentro de jars.
+/// Maximum depth of jars inside jars.
 pub(crate) const MAX_NESTING: u32 = 3;
-/// Lo más que se lee de un archivo de metadatos.
+/// The most that is read from one metadata file.
 pub(crate) const MAX_ENTRY_BYTES: u64 = 1 << 20;
-/// Tope de jars anidados que se abren por jar y de bytes que se leen de ellos.
+/// Cap on nested jars opened per jar and on bytes read from them.
 pub(crate) const MAX_NESTED_JARS: u32 = 256;
 const MAX_NESTED_BYTES: u64 = 256 << 20;
-/// Bytes de archivos de metadatos que se leen en total de los jars anidados
-/// (256 jars con 6 archivos de 1 MiB cada uno se parsearían durante minutos).
+/// Total bytes of metadata files read from nested jars (256 jars with 6 files of 1 MiB each
+/// would be parsed for minutes).
 const MAX_NESTED_TEXT: u64 = 16 << 20;
-/// Registros del directorio central que el crate zip guarda a la vez, sumados
-/// en todos los jars anidados (acota la memoria, no los registros que lee:
-/// el crate vuelve a leerlos con cada fin de directorio que prueba). Guarda
-/// cada registro (unos 200 bytes) antes de quitar los repetidos, y un
-/// anidado comprimido de pocos KB puede declarar millones (zip64).
+/// Central directory records that the zip crate holds at once, summed over all nested jars (it
+/// bounds memory, not the records it reads: the crate reads them again for each end of
+/// directory it tries). It stores each record (about 200 bytes) before removing the repeated
+/// ones, and a nested jar compressed to a few KB can declare millions (zip64).
 const MAX_NESTED_ENTRIES: u64 = 1 << 18;
-/// Bytes que ocupan como mucho los mods que salen de un jar, anidados
-/// incluidos (texto y estructuras, ver [`Budget::cobrar`]). Los metadatos se
-/// copian: `${file.jarVersion}` pone la versión del manifiesto (hasta 1 MiB)
-/// en cada `[[mods]]`, las dependencias de un `modId` van a cada `[[mods]]`
-/// con ese id y Fabric y Quilt ponen la versión en cada `provides`. Sin tope,
-/// un jar de pocos KB dejaba al Doctor sin memoria (hallado con cargo-fuzz).
+/// Most bytes taken up by the mods that come out of one jar, nested ones included (text and
+/// structures, see [`Budget::cobrar`]). The metadata is copied: `${file.jarVersion}` puts the
+/// manifest version (up to 1 MiB) in each `[[mods]]`, the dependencies of a `modId` go to each
+/// `[[mods]]` with that id, and Fabric and Quilt put the version in each `provides`. Without a
+/// cap, a jar of a few KB left the Doctor out of memory (found with cargo-fuzz).
 pub(crate) const MAX_OUTPUT_BYTES: u64 = 16 << 20;
 
-/// Lo que queda por leer de jars anidados y por producir en todo el jar.
+/// What is left to read from nested jars and to produce in the whole jar.
 struct Budget {
     jars: u32,
     bytes: u64,
     text: u64,
     entries: u64,
     output: u64,
-    /// Si algo no cupo en `output` y se dejó fuera.
+    /// Whether something did not fit in `output` and was left out.
     recortado: bool,
 }
 
@@ -62,9 +59,8 @@ impl Budget {
         }
     }
 
-    /// Cobra un trozo de salida: la estructura `T` más `texto` bytes. Si no
-    /// cabe, no se cobra y desde ahí no cabe nada más: quien llama lo deja
-    /// fuera y deja de recorrer.
+    /// Charges a piece of output: the structure `T` plus `texto` bytes. If it does not fit, it is
+    /// not charged and from then on nothing else fits: the caller leaves it out and stops walking.
     fn cobrar<T>(&mut self, texto: usize) -> bool {
         let n = (std::mem::size_of::<T>() + texto) as u64;
         if n <= self.output {
@@ -77,7 +73,7 @@ impl Budget {
         }
     }
 
-    /// Cobra una regla con sus versiones.
+    /// Charges a rule with its versions.
     fn cobrar_regla(&mut self, r: &Rule) -> bool {
         let versiones: usize = r
             .versions
@@ -87,7 +83,7 @@ impl Budget {
         self.cobrar::<Rule>(r.id.len() + versiones)
     }
 
-    /// Cobra un mod sin sus listas.
+    /// Charges a mod without its lists.
     fn cobrar_mod(&mut self, id: &str, version: &str, name: Option<&str>) -> bool {
         self.cobrar::<ModMeta>(id.len() + version.len() + name.map_or(0, str::len))
     }
@@ -98,23 +94,23 @@ impl Budget {
 pub enum MetaFormat {
     Fabric,
     Quilt,
-    /// `META-INF/mods.toml` (Forge, y NeoForge hasta 1.20.4).
+    /// `META-INF/mods.toml` (Forge, and NeoForge up to 1.20.4).
     Forge,
     /// `META-INF/neoforge.mods.toml`.
     NeoForge,
 }
 
-/// Una regla de dependencia: id y versiones aceptadas.
+/// A dependency rule: id and accepted versions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
     pub id: String,
-    /// Predicados de Fabric/Quilt (basta con uno) o un rango Maven.
+    /// Fabric/Quilt predicates (one is enough) or a Maven range.
     pub versions: Vec<String>,
     pub maven: bool,
 }
 
 impl Rule {
-    /// `None` si no se puede decidir.
+    /// `None` if it cannot be decided.
     pub fn matches(&self, version: &str) -> Option<bool> {
         if self.maven {
             self.versions
@@ -127,7 +123,7 @@ impl Rule {
         }
     }
 
-    /// Predicado para el informe estructurado. El CLI conserva la descripción en español.
+    /// Predicate for the structured report. The CLI keeps the description in Spanish.
     fn expected(&self) -> String {
         if self.versions.is_empty() {
             "*".into()
@@ -147,28 +143,28 @@ impl Rule {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModMeta {
-    /// Nombre del archivo en `mods/` (con `.disabled` si lo tiene).
+    /// Name of the file in `mods/` (with `.disabled` if it has it).
     pub file: String,
     pub enabled: bool,
     pub format: MetaFormat,
     pub id: String,
     pub version: String,
     pub name: Option<String>,
-    /// Otros ids que este mod cubre (`provides` y jars anidados), con versión.
+    /// Other ids that this mod covers (`provides` and nested jars), with version.
     pub provides: Vec<(String, String)>,
     pub depends: Vec<Rule>,
     pub breaks: Vec<Rule>,
-    /// `conflicts` de Fabric o `discouraged` de NeoForge: funciona, pero mal.
+    /// Fabric's `conflicts` or NeoForge's `discouraged`: it works, but badly.
     pub conflicts: Vec<Rule>,
 }
 
-/// Lo que se sabe de un jar: sus mods o por qué no se pudo leer.
+/// What is known about a jar: its mods or why it could not be read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum JarMeta {
     Mods {
         mods: Vec<ModMeta>,
-        /// Paquetes de las clases del jar (hasta 3 niveles: `net.caffeinemc.mods`).
+        /// Packages of the jar's classes (up to 3 levels: `net.caffeinemc.mods`).
         #[serde(default)]
         packages: Vec<String>,
     },
@@ -192,7 +188,7 @@ pub fn read_jar(path: &Path, file: &str, enabled: bool) -> JarMeta {
     }
 }
 
-/// Lee los metadatos de un jar (para las pruebas, desde memoria).
+/// Reads the metadata of a jar (for tests, from memory).
 pub fn read_archive<R: Read + Seek>(reader: R, file: &str, enabled: bool) -> JarMeta {
     match zip::ZipArchive::new(reader) {
         Ok(mut zip) => {
@@ -222,7 +218,7 @@ pub fn read_archive<R: Read + Seek>(reader: R, file: &str, enabled: bool) -> Jar
     }
 }
 
-/// Paquetes (3 niveles) de las clases del jar, sin los de los jars anidados.
+/// Packages (3 levels) of the jar's classes, without those of nested jars.
 fn class_packages<R: Read + Seek>(zip: &zip::ZipArchive<R>) -> Vec<String> {
     let mut out: Vec<String> = zip
         .file_names()
@@ -238,19 +234,19 @@ fn class_packages<R: Read + Seek>(zip: &zip::ZipArchive<R>) -> Vec<String> {
     out
 }
 
-/// Lo que dio la lectura de una entrada.
+/// What reading an entry gave.
 struct Lectura {
-    /// Lo descomprimido, también cuando la lectura falló a medias.
+    /// What was decompressed, also when the read failed halfway.
     bytes: Vec<u8>,
-    /// Si lo leído cabe en el tope.
+    /// Whether what was read fits in the cap.
     cabe: bool,
-    /// Si se leyó hasta el final sin error (un CRC roto falla en el último byte).
+    /// Whether it was read to the end without error (a broken CRC fails on the last byte).
     completa: bool,
 }
 
-/// Lee una entrada descomprimiendo como mucho `limit + 1` bytes. `None` si la
-/// entrada no existe o no se puede abrir. Si la lectura falla, devuelve igual
-/// lo que descomprimió antes de fallar para que quien llama lo cobre.
+/// Reads an entry decompressing at most `limit + 1` bytes. `None` if the entry does not exist
+/// or cannot be opened. If the read fails, it still returns what it decompressed before failing
+/// so that the caller can charge for it.
 fn read_raw<R: Read + Seek>(
     zip: &mut zip::ZipArchive<R>,
     name: &str,
@@ -267,11 +263,10 @@ fn read_raw<R: Read + Seek>(
     })
 }
 
-/// Lee un archivo de metadatos; los de jars anidados (`depth > 0`) gastan del
-/// presupuesto de texto y, si no cabe en lo que queda, se ignoran. Un archivo
-/// rechazado, o que falla al leerlo (CRC roto), también gasta lo que se
-/// descomprimió, o un jar con cientos de archivos enormes se descomprimiría
-/// entero.
+/// Reads a metadata file; those from nested jars (`depth > 0`) spend from the text budget and,
+/// if it does not fit in what is left, they are ignored. A rejected file, or one that fails to
+/// read (broken CRC), also spends what was decompressed, or a jar with hundreds of huge files
+/// would be decompressed whole.
 fn read_text<R: Read + Seek>(
     zip: &mut zip::ZipArchive<R>,
     name: &str,
@@ -351,15 +346,15 @@ fn mods_in<R: Read + Seek>(
             let Some(lectura) = read_raw(zip, &p, budget.bytes) else {
                 continue;
             };
-            // Lo descomprimido gasta del tope aunque se rechace o falle (CRC
-            // roto): si no, 256 nombres que apuntan a los mismos datos
-            // enormes los descomprimían enteros 256 veces.
+            // What was decompressed spends from the cap even if it is rejected or fails (broken
+            // CRC): otherwise, 256 names pointing to the same huge data decompressed it whole 256
+            // times.
             budget.bytes = budget.bytes.saturating_sub(lectura.bytes.len() as u64);
             if !(lectura.cabe && lectura.completa) {
                 continue;
             }
-            // Los registros que declara gastan de su tope antes de abrirlo,
-            // y también si no caben: desde ahí no se abre nada más.
+            // The records it declares spend from their cap before it is opened, also if they do not
+            // fit: from then on nothing else is opened.
             let registros = registros_declarados(&lectura.bytes);
             let caben = registros <= budget.entries;
             budget.entries = budget.entries.saturating_sub(registros);
@@ -374,16 +369,15 @@ fn mods_in<R: Read + Seek>(
                 provided.extend(m.provides);
             }
         }
-        // Lo anidado lo cubre el mod principal del jar.
+        // Nested content is covered by the jar's main mod.
         out[0].provides.extend(provided);
     }
     out
 }
 
-/// Registros del directorio central que el crate zip puede guardar al abrir
-/// `bytes`: el mayor número que declara cualquier fin de directorio, zip32 o
-/// zip64 (el crate prueba todos los que encuentra si los primeros fallan),
-/// sin pasar de los que caben en `bytes` (46 bytes cada uno, como mínimo).
+/// Central directory records that the zip crate can hold when opening `bytes`: the largest
+/// number declared by any end of directory, zip32 or zip64 (the crate tries all it finds if the
+/// first ones fail), without exceeding what fits in `bytes` (46 bytes each, at minimum).
 fn registros_declarados(bytes: &[u8]) -> u64 {
     let leer = |i: usize, n: usize| {
         bytes.get(i..i + n).map_or(0, |b| {
@@ -439,7 +433,7 @@ pub fn fabric_side(path: &Path) -> Option<FabricSide> {
     })
 }
 
-/// Fabric admite algunos caracteres de control sueltos en el JSON: se quitan.
+/// Fabric accepts some stray control characters in the JSON: they are removed.
 fn lenient_json(text: &str) -> Option<Value> {
     serde_json::from_str(text).ok().or_else(|| {
         let clean: String = text
@@ -471,7 +465,7 @@ fn fabric_rules(v: &Value, budget: &mut Budget) -> Vec<Rule> {
         .collect()
 }
 
-/// Lo que `provides` cubre, cobrado: la versión se copia en cada uno.
+/// What `provides` covers, charged: the version is copied into each one.
 fn cobrar_provides(
     provides: impl Iterator<Item = (String, String)>,
     budget: &mut Budget,
@@ -510,7 +504,7 @@ fn parse_fabric(text: &str, budget: &mut Budget) -> Option<(ModMeta, Vec<String>
     Some((m, jars))
 }
 
-/// Una entrada de `depends`/`breaks` de Quilt: un id suelto o un objeto.
+/// An entry of Quilt's `depends`/`breaks`: a bare id or an object.
 fn quilt_rule(v: &Value) -> Option<(Rule, bool)> {
     if let Some(s) = v.as_str() {
         let (id, _) = s.split_once('@').unwrap_or((s, ""));
@@ -565,7 +559,7 @@ fn parse_quilt(text: &str, budget: &mut Budget) -> Option<(ModMeta, Vec<String>)
     }
     let mut m = new_meta(MetaFormat::Quilt, id, version);
     m.name = name.map(str::to_owned);
-    // Un objeto puede traer su versión; si no, es la del mod (RFC 0002).
+    // An object may carry its own version; if not, it is the mod's (RFC 0002).
     let provides = q["provides"]
         .as_array()
         .into_iter()
@@ -642,8 +636,8 @@ fn parse_mods_toml(
         {
             let dep_id = d.get("modId").and_then(|v| v.as_str());
             let range = d.get("versionRange").and_then(|v| v.as_str()).unwrap_or("");
-            // Se cobra también lo que se salta: con un `modId` repetido en
-            // los `[[mods]]` estas entradas se recorren N × M veces.
+            // What is skipped is charged too: with a repeated `modId` in the `[[mods]]` these
+            // entries are walked N × M times.
             let texto = dep_id.map_or(0, str::len) + std::mem::size_of::<String>() + range.len();
             if !budget.cobrar::<Rule>(texto) {
                 break;
@@ -651,7 +645,7 @@ fn parse_mods_toml(
             let Some(dep_id) = dep_id else {
                 continue;
             };
-            // Solo lo que afecta al cliente.
+            // Only what affects the client.
             if d.get("side").and_then(|v| v.as_str()) == Some("SERVER") {
                 continue;
             }
@@ -669,7 +663,7 @@ fn parse_mods_toml(
                 Some("incompatible") => meta.breaks.push(rule),
                 Some("discouraged") => meta.conflicts.push(rule),
                 Some(_) => {}
-                // En `neoforge.mods.toml` el valor por defecto es `required`.
+                // In `neoforge.mods.toml` the default value is `required`.
                 None if format == MetaFormat::NeoForge => meta.depends.push(rule),
                 None => {
                     if d.get("mandatory").and_then(|v| v.as_bool()) == Some(true) {
@@ -683,9 +677,9 @@ fn parse_mods_toml(
     out
 }
 
-// --- comprobación ---------------------------------------------------------------------
+// --- check ---------------------------------------------------------------------------
 
-/// Datos de la instancia para comparar.
+/// Instance data to compare.
 #[derive(Debug, Clone)]
 pub struct Target<'a> {
     pub mc: &'a str,
@@ -699,13 +693,13 @@ fn is_before(mc: &str, limit: &str) -> bool {
         .is_some_and(|(a, b)| a < b)
 }
 
-/// Ids que pone la plataforma y no un mod.
+/// Ids that the platform provides, not a mod.
 fn platform_version<'a>(id: &str, t: &Target<'a>) -> Option<Option<&'a str>> {
     let loader_ids: &[&str] = match t.loader {
         LoaderKind::Fabric => &["fabricloader", "fabric-loader"],
         LoaderKind::Quilt => &["quilt_loader", "fabricloader", "fabric-loader"],
         LoaderKind::Forge => &["forge", "fml"],
-        // NeoForge 47.x (1.20.1) todavía se presenta como `forge`.
+        // NeoForge 47.x (1.20.1) still presents itself as `forge`.
         LoaderKind::NeoForge if is_before(t.mc, "1.20.2") => &["neoforge", "forge", "fml"],
         LoaderKind::NeoForge => &["neoforge", "fml"],
         _ => &[],
@@ -718,19 +712,19 @@ fn platform_version<'a>(id: &str, t: &Target<'a>) -> Option<Option<&'a str>> {
         id,
         "java" | "javafml" | "lowcodefml" | "mixinextras" | "mixin"
     ) {
-        // Se comprueban por otras vías (Java) o vienen con el loader.
+        // They are checked another way (Java) or come with the loader.
         Some(None)
     } else {
         None
     }
 }
 
-/// ¿Acepta el loader la versión `have` de la plataforma para `dep`? Forge y
-/// NeoForge tienen una tabla de compatibilidad (`VersionSupportMatrix` de FML):
-/// si el rango no incluye la versión real, prueban también con estas.
+/// Does the loader accept the platform version `have` for `dep`? Forge and NeoForge have a
+/// compatibility table (FML's `VersionSupportMatrix`): if the range does not include the real
+/// version, they also try these.
 fn platform_matches(dep: &Rule, have: &str, t: &Target) -> Option<bool> {
     let also: &[&str] = match (t.loader, t.mc, dep.id.as_str()) {
-        // NeoForge 1.21.1 carga los mods de 1.21.
+        // NeoForge 1.21.1 loads 1.21 mods.
         (LoaderKind::NeoForge, "1.21.1", "minecraft") => &["1.21"],
         (LoaderKind::NeoForge, "1.21.1", "neoforge") => &["21.0.166"],
         (LoaderKind::Forge, "1.19.2", "minecraft") => &["1.19.1"],
@@ -744,7 +738,7 @@ fn platform_matches(dep: &Rule, have: &str, t: &Target) -> Option<bool> {
     }
 }
 
-/// ¿El loader de la instancia carga este formato?
+/// Does the instance's loader load this format?
 fn format_loads(format: MetaFormat, t: &Target, all: &[&ModMeta], meta: &ModMeta) -> bool {
     let connector = all.iter().any(|m| m.id == "connector");
     let mc = Version::parse(t.mc);
@@ -758,7 +752,7 @@ fn format_loads(format: MetaFormat, t: &Target, all: &[&ModMeta], meta: &ModMeta
         (LoaderKind::Quilt, MetaFormat::Fabric | MetaFormat::Quilt) => true,
         (LoaderKind::Forge, MetaFormat::Forge) => true,
         (LoaderKind::NeoForge, MetaFormat::NeoForge) => true,
-        // NeoForge hasta 1.20.4 lee mods.toml; los de Forge solo en 1.20.1.
+        // NeoForge up to 1.20.4 reads mods.toml; those of Forge only on 1.20.1.
         (LoaderKind::NeoForge, MetaFormat::Forge) => {
             !at_least("1.20.5")
                 && (!at_least("1.20.2")
@@ -786,7 +780,8 @@ fn mod_name(m: &ModMeta) -> String {
     m.name.clone().unwrap_or_else(|| m.id.clone())
 }
 
-/// ¿Lo conocen Modrinth o CurseForge (`identified`)? Entonces se le puede buscar otra versión.
+/// Do Modrinth or CurseForge know it (`identified`)? Then another version can be looked up for
+/// it.
 fn is_known(identified: &[String], file: &str) -> bool {
     identified
         .iter()
@@ -806,20 +801,20 @@ fn fix_for_file(identified: &[String], file: &str, id: &str) -> FixAction {
     }
 }
 
-/// Los mods activos que de verdad cuentan para el diagnóstico.
+/// The active mods that really count for the diagnosis.
 struct Counted<'a> {
-    /// Lo que carga el loader, sin las copias duplicadas que pierden.
+    /// What the loader loads, without the duplicate copies that lose.
     loaded: Vec<&'a ModMeta>,
-    /// Archivos de `loaded` hechos para otra versión del juego o del loader.
+    /// Files in `loaded` made for another game or loader version.
     off_platform: Vec<&'a str>,
-    /// Ids presentes (con los que se proveen) y quién los da: lo que satisface
-    /// una dependencia. No incluye los `off_platform`.
+    /// Ids present (with those they provide) and who provides them: what satisfies a dependency. It
+    /// does not include the `off_platform` ones.
     present: BTreeMap<&'a str, Vec<(&'a str, &'a ModMeta)>>,
 }
 
-/// Qué mods cuentan y qué ids hay presentes, con el criterio de [`check`]:
-/// los de otro loader, las copias duplicadas que pierden y los hechos para otra
-/// versión del juego no cuentan. Los avisos de eso se añaden a `out`.
+/// Which mods count and which ids are present, with the criteria of [`check`]: those of another
+/// loader, the duplicate copies that lose and those made for another game version do not count.
+/// The warnings about that are added to `out`.
 fn count_mods<'a>(
     jars: &'a [JarMeta],
     t: &Target,
@@ -827,7 +822,7 @@ fn count_mods<'a>(
     out: &mut Vec<Diagnosis>,
 ) -> Counted<'a> {
     let fix_for = |file: &str, id: &str| fix_for_file(identified, file, id);
-    // 2. Qué mods carga de verdad el loader en cada jar.
+    // 2. Which mods the loader really loads in each jar.
     let all: Vec<&ModMeta> = jars
         .iter()
         .filter_map(|j| match j {
@@ -870,7 +865,7 @@ fn count_mods<'a>(
             );
             continue;
         }
-        // Un jar multiloader: el formato propio del loader manda.
+        // A multi-loader jar: the loader's own format wins.
         let preferred = ok
             .iter()
             .copied()
@@ -885,7 +880,7 @@ fn count_mods<'a>(
         loaded.extend(if preferred.is_empty() { ok } else { preferred });
     }
 
-    // 3. Ids presentes (con versión) y duplicados de primer nivel.
+    // 3. Ids present (with version) and top-level duplicates.
     let mut losers: Vec<String> = Vec::new();
     let mut ids_seen: BTreeMap<&str, Vec<&ModMeta>> = BTreeMap::new();
     for m in &loaded {
@@ -897,8 +892,8 @@ fn count_mods<'a>(
         if files.len() < 2 {
             continue;
         }
-        // Se propone quitar la versión más vieja; la que no se entiende cuenta
-        // como la más vieja (y, a igualdad, manda el nombre: orden total).
+        // Removing the oldest version is proposed; one that is not understood counts as the oldest
+        // (and, on a tie, the name decides: total order).
         files.sort_by_cached_key(|m| (Version::parse(&m.version), m.file.as_str()));
         let names: Vec<&str> = files.iter().map(|m| m.file.as_str()).collect();
         losers.extend(files[..files.len() - 1].iter().map(|m| m.file.clone()));
@@ -927,10 +922,10 @@ fn count_mods<'a>(
         );
     }
 
-    // El loader se queda con una copia: las demás no cuentan para lo que sigue.
+    // The loader keeps one copy: the others do not count for what follows.
     loaded.retain(|m| !losers.contains(&m.file));
-    // Un mod para otra versión del juego o del loader no carga: solo se avisa
-    // de eso, sin sacar más conclusiones de sus depends o breaks.
+    // A mod for another game or loader version does not load: only that is warned about, without
+    // drawing more conclusions from its depends or breaks.
     let off_platform: Vec<&str> = loaded
         .iter()
         .filter(|m| {
@@ -963,17 +958,17 @@ fn count_mods<'a>(
     }
 }
 
-/// ¿`mod_id` está entre los mods que cuentan (activo, cargado por este loader,
-/// no duplicado que pierde ni hecho para otra versión del juego), como id propio
-/// o provisto? Es lo mismo que mira [`check`] para pedir una dependencia.
+/// Is `mod_id` among the mods that count (active, loaded by this loader, not a duplicate that
+/// loses nor made for another game version), as its own id or a provided one? It is the same
+/// thing [`check`] looks at to ask for a dependency.
 pub(crate) fn is_present(jars: &[JarMeta], t: &Target, mod_id: &str) -> bool {
     count_mods(jars, t, &[], &mut Vec::new())
         .present
         .contains_key(mod_id)
 }
 
-/// Busca problemas en los mods activos. `identified` son los archivos que
-/// Modrinth o CurseForge conocen (se les puede buscar otra versión).
+/// Looks for problems in the active mods. `identified` are the files that Modrinth or
+/// CurseForge know (another version can be looked up for them).
 pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnosis> {
     let mut out = Vec::new();
     let known = |file: &str| is_known(identified, file);
@@ -1113,7 +1108,7 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
         }
     }
 
-    // 5. breaks y conflicts: quien los declara es quien hay que cambiar.
+    // 5. breaks and conflicts: the one that declares them is the one to change.
     for m in loaded
         .iter()
         .filter(|m| !off_platform.contains(&m.file.as_str()))

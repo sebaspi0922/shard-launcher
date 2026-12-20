@@ -1,11 +1,11 @@
-//! Canal de control del supervisor: órdenes tipadas, una por conexión, en una línea
-//! de JSON con su respuesta en otra. Nunca texto libre para la consola del servidor.
+//! Control channel of the supervisor: typed commands, one per connection, on a JSON line with
+//! its response on another. Never free text for the server console.
 //!
-//! On Unix it is a socket (0600) in `<data>/hosting/.ctl/` (0700), named after a hash of
-//! the server folder: a Unix socket path cannot pass ~104 bytes, and the server folder
-//! itself can be longer than that. On Windows it is a named pipe that only takes local
-//! clients. Either way the name comes from the server folder, so whoever wants to talk
-//! to the supervisor does not need to read anything first.
+//! On Unix it is a socket (0600) in `<data>/hosting/.ctl/` (0700), named after a hash of the
+//! server folder: a Unix socket path cannot pass ~104 bytes, and the server folder itself can
+//! be longer than that. On Windows it is a named pipe that only takes local clients. Either way
+//! the name comes from the server folder, so whoever wants to talk to the supervisor does not
+//! need to read anything first.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -16,16 +16,17 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWrite
 
 use super::process::{HostState, Players};
 
-/// Tope de una línea del canal: las respuestas son cortas.
+/// Cap on a channel line: responses are short.
 const MAX_MESSAGE: u64 = 1 << 20;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub(super) enum Request {
     Status,
-    /// `list` por la consola: quién está conectado.
+    /// `list` through the console: who is connected.
     List,
-    /// Parada ordenada: `stop` por la consola y, si no sale en `timeout_ms`, se cierra.
+    /// Orderly stop: `stop` through the console and, if it does not exit within `timeout_ms`, it is
+    /// killed.
     Stop {
         timeout_ms: u64,
     },
@@ -91,7 +92,7 @@ pub(super) fn endpoint(dir: &Path) -> PathBuf {
     }
 }
 
-/// Manda una orden y espera su respuesta, con un plazo para todo.
+/// Sends a command and waits for its response, with one deadline for everything.
 pub(super) async fn ask(dir: &Path, request: &Request, limit: Duration) -> io::Result<Reply> {
     let exchange = async {
         let mut conn = connect(&endpoint(dir)).await?;
@@ -115,7 +116,7 @@ pub(super) async fn write_message<T: Serialize>(
     out.flush().await
 }
 
-/// Una línea de JSON; `None` si la conexión se cerró sin mandar nada.
+/// A line of JSON; `None` if the connection closed without sending anything.
 pub(super) async fn read_message<T: for<'de> Deserialize<'de>>(
     input: &mut (impl tokio::io::AsyncBufRead + Unpin),
 ) -> io::Result<Option<T>> {
@@ -128,7 +129,7 @@ pub(super) async fn read_message<T: for<'de> Deserialize<'de>>(
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
-/// Lee una orden de una conexión con el tope de tamaño.
+/// Reads a command from a connection with the size cap.
 pub(super) async fn read_request(conn: impl AsyncRead + Unpin) -> io::Result<Option<Request>> {
     read_message(&mut BufReader::new(conn.take(MAX_MESSAGE))).await
 }
@@ -141,8 +142,8 @@ pub(super) struct Listener {
 
 #[cfg(unix)]
 impl Listener {
-    /// Lo llama solo el supervisor con `.run.lock` tomado: un `control.sock` que ya
-    /// esté ahí es de un supervisor muerto.
+    /// Only the supervisor calls it, with `.run.lock` held: a `control.sock` that is already there
+    /// belongs to a dead supervisor.
     pub(super) fn bind(path: &Path) -> io::Result<Self> {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         let len = path.as_os_str().len();
@@ -203,8 +204,8 @@ pub(super) struct Listener {
 impl Listener {
     pub(super) fn bind(name: &Path) -> io::Result<Self> {
         use tokio::net::windows::named_pipe::ServerOptions;
-        // `first_pipe_instance`: si otro proceso ya creó esa tubería, falla en vez de
-        // compartirla.
+        // `first_pipe_instance`: if another process already created that pipe, it fails instead of
+        // sharing it.
         let next = ServerOptions::new()
             .first_pipe_instance(true)
             .reject_remote_clients(true)
@@ -228,7 +229,7 @@ impl Listener {
 #[cfg(windows)]
 async fn connect(name: &Path) -> io::Result<Box<dyn Conn>> {
     use tokio::net::windows::named_pipe::ClientOptions;
-    /// Todas las instancias de la tubería están ocupadas: se reintenta.
+    /// All instances of the pipe are busy: retry.
     const ERROR_PIPE_BUSY: i32 = 231;
     for _ in 0..40 {
         match ClientOptions::new().open(name) {

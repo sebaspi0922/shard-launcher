@@ -1,6 +1,6 @@
-//! Contrato del bus al instalar un modpack: todo `task_id` con `Progress`
-//! termina con exactamente un `TaskFinished`, también si falla una descarga,
-//! si fallan los overrides o si la interfaz cancela.
+//! Bus contract when installing a modpack: every `task_id` with `Progress` ends with exactly
+//! one `TaskFinished`, also if a download fails, if the overrides fail or if the interface
+//! cancels.
 
 use std::time::Duration;
 
@@ -10,17 +10,17 @@ use super::*;
 use crate::proptest_util::config;
 use crate::testutil::{hasta_k_consultas, tareas_bien_cerradas, vaciar};
 
-/// Qué le pasa a la instalación del modpack.
+/// What happens to the modpack install.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Caso {
     Exito,
-    /// El servidor da ese error en el segundo archivo del pack.
+    /// The server gives that error on the pack's second file.
     ArchivoFalla(u16),
-    /// Los overrides traen un archivo donde ya hay una carpeta (`mods`).
+    /// The overrides bring a file where there is already a folder (`mods`).
     OverridesFallan,
-    /// El segundo archivo tarda: se cancela al verse el primer progreso.
+    /// The second file is slow: it is cancelled when the first progress is seen.
     CancelaEnLaRed,
-    /// Se suelta el future tras tantas consultas, caiga donde caiga.
+    /// The future is dropped after that many polls, wherever it lands.
     CancelaTras(usize),
     /// Dropped right after its task closes: the pack is already installed and only the
     /// cleanup of the cached pack is left, so the task rightly closes with ok=true.
@@ -38,9 +38,9 @@ fn caso() -> impl Strategy<Value = Caso> {
     ]
 }
 
-/// Instala un pack de dos archivos. Devuelve los eventos, si la instalación
-/// llegó a terminar (`Some(ok)`) o se soltó (`None`), and whether an instance with both
-/// files and its content index was left on disk.
+/// Installs a two-file pack. Returns the events, whether the install finished (`Some(ok)`) or
+/// was dropped (`None`), and whether an instance with both files and its content index was left
+/// on disk.
 fn instala(caso: Caso) -> (Vec<Event>, Option<bool>, bool) {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -122,7 +122,7 @@ fn instala(caso: Caso) -> (Vec<Event>, Option<bool>, bool) {
 /// ok=true if the pack ended up installed, with ok=false otherwise.
 fn comprobar(caso: Caso) -> Result<(), TestCaseError> {
     let (eventos, resultado, completa) = instala(caso);
-    // Sin esto el test no probaría lo que dice: cada caso acaba como se espera.
+    // Without this the test would not prove what it says: each case ends as expected.
     match caso {
         Caso::Exito => prop_assert_eq!(resultado, Some(true)),
         Caso::ArchivoFalla(_) | Caso::OverridesFallan => prop_assert_eq!(resultado, Some(false)),
@@ -146,9 +146,8 @@ fn comprobar(caso: Caso) -> Result<(), TestCaseError> {
 proptest! {
     #![proptest_config(config(24))]
 
-    /// Sea cual sea el fallo (o la cancelación), cada tarea con progreso queda
-    /// cerrada una sola vez: con éxito si el pack se instaló y con fallo en
-    /// cualquier otro caso.
+    /// Whatever the failure (or the cancellation), each task with progress is closed exactly once:
+    /// with success if the pack was installed and with failure in any other case.
     #[test]
     fn toda_tarea_del_modpack_termina_con_un_task_finished(caso in caso()) {
         comprobar(caso)?;

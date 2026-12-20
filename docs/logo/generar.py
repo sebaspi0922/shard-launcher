@@ -11,7 +11,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "opciones"
 
-# Violetas propios (inspirados en un cristal, no copiados de ningún juego).
+# Own violets (inspired by a crystal, not copied from any game).
 L1 = "#EDE6FF"
 L2 = "#C9B8FF"
 M = "#9A7BF4"
@@ -42,7 +42,7 @@ def shard(x, y, w, h, light, dark, rot=0, tip=0.85):
     return g + poly(left, light) + poly(right, dark) + "</g>"
 
 
-# 1. Faceta: un fragmento único, inclinado, con cuatro caras.
+# 1. Faceta (facet): a single tilted fragment, with four faces.
 def faceta():
     tip, ls, lb, bot, rs, rb, ridge = (
         (128, 22), (82, 92), (90, 196), (122, 236), (178, 100), (164, 206), (126, 132)
@@ -59,7 +59,7 @@ def faceta():
     return svg(body)
 
 
-# 2. Drusa: tres cristales que brotan de una base.
+# 2. Drusa (druse): three crystals growing from a base.
 def drusa():
     body = (
         shard(84, 206, 44, 110, L2, D, rot=-24)
@@ -71,7 +71,7 @@ def drusa():
     return svg(body)
 
 
-# 3. Píxel: fragmento en diagonal dibujado en una cuadrícula de 16×16.
+# 3. Pixel: a diagonal fragment drawn on a 16×16 grid.
 def pixel():
     n, cell = 16, 14
     off = (256 - n * cell) / 2
@@ -89,7 +89,7 @@ def pixel():
                 half = 4.2 * min(1, (t + 0.12) * 3.2) * (1 - t) ** 0.9
                 if abs(d) < half:
                     inside[(gx, gy)] = (t, d)
-    # Fuera los píxeles sueltos de las puntas.
+    # Remove the loose pixels at the tips.
     for _ in range(2):
         inside = {
             k: v for k, v in inside.items()
@@ -114,7 +114,7 @@ def pixel():
     return svg("".join(rects))
 
 
-# 4. Monograma: una S con dos fragmentos inclinados y desplazados.
+# 4. Monograma (monogram): an S with two tilted, offset fragments.
 def monograma():
     top = [(206, 30), (98, 30), (50, 122), (158, 122)]
     bottom = [(50, 226), (158, 226), (206, 134), (98, 134)]
@@ -127,7 +127,7 @@ def monograma():
     return svg(body)
 
 
-# 5. Bloque astillado: un cubo isométrico al que se le salta una esquina.
+# 5. Bloque astillado (chipped block): an isometric cube with a corner knocked off.
 def bloque():
     c = (128, 132)
     top_v, ur, lr, bot, ll, ul = (128, 36), (211, 84), (211, 180), (128, 228), (45, 180), (45, 84)
@@ -139,7 +139,7 @@ def bloque():
         # Huecos de la esquina rota (cara interior).
         + poly([p_top, ur, p_in], INK)
         + poly([ur, p_right, p_in], INK, 'opacity="0.85"')
-        # La esquina que sale despedida.
+        # The corner that flies off.
         + '<g transform="translate(20 -22) rotate(10 200 90)">'
         + poly([p_top, ur, p_in], L1)
         + poly([ur, p_right, p_in], M)
@@ -148,7 +148,7 @@ def bloque():
     return svg(body)
 
 
-# 6. Trazo: solo líneas, con las aristas interiores del cristal.
+# 6. Trazo (stroke): lines only, with the crystal's inner edges.
 def trazo():
     s = f'fill="none" stroke="{L2}" stroke-width="11" stroke-linejoin="round" stroke-linecap="round"'
     outline = [(128, 24), (186, 92), (172, 210), (128, 236), (84, 210), (70, 92)]
@@ -161,7 +161,7 @@ def trazo():
     return svg(body)
 
 
-# 7. Ficha: icono de app con el fragmento recortado en negativo.
+# 7. Ficha (tile): app icon with the fragment cut out in negative.
 def ficha():
     defs = (
         '<linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
@@ -181,7 +181,7 @@ def ficha():
     return svg(body, defs)
 
 
-# 8. Órbita: un fragmento pequeño con un anillo fino alrededor.
+# 8. Órbita (orbit): a small fragment with a thin ring around it.
 def orbita():
     tip, ls, bot, rs, ridge = (128, 52), (100, 116), (128, 204), (156, 116), (128, 132)
     ring = (
@@ -189,13 +189,13 @@ def orbita():
         'stroke-width="7" transform="rotate(-24 128 128)"'
     )
     body = (
-        # Mitad trasera del anillo, detrás del cristal.
+        # Back half of the ring, behind the crystal.
         ring + ' stroke-opacity="0.45"/>'
         + poly([tip, ls, ridge], L1)
         + poly([ls, bot, ridge], M)
         + poly([tip, rs, ridge], D)
         + poly([rs, bot, ridge], DD)
-        # Mitad delantera del anillo, por encima.
+        # Front half of the ring, on top.
         + '<clipPath id="front"><rect x="0" y="128" width="256" height="128" transform="rotate(-24 128 128)"/></clipPath>'
         + f'<g clip-path="url(#front)">{ring}/></g>'
         + f'<circle cx="218" cy="70" r="9" fill="{L1}"/>'
