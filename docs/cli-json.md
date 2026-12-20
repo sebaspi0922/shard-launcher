@@ -434,6 +434,33 @@ ocupado), así que nunca pisa otra instancia. Con el juego abierto, `instance_ru
 (7). En Bedrock solo se copia la ficha: los packs y mundos están en la carpeta del
 motor, que comparten. Devuelve la instancia nueva, como `instance show`.
 
+### `lan setup|status|link|off <inst>`
+
+Play with friends over e4mc (`docs/jugar-con-amigos.md`): e4mc publishes a world opened
+to LAN through a relay, and friends join with the domain it prints in the log.
+
+- `lan setup <inst> [--switch-to-fabric] [--dry-run]` installs or re-enables e4mc with
+  the build for the instance's loader (Fabric, Quilt, Forge or NeoForge) and Minecraft
+  version, plus Fabric API where e4mc needs it, and removes an e4mc build that no longer
+  fits. On a ready instance it changes nothing (`changed: false`). A Vanilla instance
+  fails with `invalid_input` unless `--switch-to-fabric`, which moves it to Fabric after a
+  backup. No build for that loader and version: `lan_unsupported` (7). It needs Modrinth:
+  offline, `offline`.
+- `lan status <inst>` reads the disk only: whether e4mc is in `mods/` and loaded.
+- `lan link <inst> [--wait S]` reads the domain from the log of the running game. With
+  the game closed, before the world is opened to LAN or after e4mc stops publishing,
+  `domain` is `null`. `--wait` keeps checking for up to S seconds while the game runs.
+- `lan off <inst>` disables e4mc (`.disabled`) without deleting it and returns the same
+  as `lan status`.
+
+```json
+{"instance_id": "mi-pack", "dry_run": false, "changed": true, "switched_to_fabric": false,
+ "reenabled": false, "install": {"...": "..."},
+ "status": {"instance_id": "mi-pack", "installed": true, "enabled": true,
+            "file": "e4mc-fabric-6.2.3.jar", "version": "6.2.3"}}
+{"instance_id": "mi-pack", "running": true, "domain": "lobo-gris.cl.e4mc.link"}
+```
+
 ### `doctor <inst> --identify`
 
 Identifica por hash los mods, resource packs y shaders de la instancia: SHA-1

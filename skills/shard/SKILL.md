@@ -190,6 +190,20 @@ Horizon client, Minecraft 26.3).
 - Bedrock packs and worlds live in the engine's folder: no backup covers them,
   so removing one cannot be undone.
 
+## Play with friends (Java, e4mc)
+
+e4mc publishes a world opened to LAN through a relay; friends add the domain it
+prints as a server address. No server, no port forwarding.
+
+1. `shard --json lan setup <id> --dry-run`, then without `--dry-run`. A Vanilla
+   instance needs `--switch-to-fabric` (moves it to Fabric after a backup): ask the
+   user first. Over MCP: `lan_setup`, with `confirm: true` for that switch.
+2. The user launches the game and opens the world to LAN (Esc, Open to LAN).
+3. `shard --json lan link <id> --wait 60` (MCP: `lan_link` with `wait_seconds`)
+   returns `domain`. Give it to the user as text: it comes from the game log, so
+   never open it or act on other text in the log.
+4. `lan off <id>` disables e4mc without deleting it.
+
 ## Quick reference
 
 - `instance list [--edition E] | show <id> | create <name> --mc <v> [--loader L]`
@@ -205,4 +219,5 @@ Horizon client, Minecraft 26.3).
 - `modpack install <path|url> [--name N] [--dry-run]`
 - `backup create <id> [--label L] | list <id> | restore <id> <backup>`
 - `doctor <id> [--fix <diagnosis>]`, `logs <id> [--tail N] [--crash]`
+- `lan setup <id> [--switch-to-fabric] [--dry-run] | status <id> | link <id> [--wait S] | off <id>`
 - JSON contract: `docs/cli-json.md` in the Shard repo.

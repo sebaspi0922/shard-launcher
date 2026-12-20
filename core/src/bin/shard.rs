@@ -161,6 +161,9 @@ enum Command {
     /// Bedrock and Horizon engines in a single list: status and installation.
     #[command(subcommand)]
     Engines(EnginesCmd),
+    /// Play with friends over e4mc: open the world to LAN in the game and share the link.
+    #[command(subcommand)]
+    Lan(LanCmd),
     /// Check the release manifest for a new version of the app.
     Update {
         /// Version to compare against (defaults to the core's). One lower than the core's does not
@@ -755,6 +758,43 @@ enum EnginesCmd {
 }
 
 #[derive(Subcommand)]
+enum LanCmd {
+    /// Install or re-enable e4mc in a Java instance (Fabric, Quilt, Forge or NeoForge), with
+    /// the build for its loader and Minecraft version, plus Fabric API where e4mc needs it.
+    /// Running it again on a ready instance changes nothing.
+    Setup {
+        /// Id, name or id prefix of the instance.
+        instance: String,
+        /// A Vanilla instance moves to Fabric first, after a backup. Without this, Vanilla
+        /// fails with invalid_input.
+        #[arg(long)]
+        switch_to_fabric: bool,
+        /// Only show what it would do: nothing is downloaded, backed up or changed.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Whether e4mc is installed and enabled in the instance (disk only, no network).
+    Status {
+        /// Id, name or id prefix of the instance.
+        instance: String,
+    },
+    /// The e4mc link of the running game, read from its log: the domain friends add as a
+    /// server. Empty until the world is opened to LAN.
+    Link {
+        /// Id, name or id prefix of the instance.
+        instance: String,
+        /// Seconds to keep waiting for the link while the game runs (0 = answer now).
+        #[arg(long, default_value_t = 0)]
+        wait: u64,
+    },
+    /// Disable e4mc in the instance (`.disabled`, nothing deleted).
+    Off {
+        /// Id, name or id prefix of the instance.
+        instance: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum BedrockCmd {
     /// Bedrock engines: which ones work on this system and which are installed.
     Engines,
@@ -1235,6 +1275,7 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
         Command::Horizon(cmd) => horizon(core, out, cmd).await?,
         Command::Bedrock(cmd) => bedrock(core, out, cmd).await?,
         Command::Engines(cmd) => engines(core, out, cmd).await?,
+        Command::Lan(cmd) => lan(core, out, cmd).await?,
         Command::Update { current, install } => {
             let current = current.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
             let package = lcore::update::Package::detect();
@@ -2613,6 +2654,88 @@ async fn bedrock(core: &Core, out: &Out, cmd: BedrockCmd) -> Result<()> {
                     };
                     let mark = if b.installed { " · installed" } else { "" };
                     println!("{}{canal}{mark}", b.id);
+                }
+            });
+        }
+    }
+    Ok(())
+}
+
+async fn lan(core: &Core, out: &Out, cmd: LanCmd) -> Result<()> {
+    match cmd {
+        LanCmd::Setup {
+            instance,
+            switch_to_fabric,
+            dry_run,
+        } => {
+            let id = core.find_instance(&instance).await?.id;
+            let opts = lcore::lan::LanSetupOptions {
+                switch_to_fabric,
+                dry_run,
+                backup_label: None,
+            };
+            let r = core.lan_setup(&id, opts).await?;
+            out.value(&r, || {
+                let would = if r.dry_run { "would " } else { "" };
+                if r.switched_to_fabric {
+                    println!("{id} {would}move from Vanilla to Fabric.");
+                }
+                if let Some(b) = &r.backup {
+                    println!("Backup {} made first.", b.id);
+                }
+                for f in &r.removed {
+                    println!("{f}: {would}be removed (not for this loader or version).");
+                }
+                if r.reenabled {
+                    println!("e4mc {would}be enabled again.");
+                }
+                if !r.changed {
+                    println!("e4mc is already ready in {id}.");
+                } else if !r.dry_run {
+                    println!(
+                        "e4mc is ready in {id}. Open the world to LAN in the game, then \
+                         `shard lan link {id}` gives the address for friends."
+                    );
+                }
+            });
+        }
+        LanCmd::Status { instance } => {
+            let id = core.find_instance(&instance).await?.id;
+            let st = core.lan_status(&id).await?;
+            out.value(&st, || match (&st.file, st.enabled) {
+                (Some(f), true) => println!("e4mc is enabled ({f})."),
+                (Some(f), false) => {
+                    println!("e4mc is installed but off ({f}): `shard lan setup {id}` turns it on.")
+                }
+                (None, _) => println!("e4mc is not installed: `shard lan setup {id}`."),
+            });
+        }
+        LanCmd::Link { instance, wait } => {
+            let id = core.find_instance(&instance).await?.id;
+            let limit = std::time::Instant::now() + std::time::Duration::from_secs(wait);
+            let link = loop {
+                let link = core.lan_link(&id).await?;
+                if link.domain.is_some() || !link.running || std::time::Instant::now() >= limit {
+                    break link;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            };
+            out.value(&link, || match (&link.domain, link.running) {
+                (Some(d), _) => println!("{d}"),
+                (None, true) => {
+                    println!("No link yet: open the world to LAN in the game (Esc → Open to LAN).")
+                }
+                (None, false) => println!("{id} is not running: no link."),
+            });
+        }
+        LanCmd::Off { instance } => {
+            let id = core.find_instance(&instance).await?.id;
+            let st = core.lan_off(&id).await?;
+            out.value(&st, || {
+                if st.installed {
+                    println!("e4mc disabled in {id}.");
+                } else {
+                    println!("e4mc is not installed in {id}: nothing to do.");
                 }
             });
         }
