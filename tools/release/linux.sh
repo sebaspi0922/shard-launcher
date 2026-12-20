@@ -38,7 +38,7 @@ install -Dm644 "$app/dev.shard.Shard.desktop" "$app/usr/share/applications/dev.s
 # The CLI only warns on stderr and exits with 127, like the loader: a dialog
 # would leave the script waiting and 3 is "does not exist" in docs/cli-json.md.
 glibc=$(readelf -V --wide "$bundle/shard-ui" "$bundle/shard" | grep -o 'GLIBC_[0-9]*\.[0-9]*' | sed 's/GLIBC_//' | sort -uV | tail -n1)
-[[ "$glibc" =~ ^2\.[0-9]+$ ]] || { echo "glibc mínima ilegible: «$glibc»" >&2; exit 1; }
+[[ "$glibc" =~ ^2\.[0-9]+$ ]] || { echo "minimum glibc unreadable: \"$glibc\"" >&2; exit 1; }
 cat > "$app/AppRun" <<'APPRUN'
 #!/bin/sh
 here=$(dirname "$(readlink -f "$0")")

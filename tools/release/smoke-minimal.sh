@@ -14,10 +14,10 @@
 set -euo pipefail
 rootfs=
 if [[ "${1-}" == --rootfs ]]; then
-    rootfs=$(realpath "${2:?carpeta del rootfs}")
+    rootfs=$(realpath "${2:?rootfs folder}")
     shift 2
 fi
-image=$(realpath "${1:?ruta al AppImage}")
+image=$(realpath "${1:?path to the AppImage}")
 work=$(mktemp -d)
 xvfb=
 cleanup() {
@@ -34,7 +34,7 @@ if [[ -z "$display" ]]; then
     Xvfb ":$n" -nolisten tcp -ac -screen 0 1280x800x24 > "$work/xvfb.log" 2>&1 &
     xvfb=$!
     for _ in $(seq 50); do [[ -S /tmp/.X11-unix/X$n ]] && break; sleep 0.2; done
-    [[ -S /tmp/.X11-unix/X$n ]] || { cat "$work/xvfb.log"; echo "Xvfb no arrancó" >&2; exit 1; }
+    [[ -S /tmp/.X11-unix/X$n ]] || { cat "$work/xvfb.log"; echo "Xvfb did not start" >&2; exit 1; }
     display=:$n
 fi
 
@@ -81,46 +81,46 @@ instalar='instalar() {
     fi
 }'
 
-fallo() { echo "FALLO: $*" >&2; exit 1; }
+fallo() { echo "FAIL: $*" >&2; exit 1; }
 # corre <caso> <script>: leaves the output in $work/<caso>.log and the code in $st.
 corre() {
     set +e
     dentro "$2" > "$work/$1.log" 2>&1
     st=$?
     set -e
-    echo "── $1 (código $st)"
+    echo "── $1 (code $st)"
     cat "$work/$1.log"
 }
 
 corre a '/shard/Shard.AppImage --cli --version'
-[[ $st == 0 ]] || fallo "a: --cli --version salió con $st"
-grep -Eq '^shard [0-9]+\.[0-9]+\.[0-9]+' "$work/a.log" || fallo "a: sin «shard X.Y.Z»"
+[[ $st == 0 ]] || fallo "a: --cli --version exited with $st"
+grep -Eq '^shard [0-9]+\.[0-9]+\.[0-9]+' "$work/a.log" || fallo "a: no \"shard X.Y.Z\""
 
 corre b 'exec /shard/Shard.AppImage'
-[[ $st == 3 ]] || fallo "b: sin DISPLAY salió con $st, no 3"
-grep -q 'No hay sesión gráfica' "$work/b.log" || fallo "b: falta «No hay sesión gráfica»"
-grep -q 'Shard.AppImage --cli' "$work/b.log" || fallo "b: no menciona Shard.AppImage --cli"
+[[ $st == 3 ]] || fallo "b: without DISPLAY exited with $st, not 3"
+grep -q 'No hay sesión gráfica' "$work/b.log" || fallo "b: missing \"No hay sesión gráfica\""
+grep -q 'Shard.AppImage --cli' "$work/b.log" || fallo "b: does not mention Shard.AppImage --cli"
 
 # zenity falso: registra sus argumentos.
 printf '#!/bin/sh\nprintf "%%s\\n" "$@" > /out/zenity.args\n' > "$work/out/bin/zenity"
 chmod +x "$work/out/bin/zenity"
 corre c "PATH=/out/bin:\$PATH DISPLAY=$display exec /shard/Shard.AppImage"
-[[ $st == 3 ]] || fallo "c: sin bibliotecas salió con $st, no 3"
+[[ $st == 3 ]] || fallo "c: without libraries exited with $st, not 3"
 for s in libXcursor.so.1 libXi.so.6 'sudo apt install .*libxcursor1 .*libxi6'; do
-    grep -q "$s" "$work/c.log" || fallo "c: falta «$s» en stderr"
+    grep -q "$s" "$work/c.log" || fallo "c: missing \"$s\" in stderr"
 done
-grep -q 'libXcursor.so.1' "$work/out/zenity.args" 2>/dev/null || fallo "c: no se pidió el diálogo a zenity"
-echo "zenity recibió: $(tr '\n' ' ' < "$work/out/zenity.args")"
+grep -q 'libXcursor.so.1' "$work/out/zenity.args" 2>/dev/null || fallo "c: the dialog was not requested from zenity"
+echo "zenity received: $(tr '\n' ' ' < "$work/out/zenity.args")"
 
 x11='libx11-6 libx11-xcb1 libxcursor1 libxi6 libxkbcommon0'
 corre e "$instalar; instalar $x11; DISPLAY=$display exec /shard/Shard.AppImage"
-[[ $st == 3 ]] || fallo "e: sin libxkbcommon-x11 salió con $st, no 3"
-grep -q 'libxkbcommon-x11.so.0' "$work/e.log" || fallo "e: no nombra libxkbcommon-x11.so.0"
-grep -q 'libxkbcommon-x11-0' "$work/e.log" || fallo "e: no nombra el paquete libxkbcommon-x11-0"
+[[ $st == 3 ]] || fallo "e: without libxkbcommon-x11 exited with $st, not 3"
+grep -q 'libxkbcommon-x11.so.0' "$work/e.log" || fallo "e: does not name libxkbcommon-x11.so.0"
+grep -q 'libxkbcommon-x11-0' "$work/e.log" || fallo "e: does not name the package libxkbcommon-x11-0"
 
 corre d "$instalar; instalar $x11 libxkbcommon-x11-0
-    if ldconfig -p | grep -q libfontconfig.so.1; then echo 'hay libfontconfig: el caso no vale' >&2; exit 9; fi
+    if ldconfig -p | grep -q libfontconfig.so.1; then echo 'libfontconfig is present: the case is not valid' >&2; exit 9; fi
     DISPLAY=$display SLINT_BACKEND=winit-software SHARD_TIMING=1 exec timeout 25 /shard/Shard.AppImage"
-[[ $st == 124 ]] || fallo "d: con X11 salió con $st antes de tiempo"
-grep -q '^SHARD_FIRST_FRAME ' "$work/d.log" || fallo "d: sin SHARD_FIRST_FRAME"
+[[ $st == 124 ]] || fallo "d: with X11 exited with $st too early"
+grep -q '^SHARD_FIRST_FRAME ' "$work/d.log" || fallo "d: no SHARD_FIRST_FRAME"
 echo "smoke-minimal: OK"

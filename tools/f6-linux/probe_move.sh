@@ -27,9 +27,9 @@ p abs $px $py; sleep 0.3; p press; sleep 0.3
 for i in 1 2 3 4 5; do p abs $((px+20*i)) $((py+10*i)); sleep 0.1; done
 sleep 0.3; p release; sleep 1
 read -r x2 y2 w2 h2 < <(rect)
-echo "mover: ${x},${y} -> ${x2},${y2} (${w2}x${h2})"
+echo "move: ${x},${y} -> ${x2},${y2} (${w2}x${h2})"
 px=$((x2+w2/2)) py=$((y2+14))
 p abs $px $py; sleep 0.3
 p press; p release; sleep 0.05; p press; p release; sleep 1.5
 read -r x3 y3 w3 h3 < <(rect)
-echo "doble clic: ${x2},${y2} ${w2}x${h2} -> ${x3},${y3} ${w3}x${h3}"
+echo "double click: ${x2},${y2} ${w2}x${h2} -> ${x3},${y3} ${w3}x${h3}"

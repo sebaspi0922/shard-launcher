@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Genera ui/fonts/ShardIcons.ttf (FILL 0, wght 400) y ShardIconsFill.ttf
-(FILL 1, wght 500) con solo los iconos de ui/slint/icons.slint.
+"""Generates ui/fonts/ShardIcons.ttf (FILL 0, wght 400) and ShardIconsFill.ttf
+(FILL 1, wght 500) with only the icons in ui/slint/icons.slint.
 
   tools/slint/subset_icons.py [MaterialSymbolsRounded.ttf]
 
-Por defecto usa la fuente del paquete material_symbols_icons de pub (la misma
-que pinta Flutter). Necesita fonttools.
+By default it uses the font of pub's material_symbols_icons package (the same
+one Flutter draws). Needs fonttools.
 """
 import glob, os, re, sys
 from fontTools.ttLib import TTFont
@@ -26,4 +26,4 @@ for name, fill, wght in [("ShardIcons", 0, 400), ("ShardIconsFill", 1, 500)]:
             rec.string = name
     out = os.path.join(root, "ui/fonts", name + ".ttf")
     f.save(out)
-    print(f"{out}: {len(cps)} iconos")
+    print(f"{out}: {len(cps)} icons")

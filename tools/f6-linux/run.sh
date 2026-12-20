@@ -23,7 +23,7 @@ source "$here/env.sh"
 export SWAYSOCK=$XDG_RUNTIME_DIR/f6-$name.swaysock
 bin=${SHARD_BIN:-$here/../../target/release/shard-ui}
 data=$F6/data
-inside() { # corre $1 dentro de la sesión y espera a que termine
+inside() { # runs $1 inside the session and waits for it to finish
   rm -f "$dir/in.done"
   printf '. %s/env.sh
 ( %s ) > %s/in.log 2>&1
@@ -55,9 +55,9 @@ def w(n):
     if n.get("pid"): print(n["pid"])
     for c in n.get("nodes", []) + n.get("floating_nodes", []): w(c)
 w(json.load(sys.stdin))' ;;
-  kill) # cerrar la ventana pide confirmación: se mata por pid
+  kill) # closing the window asks for confirmation: it is killed by pid
     for p in $("$0" "$name" pids); do kill "$p" 2>/dev/null || true; done; sleep 0.5 ;;
-  ptr-start) # puntero virtual persistente (vpointer.py), órdenes por FIFO
+  ptr-start) # persistent virtual pointer (vpointer.py), commands through a FIFO
     [ -p "$dir/ptr.fifo" ] || mkfifo "$dir/ptr.fifo"
     pgrep -f "vpointer.py $dir/ptr.fifo" >/dev/null && exit 0
     read -r ow oh < <(swaymsg -t get_outputs | python3 -c 'import json,sys; r=json.load(sys.stdin)[0]["rect"]; print(r["width"], r["height"])')

@@ -1,7 +1,7 @@
-"""Quita datos personales de logs de Minecraft antes de guardarlos en el corpus.
+"""Removes personal data from Minecraft logs before they are saved in the corpus.
 
-Reemplaza rutas de usuario, nombres de jugador, UUID, tokens, IP y correos.
-El test `doctor_bench` comprueba que en el corpus no quede nada de esto.
+Replaces user paths, player names, UUIDs, tokens, IPs and emails.
+The `doctor_bench` test checks that none of this is left in the corpus.
 """
 
 import re

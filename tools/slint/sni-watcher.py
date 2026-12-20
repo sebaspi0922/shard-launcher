@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""StatusNotifierWatcher mínimo (lo que da un panel como waybar/KDE).
+"""Minimal StatusNotifierWatcher (what a panel like waybar/KDE provides).
 
-ksni (bandeja de Slint en Linux) exige un watcher para registrarse; en Bash no
-hay panel. Este stub solo acepta los registros y expone las propiedades.
+ksni (Slint's tray on Linux) requires a watcher to register; in Bash there is
+no panel. This stub only accepts the registrations and exposes the properties.
 """
 from gi.repository import Gio, GLib
 

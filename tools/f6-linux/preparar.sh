@@ -26,4 +26,4 @@ touch f6proto/__init__.py
 # Sample data (the instances of the scenes).
 bin=${SHARD_BIN:-$here/../../target/release/shard-ui}
 [ -d "$F6/data" ] || "$bin" --seed "$F6/data"
-echo "listo en $F6"
+echo "ready in $F6"

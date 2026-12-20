@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 pub type Result<T> = std::result::Result<T, String>;
 
 /// Package key in the manifest according to the file ending
-/// (`Shard-<versión><terminación>`). These are the ones
+/// (`Shard-<version><suffix>`). These are the ones
 /// `lcore::update::Package::artifact_key` asks for on each system.
 const KINDS: &[(&str, &str)] = &[
     ("-linux-x86_64.AppImage", "linux-x86_64-appimage"),
@@ -47,7 +47,7 @@ pub struct Release<'a> {
     /// Folder with the packages; the `.minisig` files and `latest.json` are left there.
     pub dir: &'a Path,
     pub version: &'a str,
-    /// URL of the downloads folder (`.../releases/download/v<versión>`).
+    /// URL of the downloads folder (`.../releases/download/v<version>`).
     pub base_url: &'a str,
     pub pub_date: &'a str,
     pub notes: Option<String>,
@@ -57,14 +57,14 @@ pub struct Release<'a> {
 pub fn read_secret_key(text: &str) -> Result<SecretKey> {
     SecretKeyBox::from_string(text.trim())
         .and_then(SecretKeyBox::into_unencrypted_secret_key)
-        .map_err(|e| format!("clave privada no válida: {e}"))
+        .map_err(|e| format!("invalid private key: {e}"))
 }
 
 /// Public key in the `minisign.pub` format (two lines).
 pub fn read_public_key(text: &str) -> Result<PublicKey> {
     PublicKeyBox::from_string(text)
         .and_then(PublicKeyBox::into_public_key)
-        .map_err(|e| format!("clave pública no válida: {e}"))
+        .map_err(|e| format!("invalid public key: {e}"))
 }
 
 /// New pair without a password: (`minisign.key`, `minisign.pub`).
@@ -78,8 +78,8 @@ pub fn generate_keypair() -> Result<(String, String)> {
     Ok((sk.into_string(), pk.into_string()))
 }
 
-/// Signs each package (`<archivo>.minisig`, trusted comment
-/// `shard <versión> <paquete>`), checks the signature with `public_key` and
+/// Signs each package (`<file>.minisig`, trusted comment
+/// `shard <version> <package>`), checks the signature with `public_key` and
 /// writes `latest.json`. Fails if there is a `Shard-*` it does not know or if the
 /// AppImage is missing, the only one the app installs by itself.
 pub fn build(release: &Release, sk: &SecretKey, public_key: &PublicKey) -> Result<Manifest> {
@@ -87,12 +87,12 @@ pub fn build(release: &Release, sk: &SecretKey, public_key: &PublicKey) -> Resul
     for (name, path) in packages(release.dir)? {
         let rest = name
             .strip_prefix(&format!("Shard-{}", release.version))
-            .ok_or_else(|| format!("{name} no es de la versión {}", release.version))?;
+            .ok_or_else(|| format!("{name} is not of version {}", release.version))?;
         let key = KINDS
             .iter()
             .find(|(suffix, _)| rest == *suffix)
             .map(|(_, key)| *key)
-            .ok_or_else(|| format!("paquete desconocido: {name}"))?;
+            .ok_or_else(|| format!("unknown package: {name}"))?;
         let data = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let comment = format!("shard {} {key}", release.version);
         let signature = minisign::sign(
@@ -103,7 +103,7 @@ pub fn build(release: &Release, sk: &SecretKey, public_key: &PublicKey) -> Resul
             None,
         )
         .map_err(|e| {
-            format!("no se pudo firmar {name} (¿la clave privada es la de minisign.pub?): {e}")
+            format!("could not sign {name} (is the private key the one for minisign.pub?): {e}")
         })?
         .into_string();
         let sig_path = PathBuf::from(format!("{}.minisig", path.display()));
@@ -119,7 +119,7 @@ pub fn build(release: &Release, sk: &SecretKey, public_key: &PublicKey) -> Resul
         );
     }
     if !files.contains_key("linux-x86_64-appimage") {
-        return Err("falta el AppImage de Linux".into());
+        return Err("the Linux AppImage is missing".into());
     }
     let manifest = Manifest {
         schema: 1,

@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Genera casos reales del corpus del doctor: arma instancias rotas a propósito
-con el CLI de Shard, las lanza (en Xvfb si hay `DISPLAY`) y guarda el log, el
-crash report y la lista de mods, anonimizados, en `core/tests/doctor_corpus/`.
+"""Generates real cases for the doctor corpus: builds deliberately broken instances
+with the Shard CLI, launches them (in Xvfb if `DISPLAY` is set) and saves the log, the
+crash report and the mod list, anonymized, in `core/tests/doctor_corpus/`.
 
 Uso:
     SHARD=target/debug/shard DATA=~/.cache/shard-bench/data \
     DISPLAY=:77 python3 -I tools/doctor-corpus/generar.py [caso ...]
 
-Sin argumentos genera todos los casos de `casos.json` que aún no existan.
-Necesita red (Modrinth, Mojang, loaders). `esperado.json` sale del caso; el
-script no mira lo que diga el doctor.
+Without arguments it generates all the cases in `casos.json` that do not exist yet.
+It needs network access (Modrinth, Mojang, loaders). `esperado.json` comes from the case;
+the script does not look at what the doctor says.
 
-Cada mod se guarda en `<caso>/mods/` como jar esqueleto (solo lo que lee el
-doctor). `--esqueletos [caso ...]` los rehace para los casos que ya existen,
-sin lanzar el juego, con los jars de la caché de descargas.
+Each mod is saved in `<caso>/mods/` as a skeleton jar (only what the doctor reads).
+`--esqueletos [caso ...]` rebuilds them for the cases that already exist, without
+launching the game, using the jars in the download cache.
 """
 
 import hashlib
@@ -56,7 +56,7 @@ def api(path):
 
 
 def resolve(mod, mc, loader):
-    """`mod`: {"p": slug, "v": número exacto?, "mc": versión?, "loader": loader?}."""
+    """`mod`: {"p": slug, "v": exact number?, "mc": version?, "loader": loader?}."""
     p = mod["p"]
     q = {
         "game_versions": json.dumps([mod.get("mc", mc)]),
@@ -68,7 +68,7 @@ def resolve(mod, mc, loader):
     if "v" in mod:
         versions = [v for v in versions if v["version_number"] == mod["v"]]
     if not versions:
-        raise ValueError(f"sin versión de {p} para {mod} ({mc} {loader})")
+        raise ValueError(f"no version of {p} for {mod} ({mc} {loader})")
     v = versions[0]
     f = next((f for f in v["files"] if f["primary"]), v["files"][0])
     return f["url"], f["filename"]
@@ -85,7 +85,7 @@ def download(url, dest):
 
 
 def mod_id(jar):
-    """Id del mod según sus metadatos (Fabric, Quilt, Forge, NeoForge)."""
+    """Mod id according to its metadata (Fabric, Quilt, Forge, NeoForge)."""
     try:
         with zipfile.ZipFile(jar) as z:
             names = set(z.namelist())
@@ -104,7 +104,7 @@ def mod_id(jar):
 
 
 def strip_fabric_deps(jar):
-    """Quita `depends` de fabric.mod.json: simula un mod «forzado» a otra versión."""
+    """Removes `depends` from fabric.mod.json: simulates a mod "forced" to another version."""
     tmp = jar.with_suffix(".tmp")
     with zipfile.ZipFile(jar) as src, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as dst:
         for item in src.infolist():
@@ -140,15 +140,15 @@ def _slim_json(data, keep):
 
 
 def _put(dst, name, data):
-    """Entrada con fecha fija: el mismo jar da siempre el mismo esqueleto."""
+    """Entry with a fixed date: the same jar always gives the same skeleton."""
     info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
     info.compress_type = zipfile.ZIP_DEFLATED
     dst.writestr(info, data)
 
 
 def skeleton(data, depth=0):
-    """Jar mínimo con lo que lee el doctor: metadatos, jars anidados (también en
-    esqueleto) y una clase vacía por paquete. Un zip roto queda roto."""
+    """Minimal jar with what the doctor reads: metadata, nested jars (also as
+    skeletons) and an empty class per package. A broken zip stays broken."""
     import io
     try:
         src = zipfile.ZipFile(io.BytesIO(data))
@@ -200,7 +200,7 @@ def skeleton(data, depth=0):
 
 
 def save_skeletons(mods_dir, dest):
-    """Copia los jars de `mods_dir` como esqueletos en `dest/mods/`."""
+    """Copies the jars in `mods_dir` as skeletons into `dest/mods/`."""
     out = dest / "mods"
     shutil.rmtree(out, ignore_errors=True)
     for p in sorted(mods_dir.iterdir()) if mods_dir.is_dir() else []:
@@ -363,7 +363,7 @@ def collect(case, name, crashed, out):
 
 
 def rebuild_skeletons(cases, wanted):
-    """Rehace `mods/` de los casos existentes con la caché de descargas."""
+    """Rebuilds `mods/` of the existing cases from the download cache."""
     import tempfile
     jars = DATA.parent / "jars"
     cache = {urllib.parse.unquote(p.name): p for p in jars.iterdir()} if jars.is_dir() else {}
@@ -395,10 +395,10 @@ def rebuild_skeletons(cases, wanted):
                         data = p.read_bytes()
                         p.write_bytes(data[: len(data) // 3])
             if missing:
-                print(f"{case['name']}: sin jar en la caché: {missing}", flush=True)
+                print(f"{case['name']}: no jar in the cache: {missing}", flush=True)
                 continue
             save_skeletons(mods, dest)
-        print(f"{case['name']}: esqueletos listos", flush=True)
+        print(f"{case['name']}: skeletons ready", flush=True)
 
 
 def main():
@@ -418,9 +418,9 @@ def main():
             print(f"{case['name']}: ERROR {e}", flush=True)
             continue
         collect(case, name, crashed, out)
-        print(f"{case['name']}: {'cerró' if crashed else 'siguió abierto'} en {elapsed:.0f}s", flush=True)
+        print(f"{case['name']}: {'closed' if crashed else 'stayed open'} in {elapsed:.0f}s", flush=True)
         shutil.rmtree(instance_dir(name), ignore_errors=True)
-    print("Ahora: python3 -I tools/doctor-corpus/reservar.py")
+    print("Next: python3 -I tools/doctor-corpus/reservar.py")
 
 
 if __name__ == "__main__":

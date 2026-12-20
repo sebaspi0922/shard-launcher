@@ -6,15 +6,15 @@
 # Usage: smoke-cli.sh <ejecutable de shard> <clave en latest.json> [arguments
 #      that go before the CLI's, e.g. --cli with the AppImage]
 set -euo pipefail
-bin=${1:?ruta al ejecutable}
-key=${2:?clave del paquete, p. ej. linux-x86_64-tar}
+bin=${1:?path to the executable}
+key=${2:?package key, e.g. linux-x86_64-tar}
 shift 2
 case "$key" in
     *-appimage) kind=app_image ;;
     *-tar | *-zip) kind=archive ;;
     *-nsis) kind=windows_installer ;;
     *-dmg) kind=mac_app ;;
-    *) echo "clave desconocida: $key" >&2; exit 2 ;;
+    *) echo "unknown key: $key" >&2; exit 2 ;;
 esac
 pre=("$@")
 # An empty array with set -u fails in bash 3.2: hence the ${pre[@]+...}.
@@ -22,7 +22,7 @@ cli() { "$bin" ${pre[@]+"${pre[@]}"} "$@"; }
 
 version=$(cli --version | tr -d '\r')
 if [[ "$version" != "shard ${SHARD_VERSION:?}" ]]; then
-    echo "versión: «$version», se esperaba «shard $SHARD_VERSION»" >&2
+    echo "version: \"$version\", expected \"shard $SHARD_VERSION\"" >&2
     exit 1
 fi
 echo "$version: OK"
@@ -47,7 +47,7 @@ for _ in $(seq 30); do
     sleep 1
 done
 if [[ -z "$ready" ]]; then
-    echo "el servidor de prueba no arrancó en el puerto $port:" >&2
+    echo "the test server did not start on port $port:" >&2
     cat "$work/http.log" >&2
     exit 1
 fi
@@ -61,11 +61,11 @@ cli --json --data-dir "$data" update --current 0.0.0 > "$work/update.json"
 status=$?
 set -e
 cat "$work/update.json"
-[[ "$status" == 0 ]] || { echo "shard update salió con $status" >&2; exit 1; }
+[[ "$status" == 0 ]] || { echo "shard update exited with $status" >&2; exit 1; }
 jq -e --arg kind "$kind" --arg url "$url" \
     '.version == "99.0.0" and .package.kind == $kind and .artifact.url == $url' \
     "$work/update.json" > /dev/null || {
-    echo "se esperaba el paquete $kind con el enlace $url" >&2
+    echo "expected package $kind with link $url" >&2
     exit 1
 }
-echo "CLI detecta $kind y enlaza $key: OK"
+echo "CLI detects $kind and links $key: OK"

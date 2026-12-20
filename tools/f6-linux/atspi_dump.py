@@ -1,9 +1,9 @@
-"""Vuelca el árbol AT-SPI de las apps del bus de accesibilidad.
+"""Dumps the AT-SPI tree of the apps on the accessibility bus.
 
-    python3 atspi_dump.py SALIDA.json [filtro-de-nombre-de-app]
+    python3 atspi_dump.py OUTPUT.json [app-name-filter]
 
-Guarda cada nodo con rol, nombre, descripción, estados y profundidad, e
-imprime un resumen: cuántos botones hay y cuántos no tienen nombre.
+Saves each node with role, name, description, states and depth, and
+prints a summary: how many buttons there are and how many have no name.
 """
 import json
 import sys
@@ -19,7 +19,7 @@ for i in range(desktop.childCount):
     if a is None:
         continue
     apps.append(a.name)
-print("apps en el bus:", apps)
+print("apps on the bus:", apps)
 
 nodes = []
 
@@ -56,8 +56,8 @@ for n in nodes:
     roles[n.get("role")] = roles.get(n.get("role"), 0) + 1
 buttons = [n for n in nodes if n.get("role") in ("push button", "toggle button", "check box", "radio button", "page tab")]
 unnamed = [n for n in buttons if not (n.get("name") or "").strip()]
-print("nodos:", len(nodes))
+print("nodes:", len(nodes))
 print("roles:", json.dumps(roles, ensure_ascii=False))
-print("botones/controles:", len(buttons), "sin nombre:", len(unnamed))
+print("buttons/controls:", len(buttons), "unnamed:", len(unnamed))
 for n in buttons:
-    print(f"  {n['role']:<14} {n['name']!r} {'(oculto)' if 'showing' not in n['states'] else ''}")
+    print(f"  {n['role']:<14} {n['name']!r} {'(hidden)' if 'showing' not in n['states'] else ''}")

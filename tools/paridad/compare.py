@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Compara las capturas y cajas de Slint con las referencias de Flutter.
+"""Compares the Slint screenshots and boxes with the Flutter references.
 
   compare.py --ref tools/paridad/ref --slint target/paridad/slint \
              --out target/paridad/informe [--scenes a,b] [--ssim 0.97] [--px 2]
 
-Por escena:
-- SSIM global (RGB) de la captura Slint frente a la de Flutter (>= --ssim).
-- Cajas de elementos clave: x, y, ancho y alto con tolerancia ±--px. Dos
-  excepciones, porque su ancho sale del motor de texto y no del layout:
-  `txt-*` (textos) compara x, y y alto; `*-play` (botón «Jugar», anclado a la
-  derecha y tan ancho como su texto) compara borde derecho, y y alto; `*-btn`
-  (botón anclado a la izquierda y tan ancho como su texto) compara x, y y alto.
-- Imagen Flutter | Slint | diferencias (rojo = canal con ΔE > 10 en sRGB).
-Escribe informe.md, informe.html e informe.json y sale con 1 si algo falla.
-Necesita numpy, pillow y scikit-image.
+Per scene:
+- Global SSIM (RGB) of the Slint screenshot against the Flutter one (>= --ssim).
+- Boxes of key elements: x, y, width and height with tolerance ±--px. Two
+  exceptions, because their width comes from the text engine and not from the layout:
+  `txt-*` (texts) compares x, y and height; `*-play` ("Jugar" button, anchored to the
+  right and as wide as its text) compares right edge, y and height; `*-btn`
+  (button anchored to the left and as wide as its text) compares x, y and height.
+- Image Flutter | Slint | differences (red = channel with ΔE > 10 in sRGB).
+Writes informe.md, informe.html and informe.json and exits with 1 if anything fails.
+Needs numpy, pillow and scikit-image.
 """
 import argparse
 import html
@@ -43,17 +43,17 @@ SSIM_EXCEPTIONS = {
 
 
 def load_rgb(path):
-    """RGB tal como se ve: lo transparente (captura para la web) se compone
-    sobre negro. Sin esto se comparan los RGB de píxeles semitransparentes,
-    que Skia y Slint guardan distinto aunque se vean igual. En las capturas
-    opacas no cambia nada."""
+    """RGB as it looks: transparent parts (screenshot for the web) are composited
+    over black. Without this, the RGB of semi-transparent pixels is compared,
+    which Skia and Slint store differently even if they look the same. For
+    opaque screenshots nothing changes."""
     im = Image.open(path).convert("RGBA")
     base = Image.new("RGBA", im.size, (0, 0, 0, 255))
     return np.asarray(Image.alpha_composite(base, im).convert("RGB"), dtype=np.uint8)
 
 
 def compare_boxes(ref, got, tol):
-    """[(nombre, estado, ref, got, peor diferencia)]; estado ok|mal|falta."""
+    """[(name, state, ref, got, worst difference)]; state ok|mal|falta."""
     rows = []
     for name, r in ref.items():
         g = got.get(name)
@@ -93,7 +93,7 @@ def main():
     ap.add_argument("--slint", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--scenes", default="all")
-    ap.add_argument("--ssim", type=float, help="Umbral explícito para todas las escenas")
+    ap.add_argument("--ssim", type=float, help="Explicit threshold for all scenes")
     ap.add_argument("--px", type=float, default=2.0)
     a = ap.parse_args()
     exceptions = SSIM_EXCEPTIONS if a.ssim is None else {}
@@ -106,18 +106,18 @@ def main():
         wanted = set(a.scenes.split(","))
         scenes = [s for s in scenes if s in wanted]
     if not scenes:
-        print("ninguna escena", file=sys.stderr)
+        print("no scenes", file=sys.stderr)
         return 2
 
     results = []
     for s in scenes:
         ref_png, got_png = os.path.join(a.ref, s + ".png"), os.path.join(a.slint, s + ".png")
         if not os.path.exists(got_png):
-            results.append({"scene": s, "ok": False, "error": "falta la captura de Slint"})
+            results.append({"scene": s, "ok": False, "error": "Slint screenshot missing"})
             continue
         ra, ga = load_rgb(ref_png), load_rgb(got_png)
         if ra.shape != ga.shape:
-            results.append({"scene": s, "ok": False, "error": f"tamaños distintos {ra.shape} vs {ga.shape}"})
+            results.append({"scene": s, "ok": False, "error": f"different sizes {ra.shape} vs {ga.shape}"})
             continue
         ssim = float(structural_similarity(ra, ga, channel_axis=2, data_range=255))
         dimg, frac = diff_image(ra, ga)
@@ -145,8 +145,8 @@ def main():
         if "error" in r:
             print(f"{r['scene']}: ERROR {r['error']}")
         else:
-            print(f"{r['scene']}: SSIM {r['ssim']:.4f} (mín. {r['ssim_threshold']:.2f})  cajas {r['boxes_ok']}/{r['boxes_total']}  "
-                  f"ΔE>10 {r['diff_px']}%  {'OK' if r['ok'] else 'FALLA'}")
+            print(f"{r['scene']}: SSIM {r['ssim']:.4f} (min. {r['ssim_threshold']:.2f})  boxes {r['boxes_ok']}/{r['boxes_total']}  "
+                  f"ΔE>10 {r['diff_px']}%  {'OK' if r['ok'] else 'FAIL'}")
     return 0 if all(r["ok"] for r in results) else 1
 
 
@@ -155,20 +155,20 @@ def fmt_box(b):
 
 
 def write_md(a, results):
-    lines = [f"# Paridad Flutter → Slint", "",
-             f"Umbral general: SSIM ≥ {a.ssim}, cajas ±{a.px} px (textos y botones `-btn`: x, y, alto; botones Jugar: borde derecho, y, alto).", "",
-             "| escena | SSIM | cajas | píxeles ΔE>10 | estado |", "|---|---|---|---|---|"]
+    lines = [f"# Flutter → Slint parity", "",
+             f"General threshold: SSIM ≥ {a.ssim}, boxes ±{a.px} px (texts and `-btn` buttons: x, y, height; Jugar buttons: right edge, y, height).", "",
+             "| scene | SSIM | boxes | pixels ΔE>10 | state |", "|---|---|---|---|---|"]
     for r in results:
         if "error" in r:
             lines.append(f"| {r['scene']} | — | — | — | ERROR: {r['error']} |")
         else:
-            lines.append(f"| {r['scene']} | {r['ssim']:.4f} (mín. {r['ssim_threshold']:.2f}) | {r['boxes_ok']}/{r['boxes_total']} | "
-                         f"{r['diff_px']} % | {'ok' if r['ok'] else '**falla**'} |")
+            lines.append(f"| {r['scene']} | {r['ssim']:.4f} (min. {r['ssim_threshold']:.2f}) | {r['boxes_ok']}/{r['boxes_total']} | "
+                         f"{r['diff_px']} % | {'ok' if r['ok'] else '**fails**'} |")
     for r in results:
         bad = [b for b in r.get("boxes", []) if b["state"] != "ok"]
         if bad:
-            lines += ["", f"## {r['scene']}: cajas fuera de tolerancia", "",
-                      "| caja | estado | Flutter | Slint | Δ máx |", "|---|---|---|---|---|"]
+            lines += ["", f"## {r['scene']}: boxes out of tolerance", "",
+                      "| box | state | Flutter | Slint | max Δ |", "|---|---|---|---|---|"]
             for b in bad:
                 w = "—" if b["worst"] is None else f"{b['worst']:.1f}"
                 lines.append(f"| {b['name']} | {b['state']} | {fmt_box(b['ref'])} | {fmt_box(b['slint'])} | {w} |")
@@ -177,29 +177,29 @@ def write_md(a, results):
 
 def write_html(a, results):
     e = html.escape
-    parts = ["<!doctype html><meta charset=utf-8><title>Paridad Slint</title>",
+    parts = ["<!doctype html><meta charset=utf-8><title>Slint parity</title>",
              "<style>body{font:14px system-ui;margin:24px;background:#fafafa;color:#222}"
              "table{border-collapse:collapse;margin:8px 0}td,th{border:1px solid #ccc;padding:4px 8px;text-align:left}"
              ".ok{color:#0a7a3a}.mal{color:#b00020;font-weight:600}img{max-width:100%;border:1px solid #ccc}"
              "h2{margin-top:32px}</style>",
-             f"<h1>Paridad Flutter → Slint</h1><p>Umbral general: SSIM ≥ {a.ssim}, cajas ±{a.px} px. "
-             "Imagen: Flutter | Slint | diferencias (rojo = ΔE &gt; 10).</p><table>"
-             "<tr><th>escena<th>SSIM<th>cajas<th>ΔE&gt;10<th>estado"]
+             f"<h1>Flutter → Slint parity</h1><p>General threshold: SSIM ≥ {a.ssim}, boxes ±{a.px} px. "
+             "Image: Flutter | Slint | differences (red = ΔE &gt; 10).</p><table>"
+             "<tr><th>scene<th>SSIM<th>boxes<th>ΔE&gt;10<th>state"]
     for r in results:
         if "error" in r:
             parts.append(f"<tr><td>{e(r['scene'])}<td colspan=4 class=mal>{e(r['error'])}")
         else:
             cls = "ok" if r["ok"] else "mal"
-            parts.append(f"<tr><td><a href='#{e(r['scene'])}'>{e(r['scene'])}</a><td>{r['ssim']:.4f} (mín. {r['ssim_threshold']:.2f})"
+            parts.append(f"<tr><td><a href='#{e(r['scene'])}'>{e(r['scene'])}</a><td>{r['ssim']:.4f} (min. {r['ssim_threshold']:.2f})"
                          f"<td>{r['boxes_ok']}/{r['boxes_total']}<td>{r['diff_px']} %"
-                         f"<td class={cls}>{'ok' if r['ok'] else 'falla'}")
+                         f"<td class={cls}>{'ok' if r['ok'] else 'fails'}")
     parts.append("</table>")
     for r in results:
         if "error" in r:
             continue
         parts.append(f"<h2 id='{e(r['scene'])}'>{e(r['scene'])}</h2>"
                      f"<img src='{e(r['scene'])}-lado-a-lado.png' alt=''>"
-                     "<table><tr><th>caja<th>estado<th>Flutter<th>Slint<th>Δ máx")
+                     "<table><tr><th>box<th>state<th>Flutter<th>Slint<th>max Δ")
         for b in r["boxes"]:
             cls = "ok" if b["state"] == "ok" else "mal"
             w = "—" if b["worst"] is None else f"{b['worst']:.1f}"

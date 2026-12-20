@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-image=$(realpath "${1:?ruta al AppImage}")
+image=$(realpath "${1:?path to the AppImage}")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export APPIMAGE_EXTRACT_AND_RUN=1 SHARD_TRAY=0 SLINT_BACKEND=winit-software

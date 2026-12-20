@@ -1,7 +1,7 @@
-"""Recorre las pestañas del raíl por AT-SPI (como Orca: acción por defecto)
-y resume cada pantalla: controles, cuántos sin nombre y nodos con glifos.
+"""Walks the rail tabs through AT-SPI (like Orca: default action)
+and summarizes each screen: controls, how many have no name and nodes with glyphs.
 
-    python3 atspi_tabs.py SALIDA.json
+    python3 atspi_tabs.py OUTPUT.json
 """
 import json
 import sys
@@ -19,7 +19,7 @@ def app():
         a = d.getChildAtIndex(i)
         if a is not None and "shard" in (a.name or "").lower():
             return a
-    raise SystemExit("Shard no está en el bus de accesibilidad")
+    raise SystemExit("Shard is not on the accessibility bus")
 
 
 def walk(acc, out, depth=0):
@@ -77,5 +77,5 @@ for tab in tabs:
         "glifos": len(glyphs),
         "ejemplos": sorted({f'{n["role"]}: {n["name"]}' for n in controls})[:40],
     }
-    print(f"{name}: {len(controls)} controles, {len(unnamed)} sin nombre {[n['role'] for n in unnamed]}, {len(glyphs)} glifos")
+    print(f"{name}: {len(controls)} controls, {len(unnamed)} unnamed {[n['role'] for n in unnamed]}, {len(glyphs)} glyphs")
 json.dump(report, open(sys.argv[1], "w"), ensure_ascii=False, indent=1)

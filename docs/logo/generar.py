@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Genera las 8 propuestas de logo de Shard (SVG 256×256) y una hoja comparativa.
+"""Generates the 8 Shard logo proposals (256×256 SVG) and a comparison sheet.
 
-Uso: python3 docs/logo/generar.py   (necesita rsvg-convert y magick)
+Usage: python3 docs/logo/generar.py   (needs rsvg-convert and magick)
 """
 
 import math
@@ -33,7 +33,7 @@ def poly(points, fill, extra=""):
 
 
 def shard(x, y, w, h, light, dark, rot=0, tip=0.85):
-    """Prisma de cristal visto de frente: mitad clara y mitad oscura, punta arriba."""
+    """Glass prism seen from the front: light half and dark half, point up."""
     top = y - h
     shoulder = y - h + w * tip
     left = [(x - w / 2, y), (x - w / 2, shoulder), (x, top), (x, y)]

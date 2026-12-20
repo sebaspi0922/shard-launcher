@@ -4,8 +4,8 @@
 # do not replace themselves).
 # Usage: smoke-update-notice.sh <ejecutable de shard-ui> <clave en latest.json>
 set -euo pipefail
-bin=${1:?ruta al ejecutable}
-key=${2:?clave del paquete, p. ej. windows-x86_64-zip}
+bin=${1:?path to the executable}
+key=${2:?package key, e.g. windows-x86_64-zip}
 url="https://example.invalid/$key"
 work=$(mktemp -d)
 port=8765
@@ -37,5 +37,5 @@ for _ in $(seq 60); do
 done
 cat "$work/shard.log"
 cat "$work/http.log"
-[[ "$ok" == 1 ]] || { echo "no salió el aviso de versión nueva" >&2; exit 1; }
-echo "Aviso de versión nueva con enlace a $key: OK"
+[[ "$ok" == 1 ]] || { echo "the new version notice did not appear" >&2; exit 1; }
+echo "New version notice with link to $key: OK"

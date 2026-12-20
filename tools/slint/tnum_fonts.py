@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Genera ui/fonts/InterTnum-{Medium,Bold}.ttf: Inter con las cifras
-tabulares (rasgo OpenType `tnum`) como cifras por defecto. Slint no activa
-rasgos OpenType y Flutter usa `FontFeature.tabularFigures()` en el botón
-«Jugar» y en la píldora de actividad (`Descargando 1834/3920`).
+"""Generates ui/fonts/InterTnum-{Medium,Bold}.ttf: Inter with tabular figures
+(OpenType feature `tnum`) as the default figures. Slint does not enable OpenType
+features and Flutter uses `FontFeature.tabularFigures()` in the "Jugar" button
+and in the activity pill (`Descargando 1834/3920`).
 
   tools/slint/tnum_fonts.py
 
-Solo latín básico y Latin-1 (lo que llevan esos textos). Necesita fonttools.
+Only basic Latin and Latin-1 (what those texts use). Needs fonttools.
 """
 import os
 from fontTools.ttLib import TTFont
@@ -36,4 +36,4 @@ for weight in ["Medium", "Bold"]:
             rec.string = f"InterTnum-{weight}" if rec.nameID == 6 else f"Inter Tnum {weight}"
     out = os.path.join(root, f"ui/fonts/InterTnum-{weight}.ttf")
     f.save(out)
-    print(out, len(tnum), "sustituciones")
+    print(out, len(tnum), "substitutions")

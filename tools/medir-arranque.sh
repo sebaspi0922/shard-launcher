@@ -3,7 +3,7 @@
 # `primer_frame` stamp of SHARD_TIMING (the same point as SHARD_FIRST_FRAME),
 # in its own headless weston (never anyone's session).
 #
-#   tools/medir-arranque.sh A=/ruta/shard-ui-main B=/ruta/shard-ui-rama SALIDA [corridas]
+#   tools/medir-arranque.sh A=/path/shard-ui-main B=/path/shard-ui-branch OUT [runs]
 #
 # Variables: INSTANCIAS (17 by default, what the data folder will have),
 # ESTILO (grafito or paisaje; grafito by default), CPUS (4-7), CARGA_MAX
@@ -13,8 +13,8 @@
 #
 # Each run launches A and B in alternating order (A,B / B,A / ...) on a new
 # copy of the same data folder, records the load and kills the app as soon as
-# `primer_frame` appears. Writes SALIDA/runs.csv (one row per run and phase)
-# and SALIDA/resumen.txt (median, MAD, p95, minimum and maximum per binary).
+# `primer_frame` appears. Writes OUT/runs.csv (one row per run and phase)
+# and OUT/resumen.txt (median, MAD, p95, minimum and maximum per binary).
 # A run that does not reach `primer_frame` within LIMITE is not included in the
 # statistics (nor its other phases): it stays in runs.csv as phase FALLO and the
 # summary says how many valid runs each binary has.
@@ -22,12 +22,12 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 [ $# -ge 3 ] || { sed -n 2,20p "$0" >&2; exit 2; }
 for arg in "$1" "$2"; do
-  case $arg in [AB]=*) ;; *) echo "esperaba A=ruta o B=ruta, no «$arg»" >&2; exit 2 ;; esac
+  case $arg in [AB]=*) ;; *) echo "expected A=path or B=path, not \"$arg\"" >&2; exit 2 ;; esac
 done
 declare -A bin
 bin[${1%%=*}]=${1#*=}; bin[${2%%=*}]=${2#*=}
 out=$3; runs=${4:-15}
-for k in A B; do [ -x "${bin[$k]}" ] || { echo "falta ${bin[$k]}" >&2; exit 2; }; done
+for k in A B; do [ -x "${bin[$k]}" ] || { echo "missing ${bin[$k]}" >&2; exit 2; }; done
 mkdir -p "$out"
 cpus=${CPUS:-4-7}
 carga_max=${CARGA_MAX:-8}
@@ -42,7 +42,7 @@ WESTON_RENDERER=${WESTON_RENDERER:-pixman} "$here/medir-renderers/weston-headles
 wpid=$!
 trap 'kill $wpid 2>/dev/null || true; rm -rf "$tmp"' EXIT
 for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/$sock" ] && break; sleep 0.1; done
-[ -S "$XDG_RUNTIME_DIR/$sock" ] || { echo "weston no arrancó (ver $out/weston.log)" >&2; exit 1; }
+[ -S "$XDG_RUNTIME_DIR/$sock" ] || { echo "weston did not start (see $out/weston.log)" >&2; exit 1; }
 
 # Starting data folder: `--seed` and up to `n_inst` cloned instances.
 semilla=${SEMILLA:-$tmp/semilla}
@@ -67,14 +67,14 @@ ui = {'first_run_done': True, 'style': {'grafito': 'graphite', 'paisaje': 'lands
 (p/'ui.json').write_text(json.dumps(ui))
 PY
 fi
-echo "datos: $(ls "$semilla/instances" | wc -l) instancias, estilo $estilo, cpus $cpus, binarios A=${bin[A]} B=${bin[B]}" | tee "$out/config.txt"
+echo "data: $(ls "$semilla/instances" | wc -l) instances, style $estilo, cpus $cpus, binaries A=${bin[A]} B=${bin[B]}" | tee "$out/config.txt"
 
 echo "corrida,binario,load1,fase,ms_desde_exec" > "$out/runs.csv"
 esperar_calma() {
   while :; do
     l=$(cut -d' ' -f1 /proc/loadavg)
     [ "${l%.*}" -lt "$carga_max" ] && break
-    echo "carga $l: espero" >&2; sleep 15
+    echo "load $l: waiting" >&2; sleep 15
   done
 }
 una() { # corrida binario
@@ -101,14 +101,14 @@ for line in open(log, errors='replace'):
         print(f'{run},{k},{load},{m[1]},{(int(m[2]) - t0) / 1000:.3f}')
 if 'primer_frame' not in seen:
     print(f'{run},{k},{load},FALLO,')
-    print(f'corrida {run} de {k}: sin primer_frame, se descarta', file=sys.stderr)
+    print(f'run {run} of {k}: no primer_frame, discarded', file=sys.stderr)
 PY
   sleep 0.3
 }
 una 0 A; una 0 B   # calentamiento (se descarta)
 for r in $(seq 1 "$runs"); do
   if [ $((r % 2)) = 1 ]; then una "$r" A; una "$r" B; else una "$r" B; una "$r" A; fi
-  echo "corrida $r/$runs (carga $(cut -d' ' -f1 /proc/loadavg))" >&2
+  echo "run $r/$runs (load $(cut -d' ' -f1 /proc/loadavg))" >&2
 done
 
 python3 - "$out/runs.csv" > "$out/resumen.txt" <<'PY'
@@ -127,7 +127,7 @@ def stats(v):
     mad = statistics.median(abs(x - med) for x in v)
     p95 = v[min(len(v) - 1, round(0.95 * (len(v) - 1)))]
     return med, mad, p95, v[0], v[-1]
-print(f"{'fase':<16}{'bin':<4}{'n':>3}{'mediana':>10}{'MAD':>8}{'p95':>9}{'min':>9}{'max':>9}  (ms desde exec)")
+print(f"{'phase':<16}{'bin':<4}{'n':>3}{'median':>10}{'MAD':>8}{'p95':>9}{'min':>9}{'max':>9}  (ms since exec)")
 res = {}
 for f in fases:
     for k in 'AB':
@@ -139,10 +139,10 @@ for f in fases:
     if (f, 'A') in res and (f, 'B') in res:
         print(f"{'':<16}A/B = {res[f, 'A'][0] / res[f, 'B'][0]:.3f}")
 cargas = sorted({float(r['load1']) for r in todas})
-print(f"\nload1 por corrida: min {cargas[0]}, max {cargas[-1]}")
+print(f"\nload1 per run: min {cargas[0]}, max {cargas[-1]}")
 total = len({r['corrida'] for r in todas})
 for k in 'AB':
     n = len([1 for m in malas if m[1] == k])
-    print(f"corridas válidas {k}: {total - n} de {total}" + (f"  (¡{n} sin primer_frame, descartadas!)" if n else ""))
+    print(f"valid runs {k}: {total - n} of {total}" + (f"  ({n} without primer_frame, discarded!)" if n else ""))
 PY
 cat "$out/resumen.txt"

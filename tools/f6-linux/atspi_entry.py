@@ -1,7 +1,7 @@
-"""Enfoca el buscador de Instancias o lee lo escrito en él (AT-SPI).
+"""Focuses the search box of Instancias or reads what is typed in it (AT-SPI).
 
-    python3 atspi_entry.py focus     va a Instancias y enfoca el campo
-    python3 atspi_entry.py read      imprime el texto del campo
+    python3 atspi_entry.py focus     goes to Instancias and focuses the field
+    python3 atspi_entry.py read      prints the text of the field
 """
 import sys
 import time
@@ -15,7 +15,7 @@ def app():
         a = d.getChildAtIndex(i)
         if a is not None and "shard" in (a.name or "").lower():
             return a
-    raise SystemExit("Shard no está en el bus")
+    raise SystemExit("Shard is not on the bus")
 
 
 def find(acc, pred):
@@ -39,11 +39,11 @@ if sys.argv[1] == "focus":
     tab.queryAction().doAction(0)
     time.sleep(1.5)
     e = entry()
-    print("campo:", e.name, "| foco:", e.queryComponent().grabFocus())
+    print("field:", e.name, "| focus:", e.queryComponent().grabFocus())
 else:
     e = entry()
     try:
         t = e.queryText()
         print(repr(t.getText(0, t.characterCount)))
     except NotImplementedError:
-        print("sin interfaz Text; nombre/valor:", repr(e.name), repr(e.description))
+        print("no Text interface; name/value:", repr(e.name), repr(e.description))

@@ -37,7 +37,7 @@ b = find(app, "Maximizar")
 print("Maximizar:", b is not None)
 b.queryAction().doAction(0)
 time.sleep(2)
-print("ahora:", "Restaurar" if find(app, "Restaurar") else "sigue Maximizar")
+print("now:", "Restaurar" if find(app, "Restaurar") else "still Maximizar")
 PY
 weston-screenshooter; ls
 kill \$app

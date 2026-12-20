@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Licencias de las dependencias de Shard (lcore y shard-ui, sin las de
-desarrollo) frente a GPLv3.
+"""Licenses of Shard's dependencies (lcore and shard-ui, without the development
+ones) against GPLv3.
 
-  tools/licencias.py            resumen y exit 1 si alguna no está en la lista
-  tools/licencias.py --todas    además, cada crate con su licencia
+  tools/licencias.py            summary, and exit 1 if any is not in the list
+  tools/licencias.py --todas    also, each crate with its license
 
-Una expresión SPDX vale si alguna de sus alternativas (OR) solo usa licencias
-compatibles con GPLv3. Sin dependencias: lee `cargo metadata`.
+An SPDX expression is accepted if any of its alternatives (OR) uses only licenses
+compatible with GPLv3. No dependencies: it reads `cargo metadata`.
 """
 import collections, json, re, subprocess, sys
 
@@ -20,8 +20,8 @@ OK = {
 
 
 def compatible(expr: str) -> bool:
-    """Evalúa la expresión SPDX: AND pesa más que OR; los paréntesis se
-    respetan. Una expresión mal formada no vale."""
+    """Evaluates the SPDX expression: AND binds tighter than OR; parentheses are
+    respected. A malformed expression is rejected."""
     tokens = re.findall(r"\(|\)|[^\s()]+", expr.replace("/", " OR "))
     pos = 0
 
@@ -123,7 +123,7 @@ def main() -> int:
     for lic, n in count.most_common():
         print(f"{n:4} {lic}")
     for name, ver, lic in bad:
-        print(f"REVISAR {name} {ver}: {lic}")
+        print(f"REVIEW {name} {ver}: {lic}")
     return 1 if bad else 0
 
 

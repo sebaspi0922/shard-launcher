@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""El guion del banco solo puede invocar callbacks que la UI todavía declara.
+"""The bench script may only invoke callbacks that the UI still declares.
 
-`preparar.sh` copia `bench_driver.rs` dentro de `shard-ui` (`ui/src/bench1b.rs`);
-si la UI renombra un callback, el banco deja de compilar y nadie se entera
-hasta que alguien lo prepara a mano. Aquí se comprueba sin compilar nada.
+`preparar.sh` copies `bench_driver.rs` into `shard-ui` (`ui/src/bench1b.rs`);
+if the UI renames a callback, the bench stops compiling and nobody notices
+until someone prepares it by hand. This checks it without compiling anything.
 """
 import re
 import unittest
@@ -24,7 +24,7 @@ def sin_comentarios(texto: str) -> str:
 
 
 def cuerpo(texto: str, abre: int) -> str:
-    """Texto entre la llave en `abre` y su pareja."""
+    """Text between the brace at `abre` and its match."""
     nivel = 0
     for i in range(abre, len(texto)):
         if texto[i] == "{":
@@ -37,7 +37,7 @@ def cuerpo(texto: str, abre: int) -> str:
 
 
 def callbacks_por_global() -> dict:
-    """Nombre del global -> callbacks declarados, con la forma que ve Rust (guiones bajos)."""
+    """Global name -> declared callbacks, in the form Rust sees (underscores)."""
     salida: dict = {}
     for ruta in sorted(SLINT.rglob("*.slint")):
         texto = sin_comentarios(ruta.read_text(encoding="utf-8"))
@@ -50,7 +50,7 @@ def callbacks_por_global() -> dict:
 class BancoCompilable(unittest.TestCase):
     def test_los_callbacks_que_invoca_el_banco_existen(self):
         invocaciones = INVOCACION.findall(sin_comentarios(DRIVER.read_text(encoding="utf-8")))
-        self.assertTrue(invocaciones, "no se encontró ninguna invocación; ¿cambió el formato del guion?")
+        self.assertTrue(invocaciones, "no invocation found; did the script format change?")
         declarados = callbacks_por_global()
         faltan = [
             f"{g}.{n}"
@@ -58,7 +58,7 @@ class BancoCompilable(unittest.TestCase):
             if n not in declarados.get(g, set())
         ]
         self.assertEqual(
-            faltan, [], f"bench_driver.rs invoca callbacks que ui/slint ya no declara: {faltan}"
+            faltan, [], f"bench_driver.rs invokes callbacks that ui/slint no longer declares: {faltan}"
         )
 
 

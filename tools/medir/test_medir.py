@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pruebas de las herramientas de medición: `python3 -m unittest discover -s tools/medir`."""
+"""Tests of the measurement tools: `python3 -m unittest discover -s tools/medir`."""
 import contextlib
 import gzip
 import hashlib
@@ -21,13 +21,13 @@ AQUI = Path(__file__).resolve().parent
 
 
 def fixtures_main(*args: str) -> None:
-    """`fixtures.py <args>` sin que ensucie la salida de las pruebas."""
+    """`fixtures.py <args>` without cluttering the test output."""
     with mock.patch.object(sys, "argv", ["fixtures.py", *args]), contextlib.redirect_stdout(io.StringIO()):
         fixtures.main()
 
 
 def huellas(carpeta: Path) -> dict:
-    """Ruta relativa -> sha256 de cada archivo."""
+    """Relative path -> sha256 of each file."""
     return {p.relative_to(carpeta).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(carpeta.rglob("*")) if p.is_file()}
 
 
@@ -156,18 +156,18 @@ class Pesada(unittest.TestCase):
             self.assertFalse(ajustes["discord_rpc"])
 
 
-@unittest.skipUnless(hasattr(os, "posix_fadvise") and sys.platform.startswith("linux"), "solo Linux")
+@unittest.skipUnless(hasattr(os, "posix_fadvise") and sys.platform.startswith("linux"), "Linux only")
 class Herramientas(unittest.TestCase):
     def test_frio_suelta_el_archivo_de_la_cache(self):
         if os.environ.get("CI"):
-            self.skipTest("en CI el disco es virtual y la caché de páginas no es fiable")
+            self.skipTest("in CI the disk is virtual and the page cache is not reliable")
         # Only on file systems that release the page at once: on
         # tmpfs there is nothing to release and overlayfs or btrfs do it in their own way.
         base = Path.home() / ".cache"
         base.mkdir(exist_ok=True)
         tipo = subprocess.run(["stat", "-f", "-c", "%T", str(base)], capture_output=True, text=True).stdout.strip()
         if tipo not in ("ext2/ext3", "ext4", "xfs"):
-            self.skipTest(f"{base} está en {tipo or 'un sistema desconocido'}")
+            self.skipTest(f"{base} is on {tipo or 'an unknown file system'}")
         with tempfile.TemporaryDirectory(dir=base) as d:
             f = Path(d) / "datos.bin"
             f.write_bytes(os.urandom(4 << 20))
@@ -177,7 +177,7 @@ class Herramientas(unittest.TestCase):
             despues = subprocess.run([sys.executable, str(AQUI / "frio.py"), "--residente", str(f)], capture_output=True, text=True).stdout
             pct = lambda s: float(s.split("(")[1].split(" %")[0])  # noqa: E731
             if pct(antes) <= 90.0:
-                self.skipTest(f"la caché de páginas soltó el archivo por su cuenta (máquina con poca memoria): {antes.strip()}")
+                self.skipTest(f"the page cache dropped the file on its own (machine with little memory): {antes.strip()}")
             self.assertLess(pct(despues), 10.0, despues)
 
     def test_muestreo_lanza_y_termina_con_el_proceso(self):

@@ -1,14 +1,14 @@
-"""Puntero virtual persistente (zwlr_virtual_pointer_v1) para sway headless.
+"""Persistent virtual pointer (zwlr_virtual_pointer_v1) for headless sway.
 
-    python3 vpointer.py FIFO ANCHO ALTO
+    python3 vpointer.py FIFO WIDTH HEIGHT
 
-Lee órdenes de FIFO, una por línea:
-    abs X Y      mueve a la posición absoluta (píxeles de la salida, lógicos)
-    press        botón izquierdo abajo
-    release      botón izquierdo arriba
+Reads commands from FIFO, one per line:
+    abs X Y      moves to the absolute position (output pixels, logical)
+    press        left button down
+    release      left button up
     quit
-Con el dispositivo vivo, el asiento tiene puntero y los clientes reciben
-wl_pointer (sin dispositivos, `seat cursor press` no llega a nadie).
+While the device is alive, the seat has a pointer and clients receive
+wl_pointer (without devices, `seat cursor press` reaches nobody).
 """
 import os
 import sys
@@ -44,7 +44,7 @@ def now():
     return int(time.monotonic() * 1000) & 0xFFFFFFFF
 
 
-print("listo", flush=True)
+print("ready", flush=True)
 while True:
     with open(fifo) as f:
         for line in f:

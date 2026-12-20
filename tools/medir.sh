@@ -43,17 +43,17 @@ while [ $# -gt 0 ]; do
     --out) out=$2; shift 2 ;;
     --no-usage) usage=0; shift ;;
     --wayland) backend=wayland; usage=0; shift ;;
-    *) echo "argumento desconocido: $1" >&2; exit 2 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-[ -x "$slint" ] || { echo "falta $slint (cargo build -p shard-ui --profile release-ui)" >&2; exit 2; }
+[ -x "$slint" ] || { echo "missing $slint (cargo build -p shard-ui --profile release-ui)" >&2; exit 2; }
 mkdir -p "$out"
 tray="$root/tools/slint/tray.sh"
 hz=$(getconf CLK_TCK)
 csv="$out/runs.csv"
 echo "app,modo,run,ventana_ms,arranque_ms,rss10_kb,pss10_kb,cpu_reposo_pct,rss_uso_kb,pss_uso_kb,bandeja" > "$csv"
 if [ "$usage" = 1 ] && { [ -z "${DISPLAY:-}" ] || ! command -v xdotool >/dev/null; }; then
-  echo "sin DISPLAY/xdotool: se salta la fase de uso" >&2; usage=0
+  echo "no DISPLAY/xdotool: skipping the usage phase" >&2; usage=0
 fi
 
 now_ms() { date +%s%3N; }
@@ -62,14 +62,14 @@ ticks() { awk '{print $14+$15}' "/proc/$1/stat"; }
 window() { xdotool search --onlyvisible --name '^Shard$' 2>/dev/null | head -1; }
 
 {
-  echo "# Equipo"
-  echo "- fecha: $(date -Iseconds)"
+  echo "# Machine"
+  echo "- date: $(date -Iseconds)"
   echo "- kernel: $(uname -sr)"
-  echo "- CPU: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | xargs) ($(nproc) hilos)"
+  echo "- CPU: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | xargs) ($(nproc) threads)"
   echo "- RAM: $(free -h | awk '/^Mem/{print $2}')"
   echo "- GPU: $(lspci 2>/dev/null | grep -iE 'vga|3d' | cut -d: -f3- | xargs || echo '?')"
-  echo "- backend de las apps: $backend; Slint: ${SLINT_BACKEND:-software (por defecto)}"
-  echo "- sesión: XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-?} XDG_CURRENT_DESKTOP=${XDG_CURRENT_DESKTOP:-?} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-} DISPLAY=${DISPLAY:-}"
+  echo "- apps backend: $backend; Slint: ${SLINT_BACKEND:-software (default)}"
+  echo "- session: XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-?} XDG_CURRENT_DESKTOP=${XDG_CURRENT_DESKTOP:-?} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-} DISPLAY=${DISPLAY:-}"
   echo "- Slint: $slint ($(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo '?'))"
 } > "$out/equipo.md"
 
@@ -99,7 +99,7 @@ use_for_30s() { # pid
     xdotool type --delay 40 sur; sleep 0.3
     xdotool key ctrl+a BackSpace; sleep 0.2
     xdotool mousemove --window "$w" 1253 22 click 1; sleep 1
-    if [ -n "$(window)" ]; then echo "AVISO: la ventana sigue visible tras cerrar ($pid)" >&2; fi
+    if [ -n "$(window)" ]; then echo "WARNING: the window is still visible after closing ($pid)" >&2; fi
     "$tray" "$pid" menu "Abrir Shard" || true; sleep 1.5
   done
 }
@@ -163,26 +163,26 @@ def med(app, mode, key):
     v = [float(r[key]) for r in rows if r['app'] == app and r['modo'] == mode and r[key] not in ('', None)]
     return statistics.median(v) if v else None
 mb = lambda kb: f"{kb/1024:.1f} MB"
-print("# Resumen (medianas)\n")
+print("# Summary (medians)\n")
 for mode in sorted({r['modo'] for r in rows}):
-    print(f"## Modo {mode}\n")
+    print(f"## Mode {mode}\n")
     head = " | ".join(apps)
-    print(f"| métrica | {head} |")
+    print(f"| metric | {head} |")
     print("|---" * (len(apps) + 1) + "|")
-    for key, name, fmt in [('ventana_ms', 'arranque hasta ventana visible (X11)', lambda v: f"{v:.0f} ms"),
-                           ('arranque_ms', 'arranque según la app (marcador)', lambda v: f"{v:.0f} ms"),
+    for key, name, fmt in [('ventana_ms', 'startup until the window is visible (X11)', lambda v: f"{v:.0f} ms"),
+                           ('arranque_ms', 'startup according to the app (marker)', lambda v: f"{v:.0f} ms"),
                            ('rss10_kb', 'RSS a 10 s', mb), ('pss10_kb', 'PSS a 10 s', mb),
-                           ('cpu_reposo_pct', 'CPU reposo (10→20 s)', lambda v: f"{v:.1f} %"),
-                           ('rss_uso_kb', 'RSS tras 30 s de uso', mb), ('pss_uso_kb', 'PSS tras 30 s de uso', mb)]:
+                           ('cpu_reposo_pct', 'idle CPU (10→20 s)', lambda v: f"{v:.1f} %"),
+                           ('rss_uso_kb', 'RSS after 30 s of use', mb), ('pss_uso_kb', 'PSS after 30 s of use', mb)]:
         vals = [med(a, mode, key) for a in apps]
         cells = ['—' if v is None else fmt(v) for v in vals]
         print(f"| {name} | " + " | ".join(cells) + " |")
     trays = {a: '/'.join(sorted({r['bandeja'] for r in rows if r['app'] == a and r['modo'] == mode})) for a in apps}
-    print("| bandeja (menú + Salir) | " + " | ".join(trays[a] for a in apps) + " |\n")
+    print("| tray (menu + Salir) | " + " | ".join(trays[a] for a in apps) + " |\n")
 s = {r['app']: r for r in csv.DictReader(open(sys.argv[2]))}
-print("## Tamaño\n\n| | " + " | ".join(apps) + " |\n" + "|---" * (len(apps) + 1) + "|")
-for k, n in [('tal_cual_b', 'tal cual'), ('tar_zst_b', 'tar.zst -19')]:
+print("## Size\n\n| | " + " | ".join(apps) + " |\n" + "|---" * (len(apps) + 1) + "|")
+for k, n in [('tal_cual_b', 'as is'), ('tar_zst_b', 'tar.zst -19')]:
     print(f"| {n} | " + " | ".join(f"{int(s[a][k]) / 1e6:.1f} MB" for a in apps) + " |")
 PY
 cat "$out/resumen.md"
-echo "resultados en $out"
+echo "results in $out"
