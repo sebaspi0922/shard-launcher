@@ -643,7 +643,7 @@ comprueba que el motor esté instalado: eso lo hace `launch`, que da
 ### `content import|list|enable|disable|remove` en Bedrock
 
 Con una instancia Bedrock (`game.loader: "bedrock"`), `content` usa la instalación de
-Bedrock ([bedrock.md](bedrock.md#contenido)); con Java y Horizon no cambia nada, salvo
+Bedrock ([bedrock.md](bedrock.md#content)); con Java y Horizon no cambia nada, salvo
 que ahora `content import <inst> <archivo>` copia un `.zip` o `.hshader` (la
 orden de «Añadir archivo»). `--world` con una instancia que no es Bedrock da
 `invalid_input`. Con el juego abierto, `import`, `enable`, `disable` y `remove` dan
@@ -833,7 +833,7 @@ instala (Store, mcpelauncher), da `invalid_input` con dónde conseguirlo.
 
 Con `--edition bedrock`, o con `--instance` de una instancia Bedrock (`content install`
 con una instancia Bedrock), el contenido viene de CurseForge con la clave del usuario
-([bedrock.md](bedrock.md#desde-curseforge)). Sin clave: `curseforge_key_missing` antes de
+([bedrock.md](bedrock.md#from-curseforge)). Sin clave: `curseforge_key_missing` antes de
 la red. `--mc`, `--loader` y `--source modrinth` dan `invalid_input`, igual que un `--type`
 de Java (`mod`…) en Bedrock o uno de Bedrock (`addon`, `texture`, `world`) en Java, y
 `--edition` que no coincide con la de `--instance`.

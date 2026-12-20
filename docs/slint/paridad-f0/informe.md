@@ -1,8 +1,8 @@
-# Paridad Flutter → Slint
+# Flutter → Slint parity
 
-Umbral: SSIM ≥ 0.97, cajas ±2.0 px (textos: x, y, alto; botones Jugar: borde derecho, y, alto).
+Threshold: SSIM ≥ 0.97, boxes ±2.0 px (texts: x, y, height; Jugar buttons: right edge, y, height).
 
-| escena | SSIM | cajas | píxeles ΔE>10 | estado |
+| scene | SSIM | boxes | pixels ΔE>10 | status |
 |---|---|---|---|---|
 | instances_empty_es | 0.9786 | 9/9 | 1.73 % | ok |
 | instances_grid_es | 0.9781 | 24/24 | 1.68 % | ok |

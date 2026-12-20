@@ -1,8 +1,8 @@
-# Paridad Flutter → Slint
+# Flutter → Slint parity
 
-Umbral: SSIM ≥ 0.97, cajas ±2.0 px (textos y botones `-btn`: x, y, alto; botones Jugar: borde derecho, y, alto).
+Threshold: SSIM ≥ 0.97, boxes ±2.0 px (texts and `-btn` buttons: x, y, height; Jugar buttons: right edge, y, height).
 
-| escena | SSIM | cajas | píxeles ΔE>10 | estado |
+| scene | SSIM | boxes | pixels ΔE>10 | status |
 |---|---|---|---|---|
 | accounts_panel_es | 0.9873 | 8/8 | 1.39 % | ok |
 | crash_banner_es | 0.9793 | 20/20 | 2.24 % | ok |
@@ -37,204 +37,204 @@ Umbral: SSIM ≥ 0.97, cajas ±2.0 px (textos y botones `-btn`: x, y, alto; boto
 | update_banner_es | 0.9790 | 20/20 | 2.25 % | ok |
 | web_home_graphite_es | 0.9796 | 19/19 | 2.2 % | ok |
 
-## accounts_panel_es: cajas fuera de tolerancia
+## accounts_panel_es: boxes out of tolerance
 
-| caja | estado | Flutter | Slint | Δ máx |
+| box | status | Flutter | Slint | max Δ |
 |---|---|---|---|---|
-| card-0 | sobra | — | (108.0, 127.0, 273.0, 232.0) | — |
-| card-0-icon | sobra | — | (125.0, 208.0, 48.0, 48.0) | — |
-| card-0-play | sobra | — | (272.0, 140.0, 96.0, 34.0) | — |
-| card-1 | sobra | — | (397.0, 127.0, 273.0, 232.0) | — |
-| card-1-icon | sobra | — | (414.0, 208.0, 48.0, 48.0) | — |
-| card-1-play | sobra | — | (561.0, 140.0, 96.0, 34.0) | — |
-| card-2 | sobra | — | (686.0, 127.0, 273.0, 232.0) | — |
-| card-2-icon | sobra | — | (703.0, 208.0, 48.0, 48.0) | — |
-| card-2-play | sobra | — | (850.0, 140.0, 96.0, 34.0) | — |
-| card-3 | sobra | — | (975.0, 127.0, 273.0, 232.0) | — |
-| card-3-icon | sobra | — | (992.0, 208.0, 48.0, 48.0) | — |
-| card-3-play | sobra | — | (1139.0, 140.0, 96.0, 34.0) | — |
-| card-4 | sobra | — | (108.0, 375.0, 273.0, 232.0) | — |
-| card-4-icon | sobra | — | (125.0, 456.0, 48.0, 48.0) | — |
-| card-4-play | sobra | — | (272.0, 388.0, 96.0, 34.0) | — |
-| new | sobra | — | (1083.0, 55.0, 165.0, 48.0) | — |
-| panel-0 | sobra | — | (84.0, 475.0, 340.0, 313.0) | — |
-| search | sobra | — | (587.0, 55.0, 300.0, 48.0) | — |
-| titlebar | sobra | — | (76.0, 0.0, 1204.0, 44.0) | — |
-| trash | sobra | — | (1023.0, 55.0, 48.0, 48.0) | — |
-| txt-count | sobra | — | (108.0, 83.0, 76.0, 20.0) | — |
-| txt-title | sobra | — | (108.0, 48.0, 126.0, 31.0) | — |
-| view-toggle | sobra | — | (899.0, 63.0, 112.0, 40.0) | — |
+| card-0 | extra | — | (108.0, 127.0, 273.0, 232.0) | — |
+| card-0-icon | extra | — | (125.0, 208.0, 48.0, 48.0) | — |
+| card-0-play | extra | — | (272.0, 140.0, 96.0, 34.0) | — |
+| card-1 | extra | — | (397.0, 127.0, 273.0, 232.0) | — |
+| card-1-icon | extra | — | (414.0, 208.0, 48.0, 48.0) | — |
+| card-1-play | extra | — | (561.0, 140.0, 96.0, 34.0) | — |
+| card-2 | extra | — | (686.0, 127.0, 273.0, 232.0) | — |
+| card-2-icon | extra | — | (703.0, 208.0, 48.0, 48.0) | — |
+| card-2-play | extra | — | (850.0, 140.0, 96.0, 34.0) | — |
+| card-3 | extra | — | (975.0, 127.0, 273.0, 232.0) | — |
+| card-3-icon | extra | — | (992.0, 208.0, 48.0, 48.0) | — |
+| card-3-play | extra | — | (1139.0, 140.0, 96.0, 34.0) | — |
+| card-4 | extra | — | (108.0, 375.0, 273.0, 232.0) | — |
+| card-4-icon | extra | — | (125.0, 456.0, 48.0, 48.0) | — |
+| card-4-play | extra | — | (272.0, 388.0, 96.0, 34.0) | — |
+| new | extra | — | (1083.0, 55.0, 165.0, 48.0) | — |
+| panel-0 | extra | — | (84.0, 475.0, 340.0, 313.0) | — |
+| search | extra | — | (587.0, 55.0, 300.0, 48.0) | — |
+| titlebar | extra | — | (76.0, 0.0, 1204.0, 44.0) | — |
+| trash | extra | — | (1023.0, 55.0, 48.0, 48.0) | — |
+| txt-count | extra | — | (108.0, 83.0, 76.0, 20.0) | — |
+| txt-title | extra | — | (108.0, 48.0, 126.0, 31.0) | — |
+| view-toggle | extra | — | (899.0, 63.0, 112.0, 40.0) | — |
 
-## doctor_es: cajas fuera de tolerancia
+## doctor_es: boxes out of tolerance
 
-| caja | estado | Flutter | Slint | Δ máx |
+| box | status | Flutter | Slint | max Δ |
 |---|---|---|---|---|
-| card-0 | sobra | — | (108.0, 127.0, 273.0, 232.0) | — |
-| card-0-icon | sobra | — | (125.0, 208.0, 48.0, 48.0) | — |
-| card-0-play | sobra | — | (272.0, 140.0, 96.0, 34.0) | — |
-| card-1 | sobra | — | (397.0, 127.0, 273.0, 232.0) | — |
-| card-1-icon | sobra | — | (414.0, 208.0, 48.0, 48.0) | — |
-| card-1-play | sobra | — | (561.0, 140.0, 96.0, 34.0) | — |
-| card-2 | sobra | — | (686.0, 127.0, 273.0, 232.0) | — |
-| card-2-icon | sobra | — | (703.0, 208.0, 48.0, 48.0) | — |
-| card-2-play | sobra | — | (850.0, 140.0, 96.0, 34.0) | — |
-| card-3 | sobra | — | (975.0, 127.0, 273.0, 232.0) | — |
-| card-3-icon | sobra | — | (992.0, 208.0, 48.0, 48.0) | — |
-| card-3-play | sobra | — | (1139.0, 140.0, 96.0, 34.0) | — |
-| card-4 | sobra | — | (108.0, 375.0, 273.0, 232.0) | — |
-| card-4-icon | sobra | — | (125.0, 456.0, 48.0, 48.0) | — |
-| card-4-play | sobra | — | (272.0, 388.0, 96.0, 34.0) | — |
-| new | sobra | — | (1083.0, 55.0, 165.0, 48.0) | — |
-| search | sobra | — | (587.0, 55.0, 300.0, 48.0) | — |
-| titlebar | sobra | — | (76.0, 0.0, 1204.0, 44.0) | — |
-| trash | sobra | — | (1023.0, 55.0, 48.0, 48.0) | — |
-| txt-count | sobra | — | (108.0, 83.0, 76.0, 20.0) | — |
-| txt-title | sobra | — | (108.0, 48.0, 126.0, 31.0) | — |
-| view-toggle | sobra | — | (899.0, 63.0, 112.0, 40.0) | — |
+| card-0 | extra | — | (108.0, 127.0, 273.0, 232.0) | — |
+| card-0-icon | extra | — | (125.0, 208.0, 48.0, 48.0) | — |
+| card-0-play | extra | — | (272.0, 140.0, 96.0, 34.0) | — |
+| card-1 | extra | — | (397.0, 127.0, 273.0, 232.0) | — |
+| card-1-icon | extra | — | (414.0, 208.0, 48.0, 48.0) | — |
+| card-1-play | extra | — | (561.0, 140.0, 96.0, 34.0) | — |
+| card-2 | extra | — | (686.0, 127.0, 273.0, 232.0) | — |
+| card-2-icon | extra | — | (703.0, 208.0, 48.0, 48.0) | — |
+| card-2-play | extra | — | (850.0, 140.0, 96.0, 34.0) | — |
+| card-3 | extra | — | (975.0, 127.0, 273.0, 232.0) | — |
+| card-3-icon | extra | — | (992.0, 208.0, 48.0, 48.0) | — |
+| card-3-play | extra | — | (1139.0, 140.0, 96.0, 34.0) | — |
+| card-4 | extra | — | (108.0, 375.0, 273.0, 232.0) | — |
+| card-4-icon | extra | — | (125.0, 456.0, 48.0, 48.0) | — |
+| card-4-play | extra | — | (272.0, 388.0, 96.0, 34.0) | — |
+| new | extra | — | (1083.0, 55.0, 165.0, 48.0) | — |
+| search | extra | — | (587.0, 55.0, 300.0, 48.0) | — |
+| titlebar | extra | — | (76.0, 0.0, 1204.0, 44.0) | — |
+| trash | extra | — | (1023.0, 55.0, 48.0, 48.0) | — |
+| txt-count | extra | — | (108.0, 83.0, 76.0, 20.0) | — |
+| txt-title | extra | — | (108.0, 48.0, 126.0, 31.0) | — |
+| view-toggle | extra | — | (899.0, 63.0, 112.0, 40.0) | — |
 
-## first_run_import_es: cajas fuera de tolerancia
+## first_run_import_es: boxes out of tolerance
 
-| caja | estado | Flutter | Slint | Δ máx |
+| box | status | Flutter | Slint | max Δ |
 |---|---|---|---|---|
-| source | sobra | — | (431.0, 231.0, 658.0, 260.0) | — |
+| source | extra | — | (431.0, 231.0, 658.0, 260.0) | — |
 
-## home_empty_en: cajas fuera de tolerancia
+## home_empty_en: boxes out of tolerance
 
-| caja | estado | Flutter | Slint | Δ máx |
+| box | status | Flutter | Slint | max Δ |
 |---|---|---|---|---|
-| empty-action | sobra | — | (443.5, 513.0, 149.0, 48.0) | — |
+| empty-action | extra | — | (443.5, 513.0, 149.0, 48.0) | — |
 
-## instances_empty_es: cajas fuera de tolerancia
+## instances_empty_es: boxes out of tolerance
 
-| caja | estado | Flutter | Slint | Δ máx |
+| box | status | Flutter | Slint | max Δ |
 |---|---|---|---|---|
-| empty-action | sobra | — | (595.5, 517.5, 165.0, 48.0) | — |
+| empty-action | extra | — | (595.5, 517.5, 165.0, 48.0) | — |
 
-## ms_login_es: cajas fuera de tolerancia
+## ms_login_es: boxes out of tolerance
 
-| caja | estado | Flutter | Slint | Δ máx |
+| box | status | Flutter | Slint | max Δ |
 |---|---|---|---|---|
-| card-0 | sobra | — | (108.0, 127.0, 273.0, 232.0) | — |
-| card-0-icon | sobra | — | (125.0, 208.0, 48.0, 48.0) | — |
-| card-0-play | sobra | — | (272.0, 140.0, 96.0, 34.0) | — |
-| card-1 | sobra | — | (397.0, 127.0, 273.0, 232.0) | — |
-| card-1-icon | sobra | — | (414.0, 208.0, 48.0, 48.0) | — |
-| card-1-play | sobra | — | (561.0, 140.0, 96.0, 34.0) | — |
-| card-2 | sobra | — | (686.0, 127.0, 273.0, 232.0) | — |
-| card-2-icon | sobra | — | (703.0, 208.0, 48.0, 48.0) | — |
-| card-2-play | sobra | — | (850.0, 140.0, 96.0, 34.0) | — |
-| card-3 | sobra | — | (975.0, 127.0, 273.0, 232.0) | — |
-| card-3-icon | sobra | — | (992.0, 208.0, 48.0, 48.0) | — |
-| card-3-play | sobra | — | (1139.0, 140.0, 96.0, 34.0) | — |
-| card-4 | sobra | — | (108.0, 375.0, 273.0, 232.0) | — |
-| card-4-icon | sobra | — | (125.0, 456.0, 48.0, 48.0) | — |
-| card-4-play | sobra | — | (272.0, 388.0, 96.0, 34.0) | — |
-| new | sobra | — | (1083.0, 55.0, 165.0, 48.0) | — |
-| search | sobra | — | (587.0, 55.0, 300.0, 48.0) | — |
-| titlebar | sobra | — | (76.0, 0.0, 1204.0, 44.0) | — |
-| trash | sobra | — | (1023.0, 55.0, 48.0, 48.0) | — |
-| txt-count | sobra | — | (108.0, 83.0, 76.0, 20.0) | — |
-| txt-title | sobra | — | (108.0, 48.0, 126.0, 31.0) | — |
-| view-toggle | sobra | — | (899.0, 63.0, 112.0, 40.0) | — |
+| card-0 | extra | — | (108.0, 127.0, 273.0, 232.0) | — |
+| card-0-icon | extra | — | (125.0, 208.0, 48.0, 48.0) | — |
+| card-0-play | extra | — | (272.0, 140.0, 96.0, 34.0) | — |
+| card-1 | extra | — | (397.0, 127.0, 273.0, 232.0) | — |
+| card-1-icon | extra | — | (414.0, 208.0, 48.0, 48.0) | — |
+| card-1-play | extra | — | (561.0, 140.0, 96.0, 34.0) | — |
+| card-2 | extra | — | (686.0, 127.0, 273.0, 232.0) | — |
+| card-2-icon | extra | — | (703.0, 208.0, 48.0, 48.0) | — |
+| card-2-play | extra | — | (850.0, 140.0, 96.0, 34.0) | — |
+| card-3 | extra | — | (975.0, 127.0, 273.0, 232.0) | — |
+| card-3-icon | extra | — | (992.0, 208.0, 48.0, 48.0) | — |
+| card-3-play | extra | — | (1139.0, 140.0, 96.0, 34.0) | — |
+| card-4 | extra | — | (108.0, 375.0, 273.0, 232.0) | — |
+| card-4-icon | extra | — | (125.0, 456.0, 48.0, 48.0) | — |
+| card-4-play | extra | — | (272.0, 388.0, 96.0, 34.0) | — |
+| new | extra | — | (1083.0, 55.0, 165.0, 48.0) | — |
+| search | extra | — | (587.0, 55.0, 300.0, 48.0) | — |
+| titlebar | extra | — | (76.0, 0.0, 1204.0, 44.0) | — |
+| trash | extra | — | (1023.0, 55.0, 48.0, 48.0) | — |
+| txt-count | extra | — | (108.0, 83.0, 76.0, 20.0) | — |
+| txt-title | extra | — | (108.0, 48.0, 126.0, 31.0) | — |
+| view-toggle | extra | — | (899.0, 63.0, 112.0, 40.0) | — |
 
-## offline_account_en: cajas fuera de tolerancia
+## offline_account_en: boxes out of tolerance
 
-| caja | estado | Flutter | Slint | Δ máx |
+| box | status | Flutter | Slint | max Δ |
 |---|---|---|---|---|
-| card-0 | sobra | — | (108.0, 127.0, 273.0, 232.0) | — |
-| card-0-icon | sobra | — | (125.0, 208.0, 48.0, 48.0) | — |
-| card-0-play | sobra | — | (272.0, 140.0, 96.0, 34.0) | — |
-| card-1 | sobra | — | (397.0, 127.0, 273.0, 232.0) | — |
-| card-1-icon | sobra | — | (414.0, 208.0, 48.0, 48.0) | — |
-| card-1-play | sobra | — | (561.0, 140.0, 96.0, 34.0) | — |
-| card-2 | sobra | — | (686.0, 127.0, 273.0, 232.0) | — |
-| card-2-icon | sobra | — | (703.0, 208.0, 48.0, 48.0) | — |
-| card-2-play | sobra | — | (850.0, 140.0, 96.0, 34.0) | — |
-| card-3 | sobra | — | (975.0, 127.0, 273.0, 232.0) | — |
-| card-3-icon | sobra | — | (992.0, 208.0, 48.0, 48.0) | — |
-| card-3-play | sobra | — | (1139.0, 140.0, 96.0, 34.0) | — |
-| card-4 | sobra | — | (108.0, 375.0, 273.0, 232.0) | — |
-| card-4-icon | sobra | — | (125.0, 456.0, 48.0, 48.0) | — |
-| card-4-play | sobra | — | (272.0, 388.0, 96.0, 34.0) | — |
-| new | sobra | — | (1099.0, 55.0, 149.0, 48.0) | — |
-| search | sobra | — | (603.0, 55.0, 300.0, 48.0) | — |
-| titlebar | sobra | — | (76.0, 0.0, 1204.0, 44.0) | — |
-| trash | sobra | — | (1039.0, 55.0, 48.0, 48.0) | — |
-| txt-count | sobra | — | (108.0, 83.0, 73.0, 20.0) | — |
-| txt-title | sobra | — | (108.0, 48.0, 120.0, 31.0) | — |
-| view-toggle | sobra | — | (915.0, 63.0, 112.0, 40.0) | — |
+| card-0 | extra | — | (108.0, 127.0, 273.0, 232.0) | — |
+| card-0-icon | extra | — | (125.0, 208.0, 48.0, 48.0) | — |
+| card-0-play | extra | — | (272.0, 140.0, 96.0, 34.0) | — |
+| card-1 | extra | — | (397.0, 127.0, 273.0, 232.0) | — |
+| card-1-icon | extra | — | (414.0, 208.0, 48.0, 48.0) | — |
+| card-1-play | extra | — | (561.0, 140.0, 96.0, 34.0) | — |
+| card-2 | extra | — | (686.0, 127.0, 273.0, 232.0) | — |
+| card-2-icon | extra | — | (703.0, 208.0, 48.0, 48.0) | — |
+| card-2-play | extra | — | (850.0, 140.0, 96.0, 34.0) | — |
+| card-3 | extra | — | (975.0, 127.0, 273.0, 232.0) | — |
+| card-3-icon | extra | — | (992.0, 208.0, 48.0, 48.0) | — |
+| card-3-play | extra | — | (1139.0, 140.0, 96.0, 34.0) | — |
+| card-4 | extra | — | (108.0, 375.0, 273.0, 232.0) | — |
+| card-4-icon | extra | — | (125.0, 456.0, 48.0, 48.0) | — |
+| card-4-play | extra | — | (272.0, 388.0, 96.0, 34.0) | — |
+| new | extra | — | (1099.0, 55.0, 149.0, 48.0) | — |
+| search | extra | — | (603.0, 55.0, 300.0, 48.0) | — |
+| titlebar | extra | — | (76.0, 0.0, 1204.0, 44.0) | — |
+| trash | extra | — | (1039.0, 55.0, 48.0, 48.0) | — |
+| txt-count | extra | — | (108.0, 83.0, 73.0, 20.0) | — |
+| txt-title | extra | — | (108.0, 48.0, 120.0, 31.0) | — |
+| view-toggle | extra | — | (915.0, 63.0, 112.0, 40.0) | — |
 
-## settings_appearance_es: cajas fuera de tolerancia
+## settings_appearance_es: boxes out of tolerance
 
-| caja | estado | Flutter | Slint | Δ máx |
+| box | status | Flutter | Slint | max Δ |
 |---|---|---|---|---|
-| panel | sobra | — | (248.0, -169.0, 860.0, 293.0) | — |
-| titlebar | sobra | — | (76.0, 0.0, 1204.0, 44.0) | — |
+| panel | extra | — | (248.0, -169.0, 860.0, 293.0) | — |
+| titlebar | extra | — | (76.0, 0.0, 1204.0, 44.0) | — |
 
-## settings_es: cajas fuera de tolerancia
+## settings_es: boxes out of tolerance
 
-| caja | estado | Flutter | Slint | Δ máx |
+| box | status | Flutter | Slint | max Δ |
 |---|---|---|---|---|
-| panel | sobra | — | (248.0, 131.0, 860.0, 293.0) | — |
-| titlebar | sobra | — | (76.0, 0.0, 1204.0, 44.0) | — |
+| panel | extra | — | (248.0, 131.0, 860.0, 293.0) | — |
+| titlebar | extra | — | (76.0, 0.0, 1204.0, 44.0) | — |
 
-## settings_integrations_es: cajas fuera de tolerancia
+## settings_integrations_es: boxes out of tolerance
 
-| caja | estado | Flutter | Slint | Δ máx |
+| box | status | Flutter | Slint | max Δ |
 |---|---|---|---|---|
-| panel | sobra | — | (248.0, 63.6, 860.0, 90.0) | — |
-| titlebar | sobra | — | (76.0, 0.0, 1204.0, 44.0) | — |
+| panel | extra | — | (248.0, 63.6, 860.0, 90.0) | — |
+| titlebar | extra | — | (76.0, 0.0, 1204.0, 44.0) | — |
 
-## settings_java_es: cajas fuera de tolerancia
+## settings_java_es: boxes out of tolerance
 
-| caja | estado | Flutter | Slint | Δ máx |
+| box | status | Flutter | Slint | max Δ |
 |---|---|---|---|---|
-| panel | sobra | — | (248.0, -428.0, 860.0, 681.5) | — |
-| titlebar | sobra | — | (76.0, 0.0, 1204.0, 44.0) | — |
+| panel | extra | — | (248.0, -428.0, 860.0, 681.5) | — |
+| titlebar | extra | — | (76.0, 0.0, 1204.0, 44.0) | — |
 
-## settings_update_en: cajas fuera de tolerancia
+## settings_update_en: boxes out of tolerance
 
-| caja | estado | Flutter | Slint | Δ máx |
+| box | status | Flutter | Slint | max Δ |
 |---|---|---|---|---|
-| panel | sobra | — | (248.0, 14.6, 860.0, 90.0) | — |
-| titlebar | sobra | — | (76.0, 0.0, 1204.0, 44.0) | — |
+| panel | extra | — | (248.0, 14.6, 860.0, 90.0) | — |
+| titlebar | extra | — | (76.0, 0.0, 1204.0, 44.0) | — |
 
-## shard_account_es: cajas fuera de tolerancia
+## shard_account_es: boxes out of tolerance
 
-| caja | estado | Flutter | Slint | Δ máx |
+| box | status | Flutter | Slint | max Δ |
 |---|---|---|---|---|
-| card-0 | sobra | — | (108.0, 127.0, 273.0, 232.0) | — |
-| card-0-icon | sobra | — | (125.0, 208.0, 48.0, 48.0) | — |
-| card-0-play | sobra | — | (272.0, 140.0, 96.0, 34.0) | — |
-| card-1 | sobra | — | (397.0, 127.0, 273.0, 232.0) | — |
-| card-1-icon | sobra | — | (414.0, 208.0, 48.0, 48.0) | — |
-| card-1-play | sobra | — | (561.0, 140.0, 96.0, 34.0) | — |
-| card-2 | sobra | — | (686.0, 127.0, 273.0, 232.0) | — |
-| card-2-icon | sobra | — | (703.0, 208.0, 48.0, 48.0) | — |
-| card-2-play | sobra | — | (850.0, 140.0, 96.0, 34.0) | — |
-| card-3 | sobra | — | (975.0, 127.0, 273.0, 232.0) | — |
-| card-3-icon | sobra | — | (992.0, 208.0, 48.0, 48.0) | — |
-| card-3-play | sobra | — | (1139.0, 140.0, 96.0, 34.0) | — |
-| card-4 | sobra | — | (108.0, 375.0, 273.0, 232.0) | — |
-| card-4-icon | sobra | — | (125.0, 456.0, 48.0, 48.0) | — |
-| card-4-play | sobra | — | (272.0, 388.0, 96.0, 34.0) | — |
-| new | sobra | — | (1083.0, 55.0, 165.0, 48.0) | — |
-| search | sobra | — | (587.0, 55.0, 300.0, 48.0) | — |
-| titlebar | sobra | — | (76.0, 0.0, 1204.0, 44.0) | — |
-| trash | sobra | — | (1023.0, 55.0, 48.0, 48.0) | — |
-| txt-count | sobra | — | (108.0, 83.0, 76.0, 20.0) | — |
-| txt-title | sobra | — | (108.0, 48.0, 126.0, 31.0) | — |
-| view-toggle | sobra | — | (899.0, 63.0, 112.0, 40.0) | — |
+| card-0 | extra | — | (108.0, 127.0, 273.0, 232.0) | — |
+| card-0-icon | extra | — | (125.0, 208.0, 48.0, 48.0) | — |
+| card-0-play | extra | — | (272.0, 140.0, 96.0, 34.0) | — |
+| card-1 | extra | — | (397.0, 127.0, 273.0, 232.0) | — |
+| card-1-icon | extra | — | (414.0, 208.0, 48.0, 48.0) | — |
+| card-1-play | extra | — | (561.0, 140.0, 96.0, 34.0) | — |
+| card-2 | extra | — | (686.0, 127.0, 273.0, 232.0) | — |
+| card-2-icon | extra | — | (703.0, 208.0, 48.0, 48.0) | — |
+| card-2-play | extra | — | (850.0, 140.0, 96.0, 34.0) | — |
+| card-3 | extra | — | (975.0, 127.0, 273.0, 232.0) | — |
+| card-3-icon | extra | — | (992.0, 208.0, 48.0, 48.0) | — |
+| card-3-play | extra | — | (1139.0, 140.0, 96.0, 34.0) | — |
+| card-4 | extra | — | (108.0, 375.0, 273.0, 232.0) | — |
+| card-4-icon | extra | — | (125.0, 456.0, 48.0, 48.0) | — |
+| card-4-play | extra | — | (272.0, 388.0, 96.0, 34.0) | — |
+| new | extra | — | (1083.0, 55.0, 165.0, 48.0) | — |
+| search | extra | — | (587.0, 55.0, 300.0, 48.0) | — |
+| titlebar | extra | — | (76.0, 0.0, 1204.0, 44.0) | — |
+| trash | extra | — | (1023.0, 55.0, 48.0, 48.0) | — |
+| txt-count | extra | — | (108.0, 83.0, 76.0, 20.0) | — |
+| txt-title | extra | — | (108.0, 48.0, 126.0, 31.0) | — |
+| view-toggle | extra | — | (899.0, 63.0, 112.0, 40.0) | — |
 
-## skins_es: cajas fuera de tolerancia
+## skins_es: boxes out of tolerance
 
-| caja | estado | Flutter | Slint | Δ máx |
+| box | status | Flutter | Slint | max Δ |
 |---|---|---|---|---|
-| source-0 | sobra | — | (765.0, 180.0, 462.0, 40.0) | — |
-| titlebar | sobra | — | (76.0, 0.0, 1204.0, 44.0) | — |
+| source-0 | extra | — | (765.0, 180.0, 462.0, 40.0) | — |
+| titlebar | extra | — | (76.0, 0.0, 1204.0, 44.0) | — |
 
-## skins_offline_en: cajas fuera de tolerancia
+## skins_offline_en: boxes out of tolerance
 
-| caja | estado | Flutter | Slint | Δ máx |
+| box | status | Flutter | Slint | max Δ |
 |---|---|---|---|---|
-| titlebar | sobra | — | (76.0, 0.0, 1204.0, 44.0) | — |
+| titlebar | extra | — | (76.0, 0.0, 1204.0, 44.0) | — |

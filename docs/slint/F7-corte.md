@@ -1,94 +1,94 @@
-# Fase 7: corte de Flutter
+# Phase 7: the Flutter cut
 
-Plan del último paso de la migración (`PLAN.md` §4, fila 7): dejar de mantener `app/` (Flutter) y `app/rust` (el
-bridge). Escrito el 10-dic-2026, con `main` en 705a95f.
+Plan for the last step of the migration (`PLAN.md` §4, row 7): stop maintaining `app/` (Flutter) and `app/rust` (the
+bridge). Written on 10 Dec 2026, with `main` at 705a95f.
 
-**Hecho el 16-dic-2026** (decisión de Sebas del 16-dic, punto 26): A1 y A2 ya estaban; B3, B4 y B5 van en un
-solo PR («corte»). Los ARB viven en `ui/i18n/`, `app/` y el bridge ya no están y `cargo build` sin `-p` compila
-solo Slint, `lcore` y `shard-release`. De la sección C: las referencias de `tools/paridad/ref` se quedan como están y
-se siguen comparando (lo mínimo de la opción (a); el `--refs` desde Slint queda pendiente), `tools/medir.sh` mide
-solo Slint, `tools/export-web-shots.sh` lee las escenas de Slint, y el PKGBUILD y el Flatpak de
-`app/linux/packaging` se fueron con `app/` (pendiente: portarlos a `shard-ui`). Los docs históricos van aparte
-(punto 27). Lo de abajo es el plan tal como se escribió.
+**Done on 16 Dec 2026** (Sebas's decision of 16 Dec, point 26): A1 and A2 were already in; B3, B4 and B5 go in a
+single PR («corte»). The ARB files live in `ui/i18n/`, `app/` and the bridge are gone, and `cargo build` without `-p` compiles
+only Slint, `lcore` and `shard-release`. From section C: the references in `tools/paridad/ref` stay as they are and
+are still compared (the minimum of option (a); the `--refs` from Slint is still pending), `tools/medir.sh` measures
+only Slint, `tools/export-web-shots.sh` reads the Slint scenes, and the PKGBUILD and the Flatpak in
+`app/linux/packaging` went away with `app/` (pending: port them to `shard-ui`). The historical docs go separately
+(point 27). What follows is the plan as it was written.
 
-## Dónde estamos
+## Where we are
 
-- **Los usuarios ya usan solo Slint.** Desde v0.1.0 `release.yml` compila solo `shard-ui`; ningún paquete publicado (v0.1.0, v0.1.1) lleva Flutter. La «versión con las dos UIs» del plan existe
-  solo en el repo: Flutter sigue en `app/` y se compila a mano con `tools/flutter.sh` y `tools/package.sh`.
-- **CI no compila Flutter.** Los tres checks requeridos de `main` («Linux (build, tests, paridad)», «windows-latest
-  (build y tests)», «macos-latest (build y tests)») son de Slint y `lcore`. El arnés de paridad compara contra las
-  referencias versionadas en `tools/paridad/ref`; solo `tools/paridad.sh --refs` necesita Flutter.
-- **En esta máquina no hay Flutter** (`app/.fvmrc` pide 3.47.7, no instalado). Nada de lo que dependa de compilar
-  Flutter se puede verificar aquí.
+- **Users already use only Slint.** Since v0.1.0 `release.yml` builds only `shard-ui`; no published package (v0.1.0, v0.1.1) carries Flutter. The "version with both UIs" of the plan exists
+  only in the repo: Flutter is still in `app/` and is built by hand with `tools/flutter.sh` and `tools/package.sh`.
+- **CI does not build Flutter.** The three required checks of `main` («Linux (build, tests, paridad)», «windows-latest
+  (build y tests)», «macos-latest (build y tests)») are for Slint and `lcore`. The parity harness compares against the
+  references versioned in `tools/paridad/ref`; only `tools/paridad.sh --refs` needs Flutter.
+- **There is no Flutter on this machine** (`app/.fvmrc` asks for 3.47.7, not installed). Nothing that depends on building
+  Flutter can be verified here.
 
-## Qué depende todavía de `app/`
+## What still depends on `app/`
 
-| Qué | Dónde | Para qué |
+| What | Where | What for |
 |---|---|---|
-| Textos (ARB) | `ui/build.rs:14`, `ui/src/i18n.rs:37-38`, `ui/src/arb.rs:269-270` | **Fuente viva** de los textos de Slint: se siguen editando en `app/lib/l10n` |
-| Iconos de prueba | `ui/src/fixtures/inst_content.rs:88`, `ui/src/accent.rs:195-198` | escenas de paridad y test del acento |
-| Dos goldens de Flutter | `ui/src/accent.rs:199-200` | test `mismo_acento_que_flutter` |
-| Crate del bridge | `Cargo.toml:3` (`app/rust` en `members`), `Cargo.lock` (`flutter_rust_bridge`) | solo Flutter; CI no lo compila, `cargo build` sin `-p` sí |
-| Perfil `release-ui` | `Cargo.toml:12-18` | existe para no cambiar el `release` del bridge |
-| Paso del CI | `.github/workflows/slint.yml:10` (`app/lib/l10n/**` en `paths`), `:46` («Paridad Flutter → Slint») | disparar CI con los ARB; nombre del paso |
-| Scripts | `tools/flutter.sh`, `tools/rustup-shim` (solo lo usa `flutter.sh`), `tools/package.sh` (paquetes Flutter: PKGBUILD, Flatpak), `tools/paridad.sh --refs`, `tools/paridad/flutter/*.dart`, `tools/medir.sh` (compara con el bundle Flutter), `tools/export-web-shots.sh` (goldens de `app/test`) | desarrollo |
-| Empaquetado Linux extra | `app/linux/packaging/` (PKGBUILD, Flatpak `dev.shard.Shard.yml`, `.desktop`, metainfo) | solo Flutter hoy; el Flatpak declara `--filesystem=xdg-config/autostart:create` |
-| Docs | `PLAN.md:168`, `docs/ui.md`, `docs/decisiones.md` (D1, D7), `docs/arquitectura.md`, `docs/plan.md`, `docs/releases.md`, `docs/slint/licencias-f5.md`, `CODEX-IMPLEMENTACION.md` | historia |
-| Comentarios | «port de `app/lib/…`» en ~15 archivos de `ui/src`, `ui/build.rs:2`, `ui/slint/{fmt,theme}.slint:1`; cabecera de `slint.yml:1-2` | dicen de qué archivo Dart sale cada pieza |
-| `.gitignore` | sección «Flutter / Dart» (`.dart_tool/`, `.fvm/`, `build/`) | — |
+| Texts (ARB) | `ui/build.rs:14`, `ui/src/i18n.rs:37-38`, `ui/src/arb.rs:269-270` | **Live source** of the Slint texts: they are still edited in `app/lib/l10n` |
+| Test icons | `ui/src/fixtures/inst_content.rs:88`, `ui/src/accent.rs:195-198` | parity scenes and accent test |
+| Two Flutter goldens | `ui/src/accent.rs:199-200` | test `mismo_acento_que_flutter` |
+| Bridge crate | `Cargo.toml:3` (`app/rust` in `members`), `Cargo.lock` (`flutter_rust_bridge`) | Flutter only; CI does not build it, `cargo build` without `-p` does |
+| `release-ui` profile | `Cargo.toml:12-18` | exists so as not to change the bridge's `release` |
+| CI step | `.github/workflows/slint.yml:10` (`app/lib/l10n/**` in `paths`), `:46` («Paridad Flutter → Slint») | trigger CI with the ARB files; step name |
+| Scripts | `tools/flutter.sh`, `tools/rustup-shim` (only used by `flutter.sh`), `tools/package.sh` (Flutter packages: PKGBUILD, Flatpak), `tools/paridad.sh --refs`, `tools/paridad/flutter/*.dart`, `tools/medir.sh` (compares with the Flutter bundle), `tools/export-web-shots.sh` (goldens from `app/test`) | development |
+| Extra Linux packaging | `app/linux/packaging/` (PKGBUILD, Flatpak `dev.shard.Shard.yml`, `.desktop`, metainfo) | Flutter only today; the Flatpak declares `--filesystem=xdg-config/autostart:create` |
+| Docs | `PLAN.md:168`, `docs/ui.md`, `docs/decisiones.md` (D1, D7), `docs/arquitectura.md`, `docs/plan.md`, `docs/releases.md`, `docs/slint/licencias-f5.md`, `CODEX-IMPLEMENTACION.md` | history |
+| Comments | «port de `app/lib/…`» in ~15 files of `ui/src`, `ui/build.rs:2`, `ui/slint/{fmt,theme}.slint:1`; header of `slint.yml:1-2` | say which Dart file each piece comes from |
+| `.gitignore` | section «Flutter / Dart» (`.dart_tool/`, `.fvm/`, `build/`) | — |
 
-## Pasos
+## Steps
 
-Cada paso es un PR propio con los tres checks en verde. «Riesgo» es para los usuarios y para la UI Slint.
+Each step is its own PR with the three checks green. "Risk" is for the users and for the Slint UI.
 
-### A. Sin riesgo: se hacen ya
+### A. No risk: do them now
 
-1. **Este plan** y el README: `cargo build`/`cargo test` del README pasan a `-p shard-ui -p lcore` (sin `-p`
-   compilan también el bridge de Flutter).
-2. **Que Slint no lea recursos de prueba de `app/test`.** Los iconos ya tienen copia idéntica en
-   `ui/tests/data/icons` (la usa `fixtures.rs`); faltan las dos rutas que aún apuntan a `app/test`
-   (`inst_content.rs`, `accent.rs`) y copiar byte a byte los dos goldens que usa `accent.rs`. `app/` sigue entero.
-   Verificación: `cargo test -p shard-ui` (escenas de paridad incluidas) y `tools/paridad.sh all` dan lo mismo que
-   antes; si una imagen cambiase, el SSIM o el test del acento lo delatarían.
+1. **This plan** and the README: `cargo build`/`cargo test` in the README change to `-p shard-ui -p lcore` (without `-p`
+   they also build the Flutter bridge).
+2. **Make Slint stop reading test resources from `app/test`.** The icons already have an identical copy in
+   `ui/tests/data/icons` (used by `fixtures.rs`); what is missing is the two paths that still point to `app/test`
+   (`inst_content.rs`, `accent.rs`) and copying byte by byte the two goldens that `accent.rs` uses. `app/` stays whole.
+   Verification: `cargo test -p shard-ui` (parity scenes included) and `tools/paridad.sh all` give the same as
+   before; if an image changed, the SSIM or the accent test would reveal it.
 
-### B. Necesitan la semana de uso de Sebas (criterio del plan)
+### B. They need Sebas's week of use (criterion of the plan)
 
-3. **Sacar los ARB de `app/`** (a `ui/i18n/`, por ejemplo) y cambiar `ui/build.rs`, `i18n.rs`, `arb.rs` y
-   `slint.yml:10`. Para Slint es seguro y CI lo comprueba, pero deja a Flutter sin textos salvo que se toque
-   `app/l10n.yaml`, y eso no se puede probar sin Flutter. Por eso va con el borrado, no antes.
-4. **Quitar `app/rust` del workspace** y regenerar `Cargo.lock` en el mismo PR (CI usa `--locked`). Muy probablemente
-   deja a Flutter sin compilar (`app/rust/Cargo.toml` hereda `version.workspace` y `license.workspace`). Después se puede
-   simplificar el comentario del perfil `release-ui`.
-5. **Borrar `app/`**, `tools/flutter.sh`, `tools/rustup-shim`, `tools/paridad/flutter/`, la opción `--refs` de
-   `tools/paridad.sh` y `tools/export-web-shots.sh` (lee los goldens de `app/test`; adaptarlo a Slint o borrarlo). Renombrar el paso «Paridad Flutter → Slint» de `slint.yml` (y su comentario de cabecera)
-   **sin** cambiar el nombre del job, que es un check requerido. Limpiar la sección de Flutter de `.gitignore`.
-   Los comentarios «port de `app/lib/…`» pueden quedarse (dicen de dónde salió cada pieza) o pasar a «portado de
-   Flutter»; da igual para el corte.
+3. **Move the ARB files out of `app/`** (to `ui/i18n/`, for example) and change `ui/build.rs`, `i18n.rs`, `arb.rs` and
+   `slint.yml:10`. For Slint it is safe and CI checks it, but it leaves Flutter without texts unless `app/l10n.yaml`
+   is touched, and that cannot be tested without Flutter. That is why it goes with the deletion, not before.
+4. **Remove `app/rust` from the workspace** and regenerate `Cargo.lock` in the same PR (CI uses `--locked`). It very probably
+   leaves Flutter unable to build (`app/rust/Cargo.toml` inherits `version.workspace` and `license.workspace`). After that the
+   comment on the `release-ui` profile can be simplified.
+5. **Delete `app/`**, `tools/flutter.sh`, `tools/rustup-shim`, `tools/paridad/flutter/`, the `--refs` option of
+   `tools/paridad.sh` and `tools/export-web-shots.sh` (it reads the goldens from `app/test`; adapt it to Slint or delete it). Rename the step «Paridad Flutter → Slint» in `slint.yml` (and its header comment)
+   **without** changing the job name, which is a required check. Clean the Flutter section out of `.gitignore`.
+   The «port de `app/lib/…`» comments can stay (they say where each piece came from) or change to «portado de
+   Flutter»; it makes no difference for the cut.
 
-Los pasos 3 a 5 pueden ir en un solo PR («corte») o en tres seguidos; lo importante es que vayan juntos en el
-tiempo, porque cada uno rompe Flutter.
+Steps 3 to 5 can go in a single PR («corte») or in three in a row; what matters is that they go together in
+time, because each one breaks Flutter.
 
-### C. Necesitan una decisión de Sebas
+### C. They need a decision from Sebas
 
-- **Cuándo cuenta la semana.** Propuesta: desde que Sebas usa a diario el AppImage de Slint (v0.1.1 salió el
-  29-nov-2026), sin regresiones abiertas en la checklist de F6.
-- **Empaquetado de `app/linux/packaging`.** El PKGBUILD y el Flatpak son de Flutter (el PKGBUILD dice
-  `license=('LicenseRef-proprietary')` y depende de GTK3). ¿Se portan a `shard-ui` o se borran? Si Sebas instala
-  Flutter con `tools/package.sh arch`, el corte se lo quita.
-- **Futuro del arnés de paridad.** Tras el corte las referencias de `tools/paridad/ref` quedan congeladas: cualquier
-  cambio visual intencionado obliga a regenerarlas desde Slint (pasan a ser goldens de Slint) o a quitar la escena.
-  Opciones: (a) goldens de Slint con un `--refs` nuevo que use `shard-ui`; (b) dejar solo las escenas que aún
-  aportan; (c) quitar la paridad del CI. Recomendación: (a).
-- **`tools/medir.sh`**: quedarse solo con Slint o quitar la comparación.
-- **Docs históricos** (`docs/ui.md`, D1/D7 de `decisiones.md`, `CODEX-IMPLEMENTACION.md`): archivar en
-  `docs/historia/` o borrar.
+- **When the week counts.** Proposal: from when Sebas uses the Slint AppImage daily (v0.1.1 came out on
+  29 Nov 2026), with no open regressions in the F6 checklist.
+- **Packaging in `app/linux/packaging`.** The PKGBUILD and the Flatpak are Flutter's (the PKGBUILD says
+  `license=('LicenseRef-proprietary')` and depends on GTK3). Are they ported to `shard-ui` or deleted? If Sebas installs
+  Flutter with `tools/package.sh arch`, the cut takes that away from him.
+- **Future of the parity harness.** After the cut the references in `tools/paridad/ref` are frozen: any
+  intentional visual change forces regenerating them from Slint (they become Slint goldens) or removing the scene.
+  Options: (a) Slint goldens with a new `--refs` that uses `shard-ui`; (b) keep only the scenes that still
+  add value; (c) remove parity from CI. Recommendation: (a).
+- **`tools/medir.sh`**: keep only Slint or remove the comparison.
+- **Historical docs** (`docs/ui.md`, D1/D7 of `decisiones.md`, `CODEX-IMPLEMENTACION.md`): archive in
+  `docs/historia/` or delete.
 
-## Cómo comprobar que el corte no rompió nada
+## How to check that the cut broke nothing
 
-- Los tres checks requeridos en verde, y el workflow de paquetes (`release.yml`) lanzado a mano con
-  `gh workflow run release.yml --ref <rama>`: el PR del corte no toca ninguno de sus `paths`, así que no se dispara
-  solo.
-- `cargo build --locked` sin `-p` funciona (ya no hay bridge).
-- Ningún código lee de `app/`: `rg -n '\.\./app\b|"app/' ui core tools .github Cargo.toml` no devuelve nada (los
-  comentarios «port de `app/lib/…`» no cuentan: no llevan `../app` ni comillas).
-- `tools/paridad.sh all` con el mismo resultado que antes del corte.
+- The three required checks green, and the packages workflow (`release.yml`) launched by hand with
+  `gh workflow run release.yml --ref <branch>`: the cut PR touches none of its `paths`, so it does not fire
+  by itself.
+- `cargo build --locked` without `-p` works (there is no bridge any more).
+- No code reads from `app/`: `rg -n '\.\./app\b|"app/' ui core tools .github Cargo.toml` returns nothing (the
+  «port de `app/lib/…`» comments do not count: they carry no `../app` or quotes).
+- `tools/paridad.sh all` with the same result as before the cut.
