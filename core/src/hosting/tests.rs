@@ -4,7 +4,8 @@
 
 use std::time::Duration;
 
-use super::process::{Console, is_ready_line, parse_list};
+use super::control::Reply;
+use super::process::{Console, is_ready_line, parse_allow, parse_list, valid_player_name};
 use super::*;
 use crate::testutil::{core, instance};
 
@@ -320,4 +321,150 @@ async fn the_console_log_has_a_size_limit() {
     let last_previous: u32 = previous.lines().last().unwrap()[5..8].parse().unwrap();
     let first_current: u32 = current.lines().next().unwrap()[5..8].parse().unwrap();
     assert_eq!(last_previous + 1, first_current);
+}
+
+#[tokio::test]
+async fn a_world_of_the_instance_is_copied_once_and_without_its_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let id_instancia = instance(&core, "Mi mundo").await;
+    let saves = core.instance_game_dir(&id_instancia).unwrap().join("saves");
+    let casa = saves.join("Mi casa");
+    std::fs::create_dir_all(casa.join("region")).unwrap();
+    std::fs::write(casa.join("level.dat"), b"nivel").unwrap();
+    std::fs::write(casa.join("region/r.0.0.mca"), b"region").unwrap();
+    std::fs::write(casa.join("session.lock"), b"lock").unwrap();
+    let mut nuevo_servidor = nuevo("Con amigos", ServerKind::Vanilla);
+    nuevo_servidor.instance_id = Some(id_instancia.clone());
+    let s = core.create_hosted_server(nuevo_servidor).await.unwrap();
+    let work = core.hosted_server_dir(&s.id).unwrap().join("server");
+    // The server names its world in server.properties.
+    std::fs::write(work.join("server.properties"), "level-name=casa\n").unwrap();
+
+    let e = core
+        .copy_world_to_server(&s.id, "No existe")
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), "invalid_input", "{e}");
+    core.copy_world_to_server(&s.id, "Mi casa").await.unwrap();
+    assert_eq!(
+        std::fs::read(work.join("casa/level.dat")).unwrap(),
+        b"nivel"
+    );
+    assert_eq!(
+        std::fs::read(work.join("casa/region/r.0.0.mca")).unwrap(),
+        b"region"
+    );
+    assert!(!work.join("casa/session.lock").exists());
+    assert!(!work.join(".world-copy").exists());
+
+    // A second copy would replace the server's world: refused, nothing changes.
+    std::fs::write(casa.join("level.dat"), b"otro").unwrap();
+    let e = core
+        .copy_world_to_server(&s.id, "Mi casa")
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), "invalid_input", "{e}");
+    assert_eq!(
+        std::fs::read(work.join("casa/level.dat")).unwrap(),
+        b"nivel"
+    );
+
+    let sin_instancia = core
+        .create_hosted_server(nuevo("Suelto", ServerKind::Vanilla))
+        .await
+        .unwrap();
+    let e = core
+        .copy_world_to_server(&sin_instancia.id, "Mi casa")
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), "invalid_input", "{e}");
+}
+
+#[test]
+fn only_the_server_answers_whitelist_add() {
+    let ana = |line: &str| parse_allow(line, "Ana");
+    assert_eq!(
+        ana("[12:00:00] [Server thread/INFO]: Added ana to the whitelist"),
+        Some(Reply::Allowed { added: true })
+    );
+    assert_eq!(
+        ana("[12:00:00] [Server thread/INFO]: Player is already whitelisted"),
+        Some(Reply::Allowed { added: false })
+    );
+    assert_eq!(
+        ana("[12:00:00] [Server thread/INFO]: That player does not exist"),
+        Some(Reply::NoSuchPlayer)
+    );
+    for not_it in [
+        "[12:00:00] [Server thread/INFO]: <Beto> Added Ana to the whitelist",
+        "[12:00:00] [Server thread/INFO]: [Beto] Player is already whitelisted",
+        "[12:00:00] [Server thread/INFO]: Added Beto to the whitelist",
+        "Added Ana to the whitelist",
+    ] {
+        assert_eq!(ana(not_it), None, "{not_it}");
+    }
+}
+
+#[test]
+fn a_player_name_cannot_carry_another_command() {
+    for ok in ["Ana", "beto_99", "x", "ABCDEFGHIJKLMNOP"] {
+        assert!(valid_player_name(ok), "{ok}");
+    }
+    for bad in [
+        "",
+        "Ana Beto",
+        "Ana\nop Ana",
+        "ABCDEFGHIJKLMNOPQ",
+        "Añá",
+        "a;b",
+    ] {
+        assert!(!valid_player_name(bad), "{bad:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_removed_server_goes_to_its_trash_and_frees_its_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let s = core
+        .create_hosted_server(nuevo("Con amigos", ServerKind::Vanilla))
+        .await
+        .unwrap();
+    let r = core.remove_hosted_server(&s.id).await.unwrap();
+    assert!(r.trash_path.join("server.json").is_file(), "{r:?}");
+    assert!(
+        r.trash_path
+            .starts_with(core.paths().hosting_dir().join(".trash"))
+    );
+    assert!(core.hosted_servers().await.unwrap().is_empty());
+    let e = core.remove_hosted_server(&s.id).await.unwrap_err();
+    assert_eq!(e.kind(), "server_not_found", "{e}");
+    let again = core
+        .create_hosted_server(nuevo("Con amigos", ServerKind::Vanilla))
+        .await
+        .unwrap();
+    assert_eq!(again.id, s.id);
+}
+
+#[tokio::test]
+async fn the_console_log_tail() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let s = core
+        .create_hosted_server(nuevo("Con amigos", ServerKind::Vanilla))
+        .await
+        .unwrap();
+    let log = core.hosted_server_log(&s.id, 2).await.unwrap();
+    assert_eq!((log.path, log.lines.len(), log.truncated), (None, 0, false));
+    let logs = core.hosted_server_dir(&s.id).unwrap().join("server/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::write(logs.join("shard-console.log"), "uno\ndos\ntres\n").unwrap();
+    let log = core.hosted_server_log(&s.id, 2).await.unwrap();
+    assert_eq!(log.lines, ["dos", "tres"]);
+    assert!(log.truncated);
+    let e = core.invite_to_server(&s.id, "Ana").await.unwrap_err();
+    assert_eq!(e.kind(), "server_not_running", "{e}");
+    let e = core.invite_to_server(&s.id, "Ana Beto").await.unwrap_err();
+    assert_eq!(e.kind(), "invalid_input", "{e}");
 }

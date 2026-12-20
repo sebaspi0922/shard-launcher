@@ -11,7 +11,9 @@
 
 mod consent;
 mod control;
+mod java;
 mod process;
+mod world;
 
 #[cfg(test)]
 mod tests;
@@ -27,9 +29,10 @@ use crate::paths::single_segment;
 use crate::{Error, Result};
 
 pub use consent::{ConsentVia, EulaConsent, MICROSOFT_PRIVACY_URL, MINECRAFT_EULA_URL};
+pub use java::{LeftOutMod, LeftOutReason, ServerMods};
 pub use process::{
-    DEFAULT_STOP_TIMEOUT, HOST_RUN_ARG, HostState, HostStatus, Players, RunRecord, RunState,
-    ServerLaunch, StopOutcome, run_host_supervisor,
+    DEFAULT_STOP_TIMEOUT, HOST_RUN_ARG, HostState, HostStatus, Invitation, Players, RunRecord,
+    RunState, ServerLaunch, ServerLog, StopOutcome, run_host_supervisor,
 };
 
 const SERVER_FILE: &str = "server.json";
@@ -39,6 +42,9 @@ const WORK_DIR: &str = "server";
 /// instance id, but shorter.
 const MAX_ID_LEN: usize = 32;
 const DEFAULT_MEMORY_MB: u32 = 2048;
+/// Where removed servers go, inside `hosting/`. Not the instances' trash: that one
+/// lists instances.
+const TRASH_DIR: &str = ".trash";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -105,6 +111,13 @@ pub struct NewHostedServer {
     pub kind: ServerKind,
     pub mc: String,
     pub loader_version: Option<String>,
+}
+
+/// `remove_hosted_server`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RemovedServer {
+    pub server_id: String,
+    pub trash_path: PathBuf,
 }
 
 impl Core {
@@ -227,6 +240,37 @@ impl Core {
             return Err(e);
         }
         Ok(server)
+    }
+
+    /// Moves the server's folder to `hosting/.trash/<id>__<seconds>`: nothing is
+    /// deleted, and it can be put back by hand. The server has to be off.
+    pub async fn remove_hosted_server(&self, id: &str) -> Result<RemovedServer> {
+        let server = self.hosted_server(id).await?;
+        if self.hosted_server_status(&server.id).await?.state != HostState::Stopped {
+            return Err(Error::ServerRunning(server.id));
+        }
+        let from = self.hosted_server_dir(&server.id)?;
+        let trash = self.paths().hosting_dir().join(TRASH_DIR);
+        tokio::fs::create_dir_all(&trash)
+            .await
+            .map_err(|e| Error::io(&trash, e))?;
+        let now = now_secs();
+        let mut to = trash.join(format!("{}__{now}", server.id));
+        let mut n = 1;
+        while tokio::fs::try_exists(&to)
+            .await
+            .map_err(|e| Error::io(&trash, e))?
+        {
+            n += 1;
+            to = trash.join(format!("{}-{n}__{now}", server.id));
+        }
+        tokio::fs::rename(&from, &to)
+            .await
+            .map_err(|e| Error::io(&from, e))?;
+        Ok(RemovedServer {
+            server_id: server.id,
+            trash_path: to,
+        })
     }
 
     /// Lee, cambia y reescribe un `server.json` (un cambio a la vez en este proceso).
