@@ -1,10 +1,11 @@
 //! Canal de control del supervisor: órdenes tipadas, una por conexión, en una línea
 //! de JSON con su respuesta en otra. Nunca texto libre para la consola del servidor.
 //!
-//! En Unix es un socket en la carpeta del servidor (`control.sock`, 0600, dentro de una
-//! carpeta 0700); en Windows, una tubería con nombre que solo acepta clientes locales.
-//! El nombre sale de la carpeta del servidor, así que quien quiera hablar con el
-//! supervisor no necesita leer nada antes.
+//! On Unix it is a socket (0600) in `<data>/hosting/.ctl/` (0700), named after a hash of
+//! the server folder: a Unix socket path cannot pass ~104 bytes, and the server folder
+//! itself can be longer than that. On Windows it is a named pipe that only takes local
+//! clients. Either way the name comes from the server folder, so whoever wants to talk
+//! to the supervisor does not need to read anything first.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -52,17 +53,30 @@ pub(super) enum Reply {
 pub(super) trait Conn: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Conn for T {}
 
-/// Dirección del canal de control del servidor de la carpeta `dir`.
+/// Folder of the control sockets, next to the server folders (`<data>/hosting`).
+#[cfg(unix)]
+const SOCKET_DIR: &str = ".ctl";
+
+/// Longest socket path `bind` takes, without the final NUL: `sun_path` is 104 bytes on
+/// macOS and the BSDs, 108 on Linux.
+#[cfg(all(unix, any(target_os = "linux", target_os = "android")))]
+const MAX_SOCKET_PATH: usize = 107;
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+const MAX_SOCKET_PATH: usize = 103;
+
+/// Address of the control channel of the server in folder `dir` (`<data>/hosting/<id>`).
 pub(super) fn endpoint(dir: &Path) -> PathBuf {
+    use sha2::Digest;
+    let hash = sha2::Sha256::digest(dir.as_os_str().as_encoded_bytes());
+    let name = &hex::encode(hash)[..16];
     #[cfg(unix)]
     {
-        dir.join("control.sock")
+        let hosting = dir.parent().unwrap_or(dir);
+        hosting.join(SOCKET_DIR).join(format!("{name}.sock"))
     }
     #[cfg(windows)]
     {
-        use sha2::Digest;
-        let hash = sha2::Sha256::digest(dir.as_os_str().as_encoded_bytes());
-        PathBuf::from(format!(r"\\.\pipe\shard-host-{}", &hex::encode(hash)[..16]))
+        PathBuf::from(format!(r"\\.\pipe\shard-host-{name}"))
     }
 }
 
@@ -119,7 +133,25 @@ impl Listener {
     /// Lo llama solo el supervisor con `.run.lock` tomado: un `control.sock` que ya
     /// esté ahí es de un supervisor muerto.
     pub(super) fn bind(path: &Path) -> io::Result<Self> {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        let len = path.as_os_str().len();
+        if len > MAX_SOCKET_PATH {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "the control socket path is {len} bytes and this system takes at most \
+                     {MAX_SOCKET_PATH}: use a shorter data folder"
+                ),
+            ));
+        }
+        if let Some(parent) = path.parent() {
+            // Only this user: whoever reaches the socket can stop the server.
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(parent)?;
+            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+        }
         match std::fs::remove_file(path) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
             _ => {}

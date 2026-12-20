@@ -35,8 +35,8 @@ pub use process::{
 const SERVER_FILE: &str = "server.json";
 /// Carpeta de trabajo del servidor: su jar o `bedrock_server`, el mundo, `logs/`.
 const WORK_DIR: &str = "server";
-/// Largo máximo del id: el socket de control va en la carpeta del servidor y la ruta de
-/// un socket Unix no puede pasar de ~100 bytes.
+/// Longest server id, also with a `-2`, `-3`… suffix: it names a folder, like an
+/// instance id, but shorter.
 const MAX_ID_LEN: usize = 32;
 const DEFAULT_MEMORY_MB: u32 = 2048;
 
@@ -181,7 +181,7 @@ impl Core {
             let id = if n == 1 {
                 base.clone()
             } else {
-                format!("{base}-{n}")
+                with_suffix(&base, n)
             };
             let dir = root.join(&id);
             match tokio::fs::create_dir(&dir).await {
@@ -245,12 +245,24 @@ impl Core {
 
 /// Id de carpeta a partir del nombre: el de las instancias, más corto.
 fn server_slug(name: &str) -> String {
-    let mut slug: String = crate::instance::slugify(name)
-        .chars()
-        .take(MAX_ID_LEN)
-        .collect();
-    while slug.ends_with('-') {
-        slug.pop();
+    trim_id(
+        crate::instance::slugify(name)
+            .chars()
+            .take(MAX_ID_LEN)
+            .collect(),
+    )
+}
+
+/// `base-n`, cutting `base` so the whole id still fits in [`MAX_ID_LEN`].
+fn with_suffix(base: &str, n: u32) -> String {
+    let suffix = format!("-{n}");
+    let keep = MAX_ID_LEN.saturating_sub(suffix.len());
+    format!("{}{suffix}", trim_id(base.chars().take(keep).collect()))
+}
+
+fn trim_id(mut id: String) -> String {
+    while id.ends_with('-') {
+        id.pop();
     }
-    slug
+    id
 }

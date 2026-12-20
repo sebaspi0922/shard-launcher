@@ -91,6 +91,21 @@ fn sin_ventana(error: &str, nucleo: impl FnOnce()) -> ! {
 }
 
 fn main() {
+    // Hidden mode the core starts: `Core::start_hosted_server` relaunches the current
+    // executable as the hosted server's supervisor, with no window.
+    let mut argv = std::env::args_os().skip(1);
+    if argv
+        .next()
+        .is_some_and(|a| a == lcore::hosting::HOST_RUN_ARG)
+    {
+        let code = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_or(1, |rt| {
+                rt.block_on(lcore::hosting::run_host_supervisor(argv))
+            });
+        std::process::exit(code);
+    }
     // Antes de crear hilos: las arenas de malloc que ya existan no se deshacen.
     shard_ui::arenas::limitar();
     let started = shard_ui::timing::init();

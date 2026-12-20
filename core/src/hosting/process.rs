@@ -51,6 +51,9 @@ const LOCK_FILE: &str = ".run.lock";
 /// Salida del servidor, dentro de su carpeta de trabajo.
 const CONSOLE_LOG: &str = "logs/shard-console.log";
 const CONSOLE_LOG_PREVIOUS: &str = "logs/shard-console.1.log";
+/// Size at which the console log moves to `.1` and starts again: a server left on for
+/// days keeps at most twice this on disk.
+const CONSOLE_LOG_MAX: u64 = 16 << 20;
 /// Código de salida del supervisor cuando otro ya tiene el candado.
 const EXIT_ALREADY_RUNNING: i32 = 3;
 /// Cuánto se espera a que el supervisor abra el servidor.
@@ -202,6 +205,15 @@ impl Core {
                 return self.hosted_server_status(&server.id).await;
             }
             if Instant::now() >= limit {
+                // The caller hears that the start failed: nothing it started stays up.
+                let _ = supervisor.start_kill();
+                let _ = tokio::time::timeout(Duration::from_secs(5), supervisor.wait()).await;
+                if let Some(r) = read_record(&dir).await.filter(this_run)
+                    && let Some(pid) = r.server_pid
+                    && r.server_alive()
+                {
+                    kill_group(pid);
+                }
                 return Err(Error::io(
                     &exe,
                     io::Error::new(
@@ -458,9 +470,17 @@ fn process_identity(pid: u32) -> Option<(i64, Option<PathBuf>)> {
     ))
 }
 
-/// Línea con la que el servidor dice que ya acepta jugadores.
+/// Línea con la que el servidor dice que ya acepta jugadores. The text has to be the
+/// server's own message: in Java the one right after the first `]: ` (after
+/// `[time] [Server thread/INFO]`, Paper's `[time INFO]` or Forge's extra `[logger]`),
+/// in Bedrock the one after `[… INFO] `. A player's chat line has `<name>` there.
 pub(super) fn is_ready_line(line: &str) -> bool {
-    (line.contains("Done (") && line.contains("For help, type")) || line.contains("Server started.")
+    let java = line.split_once("]: ").map_or(line, |(_, message)| message);
+    if java.starts_with("Done (") && java.contains("For help, type") {
+        return true;
+    }
+    let bedrock = line.split_once("] ").map_or(line, |(_, message)| message);
+    bedrock.trim_end() == "Server started."
 }
 
 /// La respuesta de `list`: `There are 1 of a max of 20 players online: Ana` (Java
@@ -575,7 +595,7 @@ impl Supervisor {
             Err(e) => return self.fail(&e).await,
         };
         let work = self.dir.join(WORK_DIR);
-        let mut console = open_console(&work).await;
+        let mut console = Console::open(&work, CONSOLE_LOG_MAX).await;
         let mut command = Command::new(&launch.program);
         command
             .args(&launch.args)
@@ -620,7 +640,7 @@ impl Supervisor {
             tokio::select! {
                 line = lines.recv(), if lines_open => match line {
                     Some((_, line)) => {
-                        write_console(&mut console, &line).await;
+                        console.write(&line).await;
                         if !self.record.ready && is_ready_line(&line) {
                             self.record.ready = true;
                             self.save().await;
@@ -666,14 +686,12 @@ impl Supervisor {
         if lines_open {
             let _ = tokio::time::timeout(Duration::from_secs(1), async {
                 while let Some((_, line)) = lines.recv().await {
-                    write_console(&mut console, &line).await;
+                    console.write(&line).await;
                 }
             })
             .await;
         }
-        if let Some(f) = console.as_mut() {
-            let _ = f.flush().await;
-        }
+        console.flush().await;
         self.record.state = RunState::Stopped;
         self.record.ended_at = Some(now_secs());
         self.record.exit_code = exit_code;
@@ -803,17 +821,56 @@ async fn send_line(stdin: &mut Option<ChildStdin>, line: &str) {
     }
 }
 
-/// `logs/shard-console.log` nuevo; el de la vez anterior pasa a `.1`.
-async fn open_console(work: &Path) -> Option<tokio::fs::File> {
-    let path = work.join(CONSOLE_LOG);
-    tokio::fs::create_dir_all(path.parent()?).await.ok()?;
-    let _ = tokio::fs::rename(&path, work.join(CONSOLE_LOG_PREVIOUS)).await;
-    tokio::fs::File::create(&path).await.ok()
+/// The server's output in `logs/shard-console.log`. Each start, and each time the file
+/// reaches `max` bytes, the current one moves to `.1` (replacing the older one).
+/// Write errors are ignored: a full disk does not stop the supervisor.
+pub(super) struct Console {
+    work: PathBuf,
+    file: Option<tokio::fs::File>,
+    written: u64,
+    max: u64,
 }
 
-async fn write_console(console: &mut Option<tokio::fs::File>, line: &str) {
-    if let Some(f) = console.as_mut() {
-        let _ = f.write_all(line.as_bytes()).await;
-        let _ = f.write_all(b"\n").await;
+impl Console {
+    pub(super) async fn open(work: &Path, max: u64) -> Self {
+        let mut console = Self {
+            work: work.to_path_buf(),
+            file: None,
+            written: 0,
+            max,
+        };
+        console.rotate().await;
+        console
+    }
+
+    async fn rotate(&mut self) {
+        if let Some(mut f) = self.file.take() {
+            let _ = f.flush().await;
+        }
+        self.written = 0;
+        let path = self.work.join(CONSOLE_LOG);
+        if let Some(parent) = path.parent() {
+            let _ = tokio::fs::create_dir_all(parent).await;
+        }
+        let _ = tokio::fs::rename(&path, self.work.join(CONSOLE_LOG_PREVIOUS)).await;
+        self.file = tokio::fs::File::create(&path).await.ok();
+    }
+
+    pub(super) async fn write(&mut self, line: &str) {
+        let len = line.len() as u64 + 1;
+        if self.written > 0 && self.written + len > self.max {
+            self.rotate().await;
+        }
+        if let Some(f) = self.file.as_mut() {
+            let _ = f.write_all(line.as_bytes()).await;
+            let _ = f.write_all(b"\n").await;
+            self.written += len;
+        }
+    }
+
+    pub(super) async fn flush(&mut self) {
+        if let Some(f) = self.file.as_mut() {
+            let _ = f.flush().await;
+        }
     }
 }

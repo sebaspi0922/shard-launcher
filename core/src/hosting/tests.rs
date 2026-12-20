@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use super::process::{is_ready_line, parse_list};
+use super::process::{Console, is_ready_line, parse_list};
 use super::*;
 use crate::testutil::{core, instance};
 
@@ -218,6 +218,49 @@ fn reconoce_cuando_esta_listo() {
     assert!(!is_ready_line(
         "[12:00:00] [Server thread/INFO]: Starting minecraft server"
     ));
+    // Paper and Forge put the message after their own prefixes.
+    assert!(is_ready_line(
+        "[12:00:01 INFO]: Done (2.1s)! For help, type \"help\""
+    ));
+    assert!(is_ready_line(
+        "[12:00:01] [Server thread/INFO] [minecraft/DedicatedServer]: Done (9.0s)! For help, type \"help\""
+    ));
+    assert!(is_ready_line("Done (1.0s)! For help, type \"help\""));
+    assert!(is_ready_line("[INFO] Server started."));
+}
+
+/// A player who types the ready line in the chat does not make the server ready.
+#[test]
+fn the_ready_line_typed_in_the_chat_does_not_count() {
+    for chat in [
+        "[12:00:01] [Server thread/INFO]: <Beto> Done (0.1s)! For help, type \"help\"",
+        "[12:00:01] [Server thread/INFO]: <Beto> ]: Done (0.1s)! For help, type \"help\"",
+        "[12:00:01] [Server thread/INFO]: [Not Secure] <Beto> Done (0.1s)! For help, type \"help\"",
+        "[12:00:01] [Server thread/INFO]: <Beto> Server started.",
+        "[12:00:01] [Server thread/INFO]: <Beto> [INFO] Server started.",
+    ] {
+        assert!(!is_ready_line(chat), "{chat}");
+    }
+}
+
+/// Ids with a `-2`, `-3`… suffix stay within the same length as the first one.
+#[tokio::test]
+async fn a_suffixed_id_is_not_longer_than_the_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let name = "a".repeat(40);
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        let s = core
+            .create_hosted_server(nuevo(&name, ServerKind::Vanilla))
+            .await
+            .unwrap();
+        ids.push(s.id);
+    }
+    assert_eq!(ids[0].len(), 32, "{ids:?}");
+    assert!(ids.iter().all(|id| id.len() <= 32), "{ids:?}");
+    assert_eq!(ids[1], format!("{}-2", "a".repeat(30)));
+    assert_eq!(ids[2], format!("{}-3", "a".repeat(30)));
 }
 
 #[test]
@@ -247,4 +290,34 @@ fn lee_la_respuesta_de_list() {
         parse_list("[12:00:05] [Server thread/INFO]: Unknown command"),
         None
     );
+}
+
+/// The console log of a server left on for days stops growing at its size limit: the
+/// current file moves to `.1` and a new one starts.
+#[tokio::test]
+async fn the_console_log_has_a_size_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut console = Console::open(dir.path(), 100).await;
+    for i in 0..50 {
+        console
+            .write(&format!("line {i:03} of the server output"))
+            .await;
+    }
+    console.flush().await;
+    let current = std::fs::read_to_string(dir.path().join("logs/shard-console.log")).unwrap();
+    let previous = std::fs::read_to_string(dir.path().join("logs/shard-console.1.log")).unwrap();
+    assert!(current.len() <= 100, "{}", current.len());
+    assert!(previous.len() <= 100, "{}", previous.len());
+    assert!(
+        current.ends_with("line 049 of the server output\n"),
+        "{current}"
+    );
+    // Whole lines only, and the newest of the old ones right before.
+    assert!(
+        previous.lines().all(|l| l.starts_with("line ")),
+        "{previous}"
+    );
+    let last_previous: u32 = previous.lines().last().unwrap()[5..8].parse().unwrap();
+    let first_current: u32 = current.lines().next().unwrap()[5..8].parse().unwrap();
+    assert_eq!(last_previous + 1, first_current);
 }

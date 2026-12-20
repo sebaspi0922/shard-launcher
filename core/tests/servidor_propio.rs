@@ -24,19 +24,29 @@ use lcore::hosting::{
 const SERVIDOR_FALSO: &str = "--shard-servidor-falso";
 /// Un proceso cualquiera que se queda abierto (el «pid reciclado»).
 const DORMIR: &str = "--shard-dormir";
+/// As the server program: the supervisor never starts it. It writes its pid to
+/// `slow.pid` in the server folder and sleeps.
+const SLOW_SUPERVISOR: &str = "--shard-slow-supervisor";
 /// Nadie queda vivo para siempre si una prueba falla a medias.
 const VIDA_MAXIMA: Duration = Duration::from_secs(120);
 
-const PRUEBAS: [&str; 4] = [
+const PRUEBAS: [&str; 6] = [
     "prende_contesta_list_y_se_apaga_con_stop",
     "el_que_ignora_stop_se_cierra_al_vencer_el_plazo",
     "tras_reiniciar_el_launcher_lo_encuentra_y_lo_apaga",
     "un_pid_reciclado_no_es_el_servidor",
+    "starts_with_a_long_data_folder",
+    "a_start_that_times_out_leaves_nothing_running",
 ];
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
+        Some(HOST_RUN_ARG) if args.get(4).map(String::as_str) == Some(SLOW_SUPERVISOR) => {
+            let pid = std::process::id().to_string();
+            std::fs::write(Path::new(&args[2]).join("slow.pid"), pid).unwrap();
+            return std::thread::sleep(VIDA_MAXIMA);
+        }
         Some(HOST_RUN_ARG) => {
             let rt = runtime();
             let rest = std::env::args_os().skip(2);
@@ -54,6 +64,8 @@ fn main() {
             "el_que_ignora_stop_se_cierra_al_vencer_el_plazo" => rt.block_on(el_terco()),
             "tras_reiniciar_el_launcher_lo_encuentra_y_lo_apaga" => rt.block_on(tras_reiniciar()),
             "un_pid_reciclado_no_es_el_servidor" => rt.block_on(pid_reciclado()),
+            "starts_with_a_long_data_folder" => rt.block_on(long_data_folder()),
+            "a_start_that_times_out_leaves_nothing_running" => rt.block_on(start_times_out()),
             otra => unreachable!("{otra}"),
         }
         println!("test {prueba} ... ok ({:?})", ini.elapsed());
@@ -130,9 +142,13 @@ fn lanzamiento(modo: &str) -> ServerLaunch {
 
 /// Un servidor Vanilla con el EULA aceptado.
 async fn servidor_aceptado(core: &Core) -> String {
+    accepted_server_named(core, "Con amigos").await
+}
+
+async fn accepted_server_named(core: &Core, name: &str) -> String {
     let s = core
         .create_hosted_server(NewHostedServer {
-            name: "Con amigos".into(),
+            name: name.into(),
             instance_id: None,
             kind: ServerKind::Vanilla,
             mc: "1.21.4".into(),
@@ -408,6 +424,63 @@ async fn pid_reciclado() {
     let limite = Instant::now() + Duration::from_secs(10);
     while otro.try_wait().unwrap().is_none() {
         assert!(Instant::now() < limite, "el huérfano sigue vivo");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The server folder can be longer than a Unix socket path allows (`sun_path` is 104
+/// bytes on macOS, 108 on Linux): a 32-character id under
+/// `/Users/<name>/Library/Application Support/shard` already passes it. The server still
+/// starts and stops.
+async fn long_data_folder() {
+    if cfg!(windows) {
+        return;
+    }
+    let base = tempfile::tempdir().unwrap();
+    // 66 bytes: `<data>/hosting/<32-char id>/control.sock` would be 120.
+    let pad = 66usize
+        .saturating_sub(base.path().as_os_str().len() + 1)
+        .max(1);
+    let datos = base.path().join("d".repeat(pad));
+    let core = comun::abrir_sin_red(&datos).await;
+    let id = accepted_server_named(&core, &"x".repeat(40)).await;
+    assert_eq!(id.len(), 32);
+    let carpeta = core.hosted_server_dir(&id).unwrap();
+    assert!(carpeta.join("control.sock").as_os_str().len() > 107);
+
+    core.start_hosted_server(&id, lanzamiento("obediente"))
+        .await
+        .unwrap();
+    let estado = esperar_listo(&core, &id).await;
+    assert_eq!(estado.state, HostState::Running, "{estado:?}");
+    assert!(estado.supervised, "{estado:?}");
+    let fin = core
+        .stop_hosted_server(&id, Duration::from_secs(10))
+        .await
+        .unwrap();
+    assert!(!fin.forced, "{fin:?}");
+}
+
+/// If the supervisor does not start the server in time, start fails and does not leave
+/// the supervisor behind to start it later.
+async fn start_times_out() {
+    let datos = tempfile::tempdir().unwrap();
+    let core = comun::abrir_sin_red(datos.path()).await;
+    let id = servidor_aceptado(&core).await;
+    let carpeta = core.hosted_server_dir(&id).unwrap();
+    let launch = ServerLaunch {
+        program: SLOW_SUPERVISOR.into(),
+        args: Vec::new(),
+    };
+    let e = core.start_hosted_server(&id, launch).await.unwrap_err();
+    assert_eq!(e.kind(), "io", "{e}");
+    let pid: u32 = std::fs::read_to_string(carpeta.join("slow.pid"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let limite = Instant::now() + Duration::from_secs(10);
+    while vivo(pid) {
+        assert!(Instant::now() < limite, "the supervisor is still running");
         std::thread::sleep(Duration::from_millis(50));
     }
 }
