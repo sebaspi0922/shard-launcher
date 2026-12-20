@@ -579,7 +579,7 @@ fn doctor(a: &App) {
 
     // Cerrar.
     click(
-        &by_id(&a.ui, "filled")
+        &by_id(&a.ui, "close")
             .into_iter()
             .find(|e| e.accessible_label().as_deref() == Some("Cerrar"))
             .unwrap(),
@@ -705,7 +705,7 @@ fn identificar_y_arreglar(a: &App) {
         "{asked:?}"
     );
     click(
-        &by_id(&a.ui, "filled")
+        &by_id(&a.ui, "close")
             .into_iter()
             .find(|e| e.accessible_label().as_deref() == Some("Cerrar"))
             .unwrap(),
