@@ -22,6 +22,9 @@ enum Caso {
     CancelaEnLaRed,
     /// Se suelta el future tras tantas consultas, caiga donde caiga.
     CancelaTras(usize),
+    /// Dropped right after its task closes: the pack is already installed and only the
+    /// cleanup of the cached pack is left, so the task rightly closes with ok=true.
+    CancelaAlCerrar,
 }
 
 fn caso() -> impl Strategy<Value = Caso> {
@@ -31,12 +34,14 @@ fn caso() -> impl Strategy<Value = Caso> {
         Just(Caso::OverridesFallan),
         Just(Caso::CancelaEnLaRed),
         (1usize..60).prop_map(Caso::CancelaTras),
+        Just(Caso::CancelaAlCerrar),
     ]
 }
 
-/// Instala un pack de dos archivos. Devuelve los eventos y si la instalación
-/// llegó a terminar (`Some(ok)`) o se soltó (`None`).
-fn instala(caso: Caso) -> (Vec<Event>, Option<bool>) {
+/// Instala un pack de dos archivos. Devuelve los eventos, si la instalación
+/// llegó a terminar (`Some(ok)`) o se soltó (`None`), and whether an instance with both
+/// files and its content index was left on disk.
+fn instala(caso: Caso) -> (Vec<Event>, Option<bool>, bool) {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -87,10 +92,55 @@ fn instala(caso: Caso) -> (Vec<Event>, Option<bool>) {
             Caso::CancelaTras(k) => hasta_k_consultas(env.content.install_modpack(&url, None), k)
                 .await
                 .map(|r| r.is_ok()),
+            Caso::CancelaAlCerrar => {
+                // `biased`: the watcher is polled first, so the install is dropped at its
+                // first await after TaskFinished instead of being allowed to return.
+                let cerrada = async {
+                    while !matches!(vigia.recv().await, Ok(Event::TaskFinished { .. })) {}
+                };
+                tokio::select! {
+                    biased;
+                    () = cerrada => None,
+                    r = env.content.install_modpack(&url, None) => Some(r.is_ok()),
+                }
+            }
             _ => Some(env.content.install_modpack(&url, None).await.is_ok()),
         };
-        (vaciar(&mut rx), resultado)
+        let mut completa = false;
+        for i in env.core.list_instances().await.unwrap() {
+            let mods = env.core.instance_game_dir(&i.id).unwrap().join("mods");
+            let index = load_index(&env.content.index_path(&i.id).unwrap()).await;
+            completa |= mods.join("uno.jar").is_file()
+                && mods.join("dos.jar").is_file()
+                && index.is_ok_and(|x| x.files.len() == 2);
+        }
+        (vaciar(&mut rx), resultado, completa)
     })
+}
+
+/// Runs one case and checks that every task with progress closes exactly once: with
+/// ok=true if the pack ended up installed, with ok=false otherwise.
+fn comprobar(caso: Caso) -> Result<(), TestCaseError> {
+    let (eventos, resultado, completa) = instala(caso);
+    // Sin esto el test no probaría lo que dice: cada caso acaba como se espera.
+    match caso {
+        Caso::Exito => prop_assert_eq!(resultado, Some(true)),
+        Caso::ArchivoFalla(_) | Caso::OverridesFallan => prop_assert_eq!(resultado, Some(false)),
+        Caso::CancelaEnLaRed => prop_assert_eq!(resultado, None),
+        Caso::CancelaAlCerrar => prop_assert_eq!((resultado, completa), (None, true)),
+        Caso::CancelaTras(_) => {}
+    }
+    // A finished install closes its task with ok=true even when the caller drops it
+    // afterwards (a late cancel); anything that did not finish closes with ok=false.
+    let terminada = match resultado {
+        Some(ok) => ok,
+        None => completa,
+    };
+    let tareas = tareas_bien_cerradas(&eventos, terminada).map_err(TestCaseError::fail)?;
+    if !matches!(caso, Caso::CancelaTras(_)) {
+        prop_assert!(!tareas.is_empty(), "sin progreso: {eventos:?}");
+    }
+    Ok(())
 }
 
 proptest! {
@@ -101,18 +151,13 @@ proptest! {
     /// cualquier otro caso.
     #[test]
     fn toda_tarea_del_modpack_termina_con_un_task_finished(caso in caso()) {
-        let (eventos, resultado) = instala(caso);
-        // Sin esto el test no probaría lo que dice: cada caso acaba como se espera.
-        match caso {
-            Caso::Exito => prop_assert_eq!(resultado, Some(true)),
-            Caso::ArchivoFalla(_) | Caso::OverridesFallan => prop_assert_eq!(resultado, Some(false)),
-            Caso::CancelaEnLaRed => prop_assert_eq!(resultado, None),
-            Caso::CancelaTras(_) => {}
-        }
-        let tareas = tareas_bien_cerradas(&eventos, resultado == Some(true))
-            .map_err(TestCaseError::fail)?;
-        if !matches!(caso, Caso::CancelaTras(_)) {
-            prop_assert!(!tareas.is_empty(), "sin progreso: {eventos:?}");
-        }
+        comprobar(caso)?;
     }
+}
+
+/// The CI counterexample (`CancelaTras(14)` in run 50494375313), made deterministic: a cancel
+/// that arrives after the pack is installed leaves its task closed with ok=true.
+#[test]
+fn a_cancel_after_the_pack_is_installed_keeps_its_task_ok() {
+    comprobar(Caso::CancelaAlCerrar).unwrap();
 }
