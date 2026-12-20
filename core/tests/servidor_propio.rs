@@ -103,6 +103,7 @@ fn servidor_falso(modo: &str) {
     )
     .unwrap();
     out.flush().unwrap();
+    let mut invitados = std::collections::HashSet::new();
     for linea in std::io::stdin().lock().lines() {
         let Ok(linea) = linea else { break };
         match linea.trim() {
@@ -118,6 +119,23 @@ fn servidor_falso(modo: &str) {
                     "[Server thread/INFO]: There are 1 of a max of 20 players online: Ana"
                 )
                 .unwrap();
+            }
+            orden if orden.starts_with("whitelist add ") => {
+                let nombre = &orden["whitelist add ".len()..];
+                // A player faking the answer in the chat comes first.
+                writeln!(
+                    out,
+                    "[Server thread/INFO]: <Beto> Added {nombre} to the whitelist"
+                )
+                .unwrap();
+                let respuesta = if nombre == "Nadie" {
+                    "That player does not exist".to_owned()
+                } else if invitados.insert(nombre.to_lowercase()) {
+                    format!("Added {nombre} to the whitelist")
+                } else {
+                    "Player is already whitelisted".to_owned()
+                };
+                writeln!(out, "[Server thread/INFO]: {respuesta}").unwrap();
             }
             "stop" if !terco => {
                 writeln!(out, "[Server thread/INFO]: Stopping the server").unwrap();
@@ -247,6 +265,14 @@ async fn prende_y_se_apaga() {
     assert_eq!((jugadores.online, jugadores.max), (1, 20));
     assert_eq!(jugadores.names, ["Ana"]);
 
+    // Invite: the server's own answer counts, not the one a player fakes in the chat.
+    let invitado = core.invite_to_server(&s.id, "Juan").await.unwrap();
+    assert!(invitado.added && invitado.address.is_none(), "{invitado:?}");
+    let otra_vez = core.invite_to_server(&s.id, "juan").await.unwrap();
+    assert!(!otra_vez.added, "{otra_vez:?}");
+    let e = core.invite_to_server(&s.id, "Nadie").await.unwrap_err();
+    assert_eq!(e.kind(), "invalid_input", "{e}");
+
     let e = core
         .start_hosted_server(&s.id, lanzamiento("obediente"))
         .await
@@ -276,6 +302,8 @@ async fn prende_y_se_apaga() {
     ] {
         assert!(consola.contains(esperado), "falta «{esperado}»:\n{consola}");
     }
+    let e = core.invite_to_server(&s.id, "Juan").await.unwrap_err();
+    assert_eq!(e.kind(), "server_not_running", "{e}");
     let e = core
         .stop_hosted_server(&s.id, Duration::from_secs(1))
         .await

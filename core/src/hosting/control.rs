@@ -29,6 +29,11 @@ pub(super) enum Request {
     Stop {
         timeout_ms: u64,
     },
+    /// `whitelist add <player>` by the console. The name was checked by whoever asks
+    /// and again by the supervisor.
+    Allow {
+        player: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -45,6 +50,12 @@ pub(super) enum Reply {
         forced: bool,
         exit_code: Option<i32>,
     },
+    /// The server added the player to its allowlist (`false`: it was already there).
+    Allowed {
+        added: bool,
+    },
+    /// The server found no Minecraft account with that name.
+    NoSuchPlayer,
     Error {
         message: String,
     },

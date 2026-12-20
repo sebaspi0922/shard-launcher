@@ -338,6 +338,100 @@ impl Core {
     }
 }
 
+/// `invite_to_server`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Invitation {
+    pub server_id: String,
+    pub player: String,
+    /// `false`: the player was already on the allowlist.
+    pub added: bool,
+    /// Where friends join: the public address while the server is published.
+    pub address: Option<String>,
+}
+
+/// The end of the server's console log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ServerLog {
+    pub server_id: String,
+    /// `None` until the server has started once.
+    pub path: Option<PathBuf>,
+    pub lines: Vec<String>,
+    /// There were more lines before these.
+    pub truncated: bool,
+}
+
+impl Core {
+    /// Adds `player` to the allowlist of the running server (`whitelist add`) and
+    /// returns where to join. With the server off it fails with `server_not_running`;
+    /// a name that is not a Minecraft name, or that has no account, with
+    /// `invalid_input`.
+    pub async fn invite_to_server(&self, id: &str, player: &str) -> Result<Invitation> {
+        let server = self.hosted_server(id).await?;
+        let player = player.trim();
+        if !valid_player_name(player) {
+            return Err(Error::InvalidInput(format!(
+                "{player:?} is not a Minecraft name (1 to 16 letters, digits or _)"
+            )));
+        }
+        let dir = self.hosted_server_dir(&server.id)?;
+        if !supervisor_alive(&dir) {
+            return Err(Error::ServerNotRunning(server.id));
+        }
+        let request = Request::Allow {
+            player: player.to_owned(),
+        };
+        let added = match control::ask(&dir, &request, ANSWER_TIMEOUT * 2).await {
+            Ok(Reply::Allowed { added }) => added,
+            Ok(Reply::NoSuchPlayer) => {
+                return Err(Error::InvalidInput(format!(
+                    "there is no Minecraft account named {player}"
+                )));
+            }
+            Ok(Reply::Error { message }) => {
+                return Err(control_error(&dir, io::Error::other(message)));
+            }
+            Ok(_) => return Err(control_error(&dir, io::ErrorKind::InvalidData.into())),
+            Err(_) if closing(&dir).await => return Err(Error::ServerNotRunning(server.id)),
+            Err(e) => return Err(control_error(&dir, e)),
+        };
+        Ok(Invitation {
+            server_id: server.id,
+            player: player.to_owned(),
+            added,
+            address: server.tunnel.filter(|_| server.publish).map(|t| t.address),
+        })
+    }
+
+    /// The last `tail` lines of the server's console (`logs/shard-console.log`).
+    pub async fn hosted_server_log(&self, id: &str, tail: usize) -> Result<ServerLog> {
+        let server = self.hosted_server(id).await?;
+        let path = self
+            .hosted_server_dir(&server.id)?
+            .join(super::WORK_DIR)
+            .join(CONSOLE_LOG);
+        let text = match tokio::fs::read(&path).await {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Ok(ServerLog {
+                    server_id: server.id,
+                    path: None,
+                    lines: Vec::new(),
+                    truncated: false,
+                });
+            }
+            Err(e) => return Err(Error::io(&path, e)),
+        };
+        let all: Vec<&str> = text.lines().collect();
+        let start = all.len().saturating_sub(tail);
+        Ok(ServerLog {
+            server_id: server.id,
+            lines: all[start..].iter().map(|l| (*l).to_owned()).collect(),
+            truncated: start > 0,
+            path: Some(path),
+        })
+    }
+}
+
 impl From<RunState> for HostState {
     fn from(state: RunState) -> Self {
         match state {
@@ -658,6 +752,17 @@ impl Supervisor {
                         send_line(&mut stdin, "list").await;
                         tokio::spawn(answer_list(answers, order.reply));
                     }
+                    Request::Allow { player } => {
+                        if valid_player_name(&player) {
+                            let answers = seen.subscribe();
+                            send_line(&mut stdin, &format!("whitelist add {player}")).await;
+                            tokio::spawn(answer_allow(answers, player, order.reply));
+                        } else {
+                            let _ = order.reply.send(Reply::Error {
+                                message: format!("{player:?} is not a Minecraft name"),
+                            });
+                        }
+                    }
                     Request::Stop { timeout_ms } => {
                         waiting.push(order.reply);
                         let new = Instant::now() + Duration::from_millis(timeout_ms);
@@ -715,7 +820,7 @@ impl Supervisor {
             let _ = order.reply.send(match order.request {
                 Request::Stop { .. } => stopped.clone(),
                 Request::Status => self.status_reply(),
-                Request::List => Reply::Error {
+                Request::List | Request::Allow { .. } => Reply::Error {
                     message: "the server is not running".into(),
                 },
             });
@@ -800,6 +905,60 @@ async fn answer_list(mut lines: broadcast::Receiver<String>, reply: oneshot::Sen
             message: "the server did not answer the list command".into(),
         },
     });
+}
+
+async fn answer_allow(
+    mut lines: broadcast::Receiver<String>,
+    player: String,
+    reply: oneshot::Sender<Reply>,
+) {
+    let found = tokio::time::timeout(ANSWER_TIMEOUT, async {
+        loop {
+            match lines.recv().await {
+                Ok(line) => {
+                    if let Some(answer) = parse_allow(&line, &player) {
+                        return Some(answer);
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    })
+    .await;
+    let _ = reply.send(match found {
+        Ok(Some(answer)) => answer,
+        _ => Reply::Error {
+            message: "the server did not answer the whitelist command".into(),
+        },
+    });
+}
+
+/// A Java account name: 1 to 16 letters, digits or `_`. Nothing else reaches the
+/// console, so a name cannot carry a second command.
+pub(super) fn valid_player_name(name: &str) -> bool {
+    (1..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// The server's answer to `whitelist add <player>`, read only from the server's own
+/// messages (the text right after the first `]: `), so a player cannot fake it in the
+/// chat [VERIFICAR the texts with a real server; they are the game's en_us strings].
+pub(super) fn parse_allow(line: &str, player: &str) -> Option<Reply> {
+    let (_, message) = line.split_once("]: ")?;
+    let message = message.trim_end();
+    if let Some(name) = message
+        .strip_prefix("Added ")
+        .and_then(|m| m.strip_suffix(" to the whitelist"))
+    {
+        return name
+            .eq_ignore_ascii_case(player)
+            .then_some(Reply::Allowed { added: true });
+    }
+    match message {
+        "Player is already whitelisted" => Some(Reply::Allowed { added: false }),
+        "That player does not exist" => Some(Reply::NoSuchPlayer),
+        _ => None,
+    }
 }
 
 /// Una orden por la consola del servidor. Si no la lee (se está cerrando), da igual:
