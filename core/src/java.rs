@@ -1676,7 +1676,8 @@ mod tests {
                 "OpenJDK21U-jre_x64_linux_hotspot_21.0.5_11.tar.gz",
                 &bytes,
             )))
-            .expect(1)
+            // At least once: the loop below asks again after an ETXTBSY.
+            .expect(1..)
             .mount(&server)
             .await;
         Mock::given(method("GET"))
@@ -1761,7 +1762,8 @@ mod tests {
             .and(path("/v3/assets/latest/17/hotspot"))
             .and(query_param("image_type", "jre"))
             .respond_with(ResponseTemplate::new(200).set_body_string("[]"))
-            .expect(1)
+            // At least once: the loop below asks again after an ETXTBSY.
+            .expect(1..)
             .mount(&server)
             .await;
         Mock::given(method("GET"))
@@ -1772,7 +1774,7 @@ mod tests {
                 "jdk.tar.gz",
                 &bytes,
             )))
-            .expect(1)
+            .expect(1..)
             .mount(&server)
             .await;
         Mock::given(method("GET"))
