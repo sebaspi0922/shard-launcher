@@ -298,10 +298,10 @@ impl Core {
 /// - Una instancia Horizon nombra su build (`Core::validate_game` mira que exista).
 ///
 /// Forge no lleva la mc en el número de versión: aquí no se puede comprobar, y
-/// `Core::validate_game` lo mira contra la lista de versiones si la tiene en caché (si la
-/// versión no está y hay red, la vuelve a pedir antes de rechazar: puede ser recién
-/// publicada). Sin lista (nunca se abrió el selector de versiones) `{1.21.4, Forge, 47.1.0}` se guarda y
-/// falla al lanzar (404 del artefacto `<mc>-<v>`): límite conocido, I14 queda parcial.
+/// `Core::validate_game` lo mira contra la lista de versiones: la de la caché y, si la versión
+/// no está o no hay lista, con red la pide antes de rechazar (puede ser recién publicada).
+/// Sin red, o si la lista no llega, `{1.21.4, Forge, 47.1.0}` se guarda y falla al lanzar
+/// (404 del artefacto `<mc>-<v>`): límite conocido.
 ///
 /// Esto solo valida: quien cambia `mc` o `loader` (la CLI, el Picker de la UI) es quien
 /// suelta la versión del loader si quiere «la más reciente». Las importaciones (`import/`)
@@ -355,23 +355,25 @@ impl Core {
                 )));
             }
         }
-        // Forge no lleva la mc en el número: se mira la lista que ya hay en caché. Sin lista
-        // (nunca se abrió el selector, o hay red y la copia es vieja) se deja pasar. Si la
-        // versión no está en una copia reciente puede ser una recién publicada: con red se
-        // vuelve a pedir la lista antes de rechazar (si falla, no se rechaza).
+        // Forge no lleva la mc en el número: se mira la lista de la caché y, si la versión no
+        // está (o no hay lista), se vuelve a pedir a la red antes de rechazar: puede ser una
+        // recién publicada. Sin red, o si la petición falla, no se rechaza sin datos: solo
+        // con una copia en caché sin red se compara con ella.
         if game.loader == LoaderKind::Forge
             && let Some(v) = game.loader_version.as_deref()
-            && let Some(list) = forge::cached_versions(self, forge::Flavor::Forge, &game.mc).await
-            && !list.iter().any(|x| x == v)
-            && let Some(list) = forge::refreshed_versions(self, forge::Flavor::Forge, &game.mc)
-                .await
-                .or_else(|| self.http().is_offline().then_some(list))
-            && !list.iter().any(|x| x == v)
         {
-            return Err(Error::InvalidInput(format!(
-                "Forge {v} is not for Minecraft {}: it is not among its known versions",
-                game.mc
-            )));
+            let cacheada = forge::cached_versions(self, forge::Flavor::Forge, &game.mc).await;
+            if !cacheada.as_ref().is_some_and(|l| l.iter().any(|x| x == v))
+                && let Some(list) = forge::refreshed_versions(self, forge::Flavor::Forge, &game.mc)
+                    .await
+                    .or_else(|| cacheada.filter(|_| self.http().is_offline()))
+                && !list.iter().any(|x| x == v)
+            {
+                return Err(Error::InvalidInput(format!(
+                    "Forge {v} is not for Minecraft {}: it is not among its known versions",
+                    game.mc
+                )));
+            }
         }
         Ok(())
     }
