@@ -266,6 +266,39 @@ pub fn session_json(session: &Session) -> Result<String> {
     .to_string())
 }
 
+/// Los SHA-1 de los JSON de `mc` que acepta una build, según su `research-lock.json`:
+/// primero `manifest_sha1` (el que horizon-launcher baja) y después los que Mojang
+/// republicó (`accepted_manifest_sha1`). `None` si el lock es de otra versión o no
+/// trae un `manifest_sha1` válido. Los que no son un SHA-1 se descartan: van a una URL.
+pub fn pinned_version_jsons(lock: &serde_json::Value, mc: &str) -> Option<Vec<String>> {
+    let game = lock.get("minecraft")?;
+    if game.get("version")?.as_str()? != mc {
+        return None;
+    }
+    let sha1 = |v: &serde_json::Value| {
+        v.as_str()
+            .filter(|s| {
+                s.len() == 40
+                    && s.bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            })
+            .map(str::to_owned)
+    };
+    let mut all = vec![sha1(game.get("manifest_sha1")?)?];
+    if let Some(list) = game
+        .get("accepted_manifest_sha1")
+        .and_then(|l| l.as_array())
+    {
+        all.extend(list.iter().filter_map(sha1));
+    }
+    Some(all)
+}
+
+/// Dónde publica Mojang el JSON de `mc` con ese SHA-1: piston-meta guarda cada uno.
+pub fn version_json_url(sha1: &str, mc: &str) -> String {
+    format!("https://piston-meta.mojang.com/v1/packages/{sha1}/{mc}.json")
+}
+
 /// Respuestas reales de `--launch-api` (Launch API 0.1.1).
 #[cfg(test)]
 pub(crate) mod tests_fixtures {
@@ -280,6 +313,41 @@ mod tests {
     use super::tests_fixtures::{CLIENT, PREPARE};
     use super::*;
     use crate::secrets::Secret;
+
+    /// El `minecraft` del `research-lock.json` de la nightly del 13-dic-2026 (7ec3f5b),
+    /// recortado: no conoce el JSON de 26.3 que Mojang publicó el 17-dic (8a56e718…).
+    #[test]
+    fn json_fijados_del_lock_de_la_nightly_del_13_dic() {
+        let lock = serde_json::json!({"minecraft": {
+            "version": "26.3",
+            "manifest_sha1": "11f1aefe473eefba0af62e3286c33b692807b2eb",
+            "accepted_manifest_sha1": [
+                "4fe1aa1ef8da1cb95c5bad1fb98890ca56dd8ca3",
+                "a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7",
+                "../../no-es-un-sha1",
+            ],
+            "client_sha1": "e877b6a07acd633fb3bb475002175cec036e7b87",
+        }});
+        let fijados = pinned_version_jsons(&lock, "26.3").unwrap();
+        assert_eq!(
+            fijados,
+            [
+                "11f1aefe473eefba0af62e3286c33b692807b2eb",
+                "4fe1aa1ef8da1cb95c5bad1fb98890ca56dd8ca3",
+                "a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7",
+            ]
+        );
+        assert!(!fijados.iter().any(|s| s.starts_with("8a56e718")));
+        assert_eq!(
+            version_json_url(&fijados[0], "26.3"),
+            "https://piston-meta.mojang.com/v1/packages/11f1aefe473eefba0af62e3286c33b692807b2eb/26.3.json"
+        );
+        // Otra versión, sin `minecraft` o con un `manifest_sha1` que no es un SHA-1: nada.
+        assert_eq!(pinned_version_jsons(&lock, "26.4.1"), None);
+        assert_eq!(pinned_version_jsons(&serde_json::json!({}), "26.3"), None);
+        let roto = serde_json::json!({"minecraft": {"version": "26.3", "manifest_sha1": "x/../y"}});
+        assert_eq!(pinned_version_jsons(&roto, "26.3"), None);
+    }
 
     #[test]
     fn respuestas_reales_de_la_launch_api() {
