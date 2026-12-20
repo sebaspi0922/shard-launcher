@@ -201,3 +201,26 @@ proptest! {
         })?;
     }
 }
+
+/// An unreadable `doctor-undo.json` (a crash mid-write, a hand edit) is set aside like an
+/// unreadable `backups.json`: there is nothing to undo, and the Doctor's analysis, which asks
+/// for it first, still runs.
+#[tokio::test]
+async fn an_unreadable_undo_note_is_set_aside() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (core, id) = abrir(tmp.path()).await;
+    let note = archivo_undo(&core, &id);
+    std::fs::write(&note, "{no json").unwrap();
+
+    assert!(core.doctor_undo_info(&id).await.unwrap().is_none());
+    assert!(!note.exists());
+    let aside: Vec<_> = std::fs::read_dir(note.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("doctor-undo.json."))
+        .collect();
+    assert_eq!(aside.len(), 1, "{aside:?}");
+    // With the note set aside, Undo says there is nothing to undo.
+    let err = core.undo_doctor_fix(&id).await.unwrap_err();
+    assert!(matches!(err, lcore::Error::InvalidInput(_)), "{err:?}");
+}
