@@ -1,0 +1,486 @@
+//! Java servers, Vanilla and Fabric: the verified downloads, the instance's mods and
+//! `server.properties` (docs/jugar-con-amigos.md, PR 6).
+//!
+//! `server.jar` comes from Mojang's version JSON (`downloads.server`, checked with its
+//! sha1 and size). Fabric's server profile (`meta.fabricmc.net`, `/server/json`) lists
+//! the loader's libraries, most with their sha1 and the rest with a `.sha1` on the
+//! Maven; they go to the shared `libraries/` folder, like the client's. Fabric starts with `KnotServer` and `fabric.gameJarPath` pointing
+//! at `server.jar`, which is what the installer's `fabric-server-launch.jar` does.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::{HostState, HostStatus, HostedServer, ServerKind, ServerLaunch, WORK_DIR};
+use crate::doctor::metadata::{FabricSide, JarMeta, fabric_side, read_jar};
+use crate::download::{DownloadTask, Verify, download_all, maven_sha1};
+use crate::fsutil::blocking;
+use crate::launcher::Core;
+use crate::meta::library::Library;
+use crate::meta::rules::{Features, Platform};
+use crate::net::check_status;
+use crate::{Error, Result};
+
+#[cfg(test)]
+mod tests;
+
+pub(crate) const FABRIC_META: &str = "https://meta.fabricmc.net/v2";
+const SERVER_JAR: &str = "server.jar";
+const PROPERTIES: &str = "server.properties";
+const MODS_DIR: &str = "mods";
+/// Ports tried after the saved one when it is taken.
+const PORT_TRIES: u16 = 100;
+/// Java when the version JSON does not say (versions before 1.17 ran on Java 8).
+const DEFAULT_JAVA: u32 = 8;
+
+/// What a Java server runs, before the Java to run it with is known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct JavaServerFiles {
+    pub java_major: u32,
+    /// JVM arguments that Fabric's profile asks for.
+    pub jvm_args: Vec<String>,
+    pub entry: Entry,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Entry {
+    /// `java -jar server.jar`.
+    Jar(PathBuf),
+    Fabric {
+        classpath: Vec<PathBuf>,
+        main_class: String,
+        game_jar: PathBuf,
+    },
+}
+
+/// Fabric's server profile: only what the server needs from it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FabricServerProfile {
+    main_class: String,
+    #[serde(default)]
+    arguments: FabricArguments,
+    libraries: Vec<Library>,
+}
+
+#[derive(Default, Deserialize)]
+struct FabricArguments {
+    #[serde(default)]
+    jvm: Vec<String>,
+}
+
+/// Why a mod of the instance does not go to the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeftOutReason {
+    /// `"environment": "client"` in its `fabric.mod.json`.
+    ClientOnly,
+    /// e4mc's author advises against it on a dedicated server; the server has its own
+    /// address.
+    E4mc,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LeftOutMod {
+    pub file: String,
+    pub reason: LeftOutReason,
+}
+
+/// `sync_server_mods`: the instance's mods that the server got and those it did not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ServerMods {
+    pub server_id: String,
+    pub copied: Vec<String>,
+    pub left_out: Vec<LeftOutMod>,
+}
+
+impl Core {
+    /// Downloads what a Java server needs (checked), makes sure Java is there, writes
+    /// `server.properties` and starts it under its supervisor.
+    ///
+    /// Without the EULA accepted it fails with `consent_required` before downloading
+    /// anything; with the server on, with `server_running`. A taken port moves to the
+    /// next free one, saved in `server.json`.
+    pub async fn start_server(&self, id: &str) -> Result<HostStatus> {
+        self.start_server_from(id, FABRIC_META).await
+    }
+
+    pub(crate) async fn start_server_from(
+        &self,
+        id: &str,
+        fabric_meta: &str,
+    ) -> Result<HostStatus> {
+        let server = self.hosted_server(id).await?;
+        if server.eula.is_none() {
+            return Err(Error::ConsentRequired(server.id));
+        }
+        if !matches!(server.kind, ServerKind::Vanilla | ServerKind::Fabric) {
+            return Err(Error::InvalidInput(format!(
+                "{}: Shard cannot run {:?} servers yet",
+                server.id, server.kind
+            )));
+        }
+        if self.hosted_server_status(&server.id).await?.state != HostState::Stopped {
+            return Err(Error::ServerRunning(server.id));
+        }
+        let files = self.java_server_files(&server, fabric_meta).await?;
+        let java = self.ensure_java(files.java_major).await?;
+        let server = self.free_server_port(server).await?;
+        let work = self.hosted_server_dir(&server.id)?.join(WORK_DIR);
+        write_properties(&work, &server).await?;
+        let launch = java_launch(&java.path, server.memory_mb, &files)?;
+        self.start_hosted_server(&server.id, launch).await
+    }
+
+    /// Downloads `server.jar` and, for Fabric, the loader's libraries, checking each
+    /// file's sha1. What is already there and matches is not downloaded again.
+    pub(crate) async fn java_server_files(
+        &self,
+        server: &HostedServer,
+        fabric_meta: &str,
+    ) -> Result<JavaServerFiles> {
+        let version = self.vanilla_version(&server.mc).await?;
+        let download = version
+            .downloads
+            .as_ref()
+            .and_then(|d| d.server.clone())
+            .ok_or_else(|| {
+                Error::InvalidInput(format!(
+                    "Minecraft {} has no official server download",
+                    server.mc
+                ))
+            })?;
+        let java_major = version
+            .java_version
+            .as_ref()
+            .map_or(DEFAULT_JAVA, |j| j.major_version);
+        let work = self.hosted_server_dir(&server.id)?.join(WORK_DIR);
+        let game_jar = work.join(SERVER_JAR);
+        let mut tasks = vec![DownloadTask {
+            url: download.url.clone(),
+            dest: game_jar.clone(),
+            sha1: download.sha1.clone(),
+            size: download.size,
+        }];
+        let (entry, jvm_args) = match server.kind {
+            ServerKind::Fabric => {
+                let profile = self.fabric_server_profile(server, fabric_meta).await?;
+                let libs: Vec<_> = profile
+                    .libraries
+                    .iter()
+                    .flat_map(|l| l.resolve(&Platform::current(), &Features::new()))
+                    .collect();
+                let mut lib_tasks = self.library_downloads(&libs)?;
+                // The profile gives the sha1 of most libraries; the loader's and
+                // intermediary's come from the Maven (`.sha1`). Nothing goes unchecked.
+                for task in lib_tasks.iter_mut().filter(|t| t.sha1.is_none()) {
+                    task.sha1 =
+                        Some(maven_sha1(self.http(), &task.url).await?.ok_or_else(|| {
+                            Error::InvalidInput(format!(
+                                "{} publishes no sha1: it is not downloaded unchecked",
+                                task.url
+                            ))
+                        })?);
+                }
+                let classpath = lib_tasks.iter().map(|t| t.dest.clone()).collect();
+                tasks.append(&mut lib_tasks);
+                let entry = Entry::Fabric {
+                    classpath,
+                    main_class: profile.main_class,
+                    game_jar,
+                };
+                (entry, profile.arguments.jvm)
+            }
+            _ => (Entry::Jar(game_jar), Vec::new()),
+        };
+        let concurrency = self.settings().await.max_concurrent_downloads.max(1);
+        download_all(self.http(), tasks, concurrency, Verify::Size, |_, _| {}).await?;
+        Ok(JavaServerFiles {
+            java_major,
+            jvm_args,
+            entry,
+        })
+    }
+
+    async fn fabric_server_profile(
+        &self,
+        server: &HostedServer,
+        fabric_meta: &str,
+    ) -> Result<FabricServerProfile> {
+        let loader = match &server.loader_version {
+            Some(v) => v.clone(),
+            None => {
+                crate::loader::fabric::latest_stable(
+                    self,
+                    crate::loader::fabric::Flavor::Fabric,
+                    &server.mc,
+                )
+                .await?
+            }
+        };
+        let url = format!(
+            "{}/versions/loader/{}/{}/server/json",
+            fabric_meta.trim_end_matches('/'),
+            urlencode(&server.mc),
+            urlencode(&loader)
+        );
+        if self.http().is_offline() {
+            return Err(Error::Offline { url });
+        }
+        let resp = self.http().send(|c| c.get(&url)).await?;
+        if matches!(
+            resp.status(),
+            reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::BAD_REQUEST
+        ) {
+            return Err(Error::VersionNotFound(format!(
+                "Fabric {loader} server for {}",
+                server.mc
+            )));
+        }
+        let bytes = crate::net::leer_cuerpo(check_status(resp)?).await?;
+        serde_json::from_slice(&bytes).map_err(|e| Error::json("Fabric server profile", e))
+    }
+
+    /// Saves the next free port when the server's own is taken (by another program, or
+    /// another server of Shard that is on).
+    async fn free_server_port(&self, server: HostedServer) -> Result<HostedServer> {
+        let port = server.port;
+        let free = blocking(move || {
+            Ok((0..PORT_TRIES)
+                .filter_map(|n| port.checked_add(n))
+                .find(|&p| port_is_free(p)))
+        })
+        .await?;
+        match free {
+            Some(p) if p == server.port => Ok(server),
+            Some(p) => self.update_hosted_server(&server.id, |s| s.port = p).await,
+            None => Err(Error::InvalidInput(format!(
+                "ports {port} to {} are all taken",
+                port.saturating_add(PORT_TRIES - 1)
+            ))),
+        }
+    }
+
+    /// Copies the instance's Fabric mods to the server's `mods/`: all but those that
+    /// only run on the client and e4mc. What the server had in `mods/` from before is
+    /// replaced. Fails, copying nothing, when a mod that would go needs one that only
+    /// runs on the client.
+    pub async fn sync_server_mods(&self, id: &str) -> Result<ServerMods> {
+        let server = self.hosted_server(id).await?;
+        let mut out = ServerMods {
+            server_id: server.id.clone(),
+            copied: Vec::new(),
+            left_out: Vec::new(),
+        };
+        let (ServerKind::Fabric, Some(instance)) = (server.kind, &server.instance_id) else {
+            return Ok(out);
+        };
+        if self.hosted_server_status(&server.id).await?.state != HostState::Stopped {
+            return Err(Error::ServerRunning(server.id));
+        }
+        let from = self.instance_game_dir(instance)?.join(MODS_DIR);
+        let to = self
+            .hosted_server_dir(&server.id)?
+            .join(WORK_DIR)
+            .join(MODS_DIR);
+        let e4mc = self.lan_status(instance).await?.file;
+        let (copied, left_out) = blocking(move || copy_mods(&from, &to, e4mc.as_deref())).await?;
+        out.copied = copied;
+        out.left_out = left_out;
+        Ok(out)
+    }
+}
+
+/// `java [-Xmx] [Fabric's JVM arguments] (-jar server.jar | -cp … KnotServer) nogui`.
+pub(crate) fn java_launch(
+    java: &Path,
+    memory_mb: u32,
+    files: &JavaServerFiles,
+) -> Result<ServerLaunch> {
+    let text = |p: &Path| {
+        p.to_str().map(str::to_owned).ok_or_else(|| {
+            Error::InvalidInput(format!("{}: the path is not valid UTF-8", p.display()))
+        })
+    };
+    let mut args = vec![format!("-Xmx{memory_mb}M")];
+    args.extend(files.jvm_args.iter().cloned());
+    match &files.entry {
+        Entry::Jar(jar) => {
+            args.push("-jar".into());
+            args.push(text(jar)?);
+        }
+        Entry::Fabric {
+            classpath,
+            main_class,
+            game_jar,
+        } => {
+            args.push(format!("-Dfabric.gameJarPath={}", text(game_jar)?));
+            let joined = std::env::join_paths(classpath)
+                .map_err(|e| Error::InvalidInput(format!("Fabric's classpath: {e}")))?;
+            args.push("-cp".into());
+            args.push(text(Path::new(&joined))?);
+            args.push(main_class.clone());
+        }
+    }
+    args.push("nogui".into());
+    Ok(ServerLaunch {
+        program: java.to_owned(),
+        args,
+    })
+}
+
+fn urlencode(s: &str) -> String {
+    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
+}
+
+fn port_is_free(port: u16) -> bool {
+    std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+}
+
+/// What Shard decides in `server.properties`; the rest stays as the server wrote it.
+fn owned_properties(server: &HostedServer) -> Vec<(&'static str, String)> {
+    vec![
+        ("online-mode", "true".into()),
+        ("white-list", server.allowlist_only.to_string()),
+        ("enforce-whitelist", server.allowlist_only.to_string()),
+        // playit's agent connects over loopback: the server is not open to the LAN.
+        ("server-ip", "127.0.0.1".into()),
+        ("server-port", server.port.to_string()),
+    ]
+}
+
+async fn write_properties(work: &Path, server: &HostedServer) -> Result<()> {
+    let path = work.join(PROPERTIES);
+    let existing = match tokio::fs::read_to_string(&path).await {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(Error::io(&path, e)),
+    };
+    let text = merge_properties(&existing, &owned_properties(server));
+    crate::fsutil::write_atomic(&path, text.as_bytes()).await
+}
+
+/// Sets `set` in a `.properties` text: each key on the line where it already is, the
+/// rest at the end. Comments and other keys stay as they were.
+pub(crate) fn merge_properties(existing: &str, set: &[(&str, String)]) -> String {
+    let mut pending: Vec<&(&str, String)> = set.iter().collect();
+    let mut out = String::new();
+    for line in existing.lines() {
+        let trimmed = line.trim_start();
+        let key = if trimmed.starts_with(['#', '!']) {
+            ""
+        } else {
+            trimmed
+                .split(['=', ':'])
+                .next()
+                .unwrap_or_default()
+                .trim_end()
+        };
+        match pending
+            .iter()
+            .position(|(k, _)| !key.is_empty() && *k == key)
+        {
+            Some(i) => {
+                let (k, v) = pending.remove(i);
+                out.push_str(&format!("{k}={v}\n"));
+            }
+            None if set.iter().any(|(k, _)| *k == key) => {} // a repeated key: dropped
+            None => {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+    }
+    for (k, v) in pending {
+        out.push_str(&format!("{k}={v}\n"));
+    }
+    out
+}
+
+/// Copies the `.jar`s of `from` that run on the server into `to`, and removes from
+/// `to` the jars that are not among them. Returns (copied, left out).
+fn copy_mods(from: &Path, to: &Path, e4mc: Option<&str>) -> Result<(Vec<String>, Vec<LeftOutMod>)> {
+    let mut jars: Vec<String> = match std::fs::read_dir(from) {
+        Ok(entries) => entries
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| n.ends_with(".jar"))
+            .collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(Error::io(from, e)),
+    };
+    jars.sort();
+    let mut copied = Vec::new();
+    let mut left_out = Vec::new();
+    // Mod ids (and what they provide) that only the client has.
+    let mut client_ids = BTreeSet::new();
+    let mut server_mods = Vec::new();
+    for file in jars {
+        let path = from.join(&file);
+        let meta = read_jar(&path, &file, true);
+        let reason = if Some(file.as_str()) == e4mc {
+            Some(LeftOutReason::E4mc)
+        } else if fabric_side(&path) == Some(FabricSide::Client) {
+            Some(LeftOutReason::ClientOnly)
+        } else {
+            None
+        };
+        match reason {
+            Some(reason) => {
+                if reason == LeftOutReason::ClientOnly
+                    && let JarMeta::Mods { mods, .. } = &meta
+                {
+                    for m in mods {
+                        client_ids.insert(m.id.clone());
+                        client_ids.extend(m.provides.iter().map(|(id, _)| id.clone()));
+                    }
+                }
+                left_out.push(LeftOutMod { file, reason });
+            }
+            None => {
+                server_mods.push(meta);
+                copied.push(file);
+            }
+        }
+    }
+    // An id that a server mod also provides is there on the server too.
+    for meta in &server_mods {
+        if let JarMeta::Mods { mods, .. } = meta {
+            for m in mods {
+                client_ids.remove(&m.id);
+                for (id, _) in &m.provides {
+                    client_ids.remove(id);
+                }
+            }
+        }
+    }
+    for meta in &server_mods {
+        let JarMeta::Mods { mods, .. } = meta else {
+            continue;
+        };
+        for m in mods {
+            if let Some(dep) = m.depends.iter().find(|d| client_ids.contains(&d.id)) {
+                return Err(Error::InvalidInput(format!(
+                    "{} needs {}, which only runs on the client: the server would not start",
+                    m.file, dep.id
+                )));
+            }
+        }
+    }
+    std::fs::create_dir_all(to).map_err(|e| Error::io(to, e))?;
+    for file in &copied {
+        let dest = to.join(file);
+        std::fs::copy(from.join(file), &dest).map_err(|e| Error::io(&dest, e))?;
+    }
+    for entry in std::fs::read_dir(to).map_err(|e| Error::io(to, e))? {
+        let entry = entry.map_err(|e| Error::io(to, e))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".jar") && !copied.contains(&name) {
+            let path = entry.path();
+            std::fs::remove_file(&path).map_err(|e| Error::io(&path, e))?;
+        }
+    }
+    Ok((copied, left_out))
+}

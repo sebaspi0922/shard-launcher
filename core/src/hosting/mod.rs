@@ -11,6 +11,7 @@
 
 mod consent;
 mod control;
+mod java;
 mod process;
 
 #[cfg(test)]
@@ -27,6 +28,7 @@ use crate::paths::single_segment;
 use crate::{Error, Result};
 
 pub use consent::{ConsentVia, EulaConsent, MICROSOFT_PRIVACY_URL, MINECRAFT_EULA_URL};
+pub use java::{LeftOutMod, LeftOutReason, ServerMods};
 pub use process::{
     DEFAULT_STOP_TIMEOUT, HOST_RUN_ARG, HostState, HostStatus, Players, RunRecord, RunState,
     ServerLaunch, StopOutcome, run_host_supervisor,

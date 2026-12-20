@@ -416,6 +416,29 @@ fn new_meta(format: MetaFormat, id: &str, version: &str) -> ModMeta {
     }
 }
 
+/// Where a Fabric mod runs: `environment` in its `fabric.mod.json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FabricSide {
+    Client,
+    Server,
+    /// `"*"`, or no `environment`.
+    Both,
+}
+
+/// `environment` of the jar's own `fabric.mod.json` (nested jars are not looked at).
+/// `None` when the jar has none or cannot be read: not a Fabric mod.
+pub fn fabric_side(path: &Path) -> Option<FabricSide> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut zip = zip::ZipArchive::new(file).ok()?;
+    let text = read_text(&mut zip, "fabric.mod.json", 0, &mut Budget::new())?;
+    let v = lenient_json(&text)?;
+    Some(match v.get("environment").and_then(Value::as_str) {
+        Some("client") => FabricSide::Client,
+        Some("server") => FabricSide::Server,
+        _ => FabricSide::Both,
+    })
+}
+
 /// Fabric admite algunos caracteres de control sueltos en el JSON: se quitan.
 fn lenient_json(text: &str) -> Option<Value> {
     serde_json::from_str(text).ok().or_else(|| {

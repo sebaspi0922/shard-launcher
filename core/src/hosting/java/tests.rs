@@ -1,0 +1,383 @@
+//! Downloads against a local server, the launch command, `server.properties` and the
+//! mods that go to the server. Starting a real process is in `tests/servidor_propio.rs`.
+
+use serde_json::{Value, json};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use super::*;
+use crate::hosting::{ConsentVia, NewHostedServer};
+use crate::testutil::{core_un_intento, sha1_hex, zip_bytes};
+
+const MC: &str = "1.21.4";
+const LOADER: &str = "0.16.10";
+
+/// Mojang's manifest (in the cache) and version JSON, and the files they point to,
+/// served by `server`. `server_sha1` is what the JSON says `server.jar` hashes to.
+async fn mojang(core: &Core, server: &MockServer, server_sha1: &str) {
+    let version = json!({
+        "id": MC, "type": "release", "mainClass": "net.minecraft.client.main.Main",
+        "javaVersion": {"component": "java-runtime-delta", "majorVersion": 21},
+        "downloads": {"server": {
+            "url": format!("{}/server.jar", server.uri()),
+            "sha1": server_sha1, "size": b"servidor".len(),
+        }},
+    })
+    .to_string();
+    Mock::given(method("GET"))
+        .and(path(format!("/{MC}.json")))
+        .respond_with(ResponseTemplate::new(200).set_body_string(version.clone()))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/server.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"servidor".to_vec()))
+        .mount(server)
+        .await;
+    let manifest = json!({
+        "latest": {"release": MC, "snapshot": MC},
+        "versions": [{"id": MC, "type": "release",
+                      "url": format!("{}/{MC}.json", server.uri()),
+                      "sha1": sha1_hex(version.as_bytes())}],
+    });
+    core.http()
+        .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
+        .await;
+}
+
+/// Fabric's server profile with two libraries on the same local Maven; the loader's
+/// sha1 is only in the Maven's `.sha1`, which is not there when `loader_sha1` is `None`.
+async fn fabric(server: &MockServer, loader_sha1: Option<&str>) {
+    let lib = |name: &str, sha1: &str, size: usize| json!({"name": name, "url": format!("{}/maven/", server.uri()), "sha1": sha1, "size": size});
+    let profile = json!({
+        "id": format!("fabric-loader-{LOADER}-{MC}"), "inheritsFrom": MC,
+        "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotServer",
+        "arguments": {"game": [], "jvm": ["-XX:+UnlockDiagnosticVMOptions"]},
+        "libraries": [
+            // Like the real profile: the loader's sha1 is only on the Maven.
+            json!({"name": format!("net.fabricmc:fabric-loader:{LOADER}"),
+                   "url": format!("{}/maven/", server.uri())}),
+            lib(&format!("net.fabricmc:intermediary:{MC}"), &sha1_hex(b"intermedio"), b"intermedio".len()),
+        ],
+    });
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/v2/versions/loader/{MC}/{LOADER}/server/json"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(profile))
+        .mount(server)
+        .await;
+    let loader_jar = format!("net/fabricmc/fabric-loader/{LOADER}/fabric-loader-{LOADER}.jar");
+    if let Some(sha1) = loader_sha1 {
+        Mock::given(method("GET"))
+            .and(path(format!("/maven/{loader_jar}.sha1")))
+            .respond_with(ResponseTemplate::new(200).set_body_string(sha1.to_owned()))
+            .mount(server)
+            .await;
+    }
+    for (file, body) in [
+        (loader_jar.clone(), &b"cargador"[..]),
+        (
+            format!("net/fabricmc/intermediary/{MC}/intermediary-{MC}.jar"),
+            &b"intermedio"[..],
+        ),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/maven/{file}")))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(body.to_vec()))
+            .mount(server)
+            .await;
+    }
+}
+
+async fn hosted(core: &Core, kind: ServerKind, instance: Option<String>) -> HostedServer {
+    core.create_hosted_server(NewHostedServer {
+        name: "Con amigos".into(),
+        instance_id: instance,
+        kind,
+        mc: MC.into(),
+        loader_version: (kind == ServerKind::Fabric).then(|| LOADER.into()),
+    })
+    .await
+    .unwrap()
+}
+
+fn work(core: &Core, server: &HostedServer) -> PathBuf {
+    core.hosted_server_dir(&server.id).unwrap().join(WORK_DIR)
+}
+
+#[tokio::test]
+async fn vanilla_downloads_the_checked_server_jar() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core_un_intento(dir.path(), false).await;
+    let mock = MockServer::start().await;
+    mojang(&core, &mock, &sha1_hex(b"servidor")).await;
+    let server = hosted(&core, ServerKind::Vanilla, None).await;
+    let files = core.java_server_files(&server, "unused").await.unwrap();
+    let jar = work(&core, &server).join(SERVER_JAR);
+    assert_eq!(
+        files,
+        JavaServerFiles {
+            java_major: 21,
+            jvm_args: Vec::new(),
+            entry: Entry::Jar(jar.clone()),
+        }
+    );
+    assert_eq!(std::fs::read(&jar).unwrap(), b"servidor");
+}
+
+#[tokio::test]
+async fn a_server_jar_with_another_hash_is_not_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core_un_intento(dir.path(), false).await;
+    let mock = MockServer::start().await;
+    mojang(&core, &mock, &sha1_hex(b"otro")).await;
+    let server = hosted(&core, ServerKind::Vanilla, None).await;
+    let e = core.java_server_files(&server, "unused").await.unwrap_err();
+    assert_eq!(e.kind(), "hash_mismatch", "{e}");
+    assert!(!work(&core, &server).join(SERVER_JAR).exists());
+}
+
+#[tokio::test]
+async fn fabric_downloads_its_libraries_and_starts_with_knot() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core_un_intento(dir.path(), false).await;
+    let mock = MockServer::start().await;
+    mojang(&core, &mock, &sha1_hex(b"servidor")).await;
+    fabric(&mock, Some(&sha1_hex(b"cargador"))).await;
+    let server = hosted(&core, ServerKind::Fabric, None).await;
+    let meta = format!("{}/v2", mock.uri());
+    let files = core.java_server_files(&server, &meta).await.unwrap();
+    let libs = core.paths().libraries_dir();
+    let classpath = vec![
+        libs.join(format!(
+            "net/fabricmc/fabric-loader/{LOADER}/fabric-loader-{LOADER}.jar"
+        )),
+        libs.join(format!(
+            "net/fabricmc/intermediary/{MC}/intermediary-{MC}.jar"
+        )),
+    ];
+    let game_jar = work(&core, &server).join(SERVER_JAR);
+    assert_eq!(
+        files,
+        JavaServerFiles {
+            java_major: 21,
+            jvm_args: vec!["-XX:+UnlockDiagnosticVMOptions".into()],
+            entry: Entry::Fabric {
+                classpath: classpath.clone(),
+                main_class: "net.fabricmc.loader.impl.launch.knot.KnotServer".into(),
+                game_jar: game_jar.clone(),
+            },
+        }
+    );
+    assert_eq!(std::fs::read(&classpath[0]).unwrap(), b"cargador");
+    assert_eq!(std::fs::read(&game_jar).unwrap(), b"servidor");
+
+    let launch = java_launch(Path::new("/java/bin/java"), 3072, &files).unwrap();
+    let cp = std::env::join_paths(&classpath).unwrap();
+    assert_eq!(launch.program, PathBuf::from("/java/bin/java"));
+    assert_eq!(
+        launch.args,
+        [
+            "-Xmx3072M".to_owned(),
+            "-XX:+UnlockDiagnosticVMOptions".into(),
+            format!("-Dfabric.gameJarPath={}", game_jar.display()),
+            "-cp".into(),
+            cp.to_str().unwrap().into(),
+            "net.fabricmc.loader.impl.launch.knot.KnotServer".into(),
+            "nogui".into(),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_fabric_library_with_another_hash_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core_un_intento(dir.path(), false).await;
+    let mock = MockServer::start().await;
+    mojang(&core, &mock, &sha1_hex(b"servidor")).await;
+    fabric(&mock, Some(&sha1_hex(b"otro"))).await;
+    let server = hosted(&core, ServerKind::Fabric, None).await;
+    let meta = format!("{}/v2", mock.uri());
+    let e = core.java_server_files(&server, &meta).await.unwrap_err();
+    assert_eq!(e.kind(), "hash_mismatch", "{e}");
+}
+
+#[tokio::test]
+async fn a_fabric_library_with_no_sha1_anywhere_is_not_downloaded() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core_un_intento(dir.path(), false).await;
+    let mock = MockServer::start().await;
+    mojang(&core, &mock, &sha1_hex(b"servidor")).await;
+    fabric(&mock, None).await;
+    let server = hosted(&core, ServerKind::Fabric, None).await;
+    let meta = format!("{}/v2", mock.uri());
+    let e = core.java_server_files(&server, &meta).await.unwrap_err();
+    assert_eq!(e.kind(), "invalid_input", "{e}");
+    assert!(e.to_string().contains("fabric-loader"), "{e}");
+    let jar_requests = mock
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path().ends_with(".jar"))
+        .count();
+    assert_eq!(jar_requests, 0);
+}
+
+#[tokio::test]
+async fn start_without_the_eula_downloads_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core_un_intento(dir.path(), false).await;
+    let mock = MockServer::start().await;
+    mojang(&core, &mock, &sha1_hex(b"servidor")).await;
+    let server = hosted(&core, ServerKind::Vanilla, None).await;
+    let e = core.start_server(&server.id).await.unwrap_err();
+    assert_eq!(e.kind(), "consent_required", "{e}");
+    assert!(mock.received_requests().await.unwrap().is_empty());
+    assert!(!work(&core, &server).join(SERVER_JAR).exists());
+    assert!(!work(&core, &server).join(PROPERTIES).exists());
+}
+
+#[tokio::test]
+async fn a_taken_port_moves_to_the_next_free_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core_un_intento(dir.path(), true).await;
+    let server = hosted(&core, ServerKind::Vanilla, None).await;
+    let taken = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = taken.local_addr().unwrap().port();
+    let server = core
+        .update_hosted_server(&server.id, |s| s.port = port)
+        .await
+        .unwrap();
+    let moved = core.free_server_port(server.clone()).await.unwrap();
+    assert!(moved.port > port, "{}", moved.port);
+    assert_eq!(
+        core.hosted_server(&server.id).await.unwrap().port,
+        moved.port
+    );
+    drop(taken);
+}
+
+#[tokio::test]
+async fn a_start_that_cannot_download_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core_un_intento(dir.path(), true).await;
+    let server = hosted(&core, ServerKind::Vanilla, None).await;
+    core.accept_server_eula(&server.id, ConsentVia::Ui)
+        .await
+        .unwrap();
+    // Offline, with nothing downloaded: it fails before writing anything.
+    let e = core.start_server(&server.id).await.unwrap_err();
+    assert_eq!(e.kind(), "offline", "{e}");
+    assert!(!work(&core, &server).join("eula.txt").exists());
+    assert!(!work(&core, &server).join(PROPERTIES).exists());
+}
+
+#[test]
+fn shard_sets_its_properties_and_keeps_the_rest() {
+    let before = "#Minecraft server properties\n\
+                  motd=Hola\n\
+                  white-list=false\n\
+                  server-port=25565\n\
+                  online-mode=false\n\
+                  online-mode=false\n";
+    let server_like = [
+        ("online-mode", "true".to_owned()),
+        ("white-list", "true".into()),
+        ("server-ip", "127.0.0.1".into()),
+        ("server-port", "25566".into()),
+    ];
+    assert_eq!(
+        merge_properties(before, &server_like),
+        "#Minecraft server properties\n\
+         motd=Hola\n\
+         white-list=true\n\
+         server-port=25566\n\
+         online-mode=true\n\
+         server-ip=127.0.0.1\n"
+    );
+    assert_eq!(
+        merge_properties("", &server_like[..1]),
+        "online-mode=true\n"
+    );
+}
+
+fn fabric_mod(id: &str, environment: Option<&str>, depends: &[&str]) -> Vec<u8> {
+    let mut meta = json!({"schemaVersion": 1, "id": id, "version": "1.0"});
+    if let Some(env) = environment {
+        meta["environment"] = Value::from(env);
+    }
+    let deps: serde_json::Map<String, Value> = depends
+        .iter()
+        .map(|d| ((*d).to_owned(), json!("*")))
+        .collect();
+    meta["depends"] = Value::Object(deps);
+    zip_bytes(&[("fabric.mod.json", meta.to_string().as_bytes())])
+}
+
+#[test]
+fn only_mods_that_run_on_the_server_are_copied() {
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("mods"), dir.path().join("server/mods"));
+    std::fs::create_dir_all(&from).unwrap();
+    std::fs::create_dir_all(&to).unwrap();
+    for (file, bytes) in [
+        ("sodium.jar", fabric_mod("sodium", Some("client"), &[])),
+        ("lithium.jar", fabric_mod("lithium", Some("*"), &[])),
+        ("ledger.jar", fabric_mod("ledger", Some("server"), &[])),
+        ("old.jar", fabric_mod("old", None, &[])),
+        (
+            "e4mc-fabric-6.2.3.jar",
+            fabric_mod("e4mc_minecraft", Some("*"), &[]),
+        ),
+        ("off.jar.disabled", fabric_mod("off", None, &[])),
+    ] {
+        std::fs::write(from.join(file), bytes).unwrap();
+    }
+    std::fs::write(to.join("left-from-before.jar"), b"x").unwrap();
+    std::fs::write(to.join("notes.txt"), b"x").unwrap();
+
+    let (copied, left_out) = copy_mods(&from, &to, Some("e4mc-fabric-6.2.3.jar")).unwrap();
+    assert_eq!(copied, ["ledger.jar", "lithium.jar", "old.jar"]);
+    assert_eq!(
+        left_out,
+        [
+            LeftOutMod {
+                file: "e4mc-fabric-6.2.3.jar".into(),
+                reason: LeftOutReason::E4mc,
+            },
+            LeftOutMod {
+                file: "sodium.jar".into(),
+                reason: LeftOutReason::ClientOnly,
+            },
+        ]
+    );
+    let mut there: Vec<String> = std::fs::read_dir(&to)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    there.sort();
+    assert_eq!(there, ["ledger.jar", "lithium.jar", "notes.txt", "old.jar"]);
+}
+
+#[test]
+fn a_server_mod_that_needs_a_client_only_one_copies_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("mods"), dir.path().join("server/mods"));
+    std::fs::create_dir_all(&from).unwrap();
+    std::fs::write(
+        from.join("menu.jar"),
+        fabric_mod("modmenu", Some("client"), &[]),
+    )
+    .unwrap();
+    std::fs::write(
+        from.join("addon.jar"),
+        fabric_mod("addon", None, &["modmenu"]),
+    )
+    .unwrap();
+    let e = copy_mods(&from, &to, None).unwrap_err();
+    assert_eq!(e.kind(), "invalid_input", "{e}");
+    assert!(e.to_string().contains("addon.jar"), "{e}");
+    assert!(!to.exists());
+}
