@@ -756,7 +756,7 @@ impl Core {
             .is_symlink()
         {
             return Err(Error::InvalidInput(format!(
-                "la instancia «{id}» es un enlace simbólico y no se puede borrar: quita el enlace a mano"
+                "instance \"{id}\" is a symbolic link and cannot be deleted: remove the link by hand"
             )));
         }
         let now = now_secs();
@@ -2333,12 +2333,15 @@ mod tests {
         for alias in ["relativo", "absoluto"] {
             let e = core.delete_instance(alias).await.unwrap_err();
             assert_eq!(e.kind(), "invalid_input", "{e}");
-            assert!(e.to_string().contains("enlace simbólico"), "{e}");
+            assert!(e.to_string().contains("symbolic link"), "{e}");
             assert!(std::fs::symlink_metadata(instances.join(alias)).is_ok());
         }
         assert_eq!(std::fs::read_to_string(&json).unwrap(), antes);
         assert!(core.list_trash().await.unwrap().is_empty());
-        assert_eq!(std::fs::read_dir(core.paths().trash_dir()).map_or(0, |d| d.count()), 0);
+        assert_eq!(
+            std::fs::read_dir(core.paths().trash_dir()).map_or(0, |d| d.count()),
+            0
+        );
         assert_eq!(core.get_instance("survival").await.unwrap().id, "survival");
         // Una carpeta normal se borra como siempre.
         core.delete_instance("survival").await.unwrap();
