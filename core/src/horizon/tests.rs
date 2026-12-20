@@ -783,3 +783,25 @@ async fn shaders_de_horizon_uno_activo_y_archivos_locales() {
     assert!(game.join("shaderpacks/lumina.hshader").is_file());
 }
 mod props_tareas;
+
+/// The probe runs binaries this process has just unpacked. A thread that forked meanwhile keeps
+/// them open for writing until its child execs, and the kernel answers ETXTBSY: the probe waits
+/// that out instead of failing the install.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_probe_waits_out_a_binary_still_open_for_writing() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("horizon-client");
+    let mut held = std::fs::File::create(&exe).unwrap();
+    held.write_all(b"#!/bin/sh\necho launch-api\n").unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(held);
+    });
+    let out = run_launch_api(&exe).await;
+    release.join().unwrap();
+    assert_eq!(out.unwrap().trim(), "launch-api");
+}
