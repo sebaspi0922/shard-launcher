@@ -174,7 +174,14 @@ async fn fabric_downloads_its_libraries_and_starts_with_knot() {
     assert_eq!(std::fs::read(&game_jar).unwrap(), b"servidor");
 
     let launch = java_launch(Path::new("/java/bin/java"), 3072, &files).unwrap();
-    let cp = std::env::join_paths(&classpath).unwrap();
+    // Rebuilt from its components: on Windows the `/` of the joins above become `\`, as in
+    // the paths the code builds.
+    let cp = std::env::join_paths(
+        classpath
+            .iter()
+            .map(|p| p.components().collect::<PathBuf>()),
+    )
+    .unwrap();
     assert_eq!(launch.program, PathBuf::from("/java/bin/java"));
     assert_eq!(
         launch.args,
