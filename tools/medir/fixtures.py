@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
-"""Datos de prueba para medir la UI de Shard (carpetas de datos de `--data-dir`).
+"""Test data for measuring the Shard UI (`--data-dir` data folders).
 
-  fixtures.py instancias ORIGEN DESTINO N     ORIGEN (de `shard-ui --seed`) copiado a DESTINO con N instancias
-  fixtures.py pesada DESTINO [--base DIR] [--ligera]
-                                              una instancia con muchos mods, mundos, capturas y copias
-  fixtures.py precarga DATOS [--paginas P]    caché de Modrinth e iconos para buscar y abrir instancias sin red
+  fixtures.py instancias SOURCE DEST N      SOURCE (from `shard-ui --seed`) copied to DEST
+                                            with N instances
+  fixtures.py pesada DEST [--base DIR] [--ligera]
+                                            one instance with many mods, worlds, screenshots
+                                            and backups
+  fixtures.py precarga DATA [--paginas P]   Modrinth and icon cache to search and open
+                                            instances offline
 
-`instancias` y `pesada` son deterministas: misma semilla y mismo reloj fijo
-(`AHORA`, o `pesada --ahora`) dan los mismos bytes, jars y zips incluidos.
-`precarga` no: `fetched_at` es la hora real, porque la caché solo vale
-`TTL_BUSQUEDA` s. Solo usa la biblioteca estándar de Python 3.9 o posterior.
-Los archivos se escriben en binario (UTF-8, `\\n`) y los zips fijan
-`create_system`: los mismos bytes en Linux, macOS y Windows con la misma zlib.
-Los PNG de las capturas (y de los iconos) los comprime zlib y su flujo cambia
-entre versiones o con zlib-ng: con otra zlib los bytes de esos archivos pueden
-variar (el `level.dat` y los zips van sin comprimir y no dependen de ella). Para
-comparar corridas, compártase la plantilla ya generada.
+`instancias` and `pesada` are deterministic: the same seed and the same fixed clock
+(`AHORA`, or `pesada --ahora`) give the same bytes, jars and zips included.
+`precarga` is not: `fetched_at` is the real time, because the cache is only valid for
+`TTL_BUSQUEDA` s. It uses only the Python 3.9 or later standard library.
+Files are written in binary (UTF-8, `\\n`) and the zips fix `create_system`: the same
+bytes on Linux, macOS and Windows with the same zlib.
+The PNGs of the screenshots (and of the icons) are compressed by zlib and their stream
+changes between versions or with zlib-ng: with another zlib the bytes of those files
+may vary (`level.dat` and the zips are stored uncompressed and do not depend on it). To
+compare runs, share the already generated template.
 """
 import argparse
 import hashlib
@@ -48,7 +51,7 @@ def escribir_json(ruta: Path, valor) -> None:
 
 
 def ajustes_sin_red(datos: Path) -> None:
-    """check_updates y discord_rpc apagados: nada de red ni de procesos ajenos."""
+    """check_updates and discord_rpc off: no network and no foreign processes."""
     ruta = datos / "settings.json"
     ajustes = json.loads(ruta.read_text(encoding="utf-8")) if ruta.exists() else {"schema": 1, "language": "es"}
     ajustes.update(check_updates=False, discord_rpc=False)
@@ -76,12 +79,12 @@ def cmd_instancias(a) -> None:
     origen, destino = Path(a.origen), Path(a.destino)
     if origen != destino:
         if destino.exists():
-            sys.exit(f"{destino} ya existe")
+            sys.exit(f"{destino} already exists")
         shutil.copytree(origen, destino, symlinks=True)
     carpeta = destino / "instances"
     existentes = sorted(p.name for p in carpeta.iterdir() if (p / "instance.json").exists())
     if len(existentes) > a.n:
-        sys.exit(f"{origen} ya tiene {len(existentes)} instancias (más que {a.n})")
+        sys.exit(f"{origen} already has {len(existentes)} instances (more than {a.n})")
     modelo = json.loads((carpeta / existentes[0] / "instance.json").read_text(encoding="utf-8"))
     for n in range(1, a.n - len(existentes) + 1):
         ident = f"bench-{n:04}"
@@ -89,7 +92,7 @@ def cmd_instancias(a) -> None:
             continue
         escribir_json(carpeta / ident / "instance.json", dict(modelo, id=ident, name=f"Instancia de prueba {n:04}", last_played=None))
     ajustes_sin_red(destino)
-    print(f"{destino}: {sum(1 for _ in carpeta.glob('*/instance.json'))} instancias")
+    print(f"{destino}: {sum(1 for _ in carpeta.glob('*/instance.json'))} instances")
 
 
 # --- instancia pesada ---------------------------------------------------------
@@ -104,7 +107,7 @@ def nbt_etiqueta(tipo: int, nombre: str, carga: bytes) -> bytes:
 
 
 def level_dat(nombre: str, ms: int) -> bytes:
-    """`level.dat` mínimo pero válido: gzip de un NBT con `Data`."""
+    """Minimal but valid `level.dat`: gzip of an NBT with `Data`."""
     datos = b"".join([
         nbt_etiqueta(8, "LevelName", nbt_cadena(nombre)),
         nbt_etiqueta(3, "GameType", struct.pack(">i", 0)),
@@ -120,8 +123,8 @@ def level_dat(nombre: str, ms: int) -> bytes:
 
 
 def gzip_almacenado(datos: bytes) -> bytes:
-    """gzip con un bloque deflate sin comprimir: los mismos bytes con cualquier zlib o versión de Python
-    (`gzip.compress` cambia el byte de sistema y, con zlib-ng, el flujo)."""
+    """gzip with an uncompressed deflate block: the same bytes with any zlib or Python
+    version (`gzip.compress` changes the system byte and, with zlib-ng, the stream)."""
     assert len(datos) <= 0xFFFF
     return (b"\x1f\x8b\x08\x00" + bytes(4) + b"\x00\xff"
             + b"\x01" + struct.pack("<HH", len(datos), len(datos) ^ 0xFFFF) + datos
@@ -129,7 +132,7 @@ def gzip_almacenado(datos: bytes) -> bytes:
 
 
 def png(ancho: int, alto: int, filas) -> bytes:
-    """PNG RGB de 8 bits; `filas` da los bytes de cada fila sin el filtro."""
+    """8-bit RGB PNG; `filas` gives the bytes of each row without the filter."""
     def trozo(tipo: bytes, d: bytes) -> bytes:
         return struct.pack(">I", len(d)) + tipo + d + struct.pack(">I", zlib.crc32(tipo + d))
     crudo = b"".join(b"\x00" + f for f in filas)
@@ -138,7 +141,7 @@ def png(ancho: int, alto: int, filas) -> bytes:
 
 
 def captura(rng: random.Random, ancho=1920, alto=1080, bloque=16) -> bytes:
-    """1920×1080 con ruido por bloques de 16 px (se comprime, pero hay que decodificarla entera)."""
+    """1920×1080 with noise in 16 px blocks (it compresses, but must be decoded whole)."""
     columnas = ancho // bloque
     filas = []
     for _ in range(-(-alto // bloque)):
@@ -149,9 +152,10 @@ def captura(rng: random.Random, ancho=1920, alto=1080, bloque=16) -> bytes:
 
 
 def escribir_zip(z: zipfile.ZipFile, nombre: str, datos) -> None:
-    """`writestr` con fecha y sistema fijos: sin `ZipInfo` guarda la hora actual y cada corrida da otros bytes."""
+    """`writestr` with fixed date and system: without `ZipInfo` it stores the current
+    time and each run gives other bytes."""
     info = zipfile.ZipInfo(nombre, FECHA_ZIP)
-    info.create_system = 3  # por defecto, 0 en Windows y 3 en el resto: otros bytes según el SO
+    info.create_system = 3  # the default is 0 on Windows and 3 elsewhere: other bytes per OS
     z.writestr(info, datos, zipfile.ZIP_STORED)
 
 
@@ -167,7 +171,7 @@ def jar(rng: random.Random, ruta: Path, n: int, bytes_: int) -> str:
 def cmd_pesada(a) -> None:
     destino = Path(a.destino)
     if destino.exists():
-        sys.exit(f"{destino} ya existe")
+        sys.exit(f"{destino} already exists")
     if a.base:
         shutil.copytree(a.base, destino, symlinks=True)
     ajustes_sin_red(destino)
@@ -232,14 +236,14 @@ def cmd_pesada(a) -> None:
         for n in range(n_lineas):
             f.write(f"[12:{n // 3600 % 60:02}:{n // 60 % 60:02}] [Render thread/{niveles[n % 5]}] [net.minecraft.client.Minecraft/]: Línea de prueba {n}\n")
     total = sum(p.stat().st_size for p in dir_inst.rglob("*") if p.is_file()) + sum(p.stat().st_size for p in copias.rglob("*") if p.is_file())
-    print(f"{destino}: instancia «{ident}» con {n_jars} mods ({n_rastreados} rastreados), {n_mundos} mundos, "
-          f"{n_capturas} capturas, {n_copias} copias, {n_lineas} líneas de registro; {total / mb:.0f} MB")
+    print(f"{destino}: instance '{ident}' with {n_jars} mods ({n_rastreados} tracked), {n_mundos} worlds, "
+          f"{n_capturas} screenshots, {n_copias} backups, {n_lineas} log lines; {total / mb:.0f} MB")
 
 
 # --- Modrinth cache and icons ------------------------------------------------------
 
 def codificar(s: str) -> str:
-    """Como `url::form_urlencoded`: se quedan `*-._` y las alfanuméricas; el espacio es `+`."""
+    """Like `url::form_urlencoded`: `*-._` and alphanumerics are kept; space is `+`."""
     return quote_plus(s, safe="*").replace("~", "%7E")
 
 
@@ -257,14 +261,14 @@ def fnv64(s: str) -> int:
 
 
 def consultas_del_driver() -> list:
-    """Las palabras de `CONSULTAS` en bench_driver.rs (la única copia de la lista)."""
+    """The words of `CONSULTAS` in bench_driver.rs (the only copy of the list)."""
     fuente = (AQUI.parent / "medir-renderers" / "bench_driver.rs").read_text(encoding="utf-8")
     m = re.search(r"const CONSULTAS: \[&str; (\d+)\] = \[(.*?)\];", fuente, re.S)
     if not m:
-        sys.exit("no encuentro CONSULTAS en bench_driver.rs")
+        sys.exit("CONSULTAS not found in bench_driver.rs")
     palabras = re.findall(r'"([^"]*)"', m.group(2))
     if len(palabras) != int(m.group(1)):
-        sys.exit("CONSULTAS: la longitud declarada no coincide")
+        sys.exit("CONSULTAS: the declared length does not match")
     return palabras
 
 
@@ -287,7 +291,7 @@ def pagina(texto: str, offset: int) -> dict:
 
 
 def url_proyectos(ids: list) -> str:
-    """`GET /projects?ids=[…]` (`Modrinth::projects`): el JSON va compacto."""
+    """`GET /projects?ids=[…]` (`Modrinth::projects`): the JSON is compact."""
     return f"{BASE_MODRINTH}/projects?ids=" + codificar(json.dumps(ids, separators=(",", ":")))
 
 
@@ -303,11 +307,13 @@ def guardar_http(http: Path, url: str, cuerpo, ahora: int) -> None:
 
 
 def precargar_iconos_de_instancias(datos: Path, ahora: int) -> tuple:
-    """Lo que `Content::icons` (pestaña Contenido) pediría a Modrinth al abrir las instancias de `datos`.
+    """What `Content::icons` (Contenido tab) would ask Modrinth when opening the instances
+    of `datos`.
 
-    Los archivos con `project_id` piden `GET /projects`; los demás, su SHA-1 a `POST /version_files`
-    (sin caché HTTP: se evita dejándolos en `cache/content-icons.json` como «Modrinth no lo conoce»).
-    Devuelve (proyectos, hashes, iconos nuevos).
+    Files with `project_id` ask `GET /projects`; the others ask their SHA-1 via
+    `POST /version_files` (no HTTP cache: avoided by leaving them in
+    `cache/content-icons.json` as "Modrinth does not know it").
+    Returns (projects, hashes, new icons).
     """
     http, iconos = datos / "cache" / "http", datos / "cache" / "icons"
     proyectos, hashes = set(), {}
@@ -357,9 +363,9 @@ def cmd_precarga(a) -> None:
                 destino.write_bytes(icono(int(h["project_id"], 16)))
                 n_iconos += 1
     proyectos, hashes, n_iconos_inst = precargar_iconos_de_instancias(datos, ahora)
-    print(f"{datos}: {len(peticiones)} búsquedas en cache/http y {n_iconos} iconos nuevos en cache/icons; "
-          f"las instancias: {proyectos} proyectos rastreados, {hashes} SHA-1 sin proyecto y {n_iconos_inst} iconos nuevos; "
-          f"las búsquedas valen {TTL_BUSQUEDA} s y los proyectos {TTL_PROYECTOS} s desde ahora (repetir `precarga` antes de cada corrida)")
+    print(f"{datos}: {len(peticiones)} searches in cache/http and {n_iconos} new icons in cache/icons; "
+          f"the instances: {proyectos} tracked projects, {hashes} SHA-1 without a project and {n_iconos_inst} new icons; "
+          f"searches are valid for {TTL_BUSQUEDA} s and projects for {TTL_PROYECTOS} s from now (repeat `precarga` before each run)")
 
 
 def main() -> None:
@@ -372,13 +378,13 @@ def main() -> None:
     s.set_defaults(f=cmd_instancias)
     s = sub.add_parser("pesada")
     s.add_argument("destino")
-    s.add_argument("--base", help="carpeta de datos que se copia antes (p. ej. la de 17 instancias)")
-    s.add_argument("--ahora", type=int, default=AHORA, help="segundos desde epoch que fechan mundos, capturas y copias (por defecto, fijo)")
-    s.add_argument("--ligera", action="store_true", help="versión pequeña para probar el guion (segundos, no minutos)")
+    s.add_argument("--base", help="data folder copied first (e.g. the one with 17 instances)")
+    s.add_argument("--ahora", type=int, default=AHORA, help="seconds since epoch that date worlds, screenshots and backups (fixed by default)")
+    s.add_argument("--ligera", action="store_true", help="small version to test the script (seconds, not minutes)")
     s.set_defaults(f=cmd_pesada)
     s = sub.add_parser("precarga")
     s.add_argument("datos")
-    s.add_argument("--paginas", type=int, default=10, help="páginas de la búsqueda vacía (los «cargar más» de memoria)")
+    s.add_argument("--paginas", type=int, default=10, help="pages of the empty search (the in-memory \"load more\")")
     s.set_defaults(f=cmd_precarga)
     a = p.parse_args()
     a.f(a)

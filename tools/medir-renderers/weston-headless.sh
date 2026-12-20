@@ -40,7 +40,7 @@ close-animation=none
 focus-animation=none
 EOF
 renderer=${WESTON_RENDERER:-gl}
-case $renderer in gl|pixman) ;; *) echo "WESTON_RENDERER debe ser gl o pixman, no «$renderer»" >&2; exit 2 ;; esac
+case $renderer in gl|pixman) ;; *) echo "WESTON_RENDERER must be gl or pixman, not \"$renderer\"" >&2; exit 2 ;; esac
 extra=()
 [ "${WESTON_XWAYLAND:-0}" = 1 ] && extra+=(--xwayland)
 exec "$weston" --config="$ini" --socket="$sock" --backend=headless --renderer="$renderer" \

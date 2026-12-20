@@ -204,7 +204,7 @@ fn rechaza_paquetes_desconocidos_y_exige_el_appimage() {
     assert!(
         build(&release(dir.path()), &sk, &pk)
             .unwrap_err()
-            .contains("desconocido")
+            .contains("unknown")
     );
     std::fs::remove_file(dir.path().join("Shard-0.1.1-linux-x86_64.deb")).unwrap();
     std::fs::remove_file(dir.path().join("Shard-0.1.1-linux-x86_64.AppImage")).unwrap();

@@ -282,17 +282,17 @@ fn usa_red(nombre: &str) -> bool {
 pub fn start(ui: &MainWindow) {
     let nombre = std::env::var("SHARD_BENCH").unwrap_or_default();
     let Some(steps) = script_de(&nombre) else {
-        eprintln!("SHARD_BENCH={nombre:?} no es un guion (1, arranque, instancia, contenido, skins, memoria)");
+        eprintln!("SHARD_BENCH={nombre:?} is not a script (1, arranque, instancia, contenido, skins, memoria)");
         // `quit_event_loop` before `run_event_loop_until_quit` does nothing: the window would
         // stay open.
         std::process::exit(2);
     };
     if nombre != "1" && !timing::enabled() {
-        eprintln!("el guion {nombre} espera hitos de SHARD_TIMING: falta SHARD_TIMING=1");
+        eprintln!("script {nombre} expects SHARD_TIMING milestones: SHARD_TIMING=1 is missing");
         std::process::exit(2);
     }
     if usa_red(&nombre) && hay_red() && std::env::var("SHARD_BENCH_RED").as_deref() != Ok("1") {
-        eprintln!("el guion {nombre} mide con la caché, no con la red, y este proceso tiene red: córrelo con `unshare -rn` (ver tools/medir/README.md) o con SHARD_BENCH_RED=1 si la variante con red es lo que quieres");
+        eprintln!("script {nombre} measures with the cache, not the network, and this process has network access: run it with `unshare -rn` (see tools/medir/README.md) or with SHARD_BENCH_RED=1 if you want the network variant");
         std::process::exit(2);
     }
     if std::env::var_os("SHARD_BENCH_MAX").is_some() {

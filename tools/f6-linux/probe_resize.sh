@@ -40,5 +40,5 @@ for edge in se e s nw w n ne sw; do
   for i in 1 2 3 4 5; do p abs $((px+dx*i/5)) $((py+dy*i/5)); sleep 0.1; done
   sleep 0.3; p release; sleep 1
   read -r x2 y2 w2 h2 < <(rect)
-  echo "$edge: antes ${x},${y} ${w}x${h} -> después ${x2},${y2} ${w2}x${h2}"
+  echo "$edge: before ${x},${y} ${w}x${h} -> after ${x2},${y2} ${w2}x${h2}"
 done

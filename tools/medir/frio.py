@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Saca de la caché de páginas del sistema los archivos dados, para medir un
-arranque «en frío de disco» sin ser root:
+"""Drops the given files from the system page cache, to measure a "cold disk"
+start without being root:
 
-  frio.py RUTA [RUTA …]          archivos o carpetas (se recorren enteras)
-  frio.py --residente RUTA …     solo cuenta qué parte está en memoria (no toca nada)
+  frio.py PATH [PATH …]          files or folders (walked entirely)
+  frio.py --residente PATH …     only counts how much is in memory (touches nothing)
 
-Usa `posix_fadvise(POSIX_FADV_DONTNEED)` (Linux). Las páginas sucias no se
-sueltan: antes se hace `sync`. Típico:
+Uses `posix_fadvise(POSIX_FADV_DONTNEED)` (Linux). Dirty pages are not
+dropped: `sync` is run first. Typical use:
 
   python3 tools/medir/frio.py $B/shard-ui-bench $F/i17 /usr/share/fonts
 """
@@ -29,11 +29,11 @@ def archivos(rutas):
         elif p.is_file():
             yield p
         else:
-            print(f"frio.py: no existe {p}", file=sys.stderr)
+            print(f"frio.py: {p} does not exist", file=sys.stderr)
 
 
 def residente(ruta: Path):
-    """(páginas en memoria, páginas totales) según mincore(2)."""
+    """(pages in memory, total pages) according to mincore(2)."""
     tam = ruta.stat().st_size
     if tam == 0:
         return 0, 0
@@ -66,7 +66,7 @@ def main(argv):
         print(__doc__)
         return 2
     if not hasattr(os, "posix_fadvise"):
-        print("frio.py: este sistema no tiene posix_fadvise (solo Linux)", file=sys.stderr)
+        print("frio.py: this system has no posix_fadvise (Linux only)", file=sys.stderr)
         return 1
     if not solo_contar:
         os.sync()
@@ -88,9 +88,9 @@ def main(argv):
         except OSError as e:
             print(f"frio.py: {f}: {e}", file=sys.stderr)
     if solo_contar:
-        print(f"{n} archivos: {en_mem} de {total} páginas en memoria ({100 * en_mem / max(total, 1):.1f} %)")
+        print(f"{n} files: {en_mem} of {total} pages in memory ({100 * en_mem / max(total, 1):.1f} %)")
     else:
-        print(f"{n} archivos, {bytes_ / 1048576:.1f} MB fuera de la caché")
+        print(f"{n} files, {bytes_ / 1048576:.1f} MB out of the cache")
     return 0
 
 

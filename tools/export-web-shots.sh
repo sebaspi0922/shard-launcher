@@ -6,7 +6,7 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 escenas="$here/../target/paridad/slint"
-out="${1:?falta la carpeta del repo de la web}/public/img"
+out="${1:?missing the folder of the web repo}/public/img"
 mkdir -p "$out"
 
 # escena → nombre en la web
@@ -24,4 +24,4 @@ done
 # No background: the web animates the rings behind (keeps the transparency).
 magick "$escenas/web_home_graphite_es.png" -quality 85 -define webp:alpha-quality=100 \
   "$out/home_graphite_live.webp"
-echo "capturas en $out"
+echo "screenshots in $out"

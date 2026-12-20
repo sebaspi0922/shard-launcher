@@ -12,7 +12,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 bin=${SHARD_BENCH_BIN:-$here/../../target/medir-renderers/shard-ui-bench}
 run=$1; mkdir -p "$run"
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} WINIT_UNIX_BACKEND=wayland
-: "${WAYLAND_DISPLAY:?falta WAYLAND_DISPLAY (socket del compositor donde medir)}"
+: "${WAYLAND_DISPLAY:?WAYLAND_DISPLAY is missing (socket of the compositor to measure in)}"
 unset DISPLAY SLINT_BACKEND
 read -r -a all <<< "${RENDERERS:-software femtovg skia}"
 if command -v nvidia-smi >/dev/null; then
@@ -51,8 +51,8 @@ for size in tipica max; do
             esac
             # femtovg and Skia may give SIGSEGV on exit in Wayland (smithay's
             # clipboard thread); the log is already complete at that point.
-            "${launch[@]}" timeout 60 "$bin" --data-dir "$tag-data" > "$tag.log" 2>&1 || echo "salida $? en $size-$renderer-$i"
-            printf 'hecho %s-%s-%s\n' "$size" "$renderer" "$i"
+            "${launch[@]}" timeout 60 "$bin" --data-dir "$tag-data" > "$tag.log" 2>&1 || echo "exit $? in $size-$renderer-$i"
+            printf 'done %s-%s-%s\n' "$size" "$renderer" "$i"
             sleep 1
         done
     done

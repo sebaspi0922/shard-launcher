@@ -20,7 +20,7 @@ rm -rf "$src"
 mkdir -p "$src/source"
 git -C "$root" archive HEAD | tar -xf - -C "$src/source"
 winit=$(printf '%s\n' "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/i-slint-backend-winit-1.19.0 | head -n 1)
-[ -d "$winit" ] || { echo "falta $winit: compila shard-ui una vez antes" >&2; exit 1; }
+[ -d "$winit" ] || { echo "missing $winit: build shard-ui once first" >&2; exit 1; }
 cp -a "$winit" "$src/winit"
 python3 - "$src" "$here/bench_driver.rs" <<'PY'
 from pathlib import Path
@@ -54,4 +54,4 @@ cd "$src/source"
 export CARGO_TARGET_DIR="$out/target"
 nice -n 19 ionice -c3 cargo --config "patch.crates-io.i-slint-backend-winit.path='$src/winit'" build -p shard-ui --release
 cp "$out/target/release/shard-ui" "$out/shard-ui-bench"
-echo "listo: $out/shard-ui-bench"
+echo "ready: $out/shard-ui-bench"

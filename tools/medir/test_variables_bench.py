@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Las variables `SHARD_BENCH_*` que lee el driver están documentadas.
+"""The `SHARD_BENCH_*` variables that the driver reads are documented.
 
 `python3 -m unittest discover -s tools/medir`
 """
@@ -20,7 +20,7 @@ def leidas() -> set:
 
 
 def nombra(texto: str, variable: str) -> bool:
-    """La variable entera: `SHARD_BENCH` no cuenta por aparecer dentro de `SHARD_BENCH_END`."""
+    """The whole variable: `SHARD_BENCH` does not count for appearing inside `SHARD_BENCH_END`."""
     return re.search(rf"(?<![A-Z0-9_]){variable}(?![A-Z0-9_])", texto) is not None
 
 
@@ -32,12 +32,12 @@ class VariablesDocumentadas(unittest.TestCase):
     def test_cada_variable_leida_esta_en_el_readme(self):
         readme = README.read_text(encoding="utf-8")
         sin_doc = sorted(v for v in leidas() if not nombra(readme, v))
-        self.assertEqual(sin_doc, [], "variables que lee bench_driver.rs y tools/medir/README.md no nombra")
+        self.assertEqual(sin_doc, [], "variables that bench_driver.rs reads and tools/medir/README.md does not name")
 
     def test_cada_variable_leida_esta_en_la_cabecera_del_driver(self):
         cabecera = "\n".join(l for l in DRIVER.read_text(encoding="utf-8").splitlines() if l.startswith("//!"))
         sin_doc = sorted(v for v in leidas() if not nombra(cabecera, v))
-        self.assertEqual(sin_doc, [], "variables que lee bench_driver.rs y su cabecera no nombra")
+        self.assertEqual(sin_doc, [], "variables that bench_driver.rs reads and its header does not name")
 
 
 if __name__ == "__main__":

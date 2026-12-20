@@ -2,7 +2,7 @@
 # Parity harness: Slint scenes against the references in tools/paridad/ref
 # (taken from the Flutter app before the F7 cut).
 #
-#   tools/paridad.sh <escena|all> [--out DIR] [--no-fail]
+#   tools/paridad.sh <scene|all> [--out DIR] [--no-fail]
 #
 # 1. Renders the scenes in Slint with the software renderer, without a window.
 # 2. Compares: SSIM >= 0.97 per scene and boxes ±2 px; leaves informe.html,
@@ -22,7 +22,7 @@ while [ $# -gt 0 ]; do
   case $1 in
     --out) out=$2; shift 2 ;;
     --no-fail) fail=0; shift ;;
-    *) echo "argumento desconocido: $1" >&2; exit 2 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 py=${PYTHON:-python3}
@@ -37,5 +37,5 @@ set +e
   --out "$out" --scenes "$scene"
 status=$?
 set -e
-echo "informe: $out/informe.html"
+echo "report: $out/informe.html"
 [ "$fail" = 1 ] && exit $status || exit 0

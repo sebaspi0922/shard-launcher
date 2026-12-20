@@ -1,6 +1,6 @@
-//! Lo que no necesita procesos: `server.json`, ids, el EULA y los errores de un
-//! servidor apagado o que no existe. El supervisor y la parada ordenada se prueban con
-//! procesos de verdad en `tests/servidor_propio.rs`.
+//! What needs no processes: `server.json`, ids, the EULA and the errors of a server that is off
+//! or does not exist. The supervisor and the orderly stop are tested with real processes in
+//! `tests/servidor_propio.rs`.
 
 use std::time::Duration;
 
@@ -46,7 +46,7 @@ async fn crear_da_ids_distintos_y_deja_el_eula_sin_aceptar() {
 
     let carpeta = core.hosted_server_dir(&a.id).unwrap();
     assert!(carpeta.join("server").is_dir());
-    // El EULA no se acepta solo ni se deja escrito de antemano.
+    // The EULA is not accepted on its own nor left written in advance.
     assert!(!carpeta.join("server/eula.txt").exists());
     let json: serde_json::Value =
         serde_json::from_slice(&std::fs::read(carpeta.join("server.json")).unwrap()).unwrap();
@@ -96,7 +96,7 @@ async fn aceptar_el_eula_anota_quien_cuando_y_que_y_conserva_lo_demas() {
         .create_hosted_server(nuevo("Survival", ServerKind::Vanilla))
         .await
         .unwrap();
-    // Un campo de una versión más nueva de Shard no se pierde al reescribir.
+    // A field from a newer version of Shard is not lost when rewriting.
     let ruta = core.hosted_server_dir(&s.id).unwrap().join("server.json");
     let mut json: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&ruta).unwrap()).unwrap();
@@ -113,7 +113,7 @@ async fn aceptar_el_eula_anota_quien_cuando_y_que_y_conserva_lo_demas() {
     assert!(json["eula"].get("privacy_url").is_none(), "{json}");
     assert!(json["eula"]["accepted_at"].as_i64().unwrap() >= antes);
     assert_eq!(json["campo_futuro"]["x"], 1);
-    // Aceptar no escribe `eula.txt`: eso pasa al arrancar.
+    // Accepting does not write `eula.txt`: that happens on start.
     assert!(!ruta.with_file_name("server").join("eula.txt").exists());
 }
 
@@ -157,9 +157,9 @@ async fn validacion_al_crear() {
     sin_instancia.instance_id = Some("no-existe".into());
     let e = core.create_hosted_server(sin_instancia).await.unwrap_err();
     assert_eq!(e.kind(), "instance_not_found");
-    // Nada a medias.
+    // Nothing half done.
     assert!(core.hosted_servers().await.unwrap().is_empty());
-    // Un nombre muy largo no da un id que no quepa en la ruta del socket.
+    // A very long name does not give an id that does not fit in the socket path.
     let largo = core
         .create_hosted_server(nuevo(&"servidor ".repeat(20), ServerKind::Vanilla))
         .await
@@ -277,10 +277,10 @@ fn lee_la_respuesta_de_list() {
             .unwrap();
     assert_eq!((vacio.online, vacio.max), (0, 20));
     assert!(vacio.names.is_empty());
-    // Formato antiguo de Java y el de Bedrock.
+    // Old Java format and the Bedrock one.
     let viejo = parse_list("There are 1/10 players online:").unwrap();
     assert_eq!((viejo.online, viejo.max), (1, 10));
-    // Lo que escribe un jugador en el chat no es la respuesta del servidor.
+    // What a player types in the chat is not the server's response.
     assert_eq!(
         parse_list(
             "[12:00:05] [Server thread/INFO]: <Beto> There are 9 of a max of 9 players online: X"

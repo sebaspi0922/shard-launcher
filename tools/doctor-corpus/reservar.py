@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Marca como `reservado` (holdout) el ~20 % de los casos del corpus del doctor.
+"""Marks ~20 % of the doctor corpus cases as `reservado` (holdout).
 
-El reparto sale solo del hash del nombre de cada carpeta, así que no depende de
-lo que diga el doctor. Los casos reservados no se miran al ajustar reglas.
-Correr después de añadir casos: `python3 -I tools/doctor-corpus/reservar.py`.
+The split comes only from the hash of each folder name, so it does not depend on
+what the doctor says. Reserved cases are not looked at when tuning rules.
+Run after adding cases: `python3 -I tools/doctor-corpus/reservar.py`.
 """
 
 import hashlib
@@ -21,4 +21,4 @@ for n in names:
     data = json.loads(path.read_text())
     data["reservado"] = n in reserved
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-print(f"{len(reserved)} de {len(names)} casos reservados")
+print(f"{len(reserved)} of {len(names)} cases reserved")

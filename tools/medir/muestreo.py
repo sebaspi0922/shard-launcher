@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Muestrea la memoria de un proceso cada 500 ms (Linux):
+"""Samples the memory of a process every 500 ms (Linux):
 
-  muestreo.py PID [--cada 0.5] [--csv ARCHIVO]
-  muestreo.py --lanzar [--cada 0.5] [--csv ARCHIVO] -- ORDEN [ARGS …]
+  muestreo.py PID [--cada 0.5] [--csv FILE]
+  muestreo.py --lanzar [--cada 0.5] [--csv FILE] -- COMMAND [ARGS …]
 
-Cada muestra: `unix_us,pss_kb,rss_kb,vmhwm_kb` (PSS de /proc/PID/smaps_rollup,
-VmRSS y VmHWM de /proc/PID/status). Termina cuando el proceso muere y escribe
-el resumen (pico de PSS observado y VmHWM final). El mismo reloj `unix_us` que
-`SHARD_PHASE` y `SHARD_MEM` del driver sirve para cruzar los puntos del guion
-`SHARD_BENCH=memoria`.
+Each sample: `unix_us,pss_kb,rss_kb,vmhwm_kb` (PSS from /proc/PID/smaps_rollup,
+VmRSS and VmHWM from /proc/PID/status). It ends when the process dies and writes
+the summary (observed PSS peak and final VmHWM). The same `unix_us` clock as the
+driver's `SHARD_PHASE` and `SHARD_MEM` lets you match the points of the
+`SHARD_BENCH=memoria` script.
 """
 import argparse
 import subprocess
@@ -17,7 +17,7 @@ import time
 
 
 def leer(pid: int):
-    """(pss, rss, hwm) en kB, o None si el proceso ya no existe."""
+    """(pss, rss, hwm) in kB, or None if the process no longer exists."""
     try:
         with open(f"/proc/{pid}/smaps_rollup") as f:
             pss = next((int(l.split()[1]) for l in f if l.startswith("Pss:")), 0)
@@ -60,12 +60,12 @@ def main() -> int:
         argv, orden = argv[:i], argv[i + 1:]
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("pid", nargs="?", type=int)
-    p.add_argument("--lanzar", action="store_true", help="lanza la orden tras `--` y la muestrea")
+    p.add_argument("--lanzar", action="store_true", help="launches the command after `--` and samples it")
     p.add_argument("--cada", type=float, default=0.5)
-    p.add_argument("--csv", help="archivo de salida (por defecto, la salida estándar)")
+    p.add_argument("--csv", help="output file (standard output by default)")
     a = p.parse_args(argv)
     if a.lanzar == (a.pid is not None) or (a.lanzar and not orden):
-        p.error("o un PID, o --lanzar -- ORDEN")
+        p.error("either a PID, or --lanzar -- COMMAND")
     proceso = subprocess.Popen(orden) if a.lanzar else None
     pid = proceso.pid if proceso else a.pid
     salida = open(a.csv, "w") if a.csv else sys.stdout

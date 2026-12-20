@@ -1,11 +1,9 @@
-//! Servidores propios con procesos de verdad, sin red ni cuentas: el supervisor
-//! (`__host-run`), la parada ordenada con plazo, el registro entre procesos y el pid
-//! reciclado.
+//! Own servers with real processes, no network or accounts: the supervisor (`__host-run`), the
+//! orderly stop with deadline, the cross-process record and the recycled pid.
 //!
-//! Va con `harness = false` porque `start_hosted_server` relanza el ejecutable actual
-//! (`current_exe`) como supervisor: aquí ese ejecutable es este mismo binario, que en
-//! su `main` hace de supervisor, de servidor falso o corre las pruebas según sus
-//! argumentos.
+//! It uses `harness = false` because `start_hosted_server` relaunches the current executable
+//! (`current_exe`) as the supervisor: here that executable is this same binary, which in its
+//! `main` acts as supervisor, as fake server or runs the tests depending on its arguments.
 
 mod comun;
 
@@ -19,15 +17,15 @@ use lcore::hosting::{
     ServerKind, ServerLaunch, run_host_supervisor,
 };
 
-/// Argumento que convierte este binario en un servidor falso: `obediente` sale con
-/// `stop`; `terco` lo ignora.
+/// Argument that turns this binary into a fake server: `obediente` exits on `stop`; `terco`
+/// ignores it.
 const SERVIDOR_FALSO: &str = "--shard-servidor-falso";
-/// Un proceso cualquiera que se queda abierto (el «pid reciclado»).
+/// Any process that stays open (the "recycled pid").
 const DORMIR: &str = "--shard-dormir";
 /// As the server program: the supervisor never starts it. It writes its pid to
 /// `slow.pid` in the server folder and sleeps.
 const SLOW_SUPERVISOR: &str = "--shard-slow-supervisor";
-/// Nadie queda vivo para siempre si una prueba falla a medias.
+/// Nobody is left alive forever if a test fails halfway.
 const VIDA_MAXIMA: Duration = Duration::from_secs(120);
 
 const PRUEBAS: [&str; 6] = [
@@ -79,7 +77,7 @@ fn runtime() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
-/// Lo que hace un servidor de Minecraft por la consola, en pequeño.
+/// What a Minecraft server does through the console, in miniature.
 fn servidor_falso(modo: &str) {
     let terco = modo == "terco";
     let mut out = std::io::stdout();
@@ -89,7 +87,7 @@ fn servidor_falso(modo: &str) {
     )
     .unwrap();
     eprintln!("[Server thread/WARN]: una línea por stderr");
-    // Lo que el supervisor tiene que dejar escrito antes de arrancar.
+    // What the supervisor must leave written before starting.
     let eula = std::fs::read_to_string("eula.txt").unwrap_or_default();
     writeln!(
         out,
@@ -108,7 +106,7 @@ fn servidor_falso(modo: &str) {
         let Ok(linea) = linea else { break };
         match linea.trim() {
             "list" => {
-                // Un jugador que se hace pasar por la respuesta, y la de verdad.
+                // A player who passes as the response, and the real one.
                 writeln!(
                     out,
                     "[Server thread/INFO]: <Beto> There are 9 of a max of 9 players online: Mallory"
@@ -158,7 +156,7 @@ fn lanzamiento(modo: &str) -> ServerLaunch {
     }
 }
 
-/// Un servidor Vanilla con el EULA aceptado.
+/// A Vanilla server with the EULA accepted.
 async fn servidor_aceptado(core: &Core) -> String {
     accepted_server_named(core, "Con amigos").await
 }
@@ -224,7 +222,7 @@ async fn prende_y_se_apaga() {
         .unwrap();
     let carpeta = core.hosted_server_dir(&s.id).unwrap();
 
-    // Sin el EULA aceptado no arranca ni deja `eula.txt`.
+    // Without the EULA accepted it does not start and leaves no `eula.txt`.
     let e = core
         .start_hosted_server(&s.id, lanzamiento("obediente"))
         .await
@@ -235,7 +233,7 @@ async fn prende_y_se_apaga() {
     core.accept_server_eula(&s.id, ConsentVia::Cli)
         .await
         .unwrap();
-    // Un programa que no existe: el error del sistema llega a quien lo prende.
+    // A program that does not exist: the system error reaches whoever starts it.
     let roto = ServerLaunch {
         program: carpeta.join("no-existe"),
         args: Vec::new(),
@@ -356,7 +354,7 @@ async fn tras_reiniciar() {
         .await
         .unwrap();
     let pid = esperar_listo(&primero, &id).await.pid.unwrap();
-    // El launcher se cierra; el servidor no depende de él.
+    // The launcher closes; the server does not depend on it.
     drop(primero);
 
     let segundo = comun::abrir_sin_red(datos.path()).await;
@@ -372,9 +370,9 @@ async fn tras_reiniciar() {
     assert!(!vivo(pid));
 }
 
-/// Un `.run.json` de un servidor cuyo supervisor ya no está y cuyo pid lo usa ahora
-/// otro proceso: no cuenta como prendido y no se cierra. Con la hora de arranque y el
-/// ejecutable correctos sí es el servidor (huérfano) y `stop` lo cierra.
+/// A `.run.json` of a server whose supervisor is gone and whose pid is now used by another
+/// process: it does not count as running and is not killed. With the right start time and
+/// executable it is the server (orphaned) and `stop` kills it.
 async fn pid_reciclado() {
     let datos = tempfile::tempdir().unwrap();
     let core = comun::abrir_sin_red(datos.path()).await;
@@ -417,7 +415,7 @@ async fn pid_reciclado() {
         std::fs::write(carpeta.join(".run.json"), serde_json::to_vec(&r).unwrap()).unwrap();
     };
 
-    // El servidor arrancó hace una hora: este proceso, con su pid, es otro.
+    // The server started an hour ago: this process, with its pid, is another one.
     escribir(inicio - 3600);
     let estado = core.hosted_server_status(&id).await.unwrap();
     assert_eq!(estado.state, HostState::Stopped, "{estado:?}");
@@ -433,7 +431,7 @@ async fn pid_reciclado() {
         "se cerró un proceso ajeno"
     );
 
-    // Con su hora de arranque y su ejecutable es el servidor, sin supervisor.
+    // With its start time and its executable it is the server, without a supervisor.
     escribir(inicio);
     let estado = core.hosted_server_status(&id).await.unwrap();
     assert_eq!(estado.state, HostState::Running, "{estado:?}");

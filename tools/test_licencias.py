@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Pruebas de propiedades de `licencias.compatible` (el filtro de licencias
-frente a GPLv3): `python3 -I tools/test_licencias.py`. Solo biblioteca estándar,
-sin red y con semilla fija.
+"""Property tests for `licencias.compatible` (the license filter against GPLv3):
+`python3 -I tools/test_licencias.py`. Standard library only, no network and with a
+fixed seed.
 
-El oráculo evalúa un árbol que se construye antes de imprimir la expresión (AND
-pesa más que OR), así que no repite el analizador de licencias.py. Las
-expresiones mal formadas salen de estropear una bien formada de una forma que
-siempre la invalida.
+The oracle evaluates a tree that is built before printing the expression (AND
+binds tighter than OR), so it does not repeat the parser in licencias.py. Malformed
+expressions come from spoiling a well-formed one in a way that always invalidates it.
 """
 import importlib.util
 import random
@@ -75,8 +74,8 @@ def arbol(r: random.Random, prof: int):
 
 
 def tokens(nodo, padre, r: random.Random, sal: list) -> None:
-    """Imprime el árbol: paréntesis donde hacen falta (un OR dentro de un AND) y,
-    al azar, otros de más."""
+    """Prints the tree: parentheses where they are needed (an OR inside an AND) and,
+    at random, extra ones."""
     n = 1 if (nodo[0] == "or" and padre == "and") else 0
     while r.random() < 0.2:
         n += 1
@@ -105,9 +104,9 @@ def profundidad(toks) -> int:
 
 
 def imprimir(toks, r: random.Random, pegar: int = -1) -> str:
-    """Une los tokens con espacios, tabuladores o saltos de línea al azar y,
-    junto a paréntesis y `/`, a veces sin separación. `pegar`: el hueco que se
-    deja sin separación (token pegado al vecino)."""
+    """Joins the tokens with random spaces, tabs or newlines and,
+    next to parentheses and `/`, sometimes with no separator. `pegar`: the gap that
+    is left without a separator (token stuck to its neighbor)."""
     sal = [r.choice(["", " "])]
     for i, (tipo, texto) in enumerate(toks):
         if i:
@@ -125,7 +124,7 @@ def imprimir(toks, r: random.Random, pegar: int = -1) -> str:
 
 
 def bien_formada(r: random.Random):
-    """(árbol, lista de tokens) con como mucho 4 niveles de paréntesis."""
+    """(tree, token list) with at most 4 levels of parentheses."""
     while True:
         t = arbol(r, r.randint(1, 5))
         toks: list = []
@@ -144,7 +143,7 @@ def incompatible(r: random.Random):
 # --- Spoil tokens so that it is always malformed -----------------------------
 
 def con_parentesis(r: random.Random, toks):
-    """Los tokens con al menos un paréntesis (si no, envuelve todo en uno)."""
+    """The tokens with at least one parenthesis (if none, wraps everything in one)."""
     if any(t in ("(", ")") for t, _ in toks):
         return list(toks)
     return [("(", "(")] + list(toks) + [(")", ")")]
@@ -178,7 +177,7 @@ def operador_al_final(r, toks):
 
 
 def operando_sin_operador(r, toks):
-    """Un identificador pegado (en el sentido de la gramática) tras un operando."""
+    """An identifier stuck (in the grammar's sense) after an operand."""
     i = r.choice([i for i, (t, _) in enumerate(toks) if t in ("id", "exc", ")")])
     return list(toks[:i + 1]) + [("id", r.choice(COMPATIBLES))] + list(toks[i + 1:]), -1
 
@@ -192,7 +191,7 @@ def quitar_operador(r, toks):
 
 
 def quitar_operando(r, toks):
-    """Quita una hoja entera (con su WITH y su excepción)."""
+    """Removes a whole leaf (with its WITH and its exception)."""
     i = r.choice([i for i, (t, _) in enumerate(toks) if t == "id"])
     j = i + 3 if i + 1 < len(toks) and toks[i + 1][0] == "with" else i + 1
     return list(toks[:i]) + list(toks[j:]), -1
@@ -213,7 +212,7 @@ def with_sin_excepcion(r, toks):
 
 
 def with_encadenado(r, toks):
-    """`A WITH B WITH C`, o `(A) WITH B`: WITH solo cuelga de una licencia."""
+    """`A WITH B WITH C`, or `(A) WITH B`: WITH only attaches to a license."""
     i = r.choice([i for i, (t, _) in enumerate(toks) if t in ("exc", ")")] or [None])
     if i is None:
         return operador_al_final(r, toks)
@@ -222,7 +221,7 @@ def with_encadenado(r, toks):
 
 
 def palabra_pegada(r, toks):
-    """`MITAND Apache-2.0`: una palabra clave sin separar de su vecino."""
+    """`MITAND Apache-2.0`: a keyword not separated from its neighbor."""
     idx = [i for i in range(1, len(toks))
            if {toks[i - 1][0], toks[i][0]} & {"and", "or", "with"} and {toks[i - 1][0], toks[i][0]} & {"id", "exc"}]
     if not idx:
@@ -231,21 +230,21 @@ def palabra_pegada(r, toks):
 
 
 def token_malo(r, toks):
-    """Un token que no es un identificador donde iría una licencia o una excepción."""
+    """A token that is not an identifier where a license or an exception would go."""
     i = r.choice([i for i, (t, _) in enumerate(toks) if t in ("id", "exc")])
     return list(toks[:i]) + [("id", r.choice(TOKENS_MALOS))] + list(toks[i + 1:]), -1
 
 
 def docref_con_licencia(r, toks):
-    """`DocumentRef-x:<licencia SPDX>` en lugar de un identificador o de una excepción."""
+    """`DocumentRef-x:<SPDX license>` instead of an identifier or an exception."""
     i = r.choice([i for i, (t, _) in enumerate(toks) if t in ("id", "exc")])
     malo = f"DocumentRef-{r.choice(['x', 'ext', 'a.b'])}:{r.choice(COMPATIBLES + INCOMPATIBLES[:6] + EXCEPCIONES)}"
     return list(toks[:i]) + [("id", malo)] + list(toks[i + 1:]), -1
 
 
 def docref_como_excepcion(r, toks):
-    """`DocumentRef-x:LicenseRef-y` como excepción de un WITH: una excepción es un
-    idstring, no una referencia a otro documento."""
+    """`DocumentRef-x:LicenseRef-y` as the exception of a WITH: an exception is an
+    idstring, not a reference to another document."""
     malo = f"DocumentRef-{r.choice(['x', 'ext', 'a.b'])}:LicenseRef-{r.choice(['y', 'z-1'])}"
     idx = [i for i, (t, _) in enumerate(toks) if t == "exc"]
     if idx:
@@ -256,8 +255,8 @@ def docref_como_excepcion(r, toks):
 
 
 def cierre_de_menos_y_operando_suelto(r, toks):
-    """Dos defectos a la vez: falta un `)` y queda un operando suelto donde se espera
-    (`(MIT Apache-2.0`). Un solo defecto de paréntesis no puede dar esto."""
+    """Two defects at once: a `)` is missing and a loose operand is left where one is
+    expected (`(MIT Apache-2.0`). A single parenthesis defect cannot give this."""
     toks = con_parentesis(r, toks)
     cierres = [i for i, (t, _) in enumerate(toks) if t == ")"]
     if not cierres:

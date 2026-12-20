@@ -1,9 +1,8 @@
-//! Mundos, datapacks y capturas de una instancia.
+//! Worlds, datapacks and screenshots of an instance.
 //!
-//! `saves/<carpeta>/level.dat` es NBT con gzip; se lee y se reescribe como
-//! `fastnbt::Value` para conservar las etiquetas que no se tocan. Los campos
-//! cambian de sitio entre versiones, así que la lectura es tolerante: lo que
-//! falta es `None`.
+//! `saves/<carpeta>/level.dat` is gzipped NBT; it is read and rewritten as `fastnbt::Value` to
+//! keep the tags that are not touched. Fields move around between versions, so reading is
+//! tolerant: what is missing is `None`.
 
 use std::collections::HashMap;
 use std::fs;
@@ -23,19 +22,19 @@ use crate::paths::single_segment;
 use crate::{Error, Result};
 
 const LEVEL_DAT: &str = "level.dat";
-/// Subcarpeta de `datapacks/` donde viven los desactivados (también para Contenido).
+/// Subfolder of `datapacks/` where disabled ones live (also for Contenido).
 pub(crate) const DISABLED_DIR: &str = ".disabled";
-/// Forma antigua de un datapack desactivado (`<nombre>.disabled`), la que
-/// escribía Contenido. Solo cuenta en un archivo: Minecraft lo ignora, pero
-/// carga una carpeta llamada así, que por eso es un datapack activo más.
+/// Old form of a disabled datapack (`<nombre>.disabled`), the one Contenido wrote. It only
+/// counts for a file: Minecraft ignores it, but loads a folder with that name, which is
+/// therefore one more active datapack.
 const DISABLED_SUFFIX: &str = ".disabled";
-/// Tope de `level.dat` descomprimido (los reales pesan unos KB). `read_to_end`
-/// duplica el búfer justo cuando se llena, así que la mayor reserva es el doble:
-/// con 64 MiB eran 128 MiB, con 16 MiB son 32.
+/// Cap on decompressed `level.dat` (real ones weigh a few KB). `read_to_end` doubles the buffer
+/// right when it fills, so the largest allocation is double: with 64 MiB it was 128 MiB, with
+/// 16 MiB it is 32.
 const MAX_LEVEL_BYTES: u64 = 16 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------
-// Tipos públicos
+// Public types
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -138,9 +137,9 @@ impl Difficulty {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct WorldInfo {
-    /// Carpeta dentro de `saves/` (identifica el mundo).
+    /// Folder inside `saves/` (identifies the world).
     pub folder: String,
-    /// `LevelName`; la carpeta si falta.
+    /// `LevelName`; the folder if missing.
     pub name: String,
     pub game_mode: Option<GameMode>,
     pub difficulty: Option<Difficulty>,
@@ -152,9 +151,9 @@ pub struct WorldInfo {
     pub data_version: Option<i32>,
     pub size_bytes: u64,
     pub icon: Option<PathBuf>,
-    /// El `level.dat` no se pudo leer; el resto de campos queda vacío.
+    /// `level.dat` could not be read; the other fields are left empty.
     pub error: Option<String>,
-    /// El mismo error con su tipo estable (para que la UI lo traduzca).
+    /// The same error with its stable type (so the UI can translate it).
     pub error_notice: Option<Notice>,
 }
 
@@ -169,7 +168,7 @@ pub struct WorldPatch {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DatapackInfo {
-    /// Nombre del archivo `.zip` o de la carpeta.
+    /// Name of the `.zip` file or the folder.
     pub name: String,
     pub is_dir: bool,
     pub enabled: bool,
@@ -181,7 +180,7 @@ pub struct ScreenshotInfo {
     pub file: String,
     pub path: PathBuf,
     pub size: u64,
-    /// Segundos Unix de la última modificación.
+    /// Unix seconds of the last modification.
     pub modified: Option<i64>,
 }
 
@@ -190,14 +189,14 @@ pub struct ScreenshotInfo {
 // ---------------------------------------------------------------------------
 
 impl Core {
-    /// Mundos de la instancia, del último jugado al más antiguo.
+    /// Worlds of the instance, from last played to oldest.
     pub async fn list_worlds(&self, instance_id: &str) -> Result<Vec<WorldInfo>> {
         let saves = self.saves_dir(instance_id).await?;
         blocking(move || scan_worlds(&saves, true)).await
     }
 
-    /// Carpeta y nombre de cada mundo, en el mismo orden que `list_worlds`,
-    /// sin recorrer sus archivos para sumar el tamaño.
+    /// Folder and name of each world, in the same order as `list_worlds`, without walking their
+    /// files to add up the size.
     pub async fn list_world_names(&self, instance_id: &str) -> Result<Vec<(String, String)>> {
         let saves = self.saves_dir(instance_id).await?;
         blocking(move || {
@@ -209,7 +208,7 @@ impl Core {
         .await
     }
 
-    /// Cambia `Data.LevelName` (la carpeta no se renombra).
+    /// Changes `Data.LevelName` (the folder is not renamed).
     pub async fn rename_world(
         &self,
         instance_id: &str,
@@ -227,7 +226,7 @@ impl Core {
         .await
     }
 
-    /// Modo de juego, dificultad, hardcore y trucos del mundo.
+    /// Game mode, difficulty, hardcore and cheats of the world.
     pub async fn update_world(
         &self,
         instance_id: &str,
@@ -241,7 +240,7 @@ impl Core {
         .await
     }
 
-    /// Borra el mundo para siempre (no pasa por la papelera).
+    /// Deletes the world for good (it does not go through the trash).
     pub async fn delete_world(&self, instance_id: &str, folder: &str) -> Result<()> {
         let dir = self.world_dir(instance_id, folder).await?;
         self.ensure_instance_stopped(instance_id).await?;
@@ -259,7 +258,7 @@ impl Core {
         }
     }
 
-    /// Datapacks activos y desactivados del mundo, ordenados por nombre.
+    /// Active and disabled datapacks of the world, sorted by name.
     pub async fn list_datapacks(
         &self,
         instance_id: &str,
@@ -267,7 +266,7 @@ impl Core {
     ) -> Result<Vec<DatapackInfo>> {
         let packs = self.world_dir(instance_id, world).await?.join("datapacks");
         blocking(move || {
-            // Primero `.disabled/`: entre dos copias desactivadas gana esa, como en `disk_path`.
+            // `.disabled/` first: between two disabled copies that one wins, as in `disk_path`.
             let mut out = list_packs(&packs.join(DISABLED_DIR), false)?;
             out.extend(list_packs(&packs, true)?);
             out.sort_by(|a, b| {
@@ -277,16 +276,16 @@ impl Core {
                     .then(a.name.cmp(&b.name))
                     .then(b.enabled.cmp(&a.enabled))
             });
-            // El mismo nombre activo y desactivado: se queda el activo, que es
-            // el que carga el juego (igual que Contenido).
+            // The same name active and disabled: the active one stays, which is the one the game
+            // loads (same as Contenido).
             out.dedup_by(|b, a| a.name == b.name);
             Ok(out)
         })
         .await
     }
 
-    /// Activa o desactiva un datapack moviéndolo desde/hacia `datapacks/.disabled/`.
-    /// Reactiva también la forma antigua (el archivo `<nombre>.disabled`).
+    /// Enables or disables a datapack by moving it from/to `datapacks/.disabled/`. It also
+    /// re-enables the old form (the `<nombre>.disabled` file).
     pub async fn set_datapack_enabled(
         &self,
         instance_id: &str,
@@ -300,10 +299,11 @@ impl Core {
         blocking(move || {
             let active = packs.join(&name);
             match (enabled, exists(&active), datapack_off(&packs, &name)) {
-                // El activo gana: ya está en el estado pedido.
+                // The active one wins: it is already in the requested state.
                 (true, true, None) => Ok(()),
-                // Con el mismo nombre exacto la lista enseña el activo; con otras
-                // mayúsculas (macOS, Windows) son dos y no se puede activar sin pisar.
+                // With the exact same name the list shows the active one; with different
+                // capitalization (macOS, Windows) they are two and it cannot be enabled without
+                // overwriting.
                 (true, true, Some(_)) if has_entry(&packs, &name) => Ok(()),
                 (true, true, Some(_)) => Err(Error::InvalidInput(format!(
                     "a datapack named {name} already exists at the destination"
@@ -349,8 +349,8 @@ impl Core {
         .await
     }
 
-    /// Copia un datapack `.zip` (de fuera de la instancia) a `datapacks/` del
-    /// mundo, activado. Falla si ya hay uno con ese nombre (activo o no).
+    /// Copies a `.zip` datapack (from outside the instance) into the world's `datapacks/`, enabled.
+    /// Fails if one with that name already exists (active or not).
     pub async fn add_datapack(
         &self,
         instance_id: &str,
@@ -395,7 +395,7 @@ impl Core {
         .await
     }
 
-    /// Capturas de `screenshots/`, las más nuevas primero.
+    /// Screenshots from `screenshots/`, newest first.
     pub async fn list_screenshots(&self, instance_id: &str) -> Result<Vec<ScreenshotInfo>> {
         let dir = self.screenshots_dir(instance_id).await?;
         blocking(move || {
@@ -480,7 +480,7 @@ impl Core {
         Ok(dir)
     }
 
-    /// Lee `level.dat`, aplica `f` sobre `Data` y lo guarda (con copia en `level.dat_old`).
+    /// Reads `level.dat`, applies `f` over `Data` and saves it (with a copy in `level.dat_old`).
     async fn modify_level(
         &self,
         instance_id: &str,
@@ -510,9 +510,9 @@ impl Core {
 // NBT
 // ---------------------------------------------------------------------------
 
-/// Lee un NBT con gzip (o sin comprimir, si no empieza por la firma gzip). Lo
-/// que pasa de `MAX_LEVEL_BYTES` ya descomprimido es error, comprimido o no:
-/// `write_level` lo guarda con gzip y la lectura siguiente lo cortaría.
+/// Reads gzipped NBT (or uncompressed, if it does not start with the gzip signature). Anything
+/// over `MAX_LEVEL_BYTES` once decompressed is an error, compressed or not: `write_level` saves
+/// it with gzip and the next read would cut it.
 pub fn read_level(path: &Path) -> Result<Value> {
     let file = fs::File::open(path).map_err(|e| Error::io(path, e))?;
     let mut file = io::BufReader::new(file);
@@ -541,12 +541,12 @@ fn demasiado_grande() -> String {
     format!("over {} MiB uncompressed", MAX_LEVEL_BYTES >> 20)
 }
 
-/// Lo más que cabe en un texto NBT: su longitud va en un `u16`.
+/// The most that fits in an NBT string: its length goes in a `u16`.
 const MAX_TEXTO_NBT: usize = u16::MAX as usize;
 
-/// Bytes que ocupa `s` en el NBT (CESU-8 de Java: el NUL son 2 bytes y un
-/// carácter fuera del plano básico, 6). `read_level` acepta textos en UTF-8
-/// corriente, que al escribirse pueden ocupar más (40 000 NUL son 80 000 bytes).
+/// Bytes that `s` takes in the NBT (Java's CESU-8: NUL is 2 bytes and a character outside the
+/// basic plane, 6). `read_level` accepts ordinary UTF-8 strings, which can take more when
+/// written (40 000 NULs are 80 000 bytes).
 fn largo_nbt(s: &str) -> usize {
     s.chars()
         .map(|c| match c as u32 {
@@ -559,7 +559,7 @@ fn largo_nbt(s: &str) -> usize {
         .sum()
 }
 
-/// Algún texto (valor o nombre de campo) que no cabe en su `u16` de longitud.
+/// Some string (value or field name) that does not fit in its `u16` length.
 fn hay_texto_largo(v: &Value) -> bool {
     match v {
         Value::String(s) => largo_nbt(s) > MAX_TEXTO_NBT,
@@ -571,11 +571,10 @@ fn hay_texto_largo(v: &Value) -> bool {
     }
 }
 
-/// Escribe el NBT con gzip: antes copia el actual a `level.dat_old` y después
-/// escribe un temporal y lo renombra. Da error, sin tocar nada, si lo escrito
-/// no se podría volver a leer igual: un texto de más de 65 535 bytes ya en
-/// CESU-8 (`fastnbt` truncaría su longitud sin avisar) o un NBT de más de
-/// `MAX_LEVEL_BYTES`.
+/// Writes the NBT with gzip: first it copies the current one to `level.dat_old` and then writes
+/// a temporary file and renames it. It gives an error, touching nothing, if what is written
+/// could not be read back the same: a string of more than 65 535 bytes already in CESU-8
+/// (`fastnbt` would truncate its length silently) or an NBT of more than `MAX_LEVEL_BYTES`.
 pub fn write_level(path: &Path, value: &Value) -> Result<()> {
     let dir = path
         .parent()
@@ -587,8 +586,8 @@ pub fn write_level(path: &Path, value: &Value) -> Result<()> {
         ));
     }
     let raw = fastnbt::to_bytes(value).map_err(|e| bad_level(path, e))?;
-    // Lo que `read_level` no volvería a leer no se escribe: dejaría el mundo sin
-    // poder listarse ni editarse.
+    // What `read_level` would not read again is not written: it would leave the world unable to be
+    // listed or edited.
     if raw.len() as u64 > MAX_LEVEL_BYTES {
         return Err(bad_level(path, demasiado_grande()));
     }
@@ -668,7 +667,8 @@ fn difficulty_of(v: &Value) -> Option<Difficulty> {
     }
 }
 
-/// Campos que ya existen conservan su tipo (número o texto); los nuevos usan el formato clásico.
+/// Fields that already exist keep their type (number or string); new ones use the classic
+/// format.
 fn apply_patch(data: &mut HashMap<String, Value>, patch: &WorldPatch) {
     if let Some(mode) = patch.game_mode {
         let value = match data.get("GameType") {
@@ -714,8 +714,8 @@ fn apply_patch(data: &mut HashMap<String, Value>, patch: &WorldPatch) {
     }
 }
 
-/// Mundos de `saves` ordenados por última partida; con `with_size` suma
-/// además el tamaño de cada uno, repartiendo los mundos entre hilos.
+/// Worlds in `saves` sorted by last played; with `with_size` it also adds up the size of each
+/// one, spreading the worlds across threads.
 fn scan_worlds(saves: &Path, with_size: bool) -> Result<Vec<WorldInfo>> {
     let rd = match fs::read_dir(saves) {
         Ok(rd) => rd,
@@ -844,8 +844,8 @@ fn exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
 
-/// Dónde puede estar desactivado el datapack `name` de `packs`: primero
-/// `.disabled/<name>` (donde se escribe) y luego `<name>.disabled` (la forma antigua).
+/// Where the disabled datapack `name` of `packs` can be: first `.disabled/<name>` (where it is
+/// written) and then `<name>.disabled` (the old form).
 pub(crate) fn datapack_disabled_paths(packs: &Path, name: &str) -> [PathBuf; 2] {
     [
         packs.join(DISABLED_DIR).join(name),
@@ -853,9 +853,8 @@ pub(crate) fn datapack_disabled_paths(packs: &Path, name: &str) -> [PathBuf; 2] 
     ]
 }
 
-/// La copia desactivada del datapack `name` que hay en disco, si la hay:
-/// primero `.disabled/<name>` y luego el archivo `<name>.disabled`, si es un
-/// `.zip` (lo mismo que enseña [`list_packs`]).
+/// The disabled copy of the datapack `name` on disk, if there is one: first `.disabled/<name>`
+/// and then the file `<name>.disabled`, if it is a `.zip` (the same as [`list_packs`] shows).
 pub(crate) fn datapack_off(packs: &Path, name: &str) -> Option<PathBuf> {
     let [subdir, suffix] = datapack_disabled_paths(packs, name);
     if exists(&subdir) {
@@ -866,13 +865,13 @@ pub(crate) fn datapack_off(packs: &Path, name: &str) -> Option<PathBuf> {
     old.then_some(suffix)
 }
 
-/// ¿Hay en `dir` una entrada que se llame exactamente `name`? (`exists` no
-/// distingue mayúsculas en macOS y Windows).
+/// Is there an entry in `dir` named exactly `name`? (`exists` does not distinguish case on
+/// macOS and Windows).
 fn has_entry(dir: &Path, name: &str) -> bool {
     fs::read_dir(dir).is_ok_and(|rd| rd.flatten().any(|e| e.file_name() == name))
 }
 
-/// Nombre de un datapack tal como se lista, validado.
+/// Name of a datapack as listed, validated.
 fn datapack_name(name: &str) -> Result<String> {
     let name = single_segment(name)?;
     if name.starts_with('.') {
@@ -890,7 +889,7 @@ fn is_image(name: &str) -> bool {
     [".png", ".jpg", ".jpeg"].iter().any(|e| lower.ends_with(e))
 }
 
-/// Tamaño total de un directorio sin seguir enlaces simbólicos.
+/// Total size of a directory without following symlinks.
 fn dir_size(dir: &Path) -> u64 {
     let Ok(rd) = fs::read_dir(dir) else {
         return 0;
@@ -904,13 +903,13 @@ fn dir_size(dir: &Path) -> u64 {
         .sum()
 }
 
-/// Datapacks de `dir`; `enabled` es `false` cuando `dir` es `datapacks/.disabled/`.
+/// Datapacks in `dir`; `enabled` is `false` when `dir` is `datapacks/.disabled/`.
 fn list_packs(dir: &Path, enabled: bool) -> Result<Vec<DatapackInfo>> {
     let rd = match fs::read_dir(dir) {
         Ok(rd) => rd,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        // Un `.disabled` que no se puede leer (un archivo, sin permiso) cuenta
-        // como vacío, como en Contenido: no tapa los datapacks activos.
+        // A `.disabled` that cannot be read (a file, no permission) counts as empty, as in
+        // Contenido: it does not hide the active datapacks.
         Err(_) if !enabled => return Ok(Vec::new()),
         Err(e) => return Err(Error::io(dir, e)),
     };
@@ -924,9 +923,8 @@ fn list_packs(dir: &Path, enabled: bool) -> Result<Vec<DatapackInfo>> {
             continue;
         };
         let is_dir = meta.is_dir();
-        // Un archivo `<nombre>.disabled` en `datapacks/` es la forma antigua de
-        // desactivado. Una carpeta así la carga el juego, y en `.disabled/`
-        // todo va con el nombre que tiene en disco.
+        // A file `<nombre>.disabled` in `datapacks/` is the old form of disabled. A folder like
+        // that is loaded by the game, and in `.disabled/` everything goes by its name on disk.
         let (name, enabled) = match file.strip_suffix(DISABLED_SUFFIX) {
             Some(base) if enabled && !is_dir => (base.to_owned(), false),
             _ => (file, enabled),
@@ -962,7 +960,7 @@ mod tests {
     use crate::testutil::{core, instance};
     use fastnbt::{ByteArray, IntArray, LongArray, nbt};
 
-    /// `level.dat` clásico (1.16 – 1.21) con etiquetas que no se deben perder.
+    /// Classic `level.dat` (1.16 – 1.21) with tags that must not be lost.
     fn classic_level(name: &str, last_played: i64) -> Value {
         nbt!({
             "Data": {
@@ -1000,7 +998,7 @@ mod tests {
     fn put_level(dir: &Path, root: &Value) {
         fs::create_dir_all(dir).unwrap();
         let path = dir.join(LEVEL_DAT);
-        // Sin copia previa que ensucie el directorio.
+        // No earlier copy that dirties the directory.
         let raw = fastnbt::to_bytes(root).unwrap();
         let mut gz = GzEncoder::new(fs::File::create(&path).unwrap(), Compression::default());
         gz.write_all(&raw).unwrap();
@@ -1013,8 +1011,8 @@ mod tests {
         let core = core(tmp.path()).await;
         let id = instance(&core, "Nombres").await;
         let saves = core.instance_game_dir(&id).unwrap().join("saves");
-        // Muchos mundos, con fechas repetidas (desempate por carpeta), uno roto
-        // y otro sin nombre, con archivos de distinto tamaño.
+        // Many worlds, with repeated dates (tie broken by folder), one broken and one nameless,
+        // with files of different sizes.
         for i in 0..20 {
             let dir = saves.join(format!("m{i:02}"));
             put_level(
@@ -1035,10 +1033,10 @@ mod tests {
             .collect();
         assert_eq!(esperado.len(), 22);
         assert_eq!(core.list_world_names(&id).await.unwrap(), esperado);
-        // El tamaño de cada mundo sigue sumando sus archivos.
+        // Each world's size still adds up its files.
         let m19 = completa.iter().find(|w| w.folder == "m19").unwrap();
         assert!(m19.size_bytes >= 50 * 20);
-        // Sin instancia con saves, lista vacía.
+        // No instance with saves, empty list.
         let otra = instance(&core, "Sin saves").await;
         assert!(core.list_world_names(&otra).await.unwrap().is_empty());
     }
@@ -1053,7 +1051,7 @@ mod tests {
         put_level(&saves.join("nuevo"), &classic_level("Mundo nuevo", 9_000));
         fs::write(saves.join("nuevo/icon.png"), "png").unwrap();
         fs::write(saves.join("nuevo/region.mca"), vec![0u8; 100]).unwrap();
-        // Formato moderno: dificultad en `difficulty_settings`, modo como texto, sin Version.
+        // Modern format: difficulty in `difficulty_settings`, mode as text, no Version.
         put_level(
             &saves.join("moderno"),
             &nbt!({ "Data": {
@@ -1064,9 +1062,9 @@ mod tests {
                 "LastPlayed": 5_000i64
             }}),
         );
-        // Mínimo: casi todo falta.
+        // Minimal: almost everything is missing.
         put_level(&saves.join("vacio"), &nbt!({ "Data": {} }));
-        // Roto y sin level.dat.
+        // Broken and without level.dat.
         fs::create_dir_all(saves.join("roto")).unwrap();
         fs::write(saves.join("roto/level.dat"), "basura").unwrap();
         fs::create_dir_all(saves.join("no-es-mundo")).unwrap();
@@ -1093,7 +1091,7 @@ mod tests {
         assert_eq!(moderno.version_name, None);
         let roto = &list[3];
         assert!(roto.error.is_some() && roto.name == "roto");
-        // El mismo error con su tipo estable, para que la UI lo traduzca.
+        // The same error with its stable type, so the UI can translate it.
         let aviso = roto.error_notice.as_ref().unwrap();
         assert_eq!(aviso.kind, "level_dat_invalid");
         assert_eq!(Some(&aviso.message), roto.error.as_ref());
@@ -1118,7 +1116,7 @@ mod tests {
         assert_eq!(info.name, "Nuevo nombre");
         assert_eq!(info.folder, "m");
         assert!(dir.join("level.dat_old").is_file());
-        // Solo cambió LevelName.
+        // Only LevelName changed.
         let mut expected = original.clone();
         if let Value::Compound(top) = &mut expected
             && let Some(Value::Compound(data)) = top.get_mut("Data")
@@ -1126,7 +1124,7 @@ mod tests {
             data.insert("LevelName".into(), Value::String("Nuevo nombre".into()));
         }
         assert_eq!(read_level(&dir.join(LEVEL_DAT)).unwrap(), expected);
-        // `level.dat_old` es el anterior, legible.
+        // `level.dat_old` is the previous one, readable.
         assert_eq!(read_level(&dir.join("level.dat_old")).unwrap(), original);
 
         let info = core
@@ -1156,12 +1154,12 @@ mod tests {
         else {
             panic!()
         };
-        // Tipos clásicos: GameType int, Difficulty/hardcore/allowCommands byte.
+        // Classic types: GameType int, Difficulty/hardcore/allowCommands byte.
         assert_eq!(d.get("GameType"), Some(&Value::Int(1)));
         assert_eq!(d.get("Difficulty"), Some(&Value::Byte(3)));
         assert_eq!(d.get("hardcore"), Some(&Value::Byte(1)));
         assert_eq!(d.get("allowCommands"), Some(&Value::Byte(1)));
-        // Todo lo demás, intacto (tags desconocidos incluidos).
+        // Everything else, intact (unknown tags included).
         for key in e.keys() {
             if [
                 "GameType",
@@ -1177,7 +1175,7 @@ mod tests {
             assert_eq!(d.get(key), e.get(key), "cambió {key}");
         }
         assert_eq!(d.len(), e.len());
-        // Ningún temporal suelto.
+        // No stray temporary file.
         let names: Vec<_> = fs::read_dir(&dir)
             .unwrap()
             .map(|x| x.unwrap().file_name().to_string_lossy().into_owned())
@@ -1272,7 +1270,7 @@ mod tests {
         assert!(core.remove_datapack(&id, "m", "a.zip").await.is_err());
         assert_eq!(fs::read(saves.join("m/level.dat")).unwrap(), before);
         assert!(saves.join("m/datapacks/a.zip").exists());
-        // Listar sí se puede.
+        // Listing is possible.
         assert_eq!(core.list_worlds(&id).await.unwrap().len(), 1);
 
         core.inner.games.lock().await.clear();
@@ -1321,7 +1319,7 @@ mod tests {
         core.set_datapack_enabled(&id, "m", "carpeta", false)
             .await
             .unwrap();
-        // Repetir no falla.
+        // Repeating does not fail.
         core.set_datapack_enabled(&id, "m", "b.zip", true)
             .await
             .unwrap();
@@ -1364,7 +1362,7 @@ mod tests {
         fs::write(fuera.join("Terralith.zip"), "zip!").unwrap();
         fs::write(fuera.join("notas.txt"), "no").unwrap();
 
-        // Sin carpeta datapacks todavía: la crea.
+        // No datapacks folder yet: it creates it.
         let p = core
             .add_datapack(&id, "m", &fuera.join("Terralith.zip"))
             .await
@@ -1377,7 +1375,7 @@ mod tests {
             fs::read(world.join("datapacks/Terralith.zip")).unwrap(),
             b"zip!"
         );
-        // Repetido (también si está desactivado): error, no se pisa.
+        // Repeated (also if disabled): error, it is not overwritten.
         assert!(
             core.add_datapack(&id, "m", &fuera.join("Terralith.zip"))
                 .await
@@ -1391,7 +1389,7 @@ mod tests {
                 .await
                 .is_err()
         );
-        // Solo .zip que existan, y en un mundo que exista.
+        // Only .zip files that exist, and in a world that exists.
         assert!(
             core.add_datapack(&id, "m", &fuera.join("notas.txt"))
                 .await
@@ -1456,16 +1454,16 @@ mod tests {
         let root = classic_level("Ida y vuelta", 7);
         write_level(&path, &root).unwrap();
         assert_eq!(read_level(&path).unwrap(), root);
-        // Sin comprimir también se lee.
+        // Uncompressed is also read.
         let plain = tmp.path().join("plano.dat");
         fs::write(&plain, fastnbt::to_bytes(&root).unwrap()).unwrap();
         assert_eq!(read_level(&plain).unwrap(), root);
         assert!(read_level(&tmp.path().join("no-existe")).is_err());
     }
 
-    /// Un level.dat de 1 a unos 3000 niveles de anidamiento y con listas de `End`
-    /// (plano o en gzip): nunca entra en pánico ni desborda la pila, y si anida
-    /// más de 128 niveles o trae una lista de `End` con elementos es error.
+    /// A level.dat with 1 to about 3000 nesting levels and with `End` lists (plain or gzipped): it
+    /// never panics or overflows the stack, and if it nests more than 128 levels or has an `End`
+    /// list with elements it is an error.
     #[test]
     fn level_dat_anidado_o_con_listas_de_end() {
         use proptest::prelude::*;
@@ -1497,8 +1495,8 @@ mod tests {
             .unwrap();
     }
 
-    /// Un level.dat con 100 000 compuestos anidados desbordaba la pila
-    /// (abortaba el proceso). Con bytes al azar, error o valor, sin pánico.
+    /// A level.dat with 100 000 nested compounds overflowed the stack (it aborted the process).
+    /// With random bytes, error or value, no panic.
     #[test]
     fn level_dat_hostil() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1524,8 +1522,8 @@ mod tests {
         }
     }
 
-    /// Un gzip de pocos KB con una lista de millones de bytes se leía entero:
-    /// 56 bytes por elemento, cientos de MB. Ahora es error sin reservar nada.
+    /// A gzip of a few KB with a list of millions of bytes was read whole: 56 bytes per element,
+    /// hundreds of MB. Now it is an error without allocating anything.
     #[test]
     fn level_dat_con_una_lista_enorme_en_pocos_bytes() {
         use crate::nbt::arbitrario::{gzip, lista_de_bytes};
@@ -1535,15 +1533,15 @@ mod tests {
         assert!(bomba.len() < 16 * 1024, "{} bytes", bomba.len());
         fs::write(&path, &bomba).unwrap();
         assert!(read_level(&path).is_err());
-        // Con pocos elementos, el mismo archivo se lee.
+        // With few elements, the same file is read.
         fs::write(&path, gzip(&lista_de_bytes(1000))).unwrap();
         assert!(read_level(&path).is_ok());
     }
 
-    /// El `level.dat` de un mundo con Forge (1.7.10 a 1.16) guarda el mapa de
-    /// ids de cada registro como una lista de compuestos `{K, V}`: con un pack
-    /// grande son decenas de miles de ids, y se tiene que seguir leyendo, listar
-    /// y editar. 100 000 ids son unos 50 MB de memoria para el tope de `nbt` (64 MiB).
+    /// The `level.dat` of a world with Forge (1.7.10 to 1.16) stores the id map of each registry as
+    /// a list of `{K, V}` compounds: with a big pack that is tens of thousands of ids, and it still
+    /// has to be read, listed and edited. 100 000 ids are about 50 MB of memory for `nbt`'s cap (64
+    /// MiB).
     #[tokio::test]
     async fn level_dat_de_forge_con_muchos_ids_se_lee_y_se_edita() {
         let ids = |prefijo: &str, n: usize| {
@@ -1596,7 +1594,7 @@ mod tests {
         assert_eq!(editado.difficulty, Some(Difficulty::Hard));
     }
 
-    /// NBT plano con un array de `n` bytes: `n + 12` bytes en total.
+    /// Plain NBT with an array of `n` bytes: `n + 12` bytes in total.
     fn array_plano(n: usize) -> Vec<u8> {
         let mut b = vec![0x0a, 0, 0, 0x07, 0, 1, b'x'];
         b.extend_from_slice(&(n as i32).to_be_bytes());
@@ -1605,8 +1603,8 @@ mod tests {
         b
     }
 
-    /// Un gzip de 17 MiB de ceros dentro de un array de bytes bien formado:
-    /// descomprimido pasa de lo que se lee de un level.dat.
+    /// A 17 MiB gzip of zeros inside a well-formed byte array: decompressed it exceeds what is read
+    /// from a level.dat.
     #[test]
     fn level_dat_descomprimido_enorme() {
         use crate::nbt::arbitrario::gzip;
@@ -1619,22 +1617,21 @@ mod tests {
         assert!(read_level(&path).is_ok());
     }
 
-    /// Escribir lo leído lo conserva, también con un level.dat sin comprimir de
-    /// más de 16 MiB: se leía entero (sin tope), `write_level` lo guardaba con
-    /// gzip y la lectura siguiente lo cortaba en 16 MiB y fallaba, dejando un
-    /// mundo que no se podía listar ni editar. Ahora es error al leerlo, igual
-    /// que su versión comprimida, y lo que cabe va y vuelve.
+    /// Writing what was read keeps it, also with an uncompressed level.dat of more than 16 MiB: it
+    /// was read whole (no cap), `write_level` saved it with gzip and the next read cut it at 16 MiB
+    /// and failed, leaving a world that could not be listed or edited. Now it is an error on
+    /// reading, like its compressed version, and what fits goes back and forth.
     #[test]
     fn level_dat_plano_enorme_no_rompe_la_ida_y_vuelta() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("level.dat");
         let tope = MAX_LEVEL_BYTES as usize;
-        // Justo en el tope: se lee, se escribe y se vuelve a leer igual.
+        // Right at the cap: it is read, written and read again the same.
         fs::write(&path, array_plano(tope - 12)).unwrap();
         let leido = read_level(&path).unwrap();
         write_level(&path, &leido).unwrap();
         assert_eq!(read_level(&path).unwrap(), leido);
-        // Un byte de más: error de tamaño (no un `eof` de la lectura siguiente).
+        // One byte more: size error (not an `eof` on the next read).
         fs::write(&path, array_plano(tope - 11)).unwrap();
         let err = read_level(&path).unwrap_err().to_string();
         assert!(err.contains("over 16 MiB"), "{err}");
@@ -1642,8 +1639,8 @@ mod tests {
         assert!(read_level(&path).is_err());
     }
 
-    /// Un valor que serializado pasa del tope no se escribe: dejaría un
-    /// level.dat que `read_level` rechaza. El archivo que había queda como está.
+    /// A value that serialized exceeds the cap is not written: it would leave a level.dat that
+    /// `read_level` rejects. The file that was there stays as it is.
     #[test]
     fn write_level_no_escribe_lo_que_no_se_puede_volver_a_leer() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1661,8 +1658,8 @@ mod tests {
         assert_eq!(nombres, ["level.dat"], "sin level.dat_old ni temporales");
     }
 
-    /// NBT plano con la raíz `{<nombre>: <texto>}`; los textos van tal cual
-    /// (UTF-8 corriente, sin pasar por `fastnbt`, que truncaría su longitud).
+    /// Plain NBT with root `{<nombre>: <texto>}`; strings go as they are (ordinary UTF-8, without
+    /// going through `fastnbt`, which would truncate their length).
     fn plano_con_texto(nombre: &str, texto: &str) -> Vec<u8> {
         let mut v = vec![0x0a, 0, 0, 0x08];
         v.extend((nombre.len() as u16).to_be_bytes());
@@ -1673,11 +1670,10 @@ mod tests {
         v
     }
 
-    /// `read_level` acepta textos en UTF-8 corriente (NUL sueltos, emojis de 4
-    /// bytes) que al escribirse en CESU-8 ocupan más: 40 000 NUL son 80 000
-    /// bytes y 16 383 emojis, 98 298. Más de 65 535 bytes no caben en la
-    /// longitud del texto: `write_level` da error y no toca nada, en vez de
-    /// escribir un level.dat que ya no se lee.
+    /// `read_level` accepts ordinary UTF-8 strings (stray NULs, 4-byte emojis) that take more when
+    /// written in CESU-8: 40 000 NULs are 80 000 bytes and 16 383 emojis, 98 298. More than 65 535
+    /// bytes do not fit in the string length: `write_level` gives an error and touches nothing,
+    /// instead of writing a level.dat that can no longer be read.
     #[test]
     fn write_level_no_trunca_un_texto_que_crece_al_escribirse() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1702,17 +1698,16 @@ mod tests {
         }
     }
 
-    /// El borde exacto: lo que justo cabe en 65 535 bytes ya en CESU-8 se
-    /// escribe y se lee igual (si la cuenta de bytes se quedara corta, la
-    /// lectura fallaría); un byte más, no.
+    /// The exact edge: what just fits in 65 535 bytes already in CESU-8 is written and read the
+    /// same (if the byte count came up short, the read would fail); one byte more, no.
     #[test]
     fn un_texto_justo_en_el_tope_de_longitud_va_y_vuelve() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("level.dat");
         let justos = [
-            "\0".repeat(32_767),                // 2 bytes cada uno (65 534)
+            "\0".repeat(32_767),                // 2 bytes each (65 534)
             "…".repeat(21_845),                 // 3 bytes (65 535)
-            "😀".repeat(10_922),                // 4 al leer, 6 al escribir (65 532)
+            "😀".repeat(10_922),                // 4 when reading, 6 when writing (65 532)
             format!("{}é", "a".repeat(65_533)), // 65 535
         ];
         for texto in justos {
@@ -1721,7 +1716,8 @@ mod tests {
             write_level(&path, &leido).unwrap();
             assert_eq!(read_level(&path).unwrap(), leido);
         }
-        // Los que no crecen al escribirse (…) no pueden pasar: ya no cabrían al leer.
+        // Those that do not grow when written (…) cannot get through: they would no longer fit when
+        // reading.
         let pasado = ["\0".repeat(32_768), "😀".repeat(10_923)];
         for texto in pasado {
             fs::write(&path, plano_con_texto("x", &texto)).unwrap();
@@ -1730,9 +1726,9 @@ mod tests {
         }
     }
 
-    /// En el producto: editar un mundo con un level.dat plano de más de 16 MiB
-    /// da error y lo deja intacto (antes lo reescribía con gzip y Shard ya no
-    /// podía listarlo ni editarlo). Con el mismo mundo más pequeño, se edita.
+    /// In the product: editing a world with a plain level.dat of more than 16 MiB gives an error
+    /// and leaves it intact (before, it rewrote it with gzip and Shard could no longer list or edit
+    /// it). With the same world smaller, it is edited.
     #[tokio::test]
     async fn editar_un_mundo_con_level_dat_plano_enorme_no_lo_rompe() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1772,10 +1768,9 @@ mod tests {
         assert!(!dir.join("level.dat_old").exists());
     }
 
-    /// Lo que pesa en memoria no es solo cuántos elementos trae: 2^19-1
-    /// compuestos de un campo (unos 215 MB vivos) o de listas de un elemento
-    /// cabían en pocos KB de gzip y pasaban el tope de elementos. Con menos, se
-    /// lee y va y vuelve.
+    /// What weighs in memory is not only how many elements it has: 2^19-1 compounds with one field
+    /// (about 215 MB alive) or lists of one element fit in a few KB of gzip and passed the element
+    /// cap. With fewer, it is read and goes back and forth.
     #[test]
     fn level_dat_con_compuestos_o_listas_pequenos_en_pocos_bytes() {
         use crate::nbt::arbitrario::{compuestos_de_un_campo, gzip, listas_de_un_elemento};

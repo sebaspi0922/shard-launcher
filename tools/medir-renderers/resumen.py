@@ -1,9 +1,9 @@
-"""Resumen de tools/medir-renderers/medir.sh: p50/p95 por tamaño y renderer.
+"""Summary of tools/medir-renderers/medir.sh: p50/p95 per size and renderer.
 
-scroll.draw: duración de cada render durante el scroll (con GL incluye la
-espera del swap, así que no es solo costo de dibujo); scroll.interval: tiempo
-entre frames; pages.first_draw: primer render tras cambiar de página;
-pages.callback_to_first_draw_end: del cambio de ruta al fin de ese render.
+scroll.draw: duration of each render during the scroll (with GL it includes the
+swap wait, so it is not only drawing cost); scroll.interval: time between
+frames; pages.first_draw: first render after changing page;
+pages.callback_to_first_draw_end: from the route change to the end of that render.
 """
 import re, sys, statistics as st
 from collections import defaultdict, Counter
@@ -51,9 +51,9 @@ for log in sorted(Path(sys.argv[1]).glob('*-*-*.log')):
         all_values[size, backend, name].extend(values)
         all_values['ambos', backend, name].extend(values)
     mem[size, backend].append(int(end.group(3)) // 1024)
-print('\nAgregado:')
+print('\nAggregate:')
 for key, values in sorted(all_values.items()):
     print(*key, report(values))
-print('\nVmHWM (MB, mediana):')
+print('\nVmHWM (MB, median):')
 for key, v in sorted(mem.items()):
     print(*key, st.median(v))
