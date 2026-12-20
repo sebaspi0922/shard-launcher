@@ -159,28 +159,7 @@ impl Core {
             sha1: client.sha1.clone(),
             size: client.size,
         }];
-        let mut missing_generated = Vec::new();
-        let mut lib_tasks = Vec::new();
-        for lib in &libs {
-            let dest = safe_join(&paths.libraries_dir(), &lib.path)?;
-            match &lib.url {
-                Some(url) => lib_tasks.push(DownloadTask {
-                    url: url.clone(),
-                    dest,
-                    sha1: lib.sha1.clone(),
-                    size: lib.size,
-                }),
-                // Las genera el instalador del loader (Forge/NeoForge).
-                None if !dest.exists() => missing_generated.push(lib.name.clone()),
-                None => {}
-            }
-        }
-        if !missing_generated.is_empty() {
-            return Err(Error::InvalidInput(format!(
-                "missing libraries that the loader installer generates: {}",
-                missing_generated.join(", ")
-            )));
-        }
+        let mut lib_tasks = self.library_downloads(&libs)?;
 
         self.fill_maven_sha1(&mut lib_tasks, verify, task_id)
             .await?;
@@ -238,6 +217,33 @@ impl Core {
             natives_dir,
             assets,
         })
+    }
+
+    /// Las descargas de las librerías en `libraries/`. Una sin URL la genera
+    /// el instalador del loader (Forge/NeoForge): si falta, es un error.
+    pub(crate) fn library_downloads(&self, libs: &[ResolvedLibrary]) -> Result<Vec<DownloadTask>> {
+        let mut missing_generated = Vec::new();
+        let mut tasks = Vec::new();
+        for lib in libs {
+            let dest = safe_join(&self.paths().libraries_dir(), &lib.path)?;
+            match &lib.url {
+                Some(url) => tasks.push(DownloadTask {
+                    url: url.clone(),
+                    dest,
+                    sha1: lib.sha1.clone(),
+                    size: lib.size,
+                }),
+                None if !dest.exists() => missing_generated.push(lib.name.clone()),
+                None => {}
+            }
+        }
+        if !missing_generated.is_empty() {
+            return Err(Error::InvalidInput(format!(
+                "missing libraries that the loader installer generates: {}",
+                missing_generated.join(", ")
+            )));
+        }
+        Ok(tasks)
     }
 
     /// Las librerías Maven que el JSON da sin SHA-1 (todas las de Quilt, las de

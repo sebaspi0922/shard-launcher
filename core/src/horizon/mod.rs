@@ -579,6 +579,7 @@ impl Core {
                 url: "horizon-prepare --prepare".into(),
             });
         }
+        let pinned_json = self.horizon_pinned_version_json(&build, mc).await?;
         let mut cmd = Command::new(build.dir.join(exe("horizon-prepare")));
         cmd.arg("--prepare")
             .arg("--minecraft-dir")
@@ -587,6 +588,9 @@ impl Core {
             .arg(&server_jar)
             .arg("--output")
             .arg(&output);
+        if let Some(json) = &pinned_json {
+            cmd.arg("--version-json").arg(json);
+        }
         if build.info.prepare_takes("--java-home")
             && let Some(home) = java.parent().and_then(Path::parent)
         {
@@ -607,6 +611,75 @@ impl Core {
             dry_run,
             messages,
         })
+    }
+
+    /// El JSON de la versión que `horizon-prepare` acepta. Mojang republica el JSON de
+    /// una versión (cambia el índice de assets, no los jars) y una build solo conoce los
+    /// que había al publicarse: los fija su `research-lock.json` y rechaza el que Shard
+    /// bajó después (26.3 el 17-dic-2026, `8a56e718…`, en la nightly del 13-dic). Como
+    /// hace horizon-launcher, se baja de Mojang el que fija la build, por su SHA-1, con
+    /// las librerías que pida y falten, y se le pasa con `--version-json`. `None` si el
+    /// de Shard ya lo acepta, si la build no tiene esa opción o si su lock no se entiende
+    /// (entonces decide `horizon-prepare`, como antes).
+    async fn horizon_pinned_version_json(
+        &self,
+        build: &InstalledBuild,
+        mc: &str,
+    ) -> Result<Option<PathBuf>> {
+        if !build.info.prepare_takes("--version-json") {
+            return Ok(None);
+        }
+        let lock: Option<serde_json::Value> = read_json(&build.dir.join("research-lock.json"))
+            .await
+            .ok()
+            .flatten();
+        let Some(pinned) = lock.as_ref().and_then(|l| api::pinned_version_jsons(l, mc)) else {
+            return Ok(None);
+        };
+        let ours = self
+            .paths()
+            .versions_dir()
+            .join(single_segment(mc)?)
+            .join(format!("{mc}.json"));
+        if let Ok(sha1) = crate::download::sha1_file(&ours).await
+            && pinned.contains(&sha1)
+        {
+            return Ok(None);
+        }
+        let sha1 = &pinned[0];
+        let task = DownloadTask {
+            url: api::version_json_url(sha1, mc),
+            dest: self
+                .horizon_dir()
+                .join("versions")
+                .join(single_segment(mc)?)
+                .join(format!("{sha1}.json")),
+            sha1: Some(sha1.clone()),
+            size: None,
+        };
+        if !crate::download::is_valid(&task, Verify::Full).await {
+            crate::download::download_one(self.http(), &task).await?;
+        }
+        let version: crate::meta::VersionInfo = read_json(&task.dest)
+            .await?
+            .ok_or_else(|| Error::io(&task.dest, std::io::ErrorKind::NotFound.into()))?;
+        let platform = crate::meta::rules::Platform::current();
+        let features = crate::meta::rules::Features::new();
+        let libs: Vec<_> = version
+            .libraries
+            .iter()
+            .flat_map(|l| l.resolve(&platform, &features))
+            .collect();
+        let concurrency = self.settings().await.max_concurrent_downloads;
+        crate::download::download_all(
+            self.http(),
+            self.library_downloads(&libs)?,
+            concurrency,
+            Verify::Size,
+            |_, _| {},
+        )
+        .await?;
+        Ok(Some(task.dest))
     }
 
     async fn run_prepare(&self, cmd: Command, cwd: &Path, json: bool) -> Result<Vec<String>> {

@@ -11,7 +11,7 @@ redistribuye, y no usa `horizon-launcher`.
 | --- | --- |
 | Build | `horizon install` baja `horizon-<plataforma>` de las releases de GitHub y comprueba la firma de `SHA256SUMS` (Ed25519 sobre `horizon release <versión>\n` + `SHA256SUMS`) con la clave de `crates/horizon-release-sign/release-keys.txt`, y después el SHA-256 del archivo. Una release normal firma su tag en `SHA256SUMS.sig`. La nightly (tag móvil `nightly`) se instala como la versión de su título (`Nightly 2026-12-13 · 7ec3f5b` → `nightly-2026-12-13-7ec3f5b`) y solo con `SHA256SUMS.v2.sig`, firmada para esa versión exacta; su `SHA256SUMS.sig` firma el canal y la tiene cualquier nightly vieja. `horizon import` acepta una carpeta o archivo local, sin firma. |
 | Compatibilidad | `horizon-client --launch-api` y `horizon-prepare --launch-api` antes de usar la build. Solo la línea 0.1 y solo opciones que la build lista. |
-| Preparar | `horizon-prepare --prepare --minecraft-dir <datos de Shard> --server-jar … --java-home … --output horizon/prepared/<tag> --complete --progress json`, con los archivos de 26.3 y la Java 25 de Shard. Antes de cada inicio, `--check`. |
+| Preparar | `horizon-prepare --prepare --minecraft-dir <datos de Shard> --server-jar … --java-home … --output horizon/prepared/<tag> --complete --progress json`, con los archivos de 26.3 y la Java 25 de Shard. Mojang republica el JSON de una versión (cambia el índice de assets, no los jars) y una build solo acepta los que fija su `research-lock.json`: si el de Shard no es uno de esos, se baja de piston-meta el que fija la build, por su SHA-1, con las librerías que pida y falten, y se pasa con `--version-json`, como hace horizon-launcher. Antes de cada inicio, `--check`. |
 | Lanzar | `horizon-client --resources … --game-dir <inst>/game --home <inst>/game … --session-stdin`. El JSON de sesión (`name`, `uuid`, `access_token`, `user_type: "msa"`) se escribe en la entrada estándar y se cierra; el log de Shard oculta el token. |
 | Fin | Código 0, 1, 2, 101 o 75. `Horizon: crash report saved to <ruta>` cuenta como crash report. |
 
@@ -29,6 +29,7 @@ horizon/builds/<tag>/        la build entera (horizon-client, horizon-prepare, r
 horizon/builds/<tag>.json    origen (release o import), sha256 y la respuesta de --launch-api
 horizon/prepared/<tag>/      recursos que escribe horizon-prepare (~1 GB con los sonidos)
 horizon/server/<mc>.jar      jar del servidor para la primera preparación
+horizon/versions/<mc>/<sha1>.json  JSON de la versión que fija la build, si el de Shard es otro
 instances/<id>/game/         saves, options.txt, resourcepacks/, shaderpacks/, horizon-mods/, horizon-mods.txt, logs/
 ```
 

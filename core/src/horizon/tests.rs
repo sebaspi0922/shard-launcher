@@ -553,6 +553,110 @@ async fn instancia_horizon_siempre_con_la_mc_de_su_build() {
     .unwrap();
 }
 
+/// Mojang republicó el JSON de 26.3 (17-dic-2026, `8a56e718…`) y la nightly del 13-dic
+/// solo conoce los anteriores: `horizon-prepare` rechazaba el de Shard y la instancia no
+/// arrancaba (`horizon_prepare_failed`). Ahora se le pasa con `--version-json` el JSON que
+/// fija su `research-lock.json`, con las librerías que pida y falten; si el de Shard ya
+/// es uno de los suyos, no se pasa nada.
+#[tokio::test]
+async fn el_json_republicado_por_mojang_se_cambia_por_el_que_fija_la_build() {
+    use crate::testutil::sha1_hex;
+
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), false).await;
+    let src = tempfile::tempdir().unwrap();
+    let local = src.path().join("nightly-2026-12-13-7ec3f5b");
+    fake_build(&local);
+    let build = core
+        .import_horizon_build(&local, None, false)
+        .await
+        .unwrap();
+    dejar_todo_local_para_preparar(&core, dir.path()).await;
+    // Sin 26.3 en el manifiesto de la caché: vale el JSON local, sin red.
+    core.http()
+        .seed_cache(
+            crate::meta::MANIFEST_URL,
+            r#"{"latest":{"release":"x","snapshot":"x"},"versions":[]}"#,
+        )
+        .await;
+
+    // Una librería que solo pide el JSON fijado (la de lwjgl-freetype cambió entre
+    // republicaciones), servida con su SHA-1.
+    let lib = b"freetype";
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/freetype.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(lib.to_vec()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let lib_path = "org/lwjgl/lwjgl-freetype/3.4.3/lwjgl-freetype-3.4.3.jar";
+    let fijado = serde_json::json!({
+        "id": "26.3",
+        "libraries": [{
+            "name": "org.lwjgl:lwjgl-freetype:3.4.3",
+            "downloads": {"artifact": {
+                "path": lib_path, "url": format!("{}/freetype.jar", server.uri()),
+                "sha1": sha1_hex(lib), "size": lib.len(),
+            }},
+        }],
+    })
+    .to_string();
+    let fijado_sha1 = sha1_hex(fijado.as_bytes());
+    let nuestro = core.paths().versions_dir().join("26.3/26.3.json");
+    let nuestro_sha1 = sha1_hex(&std::fs::read(&nuestro).unwrap());
+    let lock = |aceptados: &[&str]| {
+        let lock = serde_json::json!({"minecraft": {
+            "version": "26.3", "manifest_sha1": fijado_sha1, "accepted_manifest_sha1": aceptados,
+        }});
+        std::fs::write(build.dir.join("research-lock.json"), lock.to_string()).unwrap();
+    };
+    // El JSON fijado ya bajado de piston-meta (la URL es fija; su SHA-1 se comprueba).
+    let destino = core
+        .horizon_dir()
+        .join("versions/26.3")
+        .join(format!("{fijado_sha1}.json"));
+    std::fs::create_dir_all(destino.parent().unwrap()).unwrap();
+    std::fs::write(&destino, &fijado).unwrap();
+
+    let args = |core: &Core| {
+        let out = core.horizon_prepared_dir(&build.tag).unwrap();
+        let args = std::fs::read_to_string(out.join("args")).unwrap();
+        std::fs::remove_file(out.join("ok")).unwrap();
+        args
+    };
+
+    // El lock no conoce el JSON de Shard: va el fijado, con su librería.
+    lock(&["4fe1aa1ef8da1cb95c5bad1fb98890ca56dd8ca3"]);
+    core.prepare_horizon(&build.tag, None, false).await.unwrap();
+    let dado = args(&core);
+    assert!(
+        dado.contains(&format!("--version-json {}", destino.display())),
+        "{dado}"
+    );
+    assert!(dado.contains(&format!("--minecraft-dir {}", dir.path().display())));
+    assert_eq!(
+        std::fs::read(core.paths().libraries_dir().join(lib_path)).unwrap(),
+        lib
+    );
+    // El de Shard no se toca: lo usan las instancias Java de 26.3.
+    assert_eq!(sha1_hex(&std::fs::read(&nuestro).unwrap()), nuestro_sha1);
+
+    // Si el lock acepta el JSON de Shard (republicado o no), no se cambia nada.
+    lock(&[&nuestro_sha1]);
+    core.prepare_horizon(&build.tag, None, false).await.unwrap();
+    assert!(!args(&core).contains("--version-json"));
+
+    // Un lock de otra versión, o que no se entiende: decide `horizon-prepare`, como antes.
+    std::fs::write(
+        build.dir.join("research-lock.json"),
+        r#"{"minecraft":{"version":"26.4.1","manifest_sha1":"2e78ccd27d8b41f8450ba452a9d47689ee544578"}}"#,
+    )
+    .unwrap();
+    core.prepare_horizon(&build.tag, None, false).await.unwrap();
+    assert!(!args(&core).contains("--version-json"));
+}
+
 #[tokio::test]
 async fn progreso_y_error_de_horizon_prepare() {
     let dir = tempfile::tempdir().unwrap();
