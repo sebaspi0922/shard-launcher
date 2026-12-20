@@ -198,19 +198,7 @@ impl Core {
             return Ok((manager, raw));
         }
 
-        let legacy_msa = self
-            .secret_get(msa_service(), account.id.clone())
-            .await?
-            .is_some();
-        let legacy_mc = self
-            .secret_get(mc_service(), account.id.clone())
-            .await?
-            .is_some();
-        if legacy_msa || legacy_mc {
-            Err(AuthError::LegacyMsaSession.into())
-        } else {
-            Err(AuthError::RefreshTokenMissing.into())
-        }
+        Err(AuthError::RefreshTokenMissing.into())
     }
 
     /// Usa el refresco perezoso del crate y guarda en el llavero solo lo que
