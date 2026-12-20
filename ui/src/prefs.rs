@@ -45,6 +45,8 @@ pub struct UiPrefs {
     pub first_run_done: Option<bool>,
     /// Filtro de la Biblioteca: `all` o una edición (`lcore::instance::Edition::as_str`).
     pub library_edition: String,
+    /// Edición que explora Contenido sin destino (`lcore::instance::Edition::as_str`).
+    pub content_edition: String,
 }
 
 impl Default for UiPrefs {
@@ -60,6 +62,7 @@ impl Default for UiPrefs {
             performance: false,
             first_run_done: None,
             library_edition: ALL_EDITIONS.into(),
+            content_edition: Edition::Java.as_str().into(),
         }
     }
 }
@@ -118,6 +121,12 @@ pub fn parse(json: &str) -> UiPrefs {
             .filter(|e| *e == ALL_EDITIONS || Edition::parse(e).is_some())
             .unwrap_or(&d.library_edition)
             .to_owned(),
+        content_edition: j
+            .get("content_edition")
+            .and_then(|v| v.as_str())
+            .filter(|e| Edition::parse(e).is_some())
+            .unwrap_or(&d.content_edition)
+            .to_owned(),
     }
 }
 
@@ -160,6 +169,10 @@ impl UiPrefs {
         j.insert(
             "library_edition".into(),
             self.library_edition.as_str().into(),
+        );
+        j.insert(
+            "content_edition".into(),
+            self.content_edition.as_str().into(),
         );
         serde_json::Value::Object(j)
     }
@@ -204,6 +217,7 @@ mod tests {
             performance: true,
             first_run_done: Some(true),
             library_edition: "bedrock".into(),
+            content_edition: "horizon".into(),
         };
         save(&dir, &p).unwrap();
         assert_eq!(load(&dir), p);
@@ -236,6 +250,21 @@ mod tests {
         );
         assert_eq!(parse(r#"{"library_edition":3}"#).library_edition, "all");
         assert_eq!(UiPrefs::default().to_json()["library_edition"], "all");
+    }
+
+    #[test]
+    fn edicion_de_contenido_sin_la_clave_o_con_basura_es_java() {
+        assert_eq!(parse("{}").content_edition, "java");
+        assert_eq!(
+            parse(r#"{"content_edition":"bedrock"}"#).content_edition,
+            "bedrock"
+        );
+        assert_eq!(
+            parse(r#"{"content_edition":"all"}"#).content_edition,
+            "java"
+        );
+        assert_eq!(parse(r#"{"content_edition":2}"#).content_edition, "java");
+        assert_eq!(UiPrefs::default().to_json()["content_edition"], "java");
     }
 
     #[test]

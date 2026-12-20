@@ -17,6 +17,7 @@ import { MenuPanel, MenuEntry, MenuDivider } from "../components/menu.slint";
 import { ModalScope } from "../components/modal.slint";
 import { InstanceIcon, InstanceItem } from "instances.slint";
 import { ContentTab } from "instance/content.slint";
+import { BedrockContentTab } from "instance/bedrock_content.slint";
 import { WorldsTab } from "instance/worlds.slint";
 import { ScreenshotsTab } from "instance/screenshots.slint";
 import { BackupsTab } from "instance/backups.slint";
@@ -280,9 +281,10 @@ component TabBar inherits Rectangle {
         alignment: start;
         height: 44px;
         y: 0;
-        // Bedrock: sin contenido, mundos, capturas ni copias (son del motor).
-        // Amigos, solo donde e4mc puede ir.
+        // Bedrock: no worlds, screenshots or backups (the engine keeps those); its content is its own.
+        // Friends, only where e4mc can run.
         for t[i] in root.bedrock ? [
+            { tab: InstanceTab.content, icon: Icons.extension, text: @tr("tabContent") },
             { tab: InstanceTab.logs, icon: Icons.terminal, text: @tr("tabLogs") },
             { tab: InstanceTab.settings, icon: Icons.tune, text: @tr("tabSettings") },
         ] : root.friends ? [
@@ -302,7 +304,7 @@ component TabBar inherits Rectangle {
             { tab: InstanceTab.settings, icon: Icons.tune, text: @tr("tabSettings") },
         ]: TabItem {
             position: i;
-            total: root.bedrock ? 2 : root.friends ? 7 : 6;
+            total: root.bedrock ? 3 : root.friends ? 7 : 6;
             target <=> root.destination;
             inset: 4px;
             icon: t.icon;
@@ -372,7 +374,8 @@ export component InstancePage inherits Rectangle {
         Rectangle { height: 16px; }
         Rectangle {
             vertical-stretch: 1;
-            if InstanceState.tab == InstanceTab.content: ContentTab { instance-id: InstanceState.id; }
+            if InstanceState.tab == InstanceTab.content && InstanceState.item.loader != "bedrock": ContentTab { instance-id: InstanceState.id; }
+            if InstanceState.tab == InstanceTab.content && InstanceState.item.loader == "bedrock": BedrockContentTab { instance-id: InstanceState.id; }
             if InstanceState.tab == InstanceTab.worlds: WorldsTab { instance-id: InstanceState.id; }
             if InstanceState.tab == InstanceTab.friends: FriendsTab { instance-id: InstanceState.id; }
             if InstanceState.tab == InstanceTab.screenshots: ScreenshotsTab { instance-id: InstanceState.id; }
@@ -381,6 +384,7 @@ export component InstancePage inherits Rectangle {
             if InstanceState.tab == InstanceTab.settings: SettingsTab {
                 instance-id: InstanceState.id;
                 bedrock: InstanceState.item.loader == "bedrock";
+                horizon: InstanceState.item.loader == "horizon";
             }
         }
     }

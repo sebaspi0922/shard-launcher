@@ -63,6 +63,7 @@ pub mod window;
 
 // Fase 3: detalle de instancia, sus pestañas y los diálogos de instancias.
 pub mod backups;
+pub mod bedrock_content;
 pub mod change_version;
 pub mod console;
 pub mod create_instance;

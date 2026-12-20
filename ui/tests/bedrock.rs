@@ -261,7 +261,7 @@ fn bedrock_en_crear_y_en_el_detalle() {
     assert!(st.get_can_create());
     create.close();
 
-    // 4. Detalle de una instancia Bedrock: solo Registros y Ajustes, y dónde están los mundos.
+    // 4. Detalle de una instancia Bedrock: Contenido, Registros y Ajustes, y dónde están los mundos.
     let mut d = fixtures::detail::sample_detail("survival-amigos").unwrap();
     d.instance.game = lcore::instance::GameVersion {
         mc: "latest".into(),
@@ -273,11 +273,11 @@ fn bedrock_en_crear_y_en_el_detalle() {
     );
     d.game_dir = worlds.clone();
     d.bedrock_worlds = Some(worlds.clone());
-    detail.open("survival-amigos", Some(InstanceTab::Content));
+    detail.open("survival-amigos", Some(InstanceTab::Worlds));
     assert_eq!(
         ui.global::<InstanceState>().get_tab(),
         InstanceTab::Settings,
-        "Bedrock no tiene Contenido"
+        "Bedrock no tiene Mundos (su Contenido lo prueba contenido_ediciones.rs)"
     );
     detail.loaded("survival-amigos", Ok(d));
     settings.globals_loaded(fixtures::logs::sample_globals());

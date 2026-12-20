@@ -1851,5 +1851,87 @@
       "name": {}
     }
   },
-  "noticeStorePackagesBroken": "Minecraft y Minecraft Preview están registrados en Windows, pero faltan sus archivos. Reinstálalos desde la Microsoft Store."
+  "noticeStorePackagesBroken": "Minecraft y Minecraft Preview están registrados en Windows, pero faltan sus archivos. Reinstálalos desde la Microsoft Store.",
+  "kindAddons": "Add-ons",
+  "kindAddon": "Add-on",
+  "kindTextures": "Texturas",
+  "kindTexture": "Textura",
+  "kindWorlds": "Mundos",
+  "kindWorld": "Mundo",
+  "contentSubtitleBedrock": "Add-ons, texturas y mundos de CurseForge.",
+  "contentSubtitleHorizon": "Mods, shaders, paquetes de recursos y datapacks del registro de Horizon.",
+  "contentKeyTitle": "Bedrock se busca en CurseForge",
+  "contentActivateIn": "Activar en un mundo",
+  "contentNoWorld": "En ningún mundo",
+  "versionsNoneBedrock": "Este proyecto no tiene archivos que Shard sepa instalar.",
+  "versionsNoneHorizon": "No hay versiones para la build de Horizon de esta instancia.",
+  "contentBlocked": "El autor de {name} no deja bajarlo desde otras apps. Bájalo desde su página y luego impórtalo en la instancia con «Importar archivo».",
+  "@contentBlocked": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "contentOpenPage": "Abrir página",
+  "contentEmptyBodyHorizon": "Añade mods, shaders o paquetes de recursos del registro de Horizon.",
+  "bedrockWorldsMenu": "Activar en mundos",
+  "bedrockImportFile": "Importar archivo",
+  "bedrockFiles": "Contenido de Bedrock",
+  "bedrockFilterPacks": "Packs",
+  "bedrockEmptyTitle": "Sin packs ni mundos",
+  "bedrockEmptyBody": "Importa un .mcpack, .mcaddon, .mcworld o .mctemplate, o busca add-ons en CurseForge con «Añadir».",
+  "bedrockRemoveBody": "Se borra de la carpeta del juego y de los mundos donde estaba activo. Shard no guarda una copia.",
+  "bedrockRemoveBodyPlain": "Se borra de la carpeta del juego. Shard no guarda una copia.",
+  "bedrockKindBehavior": "Pack de comportamiento",
+  "bedrockKindResource": "Pack de recursos",
+  "bedrockKindSkin": "Pack de skins",
+  "bedrockKindWorld": "Mundo",
+  "bedrockKindTemplate": "Plantilla",
+  "bedrockWorldNoPacks": "Sin packs activos",
+  "bedrockWorldPacks": "{count, plural, =1{1 pack activo} other{{count} packs activos}}",
+  "@bedrockWorldPacks": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "bedrockActiveIn": "Activo en {worlds}",
+  "@bedrockActiveIn": {
+    "placeholders": {
+      "worlds": {}
+    }
+  },
+  "bedrockActiveNowhere": "Sin activar en ningún mundo",
+  "bedrockNothingNew": "No se instaló nada nuevo: ya estaba o el archivo no trae packs ni mundos.",
+  "bedrockInstalledOne": "«{name}» instalado",
+  "@bedrockInstalledOne": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "bedrockInstalledMany": "{count, plural, =1{1 elemento instalado} other{{count} elementos instalados}}",
+  "@bedrockInstalledMany": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "bedrockFromEngineTitle": "Se importa desde {engine}",
+  "@bedrockFromEngineTitle": {
+    "placeholders": {
+      "engine": {}
+    }
+  },
+  "bedrockFromEngineProfiles": "Blockintosh guarda los packs y los mundos en cada perfil, y Shard no sabe cuál usa esta instancia. Ábrelos con la app de Blockintosh.",
+  "bedrockFromEngineApp": "En este sistema, Shard no instala en {engine}. Abre el archivo con la app de {engine} para importarlo.",
+  "@bedrockFromEngineApp": {
+    "placeholders": {
+      "engine": {}
+    }
+  },
+  "bedrockNoDataFolderTitle": "Abre el juego una vez",
+  "bedrockNoDataFolderBody": "El juego crea su carpeta de datos la primera vez que lo abres. Ábrelo, ciérralo y vuelve aquí para ver e importar packs y mundos.",
+  "bedrockNoDataFolder": "Abre el juego una vez para que cree su carpeta de datos y vuelve a intentarlo.",
+  "versionsFiles": "Archivos"
 }

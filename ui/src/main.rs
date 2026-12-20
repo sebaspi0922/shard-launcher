@@ -261,6 +261,13 @@ fn main() {
         None => Box::new(NoCore),
     };
     let _content = shard_ui::inst_content::InstContent::new(&ui, &detail, content_actions);
+    // Contenido de las instancias Bedrock.
+    let bedrock_actions: Box<dyn shard_ui::bedrock_content::BedrockActions> = match &backend {
+        Some(b) => Box::new(shard_ui::bedrock_content::CoreBedrock(b.clone())),
+        None => Box::new(NoCore),
+    };
+    let _bedrock_content =
+        shard_ui::bedrock_content::BedrockContent::new(&ui, &detail, bedrock_actions);
     // F3 registros y ajustes: la consola recibe las líneas de `pump_events`.
     let _console = shard_ui::console::Console::new(&ui, &detail);
     let inst_settings_actions: Box<dyn shard_ui::inst_settings::InstSettingsActions> =
@@ -551,6 +558,13 @@ impl shard_ui::inst_content::ContentActions for NoCore {
     fn update_all(&self, _: &str, _: &[String]) {}
     fn identify(&self, _: &str) {}
     fn browse(&self, _: &str, _: &str) {}
+}
+
+impl shard_ui::bedrock_content::BedrockActions for NoCore {
+    fn list(&self, _: &str, _: u64) {}
+    fn import(&self, _: &str, _: &str) {}
+    fn remove(&self, _: &str, _: &str, _: &str) {}
+    fn set_active(&self, _: &str, _: &str, _: &str, _: bool) {}
 }
 
 impl shard_ui::inst_settings::InstSettingsActions for NoCore {

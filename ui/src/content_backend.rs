@@ -1,13 +1,20 @@
 //! [`ContentActions`] contra el núcleo: búsqueda, versiones, instalación,
 //! lo instalado, mundos, versiones de Minecraft, iconos y modpacks. Cada
 //! respuesta vuelve al hilo de la UI con [`content::post`].
+//!
+//! La edición de los filtros elige la API: Java, la de siempre; Bedrock, la de CurseForge
+//! para Bedrock (`bedrock_*_content`); Horizon, el registro de Horizon con la instancia de
+//! destino.
 
+use lcore::bedrock::content::ContentType;
+use lcore::bedrock::curseforge::{BedrockClass, BedrockQuery};
 use lcore::content::{ContentKind, ContentQuery, SortOrder, Source};
-use lcore::instance::LoaderKind;
+use lcore::instance::{Edition, LoaderKind};
 
 use crate::backend::Backend;
+use crate::bedrock_content;
 use crate::content::{
-    self, ContentActions, Filters, InstallRequest, Installed, ModpackDone, Outcome, Page,
+    self, ContentActions, Filters, InstallRequest, Installed, ModpackDone, Outcome, Page, Project,
     VersionsQuery,
 };
 use crate::errors::Failure;
@@ -36,6 +43,76 @@ pub fn query(f: &Filters, offset: u32) -> ContentQuery {
     }
 }
 
+/// Consulta de Bedrock para unos filtros: la clase de CurseForge de su tipo, sin versión ni
+/// loader.
+pub fn bedrock_query(f: &Filters, offset: u32) -> BedrockQuery {
+    BedrockQuery {
+        class: BedrockClass::parse(&f.kind).unwrap_or_default(),
+        text: f.text.trim().to_owned(),
+        sort: SortOrder::parse(&f.sort).unwrap_or_default(),
+        offset,
+        limit: content::PAGE,
+    }
+}
+
+/// Un proyecto de Bedrock como los demás: su clase es su tipo y lleva su página.
+fn bedrock_project(p: lcore::bedrock::curseforge::BedrockProject, asked: BedrockClass) -> Project {
+    Project {
+        kind: Some(p.class.unwrap_or(asked).as_str().into()),
+        page_url: p.website_url.and_then(curseforge_page),
+        ..Project::from(p.project)
+    }
+}
+
+/// La página que da la API, solo si es de CurseForge por https: se le pasa al sistema para
+/// abrirla, y otro esquema abriría cualquier cosa. Si no, la ficha no ofrece «Abrir página».
+fn curseforge_page(url: String) -> Option<String> {
+    let host = url
+        .strip_prefix("https://")?
+        .split(['/', '?', '#'])
+        .next()?;
+    // Nada fuera de un nombre de host: una `\` o un `@` hacen que otro parser vea otro host.
+    if !host
+        .bytes()
+        .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-'))
+    {
+        return None;
+    }
+    (host == "curseforge.com" || host.ends_with(".curseforge.com")).then_some(url)
+}
+
+/// El archivo que instalaría el núcleo de un proyecto de Bedrock (el mismo `pick_best` que
+/// usa al instalar sin versión), o el error de que el autor no deja bajarlo desde otras apps.
+async fn bedrock_pick(
+    core: &lcore::Core,
+    lang: &str,
+    project: &str,
+    title: &str,
+) -> Result<Option<String>, Failure> {
+    let versions = core
+        .bedrock_content_versions(project)
+        .await
+        .map_err(|e| Failure::new(lang, &e))?;
+    let Some(best) = lcore::content::pick_best(versions) else {
+        // Sin archivos: que el núcleo diga por qué.
+        return Ok(None);
+    };
+    let file = best
+        .primary_file()
+        .map(|f| (f.url.is_empty(), f.filename.clone()));
+    match file {
+        Some((true, filename)) => Err(Failure {
+            kind: "invalid_input".into(),
+            cause: Some(content::DOWNLOAD_BLOCKED.into()),
+            message: content::message(lang, "contentBlocked", &[("name", title)]),
+            detail: format!(
+                "invalid_input: {project} ({filename}): CurseForge gives no download URL"
+            ),
+        }),
+        _ => Ok(Some(best.id)),
+    }
+}
+
 /// Resultado de una instalación: dependencias nuevas y omitidas.
 pub fn outcome(o: &lcore::content::InstallOutcome, project: &str) -> Outcome {
     Outcome {
@@ -50,20 +127,34 @@ pub fn outcome(o: &lcore::content::InstallOutcome, project: &str) -> Outcome {
 
 impl ContentActions for CoreContent {
     fn search(&self, f: &Filters, offset: u32, generation: u64) {
-        let (core, lang, q) = (
-            self.backend.core.clone(),
-            self.lang.clone(),
-            query(f, offset),
-        );
+        let (core, lang, f) = (self.backend.core.clone(), self.lang.clone(), f.clone());
         self.backend.rt.spawn(async move {
-            let r = core
-                .search_content(&q)
-                .await
-                .map(|p| Page {
+            let r = match f.edition {
+                Edition::Bedrock => {
+                    let q = bedrock_query(&f, offset);
+                    core.bedrock_search_content(&q).await.map(|p| Page {
+                        items: p
+                            .items
+                            .into_iter()
+                            .map(|x| bedrock_project(x, q.class))
+                            .collect(),
+                        total: p.total,
+                    })
+                }
+                Edition::Horizon => core
+                    .content()
+                    .search_horizon(&query(&f, offset), f.instance.as_deref())
+                    .await
+                    .map(|p| Page {
+                        items: p.items.into_iter().map(Into::into).collect(),
+                        total: p.total,
+                    }),
+                Edition::Java => core.search_content(&query(&f, offset)).await.map(|p| Page {
                     items: p.items.into_iter().map(Into::into).collect(),
                     total: p.total,
-                })
-                .map_err(|e| Failure::new(&lang, &e));
+                }),
+            }
+            .map_err(|e| Failure::new(&lang, &e));
             content::post(move |c| c.page(generation, r));
         });
     }
@@ -72,11 +163,20 @@ impl ContentActions for CoreContent {
         let (core, lang, q) = (self.backend.core.clone(), self.lang.clone(), q.clone());
         self.backend.rt.spawn(async move {
             let loader = q.loader.as_deref().and_then(LoaderKind::parse);
-            let r = core
-                .content_versions(source(&q.source), &q.project, q.mc.as_deref(), loader)
-                .await
-                .map(|v| v.into_iter().map(Into::into).collect())
-                .map_err(|e| Failure::new(&lang, &e));
+            let r = match q.edition {
+                Edition::Bedrock => core.bedrock_content_versions(&q.project).await,
+                Edition::Horizon => {
+                    core.content()
+                        .versions_horizon(&q.project, q.instance.as_deref(), q.mc.as_deref())
+                        .await
+                }
+                Edition::Java => {
+                    core.content_versions(source(&q.source), &q.project, q.mc.as_deref(), loader)
+                        .await
+                }
+            }
+            .map(|v| v.into_iter().map(Into::into).collect())
+            .map_err(|e| Failure::new(&lang, &e));
             content::post(move |c| c.versions_loaded(seq, r));
         });
     }
@@ -84,8 +184,10 @@ impl ContentActions for CoreContent {
     fn install(&self, r: &InstallRequest) {
         let (core, lang, r) = (self.backend.core.clone(), self.lang.clone(), r.clone());
         self.backend.rt.spawn(async move {
-            let out = core
-                .install_content(
+            let out = if r.edition == Edition::Bedrock {
+                install_bedrock(&core, &lang, &r).await
+            } else {
+                core.install_content(
                     &r.instance_id,
                     source(&r.source),
                     &r.project,
@@ -94,7 +196,8 @@ impl ContentActions for CoreContent {
                 )
                 .await
                 .map(|o| outcome(&o, &r.project))
-                .map_err(|e| Failure::new(&lang, &e));
+                .map_err(|e| Failure::new(&lang, &e))
+            };
             content::post(move |c| c.install_done(&r, out));
         });
     }
@@ -102,6 +205,11 @@ impl ContentActions for CoreContent {
     fn load_installed(&self, instance_id: &str) {
         let (core, id) = (self.backend.core.clone(), instance_id.to_owned());
         self.backend.rt.spawn(async move {
+            // Bedrock no guarda de qué proyecto sale cada pack: no hay «Instalado».
+            if is_bedrock(&core, &id).await {
+                content::post(move |c| c.installed_loaded(&id, Vec::new()));
+                return;
+            }
             let list = match core.list_content(&id).await {
                 Ok(l) => l
                     .into_iter()
@@ -119,7 +227,11 @@ impl ContentActions for CoreContent {
     fn load_worlds(&self, instance_id: &str) {
         let (core, id) = (self.backend.core.clone(), instance_id.to_owned());
         self.backend.rt.spawn(async move {
-            let list = core.list_world_names(&id).await.unwrap_or_default();
+            let list = if is_bedrock(&core, &id).await {
+                bedrock_worlds(&core, &id).await
+            } else {
+                core.list_world_names(&id).await.unwrap_or_default()
+            };
             content::post(move |c| c.worlds_loaded(&id, list));
         });
     }
@@ -199,6 +311,74 @@ impl ContentActions for CoreContent {
             content::post(move |c| c.modpack_done(attempt, r));
         });
     }
+
+    fn editions(&self) -> bool {
+        true
+    }
+
+    fn open_page(&self, url: &str) {
+        if let Err(e) = webbrowser::open(url) {
+            tracing::warn!(error = %e, "no se pudo abrir la página del proyecto");
+        }
+    }
+}
+
+async fn is_bedrock(core: &lcore::Core, id: &str) -> bool {
+    core.find_instance(id)
+        .await
+        .is_ok_and(|i| i.game.loader == LoaderKind::Bedrock)
+}
+
+/// Mundos de una instancia Bedrock como (id, nombre): el id (`minecraftWorlds/<carpeta>`) es el
+/// que acepta `world` al instalar. Sin carpeta del motor, ninguno.
+async fn bedrock_worlds(core: &lcore::Core, id: &str) -> Vec<(String, String)> {
+    let Ok(inst) = core.find_instance(id).await else {
+        return Vec::new();
+    };
+    core.bedrock_list_content(&inst)
+        .await
+        .map(|l| {
+            l.into_iter()
+                .filter(|c| c.kind == ContentType::World)
+                .map(|c| (c.file, c.name))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Instala un proyecto de CurseForge en una instancia Bedrock. Sin versión, la que elegiría el
+/// núcleo; si el autor no deja bajarla desde otras apps, el error que lleva a su página.
+async fn install_bedrock(
+    core: &lcore::Core,
+    lang: &str,
+    r: &InstallRequest,
+) -> Result<Outcome, Failure> {
+    let fail = |e: lcore::Error| Failure::new(lang, &e);
+    let inst = core.find_instance(&r.instance_id).await.map_err(fail)?;
+    let version = match &r.version {
+        Some(v) => Some(v.clone()),
+        None => bedrock_pick(core, lang, &r.project, &r.project_title).await?,
+    };
+    let out = match core
+        .bedrock_install_content(
+            &inst,
+            &[r.project.as_str()],
+            version.as_deref(),
+            r.world.as_deref(),
+            false,
+        )
+        .await
+    {
+        Ok(o) => o,
+        Err(e) => {
+            let missing = bedrock_content::data_folder_missing(core, &inst, &e).await;
+            return Err(bedrock_content::failure(lang, &e, missing));
+        }
+    };
+    Ok(Outcome {
+        new_dependencies: 0,
+        skipped: out.projects.iter().map(|p| p.report.skipped.len()).sum(),
+    })
 }
 
 #[cfg(test)]
@@ -214,6 +394,7 @@ mod tests {
             mc: Some("1.21.4".into()),
             loader: Some("fabric".into()),
             sort: "downloads".into(),
+            ..Default::default()
         };
         let q = query(&f, 40);
         assert_eq!(q.source, Source::CurseForge);
@@ -230,5 +411,51 @@ mod tests {
             0,
         );
         assert_eq!(q.loader, Some(LoaderKind::Quilt));
+    }
+
+    #[test]
+    fn solo_se_abre_la_pagina_de_curseforge_por_https() {
+        for ok in [
+            "https://www.curseforge.com/minecraft-bedrock/addons/muebles",
+            "https://curseforge.com/x",
+        ] {
+            assert_eq!(curseforge_page(ok.into()).as_deref(), Some(ok));
+        }
+        for no in [
+            "http://www.curseforge.com/x",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "https://www.curseforge.com.evil.example/x",
+            "https://www.curseforge.com@evil.example/x",
+            "https://evilcurseforge.com/x",
+            "https://evil.example\\.curseforge.com/x",
+            "https://www.curseforge.com:8443@evil.example/x",
+            "https://www.curseforge.com%2f.evil.example/x",
+        ] {
+            assert_eq!(curseforge_page(no.into()), None, "{no}");
+        }
+    }
+
+    #[test]
+    fn bedrock_busca_la_clase_de_su_tipo() {
+        let f = Filters {
+            edition: Edition::Bedrock,
+            kind: "texture".into(),
+            text: " casa ".into(),
+            sort: "downloads".into(),
+            ..Default::default()
+        }
+        .normalized();
+        let q = bedrock_query(&f, 20);
+        assert_eq!(q.class.curseforge_class(), 6929);
+        assert_eq!((q.text.as_str(), q.offset), ("casa", 20));
+        assert_eq!(q.sort, SortOrder::Downloads);
+        for (kind, class) in [("addon", 4984), ("world", 6913)] {
+            let f = Filters {
+                kind: kind.into(),
+                ..f.clone()
+            };
+            assert_eq!(bedrock_query(&f, 0).class.curseforge_class(), class);
+        }
     }
 }

@@ -1,0 +1,299 @@
+// Pestaña Contenido de una instancia Bedrock: los packs (comportamiento, recursos, skins), los
+// mundos y las plantillas del motor, con su tipo y en qué mundos está activo cada pack. Por
+// fila, un menú con los mundos para activarlo o desactivarlo y «Quitar» (sin copia). Arriba,
+// «Importar archivo» y «Añadir» (Explorar en Bedrock). Rust (`bedrock_content.rs`) rellena
+// `BedrockContentState`.
+
+import { Palette, Theme, Type } from "../../theme.slint";
+import { Icons } from "../../icons.slint";
+import { ListCell } from "../../components/list.slint";
+import { Txt, Spinner, Icon } from "../../components/base.slint";
+import { FilledButton, OutlinedButton } from "../../components/buttons.slint";
+import { EmptyState, ErrorNote, ConfirmDialog } from "../../components/feedback.slint";
+import { ColorBadge } from "../../components/panels.slint";
+import { PillTabs, PillItem } from "../../components/pills.slint";
+import { MenuPanel, MenuEntry } from "../../components/menu.slint";
+import { ModalScope } from "../../components/modal.slint";
+import { LoadState } from "../instances.slint";
+import { IconBtn } from "content.slint";
+
+// Una fila: un pack, un mundo o una plantilla.
+export struct BedrockRow {
+    // Id del núcleo (`behavior_packs/<carpeta>`, `minecraftWorlds/<carpeta>`…).
+    file: string,
+    // behavior_pack, resource_pack, skin_pack, world o world_template.
+    kind: string,
+    kind-label: string,
+    name: string,
+    // «1.2.0  ·  Activo en Mi mundo», «3 packs activos»…
+    details: string,
+    // De Marketplace: Shard no lo toca.
+    marketplace: bool,
+    // Se puede quitar (packs y plantillas que no son de Marketplace).
+    removable: bool,
+    // Tiene menú de mundos (packs de comportamiento o recursos, con mundos donde activarlo).
+    activable: bool,
+}
+
+// Un mundo del menú de una fila.
+export struct BedrockWorld {
+    id: string,
+    name: string,
+    active: bool,
+}
+
+export global BedrockContentState {
+    in property <LoadState> load: LoadState.loading;
+    in property <string> error;
+    in property <string> error-detail;
+    // El motor no deja que Shard instale ("" = sí deja): título y cómo hacerlo en el motor.
+    in property <string> engine-title;
+    in property <string> engine-body;
+    in property <[PillItem]> filters;
+    in property <string> filter: "all";
+    // Hay algo instalado, aunque el filtro no deje ver nada.
+    in property <bool> any;
+    in property <[BedrockRow]> rows;
+    // Importando un archivo.
+    in property <bool> importing;
+    // Confirmación de «Quitar» (file "" = cerrada).
+    in-out property <string> remove-file;
+    in-out property <string> remove-name;
+    // Solo los packs de comportamiento y de recursos se activan en mundos.
+    in-out property <bool> remove-activable;
+    // Menú de mundos de una fila (file "" = cerrado) y dónde abrirlo (coordenadas de la ventana:
+    // `menu-x` es el borde derecho del botón, `menu-y` su borde de abajo).
+    in-out property <string> menu-file;
+    in-out property <length> menu-x;
+    in-out property <length> menu-y;
+    in property <[BedrockWorld]> menu-worlds;
+    callback select-filter(string);
+    callback import();
+    callback add();
+    callback open-menu(string);
+    callback set-active(string, string, bool);
+    callback remove(string);
+
+    public pure function kind-icon(kind: string) -> string {
+        return kind == "behavior_pack" ? Icons.extension
+            : kind == "resource_pack" ? Icons.palette
+            : kind == "skin_pack" ? Icons.checkroom
+            : kind == "world" ? Icons.public
+            : Icons.inventory-2;
+    }
+    public pure function kind-color(kind: string) -> color {
+        return kind == "behavior_pack" ? #7DD3FC
+            : kind == "resource_pack" ? #F0ABFC
+            : kind == "skin_pack" ? #FCD34D
+            : kind == "world" ? #86EFAC
+            : #FDA4AF;
+    }
+}
+
+component KindIcon inherits Rectangle {
+    in property <string> kind;
+    property <color> kc: BedrockContentState.kind-color(kind);
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    background: kc.with-alpha(0.12);
+    border-width: 1px;
+    border-color: kc.with-alpha(0.25);
+    accessible-role: none;
+    Icon { glyph: BedrockContentState.kind-icon(root.kind); size: 20px; color: root.kc; }
+}
+
+component Row inherits ListCell {
+    in property <BedrockRow> item;
+    height: 68px;
+    accessible-role: list-item;
+    accessible-label: item.name;
+    accessible-id: "bedrock-row";
+    // Intro en la fila abre su menú de mundos (si lo tiene).
+    activate => {
+        if root.item.activable {
+            BedrockContentState.menu-x = root.absolute-position.x + root.width - 16px;
+            BedrockContentState.menu-y = root.absolute-position.y + root.height - 10px;
+            BedrockContentState.open-menu(root.item.file);
+        }
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        KindIcon { kind: root.item.kind; y: (parent.height - self.height) / 2; }
+        Rectangle { width: 16px; }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            HorizontalLayout {
+                spacing: 8px;
+                Txt { text: root.item.name; style: Type.title-small; horizontal-stretch: 0; y: (parent.height - self.height) / 2; }
+                ColorBadge { text: root.item.kind-label; tint: BedrockContentState.kind-color(root.item.kind); }
+                if root.item.marketplace: ColorBadge { text: "Marketplace"; tint: Palette.text-muted; }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            // Sin segunda línea (Marketplace), el nombre queda centrado.
+            if root.item.details != "": Rectangle { height: 2px; }
+            if root.item.details != "": Txt { text: root.item.details; style: Type.body-small; color: Palette.text-muted; accessible-id: "txt-bedrock-details"; }
+        }
+        if root.item.activable: IconBtn {
+            icon: Icons.public;
+            icon-size: 19px;
+            tooltip: @tr("bedrockWorldsMenu");
+            accessible-id: "bedrock-worlds-menu";
+            y: (parent.height - self.height) / 2;
+            clicked => {
+                BedrockContentState.menu-x = self.absolute-position.x + self.width;
+                BedrockContentState.menu-y = self.absolute-position.y + self.height;
+                BedrockContentState.open-menu(root.item.file);
+            }
+        }
+        if root.item.removable: IconBtn {
+            icon: Icons.delete;
+            icon-size: 19px;
+            tooltip: @tr("remove");
+            accessible-id: "bedrock-remove";
+            y: (parent.height - self.height) / 2;
+            clicked => {
+                BedrockContentState.remove-name = root.item.name;
+                BedrockContentState.remove-activable = root.item.activable;
+                BedrockContentState.remove-file = root.item.file;
+            }
+        }
+    }
+}
+
+export component BedrockContentTab inherits Rectangle {
+    in property <string> instance-id;
+    property <int> row-target: -1;
+    if BedrockContentState.engine-title != "": EmptyState {
+        icon: Icons.info;
+        title: BedrockContentState.engine-title;
+        body: BedrockContentState.engine-body;
+        accessible-id: "bedrock-from-engine";
+    }
+    if BedrockContentState.engine-title == "": VerticalLayout {
+        HorizontalLayout {
+            height: 48px;
+            PillTabs {
+                pill-id: "bedrock-filter";
+                items: BedrockContentState.filters;
+                selected: BedrockContentState.filter;
+                y: (parent.height - self.height) / 2;
+                height: 36px;
+                changed(v) => { BedrockContentState.select-filter(v); }
+            }
+            Rectangle { horizontal-stretch: 1; min-width: 8px; }
+            OutlinedButton {
+                text: @tr("bedrockImportFile");
+                icon: Icons.upload-file;
+                visible-height: 42px;
+                horizontal-stretch: 0;
+                enabled: !BedrockContentState.importing;
+                accessible-id: "bedrock-import";
+                clicked => { BedrockContentState.import(); }
+            }
+            Rectangle { width: 8px; }
+            FilledButton {
+                text: @tr("contentAdd");
+                icon: Icons.add;
+                accessible-id: "bedrock-add-play";
+                clicked => { BedrockContentState.add(); }
+            }
+        }
+        Rectangle { height: 12px; }
+        body := Rectangle {
+            vertical-stretch: 1;
+            if !BedrockContentState.any && BedrockContentState.load == LoadState.failed: VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    alignment: center;
+                    ErrorNote {
+                        width: min(480px, body.width);
+                        message: BedrockContentState.error;
+                        detail: BedrockContentState.error-detail;
+                        details-label: @tr("details");
+                        accessible-id: "bedrock-error";
+                    }
+                }
+            }
+            if !BedrockContentState.any && BedrockContentState.load == LoadState.loading: Spinner { accessible-id: "bedrock-loading"; }
+            if !BedrockContentState.any && BedrockContentState.load == LoadState.ready: EmptyState {
+                icon: Icons.extension;
+                title: @tr("bedrockEmptyTitle");
+                body: @tr("bedrockEmptyBody");
+                accessible-id: "bedrock-empty";
+            }
+            if BedrockContentState.any && BedrockContentState.rows.length > 0: Rectangle {
+                // Como la lista de Java: ajustada a su contenido y arriba.
+                property <length> list-height: 2px + 8px + BedrockContentState.rows.length * 69px - 1px;
+                y: 0;
+                height: min(body.height, self.list-height);
+                border-radius: Theme.radius-card;
+                background: Palette.card(Palette.surface1);
+                border-width: 1px;
+                border-color: Palette.border;
+                accessible-role: list;
+                accessible-id: "bedrock-list";
+                Flickable {
+                    x: 1px;
+                    y: 1px;
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                    content-height: parent.list-height - 2px;
+                    VerticalLayout {
+                        padding-top: 4px;
+                        padding-bottom: 4px;
+                        alignment: start;
+                        for r[i] in BedrockContentState.rows: VerticalLayout {
+                            if i > 0: Rectangle {
+                                height: 1px;
+                                Rectangle { x: 16px; width: parent.width - 32px; background: Palette.border; }
+                            }
+                            Row {
+                                index: i; total: BedrockContentState.rows.length;
+                                destination <=> root.row-target;
+                                item: r;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Menú de mundos de una fila y confirmación de «Quitar», por encima de toda la ventana.
+export component BedrockContentLayer inherits Rectangle {
+    if BedrockContentState.menu-file != "": ModalScope {
+        dismissed => { BedrockContentState.menu-file = ""; }
+        TouchArea { clicked => { BedrockContentState.menu-file = ""; } }
+        MenuPanel {
+            // Alineado por la derecha con el botón (menu-x es su borde derecho) y dentro de la ventana.
+            x: max(8px, min(BedrockContentState.menu-x - self.width, parent.width - self.width - 8px));
+            y: min(BedrockContentState.menu-y + 6px, parent.height - self.height - 8px);
+            accessible-id: "bedrock-menu";
+            for w in BedrockContentState.menu-worlds: MenuEntry {
+                icon: w.active ? Icons.check-circle : Icons.radio-unchecked;
+                text: w.name;
+                activated => {
+                    BedrockContentState.set-active(BedrockContentState.menu-file, w.id, !w.active);
+                    BedrockContentState.menu-file = "";
+                }
+            }
+        }
+    }
+    if BedrockContentState.remove-file != "": ConfirmDialog {
+        title: @tr("contentRemoveTitle", BedrockContentState.remove-name);
+        body: BedrockContentState.remove-activable ? @tr("bedrockRemoveBody") : @tr("bedrockRemoveBodyPlain");
+        action: @tr("remove");
+        cancel-label: @tr("cancel");
+        danger: true;
+        accessible-id: "bedrock-confirm-remove";
+        dismissed => { BedrockContentState.remove-file = ""; }
+        accepted => {
+            BedrockContentState.remove(BedrockContentState.remove-file);
+            BedrockContentState.remove-file = "";
+        }
+    }
+}

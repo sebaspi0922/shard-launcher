@@ -26,7 +26,7 @@ export struct ContentRow {
     name: string,
     // «archivo  ·  versión  ·  tamaño».
     details: string,
-    // `modrinth`, `curseforge` o `unknown`.
+    // `modrinth`, `curseforge`, `horizon` o `unknown`.
     source: string,
     enabled: bool,
     // Icono del proyecto ya descargado (si no, el de su tipo).
@@ -131,7 +131,7 @@ component Pill inherits GroupItem {
 
 // IconButton estándar (iconButtonTheme): 40 visibles en 48 de toque, icono
 // en texto secundario. `busy` = ruedita y deshabilitado.
-component IconBtn inherits Rectangle {
+export component IconBtn inherits Rectangle {
     in property <string> icon;
     in property <length> icon-size: 20px;
     in property <string> tooltip;
@@ -305,8 +305,10 @@ component RowView inherits ListCell {
                 Txt { text: root.item.name; style: Type.title-small; horizontal-stretch: 0; accessible-id: "txt-content-name"; y: (parent.height - self.height) / 2; }
                 Rectangle { width: 8px; }
                 ColorBadge {
-                    text: root.item.source == "modrinth" ? "Modrinth" : root.item.source == "curseforge" ? "CurseForge" : @tr("sourceUnknown");
-                    tint: root.item.source == "modrinth" ? #4ADE80 : root.item.source == "curseforge" ? #F59E0B : Palette.text-muted;
+                    text: root.item.source == "modrinth" ? "Modrinth" : root.item.source == "curseforge" ? "CurseForge"
+                        : root.item.source == "horizon" ? @tr("editionHorizon") : @tr("sourceUnknown");
+                    tint: root.item.source == "modrinth" ? #4ADE80 : root.item.source == "curseforge" ? #F59E0B
+                        : root.item.source == "horizon" ? #4FD1C5 : Palette.text-muted;
                 }
                 if !root.item.enabled: HorizontalLayout {
                     padding-left: 4px;
@@ -470,7 +472,7 @@ export component ContentTab inherits Rectangle {
             if !InstContentState.any && InstContentState.load == LoadState.ready: EmptyState {
                 icon: Icons.extension;
                 title: @tr("contentEmptyTitle");
-                body: @tr("contentEmptyBody");
+                body: InstContentState.horizon ? @tr("contentEmptyBodyHorizon") : @tr("contentEmptyBody");
                 action: @tr("contentBrowse");
                 action-icon: Icons.travel-explore;
                 accessible-id: "content-empty";

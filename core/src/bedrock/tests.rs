@@ -53,6 +53,23 @@ fn cada_sistema_ofrece_sus_motores() {
 }
 
 #[test]
+fn donde_instala_contenido_shard() {
+    let en = |os| {
+        ENGINES
+            .into_iter()
+            .filter(|e| e.available_on(os) && e.installs_content(os))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(en(Os::Windows), [EngineId::WindowsStore]);
+    assert_eq!(
+        en(Os::Linux),
+        [EngineId::BedrockOnLinux, EngineId::Mcpelauncher]
+    );
+    // En macOS, Blockintosh y mcpelauncher importan desde su propia app.
+    assert!(en(Os::Mac).is_empty());
+}
+
+#[test]
 fn reglas_de_la_instancia() {
     assert!(check_game(&game(Some("windows_store"), LATEST)).is_ok());
     assert!(check_game(&game(Some("windows_store"), PREVIEW)).is_ok());

@@ -445,7 +445,91 @@ fn project(
         downloads,
         follows: downloads / 90,
         categories: categories.iter().map(|c| (*c).into()).collect(),
+        page_url: None,
     }
+}
+
+/// Proyectos de Bedrock (CurseForge, `gameId` 78022) para las pruebas: su clase es su tipo.
+pub fn sample_bedrock_projects() -> Vec<Project> {
+    let cf =
+        |id: &str, title: &str, author: &str, description: &str, downloads, kind: &str| Project {
+            source: "curseforge".into(),
+            icon_url: None,
+            page_url: Some(format!(
+                "https://www.curseforge.com/minecraft-bedrock/x/{id}"
+            )),
+            ..project(id, title, author, description, downloads, kind, &[])
+        };
+    vec![
+        cf(
+            "1001",
+            "Better Furniture",
+            "Kaltyn",
+            "Sillas, mesas, lámparas y cocinas que se colocan como cualquier bloque.",
+            2_400_000,
+            "addon",
+        ),
+        cf(
+            "1002",
+            "True Survival",
+            "Melody",
+            "Sed, temperatura y heridas para una supervivencia más dura.",
+            860_000,
+            "addon",
+        ),
+        cf(
+            "1003",
+            "Clarity 32x",
+            "Vattic",
+            "Texturas de 32 píxeles con colores limpios y bordes suaves.",
+            1_150_000,
+            "texture",
+        ),
+        cf(
+            "1004",
+            "Skyblock Classic",
+            "Noxcrew",
+            "Una isla en el cielo, un árbol y un cofre: el mapa de siempre.",
+            530_000,
+            "world",
+        ),
+    ]
+}
+
+/// Proyectos del registro de Horizon para las pruebas.
+pub fn sample_horizon_projects() -> Vec<Project> {
+    let hz =
+        |id: &str, title: &str, author: &str, description: &str, downloads, kind: &str| Project {
+            source: "horizon".into(),
+            icon_url: None,
+            ..project(id, title, author, description, downloads, kind, &[])
+        };
+    vec![
+        hz(
+            "minimap",
+            "Minimap",
+            "horizon-rust",
+            "Un mapa pequeño en una esquina, con las coordenadas y la dirección.",
+            48_200,
+            "mod",
+        ),
+        hz(
+            "zoom",
+            "Zoom",
+            "horizon-rust",
+            "Acerca la vista con una tecla, como un catalejo.",
+            31_900,
+            "mod",
+        ),
+        hz(
+            "lumina",
+            "Lumina",
+            "nadiak",
+            "Sombras suaves, agua con reflejos y cielo con nubes de volumen.",
+            12_400,
+            "shader",
+        ),
+    ]
 }
 
 /// `sampleProjects()`.
@@ -547,7 +631,12 @@ pub fn sample_projects() -> Vec<Project> {
 /// `FakeBridge.searchContent`: por tipo y título.
 pub fn search_page(f: &Filters, offset: u32, limit: u32) -> Page {
     let text = f.text.trim().to_lowercase();
-    let all: Vec<Project> = sample_projects()
+    let projects = match f.edition {
+        lcore::instance::Edition::Java => sample_projects(),
+        lcore::instance::Edition::Bedrock => sample_bedrock_projects(),
+        lcore::instance::Edition::Horizon => sample_horizon_projects(),
+    };
+    let all: Vec<Project> = projects
         .into_iter()
         .filter(|p| p.kind() == f.kind)
         .filter(|p| text.is_empty() || p.title.to_lowercase().contains(&text))
@@ -635,24 +724,46 @@ pub fn sample_icon(url: &str) -> Option<Rgba> {
     crate::content::decode_icon(&std::fs::read(path).ok()?)
 }
 
+/// Prefijo de las líneas del registro que no son de Java («bedrock », «horizon h1 »).
+fn edition_tag(e: lcore::instance::Edition, instance: Option<&str>) -> String {
+    match (e, instance) {
+        (lcore::instance::Edition::Java, _) => String::new(),
+        (e, Some(i)) => format!("{} {i} ", e.as_str()),
+        (e, None) => format!("{} ", e.as_str()),
+    }
+}
+
 impl ContentActions for Recorder {
     fn search(&self, f: &Filters, offset: u32, generation: u64) {
         self.push(format!(
-            "search {} {} «{}» {offset} g{generation}",
-            f.source, f.kind, f.text
+            "search {}{} {} «{}» {offset} g{generation}",
+            edition_tag(f.edition, f.instance.as_deref()),
+            f.source,
+            f.kind,
+            f.text
         ));
     }
     fn versions(&self, q: &VersionsQuery, seq: u64) {
         self.push(format!(
-            "versions {} {:?} {:?} s{seq}",
-            q.project, q.mc, q.loader
+            "versions {}{} {:?} {:?} s{seq}",
+            edition_tag(q.edition, q.instance.as_deref()),
+            q.project,
+            q.mc,
+            q.loader
         ));
     }
     fn install(&self, r: &InstallRequest) {
         self.push(format!(
-            "install {} {} {:?} {:?}",
-            r.instance_id, r.project, r.version, r.world
+            "install {}{} {} {:?} {:?}",
+            edition_tag(r.edition, None),
+            r.instance_id,
+            r.project,
+            r.version,
+            r.world
         ));
+    }
+    fn open_page(&self, url: &str) {
+        self.push(format!("open-page {url}"));
     }
     fn load_installed(&self, instance_id: &str) {
         self.push(format!("installed {instance_id}"));
@@ -675,6 +786,78 @@ impl ContentActions for Recorder {
             None => self.push(format!("modpack {source} {name:?} a{attempt}")),
         }
     }
+}
+
+impl crate::bedrock_content::BedrockActions for Recorder {
+    fn list(&self, id: &str, seq: u64) {
+        self.push(format!("bedrock-list {id} s{seq}"));
+    }
+    fn import(&self, id: &str, _: &str) {
+        self.push(format!("bedrock-import {id}"));
+    }
+    fn remove(&self, id: &str, file: &str, name: &str) {
+        self.push(format!("bedrock-remove {id} {file} «{name}»"));
+    }
+    fn set_active(&self, id: &str, file: &str, world: &str, on: bool) {
+        self.push(format!("bedrock-active {id} {file} {world} {on}"));
+    }
+}
+
+/// Lo que lista una instancia Bedrock de ejemplo: dos packs (uno activo en un mundo), una
+/// textura de Marketplace, dos mundos y una plantilla.
+pub fn sample_bedrock_content() -> Vec<crate::bedrock_content::Item> {
+    let it =
+        |kind: &str, file: &str, name: &str, version: Option<&str>| crate::bedrock_content::Item {
+            kind: kind.into(),
+            file: file.into(),
+            name: name.into(),
+            version: version.map(Into::into),
+            marketplace: false,
+            worlds: vec![],
+            packs: 0,
+        };
+    vec![
+        crate::bedrock_content::Item {
+            worlds: vec!["minecraftWorlds/Xk2pQ0aZ1bc=".into()],
+            ..it(
+                "behavior_pack",
+                "behavior_packs/Better Furniture_5f1c2d3e",
+                "Better Furniture",
+                Some("2.4.0"),
+            )
+        },
+        it(
+            "resource_pack",
+            "resource_packs/Clarity 32x_9a8b7c6d",
+            "Clarity 32x",
+            Some("1.21.0"),
+        ),
+        crate::bedrock_content::Item {
+            marketplace: true,
+            ..it(
+                "resource_pack",
+                "resource_packs/a1b2c3d4",
+                "Pack de texturas del Marketplace",
+                None,
+            )
+        },
+        crate::bedrock_content::Item {
+            packs: 1,
+            ..it(
+                "world",
+                "minecraftWorlds/Xk2pQ0aZ1bc=",
+                "Isla con amigos",
+                None,
+            )
+        },
+        it("world", "minecraftWorlds/Lm9TtR4wqYs=", "Creativo", None),
+        it(
+            "world_template",
+            "world_templates/Skyblock Classic_77aa88bb",
+            "Skyblock Classic",
+            Some("1.0.3"),
+        ),
+    ]
 }
 
 impl crate::curseforge::KeyActions for Recorder {

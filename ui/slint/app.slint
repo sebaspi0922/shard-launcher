@@ -23,6 +23,7 @@ import { ChangeVersionLayer } from "screens/instance/change_version.slint";
 import { TrashLayer } from "screens/instance/trash.slint";
 // F3 contenido
 import { ContentTabLayer, InstContentState, ContentRow } from "screens/instance/content.slint";
+import { BedrockContentLayer, BedrockContentState, BedrockRow, BedrockWorld } from "screens/instance/bedrock_content.slint";
 import { BackupsLayer, BackupsState, BackupItem } from "screens/instance/backups.slint"; // F3 copias
 import { WorldsLayer, WorldsState, WorldItem, DatapackItem } from "screens/instance/worlds.slint";
 import { ScreenshotsLayer, ScreenshotsState, ShotItem } from "screens/instance/screenshots.slint";
@@ -44,6 +45,7 @@ export { SelectMenu, SelectOption }
 export { PillItem } from "components/pills.slint";
 export { InstanceState, InstanceTab }
 export { InstContentState, ContentRow }
+export { BedrockContentState, BedrockRow, BedrockWorld }
 export { ConsoleState, LogRow, LogGroup } from "screens/instance/logs.slint"; export { InstSettingsState } from "screens/instance/settings.slint";
 export { BackupsState, BackupItem } // F3 copias
 export { WorldsState, WorldItem, DatapackItem, ScreenshotsState, ShotItem }
@@ -259,6 +261,7 @@ export component MainWindow inherits Window {
     ChangeVersionLayer { }
     TrashLayer { }
     ContentTabLayer { }
+    BedrockContentLayer { }
     WorldsLayer { }
     ScreenshotsLayer { }
     FriendsLayer { }

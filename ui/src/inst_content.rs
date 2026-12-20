@@ -35,7 +35,7 @@ pub struct Item {
     /// Nombre sin `.disabled`.
     pub file: String,
     pub enabled: bool,
-    /// `modrinth`, `curseforge` o `unknown`.
+    /// `modrinth`, `curseforge`, `horizon` o `unknown`.
     pub source: String,
     pub project_name: Option<String>,
     pub version_number: Option<String>,
@@ -154,9 +154,12 @@ pub fn matches(c: &Item, filter: Filter, query: &str) -> bool {
             .contains(&q)
 }
 
-/// Archivos de origen desconocido (los que «Identificar» intenta reconocer).
+/// Archivos de origen desconocido (los que «Identificar» intenta reconocer en Modrinth y
+/// CurseForge: un `.hmod` de Horizon no está ahí).
 pub fn unknown(items: &[Item]) -> usize {
-    listed(items).filter(|c| c.source == "unknown").count()
+    listed(items)
+        .filter(|c| c.source == "unknown" && !c.file.ends_with(".hmod"))
+        .count()
 }
 
 /// Segunda línea de la fila: archivo (si hay nombre de proyecto), versión y
@@ -388,10 +391,11 @@ impl InstContent {
         detail.on(move |e| {
             let Some(c) = weak.upgrade() else { return };
             match e {
+                // Bedrock tiene su propia pestaña (`bedrock_content`).
                 DetailEvent::Shown {
                     id,
                     tab: InstanceTab::Content,
-                } => c.show(id),
+                } if c.ctl.loader_of(id).as_deref() != Some("bedrock") => c.show(id),
                 DetailEvent::Shown { .. } | DetailEvent::Closed => *c.id.borrow_mut() = None,
                 _ => {}
             }

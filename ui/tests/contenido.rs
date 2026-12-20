@@ -293,6 +293,7 @@ fn ficha_e_instalacion() {
     click(&by_id(&a.ui, "latest-play")[0]);
     assert!(a.rec.take().is_empty());
     let req = shard_ui::content::InstallRequest {
+        edition: lcore::instance::Edition::Java,
         instance_id: "survival-amigos".into(),
         source: "modrinth".into(),
         project: "sodium".into(),
@@ -344,6 +345,7 @@ fn ficha_e_instalacion() {
         ["install create-aeronautica lithium None None"]
     );
     let req = shard_ui::content::InstallRequest {
+        edition: lcore::instance::Edition::Java,
         instance_id: "create-aeronautica".into(),
         source: "modrinth".into(),
         project: "lithium".into(),

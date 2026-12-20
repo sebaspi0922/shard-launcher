@@ -238,7 +238,7 @@ impl InstanceDetail {
                 ui.global::<InstanceState>().set_bedrock_worlds("".into());
             }
         }
-        // Bedrock solo tiene Registros y Ajustes; Amigos, solo donde e4mc puede ir.
+        // Bedrock only has Content (its own), Logs and Settings; Friends, only where e4mc can run.
         let loader = self
             .ctl
             .model
@@ -247,7 +247,7 @@ impl InstanceDetail {
             .map(|r| r.loader.clone())
             .unwrap_or_default();
         let tab = match tab {
-            Some(InstanceTab::Logs) => Some(InstanceTab::Logs),
+            Some(t @ (InstanceTab::Content | InstanceTab::Logs)) => Some(t),
             _ if loader == "bedrock" => None,
             Some(InstanceTab::Friends) if !crate::friends::available(&loader) => None,
             t => t,

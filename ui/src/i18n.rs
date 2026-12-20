@@ -316,6 +316,9 @@ mod tests {
         "editionJava",
         "editionBedrock",
         "editionHorizon",
+        "kindAddon",
+        "kindAddons",
+        "bedrockFilterPacks",
         "doctorTitle",
         "firstRunFeatureDoctor",
         // Términos de Minecraft que en español se usan tal cual.
@@ -701,6 +704,7 @@ mod tests {
         "Shard",
         "Modrinth",
         "CurseForge",
+        "Marketplace",
         // Cada idioma se nombra en su propia lengua (selector de primera ejecución).
         "Español",
         "España · Latinoamérica",

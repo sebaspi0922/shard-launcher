@@ -127,6 +127,16 @@ impl EngineId {
         }
     }
 
+    /// Shard instala packs y mundos en este motor. Blockintosh los guarda por perfil (Shard no
+    /// sabe cuál usa la instancia) y en macOS mcpelauncher tampoco se toca: se importan desde
+    /// la app del motor (docs/bedrock.md, «Contenido»).
+    pub fn installs_content(self, os: Os) -> bool {
+        !matches!(
+            (self, os),
+            (EngineId::Blockintosh, _) | (EngineId::Mcpelauncher, Os::Mac)
+        )
+    }
+
     /// Usa la licencia de Android, que va por detrás de la versión actual.
     pub fn android(self) -> bool {
         self == EngineId::Mcpelauncher

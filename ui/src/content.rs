@@ -3,6 +3,10 @@
 //! versiones, instalación en una instancia (con destino fijo al entrar desde
 //! una instancia), modpacks con progreso y la clave de API de CurseForge.
 //!
+//! Se explora una edición a la vez ([`Filters::edition`]): Java como siempre,
+//! Bedrock en CurseForge (add-ons, texturas y mundos) y Horizon en su registro.
+//! El destino manda; sin él, los chips de edición eligen y se recuerda.
+//!
 //! La lógica pura (filtros, búsqueda por generaciones, formatos) va arriba y
 //! tiene tests; `Content` corre en el hilo de la UI, copia el estado a
 //! `ContentState`/`CurseforgeKey` y atiende sus callbacks. El trabajo con el
@@ -18,19 +22,28 @@ use std::time::Duration;
 
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
+use lcore::instance::Edition;
+
 use crate::controller::{Controller, sync};
 use crate::create_instance::version_line;
 use crate::errors::Failure;
 use crate::instances::Record;
 use crate::{
-    ContentState, InstanceItem, InstanceTab, LaunchState, MainWindow, ModpackPhase, ProjectItem,
-    Route, SelectOption, SheetVersion, art, i18n,
+    ContentState, InstanceItem, InstanceTab, LaunchState, MainWindow, ModpackPhase, PillItem,
+    ProjectItem, Route, SelectOption, SheetVersion, art, i18n,
 };
 
 // --- Lógica pura ---------------------------------------------------------
 
-/// Tipos de contenido que se pueden buscar (valor del núcleo).
+/// Tipos de contenido que se pueden buscar en Java (valor del núcleo).
 pub const KINDS: [&str; 5] = ["mod", "resourcepack", "shader", "datapack", "modpack"];
+/// Tipos de Bedrock: las clases de CurseForge que ofrece el núcleo (`BedrockClass`).
+pub const BEDROCK_KINDS: [&str; 3] = ["addon", "texture", "world"];
+/// Tipos del registro de Horizon, en el orden de sus píldoras.
+pub const HORIZON_KINDS: [&str; 4] = ["mod", "shader", "resourcepack", "datapack"];
+/// Causa de un [`Failure`] que pone la UI cuando el autor de un proyecto de CurseForge no deja
+/// bajarlo desde otras apps: la ficha ofrece abrir su página.
+pub const DOWNLOAD_BLOCKED: &str = "download_blocked";
 /// Órdenes de búsqueda.
 pub const SORTS: [&str; 5] = ["relevance", "downloads", "follows", "newest", "updated"];
 /// Loaders por los que se puede filtrar.
@@ -47,25 +60,54 @@ pub fn kind_uses_loader(kind: &str) -> bool {
     kind == "mod" || kind == "modpack"
 }
 
+/// Tipos que se exploran en una edición; el primero es el de entrada.
+pub fn edition_kinds(edition: Edition) -> &'static [&'static str] {
+    match edition {
+        Edition::Java => &KINDS,
+        Edition::Bedrock => &BEDROCK_KINDS,
+        Edition::Horizon => &HORIZON_KINDS,
+    }
+}
+
+/// Edición de una instancia de la lista.
+pub fn record_edition(r: &Record) -> Edition {
+    Edition::parse(&r.edition).unwrap_or(Edition::Java)
+}
+
+/// Línea de versión de una instancia: «1.21.4 · Fabric» en Java; en Bedrock y Horizon, la de
+/// la Biblioteca (el motor, la build).
+pub fn record_line(lang: &str, r: &Record) -> String {
+    match record_edition(r) {
+        Edition::Java => version_line(lang, &r.mc, &r.loader),
+        _ => r.meta.clone(),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Filters {
+    /// Qué edición se explora: decide la fuente, los tipos y los filtros que aplican.
+    pub edition: Edition,
     pub source: String,
     pub kind: String,
     pub text: String,
     pub mc: Option<String>,
     pub loader: Option<String>,
     pub sort: String,
+    /// Horizon: la instancia de destino, para ofrecer lo que carga su build.
+    pub instance: Option<String>,
 }
 
 impl Default for Filters {
     fn default() -> Self {
         Self {
+            edition: Edition::Java,
             source: "modrinth".into(),
             kind: "mod".into(),
             text: String::new(),
             mc: None,
             loader: None,
             sort: "relevance".into(),
+            instance: None,
         }
     }
 }
@@ -76,6 +118,42 @@ impl Filters {
         self.loader
             .as_deref()
             .filter(|_| kind_uses_loader(&self.kind))
+    }
+
+    /// Fuera lo que no aplica a su edición. Java busca en Modrinth o CurseForge; Bedrock, en
+    /// CurseForge sin versión ni loader; Horizon, en su registro, sin loader ni versión (es la
+    /// del juego de Horizon). Un tipo de otra edición pasa al primero de la suya.
+    pub fn normalized(mut self) -> Self {
+        let kinds = edition_kinds(self.edition);
+        if !kinds.contains(&self.kind.as_str()) {
+            self.kind = kinds[0].into();
+        }
+        let source = match self.edition {
+            Edition::Java if self.source == "curseforge" => "curseforge",
+            Edition::Java => "modrinth",
+            Edition::Bedrock => "curseforge",
+            Edition::Horizon => "horizon",
+        };
+        self.source = source.into();
+        if self.edition != Edition::Java {
+            self.mc = None;
+            self.loader = None;
+        }
+        if self.edition != Edition::Horizon {
+            self.instance = None;
+        }
+        self
+    }
+
+    /// Los mismos texto y orden en otra edición (al elegir su chip).
+    pub fn in_edition(&self, edition: Edition) -> Self {
+        Filters {
+            edition,
+            text: self.text.clone(),
+            sort: self.sort.clone(),
+            ..Default::default()
+        }
+        .normalized()
     }
 }
 
@@ -94,6 +172,9 @@ pub struct Project {
     pub downloads: u64,
     pub follows: u64,
     pub categories: Vec<String>,
+    /// Página del proyecto (Bedrock: la de CurseForge, para bajarlo a mano si el autor no deja
+    /// hacerlo desde otras apps).
+    pub page_url: Option<String>,
 }
 
 impl Project {
@@ -116,6 +197,7 @@ impl From<lcore::content::ProjectHit> for Project {
             downloads: p.downloads,
             follows: p.follows,
             categories: p.categories,
+            page_url: None,
         }
     }
 }
@@ -141,6 +223,14 @@ pub struct Version {
     /// SHA-1 del archivo, si la API lo da.
     pub file_sha1: Option<String>,
     pub file_size: u64,
+}
+
+impl Version {
+    /// El autor no deja bajar el archivo desde otras apps (CurseForge da su URL vacía). Una
+    /// versión sin ningún archivo no es «bloqueada»: no hay nada que el autor haya negado.
+    pub fn blocked(&self) -> bool {
+        self.file_url.as_deref() == Some("")
+    }
 }
 
 impl From<lcore::content::ContentVersion> for Version {
@@ -441,15 +531,20 @@ pub fn install_toast(lang: &str, project: &str, instance: &str, out: &Outcome) -
 /// Versiones que pide la ficha.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionsQuery {
+    pub edition: Edition,
     pub source: String,
     pub project: String,
     pub mc: Option<String>,
     pub loader: Option<String>,
+    /// Horizon: la instancia, para ofrecer lo que carga su build.
+    pub instance: Option<String>,
 }
 
 /// Una instalación pedida.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallRequest {
+    /// Bedrock instala desde CurseForge con su propia instalación (`bedrock_install_content`).
+    pub edition: Edition,
     pub instance_id: String,
     pub source: String,
     pub project: String,
@@ -499,6 +594,13 @@ pub trait ContentActions {
     /// → [`Content::modpack_done`] con el mismo `attempt`. `sha1` es el que la
     /// API da del archivo de una URL: si no coincide, no se instala.
     fn install_modpack(&self, source: &str, sha1: Option<&str>, name: Option<&str>, attempt: u64);
+    /// Se ofrecen Bedrock y Horizon: sin destino salen los chips de edición (no en las escenas
+    /// de paridad, como «Nueva instancia»).
+    fn editions(&self) -> bool {
+        false
+    }
+    /// Abre la página de un proyecto en el navegador.
+    fn open_page(&self, _url: &str) {}
 }
 
 thread_local! {
@@ -539,6 +641,8 @@ enum Load<T> {
 /// Ficha abierta.
 #[derive(Debug, Clone)]
 struct Sheet {
+    /// Edición del proyecto (la de la búsqueda de la que salió).
+    edition: Edition,
     project: Project,
     instance: Option<String>,
     world: Option<String>,
@@ -546,6 +650,8 @@ struct Sheet {
     versions: Load<Vec<Version>>,
     /// Versión instalándose (`Some("")` = la última).
     installing: Option<String>,
+    /// Instalar falló porque el autor no deja bajarlo desde otras apps.
+    blocked: bool,
 }
 
 /// Diálogo del modpack.
@@ -604,6 +710,10 @@ pub struct Content {
     ui: slint::Weak<MainWindow>,
     shell: Rc<Controller>,
     actions: Box<dyn ContentActions>,
+    /// Se ofrecen otras ediciones (chips de edición sin destino).
+    editions: bool,
+    /// Ya se tomó la edición guardada en `ui.json` (al abrir la página por primera vez).
+    edition_restored: Cell<bool>,
     search: RefCell<Search>,
     target: RefCell<Option<Target>>,
     /// `open_for` está cambiando la ruta: ese cambio no quita el destino.
@@ -655,7 +765,7 @@ pub fn instance_option(lang: &str, r: &Record) -> SelectOption {
     SelectOption {
         value: r.id.as_str().into(),
         label: r.name.as_str().into(),
-        subtitle: version_line(lang, &r.mc, &r.loader).into(),
+        subtitle: record_line(lang, r).into(),
         lead_initials: art::initials(&r.name).into(),
         lead_from: from.into(),
         lead_to: to.into(),
@@ -671,6 +781,20 @@ pub fn plain_option(value: &str, label: &str) -> SelectOption {
     }
 }
 
+/// La ficha deja elegir un mundo: los datapacks van en uno y los packs de Bedrock se pueden
+/// dejar activos en uno.
+fn wants_world(edition: Edition, kind: &str) -> bool {
+    match edition {
+        Edition::Bedrock => kind != "world",
+        _ => kind == "datapack",
+    }
+}
+
+/// Sin mundo no se instala (los datapacks; en Bedrock el mundo es opcional).
+fn needs_world(edition: Edition, kind: &str) -> bool {
+    edition != Edition::Bedrock && wants_world(edition, kind)
+}
+
 fn sort_key(s: &str) -> &'static str {
     match s {
         "downloads" => "sortDownloads",
@@ -683,6 +807,9 @@ fn sort_key(s: &str) -> &'static str {
 
 fn kind_plural_key(k: &str) -> &'static str {
     match k {
+        "addon" => "kindAddons",
+        "texture" => "kindTextures",
+        "world" => "kindWorlds",
         "resourcepack" => "kindResourcepacks",
         "shader" => "kindShaders",
         "datapack" => "kindDatapacks",
@@ -693,6 +820,9 @@ fn kind_plural_key(k: &str) -> &'static str {
 
 fn kind_singular_key(k: &str) -> &'static str {
     match k {
+        "addon" => "kindAddon",
+        "texture" => "kindTexture",
+        "world" => "kindWorld",
         "resourcepack" => "kindResourcepack",
         "shader" => "kindShader",
         "datapack" => "kindDatapack",
@@ -763,6 +893,8 @@ impl Content {
         let me = Rc::new(Self {
             ui: ui.as_weak(),
             shell,
+            editions: actions.editions(),
+            edition_restored: Cell::new(false),
             actions,
             search: RefCell::default(),
             target: RefCell::default(),
@@ -789,6 +921,8 @@ impl Content {
         st.set_items(ModelRc::from(me.items.clone()));
         st.set_sheet_versions(ModelRc::from(me.versions.clone()));
         on!(me, st, on_shown, |c| c.shown());
+        on!(me, st, on_edition_changed, |c, v| c.choose_edition(&v));
+        on!(me, st, on_open_page, |c| c.open_page());
         on!(me, st, on_source_changed, |c, v| c
             .update_filters(|f| f.source = v.to_string(), false));
         on!(me, st, on_kind_changed, |c, v| c
@@ -845,10 +979,20 @@ impl Content {
 
     // --- Búsqueda ---
 
-    /// La página se abrió: primera búsqueda y versiones de Minecraft.
+    /// La página se abrió: primera búsqueda y versiones de Minecraft. La primera vez, sin
+    /// destino, explora la edición que se eligió la última vez.
     pub fn shown(&self) {
         if !self.releases_asked.replace(true) {
             self.actions.load_releases();
+        }
+        if self.editions
+            && !self.edition_restored.replace(true)
+            && self.target.borrow().is_none()
+            && let Some(e) = Edition::parse(&self.shell.content_edition())
+            && e != self.search.borrow().filters.edition
+        {
+            let f = self.filters().in_edition(e);
+            self.search.borrow_mut().filters = f;
         }
         if let Some(t) = self.target.borrow().clone()
             && !self.installed.borrow().contains_key(&t.instance_id)
@@ -862,7 +1006,15 @@ impl Content {
         self.refresh();
     }
 
+    /// Bedrock se busca en CurseForge: sin clave no se pide nada (se ve dónde ponerla).
+    fn needs_key(&self) -> bool {
+        self.search.borrow().filters.edition == Edition::Bedrock && self.has_key.get() != Some(true)
+    }
+
     fn fetch(&self, generation: u64, offset: u32) {
+        if self.needs_key() {
+            return;
+        }
         let f = self.search.borrow().filters.clone();
         crate::stamp!(
             "search_fetch",
@@ -879,9 +1031,13 @@ impl Content {
         self.set_filters(f, debounce);
     }
 
-    pub fn set_filters(&self, mut f: Filters, debounce: bool) {
-        // Sin clave de CurseForge solo se busca en Modrinth.
-        if f.source == "curseforge" && self.has_key.get() != Some(true) {
+    pub fn set_filters(&self, f: Filters, debounce: bool) {
+        let mut f = f.normalized();
+        // Sin clave de CurseForge, Java solo busca en Modrinth.
+        if f.edition == Edition::Java
+            && f.source == "curseforge"
+            && self.has_key.get() != Some(true)
+        {
             f.source = "modrinth".into();
         }
         let generation = self.search.borrow_mut().set_filters(f);
@@ -912,6 +1068,18 @@ impl Content {
 
     pub fn filters(&self) -> Filters {
         self.search.borrow().filters.clone()
+    }
+
+    /// Chip de edición (sin destino): explora esa edición y lo recuerda.
+    pub fn choose_edition(&self, edition: &str) {
+        let Some(e) = Edition::parse(edition) else {
+            return;
+        };
+        self.edition_restored.set(true);
+        self.shell.set_content_edition(e.as_str());
+        if e != self.search.borrow().filters.edition {
+            self.set_filters(self.filters().in_edition(e), false);
+        }
     }
 
     pub fn search_state(&self) -> Search {
@@ -976,14 +1144,25 @@ impl Content {
         });
         let record = self.shell.model.borrow().by_id(instance_id).cloned();
         let mut f = self.filters();
-        if let Some(k) = kind.filter(|k| KINDS.contains(k)) {
-            f.kind = k.into();
-        }
         if let Some(r) = &record {
-            f.mc = Some(r.mc.clone());
-            f.loader = FILTER_LOADERS
-                .contains(&r.loader.as_str())
-                .then(|| r.loader.clone());
+            // El destino manda: se explora la edición de la instancia.
+            let edition = record_edition(r);
+            if edition != f.edition {
+                f = f.in_edition(edition);
+            }
+            match edition {
+                Edition::Java => {
+                    f.mc = Some(r.mc.clone());
+                    f.loader = FILTER_LOADERS
+                        .contains(&r.loader.as_str())
+                        .then(|| r.loader.clone());
+                }
+                Edition::Horizon => f.instance = Some(r.id.clone()),
+                Edition::Bedrock => {}
+            }
+        }
+        if let Some(k) = kind.filter(|k| edition_kinds(f.edition).contains(k)) {
+            f.kind = k.into();
         }
         self.actions.load_installed(instance_id);
         if kind.is_some() || record.is_some() {
@@ -1012,6 +1191,16 @@ impl Content {
 
     fn clear_target(&self) {
         *self.target.borrow_mut() = None;
+        // Horizon buscaba lo que carga la build de la instancia: ahora, todo el registro.
+        if self.search.borrow().filters.instance.is_some() {
+            self.set_filters(
+                Filters {
+                    instance: None,
+                    ..self.filters()
+                },
+                false,
+            );
+        }
         self.refresh();
     }
 
@@ -1055,10 +1244,12 @@ impl Content {
         let Some(p) = self.project(id) else { return };
         let t = self.target.borrow().clone();
         let kind = p.kind().to_owned();
+        let edition = self.search.borrow().filters.edition;
         match t {
             Some(t) if kind != "modpack" && !(kind == "datapack" && t.world.is_none()) => {
                 self.busy.borrow_mut().insert(p.id.clone());
                 self.actions.install(&InstallRequest {
+                    edition,
                     instance_id: t.instance_id,
                     source: p.source.clone(),
                     project: p.id.clone(),
@@ -1090,6 +1281,25 @@ impl Content {
                 let (text, error) = install_toast(&lang, &req.project_title, &name, &out);
                 self.shell.toast(&text, error);
             }
+            // El autor no deja bajarlo desde otras apps: la ficha dice cómo y abre su página.
+            // Solo se toca la ficha de este proyecto, y sin pisar la de otro: si no hay ficha
+            // que lo diga (el proyecto ya no está en la lista, o hay otra abierta), va al toast.
+            Err(f) if f.cause.as_deref() == Some(DOWNLOAD_BLOCKED) => {
+                if self.sheet.borrow().is_none() {
+                    self.open_sheet(&req.project);
+                }
+                let shown = match self.sheet.borrow_mut().as_mut() {
+                    Some(s) if s.project.id == req.project => {
+                        s.installing = None;
+                        s.blocked = true;
+                        true
+                    }
+                    _ => false,
+                };
+                if !shown {
+                    self.shell.toast(&f.message, true);
+                }
+            }
             Err(f) => self.shell.toast(&f.message, true),
         }
         let close = {
@@ -1113,18 +1323,26 @@ impl Content {
     pub fn open_sheet(&self, id: &str) {
         let Some(p) = self.project(id) else { return };
         let t = self.target.borrow().clone();
-        // Sin destino, la instancia de Inicio (`homeInstanceProvider`).
-        let instance = t
-            .as_ref()
-            .map(|t| t.instance_id.clone())
-            .or_else(|| self.shell.home_instance_id());
+        let edition = self.search.borrow().filters.edition;
+        // Sin destino, la instancia de Inicio (`homeInstanceProvider`) si es de esta edición.
+        let instance = t.as_ref().map(|t| t.instance_id.clone()).or_else(|| {
+            self.shell.home_instance_id().filter(|id| {
+                self.shell
+                    .model
+                    .borrow()
+                    .by_id(id)
+                    .is_some_and(|r| record_edition(r) == edition)
+            })
+        });
         *self.sheet.borrow_mut() = Some(Sheet {
+            edition,
             project: p,
             instance,
             world: t.and_then(|t| t.world),
             query: None,
             versions: Load::Ready(vec![]),
             installing: None,
+            blocked: false,
         });
         // Una respuesta de la ficha anterior no es de esta.
         self.sheet_seq.set(self.sheet_seq.get() + 1);
@@ -1134,11 +1352,11 @@ impl Content {
     /// Instancia o mundo de la ficha cambiaron: lo instalado, los mundos y
     /// las versiones que tocan.
     fn sheet_changed(&self) {
-        let Some((project, instance)) = self
+        let Some((edition, project, instance)) = self
             .sheet
             .borrow()
             .as_ref()
-            .map(|s| (s.project.clone(), s.instance.clone()))
+            .map(|s| (s.edition, s.project.clone(), s.instance.clone()))
         else {
             return;
         };
@@ -1151,25 +1369,36 @@ impl Content {
             if !pack && !self.installed.borrow().contains_key(id) {
                 self.actions.load_installed(id);
             }
-            if kind == "datapack" && !self.worlds.borrow().contains_key(id) {
+            // Siempre se vuelven a pedir: desde la última ficha se pudo instalar, importar o
+            // quitar un mundo (o abrir el juego por primera vez, en Bedrock). Mientras llegan,
+            // vale la lista que había.
+            if wants_world(edition, &kind) {
                 self.actions.load_worlds(id);
             }
         }
         let f = self.filters();
-        let query = if pack {
-            Some(VersionsQuery {
+        let ask =
+            |mc: Option<String>, loader: Option<String>, instance: Option<String>| VersionsQuery {
+                edition,
                 source: project.source.clone(),
                 project: project.id.clone(),
-                mc: f.mc.clone(),
-                loader: f.loader.clone(),
-            })
-        } else {
-            record.as_ref().map(|r| VersionsQuery {
-                source: project.source.clone(),
-                project: project.id.clone(),
-                mc: Some(r.mc.clone()),
-                loader: kind_uses_loader(&kind).then(|| r.loader.clone()),
-            })
+                mc,
+                loader,
+                instance,
+            };
+        let query = match edition {
+            _ if pack => Some(ask(f.mc.clone(), f.loader.clone(), None)),
+            // Los archivos de un proyecto de Bedrock no dependen de la instancia.
+            Edition::Bedrock => Some(ask(None, None, None)),
+            // Horizon ofrece lo que carga la build de la instancia.
+            Edition::Horizon => record.as_ref().map(|r| ask(None, None, Some(r.id.clone()))),
+            Edition::Java => record.as_ref().map(|r| {
+                ask(
+                    Some(r.mc.clone()),
+                    kind_uses_loader(&kind).then(|| r.loader.clone()),
+                    None,
+                )
+            }),
         };
         // Solo una consulta nueva invalida la que esté en camino: con los
         // mismos filtros (otra instancia igual) la respuesta sigue valiendo.
@@ -1225,9 +1454,10 @@ impl Content {
         self.sheet_changed();
     }
 
+    /// Mundo de la ficha ("" = ninguno, donde es opcional).
     fn sheet_world(&self, world: &str) {
         if let Some(s) = self.sheet.borrow_mut().as_mut() {
-            s.world = Some(world.into());
+            s.world = Some(world.to_owned()).filter(|w| !w.is_empty());
         }
         self.refresh();
     }
@@ -1255,25 +1485,39 @@ impl Content {
         let Some(instance) = s.instance.clone() else {
             return;
         };
-        if s.installing.is_some() || (kind == "datapack" && s.world.is_none()) {
+        if s.installing.is_some() || (needs_world(s.edition, &kind) && s.world.is_none()) {
             return;
         }
         if let Some(x) = self.sheet.borrow_mut().as_mut() {
             x.installing = Some(version.into());
+            x.blocked = false;
         }
         self.actions.install(&InstallRequest {
+            edition: s.edition,
             instance_id: instance,
             source: s.project.source.clone(),
             project: s.project.id.clone(),
             project_title: s.project.title.clone(),
             version: Some(version.to_owned()).filter(|v| !v.is_empty()),
-            world: if kind == "datapack" {
+            world: if wants_world(s.edition, &kind) {
                 s.world.clone()
             } else {
                 None
             },
         });
         self.refresh();
+    }
+
+    /// «Abrir página» de la ficha (proyecto que no se deja bajar desde otras apps).
+    fn open_page(&self) {
+        let url = self
+            .sheet
+            .borrow()
+            .as_ref()
+            .and_then(|s| s.project.page_url.clone());
+        if let Some(url) = url {
+            self.actions.open_page(&url);
+        }
     }
 
     /// Número de la última petición de versiones de la ficha.
@@ -1430,9 +1674,15 @@ impl Content {
     /// Se supo si hay clave (`curseforge::Keys::on_change`). Si se quitó con
     /// CurseForge elegido, la búsqueda pasa a Modrinth.
     pub fn key_state(&self, has: bool) {
-        self.has_key.set(Some(has));
-        if !has && self.search.borrow().filters.source == "curseforge" {
-            self.set_filters(self.filters(), false);
+        let before = self.has_key.replace(Some(has));
+        let f = self.filters();
+        if f.edition == Edition::Bedrock {
+            // Con la clave recién puesta, Bedrock ya puede buscar.
+            if has && before != Some(true) {
+                self.retry();
+            }
+        } else if !has && f.source == "curseforge" {
+            self.set_filters(f, false);
         }
         self.refresh();
     }
@@ -1726,12 +1976,28 @@ impl Content {
         let st = ui.global::<ContentState>();
         let s = self.search.borrow();
         let f = &s.filters;
+        let target = self.target.borrow().clone();
+        st.set_edition(f.edition.as_str().into());
+        st.set_show_editions(self.editions && target.is_none());
+        st.set_edition_items(ModelRc::from(Rc::new(VecModel::from(
+            Edition::ALL
+                .iter()
+                .map(|e| PillItem {
+                    value: e.as_str().into(),
+                    label: crate::create_instance::edition_name(&lang, e.as_str()).into(),
+                    icon: "".into(),
+                    count: -1,
+                })
+                .collect::<Vec<_>>(),
+        ))));
+        st.set_needs_key(f.edition == Edition::Bedrock && self.has_key.get() != Some(true));
+        st.set_uses_mc(f.edition == Edition::Java);
         st.set_source(f.source.as_str().into());
         st.set_kind(f.kind.as_str().into());
         st.set_mc(f.mc.clone().unwrap_or_default().into());
         st.set_loader(f.loader.clone().unwrap_or_default().into());
         st.set_sort(f.sort.as_str().into());
-        st.set_uses_loader(kind_uses_loader(&f.kind));
+        st.set_uses_loader(f.edition == Edition::Java && kind_uses_loader(&f.kind));
         st.set_search_hint(
             message(
                 &lang,
@@ -1774,14 +2040,13 @@ impl Content {
         st.set_has_more(s.has_more());
 
         // Destino.
-        let target = self.target.borrow().clone();
         let record = target
             .as_ref()
             .and_then(|t| self.shell.model.borrow().by_id(&t.instance_id).cloned());
         st.set_has_target(record.is_some());
         if let (Some(r), Some(tg)) = (&record, &target) {
             st.set_target(instance_badge(r));
-            st.set_target_line(format!("  ·  {}", version_line(&lang, &r.mc, &r.loader)).into());
+            st.set_target_line(format!("  ·  {}", record_line(&lang, r)).into());
             st.set_target_world(
                 tg.world
                     .as_deref()
@@ -1831,11 +2096,19 @@ impl Content {
         st.set_sheet_icon(icon.unwrap_or_default());
         st.set_sheet_kind(kind.into());
         st.set_sheet_kind_label(t(kind_singular_key(kind)).into());
-        st.set_sheet_source_label(
-            if p.source == "curseforge" {
-                "CurseForge"
+        st.set_sheet_versions_title(
+            t(if s.edition == Edition::Bedrock {
+                "versionsFiles"
             } else {
-                "Modrinth"
+                "versionsCompatible"
+            })
+            .into(),
+        );
+        st.set_sheet_source_label(
+            match p.source.as_str() {
+                "curseforge" => "CurseForge".into(),
+                "horizon" => t("editionHorizon"),
+                _ => "Modrinth".into(),
             }
             .into(),
         );
@@ -1851,7 +2124,13 @@ impl Content {
         if s.instance.is_none() {
             opts.push(plain_option("", &t("chooseInstance")));
         }
-        opts.extend(m.all.iter().map(|r| instance_option(lang, r)));
+        // Solo las instancias de la edición del proyecto.
+        opts.extend(
+            m.all
+                .iter()
+                .filter(|r| record_edition(r) == s.edition)
+                .map(|r| instance_option(lang, r)),
+        );
         st.set_sheet_instance_options(ModelRc::from(Rc::new(VecModel::from(opts))));
         st.set_sheet_instance(s.instance.clone().unwrap_or_default().into());
         let has_instance = s
@@ -1865,8 +2144,21 @@ impl Content {
             .and_then(|id| self.worlds.borrow().get(id).cloned())
             .unwrap_or_default();
         st.set_sheet_has_worlds(!worlds.is_empty());
+        let optional = !needs_world(s.edition, kind);
+        st.set_sheet_wants_world(wants_world(s.edition, kind));
+        st.set_sheet_world_optional(optional);
+        st.set_sheet_world_label(
+            t(if optional {
+                "contentActivateIn"
+            } else {
+                "installInWorld"
+            })
+            .into(),
+        );
         let mut wopts = vec![];
-        if s.world.is_none() {
+        if optional {
+            wopts.push(plain_option("", &t("contentNoWorld")));
+        } else if s.world.is_none() {
             wopts.push(plain_option("", &t("chooseWorld")));
         }
         wopts.extend(
@@ -1899,9 +2191,9 @@ impl Content {
                 .unwrap_or_default()
                 .into(),
         );
+        let world_ok = !needs_world(s.edition, kind) || s.world.is_some();
         let can = |installing: &Option<String>| {
-            installing.is_none()
-                && (pack || (has_instance && (kind != "datapack" || s.world.is_some())))
+            installing.is_none() && (pack || (has_instance && world_ok))
         };
         let (state, versions) = match &s.versions {
             Load::Loading => (crate::LoadState::Loading, vec![]),
@@ -1919,20 +2211,35 @@ impl Content {
             -1
         });
         st.set_sheet_empty_text(
-            if !has_instance && !pack {
-                t("chooseInstanceFirst")
-            } else {
-                t("versionsNoneCompatible")
+            match s.edition {
+                Edition::Bedrock => t("versionsNoneBedrock"),
+                _ if !has_instance && !pack => t("chooseInstanceFirst"),
+                Edition::Horizon => t("versionsNoneHorizon"),
+                Edition::Java => t("versionsNoneCompatible"),
             }
             .into(),
         );
+        // Bedrock: archivos que el autor no deja bajar desde otras apps. El aviso sale si se
+        // negó una instalación o si no queda ninguno que se pueda bajar.
+        let all_blocked = !versions.is_empty() && versions.iter().all(Version::blocked);
         st.set_sheet_can_latest(
             !pack
                 && s.installing.is_none()
                 && has_instance
-                && (kind != "datapack" || s.world.is_some())
-                && !versions.is_empty(),
+                && world_ok
+                && !versions.is_empty()
+                && !all_blocked,
         );
+        let blocked = s.edition == Edition::Bedrock && (s.blocked || all_blocked);
+        st.set_sheet_blocked(
+            if blocked {
+                message(lang, "contentBlocked", &[("name", &p.title)])
+            } else {
+                String::new()
+            }
+            .into(),
+        );
+        st.set_sheet_has_page(p.page_url.is_some());
         st.set_sheet_latest_busy(s.installing.as_deref() == Some(""));
         let rows: Vec<SheetVersion> = versions
             .iter()
@@ -1943,6 +2250,7 @@ impl Content {
                 meta: version_meta(lang, v).into(),
                 busy: s.installing.as_deref() == Some(v.id.as_str()),
                 enabled: can(&s.installing),
+                blocked: s.edition == Edition::Bedrock && v.blocked(),
             })
             .collect();
         sync(&self.versions, rows);
@@ -2030,6 +2338,7 @@ mod tests {
             downloads: 0,
             follows: 0,
             categories: vec![],
+            page_url: None,
         }
     }
 
@@ -2065,6 +2374,24 @@ mod tests {
             instance_option("es", &rec("raro")).subtitle.as_str(),
             version_line("es", "1.21.4", "raro")
         );
+    }
+
+    #[test]
+    fn solo_la_url_vacia_es_un_archivo_bloqueado() {
+        let v = |file_url: Option<&str>| Version {
+            id: "f".into(),
+            version_number: "1".into(),
+            mc_versions: vec![],
+            loaders: vec![],
+            release: "release".into(),
+            date_published: String::new(),
+            file_url: file_url.map(Into::into),
+            file_sha1: None,
+            file_size: 0,
+        };
+        assert!(v(Some("")).blocked());
+        assert!(!v(Some("https://edge.forgecdn.net/f.mcaddon")).blocked());
+        assert!(!v(None).blocked(), "sin archivo no es bloqueado");
     }
 
     fn fail() -> Failure {
@@ -2257,6 +2584,58 @@ mod tests {
         };
         assert_eq!(f.query_loader(), None);
         assert!(kind_uses_loader("modpack"));
+    }
+
+    #[test]
+    fn cada_edicion_con_su_fuente_y_sus_filtros() {
+        let java = Filters {
+            kind: "modpack".into(),
+            mc: Some("1.21.4".into()),
+            loader: Some("fabric".into()),
+            text: "casa".into(),
+            sort: "downloads".into(),
+            ..Default::default()
+        };
+        let b = java.in_edition(Edition::Bedrock);
+        assert_eq!(
+            (b.source.as_str(), b.kind.as_str(), &b.mc, &b.loader),
+            ("curseforge", "addon", &None, &None)
+        );
+        assert_eq!((b.text.as_str(), b.sort.as_str()), ("casa", "downloads"));
+        let h = Filters {
+            kind: "shader".into(),
+            instance: Some("h".into()),
+            ..b.clone()
+        }
+        .in_edition(Edition::Horizon);
+        assert_eq!((h.source.as_str(), h.kind.as_str()), ("horizon", "mod"));
+        // Al normalizar, Horizon conserva su instancia y su tipo; las demás no llevan instancia.
+        let h = Filters {
+            edition: Edition::Horizon,
+            kind: "shader".into(),
+            mc: Some("26.3".into()),
+            instance: Some("h".into()),
+            ..Default::default()
+        }
+        .normalized();
+        assert_eq!(
+            (h.kind.as_str(), &h.mc, h.instance.as_deref()),
+            ("shader", &None, Some("h"))
+        );
+        let j = Filters {
+            source: "horizon".into(),
+            kind: "addon".into(),
+            instance: Some("h".into()),
+            ..Default::default()
+        }
+        .normalized();
+        assert_eq!(
+            (j.source.as_str(), j.kind.as_str(), j.instance),
+            ("modrinth", "mod", None)
+        );
+        assert!(wants_world(Edition::Bedrock, "addon") && !needs_world(Edition::Bedrock, "addon"));
+        assert!(!wants_world(Edition::Bedrock, "world"));
+        assert!(needs_world(Edition::Horizon, "datapack") && !wants_world(Edition::Java, "mod"));
     }
 
     #[test]
