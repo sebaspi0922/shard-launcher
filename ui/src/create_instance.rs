@@ -1222,6 +1222,7 @@ pub async fn create_in_core(
         mc: new.mc,
         loader: lcore::instance::LoaderKind::parse_or_err(&new.loader)?,
         loader_version: new.loader_version,
+        extra: Default::default(),
     };
     core.create_instance(lcore::instance::NewInstance {
         name: new.name,

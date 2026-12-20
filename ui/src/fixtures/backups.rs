@@ -62,5 +62,6 @@ pub fn sample_settings() -> BackupSettings {
         auto: true,
         interval_hours: Some(24),
         max_count: Some(5),
+        extra: Default::default(),
     }
 }

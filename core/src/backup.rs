@@ -2092,6 +2092,7 @@ mod tests {
             mc: mc.into(),
             loader,
             loader_version: lv.map(str::to_owned),
+            extra: Default::default(),
         }
     }
 
@@ -2318,6 +2319,7 @@ mod tests {
             mc: "1.21.4".into(),
             loader: LoaderKind::NeoForge,
             loader_version: Some("47.1.0".into()),
+            extra: Default::default(),
         };
         core.save_instance(&inst).await.unwrap();
         let gamedir = core.instance_game_dir(&id).unwrap();

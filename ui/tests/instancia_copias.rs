@@ -432,6 +432,7 @@ fn ajustes_automaticos() {
             auto: true,
             interval_hours: Some(12),
             max_count: Some(5),
+            extra: Default::default(),
         }),
     );
     assert_eq!(a.rec.take(), [format!("load-instance {ID}")]);

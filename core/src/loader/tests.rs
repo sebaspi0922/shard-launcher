@@ -653,6 +653,7 @@ async fn sin_lista_en_cache_y_con_red_se_pide_antes_de_crear() {
                 mc: "1.21.4".into(),
                 loader: LoaderKind::Vanilla,
                 loader_version: None,
+                extra: Default::default(),
             },
         })
         .await
@@ -931,6 +932,7 @@ mod loader_fijo {
                     mc: MC.into(),
                     loader: kind(flavor),
                     loader_version: None,
+                    extra: Default::default(),
                 },
             )
             .await;
@@ -1016,6 +1018,7 @@ mod loader_fijo {
                     mc: MC.into(),
                     loader: LoaderKind::Vanilla,
                     loader_version: None,
+                    extra: Default::default(),
                 },
             })
             .await

@@ -24,11 +24,13 @@ pub fn sample_detail(id: &str) -> Option<Detail> {
                     "-XX:+UseG1GC".into(),
                     "-XX:MaxGCPauseMillis=50".into(),
                 ]),
+                extra: Default::default(),
             },
             WindowSettings {
                 width: Some(1600),
                 height: Some(900),
                 fullscreen: false,
+                extra: Default::default(),
             },
         ),
         "create-aeronautica" => (
@@ -46,6 +48,7 @@ pub fn sample_detail(id: &str) -> Option<Detail> {
             mc: r.mc,
             loader,
             loader_version,
+            extra: Default::default(),
         },
         created_at: r.created_at,
         last_played: r.last_played,

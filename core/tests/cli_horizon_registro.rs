@@ -117,6 +117,7 @@ async fn preparar(dir: &Path, index_url: String) -> String {
                 mc: "26.3".into(),
                 loader: LoaderKind::Fabric,
                 loader_version: None,
+                extra: Default::default(),
             },
         })
         .await

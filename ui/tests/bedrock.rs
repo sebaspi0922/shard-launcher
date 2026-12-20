@@ -268,6 +268,7 @@ fn bedrock_en_crear_y_en_el_detalle() {
         mc: "latest".into(),
         loader: lcore::instance::LoaderKind::Bedrock,
         loader_version: Some("bedrock_on_linux".into()),
+        extra: Default::default(),
     };
     // Before the engine's first run its folder is not known: no line about the worlds (it
     // used to say «Los mundos los guarda el motor (latest).»).

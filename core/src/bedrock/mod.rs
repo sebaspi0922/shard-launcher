@@ -416,6 +416,7 @@ impl Core {
                 mc: build.unwrap_or(LATEST).to_owned(),
                 loader: LoaderKind::Bedrock,
                 loader_version: Some(engine.as_str().to_owned()),
+                extra: Default::default(),
             },
         })
         .await

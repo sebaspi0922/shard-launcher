@@ -209,6 +209,7 @@ async fn instancia(env: &Env, mc: &str, loader: LoaderKind) -> Instance {
                 mc: mc.into(),
                 loader,
                 loader_version: None,
+                extra: Default::default(),
             },
         })
         .await
@@ -369,6 +370,7 @@ async fn vanilla_pasa_a_fabric_con_copia_solo_si_se_pide() {
             mc: "1.21.4".into(),
             loader: LoaderKind::Fabric,
             loader_version: None,
+            extra: Default::default(),
         }
     );
     let copias = env.core.list_backups(&inst.id).await.unwrap();
@@ -454,6 +456,7 @@ async fn cambiar_juego(env: &Env, inst: &Instance, mc: &str, loader: LoaderKind)
                 mc: mc.into(),
                 loader,
                 loader_version: None,
+                extra: Default::default(),
             }
         })
         .await
