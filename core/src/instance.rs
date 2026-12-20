@@ -898,7 +898,14 @@ impl Core {
             Err(e) => return Err(Error::io(&dir, e)),
         };
         while let Some(entry) = entries.next_entry().await.map_err(|e| Error::io(&dir, e))? {
-            let trash_id = entry.file_name().to_string_lossy().into_owned();
+            // Only what `restore_instance` and `purge_instance` can find again.
+            let Ok(trash_id) = entry.file_name().into_string() else {
+                tracing::warn!(path = %entry.path().display(), "trash folder with a non-UTF-8 name; skipped");
+                continue;
+            };
+            if single_segment(&trash_id).is_err() {
+                continue;
+            }
             let Some(deleted_at) = trash_deleted_at(&trash_id) else {
                 continue;
             };
@@ -1053,11 +1060,11 @@ fn leer_instancias(dir: &Path) -> Result<Vec<Instance>> {
                     // The id is the folder name, whatever the JSON says (a hand-copied folder
                     // carries the original's id).
                     let Ok(carpeta) = entry.file_name().into_string() else {
-                        tracing::warn!(path = %path.display(), "folder with a non-UTF-8 name; skipped");
+                        tracing::warn!(path = %entry.path().display(), "folder with a non-UTF-8 name; skipped");
                         continue;
                     };
                     if single_segment(&carpeta).is_err() {
-                        tracing::warn!(path = %path.display(), "folder whose name is not a valid id; skipped");
+                        tracing::warn!(path = %entry.path().display(), "folder whose name is not a valid id; skipped");
                         continue;
                     }
                     i.id = carpeta;
@@ -2719,6 +2726,47 @@ mod tests {
             .map(|i| i.id)
             .collect();
         assert_eq!(ids, ["normal"]);
+    }
+
+    /// The trash lists only what it can give back: a folder with a non-UTF-8 name (which
+    /// `to_string_lossy` turned into another id) or one that is not a valid segment is left out,
+    /// and each entry listed restores.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_trash_lists_only_folders_it_can_restore() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = core
+            .create_instance(NewInstance {
+                name: "Normal".into(),
+                game: fabric(),
+            })
+            .await
+            .unwrap();
+        let t = core.delete_instance(&a.id).await.unwrap();
+        let trash = core.paths().trash_dir();
+        let rara = trash.join(std::ffi::OsStr::from_bytes(b"rara-\xff__100"));
+        if std::fs::create_dir(&rara).is_err() {
+            return; // The file system does not allow names that are not UTF-8.
+        }
+        std::fs::copy(
+            trash.join(&t.trash_id).join("instance.json"),
+            rara.join("instance.json"),
+        )
+        .unwrap();
+
+        let listed: Vec<_> = core
+            .list_trash()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|t| t.trash_id)
+            .collect();
+        assert_eq!(listed, std::slice::from_ref(&t.trash_id));
+        for id in listed {
+            core.restore_instance(&id).await.unwrap();
+        }
     }
 
     /// A hand-made folder with `\` in the name is not a usable id: it is not listed.
