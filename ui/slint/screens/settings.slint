@@ -120,10 +120,6 @@ export global SettingsState {
     in property <int> concurrency: 8;
     callback concurrency-changed(int);
 
-    // Integraciones.
-    in-out property <bool> discord;
-    callback discord-changed(bool);
-
     // Acerca de.
     in property <string> core-version;
     // Fila de actualizaciones sin versión nueva: texto y «Buscando…».
@@ -830,17 +826,6 @@ export component SettingsPage inherits Rectangle {
                                         clicked => { CurseforgeKey.open-dialog(); }
                                     }
                                 }
-                            }
-                        }
-                        Divider { }
-                        SettingRow {
-                            title: @tr("settingsDiscord");
-                            description: @tr("settingsDiscordDesc");
-                            Switch {
-                                checked <=> SettingsState.discord;
-                                label: @tr("settingsDiscord");
-                                accessible-id: "switch";
-                                toggled(v) => { SettingsState.discord-changed(v); }
                             }
                         }
                     }

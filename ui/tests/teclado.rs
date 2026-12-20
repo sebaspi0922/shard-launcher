@@ -283,7 +283,6 @@ fn ajustes_cargados() {
             // `app()` arranca con clave de CurseForge guardada.
             "Quitar",
             "Cambiar clave",
-            "Discord Rich Presence",
             "Buscar",
             "Buscar actualizaciones automáticamente",
             "Copiar",

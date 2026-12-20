@@ -308,7 +308,6 @@ mod tests {
         // Marcas y nombres propios.
         "accountMicrosoft",
         "settingsCurseforge",
-        "settingsDiscord",
         "firstRunRoxy",
         "styleSebaspi",
         "appearanceAurora",
