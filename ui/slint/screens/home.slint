@@ -193,7 +193,7 @@ component SessionCard inherits Panel {
     accessible-id: "session";
     lay := VerticalLayout {
         padding: 16px;
-        Overline { text: @tr("homeSession").to-uppercase(); }
+        Overline { text: @tr("homeSession"); }
         Rectangle { height: 12px; }
         if !root.account.present: VerticalLayout {
             Txt { text: @tr("accountNoneHint"); style: Type.body-medium; }
@@ -256,7 +256,7 @@ component RunningCard inherits Panel {
     accessible-id: "running";
     lay := VerticalLayout {
         padding: 16px;
-        Overline { text: @tr("homeRunningNow").to-uppercase(); }
+        Overline { text: @tr("homeRunningNow"); }
         Rectangle { height: 12px; }
         if HomeState.running.length == 0: HorizontalLayout {
             spacing: 8px;
@@ -309,7 +309,7 @@ component QuickServersCard inherits Panel {
         padding-bottom: 12px;
         HorizontalLayout {
             height: 48px;
-            Overline { text: @tr("homeQuickServers").to-uppercase(); horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
+            Overline { text: @tr("homeQuickServers"); horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
             VerticalLayout {
                 alignment: center;
                 TextButton { height: 28px; pad: 8px; text: @tr("homeSeeAllServers"); clicked => { HomeState.see-all-servers(); } }
@@ -453,8 +453,8 @@ component HeroCard inherits Rectangle {
                 InstanceIcon { item: root.item; size: 40px; accessible-id: "hero-icon"; }
                 Txt {
                     y: (parent.height - self.height) / 2;
-                    text: @tr("homeContinue").to-uppercase();
-                    style: { size: Type.label-small.size, weight: Type.label-small.weight, line-height: Type.label-small.line-height, letter-spacing: 1.6px };
+                    text: @tr("homeContinue");
+                    style: { size: 12px, weight: 600, line-height: 1.35, letter-spacing: 0 };
                     color: Palette.accent;
                 }
             }

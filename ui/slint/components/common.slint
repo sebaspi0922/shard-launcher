@@ -50,9 +50,9 @@ export component Tag inherits Rectangle {
     }
 }
 
-// Etiqueta de sección en mayúsculas (SESIÓN, EN MARCHA…).
+// Section label of a panel («Sesión», «En marcha»), in sentence case.
 export component Overline inherits Txt {
-    style: { size: Type.label-small.size, weight: Type.label-small.weight, line-height: Type.label-small.line-height, letter-spacing: 1.2px };
+    style: { size: 12px, weight: 600, line-height: 1.35, letter-spacing: 0 };
     color: Palette.text-muted;
 }
 
