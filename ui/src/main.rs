@@ -638,18 +638,22 @@ impl shard_ui::screenshots::ScreenshotActions for NoCore {
 // F3 create instance, change version and trash: without a core there are no versions
 // and no trash (empty lists).
 impl shard_ui::create_instance::CreateActions for NoCore {
-    fn list_versions(&self, snapshots: bool) {
-        shard_ui::create_instance::post(move |c| c.versions_loaded(snapshots, Ok(Vec::new())));
+    fn list_versions(&self, snapshots: bool, attempt: u64) {
+        shard_ui::create_instance::post(move |c| {
+            c.answer(attempt, |c| c.versions_loaded(snapshots, Ok(Vec::new())))
+        });
     }
-    fn loader_versions(&self, _: &str, _: &str) {}
+    fn loader_versions(&self, _: &str, _: &str, _: u64) {}
     fn create(&self, _: &shard_ui::create_instance::NewInstance, _: u64) {}
 }
 
 impl shard_ui::change_version::ChangeVersionActions for NoCore {
-    fn list_versions(&self, snapshots: bool) {
-        shard_ui::change_version::post(move |c| c.versions_loaded(snapshots, Ok(Vec::new())));
+    fn list_versions(&self, snapshots: bool, attempt: u64) {
+        shard_ui::change_version::post(move |c| {
+            c.answer(attempt, |c| c.versions_loaded(snapshots, Ok(Vec::new())))
+        });
     }
-    fn loader_versions(&self, _: &str, _: &str) {}
+    fn loader_versions(&self, _: &str, _: &str, _: u64) {}
     fn change(&self, _: &shard_ui::change_version::Change, _: u64) {}
 }
 
