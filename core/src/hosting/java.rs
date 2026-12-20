@@ -16,6 +16,7 @@ use super::{HostState, HostStatus, HostedServer, ServerKind, ServerLaunch, WORK_
 use crate::doctor::metadata::{FabricSide, JarMeta, fabric_side, read_jar};
 use crate::download::{DownloadTask, Verify, download_all, maven_sha1};
 use crate::fsutil::blocking;
+use crate::instance::LoaderKind;
 use crate::launcher::Core;
 use crate::meta::library::Library;
 use crate::meta::rules::{Features, Platform};
@@ -95,7 +96,120 @@ pub struct ServerMods {
     pub left_out: Vec<LeftOutMod>,
 }
 
+/// What the server runs, when it is made from an instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerGame {
+    /// The instance's game: Fabric with its mods, or Vanilla for a Vanilla instance.
+    Same,
+    Vanilla,
+}
+
+/// The server `create_server` would make, without making it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ServerPlan {
+    pub name: String,
+    pub instance_id: String,
+    pub kind: ServerKind,
+    pub mc: String,
+    pub loader_version: Option<String>,
+    /// The instance's world (its folder in `saves/`) to copy; `None` for a new world.
+    pub world: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CreatedServer {
+    pub server: HostedServer,
+    pub mods: ServerMods,
+    pub world: Option<String>,
+}
+
 impl Core {
+    /// The server that `create_server` would make from `instance`. A Fabric instance
+    /// gets a Fabric server with its loader version; Vanilla, Vanilla. Other loaders
+    /// only get a Vanilla server: their mods are not copied yet.
+    pub async fn plan_server(
+        &self,
+        instance: &str,
+        game: ServerGame,
+        world: Option<&str>,
+        name: Option<&str>,
+    ) -> Result<ServerPlan> {
+        let instance = self.get_instance(instance).await?;
+        let (kind, loader_version) = match (game, instance.game.loader) {
+            (_, LoaderKind::Bedrock) => {
+                return Err(Error::InvalidInput(
+                    "Shard cannot host Bedrock servers yet".into(),
+                ));
+            }
+            (ServerGame::Vanilla, _) | (ServerGame::Same, LoaderKind::Vanilla) => {
+                (ServerKind::Vanilla, None)
+            }
+            (ServerGame::Same, LoaderKind::Fabric) => {
+                (ServerKind::Fabric, instance.game.loader_version.clone())
+            }
+            (ServerGame::Same, other) => {
+                return Err(Error::InvalidInput(format!(
+                    "{} uses {}: the server only copies Fabric mods for now, so it can only \
+                     be Vanilla",
+                    instance.id,
+                    other.as_str()
+                )));
+            }
+        };
+        if let Some(folder) = world {
+            self.world_dir(&instance.id, folder).await?;
+        }
+        Ok(ServerPlan {
+            name: name
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .unwrap_or(&instance.name)
+                .to_owned(),
+            instance_id: instance.id,
+            kind,
+            mc: instance.game.mc,
+            loader_version,
+            world: world.map(str::to_owned),
+        })
+    }
+
+    /// Makes the server of `plan`: its folder and `server.json`, the instance's mods
+    /// (Fabric) and the world to copy. The EULA stays to be accepted. If the mods or
+    /// the world fail, the half-made server goes to the trash.
+    pub async fn create_server(&self, plan: ServerPlan) -> Result<CreatedServer> {
+        let server = self
+            .create_hosted_server(super::NewHostedServer {
+                name: plan.name,
+                instance_id: Some(plan.instance_id),
+                kind: plan.kind,
+                mc: plan.mc,
+                loader_version: plan.loader_version,
+            })
+            .await?;
+        let filled = async {
+            let mods = self.sync_server_mods(&server.id).await?;
+            if let Some(folder) = &plan.world {
+                self.copy_world_to_server(&server.id, folder).await?;
+            }
+            Ok::<_, Error>(mods)
+        }
+        .await;
+        match filled {
+            Ok(mods) => Ok(CreatedServer {
+                server,
+                mods,
+                world: plan.world,
+            }),
+            Err(e) => {
+                if let Err(e2) = self.remove_hosted_server(&server.id).await {
+                    tracing::warn!(error = %e2, id = %server.id, "could not put away a half-made server");
+                }
+                Err(e)
+            }
+        }
+    }
+
     /// Downloads what a Java server needs (checked), makes sure Java is there, writes
     /// `server.properties` and starts it under its supervisor.
     ///

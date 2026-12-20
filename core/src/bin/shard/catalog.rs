@@ -381,6 +381,23 @@ pub const TABLE: &[Entry] = &[
     read("lan status", r#"{"instance": "my-pack"}"#),
     read("lan link", r#"{"instance": "my-pack"}"#).or("lan_link"),
     write("lan off", r#"{"instance": "my-pack"}"#),
+    write("host create", r#"{"instance": "my-pack", "dry_run": true}"#),
+    read("host list", "{}"),
+    read("host status", r#"{"server": "my-pack"}"#),
+    excluded(
+        "host eula",
+        "the person has to read and accept the Minecraft EULA in Shard or in a terminal",
+    ),
+    write("host start", r#"{"server": "my-pack"}"#)
+        .confirm("it starts a server that keeps running, also after Shard closes"),
+    write("host stop", r#"{"server": "my-pack"}"#)
+        .confirm("players on the server are disconnected"),
+    write("host invite", r#"{"server": "my-pack", "player": "Steve"}"#)
+        .confirm("it lets that person join the server"),
+    read("host logs", r#"{"server": "my-pack", "tail": 50}"#),
+    write("host update-mods", r#"{"server": "my-pack"}"#)
+        .confirm("it replaces the server's mods with the instance's"),
+    destructive("host remove", r#"{"server": "my-pack"}"#),
     read("update", "{}"),
 ];
 
@@ -1311,6 +1328,15 @@ lan setup: dry_run instance switch_to_fabric\n\
 lan status: instance\n\
 lan link: instance wait\n\
 lan off: instance\n\
+host create: dry_run game[same,vanilla] instance name world\n\
+host list:\n\
+host status: server\n\
+host start: server\n\
+host stop: server\n\
+host invite: player server\n\
+host logs: server tail\n\
+host update-mods: server\n\
+host remove: server\n\
 update: current install\n";
 
     /// Los ejemplos son válidos (clap los acepta tal cual) y cada argumento lleva su

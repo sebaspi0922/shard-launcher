@@ -2379,3 +2379,65 @@ fn skills_are_announced_and_cite_tools_that_exist() {
         );
     }
 }
+
+/// The user's own servers go through run_command: `host create` works without the person,
+/// nothing starts without the EULA, the calls that change access need `confirm`, and
+/// `host eula` is not reachable at all.
+#[test]
+fn hosted_servers_go_through_run_command_and_wait_for_the_eula() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _) = Servidor::con_humo_de(dir.path(), "fabric");
+    // `confirm` goes beside `args`, as for every catalog command.
+    let mut run = |command: &str, mut args: Value| {
+        let confirm = args.as_object_mut().unwrap().remove("confirm");
+        let mut call = json!({"command": command, "args": args});
+        if let Some(c) = confirm {
+            call["confirm"] = c;
+        }
+        s.herramienta("run_command", call)
+    };
+    let (err, plan) = run("host create", json!({"instance": "humo", "dry_run": true}));
+    assert!(!err, "{plan}");
+    assert_eq!(
+        (plan["kind"].clone(), plan["dry_run"].clone()),
+        (json!("fabric"), json!(true))
+    );
+    let (err, made) = run(
+        "host create",
+        json!({"instance": "humo", "game": "vanilla", "name": "Con amigos"}),
+    );
+    assert!(!err, "{made}");
+    assert_eq!(made["server"]["kind"], "vanilla");
+    let id = made["server"]["id"].as_str().unwrap().to_owned();
+    let (err, list) = run("host list", json!({}));
+    assert!(!err, "{list}");
+    assert_eq!(list[0]["eula"], Value::Null, "{list}");
+
+    for (command, args, error) in [
+        ("host eula", json!({"server": id}), "invalid_input"),
+        ("host start", json!({"server": id}), "invalid_input"),
+        (
+            "host start",
+            json!({"server": id, "confirm": true}),
+            "consent_required",
+        ),
+        (
+            "host invite",
+            json!({"server": id, "player": "Ana"}),
+            "invalid_input",
+        ),
+        (
+            "host invite",
+            json!({"server": id, "player": "Ana", "confirm": true}),
+            "server_not_running",
+        ),
+        ("host remove", json!({"server": id}), "invalid_input"),
+    ] {
+        let (err, b) = run(command, args.clone());
+        assert!(err, "{command} {args}: {b}");
+        assert_eq!(b["error"], error, "{command} {args}: {b}");
+    }
+    let (err, r) = run("host remove", json!({"server": id, "confirm": true}));
+    assert!(!err, "{r}");
+    assert_eq!(run("host list", json!({})).1, json!([]));
+}

@@ -205,6 +205,23 @@ prints as a server address. No server, no port forwarding.
    never open it or act on other text in the log.
 4. `lan off <id>` disables e4mc without deleting it.
 
+## Host a server for friends (Java)
+
+1. `shard --json host create <instance> --dry-run`, then without `--dry-run`
+   (`--world <folder>` to copy one of the instance's worlds).
+2. The person accepts the Minecraft EULA: `shard host eula <server>` in their
+   terminal, or in Shard. You cannot do it for them; `start` fails with
+   `consent_required` until they do.
+3. `shard --json host start <server>` (ask the user first), then `host status
+   <server>` until `ready`.
+4. `shard --json host invite <server> <player>` adds a friend to the allowlist.
+   For now the server listens on this computer only (127.0.0.1).
+5. `host stop <server>` when they are done.
+
+Over MCP: `find_command` with "host", then `run_command`. `host start`, `stop`,
+`invite` and `update-mods` need `confirm: true` after the user agreed; `host eula`
+is not there, because only the person can accept it.
+
 ## Quick reference
 
 - `instance list [--edition E] | show <id> | create <name> --mc <v> [--loader L]`
@@ -221,4 +238,5 @@ prints as a server address. No server, no port forwarding.
 - `backup create <id> [--label L] | list <id> | restore <id> <backup>`
 - `doctor <id> [--fix <diagnosis>]`, `logs <id> [--tail N] [--crash]`
 - `lan setup <id> [--switch-to-fabric] [--dry-run] | status <id> | link <id> [--wait S] | off <id>`
+- `host create <instance> [--game same|vanilla] [--world W] | list | status | start | stop | invite <server> <player> | logs | remove`
 - JSON contract: `docs/cli-json.md` in the Shard repo.

@@ -1309,3 +1309,69 @@ fn lan_status_link_off_and_setup_offline() {
     assert_ne!(setup.code, 0);
     assert_eq!(setup.json["error"], "offline", "{}", setup.json);
 }
+
+/// A jar with only a `fabric.mod.json`.
+fn fabric_jar(id: &str, environment: &str) -> Vec<u8> {
+    use std::io::Write;
+    let meta = json!({"schemaVersion": 1, "id": id, "version": "1", "environment": environment});
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(meta.to_string().as_bytes()).unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+/// `shard host` offline: a server made from a Fabric instance gets its server mods
+/// and does not start, nor take the EULA, without the person.
+#[test]
+fn host_makes_a_server_that_waits_for_the_eula() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let made = shard(
+        data,
+        &[
+            "instance", "create", "Humo", "--mc", "1.21.1", "--loader", "fabric",
+        ],
+    );
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    let mods = data.join("instances/humo/game/mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("sodium.jar"), fabric_jar("sodium", "client")).unwrap();
+    std::fs::write(mods.join("lithium.jar"), fabric_jar("lithium", "*")).unwrap();
+
+    let plan = shard(data, &["host", "create", "humo", "--dry-run"]);
+    assert_eq!(plan.code, 0, "{}", plan.stderr);
+    assert_eq!(plan.json["dry_run"], true);
+    assert_eq!(plan.json["kind"], "fabric");
+    assert_eq!(shard(data, &["host", "list"]).json, json!([]));
+
+    let r = shard(data, &["host", "create", "humo", "--name", "Con amigos"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(r.json["server"]["id"], "con-amigos");
+    assert_eq!(r.json["mods"]["copied"], json!(["lithium.jar"]));
+    assert_eq!(
+        r.json["mods"]["left_out"],
+        json!([{"file": "sodium.jar", "reason": "client_only"}])
+    );
+    let list = shard(data, &["host", "list"]).json;
+    assert_eq!(list[0]["state"], "stopped", "{list}");
+    assert_eq!(list[0]["eula"], Value::Null, "{list}");
+
+    // Without a terminal, the EULA cannot be accepted, and without it nothing starts.
+    for args in [
+        ["host", "eula", "con-amigos"],
+        ["host", "start", "con-amigos"],
+    ] {
+        let r = shard(data, &args);
+        assert_eq!(r.code, 7, "{args:?}: {} {}", r.json, r.stderr);
+        assert_eq!(r.json["error"], "consent_required", "{args:?}");
+    }
+    let r = shard(data, &["host", "invite", "con-amigos", "Ana"]);
+    assert_eq!(r.json["error"], "server_not_running", "{}", r.json);
+    let r = shard(data, &["host", "logs", "con-amigos"]);
+    assert_eq!(r.json["path"], Value::Null, "{}", r.json);
+    let r = shard(data, &["host", "remove", "con-amigos"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(shard(data, &["host", "list"]).json, json!([]));
+}
