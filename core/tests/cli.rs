@@ -1,5 +1,5 @@
-//! La CLI vista desde fuera, como la usa un agente: `--json`, códigos de
-//! salida y avisos. Todo con `--offline` y un directorio de datos temporal.
+//! The CLI seen from outside, as an agent uses it: `--json`, exit codes and warnings.
+//! All with `--offline` and a temporary data directory.
 
 use std::path::Path;
 use std::process::Command;
@@ -9,7 +9,7 @@ use proptest::test_runner::{Config, RngSeed};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-/// Cada caso lanza procesos: semilla fija (CI determinista) y pocos casos.
+/// Each case launches processes: fixed seed (deterministic CI) and few cases.
 fn config(cases: u32) -> Config {
     Config {
         cases,
@@ -30,7 +30,7 @@ fn shard(data: &Path, args: &[&str]) -> Run {
     run(data, args, None)
 }
 
-/// `bin` se antepone al PATH (programas falsos).
+/// `bin` is prepended to the PATH (fake programs).
 fn run(data: &Path, args: &[&str], bin: Option<&Path>) -> Run {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_shard"));
     cmd.arg("--data-dir")
@@ -55,7 +55,7 @@ fn run(data: &Path, args: &[&str], bin: Option<&Path>) -> Run {
     }
 }
 
-/// Deja en la caché HTTP un manifiesto de versiones con solo 1.21.1.
+/// Leaves in the HTTP cache a version manifest with only 1.21.1.
 fn seed_manifest(data: &Path) {
     let url = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
     let body = json!({
@@ -77,7 +77,7 @@ fn nombres_repetidos_dan_ambigua_y_codigos_por_clase() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
 
-    // Sin manifiesto (offline y sin caché): se crea, con el aviso dentro del JSON.
+    // Without a manifest (offline and no cache): it is created, with the warning inside the JSON.
     let a = shard(data, &["instance", "create", "Mismo", "--mc", "1.21.1"]);
     assert_eq!(a.code, 0, "{}", a.stderr);
     assert_eq!(a.json["id"], "mismo");
@@ -96,7 +96,7 @@ fn nombres_repetidos_dan_ambigua_y_codigos_por_clase() {
     assert_eq!(amb.json["error"], "ambiguous_instance");
     assert_eq!(amb.json["exit_code"], 4);
     assert_eq!(amb.json["candidates"].as_array().unwrap().len(), 2);
-    // El id exacto sigue funcionando.
+    // The exact id still works.
     assert_eq!(shard(data, &["instance", "show", "mismo-2"]).code, 0);
 
     let missing = shard(data, &["instance", "show", "nada"]);
@@ -112,11 +112,11 @@ fn nombres_repetidos_dan_ambigua_y_codigos_por_clase() {
     assert_eq!(bad.code, 2);
     assert_eq!(bad.json["error"], "invalid_input");
 
-    // Uso incorrecto de los argumentos: clap también sale con 2.
+    // Wrong use of the arguments: clap also exits with 2.
     let usage = shard(data, &["content", "updates", "mismo-2", "--dry-run"]);
     assert_eq!(usage.code, 2);
 
-    // Sin red ni caché de Modrinth: clase «red».
+    // No network and no Modrinth cache: the network class (exit code 5).
     let net = shard(
         data,
         &["content", "install", "mismo-2", "sodium", "--dry-run"],
@@ -131,14 +131,14 @@ fn instance_create_valida_la_version_de_minecraft() {
     let data = dir.path();
     seed_manifest(data);
 
-    // Anterior a la última del manifiesto y no está: no existe.
+    // Earlier than the latest in the manifest and not in it: it does not exist.
     let bad = shard(data, &["instance", "create", "Rara", "--mc", "1.20.9"]);
     assert_eq!(bad.code, 3);
     assert_eq!(bad.json["error"], "version_not_found");
     assert_eq!(shard(data, &["instance", "list"]).json, json!([]));
 
-    // Posterior a la última que conoce la caché: sin red puede existir ya, así
-    // que se crea con un aviso.
+    // Later than the latest the cache knows: without network it may already exist, so it is
+    // created with a warning.
     let newer = shard(data, &["instance", "create", "Nueva", "--mc", "1.21.2"]);
     assert_eq!(newer.code, 0, "{} {}", newer.json, newer.stderr);
     let warnings = newer.json["warnings"].as_array().expect("warnings");
@@ -177,7 +177,8 @@ fn instance_set_mc_y_loader_sueltan_la_version_del_loader() {
     );
     assert_eq!(c.code, 0, "{}", c.stderr);
 
-    // Otra mc con la versión de la anterior no vale: la CLI la suelta (la más reciente).
+    // Another mc with the version of the previous one is not valid: the CLI drops it (the most
+    // recent one).
     let r = shard(data, &["instance", "set", "pack", "mc", "1.21.4"]);
     assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
     assert_eq!(
@@ -185,7 +186,7 @@ fn instance_set_mc_y_loader_sueltan_la_version_del_loader() {
         json!({"mc": "1.21.4", "loader": "neoforge", "loader_version": null})
     );
 
-    // Fijar una versión de esa mc sí se guarda; una de otra, no, y no cambia nada.
+    // Pinning a version of that mc is saved; one from another is not, and nothing changes.
     let r = shard(
         data,
         &["instance", "set", "pack", "loader-version", "21.4.9"],
@@ -199,7 +200,7 @@ fn instance_set_mc_y_loader_sueltan_la_version_del_loader() {
     assert_eq!(r.json["error"], "invalid_input");
     assert_eq!(ver("pack")["loader_version"], "21.4.9");
 
-    // Cambiar de loader también suelta la versión.
+    // Changing the loader also drops the version.
     let r = shard(data, &["instance", "set", "pack", "loader", "fabric"]);
     assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
     assert_eq!(
@@ -210,14 +211,14 @@ fn instance_set_mc_y_loader_sueltan_la_version_del_loader() {
     assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
     assert_eq!(ver("pack")["loader_version"], Value::Null);
 
-    // Horizon necesita una build: no se puede poner a mano.
+    // Horizon needs a build: it cannot be set by hand.
     let r = shard(data, &["instance", "set", "pack", "loader", "horizon"]);
     assert_eq!(r.code, 2);
     assert_eq!(r.json["error"], "invalid_input");
     assert_eq!(ver("pack")["loader"], "vanilla");
 
-    // Forge: el núcleo no puede comprobar su versión sin la lista (red), así que el reset de
-    // la CLI es la única defensa: otra mc la suelta, la misma no.
+    // Forge: the core cannot check its version without the list (network), so the CLI's reset
+    // is the only defense: another mc drops it, the same one does not.
     let crear = |nombre: &str, loader: &str, version: &str| {
         let c = shard(
             data,
@@ -254,7 +255,7 @@ fn instance_set_mc_y_loader_sueltan_la_version_del_loader() {
     assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
     assert_eq!(ver("forja")["loader_version"], "54.0.0");
 
-    // Fabric y Quilt: su versión no depende de la mc, `set mc` la conserva.
+    // Fabric and Quilt: their version does not depend on the mc, `set mc` keeps it.
     for (nombre, loader) in [("Tela", "fabric"), ("Hilo", "quilt")] {
         crear(nombre, loader, "0.16.1");
         let id = nombre.to_lowercase();
@@ -267,8 +268,8 @@ fn instance_set_mc_y_loader_sueltan_la_version_del_loader() {
     }
 }
 
-/// Los avisos de importar siguen siendo una lista de textos en `warnings` y,
-/// al lado, `warning_details` trae el `kind` y los parámetros de cada uno.
+/// The import warnings are still a list of texts in `warnings` and, next to it,
+/// `warning_details` carries the `kind` and the parameters of each one.
 #[test]
 fn importar_da_los_avisos_con_su_kind_sin_tocar_warnings() {
     let dir = tempfile::tempdir().unwrap();
@@ -345,8 +346,8 @@ fn logs_muestra_el_final_y_avisa_si_no_hay() {
     assert_eq!(crash.json["lines"][0], "---- Minecraft Crash Report ----");
 }
 
-/// Activar o desactivar renombra y nada más: sin backup (ni en el JSON ni en
-/// el texto ni en `backups/`), para mods y para packs.
+/// Enabling or disabling renames and nothing else: no backup (not in the JSON, not in the
+/// text, not in `backups/`), for mods and for packs.
 #[test]
 fn content_enable_y_disable_no_hacen_backup() {
     let dir = tempfile::tempdir().unwrap();
@@ -411,7 +412,7 @@ fn skill_install_guarda_la_editada_y_no_sigue_enlaces() {
     let file = skills.join("shard/SKILL.md");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
 
-    // Una skill editada a mano no se pierde: queda en SKILL.md.bak.
+    // A hand-edited skill is not lost: it stays in SKILL.md.bak.
     std::fs::write(&file, "mis notas").unwrap();
     let r = shard(dir.path(), &["skill", "install", dest]);
     assert_eq!(r.code, 0, "{}", r.stderr);
@@ -424,7 +425,7 @@ fn skill_install_guarda_la_editada_y_no_sigue_enlaces() {
             .starts_with("---\nname: shard\n")
     );
 
-    // Si SKILL.md es un enlace, no se escribe a través de él.
+    // If SKILL.md is a link, nothing is written through it.
     #[cfg(unix)]
     {
         let outside = dir.path().join("mi-repo-SKILL.md");
@@ -452,12 +453,12 @@ fn horizon_sin_builds_ni_red() {
     assert_eq!(builds.code, 0, "{}", builds.stderr);
     assert_eq!(builds.json, json!([]));
 
-    // Sin red no hay lista de releases.
+    // Without network there is no list of releases.
     let install = shard(data, &["horizon", "install", "--dry-run"]);
     assert_eq!(install.code, 5);
     assert_eq!(install.json["error"], "offline");
 
-    // Una instancia Horizon necesita una build instalada.
+    // A Horizon instance needs an installed build.
     seed_manifest(data);
     let create = shard(
         data,
@@ -490,7 +491,7 @@ fn bedrock_motores_e_instancia() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
 
-    // Siempre salen los cuatro motores, con los mismos campos (docs/cli-json.md).
+    // The four engines always come out, with the same fields (docs/cli-json.md).
     let engines = shard(data, &["bedrock", "engines"]);
     assert_eq!(engines.code, 0, "{}", engines.stderr);
     let ids: Vec<&str> = engines
@@ -518,7 +519,7 @@ fn bedrock_motores_e_instancia() {
         .count();
     assert!(disponibles <= 2);
 
-    // La Store no deja elegir versión: la lista está vacía.
+    // The Store does not let you choose a version: the list is empty.
     let versions = shard(data, &["bedrock", "versions", "windows_store"]);
     assert_eq!(versions.code, 0, "{}", versions.stderr);
     assert_eq!(versions.json, json!([]));
@@ -526,7 +527,7 @@ fn bedrock_motores_e_instancia() {
     assert_eq!(bad.code, 2);
     assert_eq!(bad.json["error"], "invalid_input");
 
-    // Crear no necesita el motor instalado ni red; `--mc` no hace falta.
+    // Creating needs neither the engine installed nor network; `--mc` is not needed.
     let create = shard(
         data,
         &[
@@ -557,7 +558,7 @@ fn bedrock_motores_e_instancia() {
     assert_eq!(build.json["error"], "invalid_input");
 }
 
-/// Pone `last_played` en el `instance.json` de una instancia (la CLI no tiene cómo).
+/// Sets `last_played` in the `instance.json` of an instance (the CLI has no way to).
 fn jugada(data: &Path, id: &str, cuando: i64) {
     let file = data.join("instances").join(id).join("instance.json");
     let mut v: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
@@ -588,7 +589,8 @@ fn edicion_en_crear_listar_y_mostrar() {
     );
     assert_eq!(java.code, 0, "{}", java.stderr);
 
-    // Sin `--engine` se usa el motor por defecto del sistema, que no depende de este test.
+    // Without `--engine` the system's default engine is used, which does not depend on this
+    // test.
     let bedrock = shard(
         data,
         &["instance", "create", "Roca", "--edition", "bedrock"],
@@ -596,7 +598,7 @@ fn edicion_en_crear_listar_y_mostrar() {
     let bedrock = if bedrock.code == 0 {
         bedrock
     } else {
-        // Un sistema sin motor propio (ni Windows, ni Linux, ni macOS).
+        // A system with no engine of its own (neither Windows, nor Linux, nor macOS).
         assert_eq!(bedrock.json["error"], "invalid_input");
         shard(
             data,
@@ -665,7 +667,7 @@ fn edicion_en_crear_listar_y_mostrar() {
 
     let show = shard(data, &["instance", "show", "roca"]);
     assert_eq!(show.json["edition"], "bedrock");
-    // La edición no se guarda en disco.
+    // The edition is not saved on disk.
     let raw = std::fs::read_to_string(data.join("instances/roca/instance.json")).unwrap();
     assert!(!raw.contains("edition"), "{raw}");
 }
@@ -705,7 +707,8 @@ fn edicion_choca_con_los_flags_de_otra() {
     assert_eq!(shard(data, &["instance", "list"]).json, json!([]));
 }
 
-/// Con una build falsa en `horizon/builds` y sin red, `--edition horizon` crea la instancia.
+/// With a fake build in `horizon/builds` and no network, `--edition horizon` creates the
+/// instance.
 #[cfg(unix)]
 #[test]
 fn crear_horizon_por_edicion() {
@@ -753,7 +756,8 @@ fn crear_horizon_por_edicion() {
     assert_eq!(list.json[0]["edition"], "horizon");
 }
 
-/// Una build como la que deja `horizon install`, sin pasar por la red ni la firma.
+/// A build like the one `horizon install` leaves, without going through the network or the
+/// signature.
 #[cfg(unix)]
 fn instalar_build_falsa(data: &Path, tag: &str) {
     use std::os::unix::fs::PermissionsExt;
@@ -779,7 +783,7 @@ fn lanzar_por_edicion() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
 
-    // Sin ninguna de la edición: not_found con la orden para crearla.
+    // With none of that edition: not_found with the command to create it.
     let vacio = shard(data, &["launch", "--edition", "horizon"]);
     assert_eq!(vacio.code, 3, "{}", vacio.stderr);
     assert_eq!(vacio.json["error"], "instance_not_found");
@@ -787,11 +791,11 @@ fn lanzar_por_edicion() {
         vacio.json["message"],
         "No horizon instances. Create one with `shard instance create <name> --edition horizon`."
     );
-    // Sin instancia ni edición, clap pide la instancia.
+    // With no instance and no edition, clap asks for the instance.
     let nada = shard(data, &["launch"]);
     assert_eq!(nada.code, 2);
 
-    // Dos Bedrock: gana la jugada más recientemente; si ninguna se jugó, la más nueva.
+    // Two Bedrock ones: the most recently played wins; if none was played, the newest.
     for n in ["Vieja", "Nueva"] {
         let r = shard(
             data,
@@ -813,11 +817,11 @@ fn lanzar_por_edicion() {
     jugada(data, "nueva", 200);
     assert_eq!(elegida(data, &["--edition", "bedrock"]), "nueva");
 
-    // Con instancia y otra edición: choque.
+    // With an instance and another edition: conflict.
     let choque = shard(data, &["launch", "vieja", "--edition", "java", "--print"]);
     assert_eq!(choque.code, 2, "{}", choque.stderr);
     assert_eq!(choque.json["error"], "invalid_input");
-    // La instancia nombrada con su misma edición se abre sin más.
+    // The named instance with its own edition opens with no more ado.
     let igual = shard_con_motor(
         data,
         &["launch", "vieja", "--edition", "bedrock", "--print"],
@@ -825,8 +829,8 @@ fn lanzar_por_edicion() {
     assert_eq!(igual.code, 0, "{}", igual.stderr);
 }
 
-/// `launch --print` con un `bedrock-on-linux` falso en el PATH: la carpeta (`cwd`) de la
-/// instancia que abriría.
+/// `launch --print` with a fake `bedrock-on-linux` in the PATH: the folder (`cwd`) of the
+/// instance it would open.
 fn elegida(data: &Path, flags: &[&str]) -> String {
     let mut args = vec!["launch"];
     args.extend_from_slice(flags);
@@ -840,7 +844,7 @@ fn elegida(data: &Path, flags: &[&str]) -> String {
         .into_owned()
 }
 
-/// Como `shard`, con un `bedrock-on-linux` en el PATH para que el motor esté "instalado".
+/// Like `shard`, with a `bedrock-on-linux` in the PATH so that the engine is "installed".
 fn shard_con_motor(data: &Path, args: &[&str]) -> Run {
     let bin = data.join("bin-falso");
     std::fs::create_dir_all(&bin).unwrap();
@@ -857,16 +861,16 @@ fn shard_con_motor(data: &Path, args: &[&str]) -> Run {
 
 const SKILL_MD: &str = include_str!("../../skills/shard/SKILL.md");
 
-/// Cómo está `<dest>/shard/SKILL.md` antes de instalar.
+/// What `<dest>/shard/SKILL.md` is like before installing.
 #[derive(Debug, Clone)]
 enum Previa {
     Nada,
     Igual,
-    /// Un archivo con otro contenido (editado a mano, CRLF, binario…).
+    /// A file with other content (hand-edited, CRLF, binary…).
     Editada(Vec<u8>),
-    /// Un enlace a un archivo de fuera con otro contenido (solo Unix).
+    /// A link to a file outside with other content (Unix only).
     Enlace(Vec<u8>),
-    /// Un enlace que no lleva a ningún sitio (solo Unix).
+    /// A link that leads nowhere (Unix only).
     EnlaceRoto,
 }
 
@@ -901,10 +905,9 @@ fn previas() -> BoxedStrategy<Previa> {
 proptest! {
     #![proptest_config(config(16))]
 
-    /// Sea cual sea la SKILL.md que había (nada, la misma, editada, un enlace
-    /// vivo o roto, con o sin un .bak viejo): queda la skill como archivo
-    /// normal, lo anterior se guarda sin tocar el destino de un enlace, y una
-    /// segunda instalación no cambia nada.
+    /// Whatever SKILL.md was there (nothing, the same one, edited, a live or broken link, with
+    /// or without an old .bak): the skill ends up as a normal file, what was there before is
+    /// saved without touching the target of a link, and a second install changes nothing.
     #[test]
     fn skill_install_conserva_lo_anterior_y_es_idempotente(
         previa in previas(),
@@ -943,12 +946,12 @@ proptest! {
         let r = shard(dir.path(), &["skill", "install", dest]);
         prop_assert_eq!(r.code, 0, "{}", r.stderr);
         prop_assert_eq!(&r.json["changed"], &json!(cambia));
-        // Siempre queda la skill, como archivo normal (no un enlace).
+        // The skill always ends up there, as a normal file (not a link).
         prop_assert_eq!(std::fs::read(&file).unwrap(), SKILL_MD.as_bytes());
         prop_assert!(!std::fs::symlink_metadata(&file).unwrap().is_symlink());
 
         if cambia && hay_algo {
-            // Lo anterior se aparta entero y el JSON dice dónde.
+            // What was there before is moved aside whole and the JSON says where.
             let Some(dijo) = r.json["backup"].as_str() else {
                 return Err(TestCaseError::fail(format!("sin backup de lo anterior: {}", r.json)));
             };
@@ -956,7 +959,7 @@ proptest! {
             match &previa {
                 Previa::Editada(b) => prop_assert_eq!(&std::fs::read(&bak).unwrap(), b),
                 Previa::Enlace(b) => {
-                    // Es el mismo enlace y el archivo de fuera sigue como estaba.
+                    // It is the same link and the outside file stays as it was.
                     prop_assert!(std::fs::symlink_metadata(&bak).unwrap().is_symlink());
                     prop_assert_eq!(&std::fs::read(&bak).unwrap(), b);
                     prop_assert_eq!(&std::fs::read(&fuera).unwrap(), b);
@@ -968,11 +971,11 @@ proptest! {
             }
         } else {
             prop_assert_eq!(&r.json["backup"], &Value::Null);
-            // Sin nada que apartar, el .bak de antes se queda como estaba.
+            // With nothing to move aside, the earlier .bak stays as it was.
             prop_assert_eq!(std::fs::read(&bak).ok(), bak_viejo.clone());
         }
 
-        // Segunda vez: nada que cambiar, ni copia nueva.
+        // Second time: nothing to change, and no new copy.
         let bak_tras_1 = std::fs::read(&bak).ok();
         let otra = shard(dir.path(), &["skill", "install", dest]);
         prop_assert_eq!(otra.code, 0, "{}", otra.stderr);
@@ -983,7 +986,7 @@ proptest! {
     }
 }
 
-/// Versión de Minecraft numérica: `1.m` o `1.m.p`.
+/// Numeric Minecraft version: `1.m` or `1.m.p`.
 fn mc_num(t: (u32, u32, u32)) -> String {
     if t.2 == 0 {
         format!("{}.{}", t.0, t.1)
@@ -992,7 +995,7 @@ fn mc_num(t: (u32, u32, u32)) -> String {
     }
 }
 
-/// Deja en la caché el manifiesto con estas versiones (la última es `latest`).
+/// Leaves the manifest with these versions in the cache (the last one is `latest`).
 fn seed_manifest_con(data: &Path, ids: &[String], latest: &str) {
     let url = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
     let versions: Vec<Value> = ids
@@ -1010,14 +1013,13 @@ fn seed_manifest_con(data: &Path, ids: &[String], latest: &str) {
     std::fs::write(dir.join(format!("{}.json", &hash[..32])), entry.to_string()).unwrap();
 }
 
-/// Lo que se pide con `--mc`: una versión numérica (de las del manifiesto o no)
-/// una prerrelease o candidata (`1.21-pre1`, `1.21.2-rc1`: ids reales de Mojang,
-/// que van antes que su versión) o algo que no es un número de versión (un
-/// snapshot, una palabra).
+/// What is requested with `--mc`: a numeric version (one of the manifest's or not), a
+/// prerelease or release candidate (`1.21-pre1`, `1.21.2-rc1`: real Mojang ids, which go
+/// before their version) or something that is not a version number (a snapshot, a word).
 #[derive(Debug, Clone)]
 enum Pedida {
     Numerica((u32, u32, u32)),
-    /// Versión base, `pre` o `rc` y su número.
+    /// Base version, `pre` or `rc` and its number.
     Pre((u32, u32, u32), &'static str, u32),
     Otra(String),
 }
@@ -1025,11 +1027,11 @@ enum Pedida {
 proptest! {
     #![proptest_config(config(32))]
 
-    /// Sin red, con el manifiesto de la caché: una versión que está sale sin
-    /// aviso; una que no está y es posterior a la última conocida se crea con
-    /// aviso (puede haber salido después de guardar la caché); cualquier otra
-    /// (anterior, snapshot, texto) no existe. Una prerrelease va antes que su
-    /// versión: `1.21-pre1` solo es posterior a la última si `1.21` lo es.
+    /// Without network, with the manifest from the cache: a version that is in it comes out
+    /// without a warning; one that is not in it and is later than the last known one is created
+    /// with a warning (it may have been released after the cache was saved); any other one
+    /// (earlier, snapshot, text) does not exist. A prerelease goes before its version:
+    /// `1.21-pre1` is later than the last one only if `1.21` is.
     #[test]
     fn instance_create_sin_red_segun_el_manifiesto_guardado(
         en_manifiesto in prop::collection::btree_set((Just(1u32), 0u32..30, 0u32..6), 1..6),
@@ -1086,8 +1088,8 @@ proptest! {
     }
 }
 
-/// `instance.json` hecho a mano en `instances/<carpeta>`; `false` si la carpeta ya existe
-/// (en un disco que no distingue mayúsculas, otra variante del nombre).
+/// `instance.json` made by hand in `instances/<folder>`; `false` if the folder already
+/// exists (on a case-insensitive disk, another variant of the name).
 fn instancia_a_mano(data: &Path, carpeta: &str) -> bool {
     let dir = data.join("instances").join(carpeta);
     if dir.exists() {
@@ -1100,8 +1102,9 @@ fn instancia_a_mano(data: &Path, carpeta: &str) -> bool {
     true
 }
 
-/// Crear una instancia cuyo id solo cambia en mayúsculas de otra es un error propio (código
-/// 7, con `existing`); si ya hay dos así en disco, `instance list` las da y avisa.
+/// Creating an instance whose id differs from another only in uppercase is its own error
+/// (code 7, with `existing`); if there are already two like that on disk, `instance list`
+/// gives them and warns.
 #[test]
 fn ids_que_solo_cambian_en_mayusculas() {
     let dir = tempfile::tempdir().unwrap();
@@ -1113,12 +1116,12 @@ fn ids_que_solo_cambian_en_mayusculas() {
     assert_eq!(r.json["existing"], "Mundo");
     assert!(!data.join("instances/mundo-2").exists());
 
-    // Sin aviso mientras no hay dos.
+    // No warning while there are not two.
     let l = shard(data, &["instance", "list"]);
     assert_eq!(l.code, 0, "{}", l.stderr);
     assert!(!l.stderr.contains("warnings"), "{}", l.stderr);
     if !instancia_a_mano(data, "mundo") {
-        return; // Disco que no distingue mayúsculas: no caben las dos.
+        return; // Case-insensitive disk: the two do not fit.
     }
     let l = shard(data, &["instance", "list"]);
     assert_eq!(l.code, 0, "{}", l.stderr);
@@ -1132,9 +1135,9 @@ fn ids_que_solo_cambian_en_mayusculas() {
     let aviso = avisos["warnings"][0].as_str().unwrap();
     assert!(aviso.contains("Mundo, mundo"), "{aviso}");
 
-    // Con el log por defecto (sin RUST_LOG) el aviso sale una vez: en `--json` stderr es solo
-    // la línea `{"warnings": …}`, y en texto solo la línea `aviso: …`. Buscar por nombre
-    // (`find_instance` relee la lista) no avisa.
+    // With the default log (no RUST_LOG) the warning comes out once: with `--json` stderr is
+    // only the `{"warnings": …}` line, and in text only the `aviso: …` line. Looking up by name
+    // (`find_instance` rereads the list) does not warn.
     let stderr = |args: &[&str]| {
         let out = Command::new(env!("CARGO_BIN_EXE_shard"))
             .arg("--data-dir")
@@ -1176,7 +1179,7 @@ fn motores_unificados_y_filtro_por_edicion() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
 
-    // Sin builds: Horizon aparece, sin motor detectado y con la lista de builds vacía.
+    // Without builds: Horizon appears, with no engine detected and with an empty list of builds.
     let todos = shard(data, &["engines", "status"]);
     assert_eq!(todos.code, 0, "{}", todos.stderr);
     let lista = todos.json.as_array().unwrap();
@@ -1189,7 +1192,7 @@ fn motores_unificados_y_filtro_por_edicion() {
     assert_eq!(horizon["chooses_version"], true);
     assert_eq!(horizon["launch"], "process");
     assert_eq!(horizon["builds"], json!([]));
-    // Los de Bedrock traen los mismos campos que `bedrock engines`, más la edición.
+    // The Bedrock ones carry the same fields as `bedrock engines`, plus the edition.
     let bedrock = shard(data, &["bedrock", "engines"]);
     let ids = |v: &Value, e: &str| -> Vec<Value> {
         v.as_array()
@@ -1202,7 +1205,7 @@ fn motores_unificados_y_filtro_por_edicion() {
     assert_eq!(ids(&todos.json, "bedrock"), ids(&bedrock.json, ""));
     assert!(lista.iter().all(|e| e["edition"] != "java"));
 
-    // Con una build instalada, Horizon la detecta.
+    // With an installed build, Horizon detects it.
     instalar_build_falsa(data, "v0.2.0");
     let solo = shard(data, &["engines", "status", "--edition", "horizon"]);
     assert_eq!(solo.code, 0, "{}", solo.stderr);
@@ -1234,14 +1237,14 @@ fn instalar_motor_desconocido_o_que_no_se_instala() {
         assert_eq!(r.code, 2, "{motor}: {}", r.stderr);
         assert_eq!(r.json["error"], "invalid_input", "{motor}");
     }
-    // Horizon sin red: el mismo error que `horizon install`.
+    // Horizon without network: the same error as `horizon install`.
     let r = shard(data, &["engines", "install", "horizon", "--dry-run"]);
     assert_eq!(r.code, 5, "{}", r.stderr);
     assert_eq!(r.json["error"], "offline");
 }
 
-/// `instance duplicate` crea otra instancia con su propio id (sin pisar la original) e
-/// `instance stop` sin partida en marcha no hace nada y lo avisa.
+/// `instance duplicate` creates another instance with its own id (without overwriting the
+/// original) and `instance stop` with no game running does nothing and says so.
 #[test]
 fn instance_duplicate_y_stop() {
     let dir = tempfile::tempdir().unwrap();

@@ -1,10 +1,10 @@
-//! `shard mcp`: servidor MCP por stdio. Ofrece unas pocas herramientas
-//! gruesas sobre el núcleo para lo frecuente, `find_command`/`run_command` para el
-//! resto de la CLI (el catálogo de `catalog.rs`) y la skill `shard` como recurso. Las que cambian una instancia existente se marcan con
-//! `destructiveHint` y, en Java y Horizon, casi todas hacen un backup antes; cada
-//! descripción dice cuáles no. Todo lo que lee la IA (descripciones, parámetros,
-//! instrucciones, recursos, etiquetas de backup y los errores que arma este
-//! archivo) va en inglés; `core/tests/mcp.rs` lo comprueba.
+//! `shard mcp`: MCP server over stdio. It offers a few coarse tools over the core for the
+//! common tasks, `find_command`/`run_command` for the rest of the CLI (the catalog in
+//! `catalog.rs`) and the `shard` skill as a resource. The ones that change an existing
+//! instance are marked with `destructiveHint` and, in Java and Horizon, almost all of them
+//! make a backup first; each description says which ones do not. Everything the AI reads
+//! (descriptions, parameters, instructions, resources, backup labels and the errors this
+//! file builds) is in English; `core/tests/mcp.rs` checks it.
 
 use lcore::backup::{BackupEntry, BackupRequest, RestoreMode};
 use lcore::bedrock::curseforge::{BedrockClass, BedrockQuery};
@@ -34,7 +34,7 @@ use tokio::sync::RwLock;
 
 use crate::SKILL_MD;
 
-/// URI de la skill como recurso.
+/// URI of the skill as a resource.
 pub const SKILL_URI: &str = "shard://skill/SKILL.md";
 
 /// Short skills for the MCP Skills extension (SEP-2640): one `SKILL.md` each, served at
@@ -96,8 +96,8 @@ fn skill_at(uri: &str) -> Option<(&'static str, &'static str)> {
 
 type ToolResult = Result<CallToolResult, ErrorData>;
 
-/// Sirve por stdin/stdout hasta que el cliente cierra. Si cierra con
-/// herramientas en curso, espera a que terminen antes de volver.
+/// Serves over stdin/stdout until the client closes. If it closes with tools running, it
+/// waits for them to finish before returning.
 pub async fn serve(core: Core) -> lcore::Result<()> {
     let to_err = |e: String| Error::Io {
         path: "<stdio>".into(),
@@ -110,8 +110,8 @@ pub async fn serve(core: Core) -> lcore::Result<()> {
         .await
         .map_err(|e| to_err(e.to_string()))?;
     let r = service.waiting().await;
-    // rmcp solo espera 5 s a las llamadas en vuelo; al salir del proceso se
-    // cortarían a medias (un mod a medio instalar, una instancia a medias).
+    // rmcp waits only 5 s for in-flight calls; when the process exits they would be cut
+    // halfway (a half-installed mod, a half-made instance).
     let _ = busy.write().await;
     r.map_err(|e| to_err(e.to_string()))?;
     Ok(())
@@ -121,19 +121,19 @@ pub async fn serve(core: Core) -> lcore::Result<()> {
 pub struct Shard {
     core: Core,
     tool_router: ToolRouter<Shard>,
-    /// Cada llamada a una herramienta lo toma para leer mientras dura.
+    /// Each tool call takes it for reading while it lasts.
     busy: Arc<RwLock<()>>,
 }
 
-/// Resultado correcto: el JSON del valor, como en `shard --json`.
+/// Correct result: the JSON of the value, as in `shard --json`.
 fn ok<T: Serialize>(value: &T) -> ToolResult {
     let text = serde_json::to_string_pretty(value)
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
     Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
 }
 
-/// Un error del núcleo, con el backup hecho antes si la operación falló
-/// después de hacerlo.
+/// An error from the core, with the backup made before it if the operation failed after
+/// making it.
 struct Failed {
     error: Error,
     backup: Option<BackupEntry>,
@@ -149,7 +149,7 @@ impl From<Error> for Failed {
 }
 
 impl Failed {
-    /// La operación falló a medias: `backup` permite volver atrás.
+    /// The operation failed halfway: `backup` allows going back.
     fn after(backup: &BackupEntry) -> impl FnOnce(Error) -> Failed + '_ {
         move |error| Failed {
             error,
@@ -158,9 +158,8 @@ impl Failed {
     }
 }
 
-/// Un error del núcleo es un resultado de herramienta con `isError` (el
-/// modelo lo lee y puede corregirse), con el mismo JSON que la CLI, más
-/// `backup` si se llegó a hacer uno.
+/// An error from the core is a tool result with `isError` (the model reads it and can
+/// correct itself), with the same JSON as the CLI, plus `backup` if one was made.
 fn fail(f: Failed) -> ToolResult {
     let e = f.error;
     let mut body = super::error_body(&e);
@@ -176,7 +175,7 @@ fn done<T: Serialize>(r: lcore::Result<T>) -> ToolResult {
     done_after(r.map_err(Failed::from))
 }
 
-/// Como `done`, para las herramientas que hacen un backup antes de cambiar algo.
+/// Like `done`, for the tools that make a backup before changing something.
 fn done_after<T: Serialize>(r: Result<T, Failed>) -> ToolResult {
     match r {
         Ok(v) => ok(&v),
@@ -184,12 +183,12 @@ fn done_after<T: Serialize>(r: Result<T, Failed>) -> ToolResult {
     }
 }
 
-// Los comentarios `///` de los argumentos son la `description` de cada parámetro en
-// `tools/list` (schemars): van en inglés, como todo lo que lee la IA en el MCP. Los
-// conjuntos cerrados se anuncian con `enum` solo en el esquema; el servidor sigue
-// aceptando lo de antes (mayúsculas en loaders y motores, el alias `bedrock`…).
+// The `///` comments on the arguments are the `description` of each parameter in
+// `tools/list` (schemars): they are in English, like everything the AI reads in the MCP.
+// Closed sets are announced with `enum` only in the schema; the server keeps accepting
+// what it accepted before (uppercase in loaders and engines, the `bedrock` alias…).
 
-/// Descripción del parámetro `instance`, igual en todas las herramientas.
+/// Description of the `instance` parameter, the same in all the tools.
 macro_rules! instance_doc {
     () => {
         "Instance id from list_instances, e.g. \"my-fabric-pack\". A unique name or id prefix \
@@ -297,8 +296,8 @@ pub struct CreateArgs {
         "enum" = ["windows_store", "bedrock_on_linux", "blockintosh", "mcpelauncher", null]
     ))]
     pub engine: Option<String>,
-    // Alias antiguo de `edition: "bedrock"` con ese motor: se sigue aceptando, pero no sale
-    // en el esquema (`edition` + `engine` dicen lo mismo).
+    // Old alias of `edition: "bedrock"` with that engine: it is still accepted, but it does not
+    // appear in the schema (`edition` + `engine` say the same).
     #[serde(default)]
     #[schemars(skip)]
     pub bedrock: Option<String>,
@@ -368,7 +367,7 @@ pub struct InstallEngineArgs {
     pub dry_run: Option<bool>,
 }
 
-/// Descripción del parámetro `confirm` de las herramientas destructivas.
+/// Description of the `confirm` parameter of the destructive tools.
 macro_rules! confirm_doc {
     () => {
         "Must be true, after the user agreed, or the call fails with invalid_input and \
@@ -376,7 +375,7 @@ macro_rules! confirm_doc {
     };
 }
 
-/// Lo mismo, para las que no lo piden con `dry_run: true`.
+/// The same, for those that do not ask for it with `dry_run: true`.
 macro_rules! confirm_doc_dry_run {
     () => {
         "Must be true, after the user agreed, to really change the instance; without it the \
@@ -608,7 +607,7 @@ pub struct RunArgs {
     pub confirm: bool,
 }
 
-/// `invalid_input` de una herramienta destructiva llamada sin `confirm: true`.
+/// `invalid_input` of a destructive tool called without `confirm: true`.
 fn sin_confirmar(tool: &str) -> lcore::Result<()> {
     Err(Error::InvalidInput(format!(
         "{tool} is destructive: nothing was done. Ask the user, then call it again with \
@@ -625,8 +624,8 @@ pub struct BackupArgs {
     pub label: Option<String>,
 }
 
-/// `edition` de los argumentos; el error va en inglés, como todo lo que arma el MCP (el
-/// `parse_edition` de la CLI habla a personas, en español).
+/// `edition` of the arguments; the error is in English, like everything the MCP builds (the
+/// CLI's `parse_edition` talks to people, in Spanish).
 fn edition(s: &str) -> lcore::Result<Edition> {
     Edition::parse(s).ok_or_else(|| {
         Error::InvalidInput(format!(
@@ -635,7 +634,7 @@ fn edition(s: &str) -> lcore::Result<Edition> {
     })
 }
 
-/// Un cambio hecho después de un backup.
+/// A change made after a backup.
 #[derive(Serialize)]
 struct WithBackup<T> {
     backup: Option<BackupEntry>,
@@ -670,9 +669,9 @@ impl Shard {
     }
 }
 
-// Cada descripción, en inglés y en este orden: qué hace; cuándo usarla y qué hermana
-// usar si no; qué devuelve (lo que la siguiente herramienta necesita); efectos (escribe,
-// backup, red, juego abierto). Las cuatro anotaciones van explícitas en todas.
+// Each description, in English and in this order: what it does; when to use it and which
+// sibling to use otherwise; what it returns (what the next tool needs); effects (writes,
+// backup, network, open game). The four annotations are explicit in all of them.
 #[tool_router]
 impl Shard {
     #[tool(
@@ -700,8 +699,8 @@ impl Shard {
             Ok(l) => l,
             Err(e) => return fail(e.into()),
         };
-        // La lista no cambia de forma: los avisos van en otro bloque, como la línea
-        // `{"warnings": [...]}` que la CLI escribe en stderr.
+        // The list does not change shape: the warnings go in another block, like the
+        // `{"warnings": [...]}` line that the CLI writes on stderr.
         let warnings: Vec<String> = lcore::instance::case_conflicts(&list)
             .iter()
             .map(|ids| lcore::instance::case_conflict_warning(ids))
@@ -757,9 +756,9 @@ impl Shard {
                 details["content"] = serde_json::json!(self.core.list_content(&instance.id).await?);
                 return Ok(details);
             }
-            // Bedrock guarda su contenido en la carpeta del motor, no en `game/`. Si no se
-            // puede leer (motor de otro sistema, sin instalar…), la ficha sale igual, con el
-            // porqué en `content_error`.
+            // Bedrock keeps its content in the engine's folder, not in `game/`. If it cannot be
+            // read (engine of another system, not installed…), the record comes out anyway, with
+            // the reason in `content_error`.
             match self.core.bedrock_list_content(&instance).await {
                 Ok(c) => details["content"] = serde_json::json!(c),
                 Err(e) => details["content_error"] = super::error_body(&e),
@@ -900,8 +899,8 @@ impl Shard {
                 .as_deref()
                 .map(LoaderKind::parse_or_err)
                 .transpose()?;
-            // Un texto y no un enum de serde: un valor desconocido es un error
-            // JSON de la herramienta, como los demás.
+            // A text and not a serde enum: an unknown value is a JSON error of the tool, like the
+            // others.
             let mut source = match a.source.as_deref() {
                 None => None,
                 Some("modrinth") => Some(Source::Modrinth),
@@ -1052,7 +1051,7 @@ impl Shard {
     async fn create_instance(&self, Parameters(a): Parameters<CreateArgs>) -> ToolResult {
         let r = async {
             let explicit = a.edition.as_deref().map(edition).transpose()?;
-            // `bedrock` es el alias de `edition: "bedrock"` con ese motor.
+            // `bedrock` is the alias of `edition: "bedrock"` with that engine.
             let edition = match (explicit, &a.bedrock) {
                 (Some(e), _) => e,
                 (None, Some(_)) => Edition::Bedrock,
@@ -1195,7 +1194,7 @@ impl Shard {
                     return Err(Error::InvalidInput("give `instance` or `edition`".into()));
                 }
             };
-            // Como `shard launch --detach`: no espera a que se cierre.
+            // Like `shard launch --detach`: it does not wait for it to close.
             self.core
                 .launch(
                     &instance.id,
@@ -1278,7 +1277,8 @@ impl Shard {
                     result: plan,
                 });
             }
-            // Todo está ya en disco: solo se registra en content.json, sin backup.
+            // Everything is already on disk: it is only registered in content.json, without a
+            // backup.
             if plan.installed.iter().all(|i| i.already_present) {
                 let result = content
                     .install_many(&id, source, &projects, None, None, false)
@@ -1448,7 +1448,7 @@ impl Shard {
                     ),
                 });
             }
-            // Antes del backup: un archivo que no existe no cambia nada.
+            // Before the backup: a file that does not exist changes nothing.
             self.core.find_content(&instance.id, &a.file).await?;
             let backup = self
                 .backup(&instance.id, &format!("before removing {}", a.file))
@@ -1509,10 +1509,9 @@ impl Shard {
                 )
                 .into());
             }
-            // El núcleo no hace backup al activar o desactivar (la UI y la CLI
-            // lo hacen a cada clic); aquí sí, porque lo pide un agente. Antes
-            // del backup: un archivo que no existe o que ya está así no cambia
-            // nada.
+            // The core does not make a backup when enabling or disabling (the UI and the CLI do it
+            // on every click); here it does, because an agent asks for it. Before the backup: a
+            // file that does not exist or is already that way changes nothing.
             let current = self.core.find_content(&id, &a.file).await?;
             if current.enabled == a.enabled {
                 return Ok(WithBackup {
@@ -1586,7 +1585,7 @@ impl Shard {
                         a.diagnosis_id
                     ))
                 })?;
-            // El núcleo hace el backup si el arreglo toca archivos, ya validado.
+            // The core makes the backup if the fix touches files, already validated.
             let mut backup = None;
             match self
                 .core
@@ -1623,7 +1622,7 @@ impl Shard {
         )
     )]
     async fn create_backup(&self, Parameters(a): Parameters<BackupArgs>) -> ToolResult {
-        // Lo mismo que `shard backup create` (BackupCmd::Create), sin fijarlo.
+        // The same as `shard backup create` (BackupCmd::Create), without pinning it.
         let r = async {
             let id = self.id(&a.instance).await?;
             self.core
@@ -1721,7 +1720,7 @@ impl Shard {
         )
     )]
     async fn read_logs(&self, Parameters(a): Parameters<LogsArgs>) -> ToolResult {
-        // Lo mismo que `shard logs` (Command::Logs).
+        // The same as `shard logs` (Command::Logs).
         let r = async {
             let id = self.id(&a.instance).await?;
             let source = if a.crash {
@@ -1755,7 +1754,7 @@ impl Shard {
         )
     )]
     async fn stop_instance(&self, Parameters(a): Parameters<StopArgs>) -> ToolResult {
-        // Lo mismo que `shard instance stop` (InstanceCmd::Stop).
+        // The same as `shard instance stop` (InstanceCmd::Stop).
         let r = async {
             if !a.confirm {
                 sin_confirmar("stop_instance")?;
@@ -1900,8 +1899,8 @@ impl Shard {
             Ok(c) => c,
             Err(e) => return fail(e.into()),
         };
-        // En un hilo aparte con `block_on`: el futuro de la CLI no es `Send` para todas
-        // las vidas que pide rmcp. Si el cliente se va a medias, la orden termina igual.
+        // On a separate thread with `block_on`: the CLI's future is not `Send` for all the
+        // lifetimes that rmcp asks for. If the client leaves halfway, the command finishes anyway.
         let core = self.core.clone();
         let hecho = tokio::task::spawn_blocking(move || {
             let out = crate::Out::capturing();
@@ -1936,8 +1935,8 @@ impl Shard {
                 )]));
             }
         };
-        // Los avisos de un resultado que es una lista, como la línea `{"warnings": [...]}`
-        // que la CLI escribe en stderr.
+        // The warnings of a result that is a list, like the `{"warnings": [...]}` line that the CLI
+        // writes on stderr.
         if !warnings.is_empty() {
             result.content.push(ContentBlock::text(
                 serde_json::json!({ "warnings": warnings }).to_string(),
@@ -2070,7 +2069,7 @@ mod tests {
         }
     }
 
-    /// Errores del núcleo con mensajes cualquiera.
+    /// Core errors with arbitrary messages.
     fn error() -> impl Strategy<Value = Error> {
         prop_oneof![
             "\\PC{0,24}".prop_map(Error::InvalidInput),
@@ -2108,8 +2107,8 @@ mod tests {
             })
     }
 
-    /// Las herramientas que nombra el catálogo existen, y los grupos que anuncia el
-    /// esquema de `find_command` son los del catálogo.
+    /// The tools that the catalog names exist, and the groups that the schema of `find_command`
+    /// announces are those of the catalog.
     #[test]
     fn el_catalogo_nombra_herramientas_que_existen() {
         use crate::catalog::{Cover, TABLE};
@@ -2134,8 +2133,8 @@ mod tests {
         assert_eq!(del_esquema, crate::catalog::groups());
     }
 
-    /// La misma operación pide lo mismo por las dos entradas: una herramienta dedicada
-    /// tiene `confirm` justo cuando la orden del catálogo que hace lo mismo lo pide.
+    /// The same operation asks for the same through both entries: a dedicated tool has `confirm`
+    /// exactly when the catalog command that does the same asks for it.
     #[test]
     fn confirm_igual_en_la_herramienta_y_en_run_command() {
         let tools = Shard::tool_router().list_all();
@@ -2223,8 +2222,8 @@ mod tests {
     proptest! {
         #![proptest_config(config())]
 
-        /// Un fallo es siempre un resultado con `isError` y el JSON de la CLI;
-        /// lleva `backup` (entero) si y solo si se había hecho uno.
+        /// A failure is always a result with `isError` and the CLI's JSON; it carries `backup`
+        /// (whole) if and only if one had been made.
         #[test]
         fn el_error_lleva_el_backup_si_y_solo_si_lo_hubo(
             e in error(),
@@ -2240,7 +2239,7 @@ mod tests {
                 Some(b) => prop_assert_eq!(&body["backup"], &serde_json::json!(b)),
                 None => prop_assert!(body.get("backup").is_none(), "{body}"),
             }
-            // Lo demás es lo mismo que da la CLI.
+            // The rest is the same as what the CLI gives.
             let mut sin_backup = body.clone();
             sin_backup.as_object_mut().unwrap().remove("backup");
             prop_assert_eq!(sin_backup, esperado);

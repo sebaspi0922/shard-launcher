@@ -1,10 +1,10 @@
-//! Catálogo de órdenes de la CLI para el MCP: `find_command` lo consulta y
-//! `run_command` corre sus órdenes en el mismo proceso, con la misma función que la
-//! CLI (`execute`) y su salida `--json`. Sale del árbol de clap (`Cli::command()`):
-//! cada subcomando hoja es una orden, con la ayuda de clap como descripción. Qué es de
-//! solo lectura o destructivo, el ejemplo y lo que queda fuera (con su motivo) se
-//! declara en `TABLE`, por ruta; un test falla si aparece una hoja sin decidir. Lo que
-//! lee la IA (descripciones, motivos, errores) va en inglés.
+//! Catalog of CLI commands for the MCP: `find_command` queries it and `run_command` runs
+//! its commands in the same process, with the same function as the CLI (`execute`) and its
+//! `--json` output. It comes from the clap tree (`Cli::command()`): each leaf subcommand is
+//! a command, with clap's help as its description. Which ones are read-only or destructive,
+//! the example and what is left out (with its reason) are declared in `TABLE`, by path; a
+//! test fails if a leaf appears that has not been decided. What the AI reads (descriptions,
+//! reasons, errors) is in English.
 
 use std::any::TypeId;
 
@@ -14,14 +14,14 @@ use serde_json::{Map, Value, json};
 
 use crate::{Cli, Command};
 
-/// Lo que hace una orden con los datos del usuario.
+/// What a command does with the user's data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
-    /// Solo lee (puede usar la red).
+    /// Only reads (it may use the network).
     Read,
-    /// Escribe o descarga sin perder nada (o con backup antes).
+    /// Writes or downloads without losing anything (or with a backup first).
     Write,
-    /// Borra, pisa o cierra algo: `run_command` pide `confirm: true`.
+    /// Deletes, overwrites or closes something: `run_command` asks for `confirm: true`.
     Destructive,
 }
 
@@ -35,24 +35,24 @@ impl Access {
     }
 }
 
-/// Cómo llega una hoja de la CLI al MCP.
+/// How a CLI leaf reaches the MCP.
 #[derive(Clone, Copy, Debug)]
 pub enum Cover {
-    /// La corre `run_command`. `example`: argumentos de ejemplo, en JSON; `tool`: la
-    /// herramienta dedicada que hace lo mismo con su propio esquema, si la hay;
-    /// `confirm`: por qué pide `confirm: true` aunque no sea destructiva (salvo con
-    /// `dry_run: true`), en inglés.
+    /// `run_command` runs it. `example`: example arguments, in JSON; `tool`: the dedicated tool
+    /// that does the same with its own schema, if there is one; `confirm`: why it asks for
+    /// `confirm: true` even if it is not destructive (except with `dry_run: true`), in English.
     Run {
         access: Access,
         example: &'static str,
         tool: Option<&'static str>,
         confirm: Option<&'static str>,
     },
-    /// Solo con su herramienta dedicada.
+    /// Only with its dedicated tool.
     Tool(&'static str),
-    /// Fuera a propósito; el motivo, en inglés.
+    /// Left out on purpose; the reason, in English.
     Excluded(&'static str),
-    /// Lo pidió el encargo y la CLI aún no lo hace (no es una hoja); el motivo, en inglés.
+    /// The task asked for it and the CLI does not do it yet (it is not a leaf); the reason, in
+    /// English.
     Pending(&'static str),
 }
 
@@ -100,7 +100,7 @@ const fn excluded(path: &'static str, reason: &'static str) -> Entry {
 }
 
 impl Entry {
-    /// La misma orden tiene una herramienta dedicada.
+    /// The same command has a dedicated tool.
     const fn or(self, tool: &'static str) -> Entry {
         match self.cover {
             Cover::Run {
@@ -121,7 +121,7 @@ impl Entry {
         }
     }
 
-    /// Pide `confirm: true` siempre que escribe (sin `dry_run`), por `reason`.
+    /// It asks for `confirm: true` whenever it writes (without `dry_run`), because of `reason`.
     const fn confirm(self, reason: &'static str) -> Entry {
         match self.cover {
             Cover::Run {
@@ -151,8 +151,8 @@ const SKIN: &str = "it changes the account's skin or cape on Mojang's servers: l
 const FOREIGN_RUNTIME: &str = "it brings the JVM arguments of the imported instances (they can \
                                load code with -javaagent) from a folder outside Shard";
 
-/// Qué hace el MCP con cada hoja de la CLI (y lo pendiente). Un test lo compara con el
-/// árbol de clap: una hoja nueva sin decidir aquí lo hace fallar.
+/// What the MCP does with each CLI leaf (and what is pending). A test compares it with the
+/// clap tree: a new leaf not decided here makes it fail.
 pub const TABLE: &[Entry] = &[
     read("paths", "{}"),
     read("settings show", "{}"),
@@ -401,7 +401,8 @@ pub const TABLE: &[Entry] = &[
     read("update", "{}"),
 ];
 
-/// Argumentos que `run_command` no acepta aunque la orden sí: (ruta, argumento, motivo).
+/// Arguments that `run_command` does not accept even though the command does: (path,
+/// argument, reason).
 pub const EXCLUDED_ARGS: &[(&str, &str, &str)] = &[
     (
         "update",
@@ -422,17 +423,18 @@ pub const EXCLUDED_ARGS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Qué cambia un valor de argumento en lo que `run_command` deja hacer.
+/// What an argument value changes in what `run_command` allows.
 #[derive(Clone, Copy, Debug)]
 pub enum Rule {
-    /// Pide `confirm: true` aunque la orden no sea destructiva; el motivo, en inglés.
+    /// It asks for `confirm: true` even if the command is not destructive; the reason, in
+    /// English.
     Confirm(&'static str),
-    /// No se acepta (y no sale en el `enum` del esquema); el motivo, en inglés.
+    /// Not accepted (and it does not appear in the schema's `enum`); the reason, in English.
     Excluded(&'static str),
 }
 
-/// Un valor de un argumento que cambia lo que `run_command` deja hacer: `value` es el
-/// del `enum` de clap, o `None` para cualquier valor dado (un flag a `true`).
+/// A value of an argument that changes what `run_command` allows: `value` is that of the
+/// clap `enum`, or `None` for any given value (a flag set to `true`).
 pub struct ArgRule {
     pub path: &'static str,
     pub arg: &'static str,
@@ -454,9 +456,9 @@ const fn arg_rule(
     }
 }
 
-/// Valores que suben lo que pide una orden. Las mismas operaciones en una herramienta
-/// dedicada piden lo mismo (`apply_fix`, `update_content`): un test de `mcp.rs` lo
-/// comprueba. `dry_run: true` nunca pide `confirm`.
+/// Values that raise what a command asks for. The same operations in a dedicated tool ask
+/// for the same (`apply_fix`, `update_content`): a test in `mcp.rs` checks it. `dry_run:
+/// true` never asks for `confirm`.
 pub const ARG_RULES: &[ArgRule] = &[
     arg_rule(
         "instance set",
@@ -505,11 +507,12 @@ pub const ARG_RULES: &[ArgRule] = &[
     ),
 ];
 
-/// Argumento que no sale en el esquema: lo pone `confirm: true` (`world delete --yes`).
+/// Argument that does not appear in the schema: `confirm: true` sets it (`world delete
+/// --yes`).
 const CONFIRM_ARG: &str = "yes";
 
-/// Descripción de los argumentos que se repiten en muchas órdenes, cuando clap no trae
-/// una propia.
+/// Description of the arguments that repeat in many commands, when clap does not bring its
+/// own.
 const ARG_HELP: &[(&str, &str)] = &[
     (
         "instance",
@@ -571,14 +574,15 @@ const ARG_HELP: &[(&str, &str)] = &[
     ),
 ];
 
-/// El árbol de clap ya construido (con los globales propagados).
+/// The clap tree already built (with the globals propagated).
 fn root() -> clap::Command {
     let mut c = Cli::command();
     c.build();
     c
 }
 
-/// Las hojas del árbol con su ruta (`instance set`), sin los `help` que añade clap.
+/// The leaves of the tree with their path (`instance set`), without the `help` ones that
+/// clap adds.
 fn leaves(cmd: &clap::Command) -> Vec<(String, &clap::Command)> {
     fn collect<'a>(
         cmd: &'a clap::Command,
@@ -607,8 +611,9 @@ fn entry(path: &str) -> Option<&'static Entry> {
     TABLE.iter().find(|e| e.path == path)
 }
 
-/// Hojas de `root` que `TABLE` no decide (o que marca como pendientes: ya existen, hay
-/// que decidirlas), y entradas de `TABLE` (salvo las pendientes) que no son una hoja.
+/// Leaves of `root` that `TABLE` does not decide (or marks as pending: they already exist,
+/// they must be decided), and entries of `TABLE` (except the pending ones) that are not a
+/// leaf.
 #[cfg(test)]
 fn undecided(root: &clap::Command) -> (Vec<String>, Vec<String>) {
     let hojas: Vec<String> = leaves(root).into_iter().map(|(p, _)| p).collect();
@@ -638,9 +643,9 @@ fn rules_for<'a>(path: &'a str, arg: &'a str) -> impl Iterator<Item = &'static A
         .filter(move |r| r.path == path && r.arg == arg)
 }
 
-/// La regla que aplica a los `args` de una orden, si alguna: el valor dado de su
-/// argumento (por el nombre del `enum` de clap, con alias y sin mirar mayúsculas) es el
-/// de la regla, o la regla vale para cualquier valor y se dio uno.
+/// The rule that applies to a command's `args`, if any: the given value of its argument
+/// (by the name of the clap `enum`, with aliases and ignoring case) is that of the rule, or
+/// the rule holds for any value and one was given.
 fn rule_hits(path: &str, leaf: &clap::Command, args: &Map<String, Value>) -> Vec<&'static ArgRule> {
     ARG_RULES
         .iter()
@@ -670,10 +675,10 @@ fn rule_hits(path: &str, leaf: &clap::Command, args: &Map<String, Value>) -> Vec
         .collect()
 }
 
-/// Por qué una orden ya admitida pide `confirm: true` con estos `args`, o `None`. La
-/// destructiva y la que lleva `confirm` en `TABLE` lo piden siempre, y un valor de
-/// `ARG_RULES` puede pedirlo; con `dry_run:
-/// true` nada lo pide (no cambia nada).
+/// Why an already admitted command asks for `confirm: true` with these `args`, or `None`.
+/// The destructive one and the one that carries `confirm` in `TABLE` always ask for it, and
+/// a value in `ARG_RULES` can ask for it; with `dry_run: true` nothing asks for it (it
+/// changes nothing).
 fn confirm_reason(
     path: &str,
     leaf: &clap::Command,
@@ -702,9 +707,9 @@ fn confirm_reason(
         })
 }
 
-/// Los argumentos propios de una hoja: sin los globales (`--json`, `--data-dir`...) ni
-/// los `--help`/`--version` que añade clap (por su acción: `content install --version`
-/// es un argumento de verdad).
+/// A leaf's own arguments: without the globals (`--json`, `--data-dir`...) and without the
+/// `--help`/`--version` that clap adds (by their action: `content install --version` is a
+/// real argument).
 fn own_args(leaf: &clap::Command) -> impl Iterator<Item = &clap::Arg> {
     leaf.get_arguments().filter(|a| {
         !a.is_global_set()
@@ -715,8 +720,8 @@ fn own_args(leaf: &clap::Command) -> impl Iterator<Item = &clap::Arg> {
     })
 }
 
-/// Los argumentos de una hoja que ve el agente: los propios, sin los ocultos, los
-/// excluidos ni `yes` (lo pone `confirm`).
+/// The arguments of a leaf that the agent sees: its own, without the hidden ones, the
+/// excluded ones, or `yes` (`confirm` sets it).
 fn visible_args<'a>(path: &str, leaf: &'a clap::Command) -> Vec<&'a clap::Arg> {
     own_args(leaf)
         .filter(|a| {
@@ -771,7 +776,7 @@ fn about(cmd: &clap::Command) -> String {
         .unwrap_or_default()
 }
 
-/// Esquema JSON de los argumentos de una hoja, como el `inputSchema` de una herramienta.
+/// JSON schema of a leaf's arguments, like the `inputSchema` of a tool.
 fn args_schema(path: &str, leaf: &clap::Command) -> Value {
     let mut props = Map::new();
     let mut required = Vec::new();
@@ -823,7 +828,7 @@ fn args_schema(path: &str, leaf: &clap::Command) -> Value {
     })
 }
 
-/// Lo que `find_command` dice de una orden.
+/// What `find_command` says about a command.
 fn describe(path: &str, leaf: &clap::Command, entry: &Entry) -> Value {
     let mut v = json!({ "command": path, "description": about(leaf) });
     match entry.cover {
@@ -891,8 +896,8 @@ fn describe(path: &str, leaf: &clap::Command, entry: &Entry) -> Value {
     v
 }
 
-/// Los grupos (primera palabra de la ruta) que tienen algo que el agente pueda usar, en
-/// el orden de la CLI.
+/// The groups (first word of the path) that have something the agent can use, in the order
+/// of the CLI.
 pub fn groups() -> Vec<String> {
     let root = root();
     let mut out: Vec<String> = Vec::new();
@@ -907,9 +912,9 @@ pub fn groups() -> Vec<String> {
     out
 }
 
-/// `find_command`: sin `query` ni `group`, los grupos con sus órdenes; con ellos, cada
-/// orden que encaja con su esquema. `query` encaja si todas sus palabras están en la
-/// ruta o la descripción; salen primero las que lo tienen en la ruta.
+/// `find_command`: with no `query` or `group`, the groups with their commands; with them,
+/// each command that matches, with its schema. `query` matches if all its words are in the
+/// path or the description; those that have them in the path come first.
 pub fn find(query: Option<&str>, group: Option<&str>) -> Result<Value> {
     let root = root();
     let all = leaves(&root);
@@ -981,7 +986,7 @@ pub fn find(query: Option<&str>, group: Option<&str>) -> Result<Value> {
     }
     hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     let total = hits.len();
-    // Un grupo sale entero; una búsqueda, las más cercanas.
+    // A group comes out whole; a search, the closest ones.
     if group.is_none() {
         hits.truncate(15);
     }
@@ -991,7 +996,7 @@ pub fn find(query: Option<&str>, group: Option<&str>) -> Result<Value> {
     }))
 }
 
-/// Un valor suelto de `args` como texto para clap.
+/// A loose value of `args` as text for clap.
 fn scalar(id: &str, v: &Value) -> Result<String> {
     match v {
         Value::String(s) => Ok(s.clone()),
@@ -1003,8 +1008,8 @@ fn scalar(id: &str, v: &Value) -> Result<String> {
     }
 }
 
-/// El argv de una orden: `shard --json <ruta> --opcion=valor... -- <posicionales>`. Sin
-/// shell: cada valor es un elemento, y tras `--` nada se lee como opción.
+/// The argv of a command: `shard --json <path> --option=value... -- <positionals>`. No
+/// shell: each value is one element, and after `--` nothing is read as an option.
 fn argv(path: &str, leaf: &clap::Command, args: &Map<String, Value>) -> Result<Vec<String>> {
     let visibles = visible_args(path, leaf);
     let nombres: Vec<&str> = visibles.iter().map(|a| a.get_id().as_str()).collect();
@@ -1065,7 +1070,7 @@ fn argv(path: &str, leaf: &clap::Command, args: &Map<String, Value>) -> Result<V
         .get_arguments()
         .any(|a| a.get_id().as_str() == CONFIRM_ARG)
     {
-        // Solo llega aquí una orden destructiva ya confirmada.
+        // Only an already confirmed destructive command gets here.
         argv.push(format!("--{CONFIRM_ARG}"));
     }
     posicionales.sort_by_key(|(i, _, _)| *i);
@@ -1089,8 +1094,8 @@ fn argv(path: &str, leaf: &clap::Command, args: &Map<String, Value>) -> Result<V
     Ok(argv)
 }
 
-/// `true` si `run_command` pediría `confirm: true` para esta orden con estos `args`
-/// (que han de ser válidos). Para comparar con las herramientas dedicadas.
+/// `true` if `run_command` would ask for `confirm: true` for this command with these `args`
+/// (which must be valid). To compare with the dedicated tools.
 #[cfg(test)]
 pub fn confirm_required(path: &str, args: &Map<String, Value>) -> bool {
     match parse(path, args, false) {
@@ -1100,7 +1105,7 @@ pub fn confirm_required(path: &str, args: &Map<String, Value>) -> bool {
     }
 }
 
-/// El error de clap sin el «Usage» ni el «--help», en una línea.
+/// The clap error without the "Usage" or the "--help" part, on one line.
 fn clap_error(e: &clap::Error) -> String {
     let texto = e.to_string();
     let cuerpo = texto.split("\nUsage:").next().unwrap_or_default();
@@ -1113,9 +1118,9 @@ fn clap_error(e: &clap::Error) -> String {
         .join(" ")
 }
 
-/// `run_command`: comprueba que la orden está en el catálogo, que las destructivas
-/// vienen con `confirm` y que los argumentos son los de su esquema, y devuelve la orden
-/// ya leída por clap, lista para `execute`. Nada de esto toca el disco.
+/// `run_command`: checks that the command is in the catalog, that destructive ones come
+/// with `confirm` and that the arguments are those of its schema, and returns the command
+/// already parsed by clap, ready for `execute`. None of this touches the disk.
 pub fn parse(path: &str, args: &Map<String, Value>, confirm: bool) -> Result<Command> {
     let path = path.split_whitespace().collect::<Vec<_>>().join(" ");
     let root = root();
@@ -1132,7 +1137,7 @@ pub fn parse(path: &str, args: &Map<String, Value>, confirm: bool) -> Result<Com
             }),
             Some(leaf),
         ) => {
-            // Primero el esquema: un argumento que no es suyo no llega a las reglas.
+            // The schema first: an argument that is not its own does not reach the rules.
             let argv = argv(&path, leaf, args)?;
             if let Some(r) = rule_hits(&path, leaf, args)
                 .into_iter()
@@ -1178,8 +1183,8 @@ pub fn parse(path: &str, args: &Map<String, Value>, confirm: bool) -> Result<Com
 mod tests {
     use super::*;
 
-    /// Cada hoja de la CLI está decidida: la corre `run_command`, tiene herramienta
-    /// dedicada o está excluida con su motivo; y la tabla no nombra hojas que no existen.
+    /// Every CLI leaf is decided: `run_command` runs it, it has a dedicated tool or it is
+    /// excluded with its reason; and the table does not name leaves that do not exist.
     #[test]
     fn cada_orden_de_la_cli_esta_decidida() {
         let (sin_decidir, sobran) = undecided(&root());
@@ -1199,7 +1204,7 @@ mod tests {
         }
     }
 
-    /// Una orden nueva que nadie decidió hace fallar la prueba de arriba.
+    /// A new command that nobody decided makes the test above fail.
     #[test]
     fn una_orden_nueva_sin_decidir_se_detecta() {
         let mut raiz = Cli::command().subcommand(
@@ -1209,7 +1214,7 @@ mod tests {
         raiz.build();
         let (sin_decidir, _) = undecided(&raiz);
         assert_eq!(sin_decidir, ["instance-falsa exportar"]);
-        // Tampoco vale dejar como pendiente una orden que ya existe.
+        // Leaving a command that already exists as pending is not valid either.
         let mut raiz = Cli::command().mut_subcommand("modpack", |m| {
             m.subcommand(clap::Command::new("export").about("Orden de prueba"))
         });
@@ -1218,11 +1223,11 @@ mod tests {
         assert_eq!(sin_decidir, ["modpack export"]);
     }
 
-    /// Los argumentos de cada orden que corre `run_command`, con los valores de sus
-    /// `enum`, para que uno nuevo (un `--install` como el de `update`, o una clave de
-    /// `instance set` que apunte a un programa) no llegue al MCP sin decidirlo: si este
-    /// test falla, decide el argumento o el valor (`EXCLUDED_ARGS`, `ARG_RULES` o nada)
-    /// y copia aquí la lista nueva.
+    /// The arguments of each command that `run_command` runs, with the values of their `enum`s,
+    /// so that a new one (an `--install` like the one in `update`, or an `instance set` key that
+    /// points to a program) does not reach the MCP undecided: if this test fails, decide the
+    /// argument or the value (`EXCLUDED_ARGS`, `ARG_RULES` or nothing) and copy the new list
+    /// here.
     #[test]
     fn cada_argumento_esta_decidido() {
         let root = root();
@@ -1339,8 +1344,8 @@ host update-mods: server\n\
 host remove: server\n\
 update: current install\n";
 
-    /// Los ejemplos son válidos (clap los acepta tal cual) y cada argumento lleva su
-    /// descripción, en inglés.
+    /// The examples are valid (clap accepts them as they are) and each argument has its
+    /// description, in English.
     #[test]
     fn ejemplos_validos_y_argumentos_descritos() {
         let root = root();
@@ -1390,15 +1395,15 @@ update: current install\n";
                 "-Xmx2G -XX:+UseG1GC"
             ]
         );
-        // jvm-args pide `confirm` (ver `sin_rutas_de_ejecutables`).
+        // jvm-args asks for `confirm` (see `sin_rutas_de_ejecutables`).
         assert!(matches!(
             parse("instance set", &args, true),
             Ok(Command::Instance(_))
         ));
     }
 
-    /// `--version` de una hoja es un argumento propio (la versión a instalar o a
-    /// importar), no el de clap: sale en el esquema y llega a la orden.
+    /// `--version` of a leaf is an argument of its own (the version to install or import), not
+    /// clap's: it appears in the schema and reaches the command.
     #[test]
     fn el_argumento_version_de_una_orden_llega() {
         let root = root();
@@ -1455,7 +1460,7 @@ update: current install\n";
                 "{ruta}"
             );
         }
-        // Un argumento excluido no se acepta aunque la orden sí lo tenga.
+        // An excluded argument is not accepted even if the command has it.
         let bisect = serde_json::from_str(r#"{"instance": "x", "bisect": true}"#).unwrap();
         assert!(matches!(
             parse("doctor", &bisect, true),
@@ -1469,9 +1474,9 @@ update: current install\n";
         serde_json::from_str(json).unwrap()
     }
 
-    /// `run_command` no deja apuntar a un programa que luego se ejecute: `instance set
-    /// java-path` y `horizon import` no corren ni con `confirm`, y `jvm-args` (que puede
-    /// cargar código con `-javaagent`) lo pide.
+    /// `run_command` does not allow pointing to a program that is run later: `instance set
+    /// java-path` and `horizon import` do not run even with `confirm`, and `jvm-args` (which can
+    /// load code with `-javaagent`) asks for it.
     #[test]
     fn sin_rutas_de_ejecutables() {
         for valor in ["java-path", "JAVA-PATH"] {
@@ -1491,8 +1496,8 @@ update: current install\n";
         let jvm = args(r#"{"instance": "x", "key": "jvm-args", "value": "-javaagent:/tmp/a.jar"}"#);
         assert!(confirm_required("instance set", &jvm));
         assert!(parse("instance set", &jvm, true).is_ok());
-        // Importar de Prism o Roxy trae argumentos de la JVM (y Roxy, Java) de otra
-        // carpeta: pide `confirm` siempre que escribe, también con `no_link`.
+        // Importing from Prism or Roxy brings JVM arguments (and, for Roxy, Java) from another
+        // folder: it asks for `confirm` whenever it writes, also with `no_link`.
         for (ruta, a) in [
             ("import prism", r#"{"path": "/tmp/plantado"}"#),
             ("import roxy", r#"{"source": "/tmp/plantado"}"#),
@@ -1522,7 +1527,7 @@ update: current install\n";
                 .is_some_and(|m| m.contains("JVM"))
         );
         assert_eq!(prism["example"]["confirm"], true);
-        // Lo demás de `instance set` no lo pide, y el esquema no ofrece java-path.
+        // The rest of `instance set` does not ask for it, and the schema does not offer java-path.
         assert!(!confirm_required(
             "instance set",
             &args(r#"{"instance": "x", "key": "memory-mb", "value": "4096"}"#)
@@ -1543,8 +1548,8 @@ update: current install\n";
         );
     }
 
-    /// Lo que cambia la instancia sin vuelta atrás pide `confirm` según sus argumentos;
-    /// un `dry_run: true` nunca.
+    /// What changes the instance with no way back asks for `confirm` depending on its
+    /// arguments; a `dry_run: true` never does.
     #[test]
     fn confirm_segun_los_argumentos() {
         for (ruta, a, pide) in [

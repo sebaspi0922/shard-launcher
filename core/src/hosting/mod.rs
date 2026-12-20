@@ -1,13 +1,13 @@
-//! Servidores propios («Jugar con amigos», docs/jugar-con-amigos.md).
+//! Own servers («Jugar con amigos», docs/jugar-con-amigos.md).
 //!
-//! Cada servidor vive en `<datos>/hosting/<id>/`: `server.json` con sus metadatos (sin
-//! secretos), `server/` como carpeta de trabajo y, desde que se prende por primera vez,
-//! el registro entre procesos `.run.json` (`process.rs`). No se llama `servers` porque
-//! `servers.rs` es la lista de servidores a los que uno se une.
+//! Each server lives in `<datos>/hosting/<id>/`: `server.json` with its metadata (no
+//! secrets), `server/` as the working folder and, from the first time it is started, the
+//! cross-process registry `.run.json` (`process.rs`). It is not called `servers` because
+//! `servers.rs` is the list of servers that one joins.
 //!
-//! Este módulo no baja nada: el servidor que se arranca es un comando que da quien llama
-//! (`ServerLaunch`). Los tipos de servidor (Vanilla, Fabric, Bedrock) lo armarán a
-//! partir de `server.json`.
+//! This module downloads nothing: the server that is started is a command given by the
+//! caller (`ServerLaunch`). The server types (Vanilla, Fabric, Bedrock) will build it from
+//! `server.json`.
 
 mod consent;
 mod control;
@@ -36,7 +36,7 @@ pub use process::{
 };
 
 const SERVER_FILE: &str = "server.json";
-/// Carpeta de trabajo del servidor: su jar o `bedrock_server`, el mundo, `logs/`.
+/// Working folder of the server: its jar or `bedrock_server`, the world, `logs/`.
 const WORK_DIR: &str = "server";
 /// Longest server id, also with a `-2`, `-3`… suffix: it names a folder, like an
 /// instance id, but shorter.
@@ -56,7 +56,7 @@ pub enum ServerKind {
 }
 
 impl ServerKind {
-    /// Servidor de Java (`eula.txt`, `server.jar`); el resto es el de Bedrock.
+    /// Java server (`eula.txt`, `server.jar`); the rest is the Bedrock one.
     pub fn is_java(self) -> bool {
         !matches!(self, ServerKind::Bedrock)
     }
@@ -66,7 +66,7 @@ impl ServerKind {
     }
 }
 
-/// Túnel de playit por el que se publica (la dirección pública no es secreta).
+/// playit tunnel through which it is published (the public address is not a secret).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tunnel {
     pub id: String,
@@ -76,10 +76,10 @@ pub struct Tunnel {
 /// `server.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HostedServer {
-    /// Nombre de la carpeta en `hosting/` (manda sobre lo que diga el archivo).
+    /// Name of the folder in `hosting/` (it takes priority over what the file says).
     pub id: String,
     pub name: String,
-    /// Instancia de la que salió (sus mods, su versión, sus mundos).
+    /// Instance it came from (its mods, its version, its worlds).
     #[serde(default)]
     pub instance_id: Option<String>,
     pub kind: ServerKind,
@@ -88,22 +88,22 @@ pub struct HostedServer {
     pub loader_version: Option<String>,
     pub port: u16,
     pub memory_mb: u32,
-    /// «Solo entran los que invites».
+    /// «Solo entran los que invites» (only those you invite can join).
     pub allowlist_only: bool,
     #[serde(default)]
     pub publish: bool,
     #[serde(default)]
     pub tunnel: Option<Tunnel>,
-    /// El EULA aceptado por la persona; sin él no arranca (`consent.rs`).
+    /// The EULA accepted by the person; without it the server does not start (`consent.rs`).
     #[serde(default)]
     pub eula: Option<EulaConsent>,
     pub created_at: i64,
-    /// Campos que esta versión no conoce: se conservan al reescribir.
+    /// Fields that this version does not know: they are kept when rewriting.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
 }
 
-/// Lo que hace falta para crear un servidor; el resto toma su valor por defecto.
+/// What is needed to create a server; the rest takes its default value.
 #[derive(Debug, Clone)]
 pub struct NewHostedServer {
     pub name: String,
@@ -121,14 +121,14 @@ pub struct RemovedServer {
 }
 
 impl Core {
-    /// Carpeta de un servidor propio. Un id que no es un nombre de carpeta no existe.
+    /// Folder of an own server. An id that is not a folder name does not exist.
     pub fn hosted_server_dir(&self, id: &str) -> Result<PathBuf> {
         let id = single_segment(id).map_err(|_| Error::ServerNotFound(id.to_owned()))?;
         Ok(self.paths().hosting_dir().join(id))
     }
 
-    /// Los servidores propios, del más viejo al más nuevo. Los `server.json` rotos se
-    /// saltan con un aviso en el log.
+    /// The own servers, from oldest to newest. Broken `server.json` files are skipped with a
+    /// warning in the log.
     pub async fn hosted_servers(&self) -> Result<Vec<HostedServer>> {
         let root = self.paths().hosting_dir();
         let mut entries = match tokio::fs::read_dir(&root).await {
@@ -164,10 +164,10 @@ impl Core {
         Ok(server)
     }
 
-    /// Crea la carpeta y el `server.json` de un servidor nuevo, sin el EULA aceptado: eso
-    /// lo hace la persona después (`accept_server_eula`). El id sale del nombre; si ya
-    /// está, se le añade `-2`, `-3`… (crear la carpeta reserva el id, también frente a
-    /// otro proceso).
+    /// Creates the folder and the `server.json` of a new server, without the EULA accepted: the
+    /// person does that afterwards (`accept_server_eula`). The id comes from the name; if it is
+    /// already taken, `-2`, `-3`… is added (creating the folder reserves the id, also against
+    /// another process).
     pub async fn create_hosted_server(&self, new: NewHostedServer) -> Result<HostedServer> {
         let name = new.name.trim();
         if name.is_empty() {
@@ -220,7 +220,7 @@ impl Core {
             extra: Default::default(),
         };
         let result = async {
-            // Solo la persona: ahí va el socket de control.
+            // Only the owner may enter: the control socket lives there.
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -287,7 +287,7 @@ impl Core {
     }
 }
 
-/// Id de carpeta a partir del nombre: el de las instancias, más corto.
+/// Folder id from the name: that of instances, but shorter.
 fn server_slug(name: &str) -> String {
     trim_id(
         crate::instance::slugify(name)
