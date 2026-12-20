@@ -54,12 +54,12 @@ pub fn copy_background(src: &Path, dir: &Path) -> lcore::Result<PathBuf> {
         .map(str::to_ascii_lowercase)
         .filter(|e| BACKGROUND_EXTENSIONS.contains(&e.as_str()))
         .ok_or_else(|| {
-            lcore::Error::InvalidInput(format!("formato de imagen no admitido: {}", src.display()))
+            lcore::Error::InvalidInput(format!("unsupported image format: {}", src.display()))
         })?;
     let meta = fs::metadata(src).map_err(io(src))?;
     if !meta.is_file() || meta.len() > MAX_BACKGROUND_BYTES {
         return Err(lcore::Error::InvalidInput(format!(
-            "imagen no válida o demasiado grande: {}",
+            "invalid or too large image: {}",
             src.display()
         )));
     }

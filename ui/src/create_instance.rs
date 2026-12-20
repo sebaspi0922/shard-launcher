@@ -1186,7 +1186,7 @@ pub async fn create_in_core(
             .create_horizon_instance(&new.name, build, false)
             .await?;
         return instance
-            .ok_or_else(|| lcore::Error::InvalidInput("no se creó la instancia".into()));
+            .ok_or_else(|| lcore::Error::InvalidInput("the instance was not created".into()));
     }
     let game = lcore::instance::GameVersion {
         mc: new.mc,

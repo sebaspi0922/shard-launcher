@@ -123,7 +123,7 @@ impl Failure {
             kind: "io".into(),
             cause: None,
             message: crate::i18n::text(lang, "errGeneric"),
-            detail: "lcore: no se pudo abrir la carpeta de datos".into(),
+            detail: "lcore: could not open the data folder".into(),
         })
     }
 }

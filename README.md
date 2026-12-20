@@ -1,68 +1,67 @@
+English | [Español](README.es.md)
+
 # Shard
 
-Launcher de Minecraft de escritorio (Linux, Windows y macOS) con núcleo en Rust y UI en Slint: [shardlauncher.com](https://shardlauncher.com).
+Shard is an open-source (GPL-3.0) Minecraft launcher for Linux, Windows and macOS, with a Rust core and a native Slint UI. Website: [shardlauncher.com](https://shardlauncher.com).
 
-Shard Launcher by sebaspi is an open-source (GPL-3.0) Minecraft launcher written in Rust, with a native Slint UI, for Linux, Windows and macOS.
-Its Doctor diagnoses mod crashes: it tells you which mod is broken, shows the log line that proves it and offers the fix, with a backup and undo.
-It also ships a CLI with JSON output and an MCP server, so AI agents such as Claude Code or Codex can manage instances, mods and modpacks.
-Fabric, Quilt, Forge and NeoForge; mods and modpacks from Modrinth.
+- Microsoft accounts (device code) and offline accounts, plus Shard's own Yggdrasil-compatible auth server (Drasl, see `deploy/drasl/`).
+- Instances with Fabric, Quilt, Forge and NeoForge, managed Java, and mods and modpacks from Modrinth and CurseForge.
+- The Doctor diagnoses mod crashes: it names the broken mod, shows the log line that proves it and offers the fix, with a backup and undo. Bisection runs from the CLI: `shard doctor <instance> --bisect`.
+- A CLI with `--json` output and an MCP server for AI agents such as Claude Code or Codex: see [With AI agents](#with-ai-agents).
+- Imports instances from Prism Launcher, MultiMC, the official launcher's `.minecraft` and Roxy Launcher.
 
-- Cuentas de Microsoft (código de dispositivo) y offline; servidor de autenticación propio compatible con Yggdrasil (Drasl, ver `deploy/drasl/`).
-- Instancias con Fabric, Quilt, Forge y NeoForge, Java gestionado, mods de Modrinth y CurseForge.
-- Doctor: diagnostica los crasheos con mods, señala el mod que falla con la línea del log y propone el arreglo (con backup y deshacer). La bisección va en el CLI: `shard doctor <instancia> --bisect`.
-- CLI con `--json` y servidor MCP para agentes de IA (Claude Code, Codex): ver [Con agentes de IA](#con-agentes-de-ia).
-- Importa instancias de Prism Launcher y MultiMC, del `.minecraft` del launcher oficial y de Roxy Launcher.
+The [user guide](docs/guide.md) covers installing Shard, creating an instance and using the Doctor. Design notes live in `docs/`.
 
-[Guía de usuario](docs/guia.md) para instalar Shard, crear una instancia y usar el Doctor.
-Documentación en `docs/` (arquitectura, plan, guía de Azure, hosting).
+## With AI agents
 
-## Con agentes de IA
+Shard handles the three editions (Java, Bedrock and Horizon) with the same commands. Summary for agents: [llms.txt](llms.txt).
 
-Shard maneja las tres ediciones (Java, Bedrock y Horizon) con las mismas órdenes. Resumen para agentes, en inglés: [llms.txt](llms.txt).
+The `shard` CLI is meant for agents to use with `--json` (contract in
+`docs/cli-json.md`). It ships in every package next to the app, but none of them
+puts it on the PATH: in the AppImage it is `Shard-<v>-linux-x86_64.AppImage --cli`
+(or a link to the AppImage named `shard`), on Windows
+`%LOCALAPPDATA%\Programs\Shard\shard.exe` and on macOS
+`/Applications/Shard.app/Contents/MacOS/shard`. Details in [docs/releases.md](docs/releases.md#the-cli).
 
-El CLI `shard` está pensado para que un agente lo use con `--json` (contrato en
-`docs/cli-json.md`). Viene en todos los paquetes junto a la app, pero ninguno lo
-pone en el PATH: en el AppImage es `Shard-<v>-linux-x86_64.AppImage --cli` (o un
-enlace al AppImage llamado `shard`), en Windows
-`%LOCALAPPDATA%\Programs\Shard\shard.exe` y en macOS
-`/Applications/Shard.app/Contents/MacOS/shard`. Detalles en `docs/releases.md`.
-
-La skill `skills/shard/SKILL.md` (en inglés, como todo lo que lee el agente) le
-enseña los flujos habituales (por qué crashea, actualizar sin romper, montar un
-modpack), por la CLI y por el MCP:
+The `skills/shard/SKILL.md` skill teaches an agent the usual workflows (why the
+game crashes, updating without breaking things, setting up a modpack), through
+the CLI and through MCP:
 
 ```sh
-shard skill install          # en ~/.claude/skills
-shard skill install codex    # en ~/.codex/skills
-shard skill install <ruta>   # en cualquier carpeta de skills
+shard skill install          # into ~/.claude/skills
+shard skill install codex    # into ~/.codex/skills
+shard skill install <path>   # into any skills folder
 ```
 
-Para clientes MCP, `shard mcp` es un servidor por stdio con herramientas sobre
-el núcleo (diagnóstico, contenido, actualizaciones, backups) y la skill como
-recurso:
+For MCP clients, `shard mcp` is a stdio server with tools over the core
+(diagnosis, content, updates, backups) and the skill as a resource:
 
 ```json
 {"mcpServers": {"shard": {"command": "shard", "args": ["mcp"]}}}
 ```
 
-Sin `shard` en el PATH, pon la ruta completa en `command` (con el AppImage:
-`"command": "/ruta/a/Shard.AppImage", "args": ["--cli", "mcp"]`).
-El `Dockerfile` de la raíz empaqueta el mismo servidor con el binario de la
-release (`docker build -t shard-mcp .` y `docker run -i --rm -v shard-data:/data shard-mcp`).
+Without `shard` on the PATH, put the full path in `command` (with the AppImage:
+`"command": "/path/to/Shard.AppImage", "args": ["--cli", "mcp"]`).
+The `Dockerfile` at the root packages the same server with the release binary
+(`docker build -t shard-mcp .` and `docker run -i --rm -v shard-data:/data shard-mcp`).
 
-### Ficha en Glama
+### Glama listing
 
 [![Shard MCP server](https://glama.ai/mcp/servers/sebaspi0922/shard-launcher/badges/card.svg)](https://glama.ai/mcp/servers/sebaspi0922/shard-launcher)
 
-En [Glama](https://glama.ai/mcp/servers/sebaspi0922/shard-launcher) se ven las herramientas del servidor y su puntaje, y se puede probar en línea con el [MCP Inspector](https://glama.ai/mcp/inspector) antes de instalar Shard.
+[Glama](https://glama.ai/mcp/servers/sebaspi0922/shard-launcher) shows the server's tools and its score, and you can try it online with the [MCP Inspector](https://glama.ai/mcp/inspector) before installing Shard.
 
-## Compilar
+## Building
 
 ```sh
-cargo build --release   # la app (shard-ui) y el CLI (shard)
+cargo build --release   # the app (shard-ui) and the CLI (shard)
 cargo test
 ```
 
-## Licencia
+## Contributing
 
-GNU General Public License v3.0 (GPL-3.0). Ver `LICENSE`.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. It also covers which language goes where.
+
+## License
+
+GNU General Public License v3.0 (GPL-3.0). See `LICENSE`.

@@ -640,12 +640,12 @@ impl DoctorActions for CoreDoctor {
                     .iter()
                     .find(|d| d.id == did)
                     .ok_or_else(|| {
-                        lcore::Error::InvalidInput(format!("el diagnóstico {did:?} ya no aparece"))
+                        lcore::Error::InvalidInput(format!(
+                            "diagnosis {did:?} is no longer in the report"
+                        ))
                     })?;
                 let fix = d.fix.as_ref().ok_or_else(|| {
-                    lcore::Error::InvalidInput(format!(
-                        "el diagnóstico {did:?} no tiene arreglo automático"
-                    ))
+                    lcore::Error::InvalidInput(format!("diagnosis {did:?} has no automatic fix"))
                 })?;
                 b.core.apply_fix(&id, fix).await.map(|_| fix.clone())
             }
