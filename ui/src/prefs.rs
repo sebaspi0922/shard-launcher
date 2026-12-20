@@ -115,18 +115,22 @@ pub fn parse(json: &str) -> UiPrefs {
         dim: number("dim", d.dim, 0.0, 0.85),
         performance: j.get("performance").and_then(|b| b.as_bool()) == Some(true),
         first_run_done: j.get("first_run_done").and_then(|b| b.as_bool()),
+        // An edition in any case is read in lowercase, the way it is saved.
         library_edition: j
             .get("library_edition")
             .and_then(|v| v.as_str())
-            .filter(|e| *e == ALL_EDITIONS || Edition::parse(e).is_some())
+            .and_then(|e| {
+                (e == ALL_EDITIONS)
+                    .then_some(ALL_EDITIONS)
+                    .or_else(|| Edition::parse(e).map(Edition::as_str))
+            })
             .unwrap_or(&d.library_edition)
             .to_owned(),
         content_edition: j
             .get("content_edition")
             .and_then(|v| v.as_str())
-            .filter(|e| Edition::parse(e).is_some())
-            .unwrap_or(&d.content_edition)
-            .to_owned(),
+            .and_then(Edition::parse)
+            .map_or(d.content_edition.clone(), |e| e.as_str().to_owned()),
     }
 }
 
@@ -242,7 +246,7 @@ mod tests {
         );
         assert_eq!(
             parse(r#"{"library_edition":"Java"}"#).library_edition,
-            "all"
+            "java"
         );
         assert_eq!(
             parse(r#"{"library_edition":"consola"}"#).library_edition,
@@ -264,6 +268,10 @@ mod tests {
             "java"
         );
         assert_eq!(parse(r#"{"content_edition":2}"#).content_edition, "java");
+        assert_eq!(
+            parse(r#"{"content_edition":"Horizon"}"#).content_edition,
+            "horizon"
+        );
         assert_eq!(UiPrefs::default().to_json()["content_edition"], "java");
     }
 

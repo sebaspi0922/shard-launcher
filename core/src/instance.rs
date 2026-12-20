@@ -95,8 +95,9 @@ impl Edition {
         }
     }
 
+    /// In any case, like [`LoaderKind::parse`].
     pub fn parse(s: &str) -> Option<Edition> {
-        match s {
+        match s.to_ascii_lowercase().as_str() {
             "java" => Some(Edition::Java),
             "bedrock" => Some(Edition::Bedrock),
             "horizon" => Some(Edition::Horizon),
@@ -1215,7 +1216,10 @@ mod tests {
         for e in Edition::ALL {
             assert_eq!(Edition::parse(e.as_str()), Some(e));
         }
-        assert_eq!(Edition::parse("Java"), None);
+        // Like `LoaderKind::parse`: `--edition Java` works as `--loader Fabric` does.
+        assert_eq!(Edition::parse("Java"), Some(Edition::Java));
+        assert_eq!(Edition::parse("BEDROCK"), Some(Edition::Bedrock));
+        assert_eq!(Edition::parse("pocket"), None);
     }
 
     #[test]
