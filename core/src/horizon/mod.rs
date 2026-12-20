@@ -782,15 +782,28 @@ impl Core {
 /// `<exe> --launch-api` con tiempo límite; devuelve stdout.
 async fn run_launch_api(exe_path: &Path) -> Result<String> {
     let dir = exe_path.parent().unwrap_or(Path::new("."));
-    let child = Command::new(exe_path)
-        .arg("--launch-api")
+    let mut cmd = Command::new(exe_path);
+    cmd.arg("--launch-api")
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| Error::io(exe_path, e))?;
+        .kill_on_drop(true);
+    // The build was just unpacked by this process: a thread that forked meanwhile keeps the
+    // binary open for writing until its child execs, and the kernel answers ETXTBSY. That
+    // lasts milliseconds, so wait it out.
+    let busy_until = tokio::time::Instant::now() + Duration::from_secs(5);
+    let child = loop {
+        match cmd.spawn() {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && tokio::time::Instant::now() < busy_until =>
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            r => break r.map_err(|e| Error::io(exe_path, e))?,
+        }
+    };
     let out = tokio::time::timeout(PROBE_TIMEOUT, child.wait_with_output())
         .await
         .map_err(|_| {

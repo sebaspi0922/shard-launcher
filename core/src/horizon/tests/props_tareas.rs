@@ -60,7 +60,16 @@ async fn descarga(caso: Caso) -> (Vec<Event>, Option<bool>) {
     let instalacion = core.install_horizon_build_with("latest", false, &claves);
     let resultado = match caso {
         Caso::CancelaTras(k) => hasta_k_consultas(instalacion, k).await.map(|r| r.is_ok()),
-        _ => Some(instalacion.await.is_ok()),
+        _ => {
+            let r = instalacion.await;
+            // CI saw `Exito` fail once without saying why: if it happens again, this says it.
+            if caso == Caso::Exito
+                && let Err(e) = &r
+            {
+                eprintln!("the install failed: {e:?}");
+            }
+            Some(r.is_ok())
+        }
     };
     (vaciar(&mut rx), resultado)
 }
