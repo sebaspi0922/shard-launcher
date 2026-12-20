@@ -16,6 +16,7 @@ pub mod fsutil;
 #[doc(hidden)]
 pub mod fuzz_hooks;
 pub mod horizon;
+pub mod hosting;
 pub mod import;
 pub mod install;
 pub mod instance;

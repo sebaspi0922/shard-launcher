@@ -926,8 +926,11 @@ pub(crate) fn kill_group(pid: u32) {
 /// bytes, para que la memoria del launcher y del relé no crezca sin límite.
 const MAX_LINE: usize = 64 * 1024;
 
-fn spawn_reader<R>(reader: R, stream: LogStream, tx: tokio::sync::mpsc::Sender<(LogStream, String)>)
-where
+pub(crate) fn spawn_reader<R>(
+    reader: R,
+    stream: LogStream,
+    tx: tokio::sync::mpsc::Sender<(LogStream, String)>,
+) where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
 {
     tokio::spawn(async move {
@@ -1116,7 +1119,7 @@ fn mask_bytes(line: &[u8], secret: &[u8]) -> Vec<u8> {
 }
 
 /// El juego no muere si se cierra el launcher o se pulsa Ctrl+C en la CLI.
-fn detach(command: &mut Command) {
+pub(crate) fn detach(command: &mut Command) {
     #[cfg(unix)]
     {
         command.process_group(0);

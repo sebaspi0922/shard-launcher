@@ -44,6 +44,8 @@ pub(crate) struct Inner {
     pub accounts_lock: Mutex<()>,
     /// Serializa las lecturas-modificaciones de `instance.json`.
     pub instances_lock: Mutex<()>,
+    /// Serializa las lecturas-modificaciones de los `server.json` de `hosting/`.
+    pub hosting_lock: Mutex<()>,
     /// Partidas en marcha por `game_id`.
     pub games: Mutex<HashMap<u64, GameInfo>>,
     /// Serializa el cierre de partidas (`reconcile_*`, `end_watched_session`):
@@ -102,6 +104,7 @@ impl Core {
                 endpoints: opts.endpoints,
                 accounts_lock: Mutex::new(()),
                 instances_lock: Mutex::new(()),
+                hosting_lock: Mutex::new(()),
                 games: Mutex::new(HashMap::new()),
                 sessions_lock: Mutex::new(()),
                 stopped: std::sync::Mutex::new(HashSet::new()),

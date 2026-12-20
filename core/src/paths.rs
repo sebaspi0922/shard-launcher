@@ -132,6 +132,11 @@ impl Paths {
         self.root.join("backups")
     }
 
+    /// Servidores propios (`hosting/<id>/`, docs/jugar-con-amigos.md).
+    pub fn hosting_dir(&self) -> PathBuf {
+        self.root.join("hosting")
+    }
+
     pub fn trash_dir(&self) -> PathBuf {
         self.root.join("trash")
     }

@@ -38,7 +38,7 @@ fn main() {
         juego_falso(&args);
         return;
     }
-    if !args_piden_la_prueba(&args[1..]) {
+    if comun::pruebas_pedidas(&args[1..], &[PRUEBA]).is_empty() {
         return;
     }
     for token in [
@@ -57,54 +57,6 @@ fn main() {
 }
 
 const PRUEBA: &str = "la_salida_del_juego_llega_al_log_sin_el_token";
-
-/// Sin el arnés de libtest este binario no entiende `--list` ni los filtros:
-/// se encarga aquí. Devuelve si hay que correr la prueba (con `--list` solo
-/// la nombra, y con un filtro que no la alcanza, o `--ignored`, no la corre).
-fn args_piden_la_prueba(args: &[String]) -> bool {
-    // Opciones de libtest que llevan su valor en el argumento siguiente.
-    const CON_VALOR: [&str; 6] = [
-        "--test-threads",
-        "--format",
-        "--color",
-        "--logfile",
-        "--shuffle-seed",
-        "-Z",
-    ];
-    let (mut listar, mut exacto, mut ignoradas) = (false, false, false);
-    let (mut filtros, mut saltar) = (Vec::new(), Vec::new());
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--list" => listar = true,
-            "--exact" => exacto = true,
-            "--ignored" => ignoradas = true,
-            "--skip" => saltar.extend(it.next()),
-            a if CON_VALOR.contains(&a) => {
-                it.next();
-            }
-            a if a.starts_with('-') => {}
-            filtro => filtros.push(filtro),
-        }
-    }
-    let coincide = |f: &&str| {
-        if exacto {
-            *f == PRUEBA
-        } else {
-            PRUEBA.contains(f)
-        }
-    };
-    let elegida = !ignoradas
-        && (filtros.is_empty() || filtros.iter().any(coincide))
-        && !saltar.iter().any(|f| PRUEBA.contains(f.as_str()));
-    if listar {
-        if elegida {
-            println!("{PRUEBA}: test");
-        }
-        return false;
-    }
-    elegida
-}
 
 /// Lo que haría el juego: cada argumento por stdout y por stderr, y el token
 /// (lo que sigue a `--accessToken`, véase `minecraftArguments`) otra vez en

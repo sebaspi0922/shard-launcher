@@ -124,6 +124,10 @@ fn muestras() -> Vec<Error> {
             mc: "1.21.4".into(),
             dependency: Some("P7dR8mSH".into()),
         },
+        Error::ServerNotFound("s".into()),
+        Error::ConsentRequired("s".into()),
+        Error::ServerRunning("s".into()),
+        Error::ServerNotRunning("s".into()),
     ]);
     // Disco: un texto por causa, y el neutro.
     use std::io::ErrorKind as K;
@@ -189,7 +193,11 @@ fn sin_variantes_olvidadas(e: &Error, a: &AuthError) {
         | Error::SignatureInvalid { .. }
         | Error::HorizonIncompatible(_)
         | Error::HorizonPrepareFailed(_)
-        | Error::LanUnsupported { .. } => {}
+        | Error::LanUnsupported { .. }
+        | Error::ServerNotFound(_)
+        | Error::ConsentRequired(_)
+        | Error::ServerRunning(_)
+        | Error::ServerNotRunning(_) => {}
     }
     match a {
         AuthError::MissingClientId
