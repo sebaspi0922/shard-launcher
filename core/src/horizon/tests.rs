@@ -655,6 +655,19 @@ async fn el_json_republicado_por_mojang_se_cambia_por_el_que_fija_la_build() {
     .unwrap();
     core.prepare_horizon(&build.tag, None, false).await.unwrap();
     assert!(!args(&core).contains("--version-json"));
+
+    // Una build cuyo `--launch-api` no lista `--version-json` no la recibe nunca.
+    lock(&["4fe1aa1ef8da1cb95c5bad1fb98890ca56dd8ca3"]);
+    let meta = core.horizon_build_meta(&build.tag).unwrap();
+    let mut registro: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&meta).unwrap()).unwrap();
+    registro["info"]["prepare_options"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|o| o != "--version-json");
+    std::fs::write(&meta, registro.to_string()).unwrap();
+    core.prepare_horizon(&build.tag, None, false).await.unwrap();
+    assert!(!args(&core).contains("--version-json"));
 }
 
 #[tokio::test]

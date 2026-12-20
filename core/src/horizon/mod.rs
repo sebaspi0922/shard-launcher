@@ -614,7 +614,7 @@ impl Core {
     }
 
     /// El JSON de la versión que `horizon-prepare` acepta. Mojang republica el JSON de
-    /// una versión (cambia el índice de assets, no los jars) y una build solo conoce los
+    /// una versión (el índice de assets, a veces librerías; los jars no) y una build solo conoce los
     /// que había al publicarse: los fija su `research-lock.json` y rechaza el que Shard
     /// bajó después (26.3 el 17-dic-2026, `8a56e718…`, en la nightly del 13-dic). Como
     /// hace horizon-launcher, se baja de Mojang el que fija la build, por su SHA-1, con
@@ -675,7 +675,9 @@ impl Core {
             self.http(),
             self.library_downloads(&libs)?,
             concurrency,
-            Verify::Size,
+            // `horizon-prepare` comprueba el SHA-1 de cada una: una a medias con el tamaño
+            // justo la haría fallar siempre.
+            Verify::Full,
             |_, _| {},
         )
         .await?;
