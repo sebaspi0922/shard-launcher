@@ -518,7 +518,8 @@ fn sin_pestana() {
     list[2].loader = "bedrock".into();
     let (horizon, bedrock) = (list[1].id.clone(), list[2].id.clone());
     let a = App::new("es", list);
-    for (id, tabs) in [(horizon, 6), (bedrock, 2)] {
+    // Bedrock has Content, Logs and Settings.
+    for (id, tabs) in [(horizon, 6), (bedrock, 3)] {
         a.detail.open(&id, Some(InstanceTab::Friends));
         settle();
         assert!(!a.ui.global::<InstanceState>().get_friends(), "{id}");
