@@ -116,6 +116,8 @@ fn initialize_tools_list_y_llamadas() {
             "install_engine",
             "install_modpack",
             "instance_details",
+            "lan_link",
+            "lan_setup",
             "launch_instance",
             "list_instances",
             "read_logs",
@@ -143,6 +145,7 @@ fn initialize_tools_list_y_llamadas() {
         "engines_status",
         "read_logs",
         "find_command",
+        "lan_link",
     ] {
         assert_eq!(get(name)["annotations"]["readOnlyHint"], true, "{name}");
     }
@@ -159,6 +162,8 @@ fn initialize_tools_list_y_llamadas() {
         "import_content",
         // Cierra el juego: se pierde lo no guardado.
         "stop_instance",
+        // Can move a Vanilla instance to Fabric.
+        "lan_setup",
         // El peor caso de las órdenes del catálogo.
         "run_command",
     ] {
@@ -2114,4 +2119,98 @@ fn read_logs_y_stop_instance() {
     );
     assert!(!err, "{r}");
     assert_eq!(r["stopped"], false);
+}
+
+/// `lan_setup` asks for `confirm` only to move a Vanilla instance to Fabric, never for a
+/// dry run, and without network fails with `offline` before changing anything.
+#[test]
+fn lan_setup_asks_confirm_only_to_switch_to_fabric() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, mods) = Servidor::con_humo(dir.path());
+    let (err, b) = s.herramienta(
+        "lan_setup",
+        json!({"instance": "humo", "switch_to_fabric": true}),
+    );
+    assert!(err, "{b}");
+    assert_eq!(b["error"], "invalid_input", "{b}");
+    assert!(b["message"].as_str().unwrap().contains("confirm"), "{b}");
+
+    // Past `confirm` it needs Modrinth to pick the build (the core checks that before it
+    // asks for switch_to_fabric).
+    for args in [
+        json!({"instance": "humo"}),
+        json!({"instance": "humo", "switch_to_fabric": true, "dry_run": true}),
+        json!({"instance": "humo", "switch_to_fabric": true, "confirm": true}),
+    ] {
+        let (err, b) = s.herramienta("lan_setup", args.clone());
+        assert!(err, "{args}: {b}");
+        assert_eq!(b["error"], "offline", "{args}: {b}");
+    }
+    let d = s.detalle();
+    assert_eq!(d["instance"]["game"]["loader"], "vanilla", "{d}");
+    assert!(s.backups().is_empty());
+    assert_eq!(std::fs::read_dir(&mods).unwrap().count(), 0);
+
+    let (err, st) = s.herramienta(
+        "run_command",
+        json!({"command": "lan status", "args": {"instance": "humo"}}),
+    );
+    assert!(!err, "{st}");
+    assert_eq!(st["installed"], false, "{st}");
+}
+
+/// `lan_link` reads the e4mc domain from the running game's log; a chat line that copies
+/// it does not count, and with the game closed there is no link.
+#[cfg(unix)]
+#[test]
+fn lan_link_reads_the_domain_of_the_running_game() {
+    use std::os::unix::process::CommandExt;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _) = Servidor::con_humo_de(dir.path(), "fabric");
+    let humo = dir.path().join("instances/humo");
+    std::fs::create_dir_all(humo.join("logs")).unwrap();
+    std::fs::write(
+        humo.join("logs/latest.log"),
+        "[18:42:07] [Render thread/INFO] (Minecraft) [CHAT] <Ana> Domain assigned: falso.cl.e4mc.link\n\
+         [18:42:07] [Netty Epoll Client IO #0/INFO] (e4mc) Domain assigned: lobo-gris.cl.e4mc.link\n",
+    )
+    .unwrap();
+    let (err, l) = s.herramienta("lan_link", json!({"instance": "humo"}));
+    assert!(!err, "{l}");
+    assert_eq!(
+        l,
+        json!({"instance_id": "humo", "running": false, "domain": null})
+    );
+
+    let juego = JuegoFalso(
+        Command::new("sh")
+            .args(["-c", "read _"])
+            .arg(humo.join("game"))
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let ahora = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    std::fs::write(
+        humo.join(".last_launch.json"),
+        json!({"started_at": ahora, "pid": juego.0.id(), "running": true, "ended_at": null})
+            .to_string(),
+    )
+    .unwrap();
+    let (err, l) = s.herramienta("lan_link", json!({"instance": "humo", "wait_seconds": 1}));
+    assert!(!err, "{l}");
+    assert_eq!(
+        l,
+        json!({"instance_id": "humo", "running": true, "domain": "lobo-gris.cl.e4mc.link"})
+    );
+    let (err, l) = s.herramienta(
+        "run_command",
+        json!({"command": "lan link", "args": {"instance": "humo"}}),
+    );
+    assert!(!err, "{l}");
+    assert_eq!(l["domain"], "lobo-gris.cl.e4mc.link", "{l}");
 }

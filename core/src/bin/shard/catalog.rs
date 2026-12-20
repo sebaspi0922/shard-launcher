@@ -377,6 +377,10 @@ pub const TABLE: &[Entry] = &[
     read("bedrock engines", "{}").or("engines_status"),
     read("bedrock versions", r#"{"engine": "bedrock_on_linux"}"#).or("engines_status"),
     write("bedrock install", r#"{"engine": "bedrock_on_linux"}"#).or("install_engine"),
+    write("lan setup", r#"{"instance": "my-pack", "dry_run": true}"#).or("lan_setup"),
+    read("lan status", r#"{"instance": "my-pack"}"#),
+    read("lan link", r#"{"instance": "my-pack"}"#).or("lan_link"),
+    write("lan off", r#"{"instance": "my-pack"}"#),
     read("update", "{}"),
 ];
 
@@ -394,6 +398,11 @@ pub const EXCLUDED_ARGS: &[(&str, &str, &str)] = &[
          `shard doctor <instance> --bisect` in a terminal",
     ),
     ("doctor", "timeout", "only used with bisect"),
+    (
+        "lan link",
+        "wait",
+        "it can block for as long as it is asked: lan_link has wait_seconds, up to 120",
+    ),
 ];
 
 /// Qué cambia un valor de argumento en lo que `run_command` deja hacer.
@@ -470,6 +479,12 @@ pub const ARG_RULES: &[ArgRule] = &[
         "apply",
         None,
         Rule::Confirm("it replaces content files with new versions, like update_content"),
+    ),
+    arg_rule(
+        "lan setup",
+        "switch_to_fabric",
+        None,
+        Rule::Confirm("it moves a Vanilla instance to Fabric (after a backup), like lan_setup"),
     ),
 ];
 
@@ -1292,8 +1307,11 @@ bedrock versions: engine\n\
 bedrock install: engine\n\
 engines status: edition\n\
 engines install: build dry_run engine\n\
-update: current install\n\
-";
+lan setup: dry_run instance switch_to_fabric\n\
+lan status: instance\n\
+lan link: instance wait\n\
+lan off: instance\n\
+update: current install\n";
 
     /// Los ejemplos son válidos (clap los acepta tal cual) y cada argumento lleva su
     /// descripción, en inglés.

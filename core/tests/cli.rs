@@ -1272,3 +1272,40 @@ fn instance_duplicate_y_stop() {
                "warnings": ["base is not running: nothing to stop"]})
     );
 }
+
+/// `shard lan` with `--json`, offline: status and off read the disk, link has nothing with
+/// the game closed, and setup needs Modrinth to pick the e4mc build.
+#[test]
+fn lan_status_link_off_and_setup_offline() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let made = shard(
+        data,
+        &[
+            "instance", "create", "Humo", "--mc", "1.21.1", "--loader", "fabric",
+        ],
+    );
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+
+    let off = json!({
+        "instance_id": "humo", "installed": false, "enabled": false,
+        "file": null, "version": null,
+    });
+    let status = shard(data, &["lan", "status", "humo"]);
+    assert_eq!(status.code, 0, "{}", status.stderr);
+    assert_eq!(status.json, off);
+    let link = shard(data, &["lan", "link", "humo", "--wait", "5"]);
+    assert_eq!(link.code, 0, "{}", link.stderr);
+    assert_eq!(
+        link.json,
+        json!({"instance_id": "humo", "running": false, "domain": null})
+    );
+    let disabled = shard(data, &["lan", "off", "humo"]);
+    assert_eq!(disabled.code, 0, "{}", disabled.stderr);
+    assert_eq!(disabled.json, off);
+
+    let setup = shard(data, &["lan", "setup", "humo", "--dry-run"]);
+    assert_ne!(setup.code, 0);
+    assert_eq!(setup.json["error"], "offline", "{}", setup.json);
+}
