@@ -19,9 +19,11 @@ use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    ListResourcesResult, PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse,
-    ReadResourceResult, Resource, ResourceContents, ServerCapabilities, ServerConfig,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, GetSkillRequestParams,
+    GetSkillResult, Implementation, ListResourcesResult, ListSkillsResult, PaginatedRequestParams,
+    ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
+    ResourceContents, ServerCapabilities, ServerConfig, Skill, SkillFrontmatter, SkillResource,
+    SkillResources,
 };
 use rmcp::service::RequestContext;
 use rmcp::{
@@ -34,6 +36,63 @@ use crate::SKILL_MD;
 
 /// URI de la skill como recurso.
 pub const SKILL_URI: &str = "shard://skill/SKILL.md";
+
+/// Short skills for the MCP Skills extension (SEP-2640): one `SKILL.md` each, served at
+/// `skill://<name>/SKILL.md`. Clients without the extension still have the tools and
+/// [`SKILL_URI`].
+pub const MCP_SKILLS: &[(&str, &str)] = &[
+    (
+        "create-and-launch",
+        include_str!("../../../../skills/mcp/create-and-launch/SKILL.md"),
+    ),
+    (
+        "crash-doctor",
+        include_str!("../../../../skills/mcp/crash-doctor/SKILL.md"),
+    ),
+    (
+        "mods-and-packs",
+        include_str!("../../../../skills/mcp/mods-and-packs/SKILL.md"),
+    ),
+];
+
+fn skill_uri(name: &str) -> String {
+    format!("skill://{name}/SKILL.md")
+}
+
+/// The `name: value` lines between the `---` fences that open a `SKILL.md`. Ours only hold
+/// plain one-line values, which the tests check.
+fn frontmatter(body: &str) -> Vec<(&str, &str)> {
+    body.strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---\n"))
+        .map(|(head, _)| {
+            head.lines()
+                .filter_map(|line| line.split_once(": "))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The `skills/list` entry of one skill: its frontmatter as written, and a manifest with
+/// the size and SHA-256 of its only file.
+fn skill_entry(name: &str, body: &str) -> Skill {
+    let uri = skill_uri(name);
+    let description = frontmatter(body)
+        .into_iter()
+        .find_map(|(key, value)| (key == "description").then_some(value))
+        .unwrap_or_default();
+    Skill::new(
+        uri.clone(),
+        SkillFrontmatter::new(name, description),
+        SkillResources::Files(vec![SkillResource::from_bytes(uri, body.as_bytes())]),
+    )
+}
+
+fn skill_at(uri: &str) -> Option<(&'static str, &'static str)> {
+    MCP_SKILLS
+        .iter()
+        .copied()
+        .find(|(name, _)| skill_uri(name) == uri)
+}
 
 type ToolResult = Result<CallToolResult, ErrorData>;
 
@@ -1903,6 +1962,7 @@ impl ServerHandler for Shard {
             ServerCapabilities::builder()
                 .enable_tools()
                 .enable_resources()
+                .enable_skills()
                 .build(),
         )
         .with_server_info(
@@ -1949,16 +2009,46 @@ impl ServerHandler for Shard {
         request: ReadResourceRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
-        if request.uri != SKILL_URI {
+        let body = if request.uri == SKILL_URI {
+            SKILL_MD
+        } else if let Some((_, body)) = skill_at(&request.uri) {
+            body
+        } else {
             return Err(ErrorData::resource_not_found(
-                format!("no resource {}: the only one is {SKILL_URI}", request.uri),
+                format!(
+                    "no resource {}: there is {SKILL_URI} and the skills of skills/list",
+                    request.uri
+                ),
                 None,
             ));
-        }
+        };
         Ok(ReadResourceResult::new(vec![
-            ResourceContents::text(SKILL_MD, SKILL_URI).with_mime_type("text/markdown"),
+            ResourceContents::text(body, request.uri).with_mime_type("text/markdown"),
         ])
         .into())
+    }
+
+    async fn list_skills(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListSkillsResult, ErrorData> {
+        Ok(ListSkillsResult::with_all_items(
+            MCP_SKILLS
+                .iter()
+                .map(|(name, body)| skill_entry(name, body))
+                .collect(),
+        ))
+    }
+
+    async fn get_skill(
+        &self,
+        request: GetSkillRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<GetSkillResult, ErrorData> {
+        skill_at(&request.uri)
+            .map(|(name, body)| GetSkillResult::new(skill_entry(name, body)))
+            .ok_or_else(|| ErrorData::invalid_params(format!("no skill at {}", request.uri), None))
     }
 }
 
