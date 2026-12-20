@@ -1684,6 +1684,7 @@ impl Shard {
                 .create_backup_before_restore(
                     &id,
                     &a.backup_id,
+                    mode,
                     format!("before restoring {}", a.backup_id),
                 )
                 .await?;

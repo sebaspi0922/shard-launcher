@@ -144,12 +144,22 @@ impl Core {
     /// [`Core::restore_backup_without_safety_copy`] (UI, MCP). It is automatic and unpinned
     /// (it counts toward retention), but pruning never touches `backup_id`, which is exactly
     /// the one about to be restored.
+    ///
+    /// A restore in `mode` that could not start (an unsafe path, worlds only without `saves/`,
+    /// a saved version that is no longer valid) fails here, before the copy: a manual copy
+    /// does not rotate, and an automatic one could prune an older one.
     pub async fn create_backup_before_restore(
         &self,
         instance_id: &str,
         backup_id: &str,
+        mode: RestoreMode,
         label: String,
     ) -> Result<BackupEntry> {
+        let instance = self.get_instance(instance_id).await?;
+        let zip = self.existing_backup_zip(&instance.id, backup_id).await?;
+        let path = zip.clone();
+        blocking(move || check_restorable(&path, mode), &zip).await?;
+        self.backup_game(&zip, mode, &instance.game).await?;
         self.create_backup_protegiendo(
             instance_id,
             BackupRequest {
@@ -326,13 +336,11 @@ impl Core {
     ) -> Result<RestoreReport> {
         let instance = self.get_instance(instance_id).await?;
         self.ensure_instance_stopped(&instance.id).await?;
-        let zip = self.existing_backup_zip(&instance.id, backup_id).await?;
-        // Before the backup copy: if the saved version is no longer valid, it does not start.
-        self.backup_game(&zip, mode, &instance.game).await?;
         let safety = self
             .create_backup_before_restore(
                 &instance.id,
                 backup_id,
+                mode,
                 format!("antes de restaurar {backup_id}"),
             )
             .await?;
@@ -1280,6 +1288,35 @@ fn bring_back(src: &Path, dst: &Path, failed: &mut Vec<String>) {
 
 /// The `game` of the `instance.json` of a new-format backup; `None` if there is no
 /// `instance.json`, it has no `game` or it cannot be read (the current one stays).
+/// What [`RestoreJob::run`] refuses before touching anything, checked without extracting:
+/// an unsafe path, and in a worlds-only restore a backup without worlds.
+fn check_restorable(archive: &Path, mode: RestoreMode) -> Result<()> {
+    let file = fs::File::open(archive).map_err(|e| Error::io(archive, e))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| zip_error(archive, e))?;
+    let (mut current, mut game_saves, mut saves) = (false, false, false);
+    for i in 0..zip.len() {
+        let entry = zip.by_index_raw(i).map_err(|e| zip_error(archive, e))?;
+        let Some(rel) = entry.enclosed_name().filter(|r| is_plain_relative(r)) else {
+            return Err(Error::InvalidInput(format!(
+                "the backup contains an unsafe path ({:?}); not restored",
+                String::from_utf8_lossy(entry.name_raw())
+            )));
+        };
+        let rel = path_to_slash(&rel);
+        current |= rel == "game" || rel.starts_with("game/");
+        game_saves |= rel == "game/saves" || rel.starts_with("game/saves/");
+        saves |= rel == "saves" || rel.starts_with("saves/");
+    }
+    // The same layout rule as the restore: with anything under `game/` it is the current one.
+    let has_worlds = if current { game_saves } else { saves };
+    if mode == RestoreMode::WorldsOnly && !has_worlds {
+        return Err(Error::InvalidInput(
+            "the backup contains no worlds (saves/)".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn read_backup_game(archive: &Path) -> Result<Option<GameVersion>> {
     #[derive(Deserialize)]
     struct OnlyGame {
@@ -1938,6 +1975,63 @@ mod tests {
         );
         // Not even the backup copy: it never started.
         assert_eq!(core.list_backups(&id).await.unwrap().len(), 1);
+    }
+
+    /// A restore that cannot start makes no safety copy, whether the CLI restores
+    /// (`restore_backup`) or the UI and MCP make the copy first
+    /// (`create_backup_before_restore`): worlds only from a backup without `saves/` (#155), a
+    /// saved version that is no longer valid (#412) or an unsafe path.
+    #[tokio::test]
+    async fn a_restore_that_cannot_start_makes_no_safety_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let dir = core.paths().backups_dir().join(&id);
+        fs::create_dir_all(&dir).unwrap();
+        write_zip(
+            &dir.join("backup-1700000000.zip"),
+            &[("game/", ""), ("game/options.txt", "sin mundos")],
+        );
+        write_zip(
+            &dir.join("backup-1700000001.zip"),
+            &[
+                (
+                    "instance.json",
+                    r#"{"game":{"mc":"1.21.4","loader":"neoforge","loader_version":"47.1.0"},"java":{"memory_mb":3072}}"#,
+                ),
+                ("game/", ""),
+                ("game/options.txt", "no valida"),
+            ],
+        );
+        write_zip(
+            &dir.join("backup-1700000002.zip"),
+            &[
+                ("game/saves/m/level.dat", "x"),
+                ("game/../../../escape.txt", "mal"),
+            ],
+        );
+        let cases = [
+            ("backup-1700000000", RestoreMode::WorldsOnly),
+            ("backup-1700000001", RestoreMode::Full),
+            ("backup-1700000002", RestoreMode::Full),
+            ("backup-1700000002", RestoreMode::WorldsOnly),
+        ];
+        for (backup, mode) in cases {
+            let e = core
+                .create_backup_before_restore(&id, backup, mode, "antes".into())
+                .await
+                .expect_err(backup);
+            assert!(
+                matches!(e, Error::InvalidInput(_)),
+                "{backup} {mode:?}: {e:?}"
+            );
+            let e = core.restore_backup(&id, backup, mode).await.unwrap_err();
+            assert!(
+                matches!(e, Error::InvalidInput(_)),
+                "{backup} {mode:?}: {e:?}"
+            );
+        }
+        assert_eq!(core.list_backups(&id).await.unwrap().len(), 3);
     }
 
     #[tokio::test]

@@ -635,12 +635,9 @@ fn error_tras_el_backup_devuelve_su_id() {
     );
     assert!(!err, "{off}");
     let first = off["backup"]["id"].as_str().unwrap().to_owned();
-    // El zip se estropea: la restauración falla después de hacer el backup previo.
-    std::fs::write(
-        dir.path().join(format!("backups/humo/{first}.zip")),
-        b"no es un zip",
-    )
-    .unwrap();
+    // The bytes of a mod in the zip are spoiled: the restore starts, makes its safety copy
+    // and fails while extracting. (A zip that cannot be read fails before the copy.)
+    spoil_a_mod(&dir.path().join(format!("backups/humo/{first}.zip")));
 
     let (err, body) = c.tool(
         4,
@@ -749,6 +746,28 @@ fn restaurar_un_automatico_con_el_tope_lleno_no_lo_pierde() {
 }
 
 /// Deja en la caché HTTP la respuesta de `url` (como si se hubiera bajado).
+/// Spoils the bytes of the first file under `game/mods/` in a backup zip and keeps its names
+/// readable, so a restore gets past every check and fails while extracting.
+fn spoil_a_mod(zip_path: &std::path::Path) {
+    let (start, len) = {
+        let mut z = zip::ZipArchive::new(std::fs::File::open(zip_path).unwrap()).unwrap();
+        let name = (0..z.len())
+            .map(|i| z.by_index_raw(i).unwrap().name().unwrap().into_owned())
+            .find(|n| n.starts_with("game/mods/") && !n.ends_with('/'))
+            .expect("a mod in the backup");
+        let entry = z.by_name(&name).unwrap();
+        (
+            entry.data_start().unwrap() as usize,
+            entry.compressed_size() as usize,
+        )
+    };
+    let mut bytes = std::fs::read(zip_path).unwrap();
+    for b in &mut bytes[start..start + len] {
+        *b ^= 0xff;
+    }
+    std::fs::write(zip_path, bytes).unwrap();
+}
+
 fn seed_http(data: &std::path::Path, url: &str, body: &Value) {
     use sha2::{Digest, Sha256};
     let entry = json!({
@@ -993,6 +1012,7 @@ enum Op {
     },
     Restaurar {
         cual: usize,
+        solo_mundos: bool,
     },
     RestaurarInexistente(String),
     ArreglarInexistente(String),
@@ -1007,7 +1027,8 @@ fn ops() -> impl Strategy<Value = Vec<Op>> {
     let op = prop_oneof![
         3 => (0..ARCHIVOS.len(), any::<bool>())
             .prop_map(|(archivo, activar)| Op::Alternar { archivo, activar }),
-        2 => (0usize..8).prop_map(|cual| Op::Restaurar { cual }),
+        2 => (0usize..8, any::<bool>())
+            .prop_map(|(cual, solo_mundos)| Op::Restaurar { cual, solo_mundos }),
         1 => prop::sample::select(&["backup-1", "", "../x", "backup-0", "nada"][..])
             .prop_map(|s| Op::RestaurarInexistente(s.to_owned())),
         1 => prop::sample::select(&["nada", "", "../x"][..])
@@ -1027,8 +1048,8 @@ proptest! {
     /// a cambiar algo: archivo que no existe, ya en el estado pedido, backup
     /// que no existe, arreglo que no existe o instalación que falla (sin red)
     /// no dejan zips (los manuales no rotan). Y el que se hace se devuelve.
-    /// Sin `worlds_only` en `restore_backup`: sobre un backup sin `saves/` deja
-    /// un zip y falla después (#155); al arreglarlo, añadirlo aquí.
+    /// `restore_backup` with `worlds_only` on these backups, which have no `saves/`,
+    /// fails before its safety copy (#155).
     #[test]
     fn el_backup_solo_se_hace_si_algo_va_a_cambiar(secuencia in ops()) {
         let dir = tempfile::tempdir().unwrap();
@@ -1058,18 +1079,19 @@ proptest! {
                     }
                     (err, cambia)
                 }
-                Op::Restaurar { cual } => {
+                Op::Restaurar { cual, solo_mundos } => {
                     if antes.is_empty() {
                         continue;
                     }
                     let id = &antes[cual % antes.len()];
                     let (err, body) = s.herramienta(
                         "restore_backup",
-                        json!({"confirm": true, "instance": "humo", "backup_id": id}),
+                        json!({"confirm": true, "instance": "humo", "backup_id": id,
+                               "worlds_only": solo_mundos}),
                     );
-                    prop_assert!(!err, "{:?}: {}", op, body);
-                    prop_assert!(body["backup"]["id"].is_string(), "{}", body);
-                    (false, true)
+                    prop_assert_eq!(err, *solo_mundos, "{:?}: {}", op, body);
+                    prop_assert_eq!(body["backup"]["id"].is_string(), !solo_mundos, "{}", body);
+                    (*solo_mundos, !solo_mundos)
                 }
                 Op::RestaurarInexistente(id) => {
                     let (err, body) = s.herramienta(
@@ -1122,6 +1144,8 @@ enum Dano {
     Vacio,
     Cortado,
     Borrado,
+    /// Readable names, spoiled bytes: it fails after the safety copy.
+    Datos,
 }
 
 proptest! {
@@ -1139,6 +1163,7 @@ proptest! {
             Just(Dano::Vacio),
             Just(Dano::Cortado),
             Just(Dano::Borrado),
+            Just(Dano::Datos),
         ],
         solo_mundos in any::<bool>(),
     ) {
@@ -1164,6 +1189,7 @@ proptest! {
                 std::fs::write(&zip, &b[..b.len() / 2]).unwrap();
             }
             Dano::Borrado => std::fs::remove_file(&zip).unwrap(),
+            Dano::Datos => spoil_a_mod(&zip),
         }
 
         let (err, body) = s.herramienta(

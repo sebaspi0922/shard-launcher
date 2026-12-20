@@ -357,7 +357,7 @@ async fn la_copia_previa_por_separado_tampoco_poda_el_restaurado() {
     let b = core.create_backup(&id, automatica("b")).await.unwrap();
 
     let previa = core
-        .create_backup_before_restore(&id, &a.id, "antes de restaurar a".into())
+        .create_backup_before_restore(&id, &a.id, RestoreMode::Full, "antes de restaurar a".into())
         .await
         .unwrap();
     assert!(previa.automatic && !previa.pinned);
