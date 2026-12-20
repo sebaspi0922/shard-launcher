@@ -116,6 +116,10 @@ pub struct Launches {
     /// Instances that are «En juego» ("In game") because of a game from another process (with
     /// no end event).
     external: HashSet<String>,
+    /// Games whose end the state already shows (their `GameCrashed` arrived, or `resync` found
+    /// them gone) and whose last event may still be on its way. That late event only adds the
+    /// exit code to the game's own error; it never touches a later «Jugar» ("Play").
+    ended: HashSet<u64>,
     /// Downloads that the core reported as unverified (`Event::Notice`), per instance and in
     /// order of arrival, while its launch is being prepared.
     unverified: HashMap<String, Vec<String>>,
@@ -221,6 +225,7 @@ impl Launches {
             if let Some(g) = self.state(&id).game_id {
                 self.games.remove(&g);
                 self.closed_game(g, &id);
+                self.ended.insert(g);
             }
             self.set(&id, State::default());
             timers.push(Timer::Cancel(id));
@@ -494,6 +499,9 @@ impl Launches {
                 crash_report,
                 signal,
             } => {
+                if !self.ended.insert(*game_id) {
+                    return vec![];
+                }
                 self.games.remove(game_id);
                 self.closed_game(*game_id, instance_id);
                 let report = crash_report
@@ -520,10 +528,13 @@ impl Launches {
                 code,
                 ..
             } => {
+                let s = self.state(instance_id);
+                if self.ended.remove(game_id) && s.game_id != Some(*game_id) {
+                    return vec![];
+                }
                 self.games.remove(game_id);
                 self.closed_game(*game_id, instance_id);
                 let failed = code.filter(|c| *c != 0);
-                let s = self.state(instance_id);
                 if s.phase != Phase::Error {
                     let s = match failed {
                         Some(_) => State {
@@ -966,6 +977,60 @@ mod tests {
             (l.phase("a"), l.state("a").game_id),
             (Phase::Starting, Some(2))
         );
+    }
+
+    #[test]
+    fn el_cierre_tardio_de_una_partida_vieja_no_pisa_el_jugar_nuevo() {
+        let crash = |game_id| Event::GameCrashed {
+            game_id,
+            instance_id: "a".into(),
+            crash_report: None,
+            signal: None,
+        };
+        let exit = |game_id| Event::GameExited {
+            game_id,
+            instance_id: "a".into(),
+            code: Some(1),
+            seconds_played: 1,
+        };
+        // The crash of game 1 is shown; the notice is closed and «Jugar» ("Play") pressed again
+        // before that game's `GameExited` arrives.
+        let mut l = Launches::default();
+        l.begin("a");
+        l.on_event(&Event::GameStarted {
+            game_id: 1,
+            instance_id: "a".into(),
+            pid: None,
+        });
+        l.on_event(&crash(1));
+        l.dismiss("a");
+        assert!(l.begin("a"));
+        assert_eq!(l.on_event(&exit(1)), vec![]);
+        assert_eq!(l.state("a"), State::of(Phase::Preparing));
+        // The same while the new game is already starting: its timer is not cancelled.
+        let mut l = Launches::default();
+        l.begin("a");
+        l.launched("a", 1);
+        l.on_event(&crash(1));
+        l.dismiss("a");
+        assert!(l.begin("a"));
+        assert_eq!(l.launched("a", 2), vec![Timer::Start("a".into())]);
+        assert_eq!(l.on_event(&exit(1)), vec![]);
+        assert_eq!(
+            (l.phase("a"), l.state("a").game_id),
+            (Phase::Starting, Some(2))
+        );
+
+        // A game that `resync` already gave up for gone closes late.
+        let mut l = Launches::default();
+        l.begin("a");
+        l.launched("a", 3);
+        l.resync(&[]);
+        assert_eq!(l.phase("a"), Phase::Idle);
+        assert!(l.begin("a"));
+        assert_eq!(l.on_event(&crash(3)), vec![]);
+        assert_eq!(l.on_event(&exit(3)), vec![]);
+        assert_eq!(l.state("a"), State::of(Phase::Preparing));
     }
 
     #[test]
