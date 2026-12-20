@@ -321,3 +321,61 @@ async fn the_console_log_has_a_size_limit() {
     let first_current: u32 = current.lines().next().unwrap()[5..8].parse().unwrap();
     assert_eq!(last_previous + 1, first_current);
 }
+
+#[tokio::test]
+async fn a_world_of_the_instance_is_copied_once_and_without_its_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let id_instancia = instance(&core, "Mi mundo").await;
+    let saves = core.instance_game_dir(&id_instancia).unwrap().join("saves");
+    let casa = saves.join("Mi casa");
+    std::fs::create_dir_all(casa.join("region")).unwrap();
+    std::fs::write(casa.join("level.dat"), b"nivel").unwrap();
+    std::fs::write(casa.join("region/r.0.0.mca"), b"region").unwrap();
+    std::fs::write(casa.join("session.lock"), b"lock").unwrap();
+    let mut nuevo_servidor = nuevo("Con amigos", ServerKind::Vanilla);
+    nuevo_servidor.instance_id = Some(id_instancia.clone());
+    let s = core.create_hosted_server(nuevo_servidor).await.unwrap();
+    let work = core.hosted_server_dir(&s.id).unwrap().join("server");
+    // The server names its world in server.properties.
+    std::fs::write(work.join("server.properties"), "level-name=casa\n").unwrap();
+
+    let e = core
+        .copy_world_to_server(&s.id, "No existe")
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), "invalid_input", "{e}");
+    core.copy_world_to_server(&s.id, "Mi casa").await.unwrap();
+    assert_eq!(
+        std::fs::read(work.join("casa/level.dat")).unwrap(),
+        b"nivel"
+    );
+    assert_eq!(
+        std::fs::read(work.join("casa/region/r.0.0.mca")).unwrap(),
+        b"region"
+    );
+    assert!(!work.join("casa/session.lock").exists());
+    assert!(!work.join(".world-copy").exists());
+
+    // A second copy would replace the server's world: refused, nothing changes.
+    std::fs::write(casa.join("level.dat"), b"otro").unwrap();
+    let e = core
+        .copy_world_to_server(&s.id, "Mi casa")
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), "invalid_input", "{e}");
+    assert_eq!(
+        std::fs::read(work.join("casa/level.dat")).unwrap(),
+        b"nivel"
+    );
+
+    let sin_instancia = core
+        .create_hosted_server(nuevo("Suelto", ServerKind::Vanilla))
+        .await
+        .unwrap();
+    let e = core
+        .copy_world_to_server(&sin_instancia.id, "Mi casa")
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), "invalid_input", "{e}");
+}

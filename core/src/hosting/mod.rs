@@ -13,6 +13,7 @@ mod consent;
 mod control;
 mod java;
 mod process;
+mod world;
 
 #[cfg(test)]
 mod tests;

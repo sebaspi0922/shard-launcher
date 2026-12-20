@@ -463,7 +463,7 @@ impl Core {
         Ok(self.instance_game_dir(&instance.id)?.join("screenshots"))
     }
 
-    async fn world_dir(&self, instance_id: &str, folder: &str) -> Result<PathBuf> {
+    pub(crate) async fn world_dir(&self, instance_id: &str, folder: &str) -> Result<PathBuf> {
         let dir = self
             .saves_dir(instance_id)
             .await?
