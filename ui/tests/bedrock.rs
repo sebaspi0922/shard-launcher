@@ -3,7 +3,7 @@
 //! `BEDROCK_CAPTURAS`) for review.
 
 mod comun;
-use comun::NoActions;
+use comun::{NoActions, by_id};
 
 use std::path::{Path, PathBuf};
 
@@ -269,6 +269,17 @@ fn bedrock_en_crear_y_en_el_detalle() {
         loader: lcore::instance::LoaderKind::Bedrock,
         loader_version: Some("bedrock_on_linux".into()),
     };
+    // Before the engine's first run its folder is not known: no line about the worlds (it
+    // used to say «Los mundos los guarda el motor (latest).»).
+    let mut sin_carpeta = d.clone();
+    sin_carpeta.game_dir = PathBuf::from("/home/ana/.local/share/shard/instances/survival-amigos");
+    detail.open("survival-amigos", Some(InstanceTab::Settings));
+    detail.loaded("survival-amigos", Ok(sin_carpeta));
+    snap(&ui, &out.join("4-instancia-bedrock-sin-carpeta.png"));
+    assert!(
+        by_id(&ui, "bedrock-worlds").is_empty(),
+        "sin carpeta conocida no hay línea de mundos"
+    );
     let worlds = PathBuf::from(
         "/home/ana/.local/share/bedrock-on-linux/profiles/shard-survival-amigos/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock",
     );
@@ -287,6 +298,7 @@ fn bedrock_en_crear_y_en_el_detalle() {
         ui.global::<InstanceState>().get_bedrock_worlds(),
         worlds.display().to_string()
     );
+    assert_eq!(by_id(&ui, "bedrock-worlds").len(), 1);
     snap(&ui, &out.join("4-instancia-bedrock.png"));
     rec.take();
     ui.global::<InstanceState>().invoke_open_folder();

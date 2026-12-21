@@ -869,7 +869,6 @@
   "bedrockHowTo": "How to install",
   "bedrockAndroidWarning": "It lags behind the current version: you may not get into Realms or updated servers.",
   "bedrockWorldsAt": "Worlds are in {path}",
-  "bedrockWorldsEngine": "The engine keeps the worlds ({engine}).",
   "bedrockInstalling": "Installing and checking…",
   "createPickEdition": "Which Minecraft do you want to play?",
   "editionJavaLine": "Mods and any version of the game.",

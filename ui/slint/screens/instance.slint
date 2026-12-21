@@ -41,7 +41,7 @@ export global InstanceState {
     // Newest stable loader version it can move to ("Actualizar
     // loader"); "" = none (or not known yet).
     in property <string> loader-update;
-    // Bedrock: worlds folder ("" = unknown: the engine keeps it).
+    // Bedrock: worlds folder ("" = unknown, and then the line is not shown).
     in property <string> bedrock-worlds;
     // The Amigos tab is shown (`friends::available`).
     in property <bool> friends;
@@ -316,7 +316,8 @@ component TabBar inherits Rectangle {
     Rectangle { y: parent.height - 1px; height: 1px; background: Palette.border; }
 }
 
-// Bedrock: where the worlds are, with the button to open the folder.
+// Bedrock: where the worlds are, with the button to open the folder. Only when the folder is
+// known: before the engine's first run there is nothing to point to.
 component BedrockWorlds inherits HorizontalLayout {
     padding-top: 4px;
     spacing: 8px;
@@ -325,13 +326,12 @@ component BedrockWorlds inherits HorizontalLayout {
     Icon { glyph: Icons.public; size: 18px; color: Fmt.loader-color("bedrock"); y: (parent.height - self.height) / 2; }
     Txt {
         horizontal-stretch: 1;
-        text: InstanceState.bedrock-worlds != "" ? @tr("bedrockWorldsAt", InstanceState.bedrock-worlds)
-            : @tr("bedrockWorldsEngine", InstanceState.item.mc);
+        text: @tr("bedrockWorldsAt", InstanceState.bedrock-worlds);
         style: Type.body-small;
         color: Palette.text-secondary;
         y: (parent.height - self.height) / 2;
     }
-    if InstanceState.bedrock-worlds != "": TextButton {
+    TextButton {
         text: @tr("instanceOpenFolder");
         icon: Icons.folder-open;
         tint: Palette.accent;
@@ -368,7 +368,7 @@ export component InstancePage inherits Rectangle {
             diagnose => { InstanceState.diagnose(); }
             show-logs => { InstanceState.select-tab(InstanceTab.logs); }
         }
-        if InstanceState.item.loader == "bedrock": BedrockWorlds { }
+        if InstanceState.item.loader == "bedrock" && InstanceState.bedrock-worlds != "": BedrockWorlds { }
         Rectangle { height: 8px; }
         TabBar { bedrock: InstanceState.item.loader == "bedrock"; friends: InstanceState.friends; }
         Rectangle { height: 16px; }
