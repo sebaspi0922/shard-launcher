@@ -43,7 +43,7 @@ use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
 use shard_ui::skins::Skins;
 use shard_ui::theme::Style;
-use shard_ui::{AccountsState, Backdrop, InstanceTab, InstancesState, MainWindow, Route};
+use shard_ui::{AccountsState, Backdrop, InstanceTab, InstancesState, MainWindow, Route, Theme};
 use shard_ui::{change_version, create_instance, trash};
 use slint::ComponentHandle;
 use slint::platform::{PointerEventButton, WindowEvent};
@@ -615,10 +615,10 @@ const SCENES: &[Scene] = &[
         },
     },
     // Fase 5.
-    // First launch. Welcome: system language (in the test, English).
+    // First launch. Welcome: system language (in the test, Spanish, like the scene's name).
     Scene {
         name: "first_run_welcome_es",
-        lang: "en",
+        lang: "es",
         language: None,
         setup: |c| {
             c.acc.set_accounts(Ok(vec![]));
@@ -1046,6 +1046,10 @@ fn render(scene: &Scene, refs: &Path, out: &Path) {
     });
     // Flutter's animated background stays still in the scene's mode.
     ui.set_animate_background(false);
+    // Motion off, as with "reduce motion": what moves by itself (the Spinner, the
+    // skeletons) is painted at its still frame instead of wherever the clock left it.
+    // After the setup, which may apply preferences that turn it back on.
+    ui.global::<Theme>().set_motion(false);
     // Let the transitions (150–260 ms) finish before capturing.
     i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
     // Another turn: the landscapes are painted in a 0 ms Timer that is armed with the last
