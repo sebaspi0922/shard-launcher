@@ -228,6 +228,7 @@ fn ajustes_cargados() {
             "Discord Rich Presence",
             "Buscar",
             "Buscar actualizaciones automáticamente",
+            "Canal de actualizaciones",
             "Copiar",
         ],
     );

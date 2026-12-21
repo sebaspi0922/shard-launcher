@@ -476,6 +476,7 @@ pub fn sample_values(language: Option<&str>) -> Values {
         concurrency: 8,
         discord: false,
         check_updates: true,
+        update_channel: lcore::update::UpdateChannel::Stable,
         msa_set: true,
     }
 }

@@ -47,6 +47,9 @@ pub struct Settings {
     pub discord_rpc: bool,
     /// La app busca versiones nuevas al arrancar y cada pocas horas.
     pub check_updates: bool,
+    /// Estable (solo la última release) o beta (también las pre-releases).
+    #[serde(deserialize_with = "crate::update::channel_or_stable")]
+    pub update_channel: crate::update::UpdateChannel,
     /// Lista de releases de Horizon (API de GitHub); `None` = la oficial.
     pub horizon_releases_url: Option<String>,
 }
@@ -66,6 +69,7 @@ impl Default for Settings {
             max_concurrent_downloads: 12,
             discord_rpc: true,
             check_updates: true,
+            update_channel: crate::update::UpdateChannel::Stable,
             horizon_releases_url: None,
         }
     }

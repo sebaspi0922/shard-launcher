@@ -19,11 +19,88 @@ use crate::launcher::Core;
 use crate::{Error, Result};
 
 /// `/releases/latest` es la última release que no es prerelease; GitHub
-/// redirige el asset a su CDN.
+/// redirige el asset a su CDN. Es la que lee el canal estable.
 pub const MANIFEST_URL: &str =
     "https://github.com/sebaspi0922/shard-launcher/releases/latest/download/latest.json";
-/// Sustituye `MANIFEST_URL` (pruebas con un servidor local).
+/// Sustituye `MANIFEST_URL` en los dos canales (pruebas con un servidor local).
 pub const MANIFEST_URL_ENV: &str = "SHARD_UPDATE_URL";
+/// Las releases, pre-releases incluidas (las más nuevas primero; los borradores solo
+/// salen con un token). El canal beta toma la versión más alta entre ellas.
+pub const RELEASES_URL: &str =
+    "https://api.github.com/repos/sebaspi0922/shard-launcher/releases?per_page=20";
+/// Sustituye `RELEASES_URL` (pruebas con un servidor local).
+pub const RELEASES_URL_ENV: &str = "SHARD_UPDATE_RELEASES_URL";
+
+/// Qué releases ofrece la app.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateChannel {
+    /// Solo la release que GitHub marca como la última (nunca una pre-release).
+    #[default]
+    Stable,
+    /// La release más nueva, pre-releases incluidas (`0.2.0-beta.2`, `0.2.0-rc.1`).
+    Beta,
+}
+
+impl UpdateChannel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Beta => "beta",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "stable" => Some(Self::Stable),
+            "beta" => Some(Self::Beta),
+            _ => None,
+        }
+    }
+}
+
+/// `update_channel` de `settings.json`: uno que esta versión no conoce es el estable, en
+/// vez de dejar ilegible todo el archivo.
+pub(crate) fn channel_or_stable<'de, D>(d: D) -> std::result::Result<UpdateChannel, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_str()
+        .and_then(UpdateChannel::parse)
+        .unwrap_or_default())
+}
+
+/// Una release de la lista de GitHub: solo lo que usa el canal beta.
+#[derive(Debug, Deserialize)]
+struct Release {
+    tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    assets: Vec<ReleaseAsset>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReleaseAsset {
+    name: String,
+    browser_download_url: String,
+}
+
+/// El `latest.json` de la versión más alta entre las releases que traen uno. No cuentan
+/// los borradores ni un tag que no es una versión.
+fn newest_manifest(releases: &[Release]) -> Option<&str> {
+    releases
+        .iter()
+        .filter(|r| !r.draft)
+        .filter_map(|r| {
+            let version = Version::parse(&r.tag_name)?;
+            let asset = r.assets.iter().find(|a| a.name == "latest.json")?;
+            Some((version, asset.browser_download_url.as_str()))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, url)| url)
+}
 /// Página de descargas, para paquetes sin archivo propio en el manifiesto.
 pub const DOWNLOAD_PAGE: &str = "https://shardlauncher.com/#descargas";
 pub const MANIFEST_SCHEMA: u32 = 1;
@@ -142,27 +219,91 @@ impl Package {
     }
 }
 
-/// Versión del paquete: `0.1.0` o `0.1.0.r23` (la revisión es el número de
-/// commits). Se ignora un sufijo `+…` y una `v` inicial.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Version([u64; 4]);
+/// Versión del paquete: `0.1.0`, `0.1.0.r23` (la revisión es el número de
+/// commits) o `0.2.0-beta.1` (pre-release de semver). Se ignora un sufijo
+/// `+…` y una `v` inicial. Se ordena como semver: `0.2.0-beta.1 <
+/// 0.2.0-beta.2 < 0.2.0-rc.1 < 0.2.0 < 0.2.0.r1`. Una pre-release no lleva
+/// revisión, así que comparar los cuatro números antes que la pre-release
+/// da ese orden.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Version([u64; 4], Pre);
+
+/// Identificadores de la pre-release (`beta.1` → `[beta, 1]`). Vacía en una
+/// versión estable, que va después de todas sus pre-releases.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Pre(Vec<Ident>);
+
+/// Los numéricos se comparan como números y van antes que los de texto
+/// (el orden de las variantes), como en semver.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Ident {
+    Num(u64),
+    Texto(String),
+}
+
+impl Ord for Pre {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        match (self.0.is_empty(), other.0.is_empty()) {
+            (true, true) => Ordering::Equal,
+            (true, false) => Ordering::Greater,
+            (false, true) => Ordering::Less,
+            (false, false) => self.0.cmp(&other.0),
+        }
+    }
+}
+
+impl PartialOrd for Pre {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Pre {
+    /// `beta.1`: identificadores no vacíos de `[0-9A-Za-z-]`; los numéricos
+    /// sin ceros a la izquierda (semver).
+    fn parse(s: &str) -> Option<Self> {
+        s.split('.')
+            .map(|id| {
+                if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+                    None
+                } else if !id.bytes().all(|b| b.is_ascii_digit()) {
+                    Some(Ident::Texto(id.to_owned()))
+                } else if id.len() > 1 && id.starts_with('0') {
+                    None
+                } else {
+                    id.parse().ok().map(Ident::Num)
+                }
+            })
+            .collect::<Option<_>>()
+            .map(Pre)
+    }
+}
 
 impl Version {
     pub fn parse(s: &str) -> Option<Self> {
         let s = s.trim().trim_start_matches('v');
         let s = s.split('+').next().unwrap_or_default();
+        let (s, pre) = match s.split_once('-') {
+            Some((s, pre)) => (s, Pre::parse(pre)?),
+            None => (s, Pre::default()),
+        };
         let mut parts = s.split('.');
         let mut out = [0u64; 4];
         for slot in out.iter_mut().take(3) {
             *slot = parts.next()?.parse().ok()?;
         }
         if let Some(rev) = parts.next() {
+            // `0.2.0.r3-beta` no existe: la revisión es de las estables.
+            if !pre.0.is_empty() {
+                return None;
+            }
             out[3] = rev.strip_prefix('r')?.parse().ok()?;
         }
         if parts.next().is_some() {
             return None;
         }
-        Some(Version(out))
+        Some(Version(out, pre))
     }
 }
 
@@ -201,22 +342,95 @@ fn https_only(url: Option<String>) -> Option<String> {
 }
 
 pub fn manifest_url() -> String {
-    std::env::var(MANIFEST_URL_ENV)
-        .ok()
-        .filter(|u| !u.trim().is_empty())
-        .unwrap_or_else(|| MANIFEST_URL.to_owned())
+    env_url(MANIFEST_URL_ENV).unwrap_or_else(|| MANIFEST_URL.to_owned())
+}
+
+/// Dónde está el `latest.json` de un canal.
+#[derive(Debug, PartialEq, Eq)]
+enum ManifestAt {
+    Url(String),
+    /// En la release más nueva de esta lista.
+    NewestIn(String),
+}
+
+/// El estable lee `/releases/latest` y el beta la lista de releases; `SHARD_UPDATE_URL`
+/// sustituye a los dos.
+fn manifest_at(
+    channel: UpdateChannel,
+    manifest_env: Option<String>,
+    releases_env: Option<String>,
+) -> ManifestAt {
+    match (channel, manifest_env) {
+        (_, Some(url)) => ManifestAt::Url(url),
+        (UpdateChannel::Stable, None) => ManifestAt::Url(MANIFEST_URL.to_owned()),
+        (UpdateChannel::Beta, None) => {
+            ManifestAt::NewestIn(releases_env.unwrap_or_else(|| RELEASES_URL.to_owned()))
+        }
+    }
+}
+
+fn env_url(var: &str) -> Option<String> {
+    std::env::var(var).ok().filter(|u| !u.trim().is_empty())
 }
 
 impl Core {
-    /// Consulta el manifiesto. `None` si `current` ya es la última versión.
+    /// Consulta el manifiesto del canal de los ajustes. `None` si `current` ya es la
+    /// última versión.
     pub async fn check_update(
         &self,
         current: &str,
         package: &Package,
     ) -> Result<Option<UpdateInfo>> {
+        let channel = self.settings().await.update_channel;
+        self.check_update_on(channel, current, package).await
+    }
+
+    /// Como [`Core::check_update`], en `channel`. Pasar de beta a estable nunca baja: se
+    /// queda la versión que hay hasta que una estable la supere.
+    pub async fn check_update_on(
+        &self,
+        channel: UpdateChannel,
+        current: &str,
+        package: &Package,
+    ) -> Result<Option<UpdateInfo>> {
+        let at = manifest_at(
+            channel,
+            env_url(MANIFEST_URL_ENV),
+            env_url(RELEASES_URL_ENV),
+        );
+        self.check_update_at(at, current, package).await
+    }
+
+    async fn check_update_at(
+        &self,
+        at: ManifestAt,
+        current: &str,
+        package: &Package,
+    ) -> Result<Option<UpdateInfo>> {
+        let url = match at {
+            ManifestAt::Url(url) => url,
+            ManifestAt::NewestIn(releases) => self.beta_manifest_url(&releases).await?,
+        };
+        self.check_update_from(&url, current, package).await
+    }
+
+    /// El `latest.json` de la release más nueva de la lista en `releases`.
+    async fn beta_manifest_url(&self, releases: &str) -> Result<String> {
+        let list: Vec<Release> = self.http().get_json(releases).await?;
+        newest_manifest(&list)
+            .map(str::to_owned)
+            .ok_or_else(|| Error::UpdateRejected("ninguna release trae latest.json".into()))
+    }
+
+    async fn check_update_from(
+        &self,
+        url: &str,
+        current: &str,
+        package: &Package,
+    ) -> Result<Option<UpdateInfo>> {
         let current_v = Version::parse(current)
             .ok_or_else(|| Error::InvalidInput(format!("versión actual no válida: {current}")))?;
-        let manifest: Manifest = self.http().get_json(&manifest_url()).await?;
+        let manifest: Manifest = self.http().get_json(url).await?;
         if manifest.schema != MANIFEST_SCHEMA {
             return Err(Error::UpdateRejected(format!(
                 "formato de manifiesto desconocido ({})",
@@ -468,6 +682,248 @@ mod tests {
         for bad in ["", "0.1", "0.1.0.23", "0.1.0.r", "0.1.0.r1.x", "a.b.c"] {
             assert!(Version::parse(bad).is_none(), "{bad}");
         }
+    }
+
+    // Pre-releases con el orden de semver: los identificadores numéricos
+    // como números, antes que los de texto, y la estable después de todas.
+    #[test]
+    fn versiones_con_prerelease() {
+        let v = |s| Version::parse(s).unwrap();
+        let orden = [
+            "0.1.4",
+            "0.1.4.r23",
+            "0.1.5",
+            "0.2.0-alpha",
+            "0.2.0-alpha.1",
+            "0.2.0-beta",
+            "0.2.0-beta.1",
+            "0.2.0-beta.2",
+            "0.2.0-beta.10",
+            "0.2.0-beta.x",
+            "0.2.0-rc.1",
+            "0.2.0",
+            "0.2.0.r1",
+            "0.2.1-beta.1",
+        ];
+        for par in orden.windows(2) {
+            assert!(v(par[0]) < v(par[1]), "{} < {}", par[0], par[1]);
+        }
+        assert_eq!(v("v0.2.0-beta.1+abc"), v("0.2.0-beta.1"));
+        for bad in [
+            "dev",
+            "0.1.4-",
+            "0.1.4-beta..1",
+            "0.1.4-beta.",
+            "0.1.4-.beta",
+            "0.1.4-beta.01",
+            "0.1.4-beta_1",
+            "0.1.4-beta.99999999999999999999",
+            "0.1.4.r3-beta",
+            "0.1.4-beta.r3.x y",
+            "-beta",
+        ] {
+            assert!(Version::parse(bad).is_none(), "{bad}");
+        }
+    }
+
+    // El aviso con pre-releases instaladas o en el manifiesto: nunca baja.
+    #[tokio::test]
+    async fn el_aviso_con_prereleases_no_baja() {
+        let server = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let url = format!("{}/latest.json", server.uri());
+        for (instalada, manifiesto, avisa) in [
+            ("0.2.0-beta.1", "0.1.5", false),
+            ("0.2.0-beta.1", "0.2.0-beta.1", false),
+            ("0.2.0-beta.2", "0.2.0-beta.1", false),
+            ("0.2.0-beta.1", "0.2.0-beta.2", true),
+            ("0.2.0-beta.1", "0.2.0", true),
+            ("0.2.0", "0.2.0-beta.1", false),
+            ("0.2.0", "0.2.0-rc.1", false),
+            ("0.1.5", "0.2.0-beta.2", true),
+            ("0.1.5", "0.1.4", false),
+        ] {
+            server.reset().await;
+            Mock::given(method("GET"))
+                .and(url_path("/latest.json"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({"schema": 1, "version": manifiesto, "files": {}}),
+                ))
+                .mount(&server)
+                .await;
+            let r = core
+                .check_update_from(&url, instalada, &Package::Unpackaged)
+                .await
+                .unwrap();
+            assert_eq!(
+                r.is_some(),
+                avisa,
+                "{instalada} con el manifiesto {manifiesto}"
+            );
+        }
+    }
+
+    fn release(tag: &str, draft: bool, base: &str) -> serde_json::Value {
+        serde_json::json!({
+            "tag_name": tag, "draft": draft, "prerelease": tag.contains('-'),
+            "assets": [
+                {"name": "SHA256SUMS.txt", "browser_download_url": format!("{base}/download/{tag}/SHA256SUMS.txt")},
+                {"name": "latest.json", "browser_download_url": format!("{base}/download/{tag}/latest.json")}
+            ]
+        })
+    }
+
+    #[test]
+    fn cada_canal_lee_su_manifiesto() {
+        assert_eq!(
+            manifest_at(UpdateChannel::Stable, None, None),
+            ManifestAt::Url(MANIFEST_URL.into())
+        );
+        assert_eq!(
+            manifest_at(UpdateChannel::Beta, None, None),
+            ManifestAt::NewestIn(RELEASES_URL.into())
+        );
+        assert_eq!(
+            manifest_at(UpdateChannel::Beta, None, Some("http://x/r".into())),
+            ManifestAt::NewestIn("http://x/r".into())
+        );
+        assert_eq!(
+            manifest_at(UpdateChannel::Beta, Some("http://x/l".into()), None),
+            ManifestAt::Url("http://x/l".into())
+        );
+    }
+
+    /// El beta toma la versión más alta, no la release más nueva: GitHub las lista por
+    /// fecha. No cuentan los borradores, los tags que no son versiones ni las releases sin
+    /// `latest.json`.
+    #[test]
+    fn beta_toma_la_version_mas_alta_con_manifiesto() {
+        let b = "https://h";
+        let mut sin_manifiesto = release("v0.4.0", false, b);
+        sin_manifiesto["assets"].as_array_mut().unwrap().pop();
+        let list: Vec<Release> = serde_json::from_value(serde_json::json!([
+            release("v0.3.0", true, b),
+            sin_manifiesto,
+            release("nightly", false, b),
+            release("v0.1.5", false, b),
+            release("v0.2.0-rc.1", false, b),
+            release("v0.2.0-beta.2", false, b),
+            release("v0.1.4", false, b),
+        ]))
+        .unwrap();
+        assert_eq!(
+            newest_manifest(&list),
+            Some("https://h/download/v0.2.0-rc.1/latest.json")
+        );
+        let list: Vec<Release> = serde_json::from_value(serde_json::json!([
+            release("v0.2.0-beta.2", false, b),
+            release("v0.2.0", false, b),
+            release("v0.2.0-rc.1", false, b),
+        ]))
+        .unwrap();
+        assert_eq!(
+            newest_manifest(&list),
+            Some("https://h/download/v0.2.0/latest.json")
+        );
+        assert_eq!(newest_manifest(&[]), None);
+    }
+
+    /// El estable solo ve `latest` (nunca una pre-release); el beta ve también las
+    /// pre-releases; volver de beta a estable se queda en la versión que hay hasta que una
+    /// estable la supere.
+    #[tokio::test]
+    async fn canales_estable_y_beta_sin_bajar() {
+        let server = MockServer::start().await;
+        let base = server.uri();
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let manifest = |version: &str| {
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"schema": 1, "version": version, "files": {}}))
+        };
+        let releases = format!("{base}/releases");
+        let estable = format!("{base}/latest/latest.json");
+        let mount = |path: String, r: ResponseTemplate| {
+            Mock::given(method("GET"))
+                .and(url_path(path))
+                .respond_with(r)
+        };
+        let montar = |latest: &'static str, tags: Vec<&'static str>| {
+            let (server, base) = (&server, base.clone());
+            async move {
+                server.reset().await;
+                mount("/latest/latest.json".into(), manifest(latest))
+                    .mount(server)
+                    .await;
+                let list: Vec<_> = tags.iter().map(|t| release(t, false, &base)).collect();
+                mount(
+                    "/releases".into(),
+                    ResponseTemplate::new(200).set_body_json(list),
+                )
+                .mount(server)
+                .await;
+                for t in tags {
+                    mount(format!("/download/{t}/latest.json"), manifest(&t[1..]))
+                        .mount(server)
+                        .await;
+                }
+            }
+        };
+        let check = |at: ManifestAt, current: &'static str| {
+            let core = &core;
+            async move {
+                core.check_update_at(at, current, &Package::Unpackaged)
+                    .await
+                    .unwrap()
+                    .map(|i| i.version)
+            }
+        };
+        let estable = || ManifestAt::Url(estable.clone());
+        let beta = || ManifestAt::NewestIn(releases.clone());
+
+        // 0.1.5 publicada como la última y la 0.2.0-beta.2 como pre-release.
+        montar("0.1.5", vec!["v0.2.0-beta.2", "v0.1.5", "v0.1.4"]).await;
+        assert_eq!(check(estable(), "0.1.4").await.as_deref(), Some("0.1.5"));
+        assert_eq!(
+            check(estable(), "0.1.5").await,
+            None,
+            "estable: sin pre-releases"
+        );
+        assert_eq!(
+            check(beta(), "0.1.5").await.as_deref(),
+            Some("0.2.0-beta.2")
+        );
+        // Con la beta instalada, de vuelta al estable: se queda, no se ofrece nada más bajo.
+        assert_eq!(check(estable(), "0.2.0-beta.2").await, None);
+        assert_eq!(check(beta(), "0.2.0-beta.2").await, None);
+
+        // La estable la supera: los dos canales la ofrecen.
+        montar("0.2.0", vec!["v0.2.0", "v0.2.0-rc.1", "v0.2.0-beta.2"]).await;
+        assert_eq!(
+            check(estable(), "0.2.0-beta.2").await.as_deref(),
+            Some("0.2.0")
+        );
+        assert_eq!(
+            check(beta(), "0.2.0-beta.2").await.as_deref(),
+            Some("0.2.0")
+        );
+    }
+
+    #[test]
+    fn canal_desconocido_en_settings_es_estable() {
+        let leer = |json: &str| {
+            serde_json::from_str::<crate::settings::Settings>(json)
+                .unwrap()
+                .update_channel
+        };
+        assert_eq!(leer("{}"), UpdateChannel::Stable);
+        assert_eq!(leer(r#"{"update_channel": "beta"}"#), UpdateChannel::Beta);
+        assert_eq!(
+            leer(r#"{"update_channel": "nightly"}"#),
+            UpdateChannel::Stable
+        );
+        assert_eq!(leer(r#"{"update_channel": 3}"#), UpdateChannel::Stable);
     }
 
     #[test]

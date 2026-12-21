@@ -126,11 +126,26 @@ impl SettingsActions for CoreSettings {
     fn save(&self, values: &Values, seq: u64) {
         *self.pending.lock().expect("ajustes pendientes") = Some((seq, values.clone()));
         let (core, lang, writer, pending) = (self.backend.core.clone(), self.lang.clone(), self.writer.clone(), self.pending.clone());
+        let backend = self.backend.clone();
         self.backend.rt.spawn(async move {
             let _turn = writer.lock().await;
             let Some((seq, v)) = pending.lock().expect("ajustes pendientes").take() else { return };
-            let r = core.update_settings(|s| v.apply(s)).await.map(|s| Values::from_core(&s)).map_err(|e| Failure::new(&lang, &e));
+            let mut channel_changed = false;
+            let r = core
+                .update_settings(|s| {
+                    channel_changed = s.update_channel != v.update_channel;
+                    v.apply(s)
+                })
+                .await
+                .map(|s| Values::from_core(&s))
+                .map_err(|e| Failure::new(&lang, &e));
+            let recheck = channel_changed && r.is_ok();
             settings::post(move |s| s.saved(seq, r));
+            // Otro canal: la versión ofrecida puede ser otra (o ninguna). Como una consulta
+            // automática, no pisa una instalación en curso.
+            if recheck {
+                backend.check_update(false).await;
+            }
         });
     }
 

@@ -24,6 +24,7 @@ use lcore::launch::LaunchOptions;
 use lcore::logs::LogSource;
 use lcore::servers::{NewServer, Server, ServerStatus};
 use lcore::settings::{CloseBehavior, Settings};
+use lcore::update::UpdateChannel;
 use lcore::world::{Difficulty, GameMode, WorldInfo, WorldPatch};
 use lcore::{Core, Error, Options, Result};
 use serde::Serialize;
@@ -158,6 +159,9 @@ enum Command {
         /// Versión con la que comparar (por defecto, la del núcleo).
         #[arg(long)]
         current: Option<String>,
+        /// Canal en el que buscar esta vez (por defecto, el de los ajustes: `update-channel`).
+        #[arg(long, value_parser = ["stable", "beta"])]
+        channel: Option<String>,
         /// Con un AppImage (variable `APPIMAGE`), la descarga, verifica e instala.
         #[arg(long)]
         install: bool,
@@ -719,6 +723,8 @@ enum SettingKey {
     MaxConcurrentDownloads,
     DiscordRpc,
     CheckUpdates,
+    /// `stable` o `beta`.
+    UpdateChannel,
 }
 
 #[derive(Subcommand)]
@@ -994,10 +1000,19 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
         Command::Instance(cmd) => instance(&core, out, cmd).await?,
         Command::Launch(args) => launch(&core, out, args).await?,
         Command::Horizon(cmd) => horizon(&core, out, cmd).await?,
-        Command::Update { current, install } => {
+        Command::Update {
+            current,
+            channel,
+            install,
+        } => {
             let current = current.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
             let package = lcore::update::Package::detect();
-            let info = core.check_update(&current, &package).await?;
+            let channel = match channel {
+                Some(c) => UpdateChannel::parse(&c)
+                    .ok_or_else(|| Error::InvalidInput(format!("canal no válido: {c}")))?,
+                None => core.settings().await.update_channel,
+            };
+            let info = core.check_update_on(channel, &current, &package).await?;
             if install && let Some(i) = &info {
                 let progress = spawn_progress(&core, out.json);
                 let result = core.install_update(i).await;
@@ -2914,6 +2929,7 @@ fn print_settings(s: &Settings) {
     println!("max-concurrent-downloads: {}", s.max_concurrent_downloads);
     println!("discord-rpc:              {}", s.discord_rpc);
     println!("check-updates:            {}", s.check_updates);
+    println!("update-channel:           {}", s.update_channel.as_str());
 }
 
 type Apply = Box<dyn FnOnce(&mut Settings) + Send>;
@@ -2971,6 +2987,10 @@ fn parse_setting(key: SettingKey, value: &str) -> Result<Apply> {
         SettingKey::CheckUpdates => {
             let b = parse_bool(&v).ok_or_else(|| bad("check-updates"))?;
             Box::new(move |s| s.check_updates = b)
+        }
+        SettingKey::UpdateChannel => {
+            let c = UpdateChannel::parse(&v).ok_or_else(|| bad("update-channel"))?;
+            Box::new(move |s| s.update_channel = c)
         }
     })
 }

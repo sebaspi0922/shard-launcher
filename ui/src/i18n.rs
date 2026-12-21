@@ -189,6 +189,7 @@ mod tests {
         "appearanceAccentAuto",
         // Palabras iguales en los dos idiomas.
         "isGeneral", "settingsGeneral", "isMemoryGlobal", "diffNormal", "modpackFromUrl", "skinsFromUrl",
+        "updateChannelBeta",
         // Solo números y unidades.
         "playtimeHours", "playtimeMinutes", "playtimeHoursMinutes", "playtimeNone", "memoryGb", "backupKeepCount",
         "serverPing", "serverPlayersText",
