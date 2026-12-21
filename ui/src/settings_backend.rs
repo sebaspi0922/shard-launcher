@@ -141,10 +141,10 @@ impl SettingsActions for CoreSettings {
                 .map_err(|e| Failure::new(&lang, &e));
             let recheck = channel_changed && r.is_ok();
             settings::post(move |s| s.saved(seq, r));
-            // Otro canal: la versión ofrecida puede ser otra (o ninguna). Como una consulta
-            // automática, no pisa una instalación en curso.
+            // La consulta va por la red: los guardados siguientes no la esperan.
+            drop(_turn);
             if recheck {
-                backend.check_update(false).await;
+                backend.channel_changed().await;
             }
         });
     }

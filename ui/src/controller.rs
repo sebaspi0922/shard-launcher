@@ -607,6 +607,12 @@ impl Controller {
         accepted
     }
 
+    /// Otro canal de actualizaciones: la versión ofrecida era del anterior.
+    pub fn update_forget(&self) {
+        self.update.borrow_mut().forget();
+        self.refresh_notices();
+    }
+
     /// Consulta manual en marcha («Buscando…»).
     pub fn update_checking(&self) {
         self.update.borrow_mut().status = UpdateStatus::Checking;
