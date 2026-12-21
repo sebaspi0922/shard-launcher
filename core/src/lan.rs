@@ -73,7 +73,8 @@ pub struct LanSetup {
     /// e4mc was disabled and was enabled again.
     pub reenabled: bool,
     /// e4mc files removed (or that would be removed) because their build is not for the
-    /// instance's loader or Minecraft version.
+    /// instance's loader or Minecraft version, and then the files of its required dependencies
+    /// (Fabric API) that are not for it either.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
     /// What the content installer did: e4mc and its dependencies. There is none if no install
@@ -191,6 +192,9 @@ impl Content {
     /// - Installed and disabled: enables it again.
     /// - An e4mc that is not one of those builds (the instance changed version or loader):
     ///   removes it (`removed`) and installs the right one.
+    /// - A required dependency of the build that stays or is installed (Fabric API) whose
+    ///   installed version is not for this loader and Minecraft: removes it too and installs
+    ///   the right one. The installer alone would skip it as already installed.
     /// - If there is none, it installs it with [`Content::install_many`], which picks the build
     ///   for the instance's loader and Minecraft version (for 26.x Modrinth only gives the
     ///   `-modern`), verifies it with the API hash and installs Fabric API when the build asks
@@ -233,15 +237,32 @@ impl Content {
             .into_iter()
             .partition(|c| fits(c));
         let good = good.iter().find(|c| c.enabled).or(good.first()).cloned();
+        let build = good
+            .as_ref()
+            .and_then(|c| c.version_id.as_deref())
+            .and_then(|v| builds.iter().find(|b| b.id == v))
+            .cloned()
+            .or_else(|| pick_best(builds.clone()));
+        let stale_deps = self
+            .stale_dependencies(&inst.id, build.as_ref(), loader, mc)
+            .await?;
         let switch = loader != inst.game.loader;
-        if !switch && stale.is_empty() && good.as_ref().is_some_and(|c| c.enabled) {
+        if !switch
+            && stale.is_empty()
+            && stale_deps.is_empty()
+            && good.as_ref().is_some_and(|c| c.enabled)
+        {
             return Ok(out);
         }
         if good.is_none() {
             self.check_dependencies(&builds, loader, mc).await?;
         }
         out.changed = true;
-        out.removed = stale.iter().map(|c| c.file.clone()).collect();
+        out.removed = stale
+            .iter()
+            .chain(&stale_deps)
+            .map(|c| c.file.clone())
+            .collect();
         out.reenabled = good.as_ref().is_some_and(|c| !c.enabled);
         if switch && !opts.switch_to_fabric {
             return Err(Error::InvalidInput(format!(
@@ -254,7 +275,7 @@ impl Content {
         if opts.dry_run {
             // The installer's plan depends on the switch to Fabric and on removing the old one: it
             // is only given when there is neither.
-            if good.is_none() && !switch && stale.is_empty() {
+            if good.is_none() && !switch && stale.is_empty() && stale_deps.is_empty() {
                 out.install = Some(self.install_e4mc(&inst.id, true).await?);
             }
             return Ok(out);
@@ -273,7 +294,9 @@ impl Content {
                 .await?;
             out.backup = backup;
         }
-        let done = self.lan_finish(&inst.id, &stale, good.as_ref()).await;
+        let done = self
+            .lan_finish(&inst.id, &stale, &stale_deps, good.as_ref())
+            .await;
         let install = match done {
             Ok(install) => install,
             Err(e) => {
@@ -296,26 +319,88 @@ impl Content {
         Ok(out)
     }
 
-    /// Removes the e4mc that do not work and leaves the right one active, or installs it.
+    /// Removes the e4mc and the dependencies that do not work and leaves the right e4mc
+    /// active, or installs it. The installer brings back the removed dependencies: with e4mc,
+    /// as its dependencies; without, by themselves.
     async fn lan_finish(
         &self,
         instance_id: &str,
         stale: &[InstalledContent],
+        stale_deps: &[InstalledContent],
         good: Option<&InstalledContent>,
     ) -> Result<Option<InstallOutcome>> {
-        for c in stale {
+        for c in stale.iter().chain(stale_deps) {
             self.remove(instance_id, &format!("mod/{}", c.file)).await?;
         }
-        match good {
-            Some(c) => {
-                if !c.enabled {
-                    self.set_enabled(instance_id, &format!("mod/{}", c.file), true)
-                        .await?;
-                }
-                Ok(None)
-            }
-            None => self.install_e4mc(instance_id, false).await.map(Some),
+        let Some(c) = good else {
+            return self.install_e4mc(instance_id, false).await.map(Some);
+        };
+        if !c.enabled {
+            self.set_enabled(instance_id, &format!("mod/{}", c.file), true)
+                .await?;
         }
+        let mut projects: Vec<&str> = stale_deps
+            .iter()
+            .filter_map(|d| d.project_id.as_deref())
+            .collect();
+        projects.dedup();
+        if projects.is_empty() {
+            return Ok(None);
+        }
+        self.install_many(instance_id, Source::Modrinth, &projects, None, None, false)
+            .await
+            .map(Some)
+    }
+
+    /// The installed files of `build`'s required dependencies whose version is not for this
+    /// loader and Minecraft (the instance changed version). Only files with a known Modrinth
+    /// version count: one added by hand is left alone. Without a version for them,
+    /// `lan_unsupported`.
+    async fn stale_dependencies(
+        &self,
+        instance_id: &str,
+        build: Option<&ContentVersion>,
+        loader: LoaderKind,
+        mc: &str,
+    ) -> Result<Vec<InstalledContent>> {
+        let Some(build) = build else {
+            return Ok(Vec::new());
+        };
+        let installed = self.list_disk(instance_id).await?;
+        let mut out = Vec::new();
+        for dep in &build.dependencies {
+            let (DependencyKind::Required, Some(project)) = (dep.kind, &dep.project_id) else {
+                continue;
+            };
+            let files: Vec<&InstalledContent> = installed
+                .iter()
+                .filter(|c| {
+                    c.kind == ContentKind::Mod
+                        && c.source == Source::Modrinth.as_str()
+                        && c.project_id.as_deref() == Some(project.as_str())
+                        && c.version_id.is_some()
+                })
+                .collect();
+            if files.is_empty() {
+                continue;
+            }
+            let fit = self
+                .versions(Source::Modrinth, project, Some(mc), Some(loader))
+                .await?;
+            if fit.is_empty() {
+                return Err(unsupported(loader, mc, Some(project)));
+            }
+            out.extend(
+                files
+                    .into_iter()
+                    .filter(|c| {
+                        !fit.iter()
+                            .any(|v| Some(v.id.as_str()) == c.version_id.as_deref())
+                    })
+                    .cloned(),
+            );
+        }
+        Ok(out)
     }
 
     async fn install_e4mc(&self, instance_id: &str, dry_run: bool) -> Result<InstallOutcome> {
