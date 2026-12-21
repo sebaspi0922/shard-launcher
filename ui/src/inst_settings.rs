@@ -224,6 +224,9 @@ pub struct InstSettings {
     base: RefCell<Option<Instance>>,
     form: RefCell<Option<Form>>,
     saving: Cell<bool>,
+    /// The form as it was sent with the save in progress: if it changed before the answer,
+    /// what was typed meanwhile is kept.
+    sent: RefCell<Option<Form>>,
 }
 
 impl InstSettings {
@@ -240,6 +243,7 @@ impl InstSettings {
             base: RefCell::default(),
             form: RefCell::default(),
             saving: Cell::new(false),
+            sent: RefCell::default(),
         });
         SETTINGS.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<InstSettingsState>();
@@ -410,12 +414,14 @@ impl InstSettings {
         }
         self.refresh();
         self.actions.save(&id, &form.values(), form.edited(&base));
+        *self.sent.borrow_mut() = Some(form);
     }
 
     /// Result of [`InstSettingsActions::save`]: the form becomes what was saved, a «Cambios
     /// guardados» ("Changes saved") notice and the detail is read again.
     pub fn saved(&self, id: &str, result: Result<Instance, Failure>) {
         self.saving.set(false);
+        let sent = self.sent.borrow_mut().take();
         let current = self.base.borrow().as_ref().map(|i| i.id.clone());
         if current.as_deref() != Some(id) {
             self.refresh();
@@ -423,7 +429,14 @@ impl InstSettings {
         }
         match result {
             Ok(i) => {
-                self.load(&i);
+                // Edited while it was being saved: only the base becomes what was saved, and
+                // the form keeps what was typed (with the bar, if it differs).
+                if sent.is_some_and(|s| self.form.borrow().as_ref() != Some(&s)) {
+                    *self.base.borrow_mut() = Some(i);
+                    self.refresh();
+                } else {
+                    self.load(&i);
+                }
                 self.ctl
                     .toast(&i18n::text(&self.ctl.lang(), "saved"), false);
                 crate::instance::with(|d| d.reload());

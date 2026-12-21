@@ -224,6 +224,31 @@ fn con_acciones_apuntadas() -> MainWindow {
     assert!(!st.get_dirty());
     assert_eq!(st.get_error(), "");
 
+    // What is typed while the save is on its way stays: the form becomes the base only for
+    // what was sent, and the new edit keeps the bar.
+    edit(&ui, "name-field", 0, " III");
+    let nombre = st.get_name();
+    click(&one(&ui, "save"));
+    rec.take();
+    let mut saved = fixtures::detail::sample_detail("survival-amigos")
+        .unwrap()
+        .instance;
+    settings
+        .form()
+        .unwrap()
+        .values()
+        .apply(&mut saved, Fields::ALL);
+    edit(&ui, "width-field", 4, "1920");
+    settings.saved("survival-amigos", Ok(saved));
+    assert_eq!(
+        st.get_width(),
+        "1920",
+        "lo tecleado mientras se guardaba se queda"
+    );
+    assert_eq!(st.get_name(), nombre);
+    assert!(st.get_dirty(), "el ancho nuevo no está guardado");
+    assert_eq!(rec.take(), ["load-instance survival-amigos"]);
+
     // Empty name: it is not saved.
     edit(&ui, "name-field", 40, "   ");
     assert!(st.get_dirty());
