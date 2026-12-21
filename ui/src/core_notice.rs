@@ -21,6 +21,7 @@ pub fn key(kind: &str) -> Option<&'static str> {
         "profile_game_dir_missing" => "noticeProfileGameDirMissing",
         "prism_no_instance_cfg" => "noticePrismNoInstanceCfg",
         "prism_no_game_dir" => "noticePrismNoGameDir",
+        "atlauncher_no_instance_json" => "noticeAtlauncherNoInstanceJson",
         "roxy_no_instance_json" => "noticeRoxyNoInstanceJson",
         "modrinth_sources_invalid" => "noticeModrinthSourcesInvalid",
         "backups_index_invalid" => "noticeBackupsIndexInvalid",

@@ -1,6 +1,7 @@
 //! Importers from other launchers: Roxy Launcher 0.6.0 (design in `docs/migracion.md`), the
-//! official launcher's `.minecraft` and Prism/MultiMC.
+//! official launcher's `.minecraft`, Prism/PolyMC/MultiMC and ATLauncher.
 
+pub mod atlauncher;
 pub(crate) mod common;
 pub mod minecraft;
 pub mod prism;

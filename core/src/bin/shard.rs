@@ -515,6 +515,21 @@ enum ImportCmd {
         #[arg(long)]
         force: bool,
     },
+    /// Import instances from ATLauncher (an instance folder or its data folder).
+    Atlauncher {
+        /// ATLauncher data folder, or one instance folder inside it (defaults to the Flatpak
+        /// one if it is there; the native launcher keeps its data next to its jar).
+        path: Option<PathBuf>,
+        /// Only this instance (name or folder); can be repeated.
+        #[arg(long, value_name = "NAME")]
+        instance: Vec<String>,
+        /// Show what would be imported without writing anything.
+        #[arg(long)]
+        dry_run: bool,
+        /// Re-import instances that were already imported (with a new id).
+        #[arg(long)]
+        force: bool,
+    },
     /// Import instances and content from Roxy Launcher (read-only on the source).
     Roxy {
         /// Roxy data root (defaults to ~/.local/share/.roxy).
@@ -1573,7 +1588,10 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
         }) => {
             let source = match path {
                 Some(path) => path,
-                None => only_prism_root(lcore::import::prism::detect_roots())?,
+                None => only_root(
+                    lcore::import::prism::detect_roots(),
+                    "Prism Launcher, PolyMC or MultiMC",
+                )?,
             };
             let opts = PrismImport {
                 source,
@@ -1583,6 +1601,31 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
             };
             let progress = (!out.json && !dry_run).then(|| spawn_progress(core, false));
             let report = core.import_prism(&opts).await;
+            if let Some(task) = progress {
+                task.abort();
+                eprintln!();
+            }
+            let report = report?;
+            out.value(&report, || print_prism(&report, dry_run));
+        }
+        Command::Import(ImportCmd::Atlauncher {
+            path,
+            instance,
+            dry_run,
+            force,
+        }) => {
+            let source = match path {
+                Some(path) => path,
+                None => only_root(lcore::import::atlauncher::detect_roots(), "ATLauncher")?,
+            };
+            let opts = PrismImport {
+                source,
+                instances: instance,
+                dry_run,
+                force,
+            };
+            let progress = (!out.json && !dry_run).then(|| spawn_progress(core, false));
+            let report = core.import_atlauncher(&opts).await;
             if let Some(task) = progress {
                 task.abort();
                 eprintln!();
@@ -4047,13 +4090,13 @@ fn print_dot_minecraft(report: &DotMinecraftReport, dry_run: bool) {
     }
 }
 
-/// The Prism root to import from when no path is given: the only one found.
-fn only_prism_root(found: Vec<PathBuf>) -> Result<PathBuf> {
+/// The launcher folder to import from when no path is given: the only one found.
+fn only_root(found: Vec<PathBuf>, launcher: &str) -> Result<PathBuf> {
     match <[PathBuf; 1]>::try_from(found) {
         Ok([root]) => Ok(root),
-        Err(found) if found.is_empty() => Err(Error::InvalidInput(
-            "no Prism Launcher, PolyMC or MultiMC data folder found; give its path".into(),
-        )),
+        Err(found) if found.is_empty() => Err(Error::InvalidInput(format!(
+            "no {launcher} data folder found; give its path"
+        ))),
         Err(found) => Err(Error::InvalidInput(format!(
             "several launcher folders found, give one of them: {}",
             found

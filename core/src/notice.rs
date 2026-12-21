@@ -136,6 +136,7 @@ notices! {
     // --- Import from Prism/MultiMC ----------------------------------------
     prism_no_instance_cfg(folder) => "{folder}: no instance.cfg; skipped";
     prism_no_game_dir(folder) => "{folder}: has no .minecraft folder; created empty";
+    atlauncher_no_instance_json(folder) => "{folder}: no instance.json; skipped";
 
     // --- Import from Roxy -------------------------------------------------
     roxy_no_instance_json(folder) => "{folder}: has no instance.json; skipped";
