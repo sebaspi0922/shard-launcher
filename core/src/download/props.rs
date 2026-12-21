@@ -496,6 +496,53 @@ proptest! {
     }
 }
 
+/// Without a known size the same holds, with `MAX_SIN_TAMANO` as the size: an endless
+/// stream (announcing a length or not) fails once it passes the cap, and leaves nothing.
+#[test]
+fn flujo_infinito_sin_tamano_se_corta_al_pasar_el_tope() {
+    for anuncia in [0u64, 1 << 40] {
+        for con_sha256 in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let dest = dir.path().join("a/f.jar");
+            let (res, servidos) = rt().block_on(async {
+                let srv = servidor().await;
+                let url = srv.url(&format!("/infinito/{anuncia}"));
+                let http = http(dir.path(), false);
+                let res = tokio::time::timeout(LIMITE, async {
+                    if con_sha256 {
+                        let sha256 = "0".repeat(64);
+                        let file = Sha256File {
+                            url: &url,
+                            sha256: &sha256,
+                            size: None,
+                        };
+                        download_sha256(&http, &file, &dest, |_, _| {}).await
+                    } else {
+                        let task = DownloadTask {
+                            url,
+                            dest: dest.clone(),
+                            sha1: None,
+                            size: None,
+                        };
+                        download_one(&http, &task).await
+                    }
+                })
+                .await
+                .expect("la descarga no terminó");
+                (res, srv.max_servidos())
+            });
+            let caso = format!("anuncia {anuncia}, sha256 {con_sha256}");
+            assert!(res.is_err(), "{caso}: {res:?}");
+            assert!(
+                servidos <= MAX_SIN_TAMANO + HOLGURA_SOCKET,
+                "{caso}: el servidor mandó {servidos} bytes sin tamaño declarado"
+            );
+            assert!(!dest.exists(), "{caso}");
+            assert_eq!(partes(dir.path()), Vec::<PathBuf>::new(), "{caso}");
+        }
+    }
+}
+
 proptest! {
     // Each case is 40 batches (~0.5 s in debug).
     #![proptest_config(config(10))]

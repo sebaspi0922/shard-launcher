@@ -141,9 +141,9 @@ where
 }
 
 /// Downloads `url` to a `.part` next to `dest`, checks the hash (`expected`, in
-/// hexadecimal, if known) and then the size, and moves it to `dest`. If the size is
-/// known, it stops reading as soon as the body exceeds it (or announces a larger one): an
-/// endless stream does not fill the disk.
+/// hexadecimal, if known) and then the size, and moves it to `dest`. It stops reading as
+/// soon as the body exceeds the size (or announces a larger one), or `MAX_SIN_TAMANO` if the
+/// size is not known: an endless stream does not fill the disk.
 /// `progress(escritos, total)` is called every `PROGRESS_STEP` bytes and at the end.
 async fn stream_to_part<D: Digest>(
     http: &Http,
@@ -164,11 +164,11 @@ async fn stream_to_part<D: Digest>(
 
     let resp = http.send(|c| c.get(url)).await?;
     let mut resp = check_status(resp)?;
-    if let Some(size) = size
-        && let Some(anunciado) = resp.content_length()
-        && anunciado > size
+    let tope = size.unwrap_or(MAX_SIN_TAMANO);
+    if let Some(anunciado) = resp.content_length()
+        && anunciado > tope
     {
-        return Err(tamano_distinto(url, size, anunciado));
+        return Err(demasiado_grande(url, size, anunciado));
     }
     let total = size.or(resp.content_length()).unwrap_or(0);
 
@@ -183,10 +183,8 @@ async fn stream_to_part<D: Digest>(
     async {
         while let Some(chunk) = resp.chunk().await? {
             written += chunk.len() as u64;
-            if let Some(size) = size
-                && written > size
-            {
-                return Err(tamano_distinto(url, size, written));
+            if written > tope {
+                return Err(demasiado_grande(url, size, written));
             }
             hasher.update(&chunk);
             out.write_all(&chunk)
@@ -220,6 +218,23 @@ async fn stream_to_part<D: Digest>(
             .map_err(|e| Error::io(dest, e))
     }
     .await
+}
+
+/// The most a download without a known size may bring, so that an endless stream does not
+/// fill the disk either. Far above any real file without a size (a modpack with its files, a
+/// Horizon build); smaller in the unit tests, so that they can reach it.
+const MAX_SIN_TAMANO: u64 = if cfg!(test) { 8 << 20 } else { 4 << 30 };
+
+/// The body is larger than the size, or than `MAX_SIN_TAMANO` without one.
+fn demasiado_grande(url: &str, size: Option<u64>, recibido: u64) -> Error {
+    match size {
+        Some(size) => tamano_distinto(url, size, recibido),
+        None => Error::HashMismatch {
+            url: url.to_owned(),
+            expected: format!("at most {MAX_SIN_TAMANO} bytes"),
+            actual: format!("{recibido} bytes"),
+        },
+    }
 }
 
 fn tamano_distinto(url: &str, esperado: u64, recibido: u64) -> Error {
