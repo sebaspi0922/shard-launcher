@@ -858,7 +858,7 @@
   "errServerNotRunning": "The server isn't running.",
   "errLanUnsupported": "e4mc has no version for this instance's loader and Minecraft version.",
   "errMicrosoftRequired": "Horizon only works with a Microsoft account that owns Minecraft: Java Edition.",
-  "createHorizonInfo": "Horizon is a Minecraft client written in Rust. It brings its own game version (26.3) and is only played with a Microsoft account. Java mods don't work; resource packs and .hshader shaders do.",
+  "createHorizonInfo": "Horizon is a Minecraft client written in Rust. It brings its own game version and is only played with a Microsoft account. Java mods don't work; resource packs and .hshader shaders do.",
   "createHorizonBuild": "Build",
   "contentAddFile": "Add file",
   "contentAddFileFilter": "Packs and shaders",
@@ -879,7 +879,7 @@
   "createPickEdition": "Which Minecraft do you want to play?",
   "editionJavaLine": "Mods and any version of the game.",
   "editionBedrockLine": "Play with friends on consoles and phones.",
-  "editionHorizonLine": "Minecraft 26.3 written in Rust, with its own mods.",
+  "editionHorizonLine": "Minecraft written in Rust, with its own mods.",
   "editionBedrockReady": "Opens with {engine} {version}",
   "@editionBedrockReady": {
     "placeholders": {

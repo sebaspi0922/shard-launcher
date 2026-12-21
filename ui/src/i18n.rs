@@ -703,8 +703,9 @@ mod tests {
 
     /// Literals with letters that are left in the .slint files on purpose.
     const SLINT_EN_DURO_OK: &[&str] = &[
-        // Marcas y nombres propios.
+        // Brands and proper names.
         "Shard",
+        "Horizon",
         "Modrinth",
         "CurseForge",
         "Marketplace",
@@ -720,8 +721,6 @@ mod tests {
         "play.example.net:25565",
         "https://cdn.modrinth.com/…/pack.mrpack",
         "https://…/skin.png",
-        // Name of the Horizon build (the fixed version is a separate pending item).
-        "Horizon · Minecraft 26.3",
     ];
 
     /// Is it a property that ends up as visible text or text read by the screen reader? Those
