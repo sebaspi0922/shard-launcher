@@ -46,16 +46,31 @@ impl Servidor {
     }
 }
 
-/// A local port where nobody listens, held for as long as the returned socket lives. The
-/// socket is bound without `listen`: a connection to the port is refused, and no other
-/// server of the test process can take it. Freeing a port and reusing its number is not
-/// enough: a mock started in between took it once and answered 418.
-pub(crate) fn puerto_cerrado() -> (tokio::net::TcpSocket, u16) {
-    let socket = tokio::net::TcpSocket::new_v4().unwrap();
-    socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
-    let port = socket.local_addr().unwrap().port();
-    (socket, port)
+/// A local port where nobody listens: a connection to it is refused at once. On Linux and
+/// Windows it is held, for as long as the returned value lives, by a socket bound without
+/// `listen`, so no other server of the test process can take it (a freed port's number
+/// was once reused by a mock started in between, which answered 418). macOS drops a
+/// connection to such a socket instead of refusing it, and the request ends in a timeout;
+/// there the port is freed, and since macOS picks ephemeral ports at random another server
+/// is unlikely to take that number in the meantime.
+pub(crate) fn puerto_cerrado() -> (PuertoCerrado, u16) {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
+        let port = socket.local_addr().unwrap().port();
+        (PuertoCerrado(Some(socket)), port)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        (PuertoCerrado(None), port)
+    }
 }
+
+/// What holds the port of [`puerto_cerrado`], if anything does.
+pub(crate) struct PuertoCerrado(#[allow(dead_code)] Option<tokio::net::TcpSocket>);
 
 pub(crate) async fn servidor() -> Servidor {
     servidor_con(None).await

@@ -375,11 +375,15 @@ async fn shard_login_maps_invalid_credentials() {
 #[tokio::test]
 async fn shard_login_maps_unreachable_server_to_network() {
     let env = env().await;
-    // Bound without `listen`: nobody answers, and no other server of this process can take
-    // the port while the test runs (a freed port can be reused by another test's mock).
+    // A port where nobody listens. On Linux and Windows a socket bound without `listen` holds
+    // it, so no other server of this process can take it while the test runs (a freed port can
+    // be reused by another test's mock). macOS drops a connection to such a socket instead of
+    // refusing it, so there the port is freed: macOS picks ephemeral ports at random.
     let closed = tokio::net::TcpSocket::new_v4().unwrap();
     closed.bind(([127, 0, 0, 1], 0).into()).unwrap();
     let base = format!("http://{}", closed.local_addr().unwrap());
+    #[cfg(target_os = "macos")]
+    drop(closed);
     env.core
         .update_settings(|settings| settings.yggdrasil_base_url = Some(base))
         .await
