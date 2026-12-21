@@ -607,7 +607,7 @@ impl shard_ui::backups::BackupActions for NoCore {
 }
 
 impl shard_ui::worlds::WorldActions for NoCore {
-    fn list(&self, _: &str) {}
+    fn list(&self, _: &str, _: u64) {}
     fn rename(&self, _: &str, _: &str, _: &str) {}
     fn update(&self, _: &str, _: &str, _: lcore::world::WorldPatch) {}
     fn delete(&self, _: &str, _: &str, _: &str) {}
@@ -629,7 +629,7 @@ impl shard_ui::friends::FriendsActions for NoCore {
 }
 
 impl shard_ui::screenshots::ScreenshotActions for NoCore {
-    fn list(&self, _: &str) {}
+    fn list(&self, _: &str, _: u64) {}
     fn load_image(&self, _: &std::path::Path, _: u32) {}
     fn delete(&self, _: &str, _: &str) {}
     fn open_path(&self, _: &std::path::Path) {}

@@ -1,0 +1,108 @@
+//! Mundos and Capturas: the list shown is that of the last read requested, even if the answer
+//! of an earlier one arrives later.
+
+use std::cell::RefCell;
+use std::path::Path;
+use std::rc::Rc;
+
+use lcore::world::WorldPatch;
+use shard_ui::fixtures::{self, Recorder};
+use shard_ui::instance::InstanceDetail;
+use shard_ui::screenshots::{ScreenshotActions, Screenshots};
+use shard_ui::worlds::{WorldActions, Worlds};
+use shard_ui::{InstanceTab, ScreenshotsState, WorldsState};
+use slint::{ComponentHandle, Model};
+
+use crate::comun;
+
+const ID: &str = "survival-amigos";
+
+/// The `seq` of each list read requested.
+#[derive(Clone, Default)]
+struct Rec(Rc<RefCell<Vec<u64>>>);
+
+impl Rec {
+    fn take(&self) -> Vec<u64> {
+        std::mem::take(&mut self.0.borrow_mut())
+    }
+}
+
+impl WorldActions for Rec {
+    fn list(&self, _: &str, seq: u64) {
+        self.0.borrow_mut().push(seq);
+    }
+    fn rename(&self, _: &str, _: &str, _: &str) {}
+    fn update(&self, _: &str, _: &str, _: WorldPatch) {}
+    fn delete(&self, _: &str, _: &str, _: &str) {}
+    fn list_datapacks(&self, _: &str, _: &str) {}
+    fn set_datapack(&self, _: &str, _: &str, _: &str, _: bool) {}
+    fn remove_datapack(&self, _: &str, _: &str, _: &str) {}
+    fn add_datapacks(&self, _: &str, _: &str) {}
+    fn open_folder(&self, _: &Path) {}
+}
+
+impl ScreenshotActions for Rec {
+    fn list(&self, _: &str, seq: u64) {
+        self.0.borrow_mut().push(seq);
+    }
+    fn load_image(&self, _: &Path, _: u32) {}
+    fn delete(&self, _: &str, _: &str) {}
+    fn open_path(&self, _: &Path) {}
+}
+
+/// Two reads of Mundos in a row (the tab shown twice) and the first one's answer arrives last,
+/// with a world deleted since: the list stays the second one's.
+pub fn mundos_respuesta_vieja() {
+    let (ui, ctl) = comun::shell();
+    let detail = InstanceDetail::new(&ui, ctl, Box::new(Recorder::default()));
+    let rec = Rec::default();
+    let worlds = Worlds::new(
+        &ui,
+        &detail,
+        Box::new(rec.clone()),
+        Box::new(|| fixtures::NOW),
+    );
+    ui.show().unwrap();
+    detail.open(ID, Some(InstanceTab::Worlds));
+    worlds.load();
+    let [old, new] = rec.take()[..] else {
+        panic!("se esperaban dos lecturas")
+    };
+    let all = fixtures::worlds::sample_worlds();
+    worlds.listed_seq(ID, new, Ok(all[1..].to_vec()));
+    worlds.listed_seq(ID, old, Ok(all.clone()));
+    let st = ui.global::<WorldsState>();
+    let shown: Vec<String> = st
+        .get_items()
+        .iter()
+        .map(|w| w.folder.to_string())
+        .collect();
+    let expected: Vec<String> = all[1..].iter().map(|w| w.folder.clone()).collect();
+    assert_eq!(shown, expected, "la respuesta vieja pisó la lista");
+}
+
+/// The same in Capturas: the old answer still has a screenshot deleted since.
+pub fn capturas_respuesta_vieja() {
+    let (ui, ctl) = comun::shell();
+    let detail = InstanceDetail::new(&ui, ctl, Box::new(Recorder::default()));
+    let rec = Rec::default();
+    let shots = Screenshots::new(
+        &ui,
+        &detail,
+        Box::new(rec.clone()),
+        Box::new(|_| fixtures::screenshots::UTC_OFFSET),
+    );
+    ui.show().unwrap();
+    detail.open(ID, Some(InstanceTab::Screenshots));
+    shots.load();
+    let [old, new] = rec.take()[..] else {
+        panic!("se esperaban dos lecturas")
+    };
+    let all = fixtures::screenshots::sample_screenshots();
+    shots.listed_seq(ID, new, Ok(all[1..].to_vec()));
+    shots.listed_seq(ID, old, Ok(all.clone()));
+    let st = ui.global::<ScreenshotsState>();
+    let shown: Vec<String> = st.get_items().iter().map(|s| s.file.to_string()).collect();
+    let expected: Vec<String> = all[1..].iter().map(|s| s.file.clone()).collect();
+    assert_eq!(shown, expected, "la respuesta vieja pisó la lista");
+}
