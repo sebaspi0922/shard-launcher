@@ -462,6 +462,19 @@ pub async fn install(
     let src = Source::new(flavor, mc)?;
     let loader_version = single_segment(loader_version)?;
     let full = src.full_version(loader_version);
+    // One install per loader version at a time (#414): two launches with the same loader
+    // version would download the installer and run it and its processors at once over the
+    // same files. The second waits and finds everything done. This lock comes before the
+    // vanilla version's, which `run_installer` takes, never after.
+    let _loader = core
+        .inner
+        .candados_instalacion
+        .tomar(&format!(
+            "loader:{}/{}",
+            src.group,
+            src.installer_name(&full)
+        ))
+        .await;
     let installer = ensure_installer(core, &src, &full).await?;
     install_from_jar(core, &src, &full, &installer, java).await
 }
@@ -807,8 +820,16 @@ async fn run_installer(
         sha1: client.sha1.clone(),
         size: client.size,
     };
-    if !is_valid(&client_task, Verify::Size).await {
-        download_one(core.http(), &client_task).await?;
+    {
+        // `install_version_de` writes this jar too, under this lock (#414).
+        let _version = core
+            .inner
+            .candados_instalacion
+            .tomar(&format!("version:{mc}"))
+            .await;
+        if !is_valid(&client_task, Verify::Size).await {
+            download_one(core.http(), &client_task).await?;
+        }
     }
 
     let profiles = paths.root().join("launcher_profiles.json");
@@ -1267,6 +1288,70 @@ mod tests {
             std::fs::metadata(&universal).unwrap().modified().unwrap(),
             before
         );
+    }
+
+    /// Two launches of instances with the same loader version install it at once: the
+    /// second waits for the first and finds it done, instead of downloading and running the
+    /// installer again over the same files.
+    #[tokio::test]
+    async fn dos_instalaciones_iguales_a_la_vez_bajan_el_instalador_una_vez() {
+        use sha1::{Digest, Sha1};
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        maven_de_prueba(&server.uri());
+        let src = Source::new(Flavor::Forge, "1.7.10").unwrap();
+        let full = src.full_version("10.13.4.1614-1.7.10");
+        let jar = zip_bytes(&[
+            ("install_profile.json", LEGACY_PROFILE.as_bytes()),
+            (
+                "forge-1.7.10-10.13.4.1614-1.7.10-universal.jar",
+                b"contenido del universal",
+            ),
+        ]);
+        let jar_path = src
+            .installer_url(&full)
+            .strip_prefix(&server.uri())
+            .unwrap()
+            .to_owned();
+        Mock::given(method("GET"))
+            .and(path(format!("{jar_path}.sha1")))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_string(hex::encode(Sha1::digest(&jar))),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(jar_path.clone()))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(jar))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(Options {
+            data_dir: Some(dir.path().to_path_buf()),
+            secrets: Some(Arc::new(MemoryStore::default())),
+            ..Options::default()
+        })
+        .await
+        .unwrap();
+
+        // The old installer needs no Java: `java` does not exist.
+        let java = Path::new("/no/existe/java");
+        let (a, b) = tokio::join!(
+            install(&core, Flavor::Forge, "1.7.10", "10.13.4.1614-1.7.10", java),
+            install(&core, Flavor::Forge, "1.7.10", "10.13.4.1614-1.7.10", java),
+        );
+        assert_eq!(a.unwrap(), "1.7.10-Forge10.13.4.1614-1.7.10");
+        assert_eq!(b.unwrap(), "1.7.10-Forge10.13.4.1614-1.7.10");
+        let descargas = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|r| r.url.path() == jar_path)
+            .count();
+        assert_eq!(descargas, 1);
     }
 
     #[tokio::test]
