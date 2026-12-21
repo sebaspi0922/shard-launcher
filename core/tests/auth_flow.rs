@@ -375,11 +375,14 @@ async fn shard_login_maps_invalid_credentials() {
 #[tokio::test]
 async fn shard_login_maps_unreachable_server_to_network() {
     let env = env().await;
-    // Bound without `listen`: nobody answers, and no other server of this process can take
-    // the port while the test runs (a freed port can be reused by another test's mock).
-    let closed = tokio::net::TcpSocket::new_v4().unwrap();
-    closed.bind(([127, 0, 0, 1], 0).into()).unwrap();
-    let base = format!("http://{}", closed.local_addr().unwrap());
+    // The local end of an open loopback connection: nothing listens on its port, so the
+    // connection is refused, and no other server of this process can take the port while the
+    // test runs (a freed port can be reused by another test's mock). A socket bound without
+    // `listen` is refused on Linux but dropped on macOS, where the login times out.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let held = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let _other_end = listener.accept().unwrap();
+    let base = format!("http://{}", held.local_addr().unwrap());
     env.core
         .update_settings(|settings| settings.yggdrasil_base_url = Some(base))
         .await

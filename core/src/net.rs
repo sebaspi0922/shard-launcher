@@ -708,17 +708,19 @@ mod tests {
         assert!(err.to_string().contains("127.0.0.1"), "{err}");
     }
 
-    /// The "no network" tests need a port that stays closed. A freed port does not: another
-    /// server of the same process can take its number before the request is made.
+    /// The "no network" tests need a port that stays closed and refuses at once. A freed port
+    /// does not stay closed: another server of the same process can take its number before
+    /// the request is made.
     #[tokio::test]
     async fn un_puerto_cerrado_no_lo_toma_otro_servidor() {
         let (_closed, port) = servidor::puerto_cerrado();
         assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_err());
-        assert!(
-            tokio::net::TcpStream::connect(("127.0.0.1", port))
-                .await
-                .is_err()
-        );
+        let connect = tokio::net::TcpStream::connect(("127.0.0.1", port));
+        let err = tokio::time::timeout(Duration::from_secs(10), connect)
+            .await
+            .expect("the connection was neither accepted nor refused")
+            .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::ConnectionRefused, "{err}");
         // What the tests did before: the number of a freed port can be bound again.
         let freed = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
