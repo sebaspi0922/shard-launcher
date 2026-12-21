@@ -115,7 +115,7 @@ component WorldIcon inherits Rectangle {
     Rectangle {
         border-radius: root.border-radius;
         border-width: 1px;
-        border-color: #FFFFFF24;
+        border-color: Palette.hairline;
     }
 }
 
@@ -298,7 +298,7 @@ component DatapackRow inherits Rectangle {
         Icon {
             glyph: root.pack.is-dir ? Icons.folder : Icons.data-object;
             size: 18px;
-            color: root.pack.enabled ? #86EFAC : Palette.text-muted;
+            color: root.pack.enabled ? #86EFAC : Palette.text-muted;  // color-ok: the datapack hue, see KindStyle (P3 removes it)
             y: (parent.height - self.height) / 2;
         }
         Rectangle { width: 12px; }

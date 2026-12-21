@@ -94,7 +94,7 @@ export global DoctorState {
 // Resumen del crash report (_CrashExcerpt).
 component CrashExcerpt inherits Rectangle {
     border-radius: Theme.radius-control;
-    background: #0000004D;
+    background: Palette.inset;
     border-width: 1px;
     border-color: Palette.border;
     height: lay.preferred-height;
@@ -119,7 +119,7 @@ component CrashExcerpt inherits Rectangle {
         Rectangle { height: 8px; }
         Wrapped {
             text: DoctorState.crash-excerpt;
-            font-family: "JetBrains Mono";
+            font-family: Theme.family-mono;
             natural: 1.32;
             spaced: true;
             style: { size: 12px, weight: 400, line-height: 1.45, letter-spacing: 0 };
@@ -177,7 +177,7 @@ component DiagnosisCard inherits Rectangle {
                     Txt { text: @tr("doctorCulprit"); style: Type.label-small; color: Palette.text-muted; y: (parent.height - self.height) / 2; horizontal-stretch: 0; }
                     Rectangle {
                         border-radius: 6px;
-                        background: #0000004D;
+                        background: Palette.inset;
                         width: min(chip.preferred-width + 16px, 480px);
                         height: chip.height + 6px;
                         chip := Txt {
@@ -185,7 +185,7 @@ component DiagnosisCard inherits Rectangle {
                             width: parent.width - 16px;
                             text: root.d.culprit;
                             style: { size: 11.5px, weight: 400, line-height: 1.5, letter-spacing: 0 };
-                            family: "JetBrains Mono";
+                            family: Theme.family-mono;
                         }
                     }
                 }
@@ -290,7 +290,7 @@ component AutoFixPanel inherits Rectangle {
                     Txt { text: a.title; style: Type.label-medium; }
                     Wrapped {
                         text: a.description;
-                        font-family: "JetBrains Mono";
+                        font-family: Theme.family-mono;
                         natural: 1.32;
                         spaced: true;
                         style: { size: 11.5px, weight: 400, line-height: 1.45, letter-spacing: 0 };

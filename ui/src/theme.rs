@@ -121,7 +121,22 @@ pub struct Colors {
     pub info: u32,
     /// Base casi opaca bajo tarjetas; 0 = superficies de cristal.
     pub panel_base: u32,
+    /// 1 px frame over images (avatars and icons).
+    pub hairline: u32,
+    /// Veil behind a dialog.
+    pub scrim: u32,
+    /// Text and icons on a `danger` fill.
+    pub on_danger: u32,
+    /// Close button of the title bar under the pointer.
+    pub window_close: u32,
 }
+
+/// `hairline`, `scrim`, `on_danger` and `window_close` of the styles that do not set their
+/// own: the values the screens used as literals before they became tokens.
+const HAIRLINE: u32 = 0x24FFFFFF;
+const SCRIM: u32 = 0x80000000;
+const ON_DANGER: u32 = 0xFF2B0A0A;
+const WINDOW_CLOSE: u32 = 0xFFE5484D;
 
 impl Colors {
     /// `AppColors.fromSeed`.
@@ -146,6 +161,10 @@ impl Colors {
             danger: 0xFFF87171,
             info: 0xFF7DD3FC,
             panel_base: 0,
+            hairline: HAIRLINE,
+            scrim: SCRIM,
+            on_danger: ON_DANGER,
+            window_close: WINDOW_CLOSE,
         }
     }
 
@@ -175,6 +194,10 @@ impl Colors {
             danger: 0xFFF87171,
             info: 0xFF8FD4FF,
             panel_base: 0xEB212121,
+            hairline: HAIRLINE,
+            scrim: SCRIM,
+            on_danger: ON_DANGER,
+            window_close: WINDOW_CLOSE,
         }
     }
 
@@ -204,6 +227,10 @@ impl Colors {
             danger: 0xFFE74C3C,
             info: 0xFF7DD3FC,
             panel_base: 0xF0000000,
+            hairline: HAIRLINE,
+            scrim: SCRIM,
+            on_danger: ON_DANGER,
+            window_close: WINDOW_CLOSE,
         }
     }
 

@@ -31,7 +31,7 @@ export component FilledButton inherits Rectangle {
     accessible-label: text;
     accessible-enabled: enabled;
     accessible-action-default => { clicked(); }
-    property <color> fg: !enabled ? Palette.text-muted : danger ? #2B0A0A : Palette.on-accent;
+    property <color> fg: !enabled ? Palette.text-muted : danger ? Palette.on-danger : Palette.on-accent;
     Rectangle {
         y: (parent.height - root.visible-height) / 2;
         height: root.visible-height;
@@ -335,7 +335,7 @@ export component PlayButton inherits Rectangle {
             text: root.label;
             // Sin alto de línea propio (TextStyle sin height): el natural.
             style: { size: root.large ? 17px : root.medium ? 14.5px : 13px, weight: 700, line-height: 1.20996, letter-spacing: root.large ? 0.2px : 0 };
-            family: "Inter Tnum";
+            family: Theme.family-tnum;
             color: root.fg;
             y: (parent.height - self.height) / 2;
         }

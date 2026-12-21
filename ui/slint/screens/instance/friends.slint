@@ -6,7 +6,7 @@
 // Rust (`friends::Friends`) fills in `FriendsState` and serves its callbacks.
 // The "Más" menu and the confirmation go in `FriendsLayer`, above the window.
 
-import { Palette, Type } from "../../theme.slint";
+import { Palette, Theme, Type } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
 import { Txt, Para, Spinner } from "../../components/base.slint";
 import { FilledButton, OutlinedIconButton, TextButton } from "../../components/buttons.slint";
@@ -98,7 +98,7 @@ export component FriendsTab inherits Rectangle {
             if root.view == FriendsView.link: Txt {
                 text: root.lead;
                 style: { size: 22px, weight: 500, line-height: 1.3, letter-spacing: 0 };
-                family: "JetBrains Mono";
+                family: Theme.family-mono;
                 horizontal-stretch: 1;
                 y: (parent.height - self.height) / 2;
                 accessible-id: "friends-domain";

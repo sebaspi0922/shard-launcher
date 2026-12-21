@@ -82,11 +82,13 @@ export global BedrockContentState {
             : Icons.inventory-2;
     }
     public pure function kind-color(kind: string) -> color {
+        // color-ok-begin: data hue (loader, content kind or source), not a palette role; P3 of the UI plan removes it
         return kind == "behavior_pack" ? #7DD3FC
             : kind == "resource_pack" ? #F0ABFC
             : kind == "skin_pack" ? #FCD34D
             : kind == "world" ? #86EFAC
             : #FDA4AF;
+        // color-ok-end
     }
 }
 

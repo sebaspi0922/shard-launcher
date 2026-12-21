@@ -148,7 +148,7 @@ component LevelChip inherits Rectangle {
             y: (parent.height - self.height) / 2;
             text: root.count;
             style: Type.label-medium;
-            family: "Inter Tnum";
+            family: Theme.family-tnum;
             color: Palette.text-muted;
         }
     }
@@ -230,7 +230,7 @@ component LogLine inherits Rectangle {
             width: 52px;
             height: 12px * 1.32;
             text: root.item.number;
-            font-family: "JetBrains Mono";
+            font-family: Theme.family-mono;
             font-size: 12px;
             color: Palette.text-muted.with-alpha(0.6);
             horizontal-alignment: right;
@@ -241,7 +241,7 @@ component LogLine inherits Rectangle {
             y: 2px;
             width: parent.width - self.x - 16px;
             text: root.item.text;
-            font-family: "JetBrains Mono";
+            font-family: Theme.family-mono;
             font-size: 12px;
             color: root.tint;
             wrap: word-wrap;

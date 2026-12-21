@@ -34,8 +34,10 @@ export component Atmosphere inherits Rectangle {
     // Only two faint rings at the edges, behind the content: no dots or tints that
     // land on a title or read as a badge.
     property <[Shape]> shapes: [
+        // color-ok-begin: rings of the Atmosphere background, which is art (P2 of the UI plan removes them)
         { x: -70, fx: 0, y: -40, fy: 0, sx: 0.4, lx: 0, sy: 0, ly: 1, size: 340, c: #FFFFFF1A, radius: -1, outline: true },
         { x: -210, fx: 1, y: -250, fy: 1, sx: 1, lx: 0, sy: 0, ly: -1, size: 260, c: #FFFFFF14, radius: -1, outline: true },
+        // color-ok-end
     ];
     background: Palette.background;
     clip: true;
@@ -124,7 +126,7 @@ export component PlayerAvatar inherits Rectangle {
     Rectangle {
         border-radius: root.border-radius;
         border-width: 1px;
-        border-color: #FFFFFF24;
+        border-color: Palette.hairline;
     }
 }
 
@@ -282,10 +284,10 @@ component WindowButton inherits Rectangle {
         x: 2px;
         width: 40px;
         border-radius: Theme.radius-control;
-        background: !ta.has-hover ? transparent : root.danger ? #E5484D : Palette.surface2;
+        background: !ta.has-hover ? transparent : root.danger ? Palette.window-close : Palette.surface2;
         animate background { duration: Theme.fast; }
     }
-    Icon { glyph: root.glyph; size: root.glyph-size; color: ta.has-hover && root.danger ? white : Palette.text-secondary; }
+    Icon { glyph: root.glyph; size: root.glyph-size; color: ta.has-hover && root.danger ? Palette.on-window-close : Palette.text-secondary; }
     // Pegado al borde de la ventana: el anillo va por dentro.
     fr := FocusRing {
         ring-x: 6px;
@@ -356,7 +358,7 @@ export component TitleBar inherits Rectangle {
             Txt {
                 text: root.activity-label;
                 style: Type.label-medium;
-                family: "Inter Tnum";
+                family: Theme.family-tnum;
                 color: root.activity.phase == LaunchPhase.running ? Palette.success : Palette.text-secondary;
             }
         }

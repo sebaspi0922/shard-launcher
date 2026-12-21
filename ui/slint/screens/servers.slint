@@ -147,7 +147,7 @@ component Favicon inherits Rectangle {
     Rectangle {
         border-radius: parent.border-radius;
         border-width: 1px;
-        border-color: #FFFFFF24;
+        border-color: Palette.hairline;
     }
 }
 
@@ -168,7 +168,7 @@ component ServerCardView inherits ListCell {
     background: Palette.card(Palette.surface1);
     border-width: 1px;
     border-color: Palette.border;
-    drop-shadow-color: dragging ? #00000080 : transparent;
+    drop-shadow-color: dragging ? Theme.shadow-lifted : transparent;
     drop-shadow-blur: dragging ? 16px : 0;
     drop-shadow-offset-y: dragging ? 4px : 0;
     accessible-role: list-item;
@@ -243,7 +243,7 @@ component ServerCardView inherits ListCell {
             Txt {
                 text: root.item.address;
                 style: { size: 11.5px, weight: 400, line-height: 1.45, letter-spacing: 0, nudge: -2px };
-                family: "JetBrains Mono";
+                family: Theme.family-mono;
                 color: Palette.text-secondary;
             }
             if root.item.motd != "": VerticalLayout {
@@ -265,7 +265,7 @@ component ServerCardView inherits ListCell {
                     Txt {
                         text: root.item.players;
                         style: Type.label-large;
-                        family: "Inter Tnum";
+                        family: Theme.family-tnum;
                         color: root.item.online ? Palette.text : Palette.text-muted;
                     }
                 }
@@ -476,7 +476,7 @@ component MenuPanel inherits Rectangle {
     border-radius: 10px;
     border-width: 1px;
     border-color: Palette.border;
-    drop-shadow-color: #00000066;
+    drop-shadow-color: Theme.shadow-popup;
     drop-shadow-blur: 16px;
     drop-shadow-offset-y: 6px;
     clip: true;

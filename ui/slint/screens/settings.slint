@@ -336,12 +336,12 @@ component Swatch inherits GroupItem {
         border-radius: 13px;
         background: root.swatch;
         border-width: root.selected ? 2px : 1px;
-        border-color: root.selected ? Palette.text : #00000040;
+        border-color: root.selected ? Palette.text : #00000040;  // color-ok: rim on the swatch's own colour, not on a surface
         if root.selected: Text {
             text: Icons.check;
             font-family: "ShardIconsFill";
             font-size: 14px;
-            color: #101010;
+            color: #101010;  // color-ok: check on the swatch's own colour, not on a surface
             horizontal-alignment: center;
             vertical-alignment: center;
         }
@@ -366,7 +366,7 @@ component PercentSlider inherits HorizontalLayout {
         y: (parent.height - self.height) / 2;
         text: round(clamp(root.value, 0, 1) * 100) + " %";
         style: Type.label-large;
-        family: "Inter Tnum";
+        family: Theme.family-tnum;
         horizontal-alignment: right;
         color: root.enabled ? Palette.text : Palette.text-muted;
     }
@@ -404,7 +404,7 @@ component JavaRow inherits HorizontalLayout {
             }
         }
         Rectangle { height: 2px; }
-        Txt { text: root.java.path; style: { size: 11.5px, weight: 400, line-height: 1.5, letter-spacing: 0, nudge: -2px }; family: "JetBrains Mono"; color: Palette.text-muted; }
+        Txt { text: root.java.path; style: { size: 11.5px, weight: 400, line-height: 1.5, letter-spacing: 0, nudge: -2px }; family: Theme.family-mono; color: Palette.text-muted; }
     }
 }
 
@@ -717,7 +717,7 @@ export component SettingsPage inherits Rectangle {
                                 height: 44px;
                                 text <=> SettingsState.jvm-args;
                                 placeholder: "-XX:+UseG1GC";
-                                font-family: "JetBrains Mono";
+                                font-family: Theme.family-mono;
                                 font-size: 12.5px;
                                 accessible-id: "field";
                                 edited(t) => { SettingsState.jvm-changed(t); }

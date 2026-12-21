@@ -61,7 +61,7 @@ component BannerBox inherits Rectangle {
         background: Theme.blend(root.tint.with-alpha(root.tint-alpha), Theme.blend(Palette.surface3, Palette.background));
         border-width: 1px;
         border-color: root.tint.with-alpha(root.border-alpha);
-        drop-shadow-color: #00000073;
+        drop-shadow-color: Theme.shadow-banner;
         drop-shadow-blur: 28px;
         drop-shadow-offset-y: 10px;
         lay := HorizontalLayout {

@@ -156,7 +156,7 @@ component ServerRow inherits HorizontalLayout {
             Rectangle {
                 border-radius: parent.border-radius;
                 border-width: 1px;
-                border-color: #FFFFFF24;
+                border-color: Palette.hairline;
             }
         }
     }
@@ -415,7 +415,7 @@ component HeroCard inherits Rectangle {
     border-radius: Theme.radius-panel + 4px;
     // Para la sombra (queda tapado por el paisaje).
     background: Palette.background-deep;
-    drop-shadow-color: #00000059;
+    drop-shadow-color: Theme.shadow;
     drop-shadow-blur: 30px;
     drop-shadow-offset-y: 12px;
     accessible-id: "hero";
@@ -439,7 +439,7 @@ component HeroCard inherits Rectangle {
             accessible-role: none;
         }
         // Velo lateral para que el texto se lea sobre el paisaje.
-        Rectangle { background: @linear-gradient(90deg, #00000099 0%, #00000000 75%); }
+        Rectangle { background: @linear-gradient(90deg, #00000099 0%, #00000000 75%); }  // color-ok: veil tuned to the landscape art; P8 replaces it with scrim
         Rectangle {
             x: 32px;
             y: 32px;
@@ -486,9 +486,9 @@ component HeroCard inherits Rectangle {
                         height: 56px;
                         width: prow.preferred-width;
                         border-radius: 14px;
-                        background: pta.has-hover ? Theme.blend(Palette.text.with-alpha(0.08), #0000004D) : #0000004D;
+                        background: pta.has-hover ? Theme.blend(Palette.text.with-alpha(0.08), Palette.art-button) : Palette.art-button;
                         border-width: 1px;
-                        border-color: #FFFFFF2E;
+                        border-color: Palette.art-button-rim;
                         accessible-role: button;
                         accessible-label: @tr("homeChangeInstance");
                         accessible-id: "hero-picker-btn";
