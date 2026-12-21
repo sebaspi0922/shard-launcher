@@ -15,6 +15,7 @@ use std::time::Duration;
 use lcore::events::Event;
 use lcore::java::JavaSource;
 use lcore::settings::CloseBehavior;
+use lcore::update::UpdateChannel;
 use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 
 use crate::controller::Controller;
@@ -35,6 +36,7 @@ pub struct Values {
     pub concurrency: u32,
     pub discord: bool,
     pub check_updates: bool,
+    pub update_channel: UpdateChannel,
     /// Hay cliente de Azure para el login de Microsoft.
     pub msa_set: bool,
 }
@@ -50,6 +52,7 @@ impl Values {
             concurrency: s.max_concurrent_downloads.min(u32::MAX as usize) as u32,
             discord: s.discord_rpc,
             check_updates: s.check_updates,
+            update_channel: s.update_channel,
             msa_set: s.effective_msa_client_id().is_some(),
         }
     }
@@ -65,6 +68,7 @@ impl Values {
         s.max_concurrent_downloads = self.concurrency.clamp(1, 64) as usize;
         s.discord_rpc = self.discord;
         s.check_updates = self.check_updates;
+        s.update_channel = self.update_channel;
     }
 }
 
@@ -284,6 +288,9 @@ impl Settings {
         on!(on_concurrency_changed, |s, n| s.edit(true, |v| v.concurrency = n.clamp(1, 32) as u32));
         on!(on_discord_changed, |s, b| s.edit(false, |v| v.discord = b));
         on!(on_auto_updates_changed, |s, b| s.edit(false, |v| v.check_updates = b));
+        on!(on_update_channel_changed, |s, i| s.edit(false, |v| {
+            v.update_channel = if i == 1 { UpdateChannel::Beta } else { UpdateChannel::Stable }
+        }));
         on!(on_autostart_changed, |s, b| {
             s.set_state(|st| st.set_autostart(b));
             s.actions.set_autostart(b);
@@ -457,6 +464,7 @@ impl Settings {
             st.set_concurrency(v.concurrency.min(i32::MAX as u32) as i32);
             st.set_discord(v.discord);
             st.set_auto_updates(v.check_updates);
+            st.set_update_channel(i32::from(v.update_channel == UpdateChannel::Beta));
             st.set_msa_configured(v.msa_set);
             st.set_state(LoadState::Ready);
         });

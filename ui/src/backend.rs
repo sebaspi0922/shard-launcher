@@ -203,10 +203,25 @@ impl Backend {
         });
     }
 
+    /// Otro canal de actualizaciones: olvida la versión ofrecida, que era del anterior, y
+    /// consulta el nuevo como una consulta automática (no pisa una instalación).
+    pub async fn channel_changed(&self) {
+        *self.pending_update.lock().expect("candado de actualización") = None;
+        post(|c| c.update_forget());
+        self.check_update(false).await;
+    }
+
     pub async fn check_update(&self, manual: bool) {
         // Sin versión de paquete, la del núcleo (como `currentVersion` de Flutter).
         let current = if PACKAGE_VERSION.is_empty() { env!("CARGO_PKG_VERSION") } else { PACKAGE_VERSION };
-        match self.core.check_update(current, &Package::detect()).await {
+        let channel = self.core.settings().await.update_channel;
+        let result = self.core.check_update_on(channel, current, &Package::detect()).await;
+        // El canal cambió mientras se consultaba: el resultado es del anterior y la consulta
+        // del canal nuevo (`channel_changed`) lo reemplaza.
+        if self.core.settings().await.update_channel != channel {
+            return;
+        }
+        match result {
             Ok(info) => {
                 if let Some(i) = &info {
                     tracing::info!(version = %i.version, url = i.download_url(), "versión nueva disponible");

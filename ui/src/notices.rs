@@ -93,6 +93,14 @@ impl Update {
         }
     }
 
+    /// Se cambió de canal: la versión ofrecida era del otro, así que se olvida hasta la
+    /// consulta del canal nuevo. Una instalación en curso o ya lista sigue.
+    pub fn forget(&mut self) {
+        if !matches!(self.status, UpdateStatus::Installing | UpdateStatus::Ready) {
+            *self = Update::default();
+        }
+    }
+
     /// Empieza a instalar. `false` si no se puede.
     pub fn begin_install(&mut self) -> bool {
         if !self.info.as_ref().is_some_and(|i| i.can_install) {
@@ -193,6 +201,23 @@ mod tests {
         u.path = Some("/x".into());
         u.checked(None, false);
         assert_eq!((u.status, u.path.as_deref()), (UpdateStatus::Ready, Some(std::path::Path::new("/x"))));
+    }
+
+    #[test]
+    fn otro_canal_olvida_la_oferta_pero_no_la_instalacion() {
+        let mut u = Update::default();
+        u.checked(Some(info("0.2.0-beta.2")), true);
+        u.forget();
+        assert!(!u.visible());
+        assert_eq!(u.status, UpdateStatus::Idle);
+        // Si la consulta del canal nuevo falla, no vuelve la oferta del anterior.
+        u.check_failed(("sin red".into(), "network".into()), false);
+        assert!(u.info.is_none());
+        u.checked(Some(info("0.2.0-beta.2")), true);
+        u.begin_install();
+        u.forget();
+        assert_eq!(u.status, UpdateStatus::Installing);
+        assert!(u.info.is_some());
     }
 
     #[test]

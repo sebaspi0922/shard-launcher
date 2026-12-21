@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 version=${SHARD_VERSION:?}
+# El Info.plist solo admite números: la pre-release (`-beta.1`) va en el
+# nombre del DMG, no en la versión del bundle.
+bundle_version=${version%%-*}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 app="$work/dmg/Shard.app"
@@ -32,8 +35,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>dev.shard.Shard</string>
   <key>CFBundleName</key><string>Shard</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>$version</string>
-  <key>CFBundleVersion</key><string>$version</string>
+  <key>CFBundleShortVersionString</key><string>$bundle_version</string>
+  <key>CFBundleVersion</key><string>$bundle_version</string>
   <key>CFBundleIconFile</key><string>Shard.icns</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

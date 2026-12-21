@@ -286,6 +286,14 @@ fn ajustes(a: &App) {
     a.ctl.update_checked(None, true);
     assert_eq!(st.get_update_description(), format!("Tienes la última versión ({}).", env!("CARGO_PKG_VERSION")));
 
+    // Canal de actualizaciones: Beta y de vuelta a Estable.
+    click(&by_label(&a.ui, "Beta"));
+    assert!(last_save(&a.rec).contains("update_channel: Beta"));
+    assert_eq!(st.get_update_channel(), 1);
+    click(&by_label(&a.ui, "Estable"));
+    assert!(last_save(&a.rec).contains("update_channel: Stable"));
+    assert_eq!(st.get_update_channel(), 0);
+
     // Un guardado fallido avisa.
     a.settings.saved(99, Err(Failure { kind: "io".into(), cause: None, message: "x".into(), detail: "x".into() }));
     a.settings.flush();
