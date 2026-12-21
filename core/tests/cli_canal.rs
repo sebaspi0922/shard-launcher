@@ -41,13 +41,15 @@ async fn el_canal_beta_ve_las_prereleases_y_el_estable_no() {
     let manifest = |v: &str| {
         ResponseTemplate::new(200).set_body_json(json!({"schema": 1, "version": v, "files": {}}))
     };
+    // Versions above any real one: the updater never offers what does not exceed this
+    // program's own version, whatever `--current` says.
     // GitHub lists by date: the beta is first, the stable one is `latest`.
     let releases = json!([
-        {"tag_name": "v0.2.0-beta.2", "draft": false, "prerelease": true,
+        {"tag_name": "v9.0.0-beta.2", "draft": false, "prerelease": true,
          "assets": [{"name": "latest.json", "browser_download_url": format!("{base}/beta/latest.json")}]},
-        {"tag_name": "v0.3.0", "draft": true, "prerelease": false,
+        {"tag_name": "v9.1.0", "draft": true, "prerelease": false,
          "assets": [{"name": "latest.json", "browser_download_url": format!("{base}/borrador/latest.json")}]},
-        {"tag_name": "v0.1.4", "draft": false, "prerelease": false,
+        {"tag_name": "v8.0.0", "draft": false, "prerelease": false,
          "assets": [{"name": "latest.json", "browser_download_url": format!("{base}/estable/latest.json")}]}
     ]);
     Mock::given(method("GET"))
@@ -56,9 +58,9 @@ async fn el_canal_beta_ve_las_prereleases_y_el_estable_no() {
         .mount(&server)
         .await;
     for (p, v) in [
-        ("/beta/latest.json", "0.2.0-beta.2"),
-        ("/estable/latest.json", "0.1.4"),
-        ("/borrador/latest.json", "0.3.0"),
+        ("/beta/latest.json", "9.0.0-beta.2"),
+        ("/estable/latest.json", "8.0.0"),
+        ("/borrador/latest.json", "9.1.0"),
     ] {
         Mock::given(method("GET"))
             .and(path(p))
@@ -81,11 +83,11 @@ async fn el_canal_beta_ve_las_prereleases_y_el_estable_no() {
         assert_eq!(s["update_channel"], "stable");
 
         assert_eq!(
-            update(&["--channel", "beta"], "0.1.4")["version"],
-            "0.2.0-beta.2"
+            update(&["--channel", "beta"], "8.0.0")["version"],
+            "9.0.0-beta.2"
         );
         // A draft is never offered, even with a higher version.
-        assert_eq!(update(&["--channel", "beta"], "0.2.0-beta.2"), Value::Null);
+        assert_eq!(update(&["--channel", "beta"], "9.0.0-beta.2"), Value::Null);
 
         // `update-channel` decides when --channel is not given.
         json_of(&shard(
@@ -95,7 +97,7 @@ async fn el_canal_beta_ve_las_prereleases_y_el_estable_no() {
         ));
         let s = json_of(&shard(&data, &["settings", "show"], &[]));
         assert_eq!(s["update_channel"], "beta");
-        assert_eq!(update(&[], "0.1.4")["version"], "0.2.0-beta.2");
+        assert_eq!(update(&[], "8.0.0")["version"], "9.0.0-beta.2");
 
         let mal = shard(&data, &["update", "--channel", "nightly"], &env);
         assert_ne!(mal.status.code(), Some(0));
