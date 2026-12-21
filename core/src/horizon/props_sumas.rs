@@ -87,18 +87,22 @@ proptest! {
         }
     }
 
+    /// Blank lines (or only spaces and tabs) between them are skipped, as `sha256sum -c` does.
     #[test]
     fn parse_sums_acepta_las_lineas_bien_formadas(
-        lineas in prop::collection::vec((hex64(), nombre(), 0..3usize), 0..6),
+        lineas in prop::collection::vec(
+            (hex64(), nombre(), 0..3usize, prop::sample::select(vec!["", "\n", " \n", "\t\n\n"])),
+            0..6,
+        ),
     ) {
         let texto: String = lineas
             .iter()
-            .map(|(h, n, sep)| format!("{h}{}{n}\n", ["  ", " *", "  "][*sep]))
+            .map(|(h, n, sep, blancos)| format!("{blancos}{h}{}{n}\n", ["  ", " *", "  "][*sep]))
             .collect();
         let lista = parse_sums(&texto).unwrap();
         let esperado: Vec<(String, String)> = lineas
             .iter()
-            .map(|(h, n, _)| (n.clone(), h.to_ascii_lowercase()))
+            .map(|(h, n, _, _)| (n.clone(), h.to_ascii_lowercase()))
             .collect();
         prop_assert_eq!(lista, esperado);
     }
