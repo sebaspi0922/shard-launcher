@@ -148,6 +148,15 @@ const FABRIC_API_BUILDS: &[Build] = &[
         deps: &[],
     },
     Build {
+        id: "fapi-12111",
+        project: FABRIC_API,
+        number: "0.141.0+1.21.11",
+        file: "fabric-api-0.141.0+1.21.11.jar",
+        loaders: &["fabric"],
+        games: &["1.21.11"],
+        deps: &[],
+    },
+    Build {
         id: "fapi-261",
         project: FABRIC_API,
         number: "0.140.0+26.1",
@@ -524,12 +533,18 @@ async fn al_subir_de_version_cambia_la_build_que_no_sirve() {
         .await
         .unwrap();
     assert!(plan.changed && plan.install.is_none());
-    assert_eq!(plan.removed, ["e4mc-fabric-6.2.3.jar"]);
+    assert_eq!(
+        plan.removed,
+        ["e4mc-fabric-6.2.3.jar", "fabric-api-0.119.2+1.21.4.jar"]
+    );
     assert!(mods(&env, &inst).contains(&"e4mc-fabric-6.2.3.jar".to_owned()));
 
     let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
     assert!(r.changed && !r.switched_to_fabric);
-    assert_eq!(r.removed, ["e4mc-fabric-6.2.3.jar"]);
+    assert_eq!(
+        r.removed,
+        ["e4mc-fabric-6.2.3.jar", "fabric-api-0.119.2+1.21.4.jar"]
+    );
     assert_eq!(
         r.status.file.as_deref(),
         Some("e4mc-fabric-6.2.3-modern.jar")
@@ -544,7 +559,37 @@ async fn al_subir_de_version_cambia_la_build_que_no_sirve() {
         !ahora.iter().any(|f| f.starts_with("e4mc-fabric-6.2.3.jar")),
         "{ahora:?}"
     );
+    // Fabric API for 1.21.4 is "already installed" for the installer; it is replaced too.
+    assert!(
+        ahora.contains(&"fabric-api-0.140.0+26.1.jar".to_owned()),
+        "{ahora:?}"
+    );
+    assert!(
+        !ahora.iter().any(|f| f.starts_with("fabric-api-0.119.2")),
+        "{ahora:?}"
+    );
     // And now it is ready.
+    let otra = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    assert!(!otra.changed);
+}
+
+#[tokio::test]
+async fn con_la_misma_build_de_e4mc_cambia_la_fabric_api_vieja() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+    env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    // The same e4mc build lists 1.21.4 and 1.21.11: only Fabric API no longer fits.
+    cambiar_juego(&env, &inst, "1.21.11", LoaderKind::Fabric).await;
+
+    let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    assert!(r.changed && !r.reenabled);
+    assert_eq!(r.removed, ["fabric-api-0.119.2+1.21.4.jar"]);
+    assert_eq!(
+        mods(&env, &inst),
+        ["e4mc-fabric-6.2.3.jar", "fabric-api-0.141.0+1.21.11.jar"]
+    );
+    assert!(r.status.enabled);
     let otra = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
     assert!(!otra.changed);
 }
