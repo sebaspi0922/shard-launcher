@@ -1378,3 +1378,57 @@ fn host_makes_a_server_that_waits_for_the_eula() {
     assert_eq!(r.code, 0, "{}", r.stderr);
     assert_eq!(shard(data, &["host", "list"]).json, json!([]));
 }
+
+/// `import prism` without a path uses the launcher folder found on the machine (here only
+/// Prism's Flatpak one); with two, it asks for one by name; with none, it says so.
+#[cfg(target_os = "linux")]
+#[test]
+fn importar_prism_sin_ruta_usa_la_carpeta_encontrada() {
+    let dir = tempfile::tempdir().unwrap();
+    let (data, home) = (dir.path().join("datos"), dir.path().join("home"));
+    let run = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_shard"))
+            .arg("--data-dir")
+            .arg(&data)
+            .args(["--offline", "--json", "import", "prism", "--dry-run"])
+            .env_remove("SHARD_DATA_DIR")
+            .env_remove("FLATPAK_ID")
+            .env("HOME", &home)
+            .env("XDG_DATA_HOME", home.join(".local/share"))
+            .env("RUST_LOG", "off")
+            .output()
+            .expect("arranca shard");
+        let json: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        (out.status.code(), json)
+    };
+    let instancia = |root: &Path, name: &str| {
+        let dir = root.join("instances").join(name);
+        std::fs::create_dir_all(dir.join(".minecraft")).unwrap();
+        std::fs::write(dir.join("instance.cfg"), format!("name={name}\n")).unwrap();
+        std::fs::write(
+            dir.join("mmc-pack.json"),
+            r#"{"components":[{"uid":"net.minecraft","version":"1.21.1"}]}"#,
+        )
+        .unwrap();
+    };
+
+    let (code, json) = run();
+    assert_ne!(code, Some(0));
+    assert_eq!(json["error"], "invalid_input", "{json}");
+
+    let flatpak = home.join(".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher");
+    instancia(&flatpak, "Flatpak");
+    let (code, json) = run();
+    assert_eq!(code, Some(0), "{json}");
+    assert_eq!(json["instances"][0]["name"], "Flatpak", "{json}");
+
+    instancia(&home.join(".local/share/PrismLauncher"), "Nativa");
+    let (code, json) = run();
+    assert_eq!(json["error"], "invalid_input", "{json}");
+    let message = json["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("org.prismlauncher.PrismLauncher"),
+        "{message}"
+    );
+    assert_ne!(code, Some(0));
+}

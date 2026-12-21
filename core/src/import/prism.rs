@@ -1,8 +1,10 @@
-//! Importer for Prism Launcher / MultiMC instances.
+//! Importer for Prism Launcher, PolyMC and MultiMC instances.
 //!
 //! Read-only on the origin. From each instance only `instance.cfg`, `mmc-pack.json` and the
 //! game folder (`.minecraft/` or `minecraft/`) are opened. `accounts.json` (accounts and
-//! tokens), which lives in the Prism root, and `prismlauncher.cfg` are never opened.
+//! tokens), which lives in the root, is never opened. Of the launcher's own settings
+//! (`prismlauncher.cfg`, `polymc.cfg` or `multimc.cfg`) only the `InstanceDir` line is kept:
+//! the folder of the instances, when the user moved it.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -90,12 +92,9 @@ fn inspect(path: &Path) -> Result<PrismInfo> {
             warnings,
         });
     }
-    // Prism root (`instances/`) or the instances folder itself.
-    let list_dir = if path.join("instances").is_dir() {
-        path.join("instances")
-    } else {
-        path.to_path_buf()
-    };
+    // Launcher root (its `InstanceDir`, `instances/` by default) or the instances folder
+    // itself.
+    let list_dir = instances_dir(path).unwrap_or_else(|| path.to_path_buf());
     let mut instances = Vec::new();
     let mut names: Vec<_> = fs::read_dir(&list_dir)
         .map_err(|e| Error::io(&list_dir, e))?
@@ -126,6 +125,84 @@ fn inspect(path: &Path) -> Result<PrismInfo> {
         instances,
         warnings,
     })
+}
+
+/// Settings files of Prism Launcher, PolyMC and MultiMC, in a data root.
+const LAUNCHER_CFGS: [&str; 3] = ["prismlauncher.cfg", "polymc.cfg", "multimc.cfg"];
+
+/// Folder of the instances of the launcher root `root`: the `InstanceDir` of its settings
+/// (relative to the root, or absolute) or `instances/`. `None` if `root` is not a launcher
+/// root (no settings file and no `instances/`).
+fn instances_dir(root: &Path) -> Option<PathBuf> {
+    let cfg = LAUNCHER_CFGS
+        .iter()
+        .map(|n| root.join(n))
+        .find(|p| p.is_file());
+    let configured = cfg
+        .as_ref()
+        .and_then(|p| read_capped(p, MAX_META_BYTES).ok())
+        .and_then(|bytes| instance_dir_setting(&String::from_utf8_lossy(&bytes)))
+        .map(|dir| root.join(dir));
+    configured.or_else(|| {
+        let default = root.join("instances");
+        (cfg.is_some() || default.is_dir()).then_some(default)
+    })
+}
+
+/// Value of `InstanceDir` in the launcher's settings, unescaped. Only that line is looked at:
+/// the file can hold a proxy password or API keys, which are not kept.
+fn instance_dir_setting(text: &str) -> Option<String> {
+    text.trim_start_matches('\u{feff}')
+        .lines()
+        .filter_map(|l| l.trim().split_once('='))
+        .find(|(k, _)| k.trim() == "InstanceDir")
+        .map(|(_, v)| {
+            let v = v.trim();
+            let v = v
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .unwrap_or(v);
+            v.replace("\\\\", "\\")
+        })
+        .filter(|v| !v.is_empty())
+}
+
+/// Data folders of Prism Launcher, PolyMC and MultiMC on this machine (native and, on Linux,
+/// Flatpak) that hold instances, in the order they are looked for.
+pub fn detect_roots() -> Vec<PathBuf> {
+    let home = directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf());
+    let data = crate::paths::host_data_dir();
+    detect_roots_in(home.as_deref(), data.as_deref())
+}
+
+fn detect_roots_in(home: Option<&Path>, data: Option<&Path>) -> Vec<PathBuf> {
+    candidate_roots(home, data)
+        .into_iter()
+        .filter(|p| instances_dir(p).is_some_and(|d| d.is_dir()))
+        .collect()
+}
+
+/// Where each launcher keeps its data by default. Portable builds (MultiMC on Windows and
+/// macOS, Prism portable) keep it next to the program and are not looked for.
+fn candidate_roots(home: Option<&Path>, data: Option<&Path>) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Some(data) = data {
+        out.push(data.join("PrismLauncher"));
+        out.push(data.join("PolyMC"));
+        if cfg!(target_os = "linux") {
+            out.push(data.join("multimc"));
+        }
+    }
+    // Flatpak keeps each app's data in `~/.var/app/<id>/data`, whether the app was installed
+    // for the user or for the whole system.
+    if cfg!(target_os = "linux")
+        && let Some(home) = home
+    {
+        let apps = home.join(".var/app");
+        out.push(apps.join("org.prismlauncher.PrismLauncher/data/PrismLauncher"));
+        out.push(apps.join("org.polymc.PolyMC/data/PolyMC"));
+    }
+    out
 }
 
 fn folder_name(dir: &Path) -> String {
@@ -463,6 +540,10 @@ fn plan(
     let source = fs::canonicalize(&opts.source).map_err(|e| Error::io(&opts.source, e))?;
     guard_overlap(&source, paths.root())?;
     let info = inspect(&source)?;
+    // `InstanceDir` can put the instances anywhere, Shard's data folder included.
+    for i in &info.instances {
+        guard_overlap(&i.dir, paths.root())?;
+    }
 
     // Selection by name or folder; anything that does not match is an error.
     let wanted: Vec<String> = opts
@@ -795,6 +876,64 @@ mod no_pisa {
             let nombres: Vec<String> = nombres.into_iter().map(str::to_owned).collect();
             let r = run(caso(&carpetas, &nombres, rompe));
             prop_assert!(r.is_ok(), "{}", r.unwrap_err());
+        }
+    }
+}
+
+#[cfg(test)]
+mod detectar {
+    use super::*;
+
+    fn escribir(path: &Path, contenido: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contenido).unwrap();
+    }
+
+    #[test]
+    fn instance_dir_relativa_absoluta_entre_comillas_o_ausente() {
+        assert_eq!(
+            instance_dir_setting("[General]\nProxyPass=x\nInstanceDir=juegos/mios\n").as_deref(),
+            Some("juegos/mios")
+        );
+        assert_eq!(
+            instance_dir_setting("InstanceDir=\"C:\\\\Juegos\\\\Prism\"").as_deref(),
+            Some("C:\\Juegos\\Prism")
+        );
+        assert_eq!(instance_dir_setting("InstanceDir=\nName=x"), None);
+        assert_eq!(instance_dir_setting("ProxyPass=InstanceDir=x"), None);
+    }
+
+    /// The native folder first, then Flatpak's; a root whose `InstanceDir` does not exist is
+    /// not offered.
+    #[test]
+    fn encuentra_las_carpetas_nativas_y_de_flatpak() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (home, data) = (
+            tmp.path().join("home"),
+            tmp.path().join("home/.local/share"),
+        );
+        escribir(
+            &data.join("PrismLauncher/prismlauncher.cfg"),
+            "InstanceDir=/no/existe\n",
+        );
+        escribir(
+            &data.join("PolyMC/instances/Uno/instance.cfg"),
+            "name=Uno\n",
+        );
+        let flatpak = home.join(".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher");
+        escribir(
+            &flatpak.join("prismlauncher.cfg"),
+            "InstanceDir=instances\n",
+        );
+        escribir(&flatpak.join("instances/Dos/instance.cfg"), "name=Dos\n");
+        let polymc = home.join(".var/app/org.polymc.PolyMC/data/PolyMC");
+        fs::create_dir_all(&polymc).unwrap();
+
+        let found = detect_roots_in(Some(&home), Some(&data));
+        if cfg!(target_os = "linux") {
+            assert_eq!(found, [data.join("PolyMC"), flatpak]);
+        } else {
+            assert_eq!(found, [data.join("PolyMC")]);
         }
     }
 }

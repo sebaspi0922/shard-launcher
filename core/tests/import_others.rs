@@ -660,6 +660,66 @@ async fn inspecciona_prism_raiz_e_instancia() {
     assert!(inspect_prism(&vacio).await.is_err());
 }
 
+/// The launcher moved its instances (`InstanceDir` in its settings, relative or absolute):
+/// they are read from there, not from `instances/`. The rest of the settings (a proxy password
+/// here) does not reach the report.
+#[tokio::test]
+async fn prism_lee_las_instancias_de_su_instance_dir() {
+    let instancia = |dir: &Path, name: &str| {
+        write(dir.join("instance.cfg"), format!("name={name}\n"));
+        write(
+            dir.join("mmc-pack.json"),
+            pack(&[("net.minecraft", "1.20.1")]),
+        );
+        write(dir.join(".minecraft/options.txt"), b"fov:70");
+    };
+    let e = env(|root| {
+        write(
+            root.join("prismlauncher.cfg"),
+            format!("[General]\nProxyPass={SENTINEL}\nInstanceDir=juegos/mios\n"),
+        );
+        instancia(&root.join("juegos/mios/Movida"), "Movida");
+        instancia(&root.join("instances/Vieja"), "Vieja");
+    })
+    .await;
+    let names = |info: &lcore::import::PrismInfo| -> Vec<String> {
+        info.instances.iter().map(|i| i.name.clone()).collect()
+    };
+    let info = inspect_prism(&e.src).await.unwrap();
+    assert!(info.is_root);
+    assert_eq!(names(&info), ["Movida"]);
+    assert!(!serde_json::to_string(&info).unwrap().contains(SENTINEL));
+
+    let report = e
+        .core
+        .import_prism(&PrismImport {
+            source: e.src.clone(),
+            dry_run: true,
+            ..PrismImport::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(report.instances.len(), 1);
+    assert_eq!(report.instances[0].name, "Movida");
+    assert!(!serde_json::to_string(&report).unwrap().contains(SENTINEL));
+
+    // Absolute, with the backslashes escaped as Prism writes them.
+    let fuera = e.src.parent().unwrap().join("en otro disco");
+    instancia(&fuera.join("Lejos"), "Lejos");
+    let escaped = fuera.display().to_string().replace('\\', "\\\\");
+    std::fs::write(
+        e.src.join("prismlauncher.cfg"),
+        format!("InstanceDir={escaped}\n"),
+    )
+    .unwrap();
+    assert_eq!(names(&inspect_prism(&e.src).await.unwrap()), ["Lejos"]);
+
+    // MultiMC without `InstanceDir`: `instances/`.
+    std::fs::remove_file(e.src.join("prismlauncher.cfg")).unwrap();
+    write(e.src.join("multimc.cfg"), "Language=es\n");
+    assert_eq!(names(&inspect_prism(&e.src).await.unwrap()), ["Vieja"]);
+}
+
 #[tokio::test]
 async fn importa_prism_completo_e_idempotente() {
     let e = env(build_prism).await;

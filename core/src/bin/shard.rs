@@ -14,7 +14,7 @@ use lcore::content::{
 };
 use lcore::download::Verify;
 use lcore::events::Event;
-use lcore::import::minecraft::default_source_root as default_dot_minecraft;
+use lcore::import::minecraft::find_source_root as default_dot_minecraft;
 use lcore::import::{
     DotMinecraftImport, DotMinecraftReport, ImportReport, PrismImport, PrismReport,
     RoxyImportOptions, Section,
@@ -480,7 +480,8 @@ enum ServersCmd {
 enum ImportCmd {
     /// Import a .minecraft directory of the official launcher as an instance (copy).
     DotMinecraft {
-        /// .minecraft folder (defaults to the system one).
+        /// .minecraft folder (defaults to the system one; on Linux, the official launcher's
+        /// Flatpak one if only that one has a game).
         path: Option<PathBuf>,
         /// Name of the instance (defaults to "Minecraft <version>").
         #[arg(long)]
@@ -499,10 +500,11 @@ enum ImportCmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Import instances from Prism Launcher or MultiMC (an instance folder or the root).
+    /// Import instances from Prism Launcher, PolyMC or MultiMC (an instance folder or the root).
     Prism {
-        /// Prism or MultiMC data folder, or one instance folder inside it.
-        path: PathBuf,
+        /// Prism, PolyMC or MultiMC data folder, or one instance folder inside it (defaults to
+        /// the one found on this machine, Flatpak included).
+        path: Option<PathBuf>,
         /// Only this instance (name or folder); can be repeated.
         #[arg(long, value_name = "NAME")]
         instance: Vec<String>,
@@ -1569,8 +1571,12 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
             dry_run,
             force,
         }) => {
+            let source = match path {
+                Some(path) => path,
+                None => only_prism_root(lcore::import::prism::detect_roots())?,
+            };
             let opts = PrismImport {
-                source: path,
+                source,
                 instances: instance,
                 dry_run,
                 force,
@@ -4038,6 +4044,24 @@ fn print_dot_minecraft(report: &DotMinecraftReport, dry_run: bool) {
         println!("Dry run: nothing was written.");
     } else if let Some(id) = &report.imported {
         println!("Imported as {id} ({} files copied).", report.copied_files);
+    }
+}
+
+/// The Prism root to import from when no path is given: the only one found.
+fn only_prism_root(found: Vec<PathBuf>) -> Result<PathBuf> {
+    match <[PathBuf; 1]>::try_from(found) {
+        Ok([root]) => Ok(root),
+        Err(found) if found.is_empty() => Err(Error::InvalidInput(
+            "no Prism Launcher, PolyMC or MultiMC data folder found; give its path".into(),
+        )),
+        Err(found) => Err(Error::InvalidInput(format!(
+            "several launcher folders found, give one of them: {}",
+            found
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
     }
 }
 
