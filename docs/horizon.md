@@ -148,7 +148,7 @@ shard content list|enable|disable|remove|updates <inst Horizon> ...
 In the MCP, `search_content` accepts `source: "modrinth" | "horizon"` and with a
 Horizon instance it searches the default registry; `install_content` with a
 Horizon instance installs from the registry. JSON format in
-[cli-json.md](cli-json.md#registro-de-mods-de-horizon).
+[cli-json.md](cli-json.md#horizon-mod-registry).
 
 ## UI (Slint)
 
