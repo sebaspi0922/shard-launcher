@@ -671,6 +671,17 @@ fn extract_zip_with(
                 b.bytes = b.bytes.checked_sub(n).ok_or_else(too_big)?;
             }
         }
+        // Trusted archives (Horizon on macOS, natives) carry executables: keep their mode, as
+        // tar does. Untrusted ones keep the default mode.
+        #[cfg(unix)]
+        if budget.is_none()
+            && let Some(mode) = entry.unix_mode()
+        {
+            use std::os::unix::fs::PermissionsExt;
+            drop(f);
+            std::fs::set_permissions(&out, std::fs::Permissions::from_mode(mode & 0o777))
+                .map_err(|e| Error::io(&out, e))?;
+        }
     }
     Ok(())
 }
@@ -1165,6 +1176,35 @@ mod tests {
         assert!(!dest.join("META-INF").exists());
         assert!(!dir.path().join("fuera.so").exists());
         assert!(!Path::new("/abs.so").exists());
+    }
+
+    /// Horizon ships for macOS as a zip: if the executable bit is lost, `horizon-client
+    /// --launch-api` fails with "Permission denied" and the engine never installs.
+    #[cfg(unix)]
+    #[test]
+    fn extract_zip_conserva_el_bit_de_ejecucion() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("h.zip");
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, mode) in [("bin/horizon-client", 0o755), ("notas.txt", 0o644)] {
+            let opts = zip::write::SimpleFileOptions::default().unix_permissions(mode);
+            zip.start_file(name, opts).unwrap();
+            zip.write_all(b"x").unwrap();
+        }
+        write(&archive, &zip.finish().unwrap().into_inner());
+        let dest = dir.path().join("dest");
+        extract_zip(&archive, &dest, &[]).unwrap();
+
+        let mode = |p: &str| {
+            std::fs::metadata(dest.join(p))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777
+        };
+        assert_eq!(mode("bin/horizon-client"), 0o755);
+        assert_eq!(mode("notas.txt") & 0o111, 0);
     }
 
     #[test]
