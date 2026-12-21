@@ -938,6 +938,7 @@ pub fn sample_values(language: Option<&str>) -> Values {
         jvm_args: vec!["-XX:+UseG1GC".into()],
         concurrency: 8,
         check_updates: true,
+        update_channel: lcore::update::UpdateChannel::Stable,
         msa_set: true,
     }
 }

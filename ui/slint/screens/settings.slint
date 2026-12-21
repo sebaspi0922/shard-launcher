@@ -129,6 +129,9 @@ export global SettingsState {
     callback check-updates;
     in-out property <bool> auto-updates;
     callback auto-updates-changed(bool);
+    // 0 = stable, 1 = beta.
+    in property <int> update-channel;
+    callback update-channel-changed(int);
     in property <string> data-dir;
     callback copy-data-dir;
     in property <bool> msa-configured;
@@ -867,6 +870,18 @@ export component SettingsPage inherits Rectangle {
                                 label: @tr("settingsUpdatesAuto");
                                 accessible-id: "switch";
                                 toggled(v) => { SettingsState.auto-updates-changed(v); }
+                            }
+                        }
+                        Divider { }
+                        SettingRow {
+                            title: @tr("settingsUpdateChannel");
+                            description: @tr("settingsUpdateChannelDesc");
+                            SegmentedButton {
+                                options: [@tr("updateChannelStable"), @tr("updateChannelBeta")];
+                                selected: SettingsState.update-channel;
+                                label: @tr("settingsUpdateChannel");
+                                accessible-id: "seg";
+                                changed(i) => { SettingsState.update-channel-changed(i); }
                             }
                         }
                         Divider { }

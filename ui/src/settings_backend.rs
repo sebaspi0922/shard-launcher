@@ -170,8 +170,8 @@ impl SettingsActions for CoreSettings {
             let fields = pending.as_ref().map_or(fields, |(_, _, f)| f.union(fields));
             *pending = Some((seq, values.clone(), fields));
         }
-        let (core, lang, writer, pending) = (
-            self.backend.core.clone(),
+        let (backend, lang, writer, pending) = (
+            self.backend.clone(),
             self.lang.clone(),
             self.writer.clone(),
             self.pending.clone(),
@@ -181,12 +181,18 @@ impl SettingsActions for CoreSettings {
             let Some((seq, v, fields)) = pending.lock().expect("ajustes pendientes").take() else {
                 return;
             };
-            let r = core
+            let r = backend
+                .core
                 .update_settings(|s| v.apply(s, fields))
                 .await
                 .map(|s| Values::from_core(&s))
                 .map_err(|e| Failure::new(&lang, &e));
+            // Another channel offers other versions: what was offered may no longer apply.
+            let recheck = r.is_ok() && fields.has(Fields::UPDATE_CHANNEL);
             settings::post(move |s| s.saved(seq, r));
+            if recheck {
+                check_update_now(backend);
+            }
         });
     }
 
@@ -275,15 +281,19 @@ impl SettingsActions for CoreSettings {
     }
 
     fn check_update(&self) {
-        let b = self.backend.clone();
-        // In Installing or Ready it is not queried: the result would be discarded.
-        crate::backend::post(move |c| {
-            if c.update_checking() {
-                let rt = b.rt.clone();
-                rt.spawn(async move { b.check_update(true).await });
-            }
-        });
+        check_update_now(self.backend.clone());
     }
+}
+
+/// «Buscar» ("Check"): in Installing or Ready it is not queried, the result would be
+/// discarded.
+fn check_update_now(b: crate::backend::Backend) {
+    crate::backend::post(move |c| {
+        if c.update_checking() {
+            let rt = b.rt.clone();
+            rt.spawn(async move { b.check_update(true).await });
+        }
+    });
 }
 
 #[cfg(test)]

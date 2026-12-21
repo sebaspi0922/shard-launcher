@@ -14,6 +14,7 @@ use std::time::Duration;
 use lcore::events::Event;
 use lcore::java::JavaSource;
 use lcore::settings::CloseBehavior;
+use lcore::update::UpdateChannel;
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use crate::appearance::color;
@@ -37,6 +38,7 @@ pub struct Values {
     pub jvm_args: Vec<String>,
     pub concurrency: u32,
     pub check_updates: bool,
+    pub update_channel: UpdateChannel,
     /// There is an Azure client for the Microsoft login.
     pub msa_set: bool,
 }
@@ -51,6 +53,7 @@ impl Values {
             jvm_args: s.default_jvm_args.clone(),
             concurrency: s.max_concurrent_downloads.min(u32::MAX as usize) as u32,
             check_updates: s.check_updates,
+            update_channel: s.update_channel,
             msa_set: s.effective_msa_client_id().is_some(),
         }
     }
@@ -72,6 +75,10 @@ impl Values {
         set(
             self.check_updates != other.check_updates,
             Fields::CHECK_UPDATES,
+        );
+        set(
+            self.update_channel != other.update_channel,
+            Fields::UPDATE_CHANNEL,
         );
         f
     }
@@ -100,6 +107,9 @@ impl Values {
         if fields.has(Fields::CHECK_UPDATES) {
             s.check_updates = self.check_updates;
         }
+        if fields.has(Fields::UPDATE_CHANNEL) {
+            s.update_channel = self.update_channel;
+        }
     }
 
     /// Takes from `disk` all fields except `keep` (those being edited here and not yet saved).
@@ -125,6 +135,9 @@ impl Values {
         if !keep.has(Fields::CHECK_UPDATES) {
             self.check_updates = disk.check_updates;
         }
+        if !keep.has(Fields::UPDATE_CHANNEL) {
+            self.update_channel = disk.update_channel;
+        }
         self.msa_set = disk.msa_set;
     }
 }
@@ -142,7 +155,8 @@ impl Fields {
     pub const JVM_ARGS: Self = Self(1 << 4);
     pub const CONCURRENCY: Self = Self(1 << 5);
     pub const CHECK_UPDATES: Self = Self(1 << 7);
-    pub const ALL: Self = Self(0xFF);
+    pub const UPDATE_CHANNEL: Self = Self(1 << 8);
+    pub const ALL: Self = Self(0x1FF);
 
     pub fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
@@ -364,6 +378,16 @@ impl Settings {
             .edit(true, |v| v.concurrency = n.clamp(1, 32) as u32));
         on!(me, st, on_auto_updates_changed, |s, b| s
             .edit(false, |v| v.check_updates = b));
+        on!(me, st, on_update_channel_changed, |s, i| s.edit(
+            false,
+            |v| {
+                v.update_channel = if i == 1 {
+                    UpdateChannel::Beta
+                } else {
+                    UpdateChannel::Stable
+                }
+            }
+        ));
         on!(me, st, on_autostart_changed, |s, b| {
             s.set_state(|st| st.set_autostart(b));
             s.actions.set_autostart(b);
@@ -639,6 +663,10 @@ impl Settings {
             st.set_memory_mb(v.memory_mb.min(i32::MAX as u32) as i32);
             st.set_concurrency(v.concurrency.min(i32::MAX as u32) as i32);
             st.set_auto_updates(v.check_updates);
+            st.set_update_channel(match v.update_channel {
+                UpdateChannel::Stable => 0,
+                UpdateChannel::Beta => 1,
+            });
             st.set_msa_configured(v.msa_set);
             st.set_state(LoadState::Ready);
         });

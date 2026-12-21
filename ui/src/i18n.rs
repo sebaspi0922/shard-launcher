@@ -351,6 +351,7 @@ mod tests {
         "diffNormal",
         "modpackFromUrl",
         "skinsFromUrl",
+        "updateChannelBeta",
         // Only numbers and units.
         "playtimeHours",
         "playtimeMinutes",

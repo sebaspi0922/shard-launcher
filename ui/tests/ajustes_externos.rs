@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lcore::settings::{CloseBehavior, Settings as Disco};
+use lcore::update::UpdateChannel;
 use lcore::{Core, Options};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
@@ -174,6 +175,11 @@ impl App {
             jvm_args: shard_ui::settings::split_args(&st.get_jvm_args()),
             concurrency: st.get_concurrency() as u32,
             check_updates: st.get_auto_updates(),
+            update_channel: if st.get_update_channel() == 1 {
+                UpdateChannel::Beta
+            } else {
+                UpdateChannel::Stable
+            },
             msa_set: false,
         }
     }
@@ -188,6 +194,7 @@ enum Campo {
     Args,
     Concurrencia,
     Actualizaciones,
+    Canal,
 }
 
 impl Campo {
@@ -221,6 +228,9 @@ fn escribe(s: &mut Disco, campo: Campo, n: u8) {
         }
         Campo::Concurrencia => s.max_concurrent_downloads = 1 + (n as usize % 32),
         Campo::Actualizaciones => s.check_updates = n % 2 == 1,
+        Campo::Canal => {
+            s.update_channel = [UpdateChannel::Stable, UpdateChannel::Beta][n as usize % 2]
+        }
     }
 }
 
@@ -244,6 +254,7 @@ impl App {
             }
             Campo::Concurrencia => st.invoke_concurrency_changed(v.concurrency as i32),
             Campo::Actualizaciones => st.invoke_auto_updates_changed(v.check_updates),
+            Campo::Canal => st.invoke_update_channel_changed(n as i32 % 2),
         }
     }
 
@@ -261,6 +272,7 @@ impl App {
             Campo::Args => nuevo.jvm_args == visto.jvm_args,
             Campo::Concurrencia => nuevo.concurrency == visto.concurrency,
             Campo::Actualizaciones => nuevo.check_updates == visto.check_updates,
+            Campo::Canal => nuevo.update_channel == visto.update_channel,
         }
     }
 
@@ -295,6 +307,7 @@ fn campo() -> impl Strategy<Value = Campo> {
         Campo::Args,
         Campo::Concurrencia,
         Campo::Actualizaciones,
+        Campo::Canal,
     ])
 }
 

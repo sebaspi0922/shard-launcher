@@ -37,29 +37,29 @@ fn values() -> impl Strategy<Value = Values> {
         prop::collection::vec("[-A-Za-z0-9:+=.]{1,12}", 0..4),
         0..100u32,
         any::<bool>(),
+        any::<bool>(),
     )
         .prop_map(
-            |(
-                language,
-                close,
-                multiple,
-                memory_mb,
-                jvm_args,
-                concurrency,
-                check_updates,
-            )| Values {
-                language,
-                close: match close {
-                    0 => lcore::settings::CloseBehavior::Ask,
-                    1 => lcore::settings::CloseBehavior::Tray,
-                    _ => lcore::settings::CloseBehavior::Quit,
-                },
-                multiple,
-                memory_mb,
-                jvm_args,
-                concurrency,
-                check_updates,
-                ..sample_values(None)
+            |(language, close, multiple, memory_mb, jvm_args, concurrency, check_updates, beta)| {
+                Values {
+                    language,
+                    close: match close {
+                        0 => lcore::settings::CloseBehavior::Ask,
+                        1 => lcore::settings::CloseBehavior::Tray,
+                        _ => lcore::settings::CloseBehavior::Quit,
+                    },
+                    multiple,
+                    memory_mb,
+                    jvm_args,
+                    concurrency,
+                    check_updates,
+                    update_channel: if beta {
+                        lcore::update::UpdateChannel::Beta
+                    } else {
+                        lcore::update::UpdateChannel::Stable
+                    },
+                    ..sample_values(None)
+                }
             },
         )
 }
