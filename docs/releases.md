@@ -54,6 +54,8 @@ That way the website, AUR, Glama and the updater's stable channel stay on the la
 
 `gh workflow run release.yml --ref <branch>` does the same but creates no release: it uploads the packages (`shard-linux`, `shard-windows`, `shard-macos`) and the signatures with `latest.json` and `SHA256SUMS.txt` (`shard-release-prueba`) as workflow artifacts. The manifest URLs point to the tag of the version in `Cargo.toml`, which doesn't exist in a test.
 
+Run it on the three systems before a stable release, from the branch with the version bump, and tag only when it is green. A pre-release skips it: tag as soon as `main` is green on Linux, because the tag's own run builds and smoke-tests the three systems and leaves only a draft. Check its assets, `latest.json` and signatures before publishing it; if the run fails, nothing has been published.
+
 ## The CLI
 
 Every package ships the `shard` CLI next to the app. No package puts it on the PATH: do it yourself if you want to use it from a terminal or from an agent (`shard mcp`, `skills/shard/SKILL.md`).
