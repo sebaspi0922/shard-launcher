@@ -5,7 +5,7 @@
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
-import { FilledButton, TextButton } from "../components/buttons.slint";
+import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.slint";
 import { FormDialog, DialogActions, EmptyState, ErrorNote } from "../components/feedback.slint";
 import { ColorBadge } from "../components/panels.slint";
 import { LoadState } from "instances.slint";
@@ -435,9 +435,10 @@ export component DoctorLayer inherits Rectangle {
                 accessible-id: "cancel";
                 clicked => { DoctorState.rerun(); }
             }
-            FilledButton {
+            // Outlined: the primary action here is each diagnosis's fix.
+            OutlinedButton {
                 text: @tr("close");
-                accessible-id: "filled";
+                accessible-id: "close";
                 clicked => {
                     DoctorState.open = false;
                     DoctorState.closed();
