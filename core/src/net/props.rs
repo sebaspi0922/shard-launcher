@@ -232,11 +232,7 @@ proptest! {
         let dir = tempfile::tempdir().unwrap();
         let (offline, rechazada, con_estado) = rt().block_on(async {
             let cache = dir.path().join("cache");
-            let puerto = std::net::TcpListener::bind("127.0.0.1:0")
-                .unwrap()
-                .local_addr()
-                .unwrap()
-                .port();
+            let (_cerrado, puerto) = crate::net::servidor::puerto_cerrado();
             let caida = format!("http://127.0.0.1:{puerto}/x.json");
             let sin_red = Http::new(cache.clone(), true);
             sin_red.seed_cache(&caida, &viejo).await;

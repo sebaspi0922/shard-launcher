@@ -374,9 +374,11 @@ async fn shard_login_maps_invalid_credentials() {
 #[tokio::test]
 async fn shard_login_maps_unreachable_server_to_network() {
     let env = env().await;
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    drop(listener);
+    // Bound without `listen`: nobody answers, and no other server of this process can take
+    // the port while the test runs (a freed port can be reused by another test's mock).
+    let closed = tokio::net::TcpSocket::new_v4().unwrap();
+    closed.bind(([127, 0, 0, 1], 0).into()).unwrap();
+    let base = format!("http://{}", closed.local_addr().unwrap());
     env.core
         .update_settings(|settings| settings.yggdrasil_base_url = Some(base))
         .await

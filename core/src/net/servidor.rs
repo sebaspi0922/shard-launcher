@@ -46,6 +46,17 @@ impl Servidor {
     }
 }
 
+/// A local port where nobody listens, held for as long as the returned socket lives. The
+/// socket is bound without `listen`: a connection to the port is refused, and no other
+/// server of the test process can take it. Freeing a port and reusing its number is not
+/// enough: a mock started in between took it once and answered 418.
+pub(crate) fn puerto_cerrado() -> (tokio::net::TcpSocket, u16) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
+    let port = socket.local_addr().unwrap().port();
+    (socket, port)
+}
+
 pub(crate) async fn servidor() -> Servidor {
     servidor_con(None).await
 }
