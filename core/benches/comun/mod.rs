@@ -50,6 +50,7 @@ pub async fn crear_instancias(core: &Core, n: usize) -> Vec<String> {
                     mc: "1.20.1".into(),
                     loader,
                     loader_version: version.map(str::to_owned),
+                    extra: Default::default(),
                 },
             })
             .await

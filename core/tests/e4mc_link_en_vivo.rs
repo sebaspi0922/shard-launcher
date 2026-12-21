@@ -77,6 +77,7 @@ async fn el_link_llega_por_el_bus_y_se_lee_del_log() {
                 mc: "falsa".into(),
                 loader: LoaderKind::Vanilla,
                 loader_version: None,
+                extra: Default::default(),
             },
         })
         .await

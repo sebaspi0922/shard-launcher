@@ -1,11 +1,10 @@
-//! I22: reading and rewriting `instance.json` / `settings.json` loses no data. An old
-//! Shard that saves play time over a file written by a newer one must leave intact the
-//! fields it does not know and not lower the `schema`. Scope: top-level fields; what a
-//! new version adds inside `game`, `java`, `window`, `backups` or `imported_from`, and
-//! `content.json`, are out (see the follow-up issue in the PR). Numbers that do not fit
-//! in `i64`/`u64` (128-bit integers, `1e20`) or with more than ~17 decimal digits are not
-//! kept digit for digit either: `serde_json` turns them into `f64`. The extras in these
-//! tests do not use them on purpose.
+//! I22: reading and rewriting `instance.json` / `settings.json` loses no data. An old Shard that
+//! saves play time over a file written by a newer one must leave intact the fields it does not know
+//! and not lower the `schema`. Scope: top-level fields and those of `game`, `java`, `window`,
+//! `backups` and `imported_from` (#232); `content.json` is out. Numbers that do not fit in
+//! `i64`/`u64` (128-bit integers, `1e20`) or with more than ~17 decimal digits are not kept digit
+//! for digit either: `serde_json` turns them into `f64`. The extras in these tests do not use them
+//! on purpose.
 
 mod comun;
 
@@ -13,7 +12,7 @@ use std::path::Path;
 
 use comun::abrir;
 use lcore::Core;
-use lcore::instance::{GameVersion, Instance, LoaderKind, NewInstance};
+use lcore::instance::{BackupSettings, GameVersion, Instance, LoaderKind, NewInstance};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 use serde_json::{Map, Value, json};
@@ -41,6 +40,7 @@ async fn nueva(core: &Core, nombre: &str) -> Instance {
             mc: "1.21.1".into(),
             loader: LoaderKind::Vanilla,
             loader_version: None,
+            extra: Default::default(),
         },
     })
     .await
@@ -93,11 +93,133 @@ fn assert_extras(m: &Map<String, Value>, extras: &[(String, Value)]) {
     }
 }
 
+/// Nested objects of `instance.json` that can carry new fields.
+const ANIDADOS: [&str; 5] = ["game", "java", "window", "backups", "imported_from"];
+
+/// Puts `extras` inside each nested object (`imported_from` is created if it was not there).
+fn meter_anidados(m: &mut Map<String, Value>, extras: &[Vec<(String, Value)>]) {
+    m.insert(
+        "imported_from".into(),
+        json!({"kind": "roxy", "original_id": "x"}),
+    );
+    for (nombre, extras) in ANIDADOS.iter().zip(extras) {
+        let Some(Value::Object(o)) = m.get_mut(*nombre) else {
+            panic!("{nombre} no es un objeto");
+        };
+        for (k, v) in extras {
+            o.insert(k.clone(), v.clone());
+        }
+    }
+}
+
+fn assert_anidados(m: &Map<String, Value>, extras: &[Vec<(String, Value)>]) {
+    for (nombre, extras) in ANIDADOS.iter().zip(extras) {
+        let Some(Value::Object(o)) = m.get(*nombre) else {
+            panic!("{nombre} no es un objeto: {m:?}");
+        };
+        for (k, v) in extras {
+            assert_eq!(o.get(k), Some(v), "{nombre}: se perdió o cambió {k:?}");
+        }
+    }
+}
+
 proptest! {
     #![proptest_config(config(24))]
 
-    /// A session (`record_play_session`) on an `instance.json` from a newer version
-    /// keeps its unknown fields and does not lower the `schema`.
+    /// New fields inside `game`, `java`, `window`, `backups` and `imported_from` survive saving
+    /// (`update_instance`, a play session, the trash) and reading again.
+    #[test]
+    fn anidados_conservan_campos(
+        extras in prop::collection::vec(extras(), 5),
+        nombre in "[A-Za-z0-9 ]{1,12}",
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        rt().block_on(async {
+            let core = abrir(dir.path()).await;
+            let i = nueva(&core, "Mundo").await;
+            let ruta = core.instance_dir(&i.id).unwrap().join("instance.json");
+            let mut m = leer(&ruta);
+            meter_anidados(&mut m, &extras);
+            escribir(&ruta, &m);
+
+            core.update_instance(&i.id, |i| i.name = nombre.clone()).await.unwrap();
+            assert_anidados(&leer(&ruta), &extras);
+            let r = core.record_play_session(&i.id, 30).await.unwrap();
+            assert_anidados(&leer(&ruta), &extras);
+            prop_assert_eq!(core.get_instance(&i.id).await.unwrap(), r);
+
+            let borrada = core.delete_instance(&i.id).await.unwrap();
+            let r = core.restore_instance(&borrada.trash_id).await.unwrap();
+            assert_anidados(&leer(&core.instance_dir(&r.id).unwrap().join("instance.json")), &extras);
+            Ok(())
+        })?;
+    }
+
+    /// Changing a known field of a nested object (the Java memory) does not delete the unknown ones
+    /// of that same object, and the changed field holds the new value.
+    #[test]
+    fn editar_un_anidado_conserva_sus_campos(extras in prop::collection::vec(extras(), 5), mem in 512u32..32768) {
+        let dir = tempfile::tempdir().unwrap();
+        rt().block_on(async {
+            let core = abrir(dir.path()).await;
+            let i = nueva(&core, "Mundo").await;
+            let ruta = core.instance_dir(&i.id).unwrap().join("instance.json");
+            let mut m = leer(&ruta);
+            meter_anidados(&mut m, &extras);
+            escribir(&ruta, &m);
+
+            core.update_instance(&i.id, |i| {
+                i.java.memory_mb = Some(mem);
+                i.window.fullscreen = true;
+                i.backups.auto = true;
+            }).await.unwrap();
+
+            let m = leer(&ruta);
+            assert_anidados(&m, &extras);
+            prop_assert_eq!(m["java"]["memory_mb"].as_u64().unwrap(), u64::from(mem));
+            prop_assert_eq!(m["window"]["fullscreen"].as_bool().unwrap(), true);
+            prop_assert_eq!(m["backups"]["auto"].as_bool().unwrap(), true);
+            Ok(())
+        })?;
+    }
+
+    /// Saving the automatic backup settings (what the UI and the bridge do, building them without
+    /// unknown fields) changes the known ones and keeps the unknown ones of `backups`.
+    #[test]
+    fn ajustes_de_copias_conservan_campos(
+        extras in prop::collection::vec(extras(), 5),
+        auto in any::<bool>(),
+        horas in prop::option::of(1u32..1000),
+        max in prop::option::of(1u32..1000),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        rt().block_on(async {
+            let core = abrir(dir.path()).await;
+            let i = nueva(&core, "Mundo").await;
+            let ruta = core.instance_dir(&i.id).unwrap().join("instance.json");
+            let mut m = leer(&ruta);
+            meter_anidados(&mut m, &extras);
+            escribir(&ruta, &m);
+
+            let ajustes = BackupSettings {
+                auto,
+                interval_hours: horas,
+                max_count: max,
+                extra: Default::default(),
+            };
+            core.update_backup_settings(&i.id, ajustes).await.unwrap();
+
+            let m = leer(&ruta);
+            assert_anidados(&m, &extras);
+            prop_assert_eq!(m["backups"]["auto"].as_bool().unwrap(), auto);
+            prop_assert_eq!(m["backups"]["interval_hours"].as_u64().map(|n| n as u32), horas);
+            prop_assert_eq!(m["backups"]["max_count"].as_u64().map(|n| n as u32), max);
+            Ok(())
+        })?;
+    }
+
+    /// A session (`record_play_session`) on an `instance.json` from a newer version keeps its
+    /// unknown fields and does not lower the `schema`.
     #[test]
     fn partida_conserva_campos_y_schema(extras in extras(), schema in 1u32..=u32::MAX) {
         let dir = tempfile::tempdir().unwrap();

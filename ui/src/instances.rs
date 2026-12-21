@@ -364,6 +364,7 @@ mod tests {
             mc: mc.into(),
             loader,
             loader_version: loader_version.map(Into::into),
+            extra: Default::default(),
         }
     }
 

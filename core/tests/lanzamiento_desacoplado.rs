@@ -131,6 +131,7 @@ async fn la_salida_del_juego_llega_al_log_sin_el_token(token: &str) {
         skin_url: None,
         added_at: 1,
         last_used: None,
+        extra: Default::default(),
     });
     write(
         core.paths().accounts_file(),
@@ -168,6 +169,7 @@ async fn la_salida_del_juego_llega_al_log_sin_el_token(token: &str) {
                 mc: "falso".into(),
                 loader: LoaderKind::Vanilla,
                 loader_version: None,
+                extra: Default::default(),
             },
         })
         .await

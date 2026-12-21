@@ -73,6 +73,7 @@ fn copias_con_el_nucleo_real() {
             mc: "1.21.4".into(),
             loader: LoaderKind::Vanilla,
             loader_version: None,
+            extra: Default::default(),
         },
         created_at: 0,
         last_played: None,
@@ -277,6 +278,7 @@ fn copias_con_el_nucleo_real() {
             auto: true,
             interval_hours: Some(168),
             max_count: Some(1),
+            extra: Default::default(),
         },
     ))
     .unwrap();

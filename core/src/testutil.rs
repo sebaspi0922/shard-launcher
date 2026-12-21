@@ -36,6 +36,7 @@ pub(crate) async fn instance(core: &Core, name: &str) -> String {
             mc: "1.21".into(),
             loader: LoaderKind::Vanilla,
             loader_version: None,
+            extra: Default::default(),
         },
     })
     .await

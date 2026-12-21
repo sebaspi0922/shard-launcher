@@ -86,6 +86,7 @@ fn cuenta_sembrada() -> impl Strategy<Value = (Account, Renombre)> {
                 skin_url: None,
                 added_at: 1,
                 last_used: None,
+                extra: Default::default(),
             };
             (
                 cuenta,

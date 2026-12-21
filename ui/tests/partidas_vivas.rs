@@ -128,6 +128,7 @@ fn la_ui_refleja_las_partidas_de_otros_procesos() {
                 mc: "1.21.5".into(),
                 loader: LoaderKind::Vanilla,
                 loader_version: None,
+                extra: Default::default(),
             },
         }))
         .unwrap()

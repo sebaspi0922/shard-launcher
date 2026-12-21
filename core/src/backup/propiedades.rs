@@ -485,6 +485,7 @@ fn java() -> impl Strategy<Value = JavaSettings> {
             path,
             memory_mb,
             jvm_args,
+            extra: Default::default(),
         })
 }
 
@@ -603,6 +604,7 @@ fn juego() -> impl Strategy<Value = GameVersion> {
             mc: mc.into(),
             loader,
             loader_version: v.map(str::to_owned),
+            extra: Default::default(),
         })
 }
 

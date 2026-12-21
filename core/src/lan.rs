@@ -286,6 +286,7 @@ impl Content {
                 mc: mc.to_owned(),
                 loader,
                 loader_version: None,
+                extra: Default::default(),
             };
             let label = opts.backup_label.unwrap_or_else(|| BACKUP_LABEL.into());
             let (_, backup) = self

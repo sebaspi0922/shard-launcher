@@ -6,6 +6,7 @@ fn game(engine: Option<&str>, mc: &str) -> GameVersion {
         mc: mc.into(),
         loader: LoaderKind::Bedrock,
         loader_version: engine.map(str::to_owned),
+        extra: Default::default(),
     }
 }
 

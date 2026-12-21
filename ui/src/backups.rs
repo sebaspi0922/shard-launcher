@@ -55,6 +55,7 @@ impl Auto {
             auto: self.on,
             interval_hours: Some(self.interval_hours.max(1)),
             max_count: Some(self.max_count.max(1)),
+            extra: Default::default(),
         }
     }
 }

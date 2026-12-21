@@ -119,6 +119,7 @@ async fn setup() -> (tempfile::TempDir, Core, String, PathBuf) {
                 mc: "1.21.1".into(),
                 loader: LoaderKind::Fabric,
                 loader_version: None,
+                extra: Default::default(),
             },
         })
         .await

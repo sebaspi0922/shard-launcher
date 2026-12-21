@@ -141,6 +141,7 @@ impl Env {
                     mc: "falsa".into(),
                     loader: LoaderKind::Vanilla,
                     loader_version: None,
+                    extra: Default::default(),
                 },
             })
             .await
@@ -176,6 +177,7 @@ impl Env {
             skin_url: Some("http://textures/s1".into()),
             added_at: 1,
             last_used: None,
+            extra: Default::default(),
         });
         write(
             &self.core.paths().accounts_file(),
@@ -575,6 +577,7 @@ async fn sin_sesion_shard_guardada_no_se_descarga_nada() {
         skin_url: None,
         added_at: 1,
         last_used: None,
+        extra: Default::default(),
     });
     write(
         &env.core.paths().accounts_file(),

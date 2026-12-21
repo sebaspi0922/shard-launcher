@@ -68,6 +68,7 @@ fn mundos(c: &mut Criterion) {
                 mc: "1.20.1".into(),
                 loader: LoaderKind::Vanilla,
                 loader_version: None,
+                extra: Default::default(),
             },
         }))
         .unwrap();
@@ -97,6 +98,7 @@ fn mundos(c: &mut Criterion) {
                 mc: "1.20.1".into(),
                 loader: LoaderKind::Vanilla,
                 loader_version: None,
+                extra: Default::default(),
             },
         }))
         .unwrap();

@@ -82,6 +82,7 @@ async fn dos_lanzamientos_a_la_vez_llevan_cada_uno_su_dueno() {
                     mc: "falsa".into(),
                     loader: LoaderKind::Vanilla,
                     loader_version: None,
+                    extra: Default::default(),
                 },
             })
             .await

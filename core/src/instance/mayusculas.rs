@@ -40,6 +40,7 @@ fn juego() -> GameVersion {
         mc: "1.21".into(),
         loader: LoaderKind::Vanilla,
         loader_version: None,
+        extra: Default::default(),
     }
 }
 

@@ -51,6 +51,7 @@ async fn abrir(dir: &Path) -> (Core, String) {
                 mc: "1.21".into(),
                 loader: LoaderKind::Vanilla,
                 loader_version: None,
+                extra: Default::default(),
             },
         })
         .await
@@ -232,6 +233,7 @@ fn con_tope(max_count: Option<u32>) -> BackupSettings {
         auto: true,
         interval_hours: None,
         max_count,
+        extra: Default::default(),
     }
 }
 
