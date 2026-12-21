@@ -153,7 +153,6 @@ class Pesada(unittest.TestCase):
             self.assertEqual(len(list((Path(d) / "x" / "instances").glob("*/instance.json"))), 7)
             ajustes = json.loads((Path(d) / "x" / "settings.json").read_text())
             self.assertFalse(ajustes["check_updates"])
-            self.assertFalse(ajustes["discord_rpc"])
 
 
 @unittest.skipUnless(hasattr(os, "posix_fadvise") and sys.platform.startswith("linux"), "Linux only")

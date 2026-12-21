@@ -31,7 +31,7 @@ for n in range(1, 16):
     dst = p/'instances'/ident
     dst.mkdir()
     (dst/'instance.json').write_text(json.dumps(dict(sample, id=ident, name=f'Instancia de prueba {n:02}', last_played=None)))
-s = p/'settings.json'; settings = json.loads(s.read_text()); settings.update(check_updates=False, discord_rpc=False); s.write_text(json.dumps(settings))
+s = p/'settings.json'; settings = json.loads(s.read_text()); settings.update(check_updates=False); s.write_text(json.dumps(settings))
 PY
 fi
 for size in tipica max; do
