@@ -483,6 +483,16 @@ impl Core {
                 self.ensure_instance_stopped(instance_id).await?;
                 let removed = match self.installed_loader_id(&instance.game).await {
                     Some(id) => {
+                        // `versions/<id>` is shared by every instance with the same loader.
+                        for other in self.list_instances().await? {
+                            if other.id != instance_id
+                                && self.is_instance_running(&other.id).await
+                                && self.installed_loader_id(&other.game).await.as_deref()
+                                    == Some(id.as_str())
+                            {
+                                return Err(Error::InstanceRunning(other.id));
+                            }
+                        }
                         let dir = self
                             .paths()
                             .versions_dir()
