@@ -332,10 +332,9 @@ export component TitleBar inherits Rectangle {
             width: parent.width * root.activity.progress;
             background: Palette.accent.with-alpha(0.18);
         }
-        // En Flutter la fila va en un Stack sin posicionar dentro de los 28
-        // de alto: queda arriba (16 de alto), no centrada.
+        // Centred in the 28 px of the pill (Flutter left it at the top).
         row := HorizontalLayout {
-            y: 0;
+            y: (parent.height - self.height) / 2;
             height: 16px;
             padding-left: 12px;
             padding-right: 12px;
@@ -347,7 +346,12 @@ export component TitleBar inherits Rectangle {
                 border-radius: 3.5px;
                 background: Palette.success;
             }
-            if root.activity.phase != LaunchPhase.running: Spinner { size: 12px; stroke: 1.6px; y: 2px; }
+            if root.activity.phase != LaunchPhase.running: Spinner {
+                size: 12px;
+                stroke: 1.6px;
+                track: Palette.accent.with-alpha(0.25);
+                y: (16px - 12px) / 2;
+            }
             Txt { text: root.activity.name; style: Type.label-medium; }
             Txt {
                 text: root.activity-label;

@@ -285,6 +285,83 @@ fn partida_en_marcha_en_tarjeta_y_titulo() {
     assert!(by_id(&a.ui, "pill").is_empty());
 }
 
+/// Title bar pill: the spinner or the dot and both texts sit on the pill's middle line, with
+/// the same space on the left and on the right, in every phase.
+fn pildora_centrada_en_cada_estado() {
+    use i_slint_backend_testing::{AccessibleRole, ElementRoot};
+    let a = app("es");
+    let rect = |e: &ElementHandle| {
+        let (p, s) = (e.absolute_position(), e.size());
+        (p.x, p.y, s.width, s.height)
+    };
+    for phase in [
+        Phase::Preparing,
+        Phase::Downloading {
+            done: 1834,
+            total: 3920,
+        },
+        Phase::Starting,
+        Phase::Running,
+    ] {
+        a.ctl.set_phase("create-aeronautica", phase.clone());
+        settle();
+        let (px, py, pw, ph) = rect(&by_id(&a.ui, "pill")[0]);
+        let inside = |e: &ElementHandle| {
+            let (x, y, w, h) = rect(e);
+            w > 0.0 && x >= px && x + w <= px + pw && y >= py && y + h <= py + ph
+        };
+        let content: Vec<_> =
+            a.ui.root_element()
+                .query_descendants()
+                .match_predicate(move |e| {
+                    matches!(
+                        e.accessible_role(),
+                        Some(AccessibleRole::Text | AccessibleRole::ProgressIndicator)
+                    )
+                })
+                .find_all()
+                .into_iter()
+                .filter(|e| inside(e))
+                .collect();
+        let texts = content
+            .iter()
+            .filter(|e| e.accessible_role() == Some(AccessibleRole::Text))
+            .count();
+        assert_eq!(texts, 2, "{phase:?}: nombre y estado");
+        if phase != Phase::Running {
+            assert_eq!(content.len(), 3, "{phase:?}: con el spinner");
+        }
+        let middle = py + ph / 2.0;
+        for e in &content {
+            let (_, y, _, h) = rect(e);
+            assert!(
+                (y + h / 2.0 - middle).abs() <= 1.0,
+                "{phase:?}: {:?} {:?} centrado en {y}+{h}/2, la píldora en {middle}",
+                e.accessible_role(),
+                e.accessible_label()
+            );
+        }
+        let left = content.iter().map(|e| rect(e).0).fold(f32::MAX, f32::min);
+        let right = content
+            .iter()
+            .map(|e| {
+                let (x, _, w, _) = rect(e);
+                x + w
+            })
+            .fold(f32::MIN, f32::max);
+        if phase != Phase::Running {
+            assert!(
+                ((left - px) - (px + pw - right)).abs() <= 1.0,
+                "{phase:?}: {} a la izquierda, {} a la derecha",
+                left - px,
+                px + pw - right
+            );
+        }
+    }
+    a.ctl.set_phase("create-aeronautica", Phase::Idle);
+    settle();
+}
+
 fn estados_de_carga_error_y_vacio() {
     let ui = MainWindow::new().unwrap();
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
@@ -964,6 +1041,7 @@ fn interacciones() {
     cambiar_a_lista_y_jugar();
     botones_de_la_cabecera();
     partida_en_marcha_en_tarjeta_y_titulo();
+    pildora_centrada_en_cada_estado();
     estados_de_carga_error_y_vacio();
     navegar_por_el_rail();
     cerrar_pregunta_y_recuerda();

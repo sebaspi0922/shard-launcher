@@ -162,10 +162,14 @@ export component Spinner inherits Rectangle {
     in property <length> size: 36px;
     in property <length> stroke: 3.6px;
     in property <color> tint: Palette.accent;
+    // Full circle under the arc. A small spinner needs it: on a short arc alone, the eye does
+    // not find the centre.
+    in property <color> track: transparent;
     property <duration> born;
     init => { born = animation-tick(); }
-    // Without motion it stays still on the first frame.
-    property <float> ms: Theme.motion ? (animation-tick() - born) / 1ms : 0;
+    // Without motion it stays still on a three-quarter arc: the first frame is a dot at the top,
+    // which does not read as a spinner.
+    property <float> ms: Theme.motion ? (animation-tick() - born) / 1ms : 1333 / 2;
     property <float> cycle: mod(ms / 1333, 1);
     property <float> head: cycle < 0.5 ? Curves.fosi(cycle / 0.5) : 1;
     property <float> tail: cycle < 0.5 ? 0 : Curves.fosi((cycle - 0.5) / 0.5);
@@ -175,6 +179,17 @@ export component Spinner inherits Rectangle {
     width: size;
     height: size;
     accessible-role: progress-indicator;
+    if root.track != transparent: Path {
+        width: size;
+        height: size;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        stroke: root.track;
+        stroke-width: root.stroke;
+        MoveTo { x: 50; y: 5; }
+        ArcTo { x: 50; y: 95; radius-x: 45; radius-y: 45; sweep: true; }
+        ArcTo { x: 50; y: 5; radius-x: 45; radius-y: 45; sweep: true; }
+    }
     Path {
         width: size;
         height: size;
