@@ -285,8 +285,9 @@ impl Http {
     }
 
     /// GET of a JSON with a disk cache. If the copy is younger than `ttl`, it is not
-    /// requested; otherwise it is revalidated. Without a network, or if the server fails
-    /// transiently (408, 429 or 5xx), the copy is used even if it is old. A copy that no
+    /// requested; otherwise it is revalidated. Without a network, if the server fails
+    /// transiently (408, 429 or 5xx) or its body cannot be read, the copy is used even if
+    /// it is old. A copy that no
     /// longer fits `T` is treated as if it did not exist.
     pub async fn get_json_cached<T: DeserializeOwned>(
         &self,
@@ -328,14 +329,7 @@ impl Http {
 
         let resp = match result {
             Ok(resp) => resp,
-            Err(e) => {
-                // Without a network: the old copy is better than nothing.
-                if let Some((_, valor)) = cached {
-                    tracing::warn!(%url, error = %e, "using the cached copy");
-                    return Ok(valor);
-                }
-                return Err(e);
-            }
+            Err(e) => return copia_o(cached, url, e),
         };
 
         if resp.status() == StatusCode::NOT_MODIFIED
@@ -352,17 +346,19 @@ impl Http {
                 // 408, 429 and 5xx pass by themselves; 403 or 404 do not (they could be real).
                 if let Error::HttpStatus { status, .. } = e
                     && (status == 408 || status == 429 || status >= 500)
-                    && let Some((_, valor)) = cached
                 {
-                    tracing::warn!(%url, error = %e, "using the cached copy");
-                    return Ok(valor);
+                    return copia_o(cached, url, e);
                 }
                 return Err(e);
             }
         };
         let etag = header_string(&resp, header::ETAG);
         let last_modified = header_string(&resp, header::LAST_MODIFIED);
-        let body = leer_texto(resp).await?;
+        // A body cut short or past the cap is a failed download too.
+        let body = match leer_texto(resp).await {
+            Ok(body) => body,
+            Err(e) => return copia_o(cached, url, e),
+        };
         let value = serde_json::from_str::<T>(&body).map_err(|e| Error::json(url, e))?;
         let entry = CacheEntry {
             url: url.into(),
@@ -606,6 +602,17 @@ fn header_string(resp: &Response, name: header::HeaderName) -> Option<String> {
         .get(name)
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned)
+}
+
+/// The old copy of the cache, if there is one, is better than the error `e`.
+fn copia_o<T>(cached: Option<(CacheEntry, T)>, url: &str, e: Error) -> Result<T> {
+    match cached {
+        Some((_, valor)) => {
+            tracing::warn!(%url, error = %e, "using the cached copy");
+            Ok(valor)
+        }
+        None => Err(e),
+    }
 }
 
 /// Reads the body of `resp` in chunks and stops as soon as it goes past
@@ -1080,6 +1087,31 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, Error::Offline { .. }));
+    }
+
+    /// A body that cannot be read (cut, or past the cap) is a failed download like the
+    /// others: the old copy is served, and without one the error stays.
+    #[tokio::test]
+    async fn con_un_cuerpo_que_no_se_puede_leer_sirve_la_copia_vieja() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_bytes(vec![b' '; TOPE_CUERPO as usize + 1]),
+            )
+            .mount(&server)
+            .await;
+        let url = format!("{}/m.json", server.uri());
+        let dir = tempfile::tempdir().unwrap();
+        let http = Http::new(dir.path().into(), false).with_retry(fast());
+        http.seed_cache(&url, "[7]").await;
+
+        let v: Vec<u32> = http.get_json_cached(&url, Duration::ZERO).await.unwrap();
+        assert_eq!(v, [7]);
+        let err = http
+            .get_json_cached::<Vec<u32>>(&format!("{}/otro", server.uri()), Duration::ZERO)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::InvalidInput(_)), "{err:?}");
     }
 
     /// Names of the cache files (without stray temp files).
