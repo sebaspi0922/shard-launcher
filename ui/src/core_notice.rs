@@ -18,6 +18,7 @@ pub fn key(kind: &str) -> Option<&'static str> {
         "versions_dir_unreadable" => "noticeVersionsDirUnreadable",
         "version_json_invalid" => "noticeVersionJsonInvalid",
         "section_missing" => "noticeSectionMissing",
+        "profile_game_dir_missing" => "noticeProfileGameDirMissing",
         "prism_no_instance_cfg" => "noticePrismNoInstanceCfg",
         "prism_no_game_dir" => "noticePrismNoGameDir",
         "roxy_no_instance_json" => "noticeRoxyNoInstanceJson",

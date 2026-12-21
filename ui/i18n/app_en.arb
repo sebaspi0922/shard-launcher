@@ -969,6 +969,13 @@
       "section": {}
     }
   },
+  "noticeProfileGameDirMissing": "{profile}: its game folder {path} does not exist; copying from .minecraft",
+  "@noticeProfileGameDirMissing": {
+    "placeholders": {
+      "profile": {},
+      "path": {}
+    }
+  },
   "noticePrismNoInstanceCfg": "{folder}: no instance.cfg; skipped",
   "@noticePrismNoInstanceCfg": {
     "placeholders": {

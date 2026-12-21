@@ -4,7 +4,8 @@
 //! `profiles.*.{name,lastVersionId,gameDir,type,lastUsed}` is deserialized; the rest of the
 //! file (including `authenticationDatabase`) is discarded without being stored.
 //! `launcher_accounts*.json`, `launcher_msa_credentials*.bin` and anything outside the list
-//! of copyable sections are never opened.
+//! of copyable sections are never opened. When the chosen profile has its own `gameDir`, the
+//! sections are copied from that folder; the versions still come from `.minecraft`.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -236,26 +237,9 @@ fn inspect(root: &Path) -> Result<(DotMinecraftInfo, Scanned)> {
     let mut warnings = Warnings::default();
     let profiles = read_profiles(root, &mut warnings);
     let versions = read_versions(root, &mut warnings);
+    let (infos, scanned) = scan_sections(root, &mut warnings)?;
 
-    let mut infos = Vec::new();
-    let mut scanned = Vec::new();
-    for section in Section::ALL {
-        let mut tree = Tree::default();
-        let present = tree
-            .add_path(root, Path::new(section.rel_path()), &mut warnings)
-            .map_err(|e| Error::io(root.join(section.rel_path()), e))?;
-        infos.push(SectionInfo {
-            section,
-            present,
-            files: tree.files,
-            bytes: tree.bytes,
-        });
-        if present {
-            scanned.push((section, tree));
-        }
-    }
-
-    if versions.is_empty() && profiles.is_empty() && scanned.is_empty() {
+    if versions.is_empty() && profiles.is_empty() && scanned.sections.is_empty() {
         return Err(Error::InvalidInput(format!(
             "{} does not look like a .minecraft directory (no versions/, launcher_profiles.json or content)",
             root.display()
@@ -269,8 +253,30 @@ fn inspect(root: &Path) -> Result<(DotMinecraftInfo, Scanned)> {
             sections: infos,
             warnings,
         },
-        Scanned { sections: scanned },
+        scanned,
     ))
+}
+
+/// The copyable sections of a game folder (`.minecraft` or a profile's `gameDir`).
+fn scan_sections(root: &Path, warnings: &mut Warnings) -> Result<(Vec<SectionInfo>, Scanned)> {
+    let mut infos = Vec::new();
+    let mut scanned = Vec::new();
+    for section in Section::ALL {
+        let mut tree = Tree::default();
+        let present = tree
+            .add_path(root, Path::new(section.rel_path()), warnings)
+            .map_err(|e| Error::io(root.join(section.rel_path()), e))?;
+        infos.push(SectionInfo {
+            section,
+            present,
+            files: tree.files,
+            bytes: tree.bytes,
+        });
+        if present {
+            scanned.push((section, tree));
+        }
+    }
+    Ok((infos, Scanned { sections: scanned }))
 }
 
 fn read_profiles(root: &Path, warnings: &mut Warnings) -> Vec<LauncherProfile> {
@@ -488,6 +494,9 @@ impl DotMinecraftImport {
 #[derive(Debug, Clone, Serialize)]
 pub struct DotMinecraftPlan {
     pub source: PathBuf,
+    /// The chosen profile's own game folder (`gameDir`), where the sections are copied from;
+    /// `None` = `source`.
+    pub game_dir: Option<PathBuf>,
     pub name: String,
     /// Id the instance will have.
     pub new_id: String,
@@ -513,6 +522,8 @@ pub struct DotMinecraftReport {
 struct Work {
     /// Slug of the name, from which `plan.new_id` came (`base` or `base-N`).
     base: String,
+    /// Folder the sections are copied from: `.minecraft` or the profile's `gameDir`.
+    content_root: PathBuf,
     tree: Tree,
     version_dir: Option<(PathBuf, Tree)>,
 }
@@ -584,7 +595,7 @@ impl Core {
         );
         let prog = progress.clone();
         let copied = blocking(move || -> Result<u64> {
-            let mut copied = copy_tree(&source, &game_dir, &work.tree, &prog)?;
+            let mut copied = copy_tree(&work.content_root, &game_dir, &work.tree, &prog)?;
             if let Some((_, tree)) = &work.version_dir {
                 copied += copy_tree(&source, &data_root, tree, &prog)?;
             }
@@ -626,7 +637,28 @@ fn plan(
     let (info, scanned) = inspect(&source)?;
     let mut warnings = info.warnings.clone();
 
-    let game = resolve_game(&info, opts)?;
+    let (game, profile) = resolve_game(&info, opts)?;
+
+    // A profile with its own `gameDir` keeps its worlds, mods and options there; the versions
+    // stay in `.minecraft`.
+    let mut game_dir = None;
+    if let Some(p) = profile
+        && let Some(dir) = &p.game_dir
+    {
+        let dir = source.join(dir);
+        match fs::canonicalize(&dir) {
+            Ok(d) if d == source => {}
+            Ok(d) if d.is_dir() => {
+                guard_overlap(&d, paths.root())?;
+                game_dir = Some(d);
+            }
+            _ => warnings.push(notice::profile_game_dir_missing(&p.name, dir.display())),
+        }
+    }
+    let scanned = match &game_dir {
+        Some(d) => scan_sections(d, &mut warnings)?.1.sections,
+        None => scanned.sections,
+    };
 
     // Chosen sections, without repeats and in canonical order.
     let wanted: HashSet<Section> = if opts.sections.is_empty() {
@@ -637,7 +669,7 @@ fn plan(
     let mut sections = Vec::new();
     let mut tree = Tree::default();
     for section in Section::ALL.into_iter().filter(|s| wanted.contains(s)) {
-        match scanned.sections.iter().find(|(s, _)| *s == section) {
+        match scanned.iter().find(|(s, _)| *s == section) {
             Some((_, t)) => {
                 sections.push(SectionInfo {
                     section,
@@ -688,8 +720,10 @@ fn plan(
     let base = slugify(&name);
     let new_id = alloc_id(paths, &base, &mut HashSet::new())?;
 
+    let content_root = game_dir.clone().unwrap_or_else(|| source.clone());
     let plan = DotMinecraftPlan {
         source,
+        game_dir,
         name,
         new_id,
         game,
@@ -703,6 +737,7 @@ fn plan(
         plan,
         Work {
             base,
+            content_root,
             tree,
             version_dir,
         },
@@ -710,33 +745,38 @@ fn plan(
 }
 
 /// Version of the instance: the requested one or, by default, the one of the most
-/// recently used profile (or the newest installed version).
-fn resolve_game(info: &DotMinecraftInfo, opts: &DotMinecraftImport) -> Result<GameVersion> {
+/// recently used profile (or the newest installed version). Also the profile it came from, if
+/// it came from one.
+fn resolve_game<'a>(
+    info: &'a DotMinecraftInfo,
+    opts: &DotMinecraftImport,
+) -> Result<(GameVersion, Option<&'a LauncherProfile>)> {
     let installed = |id: &str| info.versions.iter().find(|v| v.id == id);
-    let from_profile = |p: &LauncherProfile| {
+    let from_profile = |p: &'a LauncherProfile| {
         p.last_version_id
             .as_deref()
             .and_then(installed)
-            .map(|v| v.game.clone())
+            .map(|v| (v.game.clone(), Some(p)))
     };
 
-    let mut game = match opts.mc_version.as_deref().map(str::trim) {
+    let (mut game, profile) = match opts.mc_version.as_deref().map(str::trim) {
         Some(wanted) if !wanted.is_empty() => {
             if let Some(v) = installed(wanted) {
-                v.game.clone()
-            } else if let Some(game) = info
+                (v.game.clone(), None)
+            } else if let Some(found) = info
                 .profiles
                 .iter()
                 .find(|p| p.id == wanted || p.name == wanted)
                 .and_then(from_profile)
             {
-                game
+                found
             } else {
-                GameVersion {
+                let game = GameVersion {
                     mc: wanted.to_owned(),
                     loader: LoaderKind::Vanilla,
                     loader_version: None,
-                }
+                };
+                (game, None)
             }
         }
         _ => {
@@ -749,7 +789,7 @@ fn resolve_game(info: &DotMinecraftInfo, opts: &DotMinecraftImport) -> Result<Ga
                     info.versions
                         .iter()
                         .max_by_key(|v| v.modified_at)
-                        .map(|v| v.game.clone())
+                        .map(|v| (v.game.clone(), None))
                 })
                 .ok_or_else(|| {
                     Error::InvalidInput(
@@ -767,7 +807,7 @@ fn resolve_game(info: &DotMinecraftInfo, opts: &DotMinecraftImport) -> Result<Ga
         // Horizon needs a build (`shard horizon create`): without one it does not exist.
         crate::loader::check_game(&game)?;
     }
-    Ok(game)
+    Ok((game, profile))
 }
 
 /// `fuzz_json_red`: a `launcher_profiles.json` and a `.minecraft` version JSON. A version
@@ -999,7 +1039,7 @@ mod tests {
         assert_eq!(err.kind(), "invalid_input");
         // The other loaders are left with their version to be chosen.
         for loader in [LoaderKind::Fabric, LoaderKind::NeoForge, LoaderKind::Forge] {
-            let g = resolve_game(&info, &con(loader)).unwrap();
+            let (g, _) = resolve_game(&info, &con(loader)).unwrap();
             assert!(crate::loader::check_game(&g).is_ok());
             assert_eq!((g.loader, g.loader_version), (loader, None));
         }

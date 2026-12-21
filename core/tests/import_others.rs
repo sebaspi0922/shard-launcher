@@ -362,6 +362,70 @@ async fn importa_todo_y_no_toca_cuentas() {
     }
 }
 
+/// A profile with its own game folder (`gameDir`) keeps its worlds, mods and options there:
+/// they are copied from it, the versions still come from `.minecraft`. If the folder is gone,
+/// a notice says so and `.minecraft` is used.
+#[tokio::test]
+async fn el_perfil_con_su_game_dir_copia_de_alli() {
+    let e = env(build_dot_minecraft).await;
+    let modded = e.src.parent().unwrap().join("mc modded");
+    write(modded.join("saves/Isla/level.dat"), b"isla");
+    write(modded.join("mods/create.jar"), b"create");
+    write(modded.join("options.txt"), b"fov:110\n");
+    let mut profiles: Value =
+        serde_json::from_slice(&fs::read(e.src.join("launcher_profiles.json")).unwrap()).unwrap();
+    profiles["profiles"]["p4"] = json!({
+        "name": "Modded", "lastVersionId": "1.20.1-forge-47.2.0",
+        "gameDir": modded.display().to_string(), "type": "custom",
+        "lastUsed": "2025-06-01T00:00:00.000Z"
+    });
+    write(e.src.join("launcher_profiles.json"), profiles.to_string());
+
+    let report = e
+        .core
+        .import_dot_minecraft(&DotMinecraftImport::new(&e.src))
+        .await
+        .unwrap();
+    assert_eq!(report.plan.game.loader, LoaderKind::Forge);
+    assert_eq!(
+        report.plan.game_dir.as_deref(),
+        Some(fs::canonicalize(&modded).unwrap().as_path())
+    );
+    let id = report.imported.unwrap();
+    let copied = tree(&e.core.instance_game_dir(&id).unwrap());
+    let expected: BTreeSet<String> = ["saves/Isla/level.dat", "mods/create.jar", "options.txt"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    assert_eq!(copied, expected);
+
+    // «Con Fabric» points to a folder that does not exist: notice and `.minecraft`.
+    let plan = e
+        .core
+        .import_dot_minecraft(&DotMinecraftImport {
+            mc_version: Some("Con Fabric".into()),
+            dry_run: true,
+            ..DotMinecraftImport::new(&e.src)
+        })
+        .await
+        .unwrap()
+        .plan;
+    assert_eq!(plan.game_dir, None);
+    assert!(
+        plan.warnings
+            .iter()
+            .any(|w| w.kind == "profile_game_dir_missing" && w.params["profile"] == "Con Fabric"),
+        "{:?}",
+        plan.warnings
+    );
+    let mods = plan
+        .sections
+        .iter()
+        .find(|s| s.section == Section::Mods)
+        .unwrap();
+    assert_eq!(mods.files, 2, "los mods de .minecraft");
+}
+
 #[tokio::test]
 async fn secciones_version_y_loader_a_medida() {
     let e = env(build_dot_minecraft).await;
