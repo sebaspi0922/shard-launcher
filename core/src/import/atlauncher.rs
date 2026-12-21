@@ -210,6 +210,7 @@ fn game(id: Option<String>, loader: Option<RawLoader>) -> std::result::Result<Ga
         mc,
         loader,
         loader_version,
+        extra: Default::default(),
     };
     // A loader version that does not match this Minecraft is dropped: the newest one is used.
     if crate::loader::check_game(&game).is_err() {

@@ -132,8 +132,8 @@ pub struct GameVersion {
     pub loader: LoaderKind,
     #[serde(default)]
     pub loader_version: Option<String>,
-    /// Campos que esta versión no conoce (los escribió una Shard más nueva); se guardan tal cual,
-    /// como `Instance::extra`.
+    /// Fields that this version does not know (written by a newer Shard); they are kept as they
+    /// are, like `Instance::extra`.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -147,8 +147,8 @@ pub struct JavaSettings {
     pub memory_mb: Option<u32>,
     /// `None` = argumentos globales; `Some(vec![])` = ninguno.
     pub jvm_args: Option<Vec<String>>,
-    /// Campos que esta versión no conoce (los escribió una Shard más nueva); se guardan tal cual,
-    /// como `Instance::extra`.
+    /// Fields that this version does not know (written by a newer Shard); they are kept as they
+    /// are, like `Instance::extra`.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -159,8 +159,8 @@ pub struct WindowSettings {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub fullscreen: bool,
-    /// Campos que esta versión no conoce (los escribió una Shard más nueva); se guardan tal cual,
-    /// como `Instance::extra`.
+    /// Fields that this version does not know (written by a newer Shard); they are kept as they
+    /// are, like `Instance::extra`.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -171,8 +171,8 @@ pub struct BackupSettings {
     pub auto: bool,
     pub interval_hours: Option<u32>,
     pub max_count: Option<u32>,
-    /// Campos que esta versión no conoce (los escribió una Shard más nueva); se guardan tal cual,
-    /// como `Instance::extra`.
+    /// Fields that this version does not know (written by a newer Shard); they are kept as they
+    /// are, like `Instance::extra`.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -182,8 +182,8 @@ pub struct ImportedFrom {
     /// `roxy`, `dot-minecraft`, `prism`…
     pub kind: String,
     pub original_id: String,
-    /// Campos que esta versión no conoce (los escribió una Shard más nueva); se guardan tal cual,
-    /// como `Instance::extra`.
+    /// Fields that this version does not know (written by a newer Shard); they are kept as they
+    /// are, like `Instance::extra`.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -209,12 +209,12 @@ pub struct Instance {
     pub dev_console: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imported_from: Option<ImportedFrom>,
-    /// Campos de primer nivel que esta versión no conoce (los escribió una Shard más nueva). Se
-    /// guardan tal cual al reescribir el archivo, para que una versión vieja no los borre; lo
-    /// mismo hacen `game`, `java`, `window`, `backups` e `imported_from` con los suyos. Tampoco
-    /// son exactos los números que no caben en `i64`/`u64` (se pasan a `f64`: `1e20` pierde
-    /// ceros, un entero de 128 bits se redondea) ni los decimales con más de ~17 dígitos; los
-    /// enteros y textos sí se conservan tal cual.
+    /// Top-level fields that this version does not know (written by a newer Shard). They are saved
+    /// as they are when the file is rewritten, so that an old version does not delete them; `game`,
+    /// `java`, `window`, `backups` and `imported_from` do the same with theirs. Numbers that do not
+    /// fit in `i64`/`u64` are not exact either (they go to `f64`: `1e20` loses zeros, a 128-bit
+    /// integer is rounded), nor are decimals with more than ~17 digits; integers and texts are kept
+    /// as they are.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }

@@ -1,6 +1,7 @@
-//! #168: reescribir `accounts.json` (añadir, activar o quitar una cuenta) no pierde lo que una
-//! Shard más nueva escribió en él: ni el `schema` (no se baja a 1), ni los campos de primer nivel
-//! ni los de cada cuenta. Los extras de estos tests no usan números que `serde_json` pase a `f64`.
+//! #168: rewriting `accounts.json` (adding, activating or removing an account) loses nothing a
+//! newer Shard wrote in it: not the `schema` (it is not lowered to 1), nor the top-level fields,
+//! nor those of each account. The extras in these tests do not use numbers that `serde_json` turns
+//! into `f64`.
 
 mod comun;
 
@@ -34,7 +35,7 @@ fn leer(ruta: &Path) -> Map<String, Value> {
     m
 }
 
-/// JSON cualquiera de profundidad acotada, sin f64.
+/// Any JSON of bounded depth, without `f64`.
 fn valor() -> impl Strategy<Value = Value> {
     let hoja = prop_oneof![
         Just(Value::Null),
@@ -52,7 +53,7 @@ fn valor() -> impl Strategy<Value = Value> {
     })
 }
 
-/// Claves que ninguna versión conocida usa.
+/// Keys that no known version uses.
 fn extras() -> impl Strategy<Value = Vec<(String, Value)>> {
     prop::collection::btree_map(
         "\\PC{0,8}".prop_map(|s| format!("futuro_{s}")),
@@ -75,8 +76,8 @@ fn cuenta(id: &str, nombre: &str, extras: &[(String, Value)]) -> Value {
 proptest! {
     #![proptest_config(config(24))]
 
-    /// Un `accounts.json` con `schema` futuro y campos nuevos (arriba y en cada cuenta) sobrevive
-    /// a añadir una cuenta, activar otra y quitar la primera.
+    /// An `accounts.json` with a future `schema` and new fields (at the top and in each account)
+    /// survives adding an account, activating another and removing the first.
     #[test]
     fn cuentas_conservan_campos_y_schema(
         arriba in extras(),
@@ -129,7 +130,7 @@ proptest! {
     }
 }
 
-/// El caso de la ficha, tal cual: `schema: 2` y un campo nuevo sobreviven a añadir una cuenta.
+/// The reported case, as is: `schema: 2` and a new field survive adding an account.
 #[tokio::test]
 async fn schema_2_con_campo_nuevo_sobrevive_a_anadir_una_cuenta() {
     let dir = tempfile::tempdir().unwrap();
@@ -151,8 +152,8 @@ async fn schema_2_con_campo_nuevo_sobrevive_a_anadir_una_cuenta() {
     assert_eq!(m["accounts"].as_array().unwrap().len(), 1);
 }
 
-/// Un archivo de esta versión (`schema: 1`, sin extras) no gana campos (las claves salen
-/// ordenadas porque `Map` las ordena al leer).
+/// A file from this version (`schema: 1`, no extras) gains no fields (the keys come out sorted
+/// because `Map` sorts them when reading).
 #[tokio::test]
 async fn archivo_de_esta_version_no_gana_campos() {
     let dir = tempfile::tempdir().unwrap();

@@ -1,10 +1,10 @@
-//! I22: leer y reescribir `instance.json` / `settings.json` no pierde datos. Una Shard vieja que
-//! guarda el tiempo de juego sobre un archivo escrito por una más nueva debe dejar intactos los
-//! campos que no conoce y no bajar el `schema`. Alcance: los campos de primer nivel y los de
-//! `game`, `java`, `window`, `backups` e `imported_from` (#232); `content.json` queda fuera. Los
-//! números que no caben en `i64`/`u64` (enteros de 128 bits, `1e20`) o con más de ~17 dígitos
-//! decimales tampoco se conservan al dígito: `serde_json` los pasa a `f64`. Los extras de estos
-//! tests no los usan a propósito.
+//! I22: reading and rewriting `instance.json` / `settings.json` loses no data. An old Shard that
+//! saves play time over a file written by a newer one must leave intact the fields it does not know
+//! and not lower the `schema`. Scope: top-level fields and those of `game`, `java`, `window`,
+//! `backups` and `imported_from` (#232); `content.json` is out. Numbers that do not fit in
+//! `i64`/`u64` (128-bit integers, `1e20`) or with more than ~17 decimal digits are not kept digit
+//! for digit either: `serde_json` turns them into `f64`. The extras in these tests do not use them
+//! on purpose.
 
 mod comun;
 
@@ -93,10 +93,10 @@ fn assert_extras(m: &Map<String, Value>, extras: &[(String, Value)]) {
     }
 }
 
-/// Objetos anidados de `instance.json` que pueden traer campos nuevos.
+/// Nested objects of `instance.json` that can carry new fields.
 const ANIDADOS: [&str; 5] = ["game", "java", "window", "backups", "imported_from"];
 
-/// Pone `extras` dentro de cada objeto anidado (`imported_from` se crea si no estaba).
+/// Puts `extras` inside each nested object (`imported_from` is created if it was not there).
 fn meter_anidados(m: &mut Map<String, Value>, extras: &[Vec<(String, Value)>]) {
     m.insert(
         "imported_from".into(),
@@ -126,8 +126,8 @@ fn assert_anidados(m: &Map<String, Value>, extras: &[Vec<(String, Value)>]) {
 proptest! {
     #![proptest_config(config(24))]
 
-    /// Campos nuevos dentro de `game`, `java`, `window`, `backups` e `imported_from` sobreviven a
-    /// guardar (`update_instance`, una partida, la papelera) y a leer de nuevo.
+    /// New fields inside `game`, `java`, `window`, `backups` and `imported_from` survive saving
+    /// (`update_instance`, a play session, the trash) and reading again.
     #[test]
     fn anidados_conservan_campos(
         extras in prop::collection::vec(extras(), 5),
@@ -155,8 +155,8 @@ proptest! {
         })?;
     }
 
-    /// Cambiar un campo conocido de un objeto anidado (la memoria de Java) no borra los
-    /// desconocidos de ese mismo objeto, y el campo cambiado vale lo nuevo.
+    /// Changing a known field of a nested object (the Java memory) does not delete the unknown ones
+    /// of that same object, and the changed field holds the new value.
     #[test]
     fn editar_un_anidado_conserva_sus_campos(extras in prop::collection::vec(extras(), 5), mem in 512u32..32768) {
         let dir = tempfile::tempdir().unwrap();
@@ -183,8 +183,8 @@ proptest! {
         })?;
     }
 
-    /// Guardar los ajustes de copias automáticas (lo que hacen la UI y el puente, que los arman
-    /// sin campos desconocidos) cambia los conocidos y conserva los desconocidos de `backups`.
+    /// Saving the automatic backup settings (what the UI and the bridge do, building them without
+    /// unknown fields) changes the known ones and keeps the unknown ones of `backups`.
     #[test]
     fn ajustes_de_copias_conservan_campos(
         extras in prop::collection::vec(extras(), 5),
@@ -218,8 +218,8 @@ proptest! {
         })?;
     }
 
-    /// Una partida (`record_play_session`) sobre un `instance.json` de una versión más nueva
-    /// conserva sus campos desconocidos y no baja el `schema`.
+    /// A session (`record_play_session`) on an `instance.json` from a newer version keeps its
+    /// unknown fields and does not lower the `schema`.
     #[test]
     fn partida_conserva_campos_y_schema(extras in extras(), schema in 1u32..=u32::MAX) {
         let dir = tempfile::tempdir().unwrap();

@@ -400,6 +400,7 @@ async fn the_server_game_follows_the_instance_loader() {
             mc: MC.into(),
             loader,
             loader_version: (loader == LoaderKind::Fabric).then(|| LOADER.into()),
+            extra: Default::default(),
         },
     };
     let fabric = core

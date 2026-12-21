@@ -1,6 +1,6 @@
-//! I22: una instancia guardada y leída vuelve idéntica. Sin copiar la estructura: se usan los
-//! tipos reales de `instance.rs` y se compara con `PartialEq`. Con campos desconocidos al azar
-//! en el primer nivel y dentro de `game`, `java`, `window`, `backups` e `imported_from`.
+//! I22: an instance saved and read comes back identical. Without copying the structure: the real
+//! types of `instance.rs` are used and compared with `PartialEq`. With random unknown fields at the
+//! top level and inside `game`, `java`, `window`, `backups` and `imported_from`.
 
 use std::path::PathBuf;
 
@@ -30,8 +30,8 @@ fn opcion<T: std::fmt::Debug>(s: impl Strategy<Value = T>) -> impl Strategy<Valu
     prop::option::of(s)
 }
 
-/// Campos que ninguna versión conocida usa, con valores JSON exactos (sin decimales: un `f64` no
-/// vuelve al dígito). Las claves llevan prefijo para no chocar con los campos reales.
+/// Fields that no known version uses, with exact JSON values (no decimals: an `f64` does not come
+/// back digit for digit). The keys carry a prefix so they do not clash with the real fields.
 fn extras() -> impl Strategy<Value = serde_json::Map<String, serde_json::Value>> {
     use serde_json::Value;
     let hoja = prop_oneof![
@@ -237,9 +237,9 @@ proptest! {
     }
 }
 
-/// Un `instance.json` de una versión más nueva, con campos que esta no conoce, se lee y al
-/// reescribirlo se conservan todos: los de primer nivel y los de dentro de `game`, `java`,
-/// `window`, `backups` e `imported_from` (#232).
+/// An `instance.json` from a newer version, with fields this one does not know, is read, and
+/// rewriting it keeps them all: the top-level ones and those inside `game`, `java`, `window`,
+/// `backups` and `imported_from` (#232).
 #[test]
 fn campos_desconocidos_se_leen_y_se_conservan_al_reescribir() {
     let json = r#"{
@@ -263,8 +263,8 @@ fn campos_desconocidos_se_leen_y_se_conservan_al_reescribir() {
     assert!(i.window.fullscreen && i.backups.auto);
     assert_eq!(i.imported_from.as_ref().unwrap().kind, "prism");
 
-    // Reescrito, trae todo lo que se leyó, campo por campo y en cada nivel (y lo que la versión
-    // vieja añade por defecto, como `playtime_seconds`).
+    // Rewritten, it carries everything that was read, field by field and at every level (plus what
+    // the old version adds by default, such as `playtime_seconds`).
     fn contiene(nuevo: &serde_json::Value, viejo: &serde_json::Value, ruta: &str) {
         match viejo {
             serde_json::Value::Object(m) => {
@@ -280,7 +280,7 @@ fn campos_desconocidos_se_leen_y_se_conservan_al_reescribir() {
     }
     let reescrito: serde_json::Value = serde_json::to_value(&i).unwrap();
     contiene(&reescrito, &serde_json::from_str(json).unwrap(), "");
-    // Lo conocido sí vuelve igual.
+    // What is known does come back the same.
     assert_eq!(serde_json::from_value::<Instance>(reescrito).unwrap(), i);
 }
 

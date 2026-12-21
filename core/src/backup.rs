@@ -351,8 +351,8 @@ impl Core {
         }
         let instance = self
             .update_instance(instance_id, |i| {
-                // Quien llama arma `settings` sin los campos que esta versión no conoce:
-                // se quedan los de la instancia.
+                // The caller builds `settings` without the fields this version does not know: the
+                // instance's stay.
                 let extra = std::mem::take(&mut i.backups.extra);
                 i.backups = BackupSettings { extra, ..settings };
             })

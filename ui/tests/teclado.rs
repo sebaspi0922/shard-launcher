@@ -1250,6 +1250,7 @@ fn contenido_bedrock_con_teclado() {
         mc: "latest".into(),
         loader: LoaderKind::Bedrock,
         loader_version: Some("bedrock_on_linux".into()),
+        extra: Default::default(),
     };
     let mut list = fixtures::sample_instances();
     list.push(Record {

@@ -106,6 +106,7 @@ fn instancias() -> Vec<Record> {
         mc: "26.3".into(),
         loader: LoaderKind::Horizon,
         loader_version: Some("nightly-2026-12-13-9f42064".into()),
+        extra: Default::default(),
     };
     h.loader = "horizon".into();
     h.edition = "horizon".into();
@@ -115,6 +116,7 @@ fn instancias() -> Vec<Record> {
         mc: "latest".into(),
         loader: LoaderKind::Bedrock,
         loader_version: Some("bedrock_on_linux".into()),
+        extra: Default::default(),
     };
     list.push(Record {
         id: BEDROCK.into(),
@@ -728,6 +730,7 @@ fn contenido_horizon(a: &App, out: &Path, lang: &str) {
         mc: "26.3".into(),
         loader: LoaderKind::Horizon,
         loader_version: Some("nightly-2026-12-13-9f42064".into()),
+        extra: Default::default(),
     };
     a.detail.loaded(HORIZON, Ok(d));
     settle();
