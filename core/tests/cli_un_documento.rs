@@ -31,7 +31,7 @@ fn documentos(stdout: &str) -> Vec<Value> {
 fn errores_por_codigo() -> Vec<(i32, Vec<String>)> {
     let doc = include_str!("../../docs/cli-json.md");
     let tabla = doc
-        .split("## Códigos de salida")
+        .split("## Exit codes")
         .nth(1)
         .expect("tabla de códigos");
     tabla

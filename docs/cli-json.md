@@ -1,37 +1,40 @@
-# CLI en modo `--json`
+# CLI in `--json` mode
 
-Contrato de la salida de `shard … --json` para scripts y agentes. Lo que no
-aparece aquí (la forma de cada resultado) es la serialización de los tipos del
-núcleo y puede ganar campos nuevos; no se quitan ni renombran sin avisar.
+Contract for the output of `shard … --json`, for scripts and agents. What is
+not listed here (the shape of each result) is the serialization of the core
+types and can gain new fields; fields are not removed or renamed without
+notice.
 
-## Salida
+## Output
 
-- **stdout** lleva un único documento JSON: el resultado o el error.
-- **stderr** lleva el progreso de descargas (solo sin `--json`) y el log de
-  `tracing` (`-v`, `RUST_LOG`). No hay que parsearlo, con dos excepciones. Una:
-  `account login` escribe ahí, en una línea, el código que hay que introducir
-  (`{"verification_uri": "…", "user_code": "…"}`) en cuanto lo tiene, porque
-  stdout no sale hasta que termina el inicio de sesión. La otra son los
-  avisos de tarea (`notice`, ver «Avisos de tarea»).
-- El resultado es un objeto o una lista, según la orden.
-- Cada instancia que sale de `instance list|show|create` y `horizon create` lleva
-  `"edition": "java" | "bedrock" | "horizon"` (se deriva de `game.loader`; no está en
-  `instance.json`). `instance list --edition <e>` filtra por ella.
+- **stdout** carries a single JSON document: the result or the error.
+- **stderr** carries the download progress (only without `--json`) and the
+  `tracing` log (`-v`, `RUST_LOG`). You do not need to parse it, with two
+  exceptions. One: `account login` writes the code to enter there, on one line
+  (`{"verification_uri": "…", "user_code": "…"}`), as soon as it has it,
+  because stdout is not written until the login ends. The other is the task
+  notices (`notice`, see "Task notices").
+- The result is an object or a list, depending on the command.
+- Each instance returned by `instance list|show|create` and `horizon create`
+  carries `"edition": "java" | "bedrock" | "horizon"` (derived from
+  `game.loader`; it is not in `instance.json`). `instance list --edition <e>`
+  filters by it.
 
 ### `launch`
 
-`launch` sin `--detach` espera a que se cierre el juego y da
-`{"code", "seconds_played"}`. Si con Ctrl+C la CLI deja de esperar, da la
-ficha del juego (la misma que `--detach`: `game_id`, `instance_id`, `pid`,
-`started_at`) y sale con 0; el juego sigue abierto.
+`launch` without `--detach` waits for the game to close and returns
+`{"code", "seconds_played"}`. If the CLI stops waiting because of Ctrl+C, it
+returns the game's record (the same as `--detach`: `game_id`, `instance_id`,
+`pid`, `started_at`) and exits with 0; the game stays open.
 
-`launch [<inst>] --edition java|bedrock|horizon`: sin instancia abre la de esa
-edición jugada más recientemente (`last_played`; si ninguna se jugó, la creada
-más recientemente). Sin ninguna, `instance_not_found` (3) con «No <edition> instances.
-Create one with `shard instance create <name> --edition <edition>`.».
-Con instancia y una edición que no es la suya, `invalid_input`.
+`launch [<inst>] --edition java|bedrock|horizon`: without an instance it opens
+the most recently played one of that edition (`last_played`; if none was
+played, the most recently created). With none, `instance_not_found` (3) with
+«No <edition> instances. Create one with `shard instance create <name>
+--edition <edition>`.». With an instance and an edition that is not its own,
+`invalid_input`.
 
-## Errores
+## Errors
 
 ```json
 {"error": "ambiguous_instance", "exit_code": 4,
@@ -46,148 +49,156 @@ Con instancia y una edición que no es la suya, `invalid_input`.
  "detail": "builder error: unexpected error: No CA certificates were loaded from the system"}
 ```
 
-- `error` es estable (`lcore::Error::kind`); decide con él, no con `message`.
-- `message` y `detail` van en inglés (los lee una máquina; la UI traduce por
-  `error` y `cause`). Cambian de redacción sin aviso.
-- `cause` afina `error` cuando se reconoce el motivo (tabla de abajo); si no
-  se reconoce, no aparece. También es estable.
-- `detail` es la cadena técnica completa (con lo que dijo la biblioteca de
-  red, en inglés). Sirve para informes, no para decidir. En texto sale con
-  `-v` como una línea `detail: …` tras `error: …`.
-- `candidates` solo aparece en `ambiguous_instance`.
-- `existing` solo aparece en `instance_id_case_conflict`: el nombre que ya
-  está en `instances/` (casi siempre una carpeta, con instancia o sin ella) y
-  solo se diferencia en mayúsculas del id que se iba a crear.
-- `backup` aparece si la orden hizo un backup y falló después (`content updates
-  --apply`, `doctor --fix` de `install_dependency` o `update_mod`): sirve para
-  `shard backup restore`.
-- `warnings` aparece si hubo avisos antes del error.
-- Los errores de uso de los argumentos los imprime `clap` en texto, no en JSON
-  (código 2).
+- `error` is stable (`lcore::Error::kind`); decide with it, not with
+  `message`.
+- `message` and `detail` are in English (a machine reads them; the UI
+  translates by `error` and `cause`). Their wording changes without notice.
+- `cause` refines `error` when the reason is recognized (table below); if it
+  is not recognized, it does not appear. It is also stable.
+- `detail` is the full technical string (with what the network library said,
+  in English). It is useful for reports, not for decisions. In text mode it
+  appears with `-v` as a line `detail: …` after `error: …`.
+- `candidates` only appears in `ambiguous_instance`.
+- `existing` only appears in `instance_id_case_conflict`: the name that is
+  already in `instances/` (almost always a folder, with or without an
+  instance) and differs only in letter case from the id that was going to be
+  created.
+- `backup` appears if the command made a backup and failed afterwards
+  (`content updates --apply`, `doctor --fix` of `install_dependency` or
+  `update_mod`): it is what `shard backup restore` needs.
+- `warnings` appears if there were warnings before the error.
+- Usage errors in the arguments are printed by `clap` as text, not as JSON
+  (code 2).
 
-### Causas
+### Causes
 
-| `error` | `cause` | Qué pasó |
+| `error` | `cause` | What happened |
 |---|---|---|
-| `network` | `no_ca_certs` | no se cargó ningún certificado raíz del sistema: no hay HTTPS (en Linux, falta `ca-certificates`) |
-| `network` | `tls_cert_time` | el certificado del servidor está caducado o aún no vale: suele ser el reloj del sistema |
-| `network` | `tls_cert_untrusted` | el certificado del servidor no es de confianza (proxy o antivirus que inspecciona HTTPS) |
-| `network` | `tls` | otro fallo de la conexión segura |
-| `network` | `dns` | no se encontró el servidor |
-| `network` | `timeout` | el servidor tardó demasiado |
-| `network` | `connect` | no se pudo conectar (rechazada, red o host inalcanzable) |
-| `network` | `interrupted` | la respuesta se cortó a medias |
+| `network` | `no_ca_certs` | no system root certificate was loaded: there is no HTTPS (on Linux, `ca-certificates` is missing) |
+| `network` | `tls_cert_time` | the server certificate is expired or not yet valid: usually the system clock |
+| `network` | `tls_cert_untrusted` | the server certificate is not trusted (a proxy or antivirus that inspects HTTPS) |
+| `network` | `tls` | another failure of the secure connection |
+| `network` | `dns` | the server was not found |
+| `network` | `timeout` | the server took too long |
+| `network` | `connect` | the connection failed (refused, network or host unreachable) |
+| `network` | `interrupted` | the response was cut off halfway |
 | `http_status` | `server_error` | 5xx |
 | `http_status` | `rate_limited` | 429 |
-| `http_status` | `forbidden` | 401 o 403 |
+| `http_status` | `forbidden` | 401 or 403 |
 | `http_status` | `not_found` | 404 |
-| `io` | `disk_full` | no queda espacio en el disco |
-| `io` | `quota` | se acabó la cuota de disco del usuario |
-| `io` | `file_too_large` | el archivo es demasiado grande para el sistema de archivos (FAT32…) |
-| `io` | `permission_denied` | no hay permiso para leer o escribir en la ruta |
-| `io` | `read_only` | la ruta está en un disco de solo lectura |
-| `io` | `not_found` | no existe el archivo o la carpeta |
+| `io` | `disk_full` | no space left on the disk |
+| `io` | `quota` | the user's disk quota ran out |
+| `io` | `file_too_large` | the file is too large for the file system (FAT32…) |
+| `io` | `permission_denied` | no permission to read or write the path |
+| `io` | `read_only` | the path is on a read-only disk |
+| `io` | `not_found` | the file or folder does not exist |
 
-Los errores de TLS y de certificados no se reintentan: repetir no los arregla.
+TLS and certificate errors are not retried: repeating does not fix them.
 
-## Códigos de salida
+## Exit codes
 
-| Código | Clase | `error` |
+| Code | Class | `error` |
 |---|---|---|
-| 0 | bien | — |
-| 1 | fallo interno o de disco | `io`, `json`, `update_rejected`, `horizon_prepare_failed` |
-| 2 | uso o entrada no válida | `invalid_input`, `invalid_path`, errores de `clap` |
-| 3 | no existe | `instance_not_found`, `account_not_found`, `version_not_found`, `server_not_found` |
-| 4 | ambigua | `ambiguous_instance` |
-| 5 | red o descarga | `network`, `http_status`, `offline`, `hash_mismatch`, `signature_invalid` |
-| 6 | cuenta o credenciales | errores de `auth` (también `microsoft_required`), `curseforge_key_missing`, `secrets` |
-| 7 | requisito o estado | `java_required`, `game_already_running`, `instance_running`, `horizon_incompatible`, `instance_id_case_conflict`, `lan_unsupported`, `consent_required`, `server_running`, `server_not_running` |
+| 0 | ok | — |
+| 1 | internal or disk failure | `io`, `json`, `update_rejected`, `horizon_prepare_failed` |
+| 2 | usage or invalid input | `invalid_input`, `invalid_path`, `clap` errors |
+| 3 | does not exist | `instance_not_found`, `account_not_found`, `version_not_found`, `server_not_found` |
+| 4 | ambiguous | `ambiguous_instance` |
+| 5 | network or download | `network`, `http_status`, `offline`, `hash_mismatch`, `signature_invalid` |
+| 6 | account or credentials | `auth` errors (also `microsoft_required`), `curseforge_key_missing`, `secrets` |
+| 7 | requirement or state | `java_required`, `game_already_running`, `instance_running`, `horizon_incompatible`, `instance_id_case_conflict`, `lan_unsupported`, `consent_required`, `server_running`, `server_not_running` |
 
 ### `--offline`
 
-Con `--offline` el núcleo no abre ninguna conexión. Lo que necesitaría red
-falla con `error: "offline"` y código 5, sin `cause` y con la URL en `message`
-(`offline` no es `network`: no hubo fallo de red, se pidió no usarla). Lo que
-no la necesita sigue funcionando. Cuando lo que no se hace es ejecutar un
-programa y no una petición (`horizon-prepare --prepare`), `message` nombra ese
-programa en vez de una URL.
+With `--offline` the core opens no connection. What would need the network
+fails with `error: "offline"` and code 5, without `cause` and with the URL in
+`message` (`offline` is not `network`: there was no network failure, the
+caller asked not to use it). What does not need it keeps working. When what is
+not done is running a program and not a request (`horizon-prepare
+--prepare`), `message` names that program instead of a URL.
 
-Con las cuentas de Microsoft, los errores de red del login y de la renovación
-de tokens (SISU) salían como `network` y ahora salen como `offline`; las
-llamadas a los servicios de Minecraft ya no se hacen con `--offline`. El código
-de salida es el mismo (5): un script que mire `exit_code` no nota el cambio,
-pero uno que decida por `error` o por `cause` tiene que aceptar `offline`.
+With Microsoft accounts, the network errors of the login and of the token
+refresh (SISU) used to come out as `network` and now come out as `offline`;
+calls to the Minecraft services are no longer made with `--offline`. The exit
+code is the same (5): a script that looks at `exit_code` does not notice the
+change, but one that decides by `error` or by `cause` has to accept
+`offline`.
 
 - `account login`: `offline`.
-- `account refresh`, `account profile`, `skin set-url|upload|reset` y
-  `cape use|hide` con una cuenta Microsoft: `offline`, tenga o no caducado el
-  token.
-- `launch` con una cuenta Microsoft: sigue si la sesión guardada tiene el
-  token de Minecraft vigente y el perfil; `offline` si el token caducó (unas
-  24 h) o falta algo de eso, porque renovarlo necesita red.
-- `launch` de una instancia Forge o NeoForge cuyo loader no está instalado:
-  `offline`. No se lanza el instalador oficial, que baja librerías por su
-  cuenta.
-- `horizon prepare <inst>` con la build al día: sale bien, sin cuenta. Si no
-  lo está, antes que la red se comprueba la cuenta: sin una cuenta Microsoft
-  da `microsoft_required` (6), también con `--dry-run`. Con ella, `--dry-run`
-  sale bien y, sin `--dry-run`, es `offline`: no se ejecuta
-  `horizon-prepare --prepare`. Antes de eso se instala la versión de
-  Minecraft y se busca la Java de la build: si esa Java falta, el error es
-  `java_required` (7) y no `offline`.
-- `launch` de una instancia Horizon cuya build no está preparada: `offline`,
-  por lo mismo (el inicio la prepara antes de arrancar), o `java_required` (7)
-  si falta la Java de la build. Con la build al día
-  sigue. `horizon-prepare --check` y `--launch-api` sí se ejecutan con
-  `--offline`: se dan por modos locales de la build.
+- `account refresh`, `account profile`, `skin set-url|upload|reset` and
+  `cape use|hide` with a Microsoft account: `offline`, whether or not the
+  token has expired.
+- `launch` with a Microsoft account: it goes on if the saved session has a
+  valid Minecraft token and the profile; `offline` if the token expired (after
+  about 24 h) or something of that is missing, because renewing it needs the
+  network.
+- `launch` of a Forge or NeoForge instance whose loader is not installed:
+  `offline`. The official installer is not run, because it downloads
+  libraries on its own.
+- `horizon prepare <inst>` with the build up to date: it succeeds, without an
+  account. If it is not up to date, the account is checked before the network:
+  without a Microsoft account it gives `microsoft_required` (6), also with
+  `--dry-run`. With one, `--dry-run` succeeds and, without `--dry-run`, it is
+  `offline`: `horizon-prepare --prepare` is not run. Before that, the
+  Minecraft version is installed and the build's Java is looked up: if that
+  Java is missing, the error is `java_required` (7) and not `offline`.
+- `launch` of a Horizon instance whose build is not prepared: `offline`, for
+  the same reason (the launch prepares it before starting), or `java_required`
+  (7) if the build's Java is missing. With the build up to date it goes on.
+  `horizon-prepare --check` and `--launch-api` do run with `--offline`: they
+  count as local modes of the build.
 
-Sin cuentas de por medio, `java install` y `update` dan `offline` siempre.
-`version install`, `content install|updates|identify`, `modpack install` y
-`horizon install|create` dan `offline` cuando tienen que bajar algo: una
-versión o un loader sin instalar, mods que consultar o identificar, un modpack
-por URL o con archivos que descargar, una build de Horizon sin instalar (o
-`latest`, que consulta las releases). Si no hay nada que bajar (la versión ya
-está en disco, una instancia sin mods, un `.mrpack` local sin archivos, una
-build ya instalada con su tag) salen bien. `version list`, `loader versions` y
-`content search|versions` leen una caché en disco y sin red usan la copia
-aunque esté vieja: dan `offline` solo si no hay copia (con `--source horizon`
-no hay copia en disco: sin red, `offline`). `content search --source
-curseforge` (o `--edition bedrock`) sin clave guardada no llega a la red: falla antes con
-`curseforge_key_missing` o `secrets` (6). `servers ping` con `--offline` es
-`invalid_input` (2).
+Without accounts involved, `java install` and `update` always give `offline`.
+`version install`, `content install|updates|identify`, `modpack install` and
+`horizon install|create` give `offline` when they have to download something:
+a version or a loader that is not installed, mods to look up or identify, a
+modpack by URL or with files to download, a Horizon build that is not
+installed (or `latest`, which queries the releases). If there is nothing to
+download (the version is already on disk, an instance without mods, a local
+`.mrpack` without files, a build already installed with its tag) they
+succeed. `version list`, `loader versions` and `content search|versions` read
+a cache on disk and, without a network, use the copy even if it is old: they
+give `offline` only if there is no copy (with `--source horizon` there is no
+copy on disk: without a network, `offline`). `content search --source
+curseforge` (or `--edition bedrock`) without a saved key does not reach the
+network: it fails earlier with `curseforge_key_missing` or `secrets` (6).
+`servers ping` with `--offline` is `invalid_input` (2).
 
-En el AppImage (`Shard.AppImage --cli …` o el enlace `shard`), si la glibc del
-sistema es más vieja que la que piden los binarios, el AppRun no arranca el CLI:
-lo dice en stderr, no escribe JSON y sale con 127, como el cargador.
+In the AppImage (`Shard.AppImage --cli …` or the `shard` link), if the
+system's glibc is older than the one the binaries need, the AppRun does not
+start the CLI: it says so on stderr, writes no JSON and exits with 127, like
+the loader.
 
-Una instancia se busca por id exacto, por nombre (sin distinguir mayúsculas) o
-por prefijo de id. Si el nombre o el prefijo encajan con varias, es
-`ambiguous_instance` (4): repite con uno de los `candidates`.
+An instance is looked up by exact id, by name (case-insensitive) or by id
+prefix. If the name or the prefix matches several, it is `ambiguous_instance`
+(4): repeat with one of the `candidates`.
 
-El id de una instancia es el nombre de su carpeta en `instances/`. Crear o
-importar una cuyo id solo se diferencia en mayúsculas de una carpeta que ya
-existe (`survival` y `Survival`) falla con `instance_id_case_conflict` (7): en
-Windows y macOS serían la misma carpeta. Al importar (Prism, Roxy o
-`.minecraft`, también con `--dry-run`) no se importa nada. Si ya hay dos así en
-disco (copiadas a mano), `instance list` las lista y avisa en `warnings`.
+An instance's id is the name of its folder in `instances/`. Creating or
+importing one whose id differs only in letter case from a folder that already
+exists (`survival` and `Survival`) fails with `instance_id_case_conflict` (7):
+on Windows and macOS they would be the same folder. When importing (Prism,
+Roxy or `.minecraft`, also with `--dry-run`) nothing is imported. If two like
+that are already on disk (copied by hand), `instance list` lists them and
+warns in `warnings`.
 
-## Avisos
+## Warnings
 
-Lo que no impide terminar (una versión que no se pudo comprobar, un archivo sin
-hash, un log que no existe) va en `warnings`, una lista de textos:
+What does not prevent finishing (a version that could not be checked, a file
+without a hash, a log that does not exist) goes in `warnings`, a list of
+strings:
 
-- Si el resultado es un objeto, los avisos se añaden a su campo `warnings`
-  (junto a los que ya traiga, como en `content install` o `modpack install`).
-  Si no hay avisos de la CLI, el campo queda como lo da el núcleo.
-- Si el resultado es una lista (`instance list`, `content list`…), la lista no
-  cambia de forma y los avisos salen en stderr como una línea
+- If the result is an object, the warnings are added to its `warnings` field
+  (next to those it already carries, as in `content install` or `modpack
+  install`). If the CLI has no warnings, the field stays as the core gives it.
+- If the result is a list (`instance list`, `content list`…), the list does
+  not change shape and the warnings go to stderr as a line
   `{"warnings": [...]}`.
 
-Los avisos de importar (`import roxy|dot-minecraft|prism`) y de instalar un
-modpack (`modpack install`, con `--dry-run` también) llevan además un tipo
-estable, para que una interfaz los muestre en su idioma. Junto a `warnings`
-(que sigue siendo la lista de textos, en inglés) va `warning_details`, con un
-objeto por aviso y en el mismo orden:
+The warnings of importing (`import roxy|dot-minecraft|prism`) and of
+installing a modpack (`modpack install`, also with `--dry-run`) also carry a
+stable kind, so an interface can show them in its own language. Next to
+`warnings` (which stays the list of strings, in English) comes
+`warning_details`, with one object per warning and in the same order:
 
 ```json
 "warnings": ["shaderpacks does not exist; skipped"],
@@ -197,74 +208,77 @@ objeto por aviso y en el mismo orden:
 ]
 ```
 
-`kind` y los nombres de `params` son estables; `message` es el texto de
-`warnings`. `warning_details` lista solo los avisos del núcleo: los que añade la
-CLI misma (`out.warn`) salen únicamente en `warnings`, así que esa lista puede
-ser más larga. En el plan de Roxy, cada instancia omitida lleva `skipped_notice`
-(`kind`, `params`, `message`) junto a `skipped_reason`; en `world list`, un
-mundo cuyo `level.dat` no se lee lleva `error_notice` junto a `error`.
+`kind` and the names of `params` are stable; `message` is the text from
+`warnings`. `warning_details` lists only the core's warnings: those the CLI
+itself adds (`out.warn`) appear only in `warnings`, so that list can be
+longer. In the Roxy plan, each skipped instance carries `skipped_notice`
+(`kind`, `params`, `message`) next to `skipped_reason`; in `world list`, a
+world whose `level.dat` cannot be read carries `error_notice` next to
+`error`.
 
-## Eventos de progreso
+## Progress events
 
-Los eventos del núcleo (los que la CLI pinta como progreso en stderr y los que
-reciben las interfaces) se serializan como objetos con `type` en `snake_case`. Por
-ejemplo, `progress`:
+The core's events (the ones the CLI draws as progress on stderr and the ones
+the interfaces receive) are serialized as objects with `type` in `snake_case`.
+For example, `progress`:
 
 ```json
 {"type": "progress", "task_id": 7, "owner": "survival-amigos", "stage": "assets",
  "done": 1834, "total": 3920, "unit": "files"}
 ```
 
-- `owner` es el id de la instancia a la que pertenece la tarea, para repartir
-  el progreso cuando hay dos lanzamientos a la vez. Hoy lo llevan los de la
-  preparación de un lanzamiento (`libraries`, `assets` y `java`; no los de
-  Horizon ni los de otras tareas como contenido o copias). Es opcional:
-  si la tarea no es de una instancia o no se sabe, el campo no sale. Quien no
-  lo conoce lo ignora: el resto del objeto no cambia.
-- `unit` es `files`, `bytes` o `permille` (0 a 1000).
+- `owner` is the id of the instance the task belongs to, to split the
+  progress when two launches run at once. Today the ones from preparing a
+  launch carry it (`libraries`, `assets` and `java`; not those of Horizon or
+  of other tasks such as content or backups). It is optional: if the task is
+  not tied to an instance or it is not known, the field is not present. A
+  reader that does not know it ignores it: the rest of the object does not
+  change.
+- `unit` is `files`, `bytes` or `permille` (0 to 1000).
 
-## Avisos de tarea
+## Task notices
 
-Una descarga que no se pudo verificar (hoy, una librería cuyo Maven responde
-404 a su `.sha1` y cuyo JSON de versión tampoco trae hash) no impide terminar,
-pero la CLI lo dice siempre, con `--json` o sin él, en **stderr**, según
-ocurre:
+A download that could not be verified (today, a library whose Maven answers
+404 to its `.sha1` and whose version JSON has no hash either) does not prevent
+finishing, but the CLI always says so, with `--json` or without it, on
+**stderr**, as it happens:
 
-- Sin `--json`, una línea de texto: `warning: <url>: Maven does not publish its SHA-1; could not verify`.
-- Con `--json`, el evento del núcleo en una línea (stdout sigue llevando solo
-  el resultado):
+- Without `--json`, a line of text: `warning: <url>: Maven does not publish its SHA-1; could not verify`.
+- With `--json`, the core event on one line (stdout still carries only the
+  result):
 
 ```json
 {"type":"notice","task_id":4,"stage":"libraries","kind":"unverified_download","target":"https://maven.ejemplo/org/q/lib/1/lib-1.jar"}
 ```
 
-- `type` es siempre `notice`; `task_id` y `stage` son los de la tarea de
-  descarga que lo causó (los mismos que en sus eventos de progreso); `kind` dice
-  qué avisa (hoy solo `unverified_download`: se bajó sin comprobar) y `target`
-  es la URL descargada. `kind` puede ganar valores nuevos.
-- Es una línea JSON por aviso, en el orden en que ocurren, mezcladas con las
-  líneas del log de `tracing` (que no son JSON): quien las lea debe ignorar las
-  que no empiezan por `{`.
+- `type` is always `notice`; `task_id` and `stage` are those of the download
+  task that caused it (the same as in its progress events); `kind` says what
+  it warns about (today only `unverified_download`: it was downloaded without
+  checking) and `target` is the URL downloaded. `kind` can gain new values.
+- It is one JSON line per notice, in the order they happen, mixed with the
+  lines of the `tracing` log (which are not JSON): whoever reads them must
+  ignore the ones that do not start with `{`.
 
-El instalador de Forge/NeoForge es distinto: como se ejecuta con Java, su
-`.sha1` es obligatorio. Si Maven da 404 a su `.sha1` pero el jar existe, la
-orden falla con `invalid_input` (exit 2) y el instalador no llega a ejecutarse;
-si el jar tampoco existe, la versión no existe (`version_not_found`, exit 3).
-Cualquier otra respuesta al `.sha1` (403, 5xx) o un fallo de red da el error de
-red de siempre (`http_status` o `network`, exit 5).
+The Forge/NeoForge installer is different: since it runs with Java, its
+`.sha1` is mandatory. If Maven gives 404 to its `.sha1` but the jar exists,
+the command fails with `invalid_input` (exit 2) and the installer is never
+run; if the jar does not exist either, the version does not exist
+(`version_not_found`, exit 3). Any other answer to the `.sha1` (403, 5xx) or a
+network failure gives the usual network error (`http_status` or `network`,
+exit 5).
 
 ## `--dry-run`
 
-Las órdenes que cambian contenido aceptan `--dry-run`: hacen la misma
-resolución y validación, y devuelven lo que harían con `"dry_run": true`, sin
-descargar ni escribir nada (salvo cachés de la API y, en `modpack install` con
-URL, el propio pack).
+Commands that change content accept `--dry-run`: they do the same resolution
+and validation, and return what they would do with `"dry_run": true`, without
+downloading or writing anything (except API caches and, in `modpack install`
+with a URL, the pack itself).
 
-### `content install <inst> <proyecto>... [--dry-run]`
+### `content install <inst> <project>... [--dry-run]`
 
-Varios proyectos en una orden: todo o nada. Lo que ya está instalado se omite
-(`skipped`), así que repetir la orden no cambia nada. `--version` solo vale con
-un proyecto.
+Several projects in one command: all or nothing. What is already installed is
+skipped (`skipped`), so repeating the command changes nothing. `--version`
+only works with one project.
 
 ```json
 {
@@ -286,11 +300,11 @@ un proyecto.
 
 ### `content updates <inst> --apply [--dry-run]`
 
-Sin `--apply` devuelve la lista de actualizaciones (`[UpdateAvailable]`). Con
-`--apply` hace primero un backup de la instancia (etiqueta «antes de actualizar
-contenido») y después aplica todas; si no hay nada que actualizar no hay
-backup. Si el backup no se puede hacer (p. ej. con el juego abierto) no cambia
-nada. Con `--dry-run` solo lista.
+Without `--apply` it returns the list of updates (`[UpdateAvailable]`). With
+`--apply` it first makes a backup of the instance (label «antes de actualizar
+contenido», "before updating content") and then applies all of them; if there
+is nothing to update there is no backup. If the backup cannot be made (for
+example, with the game open), nothing changes. With `--dry-run` it only lists.
 
 ```json
 {
@@ -308,22 +322,22 @@ nada. Con `--dry-run` solo lista.
 }
 ```
 
-Para volver atrás: `shard backup restore <inst> <backup.id>`. Si una
-actualización falla después del backup, el JSON de error lo lleva en `backup`.
+To go back: `shard backup restore <inst> <backup.id>`. If an update fails after
+the backup, the error JSON carries it in `backup`.
 
-### `content enable|disable <inst> <archivo>`
+### `content enable|disable <inst> <file>`
 
-Renombra el archivo (`<f>` y `<f>.disabled`) y devuelve el contenido, sin más
-campos. No hace backup ni exige el juego cerrado: es un renombrado reversible
-y sin pérdida de datos, y es la acción más frecuente; un backup completo (con
-mundos, varios GB) por cada cambio llenaría el disco. Es la excepción a «backup
-antes de tocar `mods/`»: actualizar y los arreglos del doctor sí lo hacen. Para
-deshacer, la orden contraria.
+It renames the file (`<f>` and `<f>.disabled`) and returns the content, with
+no more fields. It makes no backup and does not require the game to be closed:
+it is a reversible rename with no data loss, and it is the most frequent
+action; a full backup (with worlds, several GB) for each change would fill the
+disk. It is the exception to "backup before touching `mods/`": updating and
+the doctor's fixes do make one. To undo, use the opposite command.
 
-### `modpack install <archivo|url> [--name N] [--dry-run]`
+### `modpack install <file|url> [--name N] [--dry-run]`
 
-Con `--dry-run` lee y valida el pack (y, en CurseForge, resuelve sus archivos)
-sin crear la instancia:
+With `--dry-run` it reads and validates the pack (and, on CurseForge, resolves
+its files) without creating the instance:
 
 ```json
 {
@@ -337,15 +351,15 @@ sin crear la instancia:
 }
 ```
 
-## Otras órdenes pensadas para agentes
+## Other commands meant for agents
 
 ### `logs <inst> [--tail N] [--crash]`
 
-El final de `latest.log` (200 líneas por defecto; `--tail 0` = todo, hasta
-4 MiB) o, con `--crash`, el crash report más reciente. Sin archivo no es un
-error: `path` es `null` y hay un aviso. Los tokens de sesión que el juego escribe en
-su log (Minecraft 1.7 pone `Session ID is token:…`; también `--accessToken …`,
-`accessToken: …` y los JWT de Microsoft) salen como `***`.
+The end of `latest.log` (200 lines by default; `--tail 0` = all, up to
+4 MiB) or, with `--crash`, the most recent crash report. A missing file is not
+an error: `path` is `null` and there is a warning. The session tokens the game
+writes to its log (Minecraft 1.7 prints `Session ID is token:…`; also
+`--accessToken …`, `accessToken: …` and Microsoft JWTs) come out as `***`.
 
 ```json
 {
@@ -357,49 +371,54 @@ su log (Minecraft 1.7 pone `Session ID is token:…`; también `--accessToken �
 }
 ```
 
-### `instance create <nombre> [--edition java|bedrock|horizon] ...`
+### `instance create <name> [--edition java|bedrock|horizon] ...`
 
-`--edition` es `java` si no se pone. Cada edición toma sus flags y rechaza los de
-las otras con `invalid_input`:
+`--edition` is `java` if not given. Each edition takes its own flags and
+rejects those of the others with `invalid_input`:
 
-- `java`: `--mc` (obligatorio), `--loader`, `--loader-version`. `--loader bedrock` o
-  `--loader horizon` junto a `--edition java` da `invalid_input` y apunta a `--edition`.
-- `bedrock`: `--engine <motor>` y `--build`. Sin `--engine`, el motor del sistema:
-  Windows `windows_store`, Linux `bedrock_on_linux`, macOS `blockintosh`.
-  `--bedrock <motor>` es el alias de `--edition bedrock --engine <motor>`.
-- `horizon`: `--build latest` (o un tag; por defecto `latest`) y `--dry-run`. Igual
-  que `horizon create`, con la misma salida.
+- `java`: `--mc` (required), `--loader`, `--loader-version`. `--loader bedrock` or
+  `--loader horizon` together with `--edition java` gives `invalid_input` and points to `--edition`.
+- `bedrock`: `--engine <engine>` and `--build`. Without `--engine`, the
+  system's engine: Windows `windows_store`, Linux `bedrock_on_linux`, macOS
+  `blockintosh`. `--bedrock <engine>` is the alias of `--edition bedrock
+  --engine <engine>`.
+- `horizon`: `--build latest` (or a tag; `latest` by default) and `--dry-run`.
+  Same as `horizon create`, with the same output.
 
-Para Java, comprueba la versión contra el manifiesto de Mojang (con caché): si no existe,
-`version_not_found` (3). Sin red ni caché crea la instancia igualmente con un
-aviso. Con `--offline` y el manifiesto de la caché, una versión posterior a la
-última que conoce también se crea con un aviso (el manifiesto puede ser viejo).
+For Java, it checks the version against Mojang's manifest (cached): if it does
+not exist, `version_not_found` (3). Without a network or a cache it creates
+the instance anyway with a warning. With `--offline` and the manifest from the
+cache, a version later than the last one it knows is also created with a
+warning (the manifest may be old).
 
-El loader tiene que ser compatible con la versión de Minecraft, si no sale
-`invalid_input` y no se guarda nada: vanilla no lleva `--loader-version` y una
-compilación de NeoForge es de su Minecraft (`21.1.x` es de 1.21.1). Forge se
-comprueba contra la lista de versiones: la de la caché y, si la versión no está o
-no hay lista, con red la pide antes de rechazar (sin red, o si la lista no llega,
-no se rechaza nada). Con
-`instance set mc` en Forge o NeoForge se suelta la versión del loader (queda «la
-más reciente»; `instance set loader` también la suelta). `instance set loader
-horizon` se rechaza (la build fija la versión): usa `horizon create`.
+The loader has to be compatible with the Minecraft version, otherwise
+`invalid_input` comes out and nothing is saved: vanilla takes no
+`--loader-version` and a NeoForge build belongs to its Minecraft (`21.1.x` is
+for 1.21.1). Forge is checked against the list of versions: the cached one
+and, if the version is not there or there is no list, with a network it asks
+for it before rejecting (without a network, or if the list does not arrive,
+nothing is rejected). With
+`instance set mc` on Forge or NeoForge the loader version is dropped (it
+becomes "the latest"; `instance set loader` also drops it). `instance set
+loader horizon` is rejected (the build fixes the version): use `horizon
+create`.
 
-`game.loader_version` en `null` es «la más reciente» solo hasta el primer
-lanzamiento: Fabric, Quilt, Forge y NeoForge guardan ahí la versión que resolvió
-ese lanzamiento y la usan desde entonces (un `instance.json` anterior, sin el
-campo, se fija igual la próxima vez que se lanza). Una estable nueva no llega
-sola: llega con `instance update-loader`.
+`game.loader_version` as `null` means "the latest" only until the first
+launch: Fabric, Quilt, Forge and NeoForge store there the version that launch
+resolved and use it from then on (an older `instance.json`, without the field,
+is pinned the same way the next time it is launched). A new stable version
+does not arrive on its own: it arrives with `instance update-loader`.
 
 ### `instance update-loader <inst> [--dry-run]`
 
-Pasa el loader de la instancia a su última estable para la misma versión de
-Minecraft. Como un cambio de versión, comprueba antes que sea compatible
-(`invalid_input` si no) y hace un backup antes de guardar (`backup`, solo si
-cambia); con el juego abierto falla con `instance_running` (7) sin tocar nada.
-Si ya está en ella, o en una más nueva elegida a mano, `updated` es `false`.
-`from` es `null` si la instancia aún no se había lanzado. Vanilla, Horizon (usa
-`horizon update`) y las versiones importadas tal cual dan `invalid_input`.
+Moves the instance's loader to its latest stable for the same Minecraft
+version. Like a version change, it first checks that it is compatible
+(`invalid_input` if not) and makes a backup before saving (`backup`, only if
+something changes); with the game open it fails with `instance_running` (7)
+without touching anything. If it is already on it, or on a newer one chosen by
+hand, `updated` is `false`. `from` is `null` if the instance had not been
+launched yet. Vanilla, Horizon (use `horizon update`) and imported versions
+taken as they are give `invalid_input`.
 
 ```json
 {"instance_id": "mi-pack", "dry_run": false, "from": "0.16.10", "to": "0.17.0",
@@ -408,16 +427,17 @@ Si ya está en ella, o en una más nueva elegida a mano, `updated` es `false`.
 
 ### `instance stop <inst>`
 
-Cierra la partida en marcha de la instancia, también la que abrió otro proceso de
-Shard (la app, `launch --detach`, otra CLI): mata su grupo de procesos entero, como
-el botón «Detener» de la app, y la deja marcada como cerrada por Shard
-(`stop_requested` en `.last_launch.json`) para que quien la vigila no la avise como
-un fallo. Solo cierra un proceso que es el juego de esa instancia (su línea de
-comandos lleva la carpeta del juego; el pid pudo reutilizarse). Lo no guardado desde
-el último autoguardado se pierde. Sin partida que Shard pueda ver (o Bedrock abierto
-por la Store, que no deja pid) no hace nada: `stopped` es `false`, con un aviso. Si
-a los 5 s el juego sigue vivo (la señal no llegó: sin permiso, `taskkill` denegado),
-quita la marca y falla con `instance_running` (7).
+Closes the running game of the instance, including one opened by another Shard
+process (the app, `launch --detach`, another CLI): it kills its whole process
+group, like the app's «Stop» button, and marks it as closed by Shard
+(`stop_requested` in `.last_launch.json`) so that whoever watches it does not
+report it as a failure. It only closes a process that is the game of that
+instance (its command line carries the game folder; the pid could have been
+reused). What was not saved since the last autosave is lost. With no game that
+Shard can see (or Bedrock opened by the Store, which gives no pid) it does
+nothing: `stopped` is `false`, with a warning. If after 5 s the game is still
+alive (the signal did not arrive: no permission, `taskkill` denied), it removes
+the mark and fails with `instance_running` (7).
 
 ```json
 {"instance_id": "mi-pack", "stopped": true, "pid": 12345}
@@ -425,14 +445,15 @@ quita la marca y falla con `instance_running` (7).
 
 ### `instance duplicate <inst> [--name N]`
 
-Copia la instancia en una nueva con su propio id: `game/` (mundos, mods, config),
-`content.json` y los ajustes. No copia sus backups, el registro de su partida, el
-deshacer de Doctor, una bisección a medias ni los enlaces simbólicos (como al
-importar), y el tiempo de juego empieza de cero. El nombre por defecto es
-«<nombre> (copia)»; el id sale del nombre como al crear (`-2`, `-3`… si está
-ocupado), así que nunca pisa otra instancia. Con el juego abierto, `instance_running`
-(7). En Bedrock solo se copia la ficha: los packs y mundos están en la carpeta del
-motor, que comparten. Devuelve la instancia nueva, como `instance show`.
+Copies the instance into a new one with its own id: `game/` (worlds, mods,
+config), `content.json` and the settings. It does not copy its backups, the
+record of its game, Doctor's undo, a half-done bisection or symbolic links (as
+when importing), and the play time starts from zero. The default name is
+«<name> (copia)» (in the code it is Spanish, "<name> (copy)"); the id comes from the name as on create (`-2`,
+`-3`… if taken), so it never overwrites another instance. With the game open,
+`instance_running` (7). On Bedrock only the record is copied: the packs and
+worlds are in the engine's folder, which they share. It returns the new
+instance, like `instance show`.
 
 ### `lan setup|status|link|off <inst>`
 
@@ -491,14 +512,14 @@ It runs under its own supervisor and keeps running after Shard closes.
 
 ### `doctor <inst> --identify`
 
-Identifica por hash los mods, resource packs y shaders de la instancia: SHA-1
-contra Modrinth (`POST /version_files`, una sola consulta en lote) y, solo si
-hay clave de CurseForge guardada, la huella de CurseForge de lo que Modrinth no
-conoce. Las respuestas se guardan en `cache/doctor-identity.json`: lo
-identificado una vez no se vuelve a preguntar, y lo desconocido se repregunta a
-los 7 días. Sin red (o con `--offline`) responde con la caché y lo que Shard
-anotó al instalar (`content.json`); si quedó algo sin poder consultar,
-`"offline": true`.
+Identifies by hash the instance's mods, resource packs and shaders: SHA-1
+against Modrinth (`POST /version_files`, a single batch query) and, only if a
+CurseForge key is saved, the CurseForge fingerprint of what Modrinth does not
+know. The answers are stored in `cache/doctor-identity.json`: what was
+identified once is not asked again, and what is unknown is asked again after 7
+days. Without a network (or with `--offline`) it answers with the cache and
+what Shard recorded when installing (`content.json`); if something could not
+be queried, it returns `"offline": true`.
 
 ```json
 {
@@ -517,76 +538,79 @@ anotó al instalar (`content.json`); si quedó algo sin poder consultar,
 }
 ```
 
-`mc_versions` es lo que declara la plataforma y no siempre es fiable (un mod
-puede declarar solo 26.1 y cargar bien en 26.3); el doctor no lo usa por sí
-solo para culpar a un mod.
+`mc_versions` is what the platform declares and it is not always reliable (a
+mod can declare only 26.1 and load fine on 26.3); the doctor does not use it
+on its own to blame a mod.
 
-### Arreglos `install_dependency` y `update_mod`
+### `install_dependency` and `update_mod` fixes
 
-`shard doctor <inst>` lee los metadatos de cada jar de `mods/`
+`shard doctor <inst>` reads the metadata of each jar in `mods/`
 (`fabric.mod.json`, `quilt.mod.json`, `META-INF/mods.toml`,
-`META-INF/neoforge.mods.toml`, con sus jars anidados) y los compara con la
-versión de Minecraft y el loader de la instancia antes de lanzar: dependencias
-que faltan, versiones que no encajan, `breaks`/`incompatible`, duplicados, mods
-de otro loader y jars dañados. Dos tipos de arreglo usan la red:
+`META-INF/neoforge.mods.toml`, with their nested jars) and compares it with
+the instance's Minecraft version and loader before launching: missing
+dependencies, versions that do not fit, `breaks`/`incompatible`, duplicates,
+mods for another loader and damaged jars. Two kinds of fix use the network:
 
-- `{"type": "install_dependency", "mod_id": "fabric-screen-api-v1"}`: busca en
-  Modrinth el proyecto de ese id (con alias: los módulos de Fabric API van a
-  `fabric-api`) y la versión cuyo jar trae ese id en el rango que piden los mods.
+- `{"type": "install_dependency", "mod_id": "fabric-screen-api-v1"}`: looks up
+  on Modrinth the project with that id (with aliases: the Fabric API modules
+  go to `fabric-api`) and the version whose jar carries that id in the range
+  the mods ask for.
 - `{"type": "update_mod", "mod_id": "sodium", "file_name": "sodium-….jar"}`:
-  prueba las versiones del proyecto para la instancia (releases primero, de la
-  más nueva a la más vieja), descarga cada candidata a
-  `cache/doctor-candidates/` y lee su `breaks`/`depends` (la API de Modrinth no
-  los da). Vale la primera que no añade problemas graves; si solo choca con
-  mods que la fijan con `=`, esos mods también se cambian en bloque. Puede
-  elegir una versión más vieja que la instalada.
+  tries the project's versions for the instance (releases first, from newest
+  to oldest), downloads each candidate to `cache/doctor-candidates/` and reads
+  its `breaks`/`depends` (the Modrinth API does not give them). The first one
+  that adds no serious problems is valid; if it only clashes with mods that pin
+  it with `=`, those mods are also changed together with it. It can pick a
+  version older than the installed one.
 
-`--fix` con estos dos tipos busca antes la versión (sin red falla sin hacer
-backup). Con ellos y con `disable_mod`, `delete_instance_file`,
-`select_resource_pack` y `set_shader_pack` (los que tocan `mods/`, `config/` u
-`options.txt`) hace un backup («antes del doctor») justo antes del primer
-cambio, y el mensaje dice su id para `shard backup restore`. Un arreglo
-inválido, o que ya estaba aplicado, no hace backup. Con el juego abierto falla
-sin tocar nada. Si falla después del backup, el error lleva `backup`.
+`--fix` with these two kinds looks up the version first (without a network it
+fails without making a backup). With them and with `disable_mod`,
+`delete_instance_file`, `select_resource_pack` and `set_shader_pack` (those
+that touch `mods/`, `config/` or `options.txt`) it makes a backup («antes del
+doctor», "before the doctor") right before the first change, and the message
+gives its id for `shard backup restore`. A fix that is invalid, or was already
+applied, makes no backup. With the game open it fails without touching
+anything. If it fails after the backup, the error carries `backup`.
 
-### Evidencia
+### Evidence
 
-Cada diagnóstico puede traer `evidence`: la línea del crash report, del
-`hs_err` o de `latest.log` que lo respalda (`line` cuenta desde 1 dentro de lo
-leído; en `latest.log` es la cola de 400 KiB).
+Each diagnosis can carry `evidence`: the line of the crash report, the
+`hs_err` or `latest.log` that backs it (`line` counts from 1 within what was
+read; in `latest.log` it is the 400 KiB tail).
 
 ```json
 "evidence": {"source": "latest.log", "line": 4,
              "text": "- Mod 'Sodium' (sodium) 0.9.4-beta.2+mc26.3 is incompatible with version 1.12.0 or earlier of mod 'Iris' (iris), yet a conflicting version is present: 1.11.7+mc26.3!"}
 ```
 
-Arreglos de packs: `{"type": "select_resource_pack", "file": "…zip"}` añade el
-pack a `resourcePacks` de `options.txt`; `{"type": "set_shader_pack", "file":
-"…zip"}` cambia `shaderPack=` en `config/iris.properties` u
+Pack fixes: `{"type": "select_resource_pack", "file": "…zip"}` adds the pack to
+`resourcePacks` in `options.txt`; `{"type": "set_shader_pack", "file":
+"…zip"}` changes `shaderPack=` in `config/iris.properties` or
 `optionsshaders.txt`.
 
 ### `doctor <inst> --bisect [--timeout S]`
 
-Busca el mod que impide arrancar: lanza el juego con todos los mods, sin
-ninguno y después con mitades, y espera en cada prueba a que el log diga que
-llegó al menú (`Sound engine started`) o a que se cierre, con `S` segundos como
-máximo (240 por defecto). La pantalla de error de carga de Forge/NeoForge cuenta
-como fallo. Si una prueba no llega al menú a tiempo, la bisección se corta con
-error (`invalid_input`) en vez de culpar a un mod: sube `--timeout`. Tampoco
-empieza si un mod activo tiene además su copia `.disabled`. Los mods que otro
-necesita (`depends`) se activan siempre con él. Si cada mitad arranca por
-separado, busca la pareja que choca.
+Looks for the mod that prevents starting: it launches the game with all the
+mods, with none and then with halves, and in each test waits for the log to
+say it reached the menu (`Sound engine started`) or for it to close, with `S`
+seconds at most (240 by default). The Forge/NeoForge load error screen counts
+as a failure. If a test does not reach the menu in time, the bisection stops
+with an error (`invalid_input`) instead of blaming a mod: raise `--timeout`.
+It also does not start if an active mod has a `.disabled` copy as well. The
+mods another one needs (`depends`) are always enabled with it. If each half
+starts on its own, it looks for the pair that clashes.
 
-Antes guarda una instantánea en `instances/<id>/.doctor-bisect/` (qué mods
-estaban activos, `options*.txt` y `config/`) y la restaura al terminar, también
-si algo falla. Si el proceso muere a medias, `shard doctor`, jugar o la
-siguiente bisección la restauran primero. Mientras el proceso que la guardó siga
-vivo (su pid va en `state.json`), nadie más la toca: jugar u otra bisección de
-esa instancia dan error (`invalid_input`). Si la instantánea tiene más de una
-hora, solo se reactivan los mods: `options*.txt` y `config/` se dejan como están,
-porque pueden tener cambios del usuario. Solo renombra `.jar` ↔ `.jar.disabled`; no
-borra nada ni abre mundos. Esa instantánea no es un backup de la instancia: la
-bisección todavía no hace uno antes de tocar `mods/`, `config/` y `options*.txt`.
+First it saves a snapshot in `instances/<id>/.doctor-bisect/` (which mods were
+active, `options*.txt` and `config/`) and restores it when done, also if
+something fails. If the process dies halfway, `shard doctor`, playing or the
+next bisection restore it first. While the process that saved it is still
+alive (its pid is in `state.json`), nobody else touches it: playing or another
+bisection of that instance give an error (`invalid_input`). If the snapshot is
+more than an hour old, only the mods are re-enabled: `options*.txt` and
+`config/` are left as they are, because they may have user changes. It only
+renames `.jar` ↔ `.jar.disabled`; it deletes nothing and opens no worlds. That
+snapshot is not a backup of the instance: the bisection does not yet make one
+before touching `mods/`, `config/` and `options*.txt`.
 
 ```json
 {"outcome": {"result": "culprits", "files": ["malo.jar"]},
@@ -595,22 +619,24 @@ bisección todavía no hace uno antes de tocar `mods/`, `config/` y `options*.tx
  "diagnosis": {"kind": "bisect_culprit", "fix": {"type": "disable_mod", "file_name": "malo.jar"}, "...": "..."}}
 ```
 
-`result` puede ser `culprits`, `not_reproduced` (con todos los mods arranca),
-`fails_without_mods` (no es cosa de mods) o `inconclusive` (con `suspects`).
+`result` can be `culprits`, `not_reproduced` (it starts with all the mods),
+`fails_without_mods` (it is not a mod problem) or `inconclusive` (with
+`suspects`).
 
-### `doctor <inst> --auto [--dry-run]` y `doctor <inst> --undo`
+### `doctor <inst> --auto [--dry-run]` and `doctor <inst> --undo`
 
-«Identificar y arreglar» en una orden: identifica el contenido por hash
-(con red), diagnostica y convierte cada diagnóstico con arreglo en una acción.
-`install_dependency` y `update_mod` llegan resueltos a una versión exacta de
-Modrinth (`changes`); si no se puede (sin red, sin versión compatible), la
-acción trae `error` y no se aplica. Dos arreglos sobre el mismo archivo no se
-juntan: gana el del diagnóstico más grave.
+"Identify and fix" in one command: it identifies the content by hash (with a
+network), diagnoses and turns each diagnosis that has a fix into an action.
+`install_dependency` and `update_mod` arrive resolved to an exact Modrinth
+version (`changes`); if that is not possible (no network, no compatible
+version), the action carries `error` and is not applied. Two fixes on the same
+file are not merged: the one from the more serious diagnosis wins.
 
-Con `--dry-run` solo devuelve el plan. Sin él, hace un backup («Doctor:
-identificar y arreglar»), aplica las acciones y anota el backup en
-`instances/<id>/doctor-undo.json`. `--undo` restaura ese backup completo
-(mods, ajustes y mundos al momento anterior al arreglo).
+With `--dry-run` it only returns the plan. Without it, it makes a backup
+(«Doctor: identificar y arreglar», "Doctor: identify and fix"), applies the
+actions and records the backup in `instances/<id>/doctor-undo.json`. `--undo`
+restores that whole backup (mods, settings and worlds as they were before the
+fix).
 
 ```json
 {"instance_id": "mi-pack", "dry_run": true, "offline": false,
@@ -628,15 +654,15 @@ identificar y arreglar»), aplica las acciones y anota el backup en
 
 ## Bedrock
 
-Minecraft Bedrock con un motor externo. Detalle en [bedrock.md](bedrock.md).
+Minecraft Bedrock with an external engine. Details in [bedrock.md](bedrock.md).
 
 ### `bedrock engines`
 
-Siempre los cuatro motores, en este orden. `available` dice si sirve en este
-sistema; `detected` es `null` si no está instalado. `install.kind` es
-`verified` (`shard bedrock install`), `store` (ficha de la Microsoft Store, `uri`)
-o `page` (instrucciones, `url`). `launch` es `process` (Shard sigue el proceso)
-o `handoff` (Shard lo abre y deja de seguirlo).
+Always the four engines, in this order. `available` says whether it works on
+this system; `detected` is `null` if it is not installed. `install.kind` is
+`verified` (`shard bedrock install`), `store` (Microsoft Store listing, `uri`)
+or `page` (instructions, `url`). `launch` is `process` (Shard follows the
+process) or `handoff` (Shard opens it and stops following it).
 
 ```json
 [{"id": "bedrock_on_linux", "name": "BedrockOnLinux", "available": true,
@@ -645,39 +671,42 @@ o `handoff` (Shard lo abre y deja de seguirlo).
   "launch": "process", "warning": null, "version_warning": null}]
 ```
 
-`via` es `path`, `flatpak`, `app_image`, `app` o `store`. `version_warning` sale si
-la versión detectada es de otra serie mayor que la probada (se puede lanzar igual) o,
-en la Store, si un paquete está registrado pero sus archivos faltan. En la Store,
-`detected.version` es la de Minecraft y `detected.preview_version` (solo si está
-instalado) la de Preview. `version_warning_notice` (en `bedrock engines` y `engines
-status`) es ese mismo aviso como `{kind, params, message}`, para mostrarlo en otro idioma.
+`via` is `path`, `flatpak`, `app_image`, `app` or `store`. `version_warning`
+appears if the detected version is from a different major series than the
+tested one (it can be launched anyway) or, on the Store, if a package is
+registered but its files are missing. On the Store, `detected.version` is the
+Minecraft one and `detected.preview_version` (only if installed) the Preview
+one. `version_warning_notice` (in `bedrock engines` and `engines status`) is
+that same warning as `{kind, params, message}`, to show it in another
+language.
 
-### `bedrock versions <motor>`
+### `bedrock versions <engine>`
 
-`[{"id": "1.21.130.4", "channel": "release", "installed": true}]`. Vacía si el
-motor no deja elegir (Store, Blockintosh, mcpelauncher). Motor desconocido:
-`invalid_input`.
+`[{"id": "1.21.130.4", "channel": "release", "installed": true}]`. Empty if
+the engine does not let you choose (Store, Blockintosh, mcpelauncher). Unknown
+engine: `invalid_input`.
 
-### `instance create <nombre> --edition bedrock [--engine <motor>] [--build B]`
+### `instance create <name> --edition bedrock [--engine <engine>] [--build B]`
 
-(`--bedrock <motor>` sigue valiendo.) Sin `--mc` ni `--loader`. Guarda `game.loader: "bedrock"`, `game.loader_version`
-= el motor y `game.mc` = `latest` (la que tenga el motor), `preview` o la build.
-Solo un motor que deja elegir acepta una build (`invalid_input` si no). No
-comprueba que el motor esté instalado: eso lo hace `launch`, que da
-`invalid_input` con cómo instalarlo. Con un motor de entrega, `launch` emite
-`GameStarted` y `GameExited` (código 0, 0 s) seguidos y `launch --print` da
-`invalid_input` (no hay comando).
+(`--bedrock <engine>` still works.) Without `--mc` or `--loader`. It saves
+`game.loader: "bedrock"`, `game.loader_version` = the engine and `game.mc` =
+`latest` (whatever the engine has), `preview` or the build. Only an engine
+that lets you choose accepts a build (`invalid_input` otherwise). It does not
+check that the engine is installed: `launch` does that, and it gives
+`invalid_input` with how to install it. With a handoff engine, `launch` emits
+`GameStarted` and `GameExited` (code 0, 0 s) one after the other and `launch
+--print` gives `invalid_input` (there is no command).
 
-### `content import|list|enable|disable|remove` en Bedrock
+### `content import|list|enable|disable|remove` on Bedrock
 
-Con una instancia Bedrock (`game.loader: "bedrock"`), `content` usa la instalación de
-Bedrock ([bedrock.md](bedrock.md#content)); con Java y Horizon no cambia nada, salvo
-que ahora `content import <inst> <archivo>` copia un `.zip` o `.hshader` (la
-orden de «Añadir archivo»). `--world` con una instancia que no es Bedrock da
-`invalid_input`. Con el juego abierto, `import`, `enable`, `disable` y `remove` dan
-`instance_running` (código 7) si Shard puede saberlo.
+With a Bedrock instance (`game.loader: "bedrock"`), `content` uses the Bedrock
+installation ([bedrock.md](bedrock.md#content)); with Java and Horizon nothing
+changes, except that now `content import <inst> <file>` copies a `.zip` or
+`.hshader` (the «Add file» command). `--world` with an instance that is not
+Bedrock gives `invalid_input`. With the game open, `import`, `enable`,
+`disable` and `remove` give `instance_running` (code 7) if Shard can tell.
 
-`content list <inst>`: una lista con packs, mundos y plantillas.
+`content list <inst>`: a list with packs, worlds and templates.
 
 ```json
 [{"type": "behavior_pack", "file": "behavior_packs/Lógica_11111111", "name": "Lógica",
@@ -688,13 +717,14 @@ orden de «Añadir archivo»). `--world` con una instancia que no es Bedrock da
   "packs": ["11111111-1111-4111-8111-111111111111"]}]
 ```
 
-`type` es `behavior_pack`, `resource_pack`, `skin_pack`, `world` o `world_template`.
-`file` es el id estable para `enable`, `disable` y `remove`. Los packs llevan
-`worlds` (ids de los mundos donde están activos) y los mundos `packs` (uuids
-activos). `marketplace: true` es un pack cifrado, o sin manifiesto legible: Shard no lo
-toca. Sin ninguna cuenta en el motor, salen los packs y no los mundos.
+`type` is `behavior_pack`, `resource_pack`, `skin_pack`, `world` or
+`world_template`. `file` is the stable id for `enable`, `disable` and
+`remove`. Packs carry `worlds` (ids of the worlds where they are active) and
+worlds carry `packs` (active uuids). `marketplace: true` is an encrypted pack,
+or one without a readable manifest: Shard does not touch it. With no account
+in the engine, the packs come out and the worlds do not.
 
-`content import <inst> <archivo> [--world <mundo>]`:
+`content import <inst> <file> [--world <mundo>]`:
 
 ```json
 {"installed": [{"kind": "behavior_pack", "uuid": "11111111-1111-4111-8111-111111111111",
@@ -705,30 +735,33 @@ toca. Sin ninguna cuenta en el motor, salen los packs y no los mundos.
  "world": "minecraftWorlds/Ab12Cd34Ef56"}
 ```
 
-`skipped` dice lo que no se instaló y por qué (ya instalado, Marketplace, manifiesto
-roto). Si no se instaló nada y todo falló, o el archivo no trae nada reconocible, da
-`invalid_input`. Sin `--world`, `activated` va vacío y `world` es `null`.
+`skipped` says what was not installed and why (already installed, Marketplace,
+broken manifest). If nothing was installed and everything failed, or the file
+has nothing recognizable, it gives `invalid_input`. Without `--world`,
+`activated` is empty and `world` is `null`.
 
-`content enable|disable <inst> <id> --world <mundo>` devuelve el elemento de la lista
-ya actualizado; sin `--world`, `invalid_input`. Activar activa también las
-dependencias instaladas; desactivar quita solo ese pack. `content remove <inst> <id>`
-devuelve lo borrado; con un mundo o un pack de Marketplace da `invalid_input`.
+`content enable|disable <inst> <id> --world <mundo>` returns the list item
+already updated; without `--world`, `invalid_input`. Enabling also enables the
+installed dependencies; disabling removes only that pack. `content remove
+<inst> <id>` returns what was deleted; with a world or a Marketplace pack it
+gives `invalid_input`.
 
 ## Horizon
 
-Instancias del cliente [Horizon](https://github.com/horizon-rust/horizon) (Rust,
-Minecraft 26.3) por su Launch API. Detalle en [horizon.md](horizon.md).
-`version_not_found` (3) si la build no está instalada o no hay release que
-encaje.
+Instances of the [Horizon](https://github.com/horizon-rust/horizon) client
+(Rust, Minecraft 26.3) through its Launch API. Details in
+[horizon.md](horizon.md). `version_not_found` (3) if the build is not installed
+or no release fits.
 
 ### `horizon install [latest|<tag>] [--dry-run]`
 
-Baja la build de la plataforma, comprueba `SHA256SUMS` contra su firma Ed25519
-(clave de Horizon incluida en Shard) y el SHA-256 del archivo, la desempaqueta
-y le pregunta `--launch-api`. Con `--dry-run` resuelve la release y comprueba la
-firma, sin descargar el archivo. `tag` es la versión con la que se instala: la
-de la nightly sale de su título (`nightly-<fecha>-<commit>`), aunque en GitHub
-se llame `nightly`; también se puede pedir así.
+Downloads the platform's build, checks `SHA256SUMS` against its Ed25519
+signature (Horizon's key is included in Shard) and the archive's SHA-256,
+unpacks it and asks it for `--launch-api`. With `--dry-run` it resolves the
+release and checks the signature, without downloading the archive. `tag` is
+the version it is installed as: the nightly's comes from its title
+(`nightly-<fecha>-<commit>`), even though on GitHub it is called `nightly`;
+you can also ask for it that way.
 
 ```json
 {"tag": "nightly-2026-12-13-7ec3f5b", "dry_run": true, "already_installed": false,
@@ -736,11 +769,11 @@ se llame `nightly`; también se puede pedir así.
  "sha256": "5f1c…", "size": 98123456, "build": null}
 ```
 
-### `horizon import <carpeta|.tar.gz|.zip> [--tag T] [--dry-run]`
+### `horizon import <folder|.tar.gz|.zip> [--tag T] [--dry-run]`
 
-Una build local (p. ej. `~/.local/share/horizon-launcher/versions/<tag>`). No
-copia `.local/`. Sale con el aviso de que no tiene firma comprobada y
-`"source": "import"`.
+A local build (for example `~/.local/share/horizon-launcher/versions/<tag>`).
+It does not copy `.local/`. It comes out with the warning that its signature
+is not verified and `"source": "import"`.
 
 ### `horizon builds`
 
@@ -751,12 +784,13 @@ copia `.local/`. Sale con el aviso de que no tiene firma comprobada y
            "client_options": ["--resources", "…"], "prepare_options": ["--prepare", "…"]}}]
 ```
 
-### `horizon create <nombre> [--build latest|<tag>] [--dry-run]`
+### `horizon create <name> [--build latest|<tag>] [--dry-run]`
 
-Instala la build si falta y crea la instancia (`loader: "horizon"`,
-`loader_version` = tag, `mc` = el de la build). `instance create --edition horizon [--build B]
-[--dry-run]` hace lo mismo y da la misma salida; `instance create --loader
-horizon` sin una build instalada da `version_not_found`.
+Installs the build if it is missing and creates the instance (`loader:
+"horizon"`, `loader_version` = tag, `mc` = the build's). `instance create
+--edition horizon [--build B] [--dry-run]` does the same and gives the same
+output; `instance create --loader horizon` without an installed build gives
+`version_not_found`.
 
 ```json
 {"dry_run": false, "instance": {"id": "rust-ms", "game": {"mc": "26.3", "loader": "horizon",
@@ -765,11 +799,11 @@ horizon` sin una build instalada da `version_not_found`.
 
 ### `horizon prepare <inst> [--account A] [--dry-run]`
 
-`horizon-prepare --check`; si no está al día, asegura Minecraft y Java del
-`--launch-api`, baja el jar del servidor y ejecuta `horizon-prepare --prepare
---complete --progress json`. Pide una cuenta Microsoft (`microsoft_required`,
-6) salvo que ya esté al día. `messages` son las últimas líneas de la
-preparación.
+`horizon-prepare --check`; if it is not up to date, it ensures Minecraft and
+the Java of the `--launch-api`, downloads the server jar and runs
+`horizon-prepare --prepare --complete --progress json`. It asks for a
+Microsoft account (`microsoft_required`, 6) unless it is already up to date.
+`messages` are the last lines of the preparation.
 
 ```json
 {"tag": "…", "output": "/…/horizon/prepared/…", "up_to_date": false, "dry_run": false,
@@ -778,39 +812,41 @@ preparación.
 
 ### `horizon update <inst> [--dry-run]`
 
-Pasa la instancia a la release más reciente; la build anterior se queda en
-disco.
+Moves the instance to the latest release; the previous build stays on disk.
 
 ```json
 {"instance_id": "rust-ms", "dry_run": true, "from": "nightly-2026-11-13-9f42064",
  "to": "nightly-2026-12-13-7ec3f5b", "updated": true}
 ```
 
-### Registro de mods de Horizon
+### Horizon mod registry
 
-`content search|versions|install` aceptan `--source horizon` (además de
-`modrinth` y `curseforge`); con `--instance` de una instancia Horizon (o, en
-`install`, con una instancia Horizon) es la fuente por defecto. Qué se ofrece,
-dónde va cada tipo y qué se comprueba, en [horizon.md](horizon.md#mods).
-`content list|enable|disable|remove|updates` funcionan igual con los `.hmod`.
+`content search|versions|install` accept `--source horizon` (besides
+`modrinth` and `curseforge`); with `--instance` of a Horizon instance (or, in
+`install`, with a Horizon instance) it is the default source. What is offered,
+where each type goes and what is checked, in [horizon.md](horizon.md#mods).
+`content list|enable|disable|remove|updates` work the same with the `.hmod`
+files.
 
-- `content search`: la misma página que con Modrinth; `source: "horizon"`, `id` y
-  `slug` son el id del registro, `follows` son sus estrellas en GitHub. Con una
-  instancia Horizon solo sale lo que su build carga.
-- `content versions`: `id` y `version_number` son el número de versión, `loaders`
-  es `["horizon"]` y cada archivo trae `sha256` (y `sha1: null`).
-- `content install`: el mismo `InstallOutcome`; `file` de un mod es `<id>.hmod`
-  (en `horizon-mods/`), sin dependencias. `warnings` dice qué proyectos no firma
-  su autor.
-- `content list`: los `.hmod` son `kind: "mod"`, `source: "horizon"` si los
-  instaló Shard, y `enabled` es lo que dice `horizon-mods.txt`.
+- `content search`: the same page as with Modrinth; `source: "horizon"`, `id`
+  and `slug` are the registry id, `follows` are its GitHub stars. With a
+  Horizon instance, only what its build loads comes out.
+- `content versions`: `id` and `version_number` are the version number,
+  `loaders` is `["horizon"]` and each file carries `sha256` (and `sha1:
+  null`).
+- `content install`: the same `InstallOutcome`; a mod's `file` is `<id>.hmod`
+  (in `horizon-mods/`), without dependencies. `warnings` says which projects
+  their author does not sign.
+- `content list`: the `.hmod` files are `kind: "mod"`, `source: "horizon"` if
+  Shard installed them, and `enabled` is what `horizon-mods.txt` says.
 
-Errores: `invalid_input` (2) para un proyecto que no está en el registro, que no
-se ofrece (mod nativo, modpack, revocado, otra API o capacidades de más), una
-instancia que no es Horizon, un `horizon-mod.toml` que no coincide con el índice o
-un índice de schema mayor que 1; `version_not_found` (3) para una `--version` que
-el registro no tiene; `hash_mismatch` si el archivo no es el del índice y
-`signature_invalid` si su firma no vale. En ningún caso queda nada instalado.
+Errors: `invalid_input` (2) for a project that is not in the registry, that is
+not offered (native mod, modpack, revoked, another API or extra capabilities),
+an instance that is not Horizon, a `horizon-mod.toml` that does not match the
+index or an index with a schema greater than 1; `version_not_found` (3) for a
+`--version` the registry does not have; `hash_mismatch` if the file is not the
+one in the index and `signature_invalid` if its signature is not valid. In no
+case is anything left installed.
 
 ```json
 {"instance_id": "rust-ms", "dry_run": false,
@@ -821,25 +857,26 @@ el registro no tiene; `hash_mismatch` si el archivo no es el del índice y
  "warnings": ["additional_lights: its author does not sign it; only the registry's SHA-256 was checked"]}
 ```
 
-### `launch <inst> --print` con Horizon
+### `launch <inst> --print` with Horizon
 
-`program` es `horizon-client` (`java` lleva lo mismo por compatibilidad) y
-`session_stdin: true`: la sesión va por la entrada estándar y nunca aparece en
-`args`.
+`program` is `horizon-client` (`java` carries the same for compatibility) and
+`session_stdin: true`: the session goes through standard input and never
+appears in `args`.
 
-## Motores
+## Engines
 
-Una lista para los motores de Bedrock y las builds de Horizon. Es la orden que
-usa un agente para saber qué falta instalar antes de abrir una instancia.
+One list for the Bedrock engines and the Horizon builds. It is the command an
+agent uses to know what is left to install before opening an instance.
 
 ### `engines status [--edition bedrock|horizon]`
 
-Cada elemento trae `edition` y los mismos campos que `bedrock engines`. Horizon
-es un solo elemento: `id: "horizon"`, `available: true`, `detected` con la build
-instalada más nueva (`version` es su tag, `path` su carpeta; `null` si no hay
-ninguna), `install` `{"kind": "verified", "url": <releases>}`, `chooses_version:
-true`, `launch: "process"` y el campo extra `builds` con los tags instalados, del
-más nuevo al más viejo. `--edition java` da `invalid_input`: Java no usa motores.
+Each element carries `edition` and the same fields as `bedrock engines`.
+Horizon is a single element: `id: "horizon"`, `available: true`, `detected`
+with the newest installed build (`version` is its tag, `path` its folder;
+`null` if there is none), `install` `{"kind": "verified", "url": <releases>}`,
+`chooses_version: true`, `launch: "process"` and the extra field `builds` with
+the installed tags, from newest to oldest. `--edition java` gives
+`invalid_input`: Java does not use engines.
 
 ```json
 [{"edition": "horizon", "id": "horizon", "name": "Horizon", "available": true,
@@ -849,25 +886,28 @@ más nuevo al más viejo. `--edition java` da `invalid_input`: Java no usa motor
   "version_warning": null, "builds": ["v0.2.0"]}]
 ```
 
-### `engines install <motor> [--build <tag>] [--dry-run]`
+### `engines install <engine> [--build <tag>] [--dry-run]`
 
-`bedrock_on_linux` y `blockintosh` hacen lo de `bedrock install`; `horizon`, lo de
-`horizon install [latest|<tag>]` (`--build`, `--dry-run`). `--build` y
-`--dry-run` solo valen con `horizon`. Un motor desconocido, o uno que Shard no
-instala (Store, mcpelauncher), da `invalid_input` con dónde conseguirlo.
-`bedrock engines|install` y `horizon builds|install` siguen igual.
+`bedrock_on_linux` and `blockintosh` do what `bedrock install` does;
+`horizon`, what `horizon install [latest|<tag>]` does (`--build`,
+`--dry-run`). `--build` and `--dry-run` only work with `horizon`. An unknown
+engine, or one that Shard does not install (Store, mcpelauncher), gives
+`invalid_input` with where to get it. `bedrock engines|install` and `horizon
+builds|install` stay the same.
 
-### `content search|versions|install` en Bedrock (CurseForge)
+### `content search|versions|install` on Bedrock (CurseForge)
 
-Con `--edition bedrock`, o con `--instance` de una instancia Bedrock (`content install`
-con una instancia Bedrock), el contenido viene de CurseForge con la clave del usuario
-([bedrock.md](bedrock.md#from-curseforge)). Sin clave: `curseforge_key_missing` antes de
-la red. `--mc`, `--loader` y `--source modrinth` dan `invalid_input`, igual que un `--type`
-de Java (`mod`…) en Bedrock o uno de Bedrock (`addon`, `texture`, `world`) en Java, y
-`--edition` que no coincide con la de `--instance`.
+With `--edition bedrock`, or with `--instance` of a Bedrock instance (`content
+install` with a Bedrock instance), the content comes from CurseForge with the
+user's key ([bedrock.md](bedrock.md#from-curseforge)). Without a key:
+`curseforge_key_missing` before the network. `--mc`, `--loader` and `--source
+modrinth` give `invalid_input`, as does a Java `--type` (`mod`…) on Bedrock or
+a Bedrock one (`addon`, `texture`, `world`) on Java, and an `--edition` that
+does not match the one of `--instance`.
 
-`content search <texto> --edition bedrock [--type addon|texture|world]` (por defecto
-`addon`): la misma página que en Java, con `kind: null` y dos campos más por proyecto.
+`content search <texto> --edition bedrock [--type addon|texture|world]` (`addon`
+by default): the same page as on Java, with `kind: null` and two more fields
+per project.
 
 ```json
 {"items": [{"source": "curseforge", "id": "123456", "slug": "armas", "kind": null,
@@ -878,14 +918,16 @@ de Java (`mod`…) en Bedrock o uno de Bedrock (`addon`, `texture`, `world`) en 
  "offset": 0, "limit": 20, "total": 1}
 ```
 
-`type` es `addon`, `texture`, `world` o `null` (una clase que Shard no ofrece).
+`type` is `addon`, `texture`, `world` or `null` (a class that Shard does not
+offer).
 
-`content versions <proyecto> --edition bedrock`: la lista de versiones de siempre, solo
-con archivos disponibles y de Bedrock (`.mcpack`, `.mcaddon`, `.mcworld`, `.mctemplate`,
-`.zip`). Si el autor no deja bajarlo desde otras apps, el archivo sale con `url: ""` y
-`fallback_url: true`. Un proyecto que no es de Bedrock da `invalid_input`.
+`content versions <project> --edition bedrock`: the usual list of versions,
+only with available files that are Bedrock ones (`.mcpack`, `.mcaddon`,
+`.mcworld`, `.mctemplate`, `.zip`). If the author does not allow downloading
+from other apps, the file comes out with `url: ""` and `fallback_url: true`. A
+project that is not for Bedrock gives `invalid_input`.
 
-`content install <inst> <proyecto>… [--version <fileId>] [--world <mundo>] [--dry-run]`:
+`content install <inst> <project>… [--version <fileId>] [--world <mundo>] [--dry-run]`:
 
 ```json
 {"instance_id": "bedrock", "dry_run": false,
@@ -900,20 +942,22 @@ con archivos disponibles y de Bedrock (`.mcpack`, `.mcaddon`, `.mcworld`, `.mcte
  "warnings": []}
 ```
 
-Cada proyecto lleva lo de `content import` (`installed`, `skipped`, `activated`,
-`world`). Antes de bajar nada se comprueban todos: si uno falla, no se baja ninguno. Con
-`--dry-run` esas listas van vacías y no se baja nada. `warnings` avisa de los archivos sin
-SHA-1 en la API. Si el autor no deja bajarlo desde otras apps, `invalid_input` con la
-página del proyecto (bájalo e impórtalo con `content import`); un SHA-1 que no coincide da
-`hash_mismatch` y no instala nada. Con el juego abierto, `instance_running` si Shard puede
-saberlo.
+Each project carries what `content import` does (`installed`, `skipped`,
+`activated`, `world`). All of them are checked before downloading anything: if
+one fails, none is downloaded. With `--dry-run` those lists are empty and
+nothing is downloaded. `warnings` warns about files without a SHA-1 in the
+API. If the author does not allow downloading from other apps,
+`invalid_input` with the project page (download it and import it with
+`content import`); a SHA-1 that does not match gives `hash_mismatch` and
+installs nothing. With the game open, `instance_running` if Shard can tell.
 
 ## `shard mcp`
 
-Servidor [MCP](https://modelcontextprotocol.io) por stdio con herramientas
-gruesas sobre el núcleo para lo frecuente, `find_command` y `run_command` para el
-resto de la CLI y la skill como recurso `shard://skill/SKILL.md`. Usa `--data-dir` y `--offline` igual que el
-resto del CLI. Configuración típica de un cliente:
+[MCP](https://modelcontextprotocol.io) server over stdio with coarse tools on
+top of the core for the frequent tasks, `find_command` and `run_command` for
+the rest of the CLI, and the skill as the resource `shard://skill/SKILL.md`.
+It uses `--data-dir` and `--offline` like the rest of the CLI. Typical client
+configuration:
 
 ```json
 {"mcpServers": {"shard": {"command": "shard", "args": ["mcp"]}}}
@@ -926,129 +970,135 @@ It also serves three short skills through the MCP Skills extension
 `<server>:<name>`: `shard:crash-doctor` with the configuration above. Clients without the
 extension get the same guidance from the tools and `shard://skill/SKILL.md`.
 
-| Herramienta | Qué hace | Anotaciones |
+| Tool | What it does | Annotations |
 |---|---|---|
-| `list_instances` | instancias, cada una con su `edition`; con `edition`, solo las de esa edición | solo lectura |
-| `instance_details` | ajustes, contenido y backups de una instancia. En Bedrock, `content` son los packs, mundos y plantillas del motor (lo que da `content list`); si no se pueden leer, `content` vacío y el error en `content_error` | solo lectura |
-| `diagnose` | doctor + último crash report + final de `latest.log`; si una bisección quedó a medias, primero la deshace | destructiva |
-| `search_content` | busca en Modrinth por versión y loader (o los de una instancia); `source: "horizon"` busca en el registro de mods de Horizon, la fuente por defecto con una instancia Horizon; con `edition: "bedrock"` o una instancia Bedrock, add-ons, texturas o mundos en CurseForge | solo lectura, red |
-| `check_updates` | actualizaciones disponibles | solo lectura, red |
-| `create_instance` | crea una instancia vacía (valida la versión). `edition` (`java`, `bedrock`, `horizon`), `engine` (Bedrock) y `build` (Bedrock, Horizon); `bedrock` sigue valiendo como alias de `edition: "bedrock"` con ese motor, pero ya no sale en el esquema. Con `horizon` descarga la build si falta y añade `build` al resultado | escribe, no destructiva |
-| `launch_instance` | abre el juego (`instance` o `edition`: la jugada más recientemente); no espera a que se cierre y devuelve la ficha de `launch --detach`; si una bisección quedó a medias, primero la deshace | destructiva |
-| `engines_status` | motores de Bedrock y builds de Horizon, con su `edition`; con `edition`, solo los de esa edición; con `engine` (un motor de Bedrock), las versiones que deja elegir (lo que daba `bedrock_engines`) | solo lectura, red con `engine` |
-| `install_engine` | descarga y comprueba un motor (`engine`, `build`, `dry_run`) | escribe, no destructiva, red |
-| `install_modpack` | instala un modpack en una instancia **nueva** (`dry_run`) | escribe, no destructiva |
-| `install_content` | instala proyectos y dependencias (`dry_run`); en una instancia Horizon, del registro de Horizon; con una instancia Bedrock, proyectos de CurseForge (`world` los activa en ese mundo); sin `dry_run` pide `confirm: true` | backup antes (no en Bedrock), destructiva |
-| `update_content` | aplica todas las actualizaciones (`dry_run`); sin `dry_run` pide `confirm: true` | backup antes, destructiva |
-| `import_content` | instala un archivo local (`world` activa los packs en un mundo de Bedrock); pide `confirm: true` | escribe; destructiva porque en Bedrock reemplaza un pack con el mismo uuid |
-| `set_content_enabled` | activa o desactiva un archivo (Bedrock: un pack en el mundo `world`) | backup antes si cambia algo (no en Bedrock), destructiva |
-| `remove_content` | borra un archivo de contenido (en Bedrock, packs y plantillas); pide `confirm: true` | backup antes (no en Bedrock), destructiva |
-| `apply_fix` | aplica el arreglo de un diagnóstico; pide `confirm: true` | backup antes si toca archivos, destructiva |
-| `create_backup` | backup manual de una instancia (`label` opcional), como `backup create` | escribe, no destructiva |
-| `restore_backup` | vuelve a un backup; pide `confirm: true` | guarda el estado actual antes, destructiva |
-| `read_logs` | final de `latest.log` de la partida en marcha o la última (`lines`, 200 por defecto, hasta 2000) o, con `crash`, del crash report más reciente; lo mismo que `logs` (tokens de sesión como `***`), sin seguir el archivo | solo lectura |
-| `stop_instance` | cierra la partida en marcha de una instancia, la haya abierto quien la haya abierto; lo mismo que `instance stop`; pide `confirm: true` | destructiva |
-| `find_command` | busca en el catálogo de órdenes de la CLI que corre `run_command` (por texto con `query` o un grupo entero con `group`; sin nada, los grupos) y devuelve el esquema de cada una | solo lectura |
-| `run_command` | corre una orden del catálogo en el proceso y devuelve su JSON de `--json`; las destructivas piden `confirm: true` | anotaciones del peor caso: destructiva, no idempotente, red |
+| `list_instances` | instances, each with its `edition`; with `edition`, only those of that edition | read-only |
+| `instance_details` | settings, content and backups of an instance. On Bedrock, `content` is the engine's packs, worlds and templates (what `content list` gives); if they cannot be read, `content` is empty and the error is in `content_error` | read-only |
+| `diagnose` | doctor + last crash report + end of `latest.log`; if a bisection was left half-done, it undoes it first | destructive |
+| `search_content` | searches Modrinth by version and loader (or those of an instance); `source: "horizon"` searches the Horizon mod registry, the default source with a Horizon instance; with `edition: "bedrock"` or a Bedrock instance, add-ons, textures or worlds on CurseForge | read-only, network |
+| `check_updates` | available updates | read-only, network |
+| `create_instance` | creates an empty instance (validates the version). `edition` (`java`, `bedrock`, `horizon`), `engine` (Bedrock) and `build` (Bedrock, Horizon); `bedrock` still works as an alias of `edition: "bedrock"` with that engine, but no longer appears in the schema. With `horizon` it downloads the build if missing and adds `build` to the result | writes, not destructive |
+| `launch_instance` | opens the game (`instance` or `edition`: the most recently played one); it does not wait for it to close and returns the record of `launch --detach`; if a bisection was left half-done, it undoes it first | destructive |
+| `engines_status` | Bedrock engines and Horizon builds, with their `edition`; with `edition`, only those of that edition; with `engine` (a Bedrock engine), the versions it lets you choose (what `bedrock_engines` used to give) | read-only, network with `engine` |
+| `install_engine` | downloads and verifies an engine (`engine`, `build`, `dry_run`) | writes, not destructive, network |
+| `install_modpack` | installs a modpack into a **new** instance (`dry_run`) | writes, not destructive |
+| `install_content` | installs projects and dependencies (`dry_run`); on a Horizon instance, from the Horizon registry; with a Bedrock instance, CurseForge projects (`world` enables them in that world); without `dry_run` it asks for `confirm: true` | backup first (not on Bedrock), destructive |
+| `update_content` | applies all the updates (`dry_run`); without `dry_run` it asks for `confirm: true` | backup first, destructive |
+| `import_content` | installs a local file (`world` enables the packs in a Bedrock world); asks for `confirm: true` | writes; destructive because on Bedrock it replaces a pack with the same uuid |
+| `set_content_enabled` | enables or disables a file (Bedrock: a pack in the `world` world) | backup first if something changes (not on Bedrock), destructive |
+| `remove_content` | deletes a content file (on Bedrock, packs and templates); asks for `confirm: true` | backup first (not on Bedrock), destructive |
+| `apply_fix` | applies the fix of a diagnosis; asks for `confirm: true` | backup first if it touches files, destructive |
+| `create_backup` | manual backup of an instance (optional `label`), like `backup create` | writes, not destructive |
+| `restore_backup` | goes back to a backup; asks for `confirm: true` | saves the current state first, destructive |
+| `read_logs` | end of `latest.log` of the running game or the last one (`lines`, 200 by default, up to 2000) or, with `crash`, of the most recent crash report; the same as `logs` (session tokens as `***`), without following the file | read-only |
+| `stop_instance` | closes the running game of an instance, whoever opened it; the same as `instance stop`; asks for `confirm: true` | destructive |
+| `find_command` | searches the catalog of CLI commands that `run_command` runs (by text with `query` or a whole group with `group`; with neither, the groups) and returns each one's schema | read-only |
+| `run_command` | runs a command from the catalog in the process and returns its `--json` JSON; destructive ones ask for `confirm: true` | worst-case annotations: destructive, not idempotent, network |
 
-`confirm` es nuevo en `remove_content`, `restore_backup`, `import_content`,
-`apply_fix` y, salvo con `dry_run: true`, `install_content` y `update_content` (cambio
-de contrato): sin `confirm: true` dan `invalid_input` y no tocan nada. Lo piden las
-que borran, reemplazan o instalan algo; la misma operación por `run_command` lo pide
-igual (un test compara cada herramienta con su orden del catálogo). `destructiveHint`
-es más amplio: también lo llevan las que cambian una instancia de forma reversible
-(`set_content_enabled`, `diagnose`, `launch_instance`), que no piden `confirm`. Con 22
-herramientas, lo que no tiene una propia va por `find_command` + `run_command`.
+`confirm` is new in `remove_content`, `restore_backup`, `import_content`,
+`apply_fix` and, except with `dry_run: true`, `install_content` and
+`update_content` (a contract change): without `confirm: true` they give
+`invalid_input` and touch nothing. The ones that delete, replace or install
+something ask for it; the same operation through `run_command` asks for it
+just the same (a test compares each tool with its catalog command).
+`destructiveHint` is broader: it is also carried by the ones that change an
+instance in a reversible way (`set_content_enabled`, `diagnose`,
+`launch_instance`), which do not ask for `confirm`. With 22 tools, what has no
+tool of its own goes through `find_command` + `run_command`.
 
-### `find_command` y `run_command`
+### `find_command` and `run_command`
 
-El catálogo sale del árbol de clap de la CLI: cada subcomando hoja es una orden, con
-la ayuda de clap como descripción. Qué es de solo lectura, escritura o destructivo,
-el ejemplo y lo que queda fuera se declaran en `core/src/bin/shard/catalog.rs`
-(`TABLE`, con `ARG_RULES` para los valores de argumentos que cambian lo que se pide);
-un test recorre el árbol y falla si aparece una orden sin decidir o marcada como
-pendiente que ya existe, y otro guarda los argumentos de cada orden y falla si
-aparece uno nuevo sin decidir.
+The catalog comes from the CLI's clap tree: each leaf subcommand is a command,
+with clap's help as its description. Which ones are read-only, write or
+destructive, the example and what is left out are declared in
+`core/src/bin/shard/catalog.rs` (`TABLE`, with `ARG_RULES` for the argument
+values that change what is asked); a test walks the tree and fails if a
+command appears that is undecided or marked as pending that already exists,
+and another stores the arguments of each command and fails if a new one
+appears that is undecided.
 
-1. `find_command` sin argumentos da `{groups: [{group, description, commands}]}`.
-   Con `query` (todas sus palabras en la ruta o la descripción) o `group`, da
-   `{commands, total}` y por orden: `command` (la ruta, p. ej. `instance set`),
+1. `find_command` without arguments gives `{groups: [{group, description, commands}]}`.
+   With `query` (all its words in the path or the description) or `group`, it gives
+   `{commands, total}` and for each command: `command` (the path, e.g. `instance set`),
    `description`, `status` (`available`, `use_tool`, `excluded`, `pending`),
-   `access` (`read`, `write`, `destructive`), `confirm_required` (con
-   `confirm_reason` si la orden no es destructiva y aun así lo pide), `tool` (una
-   herramienta dedicada que hace lo mismo y conviene más), `args` (esquema JSON con
-   tipo, `enum`, `default` y descripción de cada argumento), `example` y, si hay,
-   `excluded_args`, `confirm_when` (valores de argumentos que también piden
-   `confirm`, con `reason`) y `excluded_values` (valores que no se aceptan, con
-   `reason`; tampoco salen en el `enum`). Las excluidas traen `reason`.
-2. `run_command` con `command` (la ruta), `args` (objeto con los argumentos por su
-   nombre del esquema: textos, números, `true`/`false` en los flags y listas en los
-   repetibles) y `confirm`. Construye el argv (`shard --json <ruta> --opcion=valor
-   -- <posicionales>`, sin shell) y corre la misma función que la CLI en el
-   proceso del servidor. Devuelve el documento de `--json`; los avisos de un
-   resultado que es una lista van en un segundo bloque `{"warnings": [...]}`, y un
-   error, con el cuerpo de arriba (más `backup` si se llegó a hacer uno).
-3. Antes de correr nada da `invalid_input` si la orden no está en el catálogo (o es
-   inventada), si un argumento no es de su esquema o tiene un valor excluido, si
-   falta `confirm: true` donde se pide o si clap no acepta los valores. Con
-   `dry_run: true` nunca se pide `confirm`.
+   `access` (`read`, `write`, `destructive`), `confirm_required` (with
+   `confirm_reason` if the command is not destructive and still asks for it), `tool` (a
+   dedicated tool that does the same and is preferable), `args` (JSON schema with
+   type, `enum`, `default` and description of each argument), `example` and, if any,
+   `excluded_args`, `confirm_when` (argument values that also ask for
+   `confirm`, with `reason`) and `excluded_values` (values that are not accepted, with
+   `reason`; they do not appear in the `enum` either). The excluded ones carry `reason`.
+2. `run_command` with `command` (the path), `args` (an object with the arguments by
+   their schema name: strings, numbers, `true`/`false` for flags and lists for
+   repeatable ones) and `confirm`. It builds the argv (`shard --json <path> --opcion=valor
+   -- <positionals>`, no shell) and runs the same function as the CLI in the
+   server's process. It returns the `--json` document; the warnings of a result
+   that is a list go in a second block `{"warnings": [...]}`, and an
+   error, with the body above (plus `backup` if one was made).
+3. Before running anything it gives `invalid_input` if the command is not in the
+   catalog (or is made up), if an argument is not in its schema or has an excluded
+   value, if `confirm: true` is missing where it is asked for or if clap does not
+   accept the values. With `dry_run: true`, `confirm` is never asked for.
 
 ```json
 {"command": "instance set", "args": {"instance": "mi-pack", "key": "memory-mb", "value": "4096"}}
 {"command": "world delete", "args": {"instance": "mi-pack", "folder": "New World"}, "confirm": true}
 ```
 
-Destructivas (piden `confirm: true`): `instance delete`, `instance purge`,
-`instance stop`, `backup restore`, `backup delete`, `world delete` (pone el `--yes`
-de la CLI), `datapack remove`, `content remove`, `content import`, `content install`
-(salvo `--dry-run`) y `servers remove`. Además piden `confirm` según sus argumentos
-(`confirm_when`): `doctor` con `--fix`, `--auto` o `--undo` (sin ellos diagnostica,
-como `diagnose`), `content updates --apply` (como `update_content`) e `instance set
-jvm-args` (los argumentos de la JVM pueden cargar código con `-javaagent`). También
-`import prism` e `import roxy` (salvo `--dry-run`), con `confirm_required` y
-`confirm_reason`: traen de una carpeta ajena a Shard los argumentos de la JVM de las
-instancias, y Roxy además sus Java (sin `--no-link`), que luego ejecuta
-`launch_instance`. `launch`
-y `logs` no van por `run_command`: tienen `launch_instance` y `read_logs`.
+Destructive (they ask for `confirm: true`): `instance delete`, `instance purge`,
+`instance stop`, `backup restore`, `backup delete`, `world delete` (it sets the CLI's
+`--yes`), `datapack remove`, `content remove`, `content import`, `content install`
+(except `--dry-run`) and `servers remove`. They also ask for `confirm` depending on their
+arguments (`confirm_when`): `doctor` with `--fix`, `--auto` or `--undo` (without them it
+diagnoses, like `diagnose`), `content updates --apply` (like `update_content`) and `instance set
+jvm-args` (JVM arguments can load code with `-javaagent`). Also
+`import prism` and `import roxy` (except `--dry-run`), with `confirm_required` and
+`confirm_reason`: they bring in, from a folder outside Shard, the instances' JVM
+arguments, and Roxy also its Javas (without `--no-link`), which `launch_instance` then
+runs. `launch`
+and `logs` do not go through `run_command`: they have `launch_instance` and `read_logs`.
 
-`run_command` no acepta rutas de programas: `instance set java-path` (la Java que
-luego ejecuta `launch_instance`) sale de `excluded_values` y `horizon import` (una
-build local sin firma comprobada que pasa a ser el programa que se lanza) está
-excluida.
+`run_command` does not accept program paths: `instance set java-path` (the Java that
+`launch_instance` then runs) is listed in `excluded_values` and `horizon import` (a local
+build without a verified signature that becomes the program that is launched) is
+excluded.
 
-Fuera a propósito, con su motivo:
+Left out on purpose, with the reason:
 
-| Orden | Motivo |
+| Command | Reason |
 |---|---|
-| `account *` | cuentas, inicio de sesión y tokens se quedan con el usuario |
-| `settings set-curseforge-key`, `settings clear-curseforge-key` | guardan o borran la clave de CurseForge: los agentes no leen ni escriben secretos |
-| `skin *`, `cape *` | cambian la skin o la capa en los servidores de Mojang |
-| `mcp` | arranca este mismo servidor |
-| `skill install` | escribe en las carpetas del propio agente (`~/.claude`, `~/.codex`) |
-| `skill show` | es el recurso `shard://skill/SKILL.md` |
-| `backup run-scheduler` | una pasada del programador, para un temporizador del sistema; para un backup ya, `create_backup` |
-| `update --install` | instalar una versión nueva reemplaza el programa en marcha; comprobar sí se puede |
-| `doctor --bisect` (y `--timeout`) | lanza el juego una y otra vez durante minutos: se corre en una terminal |
-| `horizon import` | la build local no lleva firma comprobada y pasa a ser el programa que lanza Horizon; `horizon install` baja una firmada |
-| `instance set java-path` | apunta la instancia a un programa que luego se ejecuta: lo cambia el usuario en la app o en una terminal |
+| `account *` | accounts, login and tokens stay with the user |
+| `settings set-curseforge-key`, `settings clear-curseforge-key` | they save or delete the CurseForge key: agents neither read nor write secrets |
+| `skin *`, `cape *` | they change the skin or the cape on Mojang's servers |
+| `mcp` | it starts this same server |
+| `skill install` | it writes into the agent's own folders (`~/.claude`, `~/.codex`) |
+| `skill show` | it is the resource `shard://skill/SKILL.md` |
+| `backup run-scheduler` | one pass of the scheduler, for a system timer; for a backup now, `create_backup` |
+| `update --install` | installing a new version replaces the running program; checking is allowed |
+| `doctor --bisect` (and `--timeout`) | it launches the game over and over for minutes: run it in a terminal |
+| `horizon import` | the local build has no verified signature and becomes the program Horizon launches; `horizon install` downloads a signed one |
+| `instance set java-path` | it points the instance to a program that is later run: the user changes it in the app or in a terminal |
 
-Pendiente: `modpack export` (exportar una instancia Java como `.mrpack`, con los
-archivos de Modrinth por hash y URL en `modrinth.index.json` y el resto en
-`overrides/`) aún no existe en la CLI; el catálogo lo lista como `pending`.
+Pending: `modpack export` (exporting a Java instance as `.mrpack`, with the
+Modrinth files by hash and URL in `modrinth.index.json` and the rest in
+`overrides/`) does not exist in the CLI yet; the catalog lists it as
+`pending`.
 
-Las descripciones de las herramientas y de sus parámetros, las `instructions` y
-los recursos van en inglés, con `title` y las cuatro anotaciones
-(`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) en cada
-herramienta; los conjuntos cerrados (`edition`, `loader`, `kind`, `engine`)
-salen como `enum` en el esquema, sin dejar de aceptar lo de antes. También van
-en inglés las etiquetas de los backups que hace el MCP (`before removing <file>`…),
-los `warnings` de `create_instance` y la skill (`skills/shard/SKILL.md`, que el
-MCP sirve como recurso). El servidor se presenta como `shard` con la versión de
-Shard. `bedrock_engines` y `list_content` ya no existen: sus datos están en
-`engines_status` (con `engine`) y en `instance_details`.
+The descriptions of the tools and their parameters, the `instructions` and the
+resources are in English, with `title` and the four annotations
+(`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) on each
+tool; the closed sets (`edition`, `loader`, `kind`, `engine`) come out as
+`enum` in the schema, while still accepting what was accepted before. The
+labels of the backups that the MCP makes (`before removing <file>`…), the
+`warnings` of `create_instance` and the skill (`skills/shard/SKILL.md`, which
+the MCP serves as a resource) are also in English. The server introduces
+itself as `shard` with Shard's version. `bedrock_engines` and `list_content` no
+longer exist: their data is in `engines_status` (with `engine`) and in
+`instance_details`.
 
-Cada resultado es el mismo JSON que da la CLI con `--json`. Las herramientas
-que hacen backup devuelven también su `backup`; `set_content_enabled` lo hace
-aunque `content enable|disable` no, porque lo llama un agente y no un clic. Un
-error del núcleo llega como resultado con `isError: true` y el cuerpo de arriba
-(`error`, `message`, `detail` y, si se reconoce, `cause`), sin `exit_code`.
+Each result is the same JSON the CLI gives with `--json`. The tools that make a
+backup also return their `backup`; `set_content_enabled` does so even though
+`content enable|disable` does not, because an agent calls it and not a click.
+A core error arrives as a result with `isError: true` and the body above
+(`error`, `message`, `detail` and, if recognized, `cause`), without
+`exit_code`.

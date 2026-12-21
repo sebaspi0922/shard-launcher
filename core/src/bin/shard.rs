@@ -4894,11 +4894,11 @@ mod tests {
         assert!(v.get("warnings").is_none());
     }
 
-    /// The rows of the «Códigos de salida» table in docs/cli-json.md: the document acts as the
+    /// The rows of the "Exit codes" table in docs/cli-json.md: the document acts as the
     /// specification.
     fn codigos_documentados() -> Vec<(u8, Vec<String>)> {
         let doc = include_str!("../../../docs/cli-json.md");
-        let tabla = doc.split("## Códigos de salida").nth(1).expect("tabla");
+        let tabla = doc.split("## Exit codes").nth(1).expect("tabla");
         tabla
             .lines()
             .filter_map(|l| {
@@ -5358,14 +5358,14 @@ mod codigos_de_salida {
 
     use super::*;
 
-    /// `error` → code, according to the «Códigos de salida» table of the documentation.
+    /// `error` → code, according to the "Exit codes" table of the documentation.
     fn tabla() -> BTreeMap<String, u8> {
         let doc = include_str!("../../../docs/cli-json.md");
         let seccion = doc
-            .split("## Códigos de salida")
+            .split("## Exit codes")
             .nth(1)
             .and_then(|s| s.split("\n## ").next())
-            .expect("falta la sección «Códigos de salida»");
+            .expect("the \"Exit codes\" section is missing");
         let mut out = BTreeMap::new();
         for fila in seccion.lines().filter(|l| l.starts_with('|')) {
             let celdas: Vec<&str> = fila.split('|').collect();
