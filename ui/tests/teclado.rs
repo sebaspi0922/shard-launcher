@@ -32,7 +32,7 @@ use shard_ui::trash::Trash;
 use shard_ui::{
     AccountsState, ChangeVersionState, ContentState, CreateInstanceState, CurseforgeKey,
     DoctorState, InstanceState, InstanceTab, MainWindow, Notices, Route, SelectMenu, ServersState,
-    SkinsState, TrashState,
+    SettingsState, SkinsState, TrashState,
 };
 use slint::platform::PointerEventButton;
 use slint::{ComponentHandle, Model};
@@ -428,6 +428,19 @@ fn aspecto_con_teclado() {
         "Intro elige la muestra"
     );
     assert_eq!(anillos(&a.ui), 1);
+}
+
+/// With an image saved, its pencil («Cambiar imagen») is a Tab stop after the card and
+/// Enter opens the picker, as the click does.
+fn lapiz_de_la_imagen_con_teclado() {
+    let a = app(Route::Settings);
+    cargar_ajustes(&a);
+    a.ui.global::<SettingsState>().set_has_image(true);
+    settle();
+    tab_hasta(&a.ui, 60, |f| f.etiqueta == "Cambiar imagen").expect("Tab llega al lápiz");
+    assert_eq!(anillos(&a.ui), 1);
+    teclado::enter(&a.ui);
+    assert_eq!(a.rec.take(), ["pick-background"]);
 }
 
 /// Amigos tab with the keyboard only: Tab reaches «Preparar para amigos» and «Más opciones
@@ -1482,6 +1495,7 @@ fn recorridos_con_tab() {
     registros_sin_paradas_invisibles();
     acciones_de_avisos_skins_registros_y_aspecto();
     aspecto_con_teclado();
+    lapiz_de_la_imagen_con_teclado();
     amigos_con_teclado();
     cerrar_shard();
     ajustes_interruptor();
