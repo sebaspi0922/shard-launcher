@@ -45,6 +45,9 @@ Before installing, the confirmation dialog says once: «Mientras el mundo esté 
 
 ### Own Java server
 
+Experimental, and for now only in the CLI (`shard host`) and the MCP: the app does not
+have the screens this section describes yet.
+
 Below the e4mc part, separated: «¿Quieres que entren aunque tú no estés jugando? Crea un servidor.» (Do you want people to be able to join even when you are not playing? Create a server.) with an outline button «Crear servidor» (create server). In a Vanilla instance without e4mc this is the only block with a filled button.
 
 **«Crear servidor» dialog:**
