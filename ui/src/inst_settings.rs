@@ -252,8 +252,13 @@ impl InstSettings {
         let weak = Rc::downgrade(&me);
         st.on_discard(move || {
             if let Some(s) = weak.upgrade() {
+                // The instance as the detail has it now: a `Loaded` that arrived with pending
+                // edits (the Doctor changed the memory, say) did not replace `base`.
                 let base = s.base.borrow().clone();
-                if let Some(i) = base {
+                let ahora = current_detail()
+                    .map(|d| d.instance)
+                    .filter(|i| base.as_ref().is_some_and(|b| b.id == i.id));
+                if let Some(i) = ahora.or(base) {
                     s.load(&i);
                 }
             }
