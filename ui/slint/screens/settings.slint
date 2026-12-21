@@ -264,6 +264,15 @@ component BackgroundOption inherits GroupItem {
             if root.editable: Rectangle {
                 width: 32px;
                 height: 18px;
+                accessible-role: button;
+                accessible-label: @tr("appearanceChangeImage");
+                accessible-action-default => { root.edit(); }
+                // Its own Tab stop: the card's group only chooses the background.
+                edit-fr := FocusRing {
+                    ring-y: (parent.height - 32px) / 2;
+                    ring-height: 32px;
+                    activated => { root.edit(); }
+                }
                 Rectangle {
                     width: 32px;
                     height: 32px;
@@ -271,7 +280,7 @@ component BackgroundOption inherits GroupItem {
                     background: edit-ta.has-hover ? Palette.surface2 : transparent;
                     Icon { glyph: Icons.edit; size: 16px; }
                 }
-                edit-ta := TipArea { tip: @tr("appearanceChangeImage"); mouse-cursor: pointer; clicked => { root.edit(); } }
+                edit-ta := TipArea { tip: @tr("appearanceChangeImage"); mouse-cursor: pointer; clicked => { edit-fr.clicked(); root.edit(); } }
             }
         }
     }
