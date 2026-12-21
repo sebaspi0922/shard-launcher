@@ -1986,9 +1986,9 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                 for d in &r.applied {
                     println!(
                         "Updated: {} ({} -> {})",
-                        d.file,
-                        d.from_version.as_deref().unwrap_or("?"),
-                        d.to_version
+                        texto_seguro(&d.file),
+                        texto_seguro(d.from_version.as_deref().unwrap_or("?")),
+                        texto_seguro(&d.to_version)
                     );
                 }
             });
@@ -1997,7 +1997,12 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             let report = core.identify_content(&instance).await?;
             out.value(&report, || {
                 for i in &report.identified {
-                    println!("{:<40} {} {}", i.file, i.project_name, i.version_number);
+                    println!(
+                        "{:<40} {} {}",
+                        texto_seguro(&i.file),
+                        texto_seguro(&i.project_name),
+                        texto_seguro(&i.version_number)
+                    );
                 }
                 println!(
                     "{} identified, {} unidentified.",
@@ -2230,18 +2235,20 @@ fn print_outcome(o: &InstallOutcome) {
         };
         println!(
             "{verb}: {} {} -> {}{how}{present}",
-            i.project_name, i.version_number, i.file
+            texto_seguro(&i.project_name),
+            texto_seguro(&i.version_number),
+            texto_seguro(&i.file)
         );
     }
     for s in &o.skipped {
         println!(
             "Skipped: {} ({})",
-            s.project_name.as_deref().unwrap_or(&s.project_id),
-            s.reason
+            texto_seguro(s.project_name.as_deref().unwrap_or(&s.project_id)),
+            texto_seguro(&s.reason)
         );
     }
     for w in &o.warnings {
-        eprintln!("warning: {w}");
+        eprintln!("warning: {}", texto_seguro(w));
     }
 }
 
@@ -2251,9 +2258,9 @@ fn print_installed(c: &InstalledContent) {
         "{:<12} {state} {:<10} {}  {} {}",
         c.kind.as_str(),
         c.source,
-        c.file,
-        c.project_name.as_deref().unwrap_or(""),
-        c.version_number.as_deref().unwrap_or("")
+        texto_seguro(&c.file),
+        texto_seguro(c.project_name.as_deref().unwrap_or("")),
+        texto_seguro(c.version_number.as_deref().unwrap_or(""))
     );
 }
 
@@ -2261,9 +2268,9 @@ fn print_update(u: &UpdateAvailable) {
     println!(
         "{:<12} {}  {} -> {}",
         u.kind.as_str(),
-        u.file,
-        u.current_version.as_deref().unwrap_or("?"),
-        u.latest.version_number
+        texto_seguro(&u.file),
+        texto_seguro(u.current_version.as_deref().unwrap_or("?")),
+        texto_seguro(&u.latest.version_number)
     );
 }
 
@@ -3764,14 +3771,14 @@ async fn doctor_identify(core: &Core, out: &Out, query: &str) -> Result<()> {
                 Some(o) => println!(
                     "{:<12} {}{state}\n             {} {} · {} · {}",
                     f.kind.as_str(),
-                    f.file,
+                    texto_seguro(&f.file),
                     o.source.as_str(),
-                    o.project_name.as_deref().unwrap_or(&o.project_id),
-                    o.version_number,
+                    texto_seguro(o.project_name.as_deref().unwrap_or(&o.project_id)),
+                    texto_seguro(&o.version_number),
                     if o.mc_versions.is_empty() {
                         "MC ?".to_owned()
                     } else {
-                        format!("MC {}", o.mc_versions.join(", "))
+                        format!("MC {}", texto_seguro(&o.mc_versions.join(", ")))
                     }
                 ),
                 None => println!(
