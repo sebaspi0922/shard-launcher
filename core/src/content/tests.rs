@@ -2888,7 +2888,7 @@ async fn doctor_identifica_y_arregla_con_backup_y_deshacer() {
     let after = env.core.diagnose(&inst.id).await.unwrap();
     assert!(after.healthy, "{:?}", after.diagnoses);
 
-    // 3. Undo: everything goes back to how it was.
+    // 3. Undo: the mods go back to how they were.
     env.core.undo_doctor_fix(&inst.id).await.unwrap();
     assert!(!mods.join("fabric-api.jar").exists());
     assert!(mods.join("lithium-0.15.jar").exists());

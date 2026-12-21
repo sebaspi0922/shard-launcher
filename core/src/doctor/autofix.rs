@@ -220,8 +220,11 @@ impl crate::launcher::Core {
         Ok(None)
     }
 
-    /// Returns the instance to the backup made before the last "Identificar y arreglar"
-    /// (Identify and fix).
+    /// Puts back `mods/`, `config/`, the root files the doctor deletes or rewrites
+    /// (`options.txt`, `servers.dat`, `optionsof.txt`, `optionsshaders.txt`) and the instance
+    /// settings from the backup made before the last "Identificar y arreglar" (Identify and
+    /// fix). Worlds, screenshots and the rest of `game/` are not touched, however old the
+    /// backup is. The current state is saved in another backup first.
     pub async fn undo_doctor_fix(&self, instance: &str) -> Result<RestoreReport> {
         let inst = self.find_instance(instance).await?;
         let path = self.instance_dir(&inst.id)?.join(UNDO_FILE);
@@ -229,7 +232,7 @@ impl crate::launcher::Core {
             .await?
             .ok_or_else(|| Error::InvalidInput("there is no doctor fix to undo".into()))?;
         let report = match self
-            .restore_backup(&inst.id, &info.backup_id, RestoreMode::Full)
+            .restore_backup(&inst.id, &info.backup_id, RestoreMode::ModsAndSettings)
             .await
         {
             Ok(report) => report,

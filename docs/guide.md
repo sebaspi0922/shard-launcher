@@ -30,7 +30,7 @@ To use **Fabric**, select it under **Loader**, as in this example (the screensho
 
 Open the instance and choose **More options (…) → Diagnose**. The Doctor reads the logs, the mods and the settings. Read the proposal before you press **Apply fix**. In the screenshot, for example, it would disable `sodium-extra`.
 
-**Identify and fix** prepares a plan. Review the actions. If you decide to apply them, Shard first saves a copy of the instance. **Undo** restores that copy.
+**Identify and fix** prepares a plan. Review the actions. If you decide to apply them, Shard first saves a copy of the instance. **Undo** puts back the mods and settings from that copy. Worlds are not touched. If you changed the Minecraft version or loader after the fix, Undo does nothing: those mods were for the other version.
 
 ![Doctor report with diagnoses and proposed fixes](capturas/guia/doctor.webp)
 

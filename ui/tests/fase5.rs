@@ -705,7 +705,7 @@ fn identificar_y_arreglar(a: &App) {
     a.doctor.undone("survival-amigos", Ok(()));
     assert_eq!(
         a.ui.get_toast_message(),
-        "La instancia quedó como estaba antes del arreglo"
+        "Los mods y los ajustes quedaron como estaban antes del arreglo"
     );
     assert_eq!(st.get_auto_stage(), 0);
     let asked = a.rec.take();

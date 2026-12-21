@@ -10,8 +10,9 @@ use crate::launcher::Core;
 use crate::paths::{safe_join, single_segment};
 use crate::{Error, Result};
 
-/// Files in the game root that can be deleted so that they are regenerated.
-const REGENERABLE_FILES: [&str; 4] = [
+/// Files in the game root that can be deleted so that they are regenerated. The doctor's
+/// "Undo" puts them back ([`crate::backup::RestoreMode::ModsAndSettings`]).
+pub(crate) const REGENERABLE_FILES: [&str; 4] = [
     "options.txt",
     "servers.dat",
     "optionsof.txt",
