@@ -70,7 +70,7 @@ pub fn after_delete(index: usize, left: usize) -> Option<usize> {
 /// What the controller requests outside the UI.
 pub trait ScreenshotActions {
     /// → [`Screenshots::listed`].
-    fn list(&self, instance: &str);
+    fn list(&self, instance: &str, seq: u64);
     /// Decodes and shrinks to `max_width` (0 = no shrinking) →
     /// [`Screenshots::image_loaded`].
     fn load_image(&self, path: &Path, max_width: u32);
@@ -112,6 +112,8 @@ pub struct Screenshots {
     /// Viewer screenshot and its full image, if it has arrived.
     viewing: RefCell<Option<PathBuf>>,
     running: Cell<bool>,
+    /// Number of the last read requested: only its answer is applied.
+    list_seq: Cell<u64>,
 }
 
 impl Screenshots {
@@ -136,6 +138,7 @@ impl Screenshots {
             cell: Cell::new((0.0, 0.0)),
             viewing: RefCell::default(),
             running: Cell::new(false),
+            list_seq: Cell::new(0),
         });
         SHOTS.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<ScreenshotsState>();
@@ -175,7 +178,7 @@ impl Screenshots {
                     && !running
                     && s.detail.tab() == InstanceTab::Screenshots
                 {
-                    s.actions.list(&id);
+                    s.request_list(&id);
                 }
             }
         });
@@ -231,12 +234,30 @@ impl Screenshots {
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<ScreenshotsState>().set_loading(true);
         }
-        self.actions.list(&id);
+        self.request_list(&id);
     }
 
-    /// Resultado de [`ScreenshotActions::list`].
+    /// Requests the list again. Only the last requested answer counts.
+    fn request_list(&self, id: &str) {
+        let seq = self.list_seq.get() + 1;
+        self.list_seq.set(seq);
+        self.actions.list(id, seq);
+    }
+
+    /// [`Self::listed_seq`] with the last read requested.
     pub fn listed(&self, instance: &str, result: Result<Vec<ScreenshotInfo>, Failure>) {
-        if self.instance.borrow().as_deref() != Some(instance) {
+        self.listed_seq(instance, self.list_seq.get(), result);
+    }
+
+    /// Result of [`ScreenshotActions::list`], with the `seq` of its request: if another read
+    /// was already requested, this answer does not count.
+    pub fn listed_seq(
+        &self,
+        instance: &str,
+        seq: u64,
+        result: Result<Vec<ScreenshotInfo>, Failure>,
+    ) {
+        if seq != self.list_seq.get() || self.instance.borrow().as_deref() != Some(instance) {
             return;
         }
         let Some(ui) = self.ui.upgrade() else { return };
@@ -812,10 +833,14 @@ impl ThumbCache {
     /// already deleted and, if restored, they are rebuilt. It only looks at folders; it touches
     /// nothing if it cannot read `thumbs`.
     pub fn forget_orphans(paths: &lcore::paths::Paths, ids: &[String]) {
-        let Ok(rd) = fs::read_dir(paths.root().join("cache").join("thumbs")) else { return };
+        let Ok(rd) = fs::read_dir(paths.root().join("cache").join("thumbs")) else {
+            return;
+        };
         for e in rd.flatten() {
             let Ok(t) = e.file_type() else { continue };
-            let Some(name) = e.file_name().to_str().map(str::to_owned) else { continue };
+            let Some(name) = e.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
             if t.is_dir() && !ids.contains(&name) {
                 let _borrado = BORRADO.lock().unwrap_or_else(|e| e.into_inner());
                 let _ = fs::remove_dir_all(e.path());
@@ -977,7 +1002,7 @@ pub fn spawn_load(
 }
 
 impl ScreenshotActions for CoreScreenshots {
-    fn list(&self, instance: &str) {
+    fn list(&self, instance: &str, seq: u64) {
         let (core, id) = (self.0.core.clone(), instance.to_owned());
         self.0.rt.spawn(async move {
             let r = core.list_screenshots(&id).await;
@@ -990,7 +1015,7 @@ impl ScreenshotActions for CoreScreenshots {
                     cache.keep_only(&files.iter().map(String::as_str).collect::<Vec<_>>())
                 });
             }
-            post(move |s| s.listed(&id, r.map_err(|e| Failure::new(&s.lang(), &e))));
+            post(move |s| s.listed_seq(&id, seq, r.map_err(|e| Failure::new(&s.lang(), &e))));
         });
     }
 
@@ -1024,7 +1049,7 @@ impl ScreenshotActions for CoreScreenshots {
 }
 
 impl ScreenshotActions for crate::fixtures::Recorder {
-    fn list(&self, instance: &str) {
+    fn list(&self, instance: &str, _: u64) {
         self.push(format!("screenshots {instance}"));
     }
     fn load_image(&self, path: &Path, max_width: u32) {

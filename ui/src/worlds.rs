@@ -65,8 +65,8 @@ pub fn selected_index(list: &[WorldInfo], folder: Option<&str>) -> usize {
 
 /// What the controller requests outside the UI. All answer with [`post`].
 pub trait WorldActions {
-    /// → [`Worlds::listed`].
-    fn list(&self, instance: &str);
+    /// → [`Worlds::listed_seq`] with the same `seq`.
+    fn list(&self, instance: &str, seq: u64);
     /// → [`Worlds::changed`].
     fn rename(&self, instance: &str, folder: &str, name: &str);
     /// → [`Worlds::changed`].
@@ -106,6 +106,8 @@ pub struct Worlds {
     /// Folder of the chosen world.
     selected: RefCell<Option<String>>,
     running: Cell<bool>,
+    /// Number of the last read requested: only its answer is applied.
+    list_seq: Cell<u64>,
     revision: Cell<i32>,
     items: Rc<VecModel<WorldItem>>,
     packs: Rc<VecModel<DatapackItem>>,
@@ -130,6 +132,7 @@ impl Worlds {
             list: RefCell::default(),
             selected: RefCell::default(),
             running: Cell::new(false),
+            list_seq: Cell::new(0),
             revision: Cell::new(0),
             items: Rc::new(VecModel::default()),
             packs: Rc::new(VecModel::default()),
@@ -187,7 +190,7 @@ impl Worlds {
                         && w.detail.tab() == InstanceTab::Worlds
                         && w.detail.id().as_deref() == Some(id.as_str())
                     {
-                        w.actions.list(&id);
+                        w.request_list(&id);
                     }
                 }
             }
@@ -251,12 +254,25 @@ impl Worlds {
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<WorldsState>().set_loading(true);
         }
-        self.actions.list(&id);
+        self.request_list(&id);
     }
 
-    /// Resultado de [`WorldActions::list`].
+    /// Requests the list again. Only the last requested answer counts.
+    fn request_list(&self, id: &str) {
+        let seq = self.list_seq.get() + 1;
+        self.list_seq.set(seq);
+        self.actions.list(id, seq);
+    }
+
+    /// [`Self::listed_seq`] with the last read requested.
     pub fn listed(&self, instance: &str, result: Result<Vec<WorldInfo>, Failure>) {
-        if self.instance.borrow().as_deref() != Some(instance) {
+        self.listed_seq(instance, self.list_seq.get(), result);
+    }
+
+    /// Result of [`WorldActions::list`], with the `seq` of its request: if another read was
+    /// already requested, this answer does not count.
+    pub fn listed_seq(&self, instance: &str, seq: u64, result: Result<Vec<WorldInfo>, Failure>) {
+        if seq != self.list_seq.get() || self.instance.borrow().as_deref() != Some(instance) {
             return;
         }
         let Some(ui) = self.ui.upgrade() else { return };
@@ -532,11 +548,11 @@ fn fail(w: &Worlds, e: &lcore::Error) -> Failure {
 }
 
 impl WorldActions for CoreWorlds {
-    fn list(&self, instance: &str) {
+    fn list(&self, instance: &str, seq: u64) {
         let (core, id) = (self.0.core.clone(), instance.to_owned());
         self.0.rt.spawn(async move {
             let r = core.list_worlds(&id).await;
-            post(move |w| w.listed(&id, r.map_err(|e| fail(w, &e))));
+            post(move |w| w.listed_seq(&id, seq, r.map_err(|e| fail(w, &e))));
         });
     }
 
@@ -647,7 +663,7 @@ pub async fn add_all(
 }
 
 impl WorldActions for crate::fixtures::Recorder {
-    fn list(&self, instance: &str) {
+    fn list(&self, instance: &str, _: u64) {
         self.push(format!("worlds {instance}"));
     }
     fn rename(&self, instance: &str, folder: &str, name: &str) {
