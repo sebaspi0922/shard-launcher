@@ -307,6 +307,8 @@ mod tests {
     const IGUALES_EN_ES: &[&str] = &[
         // Marcas y nombres propios.
         "accountMicrosoft",
+        "firstRunTlauncher",
+        "firstRunSklauncher",
         "settingsCurseforge",
         "firstRunRoxy",
         "styleSebaspi",

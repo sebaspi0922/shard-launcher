@@ -750,6 +750,8 @@
   "firstRunImportNoneBody": "You can create instances from scratch or import later.",
   "firstRunRoxy": "Roxy Launcher",
   "firstRunMinecraft": "Official launcher (.minecraft)",
+  "firstRunTlauncher": "TLauncher (.minecraft)",
+  "firstRunSklauncher": "SKlauncher (.minecraft)",
   "firstRunRoxySummary": "{count, plural, =0{Nothing new to import} =1{1 instance · {size}} other{{count} instances · {size}}} · reuses {shared} of libraries and assets",
   "firstRunMinecraftSummary": "Creates “{name}” ({version}) with {size}:",
   "firstRunBackups": "{count, plural, =1{1 backup} other{{count} backups}}",

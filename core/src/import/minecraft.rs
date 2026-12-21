@@ -1,4 +1,5 @@
-//! Importer for the `.minecraft` directory of the official launcher.
+//! Importer for the `.minecraft` directory of the official launcher, and of TLauncher and
+//! SKlauncher, which use the same folder and format.
 //!
 //! Read-only on the origin. From `launcher_profiles.json` only
 //! `profiles.*.{name,lastVersionId,gameDir,type,lastUsed}` is deserialized; the rest of the
@@ -6,6 +7,10 @@
 //! `launcher_accounts*.json`, `launcher_msa_credentials*.bin` and anything outside the list
 //! of copyable sections are never opened. When the chosen profile has its own `gameDir`, the
 //! sections are copied from that folder; the versions still come from `.minecraft`.
+//!
+//! TLauncher keeps its accounts in `.minecraft/TlauncherProfiles.json` and SKlauncher its own
+//! files in `.minecraft/sklauncher/`: only their names are looked at, to say whose folder it
+//! is. Of TLauncher's settings (`tlauncher-2.0.properties`) only `minecraft.gamedir` is kept.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -135,6 +140,7 @@ pub struct InstalledVersion {
 #[derive(Debug, Clone, Serialize)]
 pub struct DotMinecraftInfo {
     pub path: PathBuf,
+    pub launcher: DotMinecraftLauncher,
     pub profiles: Vec<LauncherProfile>,
     pub versions: Vec<InstalledVersion>,
     pub sections: Vec<SectionInfo>,
@@ -166,20 +172,159 @@ pub fn default_source_root() -> PathBuf {
 /// `--persist=.minecraft`), relative to the home folder.
 const FLATPAK_DOT_MINECRAFT: &str = ".var/app/com.mojang.Minecraft/.minecraft";
 
-/// The `.minecraft` to import when none is given: the system one or, on Linux, the one of the
-/// official launcher's Flatpak if only that one has a game.
-pub fn find_source_root() -> PathBuf {
-    let home = directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf());
-    pick_source_root(default_source_root(), home.as_deref())
+/// The launcher a `.minecraft` belongs to, by what it leaves there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DotMinecraftLauncher {
+    #[default]
+    Official,
+    Tlauncher,
+    Sklauncher,
 }
 
-fn pick_source_root(native: PathBuf, home: Option<&Path>) -> PathBuf {
-    if !cfg!(target_os = "linux") || looks_like_dot_minecraft(&native) {
-        return native;
+impl DotMinecraftLauncher {
+    /// By name only: `TlauncherProfiles.json` holds TLauncher's accounts and is never opened.
+    pub fn of(dir: &Path) -> Self {
+        const TLAUNCHER: [&str; 4] = [
+            "TlauncherProfiles.json",
+            "tlauncher_profiles.json",
+            "tlauncher_libraries",
+            "tlLoader",
+        ];
+        if TLAUNCHER.iter().any(|m| dir.join(m).exists()) {
+            Self::Tlauncher
+        } else if dir.join("sklauncher").is_dir() {
+            Self::Sklauncher
+        } else {
+            Self::Official
+        }
     }
-    home.map(|h| h.join(FLATPAK_DOT_MINECRAFT))
-        .filter(|p| looks_like_dot_minecraft(p))
-        .unwrap_or(native)
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Official => "official",
+            Self::Tlauncher => "tlauncher",
+            Self::Sklauncher => "sklauncher",
+        }
+    }
+}
+
+/// A `.minecraft` with a game on this machine.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FoundDotMinecraft {
+    pub path: PathBuf,
+    pub launcher: DotMinecraftLauncher,
+}
+
+/// The `.minecraft` folders with a game: the system one, on Linux the official launcher's
+/// Flatpak one, and TLauncher's own game folder if its settings move it. Each once.
+pub fn find_sources() -> Vec<FoundDotMinecraft> {
+    let dirs = directories::BaseDirs::new();
+    let home = dirs.as_ref().map(|d| d.home_dir().to_path_buf());
+    let data = dirs.as_ref().map(|d| d.data_dir().to_path_buf());
+    let tlauncher = tlauncher_settings_dir(home.as_deref(), data.as_deref());
+    find_sources_in(default_source_root(), home.as_deref(), tlauncher.as_deref())
+}
+
+/// The `.minecraft` to import when none is given: the first of [`find_sources`], or the
+/// system one if there is none.
+pub fn find_source_root() -> PathBuf {
+    find_sources()
+        .into_iter()
+        .next()
+        .map_or_else(default_source_root, |f| f.path)
+}
+
+/// TLauncher's own folder (`.tlauncher`): in `%APPDATA%` on Windows and in the home folder on
+/// Linux. Where it goes on macOS is not known, so there only the marks in `.minecraft` count.
+fn tlauncher_settings_dir(home: Option<&Path>, data: Option<&Path>) -> Option<PathBuf> {
+    if cfg!(target_os = "windows") {
+        data.map(|d| d.join(".tlauncher"))
+    } else if cfg!(target_os = "linux") {
+        home.map(|h| h.join(".tlauncher"))
+    } else {
+        None
+    }
+}
+
+fn find_sources_in(
+    native: PathBuf,
+    home: Option<&Path>,
+    tlauncher: Option<&Path>,
+) -> Vec<FoundDotMinecraft> {
+    // The launcher of each folder: by its marks, except the one TLauncher's settings point
+    // to, which is TLauncher's whatever it holds.
+    let mut candidates = vec![(native, None)];
+    if cfg!(target_os = "linux")
+        && let Some(home) = home
+    {
+        candidates.push((home.join(FLATPAK_DOT_MINECRAFT), None));
+    }
+    candidates.extend(
+        tlauncher
+            .and_then(tlauncher_game_dir)
+            .map(|p| (p, Some(DotMinecraftLauncher::Tlauncher))),
+    );
+    let mut seen = HashSet::new();
+    candidates
+        .into_iter()
+        .filter(|(p, _)| looks_like_dot_minecraft(p))
+        .filter(|(p, _)| seen.insert(fs::canonicalize(p).unwrap_or_else(|_| p.clone())))
+        .map(|(path, launcher)| FoundDotMinecraft {
+            launcher: launcher.unwrap_or_else(|| DotMinecraftLauncher::of(&path)),
+            path,
+        })
+        .collect()
+}
+
+/// `minecraft.gamedir` of TLauncher's settings, if it is set.
+fn tlauncher_game_dir(settings_dir: &Path) -> Option<PathBuf> {
+    let bytes = read_capped(
+        &settings_dir.join("tlauncher-2.0.properties"),
+        MAX_META_BYTES,
+    )
+    .ok()?;
+    properties_value(&String::from_utf8_lossy(&bytes), "minecraft.gamedir")
+        .filter(|v| !v.trim().is_empty())
+        .map(PathBuf::from)
+}
+
+/// The value of `key` in a Java `.properties` file, unescaped: Java writes `C\:\\Users` for
+/// `C:\Users` and `\u00e9` for `é`.
+fn properties_value(text: &str, key: &str) -> Option<String> {
+    text.lines()
+        .map(str::trim_start)
+        .filter(|l| !l.starts_with('#') && !l.starts_with('!'))
+        .find_map(|l| {
+            let (k, v) = l.split_once('=')?;
+            (k.trim_end() == key).then(|| unescape_properties(v.trim_start()))
+        })
+}
+
+fn unescape_properties(v: &str) -> String {
+    let mut out = String::with_capacity(v.len());
+    let mut chars = v.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('t') => out.push('\t'),
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('f') => out.push('\u{c}'),
+            Some('u') => {
+                let hex: String = chars.by_ref().take(4).collect();
+                if let Some(c) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                    out.push(c);
+                }
+            }
+            Some(other) => out.push(other),
+            None => {}
+        }
+    }
+    out
 }
 
 /// Does `dir` look like a launcher's `.minecraft`: installed versions, profiles or worlds?
@@ -248,6 +393,7 @@ fn inspect(root: &Path) -> Result<(DotMinecraftInfo, Scanned)> {
     Ok((
         DotMinecraftInfo {
             path: root.to_path_buf(),
+            launcher: DotMinecraftLauncher::of(root),
             profiles,
             versions,
             sections: infos,
@@ -494,6 +640,8 @@ impl DotMinecraftImport {
 #[derive(Debug, Clone, Serialize)]
 pub struct DotMinecraftPlan {
     pub source: PathBuf,
+    /// Whose `.minecraft` it is.
+    pub launcher: DotMinecraftLauncher,
     /// The chosen profile's own game folder (`gameDir`), where the sections are copied from;
     /// `None` = `source`.
     pub game_dir: Option<PathBuf>,
@@ -722,6 +870,7 @@ fn plan(
 
     let content_root = game_dir.clone().unwrap_or_else(|| source.clone());
     let plan = DotMinecraftPlan {
+        launcher: DotMinecraftLauncher::of(&source),
         source,
         game_dir,
         name,
@@ -1000,29 +1149,117 @@ mod no_pisa {
 mod tests {
     use super::*;
 
-    /// On Linux, with no game in `~/.minecraft`, the Flatpak launcher's is the one imported.
+    fn paths(found: &[FoundDotMinecraft]) -> Vec<(&Path, DotMinecraftLauncher)> {
+        found
+            .iter()
+            .map(|f| (f.path.as_path(), f.launcher))
+            .collect()
+    }
+
+    /// On Linux the official launcher's Flatpak `.minecraft` counts too, after the system one.
     #[test]
     fn sin_juego_en_la_del_sistema_toma_la_de_flatpak() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path();
         let native = home.join(".minecraft");
         let flatpak = home.join(FLATPAK_DOT_MINECRAFT);
-        assert_eq!(pick_source_root(native.clone(), Some(home)), native);
+        assert!(find_sources_in(native.clone(), Some(home), None).is_empty());
         std::fs::create_dir_all(flatpak.join("versions")).unwrap();
-        let expected = if cfg!(target_os = "linux") {
-            &flatpak
+        let found = find_sources_in(native.clone(), Some(home), None);
+        if cfg!(target_os = "linux") {
+            assert_eq!(
+                paths(&found),
+                [(flatpak.as_path(), DotMinecraftLauncher::Official)]
+            );
         } else {
-            &native
-        };
-        assert_eq!(&pick_source_root(native.clone(), Some(home)), expected);
+            assert!(found.is_empty());
+        }
         std::fs::create_dir_all(native.join("saves")).unwrap();
-        assert_eq!(pick_source_root(native.clone(), Some(home)), native);
+        let found = find_sources_in(native.clone(), Some(home), None);
+        assert_eq!(found[0].path, native);
+    }
+
+    /// TLauncher and SKlauncher leave the game in `.minecraft` and are told apart by what they
+    /// leave next to it; TLauncher's settings can move its game folder elsewhere.
+    #[test]
+    fn tlauncher_y_sklauncher_por_sus_marcas_y_su_carpeta() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let native = home.join(".minecraft");
+        std::fs::create_dir_all(native.join("versions")).unwrap();
+        let found = find_sources_in(native.clone(), Some(home), None);
+        assert_eq!(
+            paths(&found),
+            [(native.as_path(), DotMinecraftLauncher::Official)]
+        );
+        std::fs::create_dir_all(native.join("sklauncher")).unwrap();
+        assert_eq!(
+            DotMinecraftLauncher::of(&native),
+            DotMinecraftLauncher::Sklauncher
+        );
+        std::fs::write(native.join("TlauncherProfiles.json"), "{}").unwrap();
+        assert_eq!(
+            DotMinecraftLauncher::of(&native),
+            DotMinecraftLauncher::Tlauncher
+        );
+
+        // `minecraft.gamedir` as Java writes it: escaped, with é as \u00e9.
+        let settings = home.join(".tlauncher");
+        let other = home.join("Juegos/Josué/.minecraft");
+        std::fs::create_dir_all(other.join("saves")).unwrap();
+        std::fs::create_dir_all(&settings).unwrap();
+        let escaped = other
+            .display()
+            .to_string()
+            .replace('\\', "\\\\")
+            .replace(':', "\\:")
+            .replace('é', "\\u00e9");
+        std::fs::write(
+            settings.join("tlauncher-2.0.properties"),
+            format!("#TLauncher\nminecraft.versions.release=true\nminecraft.gamedir={escaped}\n"),
+        )
+        .unwrap();
+        let found = find_sources_in(native.clone(), None, Some(&settings));
+        assert_eq!(
+            paths(&found),
+            [
+                (native.as_path(), DotMinecraftLauncher::Tlauncher),
+                (other.as_path(), DotMinecraftLauncher::Tlauncher),
+            ]
+        );
+        // Pointing at the system one, or empty: listed once.
+        for value in [
+            native.display().to_string().replace('\\', "\\\\"),
+            String::new(),
+        ] {
+            std::fs::write(
+                settings.join("tlauncher-2.0.properties"),
+                format!("minecraft.gamedir={value}\n"),
+            )
+            .unwrap();
+            assert_eq!(
+                find_sources_in(native.clone(), None, Some(&settings)).len(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn properties_de_java() {
+        let text = "#c\n! otro\nminecraft.gamedir = C\\:\\\\Users\\\\Jos\\u00E9\\\\.minecraft\nx=1";
+        assert_eq!(
+            properties_value(text, "minecraft.gamedir").as_deref(),
+            Some("C:\\Users\\José\\.minecraft")
+        );
+        assert_eq!(properties_value(text, "x").as_deref(), Some("1"));
+        assert_eq!(properties_value(text, "y"), None);
     }
 
     #[test]
     fn forzar_el_loader_no_deja_una_instancia_incoherente() {
         let info = DotMinecraftInfo {
             path: PathBuf::new(),
+            launcher: DotMinecraftLauncher::Official,
             profiles: Vec::new(),
             versions: Vec::new(),
             sections: Vec::new(),

@@ -44,6 +44,8 @@ export global FirstRunState {
     in property <string> sources-error-detail;
     in property <string> roxy-path;
     in property <string> minecraft-path;
+    // Whose .minecraft it is: 0 the official launcher, 1 TLauncher, 2 SKlauncher.
+    in property <int> minecraft-launcher;
     in-out property <bool> roxy-selected: true;
     in-out property <bool> minecraft-selected;
     // 0 eligiendo, 1 importando, 2 hecho.
@@ -475,7 +477,9 @@ component ImportStep inherits VerticalLayout {
                 }
                 if root.has-minecraft: SourceCard {
                     icon: Icons.deployed-code;
-                    title: @tr("firstRunMinecraft");
+                    title: FirstRunState.minecraft-launcher == 1 ? @tr("firstRunTlauncher")
+                        : FirstRunState.minecraft-launcher == 2 ? @tr("firstRunSklauncher")
+                        : @tr("firstRunMinecraft");
                     path: FirstRunState.minecraft-path;
                     selected <=> FirstRunState.minecraft-selected;
                     enabled: root.choosing;
