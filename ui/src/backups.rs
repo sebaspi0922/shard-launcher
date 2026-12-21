@@ -387,7 +387,9 @@ impl Backups {
         }
     }
 
-    /// Resultado de fijar o etiquetar: la copia cambiada.
+    /// Result of pinning or labelling: the backup changed. It is shown at once and the list is
+    /// read again: two edits of the same backup can answer in another order than the core
+    /// wrote them, and only a read requested after the last answer sees what stayed on disk.
     pub fn updated(&self, instance: &str, result: Result<BackupEntry, Failure>) {
         match result {
             Ok(b) => {
@@ -396,6 +398,7 @@ impl Backups {
                         *x = b;
                     }
                     self.refresh();
+                    self.reload();
                 }
             }
             Err(f) => self.detail.controller().toast(&f.message, true),
