@@ -283,6 +283,7 @@ fn ajustes_cargados() {
             "Cambiar clave",
             "Buscar",
             "Buscar actualizaciones automáticamente",
+            "Canal de actualizaciones",
             "Copiar",
         ],
     );
