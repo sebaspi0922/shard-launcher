@@ -511,20 +511,16 @@ impl FirstRunActions for CoreFirstRun {
     fn detect(&self) {
         self.backend.rt.spawn(async move {
             let roxy = lcore::import::roxy::default_source_root();
-            let mc = lcore::import::minecraft::default_source_root();
             let roxy_ok = tokio::fs::metadata(roxy.join("game").join("accounts"))
                 .await
                 .is_ok_and(|m| m.is_dir());
-            let mut mc_ok = false;
-            for marker in ["versions", "launcher_profiles.json", "saves"] {
-                if tokio::fs::try_exists(mc.join(marker))
-                    .await
-                    .unwrap_or(false)
-                {
-                    mc_ok = true;
-                    break;
-                }
-            }
+            let (mc, mc_ok) = tokio::task::spawn_blocking(|| {
+                let mc = lcore::import::minecraft::find_source_root();
+                let ok = lcore::import::minecraft::looks_like_dot_minecraft(&mc);
+                (mc, ok)
+            })
+            .await
+            .unwrap_or_default();
             let s = Sources {
                 roxy: roxy_ok.then(|| roxy.display().to_string()),
                 minecraft: mc_ok.then(|| mc.display().to_string()),
@@ -553,7 +549,7 @@ impl FirstRunActions for CoreFirstRun {
         let (core, lang) = (self.backend.core.clone(), self.lang.clone());
         self.backend.rt.spawn(async move {
             let mut opts = lcore::import::DotMinecraftImport::new(
-                lcore::import::minecraft::default_source_root(),
+                lcore::import::minecraft::find_source_root(),
             );
             opts.dry_run = true;
             let r = core
@@ -584,7 +580,7 @@ impl FirstRunActions for CoreFirstRun {
             if minecraft {
                 post(|f| f.importing("minecraft"));
                 let opts = lcore::import::DotMinecraftImport::new(
-                    lcore::import::minecraft::default_source_root(),
+                    lcore::import::minecraft::find_source_root(),
                 );
                 match core.import_dot_minecraft(&opts).await {
                     Ok(r) => count += u32::from(r.imported.is_some()),

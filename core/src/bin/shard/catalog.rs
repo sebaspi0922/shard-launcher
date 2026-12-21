@@ -207,11 +207,7 @@ pub const TABLE: &[Entry] = &[
     read("java find", r#"{"major": 21}"#),
     write("java install", r#"{"major": 21}"#),
     write("import dot-minecraft", r#"{"dry_run": true}"#),
-    write(
-        "import prism",
-        r#"{"path": "/home/me/.local/share/PrismLauncher", "dry_run": true}"#,
-    )
-    .confirm(FOREIGN_RUNTIME),
+    write("import prism", r#"{"dry_run": true}"#).confirm(FOREIGN_RUNTIME),
     write("import roxy", r#"{"dry_run": true}"#).confirm(
         "it brings the JVM arguments of the imported instances (they can load code with \
          -javaagent) and, without no_link, Java runtimes that launch_instance then runs, \

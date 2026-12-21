@@ -161,6 +161,33 @@ pub fn default_source_root() -> PathBuf {
     }
 }
 
+/// The `.minecraft` of the official launcher's Flatpak (`com.mojang.Minecraft` keeps it with
+/// `--persist=.minecraft`), relative to the home folder.
+const FLATPAK_DOT_MINECRAFT: &str = ".var/app/com.mojang.Minecraft/.minecraft";
+
+/// The `.minecraft` to import when none is given: the system one or, on Linux, the one of the
+/// official launcher's Flatpak if only that one has a game.
+pub fn find_source_root() -> PathBuf {
+    let home = directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf());
+    pick_source_root(default_source_root(), home.as_deref())
+}
+
+fn pick_source_root(native: PathBuf, home: Option<&Path>) -> PathBuf {
+    if !cfg!(target_os = "linux") || looks_like_dot_minecraft(&native) {
+        return native;
+    }
+    home.map(|h| h.join(FLATPAK_DOT_MINECRAFT))
+        .filter(|p| looks_like_dot_minecraft(p))
+        .unwrap_or(native)
+}
+
+/// Does `dir` look like a launcher's `.minecraft`: installed versions, profiles or worlds?
+pub fn looks_like_dot_minecraft(dir: &Path) -> bool {
+    ["versions", "launcher_profiles.json", "saves"]
+        .iter()
+        .any(|m| dir.join(m).exists())
+}
+
 /// Examines a `.minecraft`: profiles, installed versions and copyable sections with their
 /// size.
 pub async fn inspect_dot_minecraft(path: &Path) -> Result<DotMinecraftInfo> {
@@ -932,6 +959,25 @@ mod no_pisa {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On Linux, with no game in `~/.minecraft`, the Flatpak launcher's is the one imported.
+    #[test]
+    fn sin_juego_en_la_del_sistema_toma_la_de_flatpak() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let native = home.join(".minecraft");
+        let flatpak = home.join(FLATPAK_DOT_MINECRAFT);
+        assert_eq!(pick_source_root(native.clone(), Some(home)), native);
+        std::fs::create_dir_all(flatpak.join("versions")).unwrap();
+        let expected = if cfg!(target_os = "linux") {
+            &flatpak
+        } else {
+            &native
+        };
+        assert_eq!(&pick_source_root(native.clone(), Some(home)), expected);
+        std::fs::create_dir_all(native.join("saves")).unwrap();
+        assert_eq!(pick_source_root(native.clone(), Some(home)), native);
+    }
 
     #[test]
     fn forzar_el_loader_no_deja_una_instancia_incoherente() {
