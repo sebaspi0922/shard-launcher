@@ -363,6 +363,16 @@ impl Picker {
         self.versions.get(&self.snapshots)
     }
 
+    /// Did `a` come out before `b`? The lists go from newest to oldest, like the manifest;
+    /// `None` if none of those that arrived has both.
+    pub fn came_before(&self, a: &str, b: &str) -> Option<bool> {
+        self.versions.values().find_map(|load| {
+            let Load::Ready(list) = load else { return None };
+            let at = |id: &str| list.iter().position(|v| v.id == id);
+            Some(at(a)? > at(b)?)
+        })
+    }
+
     /// Versions of the chosen loader for the chosen version (`None` = not requested yet, or
     /// not needed: vanilla or no version).
     pub fn loader_versions(&self) -> Option<&Load<Vec<String>>> {
