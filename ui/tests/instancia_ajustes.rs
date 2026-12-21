@@ -136,6 +136,25 @@ fn con_acciones_apuntadas() -> MainWindow {
     assert_eq!(st.get_name(), "Survival con amigos");
     assert!(!st.get_dirty());
 
+    // If the instance changes on disk while there are edits (the Doctor sets the memory),
+    // the form keeps the edits; «Descartar» then shows the disk, not the instance as it was
+    // when the form was opened.
+    edit(&ui, "name-field", 0, " II");
+    let mut cambiada = fixtures::detail::sample_detail("survival-amigos").unwrap();
+    cambiada.instance.java.memory_mb = Some(3000);
+    detail.loaded("survival-amigos", Ok(cambiada));
+    assert_eq!(st.get_name(), "Survival con amigos II");
+    assert_eq!(st.get_memory_mb(), 6144);
+    click(&one(&ui, "discard"));
+    assert_eq!(st.get_name(), "Survival con amigos");
+    assert_eq!(st.get_memory_mb(), 3000, "Descartar vuelve al disco");
+    assert!(!st.get_dirty());
+    detail.loaded(
+        "survival-amigos",
+        Ok(fixtures::detail::sample_detail("survival-amigos").unwrap()),
+    );
+    assert_eq!(st.get_memory_mb(), 6144);
+
     // Width: digits only, at most 5.
     edit(&ui, "width-field", 4, "1x28a0");
     assert_eq!(st.get_width(), "1280");
