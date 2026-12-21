@@ -27,8 +27,8 @@ export component TextField inherits Rectangle {
     in property <string> prefix-icon;
     in property <bool> clearable;
     in property <string> clear-label;
-    // Text font (e.g. "JetBrains Mono" at 12.5 for arguments).
-    in property <string> font-family: "Inter";
+    // Text font (e.g. Theme.family-mono at 12.5 for arguments).
+    in property <string> font-family: Theme.family;
     in property <length> font-size: Type.body-medium.size;
     out property <bool> has-focus: input.has-focus;
     callback edited(string);
@@ -184,7 +184,7 @@ export component LabeledField inherits VerticalLayout {
             x: root.lead + 4px;
             width: parent.width - self.x - 14px;
             text: root.placeholder;
-            font-family: "Inter";
+            font-family: Theme.family;
             font-size: Type.body-medium.size;
             color: Palette.text-muted;
             vertical-alignment: center;
@@ -203,7 +203,7 @@ export component LabeledField inherits VerticalLayout {
                 x: TextScroll.x(self.computed-x, self.width, self.text-cursor-width, parent.width);
                 width: max(1px, parent.width - self.text-cursor-width, self.preferred-width);
                 height: parent.height;
-                font-family: "Inter";
+                font-family: Theme.family;
                 font-size: root.text-size;
                 // Disabled: text at 38 % (Material).
                 color: root.enabled ? Palette.text : Palette.text.with-alpha(0.38);

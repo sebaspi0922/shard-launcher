@@ -75,7 +75,7 @@ export component ErrorNote inherits Rectangle {
                 width: label.preferred-width + 12px;
                 label := Text {
                     text: root.details-label;
-                    font-family: "Inter";
+                    font-family: Theme.family;
                     font-size: Type.label-medium.size;
                     font-weight: Type.label-medium.weight;
                     color: Palette.text-secondary;
@@ -86,7 +86,7 @@ export component ErrorNote inherits Rectangle {
         }
         if root.open && root.detail != "": Text {
             text: root.detail;
-            font-family: "JetBrains Mono";
+            font-family: Theme.family-mono;
             font-size: 11.5px;
             color: Palette.text-secondary;
             wrap: word-wrap;
@@ -140,7 +140,7 @@ export component FormDialog inherits Rectangle {
     callback enter;
     // Al abrir, ya con el foco dentro: aquí se enfoca el primer campo.
     callback opened;
-    background: #00000080;
+    background: Palette.scrim;
     accessible-role: none;
     TouchArea { clicked => { if root.dismissible { root.dismissed(); } } }
     panel := Rectangle {
@@ -254,7 +254,7 @@ export component LaunchFailureNote inherits Rectangle {
     callback show-logs;
     height: lay.preferred-height + 2px;
     border-radius: Theme.radius-card;
-    background: Theme.blend(Palette.danger.with-alpha(0.14), #0000008C);
+    background: Theme.blend(Palette.danger.with-alpha(0.14), Palette.scrim-strong);
     border-width: 1px;
     border-color: Palette.danger.with-alpha(0.45);
     accessible-role: groupbox;
@@ -286,7 +286,7 @@ export component LaunchFailureNote inherits Rectangle {
                 Rectangle { height: 4px; }
                 Wrapped {
                     text: root.failure.tech;
-                    font-family: "JetBrains Mono";
+                    font-family: Theme.family-mono;
                     natural: 1.32;
                     style: { size: 11px, weight: 400, line-height: 1.45, letter-spacing: 0 };
                     color: Palette.text-muted;

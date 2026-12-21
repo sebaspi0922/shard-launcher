@@ -831,6 +831,7 @@ component VersionRow inherits Rectangle {
 // Color de cada tipo de contenido (contentKindColor).
 global KindStyle {
     public pure function tint(kind: string) -> color {
+        // color-ok-begin: data hue (loader, content kind or source), not a palette role; P3 of the UI plan removes it
         if kind == "mod" { return #7DD3FC; }
         if kind == "resourcepack" { return #F0ABFC; }
         if kind == "shader" { return #FCD34D; }
@@ -840,6 +841,7 @@ global KindStyle {
         if kind == "texture" { return #F0ABFC; }
         if kind == "world" { return #86EFAC; }
         return #A0A0A0;
+        // color-ok-end
     }
     public pure function icon(kind: string) -> string {
         if kind == "mod" { return Icons.extension; }
@@ -860,7 +862,7 @@ component ProjectSheet inherits Rectangle {
     property <ProjectItem> p: ContentState.sheet-project;
     property <bool> shown;
     init => { shown = true; }
-    background: #00000073;
+    background: Palette.scrim-sheet;
     opacity: shown ? 1 : 0;
     animate opacity { duration: Theme.motion ? Theme.medium : 0ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
     accessible-role: none;

@@ -70,19 +70,19 @@ export component InstanceIcon inherits Rectangle {
     border-radius: size * 0.26;
     background: @linear-gradient(135deg, item.icon-from 0%, item.icon-to 100%);
     border-width: 1px;
-    border-color: #FFFFFF29;
-    drop-shadow-color: #00000059;
+    border-color: Palette.hairline-strong;
+    drop-shadow-color: Theme.shadow;
     drop-shadow-blur: size * 0.3;
     drop-shadow-offset-y: size * 0.08;
     accessible-role: image;
     accessible-label: item.name;
     Text {
         text: root.item.initials;
-        font-family: "Inter";
+        font-family: Theme.family;
         font-size: root.size * 0.36;
         font-weight: 700;
         letter-spacing: -0.5px;
-        color: #FFFFFFF2;
+        color: Palette.on-tile;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -396,7 +396,7 @@ export component InstancesPage inherits Rectangle {
             x: root.pad;
             width: root.avail;
             text: @tr("instancesNoResults", InstancesState.query);
-            font-family: "Inter";
+            font-family: Theme.family;
             font-size: Type.body-large.size;
             color: Palette.text-secondary;
             horizontal-alignment: center;

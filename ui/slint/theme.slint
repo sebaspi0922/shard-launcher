@@ -35,8 +35,41 @@ export global Palette {
     in-out property <color> danger: #F87171;
     in-out property <color> info: #8FD4FF;
     in-out property <color> panel-base: #212121EB;
+    // 1 px frame over images: avatars and the icons of servers, worlds and recents.
+    in-out property <color> hairline: #FFFFFF24;
+    // Veil behind a dialog.
+    in-out property <color> scrim: #00000080;
+    // Text and icons on a `danger` fill.
+    in-out property <color> on-danger: #2B0A0A;
+    // Close button of the title bar under the pointer, as the system paints it.
+    in-out property <color> window-close: #E5484D;
     // Anillo de foco de teclado (FocusRing): sigue al acento.
     out property <color> focus-ring: accent;
+
+    // Fixed for every style: they sit on art, photos or generated tiles, whose colours
+    // do not come from the style, or they mirror a system convention.
+    out property <color> on-window-close: #FFFFFF;
+    // Rim of a generated initials tile and of a button over art.
+    out property <color> hairline-strong: #FFFFFF29;
+    // Initials on a generated tile.
+    out property <color> on-tile: #FFFFFFF2;
+    // Buttons over art (the hero, the instance header): fill, a lighter fill and rim.
+    out property <color> art-button: #0000004D;
+    out property <color> art-button-soft: #00000040;
+    out property <color> art-button-rim: #FFFFFF2E;
+    // A `Tag` over art.
+    out property <color> art-chip: #00000059;
+    // Sunken wells inside a card (crash excerpt, culprit chip, first-run steps).
+    out property <color> inset: #0000004D;
+    out property <color> inset-soft: #0000002E;
+    // Lighter veils than `scrim`: the account panel and the side sheet; a stronger one
+    // under the launch-failure banner.
+    out property <color> scrim-light: #00000040;
+    out property <color> scrim-sheet: #00000073;
+    out property <color> scrim-strong: #0000008C;
+    // Arrow of the version field in the create-instance dialog.
+    out property <color> dropdown-arrow: #FFFFFFB3;
+
     // Tonos de la marca (HCT del acento a 88/72/56/42).
     in-out property <[color]> brand: [#DEDEDE, #B1B1B1, #878787, #636363];
 
@@ -70,8 +103,20 @@ export global Theme {
     // Escala de UI (ui_scale.dart). La aplica la ventana.
     in-out property <float> ui-scale: 1;
 
+    // Font families. Changing the family is these lines plus the font files imported above.
+    // "Inter Tnum" = tabular figures (FontFeature.tabularFigures()).
+    out property <string> family: "Inter";
+    out property <string> family-tnum: "Inter Tnum";
+    out property <string> family-mono: "JetBrains Mono";
+
     // Elevaciones: sombras de las tarjetas, diálogos y menús.
     out property <color> shadow: #00000059;
+    // Shadows by elevation: dropdown menu, popup panel, floating banner, a lifted
+    // card (dragged) or the account panel.
+    out property <color> shadow-menu: #00000040;
+    out property <color> shadow-popup: #00000066;
+    out property <color> shadow-banner: #00000073;
+    out property <color> shadow-lifted: #00000080;
     out property <length> shadow-dialog-blur: 32px;
     out property <length> shadow-dialog-y: 12px;
 

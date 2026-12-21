@@ -17,8 +17,8 @@ export component Txt {
     in property <string> text;
     in property <TextStyle> style: Type.body-medium;
     in property <color> color: Palette.text;
-    // "Inter Tnum" = cifras tabulares (FontFeature.tabularFigures()).
-    in property <string> family: "Inter";
+    // Theme.family-tnum = cifras tabulares (FontFeature.tabularFigures()).
+    in property <string> family: Theme.family;
     in property <TextHorizontalAlignment> horizontal-alignment: left;
     // The text does not fit and ends in "..." (to offer it whole in a tooltip).
     out property <bool> elided: t.preferred-width > self.width + 0.5px;
@@ -56,7 +56,7 @@ export component Para inherits Text {
     in property <TextStyle> style: Type.body-medium;
     // Line height of the style (Slint's factor is relative to the natural one).
     line-height-factor: style.line-height / InterMetrics.natural;
-    font-family: "Inter";
+    font-family: Theme.family;
     font-size: style.size;
     font-weight: style.weight;
     letter-spacing: style.letter-spacing;
@@ -72,7 +72,7 @@ export component Wrapped {
     in property <string> text;
     in property <TextStyle> style: Type.body-medium;
     in property <color> color: Palette.text-secondary;
-    in property <string> font-family: "Inter";
+    in property <string> font-family: Theme.family;
     // Alto natural de la fuente en em (Inter 1,21; JetBrains Mono 1,32).
     in property <float> natural: InterMetrics.natural;
     in property <int> max-lines: 0;

@@ -263,6 +263,10 @@ impl Appearance {
         pal.set_danger(color(c.danger));
         pal.set_info(color(c.info));
         pal.set_panel_base(color(c.panel_base));
+        pal.set_hairline(color(c.hairline));
+        pal.set_scrim(color(c.scrim));
+        pal.set_on_danger(color(c.on_danger));
+        pal.set_window_close(color(c.window_close));
         let brand: Vec<slint::Color> = brand_tones(c.accent.accent)
             .into_iter()
             .map(color)

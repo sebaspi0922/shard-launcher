@@ -56,7 +56,7 @@ component Pill inherits GroupItem {
             Txt {
                 text: root.item.count;
                 style: Type.label-medium;
-                family: "Inter Tnum";
+                family: Theme.family-tnum;
                 color: root.on ? Palette.accent : Palette.text-muted;
                 y: (parent.height - self.height) / 2;
             }

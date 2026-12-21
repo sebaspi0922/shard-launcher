@@ -269,7 +269,7 @@ component SourceCard inherits Rectangle {
                     alignment: center;
                     horizontal-stretch: 1;
                     Txt { text: root.title; style: Type.title-small; }
-                    Txt { text: root.path; style: { size: 11.5px, weight: 400, line-height: 1.5, letter-spacing: 0 }; family: "JetBrains Mono"; color: Palette.text-muted; }
+                    Txt { text: root.path; style: { size: 11.5px, weight: 400, line-height: 1.5, letter-spacing: 0 }; family: Theme.family-mono; color: Palette.text-muted; }
                 }
                 if root.status != 0: ColorBadge { text: root.status == 1 ? @tr("firstRunImporting") : @tr("firstRunSourceDone"); tint: Palette.accent; y: (parent.height - self.height) / 2; }
                 Rectangle {
@@ -335,17 +335,17 @@ component SmallIcon inherits Rectangle {
     border-radius: 26px * 0.26;
     background: @linear-gradient(135deg, item.icon-from 0%, item.icon-to 100%);
     border-width: 1px;
-    border-color: #FFFFFF29;
-    drop-shadow-color: #00000059;
+    border-color: Palette.hairline-strong;
+    drop-shadow-color: Theme.shadow;
     drop-shadow-blur: 26px * 0.3;
     drop-shadow-offset-y: 26px * 0.08;
     Text {
         text: root.item.initials;
-        font-family: "Inter";
+        font-family: Theme.family;
         font-size: 26px * 0.36;
         font-weight: 700;
         letter-spacing: -0.5px;
-        color: #FFFFFFF2;
+        color: Palette.on-tile;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -466,7 +466,7 @@ component ImportStep inherits VerticalLayout {
                                     text: r.skipped != "" ? @tr("firstRunSkipped", r.skipped)
                                         : r.backups > 0 ? r.size + " · " + @tr("firstRunBackups" | "firstRunBackups" % r.backups) : r.size;
                                     style: Type.body-small;
-                                    family: "Inter Tnum";
+                                    family: Theme.family-tnum;
                                     color: Palette.text-secondary;
                                     horizontal-alignment: right;
                                 }
@@ -700,7 +700,7 @@ export component FirstRunPage inherits Rectangle {
         background: Theme.blend(Palette.surface1, Palette.background-deep.with-alpha(0.82));
         border-width: 1px;
         border-color: Palette.border-strong;
-        drop-shadow-color: #00000066;
+        drop-shadow-color: Theme.shadow-popup;
         drop-shadow-blur: 48px;
         drop-shadow-offset-y: 18px;
         accessible-role: groupbox;
@@ -715,7 +715,7 @@ export component FirstRunPage inherits Rectangle {
             steps := Rectangle {
                 x: 0;
                 width: 240px;
-                background: #0000002E;
+                background: Palette.inset-soft;
                 accessible-role: groupbox;
                 accessible-id: "steps";
                 Rectangle { x: parent.width - 1px; width: 1px; background: Palette.border; }

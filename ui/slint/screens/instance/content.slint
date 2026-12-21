@@ -80,12 +80,14 @@ export global InstContentState {
             : Icons.draft;
     }
     public pure function kind-color(kind: string) -> color {
+        // color-ok-begin: data hue (loader, content kind or source), not a palette role; P3 of the UI plan removes it
         return kind == "mod" ? #7DD3FC
             : kind == "resourcepack" ? #F0ABFC
             : kind == "shader" ? #FCD34D
             : kind == "datapack" ? #86EFAC
             : kind == "modpack" ? #FDA4AF
             : #A0A0A0;
+        // color-ok-end
     }
 }
 
@@ -121,7 +123,7 @@ component Pill inherits GroupItem {
         Txt {
             text: root.count;
             style: Type.label-medium;
-            family: "Inter Tnum";
+            family: Theme.family-tnum;
             color: root.selected ? Palette.accent : Palette.text-muted;
             y: (parent.height - self.height) / 2;
         }
@@ -307,8 +309,10 @@ component RowView inherits ListCell {
                 ColorBadge {
                     text: root.item.source == "modrinth" ? "Modrinth" : root.item.source == "curseforge" ? "CurseForge"
                         : root.item.source == "horizon" ? @tr("editionHorizon") : @tr("sourceUnknown");
+                    // color-ok-begin: data hue (loader, content kind or source), not a palette role; P3 of the UI plan removes it
                     tint: root.item.source == "modrinth" ? #4ADE80 : root.item.source == "curseforge" ? #F59E0B
                         : root.item.source == "horizon" ? #4FD1C5 : Palette.text-muted;
+                    // color-ok-end
                 }
                 if !root.item.enabled: HorizontalLayout {
                     padding-left: 4px;

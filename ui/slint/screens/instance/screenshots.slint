@@ -62,14 +62,14 @@ component Thumb inherits Rectangle {
         Rectangle {
             y: parent.height - self.height;
             height: 42px;
-            background: @linear-gradient(180deg, #00000000 0%, #000000B3 100%);
+            background: @linear-gradient(180deg, #00000000 0%, #000000B3 100%);  // color-ok: caption over a screenshot: white on black whatever the style
             Txt {
                 x: 10px;
                 y: 18px;
                 width: parent.width - 20px;
                 text: root.shot.caption;
                 style: Type.label-medium;
-                color: #FFFFFF;
+                color: #FFFFFF;  // color-ok: caption over a screenshot: white on black whatever the style
             }
         }
     }
@@ -158,8 +158,8 @@ component ViewerButton inherits Rectangle {
         width: 44px;
         height: 44px;
         border-radius: 22px;
-        background: ta.has-hover && root.enabled ? #FFFFFF21 : #FFFFFF14;
-        Icon { glyph: root.icon; size: 22px; color: root.enabled ? #FFFFFF : #FFFFFF3D; }
+        background: ta.has-hover && root.enabled ? #FFFFFF21 : #FFFFFF14;  // color-ok: photo viewer: white on black whatever the style
+        Icon { glyph: root.icon; size: 22px; color: root.enabled ? #FFFFFF : #FFFFFF3D; }  // color-ok: photo viewer: white on black whatever the style
     }
     ta := TipArea {
         tip: root.tooltip;
@@ -175,7 +175,7 @@ component Viewer inherits Rectangle {
     property <int> index: ScreenshotsState.viewer-index;
     property <int> count: ScreenshotsState.items.length;
     property <ShotItem> shot: ScreenshotsState.items[index];
-    background: #000000D9;
+    background: #000000D9;  // color-ok: photo viewer: black veil whatever the style
     accessible-role: groupbox;
     accessible-label: shot.file;
     accessible-id: "viewer";
@@ -207,7 +207,7 @@ component Viewer inherits Rectangle {
             Txt {
                 text: root.shot.file + "   ·   " + (root.index + 1) + " / " + root.count;
                 style: Type.title-small;
-                color: #FFFFFF;
+                color: #FFFFFF;  // color-ok: photo viewer: white on black whatever the style
                 horizontal-stretch: 1;
                 y: (parent.height - self.height) / 2;
                 accessible-id: "txt-viewer";

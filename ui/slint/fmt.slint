@@ -88,6 +88,7 @@ export global Fmt {
 
     // Color of the loader dot (loaderColor in format.dart).
     public pure function loader-color(id: string) -> color {
+        // color-ok-begin: data hue (loader, content kind or source), not a palette role; P3 of the UI plan removes it
         if id == "vanilla" { return #6CCB5F; }
         if id == "fabric" { return #DBC59C; }
         if id == "quilt" { return #B28CF5; }
@@ -97,6 +98,7 @@ export global Fmt {
         if id == "horizon" { return #4FD1C5; }
         if id == "bedrock" { return #B5C455; }
         return #A0A0A0;
+        // color-ok-end
     }
 
     // `instancesCount` (with its "=0" case).
