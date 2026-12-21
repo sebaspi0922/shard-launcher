@@ -158,6 +158,7 @@ fn fijar_y_desfijar() {
     assert_eq!(a.rec.take(), [format!("backup-pin {ID} backup-4 true")]);
     a.b.updated(ID, Ok(entry("backup-4", true, None)));
     assert!(a.item(0).pinned);
+    assert_eq!(a.rec.take(), [format!("backups {ID}")]);
     // La fijada ofrece «Dejar de fijar».
     click(&by_label(&a.ui, "Dejar de fijar")[0]);
     assert_eq!(a.rec.take(), [format!("backup-pin {ID} backup-4 false")]);
@@ -165,6 +166,23 @@ fn fijar_y_desfijar() {
     a.b.updated(ID, Err(failure("Sin permiso")));
     assert_eq!(a.ui.get_toast_message(), "Sin permiso");
     assert!(a.ui.get_toast_error());
+    assert!(a.item(0).pinned);
+    assert!(a.rec.take().is_empty());
+}
+
+/// Pinned and labelled at once: the core wrote the pin first and the label after, but the
+/// label's answer arrives first. The pin's answer, which still has no label, is shown for a
+/// moment; the list read after it leaves what is on disk.
+fn fijar_y_etiquetar_con_respuestas_cruzadas() {
+    let a = app("es");
+    a.b.updated(ID, Ok(entry("backup-4", true, Some("Base"))));
+    a.b.updated(ID, Ok(entry("backup-4", true, None)));
+    let asked = a.rec.take();
+    assert_eq!(asked.last(), Some(&format!("backups {ID}")), "{asked:?}");
+    let mut disk = fixtures::backups::sample_backups();
+    disk[0] = entry("backup-4", true, Some("Base"));
+    a.b.listed(ID, Ok(disk));
+    assert_eq!(a.item(0).title, "Base");
     assert!(a.item(0).pinned);
 }
 
@@ -338,6 +356,7 @@ fn menu_cambiar_etiqueta_y_eliminar() {
     );
     a.b.updated(ID, Ok(entry("backup-3", true, Some("Mundo nuevo"))));
     assert_eq!(a.item(1).title, "Mundo nuevo");
+    assert_eq!(a.rec.take(), [format!("backups {ID}")]);
 
     // Empty = remove the label (an automatic backup without a label starts empty).
     click(&by_id(&a.ui, "dots")[0]);
@@ -470,6 +489,7 @@ fn pestana_copias() {
     .unwrap();
     lista_resumen_y_ajustes();
     fijar_y_desfijar();
+    fijar_y_etiquetar_con_respuestas_cruzadas();
     crear_con_etiqueta_fijada_y_progreso();
     restaurar_solo_mundos_con_copia_previa();
     menu_cambiar_etiqueta_y_eliminar();
