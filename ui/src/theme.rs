@@ -154,7 +154,7 @@ impl Colors {
             border_strong: 0x26FFFFFF,
             text: t(96),
             text_secondary: t(78),
-            text_muted: t(60),
+            text_muted: t(65),
             accent: AccentSet::from_seed(seed),
             success: 0xFF4ADE80,
             warning: 0xFFFBBF24,
@@ -180,7 +180,7 @@ impl Colors {
             border_strong: 0x33FFFFFF,
             text: 0xFFECECEC,
             text_secondary: 0xFFB4B4B4,
-            text_muted: 0xFF8F8F8F,
+            text_muted: 0xFFA8A8A8,
             accent: accent.unwrap_or(AccentSet {
                 accent: 0xFFFFFFFF,
                 hover: 0xFFE6E6E6,
@@ -213,7 +213,7 @@ impl Colors {
             border_strong: 0x38FFFFFF,
             text: 0xFFE5E5E5,
             text_secondary: 0xFFA8A8A8,
-            text_muted: 0xFF767676,
+            text_muted: 0xFF8A8A8A,
             accent: accent.unwrap_or(AccentSet {
                 accent: 0xFFF1C40F,
                 hover: 0xFFFAC814,
@@ -318,6 +318,76 @@ mod tests {
             brand_tones(0xFFFFFFFF),
             [0xFFDCDDDD, 0xFFB0B1B1, 0xFF858687, 0xFF626364]
         );
+    }
+
+    /// `fg` painted over the opaque `bg` (ARGB).
+    fn over(fg: u32, bg: u32) -> u32 {
+        let a = (fg >> 24) as f64 / 255.0;
+        let ch = |shift: u32| {
+            let (f, b) = (((fg >> shift) & 0xff) as f64, ((bg >> shift) & 0xff) as f64);
+            ((f * a + b * (1.0 - a)).round() as u32) << shift
+        };
+        0xFF00_0000 | ch(16) | ch(8) | ch(0)
+    }
+
+    /// WCAG 2.x contrast ratio of two opaque colours.
+    fn contrast(a: u32, b: u32) -> f64 {
+        let lum = |c: u32| {
+            let lin = |shift: u32| {
+                let v = ((c >> shift) & 0xff) as f64 / 255.0;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * lin(16) + 0.7152 * lin(8) + 0.0722 * lin(0)
+        };
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    /// The page and every surface as they reach the screen: the surfaces are translucent,
+    /// so each one is painted over the page first. Two stack: a field (surface1) inside a
+    /// dialog (surface2), and a hover row (surface2) inside a card (surface1).
+    ///
+    /// The seeded styles (Paisaje, Aurora) are measured against their flat background
+    /// only: on screen their page is the art with a dimming layer, which this does not see.
+    fn grounds(c: &Colors) -> [(&'static str, u32); 6] {
+        let (s1, s2) = (
+            over(c.surface1, c.background),
+            over(c.surface2, c.background),
+        );
+        [
+            ("background", c.background),
+            ("surface1", s1),
+            ("surface2", s2),
+            ("surface3", over(c.surface3, c.background)),
+            ("surface1 over surface2", over(c.surface1, s2)),
+            ("surface2 over surface1", over(c.surface2, s1)),
+        ]
+    }
+
+    #[test]
+    fn texto_apagado_llega_a_4_5_en_todas_las_superficies() {
+        // The style's own accent and every preset: in the seeded styles the accent tints
+        // the greys.
+        let accents = std::iter::once(None).chain(crate::settings::ACCENT_PRESETS.map(Some));
+        for (style, accent) in Style::ALL
+            .into_iter()
+            .flat_map(|s| accents.clone().map(move |a| (s, a)))
+        {
+            let c = Colors::for_style(style, accent);
+            for (ground, bg) in grounds(&c) {
+                let ratio = contrast(c.text_muted, bg);
+                assert!(
+                    ratio >= 4.5,
+                    "{style:?} with accent {accent:08X?}: text-muted {:08X} on {ground} {bg:08X} \
+                     is {ratio:.2}:1",
+                    c.text_muted
+                );
+            }
+        }
     }
 
     #[test]
