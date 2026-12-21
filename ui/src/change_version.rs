@@ -83,10 +83,12 @@ pub struct Change {
 }
 
 pub trait ChangeVersionActions {
-    /// → [`ChangeVersion::versions_loaded`].
-    fn list_versions(&self, snapshots: bool);
-    /// → [`ChangeVersion::loader_versions_loaded`].
-    fn loader_versions(&self, loader: &str, mc: &str);
+    /// → [`ChangeVersion::versions_loaded`], through [`ChangeVersion::answer`] with the same
+    /// `attempt`.
+    fn list_versions(&self, snapshots: bool, attempt: u64);
+    /// → [`ChangeVersion::loader_versions_loaded`], through [`ChangeVersion::answer`] with the
+    /// same `attempt`.
+    fn loader_versions(&self, loader: &str, mc: &str, attempt: u64);
     /// Backs up (if requested), changes, reloads the list and → [`ChangeVersion::done`].
     fn change(&self, change: &Change, attempt: u64);
 }
@@ -204,9 +206,12 @@ impl ChangeVersion {
         };
         for r in requests {
             match r {
-                Request::Versions { snapshots } => self.actions.list_versions(snapshots),
+                Request::Versions { snapshots } => {
+                    self.actions.list_versions(snapshots, self.attempt.get())
+                }
                 Request::LoaderVersions { loader, mc } => {
-                    self.actions.loader_versions(&loader, &mc)
+                    self.actions
+                        .loader_versions(&loader, &mc, self.attempt.get())
                 }
                 // «Cambiar versión» ("Change version") does not offer Bedrock.
                 Request::Engines => {}
@@ -285,6 +290,20 @@ impl ChangeVersion {
         self.actions.change(&change, self.attempt.get());
     }
 
+    /// The attempt that the requests made now carry; it changes on open and on close.
+    pub fn attempt(&self) -> u64 {
+        self.attempt.get()
+    }
+
+    /// Runs the answer to a request made in `attempt` only if the dialog is still in that
+    /// attempt: an answer that arrives after closing or reopening is dropped, so a late error
+    /// does not cover the versions of the new dialog.
+    pub fn answer(&self, attempt: u64, f: impl FnOnce(&Self)) {
+        if attempt == self.attempt.get() {
+            f(self);
+        }
+    }
+
     pub fn versions_loaded(&self, snapshots: bool, r: Result<Vec<Version>, Failure>) {
         self.update(|s| s.picker.set_versions(snapshots, r));
     }
@@ -325,21 +344,31 @@ impl ChangeVersion {
 pub struct CoreChangeVersion(pub Backend);
 
 impl ChangeVersionActions for CoreChangeVersion {
-    fn list_versions(&self, snapshots: bool) {
+    fn list_versions(&self, snapshots: bool, attempt: u64) {
         let core = self.0.core.clone();
         self.0.rt.spawn(async move {
             let r = core_versions(&core, snapshots).await;
-            post(move |c| c.versions_loaded(snapshots, r.map_err(|e| Failure::new(&c.lang(), &e))));
+            post(move |c| {
+                c.answer(attempt, |c| {
+                    c.versions_loaded(snapshots, r.map_err(|e| Failure::new(&c.lang(), &e)))
+                })
+            });
         });
     }
 
-    fn loader_versions(&self, loader: &str, mc: &str) {
+    fn loader_versions(&self, loader: &str, mc: &str, attempt: u64) {
         let core = self.0.core.clone();
         let (loader, mc) = (loader.to_owned(), mc.to_owned());
         self.0.rt.spawn(async move {
             let r = core_loader_versions(&core, &loader, &mc).await;
             post(move |c| {
-                c.loader_versions_loaded(&loader, &mc, r.map_err(|e| Failure::new(&c.lang(), &e)))
+                c.answer(attempt, |c| {
+                    c.loader_versions_loaded(
+                        &loader,
+                        &mc,
+                        r.map_err(|e| Failure::new(&c.lang(), &e)),
+                    )
+                })
             });
         });
     }
@@ -375,10 +404,10 @@ pub async fn change_in_core(
 }
 
 impl ChangeVersionActions for crate::fixtures::Recorder {
-    fn list_versions(&self, snapshots: bool) {
+    fn list_versions(&self, snapshots: bool, _attempt: u64) {
         self.push(format!("versions {snapshots}"));
     }
-    fn loader_versions(&self, loader: &str, mc: &str) {
+    fn loader_versions(&self, loader: &str, mc: &str, _attempt: u64) {
         self.push(format!("loader-versions {loader} {mc}"));
     }
     fn change(&self, c: &Change, attempt: u64) {

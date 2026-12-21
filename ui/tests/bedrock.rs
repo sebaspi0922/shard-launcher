@@ -22,11 +22,11 @@ use slint::platform::PointerEventButton;
 struct ComoLaApp(Recorder);
 
 impl CreateActions for ComoLaApp {
-    fn list_versions(&self, snapshots: bool) {
-        self.0.list_versions(snapshots)
+    fn list_versions(&self, snapshots: bool, attempt: u64) {
+        self.0.list_versions(snapshots, attempt)
     }
-    fn loader_versions(&self, loader: &str, mc: &str) {
-        self.0.loader_versions(loader, mc)
+    fn loader_versions(&self, loader: &str, mc: &str, attempt: u64) {
+        self.0.loader_versions(loader, mc, attempt)
     }
     fn create(&self, new: &NewInstance, attempt: u64) {
         self.0.create(new, attempt)

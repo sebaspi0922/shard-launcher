@@ -256,6 +256,39 @@ fn crear_valida_el_nombre_snapshots_y_cancelar() {
     assert_eq!(a.detail.id(), None);
 }
 
+/// The answer to a request from a dialog that was closed and opened again does not reach the
+/// new one: a late error neither covers the versions while they load nor after they arrive.
+fn crear_descarta_respuestas_de_un_dialogo_cerrado() {
+    let a = app("es");
+    let st = a.ui.global::<CreateInstanceState>();
+    click(&by_id(&a.ui, "new")[0]);
+    assert_eq!(a.rec.take(), ["versions false"]);
+    let closed = a.create.attempt();
+    click(&by_label(&a.ui, "Cancelar"));
+    click(&by_id(&a.ui, "new")[0]);
+    assert_eq!(a.rec.take(), ["versions false"]);
+    let open = a.create.attempt();
+    assert_ne!(closed, open);
+
+    a.create
+        .answer(closed, |c| c.versions_loaded(false, Err(failure())));
+    settle();
+    assert_eq!(st.get_picker().error, "", "an old error while loading");
+    assert!(st.get_picker().loading);
+
+    a.create.answer(open, |c| {
+        c.versions_loaded(false, Ok(sample_versions(false)))
+    });
+    settle();
+    assert_eq!(st.get_picker().selected, "1.21.5");
+    a.create
+        .answer(closed, |c| c.versions_loaded(false, Err(failure())));
+    settle();
+    assert_eq!(st.get_picker().error, "", "an old error over the versions");
+    assert_eq!(st.get_picker().selected, "1.21.5");
+    click(&by_label(&a.ui, "Cancelar"));
+}
+
 fn cambiar_version_con_y_sin_copia() {
     let a = app("es");
     let st = a.ui.global::<ChangeVersionState>();
@@ -550,6 +583,7 @@ fn dialogos_de_instancias() {
     .unwrap();
     crear_elige_version_loader_y_nombre();
     crear_valida_el_nombre_snapshots_y_cancelar();
+    crear_descarta_respuestas_de_un_dialogo_cerrado();
     cambiar_version_con_y_sin_copia();
     actualizar_loader_desde_el_menu();
     papelera_recuperar_borrar_y_vaciar();
