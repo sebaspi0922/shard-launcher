@@ -13,7 +13,8 @@ use crate::paths::Paths;
 /// is left alone: it may be the download of another window or of the CLI.
 const PART_EDAD_MIN: Duration = Duration::from_secs(3600);
 
-/// `game/` folders that content is downloaded into (`.part` next to each file).
+/// `game/` folders that content is downloaded into (`.part` next to each file). Datapacks
+/// go into `saves/<world>/datapacks`.
 const CONTENIDO: [&str; 3] = ["mods", "resourcepacks", "shaderpacks"];
 
 impl Core {
@@ -36,7 +37,9 @@ fn barrer(paths: &Paths) {
     ] {
         barrer_part(&dir, true);
     }
-    barrer_part(&paths.root().join("horizon").join("downloads"), false);
+    for sub in ["downloads", "server"] {
+        barrer_part(&paths.root().join("horizon").join(sub), false);
+    }
 
     for e in read_dir_dirs(&paths.backups_dir()) {
         barrer_part(&e, false);
@@ -53,6 +56,10 @@ fn barrer(paths: &Paths) {
         devolver_apartada(&game, "saves");
         for carpeta in CONTENIDO {
             barrer_part(&game.join(carpeta), false);
+        }
+        // Datapacks go into each world; the rest of the world is not touched.
+        for mundo in read_dir_dirs(&game.join("saves")) {
+            barrer_part(&mundo.join("datapacks"), false);
         }
     }
 }
@@ -197,10 +204,12 @@ mod tests {
             r.join("java/jdk-21/lib/modules.0a0b0c0d.part"),
             r.join("installers/forge.jar.00000001.part"),
             r.join("horizon/downloads/b-linux.tar.gz.00000002.part"),
+            r.join("horizon/server/26.1.jar.00000003.part"),
             r.join("backups/mi/backup-1700000000.zip.part"),
             r.join("instances/mi/game/mods/m.jar.cafebabe.part"),
             r.join("instances/mi/game/resourcepacks/p.zip.cafebabe.part"),
             r.join("instances/mi/game/shaderpacks/s.zip.cafebabe.part"),
+            r.join("instances/mi/game/saves/m/datapacks/d.zip.cafebabe.part"),
         ];
         for p in &restos {
             viejo(p, 2);
