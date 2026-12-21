@@ -303,7 +303,7 @@ fn pildora_centrada_en_cada_estado() {
         Phase::Starting,
         Phase::Running,
     ] {
-        a.ctl.set_phase("create-aeronautica", phase.clone());
+        a.ctl.set_phase("create-aeronautica", phase);
         settle();
         let (px, py, pw, ph) = rect(&by_id(&a.ui, "pill")[0]);
         let inside = |e: &ElementHandle| {

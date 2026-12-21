@@ -191,6 +191,7 @@ impl SettingsActions for CoreSettings {
             let recheck = r.is_ok() && fields.has(Fields::UPDATE_CHANNEL);
             settings::post(move |s| s.saved(seq, r));
             if recheck {
+                backend.forget_update();
                 check_update_now(backend);
             }
         });
