@@ -15,6 +15,8 @@
 //!
 //!   PARIDAD_VIEWPORT=3440x1440@1.5 PARIDAD_OUT=dir cargo test -p shard-ui --test paridad
 //!
+//! `PARIDAD_MACOS=1` paints them as on macOS, where the window keeps the system frame.
+//!
 //! A single `#[test]`: Slint's test backend starts once per process.
 
 mod comun;
@@ -43,7 +45,9 @@ use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
 use shard_ui::skins::Skins;
 use shard_ui::theme::Style;
-use shard_ui::{AccountsState, Backdrop, InstanceTab, InstancesState, MainWindow, Route, Theme};
+use shard_ui::{
+    AccountsState, Backdrop, Chrome, InstanceTab, InstancesState, MainWindow, Route, Theme,
+};
 use shard_ui::{change_version, create_instance, trash};
 use slint::ComponentHandle;
 use slint::platform::{PointerEventButton, WindowEvent};
@@ -1050,6 +1054,11 @@ fn render(scene: &Scene, refs: &Path, out: &Path) {
     // skeletons) is painted at its still frame instead of wherever the clock left it.
     // After the setup, which may apply preferences that turn it back on.
     ui.global::<Theme>().set_motion(false);
+    // `PARIDAD_MACOS=1`: Shard's side of the native macOS frame (no window buttons of its
+    // own, room for the traffic lights, which macOS draws). Not parity: no reference has it.
+    if std::env::var_os("PARIDAD_MACOS").is_some() {
+        ui.global::<Chrome>().set_native(true);
+    }
     // Let the transitions (150–260 ms) finish before capturing.
     i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
     // Another turn: the landscapes are painted in a 0 ms Timer that is armed with the last

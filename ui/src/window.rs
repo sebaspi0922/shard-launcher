@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use lcore::settings::CloseBehavior;
 use slint::ComponentHandle;
+use slint::winit_030::winit::keyboard::ModifiersState;
 
 use crate::appearance::Appearance;
 use crate::backend::Backend;
@@ -138,9 +139,29 @@ impl Shell {
         });
         let Some(ui) = self.ui.upgrade() else { return };
         let a = Rc::downgrade(appearance);
+        let mods = Cell::new(ModifiersState::empty());
         ui.window().on_winit_window_event(move |w, ev| {
             if let Some(a) = a.upgrade() {
                 apply_window_event(&a, ev, || w.with_winit_window(|w| w.has_focus()));
+            }
+            // Ctrl+Cmd+F: fullscreen in its own Space. AppKit only gives it to apps with a
+            // View menu, and winit's menu has none.
+            use slint::winit_030::winit::event::WindowEvent as Ev;
+            match ev {
+                Ev::ModifiersChanged(m) => mods.set(m.state()),
+                Ev::KeyboardInput { event, .. }
+                    if native_frame()
+                        && is_fullscreen_shortcut(
+                            mods.get(),
+                            event.state.is_pressed(),
+                            event.repeat,
+                            event.physical_key,
+                        ) =>
+                {
+                    w.set_fullscreen(!w.is_fullscreen());
+                    return EventResult::PreventDefault;
+                }
+                _ => {}
             }
             EventResult::Propagate
         });
@@ -311,6 +332,23 @@ pub fn quit() {
     if let Err(e) = slint::quit_event_loop() {
         tracing::warn!(error = %e, "no se pudo salir del bucle de eventos");
     }
+}
+
+/// Is this key the macOS fullscreen shortcut (Ctrl+Cmd+F, pressed, not a repeat)?
+pub fn is_fullscreen_shortcut(
+    mods: ModifiersState,
+    pressed: bool,
+    repeat: bool,
+    key: slint::winit_030::winit::keyboard::PhysicalKey,
+) -> bool {
+    use slint::winit_030::winit::keyboard::{KeyCode, PhysicalKey};
+    pressed
+        && !repeat
+        && key == PhysicalKey::Code(KeyCode::KeyF)
+        && mods.control_key()
+        && mods.super_key()
+        && !mods.alt_key()
+        && !mods.shift_key()
 }
 
 /// Does the window keep the system frame? Only on macOS: the traffic lights, the green

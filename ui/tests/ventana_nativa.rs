@@ -7,7 +7,8 @@
 //! its own Space) is only seen on a real Mac; it was checked by hand there. Here: what Shard
 //! draws in each mode.
 //!
-//! A single `#[test]`: the Slint test backend starts once per process.
+//! One `#[test]` with the Slint test backend (it starts once per process), plus one for the
+//! fullscreen shortcut, which needs no window.
 mod comun;
 use comun::{by_id, settle};
 
@@ -100,4 +101,26 @@ fn marco_del_sistema_solo_en_macos() {
         saltar_nativo >= 80.0 && saltar_nativo >= saltar_propio + 80.0,
         "Saltar asistente queda a la derecha de los semáforos: {saltar_propio} → {saltar_nativo}"
     );
+}
+
+#[test]
+fn ctrl_cmd_f_y_nada_mas_pide_pantalla_completa() {
+    use shard_ui::window::is_fullscreen_shortcut as atajo;
+    use slint::winit_030::winit::keyboard::{KeyCode, ModifiersState as M, PhysicalKey};
+    let f = PhysicalKey::Code(KeyCode::KeyF);
+    let ctrl_cmd = M::CONTROL | M::SUPER;
+    assert!(atajo(ctrl_cmd, true, false, f));
+    // Released, repeated, another key or other modifiers: no.
+    assert!(!atajo(ctrl_cmd, false, false, f));
+    assert!(!atajo(ctrl_cmd, true, true, f));
+    assert!(!atajo(
+        ctrl_cmd,
+        true,
+        false,
+        PhysicalKey::Code(KeyCode::KeyG)
+    ));
+    assert!(!atajo(M::SUPER, true, false, f), "Cmd+F es buscar");
+    assert!(!atajo(M::CONTROL, true, false, f));
+    assert!(!atajo(ctrl_cmd | M::SHIFT, true, false, f));
+    assert!(!atajo(ctrl_cmd | M::ALT, true, false, f));
 }
