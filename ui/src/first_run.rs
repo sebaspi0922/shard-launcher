@@ -31,6 +31,8 @@ pub fn needs_first_run(prefs: &UiPrefs, has_instances: bool, has_accounts: bool)
 pub struct Sources {
     pub roxy: Option<String>,
     pub minecraft: Option<String>,
+    /// Whose `.minecraft` it is: the card names it.
+    pub minecraft_launcher: lcore::import::minecraft::DotMinecraftLauncher,
 }
 
 /// Instance of the Roxy plan (`PlannedInstanceView`).
@@ -399,6 +401,14 @@ impl FirstRun {
         let s = self.sources.borrow().clone().unwrap_or_default();
         st.set_roxy_path(s.roxy.clone().unwrap_or_default().into());
         st.set_minecraft_path(s.minecraft.clone().unwrap_or_default().into());
+        st.set_minecraft_launcher({
+            use lcore::import::minecraft::DotMinecraftLauncher as L;
+            match s.minecraft_launcher {
+                L::Official => 0,
+                L::Tlauncher => 1,
+                L::Sklauncher => 2,
+            }
+        });
         let phase = self.phase.get();
         st.set_import_phase(phase);
         let current = *self.current.borrow();
@@ -514,16 +524,18 @@ impl FirstRunActions for CoreFirstRun {
             let roxy_ok = tokio::fs::metadata(roxy.join("game").join("accounts"))
                 .await
                 .is_ok_and(|m| m.is_dir());
-            let (mc, mc_ok) = tokio::task::spawn_blocking(|| {
-                let mc = lcore::import::minecraft::find_source_root();
-                let ok = lcore::import::minecraft::looks_like_dot_minecraft(&mc);
-                (mc, ok)
+            // The first one found: the one `plan_minecraft` and `import` use
+            // (`find_source_root`).
+            let mc = tokio::task::spawn_blocking(|| {
+                lcore::import::minecraft::find_sources().into_iter().next()
             })
             .await
-            .unwrap_or_default();
+            .ok()
+            .flatten();
             let s = Sources {
                 roxy: roxy_ok.then(|| roxy.display().to_string()),
-                minecraft: mc_ok.then(|| mc.display().to_string()),
+                minecraft: mc.as_ref().map(|f| f.path.display().to_string()),
+                minecraft_launcher: mc.map(|f| f.launcher).unwrap_or_default(),
             };
             post(move |f| f.sources(Ok(s)));
         });

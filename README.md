@@ -8,7 +8,7 @@ Shard is an open-source (GPL-3.0) Minecraft launcher for Linux, Windows and macO
 - Instances with Fabric, Quilt, Forge and NeoForge, managed Java, and mods and modpacks from Modrinth and CurseForge.
 - The Doctor diagnoses mod crashes: it names the broken mod, shows the log line that proves it and offers the fix, with a backup and undo. Bisection runs from the CLI: `shard doctor <instance> --bisect`.
 - A CLI with `--json` output and an MCP server for AI agents such as Claude Code or Codex: see [With AI agents](#with-ai-agents).
-- Imports instances from Prism Launcher, PolyMC, MultiMC, ATLauncher, the official launcher's `.minecraft` (Flatpak builds included) and Roxy Launcher.
+- Imports instances from Prism Launcher, PolyMC, MultiMC, ATLauncher, the `.minecraft` of the official launcher (Flatpak builds included), TLauncher and SKlauncher, and Roxy Launcher.
 
 The [user guide](docs/guide.md) covers installing Shard, creating an instance and using the Doctor. Design notes live in `docs/`.
 

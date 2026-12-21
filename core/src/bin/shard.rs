@@ -484,10 +484,12 @@ enum ServersCmd {
 
 #[derive(Subcommand)]
 enum ImportCmd {
-    /// Import a .minecraft directory of the official launcher as an instance (copy).
+    /// Import a .minecraft directory as an instance (copy): the official launcher's, or
+    /// TLauncher's or SKlauncher's, which use the same one (`launcher` in the plan says whose).
+    /// Their accounts are never opened or copied.
     DotMinecraft {
-        /// .minecraft folder (defaults to the system one; on Linux, the official launcher's
-        /// Flatpak one if only that one has a game).
+        /// .minecraft folder (defaults to the first with a game: the system one, on Linux the
+        /// official launcher's Flatpak one, then the folder TLauncher's settings point to).
         path: Option<PathBuf>,
         /// Name of the instance (defaults to "Minecraft <version>").
         #[arg(long)]

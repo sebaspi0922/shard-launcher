@@ -891,6 +891,36 @@ fn avisos_de_importar_en_el_idioma_de_la_interfaz() {
     }
 }
 
+/// The `.minecraft` card names whose folder it is: TLauncher and SKlauncher use the same one.
+fn origen_con_su_launcher() {
+    use lcore::import::minecraft::DotMinecraftLauncher;
+    for (launcher, titulo) in [
+        (DotMinecraftLauncher::Tlauncher, "TLauncher (.minecraft)"),
+        (DotMinecraftLauncher::Sklauncher, "SKlauncher (.minecraft)"),
+    ] {
+        let a = app("es");
+        a.first_run.show(0);
+        settle();
+        click(&primary(&a.ui));
+        a.first_run.sources(Ok(shard_ui::first_run::Sources {
+            minecraft_launcher: launcher,
+            ..fixtures::sample_sources()
+        }));
+        settle();
+        assert!(
+            ElementHandle::find_by_accessible_label(&a.ui, titulo)
+                .next()
+                .is_some(),
+            "falta «{titulo}»"
+        );
+        assert!(
+            ElementHandle::find_by_accessible_label(&a.ui, "Launcher oficial (.minecraft)")
+                .next()
+                .is_none()
+        );
+    }
+}
+
 #[test]
 fn fase5() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -907,4 +937,5 @@ fn fase5() {
     identificar_y_arreglar(&a);
     primer_arranque(&a);
     avisos_de_importar_en_el_idioma_de_la_interfaz();
+    origen_con_su_launcher();
 }

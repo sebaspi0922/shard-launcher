@@ -427,6 +427,53 @@ async fn el_perfil_con_su_game_dir_copia_de_alli() {
     assert_eq!(mods.files, 2, "los mods de .minecraft");
 }
 
+/// TLauncher and SKlauncher keep the game in the same `.minecraft`: it is imported the same
+/// way, the plan says whose folder it is, and the launcher's accounts and own files are
+/// neither opened nor copied.
+#[tokio::test]
+async fn tlauncher_y_sklauncher_sin_sus_cuentas() {
+    let casos: [(&[&str], &str); 2] = [
+        (
+            &[
+                "TlauncherProfiles.json",
+                "tlauncher_libraries/tl-lib.jar",
+                "tlLoader/tl-loader.json",
+            ],
+            "tlauncher",
+        ),
+        (
+            &["sklauncher/sk-accounts.json", "sklauncher/sk-settings.json"],
+            "sklauncher",
+        ),
+    ];
+    for (marcas, launcher) in casos {
+        let e = env(|root| {
+            build_dot_minecraft(root);
+            for m in marcas {
+                secret(root.join(m));
+            }
+        })
+        .await;
+        let report = e
+            .core
+            .import_dot_minecraft(&DotMinecraftImport::new(&e.src))
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&report.plan).unwrap()["launcher"],
+            launcher
+        );
+        let game = e.core.instance_game_dir(&report.imported.unwrap()).unwrap();
+        assert!(game.join("saves/Mundo1/level.dat").is_file());
+        assert_no_sentinel(&e.data);
+        let copiado = tree(&e.data);
+        for m in marcas {
+            let nombre = m.rsplit('/').next().unwrap();
+            assert!(!copiado.iter().any(|f| f.ends_with(nombre)), "{m} copiado");
+        }
+    }
+}
+
 #[tokio::test]
 async fn secciones_version_y_loader_a_medida() {
     let e = env(build_dot_minecraft).await;

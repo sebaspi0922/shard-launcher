@@ -1380,6 +1380,8 @@
   "firstRunImportNoneBody": "Puedes crear instancias desde cero o importar más tarde.",
   "firstRunRoxy": "Roxy Launcher",
   "firstRunMinecraft": "Launcher oficial (.minecraft)",
+  "firstRunTlauncher": "TLauncher (.minecraft)",
+  "firstRunSklauncher": "SKlauncher (.minecraft)",
   "firstRunRoxySummary": "{count, plural, =0{Nada nuevo que importar} =1{1 instancia · {size}} other{{count} instancias · {size}}} · reutiliza {shared} de librerías y assets",
   "@firstRunRoxySummary": {
     "placeholders": {
