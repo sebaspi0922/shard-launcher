@@ -124,11 +124,8 @@ component StepItem inherits HorizontalLayout {
 
 // Cabecera de cada paso (_StepHeader).
 component StepHeader inherits VerticalLayout {
-    in property <string> eyebrow;
     in property <string> title;
     in property <string> body;
-    Txt { text: root.eyebrow; style: { size: 12px, weight: 600, line-height: 1.35, letter-spacing: 0 }; color: Palette.accent; }
-    Rectangle { height: 8px; }
     Txt { text: root.title; style: Type.headline-medium; accessible-id: "txt-title"; }
     Rectangle { height: 8px; }
     Wrapped { text: root.body; spaced: true; style: Type.body-medium; color: Palette.text-secondary; }
@@ -354,7 +351,6 @@ component SmallIcon inherits Rectangle {
 
 component WelcomeStep inherits VerticalLayout {
     StepHeader {
-        eyebrow: @tr("firstRunStepWelcome");
         title: @tr("firstRunWelcomeTitle", "Shard");
         body: @tr("firstRunWelcomeBody");
     }
@@ -413,7 +409,6 @@ component ImportStep inherits VerticalLayout {
     property <bool> choosing: FirstRunState.import-phase == 0;
     property <bool> running: FirstRunState.import-phase == 1;
     StepHeader {
-        eyebrow: @tr("firstRunStepImport");
         title: @tr("firstRunImportTitle");
         body: @tr("firstRunImportBody");
     }
@@ -572,7 +567,6 @@ component ImportStep inherits VerticalLayout {
 
 component AccountStep inherits VerticalLayout {
     StepHeader {
-        eyebrow: @tr("firstRunStepAccount");
         title: @tr("firstRunAccountTitle");
         body: @tr("firstRunAccountBody");
     }
@@ -659,7 +653,6 @@ component SummaryRow inherits HorizontalLayout {
 component DoneStep inherits VerticalLayout {
     in property <AccountChip> account;
     StepHeader {
-        eyebrow: @tr("firstRunStepDone");
         title: @tr("firstRunDoneTitle");
         body: @tr("firstRunDoneBody");
     }
