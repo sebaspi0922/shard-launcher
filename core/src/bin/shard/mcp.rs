@@ -1981,7 +1981,7 @@ impl ServerHandler for Shard {
              stop_instance) or install an engine (install_engine) only when the user asks. To \
              play with friends on Java, lan_setup then lan_link. For \
              the rest of the CLI (instance settings, worlds, datapacks, backups, servers, \
-             the user's own servers for friends, imports, Java, trash) use find_command, then \
+             the user's own servers for friends (experimental), imports, Java, trash) use find_command, then \
              run_command; the person accepts a server's Minecraft EULA in Shard, never you. Calls that delete, \
              replace or install something (remove_content, restore_backup, stop_instance, \
              import_content, install_content, update_content, apply_fix and the catalog \

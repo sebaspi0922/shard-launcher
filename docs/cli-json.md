@@ -487,6 +487,9 @@ to LAN through a relay, and friends join with the domain it prints in the log.
 Your own Java server for friends (`docs/jugar-con-amigos.md`), made from an instance.
 It runs under its own supervisor and keeps running after Shard closes.
 
+**Experimental.** These commands, their JSON and the files under `hosting/` can change
+between versions without notice.
+
 - `host create <inst> [--game same|vanilla] [--world W] [--name N] [--dry-run]`: `same`
   is Fabric with the instance's mods (those with `"environment": "client"` and e4mc are
   left out) or Vanilla for a Vanilla instance; other loaders only get `vanilla`. `--world`

@@ -165,8 +165,9 @@ enum Command {
     /// Play with friends over e4mc: open the world to LAN in the game and share the link.
     #[command(subcommand)]
     Lan(LanCmd),
-    /// Your own Minecraft server for friends, made from an instance (Java: Vanilla or
-    /// Fabric). It runs on its own and keeps running after Shard closes.
+    /// Experimental: your own Minecraft server for friends, made from an instance (Java:
+    /// Vanilla or Fabric). It runs on its own and keeps running after Shard closes. Its
+    /// commands, output and files can change between versions.
     #[command(subcommand)]
     Host(HostCmd),
     /// Check the release manifest for a new version of the app.

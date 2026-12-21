@@ -207,6 +207,9 @@ prints as a server address. No server, no port forwarding.
 
 ## Host a server for friends (Java)
 
+Experimental: tell the person before creating one. The commands and their output can
+change between versions.
+
 1. `shard --json host create <instance> --dry-run`, then without `--dry-run`
    (`--world <folder>` to copy one of the instance's worlds).
 2. The person accepts the Minecraft EULA: `shard host eula <server>` in their
