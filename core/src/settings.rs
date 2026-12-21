@@ -46,6 +46,10 @@ pub struct Settings {
     pub max_concurrent_downloads: usize,
     /// The app looks for new versions at startup and every few hours.
     pub check_updates: bool,
+    /// Which releases it offers: only stable ones or also pre-releases. A value this version
+    /// does not know reads as stable.
+    #[serde(deserialize_with = "crate::update::channel_or_stable")]
+    pub update_channel: crate::update::UpdateChannel,
     /// Lista de releases de Horizon (API de GitHub); `None` = la oficial.
     pub horizon_releases_url: Option<String>,
     /// `index.json` of the Horizon mod registry; `None` = the official one. With another
@@ -71,6 +75,7 @@ impl Default for Settings {
             java_overrides: BTreeMap::new(),
             max_concurrent_downloads: 12,
             check_updates: true,
+            update_channel: crate::update::UpdateChannel::Stable,
             horizon_releases_url: None,
             horizon_mods_index_url: None,
             extra: serde_json::Map::new(),

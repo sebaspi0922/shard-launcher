@@ -411,6 +411,15 @@ fn ajustes(a: &App) {
     a.ctl.update_checked(None, true);
     assert_eq!(st.get_update_description(), listo);
 
+    // Canal de actualizaciones: Estable por defecto; Beta se guarda y se puede volver.
+    assert_eq!(st.get_update_channel(), 0);
+    click(&by_label(&a.ui, "Beta"));
+    assert!(last_save(&a.rec).contains("update_channel: Beta"));
+    assert_eq!(st.get_update_channel(), 1);
+    click(&by_label(&a.ui, "Estable"));
+    assert!(last_save(&a.rec).contains("update_channel: Stable"));
+    assert_eq!(st.get_update_channel(), 0);
+
     // Un guardado fallido avisa.
     a.settings.saved(
         99,

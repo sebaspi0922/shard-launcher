@@ -48,7 +48,7 @@ For a test version (`0.2.0-beta.1`, `0.2.0-rc.1`), the same steps with `version 
 gh release edit v<version> --draft=false --prerelease --latest=false
 ```
 
-That way the website, AUR, Glama and the updater stay on the latest stable release: `/releases/latest` doesn't see prereleases. `server.json`, the `Dockerfile`, `glama.json` and `deploy/mcpb/*` don't change until the stable release. An app with a pre-release installed gets the notice for that version's stable release (`0.2.0-beta.1` → `0.2.0`), because the updater orders versions as semver.
+That way the website, AUR, Glama and the updater's stable channel stay on the latest stable release: `/releases/latest` doesn't see prereleases. Apps on the beta channel (`update-channel beta`) do get it: they take the highest version among the releases that carry a `latest.json`. `server.json`, the `Dockerfile`, `glama.json` and `deploy/mcpb/*` don't change until the stable release. An app with a pre-release installed gets the notice for that version's stable release (`0.2.0-beta.1` → `0.2.0`), because the updater orders versions as semver.
 
 ### Testing without publishing
 

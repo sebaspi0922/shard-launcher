@@ -25,6 +25,7 @@ use lcore::launch::LaunchOptions;
 use lcore::logs::{LogSource, texto_seguro};
 use lcore::servers::{NewServer, Server, ServerStatus};
 use lcore::settings::{CloseBehavior, Settings};
+use lcore::update::UpdateChannel;
 use lcore::world::{Difficulty, GameMode, WorldInfo, WorldPatch};
 use lcore::{Core, Error, Options, Result};
 use serde::Serialize;
@@ -174,6 +175,10 @@ enum Command {
         /// count: a downgrade is never offered or installed.
         #[arg(long)]
         current: Option<String>,
+        /// stable: only the latest stable release. beta: also pre-releases. Defaults to the
+        /// `update-channel` setting.
+        #[arg(long, value_parser = ["stable", "beta"])]
+        channel: Option<String>,
         /// With an AppImage (variable `APPIMAGE`), download, verify and install it.
         #[arg(long)]
         install: bool,
@@ -1030,7 +1035,8 @@ enum SettingsCmd {
         key: SettingKey,
         /// New value. language: e.g. "es" or "none" for the system one. close-behavior: ask,
         /// tray or quit. allow-multiple-games, check-updates: true or false.
-        /// default-memory-mb: at least 512. max-concurrent-downloads: 1 to 64.
+        /// default-memory-mb: at least 512. max-concurrent-downloads: 1 to 64. update-channel:
+        /// stable or beta (beta also offers pre-releases).
         value: String,
     },
     /// Save the CurseForge API key in the keyring (read from stdin).
@@ -1049,6 +1055,7 @@ enum SettingKey {
     DefaultMemoryMb,
     MaxConcurrentDownloads,
     CheckUpdates,
+    UpdateChannel,
 }
 
 #[derive(Subcommand)]
@@ -1363,10 +1370,19 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
         Command::Engines(cmd) => engines(core, out, cmd).await?,
         Command::Lan(cmd) => lan(core, out, cmd).await?,
         Command::Host(cmd) => host(core, out, cmd).await?,
-        Command::Update { current, install } => {
+        Command::Update {
+            current,
+            channel,
+            install,
+        } => {
             let current = current.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
             let package = lcore::update::Package::detect();
-            let info = core.check_update(&current, &package).await?;
+            let channel = match channel.as_deref() {
+                Some(c) => UpdateChannel::parse(c)
+                    .ok_or_else(|| Error::InvalidInput(format!("unknown channel: {c}")))?,
+                None => core.settings().await.update_channel,
+            };
+            let info = core.check_update_on(channel, &current, &package).await?;
             if install && let Some(i) = &info {
                 let progress = spawn_progress(core, out.json);
                 let result = core.install_update(i).await;
@@ -4390,6 +4406,7 @@ fn print_settings(s: &Settings) {
     println!("default-memory-mb:        {}", s.default_memory_mb);
     println!("max-concurrent-downloads: {}", s.max_concurrent_downloads);
     println!("check-updates:            {}", s.check_updates);
+    println!("update-channel:           {}", s.update_channel.as_str());
 }
 
 type Apply = Box<dyn FnOnce(&mut Settings) + Send>;
@@ -4443,6 +4460,10 @@ fn parse_setting(key: SettingKey, value: &str) -> Result<Apply> {
         SettingKey::CheckUpdates => {
             let b = parse_bool(&v).ok_or_else(|| bad("check-updates"))?;
             Box::new(move |s| s.check_updates = b)
+        }
+        SettingKey::UpdateChannel => {
+            let c = UpdateChannel::parse(&v).ok_or_else(|| bad("update-channel (stable|beta)"))?;
+            Box::new(move |s| s.update_channel = c)
         }
     })
 }

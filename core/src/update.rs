@@ -21,11 +21,88 @@ use crate::launcher::Core;
 use crate::{Error, Result};
 
 /// `/releases/latest` is the latest release that is not a prerelease; GitHub redirects
-/// the asset to its CDN.
+/// the asset to its CDN. The stable channel reads this one.
 pub const MANIFEST_URL: &str =
     "https://github.com/sebaspi0922/shard-launcher/releases/latest/download/latest.json";
-/// Replaces `MANIFEST_URL` (tests with a local server).
+/// Replaces `MANIFEST_URL` in both channels (tests with a local server).
 pub const MANIFEST_URL_ENV: &str = "SHARD_UPDATE_URL";
+/// The releases, pre-releases included (newest first; drafts only appear with a token). The
+/// beta channel takes the highest version among them.
+pub const RELEASES_URL: &str =
+    "https://api.github.com/repos/sebaspi0922/shard-launcher/releases?per_page=20";
+/// Replaces `RELEASES_URL` (tests with a local server).
+pub const RELEASES_URL_ENV: &str = "SHARD_UPDATE_RELEASES_URL";
+
+/// Which releases the app offers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateChannel {
+    /// Only the release GitHub marks as the latest (never a pre-release).
+    #[default]
+    Stable,
+    /// The newest release, pre-releases (`0.2.0-beta.2`, `0.2.0-rc.1`) included.
+    Beta,
+}
+
+impl UpdateChannel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Beta => "beta",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "stable" => Some(Self::Stable),
+            "beta" => Some(Self::Beta),
+            _ => None,
+        }
+    }
+}
+
+/// `update_channel` of `settings.json`: one this version does not know is stable, instead of
+/// making the whole file unreadable.
+pub(crate) fn channel_or_stable<'de, D>(d: D) -> std::result::Result<UpdateChannel, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_str()
+        .and_then(UpdateChannel::parse)
+        .unwrap_or_default())
+}
+
+/// A release in GitHub's list: only what the beta channel needs.
+#[derive(Debug, Deserialize)]
+struct Release {
+    tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    assets: Vec<ReleaseAsset>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReleaseAsset {
+    name: String,
+    browser_download_url: String,
+}
+
+/// The `latest.json` of the highest version among the releases that carry one. Drafts do not
+/// count, nor a tag that is not a version.
+fn newest_manifest(releases: &[Release]) -> Option<&str> {
+    releases
+        .iter()
+        .filter(|r| !r.draft)
+        .filter_map(|r| {
+            let version = Version::parse(&r.tag_name)?;
+            let asset = r.assets.iter().find(|a| a.name == "latest.json")?;
+            Some((version, asset.browser_download_url.as_str()))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, url)| url)
+}
 /// Downloads page, for packages without their own file in the manifest.
 pub const DOWNLOAD_PAGE: &str = "https://shardlauncher.com/#descargas";
 pub const MANIFEST_SCHEMA: u32 = 1;
@@ -291,22 +368,75 @@ fn https_only(url: Option<String>) -> Option<String> {
 }
 
 pub fn manifest_url() -> String {
-    std::env::var(MANIFEST_URL_ENV)
-        .ok()
-        .filter(|u| !u.trim().is_empty())
-        .unwrap_or_else(|| MANIFEST_URL.to_owned())
+    env_url(MANIFEST_URL_ENV).unwrap_or_else(|| MANIFEST_URL.to_owned())
+}
+
+/// Where a channel's `latest.json` is.
+#[derive(Debug, PartialEq, Eq)]
+enum ManifestAt {
+    Url(String),
+    /// In the newest release of this list.
+    NewestIn(String),
+}
+
+/// Stable reads `/releases/latest`, beta the list of releases; `SHARD_UPDATE_URL` replaces
+/// both.
+fn manifest_at(
+    channel: UpdateChannel,
+    manifest_env: Option<String>,
+    releases_env: Option<String>,
+) -> ManifestAt {
+    match (channel, manifest_env) {
+        (_, Some(url)) => ManifestAt::Url(url),
+        (UpdateChannel::Stable, None) => ManifestAt::Url(MANIFEST_URL.to_owned()),
+        (UpdateChannel::Beta, None) => {
+            ManifestAt::NewestIn(releases_env.unwrap_or_else(|| RELEASES_URL.to_owned()))
+        }
+    }
+}
+
+fn env_url(var: &str) -> Option<String> {
+    std::env::var(var).ok().filter(|u| !u.trim().is_empty())
 }
 
 impl Core {
-    /// Queries the manifest. `None` if its version does not exceed `current`, the one of
-    /// this program or the one this process already installed.
+    /// Queries the manifest of the channel in the settings. `None` if its version does not
+    /// exceed `current`, the one of this program or the one this process already installed.
     pub async fn check_update(
         &self,
         current: &str,
         package: &Package,
     ) -> Result<Option<UpdateInfo>> {
-        self.check_update_from(&manifest_url(), current, package, version_propia()?)
+        let channel = self.settings().await.update_channel;
+        self.check_update_on(channel, current, package).await
+    }
+
+    /// Like [`Core::check_update`], on `channel`. Going from beta to stable never goes down:
+    /// the version in use stays until a stable one exceeds it.
+    pub async fn check_update_on(
+        &self,
+        channel: UpdateChannel,
+        current: &str,
+        package: &Package,
+    ) -> Result<Option<UpdateInfo>> {
+        let url = match manifest_at(
+            channel,
+            env_url(MANIFEST_URL_ENV),
+            env_url(RELEASES_URL_ENV),
+        ) {
+            ManifestAt::Url(url) => url,
+            ManifestAt::NewestIn(releases) => self.beta_manifest_url(&releases).await?,
+        };
+        self.check_update_from(&url, current, package, version_propia()?)
             .await
+    }
+
+    /// The `latest.json` of the newest release in the list at `releases`.
+    async fn beta_manifest_url(&self, releases: &str) -> Result<String> {
+        let list: Vec<Release> = self.http().get_json(releases).await?;
+        newest_manifest(&list)
+            .map(str::to_owned)
+            .ok_or_else(|| Error::UpdateRejected("no release carries a latest.json".into()))
     }
 
     /// `propia` is the version of this program (a parameter so the tests do not depend on
@@ -890,6 +1020,160 @@ mod tests {
                 "programa {instalada}, manifiesto {manifiesto}"
             );
         }
+    }
+
+    fn release(tag: &str, draft: bool, base: &str) -> serde_json::Value {
+        serde_json::json!({
+            "tag_name": tag, "draft": draft, "prerelease": tag.contains('-'),
+            "assets": [
+                {"name": "SHA256SUMS", "browser_download_url": format!("{base}/download/{tag}/SHA256SUMS")},
+                {"name": "latest.json", "browser_download_url": format!("{base}/download/{tag}/latest.json")}
+            ]
+        })
+    }
+
+    #[test]
+    fn cada_canal_lee_su_manifiesto() {
+        assert_eq!(
+            manifest_at(UpdateChannel::Stable, None, None),
+            ManifestAt::Url(MANIFEST_URL.into())
+        );
+        assert_eq!(
+            manifest_at(UpdateChannel::Beta, None, None),
+            ManifestAt::NewestIn(RELEASES_URL.into())
+        );
+        assert_eq!(
+            manifest_at(UpdateChannel::Beta, None, Some("http://x/r".into())),
+            ManifestAt::NewestIn("http://x/r".into())
+        );
+        assert_eq!(
+            manifest_at(UpdateChannel::Beta, Some("http://x/l".into()), None),
+            ManifestAt::Url("http://x/l".into())
+        );
+    }
+
+    /// Beta takes the highest version, not the newest release: GitHub lists them by date.
+    /// Drafts, tags that are not versions and releases without `latest.json` do not count.
+    #[test]
+    fn beta_toma_la_version_mas_alta_con_manifiesto() {
+        let b = "https://h";
+        let mut sin_manifiesto = release("v0.4.0", false, b);
+        sin_manifiesto["assets"].as_array_mut().unwrap().pop();
+        let list: Vec<Release> = serde_json::from_value(serde_json::json!([
+            release("v0.3.0", true, b),
+            sin_manifiesto,
+            release("nightly", false, b),
+            release("v0.2.0-rc.1", false, b),
+            release("v0.2.0-beta.2", false, b),
+            release("v0.1.4", false, b),
+        ]))
+        .unwrap();
+        assert_eq!(
+            newest_manifest(&list),
+            Some("https://h/download/v0.2.0-rc.1/latest.json")
+        );
+        let list: Vec<Release> = serde_json::from_value(serde_json::json!([
+            release("v0.2.0-beta.2", false, b),
+            release("v0.2.0", false, b),
+            release("v0.2.0-rc.1", false, b),
+        ]))
+        .unwrap();
+        assert_eq!(
+            newest_manifest(&list),
+            Some("https://h/download/v0.2.0/latest.json")
+        );
+        assert_eq!(newest_manifest(&[]), None);
+    }
+
+    /// Stable only sees `latest` (never a pre-release); beta also sees pre-releases; going
+    /// back from beta to stable keeps the version in use until a stable one exceeds it.
+    #[tokio::test]
+    async fn canales_estable_y_beta_sin_bajar() {
+        let server = MockServer::start().await;
+        let base = server.uri();
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let manifest = |version: &str| {
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"schema": 1, "version": version, "files": {}}))
+        };
+        let releases = format!("{base}/releases");
+        let estable = format!("{base}/latest/latest.json");
+        let mount = |path: String, r: ResponseTemplate| {
+            Mock::given(method("GET"))
+                .and(url_path(path))
+                .respond_with(r)
+        };
+        let montar = |latest: &'static str, tags: Vec<&'static str>| {
+            let (server, base) = (&server, base.clone());
+            async move {
+                server.reset().await;
+                mount("/latest/latest.json".into(), manifest(latest))
+                    .mount(server)
+                    .await;
+                let list: Vec<_> = tags.iter().map(|t| release(t, false, &base)).collect();
+                mount(
+                    "/releases".into(),
+                    ResponseTemplate::new(200).set_body_json(list),
+                )
+                .mount(server)
+                .await;
+                for t in tags {
+                    mount(format!("/download/{t}/latest.json"), manifest(&t[1..]))
+                        .mount(server)
+                        .await;
+                }
+            }
+        };
+        let check = |url: String, current: &'static str| {
+            let core = &core;
+            async move {
+                core.check_update_from(&url, current, &Package::Unpackaged, propia())
+                    .await
+                    .unwrap()
+                    .map(|i| i.version)
+            }
+        };
+
+        montar("0.1.4", vec!["v0.2.0-beta.2", "v0.1.4"]).await;
+        assert_eq!(
+            check(estable.clone(), "0.1.4").await,
+            None,
+            "estable: sin pre-releases"
+        );
+        let beta = core.beta_manifest_url(&releases).await.unwrap();
+        assert_eq!(
+            check(beta.clone(), "0.1.4").await.as_deref(),
+            Some("0.2.0-beta.2")
+        );
+        // With the beta installed, back to stable: it stays there, nothing lower is offered.
+        assert_eq!(check(estable.clone(), "0.2.0-beta.2").await, None);
+        assert_eq!(check(beta, "0.2.0-beta.2").await, None);
+
+        // The stable one exceeds it: both channels offer it.
+        montar("0.2.0", vec!["v0.2.0", "v0.2.0-rc.1", "v0.2.0-beta.2"]).await;
+        assert_eq!(
+            check(estable, "0.2.0-beta.2").await.as_deref(),
+            Some("0.2.0")
+        );
+        let beta = core.beta_manifest_url(&releases).await.unwrap();
+        assert_eq!(check(beta, "0.2.0-beta.2").await.as_deref(), Some("0.2.0"));
+    }
+
+    #[test]
+    fn canal_desconocido_en_settings_es_estable() {
+        let leer = |json: &str| {
+            serde_json::from_str::<crate::settings::Settings>(json)
+                .unwrap()
+                .update_channel
+        };
+        assert_eq!(leer("{}"), UpdateChannel::Stable);
+        assert_eq!(leer(r#"{"update_channel": "beta"}"#), UpdateChannel::Beta);
+        assert_eq!(
+            leer(r#"{"update_channel": "nightly"}"#),
+            UpdateChannel::Stable
+        );
+        assert_eq!(leer(r#"{"update_channel": 3}"#), UpdateChannel::Stable);
     }
 
     #[test]
