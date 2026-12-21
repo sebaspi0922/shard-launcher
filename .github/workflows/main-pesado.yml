@@ -1,8 +1,9 @@
-# The expensive and slow jobs (macOS, Packages on the 3 OSes and Doctor bench) run on main
-# at most every 3 h, not on every PR or every push. The schedule is skipped if main has
-# not changed since the last green run. If macOS or the Packages fail, it opens or
-# updates a `ci-main-rojo` issue; when they go green again it closes it.
-name: Main pesado (macOS, Paquetes, bench)
+# The expensive and slow jobs (macOS, the whole UI suite on Windows, Packages on the 3
+# OSes and Doctor bench) run on main at most every 3 h, not on every PR or every push.
+# The schedule is skipped if main has not changed since the last green run. If macOS,
+# Windows or the Packages fail, it opens or updates a `ci-main-rojo` issue; when they go
+# green again it closes it.
+name: Main pesado (macOS, Windows, Paquetes, bench)
 
 on:
   schedule:
@@ -60,6 +61,29 @@ jobs:
       - name: Tests de lcore (biblioteca, CLI y MCP)
         run: cargo test -p lcore --locked --no-fail-fast
 
+  # On PRs Windows runs only the UI tests that depend on the system (slint.yml); here, all
+  # of them.
+  windows:
+    needs: decidir
+    if: needs.decidir.outputs.correr == 'true'
+    name: windows-latest (UI completa)
+    runs-on: windows-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: slint
+      - name: Compilar
+        run: cargo build -p shard-ui --locked
+      - name: Tests
+        run: cargo nextest run -p shard-ui --locked --profile ci
+
   paquetes:
     needs: decidir
     if: needs.decidir.outputs.correr == 'true'
@@ -77,7 +101,7 @@ jobs:
 
   aviso:
     name: Issue si main está rojo
-    needs: [decidir, macos, paquetes, bench]
+    needs: [decidir, macos, windows, paquetes, bench]
     if: always() && needs.decidir.outputs.correr == 'true'
     runs-on: ubuntu-24.04
     permissions:
@@ -86,6 +110,7 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           MACOS: ${{ needs.macos.result }}
+          WINDOWS: ${{ needs.windows.result }}
           PAQUETES: ${{ needs.paquetes.result }}
           BENCH: ${{ needs.bench.result }}
         run: |
@@ -93,10 +118,10 @@ jobs:
           run="$GITHUB_SERVER_URL/$r/actions/runs/$GITHUB_RUN_ID"
           gh label create ci-main-rojo -R "$r" --color B60205 --description "main-pesado.yml en rojo" 2>/dev/null || true
           n=$(gh issue list -R "$r" --label ci-main-rojo --state open -L 1 --json number -q '.[0].number // ""')
-          cuerpo="main \`${GITHUB_SHA:0:7}\`: macOS=$MACOS, Paquetes=$PAQUETES, bench=$BENCH. Corrida: $run"
-          if [[ "$MACOS" == failure || "$PAQUETES" == failure || "$BENCH" == failure ]]; then
+          cuerpo="main \`${GITHUB_SHA:0:7}\`: macOS=$MACOS, Windows=$WINDOWS, Paquetes=$PAQUETES, bench=$BENCH. Corrida: $run"
+          if [[ "$MACOS" == failure || "$WINDOWS" == failure || "$PAQUETES" == failure || "$BENCH" == failure ]]; then
             if [[ -n "$n" ]]; then gh issue comment "$n" -R "$r" --body "Sigue en rojo. $cuerpo"
-            else gh issue create -R "$r" --label ci-main-rojo --title "CI de main en rojo (macOS / Paquetes / bench)" --body "$cuerpo"; fi
-          elif [[ -n "$n" && "$MACOS" == success && "$PAQUETES" == success ]]; then
+            else gh issue create -R "$r" --label ci-main-rojo --title "CI de main en rojo (macOS / Windows / Paquetes / bench)" --body "$cuerpo"; fi
+          elif [[ -n "$n" && "$MACOS" == success && "$WINDOWS" == success && "$PAQUETES" == success ]]; then
             gh issue close "$n" -R "$r" --comment "Verde otra vez. $cuerpo"
           fi

@@ -1,0 +1,11 @@
+# cargo-nextest (https://nexte.st) runs the tests in CI (.github/workflows/slint.yml and
+# main-pesado.yml). It runs each test in its own process and several at once, so the
+# shard-ui tests, which start the Slint testing backend once per process, run in parallel.
+# `cargo test` still works locally.
+
+[profile.ci]
+# Run every test and list all the failures at the end.
+fail-fast = false
+failure-output = "immediate-final"
+# A test that hangs is killed after 10 minutes instead of holding the job until it times out.
+slow-timeout = { period = "60s", terminate-after = 10 }
