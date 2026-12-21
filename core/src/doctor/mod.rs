@@ -381,7 +381,15 @@ pub(crate) async fn list_mods(dir: &Path) -> Result<Vec<ModFile>> {
     };
     let mut mods = Vec::new();
     while let Some(entry) = entries.next_entry().await.map_err(|e| Error::io(dir, e))? {
-        if !entry.file_type().await.is_ok_and(|t| t.is_file()) {
+        // It follows symbolic links, like the content scan: the game loads a linked jar too.
+        let archivo = match entry.file_type().await {
+            Ok(t) if t.is_symlink() => tokio::fs::metadata(entry.path())
+                .await
+                .is_ok_and(|m| m.is_file()),
+            Ok(t) => t.is_file(),
+            Err(_) => false,
+        };
+        if !archivo {
             continue;
         }
         let file_name = entry.file_name().to_string_lossy().into_owned();

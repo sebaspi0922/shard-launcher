@@ -2019,3 +2019,29 @@ fn tree(dir: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
     walk(dir, dir, &mut out);
     out
 }
+
+/// The game loads a linked jar, so the Doctor sees it too, and so does the content install
+/// that skips a dependency already put by hand. A broken link or one to a folder is no mod.
+#[cfg(unix)]
+#[tokio::test]
+async fn list_mods_sigue_los_enlaces_a_jars() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mods = tmp.path().join("mods");
+    std::fs::create_dir(&mods).unwrap();
+    std::fs::write(tmp.path().join("api.jar"), b"jar").unwrap();
+    std::fs::create_dir(tmp.path().join("carpeta")).unwrap();
+    let enlaza = |destino: &str, nombre: &str| {
+        std::os::unix::fs::symlink(tmp.path().join(destino), mods.join(nombre)).unwrap()
+    };
+    enlaza("api.jar", "fabric-api-0.100.jar");
+    enlaza("api.jar", "viejo.jar.disabled");
+    enlaza("no-existe.jar", "roto.jar");
+    enlaza("carpeta", "carpeta.jar");
+
+    let mut viejo = m("viejo.jar.disabled");
+    viejo.enabled = false;
+    assert_eq!(
+        list_mods(&mods).await.unwrap(),
+        [m("fabric-api-0.100.jar"), viejo]
+    );
+}
