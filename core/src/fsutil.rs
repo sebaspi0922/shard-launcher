@@ -1,6 +1,6 @@
 //! Reading and writing JSON with atomic writes.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -40,10 +40,14 @@ pub async fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         name.to_string_lossy(),
         fastrand::u32(..)
     ));
-    let result = async {
-        let mut file = tokio::fs::File::create(&tmp)
-            .await
-            .map_err(|e| Error::io(&tmp, e))?;
+    // If the future is dropped halfway, the guard deletes the `.tmp`; after the `rename` it
+    // no longer exists. The file is created here, without `.await`: with
+    // `tokio::fs::File::create` a drop while the pool was creating it deleted before it
+    // existed (the same as in `download`).
+    let _guard = BorraAlSoltar(tmp.clone());
+    async {
+        let file = std::fs::File::create(&tmp).map_err(|e| Error::io(&tmp, e))?;
+        let mut file = tokio::fs::File::from_std(file);
         tokio::io::AsyncWriteExt::write_all(&mut file, bytes)
             .await
             .map_err(|e| Error::io(&tmp, e))?;
@@ -52,11 +56,17 @@ pub async fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
             .await
             .map_err(|e| Error::io(path, e))
     }
-    .await;
-    if result.is_err() {
-        let _ = tokio::fs::remove_file(&tmp).await;
+    .await
+}
+
+/// Deletes the file when dropped, whether the work failed or its future was dropped
+/// halfway. Once the file has been renamed it no longer exists and it does nothing.
+pub(crate) struct BorraAlSoltar(pub(crate) PathBuf);
+
+impl Drop for BorraAlSoltar {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
     }
-    result
 }
 
 /// Like `write_json`, but on the current thread (to use inside `blocking`).
@@ -211,5 +221,56 @@ mod tests {
         std::fs::write(&path, b"x").unwrap();
         let mtime = mtime_secs(&std::fs::metadata(&path).unwrap()).unwrap();
         assert!((mtime - now_secs()).abs() < 60);
+    }
+
+    /// Dropping `write_atomic` at any of its waiting points (its future is dropped after
+    /// `n` polls) leaves no `.tmp`: the destination is either the old file or the new one.
+    #[test]
+    fn soltar_write_atomic_a_medias_no_deja_temporales() {
+        use std::future::Future;
+        use std::pin::pin;
+        use std::task::Poll;
+
+        let mut terminadas = 0;
+        for n in 1..=40u32 {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("x.json");
+            std::fs::write(&path, b"viejo").unwrap();
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let acabo = rt.block_on(async {
+                let mut fut = pin!(write_atomic(&path, b"nuevo"));
+                let mut sondeos = 0;
+                std::future::poll_fn(|cx| {
+                    sondeos += 1;
+                    match fut.as_mut().poll(cx) {
+                        Poll::Ready(r) => Poll::Ready(Some(r)),
+                        Poll::Pending if sondeos >= n => Poll::Ready(None),
+                        Poll::Pending => Poll::Pending,
+                    }
+                })
+                .await
+            });
+            // What the blocking pool still had in hand finishes before looking.
+            rt.shutdown_timeout(std::time::Duration::from_secs(10));
+            if let Some(r) = acabo {
+                r.unwrap();
+                terminadas += 1;
+            }
+            let restos: Vec<_> = std::fs::read_dir(dir.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|n| n != "x.json")
+                .collect();
+            assert_eq!(restos, Vec::<String>::new(), "soltado en el sondeo {n}");
+            let hay = std::fs::read(&path).unwrap();
+            assert!(hay == b"viejo" || hay == b"nuevo", "sondeo {n}: {hay:?}");
+        }
+        assert!(
+            terminadas > 0,
+            "ninguna escritura llegó a terminar en 40 sondeos"
+        );
     }
 }
