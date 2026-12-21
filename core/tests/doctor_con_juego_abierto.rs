@@ -215,6 +215,49 @@ async fn reinstalar_el_loader_con_el_juego_abierto_no_toca_nada() {
     );
 }
 
+/// `versions/<loader>` is shared by every instance with the same loader: the game open in
+/// another instance stops the reinstall too. One with another loader does not.
+#[tokio::test]
+async fn reinstalar_un_loader_que_usa_otra_instancia_abierta_no_lo_borra() {
+    let e = Escenario::nueva().await;
+    let _juego = e.abrir_juego();
+    let crear = |loader_version: &str| {
+        e.core.create_instance(NewInstance {
+            name: format!("Fabric {loader_version}"),
+            game: GameVersion {
+                mc: "1.21.1".into(),
+                loader: LoaderKind::Fabric,
+                loader_version: Some(loader_version.into()),
+                extra: Default::default(),
+            },
+        })
+    };
+    let misma = crear("0.16.0").await.unwrap().id;
+    let otra = crear("0.16.5").await.unwrap().id;
+    let suyo = e.versiones.join("fabric-loader-0.16.5-1.21.1");
+    write(suyo.join("fabric-loader-0.16.5-1.21.1.json"), b"{}");
+
+    let err = e
+        .core
+        .apply_fix(&misma, &FixAction::ReinstallLoader)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, Error::InstanceRunning(id) if *id == e.id),
+        "{err:?}"
+    );
+    assert!(
+        e.loader().join(format!("{LOADER}.json")).exists(),
+        "se borró el loader de la instancia abierta"
+    );
+
+    e.core
+        .apply_fix(&otra, &FixAction::ReinstallLoader)
+        .await
+        .unwrap();
+    assert!(!suyo.exists(), "un loader que nadie usa sí se reinstala");
+}
+
 /// Contrast: with the game closed both fixes still work.
 #[tokio::test]
 async fn con_el_juego_cerrado_los_dos_arreglos_siguen_funcionando() {
