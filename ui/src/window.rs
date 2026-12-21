@@ -312,3 +312,10 @@ pub fn quit() {
         tracing::warn!(error = %e, "no se pudo salir del bucle de eventos");
     }
 }
+
+/// Does the window keep the system frame? Only on macOS: the traffic lights, the green
+/// button's fullscreen in its own Space and the system resize edges. Linux and Windows draw
+/// Shard's own title bar and edges.
+pub fn native_frame() -> bool {
+    cfg!(target_os = "macos")
+}

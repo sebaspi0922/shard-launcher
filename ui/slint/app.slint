@@ -1,7 +1,7 @@
 // Shard main window: frame (background, rail, title bar), routes,
 // close dialog, notices and tray.
 
-import { Palette, Theme, Type } from "theme.slint";
+import { Palette, Theme, Type, Chrome } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Fmt } from "fmt.slint";
 import { Txt, Para } from "components/base.slint";
@@ -38,7 +38,7 @@ import { FirstRunPage, FirstRunState, RoxyRow } from "screens/first_run.slint";
 import { DoctorLayer, DoctorState, DiagnosisItem } from "screens/doctor.slint";
 import { SettingsPage, SettingsState, StyleCard, JavaItem, JavaInstallItem } from "screens/settings.slint";
 
-export { Palette, Theme, Fmt, Route, AccountChip, Activity, InstancesState, InstanceItem, LoadState, LaunchState, LaunchPhase,
+export { Palette, Theme, Chrome, Fmt, Route, AccountChip, Activity, InstancesState, InstanceItem, LoadState, LaunchState, LaunchPhase,
     HomeState, ServerItem, LaunchFailure, Notices, UpdatePhase, Tips }
 export { AccountsState, AccountItem, LoginPhase, SkinsState, CapeItem, SkinView }
 export { SelectMenu, SelectOption }
@@ -108,7 +108,8 @@ component ResizeHandle inherits TouchArea {
 export component MainWindow inherits Window {
     title: "Shard";
     icon: @image-url("../img/shard-512.png");
-    no-frame: true;
+    // macOS keeps the native frame (traffic lights, fullscreen in its own Space).
+    no-frame: !Chrome.native;
     preferred-width: 1120px;
     preferred-height: 640px;
     min-width: 960px;
@@ -310,7 +311,7 @@ export component MainWindow inherits Window {
     SelectMenuLayer { }
     TipLayer { }
     // Edges to resize (without a frame the system does not provide them).
-    if !root.is-maximized: Rectangle {
+    if !root.is-maximized && !Chrome.native: Rectangle {
         ResizeHandle { edge: ResizeEdge.n; x: 8px; y: 0; width: parent.width - 16px; height: 4px; start(e) => { root.resize-start(e); } }
         ResizeHandle { edge: ResizeEdge.s; x: 8px; y: parent.height - 4px; width: parent.width - 16px; height: 4px; start(e) => { root.resize-start(e); } }
         ResizeHandle { edge: ResizeEdge.w; x: 0; y: 8px; width: 4px; height: parent.height - 16px; start(e) => { root.resize-start(e); } }

@@ -2,7 +2,7 @@
 // idioma → importar (Roxy y .minecraft, simulando antes) → cuenta → listo.
 // Rust (`first_run.rs`) rellena `FirstRunState`.
 
-import { Palette, Theme, Type } from "../theme.slint";
+import { Palette, Theme, Type, Chrome } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Fmt } from "../fmt.slint";
 import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
@@ -767,9 +767,9 @@ export component FirstRunPage inherits Rectangle {
             }
         }
     }
-    // Saltar, siempre a mano arriba a la izquierda.
+    // Skip, always at hand at the top left (right of the macOS window buttons).
     TextButton {
-        x: 16px;
+        x: 16px + Chrome.inset-left;
         y: 6px;
         height: 48px;
         text: @tr("firstRunSkip");

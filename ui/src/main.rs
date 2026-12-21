@@ -59,6 +59,11 @@ fn parse_args() -> Result<Args, String> {
 /// `.desktop` file (`dev.shard.Shard`), so the window gets its icon and groups with the
 /// taskbar launcher. Without this winit sets no app_id and on X11 the class is
 /// "shard-ui".
+///
+/// On macOS the window keeps the native frame (see `Chrome` in theme.slint) with a
+/// transparent, untitled title bar and the content under it: the traffic lights float over
+/// Shard's own top strip, and the green button and Ctrl+Cmd+F give fullscreen in its own
+/// Space.
 fn app_id(
     attrs: slint::winit_030::winit::window::WindowAttributes,
 ) -> slint::winit_030::winit::window::WindowAttributes {
@@ -71,7 +76,15 @@ fn app_id(
         let attrs = WindowAttributesExtWayland::with_name(attrs, APP_ID, "");
         WindowAttributesExtX11::with_name(attrs, APP_ID, APP_ID)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        use slint::winit_030::winit::platform::macos::WindowAttributesExtMacOS;
+        attrs
+            .with_titlebar_transparent(true)
+            .with_fullsize_content_view(true)
+            .with_title_hidden(true)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     attrs
 }
 
@@ -205,6 +218,9 @@ fn main() {
     let ui = MainWindow::new()
         .unwrap_or_else(|e| sin_ventana(&e.to_string(), || drop(rt.block_on(&mut abrir))));
     stamp!("ventana");
+    // Before the first show: the window is created with or without a frame from this.
+    ui.global::<shard_ui::Chrome>()
+        .set_native(shard_ui::window::native_frame());
     // With the first frame already having language and settings.
     let (core, settings) = rt.block_on(abrir).expect("abrir el núcleo");
     stamp!("union");
