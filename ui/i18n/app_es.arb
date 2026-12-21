@@ -1714,6 +1714,12 @@
       "folder": {}
     }
   },
+  "noticeAtlauncherNoInstanceJson": "{folder}: no tiene instance.json; se omite",
+  "@noticeAtlauncherNoInstanceJson": {
+    "placeholders": {
+      "folder": {}
+    }
+  },
   "noticeRoxyNoInstanceJson": "{folder}: no tiene instance.json; se omite",
   "@noticeRoxyNoInstanceJson": {
     "placeholders": {

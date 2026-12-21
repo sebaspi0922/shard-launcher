@@ -988,6 +988,12 @@
       "folder": {}
     }
   },
+  "noticeAtlauncherNoInstanceJson": "{folder}: no instance.json; skipped",
+  "@noticeAtlauncherNoInstanceJson": {
+    "placeholders": {
+      "folder": {}
+    }
+  },
   "noticeRoxyNoInstanceJson": "{folder}: no instance.json; skipped",
   "@noticeRoxyNoInstanceJson": {
     "placeholders": {

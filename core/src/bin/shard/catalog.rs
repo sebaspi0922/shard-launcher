@@ -208,6 +208,7 @@ pub const TABLE: &[Entry] = &[
     write("java install", r#"{"major": 21}"#),
     write("import dot-minecraft", r#"{"dry_run": true}"#),
     write("import prism", r#"{"dry_run": true}"#).confirm(FOREIGN_RUNTIME),
+    write("import atlauncher", r#"{"dry_run": true}"#).confirm(FOREIGN_RUNTIME),
     write("import roxy", r#"{"dry_run": true}"#).confirm(
         "it brings the JVM arguments of the imported instances (they can load code with \
          -javaagent) and, without no_link, Java runtimes that launch_instance then runs, \
@@ -1280,6 +1281,7 @@ java find: major\n\
 java install: major\n\
 import dot-minecraft: dry_run loader name path sections version\n\
 import prism: dry_run force instance path\n\
+import atlauncher: dry_run force instance path\n\
 import roxy: dry_run force include_trash no_link skip_backups skip_logs source\n\
 backup create: instance label pin\n\
 backup list: instance\n\
@@ -1492,10 +1494,12 @@ update: current install\n";
         let jvm = args(r#"{"instance": "x", "key": "jvm-args", "value": "-javaagent:/tmp/a.jar"}"#);
         assert!(confirm_required("instance set", &jvm));
         assert!(parse("instance set", &jvm, true).is_ok());
-        // Importing from Prism or Roxy brings JVM arguments (and, for Roxy, Java) from another
-        // folder: it asks for `confirm` whenever it writes, also with `no_link`.
+        // Importing from Prism, ATLauncher or Roxy brings JVM arguments (and, for Roxy, Java)
+        // from another folder: it asks for `confirm` whenever it writes, also with `no_link`.
         for (ruta, a) in [
             ("import prism", r#"{"path": "/tmp/plantado"}"#),
+            ("import prism", "{}"),
+            ("import atlauncher", "{}"),
             ("import roxy", r#"{"source": "/tmp/plantado"}"#),
             (
                 "import roxy",

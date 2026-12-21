@@ -205,7 +205,7 @@ fn candidate_roots(home: Option<&Path>, data: Option<&Path>) -> Vec<PathBuf> {
     out
 }
 
-fn folder_name(dir: &Path) -> String {
+pub(super) fn folder_name(dir: &Path) -> String {
     dir.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
@@ -406,7 +406,26 @@ pub struct PrismReport {
     pub warnings: Warnings,
 }
 
+/// A launcher whose instances this importer brings in: Prism and its forks, or ATLauncher
+/// (`super::atlauncher`), which reads its own files into the same shape.
+#[derive(Clone, Copy)]
+pub(crate) struct Source {
+    /// `imported_from.kind` of its instances.
+    pub kind: &'static str,
+    /// Reads a root or a single instance.
+    pub inspect: fn(&Path) -> Result<PrismInfo>,
+    /// Entries at the top of the game folder that belong to the launcher, not to the game.
+    pub skip: &'static [&'static str],
+}
+
+const PRISM: Source = Source {
+    kind: IMPORT_KIND,
+    inspect,
+    skip: &[],
+};
+
 struct InstWork {
+    kind: &'static str,
     info: PrismInstanceInfo,
     new_id: String,
     /// Slug of the name, from which `new_id` came (`base` or `base-N`).
@@ -419,9 +438,18 @@ impl Core {
     /// Imports Prism/MultiMC instances (copies the game as is). It is idempotent: those
     /// already imported are skipped unless `force`.
     pub async fn import_prism(&self, opts: &PrismImport) -> Result<PrismReport> {
-        let existing = self.imported_ids(IMPORT_KIND).await?;
+        self.import_instances(PRISM, opts).await
+    }
+
+    /// Imports the instances of `from` (`PRISM` or ATLauncher's).
+    pub(crate) async fn import_instances(
+        &self,
+        from: Source,
+        opts: &PrismImport,
+    ) -> Result<PrismReport> {
+        let existing = self.imported_ids(from.kind).await?;
         let (job, paths) = (opts.clone(), self.paths().clone());
-        let (mut report, work) = blocking(move || plan(&job, &paths, &existing)).await?;
+        let (mut report, work) = blocking(move || plan(&job, &paths, &existing, from)).await?;
         if opts.dry_run {
             return Ok(report);
         }
@@ -520,7 +548,7 @@ impl Core {
             backups: BackupSettings::default(),
             dev_console: false,
             imported_from: Some(ImportedFrom {
-                kind: IMPORT_KIND.to_owned(),
+                kind: iw.kind.to_owned(),
                 original_id: iw.original_id.clone(),
             }),
             extra: Default::default(),
@@ -536,10 +564,11 @@ fn plan(
     opts: &PrismImport,
     paths: &crate::paths::Paths,
     existing: &HashMap<String, String>,
+    from: Source,
 ) -> Result<(PrismReport, Vec<InstWork>)> {
     let source = fs::canonicalize(&opts.source).map_err(|e| Error::io(&opts.source, e))?;
     guard_overlap(&source, paths.root())?;
-    let info = inspect(&source)?;
+    let info = (from.inspect)(&source)?;
     // `InstanceDir` can put the instances anywhere, Shard's data folder included.
     for i in &info.instances {
         guard_overlap(&i.dir, paths.root())?;
@@ -613,8 +642,7 @@ fn plan(
 
         let mut tree = Tree::default();
         match &inst.game_dir {
-            Some(dir) => tree
-                .add_dir(dir, Path::new(""), &mut report.warnings)
+            Some(dir) => add_game_dir(&mut tree, dir, from.skip, &mut report.warnings)
                 .map_err(|e| Error::io(dir, e))?,
             None => report
                 .warnings
@@ -624,6 +652,7 @@ fn plan(
         planned.files = tree.files;
         planned.bytes = tree.bytes;
         work.push(InstWork {
+            kind: from.kind,
             new_id: planned.new_id.clone(),
             base: slugify(&inst.name),
             original_id,
@@ -633,6 +662,28 @@ fn plan(
         report.instances.push(planned);
     }
     Ok((report, work))
+}
+
+/// The game folder whole, without the top entries in `skip`.
+fn add_game_dir(
+    tree: &mut Tree,
+    dir: &Path,
+    skip: &[&str],
+    warnings: &mut Warnings,
+) -> io::Result<()> {
+    if skip.is_empty() {
+        return tree.add_dir(dir, Path::new(""), warnings);
+    }
+    let mut names: Vec<_> = fs::read_dir(dir)?
+        .map(|e| e.map(|e| e.file_name()))
+        .collect::<io::Result<_>>()?;
+    names.sort();
+    for name in names {
+        if !skip.iter().any(|s| name.to_str() == Some(s)) {
+            tree.add_path(dir, Path::new(&name), warnings)?;
+        }
+    }
+    Ok(())
 }
 
 /// `fuzz_json_red`: a Prism/MultiMC `mmc-pack.json` and `instance.cfg` (the same text read
@@ -764,7 +815,7 @@ mod no_pisa {
             dry_run: false,
         };
         let (job, paths) = (opts.clone(), core.paths().clone());
-        let (_, work) = blocking(move || plan(&job, &paths, &HashMap::new()))
+        let (_, work) = blocking(move || plan(&job, &paths, &HashMap::new(), PRISM))
             .await
             .unwrap();
         if rompe {

@@ -82,7 +82,7 @@ Tools and commands that delete, replace or install something
 (`remove_content`, `restore_backup`, `stop_instance`, `import_content`,
 `install_content`, `update_content`, `apply_fix`, and in `run_command` deleting an
 instance, world, backup or datapack, purging the trash, JVM args, importing from
-Prism or Roxy...) need
+Prism, ATLauncher or Roxy...) need
 `confirm: true`; a dry run never does. Set it only after the user agreed to that
 exact action; without it nothing changes.
 

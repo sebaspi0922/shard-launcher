@@ -8,6 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use comun::write;
+use lcore::import::atlauncher::inspect_atlauncher;
 use lcore::import::minecraft::infer_game;
 use lcore::import::{
     DotMinecraftImport, PrismImport, Section, inspect_dot_minecraft, inspect_prism,
@@ -992,4 +993,100 @@ async fn json_del_informe_es_estable() {
     assert_eq!(v["plan"]["sections"][0]["section"], "saves");
     assert_eq!(v["plan"]["sections"][3]["section"], "resourcepacks");
     assert!(v["imported"].is_null());
+}
+
+/// ATLauncher (its Flatpak data folder): the game is the instance folder itself, without its
+/// `instance.json`; name, loader, memory and JVM arguments come from that file and the account
+/// it names does not reach anything. A loader Shard does not run is skipped with the reason.
+#[tokio::test]
+async fn importa_atlauncher() {
+    let e = env(|root| {
+        let a = root.join("instances/CreateAbove");
+        write(
+            a.join("instance.json"),
+            json!({
+                "id": "1.20.1",
+                "launcher": {
+                    "name": "Create Above", "account": SENTINEL,
+                    "loaderVersion": {"type": "Forge", "version": "47.2.0",
+                                      "rawVersion": "1.20.1-47.2.0", "recommended": true},
+                    "maximumMemory": 6144, "javaArguments": "-Xmx2G -XX:+UseG1GC"
+                },
+                "libraries": []
+            })
+            .to_string(),
+        );
+        write(a.join("mods/create.jar"), b"create");
+        write(a.join("saves/Mundo/level.dat"), b"lvl");
+        write(a.join("options.txt"), b"fov:70");
+        write(
+            root.join("instances/Servidor/instance.json"),
+            json!({"id": "1.20.1", "launcher": {"name": "Servidor",
+                   "loaderVersion": {"type": "Paper", "version": "1"}}})
+            .to_string(),
+        );
+        write(root.join("instances/suelta/algo.txt"), b"x");
+        write(
+            root.join("configs/ATLauncher.json"),
+            format!("{{\"t\":\"{SENTINEL}\"}}"),
+        );
+    })
+    .await;
+
+    let info = inspect_atlauncher(&e.src).await.unwrap();
+    assert!(info.is_root);
+    assert!(
+        info.warnings
+            .iter()
+            .any(|w| w.kind == "atlauncher_no_instance_json" && w.params["folder"] == "suelta")
+    );
+    let opts = PrismImport {
+        source: e.src.clone(),
+        ..PrismImport::default()
+    };
+    let report = e.core.import_atlauncher(&opts).await.unwrap();
+    assert!(!serde_json::to_string(&report).unwrap().contains(SENTINEL));
+    let by = |f: &str| report.instances.iter().find(|i| i.folder == f).unwrap();
+    assert!(
+        by("Servidor")
+            .skipped_reason
+            .as_deref()
+            .unwrap()
+            .contains("Paper")
+    );
+    assert_eq!(report.imported.len(), 1);
+    let id = &report.imported[0];
+    let inst = e.core.get_instance(id).await.unwrap();
+    assert_eq!(inst.name, "Create Above");
+    assert_eq!(
+        (
+            inst.game.mc.as_str(),
+            inst.game.loader,
+            inst.game.loader_version.as_deref()
+        ),
+        ("1.20.1", LoaderKind::Forge, Some("47.2.0"))
+    );
+    assert_eq!(inst.java.memory_mb, Some(6144));
+    assert_eq!(
+        inst.java.jvm_args.as_deref(),
+        Some(&["-XX:+UseG1GC".to_owned()][..])
+    );
+    assert_eq!(inst.imported_from.unwrap().kind, "atlauncher");
+    let copied = tree(&e.core.instance_game_dir(id).unwrap());
+    let expected: BTreeSet<String> = ["mods/create.jar", "saves/Mundo/level.dat", "options.txt"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    assert_eq!(copied, expected);
+
+    // Again: already imported.
+    let again = e.core.import_atlauncher(&opts).await.unwrap();
+    assert!(again.imported.is_empty());
+    assert!(
+        by("CreateAbove").skipped_reason.is_none()
+            && again.instances.iter().any(|i| i
+                .skipped_reason
+                .as_deref()
+                .is_some_and(|r| r.contains("already imported")))
+    );
 }
