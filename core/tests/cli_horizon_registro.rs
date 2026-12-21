@@ -66,6 +66,11 @@ fn hmod(id: &str, version: &str) -> Vec<u8> {
 
 /// Registry with one mod and one native mod; returns the server and the `.hmod`.
 async fn registro() -> (MockServer, Vec<u8>) {
+    registro_con("Luces").await
+}
+
+/// Like `registro`, with `nombre` as the name of the mod `lights`.
+async fn registro_con(nombre: &str) -> (MockServer, Vec<u8>) {
     let server = MockServer::start().await;
     let data = hmod("lights", "1.0.0");
     let file = |name: &str, data: &[u8]| {
@@ -77,7 +82,7 @@ async fn registro() -> (MockServer, Vec<u8>) {
     let index = json!({
         "schema": 1,
         "projects": [
-            {"id": "lights", "kind": "mod", "name": "Luces", "summary": "Más luces.",
+            {"id": "lights", "kind": "mod", "name": nombre, "summary": "Más luces.",
              "authors": ["Autor"], "downloads": 10, "versions": [
                 {"version": "1.0.0", "published": "2026-11-09", "api": "0.2",
                  "capabilities": ["registries"], "game": "26.3", "file": file("lights.hmod", &data)}]},
@@ -205,4 +210,50 @@ async fn buscar_instalar_y_gestionar_un_mod_del_registro() {
     assert!(!game.join("horizon-mods/lights.hmod").exists());
     let r = run(d, &["content", "list", id]).await;
     assert_eq!(r.json, json!([]));
+}
+
+/// The registry's names are network text: in text mode `content install` and
+/// `content list` print them without escape sequences (a hostile registry or mod author
+/// cannot change the window title). The `--json` output keeps them, escaped.
+#[tokio::test(flavor = "multi_thread")]
+async fn en_texto_los_nombres_del_registro_no_llevan_escapes() {
+    let (server, _) = registro_con("Luces\u{1b}]0;pwned\u{7}\u{9b}31m").await;
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().to_path_buf();
+    let id = preparar(&d, format!("{}/index.json", server.uri())).await;
+    let texto = |args: Vec<String>| {
+        let d = d.clone();
+        tokio::task::spawn_blocking(move || {
+            Command::new(env!("CARGO_BIN_EXE_shard"))
+                .arg("--data-dir")
+                .arg(d.join("datos"))
+                .args(args)
+                .env_remove("SHARD_DATA_DIR")
+                .env("HOME", d.join("home"))
+                .env("RUST_LOG", "off")
+                .output()
+                .expect("arranca shard")
+        })
+    };
+    for orden in [["install", "lights"], ["list", ""]] {
+        let args = ["content", orden[0], &id, orden[1]]
+            .into_iter()
+            .filter(|a| !a.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let out = texto(args).await.unwrap();
+        let stdout = String::from_utf8(out.stdout).expect("UTF-8");
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(stdout.contains("Luces"), "{orden:?}: {stdout:?}");
+        assert!(!stdout.contains("pwned"), "{orden:?}: {stdout:?}");
+        assert!(
+            !stdout.chars().any(|c| c.is_control() && c != '\n'),
+            "{orden:?}: {stdout:?}"
+        );
+    }
 }
