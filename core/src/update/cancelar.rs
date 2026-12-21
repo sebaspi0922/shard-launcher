@@ -165,6 +165,10 @@ fn en_runtime<T>(fut: impl Future<Output = T>) -> T {
         .block_on(fut)
 }
 
+/// The highest cancellation point the property generates. A real install takes about a dozen
+/// polls, more on a loaded machine (22 once on a CI runner), so there is room above that.
+const MAX_SONDEOS: u32 = 32;
+
 proptest! {
     #![proptest_config(config(48))]
 
@@ -172,7 +176,7 @@ proptest! {
     /// the AppImage from before (or the new one if it finished) and a single
     /// `TaskFinished`, which says it failed unless it installed.
     #[test]
-    fn cancelar_en_cualquier_punto_no_deja_restos(caso in caso(), n in 1u32..=20) {
+    fn cancelar_en_cualquier_punto_no_deja_restos(caso in caso(), n in 1u32..=MAX_SONDEOS) {
         let r = en_runtime(instalar(caso, n));
         prop_assert!(r.restos.is_empty(), "restos: {:?} (sondeo {})", r.restos, r.sondeos);
         prop_assert_eq!(r.cierres.len(), 1, "cierres: {:?} (sondeo {})", r.cierres, r.sondeos);
@@ -193,8 +197,8 @@ proptest! {
     }
 }
 
-// The cancellation points that the property generates (1 to 20) cover what a real
-// install lasts: there are several before it finishes and going past `n` lets it
+// The cancellation points that the property generates (1 to `MAX_SONDEOS`) cover what a
+// real install lasts: there are several before it finishes and going past `n` lets it
 // finish (with its single `TaskFinished`).
 #[test]
 fn la_instalacion_tiene_varios_puntos_de_cancelacion() {
@@ -202,7 +206,7 @@ fn la_instalacion_tiene_varios_puntos_de_cancelacion() {
         let r = en_runtime(instalar(caso, u32::MAX));
         assert!(r.salida.is_some(), "{caso:?}: debía acabar");
         assert!(
-            (4..=20).contains(&r.sondeos),
+            (4..=MAX_SONDEOS).contains(&r.sondeos),
             "{caso:?}: {} sondeos, fuera del rango que prueba la propiedad",
             r.sondeos
         );
