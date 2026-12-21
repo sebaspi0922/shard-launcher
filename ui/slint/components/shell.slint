@@ -157,7 +157,7 @@ component RailItem inherits GroupItem {
         width: 48px;
         height: 44px;
         border-radius: Theme.radius-card;
-        background: root.selected ? Palette.accent-container.with-alpha(0.75) : ta.has-hover ? Palette.surface2 : transparent;
+        background: root.selected ? Palette.accent-fill(0.75) : ta.has-hover ? Palette.surface2 : transparent;
         animate background { duration: Theme.fast; }
         Icon {
             glyph: root.glyph;

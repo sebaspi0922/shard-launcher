@@ -658,7 +658,7 @@ component ModeOption inherits Rectangle {
     callback clicked;
     height: lay.preferred-height;
     border-radius: Theme.radius-card;
-    background: selected ? Palette.accent-container.with-alpha(0.5) : Palette.surface1;
+    background: selected ? Palette.accent-fill(0.5) : Palette.surface1;
     border-width: selected ? 1.5px : 1px;
     border-color: selected ? Palette.accent.with-alpha(0.6) : Palette.border;
     accessible-role: radio-button;
