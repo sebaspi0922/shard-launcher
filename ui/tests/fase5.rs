@@ -656,7 +656,7 @@ fn identificar_y_arreglar(a: &App) {
     assert_eq!(st.get_auto_stage(), 4);
     assert_eq!(
         a.ui.get_toast_message(),
-        "Arreglos aplicados; hay un backup por si quieres deshacerlos"
+        "Arreglos aplicados; hay una copia por si quieres deshacerlos"
     );
     let asked = a.rec.take();
     assert!(
@@ -696,7 +696,7 @@ fn identificar_y_arreglar(a: &App) {
     a.doctor.undone("survival-amigos", Ok(()));
     assert_eq!(
         a.ui.get_toast_message(),
-        "La instancia volvió a como estaba antes del arreglo"
+        "La instancia quedó como estaba antes del arreglo"
     );
     assert_eq!(st.get_auto_stage(), 0);
     let asked = a.rec.take();
