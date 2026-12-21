@@ -220,6 +220,24 @@ impl Http {
         &self,
         build: impl Fn(&reqwest::Client) -> RequestBuilder,
     ) -> Result<Response> {
+        self.send_with(build, false).await
+    }
+
+    /// Like [`Http::send`], for a request whose body carries credentials (a password or a
+    /// token): its redirects only go to the same origin, as with credential headers. A 307 or
+    /// 308 sends the body again, so another server would get them.
+    pub(crate) async fn send_secret(
+        &self,
+        build: impl Fn(&reqwest::Client) -> RequestBuilder,
+    ) -> Result<Response> {
+        self.send_with(build, true).await
+    }
+
+    async fn send_with(
+        &self,
+        build: impl Fn(&reqwest::Client) -> RequestBuilder,
+        secret: bool,
+    ) -> Result<Response> {
         let client = self.client()?;
         if self.offline {
             let url = build(client)
@@ -233,7 +251,7 @@ impl Http {
             attempt += 1;
             let last = attempt >= self.retry.max_attempts;
             let enviada = match build(client).build() {
-                Ok(req) if lleva_credenciales(&req) => {
+                Ok(req) if secret || lleva_credenciales(&req) => {
                     self.client_credenciales()?.execute(req).await
                 }
                 Ok(req) => client.execute(req).await,

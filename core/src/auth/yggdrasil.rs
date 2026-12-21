@@ -80,7 +80,9 @@ pub(crate) async fn authenticate(
         "username": username,
         "password": password,
     });
-    let response = http.send(|client| client.post(&url).json(&body)).await?;
+    let response = http
+        .send_secret(|client| client.post(&url).json(&body))
+        .await?;
     if response.status().as_u16() == 403 {
         let bytes = leer_cuerpo(response).await?;
         if serde_json::from_slice::<ErrorResponse>(&bytes).is_ok_and(|error| {
@@ -122,7 +124,9 @@ pub(crate) async fn validate(http: &Http, base: &str, credentials: &Credentials)
         "accessToken": credentials.access_token,
         "clientToken": credentials.client_token,
     });
-    let response = http.send(|client| client.post(&url).json(&body)).await?;
+    let response = http
+        .send_secret(|client| client.post(&url).json(&body))
+        .await?;
     match response.status().as_u16() {
         204 => Ok(true),
         401 | 403 => Ok(false),
@@ -146,7 +150,9 @@ pub(crate) async fn refresh(
         "accessToken": credentials.access_token,
         "clientToken": credentials.client_token,
     });
-    let response = http.send(|client| client.post(&url).json(&body)).await?;
+    let response = http
+        .send_secret(|client| client.post(&url).json(&body))
+        .await?;
     if matches!(response.status().as_u16(), 401 | 403) {
         return Err(AuthError::SessionExpired.into());
     }

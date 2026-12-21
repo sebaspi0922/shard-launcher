@@ -1,5 +1,6 @@
-//! Redirects with simulated servers: they are only followed to known hosts and the
-//! credential headers (`x-api-key`) do not leave the original origin.
+//! Redirects with simulated servers: they are only followed to known hosts, and neither the
+//! credential headers (`x-api-key`) nor a body with a password or a token leave the original
+//! origin.
 
 use std::time::Duration;
 
@@ -190,4 +191,38 @@ async fn una_cadena_con_un_salto_fuera_de_la_lista_se_corta_ahi() {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("redirect not followed"), "{err}");
+}
+
+/// The password and the tokens of a Yggdrasil sign-in go in the body, and a 307 resends the
+/// body: a redirect to another origin is not followed, even to another port of the same host
+/// (which a request without credentials does follow).
+#[tokio::test]
+async fn el_cuerpo_con_la_contrasena_de_yggdrasil_no_sale_del_origen() {
+    let (a, b) = (MockServer::start().await, MockServer::start().await);
+    Mock::given(method("POST"))
+        .and(path("/authserver/authenticate"))
+        .respond_with(
+            ResponseTemplate::new(307)
+                .insert_header("location", format!("{}/authserver/authenticate", b.uri())),
+        )
+        .mount(&a)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&b)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    // `Credentials` has no `Debug` (it holds the tokens): no `unwrap_err`.
+    let Err(err) =
+        crate::auth::yggdrasil::authenticate(&http(dir.path()), &a.uri(), "steve", "secreta").await
+    else {
+        panic!("signed in through a redirect");
+    };
+    assert!(
+        b.received_requests().await.unwrap().is_empty(),
+        "the password reached another server ({err})"
+    );
+    let del_primero = a.received_requests().await.unwrap();
+    assert_eq!(del_primero.len(), 1);
+    assert!(String::from_utf8_lossy(&del_primero[0].body).contains("secreta"));
 }
