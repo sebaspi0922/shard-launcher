@@ -174,7 +174,17 @@ async fn deshacer_devuelve_los_arreglos_y_no_toca_los_mundos() {
     escribir(&game.join("saves/m/level.dat"), b"mundo-v1");
     escribir(&game.join("screenshots/s.png"), b"captura-v1");
     let content = core.instance_dir(&id).unwrap().join("content.json");
-    escribir(&content, b"content-v1");
+    let registro = |tipo: &str, file: &str| serde_json::json!({"type": tipo, "file": file, "enabled": true, "source": "unknown"});
+    let indice = |files: Vec<serde_json::Value>| {
+        serde_json::to_vec(&serde_json::json!({"schema": 1, "files": files})).unwrap()
+    };
+    escribir(
+        &content,
+        &indice(vec![
+            registro("mod", "lithium-0.15.jar"),
+            registro("shader", "viejo.zip"),
+        ]),
+    );
 
     let plan = core.identify_and_fix(&id, false).await.unwrap();
     assert!(plan.backup.is_some(), "el arreglo no hizo backup");
@@ -189,7 +199,15 @@ async fn deshacer_devuelve_los_arreglos_y_no_toca_los_mundos() {
     escribir(&game.join("screenshots/t.png"), b"captura-nueva");
     escribir(&game.join("config/a.toml"), b"despues");
     escribir(&game.join("options.txt"), b"fov:90");
-    escribir(&content, b"content-v2");
+    // A shader installed after the fix, and a mod record that changed.
+    escribir(
+        &content,
+        &indice(vec![
+            registro("mod", "lithium-0.16.jar"),
+            registro("shader", "viejo.zip"),
+            registro("shader", "nuevo.zip"),
+        ]),
+    );
     let antes_de_deshacer = core.list_backups(&id).await.unwrap().len();
 
     let report = core.undo_doctor_fix(&id).await.unwrap();
@@ -215,7 +233,24 @@ async fn deshacer_devuelve_los_arreglos_y_no_toca_los_mundos() {
     assert!(!mods.join("lithium-0.15.jar.disabled").exists());
     assert_eq!(std::fs::read(game.join("config/a.toml")).unwrap(), b"antes");
     assert_eq!(std::fs::read(game.join("options.txt")).unwrap(), b"fov:70");
-    assert_eq!(std::fs::read(&content).unwrap(), b"content-v1");
+    // The mod records come from the backup, like `mods/`; the rest stay as they are now,
+    // like their files.
+    let indice: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&content).unwrap()).unwrap();
+    let registros: Vec<(&str, &str)> = indice["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["type"].as_str().unwrap(), f["file"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        registros,
+        [
+            ("mod", "lithium-0.15.jar"),
+            ("shader", "viejo.zip"),
+            ("shader", "nuevo.zip")
+        ]
+    );
     // What was played stays.
     let q = |r: &str| std::fs::read(game.join(r)).unwrap();
     assert_eq!(q("saves/m/level.dat"), b"mundo-v2");
@@ -459,4 +494,41 @@ proptest! {
             Ok(())
         })?;
     }
+}
+
+/// If the instance changed Minecraft version or loader after the fix, "Undo" refuses: the
+/// backup's mods are for the other game. Nothing changes, no safety copy is made and "Undo"
+/// is still there.
+#[tokio::test]
+async fn deshacer_tras_cambiar_de_version_no_toca_nada() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (core, id) = abrir(tmp.path()).await;
+    let game = core.instance_game_dir(&id).unwrap();
+    escribir(&game.join("mods/a.jar"), b"a-1.21.1");
+    let backup = core
+        .create_backup(&id, BackupRequest::default())
+        .await
+        .unwrap();
+    anotar_undo(&core, &id, &backup.id);
+    // The instance moves to another Minecraft (here by hand in its instance.json).
+    let instancia = core.instance_dir(&id).unwrap().join("instance.json");
+    let mut v: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&instancia).unwrap()).unwrap();
+    v["game"]["mc"] = "1.21.4".into();
+    std::fs::write(&instancia, v.to_string()).unwrap();
+    escribir(&game.join("mods/a.jar"), b"a-1.21.4");
+    let antes = core.list_backups(&id).await.unwrap().len();
+
+    let err = core.undo_doctor_fix(&id).await.unwrap_err();
+
+    assert!(matches!(err, lcore::Error::InvalidInput(_)), "{err}");
+    assert_eq!(std::fs::read(game.join("mods/a.jar")).unwrap(), b"a-1.21.4");
+    assert_eq!(core.list_backups(&id).await.unwrap().len(), antes);
+    assert!(
+        core.instance_dir(&id)
+            .unwrap()
+            .join("doctor-undo.json")
+            .exists()
+    );
+    assert!(restos(&core, &id).is_empty(), "{:?}", restos(&core, &id));
 }

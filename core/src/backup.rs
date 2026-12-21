@@ -99,10 +99,10 @@ fn settings_entries() -> impl Iterator<Item = &'static str> {
     ["mods", "config"].into_iter().chain(SETTINGS_FILES)
 }
 
-/// Is it the same file name? On Windows and macOS the disk is case-insensitive (`Mods` is
-/// `mods`), and [`swap_in_settings`] looks on disk with that same rule; if this compared
-/// exactly, a `Mods` folder would be set aside without the backup being able to bring it
-/// back.
+/// Is it the same file name? On Windows and macOS the disk is usually case-insensitive
+/// (`Mods` is `mods`, and Fabric and Forge load it), so a `Mods` folder counts as `mods`.
+/// [`swap_in_settings`] picks what to move with this same rule, so whatever the disk really
+/// does, only an entry this rule chose is ever set aside.
 #[cfg(any(windows, target_os = "macos"))]
 fn same_entry_name(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
@@ -448,7 +448,8 @@ impl Core {
     /// one the `actual` instance already has (nothing changes, so it is not validated, as in
     /// `update_instance`).
     /// If the saved combination changes and is no longer valid, it fails before touching
-    /// anything.
+    /// anything. In "mods and settings" it fails, also before touching anything, if the
+    /// backup's Minecraft version or loader is not the instance's.
     async fn backup_game(
         &self,
         zip: &Path,
@@ -458,6 +459,20 @@ impl Core {
         // `ModsAndSettings` keeps the current version and loader: the doctor never changes
         // them, and the worlds stay as they are, so going back to an older Minecraft could
         // damage worlds already played on the newer one.
+        if mode == RestoreMode::ModsAndSettings {
+            // But if the instance changed version or loader since the backup, its mods are
+            // for another game: putting them back would only make it crash.
+            let path = zip.to_owned();
+            if let Some(game) = blocking(move || read_backup_game(&path), zip).await?
+                && (game.mc != actual.mc || game.loader != actual.loader)
+            {
+                return Err(Error::InvalidInput(format!(
+                    "the instance is now on {} {:?} and the backup's mods are for {} {:?}: \
+                     nothing was undone; to go back to that version, restore the whole backup",
+                    actual.mc, actual.loader, game.mc, game.loader
+                )));
+            }
+        }
         if mode != RestoreMode::Full {
             return Ok(None);
         }
@@ -1219,17 +1234,17 @@ impl RestoreJob {
 
         // Swap: the current one is set aside, the restored one goes in and only then is the old one
         // deleted. In "mods and settings" only the settings entries are swapped.
-        let (old, placed) = if self.mode == RestoreMode::ModsAndSettings {
+        let (old, moved) = if self.mode == RestoreMode::ModsAndSettings {
             swap_in_settings(&target, &staging, epoch)
         } else {
-            swap_in(&target, &staging, epoch).map(|old| (old, Vec::new()))
+            swap_in(&target, &staging, epoch).map(|old| (old, SettingsSwap::default()))
         }
         .inspect_err(|_| {
             let _ = fs::remove_dir_all(&staging);
         })?;
         let rollback = || {
             if self.mode == RestoreMode::ModsAndSettings {
-                rollback_swap_settings(&target, old.as_deref(), &placed);
+                rollback_swap_settings(&target, old.as_deref(), &moved);
             } else {
                 rollback_swap(&target, old.as_deref());
             }
@@ -1237,6 +1252,13 @@ impl RestoreJob {
         let mut content_restored = false;
         if let Some(bytes) = content {
             let dest = self.instance_dir.join("content.json");
+            // Only `mods/` comes back: the rest of the records (packs, shaders, datapacks, the
+            // modpack) stay as they are now, like their files.
+            let bytes = if self.mode == RestoreMode::ModsAndSettings {
+                with_mods_from(&bytes, fs::read(&dest).ok().as_deref())
+            } else {
+                bytes
+            };
             if let Err(e) = write_atomic_std(&dest, &bytes) {
                 rollback();
                 return Err(e);
@@ -1612,59 +1634,137 @@ fn swap_in(current: &Path, new: &Path, epoch: i64) -> Result<Option<PathBuf>> {
     Ok(old)
 }
 
+/// The `content.json` for "mods and settings": the `mod` records of the backup's and every
+/// other record of the `current` one, so that records and files match (only `mods/` comes
+/// back). Without a current one, the backup's records of other types are dropped, since
+/// their files did not come back either. If either is not a `content.json` this can read,
+/// the backup's goes back whole, as in a full restore.
+fn with_mods_from(backup: &[u8], current: Option<&[u8]>) -> Vec<u8> {
+    use serde_json::Value;
+    fn files(v: &Value) -> Option<&Vec<Value>> {
+        v.get("files")?.as_array()
+    }
+    let is_mod = |f: &&Value| f.get("type").and_then(Value::as_str) == Some("mod");
+    let Ok(from_backup) = serde_json::from_slice::<Value>(backup) else {
+        return backup.to_vec();
+    };
+    let Some(backup_files) = files(&from_backup) else {
+        return backup.to_vec();
+    };
+    let mut out = match current.map(serde_json::from_slice::<Value>) {
+        None => from_backup.clone(),
+        Some(Ok(v)) if files(&v).is_some() => v,
+        Some(_) => return backup.to_vec(),
+    };
+    let others: Vec<Value> = match current {
+        None => Vec::new(),
+        Some(_) => files(&out)
+            .into_iter()
+            .flatten()
+            .filter(|f| !is_mod(f))
+            .cloned()
+            .collect(),
+    };
+    let merged: Vec<Value> = backup_files
+        .iter()
+        .filter(is_mod)
+        .cloned()
+        .chain(others)
+        .collect();
+    out["files"] = Value::Array(merged);
+    serde_json::to_vec_pretty(&out).unwrap_or_else(|_| backup.to_vec())
+}
+
+/// What [`swap_in_settings`] moved, by the names the entries have on disk.
+#[derive(Debug, Default)]
+struct SettingsSwap {
+    /// Set aside from `game` to the `.old-<epoch>` folder.
+    set_aside: Vec<String>,
+    /// Put in `game` from `new`.
+    placed: Vec<String>,
+}
+
+/// The names in `dir` that are [`settings_entries`] (by [`is_settings_entry`]), as they are
+/// on disk. A missing `dir` has none.
+fn settings_names_in(dir: &Path) -> Result<Vec<String>> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(Error::io(dir, e)),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| Error::io(dir, e))?;
+        if let Some(name) = entry.file_name().to_str()
+            && is_settings_entry(name)
+        {
+            names.push(name.to_owned());
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
 /// Like [`swap_in`], but only with the [`settings_entries`] of `game`: what is there now is
 /// set aside to `<game>.old-<epoch>/<name>` and what `new` brings goes in its place; an entry
-/// the backup does not bring is only set aside. Nothing else in `game` moves. Returns the
-/// folder with what was set aside (if anything was) and the names put in place. If it fails,
+/// the backup does not bring is only set aside. Nothing else in `game` moves.
+///
+/// The entries are taken from listing each folder, with the same rule that chose what to
+/// extract, never by asking the disk for a name: on a case-insensitive disk where the rule
+/// compares exactly (Linux on exFAT, for example) asking for `mods` would find `Mods` and set
+/// it aside with nothing to put back. They keep their names on the way back.
+///
+/// Returns the folder with what was set aside (if anything was) and what moved. If it fails,
 /// it leaves everything as it was (and `new` for the caller to delete); if it works, `new` is
 /// deleted.
 fn swap_in_settings(
     game: &Path,
     new: &Path,
     epoch: i64,
-) -> Result<(Option<PathBuf>, Vec<&'static str>)> {
+) -> Result<(Option<PathBuf>, SettingsSwap)> {
     fs::create_dir_all(game).map_err(|e| Error::io(game, e))?;
+    let current = settings_names_in(game)?;
+    let incoming = settings_names_in(new)?;
     let mut old: Option<PathBuf> = None;
-    let mut placed = Vec::new();
-    let moved = (|| -> Result<()> {
-        for name in settings_entries() {
-            let current = game.join(name);
-            if fs::symlink_metadata(&current).is_ok() {
-                let dir = match &old {
-                    Some(dir) => dir.clone(),
-                    None => {
-                        let dir = free_old_path(game, epoch)?;
-                        fs::create_dir(&dir).map_err(|e| Error::io(&dir, e))?;
-                        old = Some(dir.clone());
-                        dir
-                    }
-                };
-                fs::rename(&current, dir.join(name)).map_err(|e| Error::io(&current, e))?;
-            }
-            let incoming = new.join(name);
-            if fs::symlink_metadata(&incoming).is_ok() {
-                fs::rename(&incoming, &current).map_err(|e| Error::io(&current, e))?;
-                placed.push(name);
-            }
+    let mut moved = SettingsSwap::default();
+    let result = (|| -> Result<()> {
+        for name in current {
+            let dir = match &old {
+                Some(dir) => dir.clone(),
+                None => {
+                    let dir = free_old_path(game, epoch)?;
+                    fs::create_dir(&dir).map_err(|e| Error::io(&dir, e))?;
+                    old = Some(dir.clone());
+                    dir
+                }
+            };
+            let from = game.join(&name);
+            fs::rename(&from, dir.join(&name)).map_err(|e| Error::io(&from, e))?;
+            moved.set_aside.push(name);
+        }
+        for name in incoming {
+            let to = game.join(&name);
+            fs::rename(new.join(&name), &to).map_err(|e| Error::io(&to, e))?;
+            moved.placed.push(name);
         }
         Ok(())
     })();
-    if let Err(e) = moved {
-        rollback_swap_settings(game, old.as_deref(), &placed);
+    if let Err(e) = result {
+        rollback_swap_settings(game, old.as_deref(), &moved);
         return Err(e);
     }
     let _ = fs::remove_dir_all(new);
-    Ok((old, placed))
+    Ok((old, moved))
 }
 
 /// Undoes [`swap_in_settings`]: removes what was put in place and brings back what was set
-/// aside.
-fn rollback_swap_settings(game: &Path, old: Option<&Path>, placed: &[&str]) {
-    for name in placed {
+/// aside, with its own name.
+fn rollback_swap_settings(game: &Path, old: Option<&Path>, moved: &SettingsSwap) {
+    for name in &moved.placed {
         let _ = remove_any(&game.join(name));
     }
     if let Some(old) = old {
-        for name in settings_entries() {
+        for name in &moved.set_aside {
             let _ = fs::rename(old.join(name), game.join(name));
         }
         let _ = fs::remove_dir(old);
@@ -2768,11 +2868,12 @@ mod tests {
         let new = tmp.path().join("staging");
         carpeta(&new, "mods", "nuevo");
 
-        let (old, placed) = swap_in_settings(&game, &new, 7).unwrap();
+        let (old, moved) = swap_in_settings(&game, &new, 7).unwrap();
 
         let old = old.unwrap();
         assert_eq!(old, tmp.path().join("game.old-7"));
-        assert_eq!(placed, ["mods"]);
+        assert_eq!(moved.placed, ["mods"]);
+        assert_eq!(moved.set_aside, ["config", "mods"]);
         assert_eq!(leer(&game.join("mods/marca.txt")), "nuevo");
         assert_eq!(leer(&old.join("mods/marca.txt")), "viejo");
         // `config/` was not in the backup: it is set aside. `saves/` does not move.
@@ -2781,6 +2882,90 @@ mod tests {
         assert_eq!(leer(&game.join("saves/marca.txt")), "mundo");
         assert!(!old.join("saves").exists());
         assert!(!new.exists());
+    }
+
+    /// Only what the rule picks moves, and it keeps its name: on Linux `Mods` is another folder
+    /// and stays where it is; on Windows and macOS it is `mods`, and a rollback brings it back
+    /// as `Mods`.
+    #[test]
+    fn swap_in_settings_mueve_solo_lo_que_elige_la_regla() {
+        let tmp = tempfile::tempdir().unwrap();
+        let game = tmp.path().join("game");
+        carpeta(&game, "Mods", "mayusculas");
+        let new = tmp.path().join("staging");
+        fs::create_dir_all(&new).unwrap();
+        let (old, moved) = swap_in_settings(&game, &new, 7).unwrap();
+        if cfg!(any(windows, target_os = "macos")) {
+            assert_eq!(moved.set_aside, ["Mods"]);
+            rollback_swap_settings(&game, old.as_deref(), &moved);
+        } else {
+            assert!(moved.set_aside.is_empty() && old.is_none());
+        }
+        assert_eq!(leer(&game.join("Mods/marca.txt")), "mayusculas");
+        let names: Vec<_> = fs::read_dir(&game)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["Mods"]);
+    }
+
+    /// Mod records come from the backup and the rest stay as they are now; what cannot be
+    /// read goes back whole.
+    #[test]
+    fn content_json_solo_devuelve_los_mods() {
+        let backup = br#"{"schema":1,"files":[
+            {"type":"mod","file":"a-v1.jar"},
+            {"type":"shader","file":"viejo.zip"}]}"#;
+        let current = br#"{"schema":1,"extra":"x","files":[
+            {"type":"mod","file":"a-v2.jar"},
+            {"type":"shader","file":"nuevo.zip"},
+            {"type":"datapack","file":"Mundo/dp.zip"}]}"#;
+        let out: serde_json::Value =
+            serde_json::from_slice(&with_mods_from(backup, Some(current))).unwrap();
+        let files: Vec<&str> = out["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["file"].as_str().unwrap())
+            .collect();
+        assert_eq!(files, ["a-v1.jar", "nuevo.zip", "Mundo/dp.zip"]);
+        assert_eq!(out["extra"], "x");
+
+        let out: serde_json::Value = serde_json::from_slice(&with_mods_from(backup, None)).unwrap();
+        assert_eq!(out["files"].as_array().unwrap().len(), 1);
+
+        assert_eq!(with_mods_from(b"roto", Some(current)), b"roto");
+        assert_eq!(with_mods_from(backup, Some(b"roto")), backup);
+    }
+
+    /// If putting the backup's entries in place fails partway (here `new` cannot be written,
+    /// as with a locked file on Windows), what was set aside goes back and nothing is lost.
+    #[cfg(unix)]
+    #[test]
+    fn swap_in_settings_si_falla_al_poner_devuelve_lo_apartado() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let game = tmp.path().join("game");
+        carpeta(&game, "mods", "viejo");
+        carpeta(&game, "config", "ajustes");
+        carpeta(&game, "saves", "mundo");
+        let new = tmp.path().join("staging");
+        carpeta(&new, "mods", "nuevo");
+        fs::set_permissions(&new, fs::Permissions::from_mode(0o555)).unwrap();
+        if fs::write(new.join("sonda"), "").is_ok() {
+            // Root ignores the permissions: there is no way to make it fail here.
+            return;
+        }
+
+        let result = swap_in_settings(&game, &new, 7);
+        fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(result.is_err());
+        assert_eq!(leer(&game.join("mods/marca.txt")), "viejo");
+        assert_eq!(leer(&game.join("config/marca.txt")), "ajustes");
+        assert_eq!(leer(&game.join("saves/marca.txt")), "mundo");
+        assert!(!tmp.path().join("game.old-7").exists());
+        assert_eq!(leer(&new.join("mods/marca.txt")), "nuevo");
     }
 
     #[test]
@@ -2793,9 +2978,9 @@ mod tests {
         let new = tmp.path().join("staging");
         carpeta(&new, "mods", "nuevo");
         fs::write(new.join("options.txt"), "nuevas").unwrap();
-        let (old, placed) = swap_in_settings(&game, &new, 7).unwrap();
+        let (old, moved) = swap_in_settings(&game, &new, 7).unwrap();
 
-        rollback_swap_settings(&game, old.as_deref(), &placed);
+        rollback_swap_settings(&game, old.as_deref(), &moved);
 
         assert_eq!(leer(&game.join("mods/marca.txt")), "viejo");
         assert_eq!(leer(&game.join("config/marca.txt")), "ajustes");

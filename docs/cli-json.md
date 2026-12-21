@@ -640,10 +640,14 @@ With `--dry-run` it only returns the plan. Without it, it makes a backup
 actions and records the backup in `instances/<id>/doctor-undo.json`. `--undo`
 puts back from that backup only what the Doctor can change: `mods/`,
 `config/`, `options.txt`, `servers.dat`, `optionsof.txt`,
-`optionsshaders.txt`, `instance.json` (the Java settings) and `content.json`,
-as they were before the fix. Worlds, screenshots and the rest of `game/` are
-not touched, even if the backup has them; the Minecraft version and loader
-stay as they are. Before restoring, it saves the current state in another
+`optionsshaders.txt`, `instance.json` (the Java settings) and the `mod`
+records of `content.json`, as they were before the fix. Worlds, screenshots
+and the rest of `game/` are not touched, even if the backup has them, and the
+other records of `content.json` (packs, shaders, datapacks, the modpack) stay
+as they are now, like their files. The Minecraft version and loader stay as
+they are; if they changed since the fix, `--undo` fails with `invalid_input`
+and changes nothing (the backup's mods are for the other version: restore the
+whole backup to go back to it). Before restoring, it saves the current state in another
 backup («antes de restaurar …», "before restoring …"; its id is in `notes`).
 Its report (`backup_id`, `mode`, `files`, `content_restored`, `notes`…) carries
 `"mode": "mods_and_settings"`.
