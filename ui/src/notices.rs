@@ -117,6 +117,15 @@ impl Update {
         }
     }
 
+    /// The update channel changed: the offered version belonged to the other one, so it is
+    /// forgotten until the new channel's check answers. An installation in progress or
+    /// ready stays.
+    pub fn forget(&mut self) {
+        if !matches!(self.status, UpdateStatus::Installing | UpdateStatus::Ready) {
+            *self = Update::default();
+        }
+    }
+
     /// Starts installing. `false` if it cannot.
     pub fn begin_install(&mut self) -> bool {
         if !self.info.as_ref().is_some_and(|i| i.can_install) {
@@ -279,6 +288,24 @@ mod tests {
         u.status = UpdateStatus::Installing;
         assert!(!u.checked(Some(info("0.1.9")), true));
         assert_eq!(u.status, UpdateStatus::Installing);
+    }
+
+    #[test]
+    fn otro_canal_olvida_la_oferta_pero_no_la_instalacion() {
+        let mut u = Update::default();
+        u.checked(Some(info("0.2.0-beta.2")), true);
+        u.forget();
+        assert!(!u.visible());
+        assert_eq!(u.status, UpdateStatus::Idle);
+        // If the new channel's check fails, the old channel's offer does not come back.
+        u.status = UpdateStatus::Checking;
+        u.check_failed(("sin red".into(), "network".into()), true);
+        assert!(u.info.is_none());
+        u.checked(Some(info("0.2.0-beta.2")), true);
+        u.begin_install();
+        u.forget();
+        assert_eq!(u.status, UpdateStatus::Installing);
+        assert!(u.info.is_some());
     }
 
     #[test]

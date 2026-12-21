@@ -42,8 +42,13 @@ pub(crate) async fn read_instances(core: &Core, show_error: bool) {
         Ok(list) => {
             let conflicts = lcore::instance::case_conflicts(&list);
             // Screenshot thumbnails of deleted instances (from the CLI) are not needed.
-            let (paths, ids) = (core.paths().clone(), list.iter().map(|i| i.id.clone()).collect::<Vec<_>>());
-            tokio::task::spawn_blocking(move || crate::screenshots::ThumbCache::forget_orphans(&paths, &ids));
+            let (paths, ids) = (
+                core.paths().clone(),
+                list.iter().map(|i| i.id.clone()).collect::<Vec<_>>(),
+            );
+            tokio::task::spawn_blocking(move || {
+                crate::screenshots::ThumbCache::forget_orphans(&paths, &ids)
+            });
             let list: Vec<Record> = list.into_iter().map(Record::from).collect();
             post(move |c| c.set_instances_read(seq, list, conflicts));
         }
@@ -259,6 +264,16 @@ impl Backend {
         });
     }
 
+    /// Another update channel: forgets the offered version, which belonged to the previous
+    /// one. The settings then check the new channel.
+    pub fn forget_update(&self) {
+        *self
+            .pending_update
+            .lock()
+            .expect("candado de actualización") = None;
+        post(|c| c.update_forget());
+    }
+
     pub async fn check_update(&self, manual: bool) {
         // Without a package version, the core's (like Flutter's `currentVersion`).
         let current = if PACKAGE_VERSION.is_empty() {
@@ -266,7 +281,17 @@ impl Backend {
         } else {
             PACKAGE_VERSION
         };
-        match self.core.check_update(current, &Package::detect()).await {
+        let channel = self.core.settings().await.update_channel;
+        let result = self
+            .core
+            .check_update_on(channel, current, &Package::detect())
+            .await;
+        // The channel changed while checking: the result belongs to the old one, and the
+        // check of the new channel (`channel_changed`) replaces it.
+        if self.core.settings().await.update_channel != channel {
+            return;
+        }
+        match result {
             Ok(info) => {
                 if let Some(i) = &info {
                     tracing::info!(version = %i.version, url = i.download_url(), "versión nueva disponible");

@@ -796,6 +796,12 @@ impl Controller {
         accepted
     }
 
+    /// Another update channel: the offered version belonged to the previous one.
+    pub fn update_forget(&self) {
+        self.update.borrow_mut().forget();
+        self.refresh_notices();
+    }
+
     /// Manual check in progress («Buscando…», "Searching..."). `false` if there is nothing to
     /// check: with an installation in progress or a `checked` list it would discard the
     /// response, so it is not even requested and the state stays as it was.
