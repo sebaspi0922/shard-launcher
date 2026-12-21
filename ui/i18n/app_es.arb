@@ -1696,6 +1696,13 @@
       "section": {}
     }
   },
+  "noticeProfileGameDirMissing": "{profile}: no existe su carpeta de juego {path}; se copia de .minecraft",
+  "@noticeProfileGameDirMissing": {
+    "placeholders": {
+      "profile": {},
+      "path": {}
+    }
+  },
   "noticePrismNoInstanceCfg": "{folder}: no tiene instance.cfg; se omite",
   "@noticePrismNoInstanceCfg": {
     "placeholders": {

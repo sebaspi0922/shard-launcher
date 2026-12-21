@@ -130,6 +130,8 @@ notices! {
     versions_dir_unreadable(error) => "could not read versions/: {error}";
     version_json_invalid(id, error) => "invalid versions/{id}/{id}.json: {error}";
     section_missing(section) => "{section} does not exist; skipped";
+    profile_game_dir_missing(profile, path) =>
+        "{profile}: its game folder {path} does not exist; copying from .minecraft";
 
     // --- Import from Prism/MultiMC ----------------------------------------
     prism_no_instance_cfg(folder) => "{folder}: no instance.cfg; skipped";
