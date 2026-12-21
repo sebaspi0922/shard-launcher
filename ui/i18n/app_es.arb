@@ -1192,7 +1192,7 @@
   "fixReinstallLoader": "Reinstalar el loader",
   "fixReinstallLoaderDone": "Se comprobará el loader al iniciar y se instalará si falta.",
   "fixClearWorldLocks": "Borrar los bloqueos de mundo (session.lock)",
-  "fixClearWorldLocksDone": "Se completó la limpieza de bloqueos de mundo.",
+  "fixClearWorldLocksDone": "Se borraron los bloqueos de mundo.",
   "fixInstallDependency": "Instalar {value} desde Modrinth",
   "fixInstallDependencyDone": "Se instaló {value} desde Modrinth.",
   "fixSelectResourcePack": "Activar el resource pack {value}",
@@ -1206,7 +1206,7 @@
   "diagBisectFailsWithoutModsTitle": "Falla también sin mods",
   "diagBisectFailsWithoutModsBody": "El juego no llega al menú ni con todos los mods desactivados: el problema es de Java, del driver gráfico o del entorno, no de un mod.",
   "diagUnknownCrashTitle": "El juego se cerró de forma inesperada",
-  "diagUnknownCrashBody": "No se reconoce la causa. Revisa el extracto del error y el crash report.",
+  "diagUnknownCrashBody": "No se reconoce la causa. Revisa el resumen del cierre y el crash report.",
   "diagJavaVersionMismatchTitle": "Versión de Java incompatible",
   "diagJavaVersionMismatchBody": "El juego o un mod necesita una versión más reciente de Java.",
   "diagJavaVersionMismatchRequiredTitle": "Versión de Java incompatible",
@@ -1333,7 +1333,7 @@
   "doctorAutoApplying": "Aplicando…",
   "doctorAutoNothing": "No hay nada que se pueda arreglar automáticamente.",
   "doctorAutoOffline": "Sin conexión: solo se identificó lo que ya estaba en la caché.",
-  "doctorAutoBackupNote": "Antes de aplicar se hace un backup de la instancia; «Deshacer» la deja como estaba.",
+  "doctorAutoBackupNote": "Antes de aplicar se hace una copia de seguridad de la instancia; «Deshacer» la deja como estaba.",
   "doctorAutoApply": "{n, plural, =1{Aplicar 1 arreglo} other{Aplicar {n} arreglos}}",
   "@doctorAutoApply": {
     "placeholders": {
@@ -1342,9 +1342,9 @@
       }
     }
   },
-  "doctorAutoDone": "Arreglos aplicados; hay un backup por si quieres deshacerlos",
+  "doctorAutoDone": "Arreglos aplicados; hay una copia por si quieres deshacerlos",
   "doctorUndo": "Deshacer",
-  "doctorUndone": "La instancia volvió a como estaba antes del arreglo",
+  "doctorUndone": "La instancia quedó como estaba antes del arreglo",
   "crashBannerTitle": "El juego se cerró inesperadamente",
   "trayOpen": "Abrir {app}",
   "@trayOpen": {
