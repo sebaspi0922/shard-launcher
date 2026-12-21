@@ -160,7 +160,9 @@ async fn stream_to_part<D: Digest>(
         .await
         .map_err(|e| Error::io(parent, e))?;
     let part = part_path(dest);
-    let _guard = PartGuard(part.clone());
+    // No garbage whether the download fails or is aborted halfway (`download_all` aborts
+    // the others after the first error).
+    let _guard = crate::fsutil::BorraAlSoltar(part.clone());
 
     let resp = http.send(|c| c.get(url)).await?;
     let mut resp = check_status(resp)?;
@@ -253,17 +255,6 @@ fn is_retryable(e: &Error) -> bool {
         Error::HashMismatch { .. } => true,
         Error::HttpStatus { status, .. } => *status >= 500,
         _ => false,
-    }
-}
-
-/// Deletes the `.part` when dropped. That way no garbage is left whether the download
-/// fails or is aborted halfway (`download_all` aborts the others after the first error);
-/// after the `rename` it no longer exists and does nothing.
-struct PartGuard(PathBuf);
-
-impl Drop for PartGuard {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
     }
 }
 
