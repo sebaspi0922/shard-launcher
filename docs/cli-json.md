@@ -34,6 +34,12 @@ played, the most recently created). With none, `instance_not_found` (3) with
 --edition <edition>`.». With an instance and an edition that is not its own,
 `invalid_input`.
 
+With BedrockOnLinux, when the game's first lines say it starts signed out of
+Xbox Live, `launch` in text mode adds one line to stderr: `note:
+BedrockOnLinux is signed out of Xbox Live, … Sign in with: shard bedrock
+login`. With `--json` nothing changes; `engines status` carries the state
+(`sign_in_needed`).
+
 ## Errors
 
 ```json
@@ -125,6 +131,7 @@ change, but one that decides by `error` or by `cause` has to accept
 `offline`.
 
 - `account login`: `offline`.
+- `bedrock login`: `offline`; BedrockOnLinux is not run.
 - `account refresh`, `account profile`, `skin set-url|upload|reset` and
   `cape use|hide` with a Microsoft account: `offline`, whether or not the
   token has expired.
@@ -695,6 +702,41 @@ Minecraft one and `detected.preview_version` (only if installed) the Preview
 one. `version_warning_notice` (in `bedrock engines` and `engines status`) is
 that same warning as `{kind, params, message}`, to show it in another
 language.
+
+`sign_in_needed` is only on `bedrock_on_linux`, and only when it is
+detected: `true` if the last launch that Shard followed (the app, or `shard
+launch` without `--detach`) said Xbox Live is signed out, `false` otherwise.
+`false` does not prove a session: launches with `--detach` or from `shard
+mcp` are not followed. In text mode the engine gets the line `Xbox Live
+signed out: run \`shard bedrock login\``. `bedrock login`, or a later launch
+signed in, sets it back to `false`.
+
+### `bedrock login`
+
+Signs BedrockOnLinux in to Xbox Live (Realms, servers, friends,
+Marketplace): it runs `bedrock-on-linux login` (or the Flatpak or the
+AppImage, the one `bedrock engines` detects), which opens its own Microsoft
+window, and waits until the user finishes or closes it. There is no timeout.
+Shard never sees the account or its tokens: they stay with BedrockOnLinux.
+
+```json
+{"engine": "bedrock_on_linux", "already_linked": false}
+```
+
+`already_linked` is `true` if BedrockOnLinux already had an account and did
+not open the window. In text mode BedrockOnLinux's own lines go to stderr as
+they arrive; with `--json` they only go to the log.
+
+| Case | `error` | Code |
+|---|---|---|
+| BedrockOnLinux is not installed (how to install it in `message`), it is older than 3.0 (it signs in with a device code that Shard cannot show), or another sign-in is already open in the same process | `invalid_input` | 2 |
+| Ctrl+C (the Microsoft window may stay open) | `invalid_input` | 2 |
+| Run with `--offline` | `offline` | 5 |
+| The window was closed, Microsoft refused, or it ended with another code (BedrockOnLinux's last error in `message`) | `auth_unexpected` | 6 |
+| It could not be run | `io` | 1 |
+
+Not on the MCP server: signing in to an account is the user's
+(`find_command` gives it as `excluded`).
 
 ### `bedrock versions <engine>`
 

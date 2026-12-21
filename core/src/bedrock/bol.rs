@@ -6,6 +6,8 @@
 //!   (`    1.26.71.1     installed`).
 //! - `play` opens the game (its own process); `setup --mc <release|preview> [--version B]`
 //!   installs a build and leaves it selected.
+//! - `play` says on stdout, in English, when Xbox Live is signed out ([`account_line`]);
+//!   `login` opens BoL's Microsoft window and exits 0 once an account is linked ([`login`]).
 //!
 //! Shard never calls `inject`, `betterrtx` or anything from LeviLamina.
 
@@ -167,6 +169,223 @@ pub fn launch(host: &Host, d: &Detected, instance: &Instance, channel: Channel) 
         args: with(&["play"]),
         setup,
     }
+}
+
+// --- Xbox Live sign-in -----------------------------------------------------------------------
+//
+// BoL 3.0.0 moved Xbox Live to the sign-in of Minecraft for Windows (its #386) and signs out,
+// once, an account an earlier version linked. It has no command that tells the state (no
+// `status`, no `--json`), and `login` is no probe: without an account it opens the Microsoft
+// window. So Shard reads what `play` prints (English only, on stdout) and keeps one marker
+// per engine, which a later `play` or `login` clears.
+
+/// What a `play` line says about the Xbox Live account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountLine {
+    /// The account is signed out or not linked: Minecraft starts offline until `login`.
+    SignedOut,
+    /// Minecraft is starting and nothing before said it is signed out.
+    Started,
+}
+
+/// Starts of the `play` warnings that the account is signed out or not linked (3.0.2 and
+/// 3.0.3: cli.py before the launch, launch.py during it). A prefix, so that a line that only
+/// quotes one further in does not count.
+const SIGNED_OUT: [&str; 4] = [
+    "Signed out by this update",
+    // "…for online play: …" (Bedrock) and "Not signed in: the game cannot reach Xbox Live."
+    "Not signed in",
+    "No Microsoft account is linked",
+    "The Microsoft account an earlier version",
+];
+/// What launch.py prints right before Bedrock opens, in both states. Other games of the
+/// launcher (Education, Dungeons…) and UWP builds print `Starting <title> …`: they say nothing
+/// about Bedrock's account and do not match.
+const STARTING: &str = "Starting Minecraft \u{2026}";
+const STARTING_LINKED: &str = "Starting Minecraft \u{2026} your account is already linked";
+
+/// A BoL line split into its label (`info`, `ok`, `warn`, `error`; `""` if it has none) and its
+/// message, without colour (on a terminal BoL colours both).
+fn split_line(line: &str) -> (&'static str, String) {
+    let clean = crate::logs::strip_ansi(line);
+    let text = clean.trim();
+    for label in ["info", "ok", "warn", "error"] {
+        if let Some(rest) = text.strip_prefix(label)
+            && rest.starts_with(char::is_whitespace)
+        {
+            return (label, rest.trim().to_owned());
+        }
+    }
+    ("", text.to_owned())
+}
+
+/// What `play` says about the account, if this line says anything.
+pub fn account_line(line: &str) -> Option<AccountLine> {
+    let (_, msg) = split_line(line);
+    // `Sign in with:  bedrock-on-linux login`, and never `… store-login` (the download account).
+    let asks_login = msg
+        .strip_prefix("Sign in with:")
+        .is_some_and(|rest| rest.split_whitespace().last() == Some("login"));
+    if asks_login || SIGNED_OUT.iter().any(|p| msg.starts_with(p)) {
+        return Some(AccountLine::SignedOut);
+    }
+    (msg == STARTING || msg.starts_with(STARTING_LINKED)).then_some(AccountLine::Started)
+}
+
+/// Marker in `bedrock/` (Shard's engine data): the last `play` said Xbox Live is signed out.
+/// Engine-wide, like BoL's account.
+const MARKER: &str = "bol-xbox-signed-out";
+
+/// Whether the last `play` that decided said Xbox Live is signed out (`data` = `bedrock/`).
+pub fn sign_in_needed(data: &Path) -> bool {
+    data.join(MARKER).is_file()
+}
+
+/// Leaves or removes the marker of [`sign_in_needed`].
+pub async fn set_sign_in_needed(data: &Path, needed: bool) -> Result<()> {
+    let marker = data.join(MARKER);
+    if needed {
+        tokio::fs::create_dir_all(data)
+            .await
+            .map_err(|e| Error::io(data, e))?;
+        tokio::fs::write(&marker, b"")
+            .await
+            .map_err(|e| Error::io(&marker, e))
+    } else {
+        match tokio::fs::remove_file(&marker).await {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Error::io(&marker, e)),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// `login` arrived with BoL 3.0.0 (#386: the Microsoft window of Minecraft for Windows).
+/// Before, it printed a device code and waited, with nothing for the app to show.
+const LOGIN_SINCE_MAJOR: u32 = 3;
+
+/// What `login` printed, for its result.
+#[derive(Debug, Default)]
+struct LoginOutput {
+    already_linked: bool,
+    /// Message of the last `error` line.
+    last_error: Option<String>,
+    /// The last non-empty line (a Python traceback ends on stderr without a label).
+    last_line: Option<String>,
+}
+
+impl LoginOutput {
+    fn push(&mut self, line: &str) {
+        let (label, msg) = split_line(line);
+        if msg.is_empty() {
+            return;
+        }
+        if msg == "A Microsoft account is already linked." {
+            self.already_linked = true;
+        }
+        if label == "error" {
+            self.last_error = Some(msg.clone());
+        }
+        self.last_line = Some(msg);
+    }
+
+    /// Why `login` did not link the account, without BoL's "Click 'Sign in' …", which names
+    /// a button of its own window.
+    fn failure(self, status: std::process::ExitStatus) -> Error {
+        let why = self.last_error.or(self.last_line).map_or_else(
+            || match status.code() {
+                Some(code) => format!("exit code {code}"),
+                None => format!("ended by {status}"),
+            },
+            |m| match m.find(" Click 'Sign in'") {
+                Some(i) => m[..i].to_owned(),
+                None => m,
+            },
+        );
+        Error::Auth(crate::auth::AuthError::Unexpected {
+            service: "BedrockOnLinux",
+            detail: format!("sign-in did not finish: {why}"),
+        })
+    }
+}
+
+/// `<engine> login`: BoL opens its own Microsoft window (an xodus webview) and returns when
+/// the person finishes or closes it. Exit 0 = an account is linked (now or already: `Ok(true)`
+/// if it was already); anything else, `auth_unexpected` with BoL's reason. Each line it prints
+/// goes to `on_line` as it arrives (before the window it may download a helper for a while).
+///
+/// No time limit: signing in can take minutes. Nothing stops it from Shard either: the window
+/// runs in its own session (`start_new_session`), so killing BoL would leave it open; closing
+/// the window ends `login`.
+pub async fn login(
+    host: &Host,
+    d: &Detected,
+    mut on_line: impl FnMut(&str) + Send,
+) -> Result<bool> {
+    if let Some(v) = d.version.as_deref()
+        && let Some(major) = major(v)
+        && major < LOGIN_SINCE_MAJOR
+    {
+        return Err(Error::InvalidInput(format!(
+            "BedrockOnLinux {v} signs in with a device code that Shard cannot show: update \
+             BedrockOnLinux, or sign in from BedrockOnLinux itself"
+        )));
+    }
+    use tokio::io::AsyncBufReadExt;
+    let (program, mut args) = command(host, d);
+    args.push("login".into());
+    let mut child = tokio::process::Command::new(&program)
+        .args(&args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| Error::io(&program, e))?;
+    // stderr apart, so that a full pipe never stops BoL: only its tail is kept.
+    let stderr = child.stderr.take().map(|err| {
+        tokio::spawn(async move {
+            let mut tail = std::collections::VecDeque::new();
+            let mut lines = tokio::io::BufReader::new(err).split(b'\n');
+            while let Ok(Some(l)) = lines.next_segment().await {
+                if tail.len() == 20 {
+                    tail.pop_front();
+                }
+                tail.push_back(String::from_utf8_lossy(&l).trim_end().to_owned());
+            }
+            tail
+        })
+    });
+    let mut out = LoginOutput::default();
+    if let Some(stdout) = child.stdout.take() {
+        let mut lines = tokio::io::BufReader::new(stdout).split(b'\n');
+        while let Ok(Some(l)) = lines.next_segment().await {
+            let line = String::from_utf8_lossy(&l);
+            let line = line.trim_end();
+            on_line(line);
+            out.push(line);
+        }
+    }
+    if let Some(task) = stderr {
+        for line in task.await.unwrap_or_default() {
+            on_line(&line);
+            out.push(&line);
+        }
+    }
+    let status = child.wait().await.map_err(|e| Error::io(&program, e))?;
+    if status.success() {
+        Ok(out.already_linked)
+    } else {
+        Err(out.failure(status))
+    }
+}
+
+/// Major version (`3.0.2` → 3, `v2.3.1` → 2).
+fn major(v: &str) -> Option<u32> {
+    v.trim()
+        .trim_start_matches(['v', 'V'])
+        .split(['.', '-', '+', ' '])
+        .next()?
+        .parse()
+        .ok()
 }
 
 /// The engine's data folder (BoL's `docs/files.md`).

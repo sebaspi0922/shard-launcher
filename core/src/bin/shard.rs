@@ -915,6 +915,9 @@ enum BedrockCmd {
     },
     /// Install an engine that Shard downloads and verifies (BedrockOnLinux, Blockintosh).
     Install { engine: String },
+    /// Sign BedrockOnLinux in to Xbox Live (Realms, servers, friends, Marketplace). It opens
+    /// BedrockOnLinux's own Microsoft window and waits until you finish or close it.
+    Login,
 }
 
 #[derive(Subcommand)]
@@ -2756,6 +2759,13 @@ async fn horizon(core: &Core, out: &Out, cmd: HorizonCmd) -> Result<()> {
     Ok(())
 }
 
+/// Line of `bedrock engines` and `engines status` for a BedrockOnLinux whose last `play` said
+/// Xbox Live is signed out.
+const XBOX_SIGNED_OUT: &str = "Xbox Live signed out: run `shard bedrock login`";
+/// What `launch` says (stderr, text mode) when BedrockOnLinux's `play` reports it.
+const XBOX_SIGNED_OUT_NOTE: &str = "BedrockOnLinux is signed out of Xbox Live, so the game \
+     plays offline (no Realms, servers, friends or Marketplace). Sign in with: shard bedrock login";
+
 async fn bedrock(core: &Core, out: &Out, cmd: BedrockCmd) -> Result<()> {
     use lcore::bedrock::{EngineId, InstallHint};
     match cmd {
@@ -2790,6 +2800,9 @@ async fn bedrock(core: &Core, out: &Out, cmd: BedrockCmd) -> Result<()> {
                     {
                         println!("{:<18} warning: {aviso}", "");
                     }
+                    if e.sign_in_needed == Some(true) {
+                        println!("{:<18} {XBOX_SIGNED_OUT}", "");
+                    }
                 }
             });
         }
@@ -2806,6 +2819,35 @@ async fn bedrock(core: &Core, out: &Out, cmd: BedrockCmd) -> Result<()> {
                     d.version.as_deref().unwrap_or(""),
                     d.path.display()
                 )
+            });
+        }
+        BedrockCmd::Login => {
+            // BoL's own lines (the window opening, why it failed) as they arrive: on stderr in
+            // text mode, only in the log with `--json`, where stdout carries the result.
+            let json = out.json;
+            let login = core.bedrock_login(move |line| {
+                if json {
+                    tracing::info!(target: "bedrock_on_linux", "{line}");
+                } else {
+                    eprintln!("{}", texto_seguro(line));
+                }
+            });
+            // Ctrl+C reaches BoL too (same process group); the window has its own session and
+            // can stay open.
+            let r = tokio::select! {
+                r = login => r?,
+                _ = tokio::signal::ctrl_c() => {
+                    return Err(Error::InvalidInput(
+                        "sign-in cancelled; close the Microsoft window if it is still open".into(),
+                    ));
+                }
+            };
+            out.value(&r, || {
+                if r.already_linked {
+                    println!("BedrockOnLinux already has a Microsoft account linked.");
+                } else {
+                    println!("Signed in to Xbox Live. Open Minecraft again to play online.");
+                }
             });
         }
         BedrockCmd::Versions { engine } => {
@@ -3151,6 +3193,9 @@ async fn engines(core: &Core, out: &Out, cmd: EnginesCmd) -> Result<()> {
                     {
                         println!("{:<8} {:<18} warning: {aviso}", "", "");
                     }
+                    if e.sign_in_needed == Some(true) {
+                        println!("{:<8} {:<18} {XBOX_SIGNED_OUT}", "", "");
+                    }
                 }
             });
         }
@@ -3276,6 +3321,11 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
             ev = events.recv() => match ev {
                 Ok(Event::GameLog { game_id, line, .. }) if game_id == info.game_id => {
                     if !out.json { println!("{line}"); }
+                }
+                Ok(Event::BedrockSignIn { game_id, needed: true, .. }) if game_id == info.game_id => {
+                    if !out.json {
+                        eprintln!("note: {XBOX_SIGNED_OUT_NOTE}");
+                    }
                 }
                 Ok(Event::GameExited { game_id, code, seconds_played, .. }) if game_id == info.game_id => {
                     let summary = serde_json::json!({ "code": code, "seconds_played": seconds_played });

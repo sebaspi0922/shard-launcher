@@ -536,6 +536,10 @@ impl Controller {
         self.refresh();
         // The e4mc link (`LanLink`, `LanLinkEnded`) belongs to the Friends tab.
         crate::friends::with(|f| f.on_event(e));
+        // BedrockOnLinux's Xbox sign-in, on the detail of whichever of its instances is open.
+        if let Event::BedrockSignIn { needed, .. } = e {
+            crate::instance::with(|d| d.xbox_state(*needed));
+        }
     }
 
     /// A batch of `Progress` events already on the UI thread: the state of each one, as if

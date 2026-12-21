@@ -408,6 +408,9 @@ impl crate::instance::InstanceActions for Recorder {
     fn update_loader(&self, id: &str, label: &str) {
         self.push(format!("update-loader {id}|{label}"));
     }
+    fn bedrock_sign_in(&self, id: &str) {
+        self.push(format!("bedrock-sign-in {id}"));
+    }
 }
 
 // --- Contenido y servidores (fase 4) -----------------------------------------

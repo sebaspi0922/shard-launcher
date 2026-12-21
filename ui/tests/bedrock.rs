@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use i_slint_backend_testing::ElementHandle;
 use shard_ui::controller::Controller;
 use shard_ui::create_instance::{self, CreateActions, Engine, EngineInstall, NewInstance};
+use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::inst_settings::InstSettings;
 use shard_ui::instance::InstanceDetail;
@@ -286,6 +287,7 @@ fn bedrock_en_crear_y_en_el_detalle() {
     );
     d.game_dir = worlds.clone();
     d.bedrock_worlds = Some(worlds.clone());
+    let d_bol = d.clone();
     detail.open("survival-amigos", Some(InstanceTab::Worlds));
     assert_eq!(
         ui.global::<InstanceState>().get_tab(),
@@ -308,5 +310,107 @@ fn bedrock_en_crear_y_en_el_detalle() {
         [format!("open-folder {}", worlds.display())],
         "abre la carpeta de los mundos"
     );
+
+    // 5. BedrockOnLinux played without an Xbox session: the notice and «Iniciar sesión en
+    // Xbox», which runs its sign-in once at a time and goes away when it is done.
+    let ist = ui.global::<InstanceState>();
+    assert!(
+        by_id(&ui, "xbox-note").is_empty(),
+        "con sesión no hay aviso"
+    );
+    let mut sin_xbox = d_bol.clone();
+    sin_xbox.xbox_signed_out = true;
+    detail.loaded("survival-amigos", Ok(sin_xbox.clone()));
+    assert_eq!(by_id(&ui, "xbox-note").len(), 1);
+    assert_eq!(by_id(&ui, "xbox-signin").len(), 1);
+    snap(&ui, &out.join("5-instancia-bedrock-sin-xbox.png"));
+    rec.take();
+    by_id(&ui, "xbox-signin")[0].invoke_accessible_default_action();
+    assert_eq!(rec.take(), ["bedrock-sign-in survival-amigos"]);
+    assert!(ist.get_xbox_signing_in());
+    snap(&ui, &out.join("5-instancia-bedrock-iniciando-xbox.png"));
+    ist.invoke_xbox_sign_in();
+    assert!(
+        rec.take().is_empty(),
+        "una sola ventana de Microsoft a la vez"
+    );
+    // The window was closed: the notice stays, and it can be tried again.
+    detail.xbox_signed_in(
+        "survival-amigos",
+        Err(Failure {
+            kind: "auth_unexpected".into(),
+            cause: None,
+            message: "the sign-in did not finish".into(),
+            detail: "auth_unexpected: sign-in did not finish".into(),
+        }),
+    );
+    assert!(!ist.get_xbox_signing_in());
+    assert!(ist.get_xbox_signed_out());
+    assert!(ui.get_toast_error());
+    assert_eq!(
+        ui.get_toast_message(),
+        shard_ui::i18n::text("es", "bedrockXboxSignInFailed")
+    );
+    // An engine too old to sign in from Shard: it says what to do.
+    ist.invoke_xbox_sign_in();
+    assert_eq!(rec.take(), ["bedrock-sign-in survival-amigos"]);
+    detail.xbox_signed_in(
+        "survival-amigos",
+        Err(Failure {
+            kind: "invalid_input".into(),
+            cause: None,
+            message: "BedrockOnLinux 2.3.1 signs in with a device code".into(),
+            detail: "invalid_input".into(),
+        }),
+    );
+    assert_eq!(
+        ui.get_toast_message(),
+        shard_ui::i18n::text("es", "bedrockXboxSignInTerminal")
+    );
+    ist.invoke_xbox_sign_in();
+    rec.take();
+    detail.xbox_signed_in("survival-amigos", Ok(()));
+    assert!(!ist.get_xbox_signed_out());
+    assert!(by_id(&ui, "xbox-note").is_empty());
+    assert!(!ui.get_toast_error());
+    assert_eq!(
+        ui.get_toast_message(),
+        shard_ui::i18n::text("es", "bedrockXboxSignedIn")
+    );
+    // The next `play` says it again: the notice comes back on its own.
+    ctl.on_event(&lcore::events::Event::BedrockSignIn {
+        game_id: 1,
+        instance_id: "survival-amigos".into(),
+        needed: true,
+    });
+    assert_eq!(by_id(&ui, "xbox-note").len(), 1);
+    ctl.on_event(&lcore::events::Event::BedrockSignIn {
+        game_id: 2,
+        instance_id: "survival-amigos".into(),
+        needed: false,
+    });
+    assert!(by_id(&ui, "xbox-note").is_empty());
+
+    // Only BedrockOnLinux has this sign-in: not the Store, not Java.
+    let mut tienda = sin_xbox.clone();
+    tienda.instance.game.loader_version = Some("windows_store".into());
+    detail.loaded("survival-amigos", Ok(tienda));
+    assert!(!ist.get_xbox_signed_out());
+    assert!(by_id(&ui, "xbox-note").is_empty());
+    ist.invoke_xbox_sign_in();
+    ctl.on_event(&lcore::events::Event::BedrockSignIn {
+        game_id: 3,
+        instance_id: "survival-amigos".into(),
+        needed: true,
+    });
+    assert!(by_id(&ui, "xbox-note").is_empty());
+    assert!(
+        rec.take().is_empty(),
+        "la Store no inicia sesión desde Shard"
+    );
+    let mut java = fixtures::detail::sample_detail("survival-amigos").unwrap();
+    java.xbox_signed_out = true;
+    detail.loaded("survival-amigos", Ok(java));
+    assert!(by_id(&ui, "xbox-note").is_empty());
     ui.hide().unwrap();
 }

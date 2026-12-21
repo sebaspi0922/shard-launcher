@@ -65,5 +65,6 @@ pub fn sample_detail(id: &str) -> Option<Detail> {
         instance,
         game_dir: PathBuf::from(format!("/tmp/shard-test/instances/{id}/minecraft")),
         bedrock_worlds: None,
+        xbox_signed_out: false,
     })
 }

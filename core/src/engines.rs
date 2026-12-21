@@ -50,6 +50,9 @@ pub struct EngineEntry {
     /// Horizon only: the installed tags, from newest to oldest.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub builds: Option<Vec<String>>,
+    /// BedrockOnLinux only, when detected: Xbox Live signed out (`shard bedrock login`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sign_in_needed: Option<bool>,
 }
 
 /// What `install_engine` returns: the same as `bedrock install` or `horizon install`.
@@ -89,6 +92,7 @@ impl Core {
                     version_warning: s.version_warning,
                     version_warning_notice: s.version_warning_notice,
                     builds: None,
+                    sign_in_needed: s.sign_in_needed,
                 });
             }
         }
@@ -114,6 +118,7 @@ impl Core {
                 version_warning: None,
                 version_warning_notice: None,
                 builds: Some(builds.into_iter().map(|b| b.tag).collect()),
+                sign_in_needed: None,
             });
         }
         Ok(out)

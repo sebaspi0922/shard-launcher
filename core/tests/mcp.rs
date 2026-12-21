@@ -2064,6 +2064,63 @@ fn find_command_y_run_command() {
     assert_eq!(r["id"], "humo");
 }
 
+/// BedrockOnLinux's Xbox sign-in over the MCP: `engines_status` shows the state the last
+/// `play` left, and signing in is the user's (`bedrock login` is excluded). A fake engine in
+/// a `PATH` of its own: nothing signs in.
+#[cfg(target_os = "linux")]
+#[test]
+fn xbox_de_bedrock_on_linux_por_mcp() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("datos");
+    let home = dir.path().join("home");
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let exe = bin.join("bedrock-on-linux");
+    std::fs::write(
+        &exe,
+        "#!/bin/sh\ncase \"$1\" in --version) echo 'BedrockOnLinux 3.0.2';; *) exit 2;; esac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::create_dir_all(data.join("bedrock")).unwrap();
+    std::fs::write(data.join("bedrock/bol-xbox-signed-out"), "").unwrap();
+    let mut s = Servidor::con_entorno(
+        &data,
+        &[
+            ("HOME", &home),
+            ("XDG_DATA_HOME", &home.join(".local/share")),
+            ("PATH", &bin),
+        ],
+    );
+    let (err, list) = s.herramienta("engines_status", json!({"edition": "bedrock"}));
+    assert!(!err, "{list}");
+    let de = |id: &str| {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(de("bedrock_on_linux")["sign_in_needed"], true, "{list}");
+    assert!(de("mcpelauncher").get("sign_in_needed").is_none(), "{list}");
+
+    let (err, f) = s.herramienta("find_command", json!({"query": "bedrock login"}));
+    assert!(!err, "{f}");
+    let login = f["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["command"] == "bedrock login")
+        .unwrap_or_else(|| panic!("{f}"))
+        .clone();
+    assert_eq!(login["status"], "excluded", "{login}");
+    let (err, b) = s.herramienta("run_command", json!({"command": "bedrock login"}));
+    assert!(err, "{b}");
+    assert_eq!(b["error"], "invalid_input");
+}
+
 /// A process that plays the role of the game for `humo`: in its own group, with the game
 /// folder in its arguments. It is closed when dropped, even if an assertion fails.
 #[cfg(unix)]

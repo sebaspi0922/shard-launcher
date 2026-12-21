@@ -258,6 +258,18 @@ pub struct EngineStatus {
     pub version_warning: Option<String>,
     /// The same warning with its stable type (so that the UI translates it).
     pub version_warning_notice: Option<Notice>,
+    /// BedrockOnLinux, when detected: whether the last `play` Shard followed said Xbox Live is
+    /// signed out (`shard bedrock login` fixes it). Omitted for the other engines.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sign_in_needed: Option<bool>,
+}
+
+/// What `shard bedrock login` returns.
+#[derive(Debug, Clone, Serialize)]
+pub struct BolLogin {
+    pub engine: EngineId,
+    /// BedrockOnLinux already had an account linked: it opened no window.
+    pub already_linked: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -586,6 +598,51 @@ impl Core {
         result
     }
 
+    /// The Xbox notice of an instance: BedrockOnLinux only, when its last `play` said Xbox Live
+    /// is signed out and the engine is still there (the button needs it).
+    pub async fn bedrock_sign_in_needed(&self, instance: &Instance) -> bool {
+        if engine_of(&instance.game).ok() != Some(EngineId::BedrockOnLinux)
+            || !bol::sign_in_needed(&self.bedrock_dir())
+        {
+            return false;
+        }
+        installed(EngineId::BedrockOnLinux, &self.bedrock_host())
+            .await
+            .is_ok()
+    }
+
+    /// Signs BedrockOnLinux in to Xbox Live: `bedrock-on-linux login`, which opens its own
+    /// Microsoft window and waits for the person ([`bol::login`]; `on_line` gets what it
+    /// prints). On success the notice goes away. One at a time in this process; two processes
+    /// (the app and the CLI) are not coordinated.
+    pub async fn bedrock_login(&self, on_line: impl FnMut(&str) + Send) -> Result<BolLogin> {
+        let engine = EngineId::BedrockOnLinux;
+        // `offline` first, then the engine: `--offline` gives `offline` on every system, which
+        // the CLI tests rely on (cli_un_documento.rs).
+        if self.http().is_offline() {
+            return Err(Error::Offline {
+                url: "bedrock-on-linux login".into(),
+            });
+        }
+        let host = self.bedrock_host();
+        let detected = installed(engine, &host).await?;
+        let Ok(_turn) = self.inner.bol_login.try_lock() else {
+            return Err(Error::InvalidInput(
+                "a BedrockOnLinux sign-in is already open: finish it in its Microsoft window or \
+                 close the window"
+                    .into(),
+            ));
+        };
+        let already_linked = bol::login(&host, &detected, on_line).await?;
+        if let Err(e) = bol::set_sign_in_needed(&self.bedrock_dir(), false).await {
+            tracing::warn!(error = %e, "could not clear the Xbox sign-in notice");
+        }
+        Ok(BolLogin {
+            engine,
+            already_linked,
+        })
+    }
+
     /// Worlds folder of the instance, if the engine has it in a known place.
     pub async fn bedrock_worlds_dir(&self, instance: &Instance) -> Result<Option<PathBuf>> {
         let host = self.bedrock_host();
@@ -625,6 +682,8 @@ async fn status(engine: EngineId, host: &Host) -> EngineStatus {
             .filter(|d| !(engine == EngineId::Mcpelauncher && d.via == Via::App))
             .and_then(|d| version_warning(engine, d.version.as_deref()))
     });
+    let sign_in_needed = (engine == EngineId::BedrockOnLinux && detected.is_some())
+        .then(|| bol::sign_in_needed(&host.data));
     EngineStatus {
         id: engine,
         name: engine.name(),
@@ -636,6 +695,7 @@ async fn status(engine: EngineId, host: &Host) -> EngineStatus {
         warning: engine.android().then_some(ANDROID_WARNING),
         version_warning: version_notice.as_ref().map(|n| n.message.clone()),
         version_warning_notice: version_notice,
+        sign_in_needed,
     }
 }
 

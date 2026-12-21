@@ -374,6 +374,8 @@ pub const TABLE: &[Entry] = &[
     read("bedrock engines", "{}").or("engines_status"),
     read("bedrock versions", r#"{"engine": "bedrock_on_linux"}"#).or("engines_status"),
     write("bedrock install", r#"{"engine": "bedrock_on_linux"}"#).or("install_engine"),
+    // It opens BedrockOnLinux's Microsoft window: the person signs in, as with `account login`.
+    excluded("bedrock login", ACCOUNTS),
     write("lan setup", r#"{"instance": "my-pack", "dry_run": true}"#).or("lan_setup"),
     read("lan status", r#"{"instance": "my-pack"}"#),
     read("lan link", r#"{"instance": "my-pack"}"#).or("lan_link"),
@@ -1446,6 +1448,7 @@ update: channel[stable,beta] current install\n";
         let vacio = Map::new();
         for (ruta, confirm) in [
             ("account login", true),
+            ("bedrock login", true),
             ("settings set-curseforge-key", true),
             ("launch", true),
             ("mcp", true),
