@@ -3504,12 +3504,20 @@ fn parse_instance_setting(key: InstanceKey, value: &str) -> Result<InstanceApply
             if default {
                 return Err(bad("mc"));
             }
-            // Forge and NeoForge versions belong to one Minecraft version: when it changes, they
-            // are dropped (at launch the most recent one is used) unless fixed with
-            // `loader-version`.
+            // Another Minecraft drops the loader version (at launch the most recent one is
+            // used), as the app's version change does, unless fixed with `loader-version`.
+            // Forge and NeoForge versions belong to one Minecraft version; the Fabric or Quilt
+            // one is usually what the first launch pinned, and an old one may not run a newer
+            // Minecraft.
             Box::new(move |i| {
                 if i.game.mc != v
-                    && matches!(i.game.loader, LoaderKind::Forge | LoaderKind::NeoForge)
+                    && matches!(
+                        i.game.loader,
+                        LoaderKind::Fabric
+                            | LoaderKind::Quilt
+                            | LoaderKind::Forge
+                            | LoaderKind::NeoForge
+                    )
                 {
                     i.game.loader_version = None;
                 }

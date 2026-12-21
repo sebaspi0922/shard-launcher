@@ -398,8 +398,10 @@ for 1.21.1). Forge is checked against the list of versions: the cached one
 and, if the version is not there or there is no list, with a network it asks
 for it before rejecting (without a network, or if the list does not arrive,
 nothing is rejected). With
-`instance set mc` on Forge or NeoForge the loader version is dropped (it
-becomes "the latest"; `instance set loader` also drops it). `instance set
+`instance set mc` to another version on Fabric, Quilt, Forge or NeoForge the
+loader version is dropped (it becomes "the latest", as with the app's version
+change; `instance set loader` also drops it). Pin one again with `instance set
+loader-version`. `instance set
 loader horizon` is rejected (the build fixes the version): use `horizon
 create`.
 
