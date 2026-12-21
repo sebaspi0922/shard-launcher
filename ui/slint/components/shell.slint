@@ -11,10 +11,11 @@ import { FocusRing } from "focus.slint";
 
 struct Shape { x: float, fx: float, y: float, fy: float, sx: float, lx: float, sy: float, ly: float, size: float, c: color, radius: float, outline: bool }
 
-// «Grafito» background: two rings that drift back and forth over 18 s (linear).
+// «Grafito» background: two rings that, with `animate`, drift back and forth over 18 s
+// (linear).
 export component Atmosphere inherits Rectangle {
-    // `false` = formas quietas en `still-at` (modo rendimiento, capturas).
-    in property <bool> animate: true;
+    // `false` = shapes still at `still-at`: the default, in the app and in the captures.
+    in property <bool> animate: false;
     in property <duration> still-at: 0ms;
     // Ventana oculta o sin foco: quietas donde estaban.
     in property <bool> paused;

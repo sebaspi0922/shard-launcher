@@ -60,14 +60,14 @@ component GlobalSwitch inherits HorizontalLayout {
     }
 }
 
-// Header of _Section (inside a Panel): accent icon, title,
+// Header of _Section (inside a Panel): icon, title,
 // optional subtitle and something on the right; the content goes 16 below.
 component SectionHeader inherits HorizontalLayout {
     in property <string> icon;
     in property <string> title;
     in property <string> subtitle;
     spacing: 8px;
-    Icon { y: (parent.height - self.height) / 2; glyph: root.icon; size: 18px; color: Palette.accent; }
+    Icon { y: (parent.height - self.height) / 2; glyph: root.icon; size: 18px; color: Palette.text-secondary; }
     VerticalLayout {
         alignment: center;
         horizontal-stretch: 1;

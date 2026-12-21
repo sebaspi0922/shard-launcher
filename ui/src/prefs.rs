@@ -52,7 +52,7 @@ pub struct UiPrefs {
 impl Default for UiPrefs {
     fn default() -> Self {
         Self {
-            style: Style::Graphite,
+            style: Style::Shard,
             accent: AccentMode::Style,
             accent_preset: 0xFF35D69B,
             background_image: false,
@@ -90,11 +90,16 @@ pub fn parse(json: &str) -> UiPrefs {
             .map(|v| v.clamp(min, max))
             .unwrap_or(def)
     };
-    // Files from before the styles have no `style`: they start with the style's accent and
-    // keep their image.
+    // Files from before the styles have no `style`: they stay on Grafito, the style they
+    // had, start with the style's accent and keep their image. Only new installs (no file)
+    // start on Shard.
     let legacy = !j.contains_key("style");
     UiPrefs {
-        style: Style::parse(j.get("style").and_then(|v| v.as_str()).unwrap_or("")),
+        style: if legacy {
+            Style::Graphite
+        } else {
+            Style::parse(j.get("style").and_then(|v| v.as_str()).unwrap_or(""))
+        },
         accent: match j.get("accent").and_then(|v| v.as_str()) {
             _ if legacy => AccentMode::Style,
             Some("auto") => AccentMode::Auto,
@@ -191,10 +196,27 @@ pub fn save(root: &Path, p: &UiPrefs) -> std::io::Result<()> {
     std::fs::rename(&tmp, &path)
 }
 
-pub fn load(root: &Path) -> UiPrefs {
+/// Reads `ui.json`. Without it, `has_data` says whether the core already has instances or
+/// accounts: an install that never wrote the file (it skipped the wizard and never changed
+/// a setting) stays on Grafito, like a file without `style`. Only a new install starts on
+/// Shard.
+pub fn load(root: &Path, has_data: impl FnOnce() -> bool) -> UiPrefs {
     let path = root.join("ui.json");
-    let ok = std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= MAX_BYTES);
-    if !ok {
+    let meta = std::fs::metadata(&path);
+    if meta
+        .as_ref()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return if has_data() {
+            UiPrefs {
+                style: Style::Graphite,
+                ..UiPrefs::default()
+            }
+        } else {
+            UiPrefs::default()
+        };
+    }
+    if !meta.is_ok_and(|m| m.is_file() && m.len() <= MAX_BYTES) {
         return UiPrefs::default();
     }
     std::fs::read_to_string(&path)
@@ -224,11 +246,11 @@ mod tests {
             content_edition: "horizon".into(),
         };
         save(&dir, &p).unwrap();
-        assert_eq!(load(&dir), p);
+        assert_eq!(load(&dir, || unreachable!("the file is there")), p);
         // Without an image or a first-start mark, those keys are not written.
         let j = UiPrefs::default().to_json();
         assert!(j.get("background_path").is_none() && j.get("first_run_done").is_none());
-        assert_eq!(j["style"], "graphite");
+        assert_eq!(j["style"], "shard");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -298,11 +320,40 @@ mod tests {
     }
 
     #[test]
+    fn instalacion_nueva_empieza_en_shard() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(load(dir.path(), || false), UiPrefs::default(), "no ui.json");
+        assert_eq!(UiPrefs::default().style, Style::Shard);
+        assert_eq!(parse("no es json").style, Style::Shard, "damaged file");
+        assert_eq!(parse(r#"{"style":"shard"}"#).style, Style::Shard);
+        assert_eq!(parse(r#"{"style":"futuro"}"#).style, Style::Shard);
+    }
+
+    #[test]
+    fn sin_ui_json_y_con_instancias_o_cuentas_sigue_en_grafito() {
+        // An install that skipped the wizard (it already had instances or accounts) and
+        // never changed a setting has no ui.json: it was on Grafito.
+        let dir = tempfile::tempdir().unwrap();
+        let p = load(dir.path(), || true);
+        assert_eq!(p.style, Style::Graphite);
+        assert_eq!(p.accent, AccentMode::Style);
+        // With the file there, what it says wins and the core is not asked.
+        save(dir.path(), &UiPrefs::default()).unwrap();
+        assert_eq!(load(dir.path(), || unreachable!()).style, Style::Shard);
+    }
+
+    #[test]
+    fn archivo_con_estilo_grafito_sigue_en_grafito() {
+        assert_eq!(parse(r#"{"style":"graphite"}"#).style, Style::Graphite);
+    }
+
+    #[test]
     fn archivo_antiguo_sin_estilo_usa_el_acento_del_estilo() {
         let p = parse(r#"{"accent":"auto","background":"image","background_path":"/x.jpg"}"#);
         assert_eq!(p.accent, AccentMode::Style);
         assert!(p.uses_image().is_some());
-        assert_eq!(p.style, Style::Graphite);
+        assert_eq!(p.style, Style::Graphite, "an old file keeps Grafito");
+        assert_eq!(parse("{}").style, Style::Graphite);
         assert_eq!((p.blur, p.dim), (12.0, 0.45));
     }
 }

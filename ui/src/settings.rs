@@ -394,8 +394,8 @@ impl Settings {
         });
 
         on!(me, st, on_style_changed, |s, i| s
-            .prefs(false, |p| p.style =
-                Style::ALL[(i.clamp(0, 3)) as usize]));
+            .prefs(false, |p| p.style = Style::ALL
+                [(i.clamp(0, Style::ALL.len() as i32 - 1)) as usize]));
         on!(me, st, on_background_style, |s| s
             .prefs(false, |p| p.background_image = false));
         on!(me, st, on_background_image, |s| s
@@ -763,6 +763,7 @@ impl Settings {
                 AccentMode::Auto => 1,
                 AccentMode::Preset => 2,
             });
+            st.set_accent_fixed(p.style.fixed_accent());
             st.set_preset(
                 ACCENT_PRESETS
                     .iter()
@@ -1049,8 +1050,9 @@ pub fn style_card(style: Style, lang: &str, scale: f64) -> StyleCard {
     const K: f64 = 0.15;
     let c = Colors::for_style(style, None);
     let s = K * scale;
+    // Shard: the plain page colour with the amber bar. Grafito: its rings, in Slint.
     let art = match style {
-        Style::Graphite => None,
+        Style::Shard | Style::Graphite => None,
         Style::Sebaspi => {
             let mut base = backdrop::sebaspi_base(c.accent.accent, 1280.0, 800.0, s);
             let f = backdrop::Sphere::new().frame(0.0, 1280.0, 800.0, s, c.accent.accent);
@@ -1069,7 +1071,7 @@ pub fn style_card(style: Style, lang: &str, scale: f64) -> StyleCard {
     };
     StyleCard {
         name: i18n::text(lang, style_key(style)).into(),
-        atmosphere: art.is_none(),
+        atmosphere: style == Style::Graphite,
         art: art.unwrap_or_default(),
         background: color(c.background),
         accent: color(c.accent.accent),
@@ -1080,6 +1082,7 @@ pub fn style_card(style: Style, lang: &str, scale: f64) -> StyleCard {
 /// ARB key with the style name.
 fn style_key(style: Style) -> &'static str {
     match style {
+        Style::Shard => "styleShard",
         Style::Graphite => "styleGraphite",
         Style::Sebaspi => "styleSebaspi",
         Style::Landscape => "appearanceLandscape",

@@ -33,6 +33,8 @@ pub fn ui_scale_for(w: f32, h: f32, system: f32) -> f32 {
 /// Background that applies according to the preferences (what `AppBackdrop` decides).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
+    /// The page colour and nothing else: no shapes, no clock.
+    Plain,
     Atmosphere,
     Sphere,
     Aurora,
@@ -45,6 +47,7 @@ pub fn kind_for(p: &UiPrefs) -> Kind {
         return Kind::Photo(path.to_owned());
     }
     match p.style {
+        Style::Shard => Kind::Plain,
         Style::Graphite => Kind::Atmosphere,
         Style::Sebaspi => Kind::Sphere,
         Style::Aurora => Kind::Aurora,
@@ -98,7 +101,7 @@ impl Appearance {
             ui: ui.as_weak(),
             prefs: RefCell::default(),
             image_accent: Cell::new(None),
-            colors: Cell::new(Colors::for_style(Style::Graphite, None)),
+            colors: Cell::new(Colors::for_style(Style::default(), None)),
             painted: Cell::new((0.0, 0.0, 0.0)),
             size: Cell::new((0.0, 0.0)),
             repaint: slint::Timer::default(),
@@ -278,7 +281,6 @@ impl Appearance {
         th.set_radius_card(card);
         th.set_radius_panel(panel);
         th.set_motion(!p.performance);
-        ui.set_animate_background(!p.performance);
         // Background: it has to be repainted.
         self.painted.set((0.0, 0.0, 0.0));
         self.paint_backdrop();
@@ -380,6 +382,10 @@ impl Appearance {
         let (wf, hf, sf) = (w as f64, h as f64, scale as f64);
         let blur = if p.performance { 0.0 } else { p.blur };
         match kind_for(&p) {
+            Kind::Plain => {
+                bd.set_kind(BackdropKind::Plain);
+                bd.set_base(slint::Image::default());
+            }
             Kind::Atmosphere => {
                 bd.set_kind(BackdropKind::Atmosphere);
                 bd.set_base(slint::Image::default());
@@ -464,6 +470,8 @@ mod tests {
     #[test]
     fn fondo_segun_estilo_e_imagen() {
         let mut p = UiPrefs::default();
+        assert_eq!(kind_for(&p), Kind::Plain);
+        p.style = Style::Graphite;
         assert_eq!(kind_for(&p), Kind::Atmosphere);
         p.style = Style::Sebaspi;
         assert_eq!(kind_for(&p), Kind::Sphere);

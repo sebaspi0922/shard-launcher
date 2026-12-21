@@ -11,6 +11,7 @@ use shard_ui::controller::Controller;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::prefs::UiPrefs;
 use shard_ui::settings::Settings;
+use shard_ui::theme::Style;
 use shard_ui::{MainWindow, Route, SettingsState};
 use slint::{ComponentHandle, Model};
 
@@ -111,7 +112,7 @@ fn miniatura_fuera_del_hilo_de_la_ui_y_tarjetas_al_abrir() {
             "las tarjetas de estilo esperan a abrir Ajustes"
         );
         abrir_ajustes(&ui);
-        assert_eq!(st.get_styles().row_count(), 4);
+        assert_eq!(st.get_styles().row_count(), Style::ALL.len());
         assert!(!st.get_has_image());
         assert!(mostrada(&ui).is_none());
     }
@@ -132,7 +133,7 @@ fn miniatura_fuera_del_hilo_de_la_ui_y_tarjetas_al_abrir() {
         abrir_ajustes(&ui);
         let st = ui.global::<SettingsState>();
         assert!(st.get_has_image() && st.get_uses_image());
-        assert_eq!(st.get_styles().row_count(), 4);
+        assert_eq!(st.get_styles().row_count(), Style::ALL.len());
         assert_eq!(
             mostrada(&ui).unwrap(),
             esperada(&a),

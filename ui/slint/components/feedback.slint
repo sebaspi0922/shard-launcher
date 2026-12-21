@@ -171,7 +171,7 @@ export component FormDialog inherits Rectangle {
                 padding-bottom: 20px;
                 HorizontalLayout {
                     spacing: 12px;
-                    if root.icon != "": Icon { glyph: root.icon; size: 22px; color: Palette.accent; y: (parent.height - self.height) / 2; }
+                    if root.icon != "": Icon { glyph: root.icon; size: 22px; color: Palette.text-secondary; y: (parent.height - self.height) / 2; }
                     Txt { text: root.title; style: Type.title-large; accessible-id: "txt-dialog-title"; horizontal-stretch: 1; }
                 }
                 Rectangle { height: 16px; }
