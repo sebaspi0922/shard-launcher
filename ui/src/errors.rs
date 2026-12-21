@@ -24,6 +24,7 @@ fn cause_key(kind: &str, cause: &str) -> Option<&'static str> {
         ("io", "permission_denied") => "errIoPermission",
         ("io", "read_only") => "errIoReadOnly",
         ("io", "not_found") => "errIoNotFound",
+        ("auth_unexpected", "shard_account") => "errAuthShardUnexpected",
         _ => return None,
     })
 }
@@ -70,22 +71,27 @@ fn kind_key(kind: &str) -> &'static str {
     }
 }
 
-/// (text, detail) of a core error. The detail carries the full chain (`Error::detail`),
-/// with the system text («os error N»).
-pub fn describe(lang: &str, e: &lcore::Error) -> (String, String) {
-    // An unexpected failure of the Shard account is not a Microsoft one: the service only
-    // travels in the variant, not in the `kind`.
-    let key = match e {
+/// The cause the UI goes by: the core's (`Error::cause`) or, for an unexpected failure of the
+/// Shard account, `shard_account`. The service only travels in the variant, not in the
+/// `kind`, and that error is not a Microsoft one. Whatever keeps only the `kind` and the cause
+/// (a failed launch on the card) still tells them apart.
+pub fn cause(e: &lcore::Error) -> Option<&'static str> {
+    match e {
         lcore::Error::Auth(lcore::auth::AuthError::Unexpected { service, .. })
             if *service == lcore::auth::SERVICIO_SHARD =>
         {
-            "errAuthShardUnexpected"
+            Some("shard_account")
         }
-        _ => key(e.kind(), e.cause()),
-    };
+        _ => e.cause(),
+    }
+}
+
+/// (text, detail) of a core error. The detail carries the full chain (`Error::detail`),
+/// with the system text («os error N»).
+pub fn describe(lang: &str, e: &lcore::Error) -> (String, String) {
     (
-        crate::i18n::text(lang, key),
-        tech(e.kind(), e.cause(), &e.detail()),
+        crate::i18n::text(lang, key(e.kind(), cause(e))),
+        tech(e.kind(), cause(e), &e.detail()),
     )
 }
 
@@ -113,7 +119,7 @@ impl Failure {
         let (message, detail) = describe(lang, e);
         Self {
             kind: e.kind().to_owned(),
-            cause: e.cause().map(str::to_owned),
+            cause: cause(e).map(str::to_owned),
             message,
             detail,
         }

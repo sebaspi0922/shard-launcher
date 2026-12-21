@@ -108,8 +108,9 @@ fn kinds() -> Vec<String> {
     all
 }
 
-/// All the causes `Error::cause` gives (network, HTTP and disk).
-const CAUSAS: [&str; 17] = [
+/// All the causes `errors::cause` gives: the core's (network, HTTP and disk) and
+/// `shard_account`, which the UI adds.
+const CAUSAS: [&str; 18] = [
     "no_ca_certs",
     "tls_cert_time",
     "tls_cert_untrusted",
@@ -127,10 +128,11 @@ const CAUSAS: [&str; 17] = [
     "permission_denied",
     "read_only",
     "file_too_large",
+    "shard_account",
 ];
 
 /// (kind, cause) → its own key; the rest of the pairs, the kind's.
-const PROPIAS: [(&str, &str, &str); 15] = [
+const PROPIAS: [(&str, &str, &str); 16] = [
     ("network", "no_ca_certs", "errNetCerts"),
     ("network", "tls_cert_time", "errNetTlsCert"),
     ("network", "tls_cert_untrusted", "errNetTlsCert"),
@@ -146,6 +148,7 @@ const PROPIAS: [(&str, &str, &str); 15] = [
     ("io", "permission_denied", "errIoPermission"),
     ("io", "read_only", "errIoReadOnly"),
     ("io", "not_found", "errIoNotFound"),
+    ("auth_unexpected", "shard_account", "errAuthShardUnexpected"),
 ];
 
 #[test]
@@ -267,7 +270,21 @@ fn los_errores_de_cuenta_nombran_el_servicio_que_fallo() {
         let (shard, detalle) = errors::describe(lang, &inesperado(lcore::auth::SERVICIO_SHARD));
         assert!(!shard.contains("Microsoft"), "{lang}: «{shard}»");
         assert!(shard.contains("Shard"), "{lang}: «{shard}»");
-        assert!(detalle.starts_with("auth_unexpected: "), "{detalle}");
+        assert!(
+            detalle.starts_with("auth_unexpected/shard_account: "),
+            "{detalle}"
+        );
+        // A launch that fails with it says the same on the card: `Controller::failure` only
+        // has the `kind` and the cause that `launch::Failure` keeps.
+        let shard_ui::launch::Failure::Launch { kind, cause, .. } =
+            shard_ui::launch::Failure::from_error(&inesperado(lcore::auth::SERVICIO_SHARD))
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            errors::key(&kind, cause.as_deref()),
+            "errAuthShardUnexpected"
+        );
         let (sin_conexion, _) = errors::describe(lang, &Error::Auth(AuthError::OfflineAccount));
         assert!(
             !sin_conexion.contains("iniciar sesión") && !sin_conexion.contains("sign in"),

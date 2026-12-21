@@ -38,7 +38,7 @@ impl Failure {
     pub fn from_error(e: &lcore::Error) -> Self {
         Self::Launch {
             kind: e.kind().to_owned(),
-            cause: e.cause().map(str::to_owned),
+            cause: crate::errors::cause(e).map(str::to_owned),
             message: e.detail(),
         }
     }
