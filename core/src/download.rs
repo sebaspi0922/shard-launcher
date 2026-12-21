@@ -455,7 +455,8 @@ fn ordenar_por_clave(_: &mut Vec<DownloadTask>) -> bool {
     false
 }
 
-/// Downloads what is missing from `tasks` with `concurrency` downloads at once.
+/// Downloads what is missing from `tasks` with `concurrency` downloads at once, kept within
+/// `Settings::DESCARGAS_SIMULTANEAS` (a huge one would make `Semaphore::new` panic).
 /// First it looks at the disk with a few threads (not one task per file) and only creates
 /// tasks for what is missing or needs hashing.
 /// `progress(hechas, total)` is called during that pass as files that were already fine are
@@ -468,6 +469,8 @@ pub async fn download_all(
     verify: Verify,
     progress: impl Fn(u64, u64) + Send + Sync + 'static,
 ) -> Result<usize> {
+    let r = crate::settings::Settings::DESCARGAS_SIMULTANEAS;
+    let concurrency = concurrency.clamp(*r.start(), *r.end());
     let mut tasks = tasks;
     ordenar_por_destino(&mut tasks);
     let total = tasks.len() as u64;
@@ -480,7 +483,7 @@ pub async fn download_all(
     let ya_estaban = total - pendientes.len() as u64;
     let done = Arc::new(AtomicU64::new(ya_estaban));
     let progress = Arc::new(progress);
-    let semaphore = Arc::new(Semaphore::new(concurrency.max(1)));
+    let semaphore = Arc::new(Semaphore::new(concurrency));
     let mut set = JoinSet::new();
 
     for task in pendientes {
@@ -742,6 +745,31 @@ mod tests {
         assert!(matches!(err, Error::HashMismatch { .. }), "{err:?}");
         assert!(!dir.path().join("x.jar").exists());
         assert!(!dir.path().join("x.jar.part").exists());
+    }
+
+    /// A concurrency past what `Semaphore::new` accepts (a library caller that does not go
+    /// through `Settings`) downloads like the highest allowed one instead of panicking.
+    #[tokio::test]
+    async fn concurrencia_enorme_no_entra_en_panico() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/x"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes("bueno"))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let http = Http::new(dir.path().join("cache"), false);
+        let task = DownloadTask {
+            url: format!("{}/x", server.uri()),
+            dest: dir.path().join("x.jar"),
+            sha1: Some(sha1_hex(b"bueno")),
+            size: None,
+        };
+        let n = download_all(&http, vec![task], usize::MAX, Verify::Size, |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(std::fs::read(dir.path().join("x.jar")).unwrap(), b"bueno");
     }
 
     fn sha256_hex(data: &[u8]) -> String {
