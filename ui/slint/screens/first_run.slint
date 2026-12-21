@@ -183,7 +183,7 @@ component Feature inherits HorizontalLayout {
     horizontal-stretch: 1;
     VerticalLayout {
         alignment: start;
-        Icon { glyph: root.icon; size: 20px; color: Palette.accent; }
+        Icon { glyph: root.icon; size: 20px; color: Palette.text-secondary; }
     }
     VerticalLayout {
         alignment: start;
@@ -648,7 +648,7 @@ component SummaryRow inherits HorizontalLayout {
     spacing: 12px;
     accessible-role: groupbox;
     accessible-label: label;
-    Icon { glyph: root.icon; size: 20px; color: Palette.accent; y: (parent.height - self.height) / 2; }
+    Icon { glyph: root.icon; size: 20px; color: Palette.text-secondary; y: (parent.height - self.height) / 2; }
     Txt { text: root.label; style: Type.title-small; horizontal-stretch: 0; y: (parent.height - self.height) / 2; }
     Rectangle { horizontal-stretch: 1; }
     Txt { text: root.value; style: Type.body-medium; color: Palette.text-secondary; horizontal-stretch: 0; y: (parent.height - self.height) / 2; }

@@ -211,12 +211,14 @@ component Banner inherits Rectangle {
     }
 }
 
-// "↑ versión" button of a row (accent OutlinedButton.icon, 32 visible
+// "↑ versión" button of a row (neutral OutlinedButton.icon, 32 visible
 // in 48 touch, padding 12).
 component UpdateButton inherits Rectangle {
     in property <string> version;
     in property <bool> busy;
     callback clicked;
+    // Neutral like the "updates available" banner: an update is news, not a warning.
+    private property <color> tint: Palette.text;
     width: lay.preferred-width;
     height: 48px;
     accessible-role: button;
@@ -229,8 +231,8 @@ component UpdateButton inherits Rectangle {
         height: 32px;
         border-radius: Theme.radius-control;
         border-width: 1px;
-        border-color: root.busy ? Palette.text.with-alpha(0.12) : Palette.accent.with-alpha(0.4);
-        background: ta.has-hover && !root.busy ? Theme.blend(Palette.accent.with-alpha(0.08), Palette.accent.with-alpha(0.08)) : Palette.accent.with-alpha(0.08);
+        border-color: root.busy ? Palette.text.with-alpha(0.12) : root.tint.with-alpha(0.4);
+        background: ta.has-hover && !root.busy ? Theme.blend(root.tint.with-alpha(0.08), root.tint.with-alpha(0.08)) : root.tint.with-alpha(0.08);
     }
     lay := HorizontalLayout {
         padding-left: 12px;
@@ -238,11 +240,11 @@ component UpdateButton inherits Rectangle {
         spacing: 8px;
         alignment: center;
         if root.busy: Spinner { size: 14px; stroke: 2px; y: (parent.height - self.height) / 2; }
-        if !root.busy: Icon { glyph: Icons.arrow-upward; size: 16px; color: Palette.accent; y: (parent.height - self.height) / 2; }
+        if !root.busy: Icon { glyph: Icons.arrow-upward; size: 16px; color: root.tint; y: (parent.height - self.height) / 2; }
         Txt {
             text: root.version;
             style: Type.label-large;
-            color: root.busy ? Palette.text.with-alpha(0.38) : Palette.accent;
+            color: root.busy ? Palette.text.with-alpha(0.38) : root.tint;
             y: (parent.height - self.height) / 2;
         }
     }
@@ -426,7 +428,8 @@ export component ContentTab inherits Rectangle {
                 if InstContentState.updates-count > 0: Banner {
                     width: banners.each;
                     icon: Icons.upgrade;
-                    tint: Palette.accent;
+                    // Updates are news, not a warning: neutral, so only "unknown" is amber.
+                    tint: Palette.text;
                     text: @tr("contentUpdatesAvailable" | "contentUpdatesAvailable" % InstContentState.updates-count);
                     action: @tr("contentUpdateAll");
                     busy: InstContentState.updating-all;

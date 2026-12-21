@@ -1,7 +1,8 @@
 //! Animated backgrounds (Grafito and Sebaspi): they run on their own clock at a few frames
 //! per second, follow the same path as the still scene at the same instant and stay still
 //! with the window hidden or without focus, or after 60 s without input (until the first
-//! mouse, keyboard or focus event).
+//! mouse, keyboard or focus event). Grafito's rings only move when something turns their
+//! clock on: the app leaves them still. Shard's background is plain: no shapes and no clock.
 //!
 //! A single `#[test]` because the Slint test backend starts once per process; each case
 //! uses a new window.
@@ -17,7 +18,7 @@ use shard_ui::controller::Controller;
 use shard_ui::prefs::UiPrefs;
 use shard_ui::theme::Style;
 use shard_ui::window::{Shell, apply_window_event};
-use shard_ui::{Backdrop, MainWindow, Route, backdrop, fixtures};
+use shard_ui::{Backdrop, BackdropKind, MainWindow, Route, backdrop, fixtures};
 use slint::ComponentHandle;
 use slint::winit_030::winit::dpi::PhysicalPosition;
 use slint::winit_030::winit::event::{DeviceId, ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent as Ev};
@@ -28,9 +29,8 @@ fn sphere_ms() -> u64 {
     1000 / backdrop::SPHERE_FPS as u64
 }
 
-/// 1280 × 800 window on Instances with the given style. `animate` = background with a clock
-/// (otherwise, still at `still-at`).
-fn window(style: Style, animate: bool) -> (MainWindow, std::rc::Rc<Controller>) {
+/// 1280 × 800 window on Instances with the given style, as the app leaves it.
+fn window_as_app(style: Style) -> (MainWindow, std::rc::Rc<Controller>) {
     let ui = MainWindow::new().unwrap();
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
     let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
@@ -40,10 +40,15 @@ fn window(style: Style, animate: bool) -> (MainWindow, std::rc::Rc<Controller>) 
         ..UiPrefs::default()
     });
     ctl.appearance.resized(1280.0, 800.0);
-    // After the preferences, which turn it on (as in the scenes).
-    ui.set_animate_background(animate);
     ui.set_route(Route::Instances);
     ui.show().unwrap();
+    (ui, ctl)
+}
+
+/// The same window with Grafito's clock on (`animate`) or off (still at `still-at`).
+fn window(style: Style, animate: bool) -> (MainWindow, std::rc::Rc<Controller>) {
+    let (ui, ctl) = window_as_app(style);
+    ui.set_animate_background(animate);
     (ui, ctl)
 }
 
@@ -83,6 +88,57 @@ fn sebaspi_still(ms: u64) -> Vec<u8> {
     let s = snap(&ui);
     ui.hide().unwrap();
     s
+}
+
+/// Time until the next timer of the process wants to run (`None` = no timer).
+fn next_timer() -> Option<std::time::Duration> {
+    slint::platform::duration_until_next_timer_update()
+}
+
+/// Shard paints the page colour and nothing else: no background clock wakes the app and
+/// the window does not change with time, even with the animated background turned on.
+fn shard_plano_sin_reloj() {
+    // Control: Grafito's rings tick every 100 ms.
+    let (ui, _ctl) = window(Style::Graphite, true);
+    advance(1000, GRAFITO_MS);
+    assert!(
+        next_timer().is_some_and(|d| d.as_millis() <= GRAFITO_MS as u128),
+        "control: Grafito's clock is running"
+    );
+    ui.hide().unwrap();
+    drop(ui);
+    advance(0, 1);
+
+    let (ui, _ctl) = window(Style::Shard, true);
+    assert_eq!(ui.global::<Backdrop>().get_kind(), BackdropKind::Plain);
+    advance(1000, GRAFITO_MS);
+    let start = snap(&ui);
+    assert!(
+        next_timer().is_none_or(|d| d.as_secs() >= 1),
+        "Shard runs no background clock (next timer in {:?})",
+        next_timer()
+    );
+    assert!(!ui.window().has_active_animations());
+    advance(5000, GRAFITO_MS);
+    assert!(snap(&ui) == start, "Shard's background does not move");
+    ui.hide().unwrap();
+}
+
+/// The app leaves Grafito's rings still: no 100 ms clock and the window does not change.
+fn grafito_quieto_en_la_app() {
+    let (ui, _ctl) = window_as_app(Style::Graphite);
+    assert_eq!(ui.global::<Backdrop>().get_kind(), BackdropKind::Atmosphere);
+    assert!(!ui.get_animate_background());
+    advance(1000, GRAFITO_MS);
+    let start = snap(&ui);
+    assert!(
+        next_timer().is_none_or(|d| d.as_secs() >= 1),
+        "Grafito runs no background clock (next timer in {:?})",
+        next_timer()
+    );
+    advance(5000, GRAFITO_MS);
+    assert!(snap(&ui) == start, "Grafito's rings do not move");
+    ui.hide().unwrap();
 }
 
 /// Grafito does not request a frame per vsync: after painting there are no active
@@ -341,6 +397,8 @@ fn fondos_animados() {
         },
     )))
     .unwrap();
+    shard_plano_sin_reloj();
+    grafito_quieto_en_la_app();
     grafito_sin_animacion_continua();
     grafito_mismo_recorrido();
     sebaspi_mismo_recorrido();

@@ -154,7 +154,7 @@ fn fase5_con_el_nucleo_real() {
         std::fs::read_to_string(&path).is_ok_and(|t| t.contains("\"aurora\""))
     });
     assert_eq!(
-        shard_ui::prefs::load(&data).style,
+        shard_ui::prefs::load(&data, || unreachable!()).style,
         shard_ui::theme::Style::Aurora
     );
     // The backend started in Spanish. Both the suggestion and the result must follow the
