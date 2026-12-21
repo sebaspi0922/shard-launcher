@@ -612,10 +612,7 @@ async fn error_real(fallo: Fallo) -> reqwest::Error {
             cliente.get(url).send().await.unwrap_err()
         }
         Fallo::Rechazada => {
-            let puerto = {
-                let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-                l.local_addr().unwrap().port()
-            };
+            let (_cerrado, puerto) = crate::net::servidor::puerto_cerrado();
             cliente
                 .get(format!("http://127.0.0.1:{puerto}/"))
                 .send()
