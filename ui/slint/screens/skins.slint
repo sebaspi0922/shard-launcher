@@ -271,7 +271,7 @@ component ModelOption inherits Rectangle {
     callback clicked;
     height: 59px;
     border-radius: Theme.radius-control;
-    background: selected ? Palette.accent-container.with-alpha(0.7) : ta.has-hover ? Palette.surface2 : Palette.surface1;
+    background: selected ? Palette.accent-fill(0.7) : ta.has-hover ? Palette.surface2 : Palette.surface1;
     border-width: 1px;
     border-color: selected ? Palette.accent.with-alpha(0.6) : Palette.border;
     accessible-role: radio-button;
@@ -430,7 +430,7 @@ component CapeTile inherits Rectangle {
         Rectangle {
             height: 112px;
             border-radius: Theme.radius-card;
-            background: root.cape.selected ? Palette.accent-container.with-alpha(0.6) : ta.has-hover && !SkinsState.cape-busy ? Palette.surface2 : Palette.surface1;
+            background: root.cape.selected ? Palette.accent-fill(0.6) : ta.has-hover && !SkinsState.cape-busy ? Palette.surface2 : Palette.surface1;
             border-width: root.cape.selected ? 2px : 1px;
             border-color: root.cape.selected ? Palette.accent : Palette.border;
             if root.cape.busy || (root.cape.loading && root.cape.id != ""): Spinner { size: root.cape.busy ? 18px : 16px; stroke: 2px; }

@@ -127,7 +127,7 @@ component StepHeader inherits VerticalLayout {
     in property <string> eyebrow;
     in property <string> title;
     in property <string> body;
-    Txt { text: root.eyebrow; style: { size: 11px, weight: 600, line-height: 1.35, letter-spacing: 1.2px }; color: Palette.accent; }
+    Txt { text: root.eyebrow; style: { size: 12px, weight: 600, line-height: 1.35, letter-spacing: 0 }; color: Palette.accent; }
     Rectangle { height: 8px; }
     Txt { text: root.title; style: Type.headline-medium; accessible-id: "txt-title"; }
     Rectangle { height: 8px; }
@@ -149,7 +149,7 @@ component ChoiceCard inherits Rectangle {
     preferred-height: lay.preferred-height;
     vertical-stretch: 0;
     border-radius: Theme.radius-card;
-    background: selected ? Palette.accent-container.with-alpha(0.55) : ta.has-hover ? Palette.surface2 : Palette.surface1;
+    background: selected ? Palette.accent-fill(0.55) : ta.has-hover ? Palette.surface2 : Palette.surface1;
     border-width: selected ? 2px : 1px;
     border-color: selected ? Palette.accent : Palette.border;
     accessible-role: button;
@@ -263,7 +263,7 @@ component SourceCard inherits Rectangle {
                     height: 36px;
                     y: (parent.height - self.height) / 2;
                     border-radius: Theme.radius-control;
-                    background: Palette.accent-container.with-alpha(0.6);
+                    background: Palette.accent-fill(0.6);
                     Icon { glyph: root.icon; size: 20px; color: Palette.accent; }
                 }
                 VerticalLayout {

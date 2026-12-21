@@ -11,7 +11,7 @@ import { FocusRing } from "focus.slint";
 
 struct Shape { x: float, fx: float, y: float, fy: float, sx: float, lx: float, sy: float, ly: float, size: float, c: color, radius: float, outline: bool }
 
-// Fondo «Grafito»: formas que van y vuelven en 18 s (lineal).
+// «Grafito» background: two rings that drift back and forth over 18 s (linear).
 export component Atmosphere inherits Rectangle {
     // `false` = formas quietas en `still-at` (modo rendimiento, capturas).
     in property <bool> animate: true;
@@ -31,19 +31,11 @@ export component Atmosphere inherits Rectangle {
     property <float> swing: phase < 1 ? phase : 2 - phase;
     property <float> sway: -28 + 62 * swing;
     property <float> lift: 30 - 72 * swing;
+    // Only two faint rings at the edges, behind the content: no dots or tints that
+    // land on a title or read as a badge.
     property <[Shape]> shapes: [
-        { x: -70, fx: 0, y: -40, fy: 0, sx: 0.4, lx: 0, sy: 0, ly: 1, size: 340, c: #AEBCFF66, radius: -1, outline: true },
-        { x: 70, fx: 0, y: 0, fy: 0.38, sx: -0.3, lx: 0, sy: 0, ly: 1, size: 220, c: #C4B6FF55, radius: -1, outline: true },
-        { x: -210, fx: 1, y: -250, fy: 1, sx: 1, lx: 0, sy: 0, ly: -1, size: 260, c: #8FD4FF50, radius: -1, outline: true },
-        { x: 0, fx: 0.55, y: 18, fy: 0, sx: 0, lx: -0.4, sy: 0.2, ly: 0, size: 92, c: #FFFFFF38, radius: -1, outline: true },
-        { x: 36, fx: 0, y: -120, fy: 1, sx: 0, lx: 0.2, sy: 0.3, ly: 0, size: 14, c: #9EB0FF, radius: 3, outline: false },
-        { x: 0, fx: 0.22, y: 64, fy: 0, sx: 1, lx: 0, sy: 0, ly: -0.3, size: 8, c: #D2C6FF, radius: -1, outline: false },
-        { x: -120, fx: 1, y: 0, fy: 0.22, sx: -0.5, lx: 0, sy: 0, ly: 1, size: 10, c: #8FD4FF, radius: -1, outline: false },
-        { x: 0, fx: 0.4, y: -70, fy: 1, sx: 0, lx: 0.5, sy: -0.2, ly: 0, size: 6, c: #FFFFFF88, radius: 1, outline: false },
-        { x: 180, fx: 0, y: 0, fy: 0.62, sx: -0.6, lx: 0, sy: 0, ly: 0, size: 18, c: #AEBCFF, radius: -1, outline: true },
-        { x: 0, fx: 0.72, y: 120, fy: 0, sx: 0.5, lx: 0, sy: 0, ly: 0.4, size: 150, c: #FFFFFF30, radius: -1, outline: true },
-        { x: 0, fx: 0.12, y: 0, fy: 0.18, sx: 0, lx: -0.3, sy: 0.4, ly: 0, size: 7, c: #C4B6FF, radius: -1, outline: false },
-        { x: -64, fx: 1, y: 0, fy: 0.72, sx: 0.2, lx: 0, sy: 0, ly: -0.3, size: 11, c: #8FD4FFAA, radius: 2, outline: false },
+        { x: -70, fx: 0, y: -40, fy: 0, sx: 0.4, lx: 0, sy: 0, ly: 1, size: 340, c: #FFFFFF1A, radius: -1, outline: true },
+        { x: -210, fx: 1, y: -250, fy: 1, sx: 1, lx: 0, sy: 0, ly: -1, size: 260, c: #FFFFFF14, radius: -1, outline: true },
     ];
     background: Palette.background;
     clip: true;
@@ -165,7 +157,7 @@ component RailItem inherits GroupItem {
         width: 48px;
         height: 44px;
         border-radius: Theme.radius-card;
-        background: root.selected ? Palette.accent-container.with-alpha(0.75) : ta.has-hover ? Palette.surface2 : transparent;
+        background: root.selected ? Palette.accent-fill(0.75) : ta.has-hover ? Palette.surface2 : transparent;
         animate background { duration: Theme.fast; }
         Icon {
             glyph: root.glyph;
