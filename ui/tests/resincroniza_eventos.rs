@@ -2,7 +2,8 @@
 //! the UI resynchronizes with the core: every live session has its console registered and
 //! its instance "Iniciando" or "En juego", the instance whose session ended without the
 //! event arriving stops being shown as "En juego" and the instance list is read again (time
-//! played and last session that event would have brought).
+//! played and last session that event would have brought). Each live session's console
+//! says that some of its lines may be missing.
 //!
 //! No network or Java: the bus is an `EventBus` of its own and the "live sessions" are given
 //! by a list that the test changes. Tokio's time is moved by the test (a single-thread
@@ -163,6 +164,18 @@ fn tras_perder_eventos_la_ui_vuelve_a_coincidir_con_el_nucleo() {
         c.buffer("a")
             .is_some_and(|b| b.game == Some(1) && !b.is_empty())
     });
+
+    // The console says that lines may be missing: they were lost without a trace before.
+    let aviso = shard_ui::i18n::text("es", "consoleLinesSkipped");
+    let c = consola.clone();
+    wait(
+        &rt,
+        "aviso de líneas perdidas en la consola de A",
+        move || {
+            c.buffer("a")
+                .is_some_and(|b| (0..b.len()).any(|i| b.get(i).is_some_and(|e| e.text == aviso)))
+        },
+    );
 
     // And what arrives after the resync is seen in the instance's console.
     bus.emit(linea(1, 9999));

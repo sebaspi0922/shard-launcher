@@ -354,7 +354,8 @@ pub async fn ping_statuses(core: &lcore::Core, addresses: &[String]) -> Vec<(Str
 /// behind, `recv` returns `Lagged` and events are lost, among them possibly a
 /// `GameStarted`, a `GameExited` or an `AccountsChanged`. When that happens, it reads
 /// again which games are still alive, brings the console and the phases up to date
-/// (`resync`) and reloads the instance list and the accounts.
+/// (`resync`), tells each live game's console that lines may be missing and reloads the
+/// instance list and the accounts.
 pub async fn relay<F, Fut>(
     mut rx: tokio::sync::broadcast::Receiver<Event>,
     running: F,
@@ -438,9 +439,18 @@ pub async fn relay<F, Fut>(
                 tandas.cerrar();
                 // First the consoles of the live games are registered and then the pending lines
                 // are delivered: those of a game whose `GameStarted` was lost would have nowhere to
-                // go.
-                resync(&running().await);
+                // go. Then each console says that some of its lines may be missing.
+                let live = running().await;
+                resync(&live);
                 send_logs(logs.take());
+                let games: Vec<u64> = live.iter().map(|g| g.game_id).collect();
+                post(move |c| {
+                    let aviso = crate::i18n::text(&c.lang(), "consoleLinesSkipped");
+                    for game in games {
+                        let linea = console::RawLine::new(aviso.clone(), false);
+                        console::post(move |k| k.lines(game, vec![linea]));
+                    }
+                });
                 // What a lost `GameExited`, `GameCrashed` or `AccountsChanged` would have
                 // triggered: time played, last game and account. Both reloads are cheap and
                 // idempotent.

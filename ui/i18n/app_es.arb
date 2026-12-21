@@ -429,6 +429,7 @@
   "consoleClear": "Limpiar",
   "consoleEmptyTitle": "Aún no hay registros",
   "consoleEmptyBody": "Lanza la instancia para ver aquí la salida del juego.",
+  "consoleLinesSkipped": "Shard: puede que aquí falten líneas del juego. Llegaron más rápido de lo que la consola podía mostrarlas.",
   "consoleCopied": "{n, plural, one{1 línea copiada} other{{n} líneas copiadas}}",
   "@consoleCopied": {
     "placeholders": {
