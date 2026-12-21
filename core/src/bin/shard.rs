@@ -141,7 +141,8 @@ enum Command {
         /// With --auto, only show what it would do.
         #[arg(long, requires = "auto")]
         dry_run: bool,
-        /// Undo the last --auto (restores its backup).
+        /// Undo the last --auto (puts back the mods and settings from its backup; worlds are
+        /// untouched).
         #[arg(long, conflicts_with_all = ["fix", "identify", "bisect"])]
         undo: bool,
         /// Maximum seconds per bisection test.
@@ -1542,7 +1543,7 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
             let report = core.undo_doctor_fix(&inst.id).await?;
             out.value(&report, || {
                 println!(
-                    "Restored backup {} of '{}': the instance is back to how it was before the fix.",
+                    "Restored backup {} of '{}': the mods and settings are back to how they were before the fix; the worlds are untouched.",
                     report.backup_id, inst.name
                 )
             });

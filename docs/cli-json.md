@@ -638,8 +638,15 @@ file are not merged: the one from the more serious diagnosis wins.
 With `--dry-run` it only returns the plan. Without it, it makes a backup
 («Doctor: identificar y arreglar», "Doctor: identify and fix"), applies the
 actions and records the backup in `instances/<id>/doctor-undo.json`. `--undo`
-restores that whole backup (mods, settings and worlds as they were before the
-fix).
+puts back from that backup only what the Doctor can change: `mods/`,
+`config/`, `options.txt`, `servers.dat`, `optionsof.txt`,
+`optionsshaders.txt`, `instance.json` (the Java settings) and `content.json`,
+as they were before the fix. Worlds, screenshots and the rest of `game/` are
+not touched, even if the backup has them; the Minecraft version and loader
+stay as they are. Before restoring, it saves the current state in another
+backup («antes de restaurar …», "before restoring …"; its id is in `notes`).
+Its report (`backup_id`, `mode`, `files`, `content_restored`, `notes`…) carries
+`"mode": "mods_and_settings"`.
 
 ```json
 {"instance_id": "mi-pack", "dry_run": true, "offline": false,

@@ -488,7 +488,7 @@ pub const ARG_RULES: &[ArgRule] = &[
         "doctor",
         "undo",
         None,
-        Rule::Confirm("it restores the backup of the last --auto"),
+        Rule::Confirm("it puts back the mods and settings from the backup of the last --auto"),
     ),
     arg_rule(
         "content updates",
