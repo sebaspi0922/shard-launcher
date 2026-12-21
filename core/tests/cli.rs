@@ -255,15 +255,20 @@ fn instance_set_mc_y_loader_sueltan_la_version_del_loader() {
     assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
     assert_eq!(ver("forja")["loader_version"], "54.0.0");
 
-    // Fabric and Quilt: their version does not depend on the mc, `set mc` keeps it.
+    // Fabric and Quilt: another mc drops the version too, as the app's version change does
+    // (the version is usually the one the first launch pinned, and an old loader may not run
+    // a newer Minecraft); the same mc keeps it.
     for (nombre, loader) in [("Tela", "fabric"), ("Hilo", "quilt")] {
         crear(nombre, loader, "0.16.1");
         let id = nombre.to_lowercase();
+        let r = shard(data, &["instance", "set", &id, "mc", "1.21.1"]);
+        assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+        assert_eq!(ver(&id)["loader_version"], "0.16.1");
         let r = shard(data, &["instance", "set", &id, "mc", "1.21.4"]);
         assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
         assert_eq!(
             ver(&id),
-            json!({"mc": "1.21.4", "loader": loader, "loader_version": "0.16.1"})
+            json!({"mc": "1.21.4", "loader": loader, "loader_version": null})
         );
     }
 }
