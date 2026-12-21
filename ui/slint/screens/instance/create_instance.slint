@@ -678,7 +678,7 @@ component BedrockForm inherits HorizontalLayout {
     }
 }
 
-// Horizon: qué es (trae su versión de Minecraft) y la build.
+// Horizon: what it is (it brings its own Minecraft version) and the build.
 component HorizonForm inherits HorizontalLayout {
     in property <PickerData> data;
     callback select-version(string);
@@ -695,7 +695,7 @@ component HorizonForm inherits HorizontalLayout {
             HorizontalLayout {
                 spacing: 10px;
                 Icon { glyph: Icons.info; size: 20px; color: Fmt.loader-color("horizon"); }
-                Txt { text: "Horizon · Minecraft 26.3"; style: Type.title-small; }
+                Txt { text: "Horizon"; style: Type.title-small; }
             }
             Para { text: @tr("createHorizonInfo"); }
         }

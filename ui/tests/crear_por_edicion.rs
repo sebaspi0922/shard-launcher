@@ -242,7 +242,7 @@ fn crear_por_edicion() {
             (
                 "horizon".into(),
                 "Horizon".into(),
-                "Minecraft 26.3 escrito en Rust, con sus propios mods.".into(),
+                "Minecraft escrito en Rust, con sus propios mods.".into(),
                 "Pide una cuenta de Microsoft con Minecraft Java".into()
             ),
         ]
