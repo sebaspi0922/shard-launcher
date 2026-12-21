@@ -722,7 +722,7 @@ fn es_futura(created_at: i64, now: i64) -> bool {
 /// never touched, nor are those in `keep` (the copy just made and, if there is one, the
 /// backup about to be restored). A future date (see `es_futura`) counts as the oldest: this
 /// way it does not make the one just made look old or take up one of the `max` slots
-/// forever.
+/// forever. A zip it cannot delete stays in `entries`, so the next copy tries again.
 async fn apply_retention(
     dir: &Path,
     entries: &mut Vec<BackupEntry>,
@@ -755,17 +755,17 @@ async fn apply_retention(
         .iter()
         .map(|e| e.id.clone())
         .collect();
-    for id in &doomed {
+    let mut gone = Vec::with_capacity(doomed.len());
+    for id in doomed {
         let path = dir.join(format!("{id}.zip"));
         match tokio::fs::remove_file(&path).await {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => {
-                tracing::warn!(error = %e, path = %path.display(), "could not delete an old backup");
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                tracing::warn!(error = %e, path = %path.display(), "could not delete an old backup; the next copy tries again");
             }
+            _ => gone.push(id),
         }
     }
-    entries.retain(|e| !doomed.contains(&e.id));
+    entries.retain(|e| !gone.contains(&e.id));
 }
 
 async fn blocking<T: Send + 'static>(
@@ -3060,6 +3060,26 @@ mod tests {
         apply_retention(tmp.path(), &mut entries, 1, &[], i64::MAX).await;
         assert_eq!(ids(&entries), ["backup-3"]);
         assert!(tmp.path().join("backup-3.zip").exists());
+    }
+
+    /// A zip it cannot delete stays in the index, so the next copy tries again. Before, it
+    /// left the index but not the disk, and the listing showed it as a manual copy that
+    /// retention never touches.
+    #[tokio::test]
+    async fn retencion_que_no_puede_borrar_un_zip_lo_deja_en_el_indice() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut entries = vec![
+            entrada("backup-1", 10, true, false),
+            entrada("backup-2", 20, true, false),
+            entrada("backup-3", 30, true, false),
+        ];
+        // `backup-1.zip` is a folder: deleting it as a file fails on every system.
+        fs::create_dir(tmp.path().join("backup-1.zip")).unwrap();
+        fs::write(tmp.path().join("backup-2.zip"), "").unwrap();
+        fs::write(tmp.path().join("backup-3.zip"), "").unwrap();
+        apply_retention(tmp.path(), &mut entries, 1, &[], i64::MAX).await;
+        assert_eq!(ids(&entries), ["backup-1", "backup-3"]);
+        assert!(!tmp.path().join("backup-2.zip").exists());
     }
 
     #[tokio::test]
