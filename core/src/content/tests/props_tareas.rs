@@ -23,7 +23,9 @@ enum Caso {
     /// The future is dropped after that many polls, wherever it lands.
     CancelaTras(usize),
     /// Dropped right after its task closes: the pack is already installed and only the
-    /// cleanup of the cached pack is left, so the task rightly closes with ok=true.
+    /// cleanup of the cached pack is left, so the task rightly closes with ok=true. That
+    /// cleanup goes through the blocking pool and sometimes ends without yielding: then
+    /// the install returns in the same poll and there is nothing left to drop.
     CancelaAlCerrar,
 }
 
@@ -127,7 +129,10 @@ fn comprobar(caso: Caso) -> Result<(), TestCaseError> {
         Caso::Exito => prop_assert_eq!(resultado, Some(true)),
         Caso::ArchivoFalla(_) | Caso::OverridesFallan => prop_assert_eq!(resultado, Some(false)),
         Caso::CancelaEnLaRed => prop_assert_eq!(resultado, None),
-        Caso::CancelaAlCerrar => prop_assert_eq!((resultado, completa), (None, true)),
+        Caso::CancelaAlCerrar => {
+            prop_assert!(completa, "{resultado:?}");
+            prop_assert_ne!(resultado, Some(false));
+        }
         Caso::CancelaTras(_) => {}
     }
     // A finished install closes its task with ok=true even when the caller drops it
@@ -154,8 +159,10 @@ proptest! {
     }
 }
 
-/// The CI counterexample (`CancelaTras(14)` in run 50494375313), made deterministic: a cancel
-/// that arrives after the pack is installed leaves its task closed with ok=true.
+/// The CI counterexample (`CancelaTras(14)` in run 50494375313), without depending on the poll
+/// count: a cancel that arrives after the pack is installed leaves its task closed with ok=true.
+/// When the cleanup after the task ends without yielding, the install simply finishes (run
+/// 50699132331): the task is closed with ok=true all the same.
 #[test]
 fn a_cancel_after_the_pack_is_installed_keeps_its_task_ok() {
     comprobar(Caso::CancelaAlCerrar).unwrap();
