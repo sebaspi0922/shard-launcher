@@ -1,4 +1,4 @@
-//! Humo de `shard mcp`: JSON-RPC por stdio como lo habla un cliente MCP.
+//! Smoke test of `shard mcp`: JSON-RPC over stdio as an MCP client speaks it.
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
@@ -18,7 +18,7 @@ impl Client {
         Self::start_with(data, &[])
     }
 
-    /// Como `start`, con más variables de entorno.
+    /// Like `start`, with more environment variables.
     fn start_with(data: &std::path::Path, env: &[(&str, &std::path::Path)]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_shard"))
             .arg("--data-dir")
@@ -47,7 +47,7 @@ impl Client {
         stdin.flush().unwrap();
     }
 
-    /// Envía una petición y devuelve su `result` (salta notificaciones).
+    /// Sends a request and returns its `result` (skips notifications).
     fn call(&mut self, id: u64, method: &str, params: Value) -> Value {
         self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
         loop {
@@ -91,14 +91,14 @@ fn initialize_tools_list_y_llamadas() {
     assert!(init["capabilities"]["tools"].is_object(), "{init}");
     assert!(init["capabilities"]["resources"].is_object(), "{init}");
     assert!(init["instructions"].as_str().unwrap().contains("SKILL.md"));
-    // Se presenta como Shard, no con el nombre por defecto de rmcp.
+    // It introduces itself as Shard, not with rmcp's default name.
     assert_eq!(init["serverInfo"]["name"], "shard", "{init}");
     assert_eq!(init["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
     c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
 
     let tools = c.call(2, "tools/list", json!({}))["tools"].clone();
     let tools = tools.as_array().unwrap();
-    // La lista exacta: una herramienta nueva (o una que desaparece) tiene que verse aquí.
+    // The exact list: a new tool (or one that disappears) has to show up here.
     let mut nombres: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     nombres.sort_unstable();
     assert_eq!(
@@ -136,7 +136,7 @@ fn initialize_tools_list_y_llamadas() {
             .find(|t| t["name"] == name)
             .unwrap_or_else(|| panic!("falta {name}"))
     };
-    // Las de lectura lo dicen; las que cambian una instancia, también.
+    // The read ones say so; the ones that change an instance do too.
     for name in [
         "list_instances",
         "instance_details",
@@ -156,15 +156,15 @@ fn initialize_tools_list_y_llamadas() {
         "remove_content",
         "apply_fix",
         "restore_backup",
-        // Restaura una bisección a medias: reactiva mods y pisa config/.
+        // Restores a half-done bisection: re-enables mods and overwrites config/.
         "diagnose",
-        // En Bedrock reemplaza un pack con el mismo uuid.
+        // On Bedrock it replaces a pack with the same uuid.
         "import_content",
-        // Cierra el juego: se pierde lo no guardado.
+        // Closes the game: unsaved progress is lost.
         "stop_instance",
         // Can move a Vanilla instance to Fabric.
         "lan_setup",
-        // El peor caso de las órdenes del catálogo.
+        // The worst case of the catalog commands.
         "run_command",
     ] {
         assert_eq!(get(name)["annotations"]["destructiveHint"], true, "{name}");
@@ -172,12 +172,12 @@ fn initialize_tools_list_y_llamadas() {
     }
     assert!(get("install_content")["inputSchema"]["properties"]["dry_run"].is_object());
 
-    // Lectura: sin instancias, lista vacía.
+    // Read: with no instances, empty list.
     let (err, list) = c.tool(3, "list_instances", json!({}));
     assert!(!err);
     assert_eq!(list, json!([]));
 
-    // Escritura aditiva (offline: crea con aviso) y lectura de detalle.
+    // Additive write (offline: it creates with a warning) and detail read.
     let (err, inst) = c.tool(
         4,
         "create_instance",
@@ -185,7 +185,7 @@ fn initialize_tools_list_y_llamadas() {
     );
     assert!(!err, "{inst}");
     assert_eq!(inst["id"], "humo");
-    // Sin red no se puede comprobar la versión: el aviso, en inglés como todo el MCP.
+    // Without network the version cannot be checked: the warning, in English like all the MCP.
     for w in inst["warnings"].as_array().unwrap() {
         let w = w.as_str().unwrap();
         assert!(
@@ -197,11 +197,11 @@ fn initialize_tools_list_y_llamadas() {
     assert!(!err);
     assert_eq!(details["content"], json!([]));
 
-    // Bedrock: los motores (lo que daba `bedrock_engines`), y una instancia sin `mc`.
+    // Bedrock: the engines (what `bedrock_engines` gave), and an instance without `mc`.
     let (err, engines) = c.tool(30, "engines_status", json!({"edition": "bedrock"}));
     assert!(!err, "{engines}");
     assert_eq!(engines.as_array().unwrap().len(), 4);
-    // Con `engine`, las versiones que deja elegir: la Store no deja elegir ninguna.
+    // With `engine`, the versions it lets you choose: the Store lets you choose none.
     let (err, versiones) = c.tool(40, "engines_status", json!({"engine": "windows_store"}));
     assert!(!err, "{versiones}");
     assert_eq!(versiones, json!([]));
@@ -219,8 +219,8 @@ fn initialize_tools_list_y_llamadas() {
     );
     assert!(!err, "{inst}");
     assert_eq!(inst["game"]["loader"], "bedrock");
-    // La ficha de una instancia Bedrock sale aunque no se pueda leer su contenido (aquí,
-    // la Store en un sistema que no es Windows): vacío y con el porqué.
+    // The record of a Bedrock instance comes out even if its content cannot be read (here, the
+    // Store on a non-Windows system): empty and with the reason.
     let (err, roca) = c.tool(42, "instance_details", json!({"instance": inst["id"]}));
     assert!(!err, "{roca}");
     assert!(roca["content"].is_array(), "{roca}");
@@ -231,7 +231,7 @@ fn initialize_tools_list_y_llamadas() {
     let (err, _) = c.tool(32, "create_instance", json!({"name": "Sin mc"}));
     assert!(err);
 
-    // Ediciones: el campo `edition`, el filtro y la creación por edición.
+    // Editions: the `edition` field, the filter and creation by edition.
     assert_eq!(inst["edition"], "bedrock");
     let (err, todos) = c.tool(60, "engines_status", json!({}));
     assert!(!err, "{todos}");
@@ -280,7 +280,7 @@ fn initialize_tools_list_y_llamadas() {
         "create_instance",
         json!({"name": "Mina", "edition": "bedrock"}),
     );
-    // En un sistema sin motor propio no hay uno por defecto: ese error es válido.
+    // On a system with no engine of its own there is no default one: that error is valid.
     assert_eq!(
         err,
         por_defecto["error"] == "invalid_input",
@@ -293,12 +293,12 @@ fn initialize_tools_list_y_llamadas() {
     );
     assert!(err);
     assert_eq!(choque["error"], "invalid_input");
-    // Lanzar sin instancia de esa edición: error claro, sin abrir nada.
+    // Launching with no instance of that edition: clear error, without opening anything.
     let (err, nada) = c.tool(39, "launch_instance", json!({"edition": "horizon"}));
     assert!(err);
     assert_eq!(nada["error"], "instance_not_found");
 
-    // Escritura sobre una instancia existente: backup antes, y se puede deshacer.
+    // Write on an existing instance: backup first, and it can be undone.
     let mods = dir.path().join("instances/humo/game/mods");
     std::fs::create_dir_all(&mods).unwrap();
     std::fs::write(mods.join("estorbo.jar"), b"jar").unwrap();
@@ -335,8 +335,8 @@ fn initialize_tools_list_y_llamadas() {
     let (_, details) = c.tool(12, "instance_details", json!({"instance": "humo"}));
     assert_eq!(details["backups"].as_array().unwrap().len(), 2);
 
-    // Una llamada que no cambia nada no deja otro backup (son zips de toda la
-    // instancia y los manuales no rotan).
+    // A call that changes nothing does not leave another backup (they are zips of the whole
+    // instance and manual ones do not rotate).
     let (err, _) = c.tool(
         13,
         "set_content_enabled",
@@ -359,7 +359,7 @@ fn initialize_tools_list_y_llamadas() {
     let (_, details) = c.tool(16, "instance_details", json!({"instance": "humo"}));
     assert_eq!(details["backups"].as_array().unwrap().len(), 2);
 
-    // Un backup a mano: sale en el detalle y `restore_backup` vuelve a él.
+    // A manual backup: it shows in the detail and `restore_backup` goes back to it.
     let (err, manual) = c.tool(
         17,
         "create_backup",
@@ -386,14 +386,14 @@ fn initialize_tools_list_y_llamadas() {
     let (err, _) = c.tool(20, "create_backup", json!({"instance": "nada"}));
     assert!(err);
 
-    // Un error del núcleo vuelve como resultado con isError y el mismo JSON que la CLI.
+    // A core error comes back as a result with isError and the same JSON as the CLI.
     let (err, body) = c.tool(6, "diagnose", json!({"instance": "nada"}));
     assert!(err);
     assert_eq!(body["error"], "instance_not_found");
     assert_eq!(body["detail"], body["message"], "{body}");
     assert!(body.get("cause").is_none(), "{body}");
 
-    // La skill, como recurso.
+    // The skill, as a resource.
     let res = c.call(7, "resources/list", json!({}));
     assert_eq!(res["resources"][0]["uri"], "shard://skill/SKILL.md");
     let read = c.call(
@@ -413,14 +413,14 @@ fn initialize_tools_list_y_llamadas() {
     assert!(status.success(), "{status}");
 }
 
-/// Letras que delatan un texto en español: lo que lee la IA en el MCP va en inglés.
+/// Letters that give away a Spanish text: what the AI reads in the MCP is in English.
 const NO_INGLES: [char; 19] = [
     'á', 'é', 'í', 'ó', 'ú', 'Á', 'É', 'Í', 'Ó', 'Ú', 'ñ', 'Ñ', 'ü', 'Ü', '¿', '¡', '«', '»', '…',
 ];
 
-/// Recorre un esquema JSON entero: cada propiedad (también las anidadas y las de los
-/// `items` o `$defs`) tiene que tener `description`, y ningún texto lleva letras de
-/// `NO_INGLES`. Apunta cada fallo, con su ruta, en `fallos`.
+/// Walks a whole JSON schema: every property (also nested ones and those of `items` or
+/// `$defs`) must have `description`, and no text carries letters from `NO_INGLES`. It notes
+/// each failure, with its path, in `fallos`.
 fn revisar_esquema(ruta: &str, v: &Value, fallos: &mut Vec<String>) {
     match v {
         Value::String(t) => {
@@ -452,10 +452,10 @@ fn revisar_esquema(ruta: &str, v: &Value, fallos: &mut Vec<String>) {
     }
 }
 
-/// Lo que un agente lee de cada herramienta basta para elegirla y llamarla bien (rúbrica
-/// TDQS de Glama): una descripción de verdad (no el nombre, al menos ~80 caracteres), cada
-/// parámetro descrito, las cuatro anotaciones explícitas y un título. Y todo en inglés: las
-/// descripciones, el esquema entero, las `instructions` de initialize y los recursos.
+/// What an agent reads from each tool is enough to choose it and call it well (Glama's TDQS
+/// rubric): a real description (not the name, at least ~80 characters), every parameter
+/// described, the four annotations explicit and a title. And everything in English: the
+/// descriptions, the whole schema, the `instructions` of initialize and the resources.
 #[test]
 fn cada_herramienta_se_describe_entera_y_en_ingles() {
     let dir = tempfile::tempdir().unwrap();
@@ -504,20 +504,19 @@ fn cada_herramienta_se_describe_entera_y_en_ingles() {
         let datos =
             json!({"name": r["name"], "title": r["title"], "description": r["description"]});
         revisar_esquema(uri, &datos, &mut fallos);
-        // Y su texto, que es lo primero que las `instructions` mandan leer.
+        // And its text, which is the first thing the `instructions` say to read.
         let leido = c.call(4, "resources/read", json!({"uri": uri}));
         revisar_esquema(uri, &leido["contents"][0]["text"], &mut fallos);
     }
     assert!(fallos.is_empty(), "{}", fallos.join("\n"));
 }
 
-/// Si el cliente cierra con una herramienta en curso, el servidor la termina
-/// antes de salir. rmcp solo espera 5 s, así que hace falta una operación más
-/// larga: el backup de 60 MB aleatorios tarda ~9 s en debug. En una máquina
-/// más rápida no reproduce el fallo; por lento queda fuera de la tanda normal.
-/// Los `enum` del esquema son una guía para el agente, no un filtro: el servidor sigue
-/// aceptando lo que aceptaba antes (mayúsculas en loaders y motores, el alias `bedrock`,
-/// que ya no sale en el esquema).
+/// If the client closes with a tool running, the server finishes it before exiting. rmcp
+/// waits only 5 s, so a longer operation is needed: the backup of 60 MB of random data takes
+/// ~9 s in debug. On a faster machine it does not reproduce the failure; because it is slow
+/// it stays out of the normal batch. The schema's `enum`s are a guide for the agent, not a
+/// filter: the server keeps accepting what it accepted before (uppercase in loaders and
+/// engines, the `bedrock` alias, which no longer appears in the schema).
 #[test]
 fn el_esquema_no_quita_valores_que_se_aceptaban() {
     let dir = tempfile::tempdir().unwrap();
@@ -603,8 +602,8 @@ fn cierre_del_cliente_no_corta_una_operacion_larga() {
     assert!(dir.path().join("backups/humo/backups.json").is_file());
 }
 
-/// Si la operación falla después del backup, el error lleva el backup para
-/// poder volver atrás.
+/// If the operation fails after the backup, the error carries the backup so that it is
+/// possible to go back.
 #[test]
 fn error_tras_el_backup_devuelve_su_id() {
     let dir = tempfile::tempdir().unwrap();
@@ -658,9 +657,9 @@ fn error_tras_el_backup_devuelve_su_id() {
     );
 }
 
-/// Restaurar por MCP un backup automático con el tope de copias lleno: la copia
-/// previa entra en la retención (es automática) pero no poda el backup que se
-/// restaura, que sigue en la lista.
+/// Restoring an automatic backup through the MCP with the copy limit full: the previous
+/// copy enters the retention (it is automatic) but does not prune the backup being restored,
+/// which stays in the list.
 #[test]
 fn restaurar_un_automatico_con_el_tope_lleno_no_lo_pierde() {
     use lcore::backup::BackupRequest;
@@ -688,7 +687,8 @@ fn restaurar_un_automatico_con_el_tope_lleno_no_lo_pierde() {
     let juego = dir.path().join("instances/humo/game");
     std::fs::create_dir_all(&juego).unwrap();
 
-    // Dos automáticos con tope 2, hechos desde el núcleo (el MCP solo crea manuales).
+    // Two automatic ones with a limit of 2, made from the core (the MCP only creates manual
+    // ones).
     let rt = tokio::runtime::Runtime::new().unwrap();
     let core = rt
         .block_on(Core::open(Options {
@@ -745,7 +745,7 @@ fn restaurar_un_automatico_con_el_tope_lleno_no_lo_pierde() {
     assert_eq!(ids.len(), 2, "{ids:?}");
 }
 
-/// Deja en la caché HTTP la respuesta de `url` (como si se hubiera bajado).
+/// Leaves in the HTTP cache the response of `url` (as if it had been downloaded).
 /// Spoils the bytes of the first file under `game/mods/` in a backup zip and keeps its names
 /// readable, so a restore gets past every check and fails while extracting.
 fn spoil_a_mod(zip_path: &std::path::Path) {
@@ -780,21 +780,21 @@ fn seed_http(data: &std::path::Path, url: &str, body: &Value) {
     std::fs::write(dir.join(format!("{}.json", &hash[..32])), entry.to_string()).unwrap();
 }
 
-/// Los tres mods de prueba: (slug, id de proyecto, archivo).
+/// The three test mods: (slug, project id, file).
 const MODS_DE_PRUEBA: [(&str, &str, &str); 3] = [
     ("sodium", "AANobbMI", "sodium.jar"),
     ("lithium", "gvQqBUqZ", "lithium.jar"),
     ("iris", "YL57xq9U", "iris.jar"),
 ];
 
-/// El jar de un mod de prueba.
+/// The jar of a test mod.
 fn jar_de(slug: &str) -> Vec<u8> {
     format!("jar de {slug}").into_bytes()
 }
 
-/// Deja en la caché el proyecto de Modrinth (por slug y por id) y su única
-/// versión para Minecraft 1.21.1 con Fabric. La descarga del jar no está en
-/// ninguna caché: sin red solo sirve si el jar ya está en disco.
+/// Leaves in the cache the Modrinth project (by slug and by id) and its only version for
+/// Minecraft 1.21.1 with Fabric. The jar download is in no cache: without network it only
+/// works if the jar is already on disk.
 fn sembrar_mod(data: &std::path::Path, (slug, id, archivo): (&str, &str, &str)) {
     use sha1::{Digest, Sha1};
     let api = "https://api.modrinth.com/v2";
@@ -820,8 +820,8 @@ fn sembrar_mod(data: &std::path::Path, (slug, id, archivo): (&str, &str, &str)) 
     );
 }
 
-/// Con el mod ya en disco, idéntico, `install_content` lo registra de verdad
-/// (sin backup): no devuelve el plan de prueba como si se hubiera pedido.
+/// With the mod already on disk, identical, `install_content` really registers it (without
+/// a backup): it does not return the test plan as if it had been requested.
 #[test]
 fn install_de_un_mod_ya_presente_lo_registra() {
     use sha1::{Digest, Sha1};
@@ -876,16 +876,16 @@ fn install_de_un_mod_ya_presente_lo_registra() {
     assert!(!err, "{out}");
     assert_eq!(out["dry_run"], false, "{out}");
     assert_eq!(out["installed"][0]["already_present"], true, "{out}");
-    // Sin cambios en disco no hace falta backup.
+    // With no changes on disk a backup is not needed.
     assert_eq!(out["backup"], Value::Null, "{out}");
-    // Queda registrado: `update_content` ya lo ve.
+    // It stays registered: `update_content` already sees it.
     let content = std::fs::read_to_string(data.join("instances/humo/content.json")).unwrap();
     assert!(content.contains("sodium.jar"), "{content}");
 }
 
 // --- Propiedades ---------------------------------------------------------------------------
 
-/// Cada caso lanza un servidor: semilla fija (CI determinista) y pocos casos.
+/// Each case launches a server: fixed seed (deterministic CI) and few cases.
 fn config(cases: u32) -> Config {
     Config {
         cases,
@@ -896,7 +896,7 @@ fn config(cases: u32) -> Config {
     }
 }
 
-/// Un servidor ya inicializado que se cierra al soltarlo, aunque el test falle.
+/// An already initialized server that is closed when dropped, even if the test fails.
 struct Servidor {
     c: Client,
     siguiente: u64,
@@ -947,7 +947,7 @@ impl Servidor {
         d
     }
 
-    /// Ids de los backups de una instancia (por su id, no solo `humo`).
+    /// Ids of the backups of an instance (by its id, not only `humo`).
     fn c_backups(&mut self, instance: &str) -> Vec<String> {
         let (err, d) = self.herramienta("instance_details", json!({"instance": instance}));
         assert!(!err, "{d}");
@@ -969,7 +969,7 @@ impl Servidor {
             .collect()
     }
 
-    /// `(archivo, activo)` de lo instalado.
+    /// `(file, active)` of what is installed.
     fn contenido(&mut self) -> Vec<(String, bool)> {
         let d = self.detalle();
         d["content"]
@@ -1002,8 +1002,7 @@ const ARCHIVOS: [&str; 6] = [
     "mod/falta.jar",
 ];
 
-/// Una llamada a una herramienta que cambia una instancia, con entradas
-/// válidas y no.
+/// A call to a tool that changes an instance, with valid and invalid inputs.
 #[derive(Debug, Clone)]
 enum Op {
     Alternar {
@@ -1044,10 +1043,10 @@ fn ops() -> impl Strategy<Value = Vec<Op>> {
 proptest! {
     #![proptest_config(config(30))]
 
-    /// Una herramienta que cambia una instancia hace un backup si y solo si va
-    /// a cambiar algo: archivo que no existe, ya en el estado pedido, backup
-    /// que no existe, arreglo que no existe o instalación que falla (sin red)
-    /// no dejan zips (los manuales no rotan). Y el que se hace se devuelve.
+    /// A tool that changes an instance makes a backup if and only if it is going to change
+    /// something: a file that does not exist, already in the requested state, a backup that does
+    /// not exist, a fix that does not exist or an install that fails (no network) leave no zips
+    /// (manual ones do not rotate). And the one that is made is returned.
     /// `restore_backup` with `worlds_only` on these backups, which have no `saves/`,
     /// fails before its safety copy (#155).
     #[test]
@@ -1060,7 +1059,7 @@ proptest! {
         for op in secuencia {
             let antes = s.backups();
             let contenido = s.contenido();
-            // (¿falla?, ¿se hace un backup?)
+            // (does it fail? is a backup made?)
             let (fallo, backup) = match &op {
                 Op::Alternar { archivo, activar } => {
                     let pedido = ARCHIVOS[*archivo];
@@ -1137,7 +1136,7 @@ proptest! {
     }
 }
 
-/// Cómo queda estropeado el zip de un backup.
+/// How the zip of a backup is damaged.
 #[derive(Debug, Clone)]
 enum Dano {
     Basura(Vec<u8>),
@@ -1151,9 +1150,9 @@ enum Dano {
 proptest! {
     #![proptest_config(config(16))]
 
-    /// Si la restauración falla después del backup previo, el error trae ese
-    /// backup (que existe y es otro): un error lleva `backup` si y solo si se
-    /// hizo uno, sea cual sea el daño del zip y el backup elegido.
+    /// If the restore fails after the previous backup, the error carries that backup (which
+    /// exists and is another one): an error carries `backup` if and only if one was made, whatever
+    /// the damage to the zip and the chosen backup.
     #[test]
     fn el_error_tras_el_backup_trae_su_id(
         previos in 1usize..4,
@@ -1214,9 +1213,9 @@ proptest! {
 proptest! {
     #![proptest_config(config(12))]
 
-    /// Lo mismo cuando falla el cambio en disco: con `mods/` sin permiso de
-    /// escritura, `set_content_enabled` falla tras el backup y lo devuelve.
-    /// (Como administrador el permiso no frena nada: entonces no hay error.)
+    /// The same when the change on disk fails: with `mods/` without write permission,
+    /// `set_content_enabled` fails after the backup and returns it. (As administrator the
+    /// permission stops nothing: then there is no error.)
     #[test]
     fn el_fallo_de_escritura_tras_el_backup_trae_su_id(
         nombres in prop::collection::btree_set("[a-z]{1,6}", 1..4),
@@ -1248,11 +1247,10 @@ proptest! {
 proptest! {
     #![proptest_config(config(16))]
 
-    /// Lo mismo cuando falla la instalación: sin red no se puede bajar lo que
-    /// falta, así que `install_content` falla tras el backup y el error trae
-    /// ese backup, que está en la lista y es el único nuevo. Si todo lo pedido
-    /// ya está en disco no hay descarga: ni error ni backup. (Corre en todos
-    /// los sistemas, a diferencia del fallo de escritura.)
+    /// The same when the install fails: without network what is missing cannot be downloaded,
+    /// so `install_content` fails after the backup and the error carries that backup, which is
+    /// in the list and is the only new one. If everything requested is already on disk there is
+    /// no download: no error and no backup. (It runs on all systems, unlike the write failure.)
     #[test]
     fn el_install_que_falla_tras_el_backup_trae_su_id(
         previos in 0usize..3,
@@ -1304,7 +1302,7 @@ proptest! {
     }
 }
 
-/// Hash de cada archivo bajo `dir` (ruta relativa con `/`); las carpetas, vacías.
+/// Hash of each file under `dir` (relative path with `/`); folders, empty.
 fn arbol(dir: &std::path::Path) -> std::collections::BTreeMap<String, String> {
     use sha2::{Digest, Sha256};
     fn rec(
@@ -1333,7 +1331,7 @@ fn arbol(dir: &std::path::Path) -> std::collections::BTreeMap<String, String> {
     out
 }
 
-/// Tipo JSON de una propiedad del esquema (el primero que no es `null`).
+/// JSON type of a schema property (the first one that is not `null`).
 fn tipo(prop: &Value) -> &str {
     match &prop["type"] {
         Value::String(t) => t,
@@ -1346,8 +1344,8 @@ fn tipo(prop: &Value) -> &str {
     }
 }
 
-/// Los valores de un argumento con `enum` en el esquema (directo, con `oneOf` de `const` o
-/// con un `$ref` a `$defs`); vacío si no lo tiene.
+/// The values of an argument with `enum` in the schema (direct, with `oneOf` of `const` or
+/// with a `$ref` to `$defs`); empty if it has none.
 fn valores_enum(schema: &Value, prop: &Value) -> Vec<Value> {
     let mut out: Vec<Value> = prop["enum"].as_array().cloned().unwrap_or_default();
     for alt in ["oneOf", "anyOf"]
@@ -1368,7 +1366,7 @@ fn valores_enum(schema: &Value, prop: &Value) -> Vec<Value> {
     out
 }
 
-/// Valores plausibles para un argumento, según su nombre y su tipo (o los de su `enum`).
+/// Plausible values for an argument, by its name and its type (or those of its `enum`).
 fn valor_de(schema: &Value, nombre: &str, prop: &Value) -> BoxedStrategy<Value> {
     let textos =
         |xs: &'static [&'static str]| prop::sample::select(xs).prop_map(|s| json!(s)).boxed();
@@ -1400,7 +1398,7 @@ fn valor_de(schema: &Value, nombre: &str, prop: &Value) -> BoxedStrategy<Value> 
     }
 }
 
-/// Argumentos para una herramienta, sacados de su `inputSchema`.
+/// Arguments for a tool, taken from its `inputSchema`.
 fn args_de(schema: &Value) -> BoxedStrategy<Value> {
     let props = schema["properties"]
         .as_object()
@@ -1442,12 +1440,12 @@ fn con_backup_real(v: &Value, id: &str) -> Value {
     }
 }
 
-/// Una instancia con un mod apagado, una bisección a medias, un backup y un
-/// ajuste cambiado a mano: casi cualquier herramienta tiene algo que tocar.
-/// Es de Fabric, con `content.json` ya escrito, la caché de Modrinth con
-/// sodium (su jar ya en disco), lithium (sin jar) e iris (sin jar) y las
-/// peticiones sin red: instalar sodium registra en el `content.json` de antes
-/// y instalar lithium o iris hace el backup y falla al descargar.
+/// An instance with a disabled mod, a half-done bisection, a backup and a setting changed by
+/// hand: almost any tool has something to touch. It is a Fabric one, with `content.json`
+/// already written, the Modrinth cache with sodium (its jar already on disk), lithium (no
+/// jar) and iris (no jar) and the requests without network: installing sodium registers it
+/// in the earlier `content.json` and installing lithium or iris makes the backup and fails
+/// when downloading.
 fn instancia_sembrada(data: &std::path::Path) -> (Servidor, String) {
     let (mut s, mods) = Servidor::con_humo_de(data, "fabric");
     std::fs::write(mods.join("a.jar"), b"jar a").unwrap();
@@ -1494,10 +1492,10 @@ fn instancia_sembrada(data: &std::path::Path) -> (Servidor, String) {
     (s, id)
 }
 
-/// Prueba una herramienta con estos argumentos sobre una instancia sembrada y
-/// comprueba que lo que anuncia es cierto: si cambia algo en disco no es de
-/// solo lectura, y si pisa algo de una instancia que ya existía es destructiva.
-/// Devuelve `(cambia, pisa)`.
+/// Tries a tool with these arguments on a seeded instance and checks that what it announces
+/// is true: if it changes something on disk it is not read-only, and if it overwrites
+/// something of an instance that already existed it is destructive. Returns `(changes,
+/// overwrites)`.
 fn comprobar_anotaciones(
     nombre: &str,
     solo_lectura: bool,
@@ -1525,16 +1523,15 @@ fn comprobar_anotaciones(
     Ok((cambia, pisa))
 }
 
-/// Lo que dice una herramienta de sí misma tiene que ser cierto: si cambia
-/// algo en disco no es de solo lectura, y si pisa o borra algo de una
-/// instancia que ya existía está marcada como destructiva. Se prueba cada
-/// herramienta de `tools/list` (también las que se añadan) con argumentos
-/// plausibles sobre una instancia con cosas que tocar. Además,
-/// `install_content` (que con argumentos al azar casi siempre falla antes de
-/// escribir) se prueba con instalaciones que sí cambian el disco, y se exige
-/// que alguna lo cambie y alguna pise el `content.json`: si no, la propiedad
-/// no probaría nada para ella. `update_content` no puede cambiar nada aquí:
-/// buscar actualizaciones es un POST a Modrinth y sin red falla antes.
+/// What a tool says about itself has to be true: if it changes something on disk it is not
+/// read-only, and if it overwrites or deletes something of an instance that already existed
+/// it is marked as destructive. Each tool in `tools/list` is tried (also those added later)
+/// with plausible arguments on an instance with things to touch. In addition,
+/// `install_content` (which with random arguments almost always fails before writing) is
+/// tried with installs that do change the disk, and it is required that some of them change
+/// it and some overwrite `content.json`: otherwise the property would prove nothing for it.
+/// `update_content` cannot change anything here: checking for updates is a POST to Modrinth
+/// and without network it fails before.
 #[test]
 fn las_anotaciones_de_cada_herramienta_son_ciertas() {
     let previo = tempfile::tempdir().unwrap();
@@ -1558,7 +1555,7 @@ fn las_anotaciones_de_cada_herramienta_son_ciertas() {
 
         if nombre == "install_content" {
             let (mut cambia, mut pisa) = (false, false);
-            // Registra sodium (ya en disco), o hace el backup y falla (lithium, iris).
+            // Registers sodium (already on disk), or makes the backup and fails (lithium, iris).
             for proyectos in [vec!["sodium"], vec!["lithium"], vec!["sodium", "iris"]] {
                 let args = json!({"instance": "humo", "projects": proyectos, "dry_run": false, "confirm": true});
                 let (c, p) = comprobar_anotaciones(&nombre, solo_lectura, destructiva, &args)
@@ -1580,11 +1577,10 @@ fn las_anotaciones_de_cada_herramienta_son_ciertas() {
 proptest! {
     #![proptest_config(config(20))]
 
-    /// Con todo lo pedido ya en disco e idéntico, `install_content` no devuelve
-    /// el plan de prueba: con `dry_run` falso lo registra de verdad (sin backup,
-    /// y `dry_run` falso en el resultado) y con `dry_run` verdadero no escribe
-    /// nada; da igual el subconjunto, el orden, los repetidos o si se piden por
-    /// slug o por id.
+    /// With everything requested already on disk and identical, `install_content` does not
+    /// return the test plan: with `dry_run` false it really registers it (without a backup, and
+    /// `dry_run` false in the result) and with `dry_run` true it writes nothing; the subset, the
+    /// order, the repeated ones or whether they are requested by slug or by id do not matter.
     #[test]
     fn install_con_todo_en_disco_registra_solo_si_no_es_dry_run(
         pedidos in prop::collection::vec((0usize..3, any::<bool>()), 1..5),
@@ -1630,10 +1626,9 @@ proptest! {
 proptest! {
     #![proptest_config(Config { max_shrink_iters: 0, ..config(2) })]
 
-    /// Si el cliente cierra con herramientas en curso, el servidor las termina
-    /// antes de salir, cierre cuando cierre y sean cuantas sean. Cada llamada
-    /// respalda una instancia con un archivo de 60 MB (~9 s en debug, más que
-    /// los 5 s que rmcp espera a las llamadas en vuelo).
+    /// If the client closes with tools running, the server finishes them before exiting, no
+    /// matter when it closes or how many there are. Each call backs up an instance with a 60 MB
+    /// file (~9 s in debug, more than the 5 s that rmcp waits for in-flight calls).
     #[test]
     #[ignore = "lento (~30 s): cargo test -p lcore --test mcp -- --ignored"]
     fn cerrar_el_cliente_no_corta_ninguna_llamada_en_vuelo(
@@ -1656,7 +1651,7 @@ proptest! {
             }));
         }
         std::thread::sleep(std::time::Duration::from_millis(ms));
-        // Cierra stdin: sin cliente, pero con llamadas todavía trabajando.
+        // Closes stdin: no client, but with calls still working.
         drop(s.c.stdin.take());
         let estado = s.c.child.wait().unwrap();
         prop_assert!(estado.success(), "{}", estado);
@@ -1670,8 +1665,8 @@ proptest! {
     }
 }
 
-/// `instance.json` hecho a mano en `instances/<carpeta>`; `false` si la carpeta ya existe
-/// (en un disco que no distingue mayúsculas, otra variante del nombre).
+/// `instance.json` made by hand in `instances/<folder>`; `false` if the folder already
+/// exists (on a case-insensitive disk, another variant of the name).
 fn instancia_a_mano(data: &std::path::Path, carpeta: &str) -> bool {
     let dir = data.join("instances").join(carpeta);
     if dir.exists() {
@@ -1684,8 +1679,9 @@ fn instancia_a_mano(data: &std::path::Path, carpeta: &str) -> bool {
     true
 }
 
-/// Por MCP, crear con un id que solo cambia en mayúsculas de otro es el error propio, y
-/// `list_instances` con dos así en disco trae la lista entera y un bloque de avisos.
+/// Through the MCP, creating with an id that differs from another only in uppercase is its
+/// own error, and `list_instances` with two like that on disk returns the whole list and a
+/// block of warnings.
 #[test]
 fn ids_que_solo_cambian_en_mayusculas() {
     let dir = tempfile::tempdir().unwrap();
@@ -1718,7 +1714,7 @@ fn ids_que_solo_cambian_en_mayusculas() {
     );
     assert_eq!(r["content"].as_array().unwrap().len(), 1, "sin aviso: {r}");
     if !instancia_a_mano(dir.path(), "mundo") {
-        return; // Disco que no distingue mayúsculas: no caben las dos.
+        return; // Case-insensitive disk: the two do not fit.
     }
     let r = c.call(
         4,
@@ -1738,9 +1734,9 @@ fn ids_que_solo_cambian_en_mayusculas() {
     );
 }
 
-/// Contenido por MCP: el `content` de `instance_details` e `import_content` sirven en Java y
-/// en Bedrock, y `remove_content` hace copia antes en Java y no en Bedrock (que no tiene
-/// `game/`).
+/// Content through the MCP: the `content` of `instance_details` and `import_content` work on
+/// Java and on Bedrock, and `remove_content` makes a copy first on Java and not on Bedrock
+/// (which has no `game/`).
 #[test]
 fn contenido_por_mcp_en_java_y_en_bedrock() {
     let dir = tempfile::tempdir().unwrap();
@@ -1756,7 +1752,7 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
         ],
     );
 
-    // Java: una textura local, y quitarla hace un backup antes.
+    // Java: a local texture, and removing it makes a backup first.
     let (err, _) = s.herramienta("create_instance", json!({"name": "Java", "mc": "1.21.1"}));
     assert!(!err);
     let textura = dir.path().join("Textura.zip");
@@ -1796,8 +1792,8 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
             .exists()
     );
 
-    // Bedrock en CurseForge: sin clave (o sin red) falla antes de la red con el cuerpo de
-    // error de siempre; `mc` no vale en Bedrock ni `world` en Java.
+    // Bedrock on CurseForge: with no key (or no network) it fails before the network with the
+    // usual error body; `mc` is not valid on Bedrock nor `world` on Java.
     let sin_red = ["curseforge_key_missing", "secrets", "offline"];
     let (err, b) = s.herramienta(
         "search_content",
@@ -1821,7 +1817,7 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
     assert!(err, "{b}");
     assert_eq!(b["error"], "invalid_input");
 
-    // Bedrock sobre BedrockOnLinux con un prefijo falso (solo en Linux).
+    // Bedrock on BedrockOnLinux with a fake prefix (Linux only).
     if !cfg!(target_os = "linux") {
         return;
     }
@@ -1875,7 +1871,7 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
         .unwrap()
         .clone();
     assert_eq!(pack_item["worlds"], json!(["minecraftWorlds/Mundo0000001"]));
-    // `install_content` con una instancia Bedrock va a CurseForge.
+    // `install_content` with a Bedrock instance goes to CurseForge.
     let (err, b) = s.herramienta(
         "install_content",
         json!({"instance": "bedrock", "projects": ["123456"], "dry_run": true}),
@@ -1885,7 +1881,7 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
         sin_red.contains(&b["error"].as_str().unwrap_or_default()),
         "{b}"
     );
-    // En Bedrock `world` es obligatorio y no hay backup.
+    // On Bedrock `world` is required and there is no backup.
     let (err, b) = s.herramienta(
         "set_content_enabled",
         json!({"instance": "bedrock", "file": "resource_packs/Texturas_55555555", "enabled": false}),
@@ -1909,14 +1905,15 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
     assert!(s.c_backups("bedrock").is_empty());
 }
 
-/// `find_command` y `run_command`: el resto de la CLI por MCP, con el mismo JSON que
-/// `--json`, sin correr nada fuera del catálogo y pidiendo `confirm` en lo destructivo.
+/// `find_command` and `run_command`: the rest of the CLI through the MCP, with the same JSON
+/// as `--json`, running nothing outside the catalog and asking for `confirm` on destructive
+/// ones.
 #[test]
 fn find_command_y_run_command() {
     let dir = tempfile::tempdir().unwrap();
     let (mut s, _) = Servidor::con_humo(dir.path());
 
-    // Sin nada, los grupos; los de cuentas no salen.
+    // With nothing, the groups; the account ones do not appear.
     let (err, g) = s.herramienta("find_command", json!({}));
     assert!(!err, "{g}");
     let grupos: Vec<&str> = g["groups"]
@@ -1928,7 +1925,8 @@ fn find_command_y_run_command() {
     assert!(grupos.contains(&"world"), "{g}");
     assert!(!grupos.contains(&"account"), "{g}");
 
-    // Por texto: cada orden con su esquema, si escribe y si pide confirmación.
+    // By text: each command with its schema, whether it writes and whether it asks for
+    // confirmation.
     let buscar = |s: &mut Servidor, q: &str, ruta: &str| {
         let (err, f) = s.herramienta("find_command", json!({"query": q}));
         assert!(!err, "{f}");
@@ -1947,7 +1945,7 @@ fn find_command_y_run_command() {
     assert_eq!(set["args"]["required"], json!(["instance", "key", "value"]));
     let claves = set["args"]["properties"]["key"]["enum"].as_array().unwrap();
     assert!(claves.contains(&json!("memory-mb")), "{set}");
-    // Ni rutas de programas ni, sin confirmar, argumentos de la JVM.
+    // Neither program paths nor, without confirming, JVM arguments.
     assert!(!claves.contains(&json!("java-path")), "{set}");
     assert_eq!(set["excluded_values"][0]["value"], "java-path", "{set}");
     assert_eq!(set["confirm_when"][0]["value"], "jvm-args", "{set}");
@@ -1978,7 +1976,7 @@ fn find_command_y_run_command() {
     assert!(err);
     assert_eq!(b["error"], "invalid_input");
 
-    // Lectura: lo mismo que `shard --json instance list`.
+    // Read: the same as `shard --json instance list`.
     let (err, l) = s.herramienta("run_command", json!({"command": "instance list"}));
     assert!(!err, "{l}");
     assert_eq!(l[0]["id"], "humo");
@@ -1996,7 +1994,7 @@ fn find_command_y_run_command() {
     .unwrap();
     assert_eq!(guardada["java"]["memory_mb"], 4096);
 
-    // Destructiva sin `confirm`: invalid_input y nada cambia.
+    // Destructive without `confirm`: invalid_input and nothing changes.
     let antes = arbol(dir.path());
     let (err, b) = s.herramienta(
         "run_command",
@@ -2013,8 +2011,8 @@ fn find_command_y_run_command() {
     assert!(b["message"].as_str().unwrap().contains("confirm"), "{b}");
     assert_eq!(arbol(dir.path()), antes);
 
-    // Lo que no está en el catálogo, una orden inventada o argumentos que no son del
-    // esquema: invalid_input, sin correr nada.
+    // What is not in the catalog, an invented command or arguments that are not in the schema:
+    // invalid_input, running nothing.
     for (orden, args) in [
         ("account list", json!({})),
         ("settings set-curseforge-key", json!({})),
@@ -2042,7 +2040,7 @@ fn find_command_y_run_command() {
     }
     assert_eq!(arbol(dir.path()), antes);
 
-    // Un error del núcleo llega con el JSON de la CLI.
+    // A core error arrives with the CLI's JSON.
     let (err, b) = s.herramienta(
         "run_command",
         json!({"command": "instance show", "args": {"instance": "nada"}}),
@@ -2050,7 +2048,7 @@ fn find_command_y_run_command() {
     assert!(err);
     assert_eq!(b["error"], "instance_not_found");
 
-    // Con `confirm`, a la papelera; y de vuelta.
+    // With `confirm`, to the trash; and back.
     let (err, t) = s.herramienta(
         "run_command",
         json!({"command": "instance delete", "args": {"instance": "humo"}, "confirm": true}),
@@ -2065,8 +2063,8 @@ fn find_command_y_run_command() {
     assert_eq!(r["id"], "humo");
 }
 
-/// Un proceso que hace de juego de `humo`: en su propio grupo, con la carpeta del
-/// juego en sus argumentos. Se cierra al soltarlo, aunque falle una aserción.
+/// A process that plays the role of the game for `humo`: in its own group, with the game
+/// folder in its arguments. It is closed when dropped, even if an assertion fails.
 #[cfg(unix)]
 struct JuegoFalso(std::process::Child);
 
@@ -2078,8 +2076,8 @@ impl Drop for JuegoFalso {
     }
 }
 
-/// `read_logs` lee el final del log, y `stop_instance` cierra una partida abierta por
-/// otro proceso (pide `confirm`) y la deja marcada como cerrada por Shard.
+/// `read_logs` reads the end of the log, and `stop_instance` closes a game opened by another
+/// process (it asks for `confirm`) and leaves it marked as closed by Shard.
 #[cfg(unix)]
 #[test]
 fn read_logs_y_stop_instance() {
@@ -2093,7 +2091,7 @@ fn read_logs_y_stop_instance() {
     assert!(!err, "{log}");
     assert_eq!(log["lines"], json!(["dos", "tres"]));
 
-    // `spawn` vuelve tras el exec: su línea de comandos ya es la del «juego».
+    // `spawn` returns after the exec: its command line is already that of the "game".
     let mut juego = JuegoFalso(
         Command::new("sh")
             .args(["-c", "read _"])

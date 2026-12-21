@@ -4,8 +4,9 @@
 //! `server.jar` comes from Mojang's version JSON (`downloads.server`, checked with its
 //! sha1 and size). Fabric's server profile (`meta.fabricmc.net`, `/server/json`) lists
 //! the loader's libraries, most with their sha1 and the rest with a `.sha1` on the
-//! Maven; they go to the shared `libraries/` folder, like the client's. Fabric starts with `KnotServer` and `fabric.gameJarPath` pointing
-//! at `server.jar`, which is what the installer's `fabric-server-launch.jar` does.
+//! Maven; they go to the shared `libraries/` folder, like the client's. Fabric starts with
+//! `KnotServer` and `fabric.gameJarPath` pointing at `server.jar`, which is what the
+//! installer's `fabric-server-launch.jar` does.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

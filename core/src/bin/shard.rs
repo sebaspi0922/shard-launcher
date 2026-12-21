@@ -1,4 +1,4 @@
-//! CLI del núcleo (docs/arquitectura.md §3.7).
+//! Core CLI (docs/arquitectura.md §3.7).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -374,7 +374,7 @@ impl TypeArg {
             .unwrap_or_default()
     }
 
-    /// El tipo de Java; mod si no se dio.
+    /// The Java type; mod if not given.
     fn java(t: Option<Self>) -> Result<ContentKind> {
         Ok(match t.unwrap_or(TypeArg::Mod) {
             TypeArg::Mod => ContentKind::Mod,
@@ -392,7 +392,7 @@ impl TypeArg {
         })
     }
 
-    /// La clase de Bedrock; addon si no se dio.
+    /// The Bedrock class; addon if not given.
     fn bedrock(t: Option<Self>) -> Result<BedrockClass> {
         Ok(match t.unwrap_or(TypeArg::Addon) {
             TypeArg::Addon => BedrockClass::Addon,
@@ -1119,14 +1119,14 @@ enum CapeCmd {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    // Que `shard … | head` termine en silencio en vez de abortar.
+    // Make `shard … | head` end silently instead of aborting.
     #[cfg(unix)]
-    // SAFETY: se restaura la acción por defecto de SIGPIPE antes de crear hilos de E/S.
+    // SAFETY: the default action for SIGPIPE is restored before any I/O threads are created.
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
-    // Modos ocultos que arranca el propio núcleo: el relé del log de `launch --detach`
-    // y el supervisor de un servidor propio.
+    // Hidden modes that the core itself starts: the log relay of `launch --detach`
+    // and the supervisor of an own server.
     let mut argv = std::env::args_os().skip(1);
     match argv.next() {
         Some(a) if a == lcore::launch::LOG_RELAY_ARG => {
@@ -1148,7 +1148,7 @@ async fn main() -> ExitCode {
     init_tracing(cli.verbose);
     let verbose = cli.verbose > 0;
     let out = Out::new(cli.json);
-    // Una salida que no se pudo serializar también es un fallo de la orden.
+    // An output that could not be serialized is also a failure of the command.
     let result = run(cli, &out)
         .await
         .and_then(|()| out.take_failure().map_or(Ok(()), Err));
@@ -1170,7 +1170,7 @@ async fn main() -> ExitCode {
     }
 }
 
-/// Lo común al error de la CLI y al de MCP (docs/cli-json.md).
+/// What the CLI error and the MCP error have in common (docs/cli-json.md).
 fn error_body(e: &Error) -> serde_json::Value {
     let mut body = serde_json::json!({
         "error": e.kind(),
@@ -1189,7 +1189,7 @@ fn error_body(e: &Error) -> serde_json::Value {
     body
 }
 
-/// El error de una orden con `--json` (docs/cli-json.md).
+/// The error of a command run with `--json` (docs/cli-json.md).
 fn error_json(e: &Error, out: &Out) -> serde_json::Value {
     let mut body = error_body(e);
     body["exit_code"] = serde_json::json!(exit_code(e));
@@ -1203,8 +1203,8 @@ fn error_json(e: &Error, out: &Out) -> serde_json::Value {
     body
 }
 
-/// Código de salida por clase de error (docs/cli-json.md). El `match` es
-/// exhaustivo a propósito: un error nuevo obliga a elegir su clase.
+/// Exit code by error class (docs/cli-json.md). The `match` is exhaustive on purpose:
+/// a new error forces you to choose its class.
 fn exit_code(e: &Error) -> u8 {
     match e {
         Error::Io { .. } | Error::Json { .. } | Error::UpdateRejected(_) => 1,
@@ -1249,7 +1249,7 @@ fn init_tracing(verbose: u8) {
 }
 
 async fn run(cli: Cli, out: &Out) -> Result<()> {
-    // No necesita el directorio de datos.
+    // It does not need the data directory.
     if let Command::Skill(cmd) = &cli.command {
         return skill(out, cmd);
     }
@@ -1259,7 +1259,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
         ..Options::default()
     })
     .await?;
-    // El MCP lleva stdout y no tiene dónde pintar avisos de tarea.
+    // The MCP uses stdout and has nowhere to print task warnings.
     if let Command::Mcp = cli.command {
         return mcp::serve(core).await;
     }
@@ -1267,8 +1267,8 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
     execute(&core, out, cli.command).await
 }
 
-/// Corre una orden con el núcleo ya abierto. La CLI la llama desde `run` y el MCP desde
-/// `run_command` (con `Out::capturing`), así las dos hacen exactamente lo mismo.
+/// Runs a command with the core already open. The CLI calls it from `run` and the MCP from
+/// `run_command` (with `Out::capturing`), so both do exactly the same thing.
 async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
     match command {
         Command::Paths => {
@@ -1293,7 +1293,7 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
             out.value(&s, || println!("Saved."));
         }
         Command::Settings(SettingsCmd::SetCurseforgeKey) => {
-            // La clave solo se lee de stdin: nunca de argv ni se muestra.
+            // The key is read only from stdin: never from argv, and it is never shown.
             let mut key = String::new();
             std::io::stdin()
                 .read_line(&mut key)
@@ -1618,7 +1618,7 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
     Ok(())
 }
 
-/// `--mc` / `--loader` explícitos mandan sobre los de la instancia.
+/// An explicit `--mc` / `--loader` takes priority over those of the instance.
 async fn mc_and_loader(
     core: &Core,
     instance: Option<&str>,
@@ -1695,7 +1695,7 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                 limit,
                 sort: sort.into(),
             };
-            // El registro de Horizon filtra por la build de la instancia.
+            // The Horizon registry filters by the instance's build.
             let page = if source == Source::Horizon {
                 core.content()
                     .search_horizon(&query, instance.as_deref())
@@ -1730,7 +1730,7 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                 } else {
                     let (mc, loader) =
                         mc_and_loader(core, instance.as_deref(), mc, loader.as_deref()).await?;
-                    // El loader solo filtra mods y modpacks.
+                    // The loader only filters mods and modpacks.
                     let loader = match loader {
                         Some(l) => {
                             let p = core.content().project(source, &project).await?;
@@ -1941,8 +1941,8 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
     Ok(())
 }
 
-/// Edición de `content search|versions`: `--edition`, o la de `--instance`; Java si no hay
-/// ninguna. Si las dos no coinciden en ser o no Bedrock, `invalid_input`.
+/// Edition of `content search|versions`: `--edition`, or that of `--instance`; Java if there
+/// is none. If the two disagree on whether it is Bedrock, `invalid_input`.
 async fn content_edition(
     core: &Core,
     edition: Option<&str>,
@@ -1966,7 +1966,7 @@ async fn content_edition(
     }
 }
 
-/// El contenido de Bedrock viene solo de CurseForge, sin versión de Minecraft ni loader.
+/// Bedrock content comes only from CurseForge, with no Minecraft version or loader.
 fn bedrock_only_curseforge(mc_or_loader: bool, source: Option<SourceArg>) -> Result<()> {
     if mc_or_loader {
         return Err(Error::InvalidInput(
@@ -2020,13 +2020,13 @@ fn print_bedrock_install(r: &BedrockInstall) {
     }
 }
 
-/// La instancia, si es de Bedrock: su contenido va por otro camino que el de Java.
+/// The instance, if it is a Bedrock one: its content goes by a different path than Java's.
 async fn bedrock_instance(core: &Core, query: &str) -> Result<Option<Instance>> {
     let inst = core.find_instance(query).await?;
     Ok((inst.game.loader == LoaderKind::Bedrock).then_some(inst))
 }
 
-/// `content enable|disable` de una instancia de Bedrock (`None` si no lo es).
+/// `content enable|disable` of a Bedrock instance (`None` if it is not one).
 async fn bedrock_set_enabled(
     core: &Core,
     instance: &str,
@@ -2242,7 +2242,7 @@ async fn version(core: &Core, out: &Out, cmd: VersionCmd) -> Result<()> {
     Ok(())
 }
 
-/// La edición de `--edition`; `invalid_input` si no es una de las tres.
+/// The edition from `--edition`; `invalid_input` if it is not one of the three.
 fn parse_edition(s: &str) -> Result<Edition> {
     Edition::parse(s).ok_or_else(|| {
         Error::InvalidInput(format!(
@@ -2251,7 +2251,6 @@ fn parse_edition(s: &str) -> Result<Edition> {
     })
 }
 
-/// La instancia como la imprimen la CLI y el MCP: su JSON más la edición, que se deriva del
 /// A value as JSON, to add fields to it before printing.
 fn to_json(value: impl Serialize, context: &str) -> Result<serde_json::Value> {
     serde_json::to_value(value).map_err(|e| Error::Json {
@@ -2260,7 +2259,8 @@ fn to_json(value: impl Serialize, context: &str) -> Result<serde_json::Value> {
     })
 }
 
-/// loader y no se guarda en `instance.json`.
+/// The instance as the CLI and the MCP print it: its JSON plus the edition, which is derived
+/// from the loader and is not stored in `instance.json`.
 fn instance_json(i: &Instance) -> Result<serde_json::Value> {
     let mut v = serde_json::to_value(i).map_err(|e| Error::Json {
         context: "instance".into(),
@@ -2274,7 +2274,7 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
     match cmd {
         InstanceCmd::List { edition } => {
             let edition = edition.as_deref().map(parse_edition).transpose()?;
-            // Suma el tiempo de partidas que terminaron con el launcher cerrado.
+            // Adds up the play time of sessions that ended while the launcher was closed.
             if let Err(e) = core.reconcile_sessions().await {
                 out.warn(format!("could not check the running games: {e}"));
             }
@@ -2323,7 +2323,7 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             let edition = match (explicit, &bedrock) {
                 (None, Some(_)) => Edition::Bedrock,
                 (Some(e), _) => e,
-                // Sin `--edition`, `--loader horizon|bedrock` sigue como siempre (camino de Java).
+                // Without `--edition`, `--loader horizon|bedrock` works as always (the Java path).
                 (None, None) => Edition::Java,
             };
             if bedrock.is_some() && edition != Edition::Bedrock {
@@ -3143,7 +3143,7 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
             i
         }
         (None, Some(e)) => core.latest_instance_of(e).await?,
-        // clap exige una de las dos.
+        // clap requires one of the two.
         (None, None) => return Err(Error::InvalidInput("the instance is missing".into())),
     };
     let opts = LaunchOptions {
@@ -3208,11 +3208,11 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
                     return Ok(());
                 }
                 Ok(_) => {}
-                // Incluye el progreso de la instalación acumulado antes del arranque.
+                // It includes the install progress accumulated before the launch.
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
                     tracing::debug!(n, "events skipped");
                 }
-                // Inalcanzable: el Core guarda el emisor mientras dura la orden.
+                // Unreachable: the Core keeps the emitter for as long as the command runs.
                 Err(_) => return Ok(()),
             },
             _ = tokio::signal::ctrl_c() => {
@@ -3224,8 +3224,8 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
     }
 }
 
-/// La línea de stderr de un `Event::Notice` (lo demás no la tiene): con
-/// `--json` el evento tal cual, en una línea; si no, `warning: …`.
+/// The stderr line of an `Event::Notice` (other events have none): with `--json`, the event
+/// as is, on one line; otherwise `warning: …`.
 fn linea_aviso(json: bool, event: &Event) -> Option<String> {
     let Event::Notice { kind, target, .. } = event else {
         return None;
@@ -3236,7 +3236,7 @@ fn linea_aviso(json: bool, event: &Event) -> Option<String> {
     Some(format!("warning: {}", texto_seguro(&kind.message(target))))
 }
 
-/// Imprime el progreso de descargas en stderr.
+/// Prints download progress on stderr.
 fn spawn_progress(core: &Core, quiet: bool) -> tokio::task::JoinHandle<()> {
     let mut rx = core.subscribe();
     tokio::spawn(async move {
@@ -3271,8 +3271,8 @@ fn skill(out: &Out, cmd: &SkillCmd) -> Result<()> {
             if changed {
                 let parent = file.parent().expect("has a folder");
                 std::fs::create_dir_all(parent).map_err(io(parent))?;
-                // La que había (editada a mano o un enlace) se aparta entera: el
-                // rename mueve el enlace, no escribe a través de él.
+                // The one that was there (hand-edited or a link) is moved aside whole: the rename
+                // moves the link, it does not write through it.
                 if std::fs::symlink_metadata(&file).is_ok() {
                     let bak = file.with_extension("md.bak");
                     let _ = std::fs::remove_file(&bak);
@@ -3303,8 +3303,8 @@ fn home_dir() -> Option<PathBuf> {
     directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf())
 }
 
-/// Carpeta de skills del destino: `claude` respeta `CLAUDE_CONFIG_DIR` y
-/// `codex` respeta `CODEX_HOME`; cualquier otra cosa es una ruta.
+/// Skills folder of the target: `claude` respects `CLAUDE_CONFIG_DIR` and `codex` respects
+/// `CODEX_HOME`; anything else is a path.
 fn skill_dir(
     dest: &str,
     env: impl Fn(&str) -> Option<std::ffi::OsString>,
@@ -3324,8 +3324,8 @@ fn skill_dir(
     Ok(base.join("skills"))
 }
 
-/// Rechaza versiones de Minecraft que no están en el manifiesto de Mojang. Si
-/// el manifiesto no se puede leer (sin red ni caché), sigue con un aviso.
+/// Rejects Minecraft versions that are not in Mojang's manifest. If the manifest cannot be
+/// read (no network and no cache), it goes on with a warning.
 async fn check_mc_version(core: &Core, out: &Out, mc: &str) -> Result<()> {
     if let Some(w) = mc_version_unchecked(core, mc).await? {
         out.warn(w.en(mc));
@@ -3333,12 +3333,12 @@ async fn check_mc_version(core: &Core, out: &Out, mc: &str) -> Result<()> {
     Ok(())
 }
 
-/// Por qué no se pudo comprobar que exista una versión de Minecraft. La CLI y el MCP
-/// lo avisan en inglés (`en`).
+/// Why it could not be checked that a Minecraft version exists. The CLI and the MCP report
+/// it in English (`en`).
 enum McUnchecked {
-    /// Sin red, y la versión es posterior a la última del manifiesto guardado.
+    /// No network, and the version is later than the latest one in the saved manifest.
     NewerThanCache { latest: String },
-    /// No se pudo leer el manifiesto.
+    /// The manifest could not be read.
     NoManifest(Error),
 }
 
@@ -3356,12 +3356,12 @@ impl McUnchecked {
     }
 }
 
-/// `Err` si la versión no existe; `Ok(Some(motivo))` si no se pudo comprobar.
+/// `Err` if the version does not exist; `Ok(Some(reason))` if it could not be checked.
 async fn mc_version_unchecked(core: &Core, mc: &str) -> Result<Option<McUnchecked>> {
     match core.version_manifest().await {
         Ok(m) if m.find(mc).is_some() => Ok(None),
-        // Sin red el manifiesto es el de la caché, quizá viejo: una versión
-        // posterior a la última que conoce puede haber salido después.
+        // Without network the manifest is the cached one, maybe old: a version later than the last
+        // one it knows may have been released afterwards.
         Ok(m) if core.http().is_offline() && newer_than(mc, &m.latest.release) => {
             Ok(Some(McUnchecked::NewerThanCache {
                 latest: m.latest.release.clone(),
@@ -3372,8 +3372,8 @@ async fn mc_version_unchecked(core: &Core, mc: &str) -> Result<Option<McUnchecke
     }
 }
 
-/// `true` si `mc` es una versión posterior a `latest` (las que no son números,
-/// como los snapshots `24w10a`, no cuentan).
+/// `true` if `mc` is a version later than `latest` (non-numeric ones, like the
+/// snapshots `24w10a`, do not count).
 fn newer_than(mc: &str, latest: &str) -> bool {
     use lcore::doctor::version::Version;
     Version::parse(mc)
@@ -3434,8 +3434,9 @@ fn parse_instance_setting(key: InstanceKey, value: &str) -> Result<InstanceApply
             if default {
                 return Err(bad("mc"));
             }
-            // Las versiones de Forge y NeoForge son de una versión de Minecraft: al cambiarla
-            // se suelta (al lanzar se usa la más reciente) salvo que se fije con `loader-version`.
+            // Forge and NeoForge versions belong to one Minecraft version: when it changes, they
+            // are dropped (at launch the most recent one is used) unless fixed with
+            // `loader-version`.
             Box::new(move |i| {
                 if i.game.mc != v
                     && matches!(i.game.loader, LoaderKind::Forge | LoaderKind::NeoForge)
@@ -3628,7 +3629,7 @@ async fn doctor_bisect(core: &Core, out: &Out, query: &str, timeout: u64) -> Res
     let report = tokio::select! {
         r = core.bisect_mods(&instance.id, std::time::Duration::from_secs(timeout)) => r?,
         _ = tokio::signal::ctrl_c() => {
-            // Sin esto quedaban la mitad de los mods desactivados y el juego abierto.
+            // Without this, half of the mods stayed disabled and the game stayed open.
             core.abort_bisect(&instance.id).await?;
             return Err(Error::InvalidInput(
                 "bisection cancelled; mods and settings restored".into(),
@@ -3747,9 +3748,8 @@ fn print_report(name: &str, id: &str, report: &lcore::doctor::DoctorReport) {
     }
 }
 
-/// Dice dónde introducir el código del inicio de sesión. Con `--json` va a
-/// stderr como una línea JSON (como los avisos de las listas): stdout se
-/// queda con un único documento, la cuenta o el error.
+/// Says where to enter the sign-in code. With `--json` it goes to stderr as a JSON line (like
+/// the list warnings): stdout keeps a single document, the account or the error.
 fn announce_device_code(
     out: &Out,
     verification_uri: &str,
@@ -3940,9 +3940,9 @@ async fn servers(core: &Core, out: &Out, cmd: ServersCmd, offline: bool) -> Resu
     Ok(())
 }
 
-/// Id exacto, prefijo único de id o nombre único (sin distinguir mayúsculas).
+/// Exact id, unique id prefix or unique name (case-insensitive).
 fn find_server<'a>(list: &'a [Server], query: &str) -> Result<&'a Server> {
-    // Con una consulta vacía todo id es «prefijo»: el único servidor saldría solo.
+    // With an empty query every id is a "prefix": the only server would be picked by itself.
     if query.trim().is_empty() {
         return Err(Error::InvalidInput(format!(
             "server {query} does not exist"
@@ -4141,8 +4141,8 @@ fn print_import(report: &ImportReport, dry_run: bool) {
     }
 }
 
-/// `content updates --apply` falló: si ya había backup, lo deja en `out` (aviso
-/// con la orden para volver atrás, y `backup` en el JSON de error).
+/// `content updates --apply` failed: if there was already a backup, it leaves it in `out`
+/// (a warning with the command to go back, and `backup` in the error JSON).
 fn anotar_actualizacion_a_medias(out: &Out, instance: &str, backup: Option<BackupEntry>) {
     if let Some(b) = backup {
         out.warn(format!(
@@ -4154,19 +4154,19 @@ fn anotar_actualizacion_a_medias(out: &Out, instance: &str, backup: Option<Backu
     }
 }
 
-/// Salida de la CLI. Con `--json`, los avisos de la orden viajan dentro del
-/// objeto resultado (`warnings`); ver docs/cli-json.md.
+/// CLI output. With `--json`, the command's warnings travel inside the result object
+/// (`warnings`); see docs/cli-json.md.
 struct Out {
     json: bool,
     warnings: std::sync::Mutex<Vec<String>>,
-    /// Backup hecho antes de una orden que falló a medias: va en el JSON de error.
+    /// Backup made before a command that failed halfway: it goes in the error JSON.
     backup: std::sync::Mutex<Option<BackupEntry>>,
-    /// Resultado que no se pudo serializar: `main` lo convierte en el error JSON.
+    /// A result that could not be serialized: `main` turns it into the JSON error.
     failure: std::sync::Mutex<Option<Error>>,
-    /// Imprime los `Event::Notice` de la orden en stderr, con o sin `--json`.
+    /// Prints the command's `Event::Notice` events on stderr, with or without `--json`.
     avisos: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
-    /// `Some`: el documento JSON se guarda aquí en vez de ir a stdout (el MCP, cuyo
-    /// stdout es el transporte).
+    /// `Some`: the JSON document is stored here instead of going to stdout (the MCP, whose
+    /// stdout is the transport).
     captured: Option<std::sync::Mutex<Option<String>>>,
 }
 
@@ -4182,8 +4182,8 @@ impl Out {
         }
     }
 
-    /// Salida `--json` que no se imprime: `take_captured` da el documento y
-    /// `take_warnings` los avisos que no cupieron en él (los de una lista).
+    /// `--json` output that is not printed: `take_captured` gives the document and
+    /// `take_warnings` the warnings that did not fit in it (those of a list).
     fn capturing() -> Self {
         Self {
             captured: Some(std::sync::Mutex::new(None)),
@@ -4197,8 +4197,8 @@ impl Out {
             .and_then(|c| c.lock().unwrap_or_else(|e| e.into_inner()).take())
     }
 
-    /// Imprime en stderr los avisos de las tareas de la orden (`Event::Notice`)
-    /// según llegan, también con `--json` (ahí como evento, una línea por aviso).
+    /// Prints on stderr the warnings of the command's tasks (`Event::Notice`) as they arrive,
+    /// also with `--json` (there as an event, one line per warning).
     fn vigilar_avisos(&self, core: &Core) {
         let mut rx = core.subscribe();
         let json = self.json;
@@ -4208,7 +4208,7 @@ impl Out {
                 match rx.recv().await {
                     Ok(e) => {
                         if let Some(linea) = linea_aviso(json, &e) {
-                            // `\r`: tapa el progreso a medias de la línea en curso.
+                            // `\r`: covers the half-written progress on the current line.
                             eprintln!("{}{linea}", if json { "" } else { "\r" });
                         }
                     }
@@ -4220,8 +4220,8 @@ impl Out {
         *self.avisos.lock().unwrap_or_else(|e| e.into_inner()) = Some(tarea);
     }
 
-    /// Antes de salir: da un momento a que se impriman los avisos que quedaron
-    /// en el canal (al soltarse el núcleo, el canal se cierra tras vaciarse).
+    /// Before exiting: gives a moment for the warnings left in the channel to be printed
+    /// (when the core is dropped, the channel closes after it drains).
     async fn esperar_avisos(&self) {
         let tarea = self.avisos.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(mut tarea) = tarea
@@ -4248,7 +4248,7 @@ impl Out {
         self.backup.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
-    /// Un aviso: a stderr en modo texto, al JSON con `--json`.
+    /// A warning: to stderr in text mode, into the JSON with `--json`.
     fn warn(&self, msg: String) {
         if self.json {
             self.warnings
@@ -4271,7 +4271,7 @@ impl Out {
         }
         let warnings = self.take_warnings();
         let text = if warnings.is_empty() {
-            // Sin pasar por `Value`, que ordenaría las claves.
+            // Without going through `Value`, which would sort the keys.
             serde_json::to_string_pretty(value)
         } else {
             serde_json::to_value(value).and_then(|v| {
@@ -4302,8 +4302,8 @@ impl Out {
     }
 }
 
-/// Mete los avisos en `warnings` si el resultado es un objeto (junto a los
-/// que ya traiga). Devuelve los que no caben: los de resultados que son listas.
+/// Puts the warnings in `warnings` if the result is an object (next to any it already
+/// has). Returns those that do not fit: those of results that are lists.
 fn with_warnings(
     mut value: serde_json::Value,
     warnings: Vec<String>,
@@ -4821,7 +4821,7 @@ fn fmt_bytes(n: u64) -> String {
 fn fmt_utc(secs: i64) -> String {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
-    // Días desde 1970-01-01 → fecha civil (algoritmo de Howard Hinnant).
+    // Days since 1970-01-01 → civil date (Howard Hinnant's algorithm).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -4864,7 +4864,7 @@ mod tests {
             serde_json::json!({"type": "notice", "task_id": 4, "stage": "libraries",
                 "kind": "unverified_download", "target": "https://maven.ejemplo/a/b.jar"})
         );
-        // Un destino con secuencias de control no llega crudo a la terminal.
+        // A target with control sequences does not reach the terminal raw.
         let sucio = Event::Notice {
             task_id: 4,
             stage: "libraries".into(),
@@ -4872,7 +4872,7 @@ mod tests {
             target: "https://m/\u{1b}[31mx.jar".into(),
         };
         assert!(!linea_aviso(false, &sucio).unwrap().contains('\u{1b}'));
-        // Lo que no es un aviso no tiene línea.
+        // What is not a warning has no line.
         assert_eq!(linea_aviso(true, &Event::AccountsChanged), None);
     }
 
@@ -4882,20 +4882,20 @@ mod tests {
         let (v, rest) = with_warnings(serde_json::json!({"a": 1}), w());
         assert_eq!(v, serde_json::json!({"a": 1, "warnings": ["uno"]}));
         assert!(rest.is_empty());
-        // Se suman a los que ya traiga el resultado.
+        // They are added to those the result already has.
         let (v, _) = with_warnings(serde_json::json!({"warnings": ["cero"]}), w());
         assert_eq!(v["warnings"], serde_json::json!(["cero", "uno"]));
-        // Una lista no cambia de forma: los avisos quedan aparte.
+        // A list does not change shape: the warnings are kept apart.
         let (v, rest) = with_warnings(serde_json::json!([1, 2]), w());
         assert_eq!(v, serde_json::json!([1, 2]));
         assert_eq!(rest, w());
-        // Sin avisos no se añade la clave.
+        // With no warnings the key is not added.
         let (v, _) = with_warnings(serde_json::json!({"a": 1}), Vec::new());
         assert!(v.get("warnings").is_none());
     }
 
-    /// Las filas de la tabla «Códigos de salida» de docs/cli-json.md: el
-    /// documento hace de especificación.
+    /// The rows of the «Códigos de salida» table in docs/cli-json.md: the document acts as the
+    /// specification.
     fn codigos_documentados() -> Vec<(u8, Vec<String>)> {
         let doc = include_str!("../../../docs/cli-json.md");
         let tabla = doc.split("## Códigos de salida").nth(1).expect("tabla");
@@ -4917,8 +4917,8 @@ mod tests {
             .build()
             .unwrap_err();
         let io = || std::io::Error::other("x");
-        // Al añadir una variante de `Error`, añádela aquí: `exit_code` te
-        // obliga a clasificarla, pero nada obliga a probarla en esta lista.
+        // When you add an `Error` variant, add it here: `exit_code` forces you to classify it,
+        // but nothing forces you to test it in this list.
         let errores = vec![
             Error::Io {
                 path: "p".into(),
@@ -4978,7 +4978,7 @@ mod tests {
                 .find(|(c, _)| *c == code)
                 .unwrap_or_else(|| panic!("el código {code} de {e} no está en cli-json.md"));
             let kind = e.kind();
-            // La tabla dice «errores de `auth`» para todos los `auth_*`.
+            // The table says «errores de `auth`» for all the `auth_*` ones.
             let documentado = kinds.iter().any(|k| k == kind)
                 || (kind.starts_with("auth_") && kinds.iter().any(|k| k == "auth"));
             assert!(
@@ -5007,7 +5007,7 @@ mod tests {
         assert_eq!(linea["user_code"], "AB-CD");
         assert_eq!(linea["verification_uri"], "https://ms/link");
 
-        // En texto sí se lee en stdout.
+        // In text mode it is read on stdout.
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
         announce_device_code(
             &Out::new(false),
@@ -5023,14 +5023,14 @@ mod tests {
 
     #[test]
     fn un_resultado_que_no_se_serializa_es_un_error_y_no_un_exito_vacio() {
-        // Un mapa con claves que no son texto no tiene forma JSON.
+        // A map with keys that are not text has no JSON form.
         let malo: std::collections::BTreeMap<(u8, u8), u8> = [((1, 2), 3)].into();
         let out = Out::new(true);
         out.value(&malo, || {});
         let e = out.take_failure().expect("fallo registrado");
         assert_eq!(exit_code(&e), 1);
         assert_eq!(error_json(&e, &out)["error"], "json");
-        // Uno bueno no deja fallo.
+        // A good one leaves no failure.
         out.value(&serde_json::json!({"a": 1}), || {});
         assert!(out.take_failure().is_none());
     }
@@ -5066,7 +5066,7 @@ mod tests {
         assert_eq!(body["cause"], "server_error");
         assert_eq!(body["message"], e.to_string());
         assert_eq!(body["detail"], "HTTP 503 at https://api.modrinth.com/v2/x");
-        // Sin causa conocida no hay campo `cause`, pero sí detalle.
+        // With no known cause there is no `cause` field, but there is detail.
         let body = error_json(&Error::Offline { url: "x".into() }, &out);
         assert!(body.get("cause").is_none(), "{body}");
         assert_eq!(body["detail"], body["message"]);
@@ -5094,7 +5094,7 @@ mod tests {
             PathBuf::from("/tmp/x")
         );
         assert!(skill_dir("claude", none, None).is_err());
-        // La skill incluida tiene el formato de Agent Skills.
+        // The bundled skill has the Agent Skills format.
         assert!(SKILL_MD.starts_with("---\nname: shard\ndescription: "));
     }
 
@@ -5108,8 +5108,8 @@ mod tests {
         assert_eq!(fmt_bytes(5 * 1024 * 1024 * 1024), "5.0 GB");
     }
 
-    /// Si `content updates --apply` falla tras el backup previo, el JSON de error
-    /// lo trae (`backup.id`) y avisa de cómo volver atrás.
+    /// If `content updates --apply` fails after the previous backup, the error JSON carries it
+    /// (`backup.id`) and warns how to go back.
     mod actualizacion_a_medias_propiedades {
         use super::*;
         use proptest::prelude::*;
@@ -5135,7 +5135,7 @@ mod tests {
             }
         }
 
-        /// Errores que `apply_updates` puede devolver a mitad (red, disco, hash).
+        /// Errors that `apply_updates` can return halfway (network, disk, hash).
         fn error(n: u8) -> Error {
             match n % 3 {
                 0 => Error::Offline { url: "x".into() },
@@ -5188,8 +5188,8 @@ mod tests {
         }
     }
 
-    /// `newer_than` compara versiones numéricas como tuplas y nunca da `true`
-    /// si alguna no es un número de versión (snapshots como `24w10a`).
+    /// `newer_than` compares numeric versions as tuples and never gives `true` if one of them
+    /// is not a version number (snapshots like `24w10a`).
     mod newer_than_propiedades {
         use super::super::newer_than;
         use proptest::prelude::*;
@@ -5226,13 +5226,13 @@ mod tests {
             fn compara_como_tuplas(a in numerica(), b in numerica()) {
                 let (ta, tb) = (texto(&a), texto(&b));
                 prop_assert_eq!(newer_than(&ta, &tb), tupla(&a) > tupla(&b), "{} vs {}", ta, tb);
-                // Antisimétrica, y una versión no es posterior a sí misma.
+                // Antisymmetric, and a version is not later than itself.
                 prop_assert!(!(newer_than(&ta, &tb) && newer_than(&tb, &ta)));
                 prop_assert!(!newer_than(&ta, &ta));
             }
 
-            /// `1.21-pre1` y `1.21.2-rc1` son ids reales de Mojang: van antes que
-            /// su versión y después de todo lo anterior a ella.
+            /// `1.21-pre1` and `1.21.2-rc1` are real Mojang ids: they go before their version and
+            /// after everything earlier than it.
             #[test]
             fn una_prerrelease_va_antes_que_su_version(
                 a in numerica(),
@@ -5263,9 +5263,9 @@ mod tests {
         }
     }
 
-    /// `find_server` con una consulta vacía o de solo espacios nunca resuelve
-    /// nada; si resuelve, es por id exacto, nombre sin distinguir mayúsculas o
-    /// prefijo no vacío que solo encaja en un servidor.
+    /// `find_server` with an empty or whitespace-only query never resolves anything; if it
+    /// resolves, it is by exact id, case-insensitive name or a non-empty prefix that fits only
+    /// one server.
     mod find_server_propiedades {
         use super::super::find_server;
         use lcore::Error;
@@ -5292,7 +5292,7 @@ mod tests {
             }
         }
 
-        /// 0 a 4 servidores con ids distintos que a veces comparten prefijo.
+        /// 0 to 4 servers with different ids that sometimes share a prefix.
         fn lista() -> impl Strategy<Value = Vec<Server>> {
             prop::collection::vec(
                 (
@@ -5349,7 +5349,7 @@ mod tests {
     }
 }
 
-/// Los códigos de salida salen de la tabla de docs/cli-json.md, no de una copia en el test.
+/// The exit codes come from the table in docs/cli-json.md, not from a copy in the test.
 #[cfg(test)]
 mod codigos_de_salida {
     use std::collections::BTreeMap;
@@ -5358,7 +5358,7 @@ mod codigos_de_salida {
 
     use super::*;
 
-    /// `error` → código, según la tabla «Códigos de salida» de la documentación.
+    /// `error` → code, according to the «Códigos de salida» table of the documentation.
     fn tabla() -> BTreeMap<String, u8> {
         let doc = include_str!("../../../docs/cli-json.md");
         let seccion = doc
@@ -5372,7 +5372,7 @@ mod codigos_de_salida {
             let Ok(codigo) = celdas[1].trim().parse::<u8>() else {
                 continue;
             };
-            // Los nombres van entre comillas invertidas.
+            // Names go between backticks.
             for (i, nombre) in celdas[3].split('`').enumerate() {
                 if i % 2 == 1 {
                     out.insert(nombre.to_owned(), codigo);
@@ -5389,7 +5389,7 @@ mod codigos_de_salida {
             .unwrap_err()
     }
 
-    /// Una instancia de cada variante de `Error`.
+    /// One instance of each `Error` variant.
     fn errores() -> Vec<Error> {
         let io = || std::io::Error::other("x");
         vec![
@@ -5447,9 +5447,9 @@ mod codigos_de_salida {
         ]
     }
 
-    /// Número de variantes de `Error`. Sin comodín: una variante nueva no compila
-    /// hasta que se añade aquí, y entonces hay que subir `VARIANTES` y ponerla en
-    /// `errores()` (o en el test de `auth`).
+    /// Number of `Error` variants. No wildcard: a new variant does not compile until it is
+    /// added here, and then `VARIANTES` must be raised and the variant put in `errores()` (or
+    /// in the `auth` test).
     const VARIANTES: usize = 29;
 
     fn numero(e: &Error) -> usize {
@@ -5490,7 +5490,7 @@ mod codigos_de_salida {
     fn el_codigo_de_salida_de_cada_error_es_el_de_la_tabla() {
         let tabla = tabla();
         let mut vistos = Vec::new();
-        // `Auth` se prueba aparte, con una instancia de cada error de cuenta.
+        // `Auth` is tested separately, with one instance of each account error.
         let mut numeros =
             std::collections::BTreeSet::from([numero(&Error::Auth(AuthError::MicrosoftRequired))]);
         for e in errores() {
@@ -5499,7 +5499,7 @@ mod codigos_de_salida {
                 "variante repetida: {}",
                 e.kind()
             );
-            // Los de `auth` van juntos en una fila (con `microsoft_required`).
+            // The `auth` ones go together in one row (with `microsoft_required`).
             let esperado = tabla.get(e.kind()).copied();
             assert_eq!(esperado, Some(exit_code(&e)), "{}: {e}", e.kind());
             vistos.push(e.kind().to_owned());
@@ -5509,7 +5509,8 @@ mod codigos_de_salida {
             (0..VARIANTES).collect(),
             "falta una variante de Error en errores()"
         );
-        // La tabla no nombra errores que no existan (salvo `auth` y `clap`, que son familias).
+        // The table does not name errors that do not exist (except `auth` and `clap`, which are
+        // families).
         for nombre in tabla.keys() {
             let familia = matches!(nombre.as_str(), "auth" | "clap" | "microsoft_required");
             assert!(
@@ -5519,9 +5520,9 @@ mod codigos_de_salida {
         }
     }
 
-    /// Número de variantes de `AuthError`. Igual que `VARIANTES`: una variante nueva no
-    /// compila hasta que se añade a `numero_auth`, y entonces hay que subir esto y
-    /// ponerla en la lista del test.
+    /// Number of `AuthError` variants. Same as `VARIANTES`: a new variant does not compile
+    /// until it is added to `numero_auth`, and then this must be raised and the variant put in
+    /// the test list.
     const VARIANTES_AUTH: usize = 16;
 
     fn numero_auth(e: &AuthError) -> usize {
