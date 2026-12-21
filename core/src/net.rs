@@ -612,22 +612,32 @@ fn header_string(resp: &Response, name: header::HeaderName) -> Option<String> {
 /// `TOPE_CUERPO`: a broken or hostile server that never finishes sending does not
 /// fill the RAM. A `content-length` that already goes past the cap is not even
 /// started. The error is `InvalidInput`: it is not retried.
-pub(crate) async fn leer_cuerpo(mut resp: Response) -> Result<Vec<u8>> {
+pub(crate) async fn leer_cuerpo(resp: Response) -> Result<Vec<u8>> {
+    leer_cuerpo_hasta(resp, TOPE_CUERPO).await
+}
+
+/// Like `leer_cuerpo` with another cap, in bytes: for bodies that must be much smaller,
+/// such as an icon.
+pub async fn leer_cuerpo_hasta(mut resp: Response, tope: u64) -> Result<Vec<u8>> {
     let demasiado = |resp: &Response| {
+        let tope = if tope >= 1 << 20 && tope.is_multiple_of(1 << 20) {
+            format!("{} MiB", tope >> 20)
+        } else {
+            format!("{tope} bytes")
+        };
         Error::InvalidInput(format!(
-            "the response from {} exceeds {} MiB; discarded",
-            resp.url(),
-            TOPE_CUERPO >> 20
+            "the response from {} exceeds {tope}; discarded",
+            resp.url()
         ))
     };
     let anunciado = resp.content_length();
-    if anunciado.is_some_and(|n| n > TOPE_CUERPO) {
+    if anunciado.is_some_and(|n| n > tope) {
         return Err(demasiado(&resp));
     }
     // The announced one only guides the reservation; it is not trusted.
     let mut cuerpo = Vec::with_capacity(anunciado.unwrap_or(0).min(1 << 20) as usize);
     while let Some(trozo) = resp.chunk().await? {
-        if (cuerpo.len() + trozo.len()) as u64 > TOPE_CUERPO {
+        if (cuerpo.len() + trozo.len()) as u64 > tope {
             return Err(demasiado(&resp));
         }
         cuerpo.extend_from_slice(&trozo);

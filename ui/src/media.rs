@@ -67,14 +67,12 @@ pub async fn cached_image(core: &Core, url: &str) -> Option<Vec<u8>> {
         .await
         .ok()
         .filter(|r| r.status().is_success())?;
-    if resp
-        .content_length()
-        .is_some_and(|n| n as usize > MAX_BYTES)
-    {
-        return None;
-    }
-    let bytes = resp.bytes().await.ok()?;
-    if bytes.is_empty() || bytes.len() > MAX_BYTES {
+    // Read in chunks up to the cap: a body without `content-length` that never ends does not
+    // fill the RAM.
+    let bytes = lcore::net::leer_cuerpo_hasta(resp, MAX_BYTES as u64)
+        .await
+        .ok()?;
+    if bytes.is_empty() {
         return None;
     }
     // The image is handed over right away; the disk write (with its `sync_all`) goes in the
@@ -87,7 +85,7 @@ pub async fn cached_image(core: &Core, url: &str) -> Option<Vec<u8>> {
             tracing::debug!(error = %e, "no se pudo guardar la imagen en caché");
         }
     });
-    Some(bytes.to_vec())
+    Some(bytes)
 }
 
 #[cfg(test)]
