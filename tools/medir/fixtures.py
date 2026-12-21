@@ -51,10 +51,10 @@ def escribir_json(ruta: Path, valor) -> None:
 
 
 def ajustes_sin_red(datos: Path) -> None:
-    """check_updates and discord_rpc off: no network and no foreign processes."""
+    """check_updates off: no network."""
     ruta = datos / "settings.json"
     ajustes = json.loads(ruta.read_text(encoding="utf-8")) if ruta.exists() else {"schema": 1, "language": "es"}
-    ajustes.update(check_updates=False, discord_rpc=False)
+    ajustes.update(check_updates=False)
     escribir_json(ruta, ajustes)
     ui = datos / "ui.json"
     if not ui.exists():

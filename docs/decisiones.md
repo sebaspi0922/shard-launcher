@@ -25,7 +25,7 @@ Consequences:
   - instances;
   - Modrinth and CurseForge;
   - process launch;
-  - Rich Presence.
+  - Rich Presence (dropped in #370: it never had code).
 
   It must also work from the CLI.
 - `ui/` (Slint): only UI and state. It talks to the core with the same facade the CLI uses.

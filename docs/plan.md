@@ -10,7 +10,7 @@ Phase 3 starts with H0 and H1.
 - **H1**: implemented in the core. The full chain has simulated tests and the keyring was tested separately on the machine. Real end-to-end validation is still pending.
   - The core uses the OAuth device code flow. The client ID is looked up first in `SHARD_MSA_CLIENT_ID` and then in the `msa_client_id` setting. The compiled value, `DEFAULT_MSA_CLIENT_ID`, is empty. If the identifier is missing, Shard returns `auth_missing_client_id`. [Client ID configuration](guia-azure.md#configure-the-client-id-in-shard).
   - On November 20 it was reported that sign-in was already integrated with Prism in the user's environment. The review of `main` at `8ca4cc4` confirmed the Microsoft flow with a configurable client ID and the Prism instance importer. The mechanism for integrating accounts with Prism is still to be confirmed.
-- **H2**: done, except Rich Presence (it needs the Discord application id).
+- **H2**: done. Rich Presence was dropped in #370.
   - Versions, downloads, assets, managed Java (Adoptium), instances, launch, logs, Doctor and import from Roxy.
   - Loaders: Fabric, Quilt, Forge (including the old format, without Java) and NeoForge (including the 26.x scheme: `26.2` → `26.2.0.*`).
   - Tested for real with an offline account:
@@ -88,7 +88,6 @@ Phase 3 starts with H0 and H1.
 - Loaders: Vanilla, Fabric and Quilt first; then Forge and NeoForge with the official installer (D6).
 - `launch`: arguments (memory, JVM, resolution, quickPlay/`--server`), detached process, logs, crash, exit and playtime. Several games at once.
 - `import roxy` (`docs/migracion.md`) and Doctor.
-- Rich Presence with its own application id (optional, if there is a Discord id).
 - **Done when**: the two migrated instances (Fabulously Optimized and technical, MC 26.2 + Fabric 0.19.3) start from the CLI, with an MS account if approval exists and offline if not; an old vanilla instance (1.8.9) and a NeoForge one also start.
 
 ## H3 – Content and maintenance
@@ -136,6 +135,5 @@ It is designed in detail when we get there; before that the decision is recorded
 | When | What | Guide |
 |---|---|---|
 | Now (if the approved Shard client ID is missing) | Register the app in Azure, request access to the Minecraft API and configure the client ID | `docs/guia-azure.md` §1–2 |
-| Before H2 (optional) | Create a Discord application for Rich Presence; send the application id | `docs/guia-azure.md` §3 |
-| Before H3 (optional) | Request a CurseForge API key | `docs/guia-azure.md` §4 |
+| Before H3 (optional) | Request a CurseForge API key | `docs/guia-azure.md` §3 |
 | Before H4 | Choose the launcher's visible name (D2) | — |

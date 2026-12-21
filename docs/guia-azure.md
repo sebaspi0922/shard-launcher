@@ -43,13 +43,7 @@ The portal menus change often: if a name does not match, look for the equivalent
 - XErr `2148916233`: the account has no Xbox profile (it is created by signing in once at xbox.com).
 - XErr `2148916238`: minor's account that must belong to a Microsoft family (this happens more with your own apps than with the official launcher).
 
-## 3. (Optional) Discord Rich Presence
-
-1. <https://discord.com/developers/applications> → **New Application** with the name you want to appear as "Playing …".
-2. Copy the **Application ID** (public) and send it to me.
-3. Under **Rich Presence → Art Assets** upload your own images (e.g. `launcher`, `minecraft`); do not use Roxy's art.
-
-## 4. (Optional) CurseForge API key
+## 3. (Optional) CurseForge API key
 
 1. <https://console.curseforge.com> → sign in → request an API key for a personal project (it also goes through review).
 2. This key **is** secret: do not paste it in the chat. The launcher will ask for it in Settings (or with `shard settings set-curseforge-key`) and will store it in the keyring.

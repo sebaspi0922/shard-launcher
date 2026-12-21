@@ -61,7 +61,7 @@ for k in range(1, max(0, n - have) + 1):
     (dst/'instance.json').write_text(json.dumps(dict(sample, id=ident, name=f'Instancia de prueba {k:03}', last_played=None)))
 s = p/'settings.json'
 settings = json.loads(s.read_text())
-settings.update(check_updates=False, discord_rpc=False)
+settings.update(check_updates=False)
 s.write_text(json.dumps(settings))
 ui = {'first_run_done': True, 'style': {'grafito': 'graphite', 'paisaje': 'landscape'}[estilo]}
 (p/'ui.json').write_text(json.dumps(ui))

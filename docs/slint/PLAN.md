@@ -130,8 +130,7 @@ dates and play time: ✅ `fmt.slint` (same rules as `format.dart`).
 
 - Core (`settings.json`, via `lcore`): language, Azure client,
   `close_behavior` (✅ used), several games, default memory and JVM,
-  Java per version, simultaneous downloads, Discord RPC, check for
-  updates.
+  Java per version, simultaneous downloads, check for updates.
 - UI (`<datos>/ui.json`, the same file Flutter reads): `style`,
   `accent`, `background`, `image`, `blur`, `dim`, `performance` (✅ read),
   `first_run_done`.
