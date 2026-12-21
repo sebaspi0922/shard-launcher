@@ -8,7 +8,7 @@ use serde_json::json;
 use tokio::io::AsyncReadExt;
 
 use super::{Endpoints, join};
-use crate::net::{Http, check_status};
+use crate::net::{Http, check_status, leer_cuerpo};
 use crate::secrets::Secret;
 use crate::{Error, Result};
 
@@ -69,6 +69,15 @@ impl SkinVariant {
     }
 }
 
+/// The JSON of a successful response, read with the cap of `leer_cuerpo`: a broken server
+/// that never stops sending does not fill the RAM.
+async fn json<T: serde::de::DeserializeOwned>(resp: reqwest::Response) -> Result<T> {
+    let resp = check_status(resp)?;
+    let url = resp.url().to_string();
+    let cuerpo = leer_cuerpo(resp).await?;
+    serde_json::from_slice(&cuerpo).map_err(|e| Error::json(&url, e))
+}
+
 /// Player profile; `None` if the account does not have a profile yet.
 pub async fn profile(http: &Http, ep: &Endpoints, token: &Secret) -> Result<Option<Profile>> {
     let url = join(&ep.minecraft, "minecraft/profile");
@@ -78,7 +87,7 @@ pub async fn profile(http: &Http, ep: &Endpoints, token: &Secret) -> Result<Opti
     if resp.status() == StatusCode::NOT_FOUND {
         return Ok(None);
     }
-    Ok(Some(check_status(resp)?.json().await?))
+    Ok(Some(json(resp).await?))
 }
 
 pub async fn set_skin_url(
@@ -93,7 +102,7 @@ pub async fn set_skin_url(
     let resp = http
         .send(|c| c.post(&endpoint).bearer_auth(token.expose()).json(&body))
         .await?;
-    Ok(check_status(resp)?.json().await?)
+    json(resp).await
 }
 
 /// Read cap for a skin: a 64x64 one weighs a few KiB; the margin covers uncompressed PNG.
@@ -153,7 +162,7 @@ pub async fn upload_skin(
                 .multipart(form)
         })
         .await?;
-    Ok(check_status(resp)?.json().await?)
+    json(resp).await
 }
 
 pub async fn reset_skin(http: &Http, ep: &Endpoints, token: &Secret) -> Result<Profile> {
@@ -161,7 +170,7 @@ pub async fn reset_skin(http: &Http, ep: &Endpoints, token: &Secret) -> Result<P
     let resp = http
         .send(|c| c.delete(&url).bearer_auth(token.expose()))
         .await?;
-    Ok(check_status(resp)?.json().await?)
+    json(resp).await
 }
 
 pub async fn show_cape(
@@ -175,7 +184,7 @@ pub async fn show_cape(
     let resp = http
         .send(|c| c.put(&url).bearer_auth(token.expose()).json(&body))
         .await?;
-    Ok(check_status(resp)?.json().await?)
+    json(resp).await
 }
 
 pub async fn hide_cape(http: &Http, ep: &Endpoints, token: &Secret) -> Result<Profile> {
@@ -183,7 +192,7 @@ pub async fn hide_cape(http: &Http, ep: &Endpoints, token: &Secret) -> Result<Pr
     let resp = http
         .send(|c| c.delete(&url).bearer_auth(token.expose()))
         .await?;
-    Ok(check_status(resp)?.json().await?)
+    json(resp).await
 }
 
 #[cfg(test)]
@@ -261,5 +270,28 @@ mod tests {
         v.extend(128u32.to_be_bytes());
         assert!(validar_skin(&v).is_ok());
         assert!(validar_skin(b"\x89PNG\r\n\x1a\n").is_ok());
+    }
+
+    /// A profile larger than `TOPE_CUERPO` is not read whole into memory: it is cut, even if
+    /// it is valid JSON.
+    #[tokio::test]
+    async fn un_perfil_enorme_no_se_lee_entero() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        let relleno = "a".repeat(crate::net::TOPE_CUERPO as usize + 1);
+        let id = "0123456789abcdef0123456789abcdef";
+        Mock::given(method("GET"))
+            .and(path("/minecraft/profile"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({"id": id, "name": "Steve", "skins": [], "capes": [], "relleno": relleno}),
+            ))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let http = Http::new(dir.path().join("cache"), false);
+        let ep = Endpoints::all(&server.uri());
+        let err = profile(&http, &ep, &Secret::new("t")).await.unwrap_err();
+        assert!(err.to_string().contains("exceeds"), "{err}");
     }
 }
