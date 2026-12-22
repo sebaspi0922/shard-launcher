@@ -515,6 +515,15 @@ pub fn version_meta(lang: &str, v: &Version, shown: (bool, bool)) -> String {
     parts.join("  ·  ")
 }
 
+/// Name of where a project comes from (`modrinth`, `curseforge` or `horizon`).
+pub fn source_name(lang: &str, id: &str) -> String {
+    match id {
+        "curseforge" => "CurseForge".into(),
+        "horizon" => i18n::text(lang, "editionHorizon"),
+        _ => "Modrinth".into(),
+    }
+}
+
 /// Data line of the project page: «Mod · Modrinth · 98,4 M descargas · 1,09 M seguidores»,
 /// without the counts that are 0 (CurseForge gives no followers).
 fn project_facts(lang: &str, p: &Project) -> String {
@@ -525,14 +534,9 @@ fn project_facts(lang: &str, p: &Project) -> String {
         ];
         (n > 0).then(|| message(lang, key, &args))
     };
-    let source = match p.source.as_str() {
-        "curseforge" => "CurseForge".into(),
-        "horizon" => i18n::text(lang, "editionHorizon"),
-        _ => "Modrinth".into(),
-    };
     [
         Some(i18n::text(lang, kind_singular_key(p.kind()))),
-        Some(source),
+        Some(source_name(lang, &p.source)),
         count("contentDownloads", p.downloads),
         count("contentFollows", p.follows),
     ]

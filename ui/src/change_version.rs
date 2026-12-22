@@ -268,7 +268,6 @@ impl ChangeVersion {
         let is_changed = changed(&s.current, &s.picker);
         st.set_name(s.current.name.as_str().into());
         st.set_current(s.current.label(&lang).into());
-        st.set_current_loader(s.current.loader.as_str().into());
         st.set_changed(is_changed && s.picker.mc.is_some());
         st.set_target(
             s.picker

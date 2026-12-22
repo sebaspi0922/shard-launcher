@@ -88,6 +88,8 @@ export component Wrapped {
     property <length> line: style.size * natural * factor;
     property <int> lines: max(1, round(t.preferred-height / line));
     property <int> shown: max-lines > 0 ? min(lines, max-lines) : lines;
+    // What it would measure in one line.
+    out property <length> natural-width: t.preferred-width;
     height: shown * block;
     min-width: 0;
     accessible-role: AccessibleRole.text;

@@ -304,7 +304,7 @@ impl Colors {
             surface2: 0x14FFFFFF,
             surface3: 0x1FFFFFFF,
             border: 0x24FFFFFF,
-            border_strong: 0x6EFFFFFF,
+            border_strong: 0x74FFFFFF,
             text: 0xFFE5E5E5,
             text_secondary: 0xFFBABABA,
             text_muted: 0xFFA6A6A6,

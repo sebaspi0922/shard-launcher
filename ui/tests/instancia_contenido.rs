@@ -17,7 +17,7 @@ use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder, inst_content as fx};
 use shard_ui::inst_content::InstContent;
 use shard_ui::instance::InstanceDetail;
-use shard_ui::{InstContentState, InstanceTab, LoadState, MainWindow};
+use shard_ui::{InstContentState, InstanceTab, LoadState, MainWindow, Tips};
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, Model};
 
@@ -153,19 +153,14 @@ fn carga_lista_iconos_y_avisos() {
     );
     // Project icons where there are any; the unknown one, that of its type.
     let rows: Vec<_> = st(&a).get_rows().iter().collect();
-    assert!(
-        rows.iter()
-            .filter(|r| r.source != "unknown")
-            .all(|r| r.has_icon)
-    );
-    let unknown = rows.iter().find(|r| r.source == "unknown").unwrap();
+    assert!(rows.iter().filter(|r| !r.unknown).all(|r| r.has_icon));
+    let unknown = rows.iter().find(|r| r.unknown).unwrap();
     assert!(!unknown.has_icon);
     assert_eq!(unknown.name, "mi-mod-casero.jar");
     assert_eq!(unknown.details, "48 KB");
-    assert_eq!(
-        rows[0].details,
-        "fabric-api-0.119.2+1.21.4.jar  ·  0.119.2+1.21.4  ·  2,2 MB"
-    );
+    // The source only when it is not the usual one here (Modrinth).
+    assert_eq!(rows[0].details, "0.119.2+1.21.4 · 2,2 MB");
+    assert_eq!(rows[4].details, "6.0.0 · 5,9 MB · CurseForge");
     // Only Sodium and Fresh Animations have a new version.
     let with_update: Vec<_> = rows
         .iter()
@@ -179,6 +174,11 @@ fn carga_lista_iconos_y_avisos() {
             ("Fresh Animations".into(), "1.9.4".into())
         ]
     );
+
+    // The button leaves out the `+mc1.21.4` that the installed one already says; its name and
+    // its tooltip do not.
+    assert_eq!(rows[1].update_label, "0.6.14");
+    assert_eq!(by_label(&a.ui, "Actualizar a 0.6.14+mc1.21.4").len(), 1);
 
     // Refresh: updates and icons again (the list does not).
     click(&by_label(&a.ui, "Buscar actualizaciones")[0]);
@@ -257,14 +257,51 @@ fn filtros_texto_y_anadir() {
     assert_eq!(names(&a).len(), 9);
 }
 
+/// The file is not in the row: it is in the tooltip of the name and in the description. What
+/// can be identified says so in its own text.
+fn archivo_en_el_globo_y_origen_desconocido() {
+    let a = loaded("es");
+    let name = &by_id(&a.ui, "txt-content-name")[0];
+    let (p, s) = (name.absolute_position(), name.size());
+    a.ui.window().dispatch_event(WindowEvent::PointerMoved {
+        position: slint::LogicalPosition::new(p.x + s.width / 2.0, p.y + s.height / 2.0),
+    });
+    settle();
+    slint::platform::update_timers_and_animations();
+    let tips = a.ui.global::<Tips>();
+    assert!(tips.get_shown());
+    assert_eq!(tips.get_text(), "fabric-api-0.119.2+1.21.4.jar");
+    assert_eq!(
+        by_id(&a.ui, "content-row")[0]
+            .accessible_description()
+            .unwrap(),
+        "fabric-api-0.119.2+1.21.4.jar"
+    );
+
+    assert!(by_id(&a.ui, "txt-content-unknown").is_empty());
+    click(&by_id(&a.ui, "content-search")[0]);
+    type_text(&a.ui, "casero");
+    let unknown = by_id(&a.ui, "txt-content-unknown");
+    assert_eq!(unknown.len(), 1);
+    assert_eq!(unknown[0].accessible_label().unwrap(), "Origen desconocido");
+}
+
 fn activar_desactivar_con_vuelta_atras() {
     let a = loaded("es");
-    // AppleSkin is disabled (label «Desactivado»).
+    // AppleSkin is disabled: the row says so to screen readers, with its file.
+    let description = || {
+        by_id(&a.ui, "content-row")[0]
+            .accessible_description()
+            .unwrap()
+    };
     click(&by_id(&a.ui, "content-search")[0]);
     type_text(&a.ui, "apple");
     let row = st(&a).get_rows().row_data(0).unwrap();
     assert!(!row.enabled);
-    assert!(!by_label(&a.ui, "Desactivado").is_empty());
+    assert_eq!(
+        description(),
+        "Desactivado · appleskin-fabric-mc1.21.4-3.0.6.jar"
+    );
     let sw = &by_id(&a.ui, "content-switch")[0];
     assert_eq!(sw.accessible_checked(), Some(false));
     click(sw);
@@ -272,7 +309,7 @@ fn activar_desactivar_con_vuelta_atras() {
     assert_eq!(a.rec.take(), [format!("content-enable {ID} {key} true")]);
     // Right away, without waiting for the core.
     assert!(st(&a).get_rows().row_data(0).unwrap().enabled);
-    assert!(by_label(&a.ui, "Desactivado").is_empty());
+    assert_eq!(description(), "appleskin-fabric-mc1.21.4-3.0.6.jar");
     // The core fails: it goes back (the switch too) and shows a notice.
     a.content.enabled_set(
         ID,
@@ -475,6 +512,7 @@ fn pestana_contenido() {
     .unwrap();
     carga_lista_iconos_y_avisos();
     filtros_texto_y_anadir();
+    archivo_en_el_globo_y_origen_desconocido();
     activar_desactivar_con_vuelta_atras();
     quitar_con_confirmacion();
     actualizar_uno_y_todos();

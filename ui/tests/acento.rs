@@ -16,11 +16,19 @@ use shard_ui::controller::Controller;
 use shard_ui::instances::Phase;
 use shard_ui::prefs::UiPrefs;
 use shard_ui::theme::Style;
-use shard_ui::{Fmt, MainWindow, Palette, Route, fixtures};
+use shard_ui::{MainWindow, Palette, Route, fixtures};
 use slint::platform::WindowEvent;
 use slint::{Color, ComponentHandle, LogicalPosition, Rgba8Pixel, SharedPixelBuffer};
 
-const LOADERS: [&str; 6] = ["vanilla", "fabric", "forge", "quilt", "bedrock", "horizon"];
+/// The colours the loaders had, which no screen paints any more.
+const LOADERS: [(&str, [u8; 3]); 6] = [
+    ("vanilla", [0x6C, 0xCB, 0x5F]),
+    ("fabric", [0xDB, 0xC5, 0x9C]),
+    ("forge", [0x8F, 0xA6, 0xC9]),
+    ("quilt", [0xB2, 0x8C, 0xF5]),
+    ("bedrock", [0xB5, 0xC4, 0x55]),
+    ("horizon", [0x4F, 0xD1, 0xC5]),
+];
 
 fn app(route: Route) -> (MainWindow, Rc<Controller>) {
     let ui = MainWindow::new().unwrap();
@@ -152,15 +160,13 @@ fn play_and_join_are_neutral_until_pointed_or_focused() {
 /// Loader colours painted in a box of the window.
 fn loader_dots(ui: &MainWindow, x: f32, y: f32, w: f32, h: f32) -> Vec<&'static str> {
     let s = snap(ui);
-    let fmt = ui.global::<Fmt>();
     LOADERS
         .into_iter()
-        .filter(|l| {
-            let c = fmt.invoke_loader_color((*l).into());
-            let want = [c.red(), c.green(), c.blue()];
+        .filter(|(_, hue)| {
             (0..h as usize)
-                .any(|dy| (0..w as usize).any(|dx| pixel(&s, x + dx as f32, y + dy as f32) == want))
+                .any(|dy| (0..w as usize).any(|dx| pixel(&s, x + dx as f32, y + dy as f32) == *hue))
         })
+        .map(|(l, _)| l)
         .collect()
 }
 

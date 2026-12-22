@@ -291,7 +291,7 @@ component DatapackRow inherits Rectangle {
         Icon {
             glyph: root.pack.is-dir ? Icons.folder : Icons.data-object;
             size: 18px;
-            color: root.pack.enabled ? #86EFAC : Palette.text-muted;  // color-ok: the datapack hue (P3 of the UI plan removes it)
+            color: root.pack.enabled ? Palette.text-secondary : Palette.text-muted;
             y: (parent.height - self.height) / 2;
         }
         Rectangle { width: 12px; }
