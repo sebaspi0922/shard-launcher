@@ -117,13 +117,13 @@ fn llega_a_su_fila() {
     let antes = filas(&a);
     assert!(antes.iter().all(|f| !f.has_icon));
 
-    // A single one arrives: only its row changes, with the image at 64 px.
+    // A single one arrives: only its row changes, with the image at the size of the card.
     a.content.icon_loaded(&url(0, 3), Some(icono(128, 128, 9)));
     let despues = filas(&a);
     assert!(despues[3].has_icon);
     assert_eq!(
         (despues[3].icon.size().width, despues[3].icon.size().height),
-        (64, 64)
+        (CARD_ICON as u32, CARD_ICON as u32)
     );
     for (i, (x, y)) in antes
         .iter()
@@ -192,11 +192,13 @@ fn misma_imagen_que_siempre() {
     a.content.icon_loaded(&url(0, 0), Some(src.clone()));
     let img = image::RgbaImage::from_raw(200, 100, src.pixels).unwrap();
     let centro = image::imageops::crop_imm(&img, 50, 0, 100, 100).to_image();
-    let esperado = image::imageops::resize(&centro, 64, 64, image::imageops::FilterType::Triangle);
+    let lado = CARD_ICON as u32;
+    let esperado =
+        image::imageops::resize(&centro, lado, lado, image::imageops::FilterType::Triangle);
     assert_eq!(pixeles(&filas(&a)[0].icon), esperado.into_raw());
 
     // Already the requested size: it passes as is.
-    let exacto = icono(64, 64, 3);
+    let exacto = icono(lado, lado, 3);
     a.content.icon_loaded(&url(0, 1), Some(exacto.clone()));
     assert_eq!(pixeles(&filas(&a)[1].icon), exacto.pixels);
 }
@@ -266,7 +268,7 @@ fn cambio_de_escala() {
     a.ui.window()
         .dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2.0 });
     a.content.refresh();
-    // They are still seen while being read again at 128 px, once each.
+    // They are still seen while being read again at twice the pixels, once each.
     assert!(filas(&a).iter().all(|f| f.has_icon));
     a.content.refresh();
     let pedidos = pedidos(&a.rec);
@@ -275,7 +277,8 @@ fn cambio_de_escala() {
         a.content.icon_loaded(u, Some(icono(128, 128, 2)));
     }
     let f = filas(&a);
-    assert!(f.iter().all(|f| f.has_icon && f.icon.size().width == 128));
+    let lado = 2 * CARD_ICON as u32;
+    assert!(f.iter().all(|f| f.has_icon && f.icon.size().width == lado));
     a.content.refresh();
     assert!(
         a.rec.take().iter().all(|x| !x.starts_with("icon ")),
@@ -336,7 +339,7 @@ fn llega_con_escala_vieja() {
         "y se vuelve a pedir a la nueva"
     );
     a.content.icon_loaded(&url(0, 0), Some(icono(128, 128, 1)));
-    assert_eq!(filas(&a)[0].icon.size().width, 128);
+    assert_eq!(filas(&a)[0].icon.size().width, 2 * CARD_ICON as u32);
     a.content.refresh();
     assert!(
         pedidos(&a.rec).iter().all(|u| *u != url(0, 0)),

@@ -245,6 +245,71 @@ fn mas_resultados_al_bajar() {
     assert_eq!(a.content.search_state().items.len(), 20);
 }
 
+/// In a large window a page can be shorter than the list: there is nothing to scroll, so the
+/// next one is requested without it.
+fn mas_resultados_si_la_pagina_no_llena_la_lista() {
+    let a = app("es");
+    let page = |from: usize| Page {
+        items: (from..from + 20)
+            .map(|i| {
+                let mut p = fixtures::sample_projects()[0].clone();
+                p.id = format!("p{i}");
+                p.icon_url = None;
+                p
+            })
+            .collect(),
+        total: 200,
+    };
+    let size = |w: u32, h: u32| {
+        a.ui.window().set_size(slint::PhysicalSize::new(w, h));
+        settle();
+    };
+    // Almost a whole 4K screen: with the interface at 1.5, seven rows of three.
+    size(3840, 2000);
+    a.ui.set_route(Route::Content);
+    a.ui.invoke_route_changed(Route::Content);
+    settle();
+    a.rec.take();
+    let g = a.content.search_state().generation();
+    a.content.page(g, Ok(page(0)));
+    settle();
+    // Looking for the cards builds the list, as painting does.
+    assert_eq!(by_id(&a.ui, "card").len(), 20);
+    assert_eq!(
+        searches(&a.rec),
+        [format!("search modrinth mod «» 20 g{g}")]
+    );
+    // With the second there is enough to scroll.
+    a.content.page(g, Ok(page(20)));
+    settle();
+    assert_eq!(a.content.search_state().items.len(), 40);
+    assert!(searches(&a.rec).is_empty());
+
+    // Where the page does not fit, only scrolling asks; if the window grows until it fits, the
+    // next one is requested.
+    size(2560, 800);
+    a.content.set_filters(
+        Filters {
+            text: "x".into(),
+            ..a.content.filters()
+        },
+        false,
+    );
+    settle();
+    assert!(by_id(&a.ui, "card").is_empty());
+    a.rec.take();
+    let g = a.content.search_state().generation();
+    a.content.page(g, Ok(page(0)));
+    settle();
+    assert!(!by_id(&a.ui, "card").is_empty());
+    assert!(searches(&a.rec).is_empty());
+    size(3840, 2000);
+    assert_eq!(
+        searches(&a.rec),
+        [format!("search modrinth mod «x» 20 g{g}")]
+    );
+}
+
 fn ficha_e_instalacion() {
     let a = app("es");
     open_content(&a);
@@ -512,19 +577,37 @@ fn destino_desde_una_instancia() {
         .installed_loaded("survival-amigos", fixtures::sample_installed());
     answer(&a);
     assert_eq!(by_id(&a.ui, "target").len(), 1);
-    // Sodium is already there: badge instead of a button.
+    // Sodium is already there: it says so instead of a button.
     let items = a.ui.global::<ContentState>().get_items();
     assert!(items.row_data(0).unwrap().installed);
     assert!(!items.row_data(3).unwrap().installed);
     a.rec.take();
     // With a destination, «Instalar» installs the newest compatible one right away.
     let plays = by_id(&a.ui, "card-play");
+    // Installed or not, a card has the same height and its data line in the same place.
+    let cards = by_id(&a.ui, "card");
+    let metas = by_id(&a.ui, "txt-card-meta");
+    assert!(cards.iter().all(|c| c.size().height == 120.0));
+    let line = |i: usize| metas[i].absolute_position().y - cards[i].absolute_position().y;
+    assert_eq!(line(0), line(3));
+    assert_eq!(plays.len(), cards.len());
+    assert_eq!(plays[0].accessible_label().unwrap(), "Instalado");
+    assert_ne!(
+        plays[0].accessible_role(),
+        Some(i_slint_backend_testing::AccessibleRole::Button)
+    );
+    assert_eq!(plays[3].accessible_label().unwrap(), "Instalar");
+    let width = plays[3].size().width;
     click(&plays[3]);
     assert_eq!(
         a.rec.take(),
         ["install survival-amigos entityculling None None"]
     );
     assert!(!a.content.sheet_open());
+    // While it installs it cannot be pressed, and nothing moves.
+    let busy = &by_id(&a.ui, "card-play")[3];
+    assert_eq!(busy.accessible_enabled(), Some(false));
+    assert_eq!(busy.size().width, width);
     // «Volver a la instancia» and remove the destination.
     click(&by_id(&a.ui, "back-to-instance")[0]);
     assert_eq!(a.rec.take(), ["open-instance survival-amigos"]);
@@ -892,6 +975,7 @@ fn contenido_y_servidores() {
     .unwrap();
     busqueda_filtros_y_texto();
     mas_resultados_al_bajar();
+    mas_resultados_si_la_pagina_no_llena_la_lista();
     ficha_e_instalacion();
     ficha_con_la_instancia_de_inicio_y_respuesta_en_camino();
     destino_desde_una_instancia();

@@ -1430,6 +1430,14 @@ fn tarjetas_y_filas() {
     entrar(&c.ui, "card", Key::RightArrow);
     teclado::enter(&c.ui);
     assert!(c.ui.global::<ContentState>().get_sheet_open());
+    c.ui.global::<ContentState>().invoke_sheet_close();
+    settle();
+    // From the card, Tab goes to its «Instalar»: without a target it opens the sheet.
+    entrar(&c.ui, "card", Key::RightArrow);
+    teclado::tab(&c.ui);
+    assert_eq!(teclado::focused(&c.ui).unwrap().id, "card-play");
+    teclado::enter(&c.ui);
+    assert!(c.ui.global::<ContentState>().get_sheet_open());
 
     let id = "survival-amigos";
     let d = app(Route::Instances);

@@ -524,26 +524,45 @@ pub fn source_name(lang: &str, id: &str) -> String {
     }
 }
 
-/// Data line of the project page: «Mod · Modrinth · 98,4 M descargas · 1,09 M seguidores»,
-/// without the counts that are 0 (CurseForge gives no followers).
-fn project_facts(lang: &str, p: &Project) -> String {
-    let count = |key: &str, n: u64| {
+/// Downloads and followers of a project, without the ones that are 0. Followers only from
+/// Modrinth: CurseForge gives its thumbs up there and Horizon the stars of the repository.
+fn project_counts(lang: &str, p: &Project) -> Vec<String> {
+    let follows = if p.source == "modrinth" { p.follows } else { 0 };
+    [
+        ("contentDownloads", p.downloads),
+        ("contentFollows", follows),
+    ]
+    .into_iter()
+    .filter(|(_, n)| *n > 0)
+    .map(|(key, n)| {
         let args = [
             ("count", &*n.to_string()),
             ("short", &*crate::home::compact(lang, n)),
         ];
-        (n > 0).then(|| message(lang, key, &args))
-    };
-    [
-        Some(i18n::text(lang, kind_singular_key(p.kind()))),
-        Some(source_name(lang, &p.source)),
-        count("contentDownloads", p.downloads),
-        count("contentFollows", p.follows),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" · ")
+        message(lang, key, &args)
+    })
+    .collect()
+}
+
+/// Data line of the project page: «Mod · Modrinth · 98,4 M descargas · 1,09 M seguidores».
+fn project_facts(lang: &str, p: &Project) -> String {
+    let mut parts = vec![
+        i18n::text(lang, kind_singular_key(p.kind())),
+        source_name(lang, &p.source),
+    ];
+    parts.extend(project_counts(lang, p));
+    parts.join(" · ")
+}
+
+/// Data line of a card: «98,4 M descargas · 1,09 M seguidores · optimización, utilidad», with
+/// two categories at most.
+fn card_meta(lang: &str, p: &Project) -> String {
+    let mut parts = project_counts(lang, p);
+    let categories = &p.categories[..p.categories.len().min(2)];
+    if !categories.is_empty() {
+        parts.push(categories.join(", "));
+    }
+    parts.join(" · ")
 }
 
 /// ICU message from the ARB with arguments and, if there is one, a plural (`=0`, `=1`,
@@ -790,13 +809,13 @@ struct Modpack {
 ///
 /// Memory in the worst case: for each icon the card and the project page versions, already
 /// scaled, are always kept, whatever the source. With the cap full that is
-/// 200 x (64² + 64²) x 4 x scale² bytes: 6.3 MiB at scale 1, 25 MiB at scale 2 and about
-/// 56 MiB at scale 3 (Windows at 300 %). Scaling the project page one only for the open
+/// 200 x (56² + 64²) x 4 x scale² bytes: 5.5 MiB at scale 1, 22 MiB at scale 2 and about
+/// 50 MiB at scale 3 (Windows at 300 %). Scaling the project page one only for the open
 /// page's icon would reduce it, but it forces re-reading the icon when opening it
 /// (flicker); it stays as a product decision.
 pub const ICONS_CAP: usize = 200;
 /// Logical side of a card's icon and of the project page's.
-pub const CARD_ICON: f32 = 64.0;
+pub const CARD_ICON: f32 = 56.0;
 pub const SHEET_ICON: f32 = 64.0;
 
 /// Icon already scaled to the size at which it is painted (the original is not kept).
@@ -2094,10 +2113,7 @@ impl Content {
                 .unwrap_or_default()
                 .into(),
             description: p.description.as_str().into(),
-            downloads: crate::home::compact(lang, p.downloads).into(),
-            follows: crate::home::compact(lang, p.follows).into(),
-            cat1: p.categories.first().cloned().unwrap_or_default().into(),
-            cat2: p.categories.get(1).cloned().unwrap_or_default().into(),
+            meta: card_meta(lang, p).into(),
             has_icon: icon.is_some(),
             icon: icon.unwrap_or_default(),
             initials: art::initials(&p.title).into(),
@@ -2954,6 +2970,29 @@ mod tests {
         let mut mixed = list.clone();
         mixed[1].mc_versions.push("1.21.5".into());
         assert_eq!(shown(&mixed, "1.21.4", "fabric"), (true, false));
+    }
+
+    #[test]
+    fn datos_de_una_tarjeta() {
+        let p = |source: &str, downloads, follows, categories: &[&str]| Project {
+            source: source.into(),
+            downloads,
+            follows,
+            categories: categories.iter().map(|c| (*c).to_owned()).collect(),
+            ..crate::fixtures::sample_projects().remove(0)
+        };
+        let three = ["optimización", "utilidad", "biblioteca"];
+        assert_eq!(
+            card_meta("es", &p("modrinth", 98_400_000, 1_090_000, &three)),
+            "98,4\u{a0}M descargas · 1,09\u{a0}M seguidores · optimización, utilidad"
+        );
+        // What those two give in the same field are thumbs up and stars.
+        for source in ["curseforge", "horizon"] {
+            let p = p(source, 2_400_000, 900, &["addon"]);
+            assert_eq!(card_meta("en", &p), "2.4M downloads · addon");
+            assert!(!project_facts("en", &p).contains("follower"), "{source}");
+        }
+        assert_eq!(card_meta("es", &p("modrinth", 0, 0, &[])), "");
     }
 
     #[test]

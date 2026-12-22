@@ -16,7 +16,6 @@ import { TextField, LabeledField } from "../components/inputs.slint";
 import { EmptyState, ErrorNote, FormDialog, DialogActions, CloseButton } from "../components/feedback.slint";
 import { ModalScope } from "../components/modal.slint";
 import { TipArea } from "../components/common.slint";
-import { ColorBadge } from "../components/panels.slint";
 import { SelectButton, SelectOption } from "../components/select.slint";
 import { PillTabs, PillItem } from "../components/pills.slint";
 import { CurseforgeKey } from "../components/curseforge_key.slint";
@@ -29,10 +28,8 @@ export struct ProjectItem {
     // «de jellysquid3» o "".
     author: string,
     description: string,
-    downloads: string,
-    follows: string,
-    cat1: string,
-    cat2: string,
+    // «98,4 M descargas · 1,09 M seguidores · optimización, utilidad» o "".
+    meta: string,
     has-icon: bool,
     icon: image,
     initials: string,
@@ -225,64 +222,58 @@ component ProjectIcon inherits Rectangle {
     }
 }
 
-// FilledButton.tonalIcon de la tarjeta: 32 visibles en un área de 48.
-component TonalButton inherits Rectangle {
+// «Instalar»: solo texto en reposo; se llena de ámbar con el puntero o el foco de teclado. Es el
+// mismo en las tarjetas y en las versiones de la ficha.
+component InstallButton inherits Rectangle {
     in property <string> text;
-    in property <string> icon;
+    // Nombre accesible.
+    in property <string> label: root.text;
+    in property <bool> enabled: true;
     in property <bool> busy;
+    in property <length> visible-height: 36px;
     callback clicked;
+    property <bool> ready: enabled && !busy;
+    property <bool> lit: ready && (ta.has-hover || fr.focus-visible);
+    // El mismo ancho mientras trabaja.
+    width: t.preferred-width + 24px;
     height: 48px;
-    width: lay.preferred-width;
     accessible-role: button;
-    accessible-label: text;
-    accessible-enabled: !busy;
-    accessible-action-default => { if !busy { clicked(); } }
-    fr := FocusRing { enabled: !root.busy; activated => { root.clicked(); } }
-    Rectangle {
-        y: 8px;
-        height: 32px;
+    accessible-label: root.label;
+    accessible-enabled: root.ready;
+    accessible-action-default => { if root.ready { root.clicked(); } }
+    fr := FocusRing {
+        enabled: root.ready;
+        ring-y: box.y;
+        ring-height: box.height;
+        activated => { root.clicked(); }
+    }
+    box := Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: root.visible-height;
         border-radius: Theme.radius-control;
-        background: root.busy ? Palette.surface2
-            : ta.has-hover ? Theme.blend(Palette.on-accent-container.with-alpha(0.08), Palette.accent-container) : Palette.accent-container;
-        animate background { duration: Theme.fast; }
+        background: root.lit ? Palette.accent : transparent;
+        animate background { duration: Theme.motion ? Theme.fast : 0ms; }
     }
-    lay := HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 8px;
-        alignment: center;
-        if root.busy: Spinner { size: 14px; stroke: 2px; tint: Palette.text-muted; y: (parent.height - self.height) / 2; }
-        if !root.busy: Icon { glyph: root.icon; size: 16px; color: Palette.on-accent-container; y: (parent.height - self.height) / 2; }
-        Txt { text: root.text; style: Type.label-large; color: root.busy ? Palette.text-disabled : Palette.on-accent-container; y: (parent.height - self.height) / 2; }
-    }
-    ta := TouchArea { enabled: !root.busy; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
-}
-
-// Categoría (_Category): píldora tenue.
-component Category inherits Rectangle {
-    in property <string> text;
-    height: 19px;
-    preferred-width: t.preferred-width + 14px;
-    min-width: 0;
-    border-radius: self.height / 2;
-    // Like `ColorBadge`: the card turns surface 2 under the pointer.
-    background: Theme.card-border ? Palette.surface2 : Palette.surface3;
     t := Txt {
-        x: 7px;
-        width: parent.width - 14px;
+        x: 12px;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - 24px;
+        visible: !root.busy;
         text: root.text;
-        style: Type.label-small;
-        color: Palette.text-secondary;
+        style: Type.label;
+        color: root.lit ? Palette.on-accent : root.ready ? Palette.text-secondary : Palette.text-disabled;
     }
+    if root.busy: Spinner { size: 14px; stroke: 2px; tint: Palette.text-muted; }
+    ta := TouchArea { enabled: root.ready; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
-// Tarjeta de un proyecto (ProjectCard).
+// Tarjeta de un proyecto: icono de 56, título y «Instalar» en una línea, dos de descripción y
+// una de datos.
 component ProjectCard inherits ListCell {
     activate => { root.open(); }
     in property <ProjectItem> item;
     callback open;
     callback install;
-    height: 148px;
     card: true;
     hovered: ta.has-hover;
     clip: true;
@@ -290,88 +281,98 @@ component ProjectCard inherits ListCell {
     accessible-label: item.title;
     accessible-id: "card";
     accessible-action-default => { open(); }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
-    ProjectIcon {
-        x: 16px;
-        y: 16px;
-        has-icon: root.item.has-icon;
-        icon: root.item.icon;
-        id: root.item.id;
-        title: root.item.title;
-        initials: root.item.initials;
-        from: root.item.icon-from;
-        to: root.item.icon-to;
-        accessible-id: "card-icon";
-    }
-    col := Rectangle {
-        x: 96px;
-        y: 16px;
-        width: parent.width - 96px - 16px;
-        height: parent.height - 32px;
-        // Título y autor en una línea (Text.rich): misma línea base.
-        HorizontalLayout {
-            y: 0;
-            height: title.height;
-            title := Txt { text: root.item.title; style: Type.title-medium; horizontal-stretch: 0; }
-            // Los dos espacios de «  de autor» (Slint los mide un poco más).
-            if root.item.author != "": Rectangle { width: 6px; }
-            if root.item.author != "": Txt {
-                // Línea base de bodySmall alineada con la de titleMedium.
-                y: 4px;
-                text: root.item.author;
-                style: Type.body-small;
-                color: Palette.text-muted;
-                horizontal-stretch: 1;
-            }
+    // El contenido va dentro: así la tarjeta sigue encendida con el puntero sobre el botón.
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.press(); }
+        ProjectIcon {
+            x: 16px;
+            y: 16px;
+            size: 56px;
+            has-icon: root.item.has-icon;
+            icon: root.item.icon;
+            id: root.item.id;
+            title: root.item.title;
+            initials: root.item.initials;
+            from: root.item.icon-from;
+            to: root.item.icon-to;
+            accessible-id: "card-icon";
         }
-        Wrapped {
-            spaced: true;
-            y: title.height + 4px;
-            width: parent.width;
-            text: root.item.description;
-            style: Type.body-small;
-            max-lines: 2;
-        }
-        // Fila inferior: 48 de alto con el botón, 25 con la insignia (el medio
-        // píxel del centrado va hacia abajo, como en Flutter).
         HorizontalLayout {
-            property <length> row-h: root.item.installed ? 25px : 48px;
-            y: parent.height - self.row-h;
-            height: self.row-h;
-            Icon { glyph: Icons.download; size: 15px; color: Palette.text-muted; y: ceil((parent.height - self.height) / 2 / 1px) * 1px; }
-            Rectangle { width: 4px; }
-            Txt { horizontal-stretch: 0; text: root.item.downloads; style: Type.label-medium; color: Palette.text-secondary; y: ceil((parent.height - self.height) / 2 / 1px) * 1px; }
-            Rectangle { width: 12px; }
-            Icon { glyph: Icons.favorite; size: 14px; color: Palette.text-muted; y: ceil((parent.height - self.height) / 2 / 1px) * 1px; }
-            Rectangle { width: 4px; }
-            Txt { horizontal-stretch: 0; text: root.item.follows; style: Type.label-medium; color: Palette.text-secondary; y: ceil((parent.height - self.height) / 2 / 1px) * 1px; }
-            Rectangle { width: 12px; }
-            HorizontalLayout {
+            x: 88px;
+            y: 6px;
+            width: parent.width - 88px - 8px;
+            height: 48px;
+            spacing: 8px;
+            Rectangle {
                 horizontal-stretch: 1;
-                alignment: start;
-                if root.item.cat1 != "": HorizontalLayout {
-                    Category { text: root.item.cat1; y: ceil((parent.height - self.height) / 2 / 1px) * 1px; }
-                    Rectangle { width: 4px; }
+                min-width: 0;
+                preferred-width: 0;
+                title := Txt {
+                    x: 0;
+                    y: (parent.height - self.height) / 2;
+                    width: min(self.preferred-width, parent.width);
+                    text: root.item.title;
+                    style: Type.title;
                 }
-                if root.item.cat2 != "": HorizontalLayout {
-                    Category { text: root.item.cat2; y: ceil((parent.height - self.height) / 2 / 1px) * 1px; }
-                    Rectangle { width: 4px; }
+                // Primero cede el autor; sin sitio para unas letras, no se ve.
+                if root.item.author != "": Txt {
+                    x: title.width + 8px;
+                    // La misma línea base que el título.
+                    y: title.y + 4px;
+                    width: max(0px, parent.width - self.x);
+                    visible: self.width >= 40px;
+                    text: root.item.author;
+                    style: Type.caption;
+                    color: Palette.text-muted;
+                }
+                if title.elided: TipArea {
+                    x: 0;
+                    width: title.width;
+                    tip: root.item.title;
+                    mouse-cursor: pointer;
+                    clicked => { root.press(); }
                 }
             }
-            Rectangle { width: 8px; }
-            if root.item.installed: ColorBadge {
-                text: @tr("contentInstalled");
-                icon: Icons.check;
-                tint: Palette.success;
-                accessible-id: "card-play";
+            if root.item.installed: HorizontalLayout {
+                horizontal-stretch: 0;
+                padding-right: 12px;
+                spacing: 6px;
+                Icon { glyph: Icons.check; size: 16px; color: Palette.success; y: (parent.height - self.height) / 2; }
+                Txt {
+                    text: @tr("contentInstalled");
+                    min-width: self.preferred-width;
+                    style: Type.label;
+                    color: Palette.success;
+                    y: (parent.height - self.height) / 2;
+                    accessible-id: "card-play";
+                }
             }
-            if !root.item.installed: TonalButton {
-                text: root.item.pack ? @tr("modpackInstall") : @tr("install");
-                icon: root.item.pack ? Icons.add-box : Icons.download;
+            if !root.item.installed: InstallButton {
+                text: @tr("install");
+                label: root.item.pack ? @tr("modpackInstall") : @tr("install");
                 busy: root.item.busy;
                 accessible-id: "card-play";
                 clicked => { root.install(); }
             }
+        }
+        Wrapped {
+            x: 88px;
+            y: 48px;
+            width: parent.width - 88px - 16px;
+            spaced: true;
+            text: root.item.description;
+            style: Type.caption;
+            max-lines: 2;
+        }
+        Txt {
+            x: 88px;
+            y: 87px;
+            width: parent.width - 88px - 16px;
+            text: root.item.meta;
+            style: Type.caption;
+            color: Palette.text-muted;
+            accessible-id: "txt-card-meta";
         }
     }
 }
@@ -515,7 +516,8 @@ export component ContentPage inherits Rectangle {
     property <length> search-y: top + header-h + 16px + target-h;
     property <length> pills-y: search-y + 48px + 12px;
     property <length> body-y: pills-y + 36px + 16px;
-    // SliverGridDelegateWithMaxCrossAxisExtent(640, 148, 12, 12).
+    // Columnas de 640 como mucho, con 12 entre tarjetas.
+    property <length> card-h: 120px;
     property <int> cols: max(1, ceil(avail / (640px + 12px)));
     property <length> card-w: (avail - (cols - 1) * 12px) / cols;
     property <int> rows: ceil(ContentState.items.length / cols);
@@ -706,18 +708,25 @@ export component ContentPage inherits Rectangle {
             accessible-id: "empty";
         }
         if !ContentState.needs-key && ContentState.items.length > 0: list := Flickable {
-            property <length> grid-h: root.rows * (148px + 12px) - 12px;
+            property <length> grid-h: root.rows * (root.card-h + 12px) - 12px;
             property <int> serial: ContentState.scroll-serial;
             changed serial => { self.content-y = 0; }
             content-height: grid-h + 24px + 24px + 17px;
-            changed content-y => { ContentState.scrolled((self.content-height + self.content-y - self.height) / 1px); }
-            changed content-height => { ContentState.scrolled((self.content-height + self.content-y - self.height) / 1px); }
+            function report() { ContentState.scrolled((self.content-height + self.content-y - self.height) / 1px); }
+            changed content-y => { report(); }
+            changed content-height => { report(); }
+            // A page that does not fill the list cannot be scrolled, and Slint does not notify
+            // the first value: it is told here, and when the window grows until it fits.
+            property <bool> fits: self.content-height <= self.height;
+            init => { if self.fits { report(); } }
+            changed fits => { if self.fits { report(); } }
             for it[i] in ContentState.items: ProjectCard {
                 index: i; total: ContentState.items.length; columns: root.cols;
                 destination <=> root.destination;
                 x: mod(i, root.cols) * (root.card-w + 12px);
-                y: floor(i / root.cols) * (148px + 12px);
+                y: floor(i / root.cols) * (root.card-h + 12px);
                 width: root.card-w;
+                height: root.card-h;
                 item: it;
                 open => { ContentState.open(it.id); }
                 install => { ContentState.install(it.id); }
@@ -804,40 +813,14 @@ component VersionRow inherits Rectangle {
             accessible-id: "version-page";
             clicked => { ContentState.open-page(); }
         }
-        // Botón fantasma (32 visibles, relleno 12): ámbar al pasar el ratón o con foco.
-        if !root.version.installed && !root.version.blocked: btn := Rectangle {
-            property <bool> lit: root.version.enabled && (bta.has-hover || fr.focus-visible);
-            width: blay.preferred-width;
-            accessible-role: button;
-            accessible-label: root.pack ? @tr("modpackInstall") : @tr("install");
-            accessible-enabled: root.version.enabled;
+        if !root.version.installed && !root.version.blocked: InstallButton {
+            y: (parent.height - self.height) / 2;
+            visible-height: 32px;
+            text: root.pack ? @tr("modpackInstall") : @tr("install");
+            enabled: root.version.enabled;
+            busy: root.version.busy;
             accessible-id: "version-play";
-            accessible-action-default => { if root.version.enabled { root.install(); } }
-            fr := FocusRing {
-                enabled: root.version.enabled;
-                ring-y: box.y;
-                ring-height: box.height;
-                activated => { root.install(); }
-            }
-            box := Rectangle {
-                height: 32px;
-                border-radius: Theme.radius-control;
-                background: btn.lit ? Palette.accent : transparent;
-                animate background { duration: Theme.fast; }
-            }
-            blay := HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 12px;
-                alignment: center;
-                if root.version.busy: Spinner { size: 14px; stroke: 2px; y: (parent.height - self.height) / 2; }
-                if !root.version.busy: Txt {
-                    text: root.pack ? @tr("modpackInstall") : @tr("install");
-                    style: Type.label-large;
-                    color: !root.version.enabled ? Palette.text-disabled : btn.lit ? Palette.on-accent : Palette.text-secondary;
-                    y: (parent.height - self.height) / 2;
-                }
-            }
-            bta := TouchArea { enabled: root.version.enabled; mouse-cursor: pointer; clicked => { fr.clicked(); root.install(); } }
+            clicked => { root.install(); }
         }
     }
 }
