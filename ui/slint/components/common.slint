@@ -179,6 +179,8 @@ export component TonalIconButton inherits Rectangle {
     in property <bool> stop;
     // No fill at rest and never the accent (the copy and rescan buttons of Settings).
     in property <bool> ghost;
+    // The pointer is here: it takes the hover from the card behind, which has to stay lit.
+    out property <bool> has-hover: ta.has-hover;
     property <bool> lit: enabled && !ghost && (ta.has-hover || fr.focus-visible);
     property <color> tint: stop && lit ? Palette.danger : running ? Palette.success
         : !enabled ? Palette.text-disabled

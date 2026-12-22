@@ -71,6 +71,9 @@ component MiniPlay inherits Rectangle {
     in property <LaunchState> state;
     callback clicked;
     callback stop;
+    // As in `PlayButton`. While it is busy there is no button, and nothing tells that the pointer left.
+    out property <bool> has-hover: !busy && over;
+    property <bool> over;
     property <bool> busy: state.phase == LaunchPhase.preparing || state.phase == LaunchPhase.downloading || state.phase == LaunchPhase.starting;
     property <bool> running: state.phase == LaunchPhase.running;
     width: 48px;
@@ -86,6 +89,8 @@ component MiniPlay inherits Rectangle {
         running: root.running;
         stop: root.running;
         accessible-id: "mini-play";
+        init => { root.over = false; }
+        changed has-hover => { root.over = self.has-hover; }
         clicked => {
             if root.running { root.stop(); } else { root.clicked(); }
         }
@@ -100,7 +105,7 @@ component RecentCard inherits ListCell {
     callback play;
     height: 78px;
     card: true;
-    hovered: ta.has-hover;
+    hovered: ta.has-hover || play-btn.has-hover;
     clip: true;
     accessible-role: list-item;
     accessible-label: item.name;
@@ -127,7 +132,7 @@ component RecentCard inherits ListCell {
         Rectangle { width: 4px; }
         VerticalLayout {
             alignment: center;
-            MiniPlay {
+            play-btn := MiniPlay {
                 state: root.item.launch;
                 clicked => { root.play(); }
                 stop => { StopState.ask(root.item.id); }

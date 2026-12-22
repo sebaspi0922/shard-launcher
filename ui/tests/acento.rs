@@ -133,8 +133,8 @@ fn play_and_join_are_neutral_until_pointed_or_focused() {
         assert_eq!(n, 1, "{id} while its instance runs: {f:02X?}");
         assert!(!f.iter().any(|&p| near(p, lit)), "{id}: {f:02X?}");
     }
-    // It stops the game: red under the pointer, never the accent.
-    let red = over(c.get_danger(), 0.25, c.get_surface1());
+    // It stops the game: red under the pointer, on a card that stays lit, never the accent.
+    let red = over(c.get_danger(), 0.25, c.get_surface2());
     let stop = by_id(&ui, "mini-play")
         .into_iter()
         .find(|e| e.accessible_label().as_deref() == Some("Parar"))
@@ -204,8 +204,9 @@ fn the_hero_and_the_cards_have_no_loader_dot() {
 }
 
 /// Cards and rows have no line that marks the pointer: only their tone. A row keeps it over
-/// its play button, whose TouchArea takes the pointer from the row's. So does a card, and it
-/// is the same with Play, with the Stop of a running game and while it is stopping.
+/// its play button, whose TouchArea takes the pointer from the row's. So do a card and a recent
+/// of Home, and it is the same with Play, with the Stop of a running game and while it is
+/// stopping.
 fn cards_and_rows_stay_lit_over_their_play_button() {
     let (ui, ctl) = app(Route::Instances);
     let c = ui.global::<Palette>();
@@ -220,14 +221,33 @@ fn cards_and_rows_stay_lit_over_their_play_button() {
             })
             .collect::<Vec<_>>()
     };
-    let id = "survival-amigos";
-    for (cell, play, grid) in [("card", "card-play", true), ("row", "row-play", false)] {
+    let away = LogicalPosition::new(640.0, 4.0);
+    for (cell, play, id, route, grid, count) in [
+        (
+            "card",
+            "card-play",
+            "survival-amigos",
+            Route::Instances,
+            true,
+            5,
+        ),
+        ("recent", "mini-play", "vanilla-puro", Route::Home, true, 3),
+        (
+            "row",
+            "row-play",
+            "survival-amigos",
+            Route::Instances,
+            false,
+            5,
+        ),
+    ] {
+        ui.set_route(route);
         ctl.model.borrow_mut().grid = grid;
         ctl.set_phase(id, Phase::Idle);
         settle();
-        point(&ui, LogicalPosition::new(640.0, 4.0));
+        point(&ui, away);
         let g = grounds(cell);
-        assert_eq!(g.len(), 5);
+        assert_eq!(g.len(), count, "{cell}");
         assert!(g.iter().all(|&p| near(p, c.get_surface1())), "{g:02X?}");
         for label in ["Jugar", "Parar", "Parando…"] {
             match label {
@@ -248,6 +268,18 @@ fn cards_and_rows_stay_lit_over_their_play_button() {
                 near(g[1], c.get_surface1()),
                 "{cell} next, {label}: {g:02X?}"
             );
+        }
+        // Pressed and gone: while it prepares, a recent has a spinner instead of its button, and
+        // neither that nor the button that comes back lights the card without the pointer.
+        ctl.set_phase(id, Phase::Preparing);
+        settle();
+        point(&ui, away);
+        for phase in [Phase::Preparing, Phase::Idle] {
+            ctl.set_phase(id, phase);
+            settle();
+            let g = grounds(cell);
+            let when = format!("{cell}, gone, {phase:?}");
+            assert!(near(g[0], c.get_surface1()), "{when}: {g:02X?}");
         }
     }
 
