@@ -252,6 +252,47 @@ fn crear_con_etiqueta_fijada_y_progreso() {
     assert!(a.rec.take().is_empty());
 }
 
+/// Text of the restore dialog's line and colour of its main button.
+fn aviso_y_boton(a: &App) -> (String, [u8; 3]) {
+    let warn = by_id(&a.ui, "warn")[0].accessible_label().unwrap();
+    let go = &by_id(&a.ui, "filled-play")[0];
+    let (p, s) = (go.absolute_position(), go.size());
+    let buf = a.ui.window().take_snapshot().unwrap();
+    // Between the left edge and the text.
+    let (x, y) = ((p.x + 8.0) as u32, (p.y + s.height / 2.0) as u32);
+    let px = buf.as_slice()[(y * buf.width() + x) as usize];
+    (warn.to_string(), [px.r, px.g, px.b])
+}
+
+/// Red and «no se puede recuperar» only when nothing is kept of what there is now.
+fn restaurar_avisa_solo_sin_copia_previa() {
+    let a = app("es");
+    let rgb = |c: slint::Color| [c.red(), c.green(), c.blue()];
+    let palette = a.ui.global::<shard_ui::Palette>();
+    let (accent, danger) = (rgb(palette.get_accent()), rgb(palette.get_danger()));
+    click(&by_id(&a.ui, "restore")[1]);
+    assert_eq!(
+        aviso_y_boton(&a),
+        (
+            "Lo que hay ahora en la instancia se sustituye por la copia.".into(),
+            accent
+        )
+    );
+    click(&by_id(&a.ui, "mode")[1]);
+    assert_eq!(
+        aviso_y_boton(&a),
+        (
+            "Los mundos vuelven a como estaban en la copia.".into(),
+            accent
+        )
+    );
+    click(&by_id(&a.ui, "safety")[0]);
+    let sin_copia = "Sin una copia previa, lo que se sustituye no se puede recuperar.";
+    assert_eq!(aviso_y_boton(&a), (sin_copia.into(), danger));
+    click(&by_id(&a.ui, "mode")[0]);
+    assert_eq!(aviso_y_boton(&a), (sin_copia.into(), danger));
+}
+
 fn restaurar_solo_mundos_con_copia_previa() {
     let a = app("es");
     let st = a.st();
@@ -492,6 +533,7 @@ fn pestana_copias() {
     fijar_y_desfijar();
     fijar_y_etiquetar_con_respuestas_cruzadas();
     crear_con_etiqueta_fijada_y_progreso();
+    restaurar_avisa_solo_sin_copia_previa();
     restaurar_solo_mundos_con_copia_previa();
     menu_cambiar_etiqueta_y_eliminar();
     ajustes_automaticos();

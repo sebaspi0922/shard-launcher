@@ -8,6 +8,8 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use lcore::content::types::loader_names;
+use lcore::instance::LoaderKind;
 use slint::ComponentHandle;
 
 use crate::accounts::fill;
@@ -42,14 +44,17 @@ impl Current {
         }
     }
 
-    /// Loader the selector opens with: its own if it can be chosen, otherwise vanilla.
+    /// What the selector opens with: its own loader if it can be chosen, otherwise vanilla;
+    /// and the snapshots if it is on one, so that its version is in the list.
     pub fn picker(&self) -> Picker {
         let loader = if LOADERS.contains(&self.loader.as_str()) {
             self.loader.as_str()
         } else {
             "vanilla"
         };
-        Picker::new(Some(self.mc.clone()), loader, self.loader_version.clone())
+        let mut p = Picker::new(Some(self.mc.clone()), loader, self.loader_version.clone());
+        p.snapshots = self.mc.contains('-') || release_number(&self.mc).is_none();
+        p
     }
 
     /// «1.21.4 · Fabric 0.16.10» (what follows «Ahora:», "Now:").
@@ -68,6 +73,40 @@ pub fn changed(cur: &Current, p: &Picker) -> bool {
     p.mc.as_deref() != Some(cur.mc.as_str())
         || p.loader != cur.loader
         || (p.loader != "vanilla" && p.loader_version != cur.loader_version)
+}
+
+/// `1.21.5` and `1.21.5-rc-1` → `[1, 21, 5]`; `25w14a` → `None`.
+fn release_number(mc: &str) -> Option<Vec<u32>> {
+    let number = mc.split_once('-').map_or(mc, |(n, _)| n);
+    number.split('.').map(|n| n.parse().ok()).collect()
+}
+
+/// Is going from `from` to `to` a downgrade, which can break worlds? Two different release
+/// numbers decide by themselves, whatever the date: 26.1.2-rc-1 came out after
+/// 26.2-snapshot-1. With the same number (26.4-snapshot-10 and 26.4-rc-1), or a name without
+/// one (25w14a), the one that came out first is the older one. If that is not known, it
+/// counts as a downgrade (better an extra warning than none).
+pub fn downgrade(from: &str, to: &str, p: &Picker) -> bool {
+    if from == to {
+        return false;
+    }
+    match (release_number(from), release_number(to)) {
+        (Some(a), Some(b)) if a != b => b < a,
+        _ => p.came_before(from, to) != Some(true),
+    }
+}
+
+/// Can the mods that loaded with `from` stop loading with `to`? Changing the loader does not
+/// touch the mods folder (`Core::change_instance_version`): the jars stay and the new loader
+/// skips the ones that are not for it. Vanilla loads none, so leaving it does not lose any.
+pub fn mods_at_risk(from: &str, to: &str) -> bool {
+    let accepted = |l: &str| LoaderKind::parse(l).map_or_else(Vec::new, loader_names);
+    if from == to || from == "vanilla" {
+        return false;
+    }
+    let (before, after) = (accepted(from), accepted(to));
+    // Empty: a loader whose mods are not known (custom, LabyMod).
+    before.is_empty() || before.iter().any(|l| !after.contains(l))
 }
 
 /// What is requested from the core when applying.
@@ -240,6 +279,13 @@ impl ChangeVersion {
                 .into(),
         );
         st.set_target_loader(s.picker.loader.as_str().into());
+        st.set_downgrade(
+            s.picker
+                .mc
+                .as_deref()
+                .is_some_and(|mc| downgrade(&s.current.mc, mc, &s.picker)),
+        );
+        st.set_mods_at_risk(mods_at_risk(&s.current.loader, &s.picker.loader));
         st.set_picker(s.picker.view(&lang));
         st.set_backup(s.backup);
         st.set_busy(s.busy);
@@ -465,6 +511,101 @@ mod tests {
         let mut p = v.picker();
         p.loader_version = Some("x".into());
         assert!(!changed(&v, &p));
+    }
+
+    #[test]
+    fn bajar_de_version() {
+        // The numbers settle it, also without a list.
+        let p = current("vanilla", None).picker();
+        for (from, to) in [
+            ("1.21.4", "1.21.3"),
+            ("1.21.4", "1.21"),
+            ("1.21.10", "1.21.9"),
+            ("26.1", "1.21.11"),
+            ("26.4-snapshot-10", "26.3"),
+        ] {
+            assert!(downgrade(from, to, &p), "{from} → {to}");
+            assert!(!downgrade(to, from, &p), "{to} → {from}");
+        }
+        assert!(!downgrade("1.21.4", "1.21.4", &p));
+        // Not in the list: it warns.
+        assert!(downgrade("25w14a", "1.21.5", &p));
+        assert!(downgrade("1.21.4", "25w14a", &p));
+    }
+
+    #[test]
+    fn bajar_de_version_con_snapshots() {
+        // In the manifest's order, newest first.
+        let list = [
+            "26.4",
+            "26.4-rc-2",
+            "26.4-rc-1",
+            "26.4-snapshot-10",
+            "26.4-snapshot-9",
+            "26.1.2-rc-1",
+            "26.2-snapshot-1",
+            "1.21.5",
+            "25w14a",
+            "1.21.4",
+            "24w10a",
+            "1.14.2 Pre-Release 4",
+        ];
+        let mut p = current("vanilla", None).picker();
+        p.set_versions(
+            true,
+            Ok(list.iter().map(|v| Version::new(v, "snapshot")).collect()),
+        );
+        for (i, to) in list.iter().enumerate() {
+            for from in &list[i + 1..] {
+                // The only pair whose numbers go against the dates.
+                let backwards = (*from, *to) == ("26.2-snapshot-1", "26.1.2-rc-1");
+                assert_eq!(downgrade(from, to, &p), backwards, "{from} → {to}");
+                assert_eq!(downgrade(to, from, &p), !backwards, "{to} → {from}");
+            }
+        }
+    }
+
+    /// The version of the instance is in the list it opens with.
+    #[test]
+    fn desde_una_snapshot_abre_con_snapshots() {
+        for (mc, snapshots) in [
+            ("1.21.4", false),
+            ("26.4", false),
+            ("26.4-rc-1", true),
+            ("25w14a", true),
+            ("1.14.2 Pre-Release 4", true),
+        ] {
+            let c = Current {
+                mc: mc.into(),
+                ..current("vanilla", None)
+            };
+            assert_eq!(c.picker().snapshots, snapshots, "{mc}");
+        }
+    }
+
+    #[test]
+    fn mods_que_pueden_no_cargar() {
+        for (from, to) in [
+            ("fabric", "neoforge"),
+            ("forge", "neoforge"),
+            ("quilt", "fabric"),
+            ("fabric", "vanilla"),
+            // What they load is not known.
+            ("custom", "vanilla"),
+            ("labymod", "fabric"),
+        ] {
+            assert!(mods_at_risk(from, to), "{from} → {to}");
+        }
+        for (from, to) in [
+            ("fabric", "fabric"),
+            ("custom", "custom"),
+            // Quilt also loads the Fabric ones.
+            ("fabric", "quilt"),
+            // Vanilla was not loading any.
+            ("vanilla", "fabric"),
+        ] {
+            assert!(!mods_at_risk(from, to), "{from} → {to}");
+        }
     }
 
     #[test]

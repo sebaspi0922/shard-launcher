@@ -746,8 +746,9 @@
   "backupModeFullDesc": "Mundos, mods, recursos, shaders y configuración del juego.",
   "backupModeWorlds": "Solo los mundos",
   "backupModeWorldsDesc": "Sustituye la carpeta de mundos; los mods y la configuración se quedan como están.",
-  "backupWarnFull": "Todo lo que hay ahora en la instancia se sustituye por la copia. Los cambios posteriores a la copia se pierden.",
-  "backupWarnWorlds": "Los mundos actuales se sustituyen por los de la copia. El progreso posterior a la copia se pierde.",
+  "backupWarnFull": "Lo que hay ahora en la instancia se sustituye por la copia.",
+  "backupWarnWorlds": "Los mundos vuelven a como estaban en la copia.",
+  "backupWarnNoSafety": "Sin una copia previa, lo que se sustituye no se puede recuperar.",
   "backupSafety": "Crear antes una copia del estado actual",
   "backupSafetyLabel": "Antes de restaurar",
   "backupRestoreFull": "Restaurar todo",
@@ -1051,8 +1052,10 @@
     }
   },
   "changeVersionApply": "Cambiar versión",
-  "changeVersionWarning": "Bajar de versión puede romper los mundos, y los mods tienen que ser de la nueva versión.",
-  "changeVersionBackup": "Copia antes",
+  "changeVersionDowngrade": "Bajar de versión puede estropear los mundos.",
+  "changeVersionMods": "Tus mods se quedan, pero pueden no cargar con el nuevo loader.",
+  "changeVersionModsVanilla": "Tus mods se quedan, pero Vanilla no los carga.",
+  "changeVersionBackup": "Hacer una copia antes",
   "changeVersionBackupLabel": "Antes de cambiar desde {version}",
   "@changeVersionBackupLabel": {
     "placeholders": {

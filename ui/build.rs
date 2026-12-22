@@ -21,7 +21,12 @@ fn main() {
         let po = arb::to_po(&arb, &template).unwrap_or_else(|e| panic!("{}: {e}", src.display()));
         let dir = out.join(lang).join("LC_MESSAGES");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("shard-ui.po"), po).unwrap();
+        // slint-build tells cargo to watch this folder: writing it every time makes cargo see
+        // it as changed and compile shard-ui again on every command.
+        let file = dir.join("shard-ui.po");
+        if std::fs::read_to_string(&file).ok().as_deref() != Some(po.as_str()) {
+            std::fs::write(file, po).unwrap();
+        }
     }
     // Debug information for `ElementHandle` (parity harness and
     // interaction tests). Debug only: it adds no weight in release.

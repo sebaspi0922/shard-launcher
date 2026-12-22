@@ -574,11 +574,13 @@ const SCENES: &[Scene] = &[
             change_version::with(|d| {
                 d.versions_loaded(false, Ok(fixtures::versions::sample_versions(false)))
             });
+            // A downgrade to another loader: the two lines that warn.
+            by_label(c.ui, "1.21.3").mock_single_click(PointerEventButton::Left);
             by_label(c.ui, "NeoForge").mock_single_click(PointerEventButton::Left);
             change_version::with(|d| {
                 d.loader_versions_loaded(
                     "neoforge",
-                    "1.21.4",
+                    "1.21.3",
                     Ok(fixtures::versions::sample_loader_versions()),
                 )
             });

@@ -303,6 +303,15 @@ fn bedrock_en_crear_y_en_el_detalle() {
     );
     assert_eq!(by_id(&ui, "bedrock-worlds").len(), 1);
     snap(&ui, &out.join("4-instancia-bedrock.png"));
+    // «Cambiar versión» and its warnings are only for Java.
+    ui.global::<InstanceState>().set_menu_open(true);
+    assert_eq!(by_id(&ui, "menu").len(), 1);
+    assert!(
+        ElementHandle::find_by_accessible_label(&ui, "Cambiar versión")
+            .next()
+            .is_none()
+    );
+    ui.global::<InstanceState>().set_menu_open(false);
     rec.take();
     ui.global::<InstanceState>().invoke_open_folder();
     assert_eq!(

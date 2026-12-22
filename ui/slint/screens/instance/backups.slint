@@ -774,24 +774,10 @@ component RestoreBackupDialog inherits FormDialog {
         clicked => { BackupsState.restore-worlds = true; }
     }
     Rectangle { height: 16px; }
-    Rectangle {
-        height: warn.height + 26px;
-        border-radius: Theme.radius-control;
-        background: Palette.warning.with-alpha(0.08);
-        border-width: 1px;
-        border-color: Palette.warning.with-alpha(0.35);
-        accessible-role: text;
-        accessible-label: root.worlds ? @tr("backupWarnWorlds") : @tr("backupWarnFull");
+    Lines {
+        text: !BackupsState.restore-safety ? @tr("backupWarnNoSafety") : root.worlds ? @tr("backupWarnWorlds") : @tr("backupWarnFull");
+        style: Type.body-small;
         accessible-id: "warn";
-        // Relleno 12 + el borde; icono arriba (crossAxisAlignment.start).
-        Icon { x: 13px; y: 13px; glyph: Icons.warning; size: 18px; color: Palette.warning; }
-        warn := Lines {
-            x: 13px + 18px + 8px;
-            y: 13px;
-            width: parent.width - self.x - 13px;
-            text: root.worlds ? @tr("backupWarnWorlds") : @tr("backupWarnFull");
-            color: Palette.text;
-        }
     }
     Rectangle { height: 8px; }
     CheckTile {
@@ -822,7 +808,8 @@ component RestoreBackupDialog inherits FormDialog {
         }
         FilledButton {
             text: root.worlds ? @tr("backupRestoreWorlds") : @tr("backupRestoreFull");
-            danger: true;
+            // Red only if what there is now is lost.
+            danger: !BackupsState.restore-safety;
             enabled: !root.busy;
             accessible-id: "filled-play";
             clicked => {
