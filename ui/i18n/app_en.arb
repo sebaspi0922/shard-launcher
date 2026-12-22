@@ -852,7 +852,7 @@
   "updateReady": "Ready. Restart Shard to use the new version.",
   "updateRestart": "Restart",
   "updateFailed": "Couldn’t update",
-  "updateManualHint": "This package updates manually: download the new one and install it.",
+  "updateManualHint": "Download it and install it by hand.",
   "settingsUpdates": "Updates",
   "settingsUpdatesCurrent": "Version {version}.",
   "settingsUpdatesUpToDate": "You’re on the latest version ({version}).",

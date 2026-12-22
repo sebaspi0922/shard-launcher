@@ -135,11 +135,15 @@ export component TipArea inherits TouchArea {
 
 // Capa que pinta el globo (va al final de MainWindow, encima de todo).
 export component TipLayer inherits Rectangle {
-    // Tooltip de Material: debajo del elemento, 24 px bajo su centro.
+    // Material's tooltip: 24 px under the centre of the element, or over it at the bottom of
+    // the window, where it would cover the element.
+    property <length> middle: Tips.ay + Tips.ah / 2;
+    property <bool> over: middle + 24px + bubble.height + 8px > root.height && middle - 24px - bubble.height >= 8px;
     property <length> gx: Tips.side == TipSide.right ? Tips.ax + Tips.aw + 8px
         : max(8px, min(root.width - bubble.width - 8px, Tips.ax + (Tips.aw - bubble.width) / 2));
     property <length> gy: Tips.side == TipSide.right ? Tips.ay + (Tips.ah - bubble.height) / 2
-        : min(root.height - bubble.height - 8px, Tips.ay + Tips.ah / 2 + 24px);
+        : root.over ? root.middle - 24px - bubble.height
+        : min(root.height - bubble.height - 8px, root.middle + 24px);
     accessible-role: none;
     Timer {
         interval: 350ms;

@@ -442,6 +442,24 @@ pub const SCENES: &[Scene] = &[
             c.update_checked(Some(fixtures::sample_update()), false);
         },
     },
+    // Both notices at once: the crash on top.
+    Scene {
+        name: "notices_both_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |x| {
+            let (c, ui) = (x.ctl, x.ui);
+            home(c, ui);
+            c.show_crash(CrashNotice {
+                game_id: 2,
+                instance_id: "create-aeronautica".into(),
+                code: Some(1),
+                crash_report: None,
+                signal: None,
+            });
+            c.update_checked(Some(fixtures::sample_update()), false);
+        },
+    },
     // Fase 3: instance detail. Each tab or dialog adds its scenes below its marker (so the
     // branches do not collide).
     // F3 menu

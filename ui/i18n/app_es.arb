@@ -1591,7 +1591,7 @@
   "updateReady": "Lista. Reinicia Shard para usar la nueva versión.",
   "updateRestart": "Reiniciar",
   "updateFailed": "No se pudo actualizar",
-  "updateManualHint": "Este paquete se actualiza a mano: descarga el nuevo e instálalo.",
+  "updateManualHint": "Descárgala e instálala a mano.",
   "settingsUpdates": "Actualizaciones",
   "settingsUpdatesCurrent": "Versión {version}.",
   "@settingsUpdatesCurrent": {

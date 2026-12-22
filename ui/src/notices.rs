@@ -1,5 +1,4 @@
-//! Floating notices at the bottom right: new version (`app/lib/core/updates.dart`) and
-//! unexpected game close (`app/lib/core/crash_notice.dart`). Pure logic.
+//! Notices under the page: new version and unexpected game close. Pure logic.
 
 use std::collections::HashSet;
 
@@ -28,6 +27,27 @@ impl From<&lcore::update::UpdateInfo> for UpdateView {
             can_install: i.can_install(),
             download_url: i.download_url().to_owned(),
         }
+    }
+}
+
+impl UpdateView {
+    /// The new version and the current one as they are shown: without the package revision
+    /// (`.r40`), unless it is the only difference.
+    pub fn labels(&self) -> (&str, &str) {
+        let (new, current) = (short(&self.version), short(&self.current));
+        if new == current {
+            (&self.version, &self.current)
+        } else {
+            (new, current)
+        }
+    }
+}
+
+/// `v` without a final `.r<digits>`.
+fn short(v: &str) -> &str {
+    match v.rsplit_once(".r") {
+        Some((s, r)) if !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()) => s,
+        _ => v,
     }
 }
 
@@ -230,6 +250,26 @@ mod tests {
             notes_url: None,
             can_install: true,
             download_url: "u".into(),
+        }
+    }
+
+    #[test]
+    fn versiones_sin_la_revision_del_paquete() {
+        for (version, current, shown) in [
+            ("0.2.0.r40", "0.1.0.r27", ("0.2.0", "0.1.0")),
+            // Only the revision changes: without it both would read the same.
+            ("0.2.0.r41", "0.2.0.r40", ("0.2.0.r41", "0.2.0.r40")),
+            (
+                "0.2.0-beta.3",
+                "0.2.0-beta.2",
+                ("0.2.0-beta.3", "0.2.0-beta.2"),
+            ),
+        ] {
+            let i = UpdateView {
+                current: current.into(),
+                ..info(version)
+            };
+            assert_eq!(i.labels(), shown);
         }
     }
 

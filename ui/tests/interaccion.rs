@@ -17,6 +17,7 @@ use shard_ui::controller::{Actions, Controller};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
 use shard_ui::launch::Failure;
+use shard_ui::notices::{CrashNotice, UpdateView};
 use shard_ui::prefs::UiPrefs;
 use shard_ui::theme::Style;
 use shard_ui::window::Shell;
@@ -717,6 +718,7 @@ fn aviso_de_cierre_inesperado() {
     assert_eq!(n.get_crash_line(), "Create: Aeronáutica · código 1");
     click(&by_id(&a.ui, "crash-diagnose")[0]);
     assert!(!n.get_crash_shown());
+    assert!(by_id(&a.ui, "crash-banner").is_empty());
     assert_eq!(
         a.log.0.borrow().last().unwrap(),
         "diagnose create-aeronautica"
@@ -782,13 +784,24 @@ fn cierre_por_senal() {
 
 fn aviso_de_version_nueva() {
     let a = home_app("es");
-    a.ctl.update_checked(Some(fixtures::sample_update()), false);
+    let update = UpdateView {
+        notes: Some("Novedades:\n- Actualizador integrado\n- Bandeja".into()),
+        ..fixtures::sample_update()
+    };
+    a.ctl.update_checked(Some(update), false);
     settle();
     let n = a.ui.global::<Notices>();
     assert!(n.get_update_shown());
+    // The package revision (`.r40`) says nothing to the user.
+    assert_eq!(n.get_update_version(), "0.2.0");
     assert_eq!(
         n.get_update_status(),
-        "Actualizador integrado y arreglos de la bandeja."
+        "Novedades:\n- Actualizador integrado\n- Bandeja"
+    );
+    // The strip has one line.
+    assert_eq!(
+        n.get_update_line(),
+        "Novedades: - Actualizador integrado - Bandeja"
     );
     click(&by_id(&a.ui, "update-install")[0]);
     assert_eq!(a.log.0.borrow().last().unwrap(), "install");
@@ -809,8 +822,105 @@ fn aviso_de_version_nueva() {
     // A dismissed notice does not come back with the same version on an automatic check.
     click(&inside(&by_id(&a.ui, "update-banner")[0], "Cerrar"));
     assert!(!n.get_update_shown());
+    assert!(by_id(&a.ui, "update-banner").is_empty());
     a.ctl.update_checked(Some(fixtures::sample_update()), false);
     assert!(!n.get_update_shown());
+}
+
+/// The notices have their own room: strips of 52 px under the page, the crash on top, right of
+/// the rail. They cover neither «Jugar» nor the toast.
+fn los_avisos_ocupan_su_sitio() {
+    for lang in ["es", "en"] {
+        let a = home_app(lang);
+        a.ctl.show_crash(CrashNotice {
+            game_id: 2,
+            instance_id: "create-aeronautica".into(),
+            code: Some(1),
+            crash_report: None,
+            signal: None,
+        });
+        a.ctl.update_checked(Some(fixtures::sample_update()), false);
+        a.ui.set_toast_message("Copiado".into());
+        a.ui.set_toast_shown(true);
+        // Physical: 1280 × 800, 1200 × 750 and 960 × 600 logical, the smallest window.
+        for (w, h) in [(1280.0, 800.0), (960.0, 600.0), (768.0, 480.0)] {
+            resize_physical(&a.ui, w, h);
+            let at = format!("{lang} {w} × {h}");
+            let sf = a.ui.window().scale_factor();
+            let (w, h) = (w / sf, h / sf);
+            let near = |got: f32, want: f32, what: &str| {
+                assert!((got - want).abs() < 0.5, "{at}, {what}: {got}, want {want}");
+            };
+            let rail = right(&by_id(&a.ui, "rail")[0]);
+            let (crash, update) = (
+                &by_id(&a.ui, "crash-banner")[0],
+                &by_id(&a.ui, "update-banner")[0],
+            );
+            near(
+                update.absolute_position().y,
+                bottom(crash),
+                "one on the other",
+            );
+            near(bottom(update), h, "the bottom");
+            for strip in [crash, update] {
+                near(strip.size().height, 52.0, "height");
+                near(strip.absolute_position().x, rail, "left");
+                near(right(strip), w, "right");
+                let close = inside(strip, if lang == "es" { "Cerrar" } else { "Close" });
+                assert!(right(&close) <= w, "{at}: the close button is outside");
+            }
+            let top = crash.absolute_position().y;
+            let play = bottom(&by_id(&a.ui, "hero-play-btn")[0]);
+            assert!(play <= top, "{at}: «Jugar» ends at {play}, strips at {top}");
+            near(bottom(&by_id(&a.ui, "toast")[0]), top - 24.0, "the toast");
+        }
+    }
+}
+
+/// At the bottom of the window a tooltip goes above what it explains, not over it.
+fn los_globos_no_tapan_su_aviso() {
+    let a = home_app("es");
+    a.ctl.show_crash(CrashNotice {
+        game_id: 2,
+        instance_id: "create-aeronautica".into(),
+        code: Some(1),
+        crash_report: None,
+        signal: None,
+    });
+    let update = UpdateView {
+        notes: Some("Una lista de novedades que no cabe en la franja. ".repeat(6)),
+        ..fixtures::sample_update()
+    };
+    a.ctl.update_checked(Some(update), false);
+    settle();
+    let strip = |id: &str| by_id(&a.ui, id).remove(0);
+    let title = inside(&strip("update-banner"), "Shard 0.2.0 disponible");
+    for (what, on, tip) in [
+        (
+            "close, on top",
+            inside(&strip("crash-banner"), "Cerrar"),
+            "Cerrar",
+        ),
+        (
+            "close, at the bottom",
+            inside(&strip("update-banner"), "Cerrar"),
+            "Cerrar",
+        ),
+        ("the notes", title, "Una lista"),
+    ] {
+        point_at(&a.ui, &on);
+        settle();
+        slint::platform::update_timers_and_animations();
+        let tooltip = by_id(&a.ui, "tooltip").remove(0);
+        let text = tooltip.accessible_label().unwrap();
+        assert!(text.starts_with(tip), "{what}: «{text}»");
+        let (top, end) = (tooltip.absolute_position().y, bottom(&tooltip));
+        assert!(
+            end <= on.absolute_position().y || top >= bottom(&on),
+            "{what}: the tooltip, {top} to {end}, covers it"
+        );
+        assert!(top >= 8.0 && end <= 792.0, "{what}: {top} to {end}");
+    }
 }
 
 /// Element with that label inside another.
@@ -1204,6 +1314,8 @@ fn interacciones() {
     aviso_de_cierre_inesperado();
     cierre_por_senal();
     aviso_de_version_nueva();
+    los_avisos_ocupan_su_sitio();
+    los_globos_no_tapan_su_aviso();
     entrar_a_un_servidor();
     jugar_visible_en_ventanas_bajas();
     cambiar_cuenta_desde_inicio();

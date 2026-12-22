@@ -26,6 +26,7 @@ use shard_ui::curseforge::Keys;
 use shard_ui::doctor::Doctor;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
+use shard_ui::notices::CrashNotice;
 use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
 use shard_ui::theme::Style;
@@ -393,6 +394,59 @@ fn acciones_de_avisos_skins_registros_y_aspecto() {
     tab_hasta(&b.ui, 60, |f| f.id == "chip").expect("Tab llega a la cuenta");
     teclado::enter(&b.ui);
     assert!(b.ui.global::<AccountsState>().get_panel_open());
+}
+
+/// The strips of the notices come after the page. A closed one is gone, and Tab goes on from a
+/// valid stop; in the first run, with the page hidden, they are not stops.
+fn avisos_con_teclado() {
+    let a = app(Route::Home);
+    let ui = &a.ui;
+    a.ctl.show_crash(CrashNotice {
+        game_id: 2,
+        instance_id: "create-aeronautica".into(),
+        code: Some(1),
+        crash_report: None,
+        signal: None,
+    });
+    a.ctl.update_checked(Some(fixtures::sample_update()), false);
+    settle();
+    let round = teclado::recorrer_con_tab(ui, 80);
+    assert!(round.len() < 80, "Tab does not come back: {round:?}");
+    assert!(
+        round.ends_with(
+            &[
+                "Diagnosticar",
+                "Ver registros",
+                "Cerrar",
+                "Actualizar",
+                "Novedades",
+                "Cerrar"
+            ]
+            .map(String::from)
+        ),
+        "{round:?}"
+    );
+
+    teclado::quitar_foco(ui);
+    ui.set_first_run(true);
+    settle();
+    let wizard = teclado::recorrer_con_tab(ui, 80);
+    assert!(!wizard.contains(&"Actualizar".into()), "{wizard:?}");
+    teclado::quitar_foco(ui);
+    ui.set_first_run(false);
+    settle();
+    let back = teclado::recorrer_con_tab(ui, 80);
+    assert!(back.contains(&"Actualizar".into()), "{back:?}");
+
+    tab_hasta(ui, 80, |f| f.id == "crash-logs").expect("Tab llega a «Ver registros»");
+    teclado::tab(ui);
+    assert_eq!(nombre_foco(ui), "Cerrar");
+    teclado::enter(ui);
+    assert!(by_id(ui, "crash-banner").is_empty());
+    assert_eq!(by_id(ui, "update-banner").len(), 1);
+    teclado::tab(ui);
+    let stop = teclado::focused(ui).expect("Tab goes on after closing a notice");
+    assert!(stop.es_valido(), "{stop}");
 }
 
 /// Ajustes appearance without a background image: the "from the style" background is its
@@ -1510,6 +1564,7 @@ fn recorridos_con_tab() {
     instancias_orden();
     registros_sin_paradas_invisibles();
     acciones_de_avisos_skins_registros_y_aspecto();
+    avisos_con_teclado();
     aspecto_con_teclado();
     lapiz_de_la_imagen_con_teclado();
     amigos_con_teclado();
