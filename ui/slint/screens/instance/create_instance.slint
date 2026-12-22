@@ -13,8 +13,9 @@ import { ListCell } from "../../components/list.slint";
 import { InstancesState } from "../instances.slint";
 import { FilledButton, TextButton } from "../../components/buttons.slint";
 import { FormDialog, DialogActions, ErrorNote } from "../../components/feedback.slint";
-import { TextField, LabeledField } from "../../components/inputs.slint";
-import { SelectMenu, SelectOption } from "../../components/select.slint";
+import { TextField, LabeledField, FieldLabel } from "../../components/inputs.slint";
+import { SelectButton, SelectOption } from "../../components/select.slint";
+import { GroupItem } from "../../components/group.slint";
 
 // Una fila de la lista de versiones.
 export struct VersionRow {
@@ -225,6 +226,7 @@ export component VersionPicker inherits VerticalLayout {
     }
     Rectangle { height: 4px; }
     TextField {
+        height: 40px;
         text <=> root.search;
         placeholder: @tr("createSearchVersion");
         prefix-icon: Icons.search;
@@ -268,115 +270,39 @@ export component VersionPicker inherits VerticalLayout {
     }
 }
 
-// LoaderOption: casilla de 38 con borde, nombre y radio
-// (más 6 de separación debajo).
-component LoaderOption inherits Rectangle {
+// A loader: a plain row with its name and its radio. The arrows go from one to the next.
+component LoaderOption inherits GroupItem {
     in property <string> loader;
-    in property <bool> selected;
-    callback clicked;
-    height: 44px;
+    height: 36px;
+    border-radius: Theme.radius-control;
+    inset: 4px;
+    vertical: true;
+    // A veil and not `surface2`, which is darker than a dialog and would sink the row.
+    background: root.selected || ta.has-hover ? Palette.hover : transparent;
     accessible-role: radio-button;
     accessible-label: Fmt.loader(loader);
     accessible-checkable: true;
-    accessible-checked: selected;
+    accessible-checked: root.selected;
     accessible-id: "loader";
     accessible-action-default => { root.clicked(); }
-    Rectangle {
-        y: 0;
-        height: 38px;
-        border-radius: Theme.radius-control;
-        background: root.selected ? Palette.accent-fill(0.7) : ta.has-hover ? Palette.surface2 : Palette.surface1;
-        border-width: 1px;
-        border-color: root.selected ? Palette.accent.with-alpha(0.75) : Palette.border-strong;
-        HorizontalLayout {
-            padding-left: 12px;
-            padding-right: 12px;
-            Txt {
-                text: Fmt.loader(root.loader);
-                width: self.preferred-width;
-                style: root.selected ? { size: Type.body-medium.size, weight: 600, line-height: Type.body-medium.line-height, letter-spacing: 0, nudge: Type.body-medium.nudge } : Type.body-medium;
-                y: (parent.height - self.height) / 2;
-            }
-            Rectangle { horizontal-stretch: 1; }
-            Icon {
-                glyph: root.selected ? Icons.radio-checked : Icons.radio-unchecked;
-                size: 18px;
-                color: root.selected ? Palette.accent : Palette.text-muted;
-                y: (parent.height - self.height) / 2;
-            }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 8px;
+        Txt {
+            horizontal-stretch: 1;
+            text: Fmt.loader(root.loader);
+            style: root.selected ? { size: Type.body-medium.size, weight: 600, line-height: Type.body-medium.line-height, letter-spacing: 0, nudge: Type.body-medium.nudge } : Type.body-medium;
+            y: (parent.height - self.height) / 2;
         }
-        ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
-    }
-}
-
-// DropdownButtonFormField de la versión del loader: campo de 48 con la
-// etiqueta flotante, el valor (titleMedium) y la flecha. El menú es el de
-// SelectButton (SelectMenuLayer).
-component LoaderVersionField inherits Rectangle {
-    in property <PickerData> data;
-    callback changed(string);
-    property <int> owner;
-    property <int> serial: SelectMenu.serial;
-    changed serial => {
-        if SelectMenu.picked-owner == root.owner && SelectMenu.picked != root.data.lv-value {
-            root.changed(SelectMenu.picked);
+        Icon {
+            glyph: root.selected ? Icons.radio-checked : Icons.radio-unchecked;
+            size: 18px;
+            color: root.selected ? Palette.accent : Palette.text-muted;
+            y: (parent.height - self.height) / 2;
         }
     }
-    init => { owner = SelectMenu.new-owner(); }
-    height: 48px;
-    border-radius: Theme.radius-control;
-    background: Palette.surface1;
-    border-width: 1px;
-    border-color: Palette.border-strong;
-    accessible-role: combobox;
-    accessible-label: root.data.loader == "horizon" ? @tr("createHorizonBuild") : root.data.loader == "bedrock" ? @tr("createBedrockVersion") : @tr("createLoaderVersion");
-    accessible-value: data.lv-label;
-    accessible-expandable: true;
-    accessible-expanded: SelectMenu.open && SelectMenu.owner == root.owner;
-    accessible-action-default => { root.toggle(); }
-    Rectangle {
-        x: 14px;
-        y: -1px;
-        width: lab.preferred-width + 8px;
-        height: 3px;
-        background: Palette.dialog;
-    }
-    lab := Txt {
-        x: 18px;
-        y: 0.5px - self.height / 2;
-        width: self.preferred-width;
-        text: root.data.loader == "horizon" ? @tr("createHorizonBuild") : root.data.loader == "bedrock" ? @tr("createBedrockVersion") : @tr("createLoaderVersion");
-        style: Type.caption;
-        color: Palette.accent;
-        accessible-role: none;
-    }
-    Txt {
-        x: 18px;
-        width: parent.width - 18px - 48px;
-        y: (parent.height - self.height) / 2;
-        text: root.data.lv-label;
-        style: Type.title-medium;
-        accessible-role: none;
-    }
-    // Icons.arrow_drop_down (24): triángulo de 10 × 5 centrado.
-    Path {
-        x: parent.width - 14px - 24px + 7px;
-        y: (parent.height - 24px) / 2 + 10px;
-        width: 10px;
-        height: 5px;
-        viewbox-width: 10;
-        viewbox-height: 5;
-        fill: Palette.dropdown-arrow;
-        MoveTo { x: 0; y: 0; }
-        LineTo { x: 5; y: 5; }
-        LineTo { x: 10; y: 0; }
-        Close { }
-    }
-    TouchArea { mouse-cursor: pointer; clicked => { root.toggle(); } }
-    function toggle() {
-        SelectMenu.show(root.owner, root.data.lv-options, root.data.lv-value, max(100px, root.width - 60px),
-            self.absolute-position.x, self.absolute-position.y, self.width, self.height);
-    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
 }
 
 // Un motor en el selector: radio, nombre, estado y, si no está, su botón.
@@ -387,10 +313,7 @@ component EngineItem inherits Rectangle {
     callback action;
     min-height: 56px;
     border-radius: Theme.radius-control;
-    background: root.selected ? Palette.accent-fill(0.7)
-        : ta.has-hover && root.engine.selectable ? Palette.hover : transparent;
-    border-width: 1px;
-    border-color: root.selected ? Palette.accent.with-alpha(0.75) : root.engine.selectable ? Palette.border-strong : Palette.border;
+    background: root.selected || (ta.has-hover && root.engine.selectable) ? Palette.hover : transparent;
     accessible-role: radio-button;
     accessible-label: root.engine.name;
     accessible-description: root.engine.status;
@@ -413,7 +336,7 @@ component EngineItem inherits Rectangle {
         Icon {
             glyph: root.selected ? Icons.radio-checked : Icons.radio-unchecked;
             size: 18px;
-            color: root.selected ? Palette.on-accent-container : root.engine.selectable ? Palette.text-muted : Palette.text-disabled;
+            color: root.selected ? Palette.accent : root.engine.selectable ? Palette.text-muted : Palette.text-disabled;
             y: (parent.height - self.height) / 2;
         }
         VerticalLayout {
@@ -423,12 +346,12 @@ component EngineItem inherits Rectangle {
             Txt {
                 text: root.engine.name;
                 style: root.selected ? { size: Type.body-medium.size, weight: 600, line-height: Type.body-medium.line-height, letter-spacing: 0, nudge: Type.body-medium.nudge } : Type.body-medium;
-                color: root.selected ? Palette.on-accent-container : root.engine.available ? Palette.text : Palette.text-muted;
+                color: root.engine.available ? Palette.text : Palette.text-muted;
             }
             Txt {
                 text: root.engine.status;
                 style: Type.body-small;
-                color: root.selected ? Palette.on-accent-container : root.engine.available ? Palette.text-secondary : Palette.text-muted;
+                color: root.engine.available ? Palette.text-secondary : Palette.text-muted;
                 accessible-id: "engine-status";
             }
             if root.engine.warning != "": HorizontalLayout {
@@ -445,7 +368,7 @@ component EngineItem inherits Rectangle {
         }
         if root.engine.action != "": TextButton {
             text: root.engine.action;
-            tint: Palette.accent;
+            tint: Palette.text;
             y: (parent.height - self.height) / 2;
             accessible-id: "engine-action";
             clicked => { root.action(); }
@@ -458,15 +381,32 @@ component EngineItem inherits Rectangle {
 component LoaderVersionBox inherits VerticalLayout {
     in property <PickerData> data;
     callback select-version(string);
+    property <string> label: root.data.loader == "horizon" ? @tr("createHorizonBuild") : root.data.loader == "bedrock" ? @tr("createBedrockVersion") : @tr("createLoaderVersion");
     if root.data.lv-state == 1: Rectangle {
         height: 2px;
         background: Palette.progress-track;
         Rectangle { x: 0; width: parent.width * 0.4; background: Palette.accent; }
     }
-    if root.data.lv-state == 2: LoaderVersionField {
-        data: root.data;
-        accessible-id: "loader-version";
-        changed(v) => { root.select-version(v); }
+    if root.data.lv-state == 2: VerticalLayout {
+        // Choosing breaks the binding of `value`: when Rust goes back to the latest, it is told.
+        property <string> current: root.data.lv-value;
+        changed current => { pick.value = self.current; }
+        FieldLabel { text: root.label; }
+        Rectangle { height: 6px; }
+        // The visible 40 px of the button, without its touch margin: it ends level with the list.
+        Rectangle {
+            height: 40px;
+            pick := SelectButton {
+                y: -4px;
+                width: parent.width;
+                options: root.data.lv-options;
+                value: root.data.lv-value;
+                accessible-label: root.label;
+                accessible-value: root.data.lv-label;
+                accessible-id: "loader-version";
+                changed(v) => { root.select-version(v); }
+            }
+        }
     }
     if root.data.lv-state == 3: Txt { text: root.data.lv-empty; style: Type.body-small; color: Palette.warning; }
     if root.data.lv-state == 4: ErrorNote { message: root.data.lv-error; detail: root.data.lv-error-detail; details-label: @tr("details"); }
@@ -477,9 +417,17 @@ export component LoaderColumn inherits VerticalLayout {
     in property <PickerData> data;
     callback select(string);
     callback select-version(string);
-    Txt { text: @tr("createLoader"); style: Type.title-small; }
-    Rectangle { height: 8px; }
-    for l in ["vanilla", "fabric", "quilt", "forge", "neoforge"]: LoaderOption {
+    property <int> destination: -1;
+    // Level with «Versión de Minecraft», and the first loader with the search field.
+    Rectangle {
+        height: 48px;
+        Txt { x: 0; y: (parent.height - self.height) / 2; text: @tr("createLoader"); style: Type.title-small; }
+    }
+    Rectangle { height: 4px; }
+    for l[i] in ["vanilla", "fabric", "quilt", "forge", "neoforge"]: LoaderOption {
+        position: i;
+        total: 5;
+        target <=> root.destination;
         loader: l;
         selected: l == root.data.loader;
         clicked => { root.select(l); }
@@ -637,7 +585,7 @@ component BedrockForm inherits HorizontalLayout {
                 text: @tr("createChangeEngine");
                 icon: Icons.expand-more;
                 icon-size: 16px;
-                tint: Palette.text-muted;
+                tint: Palette.text-secondary;
                 accessible-id: "change-engine";
                 clicked => { root.more = !root.more; }
             }
@@ -648,7 +596,6 @@ component BedrockForm inherits HorizontalLayout {
         width: (parent.width - 20px) * 4 / 9;
         alignment: start;
         spacing: 16px;
-        Rectangle { height: 4px; }
         LoaderVersionBox {
             data: root.data;
             select-version(v) => { root.select-version(v); }
@@ -683,7 +630,6 @@ component HorizonForm inherits HorizontalLayout {
     VerticalLayout {
         width: (parent.width - 20px) * 4 / 9;
         alignment: start;
-        Rectangle { height: 4px; }
         LoaderVersionBox {
             data: root.data;
             select-version(v) => { root.select-version(v); }
@@ -696,7 +642,6 @@ component CreateInstanceDialog inherits FormDialog {
     // Sin otras ediciones el diálogo es el de siempre, con su título de siempre.
     property <bool> has-editions: CreateInstanceState.horizon || CreateInstanceState.bedrock;
     title: CreateInstanceState.picking || !root.has-editions ? @tr("createTitle") : @tr("createTitleEdition", CreateInstanceState.edition-name);
-    icon: Icons.add-box;
     panel-width: 720px;
     dismissed => { CreateInstanceState.cancel(); }
     if CreateInstanceState.picking: EditionStep {
@@ -706,7 +651,6 @@ component CreateInstanceDialog inherits FormDialog {
         LabeledField {
             text <=> CreateInstanceState.name;
             label: @tr("createName");
-            text-size: Type.body-large.size;
             placeholder: @tr("createNameHint");
             error: CreateInstanceState.name-error;
             accessible-id: "field";
@@ -714,7 +658,7 @@ component CreateInstanceDialog inherits FormDialog {
             // Al abrir ya en el formulario o al llegar desde las tarjetas.
             init => { self.focus-input(); }
         }
-        Rectangle { height: 20px; }
+        Rectangle { height: 16px; }
         if CreateInstanceState.edition == "java": HorizontalLayout {
             height: 330px;
             VersionPicker {

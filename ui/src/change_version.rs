@@ -501,9 +501,21 @@ mod tests {
         let mut p = c.picker();
         p.select_mc("1.21.5");
         assert!(changed(&c, &p));
-        // Choosing the same version again goes back to "the latest": it changes.
+        // The version and the loader it already has, chosen again or after passing by others.
         let mut p = c.picker();
         p.select_mc("1.21.4");
+        assert!(!changed(&c, &p));
+        p.select_loader("quilt");
+        p.select_loader("fabric");
+        assert!(!changed(&c, &p), "{:?}", p.loader_version);
+        p.select_mc("1.21.5");
+        p.select_loader("quilt");
+        p.select_mc("1.21.4");
+        assert_eq!(p.loader_version, None, "another loader");
+        p.select_loader("fabric");
+        assert!(!changed(&c, &p), "{:?}", p.loader_version);
+        // «La más reciente» chosen by hand does change it.
+        p.loader_version = None;
         assert!(changed(&c, &p));
         // In vanilla the loader version does not count.
         let v = current("vanilla", None);

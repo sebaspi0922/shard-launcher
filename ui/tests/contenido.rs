@@ -32,6 +32,7 @@ struct App {
     ctl: Rc<Controller>,
     content: Rc<Content>,
     keys: Rc<Keys>,
+    acc: Rc<Accounts>,
     servers: Rc<Servers>,
     rec: Recorder,
 }
@@ -48,7 +49,7 @@ fn app(lang: &str) -> App {
     acc.set_accounts(Ok(fixtures::sample_accounts()));
     let keys = Keys::new(&ui, ctl.clone(), Box::new(rec.clone()));
     let content = Content::new(&ui, ctl.clone(), Box::new(rec.clone()));
-    let servers = Servers::new(&ui, ctl.clone(), acc, Box::new(rec.clone()));
+    let servers = Servers::new(&ui, ctl.clone(), acc.clone(), Box::new(rec.clone()));
     {
         let (c, s) = (content.clone(), servers.clone());
         ctl.on_refresh(move |_| {
@@ -67,6 +68,7 @@ fn app(lang: &str) -> App {
         ctl,
         content,
         keys,
+        acc,
         servers,
         rec,
     }
@@ -1307,6 +1309,22 @@ fn servidores_dialogo() {
         a.ui.global::<ServersState>().get_dialog_instance(),
         "survival-amigos"
     );
+    // The account option names the active one, and says that it follows it.
+    let active = || {
+        let options = a.ui.global::<ServersState>().get_dialog_account_options();
+        let first = options.row_data(0).unwrap();
+        assert_eq!(first.value, "");
+        (first.label.to_string(), first.subtitle.to_string())
+    };
+    let follows = "La que esté activa al entrar";
+    assert_eq!(
+        active(),
+        ("Cuenta activa (NadiaK)".to_owned(), follows.to_owned())
+    );
+    assert_eq!(
+        labels(&a.ui, "select"),
+        ["Instancia con la que entrar", "Cuenta"]
+    );
     // Empty or invalid address: error and it is not saved.
     click(&by_id(&a.ui, "filled").last().unwrap().clone());
     assert!(a.rec.take().is_empty());
@@ -1360,10 +1378,17 @@ fn servidores_dialogo() {
     assert_eq!(st.get_dialog_instance(), "vanilla-puro");
     st.invoke_dialog_instance_changed("".into());
     click(&by_id(&a.ui, "filled").last().unwrap().clone());
+    // The active account was not chosen: none is saved.
     assert_eq!(
         a.rec.take(),
         ["save-server Some(\"s2\") «Hypixel» mc.hypixel.net None None"]
     );
+    a.servers.saved(Ok(()));
+    // Without accounts there is no name to give.
+    a.acc.set_accounts(Ok(vec![]));
+    a.servers.open_dialog(None);
+    settle();
+    assert_eq!(active(), ("Cuenta activa".to_owned(), follows.to_owned()));
 }
 
 fn servidores_menu_importar_y_orden() {

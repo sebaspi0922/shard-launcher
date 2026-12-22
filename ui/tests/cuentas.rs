@@ -6,7 +6,7 @@
 //! A single `#[test]`: the Slint test backend starts once per process.
 
 mod comun;
-use comun::teclado::{enter, focused, tab};
+use comun::teclado::{enter, focused, quitar_foco, tab};
 use comun::{NoActions, by_id, click_y_settle as click, settle, type_text};
 
 use std::rc::Rc;
@@ -746,21 +746,37 @@ fn cuenta_antigua_visible_sin_activacion() {
     assert_eq!(st.get_remove_id(), "antigua");
 }
 
-// The labeled field (LabeledField) also scrolls to the cursor: with a name that does not
-// fit, the end is seen, and when going back to the start it returns to its place.
+// The labeled field (LabeledField) has its name above, still, and a click on it goes to the
+// field. It also scrolls to the cursor: with a name that does not fit, the end is seen, and
+// when going back to the start it returns to its place.
 fn campo_con_etiqueta_se_desplaza_hasta_el_cursor() {
     let a = app("en");
     click(&by_label(&a.ui, "NadiaK")[0]);
     click(&by_label(&a.ui, "Add offline account")[0]);
     let field = by_id(&a.ui, "field").into_iter().next().unwrap();
-    let input = field
-        .query_descendants()
-        .match_id("LabeledField::input")
-        .find_first()
-        .unwrap();
+    let part = |id: &str| {
+        field
+            .query_descendants()
+            .match_id(format!("LabeledField::{id}"))
+            .find_first()
+            .unwrap()
+    };
+    let (input, label, frame) = (part("input"), part("lab"), part("box"));
+    let label_end = || label.absolute_position().y + label.size().height;
+    let empty = label_end();
+    assert!(empty <= frame.absolute_position().y, "the name is above");
+    quitar_foco(&a.ui);
+    assert_eq!(focused(&a.ui), None);
+    click(&label);
+    type_text(&a.ui, "a");
+    assert_eq!(field.accessible_value().as_deref(), Some("a"));
+    assert_eq!(label_end(), empty, "the name does not move");
+    field.set_accessible_value("");
+    settle();
+
     let x0 = input.absolute_position().x;
-    // Right edge of the text area (14 margin on the right).
-    let right = field.absolute_position().x + field.size().width - 14.0;
+    // Right edge of the text area (12 margin on the right).
+    let right = field.absolute_position().x + field.size().width - 12.0;
     let name = "nombre_demasiado_largo_".repeat(4);
     type_text(&a.ui, &name);
     assert!(

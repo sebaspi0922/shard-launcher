@@ -115,13 +115,12 @@ export component Snackbar inherits Rectangle {
 }
 
 // Diálogo de formulario (AppDialog de common.dart): velo, panel centrado de
-// ancho máximo `panel-width`, relleno 24/24/24/20, cabecera con icono de
-// acento y título, 16 hasta el cuerpo. El cuerpo y las acciones van como
+// ancho máximo `panel-width`, relleno 24/24/24/20, cabecera con el
+// título, 16 hasta el cuerpo. El cuerpo y las acciones van como
 // hijos; para las acciones, `DialogActions` (24 por encima, a la derecha).
 // Teclado: el foco queda dentro y Esc cierra si es descartable (ModalScope).
 export component FormDialog inherits Rectangle {
     in property <string> title;
-    in property <string> icon;
     in property <length> panel-width: 440px;
     // `false` = ni el clic en el velo ni Esc cierran (login de Microsoft).
     in property <bool> dismissible: true;
@@ -164,11 +163,7 @@ export component FormDialog inherits Rectangle {
                 padding-right: 24px;
                 padding-top: 24px;
                 padding-bottom: 20px;
-                HorizontalLayout {
-                    spacing: 12px;
-                    if root.icon != "": Icon { glyph: root.icon; size: 22px; color: Palette.text-secondary; y: (parent.height - self.height) / 2; }
-                    Txt { text: root.title; style: Type.title-large; accessible-id: "txt-dialog-title"; horizontal-stretch: 1; }
-                }
+                Txt { text: root.title; style: Type.title-large; accessible-id: "txt-dialog-title"; }
                 Rectangle { height: 16px; }
                 @children
             }

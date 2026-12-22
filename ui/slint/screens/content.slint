@@ -1070,7 +1070,6 @@ component ModpackDialog inherits Rectangle {
     if ContentState.modpack-phase == ModpackPhase.form: FormDialog {
         covered: root.covered;
         title: ContentState.modpack-title;
-        icon: Icons.inventory-2;
         panel-width: 500px;
         dismissible: false;
         accessible-id: "modpack-dialog";
@@ -1100,11 +1099,10 @@ component ModpackDialog inherits Rectangle {
             if ContentState.modpack-from-url: LabeledField {
                 label: "URL";
                 placeholder: "https://cdn.modrinth.com/…/pack.mrpack";
-                prefix-icon: Icons.link;
                 text <=> ContentState.modpack-url;
                 accessible-id: "modpack-url";
             }
-            Rectangle { height: 12px; }
+            Rectangle { height: 16px; }
         }
         LabeledField {
             label: @tr("modpackName");
@@ -1148,7 +1146,6 @@ component ModpackDialog inherits Rectangle {
     if ContentState.modpack-phase == ModpackPhase.done: FormDialog {
         covered: root.covered;
         title: @tr("modpackDoneTitle");
-        icon: Icons.check-circle;
         accessible-id: "modpack-done";
         dismissed => { ContentState.modpack-close(); }
         HorizontalLayout {

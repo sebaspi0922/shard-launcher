@@ -1452,6 +1452,63 @@ fn crear_instancia_foco_dentro() {
     );
 }
 
+/// «Nueva instancia» with the keyboard only: the loaders are one stop with arrows, Home and End,
+/// and the next one is the version of the loader, a dropdown like the others.
+fn crear_instancia_con_teclado() {
+    use shard_ui::fixtures::versions::{sample_loader_versions, sample_versions};
+    use slint::platform::Key;
+
+    let a = app(Route::Instances);
+    let ui = &a.ui;
+    a.create.open();
+    a.create.versions_loaded(false, Ok(sample_versions(false)));
+    settle();
+    a.rec.take();
+    let st = ui.global::<CreateInstanceState>();
+    let focus_id = || teclado::focused(ui).map(|f| f.id).unwrap_or_default();
+
+    tab_hasta(ui, 10, |f| f.id == "loader").expect("Tab llega a los loaders");
+    assert_eq!(nombre_foco(ui), "Vanilla");
+    for (key, loader) in [
+        (Key::DownArrow, "fabric"),
+        (Key::End, "neoforge"),
+        (Key::Home, "vanilla"),
+        (Key::DownArrow, "fabric"),
+    ] {
+        teclado::pulsar(ui, &[], key);
+        assert_eq!(st.get_picker().loader, loader);
+        assert_eq!(focus_id(), "loader");
+        assert_eq!(anillos(ui), 1, "anillo en {loader}");
+    }
+    assert_eq!(
+        a.rec.take(),
+        [
+            "loader-versions fabric 1.21.5",
+            "loader-versions neoforge 1.21.5"
+        ],
+        "the versions of each loader are asked for once"
+    );
+
+    a.create
+        .loader_versions_loaded("fabric", "1.21.5", Ok(sample_loader_versions()));
+    settle();
+    teclado::tab(ui);
+    assert_eq!(focus_id(), "loader-version");
+    assert_eq!(nombre_foco(ui), "Versión del loader");
+    teclado::enter(ui);
+    assert!(ui.global::<SelectMenu>().get_open(), "Intro abre el menú");
+    teclado::abajo(ui, &[]);
+    teclado::enter(ui);
+    assert!(!ui.global::<SelectMenu>().get_open());
+    assert!(st.get_open(), "Intro elige y no crea");
+    assert_eq!(
+        st.get_picker().lv_value.as_str(),
+        sample_loader_versions()[0]
+    );
+    assert_eq!(focus_id(), "loader-version", "el foco vuelve al botón");
+    assert_eq!(anillos(ui), 1);
+}
+
 /// Enter accepts a confirmation that is not a delete one (Restablecer skin); a repeated key
 /// (Enter that stayed pressed when it opened) does not. In the delete ones (`danger`, e.g.
 /// remove server) Enter does nothing.
@@ -1907,6 +1964,7 @@ fn recorridos_con_tab() {
     esc_cierra_dialogos_y_menus();
     confirmaciones_encima_de_otra_capa();
     crear_instancia_foco_dentro();
+    crear_instancia_con_teclado();
     intro_confirma();
     tarjetas_y_filas();
     papelera_conserva_el_foco();

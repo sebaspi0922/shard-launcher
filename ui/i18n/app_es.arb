@@ -1025,7 +1025,14 @@
   "serverInstance": "Instancia con la que entrar",
   "serverInstanceNone": "Ninguna",
   "serverAccount": "Cuenta",
-  "serverAccountActive": "La cuenta activa",
+  "serverAccountActive": "Cuenta activa ({name})",
+  "@serverAccountActive": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "serverAccountActiveNone": "Cuenta activa",
+  "serverAccountActiveDesc": "La que esté activa al entrar",
   "serverJoin": "Entrar",
   "serverJoinWith": "Entrar con {instance}",
   "@serverJoinWith": {
