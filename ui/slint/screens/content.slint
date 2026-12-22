@@ -15,7 +15,7 @@ import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.
 import { TextField, LabeledField } from "../components/inputs.slint";
 import { EmptyState, ErrorNote, FormDialog, DialogActions, CloseButton } from "../components/feedback.slint";
 import { ModalScope } from "../components/modal.slint";
-import { Tag, TipArea } from "../components/common.slint";
+import { TipArea } from "../components/common.slint";
 import { ColorBadge } from "../components/panels.slint";
 import { SelectButton, SelectOption } from "../components/select.slint";
 import { PillTabs, PillItem } from "../components/pills.slint";
@@ -56,6 +56,8 @@ export struct SheetVersion {
     enabled: bool,
     // El autor no deja bajarlo desde otras apps: el botón abre su página.
     blocked: bool,
+    // Es la que está en la instancia de destino.
+    installed: bool,
 }
 
 export enum ModpackPhase { form, installing, done }
@@ -104,13 +106,12 @@ export global ContentState {
     in property <ProjectItem> sheet-project;
     in property <bool> sheet-has-icon;
     in property <image> sheet-icon;
-    in property <string> sheet-kind;
-    in property <string> sheet-kind-label;
-    in property <string> sheet-source-label;
+    // «Mod · Modrinth · 98,4 M descargas · 1,09 M seguidores».
+    in property <string> sheet-facts;
+    in property <string> sheet-categories;
     // Título de la lista: «Archivos» en Bedrock, «Versiones compatibles» en el resto (según la
     // edición del proyecto de la ficha, no la de la página).
     in property <string> sheet-versions-title;
-    in property <[string]> sheet-categories;
     in property <bool> sheet-pack;
     in property <[SelectOption]> sheet-instance-options;
     in property <string> sheet-instance;
@@ -124,7 +125,7 @@ export global ContentState {
     // Bedrock: «El autor no deja bajar…» ("" = no hace falta) y si hay página que abrir.
     in property <string> sheet-blocked;
     in property <bool> sheet-has-page;
-    // «Ya está instalado…» o "".
+    // «Ya está instalado…» o "" (también si su fila ya lo dice).
     in property <string> sheet-installed;
     in property <LoadState> sheet-state: LoadState.loading;
     in property <string> sheet-error-message;
@@ -132,6 +133,10 @@ export global ContentState {
     // < 0 = aún sin lista.
     in property <int> sheet-count: -1;
     in property <string> sheet-empty-text;
+    // Botón principal: «Instalar la última», «Actualizar a …», «Cambiar a …» o "" (sin botón);
+    // `sheet-up-to-date` = en su lugar, «Al día».
+    in property <string> sheet-primary;
+    in property <bool> sheet-up-to-date;
     in property <bool> sheet-can-latest;
     in property <bool> sheet-latest-busy;
     in property <[SheetVersion]> sheet-versions;
@@ -178,7 +183,7 @@ export global ContentState {
     callback sheet-close();
     callback sheet-pick-instance(string);
     callback sheet-pick-world(string);
-    // "" = la última compatible.
+    // "" = lo que dice el botón principal.
     callback sheet-install(string);
     callback modpack-from(bool);
     callback modpack-pick();
@@ -263,7 +268,6 @@ component Category inherits Rectangle {
     background: Palette.surface2;
     t := Txt {
         x: 7px;
-        y: 2px;
         width: parent.width - 14px;
         text: root.text;
         style: Type.label-small;
@@ -312,13 +316,13 @@ component ProjectCard inherits ListCell {
         // Título y autor en una línea (Text.rich): misma línea base.
         HorizontalLayout {
             y: 0;
-            height: 20px;
+            height: title.height;
             title := Txt { text: root.item.title; style: Type.title-medium; horizontal-stretch: 0; }
             // Los dos espacios de «  de autor» (Slint los mide un poco más).
             if root.item.author != "": Rectangle { width: 6px; }
             if root.item.author != "": Txt {
                 // Línea base de bodySmall alineada con la de titleMedium.
-                y: 3.3px;
+                y: 4px;
                 text: root.item.author;
                 style: Type.body-small;
                 color: Palette.text-muted;
@@ -327,16 +331,16 @@ component ProjectCard inherits ListCell {
         }
         Wrapped {
             spaced: true;
-            y: 24px;
+            y: title.height + 4px;
             width: parent.width;
             text: root.item.description;
             style: Type.body-small;
             max-lines: 2;
         }
-        // Fila inferior: 48 de alto con el botón, 23 con la insignia (el medio
+        // Fila inferior: 48 de alto con el botón, 25 con la insignia (el medio
         // píxel del centrado va hacia abajo, como en Flutter).
         HorizontalLayout {
-            property <length> row-h: root.item.installed ? 23px : 48px;
+            property <length> row-h: root.item.installed ? 25px : 48px;
             y: parent.height - self.row-h;
             height: self.row-h;
             Icon { glyph: Icons.download; size: 15px; color: Palette.text-muted; y: ceil((parent.height - self.height) / 2 / 1px) * 1px; }
@@ -390,8 +394,8 @@ component Segments inherits Rectangle {
     width: options.length * seg;
     height: 40px;
     accessible-role: groupbox;
-    m0 := Txt { visible: false; style: Type.label-medium; text: root.options[0].label; }
-    m1 := Txt { visible: false; style: Type.label-medium; text: root.options[1].label; }
+    m0 := Txt { visible: false; style: Type.label; text: root.options[0].label; }
+    m1 := Txt { visible: false; style: Type.label; text: root.options[1].label; }
     box := Rectangle {
         y: 4px;
         height: 32px;
@@ -425,7 +429,7 @@ component Segments inherits Rectangle {
                 if o.icon != "": Icon { glyph: o.icon; size: 16px; color: on ? Palette.on-accent-container : Palette.text-secondary; y: (parent.height - self.height) / 2; }
                 Txt {
                     text: o.label;
-                    style: on ? Type.title-small : Type.label-medium;
+                    style: { size: Type.label.size, weight: on ? 600 : 500, line-height: Type.label.line-height, letter-spacing: 0, nudge: Type.label.nudge };
                     color: on ? Palette.on-accent-container : Palette.text-secondary;
                     y: (parent.height - self.height) / 2;
                 }
@@ -509,8 +513,8 @@ export component ContentPage inherits Rectangle {
     property <length> pad: 32px;
     property <length> top: 4px;
     property <length> avail: root.width - 2 * pad;
-    // Cabecera: 31 + 4 + 20.
-    property <length> header-h: 55px;
+    // Cabecera: título y subtítulo, 4 entre ellos.
+    property <length> header-h: title.height + 4px + subtitle.height;
     // El aviso de destino o, sin él, los chips de edición.
     property <length> target-h: ContentState.has-target ? 66px + 16px : ContentState.show-editions ? 36px + 16px : 0;
     property <length> search-y: top + header-h + 16px + target-h;
@@ -522,16 +526,16 @@ export component ContentPage inherits Rectangle {
     property <int> rows: ceil(ContentState.items.length / cols);
     init => { ContentState.shown(); }
 
-    Txt {
+    title := Txt {
         x: root.pad;
         y: root.top;
         text: @tr("contentTitle");
         style: Type.headline-medium;
         accessible-id: "txt-title";
     }
-    Txt {
+    subtitle := Txt {
         x: root.pad;
-        y: root.top + 35px;
+        y: title.y + title.height + 4px;
         text: ContentState.edition == "bedrock" ? @tr("contentSubtitleBedrock")
             : ContentState.edition == "horizon" ? @tr("contentSubtitleHorizon")
             : @tr("contentSubtitle");
@@ -744,50 +748,60 @@ export component ContentPage inherits Rectangle {
     }
 }
 
-// Etiqueta de una versión (Estable / Beta / Alfa) con su color.
-component ReleaseBadge inherits ColorBadge {
-    in property <string> release;
-    text: release == "beta" ? @tr("releaseBeta") : release == "alpha" ? @tr("releaseAlpha") : @tr("releaseStable");
-    tint: release == "beta" ? Palette.warning : release == "alpha" ? Palette.danger : Palette.success;
-}
-
-// Fila de una versión (_VersionRow).
+// Fila de una versión (_VersionRow): plana, con un divisor arriba (`divider`). La instalada
+// lo dice en el hueco del botón, sobre superficie 2.
 component VersionRow inherits Rectangle {
     in property <SheetVersion> version;
     in property <bool> pack;
+    in property <bool> divider;
     callback install;
-    height: 66px;
+    height: 56px;
     border-radius: Theme.radius-control;
-    background: Palette.surface1;
-    border-width: 1px;
-    border-color: Palette.border;
+    background: version.installed ? Palette.surface2 : transparent;
     accessible-role: list-item;
     accessible-label: version.number;
     accessible-id: "version";
+    if root.divider: Rectangle { x: 12px; y: 0; width: parent.width - 24px; height: 1px; background: Palette.border; }
     HorizontalLayout {
-        x: 1px;
-        y: 1px;
-        width: parent.width - 2px;
-        height: parent.height - 2px;
         padding-left: 12px;
-        padding-right: 8px;
-        padding-top: 8px;
-        padding-bottom: 8px;
+        padding-right: 12px;
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
             HorizontalLayout {
                 alignment: start;
-                Txt { text: root.version.number; style: Type.title-small; y: (parent.height - self.height) / 2; }
-                Rectangle { width: 8px; }
-                ReleaseBadge { release: root.version.release; y: (parent.height - self.height) / 2; }
+                spacing: 8px;
+                Txt { text: root.version.number; style: Type.title-small; }
+                // Estable no se dice: es lo normal.
+                if root.version.release != "release": Txt {
+                    text: root.version.release == "beta" ? @tr("releaseBeta") : @tr("releaseAlpha");
+                    // Si no caben los dos, se corta el nombre de la versión.
+                    min-width: self.preferred-width;
+                    style: Type.label-medium;
+                    color: root.version.release == "beta" ? Palette.warning : Palette.danger;
+                    // Sobre la línea base del número (medido a escala 1 y 2).
+                    y: parent.height - self.height + 0.5px;
+                    accessible-id: "txt-release";
+                }
             }
             Rectangle { height: 2px; }
             Txt { text: root.version.meta; style: Type.body-small; color: Palette.text-muted; }
         }
         Rectangle { width: 8px; }
-        // OutlinedButton compacto (32 visibles, relleno 12).
-        if root.version.blocked: TextButton {
+        if root.version.installed: HorizontalLayout {
+            horizontal-stretch: 0;
+            padding-right: 12px;
+            spacing: 6px;
+            Icon { glyph: Icons.check; size: 16px; color: Palette.success; y: (parent.height - self.height) / 2; }
+            Txt {
+                text: @tr("contentVersionInstalled");
+                style: Type.label-large;
+                color: Palette.text-secondary;
+                y: (parent.height - self.height) / 2;
+                accessible-id: "txt-version-installed";
+            }
+        }
+        if !root.version.installed && root.version.blocked: TextButton {
             y: (parent.height - self.height) / 2;
             text: @tr("contentOpenPage");
             icon: Icons.open-in-new;
@@ -795,21 +809,26 @@ component VersionRow inherits Rectangle {
             accessible-id: "version-page";
             clicked => { ContentState.open-page(); }
         }
-        if !root.version.blocked: btn := Rectangle {
+        // Botón fantasma (32 visibles, relleno 12): ámbar al pasar el ratón o con foco.
+        if !root.version.installed && !root.version.blocked: btn := Rectangle {
+            property <bool> lit: root.version.enabled && (bta.has-hover || fr.focus-visible);
             width: blay.preferred-width;
             accessible-role: button;
             accessible-label: root.pack ? @tr("modpackInstall") : @tr("install");
             accessible-enabled: root.version.enabled;
             accessible-id: "version-play";
             accessible-action-default => { if root.version.enabled { root.install(); } }
-            FocusRing { enabled: root.version.enabled; activated => { root.install(); } }
-            Rectangle {
-                y: 8px;
+            fr := FocusRing {
+                enabled: root.version.enabled;
+                ring-y: box.y;
+                ring-height: box.height;
+                activated => { root.install(); }
+            }
+            box := Rectangle {
                 height: 32px;
                 border-radius: Theme.radius-control;
-                border-width: 1px;
-                border-color: root.version.enabled ? Palette.border-strong : Palette.border;
-                background: !root.version.enabled ? transparent : bta.has-hover ? Palette.surface2 : Palette.surface1;
+                background: btn.lit ? Palette.accent : transparent;
+                animate background { duration: Theme.fast; }
             }
             blay := HorizontalLayout {
                 padding-left: 12px;
@@ -819,40 +838,12 @@ component VersionRow inherits Rectangle {
                 if !root.version.busy: Txt {
                     text: root.pack ? @tr("modpackInstall") : @tr("install");
                     style: Type.label-large;
-                    color: root.version.enabled ? Palette.text : Palette.text-muted;
+                    color: !root.version.enabled ? Palette.text-muted : btn.lit ? Palette.on-accent : Palette.text-secondary;
                     y: (parent.height - self.height) / 2;
                 }
             }
-            bta := TouchArea { enabled: root.version.enabled; mouse-cursor: pointer; clicked => { root.install(); } }
+            bta := TouchArea { enabled: root.version.enabled; mouse-cursor: pointer; clicked => { fr.clicked(); root.install(); } }
         }
-    }
-}
-
-// Color de cada tipo de contenido (contentKindColor).
-global KindStyle {
-    public pure function tint(kind: string) -> color {
-        // color-ok-begin: data hue (loader, content kind or source), not a palette role; P3 of the UI plan removes it
-        if kind == "mod" { return #7DD3FC; }
-        if kind == "resourcepack" { return #F0ABFC; }
-        if kind == "shader" { return #FCD34D; }
-        if kind == "datapack" { return #86EFAC; }
-        if kind == "modpack" { return #FDA4AF; }
-        if kind == "addon" { return #7DD3FC; }
-        if kind == "texture" { return #F0ABFC; }
-        if kind == "world" { return #86EFAC; }
-        return #A0A0A0;
-        // color-ok-end
-    }
-    public pure function icon(kind: string) -> string {
-        if kind == "mod" { return Icons.extension; }
-        if kind == "resourcepack" { return Icons.palette; }
-        if kind == "shader" { return Icons.wb-sunny; }
-        if kind == "datapack" { return Icons.data-object; }
-        if kind == "modpack" { return Icons.inventory-2; }
-        if kind == "addon" { return Icons.extension; }
-        if kind == "texture" { return Icons.palette; }
-        if kind == "world" { return Icons.public; }
-        return Icons.description;
     }
 }
 
@@ -874,14 +865,14 @@ component ProjectSheet inherits Rectangle {
             x: parent.width - 580px + (root.shown ? 0 : 145px);
             animate x { duration: Theme.motion ? Theme.medium : 0ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
             width: 580px;
-            background: Theme.blend(Palette.surface2, Palette.background);
+            background: Theme.blend(Palette.surface1, Palette.background);
             accessible-role: groupbox;
             accessible-label: root.p.title;
             accessible-id: "sheet";
             TouchArea { }
             Rectangle { x: 0; width: 1px; background: Palette.border-strong; }
             VerticalLayout {
-                // Cabecera: icono, título, autor, etiquetas y cerrar.
+                // Cabecera: icono, título, autor, datos, categorías y cerrar.
                 HorizontalLayout {
                     padding-left: 24px;
                     padding-top: 24px;
@@ -889,7 +880,7 @@ component ProjectSheet inherits Rectangle {
                     VerticalLayout {
                         alignment: start;
                         ProjectIcon {
-                            size: 76px;
+                            size: 64px;
                             has-icon: ContentState.sheet-has-icon;
                             icon: ContentState.sheet-icon;
                             id: root.p.id;
@@ -906,20 +897,9 @@ component ProjectSheet inherits Rectangle {
                         alignment: start;
                         Txt { text: root.p.title; style: Type.headline-small; accessible-id: "txt-sheet-title"; }
                         if root.p.author != "": Txt { text: root.p.author; style: Type.body-small; color: Palette.text-secondary; }
-                        Rectangle { height: 8px; }
-                        HorizontalLayout {
-                            alignment: start;
-                            spacing: 8px;
-                            ColorBadge {
-                                text: ContentState.sheet-kind-label;
-                                icon: KindStyle.icon(ContentState.sheet-kind);
-                                tint: KindStyle.tint(ContentState.sheet-kind);
-                                y: (parent.height - self.height) / 2;
-                            }
-                            Tag { text: root.p.downloads; icon: Icons.download; }
-                            Tag { text: root.p.follows; icon: Icons.favorite; }
-                            Tag { text: ContentState.sheet-source-label; }
-                        }
+                        Rectangle { height: 6px; }
+                        Wrapped { text: ContentState.sheet-facts; style: Type.body-small; color: Palette.text-secondary; accessible-id: "txt-sheet-facts"; }
+                        if ContentState.sheet-categories != "": Txt { text: ContentState.sheet-categories; style: Type.body-small; color: Palette.text-muted; }
                     }
                     VerticalLayout {
                         alignment: start;
@@ -932,14 +912,6 @@ component ProjectSheet inherits Rectangle {
                     padding-top: 16px;
                     Wrapped {
                 spaced: true; text: root.p.description; style: Type.body-medium; }
-                }
-                if ContentState.sheet-categories.length > 0: HorizontalLayout {
-                    padding-left: 24px;
-                    padding-right: 24px;
-                    padding-top: 12px;
-                    alignment: start;
-                    spacing: 4px;
-                    for c in ContentState.sheet-categories: Tag { text: c; }
                 }
                 Rectangle { height: 20px; }
                 Rectangle { height: 1px; background: Palette.border; }
@@ -997,19 +969,20 @@ component ProjectSheet inherits Rectangle {
                         clicked => { ContentState.open-page(); }
                     }
                 }
-                // «Versiones compatibles» y «Instalar la última».
+                // «Versiones compatibles · 4» y el botón principal.
                 HorizontalLayout {
                     padding-left: 24px;
                     padding-right: 24px;
                     padding-top: 20px;
                     padding-bottom: 8px;
                     height: 48px + 28px;
-                    Txt { text: ContentState.sheet-versions-title; style: Type.title-medium; y: 20px + (48px - self.height) / 2; horizontal-stretch: 0; accessible-id: "txt-versions"; }
-                    Rectangle { width: 8px; }
-                    if ContentState.sheet-count >= 0: Tag { text: ContentState.sheet-count; y: 20px + (48px - self.height) / 2; }
-                    Rectangle { horizontal-stretch: 1; }
-                    if !ContentState.sheet-pack: FilledButton {
-                        text: @tr("installLatest");
+                    Txt { text: ContentState.sheet-versions-title + (ContentState.sheet-count >= 0 ? " · " + ContentState.sheet-count : ""); style: Type.title-medium; y: 20px + (48px - self.height) / 2; horizontal-stretch: 0; accessible-id: "txt-versions"; }
+                    Rectangle { horizontal-stretch: 1; min-width: 16px; }
+                    if ContentState.sheet-up-to-date: Txt { text: @tr("contentUpToDate"); style: Type.label-large; color: Palette.text-secondary; y: 20px + (48px - self.height) / 2; horizontal-stretch: 0; accessible-id: "txt-up-to-date"; }
+                    if !ContentState.sheet-pack && ContentState.sheet-primary != "": FilledButton {
+                        // Un nombre de versión largo (CurseForge) se corta con «…» y sale en el globo.
+                        width: min(self.preferred-width, 320px);
+                        text: ContentState.sheet-primary;
                         icon: Icons.download;
                         icon-size: 18px;
                         enabled: ContentState.sheet-can-latest;
@@ -1033,11 +1006,13 @@ component ProjectSheet inherits Rectangle {
                 spaced: true; text: ContentState.sheet-empty-text; style: Type.body-medium; accessible-id: "txt-no-versions"; }
                     }
                     if ContentState.sheet-state == LoadState.ready && ContentState.sheet-versions.length > 0: Flickable {
-                        content-height: ContentState.sheet-versions.length * 70px - 4px + 24px;
+                        content-height: ContentState.sheet-versions.length * 56px + 24px;
                         for v[i] in ContentState.sheet-versions: VersionRow {
-                            x: 16px;
-                            y: i * 70px;
-                            width: parent.width - 32px;
+                            // El relleno de la fila deja su texto a 24, como el resto.
+                            x: 12px;
+                            y: i * 56px;
+                            width: parent.width - 24px;
+                            divider: i > 0 && !v.installed && !ContentState.sheet-versions[i - 1].installed;
                             version: v;
                             pack: ContentState.sheet-pack;
                             install => { ContentState.sheet-install(v.id); }

@@ -786,6 +786,32 @@
       "version": {}
     }
   },
+  "contentVersionInstalled": "Instalada",
+  "contentUpToDate": "Al día",
+  "contentChangeTo": "Cambiar a {version}",
+  "@contentChangeTo": {
+    "placeholders": {
+      "version": {}
+    }
+  },
+  "contentDownloads": "{count, plural, =1{1 descarga} other{{short} descargas}}",
+  "@contentDownloads": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "short": {}
+    }
+  },
+  "contentFollows": "{count, plural, =1{1 seguidor} other{{short} seguidores}}",
+  "@contentFollows": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "short": {}
+    }
+  },
   "contentTargetPrefix": "Añadiendo a ",
   "contentTargetWorld": "mundo «{world}»",
   "@contentTargetWorld": {
@@ -808,7 +834,6 @@
   "installLatest": "Instalar la última",
   "versionsCompatible": "Versiones compatibles",
   "versionsNoneCompatible": "No hay versiones para esta versión de Minecraft y este loader.",
-  "releaseStable": "Estable",
   "releaseBeta": "Beta",
   "releaseAlpha": "Alfa",
   "installedIn": "{name} instalado en {instance}",
@@ -1607,6 +1632,16 @@
   "bedrockAndroidWarning": "Va atrasada respecto a la versión actual: puede que no entres a Realms ni a servidores actualizados.",
   "bedrockWorldsAt": "Los mundos están en {path}",
   "bedrockInstalling": "Instalando y comprobando…",
+  "bedrockXboxSignedOut": "Minecraft se abre sin sesión de Xbox: tus mundos funcionan, pero no hay Realms, servidores, amigos ni Marketplace. Inicia sesión una vez con tu cuenta de Microsoft.",
+  "bedrockXboxSignIn": "Iniciar sesión en Xbox",
+  "bedrockXboxSigningIn": "BedrockOnLinux está abriendo la ventana de Microsoft. Termina de iniciar sesión ahí; si la cierras, se cancela.",
+  "bedrockXboxSignedIn": "Iniciaste sesión en Xbox. Minecraft se conecta en línea la próxima vez que lo abras.",
+  "bedrockXboxSignInFailed": "No se completó el inicio de sesión en Xbox. BedrockOnLinux dice: {reason}",
+  "bedrockXboxSignInTerminal": "Shard no pudo abrir el inicio de sesión de BedrockOnLinux. Actualízalo o inicia sesión desde BedrockOnLinux.",
+  "bedrockXboxSignInFailedQuiet": "No se completó el inicio de sesión en Xbox y BedrockOnLinux no dijo por qué. Vuelve a intentarlo o inicia sesión desde BedrockOnLinux.",
+  "bedrockXboxSignInCanceled": "Cerraste la ventana de Microsoft antes de terminar. Puedes volver a intentarlo cuando quieras.",
+  "bedrockXboxSignInNoEngine": "BedrockOnLinux ya no está instalado. Vuelve a instalarlo para iniciar sesión en Xbox.",
+  "bedrockXboxSignedOutLaunched": "{name} se abrió sin sesión de Xbox: no hay Realms, servidores ni amigos. Para iniciar sesión, abre la instancia.",
   "createPickEdition": "¿Qué Minecraft quieres jugar?",
   "editionJavaLine": "Mods y cualquier versión del juego.",
   "editionBedrockLine": "Juega con amigos que están en consola o en el celular.",

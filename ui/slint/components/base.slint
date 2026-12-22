@@ -22,6 +22,8 @@ export component Txt {
     in property <TextHorizontalAlignment> horizontal-alignment: left;
     // The text does not fit and ends in "..." (to offer it whole in a tooltip).
     out property <bool> elided: t.preferred-width > self.width + 0.5px;
+    // Natural height of the family in em (JetBrains Mono is taller than Inter).
+    property <float> natural: family == Theme.family-mono ? 1.32 : InterMetrics.natural;
     property <length> block: style.size * style.line-height;
     height: round(block / 1px) * 1px;
     preferred-width: t.preferred-width;
@@ -35,8 +37,8 @@ export component Txt {
         // the block with the proportional distribution. (Flutter puts all the
         // rounding above the baseline, but with Slint's rasterizer
         // centering it comes closer: tested with the harness.)
-        y: (parent.height - root.block) / 2 + (root.block - root.style.size * InterMetrics.natural) * InterMetrics.ascent-share + root.style.nudge;
-        height: root.style.size * InterMetrics.natural;
+        y: (parent.height - root.block) / 2 + (root.block - root.style.size * root.natural) * InterMetrics.ascent-share + root.style.nudge;
+        height: root.style.size * root.natural;
         text: root.text;
         font-family: root.family;
         font-size: root.style.size;
@@ -80,7 +82,7 @@ export component Wrapped {
     // `true` = all lines with Flutter's leading
     // (line-height-factor), not just the first.
     in property <bool> spaced;
-    // Flutter rounds the height of each line (12 × 1.45 = 17.4 → 17).
+    // Flutter rounds the height of each line (12 × 1.4 = 16.8 → 17).
     property <length> block: round(style.size * style.line-height / 1px) * 1px;
     property <float> factor: spaced ? block / (style.size * natural) : 1;
     property <length> line: style.size * natural * factor;

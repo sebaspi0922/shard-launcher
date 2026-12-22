@@ -722,6 +722,11 @@ impl Core {
         let started_at = info.started_at;
         let secret = cmd.secret.clone();
         let instance_id = instance.id.clone();
+        let mut xbox = XboxWatch {
+            active: crate::bedrock::engine_of(&instance.game).ok()
+                == Some(crate::bedrock::EngineId::BedrockOnLinux),
+            ..Default::default()
+        };
         tokio::spawn(async move {
             let started = Instant::now();
             let mut log_file = log_file;
@@ -737,6 +742,7 @@ impl Core {
                     crash_report = Some(path);
                 }
                 let lan_event = lan.line(&line, game_id, &instance_id);
+                let xbox_needed = xbox.line(&line);
                 core.inner.events.emit(Event::GameLog {
                     game_id,
                     stream,
@@ -744,6 +750,18 @@ impl Core {
                 });
                 if let Some(e) = lan_event {
                     core.inner.events.emit(e);
+                }
+                if let Some(needed) = xbox_needed {
+                    if let Err(e) =
+                        crate::bedrock::bol::set_sign_in_needed(&core.bedrock_dir(), needed).await
+                    {
+                        tracing::warn!(error = %e, "could not save the Xbox sign-in state");
+                    }
+                    core.inner.events.emit(Event::BedrockSignIn {
+                        game_id,
+                        instance_id: instance_id.clone(),
+                        needed,
+                    });
                 }
             }
             if let Some(f) = log_file.as_mut() {
@@ -826,6 +844,31 @@ impl LanWatch {
             game_id,
             instance_id: instance_id.to_owned(),
         })
+    }
+}
+
+/// BedrockOnLinux: whether its `play` says Xbox Live is signed out. The first line that says
+/// anything decides (`bol::account_line`): BoL repeats the warning later in the same run.
+#[derive(Default)]
+struct XboxWatch {
+    /// Only for BedrockOnLinux instances.
+    active: bool,
+    decided: bool,
+}
+
+impl XboxWatch {
+    /// `Some(needed)` once per game, with the line that decides it.
+    fn line(&mut self, line: &str) -> Option<bool> {
+        use crate::bedrock::bol::{AccountLine, account_line};
+        if !self.active || self.decided {
+            return None;
+        }
+        let needed = match account_line(line)? {
+            AccountLine::SignedOut => true,
+            AccountLine::Started => false,
+        };
+        self.decided = true;
+        Some(needed)
     }
 }
 
@@ -2039,6 +2082,42 @@ mod props {
             if let Some(avisada) = fallo {
                 prop_assert_eq!(avisada, signal.filter(|_| !asked));
             }
+        }
+    }
+
+    /// BoL prints the sign-out warning twice per `play` (cli.py, then launch.py) and always
+    /// before `Starting Minecraft …`: one decision per game, from the first line.
+    #[test]
+    fn xbox_la_primera_linea_de_sesion_decide() {
+        let fuera = "warn   Signed out by this update: Xbox Live now signs in another way.";
+        let pide = "info   Sign in with:  bedrock-on-linux login";
+        let otra = "warn   No Microsoft account is linked, so Minecraft starts in offline mode.";
+        let empieza = "info   Starting Minecraft \u{2026}";
+        let mut w = XboxWatch {
+            active: true,
+            ..Default::default()
+        };
+        let vistas: Vec<bool> = [
+            "info   Checking for an update \u{2026}",
+            fuera,
+            pide,
+            otra,
+            empieza,
+        ]
+        .iter()
+        .filter_map(|l| w.line(l))
+        .collect();
+        assert_eq!(vistas, [true]);
+        let mut w = XboxWatch {
+            active: true,
+            ..Default::default()
+        };
+        assert_eq!(w.line(empieza), Some(false));
+        assert_eq!(w.line(fuera), None, "ya decidió");
+        // Java, Horizon and the other engines: nothing.
+        let mut w = XboxWatch::default();
+        for l in [fuera, pide, empieza] {
+            assert_eq!(w.line(l), None, "{l}");
         }
     }
 

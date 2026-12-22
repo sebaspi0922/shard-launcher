@@ -973,9 +973,13 @@ impl Shard {
                        array of {edition, id, name, available (works on this system), \
                        detected (installed path and version, or null), install (how to get \
                        it: {kind: verified|store|page, url or uri}), chooses_version (takes a \
-                       create_instance `build`), builds (Horizon tags)}; with `engine`, an \
-                       array of {id, channel, installed}. Read-only; `engine` asks the engine \
-                       itself and needs network.",
+                       create_instance `build`), builds (Horizon tags), sign_in_needed \
+                       (BedrockOnLinux only: true when the last launch Shard followed played \
+                       signed out of Xbox Live; launches from this server are not followed, so \
+                       false only means none was seen. The user signs in with `shard bedrock \
+                       login` in a terminal or the app's button; there is no tool for it)}; \
+                       with `engine`, an array of {id, channel, installed}. Read-only; \
+                       `engine` asks the engine itself and needs network.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,

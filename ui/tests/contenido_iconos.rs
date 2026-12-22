@@ -209,7 +209,7 @@ fn la_ficha_recibe_su_icono() {
     assert!(a.content.sheet_open() && !st.get_sheet_has_icon());
     a.content.icon_loaded(&url(0, 1), Some(icono(128, 128, 5)));
     assert!(st.get_sheet_has_icon());
-    assert_eq!(st.get_sheet_icon().size().width, 76);
+    assert_eq!(st.get_sheet_icon().size().width, 64);
     assert!(filas(&a)[1].has_icon, "y también su tarjeta");
     // Un icono ajeno no toca la ficha.
     let ficha = pixeles(&st.get_sheet_icon());

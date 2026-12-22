@@ -32,6 +32,9 @@ pub struct Detail {
     pub game_dir: PathBuf,
     /// Bedrock: the engine's worlds folder, if known.
     pub bedrock_worlds: Option<PathBuf>,
+    /// BedrockOnLinux: its last `play` said Xbox Live is signed out
+    /// (`Core::bedrock_sign_in_needed`), so the detail offers «Iniciar sesión en Xbox».
+    pub xbox_signed_out: bool,
 }
 
 /// Something that happened in the detail (for the controllers of the tabs and the dialogs).
@@ -58,6 +61,12 @@ pub trait InstanceActions {
     /// «Actualizar loader» ("Update loader"), with a backup `label` first →
     /// [`InstanceDetail::loader_updated`].
     fn update_loader(&self, id: &str, label: &str);
+    /// «Iniciar sesión en Xbox» ("Sign in to Xbox") on a BedrockOnLinux instance: its `login`,
+    /// which opens its own Microsoft window → [`InstanceDetail::xbox_signed_in`].
+    fn bedrock_sign_in(&self, _id: &str) {}
+    /// Whether that BedrockOnLinux instance still has to sign in to Xbox
+    /// (`Core::bedrock_sign_in_needed`) → [`InstanceDetail::xbox_state`] if it is still open.
+    fn bedrock_sign_in_needed(&self, _instance: &lcore::instance::Instance) {}
 }
 
 thread_local! {
@@ -89,6 +98,9 @@ pub struct InstanceDetail {
     /// Postpones the landscape until the size settles.
     art_timer: slint::Timer,
     listeners: RefCell<Vec<Listener>>,
+    /// BedrockOnLinux's `login` is running. It is the engine's, not the instance's: it is
+    /// not reset when another instance opens, so a second one cannot start.
+    xbox_signing_in: Cell<bool>,
 }
 
 impl InstanceDetail {
@@ -107,6 +119,7 @@ impl InstanceDetail {
             art_size: Cell::new((0.0, 0.0)),
             art_timer: slint::Timer::default(),
             listeners: RefCell::default(),
+            xbox_signing_in: Cell::new(false),
         });
         DETAIL.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<InstanceState>();
@@ -130,6 +143,7 @@ impl InstanceDetail {
             }
         });
         on!(me, st, on_update_loader, |d| d.update_loader());
+        on!(me, st, on_xbox_sign_in, |d| d.xbox_sign_in());
         on!(me, st, on_diagnose, |d| {
             if let Some(id) = d.id() {
                 d.ctl.actions().diagnose(&id);
@@ -234,6 +248,7 @@ impl InstanceDetail {
                 ui.global::<InstanceState>().set_loader_version("".into());
                 ui.global::<InstanceState>().set_loader_update("".into());
                 ui.global::<InstanceState>().set_bedrock_worlds("".into());
+                ui.global::<InstanceState>().set_xbox_signed_out(false);
             }
         }
         // Bedrock only has Content (its own), Logs and Settings; Friends, only where e4mc can run.
@@ -321,6 +336,8 @@ impl InstanceDetail {
                         .map(|p| p.display().to_string())
                         .unwrap_or_default();
                     st.set_bedrock_worlds(worlds.into());
+                    st.set_xbox_signed_out(d.xbox_signed_out && is_bol(&d));
+                    st.set_xbox_signing_in(self.xbox_signing_in.get());
                 }
                 *self.detail.borrow_mut() = Some(d.clone());
                 self.emit(&DetailEvent::Loaded(&d));
@@ -368,6 +385,96 @@ impl InstanceDetail {
             }
             Err(f) => self.ctl.toast(&f.message, true),
         }
+    }
+
+    /// «Iniciar sesión en Xbox» ("Sign in to Xbox"): one sign-in at a time.
+    fn xbox_sign_in(&self) {
+        if self.xbox_signing_in.get() {
+            return;
+        }
+        let Some(id) = self.detail().filter(is_bol).map(|d| d.instance.id) else {
+            return;
+        };
+        self.xbox_signing_in.set(true);
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<InstanceState>().set_xbox_signing_in(true);
+        }
+        self.actions.bedrock_sign_in(&id);
+    }
+
+    /// Result of [`InstanceActions::bedrock_sign_in`]. If it failed, the notice stays.
+    pub fn xbox_signed_in(&self, id: &str, result: Result<(), Failure>) {
+        self.xbox_signing_in.set(false);
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<InstanceState>().set_xbox_signing_in(false);
+        }
+        let lang = self.lang();
+        match result {
+            Ok(()) => {
+                self.xbox_state(false);
+                self.ctl
+                    .toast(&i18n::text(&lang, "bedrockXboxSignedIn"), false);
+            }
+            Err(f) => {
+                tracing::warn!(id, error = %f.detail, "BedrockOnLinux did not sign in");
+                use lcore::bedrock::bol;
+                let text = |key| i18n::text(&lang, key);
+                let (msg, error) = match f.kind.as_str() {
+                    // BoL ended without an account. The person closed its window, as the
+                    // notice says they can: a cancel, not a failure.
+                    "auth_unexpected" => match f.detail.split_once(bol::LOGIN_FAILED) {
+                        Some((_, why)) if why.starts_with(bol::LOGIN_WINDOW_CLOSED) => {
+                            (text("bedrockXboxSignInCanceled"), false)
+                        }
+                        // Microsoft refused, the window could not start…: BoL's own reason
+                        // (in English: its CLI is not translated), since trying again does
+                        // not fix every one of them.
+                        Some((_, why)) => (
+                            text("bedrockXboxSignInFailed").replace("{reason}", why),
+                            true,
+                        ),
+                        // BoL printed nothing: no reason to quote.
+                        None => (text("bedrockXboxSignInFailedQuiet"), true),
+                    },
+                    // Too old to sign in from Shard.
+                    "invalid_input" if f.detail.contains(bol::LOGIN_TOO_OLD) => {
+                        (text("bedrockXboxSignInTerminal"), true)
+                    }
+                    // The engine is not there any more: the core removed the marker, since
+                    // nothing else could, so the notice goes too.
+                    "invalid_input" => {
+                        self.xbox_state(false);
+                        (text("bedrockXboxSignInNoEngine"), true)
+                    }
+                    _ => (f.message, true),
+                };
+                self.ctl.toast(&msg, error);
+            }
+        }
+    }
+
+    /// Reads the Xbox state of the open BedrockOnLinux instance again: the relay lost events
+    /// (`Lagged`), perhaps the one `Event::BedrockSignIn` of a launch.
+    pub fn recheck_xbox(&self) {
+        if let Some(d) = self.detail().filter(is_bol) {
+            self.actions.bedrock_sign_in_needed(&d.instance);
+        }
+    }
+
+    /// BedrockOnLinux said whether Xbox Live is signed out (`Event::BedrockSignIn`, or a
+    /// sign-in that ended well). The state is the engine's: it shows on whichever
+    /// BedrockOnLinux instance is open. `false` if none is open (nothing showed it).
+    pub fn xbox_state(&self, needed: bool) -> bool {
+        let mut detail = self.detail.borrow_mut();
+        let Some(d) = detail.as_mut().filter(|d| is_bol(d)) else {
+            return false;
+        };
+        d.xbox_signed_out = needed;
+        drop(detail);
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<InstanceState>().set_xbox_signed_out(needed);
+        }
+        true
     }
 
     /// Resultado de [`InstanceActions::delete`]: aviso y vuelta a la lista.
@@ -419,6 +526,12 @@ impl InstanceDetail {
     }
 }
 
+/// A BedrockOnLinux instance (the engine as the core reads it).
+fn is_bol(d: &Detail) -> bool {
+    lcore::bedrock::engine_of(&d.instance.game).ok()
+        == Some(lcore::bedrock::EngineId::BedrockOnLinux)
+}
+
 /// Name of the tab in the `timing` stamps.
 pub fn tab_name(tab: InstanceTab) -> &'static str {
     match tab {
@@ -465,10 +578,12 @@ impl InstanceActions for CoreInstance {
                             Some(w) => w.clone(),
                             None => core.instance_dir(&id)?,
                         };
+                        let xbox_signed_out = core.bedrock_sign_in_needed(&instance).await;
                         return Ok(Detail {
                             instance,
                             game_dir,
                             bedrock_worlds: worlds,
+                            xbox_signed_out,
                         });
                     }
                     let game_dir = core.instance_game_dir(&id)?;
@@ -476,6 +591,7 @@ impl InstanceActions for CoreInstance {
                         instance,
                         game_dir,
                         bedrock_worlds: None,
+                        xbox_signed_out: false,
                     })
                 }
                 .await;
@@ -531,6 +647,33 @@ impl InstanceActions for CoreInstance {
                 .await
                 .map(|u| u.to);
             post(move |d| d.loader_updated(&id, r.map_err(|e| Failure::new(&d.lang(), &e))));
+        });
+    }
+
+    fn bedrock_sign_in_needed(&self, instance: &lcore::instance::Instance) {
+        let core = self.0.core.clone();
+        let instance = instance.clone();
+        self.0.rt.spawn(async move {
+            let needed = core.bedrock_sign_in_needed(&instance).await;
+            post(move |d| {
+                if d.id().as_deref() == Some(instance.id.as_str()) {
+                    d.xbox_state(needed);
+                }
+            });
+        });
+    }
+
+    fn bedrock_sign_in(&self, id: &str) {
+        let core = self.0.core.clone();
+        let id = id.to_owned();
+        // It waits for the person in BoL's window, for as long as it takes; the UI thread
+        // does not.
+        self.0.rt.spawn(async move {
+            let r = core
+                .bedrock_login(|line| tracing::info!(target: "bedrock_on_linux", "{line}"))
+                .await
+                .map(|_| ());
+            post(move |d| d.xbox_signed_in(&id, r.map_err(|e| Failure::new(&d.lang(), &e))));
         });
     }
 }

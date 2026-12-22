@@ -225,6 +225,7 @@ fn version(id: &str, numero: &str, url: &str) -> Version {
         loaders: vec![],
         release: "release".into(),
         date_published: "2026-11-02T00:00:00Z".into(),
+        file_name: None,
         file_url: Some(url.into()),
         file_sha1: None,
         file_size: 2_400_000,
@@ -376,6 +377,7 @@ fn explorar_con_destino_bedrock(a: &App, out: &Path, lang: &str) {
         project: "1001".into(),
         project_title: "Better Furniture".into(),
         version: None,
+        replaces: None,
         world: None,
     };
     a.content.install_done(
@@ -498,6 +500,7 @@ fn descarga_bloqueada_sin_su_ficha(a: &App) {
             project: project.into(),
             project_title: "x".into(),
             version: None,
+            replaces: None,
             world: None,
         };
         let f = Failure {

@@ -122,7 +122,7 @@ component CrashExcerpt inherits Rectangle {
             font-family: Theme.family-mono;
             natural: 1.32;
             spaced: true;
-            style: { size: 12px, weight: 400, line-height: 1.45, letter-spacing: 0 };
+            style: Type.mono;
             color: Palette.text-secondary;
             max-lines: 6;
         }
@@ -168,7 +168,7 @@ component DiagnosisCard inherits Rectangle {
                 Txt { text: @tr("doctorConfidence", root.d.confidence); style: Type.label-small; color: Palette.text-muted; y: (parent.height - self.height) / 2; horizontal-stretch: 0; }
             }
             Rectangle { height: 4px; }
-            Wrapped { text: root.d.explanation; spaced: true; style: { size: 12px, weight: 400, line-height: 1.45, letter-spacing: 0 }; color: Palette.text-secondary; }
+            Wrapped { text: root.d.explanation; spaced: true; style: Type.caption; color: Palette.text-secondary; }
             if root.d.culprit != "": VerticalLayout {
                 padding-top: 8px;
                 HorizontalLayout {
@@ -184,7 +184,7 @@ component DiagnosisCard inherits Rectangle {
                             x: 8px;
                             width: parent.width - 16px;
                             text: root.d.culprit;
-                            style: { size: 11.5px, weight: 400, line-height: 1.5, letter-spacing: 0 };
+                            style: Type.mono;
                             family: Theme.family-mono;
                         }
                     }
@@ -209,7 +209,7 @@ component DiagnosisCard inherits Rectangle {
                             y: (parent.height - self.height) / 2;
                             text: root.d.fix;
                             spaced: true;
-                            style: { size: 12px, weight: 400, line-height: 1.45, letter-spacing: 0 };
+                            style: Type.caption;
                             color: Palette.text;
                             horizontal-stretch: 1;
                         }
@@ -267,7 +267,7 @@ component AutoFixPanel inherits Rectangle {
         if (root.stage == 2 || root.stage == 4) && DoctorState.plan.length == 0: Wrapped {
             text: @tr("doctorAutoNothing");
             spaced: true;
-            style: { size: 12px, weight: 400, line-height: 1.45, letter-spacing: 0 };
+            style: Type.caption;
             color: Palette.text-secondary;
         }
         if root.stage == 2 || root.stage == 4: VerticalLayout {
@@ -293,19 +293,19 @@ component AutoFixPanel inherits Rectangle {
                         font-family: Theme.family-mono;
                         natural: 1.32;
                         spaced: true;
-                        style: { size: 11.5px, weight: 400, line-height: 1.45, letter-spacing: 0 };
+                        style: Type.mono;
                         color: Palette.text-secondary;
                     }
                     if a.error != "": Wrapped {
                         text: a.error;
                         spaced: true;
-                        style: { size: 12px, weight: 400, line-height: 1.45, letter-spacing: 0 };
+                        style: Type.caption;
                         color: Palette.text-muted;
                     }
                     if a.done && !a.ok: Wrapped {
                         text: a.result;
                         spaced: true;
-                        style: { size: 12px, weight: 400, line-height: 1.45, letter-spacing: 0 };
+                        style: Type.caption;
                         color: Palette.danger;
                     }
                 }
@@ -314,13 +314,13 @@ component AutoFixPanel inherits Rectangle {
         if root.stage == 2 && DoctorState.plan-offline: Wrapped {
             text: @tr("doctorAutoOffline");
             spaced: true;
-            style: { size: 12px, weight: 400, line-height: 1.45, letter-spacing: 0 };
+            style: Type.caption;
             color: Palette.warning;
         }
         if root.stage == 2 && DoctorState.plan-runnable > 0: Wrapped {
             text: @tr("doctorAutoBackupNote");
             spaced: true;
-            style: { size: 12px, weight: 400, line-height: 1.45, letter-spacing: 0 };
+            style: Type.caption;
             color: Palette.text-muted;
         }
         if root.stage == 2 || root.stage == 4: HorizontalLayout {

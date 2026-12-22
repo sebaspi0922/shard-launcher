@@ -408,6 +408,12 @@ impl crate::instance::InstanceActions for Recorder {
     fn update_loader(&self, id: &str, label: &str) {
         self.push(format!("update-loader {id}|{label}"));
     }
+    fn bedrock_sign_in(&self, id: &str) {
+        self.push(format!("bedrock-sign-in {id}"));
+    }
+    fn bedrock_sign_in_needed(&self, instance: &lcore::instance::Instance) {
+        self.push(format!("bedrock-sign-in-needed {}", instance.id));
+    }
 }
 
 // --- Contenido y servidores (fase 4) -----------------------------------------
@@ -671,6 +677,11 @@ pub fn sample_versions(project: &str, mc: Option<&str>, loader: Option<&str>) ->
         loaders: vec![loader.unwrap_or("fabric").into()],
         release: (*rel).into(),
         date_published: format!("{}T00:00:00.000", dates[i]),
+        file_name: Some(format!(
+            "{project}-{}-{v}+mc{}.jar",
+            loader.unwrap_or("fabric"),
+            mc.unwrap_or("1.21.4")
+        )),
         file_url: Some(format!("https://cdn.modrinth.com/data/{project}/{v}.jar")),
         file_sha1: None,
         file_size: 1_200_000 - i as u64 * 40_000,
@@ -688,7 +699,14 @@ pub fn sample_installed() -> Vec<Installed> {
                 .unwrap_or(file)
                 .to_owned()
         }),
+        version_id: None,
         version_number: version.map(Into::into),
+        kind: match file.split(['-', '_']).next() {
+            Some("FreshAnimations") => "resourcepack",
+            Some("ComplementaryReimagined") => "shader",
+            _ => "mod",
+        }
+        .into(),
         file: file.into(),
     };
     vec![
@@ -755,12 +773,16 @@ impl ContentActions for Recorder {
     }
     fn install(&self, r: &InstallRequest) {
         self.push(format!(
-            "install {}{} {} {:?} {:?}",
+            "install {}{} {} {:?} {:?}{}",
             edition_tag(r.edition, None),
             r.instance_id,
             r.project,
             r.version,
-            r.world
+            r.world,
+            r.replaces
+                .as_ref()
+                .map(|f| format!(" replaces {f}"))
+                .unwrap_or_default()
         ));
     }
     fn open_page(&self, url: &str) {

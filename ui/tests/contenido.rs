@@ -275,18 +275,62 @@ fn ficha_e_instalacion() {
     );
     settle();
     assert_eq!(by_id(&a.ui, "version").len(), 4);
-    assert!(
-        by_id(&a.ui, "txt-installed")[0]
-            .accessible_label()
-            .unwrap()
-            .contains("0.6.13+mc1.21.4")
-    );
+    // The installed one (recognized by its file) says so instead of offering to install it,
+    // and the main button names what it changes to.
+    let label = |id: &str| -> Vec<String> {
+        by_id(&a.ui, id)
+            .iter()
+            .map(|e| e.accessible_label().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(label("txt-version-installed"), ["Instalada"]);
+    assert_eq!(by_id(&a.ui, "version-play").len(), 3);
+    assert_eq!(label("latest-play"), ["Actualizar a 0.6.14"]);
+    assert!(label("txt-installed").is_empty());
 
-    // A specific version: that one is installed; meanwhile, another cannot be.
+    // Installed the latest: nothing to press. Something that is not in the list: it is said.
+    let installed = |version: &str| {
+        let mut list = fixtures::sample_installed();
+        for x in &mut list {
+            if x.project_id.as_deref() == Some("sodium") {
+                x.version_number = Some(version.into());
+                x.file = "sodium.jar".into();
+            }
+        }
+        a.content.installed_loaded("survival-amigos", list);
+        settle();
+    };
+    installed("0.6.14");
+    assert_eq!(label("txt-up-to-date"), ["Al día"]);
+    assert!(label("latest-play").is_empty());
+    installed("0.5.0");
+    assert_eq!(label("latest-play"), ["Cambiar a 0.6.14"]);
+    assert_eq!(by_id(&a.ui, "version-play").len(), 4);
+    assert_eq!(
+        label("txt-installed"),
+        ["Ya está instalado en esta instancia (0.5.0)."]
+    );
+    // Installed as another kind (a datapack in a world): the core would skip it, so it is said
+    // and nothing is offered.
+    let mut list = fixtures::sample_installed();
+    for x in &mut list {
+        x.kind = "datapack".into();
+    }
+    a.content.installed_loaded("survival-amigos", list);
+    settle();
+    assert_eq!(label("txt-installed").len(), 1);
+    assert!(label("latest-play").is_empty());
+    let play = by_id(&a.ui, "version-play");
+    assert_eq!(play.len(), 4);
+    assert!(play.iter().all(|b| b.accessible_enabled() == Some(false)));
+    installed("0.6.13");
+    assert_eq!(by_id(&a.ui, "version-play").len(), 3);
+
+    // A specific version: it replaces the installed one; meanwhile, another cannot be.
     click(&by_id(&a.ui, "version-play")[1]);
     assert_eq!(
         a.rec.take(),
-        ["install survival-amigos sodium Some(\"sodium-v1\") None"]
+        ["install survival-amigos sodium Some(\"sodium-v2\") None replaces mod/sodium.jar"]
     );
     click(&by_id(&a.ui, "latest-play")[0]);
     assert!(a.rec.take().is_empty());
@@ -296,14 +340,15 @@ fn ficha_e_instalacion() {
         source: "modrinth".into(),
         project: "sodium".into(),
         project_title: "Sodium".into(),
-        version: Some("sodium-v1".into()),
+        version: Some("sodium-v2".into()),
+        replaces: None,
         world: None,
     };
     a.content.install_done(
         &req,
         Ok(Outcome {
             new_dependencies: 1,
-            skipped: 0,
+            ..Default::default()
         }),
     );
     settle();
@@ -313,6 +358,36 @@ fn ficha_e_instalacion() {
     );
     assert!(!a.content.sheet_open(), "la ficha se cierra al instalar");
     assert_eq!(a.rec.take(), ["installed survival-amigos"]);
+
+    // Opening the detail asks again for what is installed: it may have been removed since. The
+    // main button installs exactly the version it names.
+    click(&by_id(&a.ui, "card")[0]);
+    let asked = a.rec.take();
+    assert!(
+        asked.contains(&"installed survival-amigos".to_owned()),
+        "{asked:?}"
+    );
+    settle();
+    assert!(
+        label("latest-play").is_empty(),
+        "without the list, what to offer over an installed one is not known"
+    );
+    a.content.versions_loaded(
+        a.content.versions_seq(),
+        Ok(fixtures::sample_versions(
+            "sodium",
+            Some("1.21.4"),
+            Some("fabric"),
+        )),
+    );
+    settle();
+    click(&by_id(&a.ui, "latest-play")[0]);
+    assert_eq!(
+        a.rec.take(),
+        ["install survival-amigos sodium Some(\"sodium-v0\") None replaces mod/sodium.jar"]
+    );
+    a.ui.global::<ContentState>().invoke_sheet_close();
+    settle();
 
     // Another instance in the detail: versions of that one.
     click(&by_id(&a.ui, "card")[1]);
@@ -349,6 +424,7 @@ fn ficha_e_instalacion() {
         project: "lithium".into(),
         project_title: "Lithium".into(),
         version: None,
+        replaces: None,
         world: None,
     };
     a.content.install_done(&req, Err(fail()));
