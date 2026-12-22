@@ -5,6 +5,7 @@
 use crate::comun::{by_id, click};
 use crate::escenas::{Ctx, detail, type_into};
 
+use shard_ui::accounts::{Account, DeviceCode};
 use shard_ui::instances::Phase;
 use shard_ui::launch::Failure;
 use shard_ui::*;
@@ -352,6 +353,29 @@ pub const ESTADOS: &[Estado] = &[
         let st = c.ui.global::<AccountsState>();
         st.set_remove_name("NadiaK".into());
         st.set_remove_id("a1".into());
+    }),
+    est("accounts_panel_es", "muchas cuentas", |c| {
+        let accounts = (0..12).map(|i| Account {
+            id: format!("c{i}"),
+            name: match i {
+                1 => "Una_cuenta_con_un_nombre_demasiado_largo".into(),
+                _ => format!("Cuenta_{i:02}"),
+            },
+            microsoft: i % 2 == 0,
+            unavailable: i == 1,
+            skin_url: None,
+            active: i == 0,
+        });
+        c.acc.set_accounts(Ok(accounts.collect()));
+    }),
+    est("ms_login_es", "caduca pronto", |c| {
+        c.acc.login_code(
+            1,
+            DeviceCode {
+                expires_in: 45,
+                ..fixtures::sample_device_code()
+            },
+        )
     }),
     est("ms_login_es", "pidiendo código", |c| {
         // The countdown of the code would bring its phase back.

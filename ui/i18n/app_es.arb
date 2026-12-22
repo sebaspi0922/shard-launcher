@@ -82,9 +82,9 @@
   "add": "Añadir",
   "msTitle": "Iniciar sesión con Microsoft",
   "msRequesting": "Pidiendo un código a Microsoft…",
-  "msStep": "Abre la página de Microsoft e introduce este código:",
-  "msOpenBrowser": "Abrir navegador",
+  "msStep": "Abre esta página e introduce el código:",
   "msCopyCode": "Copiar código",
+  "msCopyOpen": "Copiar código y abrir",
   "msWaiting": "Esperando confirmación…",
   "msExpiresIn": "Caduca en {time}",
   "@msExpiresIn": {
