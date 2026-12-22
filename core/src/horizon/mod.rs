@@ -171,14 +171,21 @@ impl Core {
 
     /// Downloads and installs a build (`latest` or a tag) with its signature verified.
     pub async fn install_horizon_build(&self, wanted: &str, dry_run: bool) -> Result<BuildInstall> {
-        self.install_horizon_build_with(wanted, dry_run, release::RELEASE_KEYS)
-            .await
+        self.install_horizon_build_with(
+            wanted,
+            dry_run,
+            release::platform_archive(),
+            release::RELEASE_KEYS,
+        )
+        .await
     }
 
+    /// `archive`: name of the package in the release, `None` if there is none for this platform.
     pub(crate) async fn install_horizon_build_with(
         &self,
         wanted: &str,
         dry_run: bool,
+        archive: Option<&str>,
         keys: &[&str],
     ) -> Result<BuildInstall> {
         if wanted != "latest"
@@ -194,7 +201,7 @@ impl Core {
                 build: Some(build),
             });
         }
-        let archive = release::platform_archive().ok_or_else(|| {
+        let archive = archive.ok_or_else(|| {
             Error::HorizonIncompatible("Horizon publishes no builds for this platform".into())
         })?;
         let url = self
