@@ -36,7 +36,7 @@ export component TextField inherits Rectangle {
     height: 48px;
     border-radius: Theme.radius-control;
     background: Palette.card(Palette.surface1);
-    border-width: input.has-focus ? 1.5px : 1px;
+    border-width: input.has-focus ? max(1.5px, Theme.hairline) : Theme.hairline;
     border-color: input.has-focus ? Palette.accent : Palette.border-strong;
     accessible-role: text-input;
     // No visible label: the screen reader names the field by its
@@ -162,7 +162,7 @@ export component LabeledField inherits VerticalLayout {
         height: 40px;
         border-radius: Theme.radius-control;
         background: Palette.surface1;
-        border-width: input.has-focus ? 1.5px : 1px;
+        border-width: input.has-focus ? max(1.5px, Theme.hairline) : Theme.hairline;
         border-color: root.edge;
         // 12 px, where the text of a `SelectButton` starts: the values of a dialog line up.
         if root.text == "": Text {

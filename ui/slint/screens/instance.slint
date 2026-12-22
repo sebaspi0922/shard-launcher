@@ -90,7 +90,7 @@ component HeaderIconButton inherits Rectangle {
         height: 44px;
         border-radius: Theme.radius-control;
         background: ta.has-hover ? Theme.blend(Palette.hover, Palette.art-button) : Palette.art-button;
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: Palette.art-button-rim;
         Icon { glyph: root.icon; size: 20px; color: Palette.text; }
     }
@@ -269,7 +269,7 @@ component TabBar inherits Rectangle {
     in property <bool> bedrock;
     in property <bool> friends;
     property <int> destination: -1;
-    height: 45px;
+    height: 44px + Theme.hairline;
     accessible-role: tab-list;
     accessible-id: "tabs";
     HorizontalLayout {
@@ -308,7 +308,7 @@ component TabBar inherits Rectangle {
             clicked => { InstanceState.select-tab(t.tab); }
         }
     }
-    Rectangle { y: parent.height - 1px; height: 1px; background: Palette.border; }
+    Rectangle { y: parent.height - Theme.hairline; height: Theme.hairline; background: Palette.border; }
 }
 
 // Bedrock: where the worlds are, with the button to open the folder. Only when the folder is
@@ -347,7 +347,7 @@ component XboxSignInNote inherits VerticalLayout {
         height: lay.preferred-height + 2px;
         border-radius: Theme.radius-card;
         background: Palette.tinted(Palette.warning, 0.08);
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: Palette.warning.with-alpha(0.3);
         accessible-role: groupbox;
         accessible-label: root.text;

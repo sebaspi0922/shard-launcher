@@ -225,7 +225,7 @@ component TwoWay inherits Rectangle {
         y: 4px;
         height: 32px;
         border-radius: Theme.radius-control;
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: Palette.border-strong;
         clip: true;
         for seg[i] in root.options: GroupItem {
@@ -253,7 +253,7 @@ component TwoWay inherits Rectangle {
             }
             TouchArea { mouse-cursor: pointer; clicked => { parent.press(); } }
         }
-        Rectangle { x: box.width / 2 - 0.5px; width: 1px; background: Palette.border; }
+        Rectangle { x: box.width / 2 - Theme.hairline / 2; width: Theme.hairline; background: Palette.border; }
     }
 }
 
@@ -275,7 +275,7 @@ component ChangeSkin inherits VerticalLayout {
     if !SkinsState.from-url: Rectangle {
         border-radius: Theme.radius-control;
         background: Palette.card(pick-ta.has-hover && !SkinsState.busy ? Palette.surface2 : Palette.surface1);
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: SkinsState.preview-error ? Palette.danger.with-alpha(0.8) : Palette.border-strong;
         height: pick-row.preferred-height;
         accessible-role: button;
@@ -401,7 +401,7 @@ component CapeTile inherits Rectangle {
             height: 112px;
             border-radius: Theme.radius-card;
             background: root.cape.selected ? Palette.accent-fill(0.6) : ta.has-hover && !SkinsState.cape-busy ? Palette.surface2 : Palette.surface1;
-            border-width: root.cape.selected ? 2px : 1px;
+            border-width: root.cape.selected ? 2px : Theme.hairline;
             border-color: root.cape.selected ? Palette.accent : Palette.border-strong;
             if root.cape.busy || (root.cape.loading && root.cape.id != ""): Spinner { size: root.cape.busy ? 18px : 16px; stroke: 2px; }
             if !root.cape.busy && root.cape.id == "": Icon { glyph: Icons.block; size: 20px; color: Palette.text-muted; }
@@ -463,7 +463,7 @@ component AccountPill inherits Rectangle {
     width: row.preferred-width;
     border-radius: self.height / 2;
     background: Palette.card(ta.has-hover ? Palette.surface3 : Palette.surface2);
-    border-width: 1px;
+    border-width: Theme.hairline;
     border-color: Palette.border-strong;
     accessible-role: button;
     accessible-label: SkinsState.chip.name;

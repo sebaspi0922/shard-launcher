@@ -74,7 +74,7 @@ export component InstanceIcon inherits Rectangle {
     height: size;
     border-radius: size * 0.26;
     background: @linear-gradient(135deg, item.icon-from 0%, item.icon-to 100%);
-    border-width: 1px;
+    border-width: Theme.hairline;
     border-color: Palette.hairline-strong;
     drop-shadow-color: Theme.shadow;
     drop-shadow-blur: size * 0.3;
@@ -199,7 +199,7 @@ component InstanceRow inherits ListCell {
     accessible-description: root.item.meta + ", " + @tr("instancePlaytime") + ": " + Fmt.playtime(root.item.playtime)
         + ", " + @tr("instanceLastPlayed") + ": " + Fmt.relative(root.item.last-ago);
     accessible-action-default => { open(); }
-    if root.divider && !root.hovered: Rectangle { x: 12px; y: 0; width: parent.width - 24px; height: 1px; background: Palette.border; }
+    if root.divider && !root.hovered: Rectangle { x: 12px; y: 0; width: parent.width - 24px; height: Theme.hairline; background: Palette.border; }
     ta := TipArea { tip: name.elided ? root.item.name : line.elided ? root.item.meta : ""; mouse-cursor: pointer; clicked => { root.press(); } }
     HorizontalLayout {
         padding-left: 16px;

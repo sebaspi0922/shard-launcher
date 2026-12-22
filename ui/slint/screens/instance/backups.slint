@@ -191,7 +191,7 @@ component RestoreButton inherits Rectangle {
         y: 3px;
         height: 42px;
         border-radius: Theme.radius-control;
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: root.enabled ? Palette.border-strong : Palette.border;
         background: !root.enabled ? transparent : ta.has-hover ? Palette.surface2 : Palette.surface1;
         animate background { duration: Theme.fast; }
@@ -297,7 +297,7 @@ component Pill inherits GroupItem {
     height: 36px;
     border-radius: 18px;
     background: !root.available ? (root.selected ? Palette.surface2 : transparent) : root.selected ? Palette.accent-container : ta.has-hover ? Palette.surface2 : Palette.surface1;
-    border-width: 1px;
+    border-width: Theme.hairline;
     border-color: !root.available ? Palette.border : root.selected ? Palette.accent.with-alpha(0.75) : Palette.border-strong;
     animate background { duration: Theme.fast; }
     accessible-role: button;
@@ -538,7 +538,7 @@ export component BackupsTab inherits Rectangle {
                             padding-bottom: 4px;
                             for item[i] in BackupsState.items: VerticalLayout {
                                 if i > 0: Rectangle {
-                                    height: 1px;
+                                    height: Theme.hairline;
                                     Rectangle { x: 16px; width: parent.width - 32px; background: Palette.border; }
                                 }
                                 BackupRow {
@@ -586,7 +586,7 @@ component CheckTile inherits Rectangle {
         width: 18px;
         height: 18px;
         border-radius: 4px;
-        border-width: root.checked ? 0 : 1.5px;
+        border-width: root.checked ? 0 : max(1.5px, Theme.hairline);
         border-color: root.enabled ? Palette.border-strong : Palette.border;
         background: !root.checked ? (root.enabled ? transparent : Palette.surface2) : root.enabled ? Palette.accent : Palette.text-disabled;
         // Marca de Material: (0,15; 0,45) → (0,4; 0,7) → (0,85; 0,25), trazo 2.
@@ -655,7 +655,7 @@ component ModeOption inherits Rectangle {
     height: lay.preferred-height;
     border-radius: Theme.radius-card;
     background: selected ? Palette.accent-fill(0.5) : Palette.surface1;
-    border-width: selected ? 1.5px : 1px;
+    border-width: selected ? max(1.5px, Theme.hairline) : Theme.hairline;
     border-color: !enabled ? Palette.border : selected ? Palette.accent.with-alpha(0.75) : Palette.border-strong;
     accessible-role: radio-button;
     accessible-label: title;

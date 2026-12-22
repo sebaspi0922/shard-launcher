@@ -149,7 +149,7 @@ component ChoiceCard inherits Rectangle {
     vertical-stretch: 0;
     border-radius: Theme.radius-card;
     background: selected ? Palette.accent-fill(0.55) : ta.has-hover ? Palette.surface2 : Palette.surface1;
-    border-width: selected ? 2px : 1px;
+    border-width: selected ? 2px : Theme.hairline;
     border-color: selected ? Palette.accent : Palette.border-strong;
     accessible-role: button;
     accessible-label: title;
@@ -244,13 +244,13 @@ component SourceCard inherits Rectangle {
     property <bool> off: !enabled && !selected;
     border-radius: Theme.radius-card;
     background: selected || !Theme.card-border ? Palette.surface2 : Palette.surface1;
-    border-width: selected ? 1px : Theme.card-edge;
+    border-width: selected ? Theme.hairline : Theme.card-edge;
     border-color: selected ? Palette.accent.with-alpha(0.55) : Palette.border;
     height: lay.preferred-height;
     accessible-role: groupbox;
     accessible-label: title;
     lay := VerticalLayout {
-        padding: 1px;
+        padding: Theme.hairline;
         Rectangle {
             height: head.preferred-height;
             head := HorizontalLayout {
@@ -287,7 +287,7 @@ component SourceCard inherits Rectangle {
                         width: 18px;
                         height: 18px;
                         border-radius: 4px;
-                        border-width: root.selected ? 0 : 1.5px;
+                        border-width: root.selected ? 0 : max(1.5px, Theme.hairline);
                         border-color: root.enabled ? Palette.border-strong : Palette.border;
                         background: !root.selected ? (root.enabled ? transparent : Palette.surface2) : root.enabled ? Palette.accent : Palette.text-disabled;
                         if root.selected: Path {
@@ -335,7 +335,7 @@ component SmallIcon inherits Rectangle {
     height: 26px;
     border-radius: 26px * 0.26;
     background: @linear-gradient(135deg, item.icon-from 0%, item.icon-to 100%);
-    border-width: 1px;
+    border-width: Theme.hairline;
     border-color: Palette.hairline-strong;
     drop-shadow-color: Theme.shadow;
     drop-shadow-blur: 26px * 0.3;
@@ -682,7 +682,7 @@ export component FirstRunPage inherits Rectangle {
         y: 44px + (root.height - 44px - 40px - self.height) / 2;
         border-radius: Theme.radius-panel + 4px;
         background: Theme.blend(Palette.surface1, Palette.background-deep.with-alpha(0.82));
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: Palette.border;
         drop-shadow-color: Theme.shadow-popup;
         drop-shadow-blur: 48px;
@@ -690,11 +690,11 @@ export component FirstRunPage inherits Rectangle {
         accessible-role: groupbox;
         accessible-id: "wizard";
         Rectangle {
-            x: 1px;
-            y: 1px;
-            width: parent.width - 2px;
-            height: parent.height - 2px;
-            border-radius: parent.border-radius - 1px;
+            x: Theme.hairline;
+            y: Theme.hairline;
+            width: parent.width - 2 * Theme.hairline;
+            height: parent.height - 2 * Theme.hairline;
+            border-radius: parent.border-radius - Theme.hairline;
             clip: true;
             steps := Rectangle {
                 x: 0;
@@ -702,7 +702,7 @@ export component FirstRunPage inherits Rectangle {
                 background: Palette.inset-soft;
                 accessible-role: groupbox;
                 accessible-id: "steps";
-                Rectangle { x: parent.width - 1px; width: 1px; background: Palette.border; }
+                Rectangle { x: parent.width - Theme.hairline; width: Theme.hairline; background: Palette.border; }
                 VerticalLayout {
                     padding-left: 24px;
                     padding-right: 24px;

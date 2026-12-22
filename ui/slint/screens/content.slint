@@ -405,7 +405,7 @@ component Segments inherits Rectangle {
         y: 4px;
         height: 32px;
         border-radius: Theme.radius-control;
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: Palette.border-strong;
         clip: true;
         for o[i] in root.options: GroupItem {
@@ -427,7 +427,7 @@ component Segments inherits Rectangle {
             accessible-checked: on;
             accessible-id: "segment";
             accessible-action-default => { root.pick(o.value); }
-            if i > 0: Rectangle { x: 0; width: 1px; background: Palette.border; }
+            if i > 0: Rectangle { x: 0; width: Theme.hairline; background: Palette.border; }
             HorizontalLayout {
                 alignment: center;
                 spacing: 8px;
@@ -476,7 +476,7 @@ component TargetBanner inherits Rectangle {
     height: 66px;
     border-radius: Theme.radius-card;
     background: Palette.accent-fill(0.4);
-    border-width: 1px;
+    border-width: Theme.hairline;
     border-color: Palette.accent.with-alpha(0.35);
     accessible-role: groupbox;
     accessible-id: "target";
@@ -792,7 +792,7 @@ component VersionRow inherits Rectangle {
     accessible-role: list-item;
     accessible-label: version.number;
     accessible-id: "version";
-    if root.divider: Rectangle { x: 12px; y: 0; width: parent.width - 24px; height: 1px; background: Palette.border; }
+    if root.divider: Rectangle { x: 12px; y: 0; width: parent.width - 24px; height: Theme.hairline; background: Palette.border; }
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
@@ -877,7 +877,7 @@ component ProjectSheet inherits Rectangle {
             accessible-label: root.p.title;
             accessible-id: "sheet";
             TouchArea { }
-            Rectangle { x: 0; width: 1px; background: Palette.border; }
+            Rectangle { x: 0; width: Theme.hairline; background: Palette.border; }
             VerticalLayout {
                 // Cabecera: icono, título, autor, datos, categorías y cerrar.
                 HorizontalLayout {
@@ -921,7 +921,7 @@ component ProjectSheet inherits Rectangle {
                 spaced: true; text: root.p.description; style: Type.body-medium; }
                 }
                 Rectangle { height: 20px; }
-                Rectangle { height: 1px; background: Palette.border; }
+                Rectangle { height: Theme.hairline; background: Palette.border; }
                 // Destino.
                 if !ContentState.sheet-pack: VerticalLayout {
                     padding-left: 24px;

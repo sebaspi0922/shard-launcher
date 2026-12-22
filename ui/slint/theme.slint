@@ -116,9 +116,14 @@ export global Theme {
     in-out property <length> radius-card: 10px;
     in-out property <length> radius-panel: 12px;
 
+    // Thickness of an edge or a divider: 1 px, but never less than a physical pixel, which in a
+    // small window is more than 1 px. The window sets it with its scale (`hairline_for`): `phx`
+    // does not exist in a global.
+    in-out property <length> hairline: 1px;
+
     // Whether cards and panels draw their edge. Shard separates them by tone.
     in-out property <bool> card-border: false;
-    out property <length> card-edge: card-border ? 1px : 0px;
+    out property <length> card-edge: card-border ? hairline : 0px;
 
     // Motion.
     out property <duration> fast: 150ms;
