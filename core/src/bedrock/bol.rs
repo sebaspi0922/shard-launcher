@@ -274,20 +274,22 @@ pub const LOGIN_WINDOW_CLOSED: &str = "The Microsoft sign-in window was closed";
 
 /// What `login` printed, for its result.
 #[derive(Debug, Default)]
-struct LoginOutput {
+pub(super) struct LoginOutput {
     already_linked: bool,
     /// Message of the last `error` line, with the unlabeled lines that follow it: BoL prints
     /// a message of several paragraphs (`die(…)`) in one go, and only its first line has
     /// the label. The cause or the remedy is in the next ones.
-    last_error: Option<String>,
-    /// The last line was part of `last_error` (blank lines between paragraphs do not end it).
-    in_error: bool,
+    pub(super) last_error: Option<String>,
+    /// Which pipe (`true` = stdout) printed `last_error`, while its message goes on (blank
+    /// lines between paragraphs do not end it). The two pipes arrive in any order, so a line
+    /// from the other one neither ends the message nor belongs to it.
+    in_error: Option<bool>,
     /// The last non-empty line (a Python traceback ends on stderr without a label).
     last_line: Option<String>,
 }
 
 impl LoginOutput {
-    fn push(&mut self, line: &str) {
+    pub(super) fn push(&mut self, line: &str, stdout: bool) {
         let (label, msg) = split_line(line);
         if msg.is_empty() {
             return;
@@ -298,15 +300,16 @@ impl LoginOutput {
         match label {
             "error" => {
                 self.last_error = Some(msg.clone());
-                self.in_error = true;
+                self.in_error = Some(stdout);
             }
-            "" if self.in_error => {
+            "" if self.in_error == Some(stdout) => {
                 if let Some(e) = self.last_error.as_mut() {
                     e.push(' ');
                     e.push_str(&msg);
                 }
             }
-            _ => self.in_error = false,
+            _ if self.in_error == Some(stdout) => self.in_error = None,
+            _ => {}
         }
         self.last_line = Some(msg);
     }
@@ -389,7 +392,7 @@ pub async fn login(
                 let line = String::from_utf8_lossy(&l);
                 let line = line.trim_end();
                 on_line(line);
-                out.push(line);
+                out.push(line, from_stdout);
             }
             None if from_stdout => stdout = None,
             None => stderr = None,

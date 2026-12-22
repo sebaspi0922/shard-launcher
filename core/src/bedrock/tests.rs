@@ -688,6 +688,31 @@ fn bol_login_falso(dir: &std::path::Path, version: &str, login: &str) {
     );
 }
 
+/// BoL's message comes on stdout while something else prints on stderr: in whatever order the
+/// lines arrive, the whole message is kept and nothing from the other pipe gets in.
+#[test]
+fn bol_login_no_mezcla_stdout_con_stderr() {
+    let (causa, remedio) = (
+        "error  Microsoft stopped this sign-in.",
+        "Sign in once at the site.",
+    );
+    for ajena in ["warn   a line with its own label", "a line without a label"] {
+        for donde in 0..3 {
+            let mut lineas = vec![(causa, true), (remedio, true)];
+            lineas.insert(donde, (ajena, false));
+            let mut out = bol::LoginOutput::default();
+            for (l, stdout) in &lineas {
+                out.push(l, *stdout);
+            }
+            assert_eq!(
+                out.last_error.as_deref(),
+                Some("Microsoft stopped this sign-in. Sign in once at the site."),
+                "{lineas:?}"
+            );
+        }
+    }
+}
+
 /// `login` with the real 3.0.2 lines (`bol/cli.py`, `bol/auth.py`), through the `PATH` and
 /// through Flatpak. Every program here is a fake script: nothing signs in.
 #[cfg(unix)]
