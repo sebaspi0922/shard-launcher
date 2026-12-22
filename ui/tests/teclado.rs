@@ -16,7 +16,7 @@ use comun::{by_id, click_y_settle as click};
 use i_slint_backend_testing::ElementHandle;
 use i_slint_core::items::FocusScope;
 use i_slint_core::window::WindowInner;
-use shard_ui::accounts::Accounts;
+use shard_ui::accounts::{Account, Accounts};
 use shard_ui::change_version::{ChangeVersion, Current};
 use shard_ui::console::Console;
 use shard_ui::content::Content;
@@ -43,6 +43,7 @@ use slint::{ComponentHandle, Model};
 struct App {
     ui: MainWindow,
     ctl: Rc<Controller>,
+    acc: Rc<Accounts>,
     servers: Rc<Servers>,
     settings: Rc<Settings>,
     detail: Rc<InstanceDetail>,
@@ -65,7 +66,7 @@ fn app(route: Route) -> App {
     ctl.set_instances(fixtures::sample_instances());
     let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec.clone()), Box::new(|| 0));
     acc.set_accounts(Ok(fixtures::sample_accounts()));
-    let servers = Servers::new(&ui, ctl.clone(), acc, Box::new(rec.clone()));
+    let servers = Servers::new(&ui, ctl.clone(), acc.clone(), Box::new(rec.clone()));
     let keys = Keys::new(&ui, ctl.clone(), Box::new(rec.clone()));
     let content = Content::new(&ui, ctl.clone(), Box::new(rec.clone()));
     // As in main.rs: Servidores and Contenido follow the controller.
@@ -113,6 +114,7 @@ fn app(route: Route) -> App {
     App {
         ui,
         ctl,
+        acc,
         servers,
         settings,
         detail,
@@ -1598,6 +1600,105 @@ fn papelera_conserva_el_foco() {
     assert!(!a.trash.is_open(), "Esc cierra la papelera");
 }
 
+/// The accounts panel and the Microsoft sign-in, without a mouse: every control is a stop, and
+/// the focus survives a list that is read again and a dialog that changes its buttons.
+fn cuentas_con_teclado() {
+    let a = app(Route::Instances);
+    let ui = &a.ui;
+    let st = ui.global::<AccountsState>();
+    st.set_panel_open(true);
+    settle();
+    teclado::comprobar_acciones(ui, "Cuentas", true);
+
+    // Enter chooses an account and stays on it.
+    tab_hasta(ui, 20, |f| f.etiqueta == "Pruebas_01").expect("Tab llega a «Pruebas_01»");
+    assert_eq!(anillos(ui), 1);
+    teclado::enter(ui);
+    assert_eq!(a.rec.take(), ["activate a2"]);
+    let mut list = fixtures::sample_accounts();
+    list[0].active = false;
+    list[1].active = true;
+    a.acc.set_accounts(Ok(list.clone()));
+    settle();
+    assert_eq!(nombre_foco(ui), "Pruebas_01", "tras leer la lista otra vez");
+    a.rec.take();
+
+    // «Quitar» of the same row asks first, and Esc closes only the question.
+    teclado::tab(ui);
+    assert_eq!(nombre_foco(ui), "Quitar");
+    teclado::enter(ui);
+    assert_eq!(st.get_remove_id(), "a2");
+    teclado::esc(ui);
+    assert_eq!(st.get_remove_id(), "");
+    assert!(st.get_panel_open());
+
+    // A click on an account that cannot be chosen does not move the focus: the next Enter
+    // would press something that nobody sees.
+    list.push(Account {
+        id: "antigua".into(),
+        name: "Antigua".into(),
+        microsoft: false,
+        unavailable: true,
+        skin_url: None,
+        active: false,
+    });
+    a.acc.set_accounts(Ok(list));
+    settle();
+    tab_hasta(ui, 20, |f| f.id == "action").expect("Tab llega a las acciones");
+    let before = teclado::focused(ui);
+    click(&by_id(ui, "account")[2]);
+    assert_eq!(teclado::focused(ui), before);
+
+    // Twelve accounts in the smallest window: the list follows the focus.
+    ui.window().set_size(slint::LogicalSize::new(960.0, 600.0));
+    let many = (1..=12)
+        .map(|i| Account {
+            id: format!("c{i}"),
+            name: format!("Cuenta_{i:02}"),
+            microsoft: false,
+            unavailable: false,
+            skin_url: None,
+            active: i == 1,
+        })
+        .collect();
+    a.acc.set_accounts(Ok(many));
+    st.set_panel_open(false);
+    settle();
+    st.set_panel_open(true);
+    settle();
+    tab_hasta(ui, 40, |f| f.etiqueta == "Cuenta_12").expect("Tab llega a la última cuenta");
+    let span = |e: &ElementHandle| {
+        let y = e.absolute_position().y;
+        (y, y + e.size().height)
+    };
+    let panel = span(&by_id(ui, "panel")[0]);
+    let last = span(by_id(ui, "account").last().unwrap());
+    let action = span(&by_id(ui, "action")[0]);
+    assert!(panel.0 >= 0.0, "el panel cabe en la ventana: {panel:?}");
+    assert!(
+        last.0 > panel.0 && last.1 <= action.0,
+        "la última cuenta está a la vista: {last:?} en {panel:?}, acciones {action:?}"
+    );
+    st.set_panel_open(false);
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    settle();
+
+    // The buttons of the code go away with it: the focus goes back to the dialog.
+    st.invoke_add_microsoft();
+    a.acc.login_code(1, fixtures::sample_device_code());
+    settle();
+    tab_hasta(ui, 20, |f| f.id == "filled").expect("Tab llega a «Copiar código y abrir»");
+    a.acc.login_failed(1, fallo());
+    settle();
+    assert!(teclado::focused(ui).is_some(), "nada tiene el foco");
+    let mut stops = teclado::recorrer_con_tab(ui, 10);
+    stops.sort();
+    assert_eq!(
+        stops,
+        ["Cancelar", "Iniciar sesión con Microsoft", "Reintentar"]
+    );
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -1632,6 +1733,7 @@ fn recorridos_con_tab() {
     intro_confirma();
     tarjetas_y_filas();
     papelera_conserva_el_foco();
+    cuentas_con_teclado();
     contenido_bedrock_con_teclado();
     propiedades::todas();
 }

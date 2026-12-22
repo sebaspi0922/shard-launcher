@@ -20,7 +20,7 @@ use shard_ui::instances::Phase;
 use shard_ui::prefs::UiPrefs;
 use shard_ui::servers::Servers;
 use shard_ui::theme::Style;
-use shard_ui::{MainWindow, Palette, Route, fixtures};
+use shard_ui::{AccountsState, MainWindow, Palette, Route, fixtures};
 use slint::platform::WindowEvent;
 use slint::{Color, ComponentHandle, LogicalPosition, Rgba8Pixel, SharedPixelBuffer};
 
@@ -381,6 +381,53 @@ fn the_instance_shares_the_baseline_of_the_address() {
     ui.hide().unwrap();
 }
 
+/// In the accounts panel the accent is the tick of the active account and nothing else: neither
+/// its row nor the actions wear it. «Quitar» shows with the pointer on its row.
+fn the_accounts_panel_marks_only_the_active_one() {
+    let (ui, ctl) = app(Route::Instances);
+    let acc = Accounts::new(&ui, ctl, Box::new(Recorder::default()), Box::new(|| 0));
+    acc.set_accounts(Ok(fixtures::sample_accounts()));
+    ui.global::<AccountsState>().set_panel_open(true);
+    settle();
+    let accent = ui.global::<Palette>().get_accent();
+    let s = snap(&ui);
+    let row = &by_id(&ui, "account")[0];
+    let (p, size) = (row.absolute_position(), row.size());
+    let panel = &by_id(&ui, "panel")[0];
+    let bottom = panel.absolute_position().y + panel.size().height;
+    let actions = by_id(&ui, "action")[0].absolute_position().y;
+    // The faces, at the left of the rows, have colours of their own.
+    let amber: Vec<(f32, f32)> = (p.y as u32..bottom as u32)
+        .flat_map(|y| (p.x as u32..(p.x + size.width) as u32).map(move |x| (x as f32, y as f32)))
+        .filter(|&(x, y)| y >= actions || x >= p.x + 44.0)
+        // The stroke of the tick covers no pixel whole.
+        .filter(|&(x, y)| {
+            let p = pixel(&s, x, y);
+            let want = [accent.red(), accent.green(), accent.blue()];
+            p.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 15)
+        })
+        .collect();
+    assert!(!amber.is_empty(), "no tick on the active account");
+    let stray = amber
+        .iter()
+        .find(|(x, y)| *y >= p.y + size.height || *x < p.x + size.width - 34.0);
+    assert_eq!(stray, None, "the accent is somewhere else too");
+
+    let colours = || {
+        let s = snap(&ui);
+        let p = by_id(&ui, "account-remove")[1].absolute_position();
+        (0..40)
+            .flat_map(|y| (0..40).map(move |x| (x, y)))
+            .map(|(x, y)| pixel(&s, p.x + x as f32, p.y + y as f32))
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    };
+    assert_eq!(colours(), 1, "«Quitar» shows at rest");
+    point(&ui, center(&by_id(&ui, "account")[1]));
+    assert!(colours() > 1, "no «Quitar» with the pointer on its row");
+    ui.hide().unwrap();
+}
+
 #[test]
 fn accent_only_for_play_selection_and_focus() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -397,4 +444,5 @@ fn accent_only_for_play_selection_and_focus() {
     install_is_quiet_until_pointed_or_focused();
     servers_have_one_quiet_join();
     the_instance_shares_the_baseline_of_the_address();
+    the_accounts_panel_marks_only_the_active_one();
 }

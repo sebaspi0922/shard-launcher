@@ -9,6 +9,7 @@ import { Icons } from "../icons.slint";
 import { Txt, Para, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.slint";
 import { FormDialog, DialogActions, ConfirmDialog, ErrorNote } from "../components/feedback.slint";
+import { FocusRing } from "../components/focus.slint";
 import { ModalScope } from "../components/modal.slint";
 import { LabeledField } from "../components/inputs.slint";
 import { PlayerAvatar, AccountChip } from "../components/shell.slint";
@@ -28,6 +29,8 @@ export enum LoginPhase { requesting, code, expired, failed }
 
 export global AccountsState {
     in property <[AccountItem]> items;
+    // Row of the active one, -1 = none.
+    in property <int> active-row: -1;
     in property <bool> loading;
     in-out property <bool> panel-open;
 
@@ -38,8 +41,8 @@ export global AccountsState {
     // URL sin esquema, para mostrar.
     in property <string> verification-label;
     in property <string> expires-label;
-    // Tiempo que queda (1 = todo).
-    in property <float> login-left: 1;
+    // Less than a minute left.
+    in property <bool> expires-soon;
     in property <string> login-error;
     in property <string> login-error-detail;
 
@@ -66,23 +69,39 @@ export global AccountsState {
     pure callback offline-valid(string) -> bool;
 }
 
-// Fila de una cuenta (_AccountTile): 56 de alto + 2 debajo.
+// Row of an account: 56 high + 2 under it. The active one has a single mark, the tick at the
+// right edge; «Quitar» shows under the pointer or with the keyboard.
 component AccountTile inherits Rectangle {
     in property <AccountItem> account;
+    property <string> kind-text: account.unavailable ? @tr("accountUnavailable") : account.microsoft ? @tr("accountMicrosoft") : @tr("accountOffline");
+    property <bool> lit: ta.has-hover || del.has-hover || ring.focus-visible || del-ring.focus-visible;
     height: 58px;
     accessible-role: button;
     accessible-label: account.name;
+    accessible-description: kind-text;
+    accessible-enabled: !account.unavailable;
     accessible-item-selected: account.active;
     accessible-id: "account";
-    accessible-action-default => { if !root.account.active && !root.account.unavailable { AccountsState.select(root.account.id); } }
+    accessible-action-default => { root.select(); }
     Rectangle {
         y: 0;
         height: 56px;
         border-radius: Theme.radius-control + 2px;
-        background: root.account.active ? Palette.accent-fill(0.55) : ta.has-hover && !root.account.unavailable ? Palette.hover : transparent;
+        background: (ta.has-hover || del.has-hover) && !root.account.unavailable ? Palette.hover : transparent;
         ta := TouchArea {
             mouse-cursor: root.account.active || root.account.unavailable ? default : pointer;
-            clicked => { if !root.account.active && !root.account.unavailable { AccountsState.select(root.account.id); } }
+            // A disabled ring would pass the focus on to «Quitar», where Enter presses it unseen.
+            clicked => { if !root.account.unavailable { ring.clicked(); root.select(); } }
+        }
+        // The active account takes the focus too: a screen reader has to say it is selected.
+        ring := FocusRing {
+            enabled: !root.account.unavailable;
+            ring-x: 5px;
+            ring-y: 5px;
+            ring-width: self.width - 10px;
+            ring-height: self.height - 10px;
+            ring-radius: Theme.radius-control - 3px;
+            activated => { root.select(); }
         }
         HorizontalLayout {
             padding: 8px;
@@ -92,44 +111,49 @@ component AccountTile inherits Rectangle {
             VerticalLayout {
                 horizontal-stretch: 1;
                 alignment: center;
-                Txt { text: root.account.name; style: Type.title-small; }
+                Txt { text: root.account.name; style: Type.label; }
                 Rectangle { height: 2px; }
-                HorizontalLayout {
-                    spacing: 4px;
-                    if !root.account.unavailable: Icon {
-                        glyph: root.account.microsoft ? Icons.verified : Icons.wifi-off;
-                        size: 13px;
-                        y: (parent.height - self.height) / 2;
-                        color: root.account.microsoft ? Palette.text-secondary : Palette.text-muted;
-                    }
-                    Txt {
-                        text: root.account.unavailable ? @tr("accountUnavailable") : root.account.microsoft ? @tr("accountMicrosoft") : @tr("accountOffline");
-                        style: Type.body-small;
-                        color: Palette.text-secondary;
-                        horizontal-stretch: 1;
-                    }
-                }
+                Txt { text: root.kind-text; style: Type.caption; color: Palette.text-secondary; }
             }
-            if root.account.active: HorizontalLayout {
-                padding-right: 4px;
-                Icon { glyph: Icons.check-circle; filled: true; size: 20px; color: Palette.accent; y: (parent.height - self.height) / 2; }
-            }
-            // IconButton compacto (40 × 40, icono 18).
+            // Always there for clicks, Tab and screen readers; only its icon comes and goes.
             Rectangle {
                 width: 40px;
+                height: 40px;
+                y: (parent.height - self.height) / 2;
                 accessible-role: button;
                 accessible-label: @tr("remove");
+                accessible-description: root.account.name;
                 accessible-id: "account-remove";
                 accessible-action-default => { root.ask-remove(); }
                 Rectangle {
-                    width: 40px;
-                    height: 40px;
                     border-radius: Theme.radius-control;
                     background: del.has-hover ? Palette.hover : transparent;
                 }
-                Icon { glyph: Icons.delete; size: 18px; color: Palette.text-secondary; }
-                del := TouchArea { mouse-cursor: pointer; clicked => { root.ask-remove(); } }
+                Icon {
+                    visible: root.lit;
+                    glyph: Icons.delete;
+                    size: 18px;
+                    color: del.has-hover || del-ring.focus-visible ? Palette.danger : Palette.text-muted;
+                }
+                del-ring := FocusRing {
+                    ring-x: 2px;
+                    ring-y: 2px;
+                    ring-width: 36px;
+                    ring-height: 36px;
+                    activated => { root.ask-remove(); }
+                }
+                del := TouchArea { mouse-cursor: pointer; clicked => { del-ring.clicked(); root.ask-remove(); } }
             }
+            // There in every row, so that the «Quitar» line up.
+            Rectangle {
+                width: 26px;
+                if root.account.active: Icon { x: 0; glyph: Icons.check; size: 18px; color: Palette.accent; }
+            }
+        }
+    }
+    function select() {
+        if !root.account.active && !root.account.unavailable {
+            AccountsState.select(root.account.id);
         }
     }
     function ask-remove() {
@@ -154,10 +178,18 @@ component ActionTile inherits Rectangle {
         padding-left: 8px;
         padding-right: 8px;
         spacing: 12px;
-        Icon { glyph: root.glyph; size: 20px; color: Palette.accent; y: (parent.height - self.height) / 2; }
+        Icon { glyph: root.glyph; size: 20px; color: Palette.text-secondary; y: (parent.height - self.height) / 2; }
         Txt { text: root.text; style: Type.body-medium; horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
     }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ring := FocusRing {
+        ring-x: 5px;
+        ring-y: 5px;
+        ring-width: self.width - 10px;
+        ring-height: self.height - 10px;
+        ring-radius: Theme.radius-control - 3px;
+        activated => { root.clicked(); }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { ring.clicked(); root.clicked(); } }
 }
 
 // Panel de cuentas (showAccountPanel): velo suave y panel de 340 anclado
@@ -213,7 +245,20 @@ export component AccountPanel inherits Rectangle {
                     padding-bottom: 12px;
                     Para { text: @tr("accountsEmpty"); }
                 }
-                for a in AccountsState.items: AccountTile { account: a; }
+                // The list scrolls before the panel outgrows the window: 216 = the panel without
+                // its rows (159), its margin (12) and the title bar (44), rounded up. What fits is
+                // then a number of rows and a half, so that a cut row says there is more.
+                if AccountsState.items.length > 0: Flickable {
+                    property <length> full: AccountsState.items.length * 58px;
+                    property <length> room: max(87px, root.height - 216px);
+                    height: full <= room ? full : (floor(room / 58px - 0.5) + 0.5) * 58px;
+                    content-height: full;
+                    // It opens with the active account in sight: nothing else says which one it is.
+                    init => { self.content-y = -clamp((AccountsState.active-row + 1.5) * 58px - self.height, 0px, full - self.height); }
+                    VerticalLayout {
+                        for a in AccountsState.items: AccountTile { account: a; }
+                    }
+                }
                 Rectangle { height: 8px; }
                 Rectangle { height: 1px; background: Palette.border; }
                 Rectangle { height: 8px; }
@@ -238,6 +283,38 @@ export component AccountPanel inherits Rectangle {
     }
 }
 
+// The device code: large, selectable, alone on its ground. The mono face and its tracking keep
+// `0` and `O` or `1` and `I` apart when it is read aloud.
+component DeviceCode inherits Rectangle {
+    public function copy-code() {
+        code.select-all();
+        code.copy();
+        code.clear-selection();
+    }
+    height: 80px;
+    border-radius: Theme.radius-control;
+    background: Palette.background-deep;
+    accessible-role: groupbox;
+    accessible-id: "code";
+    code := TextInput {
+        x: 3px; // half the tracking after the last letter
+        y: (parent.height - self.height) / 2;
+        width: parent.width;
+        height: 44px;
+        text: AccountsState.user-code;
+        read-only: true;
+        font-family: Theme.family-mono;
+        font-size: 32px;
+        font-weight: 500;
+        letter-spacing: 6px;
+        color: Palette.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        selection-background-color: Palette.selection;
+        accessible-label: AccountsState.user-code;
+    }
+}
+
 // Iniciar sesión con Microsoft (MicrosoftLoginDialog).
 export component MicrosoftLoginDialog inherits FormDialog {
     title: @tr("msTitle");
@@ -245,6 +322,9 @@ export component MicrosoftLoginDialog inherits FormDialog {
     panel-width: 460px;
     dismissible: false;
     accessible-id: "ms-login";
+    // The buttons of a phase go away with it, and the focus with them.
+    property <LoginPhase> phase: AccountsState.login-phase;
+    changed phase => { root.take-focus(); }
     if AccountsState.login-phase == LoginPhase.failed: ErrorNote {
         message: AccountsState.login-error;
         detail: AccountsState.login-error-detail;
@@ -260,95 +340,67 @@ export component MicrosoftLoginDialog inherits FormDialog {
         padding-bottom: 24px;
         spacing: 12px;
         alignment: center;
-        Spinner { size: 18px; stroke: 2px; y: (parent.height - self.height) / 2; }
+        Spinner { size: 18px; stroke: 2px; tint: Palette.text-secondary; y: (parent.height - self.height) / 2; }
         Txt { text: @tr("msRequesting"); y: (parent.height - self.height) / 2; }
     }
     if AccountsState.login-phase == LoginPhase.code: VerticalLayout {
         Txt { text: @tr("msStep"); }
-        Rectangle { height: 16px; }
+        // It only opens the page: it copies nothing.
         Rectangle {
-            height: 114px;
-            border-radius: Theme.radius-card;
-            background: Palette.background-deep.with-alpha(0.6);
-            border-width: 1px;
-            border-color: Palette.accent.with-alpha(0.35);
-            accessible-role: groupbox;
-            accessible-id: "code";
-            // Texto seleccionable como SelectableText; también sirve para
-            // copiar al portapapeles.
-            // Relleno 20 + el borde.
-            // Flutter cuenta el espaciado tras la última letra al centrar.
-            code := TextInput {
-                x: -2px;
-                y: 21px;
-                // 114 − 2 × 21 − 4 − 17,4 (la URL).
-                height: 50.6px;
-                width: parent.width;
-                text: AccountsState.user-code;
-                read-only: true;
-                font-family: Theme.family-mono;
-                font-size: 34px;
-                font-weight: 500;
-                letter-spacing: 6px;
-                color: Palette.text;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                selection-background-color: Palette.selection;
-                accessible-label: AccountsState.user-code;
-            }
-            Txt {
-                y: 21px + 50.6px + 4px;
-                width: parent.width;
+            height: 36px;
+            TextButton {
+                x: -8px;
+                pad: 8px;
+                icon: Icons.open-in-new;
+                icon-size: 16px;
+                tint: Palette.text;
                 text: AccountsState.verification-label;
-                style: Type.body-small;
-                color: Palette.text-secondary;
-                horizontal-alignment: center;
+                accessible-id: "ms-link";
+                clicked => { AccountsState.open-browser(); }
             }
         }
+        Rectangle { height: 8px; }
+        box := DeviceCode { }
         Rectangle { height: 16px; }
         HorizontalLayout {
             spacing: 8px;
             OutlinedButton {
-                width: (parent.width - 8px) / 2;
+                width: 160px;
                 text: @tr("msCopyCode");
                 icon: Icons.content-copy;
                 accessible-id: "outlined";
                 clicked => {
-                    code.select-all();
-                    code.copy();
-                    code.clear-selection();
+                    box.copy-code();
                     AccountsState.copied();
                 }
             }
+            // If the browser does not open, the code is already copied and the address in sight.
             FilledButton {
-                width: (parent.width - 8px) / 2;
-                text: @tr("msOpenBrowser");
+                width: parent.width - 168px;
+                text: @tr("msCopyOpen");
                 icon: Icons.open-in-new;
                 icon-size: 18px;
                 accessible-id: "filled";
-                clicked => { AccountsState.open-browser(); }
+                clicked => {
+                    box.copy-code();
+                    AccountsState.copied();
+                    AccountsState.open-browser();
+                }
             }
         }
-        Rectangle { height: 20px; }
+        Rectangle { height: 16px; }
         HorizontalLayout {
             spacing: 8px;
-            Spinner { size: 14px; stroke: 1.8px; y: (parent.height - self.height) / 2; }
-            Txt { text: @tr("msWaiting"); style: Type.body-small; color: Palette.text-secondary; horizontal-stretch: 1; }
-            Txt { text: @tr("msExpiresIn", AccountsState.expires-label); style: Type.body-small; color: Palette.text-secondary; horizontal-stretch: 0; }
-        }
-        Rectangle { height: 8px; }
-        Rectangle {
-            height: 3px;
-            border-radius: 2px;
-            clip: true;
-            background: Palette.progress-track;
-            accessible-role: progress-indicator;
-            accessible-value: round(AccountsState.login-left * 100) + "%";
-            accessible-id: "progress";
-            Rectangle {
-                x: 0;
-                width: parent.width * AccountsState.login-left;
-                background: Palette.accent;
+            Spinner { size: 14px; stroke: 2px; tint: Palette.text-secondary; y: (parent.height - self.height) / 2; }
+            Txt { text: @tr("msWaiting"); style: Type.caption; color: Palette.text-secondary; horizontal-stretch: 1; }
+            Txt {
+                horizontal-stretch: 0;
+                min-width: self.preferred-width;
+                text: @tr("msExpiresIn", AccountsState.expires-label);
+                family: Theme.family-tnum;
+                style: Type.caption;
+                color: AccountsState.expires-soon ? Palette.warning : Palette.text-secondary;
+                accessible-id: "ms-expires";
             }
         }
     }
