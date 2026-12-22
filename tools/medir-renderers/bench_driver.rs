@@ -22,7 +22,7 @@
 //! The new scripts wait for milestones with the stamps of `shard_ui::timing`, so
 //! they require `SHARD_TIMING=1`. With `SHARD_BENCH_MAX=1` it maximizes the window.
 //! Positions in the default 1120×640 window: rail at 76 px, items
-//! of 54 px from y=80 (Inicio 107, Instancias 161, Contenido 215, Skins 323).
+//! of 60 px from y=80 (Inicio 110, Instancias 170, Contenido 230, Skins 350).
 //! Output: `SHARD_PHASE <nombre> <unix_us>`, `SHARD_MEM ...` and `SHARD_BENCH_END ...`;
 //! if a milestone does not arrive, `SHARD_BENCH_TIMEOUT <hito>`; if a search arrives with
 //! an error (`search_page ok=0`: no network and no `precarga`, or expired cache), the
@@ -55,10 +55,10 @@ const CONSULTAS: [&str; 20] = [
     "terralith", "biomes", "mekanism", "botania", "sophisticated", "ftb", "architectury", "cloth", "modmenu",
 ];
 
-const RAIL_INICIO: (f32, f32) = (36.0, 107.0);
-const RAIL_INSTANCIAS: (f32, f32) = (36.0, 161.0);
-const RAIL_CONTENIDO: (f32, f32) = (36.0, 215.0);
-const RAIL_SKINS: (f32, f32) = (36.0, 323.0);
+const RAIL_INICIO: (f32, f32) = (36.0, 110.0);
+const RAIL_INSTANCIAS: (f32, f32) = (36.0, 170.0);
+const RAIL_CONTENIDO: (f32, f32) = (36.0, 230.0);
+const RAIL_SKINS: (f32, f32) = (36.0, 350.0);
 /// Contenido search field (without a target instance).
 const BUSCADOR: (f32, f32) = (228.0, 143.0);
 
@@ -108,7 +108,7 @@ fn click(p: (f32, f32)) -> Step {
 fn script_legacy() -> Vec<Step> {
     use Step::*;
     let (sx, sy) = (710.0, 425.0);
-    let mut s = vec![Wait(1000), Click(36.0, 135.0), Wait(600), Move(sx, sy)];
+    let mut s = vec![Wait(1000), click(RAIL_INSTANCIAS), Wait(600), Move(sx, sy)];
     let wheel = |s: &mut Vec<Step>, n: usize, dy: f32| {
         for _ in 0..n {
             s.push(Wheel(sx, sy, dy));
@@ -128,7 +128,7 @@ fn script_legacy() -> Vec<Step> {
     s.push(Wait(400));
     s.push(Stamp("pages_start".into()));
     for _ in 0..12 {
-        s.extend([Click(36.0, 100.0), Wait(250), Click(36.0, 135.0), Wait(250)]);
+        s.extend([click(RAIL_INICIO), Wait(250), click(RAIL_INSTANCIAS), Wait(250)]);
     }
     s.push(Stamp("pages_end".into()));
     s.push(Quit);
