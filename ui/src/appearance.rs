@@ -242,7 +242,10 @@ impl Appearance {
     fn apply(self: &Rc<Self>) {
         let Some(ui) = self.ui.upgrade() else { return };
         let p = self.prefs.borrow().clone();
-        let c = Colors::for_style(p.style, accent_override(&p, self.image_accent.get()));
+        let mut c = Colors::for_style(p.style, accent_override(&p, self.image_accent.get()));
+        if matches!(kind_for(&p), Kind::Photo(_)) {
+            c = c.over_photo();
+        }
         self.colors.set(c);
         let pal = ui.global::<Palette>();
         pal.set_background(color(c.background));
@@ -255,6 +258,7 @@ impl Appearance {
         pal.set_text(color(c.text));
         pal.set_text_secondary(color(c.text_secondary));
         pal.set_text_muted(color(c.text_muted));
+        pal.set_text_disabled(color(c.text_disabled));
         pal.set_accent(color(c.accent.accent));
         pal.set_accent_hover(color(c.accent.hover));
         pal.set_on_accent(color(c.accent.on_accent));
@@ -398,13 +402,19 @@ impl Appearance {
             Kind::Landscape => {
                 bd.set_kind(BackdropKind::Image);
                 bd.set_dim(p.dim as f32);
-                bd.set_base(backdrop::landscape(wf, hf, sf, blur).image());
+                let mut px = backdrop::landscape(wf, hf, sf, blur);
+                px.tame(backdrop::brightest_grey(p.dim));
+                bd.set_base(px.image());
             }
             Kind::Photo(path) => {
                 bd.set_kind(BackdropKind::Image);
                 bd.set_dim(p.dim as f32);
                 match backdrop::photo(&path, wf, hf, sf, blur) {
-                    Ok(px) => bd.set_base(px.image()),
+                    Ok(mut px) => {
+                        // Whatever the veil: the slider has to darken the photo.
+                        px.tame(backdrop::brightest_grey(0.0));
+                        bd.set_base(px.image())
+                    }
                     Err(e) => {
                         // Like `errorBuilder`: the halo background.
                         tracing::warn!(path = %path.display(), error = %e, "no se pudo leer la imagen de fondo");

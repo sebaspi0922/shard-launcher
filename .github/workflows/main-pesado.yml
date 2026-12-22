@@ -57,8 +57,11 @@ jobs:
           key: slint
       - name: Compilar
         run: cargo build -p shard-ui --locked
+      # The contrast test has its own Linux job in slint.yml: here it measures no screen.
       - name: Tests
         run: cargo test -p shard-ui --locked
+        env:
+          CONTRASTE_ESCENAS: ninguna
       - name: Tests de lcore (biblioteca, CLI y MCP)
         run: cargo test -p lcore --locked --no-fail-fast
 
@@ -83,7 +86,7 @@ jobs:
       - name: Compilar
         run: cargo build -p shard-ui --locked
       - name: Tests
-        run: cargo nextest run -p shard-ui --locked --profile ci
+        run: cargo nextest run -p shard-ui --locked --profile ci -E 'not binary(=contraste)'
 
   paquetes:
     needs: decidir

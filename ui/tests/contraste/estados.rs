@@ -141,6 +141,16 @@ fn aviso(c: &Ctx, clave: &str, error: bool) {
     c.ui.set_toast_shown(true);
 }
 
+/// The menu of the first server.
+fn menu_de_servidor(c: &Ctx) {
+    let st = c.ui.global::<ServersState>();
+    let s = st.get_items().row_data(0).expect("servidor");
+    st.set_menu_name(s.name);
+    st.set_menu_x(700.0);
+    st.set_menu_y(260.0);
+    st.set_menu(s.id);
+}
+
 pub const ESTADOS: &[Estado] = &[
     // The rail with only its icons, and its tooltip.
     estrecha("home_es"),
@@ -158,6 +168,15 @@ pub const ESTADOS: &[Estado] = &[
     foto("instance_logs_es", "foto clara", Fondo::Claro, 0.45),
     foto("instance_settings_es", "foto clara", Fondo::Claro, 0.45),
     foto("home_empty_en", "foto clara", Fondo::Claro, 0.45),
+    foto("accounts_panel_es", "foto clara", Fondo::Claro, 0.45),
+    Estado {
+        poner: menu_de_servidor,
+        ..foto("servers_es", "foto clara, menú", Fondo::Claro, 0.45)
+    },
+    Estado {
+        poner: |c| click(&by_id(c.ui, "filter")[0]),
+        ..foto("content_search_es", "foto clara, menú", Fondo::Claro, 0.45)
+    },
     // Inicio.
     est("home_es", "cargando", |c| {
         c.ui.global::<HomeState>().set_state(LoadState::Loading)
@@ -479,14 +498,7 @@ pub const ESTADOS: &[Estado] = &[
             x.running = i == 0;
         }));
     }),
-    est("servers_es", "menú", |c| {
-        let st = c.ui.global::<ServersState>();
-        let s = st.get_items().row_data(0).expect("servidor");
-        st.set_menu_name(s.name);
-        st.set_menu_x(700.0);
-        st.set_menu_y(260.0);
-        st.set_menu(s.id);
-    }),
+    est("servers_es", "menú", menu_de_servidor),
     est("servers_es", "quitar", |c| {
         let st = c.ui.global::<ServersState>();
         let s = st.get_items().row_data(0).expect("servidor");
@@ -906,6 +918,11 @@ pub const ESTADOS: &[Estado] = &[
         let st = c.ui.global::<ChangeVersionState>();
         st.set_busy(true);
     }),
+    est("change_version_es", "cambiando sin copia", |c| {
+        let st = c.ui.global::<ChangeVersionState>();
+        st.set_backup(false);
+        st.set_busy(true);
+    }),
     est("change_version_es", "error", |c| {
         let st = c.ui.global::<ChangeVersionState>();
         st.set_error(que());
@@ -992,6 +1009,14 @@ pub const ESTADOS: &[Estado] = &[
     }),
     est("first_run_import_es", "importando", |c| {
         let st = c.ui.global::<FirstRunState>();
+        st.set_import_phase(1);
+        st.set_roxy_status(1);
+        st.set_import_done(40);
+        st.set_import_total(100);
+    }),
+    est("first_run_import_es", "importando solo uno", |c| {
+        let st = c.ui.global::<FirstRunState>();
+        st.set_minecraft_selected(false);
         st.set_import_phase(1);
         st.set_roxy_status(1);
         st.set_import_done(40);

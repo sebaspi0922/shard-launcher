@@ -65,6 +65,13 @@ pub fn contraste(a: Rgb, b: Rgb) -> f64 {
     contraste_l(luminancia(a), luminancia(b))
 }
 
+/// `c` painted over an opaque colour.
+pub fn sobre(c: Color, f: Rgb) -> Rgb {
+    let a = c.alpha() as f64 / 255.0;
+    let k = |c: u8, f: u8| (c as f64 * a + f as f64 * (1.0 - a)).round() as u8;
+    [k(c.red(), f[0]), k(c.green(), f[1]), k(c.blue(), f[2])]
+}
+
 /// The window as painted. `detras` is what shows through where the window paints nothing.
 pub struct Foto {
     pub buf: SharedPixelBuffer<Rgba8Pixel>,
@@ -126,6 +133,10 @@ pub enum Clase {
     Foco,
     /// Edge of a control (its border, or its fill if it has none).
     Borde,
+    /// Edge of a disabled control: how many times fainter it is than when it is on.
+    Apagado,
+    /// Fill of a control under the pointer: how far it is from the same place at rest.
+    Puntero,
 }
 
 impl Clase {
@@ -136,6 +147,8 @@ impl Clase {
             Self::Marca => "marca",
             Self::Foco => "foco",
             Self::Borde => "borde",
+            Self::Apagado => "apagado",
+            Self::Puntero => "puntero",
         }
     }
 }
@@ -171,6 +184,11 @@ pub struct Nodo {
 impl Nodo {
     pub fn visible(&self) -> Caja {
         corta(self.caja, self.recorte)
+    }
+
+    /// Its fill hides what is behind.
+    pub fn macizo(&self) -> bool {
+        self.fondo.as_ref().is_some_and(|b| opaco(b) == 255)
     }
 
     pub fn es(&self, tipo: &str) -> bool {
@@ -521,11 +539,13 @@ fn ajeno(n: &[Nodo], i: usize, tintas: &HashMap<usize, Clase>) -> Vec<Caja> {
                 return false;
             }
             if let Some(clase) = tintas.get(&j) {
-                // Inside a ring, or of a field whose box is much larger than its text, the
-                // rest is not its own; a text painted later over another keeps its pixels.
+                // Inside a ring, or of a field whose box is much larger than its text (its
+                // floating label sticks out of it), the rest is not its own; a text painted
+                // later over another keeps its pixels.
                 return *clase != Clase::Foco
                     && (j > i
                         || foco
+                        || n[i].item.downcast::<TextInput>().is_some()
                         || (area(comun) > area(c) * 0.8 && area(mia) > area(c) * 1.5));
             }
             j > i
@@ -810,13 +830,50 @@ pub fn medir_borde(
     })
 }
 
+/// How much the box changes between two paints of the same window, where it is not `tapado`.
+/// The three quarters that change least do not count: they can be under the content of the
+/// control.
+pub fn medir_cambio(
+    antes: &Foto,
+    ahora: &Foto,
+    caja: Caja,
+    escala: f32,
+    tapado: impl Fn(f32, f32) -> bool,
+) -> Option<Medida> {
+    let (a, b) = (antes.buf.as_slice(), ahora.buf.as_slice());
+    let [x, y, w, h] = caja.map(|v| (v * escala).round() as i32);
+    let mut puntos = Vec::new();
+    // Every third pixel: a fill has no detail.
+    for iy in (y..y + h).step_by(3) {
+        for ix in (x..x + w).step_by(3) {
+            let punto = ((ix as f32 + 0.5) / escala, (iy as f32 + 0.5) / escala);
+            if antes.dentro(ix, iy) && ahora.dentro(ix, iy) && !tapado(punto.0, punto.1) {
+                let (fondo, tinta) = (antes.en(a, ix, iy), ahora.en(b, ix, iy));
+                puntos.push(Medida {
+                    ratio: contraste(tinta, fondo),
+                    tinta,
+                    fondo,
+                });
+            }
+        }
+    }
+    if puntos.is_empty() {
+        return None;
+    }
+    puntos.sort_by(|a, b| a.ratio.total_cmp(&b.ratio));
+    Some(puntos[(puntos.len() - 1) * 3 / 4])
+}
+
+/// The masks taken, by where the ink is (to a sixteenth) and what it says.
+pub type Mascaras = HashMap<([i32; 4], String), Rc<Mascara>>;
+
 /// A mounted pair: the seen window and the ground one.
 pub struct Par<C: ComponentHandle> {
     pub vista: C,
     pub ground: C,
     pub escala: f32,
     pub detras: Rgb,
-    mascaras: HashMap<([i32; 4], String), Rc<Mascara>>,
+    pub mascaras: Mascaras,
 }
 
 /// What a paint of the pair gives.

@@ -85,12 +85,35 @@ jobs:
         run: cargo build -p shard-ui --locked
       - name: Sin bibliotecas gráficas enlazadas (NEEDED)
         run: tools/release/check-needed.sh target/debug/shard-ui
-      # The parity scenes run in their own job.
+      # The parity scenes and the contrast test run in their own jobs.
       - name: Tests (unidad e interacción)
-        run: cargo nextest run -p shard-ui --locked --profile ci -E 'not binary(=paridad)'
+        run: cargo nextest run -p shard-ui --locked --profile ci -E 'not binary(=paridad) and not binary(=contraste)'
       - name: Disco al terminar
         if: always()
         run: df -h /
+
+  # Contrast of every screen in the five styles, on painted pixels. It is the longest UI test,
+  # so it does not hold the others up: it is built optimized and runs with cargo test, because
+  # nextest kills a test at 10 minutes. The renderer is the software one, so one system is
+  # enough. To take it out of what a PR has to pass, remove it from `needs` in `linux`.
+  linux-contraste:
+    name: Linux · contraste
+    needs: cambios
+    if: needs.cambios.outputs.codigo == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencias del sistema
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev libdbus-1-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: contraste
+      - name: Contraste de todas las pantallas
+        run: cargo test -p shard-ui --locked --test contraste
 
   linux-lcore:
     name: Linux · lcore
@@ -144,7 +167,7 @@ jobs:
   # The check the ruleset requires. A skipped job (a PR with only docs) counts as passed.
   linux:
     name: Linux (build, tests, paridad)
-    needs: [cambios, linux-ui, linux-lcore, linux-paridad]
+    needs: [cambios, linux-ui, linux-contraste, linux-lcore, linux-paridad]
     if: always()
     runs-on: ubuntu-24.04
     steps:

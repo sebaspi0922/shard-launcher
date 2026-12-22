@@ -136,7 +136,7 @@ component IconBtn inherits Rectangle {
     accessible-enabled: enabled;
     accessible-action-default => { if enabled { clicked(); } }
     fr := FocusRing { enabled: root.enabled; activated => { root.clicked(); } }
-    Icon { glyph: root.icon; size: root.icon-size; color: root.enabled ? Palette.text-secondary : Palette.text.with-alpha(0.38); }
+    Icon { glyph: root.icon; size: root.icon-size; color: root.enabled ? Palette.text-secondary : Palette.text-disabled; }
     ta := TipArea {
         tip: root.tooltip;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
@@ -256,13 +256,13 @@ component DangerButton inherits Rectangle {
     accessible-enabled: enabled;
     accessible-action-default => { if enabled { clicked(); } }
     fr := FocusRing { enabled: root.enabled; activated => { root.clicked(); } }
-    property <color> fg: enabled ? Palette.danger : Palette.text.with-alpha(0.38);
+    property <color> fg: enabled ? Palette.danger : Palette.text-disabled;
     Rectangle {
         y: 2px;
         height: 44px;
         border-radius: Theme.radius-control;
         border-width: 1px;
-        border-color: root.enabled ? Palette.danger.with-alpha(0.5) : Palette.text.with-alpha(0.12);
+        border-color: root.enabled ? Palette.danger.with-alpha(0.75) : Palette.border;
         background: ta.has-hover && root.enabled ? Palette.danger.with-alpha(0.08) : transparent;
     }
     lay := HorizontalLayout {

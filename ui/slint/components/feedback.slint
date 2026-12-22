@@ -59,7 +59,7 @@ export component ErrorNote inherits Rectangle {
     in property <string> details-label;
     in-out property <bool> open;
     border-radius: Theme.radius-control;
-    background: Palette.danger.with-alpha(0.10);
+    background: Palette.tinted(Palette.danger, 0.10);
     border-width: 1px;
     border-color: Palette.danger.with-alpha(0.35);
     accessible-role: text;
@@ -104,7 +104,7 @@ export component Snackbar inherits Rectangle {
     border-radius: Theme.radius-card;
     background: Theme.blend(Palette.surface3, Palette.background-deep);
     border-width: 1px;
-    border-color: Palette.border-strong;
+    border-color: Palette.border;
     opacity: shown ? 1 : 0;
     animate opacity { duration: Theme.medium; }
     accessible-role: text;
@@ -149,7 +149,7 @@ export component FormDialog inherits Rectangle {
         border-radius: Theme.radius-panel;
         background: Theme.blend(Palette.surface2, Palette.background);
         border-width: 1px;
-        border-color: Palette.border-strong;
+        border-color: Palette.border;
         drop-shadow-color: Theme.shadow;
         drop-shadow-blur: Theme.shadow-dialog-blur;
         drop-shadow-offset-y: Theme.shadow-dialog-y;
@@ -221,7 +221,7 @@ export component CloseButton inherits Rectangle {
         width: 32px;
         height: 32px;
         border-radius: Theme.radius-control;
-        background: ta.has-hover ? Palette.surface2 : transparent;
+        background: ta.has-hover ? Palette.hover : transparent;
         Icon { glyph: "\u{e5cd}"; size: 18px; }
     }
     fr := FocusRing {
@@ -254,7 +254,7 @@ export component LaunchFailureNote inherits Rectangle {
     callback show-logs;
     height: lay.preferred-height + 2px;
     border-radius: Theme.radius-card;
-    background: Theme.blend(Palette.danger.with-alpha(0.14), Palette.scrim-strong);
+    background: Palette.tinted(Palette.danger, 0.14);
     border-width: 1px;
     border-color: Palette.danger.with-alpha(0.45);
     accessible-role: groupbox;

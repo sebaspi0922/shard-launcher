@@ -100,9 +100,9 @@ component Pill inherits GroupItem {
     width: row.preferred-width - 1px;
     height: row.preferred-height;
     border-radius: self.height / 2;
-    background: root.selected ? Palette.accent-container : Palette.surface1;
+    background: root.selected ? Palette.accent-container : Palette.card(Palette.surface1);
     border-width: 1px;
-    border-color: root.selected ? Palette.accent.with-alpha(0.45) : Palette.border;
+    border-color: root.selected ? Palette.accent.with-alpha(0.75) : Palette.border-strong;
     animate background, border-color { duration: Theme.motion ? Theme.fast : 0ms; }
     accessible-role: tab;
     accessible-label: text;
@@ -178,7 +178,7 @@ component Banner inherits Rectangle {
     callback act;
     height: lay.preferred-height;
     border-radius: Theme.radius-card;
-    background: tint.with-alpha(0.08);
+    background: Palette.tinted(tint, 0.08);
     border-width: 1px;
     border-color: tint.with-alpha(0.28);
     accessible-role: groupbox;
@@ -231,7 +231,7 @@ component UpdateButton inherits Rectangle {
         height: 32px;
         border-radius: Theme.radius-control;
         border-width: 1px;
-        border-color: root.busy ? Palette.text.with-alpha(0.12) : root.tint.with-alpha(0.4);
+        border-color: root.busy ? Palette.border : Palette.border-strong;
         background: ta.has-hover && !root.busy ? Theme.blend(root.tint.with-alpha(0.08), root.tint.with-alpha(0.08)) : root.tint.with-alpha(0.08);
     }
     lay := HorizontalLayout {
@@ -244,7 +244,7 @@ component UpdateButton inherits Rectangle {
         Txt {
             text: root.version;
             style: Type.label-large;
-            color: root.busy ? Palette.text.with-alpha(0.38) : root.tint;
+            color: root.busy ? Palette.text-disabled : root.tint;
             y: (parent.height - self.height) / 2;
         }
     }
@@ -296,14 +296,14 @@ component RowView inherits ListCell {
             item: root.item;
             accessible-id: "content-icon";
             y: (parent.height - self.height) / 2;
-            opacity: root.item.enabled ? 1 : 0.45;
+            opacity: root.item.enabled ? 1 : 0.75;
             animate opacity { duration: Theme.motion ? Theme.fast : 0ms; }
         }
         Rectangle { width: 16px; }
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
-            opacity: root.item.enabled ? 1 : 0.55;
+            opacity: root.item.enabled ? 1 : 0.75;
             animate opacity { duration: Theme.motion ? Theme.fast : 0ms; }
             HorizontalLayout {
                 Txt { text: root.item.name; style: Type.title-small; horizontal-stretch: 0; accessible-id: "txt-content-name"; y: (parent.height - self.height) / 2; }

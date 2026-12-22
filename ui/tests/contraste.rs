@@ -3,7 +3,9 @@
 //!
 //! Needed: 4.5:1 for text, 3:1 for large text (24 px, or 18.66 px in bold), for icons,
 //! control edges and the focus ring, and 3:1 for the text of a disabled control (WCAG asks
-//! nothing there, but it has to be readable). The app has no light mode: the five styles
+//! nothing there, but it has to be readable), whose outline has to be fainter than when it
+//! is on. A control whose fill changes under the pointer has to look different there.
+//! The app has no light mode: the five styles
 //! of `Style::ALL` are dark, which `los_cinco_estilos_son_oscuros` checks.
 //!
 //! How it measures is in `contraste/medidor.rs`, and `el_medidor_acierta` proves it with
@@ -16,7 +18,8 @@
 //!   CONTRASTE_FOTOS=2               only paints: leaves `<style>/<screen>--<state>.png` in
 //!                                   CONTRASTE_OUT at that scale
 //!
-//! The failures of today are in `contraste/conocidos.txt`: a new one fails.
+//! What cannot reach its ratio is in `contraste/conocidos.txt`, with the reason and the
+//! ratio after a `#`; anything else fails.
 
 mod comun;
 mod escenas;
@@ -40,7 +43,10 @@ use slint::platform::{Key, WindowEvent};
 
 use escenas::{Montada, SCENES, Scene, asentar, iniciar_plataforma, montar, write_png};
 use estados::{ESTADOS, Estado, Fondo, VENTANA};
-use medidor::{Clase, Medida, Nodo, Par, Tinta, Toma, contiene, hex, linaje, medir_tinta};
+use medidor::{Clase, Foto, Medida, Nodo, Par, Tinta, Toma, contiene, hex, linaje, medir_tinta};
+
+/// How much the fill of a control has to change under the pointer.
+const PUNTERO: f64 = 1.03;
 
 /// The scenes are shared out among this many tests, which run in parallel.
 const TANDAS: usize = 10;
@@ -65,6 +71,7 @@ fn fichas(ui: &MainWindow) -> Vec<(&'static str, Color)> {
         "text" get_text,
         "text-secondary" get_text_secondary,
         "text-muted" get_text_muted,
+        "text-disabled" get_text_disabled,
         "accent" get_accent,
         "accent-hover" get_accent_hover,
         "on-accent" get_on_accent,
@@ -98,6 +105,8 @@ fn fichas(ui: &MainWindow) -> Vec<(&'static str, Color)> {
         "inset-soft" get_inset_soft,
         "window-close" get_window_close,
         "on-window-close" get_on_window_close,
+        "selection" get_selection,
+        "hover" get_hover,
         "dropdown-arrow" get_dropdown_arrow,
     ];
     // The surfaces the screens blend by hand: cards, dialogs, menus, notices.
@@ -329,9 +338,29 @@ impl Fuentes {
 fn es_control(rol: &str) -> bool {
     matches!(
         rol,
-        "Button" | "Checkbox" | "Switch" | "Combobox" | "TextInput" | "Slider" | "Tab"
+        "Button"
+            | "Checkbox"
+            | "RadioButton"
+            | "Switch"
+            | "Combobox"
+            | "TextInput"
+            | "Slider"
+            | "Tab"
     )
 }
+
+/// The other roles of the .slint files, none of which is pressed by itself. A role that is in
+/// neither list fails `ningun_rol_se_queda_sin_mirar`.
+const NO_SON_CONTROLES: &[&str] = &[
+    "groupbox",
+    "image",
+    "list",
+    "list-item",
+    "none",
+    "progress-indicator",
+    "tab-list",
+    "text",
+];
 
 /// The control an item belongs to.
 fn control(n: &[Nodo], i: usize) -> Option<usize> {
@@ -341,7 +370,7 @@ fn control(n: &[Nodo], i: usize) -> Option<usize> {
 /// It belongs to something that is off and looks so: a disabled control, a dimmed row, or a
 /// text in the colour of the disabled ones.
 fn apagado(n: &[Nodo], i: usize, token: &str) -> bool {
-    if n[i].opacidad < 0.999 || token.starts_with("text @ 38 %") {
+    if n[i].opacidad < 0.999 || token.split('/').any(|t| t.starts_with("text-disabled")) {
         return true;
     }
     let Some(c) = control(n, i) else {
@@ -362,6 +391,27 @@ fn apagado(n: &[Nodo], i: usize, token: &str) -> bool {
             })
     };
     n[c].acc.as_ref().is_some_and(|a| a.apagado) || campo_apagado()
+}
+
+/// The control whose edge is `i` is off. The outline of a group of segments is not in any of
+/// them: the group is off when its first segment is.
+fn borde_apagado(n: &[Nodo], i: usize) -> bool {
+    if apagado(n, i, "") {
+        return true;
+    }
+    let Some(g) = grupo_de_segmentos(n, i) else {
+        return false;
+    };
+    (g..n.len())
+        .find(|&j| {
+            linaje(n, j).any(|k| k == g) && n[j].acc.as_ref().is_some_and(|a| es_control(&a.rol))
+        })
+        .is_some_and(|j| n[j].acc.as_ref().is_some_and(|a| a.apagado))
+}
+
+/// The group of segments an item belongs to.
+fn grupo_de_segmentos(n: &[Nodo], i: usize) -> Option<usize> {
+    linaje(n, i).find(|&k| n[k].es("SegmentedButton") || n[k].es("SegmentedIcons"))
 }
 
 /// The last thing painted that covers the whole window: a dialog's veil. What was painted
@@ -425,18 +475,21 @@ fn bordes(n: &[Nodo]) -> Vec<usize> {
             continue;
         }
         let v = n[i].visible();
-        if v[2] < 8.0 || v[3] < 8.0 || n[i].caja[3] > 72.0 {
+        if v[2] < 8.0 || v[3] < 8.0 {
             continue;
         }
         if linaje(n, i).take(2).any(|k| n[k].es("FocusRing")) {
             continue;
         }
         // The group of segments is one shape.
-        let grupo = linaje(n, i).find(|&k| n[k].es("SegmentedButton") || n[k].es("SegmentedIcons"));
-        let Some(c) = grupo.or_else(|| control(n, i)) else {
+        let Some(c) = grupo_de_segmentos(n, i).or_else(|| control(n, i)) else {
             continue;
         };
         let rol = n[c].acc.as_ref().map_or("", |a| a.rol.as_str());
+        // A card, unless it is an option: there the edge says which one is chosen.
+        if n[i].caja[3] > 72.0 && rol != "RadioButton" {
+            continue;
+        }
         let con_relleno = matches!(rol, "Checkbox" | "Switch")
             || n[c].es("FilledButton")
             || n[c].es("PlayButton");
@@ -557,6 +610,7 @@ fn medir(
 ) {
     let n = &t.nodos;
     let f = fichas(&par.vista);
+    let fuerte = par.vista.global::<Palette>().get_border_strong();
     let velo = velo(n);
     let toca = |i: usize| i > velo && solo.is_none_or(|c| linaje(n, i).any(|k| k == c));
     let mut anota =
@@ -627,6 +681,14 @@ fn medir(
             } else {
                 String::new()
             };
+        // The empty part of a disabled slider is an outline too: the thumb and the full part say
+        // its value, and they are measured.
+        if tinta.clase == Clase::Marca
+            && token.split('/').any(|t| t == "border")
+            && apagado(n, i, "")
+        {
+            continue;
+        }
         let grande = tinta.cuerpo >= 24.0 || (tinta.cuerpo >= 18.66 && tinta.peso >= 700);
         let pide = if tinta.clase != Clase::Texto || grande || apagado(n, i, &token) {
             3.0
@@ -640,8 +702,7 @@ fn medir(
         anota(i, tinta.clase, que, tinta.cuerpo, pide, token, m);
     }
     for i in bordes(n) {
-        // A disabled control only has to be read, not outlined.
-        if !toca(i) || apagado(n, i, "") {
+        if !toca(i) {
             continue;
         }
         let propio = control(n, i).unwrap_or(i);
@@ -674,8 +735,56 @@ fn medir(
         if que.is_empty() {
             que = cadena(n, i).into_iter().next().unwrap_or_default();
         }
+        if borde_apagado(n, i) {
+            // A disabled control only has to be read, not outlined, but it has to look off: its
+            // outline is fainter than the one of the same control when it is on.
+            if n[i].borde.is_some() {
+                let encendido = medidor::contraste(medidor::sobre(fuerte, m.fondo), m.fondo);
+                let m = Medida {
+                    ratio: encendido / m.ratio,
+                    ..m
+                };
+                anota(i, Clase::Apagado, que, 0.0, 1.2, token, m);
+            }
+            continue;
+        }
         anota(i, Clase::Borde, que, 0.0, 3.0, token, m);
     }
+}
+
+/// Paints and measures. What fails is painted and measured again with new masks, and only
+/// what fails both times counts: a list that Tab has scrolled leaves a text a fraction of a
+/// pixel from where its mask was taken, which reads as a text that is not there.
+fn tomar_y_medir(
+    par: &mut Par<MainWindow>,
+    quiero: impl Fn(&[Nodo], usize) -> bool,
+    l: &Lugar,
+    solo: impl Fn(&[Nodo]) -> Option<usize>,
+    fu: &Fuentes,
+    out: &mut Cuenta,
+) -> Toma {
+    let t = tomar(par, &quiero);
+    let desde = out.filas.len();
+    medir(par, &t, l, solo(&t.nodos), fu, out);
+    if out.filas.len() > desde {
+        let mascaras = std::mem::take(&mut par.mascaras);
+        let otra = tomar(par, &quiero);
+        let mut segunda = Cuenta::default();
+        medir(par, &otra, l, solo(&otra.nodos), fu, &mut segunda);
+        par.mascaras = mascaras;
+        let repetidas: HashSet<_> = segunda
+            .filas
+            .iter()
+            .map(|f| (f.clave(), f.que.clone()))
+            .collect();
+        let nuevas = out.filas.split_off(desde);
+        out.filas.extend(
+            nuevas
+                .into_iter()
+                .filter(|f| repetidas.contains(&(f.clave(), f.que.clone()))),
+        );
+    }
+    t
 }
 
 // ---------------------------------------------------------------- the walk
@@ -719,8 +828,13 @@ fn foto(f: Fondo) -> PathBuf {
         };
         *p = slint::Rgba8Pixel::new(c[0] as u8, c[1] as u8, c[2] as u8, 255);
     }
-    // Several tests may want it at once: each writes its own and leaves it in place.
-    let mio = ruta.with_extension(format!("{:?}.png", std::thread::current().id()));
+    // Several tests may want it at once, in threads of one process (cargo test) or in one
+    // process each (nextest): each writes its own and leaves it in place.
+    let mio = ruta.with_extension(format!(
+        "{}-{:?}.png",
+        std::process::id(),
+        std::thread::current().id()
+    ));
     write_png(&mio, &buf);
     std::fs::rename(&mio, &ruta).unwrap();
     ruta
@@ -802,6 +916,7 @@ impl Vestidor {
                     get_text set_text,
                     get_text_secondary set_text_secondary,
                     get_text_muted set_text_muted,
+                    get_text_disabled set_text_disabled,
                     get_accent set_accent,
                     get_accent_hover set_accent_hover,
                     get_on_accent set_on_accent,
@@ -935,6 +1050,59 @@ fn se_puede_pulsar(n: &[Nodo], c: usize, velo: usize) -> bool {
     contiene(v, x, y)
 }
 
+/// The fills of a control that change under the pointer have to be seen: a panel can have the
+/// very colour of the hover of its rows. `n` and `antes` are the window without the pointer.
+fn se_nota_el_puntero(
+    (n, antes): (&[Nodo], &Foto),
+    t: &Toma,
+    c: usize,
+    (l, escala): (&Lugar, f32),
+    f: &[(&str, Color)],
+    fu: &Fuentes,
+    out: &mut Cuenta,
+) {
+    let m = &t.nodos;
+    for i in (c..m.len()).filter(|&i| linaje(m, i).any(|k| k == c)) {
+        let Some(relleno) = &m[i].fondo else { continue };
+        let igual = n
+            .iter()
+            .any(|x| x.caja == m[i].caja && x.tipos == m[i].tipos && x.fondo == m[i].fondo);
+        if igual {
+            continue;
+        }
+        // The thumbnail of a card, or a notice that is over the control.
+        let encima: Vec<_> = m[i + 1..]
+            .iter()
+            .filter(|x| x.opacidad > 0.99 && (x.imagen || x.macizo()))
+            .map(Nodo::visible)
+            .collect();
+        let tapado = |x, y| encima.iter().any(|c| contiene(*c, x, y));
+        let visible = m[i].visible();
+        let Some(medida) = medidor::medir_cambio(antes, &t.vista, visible, escala, tapado) else {
+            continue;
+        };
+        out.medidos += 1;
+        let (cadena, token) = (cadena(m, i), ficha(f, relleno));
+        let fila = Fila {
+            estilo: l.estilo,
+            pantalla: l.pantalla.to_owned(),
+            estado: l.estado.clone(),
+            clase: Clase::Puntero,
+            que: cadena.first().cloned().unwrap_or_default(),
+            cuerpo: 0.0,
+            medida,
+            pide: PUNTERO,
+            sobre: debajo(m, i, f),
+            donde: fu.donde(&cadena, &token),
+            token,
+            cadena,
+        };
+        if fila.falla() {
+            out.filas.push(fila);
+        }
+    }
+}
+
 /// Hover of one control of each kind that this test has not seen yet.
 #[allow(clippy::too_many_arguments)]
 fn pasar_el_puntero(
@@ -942,6 +1110,7 @@ fn pasar_el_puntero(
     a: &Montada,
     b: &Montada,
     l: &Lugar,
+    foto: &str,
     vistas: &mut HashSet<String>,
     fu: &Fuentes,
     out: &mut Cuenta,
@@ -949,6 +1118,7 @@ fn pasar_el_puntero(
     let n = medidor::arbol(&a.ui);
     let f = fichas(&a.ui);
     let vel = velo(&n);
+    let mut reposo = None;
     for c in 0..n.len() {
         if !se_puede_pulsar(&n, c, vel) {
             continue;
@@ -956,9 +1126,10 @@ fn pasar_el_puntero(
         let Some(esp) = especie(&n, c, &f, vel) else {
             continue;
         };
-        if !vistas.insert(format!("puntero {} {esp}", l.estilo)) {
+        if !vistas.insert(format!("puntero {} {foto}{esp}", l.estilo)) {
             continue;
         }
+        let antes = reposo.get_or_insert_with(|| Foto::de(&par.vista, par.detras));
         let caja = n[c].caja;
         let rol = n[c].acc.as_ref().unwrap().rol.clone();
         let en = (caja[0] + caja[2] / 2.0, caja[1] + caja[3] / 2.0);
@@ -969,18 +1140,20 @@ fn pasar_el_puntero(
         let quiero = |n: &[Nodo], i: usize| {
             otra_vez(n, caja, &rol).is_some_and(|c| linaje(n, i).any(|k| k == c))
         };
-        let t = tomar(par, quiero);
-        if let Some(c) = otra_vez(&t.nodos, caja, &rol) {
-            let l = Lugar {
-                estilo: l.estilo,
-                pantalla: l.pantalla,
-                estado: format!(
-                    "{}puntero encima de {}",
-                    prefijo(&l.estado),
-                    esp.split(' ').next().unwrap()
-                ),
-            };
-            medir(par, &t, &l, Some(c), fu, out);
+        let l = Lugar {
+            estilo: l.estilo,
+            pantalla: l.pantalla,
+            estado: format!(
+                "{}puntero encima de {}",
+                prefijo(&l.estado),
+                esp.split(' ').next().unwrap()
+            ),
+        };
+        let esta = |n: &[Nodo]| otra_vez(n, caja, &rol);
+        if esta(&medidor::arbol(&par.vista)).is_some() {
+            let t = tomar_y_medir(par, quiero, &l, |n| Some(esta(n).unwrap()), fu, out);
+            let c = esta(&t.nodos).unwrap();
+            se_nota_el_puntero((&n, antes), &t, c, (&l, par.escala), &f, fu, out);
         }
         los_dos(a, b, |ui| puntero(ui, None));
         mock_elapsed_time(200);
@@ -1001,16 +1174,14 @@ fn globo_de_ayuda(
         mock_elapsed_time(ms);
     }
     let capa = |n: &[Nodo]| n.iter().position(|x| x.es("TipLayer"));
-    let t = tomar(par, |n, i| {
-        capa(n).is_some_and(|c| linaje(n, i).any(|k| k == c))
-    });
+    let suya = |n: &[Nodo], i: usize| capa(n).is_some_and(|c| linaje(n, i).any(|k| k == c));
     let antes = out.medidos;
     let l = Lugar {
         estilo: l.estilo,
         pantalla: l.pantalla,
         estado: "globo de ayuda".into(),
     };
-    medir(par, &t, &l, capa(&t.nodos), fu, out);
+    tomar_y_medir(par, suya, &l, capa, fu, out);
     assert!(out.medidos > antes, "no salió el globo de ayuda");
     los_dos(a, b, |ui| puntero(ui, None));
     mock_elapsed_time(400);
@@ -1038,7 +1209,8 @@ fn recorrer_con_tab(
     let mut pasos = HashSet::new();
     for _ in 0..80 {
         los_dos(a, b, |ui| comun::key(ui, Key::Tab.into()));
-        mock_elapsed_time(200);
+        // The list that scrolls to it has arrived (220 ms).
+        mock_elapsed_time(300);
         let n = medidor::arbol(&a.ui);
         let Some(i) = medidor::enfocado(&a.ui, &n) else {
             continue;
@@ -1065,18 +1237,18 @@ fn recorrer_con_tab(
         let quiero = |n: &[Nodo], i: usize| {
             otra_vez(n, caja, &rol).is_some_and(|c| linaje(n, i).any(|k| k == c))
         };
-        let t = tomar(par, quiero);
-        if let Some(c) = otra_vez(&t.nodos, caja, &rol) {
-            let l = Lugar {
-                estilo: l.estilo,
-                pantalla: l.pantalla,
-                estado: format!(
-                    "{}foco en {}",
-                    prefijo(&l.estado),
-                    esp.split(' ').next().unwrap()
-                ),
-            };
-            medir(par, &t, &l, Some(c), fu, out);
+        let l = Lugar {
+            estilo: l.estilo,
+            pantalla: l.pantalla,
+            estado: format!(
+                "{}foco en {}",
+                prefijo(&l.estado),
+                esp.split(' ').next().unwrap()
+            ),
+        };
+        let esta = |n: &[Nodo]| otra_vez(n, caja, &rol);
+        if esta(&medidor::arbol(&par.vista)).is_some() {
+            tomar_y_medir(par, quiero, &l, |n| Some(esta(n).unwrap()), fu, out);
         }
     }
     los_dos(a, b, comun::teclado::quitar_foco);
@@ -1235,17 +1407,16 @@ fn medir_caso(
             par.detras = [(c >> 16) as u8, (c >> 8) as u8, c as u8];
         }
         los_dos(&a, &b, asentar);
-        let t = tomar(&mut par, |_, _| true);
-        medir(&par, &t, &lugar(estilo), None, fu, out);
+        let t = tomar_y_medir(&mut par, |_, _| true, &lugar(estilo), |_| None, fu, out);
         let textos = t.tintas.iter().filter(|(_, t, _)| t.clase == Clase::Texto);
         out.vistos
             .entry(format!("{}--{}", c.escena.name, lugar(estilo).estado))
             .or_default()
             .insert(textos.count());
     }
-    // Afterwards, because Tab scrolls the lists. The photos only change what is behind, and
-    // that is already measured.
-    if propio.is_none() && c.estado.is_none_or(|e| e.fondo.is_none()) {
+    // Afterwards, because Tab scrolls the lists.
+    let foto = c.estado.is_some_and(|e| e.fondo.is_some());
+    if propio.is_none() {
         for &estilo in &estilos {
             for m in [&a, &b] {
                 poner_estilo(m, c, estilo, v);
@@ -1255,7 +1426,12 @@ fn medir_caso(
             if c.escena.name == "instances_grid_es" && ventana(c) != VENTANA {
                 globo_de_ayuda(&mut par, &a, &b, &l, fu, out);
             }
-            pasar_el_puntero(&mut par, &a, &b, &l, vistas, fu, out);
+            let clave = if foto { "sobre una foto " } else { "" };
+            pasar_el_puntero(&mut par, &a, &b, &l, clave, vistas, fu, out);
+            // The focus ring stands out from its own control: a photo behind changes nothing.
+            if foto {
+                continue;
+            }
             recorrer_con_tab(&mut par, &a, &b, &l, vistas, fu, out);
         }
     }
@@ -1349,7 +1525,10 @@ fn tanda(k: usize) {
         std::fs::write(d.join(format!("conocidos-{k}.txt")), v.join("\n") + "\n").unwrap();
         return;
     }
-    let conocidos: HashSet<&str> = CONOCIDOS.lines().collect();
+    let conocidos: HashSet<&str> = CONOCIDOS
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect();
     let nuevos: Vec<String> = out
         .filas
         .iter()
@@ -1425,6 +1604,30 @@ fn los_cinco_estilos_son_oscuros() {
         let rgb = |c: u32| [(c >> 16) as u8, (c >> 8) as u8, c as u8];
         assert!(medidor::luminancia(rgb(c.background)) < 0.05, "{s:?}");
         assert!(medidor::luminancia(rgb(c.text)) > 0.7, "{s:?}");
+    }
+}
+
+/// A role this test does not know is a kind of control it does not measure.
+#[test]
+fn ningun_rol_se_queda_sin_mirar() {
+    for c in &Fuentes::leer().0 {
+        for (k, l) in &c.lineas {
+            let Some((_, r)) = l.split_once("accessible-role:") else {
+                continue;
+            };
+            let r = r.trim().trim_start_matches("AccessibleRole.");
+            let rol = r.split(|c: char| c != '-' && !c.is_alphanumeric()).next();
+            let rol = rol.unwrap();
+            let camel: String = rol
+                .split('-')
+                .map(|p| p[..1].to_uppercase() + &p[1..])
+                .collect();
+            assert!(
+                es_control(&camel) || NO_SON_CONTROLES.contains(&rol),
+                "{}:{k}: accessible-role {rol}",
+                c.archivo
+            );
+        }
     }
 }
 

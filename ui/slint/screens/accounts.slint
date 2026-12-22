@@ -184,7 +184,7 @@ export component AccountPanel inherits Rectangle {
             border-radius: Theme.radius-panel;
             background: Theme.blend(Palette.surface3, Palette.background);
             border-width: 1px;
-            border-color: Palette.border-strong;
+            border-color: Palette.border;
             drop-shadow-color: Theme.shadow-lifted;
             drop-shadow-blur: 24px;
             drop-shadow-offset-y: 8px;
@@ -293,7 +293,7 @@ export component MicrosoftLoginDialog inherits FormDialog {
                 color: Palette.text;
                 horizontal-alignment: center;
                 vertical-alignment: center;
-                selection-background-color: Palette.accent.with-alpha(0.35);
+                selection-background-color: Palette.selection;
                 accessible-label: AccountsState.user-code;
             }
             Txt {
@@ -341,7 +341,7 @@ export component MicrosoftLoginDialog inherits FormDialog {
             height: 3px;
             border-radius: 2px;
             clip: true;
-            background: Palette.accent.with-alpha(0.24);
+            background: Palette.progress-track;
             accessible-role: progress-indicator;
             accessible-value: round(AccountsState.login-left * 100) + "%";
             accessible-id: "progress";

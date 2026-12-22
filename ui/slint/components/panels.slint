@@ -37,7 +37,7 @@ export component ColorBadge inherits Rectangle {
     width: row.preferred-width;
     height: row.preferred-height;
     border-radius: self.height / 2;
-    background: tint.with-alpha(0.12);
+    background: Palette.tinted(tint, 0.12);
     border-width: 1px;
     border-color: tint.with-alpha(0.3);
     accessible-role: AccessibleRole.text;

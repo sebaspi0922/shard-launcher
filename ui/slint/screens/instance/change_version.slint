@@ -68,15 +68,14 @@ component BackupCheck inherits Rectangle {
                 height: 18px;
                 border-radius: 4px;
                 border-width: root.checked ? 0 : 1.5px;
-                border-color: Palette.border-strong;
-                background: root.checked ? Palette.accent : transparent;
-                opacity: root.enabled ? 1 : 0.38;
+                border-color: root.enabled ? Palette.border-strong : Palette.border;
+                background: !root.checked ? (root.enabled ? transparent : Palette.surface2) : root.enabled ? Palette.accent : Palette.text-disabled;
                 if root.checked: Path {
                     width: 14px;
                     height: 14px;
                     viewbox-width: 24;
                     viewbox-height: 24;
-                    stroke: Palette.on-accent;
+                    stroke: root.enabled ? Palette.on-accent : Palette.background;
                     stroke-width: 2.5px;
                     MoveTo { x: 4; y: 12.5; }
                     LineTo { x: 9.5; y: 18; }
@@ -84,7 +83,7 @@ component BackupCheck inherits Rectangle {
                 }
             }
         }
-        Txt { text: @tr("changeVersionBackup"); style: Type.label-large; y: (parent.height - self.height) / 2; }
+        Txt { text: @tr("changeVersionBackup"); style: Type.label-large; color: root.enabled ? Palette.text : Palette.text-disabled; y: (parent.height - self.height) / 2; }
         Rectangle { width: 8px; }
     }
     ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.toggled(!root.checked); } }

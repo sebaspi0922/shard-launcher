@@ -8,7 +8,7 @@ import { Palette, Theme, Type } from "../theme.slint";
 import { Txt, Icon, Spinner } from "base.slint";
 import { FocusRing } from "focus.slint";
 
-// Tag: píldora pequeña con punto de color o icono. `strong` = sobre imagen.
+// Tag: píldora pequeña con punto de color o icono. `strong` = over an image or an accent fill.
 export component Tag inherits Rectangle {
     in property <string> text;
     in property <string> icon;
@@ -153,7 +153,7 @@ export component TipLayer inherits Rectangle {
         border-radius: Theme.radius-control;
         background: Theme.blend(Palette.surface3, Palette.background-deep);
         border-width: 1px;
-        border-color: Palette.border-strong;
+        border-color: Palette.border;
         accessible-role: AccessibleRole.text;
         accessible-label: Tips.shown ? Tips.text : "";
         accessible-id: "tooltip";
@@ -180,14 +180,12 @@ export component TonalIconButton inherits Rectangle {
     in property <bool> ghost;
     property <bool> lit: enabled && !ghost && (ta.has-hover || fr.focus-visible);
     property <color> tint: running ? Palette.success
-        : !enabled ? Palette.text.with-alpha(0.38)
+        : !enabled ? Palette.text-disabled
         : lit ? Palette.on-accent-container : Palette.text-secondary;
-    // Disabled keeps the rest fill (12 % of the text would stand out more than an enabled
-    // one); only a ghost shows Material's box.
+    // Disabled keeps the rest fill, so it does not stand out more than an enabled one.
     property <color> fill: running ? Palette.success.with-alpha(0.15)
         : lit ? Palette.accent-container
-        : !ghost ? Palette.surface2
-        : !enabled ? Palette.text.with-alpha(0.12)
+        : !ghost || !enabled ? Palette.surface2
         : ta.has-hover ? Palette.text-secondary.with-alpha(0.08) : transparent;
     callback clicked;
     width: 48px;
@@ -225,7 +223,8 @@ export component TonalIconButton inherits Rectangle {
     }
 }
 
-// Barras de señal (PingBars).
+// Signal bars (PingBars). An empty bar is a stub at the foot: with full-height grey bars, no
+// signal looked like full signal in grey.
 export component PingBars inherits Rectangle {
     in property <int> level;
     in property <bool> online;
@@ -236,8 +235,8 @@ export component PingBars inherits Rectangle {
         x: i * 5.5px;
         y: parent.height - self.height;
         width: 3.5px;
-        height: 5px + i * 3px;
+        height: i < root.level ? 5px + i * 3px : 3px;
         border-radius: 1px;
-        background: i < root.level ? root.on : Palette.surface3;
+        background: i < root.level ? root.on : Palette.border-strong;
     }
 }
