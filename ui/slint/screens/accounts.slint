@@ -79,7 +79,7 @@ component AccountTile inherits Rectangle {
         y: 0;
         height: 56px;
         border-radius: Theme.radius-control + 2px;
-        background: root.account.active ? Palette.accent-fill(0.55) : ta.has-hover && !root.account.unavailable ? Palette.surface1 : transparent;
+        background: root.account.active ? Palette.accent-fill(0.55) : ta.has-hover && !root.account.unavailable ? Palette.hover : transparent;
         ta := TouchArea {
             mouse-cursor: root.account.active || root.account.unavailable ? default : pointer;
             clicked => { if !root.account.active && !root.account.unavailable { AccountsState.select(root.account.id); } }
@@ -125,7 +125,7 @@ component AccountTile inherits Rectangle {
                     width: 40px;
                     height: 40px;
                     border-radius: Theme.radius-control;
-                    background: del.has-hover ? Palette.surface2 : transparent;
+                    background: del.has-hover ? Palette.hover : transparent;
                 }
                 Icon { glyph: Icons.delete; size: 18px; color: Palette.text-secondary; }
                 del := TouchArea { mouse-cursor: pointer; clicked => { root.ask-remove(); } }
@@ -145,7 +145,7 @@ component ActionTile inherits Rectangle {
     callback clicked;
     height: 40px;
     border-radius: Theme.radius-control;
-    background: ta.has-hover ? Palette.surface1 : transparent;
+    background: ta.has-hover ? Palette.hover : transparent;
     accessible-role: button;
     accessible-label: text;
     accessible-id: "action";

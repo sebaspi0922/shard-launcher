@@ -4,8 +4,8 @@
 import { Palette, Theme, Type } from "../theme.slint";
 import { Txt, Icon } from "base.slint";
 
-// Panel (common.dart): translucent surface with a thin border. The content goes
-// as a child; the default padding is 20 plus the 1 border.
+// Panel (common.dart): a surface, with a thin border in the styles that draw it. The content
+// goes as a child; the default padding is 20 plus the 1 of the border, drawn or not.
 export component Panel inherits Rectangle {
     // 1, 2 or 3: surface 1/2/3 over the style's base.
     in property <int> level: 1;
@@ -13,7 +13,7 @@ export component Panel inherits Rectangle {
     in property <length> radius: Theme.radius-card;
     border-radius: radius;
     background: Palette.card(level == 1 ? Palette.surface1 : level == 2 ? Palette.surface2 : Palette.surface3);
-    border-width: 1px;
+    border-width: Theme.card-edge;
     border-color: Palette.border;
     VerticalLayout {
         padding: root.pad + 1px;
@@ -29,17 +29,17 @@ export component SectionTitle inherits HorizontalLayout {
     @children
 }
 
-// ColorBadge (media.dart): faint pill of one color.
+// ColorBadge (media.dart): a word in its color on a neutral tone, opaque because it can sit on
+// art. Surface 3 stands out from a card, at rest or under the pointer; on a dialog, which is
+// surface 3 itself in Shard, the caller sets surface 2.
 export component ColorBadge inherits Rectangle {
     in property <string> text;
     in property <string> icon;
     in property <color> tint: Palette.accent;
     width: row.preferred-width;
     height: row.preferred-height;
-    border-radius: self.height / 2;
-    background: Palette.tinted(tint, 0.12);
-    border-width: 1px;
-    border-color: tint.with-alpha(0.3);
+    border-radius: 4px;
+    background: Theme.blend(Palette.surface3, Palette.background);
     accessible-role: AccessibleRole.text;
     accessible-label: text;
     row := HorizontalLayout {

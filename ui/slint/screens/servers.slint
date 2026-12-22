@@ -120,7 +120,7 @@ component IconAction inherits Rectangle {
         width: 40px;
         height: 40px;
         border-radius: 20px;
-        background: ta.has-hover && root.enabled && !root.busy ? Palette.surface2 : transparent;
+        background: ta.has-hover && root.enabled && !root.busy ? Palette.hover : transparent;
         if !root.busy: Icon { glyph: root.icon; size: root.icon-size; color: root.enabled ? Palette.text-secondary : Palette.text-muted; }
         if root.busy: Spinner { size: 16px; stroke: 2px; }
     }
@@ -164,10 +164,7 @@ component ServerCardView inherits ListCell {
     callback dropped(length);
     callback more(length, length);
     height: 84px;
-    border-radius: Theme.radius-card;
-    background: Palette.card(Palette.surface1);
-    border-width: 1px;
-    border-color: Palette.border;
+    card: true;
     drop-shadow-color: dragging ? Theme.shadow-lifted : transparent;
     drop-shadow-blur: dragging ? 16px : 0;
     drop-shadow-offset-y: dragging ? 4px : 0;
@@ -474,7 +471,7 @@ component MenuRow inherits Rectangle {
 
 // Panel of an open menu.
 component MenuPanel inherits Rectangle {
-    background: Theme.blend(Palette.surface2, Palette.background-deep);
+    background: Theme.blend(Palette.surface3, Palette.background);
     border-radius: 10px;
     border-width: 1px;
     border-color: Palette.border;

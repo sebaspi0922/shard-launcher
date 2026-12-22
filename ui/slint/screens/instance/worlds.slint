@@ -149,22 +149,15 @@ component IconBtn inherits Rectangle {
 component WorldCard inherits ListCell {
     activate => { root.clicked(); }
     in property <WorldItem> world;
-    in property <bool> selected;
     callback clicked;
     height: 78px;
-    border-radius: Theme.radius-card;
-    background: selected ? Palette.accent-fill(0.45) : Palette.surface1;
-    border-width: 1px;
-    border-color: selected ? Palette.accent.with-alpha(0.5) : Palette.border;
+    card: true;
+    hovered: ta.has-hover;
     accessible-role: button;
     accessible-label: world.name;
-    accessible-item-selected: selected;
+    accessible-item-selected: root.selected;
     accessible-id: "world";
     accessible-action-default => { clicked(); }
-    Rectangle {
-        border-radius: root.border-radius;
-        background: ta.has-hover ? Palette.text.with-alpha(0.08) : transparent;
-    }
     HorizontalLayout {
         padding: 12px;
         spacing: 12px;
@@ -229,7 +222,7 @@ component Note inherits Rectangle {
     in property <string> text;
     border-radius: Theme.radius-control;
     background: Palette.surface2;
-    border-width: 1px;
+    border-width: Theme.card-edge;
     border-color: Palette.border;
     height: lay.preferred-height;
     accessible-role: AccessibleRole.text;
@@ -339,6 +332,8 @@ component DatapackRow inherits Rectangle {
 component Datapacks inherits VerticalLayout {
     in property <bool> editable;
     property <[DatapackItem]> packs: WorldsState.datapacks;
+    // A box inside the panel of the world: without a line it needs a tone of its own.
+    property <color> fill: Palette.card(Theme.card-border ? Palette.surface1 : Palette.surface2);
     HorizontalLayout {
         height: 48px;
         Txt { text: @tr("kindDatapacks"); style: Type.title-medium; horizontal-stretch: 0; y: (parent.height - self.height) / 2; accessible-id: "txt-datapacks"; }
@@ -364,7 +359,8 @@ component Datapacks inherits VerticalLayout {
     }
     if !WorldsState.datapacks-loading && root.packs.length == 0: Rectangle {
         border-radius: Theme.radius-card;
-        border-width: 1px;
+        background: root.fill;
+        border-width: Theme.card-edge;
         border-color: Palette.border;
         height: empty.preferred-height;
         empty := VerticalLayout {
@@ -374,8 +370,8 @@ component Datapacks inherits VerticalLayout {
     }
     if root.packs.length > 0: Rectangle {
         border-radius: Theme.radius-card;
-        background: Palette.card(Palette.surface1);
-        border-width: 1px;
+        background: root.fill;
+        border-width: Theme.card-edge;
         border-color: Palette.border;
         height: rows.preferred-height;
         rows := VerticalLayout {
@@ -393,7 +389,7 @@ component WorldDetail inherits Rectangle {
     property <bool> narrow: self.width < 660px;
     border-radius: Theme.radius-card;
     background: Palette.card(Palette.surface1);
-    border-width: 1px;
+    border-width: Theme.card-edge;
     border-color: Palette.border;
     accessible-role: groupbox;
     accessible-label: world.name;

@@ -75,7 +75,7 @@ component Thumb inherits Rectangle {
     }
     Rectangle {
         border-radius: root.border-radius;
-        border-width: root.hover ? 1.5px : 1px;
+        border-width: root.hover ? 1.5px : Theme.card-edge;
         border-color: root.hover ? Palette.accent.with-alpha(0.6) : Palette.border;
         animate border-color, border-width { duration: Theme.fast; }
     }

@@ -56,7 +56,7 @@ component BackupCheck inherits Rectangle {
     accessible-action-default => { if root.enabled { root.toggled(!root.checked); } }
     Rectangle {
         border-radius: 6px;
-        background: ta.has-hover && root.enabled ? Palette.surface1 : transparent;
+        background: ta.has-hover && root.enabled ? Palette.hover : transparent;
     }
     row := HorizontalLayout {
         Rectangle {
@@ -68,7 +68,8 @@ component BackupCheck inherits Rectangle {
                 height: 18px;
                 border-radius: 4px;
                 border-width: root.checked ? 0 : 1.5px;
-                border-color: root.enabled ? Palette.border-strong : Palette.border;
+                // On the lighter row under the pointer `border-strong` falls to 2.7:1 in Shard.
+                border-color: !root.enabled ? Palette.border : ta.has-hover ? Palette.text-muted : Palette.border-strong;
                 background: !root.checked ? (root.enabled ? transparent : Palette.surface2) : root.enabled ? Palette.accent : Palette.text-disabled;
                 if root.checked: Path {
                     width: 14px;

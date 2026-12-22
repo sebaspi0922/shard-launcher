@@ -14,6 +14,8 @@ use std::rc::Rc;
 use i_slint_backend_testing::ElementHandle;
 use shard_ui::controller::Controller;
 use shard_ui::instances::Phase;
+use shard_ui::prefs::UiPrefs;
+use shard_ui::theme::Style;
 use shard_ui::{Fmt, MainWindow, Palette, Route, fixtures};
 use slint::platform::WindowEvent;
 use slint::{Color, ComponentHandle, LogicalPosition, Rgba8Pixel, SharedPixelBuffer};
@@ -89,7 +91,7 @@ fn center(e: &ElementHandle) -> LogicalPosition {
 fn play_and_join_are_neutral_until_pointed_or_focused() {
     let (ui, ctl) = app(Route::Home);
     let c = ui.global::<Palette>();
-    let (rest, lit) = (c.get_surface2(), c.get_accent_container());
+    let (rest, lit) = (c.get_surface3(), c.get_accent_container());
     let running = over(c.get_success(), 0.15, c.get_surface1());
     let nowhere = LogicalPosition::new(640.0, 60.0);
     for id in ["mini-play", "server-join"] {
@@ -189,6 +191,50 @@ fn the_hero_and_the_cards_have_no_loader_dot() {
     ui.hide().unwrap();
 }
 
+/// Cards and rows have no line that marks the pointer: only their tone. A row keeps it over
+/// its play button, whose TouchArea takes the pointer from the row's.
+fn a_row_stays_lit_over_its_play_button() {
+    let (ui, ctl) = app(Route::Instances);
+    ctl.model.borrow_mut().grid = false;
+    ctl.refresh();
+    settle();
+    let c = ui.global::<Palette>();
+    // 6 px inside the left edge, at mid height: clear of the icon and of the dividers.
+    let grounds = || {
+        let s = snap(&ui);
+        by_id(&ui, "row")
+            .iter()
+            .map(|e| {
+                let (p, size) = (e.absolute_position(), e.size());
+                pixel(&s, p.x + 6.0, p.y + size.height / 2.0)
+            })
+            .collect::<Vec<_>>()
+    };
+    let g = grounds();
+    assert_eq!(g.len(), 5);
+    assert!(g.iter().all(|&p| near(p, c.get_surface1())), "{g:02X?}");
+    point(&ui, center(&by_id(&ui, "row-play")[0]));
+    let g = grounds();
+    assert!(near(g[0], c.get_surface2()), "the row pointed at: {g:02X?}");
+    assert!(near(g[1], c.get_surface1()), "the next one: {g:02X?}");
+
+    // In a style that draws the edge of its panels, the lit row does not cover it.
+    ctl.set_prefs(UiPrefs {
+        style: Style::Graphite,
+        ..Default::default()
+    });
+    settle();
+    let s = snap(&ui);
+    let row = &by_id(&ui, "row")[0];
+    let (x, y) = (
+        row.absolute_position().x,
+        row.absolute_position().y + row.size().height / 2.0,
+    );
+    let (edge, fill) = (pixel(&s, x, y), pixel(&s, x + 6.0, y));
+    assert!(edge[0] > fill[0] + 10, "edge {edge:02X?}, row {fill:02X?}");
+    ui.hide().unwrap();
+}
+
 #[test]
 fn accent_only_for_play_selection_and_focus() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -201,4 +247,5 @@ fn accent_only_for_play_selection_and_focus() {
     .expect("platform");
     play_and_join_are_neutral_until_pointed_or_focused();
     the_hero_and_the_cards_have_no_loader_dot();
+    a_row_stays_lit_over_its_play_button();
 }

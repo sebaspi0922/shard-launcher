@@ -93,18 +93,12 @@ component RecentCard inherits ListCell {
     callback open;
     callback play;
     height: 78px;
-    border-radius: Theme.radius-card;
-    background: Palette.card(Palette.surface1);
-    border-width: 1px;
-    border-color: Palette.border;
+    card: true;
+    hovered: ta.has-hover;
     clip: true;
     accessible-role: list-item;
     accessible-label: item.name;
     accessible-action-default => { open(); }
-    Rectangle {
-        background: ta.has-hover ? Palette.text.with-alpha(0.04) : transparent;
-        animate background { duration: Theme.fast; }
-    }
     ta := TipArea { tip: name.elided ? root.item.name : ""; mouse-cursor: pointer; clicked => { root.press(); } }
     // Material con borde: el hijo no se mete dentro del borde.
     HorizontalLayout {
@@ -385,7 +379,7 @@ component PickerMenu inherits Rectangle {
                 activate => { root.picked(i.id); }
                 height: max(root.row-h, row.preferred-height);
                 border-radius: Theme.radius-control;
-                background: ita.has-hover ? Palette.surface2 : transparent;
+                background: ita.has-hover ? Palette.hover : transparent;
                 accessible-role: list-item;
                 accessible-label: i.name;
                 accessible-id: "picker-item";
@@ -553,10 +547,10 @@ component HeroCard inherits Rectangle {
             }
         }
     }
-    // Borde por encima del contenido recortado.
+    // Edge above the clipped content.
     Rectangle {
         border-radius: root.border-radius;
-        border-width: 1px;
+        border-width: Theme.card-edge;
         border-color: Palette.border;
     }
 }

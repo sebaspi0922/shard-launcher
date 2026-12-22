@@ -284,6 +284,7 @@ impl Appearance {
         th.set_radius_control(control);
         th.set_radius_card(card);
         th.set_radius_panel(panel);
+        th.set_card_border(p.style.card_border());
         th.set_motion(!p.performance);
         // Background: it has to be repainted.
         self.painted.set((0.0, 0.0, 0.0));
