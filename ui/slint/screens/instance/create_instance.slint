@@ -180,7 +180,7 @@ component VersionItem inherits Rectangle {
         Txt {
             text: root.version.id;
             width: self.preferred-width;
-            style: root.selected ? { size: Type.body-medium.size, weight: 600, line-height: Type.body-medium.line-height, letter-spacing: 0 } : Type.body-medium;
+            style: root.selected ? { size: Type.body-medium.size, weight: 600, line-height: Type.body-medium.line-height, letter-spacing: 0, nudge: Type.body-medium.nudge } : Type.body-medium;
             color: root.selected ? Palette.on-accent-container : Palette.text;
             y: (parent.height - self.height) / 2;
         }
@@ -303,7 +303,7 @@ component LoaderOption inherits Rectangle {
             Txt {
                 text: Fmt.loader(root.loader);
                 width: self.preferred-width;
-                style: root.selected ? { size: Type.body-medium.size, weight: 600, line-height: Type.body-medium.line-height, letter-spacing: 0 } : Type.body-medium;
+                style: root.selected ? { size: Type.body-medium.size, weight: 600, line-height: Type.body-medium.line-height, letter-spacing: 0, nudge: Type.body-medium.nudge } : Type.body-medium;
                 y: (parent.height - self.height) / 2;
             }
             Rectangle { horizontal-stretch: 1; }
@@ -352,10 +352,10 @@ component LoaderVersionField inherits Rectangle {
     }
     lab := Txt {
         x: 18px;
-        y: 0.75px - self.height / 2;
+        y: 0.5px - self.height / 2;
         width: self.preferred-width;
         text: root.data.loader == "horizon" ? @tr("createHorizonBuild") : root.data.loader == "bedrock" ? @tr("createBedrockVersion") : @tr("createLoaderVersion");
-        style: { size: Type.body-small.size * 0.75, weight: Type.body-small.weight, line-height: Type.body-small.line-height, letter-spacing: 0 };
+        style: Type.caption;
         color: Palette.accent;
         accessible-role: none;
     }
@@ -431,7 +431,7 @@ component EngineItem inherits Rectangle {
             horizontal-stretch: 1;
             Txt {
                 text: root.engine.name;
-                style: root.selected ? { size: Type.body-medium.size, weight: 600, line-height: Type.body-medium.line-height, letter-spacing: 0 } : Type.body-medium;
+                style: root.selected ? { size: Type.body-medium.size, weight: 600, line-height: Type.body-medium.line-height, letter-spacing: 0, nudge: Type.body-medium.nudge } : Type.body-medium;
                 color: root.selected ? Palette.on-accent-container : root.engine.available ? Palette.text : Palette.text-muted;
             }
             Txt {

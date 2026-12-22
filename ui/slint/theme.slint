@@ -136,28 +136,47 @@ export global Theme {
     }
 }
 
-// TextTheme (app_theme.dart): tamaño, peso, alto de línea y espaciado.
+// A text role: size, weight, line height (× size) and tracking.
 export struct TextStyle {
     size: length,
     weight: int,
     line-height: float,
     letter-spacing: length,
-    // Corrección vertical del glifo (medida con el arnés a escala 1): el
-    // rasterizador de Slint deja los pesos 400/500 algo más abajo que Skia.
+    // Vertical correction of the glyph: `Txt` and `Wrapped` put most of the leading above
+    // the text, which leaves it low in the line. Measured at scale 1 so that capitals sit
+    // in the middle, level with the icons next to them (ui/tests/escala_tipo.rs). The
+    // fraction keeps the baseline away from the half pixel, where it would round either way.
     nudge: length,
 }
 
+// The eight text roles. Nothing is smaller than 12 px (ui/tests/tokens.rs).
 export global Type {
-    out property <TextStyle> display-small: { size: 34px, weight: 700, line-height: 1.15, letter-spacing: -0.8px };
-    out property <TextStyle> headline-medium: { size: 26px, weight: 700, line-height: 1.2, letter-spacing: -0.5px };
-    out property <TextStyle> headline-small: { size: 22px, weight: 600, line-height: 1.25, letter-spacing: -0.3px };
-    out property <TextStyle> title-large: { size: 18px, weight: 600, line-height: 1.35, letter-spacing: -0.2px };
-    out property <TextStyle> title-medium: { size: 15px, weight: 600, line-height: 1.35, letter-spacing: -0.1px };
-    out property <TextStyle> title-small: { size: 13px, weight: 600, line-height: 1.35, letter-spacing: 0 };
-    out property <TextStyle> body-large: { size: 15px, weight: 400, line-height: 1.5, letter-spacing: 0 };
-    out property <TextStyle> body-medium: { size: 13.5px, weight: 400, line-height: 1.5, letter-spacing: 0, nudge: -2px };
-    out property <TextStyle> body-small: { size: 12px, weight: 400, line-height: 1.45, letter-spacing: 0, nudge: -1px };
-    out property <TextStyle> label-large: { size: 13.5px, weight: 600, line-height: 1.35, letter-spacing: 0 };
-    out property <TextStyle> label-medium: { size: 12px, weight: 500, line-height: 1.35, letter-spacing: 0, nudge: -1px };
-    out property <TextStyle> label-small: { size: 11px, weight: 600, line-height: 1.35, letter-spacing: 0.4px, nudge: -1px };
+    // Name of the instance in the hero.
+    out property <TextStyle> display: { size: 48px, weight: 700, line-height: 1.05, letter-spacing: -1.2px, nudge: 2px };
+    // Page titles.
+    out property <TextStyle> headline: { size: 28px, weight: 700, line-height: 1.2, letter-spacing: -0.5px };
+    // Section and dialog titles.
+    out property <TextStyle> title-large: { size: 20px, weight: 600, line-height: 1.3, nudge: -0.8px };
+    // Card and row titles.
+    out property <TextStyle> title: { size: 16px, weight: 600, line-height: 1.35, nudge: -0.4px };
+    out property <TextStyle> body: { size: 14px, weight: 400, line-height: 1.5, nudge: -0.8px };
+    // Buttons and tabs.
+    out property <TextStyle> label: { size: 14px, weight: 600, line-height: 1.3, nudge: -0.5px };
+    // Metadata, small headings and help.
+    out property <TextStyle> caption: { size: 12px, weight: 500, line-height: 1.4, nudge: -0.5px };
+    // Paths, logs and excerpts, with Theme.family-mono.
+    out property <TextStyle> mono: { size: 12.5px, weight: 400, line-height: 1.45, nudge: -1px };
+
+    // Old names, until their call sites move to the roles.
+    out property <TextStyle> display-small: display;
+    out property <TextStyle> headline-medium: headline;
+    out property <TextStyle> headline-small: title-large;
+    out property <TextStyle> title-medium: title;
+    out property <TextStyle> title-small: label;
+    out property <TextStyle> body-large: body;
+    out property <TextStyle> body-medium: body;
+    out property <TextStyle> body-small: caption;
+    out property <TextStyle> label-large: label;
+    out property <TextStyle> label-medium: caption;
+    out property <TextStyle> label-small: caption;
 }

@@ -50,7 +50,7 @@ component Lead inherits Rectangle {
         Text {
             text: root.option.lead-initials;
             font-family: Theme.family;
-            font-size: root.size * 0.36;
+            font-size: max(12px, root.size * 0.36);
             font-weight: 700;
             letter-spacing: -0.5px;
             color: Palette.on-tile;
@@ -231,7 +231,7 @@ export component SelectButton inherits Rectangle {
         if root.prefix != "": HorizontalLayout {
             Txt {
                 text: root.prefix;
-                style: { size: Type.label-large.size, weight: 500, line-height: Type.label-large.line-height, letter-spacing: 0 };
+                style: { size: Type.label-large.size, weight: 500, line-height: Type.label-large.line-height, letter-spacing: 0, nudge: Type.label-large.nudge };
                 color: Palette.text-muted;
                 y: (parent.height - self.height) / 2;
             }

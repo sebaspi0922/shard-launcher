@@ -182,8 +182,8 @@ component ServerCardView inherits ListCell {
         height: parent.height - 2px;
         padding-left: 8px;
         padding-right: 12px;
-        padding-top: 12px;
-        padding-bottom: 12px;
+        padding-top: 10px;
+        padding-bottom: 10px;
         // Handle to drag.
         Rectangle {
             width: 28px;
@@ -242,7 +242,7 @@ component ServerCardView inherits ListCell {
             Rectangle { height: 2px; }
             Txt {
                 text: root.item.address;
-                style: { size: 11.5px, weight: 400, line-height: 1.45, letter-spacing: 0, nudge: -2px };
+                style: Type.mono;
                 family: Theme.family-mono;
                 color: Palette.text-secondary;
             }
@@ -343,26 +343,28 @@ export component ServersPage inherits Rectangle {
     property <length> pad: 32px;
     property <length> top: 4px;
     property <length> avail: root.width - 2 * pad;
-    property <length> list-y: top + 55px + 24px;
+    // Header: title and subtitle, 4 apart.
+    property <length> header-h: title.height + 4px + subtitle.height;
+    property <length> list-y: top + header-h + 24px;
     init => { ServersState.shown(); }
 
-    Txt {
+    title := Txt {
         x: root.pad;
         y: root.top;
         text: @tr("serversTitle");
         style: Type.headline-medium;
         accessible-id: "txt-title";
     }
-    Txt {
+    subtitle := Txt {
         x: root.pad;
-        y: root.top + 35px;
+        y: title.y + title.height + 4px;
         text: ServersState.subtitle;
         color: Palette.text-secondary;
         accessible-id: "txt-subtitle";
     }
     HorizontalLayout {
         x: root.width - root.pad - self.width;
-        y: root.top + 55px - 48px;
+        y: root.top + root.header-h - 48px;
         width: self.preferred-width;
         height: 48px;
         IconAction {

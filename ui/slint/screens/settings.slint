@@ -399,7 +399,7 @@ component JavaRow inherits HorizontalLayout {
         HorizontalLayout {
             spacing: 8px;
             alignment: start;
-            Txt { text: root.java.title; style: { size: 13.5px, weight: 400, line-height: 1.5, letter-spacing: 0, nudge: -1px }; y: (parent.height - self.height) / 2; }
+            Txt { text: root.java.title; style: Type.body; y: (parent.height - self.height) / 2; }
             ColorBadge {
                 y: (parent.height - self.height) / 2;
                 text: root.java.source == 0 ? @tr("javaManaged") : root.java.source == 1 ? @tr("javaOverride") : @tr("javaSystem");
@@ -407,7 +407,7 @@ component JavaRow inherits HorizontalLayout {
             }
         }
         Rectangle { height: 2px; }
-        Txt { text: root.java.path; style: { size: 11.5px, weight: 400, line-height: 1.5, letter-spacing: 0, nudge: -2px }; family: Theme.family-mono; color: Palette.text-muted; }
+        Txt { text: root.java.path; style: Type.mono; family: Theme.family-mono; color: Palette.text-muted; }
     }
 }
 
@@ -744,7 +744,7 @@ export component SettingsPage inherits Rectangle {
                                 horizontal-stretch: 1;
                                 Txt { text: @tr("javaDetected"); style: Type.title-small; }
                                 Rectangle { height: 2px; }
-                                Wrapped { text: @tr("javaDetectedDesc"); style: { size: 12px, weight: 400, line-height: 1.45, letter-spacing: 0 }; }
+                                Wrapped { text: @tr("javaDetectedDesc"); style: Type.caption; }
                             }
                             TonalIconButton {
                                 icon: Icons.refresh;
