@@ -101,6 +101,61 @@ pub(crate) fn write_atomic_std(path: &Path, bytes: &[u8]) -> Result<()> {
     result
 }
 
+/// Waits until every file under `dir` is on the disk, with a few threads: one by one, thousands
+/// of small files take several times longer. It does not follow symbolic links. A file that
+/// cannot be opened (an antivirus has it) is left to the system: it is whole, only not flushed.
+pub(crate) fn sync_tree(dir: &Path) -> Result<()> {
+    let (mut files, mut dirs) = (Vec::new(), vec![dir.to_path_buf()]);
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).map_err(|e| Error::io(&d, e))? {
+            let e = e.map_err(|e| Error::io(&d, e))?;
+            let kind = e.file_type().map_err(|err| Error::io(e.path(), err))?;
+            if kind.is_dir() {
+                dirs.push(e.path());
+            } else if kind.is_file() {
+                files.push(e.path());
+            }
+        }
+    }
+    let files = std::sync::Mutex::new(files.into_iter());
+    std::thread::scope(|s| {
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                s.spawn(|| {
+                    loop {
+                        let next = files.lock().unwrap().next();
+                        let Some(path) = next else { return Ok(()) };
+                        // Windows only flushes a file opened for writing.
+                        match std::fs::OpenOptions::new().write(true).open(&path) {
+                            Ok(file) => sync_file(&file).map_err(|e| Error::io(&path, e))?,
+                            Err(e) => tracing::warn!(error = %Error::io(&path, e), "not flushed"),
+                        }
+                    }
+                })
+            })
+            .collect();
+        threads
+            .into_iter()
+            .try_for_each(|t| t.join().expect("sync thread"))
+    })
+}
+
+fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
+    // `sync_all` also empties the disk's own cache on macOS, too slow for every file: the
+    // `instance.json` that is written last does it for all of them.
+    #[cfg(target_vendor = "apple")]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: the descriptor belongs to `file`, which is still open.
+        if unsafe { libc::fsync(file.as_raw_fd()) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    file.sync_all()
+}
+
 /// Runs `f` on a blocking thread. If the task is interrupted (panic or cancellation)
 /// it returns `Error::InvalidInput("tarea interrumpida: ..")`.
 pub(crate) async fn blocking<T: Send + 'static>(
@@ -130,6 +185,19 @@ pub(crate) fn mtime_secs(meta: &std::fs::Metadata) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sync_tree_goes_through_every_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("game");
+        assert!(sync_tree(&root).is_err());
+        for i in 0..40 {
+            let d = root.join(format!("{}/{}", i % 5, i % 3));
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join(format!("{i}.txt")), "x").unwrap();
+        }
+        sync_tree(&root).unwrap();
+    }
 
     #[tokio::test]
     async fn ida_y_vuelta() {

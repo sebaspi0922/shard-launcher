@@ -20,7 +20,7 @@ use super::common::{
 use crate::fsutil::{blocking, now_secs};
 use crate::instance::{
     BackupSettings, GameVersion, INSTANCE_SCHEMA, ImportedFrom, Instance, JavaSettings, LoaderKind,
-    WindowSettings, slugify,
+    Staging, WindowSettings, slugify,
 };
 use crate::launcher::Core;
 use crate::notice::{self, Warnings};
@@ -495,7 +495,7 @@ impl Core {
             .import_prism_instance_inner(iw, progress, &staged)
             .await;
         if result.is_err() {
-            let _ = tokio::fs::remove_dir_all(&staged).await;
+            staged.discard().await;
         }
         result
     }
@@ -504,7 +504,7 @@ impl Core {
         &self,
         iw: &InstWork,
         progress: &Arc<Progress>,
-        staged: &Path,
+        staged: &Staging,
     ) -> Result<(String, u64)> {
         let game_dst = staged.join("game");
         let copied = match &iw.info.game_dir {

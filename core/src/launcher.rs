@@ -117,7 +117,7 @@ impl Core {
                 horizon_index: std::sync::Mutex::new(None),
             }),
         };
-        core.purge_stale_imports().await;
+        core.purge_stale_imports(crate::fsutil::now_secs()).await;
         core.barrer_restos().await;
         Ok(core)
     }

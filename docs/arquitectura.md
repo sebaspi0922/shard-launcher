@@ -60,7 +60,7 @@ Dependency rule: `core` knows nothing about Flutter or frb. `app/rust` depends o
 | `logs` | Strips ANSI, crash report path, tail of `latest.log`/crash report |
 | `doctor` | Diagnostic signatures (table in 06 §7), `FixAction`, report |
 | `content` | Modrinth (`api.modrinth.com/v2`), CurseForge (official API with the user's key), install, enable/disable, delete, provenance record, dependencies, updates |
-| `content::modpack` | `.mrpack` and CurseForge zip: create instance, download, `overrides` |
+| `content::modpack` | `.mrpack` and CurseForge zip: download and `overrides` in a hidden folder, placed as an instance when complete |
 | `backup` | Instance zip, retention with pinned ones, restore, scheduler |
 | `world` | `level.dat` (fastnbt + flate2), rename, edit, delete, datapacks |
 | `import` | Roxy (D4), official `.minecraft`, Prism/MultiMC, loose folder |
