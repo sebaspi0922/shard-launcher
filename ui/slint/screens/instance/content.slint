@@ -497,6 +497,7 @@ export component ContentTab inherits Rectangle {
             }
             if !InstContentState.any && InstContentState.load == LoadState.loading: Spinner { accessible-id: "content-loading"; }
             if !InstContentState.any && InstContentState.load == LoadState.ready: EmptyState {
+                quiet: true;
                 icon: Icons.extension;
                 title: @tr("contentEmptyTitle");
                 body: InstContentState.horizon ? @tr("contentEmptyBodyHorizon") : @tr("contentEmptyBody");

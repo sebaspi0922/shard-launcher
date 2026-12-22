@@ -408,12 +408,15 @@ export component ServersPage inherits Rectangle {
                 }
             }
         }
-        Rectangle { width: 12px; }
-        FilledButton {
-            text: @tr("serverAdd");
-            icon: Icons.add;
-            accessible-id: "add";
-            clicked => { ServersState.add(); }
+        // Without servers, the empty state offers it.
+        if !ServersState.loaded || ServersState.items.length > 0: HorizontalLayout {
+            padding-left: 12px;
+            FilledButton {
+                text: @tr("serverAdd");
+                icon: Icons.add;
+                accessible-id: "add";
+                clicked => { ServersState.add(); }
+            }
         }
     }
 

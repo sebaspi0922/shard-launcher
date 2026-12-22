@@ -77,6 +77,20 @@ pub fn record_edition(r: &Record) -> Edition {
     Edition::parse(&r.edition).unwrap_or(Edition::Java)
 }
 
+/// What fits in `r`: its version and loader in Java, the instance itself in Horizon.
+fn for_instance(f: &mut Filters, r: &Record) {
+    match record_edition(r) {
+        Edition::Java => {
+            f.mc = Some(r.mc.clone());
+            f.loader = FILTER_LOADERS
+                .contains(&r.loader.as_str())
+                .then(|| r.loader.clone());
+        }
+        Edition::Horizon => f.instance = Some(r.id.clone()),
+        Edition::Bedrock => {}
+    }
+}
+
 /// Version line of an instance: «1.21.4 · Fabric» in Java; in Bedrock and Horizon, the
 /// Library's (the engine, the build).
 pub fn record_line(lang: &str, r: &Record) -> String {
@@ -1103,6 +1117,8 @@ impl Content {
             .update_filters(|f| f.sort = v.to_string(), false));
         on!(me, st, on_text_edited, |c, v| c
             .update_filters(|f| f.text = v.to_string(), true));
+        on!(me, st, on_reset_filters, |c| c
+            .set_filters(c.unfiltered(), false));
         on!(me, st, on_retry, |c| c.retry());
         on!(me, st, on_retry_more, |c| c.retry_more());
         on!(me, st, on_scrolled, |c, after| {
@@ -1241,6 +1257,29 @@ impl Content {
         self.search.borrow().filters.clone()
     }
 
+    /// The filters without a version or loader of the user's: with a target, its instance's.
+    /// What is on «Cualquiera» ("Any") stays there: it already is the widest.
+    fn unfiltered(&self) -> Filters {
+        let now = self.filters();
+        let mut f = Filters {
+            mc: None,
+            loader: None,
+            ..now.clone()
+        };
+        let id = self.target.borrow().as_ref().map(|t| t.instance_id.clone());
+        let record = id.and_then(|id| self.shell.model.borrow().by_id(&id).cloned());
+        if let Some(r) = &record {
+            for_instance(&mut f, r);
+        }
+        if now.mc.is_none() {
+            f.mc = None;
+        }
+        if now.loader.is_none() {
+            f.loader = None;
+        }
+        f
+    }
+
     /// Edition chip (without a target): browses that edition and remembers it.
     pub fn choose_edition(&self, edition: &str) {
         let Some(e) = Edition::parse(edition) else {
@@ -1320,16 +1359,7 @@ impl Content {
             if edition != f.edition {
                 f = f.in_edition(edition);
             }
-            match edition {
-                Edition::Java => {
-                    f.mc = Some(r.mc.clone());
-                    f.loader = FILTER_LOADERS
-                        .contains(&r.loader.as_str())
-                        .then(|| r.loader.clone());
-                }
-                Edition::Horizon => f.instance = Some(r.id.clone()),
-                Edition::Bedrock => {}
-            }
+            for_instance(&mut f, r);
         }
         if let Some(k) = kind.filter(|k| edition_kinds(f.edition).contains(k)) {
             f.kind = k.into();
@@ -2246,6 +2276,8 @@ impl Content {
         st.set_loader(f.loader.clone().unwrap_or_default().into());
         st.set_sort(f.sort.as_str().into());
         st.set_uses_loader(f.edition == Edition::Java && kind_uses_loader(&f.kind));
+        let plain = self.unfiltered();
+        st.set_has_filters(f.mc != plain.mc || f.query_loader() != plain.query_loader());
         st.set_search_hint(
             message(
                 &lang,

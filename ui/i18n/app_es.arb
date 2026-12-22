@@ -309,6 +309,7 @@
       "q": {}
     }
   },
+  "clearSearch": "Borrar búsqueda",
   "viewGrid": "Cuadrícula",
   "viewList": "Lista",
   "libraryEditionAll": "Todas",
@@ -775,6 +776,10 @@
   },
   "contentNoResultsTitle": "Sin resultados",
   "contentNoResultsBody": "Prueba con otras palabras o quita algún filtro.",
+  "contentNoResultsFilters": "Quita algún filtro para ampliar la búsqueda.",
+  "contentNoResultsWords": "Prueba con otras palabras.",
+  "contentNoResultsKind": "Prueba con otro tipo de contenido.",
+  "contentResetFilters": "Quitar filtros",
   "contentEnd": "No hay más resultados",
   "contentInstalled": "Instalado",
   "contentAlreadyInstalled": "Ya está instalado en esta instancia ({version}).",
