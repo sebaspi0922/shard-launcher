@@ -346,7 +346,6 @@ mod tests {
         "releaseBeta",
         "accountOffline",
         "logLevelInfo",
-        "appearanceAccentAuto",
         // Words that are the same in both languages.
         "isGeneral",
         "settingsGeneral",

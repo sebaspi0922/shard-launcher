@@ -835,6 +835,18 @@ pub const SCENES: &[Scene] = &[
         language: Some("es"),
         setup: |c| settings(c, Some("es")),
     },
+    // The sliders of the background and the accent row, which Shard does not have.
+    Scene {
+        name: "settings_appearance_landscape_en",
+        lang: "en",
+        language: Some("en"),
+        setup: |c| {
+            settings(c, Some("en"));
+            c.ui.global::<shard_ui::SettingsState>()
+                .invoke_style_changed(3);
+            c.settings.scroll_to(c.scroll);
+        },
+    },
     Scene {
         name: "settings_java_es",
         lang: "es",

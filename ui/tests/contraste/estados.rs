@@ -1223,7 +1223,7 @@ pub const ESTADOS: &[Estado] = &[
     est("settings_appearance_es", "modo rendimiento", |c| {
         let st = c.ui.global::<SettingsState>();
         st.set_performance(true);
-        st.set_tunable(false);
+        st.set_tunable(true);
     }),
     est("settings_appearance_es", "con imagen propia", |c| {
         let st = c.ui.global::<SettingsState>();
@@ -1232,6 +1232,14 @@ pub const ESTADOS: &[Estado] = &[
         st.set_tunable(true);
         st.set_accent_mode(2);
         st.set_preset(1);
+    }),
+    est("settings_appearance_es", "acento guardado", |c| {
+        let st = c.ui.global::<SettingsState>();
+        let mut presets: Vec<_> = st.get_presets().iter().collect();
+        presets.push(slint::Color::from_argb_encoded(0xFF9B7BFF));
+        st.set_presets(lista(presets));
+        st.set_accent_mode(2);
+        st.set_preset(2);
     }),
     est("settings_java_es", "instalando Java", |c| {
         let st = c.ui.global::<SettingsState>();

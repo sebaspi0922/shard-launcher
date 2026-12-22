@@ -12,8 +12,6 @@ export component GroupItem inherits Rectangle {
     // picker): it is a Tab stop even if not selected.
     in property <bool> button: false;
     in property <length> inset: 0px;
-    // Empty space on the left that the ring does not surround.
-    in property <length> lead: 0px;
     in-out property <int> target: -1;
     callback clicked;
 
@@ -31,9 +29,9 @@ export component GroupItem inherits Rectangle {
     @children
     ring := FocusRing {
         enabled: (root.selected || root.button) && root.available;
-        ring-x: root.inset + root.lead;
+        ring-x: root.inset;
         ring-y: root.inset;
-        ring-width: self.width - 2 * root.inset - root.lead;
+        ring-width: self.width - 2 * root.inset;
         ring-height: self.height - 2 * root.inset;
         ring-radius: root.border-radius;
         activated => { root.clicked(); }

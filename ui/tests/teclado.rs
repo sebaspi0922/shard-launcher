@@ -28,6 +28,7 @@ use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::notices::CrashNotice;
+use shard_ui::prefs::{AccentMode, UiPrefs};
 use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
 use shard_ui::theme::Style;
@@ -580,7 +581,7 @@ fn aspecto_con_teclado() {
     teclado::derecha(&a.ui, &[]);
     assert_eq!(
         nombre_foco(&a.ui),
-        "Color de acento",
+        "Acento ámbar",
         "la flecha pasa del modo a la primera muestra"
     );
     teclado::enter(&a.ui);
@@ -592,6 +593,31 @@ fn aspecto_con_teclado() {
         "Intro elige la muestra"
     );
     assert_eq!(anillos(&a.ui), 1);
+
+    // An accent that is no longer on offer is the stop of its group. The arrows choose at once,
+    // and coming back with them finds it where it was.
+    let b = app(Route::Settings);
+    b.ctl.set_prefs(UiPrefs {
+        style: Style::Graphite,
+        accent: AccentMode::Preset,
+        accent_preset: 0xFF9B7BFF,
+        ..UiPrefs::default()
+    });
+    b.settings.open();
+    cargar_ajustes(&b);
+    tab_hasta(&b.ui, 60, |f| f.etiqueta == "Acento guardado").expect("Tab reaches the accent");
+    assert_eq!(anillos(&b.ui), 1);
+    teclado::derecha(&b.ui, &[]);
+    assert_eq!(nombre_foco(&b.ui), "Del estilo");
+    assert_eq!(anillos(&b.ui), 1);
+    teclado::izquierda(&b.ui, &[]);
+    assert_eq!(nombre_foco(&b.ui), "Acento guardado");
+    assert_eq!(anillos(&b.ui), 1);
+    let p = b.ctl.appearance.prefs();
+    assert_eq!(
+        (p.accent, p.accent_preset),
+        (AccentMode::Preset, 0xFF9B7BFF)
+    );
 }
 
 /// With an image saved, its pencil («Cambiar imagen») is a Tab stop after the card and

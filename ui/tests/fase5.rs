@@ -20,6 +20,7 @@ use shard_ui::doctor::Doctor;
 use shard_ui::errors::Failure;
 use shard_ui::first_run::FirstRun;
 use shard_ui::fixtures::{self, Recorder};
+use shard_ui::prefs::{AccentMode, UiPrefs};
 use shard_ui::settings::Settings;
 use shard_ui::theme::Style;
 use shard_ui::{
@@ -265,6 +266,75 @@ fn indice_de_ajustes(a: &App) {
     assert!(near(w, 720.0) && near(x, 92.0), "panel at {x}, {w} wide");
 }
 
+/// An accent chosen when it was on offer is still the accent now that it is not: opening Ajustes
+/// changes nothing, and its own swatch brings it back after trying another one.
+fn acento_guardado(a: &App) {
+    let saved = UiPrefs {
+        style: Style::Graphite,
+        accent: AccentMode::Preset,
+        accent_preset: 0xFF9B7BFF,
+        ..UiPrefs::default()
+    };
+    a.ctl.set_prefs(saved.clone());
+    open_settings(a);
+    scroll(a, 300.0);
+    let swatches = || -> Vec<(String, bool)> {
+        by_id(&a.ui, "swatch")
+            .iter()
+            .map(|e| {
+                (
+                    e.accessible_label().unwrap().to_string(),
+                    e.accessible_checked() == Some(true),
+                )
+            })
+            .collect()
+    };
+    let swatch = |name: &str, chosen| (name.to_owned(), chosen);
+    assert_eq!(
+        swatches(),
+        [
+            swatch("Acento ámbar", false),
+            swatch("Acento verde", false),
+            swatch("Acento guardado", true),
+        ]
+    );
+    assert_eq!(a.ctl.appearance.prefs(), saved);
+
+    click(&by_id(&a.ui, "swatch")[2]);
+    assert_eq!(a.ctl.appearance.prefs(), saved, "it was already chosen");
+    click(&by_id(&a.ui, "swatch")[1]);
+    assert_eq!(a.ctl.appearance.prefs().accent_preset, 0xFF4CC38A);
+    assert_eq!(
+        swatches(),
+        [
+            swatch("Acento ámbar", false),
+            swatch("Acento verde", true),
+            swatch("Acento guardado", false),
+        ]
+    );
+    click(&by_id(&a.ui, "swatch")[2]);
+    assert_eq!(a.ctl.appearance.prefs(), saved, "back to the saved one");
+}
+
+/// The saved color is within reach also with the accent of the style, in ui.json from before.
+fn acento_guardado_sin_usar(a: &App) {
+    a.ctl.set_prefs(UiPrefs {
+        style: Style::Graphite,
+        accent_preset: 0xFF9B7BFF,
+        ..UiPrefs::default()
+    });
+    open_settings(a);
+    scroll(a, 300.0);
+    assert_eq!(by_id(&a.ui, "swatch").len(), 3);
+    assert_eq!(a.ctl.appearance.prefs().accent, AccentMode::Style);
+    click(&by_label(&a.ui, "Acento guardado"));
+    let p = a.ctl.appearance.prefs();
+    assert_eq!(
+        (p.accent, p.accent_preset),
+        (AccentMode::Preset, 0xFF9B7BFF)
+    );
+}
+
 /// El último guardado de ajustes apuntado.
 fn last_save(rec: &Recorder) -> String {
     rec.take()
@@ -360,17 +430,23 @@ fn ajustes(a: &App) {
     assert_eq!(a.ctl.appearance.prefs().style, Style::Landscape);
     assert!(st.get_tunable(), "con paisaje se puede desenfocar");
     let swatches = by_id(&a.ui, "swatch");
-    assert_eq!(swatches.len(), 8);
+    assert_eq!(swatches.len(), 2);
     click(&swatches[1]);
     let saved = a.rec.take();
     assert!(
         saved
             .iter()
             .any(|x| x.contains("\"accent\":\"preset\"")
-                && x.contains(&format!("{}", 0xFF4FA8FFu32))),
+                && x.contains(&format!("{}", 0xFF4CC38Au32))),
         "{saved:?}"
     );
     assert_eq!(st.get_preset(), 1);
+    let slider = |label: &str| {
+        by_id(&a.ui, "slider")
+            .iter()
+            .any(|e| e.accessible_label().as_deref() == Some(label))
+    };
+    assert!(slider("Desenfoque") && slider("Oscurecido"));
     // Back to the default style for the rest (its card: "Shard" also names the brand mark).
     click(&by_id(&a.ui, "option")[0]);
     assert_eq!(a.ctl.appearance.prefs().style, Style::Shard);
@@ -380,9 +456,10 @@ fn ajustes(a: &App) {
     );
     a.rec.take();
 
-    // Desenfoque con el teclado: el cambio se ve ya y se guarda tras 400 ms.
-    let sliders = by_id(&a.ui, "slider");
-    assert!(!sliders.is_empty());
+    assert!(
+        !slider("Desenfoque") && !slider("Oscurecido"),
+        "Shard has no background to blur or darken"
+    );
     // «Elegir imagen…» pide el selector.
     click(&by_label(&a.ui, "Elegir imagen…"));
     assert_eq!(a.rec.take(), ["pick-background"]);
@@ -411,7 +488,7 @@ fn ajustes(a: &App) {
     );
 
     // Java: instalar 17 → progreso → instalada (aviso y nueva lista).
-    scroll(a, 1300.0);
+    click(&indice(a, "Java"));
     let installs = by_id(&a.ui, "install");
     assert_eq!(installs.len(), 4);
     click(&installs[1]);
@@ -1258,6 +1335,8 @@ fn fase5() {
     .expect("plataforma");
     // Before `a`: the newest app is the one `doctor::with` and the like reach.
     indice_de_ajustes(&app("es"));
+    acento_guardado(&app("es"));
+    acento_guardado_sin_usar(&app("es"));
     let a = app("es");
     ajustes(&a);
     doctor(&a);

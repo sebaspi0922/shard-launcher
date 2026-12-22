@@ -431,7 +431,7 @@ mod tests {
 
     #[test]
     fn shard_es_el_ambar_tal_cual_con_cualquier_acento() {
-        for accent in std::iter::once(None).chain(crate::settings::ACCENT_PRESETS.map(Some)) {
+        for accent in accents() {
             let c = Colors::for_style(Style::Shard, accent);
             assert_eq!(c, Colors::shard(), "accent {accent:08X?}");
             assert_eq!(c.accent.accent, 0xFFF9AE24);
@@ -633,11 +633,7 @@ mod tests {
     fn texto_apagado_llega_a_4_5_en_todas_las_superficies() {
         // The style's own accent and every preset: in the seeded styles the accent tints
         // the greys.
-        let accents = std::iter::once(None).chain(crate::settings::ACCENT_PRESETS.map(Some));
-        for (style, accent) in Style::ALL
-            .into_iter()
-            .flat_map(|s| accents.clone().map(move |a| (s, a)))
-        {
+        for (style, accent) in styles_and_accents() {
             let c = Colors::for_style(style, accent);
             for (ground, bg) in grounds(&c) {
                 let ratio = contrast(c.text_muted, bg);
@@ -651,13 +647,17 @@ mod tests {
         }
     }
 
-    /// Every accent a style can have: its own and the presets.
+    /// Every accent a style can have: its own, the presets and those that were presets before.
+    fn accents() -> impl Iterator<Item = Option<u32>> {
+        std::iter::once(None)
+            .chain(crate::settings::ACCENT_PRESETS.map(Some))
+            .chain(crate::settings::PAST_ACCENT_PRESETS.map(Some))
+    }
+
     fn styles_and_accents() -> impl Iterator<Item = (Style, Option<u32>)> {
-        Style::ALL.into_iter().flat_map(|s| {
-            std::iter::once(None)
-                .chain(crate::settings::ACCENT_PRESETS.map(Some))
-                .map(move |a| (s, a))
-        })
+        Style::ALL
+            .into_iter()
+            .flat_map(|s| accents().map(move |a| (s, a)))
     }
 
     #[test]
