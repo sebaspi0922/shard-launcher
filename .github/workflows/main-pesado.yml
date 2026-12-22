@@ -1,9 +1,10 @@
 # The expensive and slow jobs (macOS, the whole UI suite on Windows, Packages on the 3
-# OSes and Doctor bench) run on main at most every 3 h, not on every PR or every push.
+# OSes, the real Horizon package on the 3 OSes and Doctor bench) run on main at most every
+# 3 h, not on every PR or every push.
 # The schedule is skipped if main has not changed since the last green run. If macOS,
-# Windows or the Packages fail, it opens or updates a `ci-main-rojo` issue; when they go
+# Windows, the Packages or Horizon fail, it opens or updates a `ci-main-rojo` issue; when they go
 # green again it closes it.
-name: Main pesado (macOS, Windows, Paquetes, bench)
+name: Main pesado (macOS, Windows, Paquetes, Horizon, bench)
 
 on:
   schedule:
@@ -94,6 +95,35 @@ jobs:
       contents: write
     uses: ./.github/workflows/release.yml
 
+  # The tests install a fake package; this installs the one Horizon publishes for each system
+  # (.tar.gz on Linux, .zip on Windows and macOS) and runs its --launch-api. No account.
+  # Its nightly has the three packages. If one goes missing, Shard installs the newest nightly
+  # that still has it and the job stays green (the log names the build); it fails if none has it.
+  horizon:
+    needs: decidir
+    if: needs.decidir.outputs.correr == 'true'
+    name: Horizon real (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      # libdbus builds the CLI; horizon-client links libasound and libudev.
+      - name: Dependencias de Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libdbus-1-dev libasound2t64 libudev1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Compilar el CLI
+        run: cargo build -p lcore --bin shard --locked
+      - name: Instalar Horizon desde su release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/release/smoke-horizon.sh "target/debug/shard${{ runner.os == 'Windows' && '.exe' || '' }}"
+
   bench:
     needs: decidir
     if: needs.decidir.outputs.correr == 'true'
@@ -101,7 +131,7 @@ jobs:
 
   aviso:
     name: Issue si main está rojo
-    needs: [decidir, macos, windows, paquetes, bench]
+    needs: [decidir, macos, windows, paquetes, horizon, bench]
     if: always() && needs.decidir.outputs.correr == 'true'
     runs-on: ubuntu-24.04
     permissions:
@@ -112,16 +142,17 @@ jobs:
           MACOS: ${{ needs.macos.result }}
           WINDOWS: ${{ needs.windows.result }}
           PAQUETES: ${{ needs.paquetes.result }}
+          HORIZON: ${{ needs.horizon.result }}
           BENCH: ${{ needs.bench.result }}
         run: |
           r="$GITHUB_REPOSITORY"
           run="$GITHUB_SERVER_URL/$r/actions/runs/$GITHUB_RUN_ID"
           gh label create ci-main-rojo -R "$r" --color B60205 --description "main-pesado.yml en rojo" 2>/dev/null || true
           n=$(gh issue list -R "$r" --label ci-main-rojo --state open -L 1 --json number -q '.[0].number // ""')
-          cuerpo="main \`${GITHUB_SHA:0:7}\`: macOS=$MACOS, Windows=$WINDOWS, Paquetes=$PAQUETES, bench=$BENCH. Corrida: $run"
-          if [[ "$MACOS" == failure || "$WINDOWS" == failure || "$PAQUETES" == failure || "$BENCH" == failure ]]; then
+          cuerpo="main \`${GITHUB_SHA:0:7}\`: macOS=$MACOS, Windows=$WINDOWS, Paquetes=$PAQUETES, Horizon=$HORIZON, bench=$BENCH. Corrida: $run"
+          if [[ "$MACOS" == failure || "$WINDOWS" == failure || "$PAQUETES" == failure || "$HORIZON" == failure || "$BENCH" == failure ]]; then
             if [[ -n "$n" ]]; then gh issue comment "$n" -R "$r" --body "Sigue en rojo. $cuerpo"
-            else gh issue create -R "$r" --label ci-main-rojo --title "CI de main en rojo (macOS / Windows / Paquetes / bench)" --body "$cuerpo"; fi
-          elif [[ -n "$n" && "$MACOS" == success && "$WINDOWS" == success && "$PAQUETES" == success ]]; then
+            else gh issue create -R "$r" --label ci-main-rojo --title "CI de main en rojo (macOS / Windows / Paquetes / Horizon / bench)" --body "$cuerpo"; fi
+          elif [[ -n "$n" && "$MACOS" == success && "$WINDOWS" == success && "$PAQUETES" == success && "$HORIZON" == success ]]; then
             gh issue close "$n" -R "$r" --comment "Verde otra vez. $cuerpo"
           fi
