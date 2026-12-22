@@ -381,7 +381,7 @@ fn ajustes(a: &App) {
 
     // Integraciones (diálogo de la clave de F4): quitar pide confirmación.
     a.keys.state(true);
-    scroll(a, 1731.0);
+    scroll(a, 1684.0);
     click(&by_label(&a.ui, "Quitar"));
     assert!(a.rec.take().is_empty(), "sin confirmar no se borra");
     let quitar: Vec<_> = ElementHandle::find_by_accessible_label(&a.ui, "Quitar").collect();

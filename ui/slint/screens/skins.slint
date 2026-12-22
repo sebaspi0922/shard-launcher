@@ -109,7 +109,7 @@ component Stage inherits Rectangle {
     if root.label != "": StageNote { x: 6px; y: 6px; text: root.label; }
     Rectangle {
         border-radius: Theme.radius-card;
-        border-width: 1px;
+        border-width: Theme.card-edge;
         border-color: Palette.border;
     }
 }

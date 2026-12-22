@@ -95,7 +95,7 @@ export global DoctorState {
 component CrashExcerpt inherits Rectangle {
     border-radius: Theme.radius-control;
     background: Palette.inset;
-    border-width: 1px;
+    border-width: Theme.card-edge;
     border-color: Palette.border;
     height: lay.preferred-height;
     accessible-role: groupbox;
@@ -136,7 +136,7 @@ component DiagnosisCard inherits Rectangle {
     property <color> tint: DoctorState.severity-color(d.severity);
     border-radius: Theme.radius-card;
     background: Palette.surface1;
-    border-width: 1px;
+    border-width: Theme.card-edge;
     border-color: Palette.border;
     clip: true;
     height: lay.preferred-height + 2px;
@@ -390,9 +390,9 @@ export component DoctorLayer inherits Rectangle {
                 HorizontalLayout {
                     spacing: 8px;
                     alignment: start;
-                    if root.critical > 0: ColorBadge { text: @tr("doctorCritical" | "doctorCritical" % root.critical); icon: Icons.error; tint: Palette.danger; }
-                    if root.warnings > 0: ColorBadge { text: @tr("doctorWarnings" | "doctorWarnings" % root.warnings); icon: Icons.warning; tint: Palette.warning; }
-                    if root.notes > 0: ColorBadge { text: @tr("doctorInfo" | "doctorInfo" % root.notes); icon: Icons.info; tint: Palette.info; }
+                    if root.critical > 0: ColorBadge { background: Palette.surface2; text: @tr("doctorCritical" | "doctorCritical" % root.critical); icon: Icons.error; tint: Palette.danger; }
+                    if root.warnings > 0: ColorBadge { background: Palette.surface2; text: @tr("doctorWarnings" | "doctorWarnings" % root.warnings); icon: Icons.warning; tint: Palette.warning; }
+                    if root.notes > 0: ColorBadge { background: Palette.surface2; text: @tr("doctorInfo" | "doctorInfo" % root.notes); icon: Icons.info; tint: Palette.info; }
                 }
                 if DoctorState.auto-stage > 0: VerticalLayout {
                     padding-top: 16px;

@@ -161,6 +161,8 @@ pub const ESTADOS: &[Estado] = &[
     foto("home_es", "foto clara sin atenuar", Fondo::Claro, 0.0),
     foto("instances_grid_es", "foto clara", Fondo::Claro, 0.45),
     foto("instances_grid_es", "foto oscura", Fondo::Oscuro, 0.45),
+    // The names of the columns sit on the page itself.
+    foto("instances_list_en", "foto clara", Fondo::Claro, 0.45),
     foto("settings_es", "foto clara", Fondo::Claro, 0.45),
     foto("settings_es", "foto oscura", Fondo::Oscuro, 0.45),
     foto("content_search_es", "foto clara", Fondo::Claro, 0.45),
@@ -504,6 +506,9 @@ pub const ESTADOS: &[Estado] = &[
         let s = st.get_items().row_data(0).expect("servidor");
         st.set_confirm_name(s.name);
         st.set_confirm_id(s.id);
+    }),
+    est("server_dialog_en", "lista abierta", |c| {
+        click(&by_id(c.ui, "select")[0])
     }),
     est("server_dialog_en", "error", |c| {
         let st = c.ui.global::<ServersState>();

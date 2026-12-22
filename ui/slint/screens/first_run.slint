@@ -96,7 +96,7 @@ component StepItem inherits HorizontalLayout {
         height: 28px;
         border-radius: 14px;
         background: root.state == 0 ? Palette.accent : root.state == 1 ? Palette.accent-container : Palette.surface2;
-        border-width: root.state == 1 ? 2px : 1px;
+        border-width: root.state == 1 ? 2px : Theme.card-edge;
         border-color: root.state == 1 ? Palette.accent : Palette.border;
         animate background { duration: Theme.motion ? Theme.medium : 0ms; }
         if root.state == 0: Text {
@@ -243,8 +243,8 @@ component SourceCard inherits Rectangle {
     // Left out of an import that is running; the ones it brings keep their colours.
     property <bool> off: !enabled && !selected;
     border-radius: Theme.radius-card;
-    background: selected ? Palette.surface2 : Palette.surface1;
-    border-width: 1px;
+    background: selected || !Theme.card-border ? Palette.surface2 : Palette.surface1;
+    border-width: selected ? 1px : Theme.card-edge;
     border-color: selected ? Palette.accent.with-alpha(0.55) : Palette.border;
     height: lay.preferred-height;
     accessible-role: groupbox;
@@ -607,8 +607,8 @@ component AccountStep inherits VerticalLayout {
                 Rectangle {
                     height: 58px;
                     border-radius: Theme.radius-card;
-                    background: Palette.card(Palette.surface1);
-                    border-width: 1px;
+                    background: Palette.card(Palette.surface2);
+                    border-width: Theme.card-edge;
                     border-color: Palette.border;
                     accessible-role: groupbox;
                     accessible-label: a.name;
@@ -664,8 +664,8 @@ component DoneStep inherits VerticalLayout {
     Rectangle { height: 24px; }
     Rectangle {
         border-radius: Theme.radius-card;
-        background: Palette.card(Palette.surface1);
-        border-width: 1px;
+        background: Palette.card(Palette.surface2);
+        border-width: Theme.card-edge;
         border-color: Palette.border;
         height: sum.preferred-height;
         sum := VerticalLayout {

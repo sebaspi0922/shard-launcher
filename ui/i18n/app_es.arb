@@ -1060,9 +1060,9 @@
       "version": {}
     }
   },
-  "javaManaged": "Gestionada",
-  "javaOverride": "Elegida a mano",
-  "javaSystem": "Del sistema",
+  "javaManaged": "gestionada por Shard",
+  "javaOverride": "elegida a mano",
+  "javaSystem": "del sistema",
   "instanceChangeVersion": "Cambiar versión",
   "changeVersionTitle": "Cambiar versión de «{name}»",
   "@changeVersionTitle": {

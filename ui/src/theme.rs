@@ -77,6 +77,11 @@ impl Style {
             _ => (8.0, 12.0, 16.0),
         }
     }
+
+    /// Whether cards and panels draw their edge: Shard separates them by tone.
+    pub fn card_border(self) -> bool {
+        self != Self::Shard
+    }
 }
 
 /// The brand's amber.
@@ -536,6 +541,28 @@ mod tests {
             .map(|h| slint_hex(h.trim().trim_start_matches('#')))
             .collect();
         assert_eq!(brand, brand_tones(SHARD_AMBER));
+        assert!(src.contains("in-out property <bool> card-border: false;"));
+        assert!(!Style::default().card_border());
+    }
+
+    #[test]
+    fn solo_shard_deja_las_tarjetas_sin_linea() {
+        for style in Style::ALL {
+            assert_eq!(style.card_border(), style != Style::Shard, "{style:?}");
+        }
+    }
+
+    /// `border` is a divider: seen on every surface, but quiet.
+    #[test]
+    fn la_linea_de_shard_se_ve_sin_gritar() {
+        let c = Colors::shard();
+        for (ground, bg) in grounds(&c) {
+            let ratio = contrast(c.border, bg);
+            assert!(
+                (1.2..=1.8).contains(&ratio),
+                "border on {ground} is {ratio:.2}:1"
+            );
+        }
     }
 
     #[test]

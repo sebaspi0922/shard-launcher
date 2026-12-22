@@ -18,7 +18,7 @@ export component Tag inherits Rectangle {
     width: row.preferred-width + 2px;
     border-radius: self.height / 2;
     background: strong ? Palette.art-chip : Palette.surface2;
-    border-width: 1px;
+    border-width: Theme.card-edge;
     border-color: Palette.border;
     accessible-role: AccessibleRole.text;
     accessible-label: root.text;
@@ -153,7 +153,7 @@ export component TipLayer inherits Rectangle {
         border-radius: Theme.radius-control;
         background: Theme.blend(Palette.surface3, Palette.background-deep);
         border-width: 1px;
-        border-color: Palette.border;
+        border-color: Palette.layer-edge;
         accessible-role: AccessibleRole.text;
         accessible-label: Tips.shown ? Tips.text : "";
         accessible-id: "tooltip";
@@ -182,9 +182,11 @@ export component TonalIconButton inherits Rectangle {
     property <color> tint: running ? Palette.success
         : !enabled ? Palette.text-disabled
         : lit ? Palette.on-accent-container : Palette.text-secondary;
+    // In Shard rest is surface 3: these buttons sit on cards that turn surface 2 under the pointer.
     // Disabled keeps the rest fill, so it does not stand out more than an enabled one.
     property <color> fill: running ? Palette.success.with-alpha(0.15)
         : lit ? Palette.accent-container
+        : !ghost && !Theme.card-border ? Palette.surface3
         : !ghost || !enabled ? Palette.surface2
         : ta.has-hover ? Palette.text-secondary.with-alpha(0.08) : transparent;
     callback clicked;

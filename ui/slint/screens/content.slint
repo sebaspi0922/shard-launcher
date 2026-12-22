@@ -265,7 +265,8 @@ component Category inherits Rectangle {
     preferred-width: t.preferred-width + 14px;
     min-width: 0;
     border-radius: self.height / 2;
-    background: Palette.surface2;
+    // Like `ColorBadge`: the card turns surface 2 under the pointer.
+    background: Theme.card-border ? Palette.surface2 : Palette.surface3;
     t := Txt {
         x: 7px;
         width: parent.width - 14px;
@@ -282,19 +283,13 @@ component ProjectCard inherits ListCell {
     callback open;
     callback install;
     height: 148px;
-    border-radius: Theme.radius-card;
-    background: Palette.card(Palette.surface1);
-    border-width: 1px;
-    border-color: Palette.border;
+    card: true;
+    hovered: ta.has-hover;
     clip: true;
     accessible-role: list-item;
     accessible-label: item.title;
     accessible-id: "card";
     accessible-action-default => { open(); }
-    Rectangle {
-        background: ta.has-hover ? Palette.text.with-alpha(0.04) : transparent;
-        animate background { duration: Theme.fast; }
-    }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
     ProjectIcon {
         x: 16px;
