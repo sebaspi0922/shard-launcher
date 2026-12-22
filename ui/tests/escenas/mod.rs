@@ -644,6 +644,21 @@ pub const SCENES: &[Scene] = &[
         language: Some("es"),
         setup: content_target,
     },
+    // Explorar in Bedrock (CurseForge), with the second project installing.
+    Scene {
+        name: "content_target_bedrock_en",
+        lang: "en",
+        language: Some("en"),
+        setup: |c| {
+            // Before the target: it takes its edition from the instance.
+            bedrock_instance(c);
+            with_key(c);
+            c.content.open_for("survival-amigos", Some("addon"), None);
+            c.content.shown();
+            answer_search(c);
+            by_id(c.ui, "card-play")[1].mock_single_click(PointerEventButton::Left);
+        },
+    },
     Scene {
         name: "project_sheet_es",
         lang: "es",

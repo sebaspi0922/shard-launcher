@@ -12,6 +12,7 @@ use comun::{NoActions, by_id, settle};
 use std::rc::Rc;
 
 use i_slint_backend_testing::ElementHandle;
+use shard_ui::content::{Content, PAGE};
 use shard_ui::controller::Controller;
 use shard_ui::instances::Phase;
 use shard_ui::prefs::UiPrefs;
@@ -241,6 +242,53 @@ fn a_row_stays_lit_over_its_play_button() {
     ui.hide().unwrap();
 }
 
+/// «Instalar» is text on its card until the pointer or the keyboard is on it, and the card stays
+/// lit under it.
+fn install_is_quiet_until_pointed_or_focused() {
+    let (ui, ctl) = app(Route::Content);
+    let content = Content::new(&ui, ctl, Box::new(fixtures::Recorder::default()));
+    content.shown();
+    let s = content.search_state();
+    let page = fixtures::search_page(&s.filters, 0, PAGE);
+    content.page(s.generation(), Ok(page));
+    settle();
+    let c = ui.global::<Palette>();
+    let (rest, hovered, lit) = (c.get_surface1(), c.get_surface2(), c.get_accent());
+    // 4 px inside the left edge of the first two buttons, at mid height: clear of the text.
+    let grounds = || {
+        let s = snap(&ui);
+        [0, 1].map(|i| {
+            let e = &by_id(&ui, "card-play")[i];
+            pixel(&s, e.absolute_position().x + 4.0, center(e).y)
+        })
+    };
+    let shows = |want: Color, when: &str| {
+        let g = grounds();
+        assert!(near(g[0], want), "{when}: {g:02X?}");
+        assert!(near(g[1], rest), "the next card, {when}: {g:02X?}");
+    };
+    shows(rest, "at rest");
+    let icon = center(&by_id(&ui, "card-icon")[0]);
+    let button = center(&by_id(&ui, "card-play")[0]);
+    point(&ui, icon);
+    shows(hovered, "with the pointer on the card");
+    point(&ui, button);
+    shows(lit, "with the pointer on the button");
+    // The card under the button: 4 px above its fill, in the same column.
+    let s = snap(&ui);
+    let above = pixel(&s, button.x, button.y - 22.0);
+    assert!(near(above, hovered), "the card goes dark: {above:02X?}");
+    point(&ui, LogicalPosition::new(640.0, 60.0));
+    shows(rest, "after the pointer left");
+    let reached = (0..60).any(|_| {
+        tab(&ui);
+        focused(&ui).is_some_and(|f| f.id == "card-play")
+    });
+    assert!(reached, "Tab does not reach card-play");
+    shows(lit, "with the keyboard focus");
+    ui.hide().unwrap();
+}
+
 #[test]
 fn accent_only_for_play_selection_and_focus() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -254,4 +302,5 @@ fn accent_only_for_play_selection_and_focus() {
     play_and_join_are_neutral_until_pointed_or_focused();
     the_hero_and_the_cards_have_no_loader_dot();
     a_row_stays_lit_over_its_play_button();
+    install_is_quiet_until_pointed_or_focused();
 }
