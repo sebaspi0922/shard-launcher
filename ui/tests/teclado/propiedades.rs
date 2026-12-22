@@ -1967,7 +1967,8 @@ fn foco_en(ui: &MainWindow, esperado: &ItemRc) -> bool {
 /// instance's content filter, the backup frequencies, the «Contenido» and «Skins» selectors,
 /// and in Ajustes the styles (`StyleOption`) and the accent of Grafito (`ModeChip` and
 /// `Swatch` are a single group; the background, with its «Elegir imagen…» button, is tested in
-/// `aspecto_con_teclado`). The index of Ajustes (`SectionItem`) has its own test,
+/// `aspecto_con_teclado`, and the loaders of «Nueva instancia» in
+/// `crear_instancia_con_teclado`). The index of Ajustes (`SectionItem`) has its own test,
 /// `indice_de_ajustes`: after choosing in it, Tab goes into the section and Shift+Tab does not
 /// come back. If an expected group does not come out, the property tests nothing.
 const GRUPOS: [(Vista, &str, usize); 11] = [

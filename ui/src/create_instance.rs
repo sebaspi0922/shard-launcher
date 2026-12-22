@@ -208,7 +208,7 @@ pub enum Request {
     Engines,
 }
 
-/// Version and loader selector (`VersionPicker`, `LoaderOption`, `LoaderVersionField`)
+/// Version and loader selector (`VersionPicker`, `LoaderOption`, `LoaderVersionBox`)
 /// with the lists that already arrived (like Flutter's `FutureProvider.family`, they are
 /// not requested again).
 #[derive(Clone, Debug, PartialEq)]
@@ -219,6 +219,8 @@ pub struct Picker {
     pub loader: String,
     /// `None` = the most recent.
     pub loader_version: Option<String>,
+    /// What it opened with (Minecraft, loader and its version): coming back to it is no change.
+    opened: (Option<String>, String, Option<String>),
     versions: HashMap<bool, Load<Vec<Version>>>,
     loader_versions: HashMap<(String, String), Load<Vec<String>>>,
     /// Motor de Bedrock elegido.
@@ -236,6 +238,7 @@ impl Picker {
         Self {
             snapshots: false,
             query: String::new(),
+            opened: (mc.clone(), loader.to_owned(), loader_version.clone()),
             mc,
             loader: loader.to_owned(),
             loader_version,
@@ -407,16 +410,32 @@ impl Picker {
         }
     }
 
+    /// The one already chosen keeps the loader version: a click on it does not go back to the
+    /// latest.
     pub fn select_mc(&mut self, id: &str) {
-        self.mc = Some(id.to_owned());
-        self.loader_version = None;
+        if self.mc.as_deref() != Some(id) {
+            self.mc = Some(id.to_owned());
+            self.reset_loader_version();
+        }
         self.retry_failed();
     }
 
+    /// Like [`Self::select_mc`], with Enter or a click.
     pub fn select_loader(&mut self, loader: &str) {
-        self.loader = loader.to_owned();
-        self.loader_version = None;
+        if self.loader != loader {
+            self.loader = loader.to_owned();
+            self.reset_loader_version();
+        }
         self.retry_failed();
+    }
+
+    /// A loader version does not carry over to another loader or Minecraft version: it goes back
+    /// to the latest or, back on what the dialog opened with, to the one it had there (the arrows
+    /// choose each loader they pass by).
+    fn reset_loader_version(&mut self) {
+        let (mc, loader, version) = &self.opened;
+        let back = self.mc == *mc && self.loader == *loader;
+        self.loader_version = if back { version.clone() } else { None };
     }
 
     /// Switches between releases only and with snapshots.
@@ -575,6 +594,15 @@ impl Picker {
                     label: latest_label.into(),
                     ..Default::default()
                 }];
+                // The button shows the option chosen: an instance can have a version that the
+                // list no longer offers.
+                if let Some(v) = self.loader_version.as_ref().filter(|v| !l.contains(v)) {
+                    opts.push(SelectOption {
+                        value: v.as_str().into(),
+                        label: v.as_str().into(),
+                        ..Default::default()
+                    });
+                }
                 opts.extend(l.iter().map(|v| SelectOption {
                     value: v.as_str().into(),
                     label: v.as_str().into(),
@@ -761,6 +789,8 @@ impl CreateInstance {
         on!(me, st, on_snapshots, |c, v| c.update(|s| {
             s.picker.set_snapshots(v);
             s.picker.mc = None;
+            // The one that is chosen next can be another.
+            s.picker.loader_version = None;
         }));
         on!(me, st, on_select_version, |c, id| c
             .update(|s| s.picker.select_mc(&id)));
@@ -1368,6 +1398,28 @@ mod tests {
         assert_eq!(suggested_name("es", HORIZON, "1.21.5"), "Horizon");
     }
 
+    /// The version of an instance is offered, and named, even if the list no longer has it.
+    #[test]
+    fn la_version_del_loader_que_ya_no_se_ofrece_sigue_en_la_lista() {
+        let mut p = Picker::new(Some("1.21.5".into()), "fabric", Some("0.1.0".into()));
+        p.set_loader_versions("fabric", "1.21.5", Ok(sample_loader_versions()));
+        let options = |p: &Picker| {
+            let v = p.view("es");
+            assert_eq!(v.lv_state, 2);
+            let values: Vec<String> = v.lv_options.iter().map(|o| o.value.to_string()).collect();
+            (v.lv_value.to_string(), values)
+        };
+        let (value, all) = options(&p);
+        assert_eq!(value, "0.1.0");
+        assert_eq!(
+            all,
+            ["", "0.1.0", "0.16.14", "0.16.13", "0.16.12", "0.16.10"]
+        );
+        // One that is in the list is not repeated.
+        p.loader_version = Some("0.16.12".into());
+        assert_eq!(options(&p).1.len(), 5);
+    }
+
     fn motor(id: &str, available: bool, installed: bool, chooses: bool) -> Engine {
         Engine {
             id: id.into(),
@@ -1679,9 +1731,21 @@ mod tests {
     fn elegir_version_o_loader_vuelve_a_la_mas_reciente() {
         let mut p = Picker::new(Some("1.21.4".into()), "fabric", Some("0.16.10".into()));
         assert_eq!(p.chosen_loader_version().as_deref(), Some("0.16.10"));
+        p.select_loader("fabric");
+        assert_eq!(
+            p.chosen_loader_version().as_deref(),
+            Some("0.16.10"),
+            "choosing the same loader changes nothing"
+        );
         p.select_mc("1.21.5");
         assert_eq!(p.chosen_loader_version(), None);
         p.loader_version = Some("0.16.14".into());
+        p.select_mc("1.21.5");
+        assert_eq!(
+            p.chosen_loader_version().as_deref(),
+            Some("0.16.14"),
+            "nor does choosing the same Minecraft version"
+        );
         p.select_loader("vanilla");
         assert_eq!(p.chosen_loader_version(), None);
         p.loader_version = Some("x".into());

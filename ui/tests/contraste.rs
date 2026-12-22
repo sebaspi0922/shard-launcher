@@ -112,7 +112,6 @@ fn fichas(ui: &MainWindow) -> Vec<(&'static str, Color)> {
         "selection" get_selection,
         "hover" get_hover,
         "disabled-fill" get_disabled_fill,
-        "dropdown-arrow" get_dropdown_arrow,
     ];
     // The surfaces the screens blend by hand: cards, dialogs, menus, notices.
     let t = ui.global::<Theme>();

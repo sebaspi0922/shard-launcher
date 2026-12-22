@@ -194,6 +194,48 @@ fn crear_elige_version_loader_y_nombre() {
     assert_eq!(a.rec.take(), ["load-instance mi-mundo"]);
 }
 
+/// Another Minecraft version goes back to the latest of its loader, and the button says so even
+/// after one was chosen in it.
+fn la_version_del_loader_vuelve_a_la_mas_reciente() {
+    let a = app("es");
+    let st = a.ui.global::<CreateInstanceState>();
+    a.ctl.new_instance();
+    a.create.versions_loaded(false, Ok(sample_versions(false)));
+    st.invoke_select_loader("fabric".into());
+    for mc in ["1.21.5", "1.21.4"] {
+        st.invoke_select_version(mc.into());
+        a.create
+            .loader_versions_loaded("fabric", mc, Ok(sample_loader_versions()));
+    }
+    settle();
+    let shows = |label: &'static str| {
+        by_id(&a.ui, "loader-version")[0]
+            .query_descendants()
+            .match_accessible_label(label)
+            .find_first()
+            .is_some()
+    };
+    assert!(shows("La más reciente"));
+    click(&by_id(&a.ui, "loader-version")[0]);
+    click(&by_label(&a.ui, "0.16.12"));
+    assert_eq!(st.get_picker().lv_value, "0.16.12");
+    assert!(shows("0.16.12"));
+
+    st.invoke_select_version("1.21.5".into());
+    settle();
+    assert_eq!(st.get_picker().lv_state, 2, "its list was already there");
+    assert_eq!(st.get_picker().lv_value, "");
+    assert!(shows("La más reciente") && !shows("0.16.12"));
+
+    // «Snapshots» also ends up in another Minecraft version, by itself.
+    st.invoke_select_version("1.21.4".into());
+    st.invoke_select_loader_version("0.16.12".into());
+    st.invoke_snapshots(true);
+    a.create.versions_loaded(true, Ok(sample_versions(true)));
+    let new = a.create.pending().unwrap();
+    assert_eq!((new.mc.as_str(), new.loader_version), ("1.21.5", None));
+}
+
 fn crear_valida_el_nombre_snapshots_y_cancelar() {
     let a = app("es");
     let st = a.ui.global::<CreateInstanceState>();
@@ -369,6 +411,17 @@ fn cambiar_version_con_y_sin_copia() {
     settle();
     assert_eq!(st.get_picker().selected, "1.21.4");
     assert_eq!(st.get_picker().lv_label, "0.16.10");
+
+    // The version it already has, and the arrows down to another loader and back: no change.
+    st.invoke_select_version("1.21.4".into());
+    assert!(!st.get_changed(), "{}", st.get_picker().lv_label);
+    st.invoke_select_loader("quilt".into());
+    assert!(st.get_changed());
+    st.invoke_select_loader("fabric".into());
+    settle();
+    assert!(!st.get_changed() && !st.get_can_apply());
+    assert_eq!(st.get_picker().lv_label, "0.16.10");
+    a.rec.take();
 
     // NeoForge: there is a change and it shows where to.
     click(&by_label(&a.ui, "NeoForge"));
@@ -728,6 +781,7 @@ fn dialogos_de_instancias() {
     )))
     .unwrap();
     crear_elige_version_loader_y_nombre();
+    la_version_del_loader_vuelve_a_la_mas_reciente();
     crear_valida_el_nombre_snapshots_y_cancelar();
     crear_descarta_respuestas_de_un_dialogo_cerrado();
     cambiar_version_avisa_solo_si_aplica();
