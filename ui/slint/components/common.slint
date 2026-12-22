@@ -118,8 +118,13 @@ export global Tips {
 export component TipArea inherits TouchArea {
     in property <string> tip;
     in property <TipSide> side: TipSide.below;
+    // What it asked to show: `tip` can change with the pointer still here.
+    property <string> asked;
     changed has-hover => {
-        Tips.hover(self.has-hover, root.tip, root.side, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+        if self.has-hover {
+            root.asked = root.tip;
+        }
+        Tips.hover(self.has-hover, root.asked, root.side, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
     }
     pointer-event(e) => {
         if e.kind == PointerEventKind.down {

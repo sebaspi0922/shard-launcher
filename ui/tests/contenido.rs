@@ -18,7 +18,7 @@ use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::servers::Servers;
 use shard_ui::{
-    ContentState, CurseforgeKey, HomeState, MainWindow, ModpackPhase, Route, ServersState,
+    ContentState, CurseforgeKey, HomeState, MainWindow, ModpackPhase, Route, ServersState, Tips,
 };
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model};
@@ -70,6 +70,14 @@ fn app(lang: &str) -> App {
 
 fn by_label(ui: &MainWindow, label: &str) -> Vec<ElementHandle> {
     ElementHandle::find_by_accessible_label(ui, label).collect()
+}
+
+/// The accessible labels of the elements with that id.
+fn labels(ui: &MainWindow, id: &str) -> Vec<String> {
+    by_id(ui, id)
+        .iter()
+        .map(|e| e.accessible_label().unwrap().to_string())
+        .collect()
 }
 
 fn toast(ui: &MainWindow) -> String {
@@ -766,6 +774,41 @@ fn servidores_lista_y_entrar() {
         a.ui.global::<ServersState>().get_subtitle(),
         "4 servidores · 3 en línea"
     );
+    // The state is said once, on the right; the instance goes next to the address.
+    assert_eq!(
+        labels(&a.ui, "server-status"),
+        [
+            "3 / 20 · 23 ms",
+            "31,8\u{a0}mil / 200\u{a0}mil · 118 ms",
+            "0 / 12 · 64 ms",
+            "No responde"
+        ]
+    );
+    assert_eq!(by_label(&a.ui, "No responde").len(), 1);
+    let instances = labels(&a.ui, "server-instance");
+    assert_eq!(instances[0], "con Survival con amigos");
+    assert_eq!(instances[3], "Sin instancia asignada");
+    // The pointer on the state shows who is playing.
+    let status = &by_id(&a.ui, "server-status")[0];
+    let (p, s) = (status.absolute_position(), status.size());
+    a.ui.window().dispatch_event(WindowEvent::PointerMoved {
+        position: LogicalPosition::new(p.x + s.width / 2.0, p.y + s.height / 2.0),
+    });
+    settle();
+    slint::platform::update_timers_and_animations();
+    let tips = a.ui.global::<Tips>();
+    assert!(tips.get_shown());
+    assert_eq!(tips.get_text(), "NadiaK\nRulo\nMai");
+    // Somebody leaves with the tooltip in view: it still goes away with the pointer.
+    let mut statuses = fixtures::sample_statuses_all();
+    statuses[0].1.sample.retain(|p| p != "Rulo");
+    a.ctl.set_statuses(statuses);
+    settle();
+    a.ui.window().dispatch_event(WindowEvent::PointerMoved {
+        position: LogicalPosition::new(640.0, 60.0),
+    });
+    settle();
+    assert!(!tips.get_shown(), "the tooltip stays without the pointer");
     // «Entrar» launches its instance with the address; the one without an instance does not.
     click(&by_id(&a.ui, "server-play")[0]);
     assert_eq!(
@@ -779,10 +822,70 @@ fn servidores_lista_y_entrar() {
     assert_eq!(a.rec.take(), ["reload-servers"]);
     assert!(a.ui.global::<ServersState>().get_pinging());
     let items = a.ui.global::<ServersState>().get_items();
-    assert_eq!(items.row_data(0).unwrap().motd, "Consultando…");
+    assert_eq!(items.row_data(0).unwrap().motd, "");
+    assert_eq!(labels(&a.ui, "server-status")[0], "Consultando…");
     a.ctl.set_statuses(fixtures::sample_statuses_all());
     settle();
     assert!(!a.ui.global::<ServersState>().get_pinging());
+}
+
+/// In the smallest window, names and addresses that do not fit are cut and nothing else is: the
+/// states and the buttons stay whole and in their columns.
+fn servidores_estrecho_con_nombres_largos() {
+    let a = app("es");
+    let mut instances = fixtures::sample_instances();
+    for i in &mut instances {
+        i.name = format!("{} con un nombre que no cabe en la fila", i.name);
+    }
+    a.ctl.set_instances(instances);
+    let long = |i: usize| format!("{i}{}", "abcdefghi.".repeat(8));
+    let mut servers = fixtures::sample_servers();
+    let mut statuses = fixtures::sample_statuses_all();
+    for (i, s) in servers.iter_mut().enumerate() {
+        statuses
+            .iter_mut()
+            .filter(|(address, _)| *address == s.address)
+            .for_each(|(address, _)| *address = long(i));
+        s.address = long(i);
+        s.name = long(i);
+    }
+    a.ctl.set_servers(servers);
+    a.ctl.set_statuses(statuses);
+    a.ui.set_route(Route::Servers);
+    // 768 × 480 physical is the minimum, 960 × 600 logical: the UI shrinks.
+    let sf = a.ui.window().scale_factor();
+    a.ui.window().dispatch_event(WindowEvent::Resized {
+        size: slint::LogicalSize::new(768.0 / sf, 480.0 / sf),
+    });
+    settle();
+    let width = 768.0 / a.ui.window().scale_factor();
+    assert!((width - 960.0).abs() < 0.5, "logical width {width}");
+
+    let boxes = |id: &str| {
+        let v: Vec<(f32, f32)> = by_id(&a.ui, id)
+            .iter()
+            .map(|e| {
+                let x = e.absolute_position().x;
+                (x, x + e.size().width)
+            })
+            .collect();
+        assert_eq!(v.len(), 4, "{id}");
+        v
+    };
+    let (status, instance) = (boxes("server-status"), boxes("server-instance"));
+    let (join, more) = (boxes("server-play"), boxes("server-more"));
+    for i in 0..4 {
+        assert!(status[i].1 <= join[i].0, "row {i}: {status:?} {join:?}");
+        assert!(join[i].1 <= more[i].0, "row {i}: {join:?} {more:?}");
+        assert!(more[i].1 <= width, "row {i}: {more:?}");
+        assert!(
+            instance[i].1 - instance[i].0 >= 80.0,
+            "row {i}: {instance:?}"
+        );
+        assert!(instance[i].1 <= status[i].0, "row {i}: {instance:?}");
+        assert_eq!(status[i].0, status[0].0, "row {i}: the states line up");
+        assert_eq!(join[i].0, join[0].0, "row {i}: the buttons line up");
+    }
 }
 
 fn servidores_dialogo() {
@@ -983,6 +1086,7 @@ fn contenido_y_servidores() {
     modpacks();
     modpack_avisos_en_el_idioma_de_la_interfaz();
     servidores_lista_y_entrar();
+    servidores_estrecho_con_nombres_largos();
     servidores_dialogo();
     servidores_menu_importar_y_orden();
 }

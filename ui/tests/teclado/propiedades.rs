@@ -1129,10 +1129,16 @@ fn caso_foco(
 /// and `OutlinedIconButton` have no `enabled`: there is no way to turn them off.
 fn deshabilitados_cubiertos() {
     let vistos = DESHABILITADOS.with(|d| d.borrow().clone());
-    let faltan: Vec<&str> = ["FilledButton", "OutlinedButton", "TextButton", "PlayButton"]
-        .into_iter()
-        .filter(|t| !vistos.contains(*t))
-        .collect();
+    let faltan: Vec<&str> = [
+        "FilledButton",
+        "OutlinedButton",
+        "TextButton",
+        "PlayButton",
+        "JoinButton",
+    ]
+    .into_iter()
+    .filter(|t| !vistos.contains(*t))
+    .collect();
     assert!(
         faltan.is_empty(),
         "ninguna escena tiene deshabilitado un {faltan:?} (vistos: {vistos:?}): su anillo no se prueba"
