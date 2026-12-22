@@ -72,12 +72,16 @@ export global ContentState {
     // Filtros (valores del núcleo; "" = cualquiera).
     in property <string> source: "modrinth";
     in property <string> kind: "mod";
-    in property <string> mc;
-    in property <string> loader;
+    // Their dropdowns write the choice here: with a one-way binding they would keep it after the
+    // filters are removed.
+    in-out property <string> mc;
+    in-out property <string> loader;
     in property <string> sort: "relevance";
     // Texto del buscador (estado de vista: Rust no lo pisa).
     in-out property <string> text;
     in property <bool> uses-loader: true;
+    // Version or loader differ from what the page starts with.
+    in property <bool> has-filters;
     in property <string> search-hint;
     in property <[SelectOption]> mc-options;
     in property <[SelectOption]> loader-options;
@@ -169,6 +173,7 @@ export global ContentState {
     callback loader-changed(string);
     callback sort-changed(string);
     callback text-edited(string);
+    callback reset-filters;
     callback retry();
     // «Reintentar» del pie, cuando falló una página más allá de la primera.
     callback retry-more();
@@ -525,6 +530,8 @@ export component ContentPage inherits Rectangle {
     property <int> cols: max(1, ceil(avail / (640px + 12px)));
     property <length> card-w: (avail - (cols - 1) * 12px) / cols;
     property <int> rows: ceil(ContentState.items.length / cols);
+    // Goes up to send the focus to the search box: the button that asked for it goes away.
+    property <int> search-asked;
     init => { ContentState.shown(); }
 
     title := Txt {
@@ -601,6 +608,8 @@ export component ContentPage inherits Rectangle {
             text <=> ContentState.text;
             accessible-id: "search";
             edited(q) => { ContentState.text-edited(q); }
+            property <int> asked: root.search-asked;
+            changed asked => { self.focus(); }
         }
         if ContentState.uses-mc: HorizontalLayout {
             horizontal-stretch: 0;
@@ -609,7 +618,7 @@ export component ContentPage inherits Rectangle {
                 icon: Icons.deployed-code;
                 prefix: @tr("filterVersion");
                 options: ContentState.mc-options;
-                value: ContentState.mc;
+                value <=> ContentState.mc;
                 accessible-id: "filter";
                 changed(v) => { ContentState.mc-changed(v); }
             }
@@ -621,7 +630,7 @@ export component ContentPage inherits Rectangle {
                 icon: Icons.memory;
                 prefix: @tr("filterLoader");
                 options: ContentState.loader-options;
-                value: ContentState.loader;
+                value <=> ContentState.loader;
                 accessible-id: "filter";
                 changed(v) => { ContentState.loader-changed(v); }
             }
@@ -706,10 +715,24 @@ export component ContentPage inherits Rectangle {
             accessible-id: "loading";
         }
         if !ContentState.needs-key && ContentState.items.length == 0 && !ContentState.has-error && ContentState.started && !ContentState.loading: EmptyState {
+            quiet: true;
             icon: Icons.search-off;
-            title: @tr("contentNoResultsTitle");
-            body: @tr("contentNoResultsBody");
+            title: ContentState.text != "" ? @tr("instancesNoResults", ContentState.text) : @tr("contentNoResultsTitle");
+            body: ContentState.has-filters
+                ? (ContentState.text != "" ? @tr("contentNoResultsBody") : @tr("contentNoResultsFilters"))
+                : ContentState.text != "" ? @tr("contentNoResultsWords") : @tr("contentNoResultsKind");
+            action: ContentState.has-filters ? @tr("contentResetFilters")
+                : ContentState.text != "" ? @tr("clearSearch") : "";
             accessible-id: "empty";
+            act => {
+                if ContentState.has-filters {
+                    ContentState.reset-filters();
+                } else {
+                    ContentState.text = "";
+                    ContentState.text-edited("");
+                }
+                root.search-asked += 1;
+            }
         }
         if !ContentState.needs-key && ContentState.items.length > 0: list := Flickable {
             property <length> grid-h: root.rows * (root.card-h + 12px) - 12px;

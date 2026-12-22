@@ -13,7 +13,7 @@ use shard_ui::accounts::Accounts;
 use shard_ui::backups::Backups; // F3 copias
 use shard_ui::bedrock_content::{BedrockContent, Listing};
 use shard_ui::console::Console;
-use shard_ui::content::Content;
+use shard_ui::content::{Content, Filters, Page};
 use shard_ui::controller::Controller;
 use shard_ui::doctor::Doctor;
 use shard_ui::first_run::FirstRun;
@@ -259,6 +259,17 @@ pub const SCENES: &[Scene] = &[
         setup: |c| {
             c.ctl.set_instances(fixtures::sample_instances());
             type_into(c.ui, "search", "zzz");
+        },
+    },
+    Scene {
+        name: "instances_error_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            c.ctl.set_failed(
+                "No se pudieron leer las instancias".into(),
+                "io: permission denied".into(),
+            )
         },
     },
     // Mixed library: the edition word on the covers, the rows and the hero (a Bedrock one).
@@ -678,6 +689,31 @@ pub const SCENES: &[Scene] = &[
         lang: "es",
         language: Some("es"),
         setup: content_ready,
+    },
+    // Nothing for that version and loader: the empty state offers to remove them.
+    Scene {
+        name: "content_noresults_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            with_key(c);
+            c.ui.set_route(Route::Content);
+            c.content.shown();
+            c.content.set_filters(
+                Filters {
+                    mc: Some("1.21.4".into()),
+                    loader: Some("fabric".into()),
+                    ..c.content.filters()
+                },
+                false,
+            );
+            let nothing = Page {
+                items: vec![],
+                total: 0,
+            };
+            c.content
+                .page(c.content.search_state().generation(), Ok(nothing));
+        },
     },
     Scene {
         name: "content_target_es",

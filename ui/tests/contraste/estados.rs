@@ -182,6 +182,8 @@ pub const ESTADOS: &[Estado] = &[
     estrecha("notices_both_es"),
     // Ajustes without its index.
     estrecha("settings_es"),
+    estrecha("content_search_es"),
+    estrecha("instances_noresults_es"),
     // Custom background: the veil is all that separates the text from the photo.
     foto("home_es", "foto clara", Fondo::Claro, 0.45),
     foto("home_es", "foto oscura", Fondo::Oscuro, 0.45),
@@ -190,6 +192,9 @@ pub const ESTADOS: &[Estado] = &[
     foto("instances_grid_es", "foto oscura", Fondo::Oscuro, 0.45),
     // The names of the columns sit on the page itself.
     foto("instances_list_en", "foto clara", Fondo::Claro, 0.45),
+    // An empty state has no surface of its own either.
+    foto("instances_empty_es", "foto clara", Fondo::Claro, 0.45),
+    foto("instances_noresults_es", "foto clara", Fondo::Claro, 0.45),
     foto("settings_es", "foto clara", Fondo::Claro, 0.45),
     foto("settings_es", "foto oscura", Fondo::Oscuro, 0.45),
     foto("content_search_es", "foto clara", Fondo::Claro, 0.45),
@@ -454,6 +459,12 @@ pub const ESTADOS: &[Estado] = &[
         let st = c.ui.global::<ContentState>();
         st.set_items(nada());
         st.set_total(0);
+    }),
+    est("content_search_es", "sin resultados con filtros", |c| {
+        let st = c.ui.global::<ContentState>();
+        st.set_items(nada());
+        st.set_total(0);
+        st.set_has_filters(true);
     }),
     est("content_target_es", "instalando", |c| {
         let st = c.ui.global::<ContentState>();

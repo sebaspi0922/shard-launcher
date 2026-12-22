@@ -203,6 +203,100 @@ fn busqueda_filtros_y_texto() {
     assert_eq!(by_id(&a.ui, "card").len(), 6);
 }
 
+/// Without results the page offers the way out: the user's version and loader first, then the
+/// text. With a target, "without filters" is its instance's version, never something wider.
+fn sin_resultados_ofrece_salida() {
+    let a = app("es");
+    open_content(&a);
+    a.rec.take();
+    // The search in progress brings nothing.
+    let nothing = || {
+        a.content.page(
+            a.content.search_state().generation(),
+            Ok(Page {
+                items: vec![],
+                total: 0,
+            }),
+        );
+        settle();
+    };
+    let filter = |mc: Option<&str>, loader: Option<&str>| {
+        a.content.set_filters(
+            Filters {
+                mc: mc.map(Into::into),
+                loader: loader.map(Into::into),
+                ..a.content.filters()
+            },
+            false,
+        );
+        nothing();
+        a.rec.take();
+    };
+    let st = a.ui.global::<ContentState>();
+    // Nothing typed and nothing to remove: there is no button.
+    click(&by_label(&a.ui, "Shaders")[0]);
+    nothing();
+    assert_eq!(labels(&a.ui, "empty"), ["Sin resultados"]);
+    assert!(by_id(&a.ui, "empty-action").is_empty());
+    click(&by_label(&a.ui, "Mods")[0]);
+
+    filter(Some("1.8.9"), Some("quilt"));
+    assert!(st.get_has_filters());
+    assert_eq!(labels(&a.ui, "empty-action"), ["Quitar filtros"]);
+    // Nothing was typed: it does not ask for other words.
+    let help = "Quita algún filtro para ampliar la búsqueda.";
+    assert_eq!(by_label(&a.ui, help).len(), 1);
+    let before = a.content.filters();
+    click(&by_id(&a.ui, "empty-action")[0]);
+    assert_eq!(searches(&a.rec).len(), 1);
+    let f = a.content.filters();
+    assert_eq!((f.mc, f.loader), (None, None));
+    assert_eq!((f.kind, f.source), (before.kind, before.source));
+    assert!(!st.get_has_filters());
+
+    // The button leaves the cursor in the search box.
+    nothing();
+    type_text(&a.ui, "zzz");
+    assert_eq!(a.content.filters().text, "zzz");
+    nothing();
+    assert_eq!(labels(&a.ui, "empty"), ["Nada coincide con «zzz»"]);
+    assert_eq!(labels(&a.ui, "empty-action"), ["Borrar búsqueda"]);
+    click(&by_id(&a.ui, "empty-action")[0]);
+    assert_eq!(st.get_text(), "");
+    assert_eq!(a.content.filters().text, "");
+
+    // A loader chosen in its menu: the button shows «Cualquiera» again, and it can be chosen
+    // once more.
+    for _ in 0..2 {
+        click(&by_id(&a.ui, "filter")[1]);
+        let options = by_id(&a.ui, "select-option");
+        let is_fabric = |e: &&ElementHandle| e.accessible_label().as_deref() == Some("Fabric");
+        click(options.iter().find(is_fabric).expect("Fabric"));
+        assert_eq!(a.content.filters().loader.as_deref(), Some("fabric"));
+        nothing();
+        click(&by_id(&a.ui, "empty-action")[0]);
+        assert_eq!(a.content.filters().loader, None);
+        let button = by_id(&a.ui, "filter").remove(1);
+        assert_eq!(button.accessible_value().as_deref(), Some(""));
+    }
+
+    // From an instance.
+    a.content.open_for("survival-amigos", Some("mod"), None);
+    nothing();
+    assert!(!st.get_has_filters());
+    filter(Some("1.20.1"), Some("fabric"));
+    assert_eq!(labels(&a.ui, "empty-action"), ["Quitar filtros"]);
+    click(&by_id(&a.ui, "empty-action")[0]);
+    let f = a.content.filters();
+    assert_eq!(
+        (f.mc.as_deref(), f.loader.as_deref()),
+        (Some("1.21.4"), Some("fabric"))
+    );
+    // «Cualquiera» is wider than the instance's: there is nothing to remove.
+    filter(None, Some("fabric"));
+    assert!(!st.get_has_filters());
+}
+
 fn mas_resultados_al_bajar() {
     let a = app("es");
     open_content(&a);
@@ -1196,6 +1290,15 @@ fn servidores_estrecho_con_nombres_largos() {
 
 fn servidores_dialogo() {
     let a = app("es");
+    // Without servers there is a single «Añadir servidor», in the centre.
+    a.ctl.set_servers(vec![]);
+    a.ui.set_route(Route::Servers);
+    settle();
+    assert!(by_id(&a.ui, "add").is_empty());
+    click(&by_id(&a.ui, "empty-action")[0]);
+    assert!(a.servers.dialog_open());
+    a.ui.global::<ServersState>().invoke_dialog_close();
+    settle();
     open_servers(&a);
     click(&by_id(&a.ui, "add")[0]);
     assert!(a.servers.dialog_open());
@@ -1383,6 +1486,7 @@ fn contenido_y_servidores() {
     )))
     .unwrap();
     busqueda_filtros_y_texto();
+    sin_resultados_ofrece_salida();
     mas_resultados_al_bajar();
     mas_resultados_si_la_pagina_no_llena_la_lista();
     ficha_e_instalacion();

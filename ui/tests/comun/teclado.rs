@@ -191,6 +191,21 @@ pub fn tab<C: ComponentHandle>(ui: &C) {
     pulsar(ui, &[], Key::Tab);
 }
 
+/// Presses Tab until the focus meets `pred` (or `max` times).
+pub fn tab_hasta<C: ComponentHandle>(
+    ui: &C,
+    max: usize,
+    pred: impl Fn(&Foco) -> bool,
+) -> Option<Foco> {
+    for _ in 0..max {
+        tab(ui);
+        if let Some(f) = focused(ui).filter(|f| pred(f)) {
+            return Some(f);
+        }
+    }
+    None
+}
+
 /// Shift+Tab arrives as `Backtab` with Shift held.
 pub fn shift_tab<C: ComponentHandle>(ui: &C) {
     pulsar(ui, &[Mod::Shift], Key::Backtab);

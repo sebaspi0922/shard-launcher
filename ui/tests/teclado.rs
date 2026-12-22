@@ -11,7 +11,9 @@ mod propiedades;
 
 use std::rc::Rc;
 
-use comun::teclado::{self, Foco, assert_orden_tab, assert_tab_sin_paradas_invisibles, settle};
+use comun::teclado::{
+    self, assert_orden_tab, assert_tab_sin_paradas_invisibles, settle, tab_hasta,
+};
 use comun::{by_id, click_y_settle as click};
 use i_slint_backend_testing::ElementHandle;
 use i_slint_core::items::FocusScope;
@@ -697,17 +699,6 @@ fn amigos_con_teclado() {
     teclado::enter(ui);
     settle();
     assert_eq!(a.rec.take(), ["copy tierra-roja.sa.e4mc.link"]);
-}
-
-/// Presses Tab until the focus meets `pred` (or `max` times).
-fn tab_hasta(ui: &MainWindow, max: usize, pred: impl Fn(&Foco) -> bool) -> Option<Foco> {
-    for _ in 0..max {
-        teclado::tab(ui);
-        if let Some(f) = teclado::focused(ui).filter(|f| pred(f)) {
-            return Some(f);
-        }
-    }
-    None
 }
 
 fn nombre_foco(ui: &MainWindow) -> String {
