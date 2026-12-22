@@ -1945,8 +1945,8 @@ fn foco_en(ui: &MainWindow, esperado: &ItemRc) -> bool {
 /// many groups of that type (of 2 or more elements) are expected. Across all the views come
 /// out all the `GroupItem`s of the UI: the rail, the detail tabs, the content types, an
 /// instance's content filter, the backup frequencies, the «Contenido» and «Skins» selectors,
-/// and in Ajustes the styles (`StyleOption`) and the accent (`ModeChip` and `Swatch` are a
-/// single group; the background, with its «Elegir imagen…» button, is tested in
+/// and in Ajustes the styles (`StyleOption`) and the accent of Grafito (`ModeChip` and
+/// `Swatch` are a single group; the background, with its «Elegir imagen…» button, is tested in
 /// `aspecto_con_teclado`). If an expected group does not come out, the property tests
 /// nothing.
 const GRUPOS: [(Vista, &str, usize); 11] = [
@@ -1982,6 +1982,17 @@ fn grupos_de_opciones() {
             800.0
         };
         let e = montar_con_alto(vista, true, alto);
+        if tipo == "ModeChip|Swatch" {
+            // Shard, the default, keeps its amber and has no accent row: Grafito has one.
+            let grafito = shard_ui::theme::Style::ALL
+                .iter()
+                .position(|s| *s == shard_ui::theme::Style::Graphite)
+                .unwrap();
+            e.a.ui
+                .global::<shard_ui::SettingsState>()
+                .invoke_style_changed(grafito as i32);
+            settle();
+        }
         let grupos: Vec<Vec<ItemRc>> = conjuntos(&e.a.ui, tipo)
             .into_iter()
             .filter(|g| g.len() >= 2)

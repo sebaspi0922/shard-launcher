@@ -338,6 +338,12 @@ const SCENES: &[Scene] = &[
         },
     },
     Scene {
+        name: "home_style_shard_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |x| styled(x.ctl, x.ui, Style::Shard),
+    },
+    Scene {
         name: "home_style_graphite_es",
         lang: "es",
         language: Some("es"),
@@ -367,6 +373,11 @@ const SCENES: &[Scene] = &[
         language: Some("es"),
         setup: |x| {
             let (c, ui) = (x.ctl, x.ui);
+            // The web capture stays on Grafito until the site moves to Shard.
+            c.set_prefs(UiPrefs {
+                style: Style::Graphite,
+                ..Default::default()
+            });
             ui.global::<Backdrop>().set_hidden(true);
             home(c, ui);
         },

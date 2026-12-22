@@ -976,7 +976,8 @@
   "appearanceChangeImage": "Cambiar imagen",
   "appearanceImages": "Imágenes",
   "appearanceStyle": "Estilo",
-  "appearanceStyleDesc": "Colores, formas y fondo de toda la app. Debajo puedes cambiar el fondo y el acento.",
+  "appearanceStyleDesc": "Colores y fondo de la app.",
+  "styleShard": "Shard",
   "styleGraphite": "Grafito",
   "styleSebaspi": "sebaspi",
   "appearanceBackgroundStyle": "El del estilo",
@@ -1447,7 +1448,7 @@
   "firstRunDoneBody": "Ya puedes jugar. Esto es lo que hemos preparado:",
   "firstRunNoInstances": "ninguna todavía",
   "firstRunAccount": "Cuenta",
-  "firstRunAppearanceHint": "fondo y acento en Ajustes",
+  "firstRunAppearanceHint": "estilo y fondo en Ajustes",
   "firstRunFinish": "Ir a {app}",
   "@firstRunFinish": {
     "placeholders": {

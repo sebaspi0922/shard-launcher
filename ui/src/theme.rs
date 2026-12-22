@@ -7,8 +7,11 @@ use material_colors::{hct::Hct, palette::TonalPalette};
 /// `AppStyle`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Style {
-    /// Neutral flat gray, white accent and rings that derive from it.
+    /// Warm black and the brand's amber, on a plain background. The default for new
+    /// installs.
     #[default]
+    Shard,
+    /// Neutral flat gray, white accent and rings that derive from it.
     Graphite,
     /// Black with gold and a spinning ASCII sphere.
     Sebaspi,
@@ -19,7 +22,8 @@ pub enum Style {
 }
 
 impl Style {
-    pub const ALL: [Style; 4] = [
+    pub const ALL: [Style; 5] = [
+        Style::Shard,
         Style::Graphite,
         Style::Sebaspi,
         Style::Landscape,
@@ -29,6 +33,7 @@ impl Style {
     /// Nombre en `ui.json` (`AppStyle.name`).
     pub fn name(self) -> &'static str {
         match self {
+            Self::Shard => "shard",
             Self::Graphite => "graphite",
             Self::Sebaspi => "sebaspi",
             Self::Landscape => "landscape",
@@ -36,19 +41,27 @@ impl Style {
         }
     }
 
-    /// `AppStyle.parse`: desconocido = grafito.
+    /// Style of a name in `ui.json`; an unknown one is the default. A file without the key
+    /// is Grafito: `prefs::parse` decides that.
     pub fn parse(name: &str) -> Self {
         match name {
+            "graphite" => Self::Graphite,
             "sebaspi" => Self::Sebaspi,
             "landscape" => Self::Landscape,
             "aurora" => Self::Aurora,
-            _ => Self::Graphite,
+            _ => Self::Shard,
         }
+    }
+
+    /// Shard keeps its amber whatever accent is saved: the brand is black and amber.
+    pub fn fixed_accent(self) -> bool {
+        self == Self::Shard
     }
 
     /// Own accent of the style (ARGB).
     pub fn accent(self) -> u32 {
         match self {
+            Self::Shard => SHARD_AMBER,
             Self::Graphite => 0xFFFFFFFF,
             Self::Sebaspi => 0xFFF1C40F,
             Self::Landscape => 0xFFFFA94D,
@@ -59,11 +72,15 @@ impl Style {
     /// Radios (control, tarjeta, panel).
     pub fn radii(self) -> (f32, f32, f32) {
         match self {
+            Self::Shard => (8.0, 10.0, 12.0),
             Self::Graphite => (8.0, 8.0, 10.0),
             _ => (8.0, 12.0, 16.0),
         }
     }
 }
+
+/// The brand's amber.
+pub const SHARD_AMBER: u32 = 0xFFF9AE24;
 
 /// `AccentSet`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,6 +156,44 @@ const ON_DANGER: u32 = 0xFF2B0A0A;
 const WINDOW_CLOSE: u32 = 0xFFE5484D;
 
 impl Colors {
+    /// Shard: warm black (OKLCH hue 70, chroma 0.008, +0.04 of lightness per surface) and
+    /// the amber as is. Fixed values: `AccentSet::from_seed` would move #F9AE24 to tone 74.
+    /// Opaque surfaces, no glass.
+    pub fn shard() -> Self {
+        let text_secondary = 0xFFB8B4AD;
+        Self {
+            background: 0xFF14110E,
+            background_deep: 0xFF0C0A07,
+            surface1: 0xFF1D1A17,
+            surface2: 0xFF272320,
+            surface3: 0xFF302D2A,
+            border: 0xFF312D28,
+            border_strong: 0xFF6D6863,
+            text: 0xFFEEEBE5,
+            text_secondary,
+            text_muted: 0xFF9C9792,
+            accent: AccentSet {
+                accent: SHARD_AMBER,
+                hover: 0xFFFFC14D,
+                on_accent: 0xFF14100A,
+                container: 0xFF342711,
+                on_container: 0xFFF4D29B,
+                glow: SHARD_AMBER,
+            },
+            success: 0xFF4CC38A,
+            // A warning is amber text or a dot, never a filled amber button.
+            warning: SHARD_AMBER,
+            danger: 0xFFF0705A,
+            // No cyan: information reads as secondary text.
+            info: text_secondary,
+            panel_base: 0,
+            hairline: 0x14FFF4E2,
+            scrim: 0x8C000000,
+            on_danger: 0xFF1A0905,
+            window_close: WINDOW_CLOSE,
+        }
+    }
+
     /// `AppColors.fromSeed`.
     pub fn from_seed(seed: u32) -> Self {
         let h = hct(seed);
@@ -154,7 +209,7 @@ impl Colors {
             border_strong: 0x26FFFFFF,
             text: t(96),
             text_secondary: t(78),
-            text_muted: t(60),
+            text_muted: t(65),
             accent: AccentSet::from_seed(seed),
             success: 0xFF4ADE80,
             warning: 0xFFFBBF24,
@@ -180,7 +235,7 @@ impl Colors {
             border_strong: 0x33FFFFFF,
             text: 0xFFECECEC,
             text_secondary: 0xFFB4B4B4,
-            text_muted: 0xFF8F8F8F,
+            text_muted: 0xFFA8A8A8,
             accent: accent.unwrap_or(AccentSet {
                 accent: 0xFFFFFFFF,
                 hover: 0xFFE6E6E6,
@@ -213,7 +268,7 @@ impl Colors {
             border_strong: 0x38FFFFFF,
             text: 0xFFE5E5E5,
             text_secondary: 0xFFA8A8A8,
-            text_muted: 0xFF767676,
+            text_muted: 0xFF8A8A8A,
             accent: accent.unwrap_or(AccentSet {
                 accent: 0xFFF1C40F,
                 hover: 0xFFFAC814,
@@ -235,9 +290,10 @@ impl Colors {
     }
 
     /// `StyleSpec.palette`: colors of the style with the chosen accent (`None` = that of the
-    /// style).
+    /// style). Shard ignores it ([`Style::fixed_accent`]).
     pub fn for_style(style: Style, accent: Option<u32>) -> Self {
         match style {
+            Style::Shard => Self::shard(),
             Style::Graphite => Self::graphite(accent.map(AccentSet::from_seed)),
             Style::Sebaspi => Self::gold(accent.map(AccentSet::from_seed)),
             Style::Landscape | Style::Aurora => Self::from_seed(accent.unwrap_or(style.accent())),
@@ -300,8 +356,123 @@ mod tests {
 
     #[test]
     fn estilos_por_nombre() {
-        assert_eq!(Style::parse("aurora"), Style::Aurora);
-        assert_eq!(Style::parse("raro"), Style::Graphite);
+        for style in Style::ALL {
+            assert_eq!(Style::parse(style.name()), style);
+        }
+        assert_eq!(Style::parse("raro"), Style::Shard);
+        assert_eq!(Style::default(), Style::Shard);
+        assert_eq!(Style::ALL[0], Style::Shard);
+    }
+
+    #[test]
+    fn shard_es_el_ambar_tal_cual_con_cualquier_acento() {
+        for accent in std::iter::once(None).chain(crate::settings::ACCENT_PRESETS.map(Some)) {
+            let c = Colors::for_style(Style::Shard, accent);
+            assert_eq!(c, Colors::shard(), "accent {accent:08X?}");
+            assert_eq!(c.accent.accent, 0xFFF9AE24);
+        }
+        assert_eq!(Style::Shard.accent(), 0xFFF9AE24);
+        assert_eq!(Style::Shard.radii(), (8.0, 10.0, 12.0));
+    }
+
+    #[test]
+    fn shard_avisa_en_ambar_e_informa_sin_color() {
+        let c = Colors::shard();
+        assert_eq!(c.warning, c.accent.accent);
+        assert_eq!(c.info, c.text_secondary);
+        assert_eq!(c.accent.glow, c.accent.accent);
+        assert_eq!(c.panel_base, 0, "opaque surfaces, no glass");
+    }
+
+    #[test]
+    fn shard_texto_sobre_ambar_llega_a_7() {
+        let a = Colors::shard().accent;
+        for (name, fill) in [("accent", a.accent), ("hover", a.hover)] {
+            let ratio = contrast(a.on_accent, fill);
+            assert!(ratio >= 7.0, "on-accent on {name} is {ratio:.2}:1");
+        }
+        let ratio = contrast(a.on_container, a.container);
+        assert!(ratio >= 7.0, "on-accent-container is {ratio:.2}:1");
+    }
+
+    #[test]
+    fn shard_roles_de_texto_se_leen_en_todas_las_superficies() {
+        let c = Colors::shard();
+        for (ground, bg) in grounds(&c) {
+            for (role, fg, min) in [
+                ("text", c.text, 7.0),
+                ("text-secondary", c.text_secondary, 4.5),
+                ("text-muted", c.text_muted, 4.5),
+                ("accent", c.accent.accent, 4.5),
+                ("success", c.success, 4.5),
+                ("danger", c.danger, 4.5),
+            ] {
+                let ratio = contrast(fg, bg);
+                assert!(ratio >= min, "{role} on {ground} is {ratio:.2}:1");
+            }
+        }
+    }
+
+    /// `#RRGGBB` or `#RRGGBBAA` of Slint as ARGB.
+    fn slint_hex(hex: &str) -> u32 {
+        let v = u32::from_str_radix(hex, 16).unwrap();
+        match hex.len() {
+            6 => 0xFF00_0000 | v,
+            8 => v.rotate_right(8),
+            _ => panic!("#{hex} is not a colour"),
+        }
+    }
+
+    /// The defaults of `Palette` in theme.slint are Shard: they are what the frames before
+    /// `apply()` show and what any window that never calls it paints.
+    #[test]
+    fn paleta_de_slint_por_defecto_es_shard() {
+        let src = include_str!("../slint/theme.slint");
+        let default = |name: &str| {
+            let key = format!("in-out property <color> {name}: #");
+            let at = src
+                .find(&key)
+                .unwrap_or_else(|| panic!("no {name} in Palette"))
+                + key.len();
+            slint_hex(&src[at..at + src[at..].find(';').unwrap()])
+        };
+        let c = Colors::shard();
+        for (name, want) in [
+            ("background", c.background),
+            ("background-deep", c.background_deep),
+            ("surface1", c.surface1),
+            ("surface2", c.surface2),
+            ("surface3", c.surface3),
+            ("border", c.border),
+            ("border-strong", c.border_strong),
+            ("text", c.text),
+            ("text-secondary", c.text_secondary),
+            ("text-muted", c.text_muted),
+            ("accent", c.accent.accent),
+            ("accent-hover", c.accent.hover),
+            ("on-accent", c.accent.on_accent),
+            ("accent-container", c.accent.container),
+            ("on-accent-container", c.accent.on_container),
+            ("glow", c.accent.glow),
+            ("success", c.success),
+            ("warning", c.warning),
+            ("danger", c.danger),
+            ("info", c.info),
+            ("panel-base", c.panel_base),
+            ("hairline", c.hairline),
+            ("scrim", c.scrim),
+            ("on-danger", c.on_danger),
+            ("window-close", c.window_close),
+        ] {
+            assert_eq!(default(name), want, "Palette.{name}");
+        }
+        let key = "in-out property <[color]> brand: [";
+        let at = src.find(key).unwrap() + key.len();
+        let brand: Vec<u32> = src[at..at + src[at..].find(']').unwrap()]
+            .split(',')
+            .map(|h| slint_hex(h.trim().trim_start_matches('#')))
+            .collect();
+        assert_eq!(brand, brand_tones(SHARD_AMBER));
     }
 
     #[test]
@@ -318,6 +489,76 @@ mod tests {
             brand_tones(0xFFFFFFFF),
             [0xFFDCDDDD, 0xFFB0B1B1, 0xFF858687, 0xFF626364]
         );
+    }
+
+    /// `fg` painted over the opaque `bg` (ARGB).
+    fn over(fg: u32, bg: u32) -> u32 {
+        let a = (fg >> 24) as f64 / 255.0;
+        let ch = |shift: u32| {
+            let (f, b) = (((fg >> shift) & 0xff) as f64, ((bg >> shift) & 0xff) as f64);
+            ((f * a + b * (1.0 - a)).round() as u32) << shift
+        };
+        0xFF00_0000 | ch(16) | ch(8) | ch(0)
+    }
+
+    /// WCAG 2.x contrast ratio of two opaque colours.
+    fn contrast(a: u32, b: u32) -> f64 {
+        let lum = |c: u32| {
+            let lin = |shift: u32| {
+                let v = ((c >> shift) & 0xff) as f64 / 255.0;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * lin(16) + 0.7152 * lin(8) + 0.0722 * lin(0)
+        };
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    /// The page and every surface as they reach the screen: the surfaces are translucent,
+    /// so each one is painted over the page first. Two stack: a field (surface1) inside a
+    /// dialog (surface2), and a hover row (surface2) inside a card (surface1).
+    ///
+    /// The seeded styles (Paisaje, Aurora) are measured against their flat background
+    /// only: on screen their page is the art with a dimming layer, which this does not see.
+    fn grounds(c: &Colors) -> [(&'static str, u32); 6] {
+        let (s1, s2) = (
+            over(c.surface1, c.background),
+            over(c.surface2, c.background),
+        );
+        [
+            ("background", c.background),
+            ("surface1", s1),
+            ("surface2", s2),
+            ("surface3", over(c.surface3, c.background)),
+            ("surface1 over surface2", over(c.surface1, s2)),
+            ("surface2 over surface1", over(c.surface2, s1)),
+        ]
+    }
+
+    #[test]
+    fn texto_apagado_llega_a_4_5_en_todas_las_superficies() {
+        // The style's own accent and every preset: in the seeded styles the accent tints
+        // the greys.
+        let accents = std::iter::once(None).chain(crate::settings::ACCENT_PRESETS.map(Some));
+        for (style, accent) in Style::ALL
+            .into_iter()
+            .flat_map(|s| accents.clone().map(move |a| (s, a)))
+        {
+            let c = Colors::for_style(style, accent);
+            for (ground, bg) in grounds(&c) {
+                let ratio = contrast(c.text_muted, bg);
+                assert!(
+                    ratio >= 4.5,
+                    "{style:?} with accent {accent:08X?}: text-muted {:08X} on {ground} {bg:08X} \
+                     is {ratio:.2}:1",
+                    c.text_muted
+                );
+            }
+        }
     }
 
     #[test]

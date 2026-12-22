@@ -28,6 +28,7 @@ use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
+use shard_ui::theme::Style;
 use shard_ui::trash::Trash;
 use shard_ui::{
     AccountsState, ChangeVersionState, ContentState, CreateInstanceState, CurseforgeKey,
@@ -263,12 +264,11 @@ fn ajustes_cargados() {
             "Al cerrar la ventana",
             "Permitir varias partidas",
             "Abrir al iniciar sesión",
-            // Appearance: one stop per group (style, background and accent) and the choose-image
-            // button, which without an image is not an option.
-            "Grafito",
+            // Appearance: one stop per group (style and background; Shard, the default, has no
+            // accent row) and the choose-image button, which without an image is not an option.
+            "Shard",
             "El del estilo",
             "Elegir imagen…",
-            "Del estilo",
             "Modo rendimiento",
             "Memoria por defecto",
             "-XX:+UseG1GC",
@@ -402,6 +402,15 @@ fn acciones_de_avisos_skins_registros_y_aspecto() {
 fn aspecto_con_teclado() {
     let a = app(Route::Settings);
     cargar_ajustes(&a);
+    // A style with an accent row (Shard keeps its amber): Grafito, chosen in Settings.
+    let grafito = Style::ALL
+        .iter()
+        .position(|s| *s == Style::Graphite)
+        .unwrap();
+    a.ui.global::<SettingsState>()
+        .invoke_style_changed(grafito as i32);
+    settle();
+    a.rec.take();
     tab_hasta(&a.ui, 60, |f| f.etiqueta == "El del estilo").expect("Tab llega al fondo");
     teclado::derecha(&a.ui, &[]);
     assert_eq!(nombre_foco(&a.ui), "El del estilo");
@@ -655,10 +664,9 @@ fn ajustes_interruptor() {
         "Espacio cambia el interruptor pulsado: {hecho:?}"
     );
     for esperado in [
-        "Grafito",
+        "Shard",
         "El del estilo",
         "Elegir imagen…",
-        "Del estilo",
         "Modo rendimiento",
     ] {
         teclado::tab(&a.ui);
