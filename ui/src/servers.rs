@@ -372,13 +372,6 @@ impl Servers {
     fn card(&self, lang: &str, s: &Server, st: Option<&Status>) -> ServerCard {
         let t = |k: &str| i18n::text(lang, k);
         let m = self.shell.model.borrow();
-        let online = st.is_some_and(|s| s.online);
-        let motd = match st {
-            None if self.pinging.get() => t("serverPinging"),
-            None => String::new(),
-            Some(s) if s.online => s.motd.clone(),
-            Some(_) => t("serverUnreachable"),
-        };
         let instance = s.instance_id.as_deref().and_then(|id| m.by_id(id));
         let ls = instance
             .map(|r| m.launches.state(&r.id))
@@ -391,23 +384,25 @@ impl Servers {
             id: s.id.as_str().into(),
             name: s.name.as_str().into(),
             address: s.address.as_str().into(),
-            motd: motd.into(),
+            motd: st
+                .filter(|s| s.online)
+                .map(|s| s.motd.clone())
+                .unwrap_or_default()
+                .into(),
             known: st.is_some(),
-            online,
+            online: st.is_some_and(|s| s.online),
             version: st
                 .filter(|s| s.online)
                 .map(|s| s.version_name.clone())
                 .unwrap_or_default()
                 .into(),
-            players: home::players(lang, st).into(),
-            sample: st.map(|s| s.sample.join("\n")).unwrap_or_default().into(),
-            level: home::ping_level(st),
-            ping: if online {
-                t("serverPing").replace("{ms}", &st.map(|s| s.latency_ms).unwrap_or(0).to_string())
+            status: if st.is_none() && self.pinging.get() {
+                t("serverPinging")
             } else {
-                "—".into()
+                home::status_line(lang, st)
             }
             .into(),
+            sample: st.map(|s| s.sample.join("\n")).unwrap_or_default().into(),
             icon: favicon
                 .unwrap_or_else(|| self.shell.landscape(&s.address, 56.0 / 6.0, 56.0, 56.0)),
             has_instance: instance.is_some(),

@@ -954,6 +954,12 @@
       "instance": {}
     }
   },
+  "serverWith": "con {instance}",
+  "@serverWith": {
+    "placeholders": {
+      "instance": {}
+    }
+  },
   "serverAlreadyRunning": "{instance} ya está abierta",
   "@serverAlreadyRunning": {
     "placeholders": {
@@ -961,7 +967,6 @@
     }
   },
   "serverNoInstance": "Sin instancia asignada",
-  "serverOffline": "Sin conexión",
   "serverUnreachable": "No responde",
   "serverPinging": "Consultando…",
   "serverPing": "{ms} ms",

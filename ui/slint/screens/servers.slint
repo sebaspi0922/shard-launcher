@@ -12,7 +12,7 @@ import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.
 import { LabeledField } from "../components/inputs.slint";
 import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog } from "../components/feedback.slint";
 import { ModalScope } from "../components/modal.slint";
-import { TipArea, PingBars } from "../components/common.slint";
+import { TipArea } from "../components/common.slint";
 import { SelectButton, SelectOption } from "../components/select.slint";
 import { InstanceIcon, InstanceItem } from "instances.slint";
 
@@ -21,19 +21,16 @@ export struct ServerCard {
     id: string,
     name: string,
     address: string,
-    // MOTD, «Consultando…», «No responde» o "".
+    // MOTD of a server that answers, or "".
     motd: string,
     // There is already a status (gray dot if not).
     known: bool,
     online: bool,
     version: string,
-    // "3 / 20", "Sin conexión" or "...".
-    players: string,
+    // "3 / 20 · 23 ms", «No responde», «Consultando…» or "…".
+    status: string,
     // Sample players (tooltip), one per line.
     sample: string,
-    level: int,
-    // «23 ms» o «—».
-    ping: string,
     icon: image,
     has-instance: bool,
     instance: InstanceItem,
@@ -127,6 +124,56 @@ component IconAction inherits Rectangle {
     ta := TipArea { tip: root.tooltip; enabled: root.enabled && !root.busy; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
+// «Entrar» of a row, the same weight in all: neutral at rest, amber only under the pointer or
+// with the keyboard focus.
+component JoinButton inherits Rectangle {
+    in property <string> text;
+    in property <string> tip; // why it is off
+    in property <bool> enabled: true;
+    in property <bool> busy;
+    in property <bool> running;
+    callback clicked;
+    property <bool> lit: enabled && (ta.has-hover || fr.focus-visible);
+    width: max(104px, label.preferred-width + 32px); // «Entrar», «En juego» and the spinner alike
+    height: 48px;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    Rectangle {
+        y: 4px;
+        height: 40px;
+        border-radius: Theme.radius-control;
+        background: root.running ? Palette.success.with-alpha(0.15)
+            : root.lit ? Palette.accent
+            : Theme.card-border ? Palette.surface2 : Palette.surface3;
+        animate background { duration: Theme.motion ? Theme.fast : 0ms; }
+    }
+    label := Txt {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: self.preferred-width;
+        visible: !root.busy;
+        text: root.text;
+        style: Type.label;
+        color: root.running ? Palette.success
+            : !root.enabled ? Palette.text-disabled
+            : root.lit ? Palette.on-accent : Palette.text;
+    }
+    if root.busy: Spinner { size: 16px; stroke: 2px; tint: Palette.text-secondary; }
+    fr := FocusRing {
+        enabled: root.enabled;
+        ring-y: 4px;
+        ring-height: 40px;
+        activated => { root.clicked(); }
+    }
+    ta := TipArea {
+        tip: root.enabled ? "" : root.tip;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { if root.enabled { fr.clicked(); root.clicked(); } }
+    }
+}
+
 // Server favicon or the landscape of its address.
 component Favicon inherits Rectangle {
     in property <image> icon;
@@ -172,164 +219,137 @@ component ServerCardView inherits ListCell {
     accessible-label: item.name;
     accessible-id: "server";
     accessible-action-default => { root.activate(); }
-    HorizontalLayout {
-        x: 1px;
-        y: 1px;
-        width: parent.width - 2px;
-        height: parent.height - 2px;
-        padding-left: 8px;
-        padding-right: 12px;
-        padding-top: 10px;
-        padding-bottom: 10px;
-        // Handle to drag.
-        Rectangle {
-            width: 28px;
-            accessible-role: none;
-            Icon { glyph: Icons.drag-indicator; size: 20px; color: Palette.text-muted; }
-            handle := TouchArea {
-                mouse-cursor: self.pressed ? grabbing : grab;
-                pointer-event(e) => {
-                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                        root.drag-start = self.absolute-position.y + self.mouse-y - root.drag-dy;
-                        root.drag-dy = 0;
-                    } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
-                        root.dropped(root.drag-dy);
-                        root.drag-dy = 0;
-                    }
-                }
-                moved => {
-                    if self.pressed {
-                        root.drag-dy = self.absolute-position.y + self.mouse-y - root.drag-start;
-                    }
-                }
-            }
-        }
-        Rectangle { width: 4px; }
-        VerticalLayout {
-            alignment: center;
-            Favicon { icon: root.item.icon; accessible-id: "server-icon"; }
-        }
-        Rectangle { width: 16px; }
-        // Name, dot, version, address and MOTD.
-        VerticalLayout {
-            horizontal-stretch: 1;
-            alignment: center;
-            min-width: 0;
-            HorizontalLayout {
-                alignment: start;
-                HorizontalLayout {
-                    horizontal-stretch: 0;
-                    Txt { text: root.item.name; style: Type.title-medium; }
-                }
-                Rectangle { width: 8px; }
-                VerticalLayout {
-                    alignment: center;
-                    Rectangle {
-                        width: 8px;
-                        height: 8px;
-                        border-radius: 4px;
-                        background: !root.item.known ? Palette.text-muted : root.item.online ? Palette.success : Palette.danger;
-                    }
-                }
-                if root.item.version != "": HorizontalLayout {
-                    Rectangle { width: 8px; }
-                    Txt { text: root.item.version; style: Type.body-small; color: Palette.text-muted; y: ceil((parent.height - self.height) / 2 / 1px) * 1px; }
-                }
-            }
-            Rectangle { height: 2px; }
-            Txt {
-                text: root.item.address;
-                style: Type.mono;
-                family: Theme.family-mono;
-                color: Palette.text-secondary;
-            }
-            if root.item.motd != "": VerticalLayout {
-                Rectangle { height: 2px; }
-                Txt { text: root.item.motd; style: Type.body-small; color: root.item.online ? Palette.text-secondary : Palette.text-muted; }
-            }
-        }
-        Rectangle { width: 16px; }
-        // Jugadores y ping.
-        VerticalLayout {
-            width: 150px;
-            alignment: center;
-            HorizontalLayout {
-                alignment: end;
-                Icon { glyph: Icons.group; size: 16px; color: Palette.text-muted; y: (parent.height - self.height) / 2; }
-                Rectangle { width: 4px; }
-                HorizontalLayout {
-                    horizontal-stretch: 0;
-                    Txt {
-                        text: root.item.players;
-                        style: Type.label-large;
-                        family: Theme.family-tnum;
-                        color: root.item.online ? Palette.text : Palette.text-muted;
-                    }
-                }
-                players-tip := TipArea { width: 0; height: 0; tip: root.item.sample; }
-            }
-            Rectangle { height: 4px; }
-            HorizontalLayout {
-                alignment: end;
-                VerticalLayout {
-                    alignment: center;
-                    PingBars { level: root.item.level; online: root.item.online; }
-                }
-                Rectangle { width: 6px; }
-                HorizontalLayout {
-                    horizontal-stretch: 0;
-                    Txt { text: root.item.ping; style: Type.body-small; color: Palette.text-muted; y: 1px; }
-                }
-            }
-        }
-        Rectangle { width: 16px; }
-        // Instancia.
+    // The pointer is on the row, also over its buttons. The row opens nothing: it does not light up.
+    hover := TouchArea {
         HorizontalLayout {
-            width: 190px;
-            if !root.item.has-instance: Txt {
-                text: @tr("serverNoInstance");
-                style: Type.body-small;
-                color: Palette.text-muted;
-                y: ceil((parent.height - self.height) / 2 / 1px) * 1px;
-            }
-            if root.item.has-instance: HorizontalLayout {
-                VerticalLayout {
-                    alignment: center;
-                    InstanceIcon { item: root.item.instance; size: 28px; }
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            padding-left: 8px;
+            padding-right: 12px;
+            padding-top: 10px;
+            padding-bottom: 10px;
+            // Handle to drag.
+            Rectangle {
+                width: 28px;
+                accessible-role: none;
+                Icon { visible: hover.has-hover || handle.pressed; glyph: Icons.drag-indicator; size: 20px; color: Palette.text-muted; }
+                handle := TouchArea {
+                    mouse-cursor: self.pressed ? grabbing : grab;
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                            root.drag-start = self.absolute-position.y + self.mouse-y - root.drag-dy;
+                            root.drag-dy = 0;
+                        } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                            root.dropped(root.drag-dy);
+                            root.drag-dy = 0;
+                        }
+                    }
+                    moved => {
+                        if self.pressed {
+                            root.drag-dy = self.absolute-position.y + self.mouse-y - root.drag-start;
+                        }
+                    }
                 }
-                Rectangle { width: 8px; }
-                Txt {
-                    text: root.item.instance.name;
-                    style: Type.body-small;
-                    color: Palette.text-secondary;
-                    horizontal-stretch: 1;
+            }
+            Rectangle { width: 4px; }
+            VerticalLayout {
+                alignment: center;
+                Favicon { icon: root.item.icon; accessible-id: "server-icon"; }
+            }
+            Rectangle { width: 16px; }
+            // Name, version, address, instance and MOTD.
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                min-width: 0;
+                HorizontalLayout {
+                    alignment: start;
+                    HorizontalLayout {
+                        horizontal-stretch: 0;
+                        Txt { text: root.item.name; style: Type.title-medium; }
+                    }
+                    if root.item.version != "": HorizontalLayout {
+                        Rectangle { width: 8px; }
+                        Txt { text: root.item.version; style: Type.body-small; color: Palette.text-muted; y: ceil((parent.height - self.height) / 2 / 1px) * 1px; }
+                    }
+                }
+                Rectangle { height: 2px; }
+                Rectangle {
+                    height: address.height;
+                    address := Txt {
+                        x: 0;
+                        // The instance keeps up to 45 % of the line.
+                        width: min(self.preferred-width, parent.width - min(played.preferred-width + 12px, parent.width * 0.45));
+                        text: root.item.address;
+                        style: Type.mono;
+                        family: Theme.family-mono;
+                        color: Palette.text-secondary;
+                    }
+                    played := Txt {
+                        x: address.width + 12px;
+                        y: -0.0623px; // the baseline of the address, so that both round to the same pixel
+                        width: max(0px, parent.width - self.x);
+                        text: root.item.has-instance ? @tr("serverWith", root.item.instance.name) : @tr("serverNoInstance");
+                        style: Type.caption;
+                        color: Palette.text-muted;
+                        accessible-id: "server-instance";
+                    }
+                }
+                if root.item.motd != "": VerticalLayout {
+                    Rectangle { height: 2px; }
+                    Txt { text: root.item.motd; style: Type.caption; color: Palette.text-secondary; }
+                }
+            }
+            Rectangle { width: 16px; }
+            // The state, once. The pointer shows who is playing.
+            TipArea {
+                // One column: the dots line up. It grows before it cuts a status.
+                width: max(200px, 16px + status.preferred-width);
+                tip: root.item.sample;
+                Rectangle {
+                    x: 0;
+                    y: (parent.height - self.height) / 2;
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: !root.item.known ? Palette.text-muted : root.item.online ? Palette.success : Palette.danger;
+                }
+                status := Txt {
+                    x: 16px;
                     y: ceil((parent.height - self.height) / 2 / 1px) * 1px;
+                    width: self.preferred-width;
+                    text: root.item.status;
+                    style: Type.body;
+                    family: Theme.family-tnum;
+                    color: root.item.known ? Palette.text-secondary : Palette.text-muted;
+                    accessible-id: "server-status";
                 }
             }
-        }
-        Rectangle { width: 12px; }
-        VerticalLayout {
-            alignment: center;
-            join := FilledButton {
-                text: root.item.running ? @tr("launchRunning") : @tr("serverJoin");
-                icon: root.item.running ? Icons.sports-esports : Icons.login;
-                icon-size: 18px;
-                busy: root.item.busy;
-                enabled: root.item.can-join;
-                accessible-id: "server-play";
-                clicked => { ServersState.join(root.item.id); }
-                TipArea { tip: root.item.join-tooltip; enabled: !root.item.can-join; }
+            Rectangle { width: 16px; }
+            VerticalLayout {
+                alignment: center;
+                JoinButton {
+                    text: root.item.running ? @tr("launchRunning") : @tr("serverJoin");
+                    tip: root.item.join-tooltip;
+                    busy: root.item.busy;
+                    running: root.item.running;
+                    enabled: root.item.can-join;
+                    accessible-id: "server-play";
+                    clicked => { ServersState.join(root.item.id); }
+                }
             }
-        }
-        Rectangle { width: 4px; }
-        VerticalLayout {
-            alignment: center;
-            more-btn := IconAction {
-                icon: Icons.more-vert;
-                icon-size: 19px;
-                tooltip: @tr("instanceMore");
-                accessible-id: "server-more";
-                clicked => { root.more(self.absolute-position.x, self.absolute-position.y + self.height); }
+            Rectangle { width: 4px; }
+            VerticalLayout {
+                alignment: center;
+                more-btn := IconAction {
+                    icon: Icons.more-vert;
+                    icon-size: 19px;
+                    tooltip: @tr("instanceMore");
+                    accessible-id: "server-more";
+                    clicked => { root.more(self.absolute-position.x, self.absolute-position.y + self.height); }
+                }
             }
         }
     }

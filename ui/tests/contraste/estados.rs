@@ -508,18 +508,23 @@ pub const ESTADOS: &[Estado] = &[
         st.set_items(con(st.get_items(), |i, x| {
             x.known = i != 0;
             x.online = false;
+            x.motd = "".into();
+            x.status = if i == 0 {
+                "Consultando…"
+            } else {
+                "No responde"
+            }
+            .into();
             x.can_join = false;
             x.busy = i == 1;
-            x.level = 0;
         }));
     }),
-    est("servers_es", "señal floja", |c| {
+    est("servers_es", "en juego y ocupado", |c| {
         let st = c.ui.global::<ServersState>();
         st.set_items(con(st.get_items(), |i, x| {
-            x.known = true;
-            x.online = true;
-            x.level = 1 + i as i32 % 2;
             x.running = i == 0;
+            x.busy = i == 1;
+            x.can_join = i == 2;
         }));
     }),
     est("servers_es", "menú", menu_de_servidor),

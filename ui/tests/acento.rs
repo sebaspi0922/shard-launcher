@@ -1,5 +1,5 @@
 //! The accent says three things: this is the action, this is chosen, the focus is here. The
-//! small play and join buttons of Home are neutral until the pointer or the keyboard is on
+//! small play and join buttons of Home and «Entrar» in Servidores are neutral until the pointer or the keyboard is on
 //! them, and no dot repeats the loader the line next to it already names. Real pixels of the
 //! software renderer.
 //!
@@ -7,15 +7,18 @@
 
 mod comun;
 use comun::teclado::{focused, quitar_foco, tab};
-use comun::{NoActions, by_id, settle};
+use comun::{NoActions, by_id, by_label, settle};
 
 use std::rc::Rc;
 
 use i_slint_backend_testing::ElementHandle;
+use shard_ui::accounts::Accounts;
 use shard_ui::content::{Content, PAGE};
 use shard_ui::controller::Controller;
+use shard_ui::fixtures::Recorder;
 use shard_ui::instances::Phase;
 use shard_ui::prefs::UiPrefs;
+use shard_ui::servers::Servers;
 use shard_ui::theme::Style;
 use shard_ui::{MainWindow, Palette, Route, fixtures};
 use slint::platform::WindowEvent;
@@ -289,6 +292,95 @@ fn install_is_quiet_until_pointed_or_focused() {
     ui.hide().unwrap();
 }
 
+/// Servidores with its four servers and their statuses.
+fn servers_app() -> (MainWindow, Rc<Controller>) {
+    let (ui, ctl) = app(Route::Servers);
+    let rec = Recorder::default();
+    let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec.clone()), Box::new(|| 0));
+    let servers = Servers::new(&ui, ctl.clone(), acc, Box::new(rec));
+    ctl.on_refresh(move |_| servers.refresh());
+    ctl.set_statuses(fixtures::sample_statuses_all());
+    settle();
+    (ui, ctl)
+}
+
+/// «Entrar» weighs the same in every row of Servidores: neutral until the pointer or the
+/// keyboard is on it, so the amber of «Añadir servidor» is the only one at rest. The drag handle
+/// shows with the pointer on its row.
+fn servers_have_one_quiet_join() {
+    let (ui, ctl) = servers_app();
+    let c = ui.global::<Palette>();
+    let (rest, lit, card) = (c.get_surface3(), c.get_accent(), c.get_surface1());
+    let nowhere = LogicalPosition::new(640.0, 60.0);
+    let count = |when: &str, amber: usize| {
+        let f = fills(&ui, "server-play");
+        let n = f.iter().filter(|&&p| near(p, lit)).count();
+        let quiet = f.iter().filter(|&&p| near(p, rest)).count();
+        assert_eq!((n, quiet), (amber, 4 - amber), "{when}: {f:02X?}");
+    };
+    count("at rest", 0);
+
+    // The 28 px column of the handle, inside the edge of the card.
+    let handle_seen = || {
+        let s = snap(&ui);
+        let p = by_id(&ui, "server")[0].absolute_position();
+        (20..64)
+            .any(|dy| (9..37).any(|dx| !near(pixel(&s, p.x + dx as f32, p.y + dy as f32), card)))
+    };
+    assert!(!handle_seen(), "the handle shows at rest");
+    point(&ui, center(&by_id(&ui, "server")[0]));
+    assert!(handle_seen(), "no handle with the pointer on the row");
+    count("with the pointer on the row", 0);
+
+    point(&ui, center(&by_id(&ui, "server-play")[0]));
+    count("under the pointer", 1);
+    assert!(handle_seen(), "the button takes the handle away");
+    point(&ui, nowhere);
+    count("after the pointer left", 0);
+    let reached = (0..60).any(|_| {
+        tab(&ui);
+        focused(&ui).is_some_and(|f| f.id == "server-play")
+    });
+    assert!(reached, "Tab does not reach server-play");
+    count("with the keyboard focus", 1);
+    quitar_foco(&ui);
+    count("after the focus left", 0);
+
+    ctl.set_phase("vanilla-puro", Phase::Running);
+    settle();
+    let f = fills(&ui, "server-play");
+    let running = over(c.get_success(), 0.15, card);
+    assert!(near(f[1], running), "«En juego»: {f:02X?}");
+    ui.hide().unwrap();
+}
+
+/// The address and its instance read as one line: their first two letters, none with a
+/// descender, stand on the same row of pixels with and without a MOTD under them.
+fn the_instance_shares_the_baseline_of_the_address() {
+    let (ui, _ctl) = servers_app();
+    let s = snap(&ui);
+    let card = ui.global::<Palette>().get_surface1();
+    let inked = |p: [u8; 3]| p[0].abs_diff(card.red()) > 40;
+    for server in fixtures::sample_servers() {
+        let address = by_label(&ui, &server.address).absolute_position();
+        let foot = |x: f32| {
+            (0..18)
+                .rev()
+                .find(|dy| {
+                    (0..13).any(|dx| inked(pixel(&s, x + dx as f32, address.y + *dy as f32)))
+                })
+                .expect("the text is painted")
+        };
+        let instance = by_id(&ui, "server-instance")
+            .into_iter()
+            .map(|e| e.absolute_position())
+            .find(|p| (p.y - address.y).abs() < 4.0)
+            .expect("the instance is next to the address");
+        assert_eq!(foot(address.x), foot(instance.x), "{}", server.address);
+    }
+    ui.hide().unwrap();
+}
+
 #[test]
 fn accent_only_for_play_selection_and_focus() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -303,4 +395,6 @@ fn accent_only_for_play_selection_and_focus() {
     the_hero_and_the_cards_have_no_loader_dot();
     a_row_stays_lit_over_its_play_button();
     install_is_quiet_until_pointed_or_focused();
+    servers_have_one_quiet_join();
+    the_instance_shares_the_baseline_of_the_address();
 }
