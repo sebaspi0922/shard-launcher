@@ -174,7 +174,6 @@ component Header inherits Rectangle {
                     Tag {
                         text: InstanceState.loader-version == "" ? root.item.meta
                             : root.item.meta + " " + InstanceState.loader-version;
-                        dot: Fmt.loader-color(root.item.loader);
                         strong: true;
                         accessible-id: "tag";
                     }
@@ -328,7 +327,7 @@ component BedrockWorlds inherits HorizontalLayout {
     spacing: 8px;
     accessible-role: groupbox;
     accessible-id: "bedrock-worlds";
-    Icon { glyph: Icons.public; size: 18px; color: Fmt.loader-color("bedrock"); y: (parent.height - self.height) / 2; }
+    Icon { glyph: Icons.public; size: 18px; color: Palette.text-secondary; y: (parent.height - self.height) / 2; }
     Txt {
         horizontal-stretch: 1;
         text: @tr("bedrockWorldsAt", InstanceState.bedrock-worlds);

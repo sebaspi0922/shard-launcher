@@ -86,7 +86,8 @@ export global Fmt {
         return mc + " · " + loader(loader-id);
     }
 
-    // Color of the loader dot (loaderColor in format.dart).
+    // Color of the loader dot (loaderColor in format.dart). Only where loaders have to
+    // be told apart side by side (create instance, change version): elsewhere the name says it.
     public pure function loader-color(id: string) -> color {
         // color-ok-begin: data hue (loader, content kind or source), not a palette role; P3 of the UI plan removes it
         if id == "vanilla" { return #6CCB5F; }

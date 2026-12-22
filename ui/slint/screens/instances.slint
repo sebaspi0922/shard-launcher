@@ -159,16 +159,8 @@ component InstanceCard inherits ListCell {
             y: name.y + name.height + 3px;
             width: parent.width - 32px;
             height: 17px;
-            Rectangle {
-                x: 0;
-                width: 7px;
-                height: 7px;
-                border-radius: 2px;
-                background: Fmt.loader-color(root.item.loader);
-            }
             Txt {
-                x: 13px;
-                width: parent.width - 13px;
+                width: parent.width;
                 text: root.item.meta;
                 style: Type.body-small;
                 color: Palette.text-secondary;

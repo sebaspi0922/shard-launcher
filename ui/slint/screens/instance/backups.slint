@@ -216,7 +216,6 @@ component BackupRow inherits ListCell {
     available: !BackupsState.locked;
     activate => { if !BackupsState.locked { BackupsState.open-restore(root.item); } }
     in property <BackupItem> item;
-    property <color> tint: item.automatic ? Palette.info : Palette.accent;
     height: 68px;
     accessible-role: groupbox;
     accessible-label: item.title;
@@ -233,10 +232,10 @@ component BackupRow inherits ListCell {
             height: 42px;
             y: (parent.height - self.height) / 2;
             border-radius: 10px;
-            background: root.tint.with-alpha(0.12);
+            background: Palette.surface2;
             border-width: 1px;
-            border-color: root.tint.with-alpha(0.25);
-            Icon { glyph: root.item.automatic ? Icons.schedule : Icons.inventory-2; size: 20px; color: root.tint; }
+            border-color: Palette.border;
+            Icon { glyph: root.item.automatic ? Icons.schedule : Icons.inventory-2; size: 20px; color: Palette.text-secondary; }
         }
         Rectangle { width: 16px; }
         VerticalLayout {
@@ -246,7 +245,7 @@ component BackupRow inherits ListCell {
                 alignment: start;
                 Txt { text: root.item.title; style: Type.title-small; y: (parent.height - self.height) / 2; }
                 Rectangle { width: 8px; }
-                if root.item.automatic && root.item.label != "": ColorBadge { text: @tr("backupAutoBadge"); tint: Palette.info; y: (parent.height - self.height) / 2; }
+                if root.item.automatic && root.item.label != "": ColorBadge { text: @tr("backupAutoBadge"); tint: Palette.text-secondary; y: (parent.height - self.height) / 2; }
                 if root.item.pinned: Rectangle { width: 4px; }
                 if root.item.pinned: ColorBadge { text: @tr("backupPinnedBadge"); tint: Palette.warning; y: (parent.height - self.height) / 2; }
             }
@@ -424,7 +423,7 @@ component AutoSettings inherits Panel {
     accessible-id: "auto";
     HorizontalLayout {
         height: 48px;
-        Icon { glyph: Icons.autorenew; size: 18px; color: Palette.accent; y: (parent.height - self.height) / 2; }
+        Icon { glyph: Icons.autorenew; size: 18px; color: Palette.text-secondary; y: (parent.height - self.height) / 2; }
         Rectangle { width: 8px; }
         Txt { text: @tr("backupAutoTitle"); style: Type.title-small; horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
         Switch {
