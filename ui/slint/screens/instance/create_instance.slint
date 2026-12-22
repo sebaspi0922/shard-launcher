@@ -268,7 +268,7 @@ export component VersionPicker inherits VerticalLayout {
     }
 }
 
-// LoaderOption: casilla de 38 con borde, cuadrado de color, nombre y radio
+// LoaderOption: casilla de 38 con borde, nombre y radio
 // (más 6 de separación debajo).
 component LoaderOption inherits Rectangle {
     in property <string> loader;
@@ -291,14 +291,6 @@ component LoaderOption inherits Rectangle {
         HorizontalLayout {
             padding-left: 12px;
             padding-right: 12px;
-            Rectangle {
-                width: 9px;
-                height: 9px;
-                y: (parent.height - self.height) / 2;
-                border-radius: 2px;
-                background: Fmt.loader-color(root.loader);
-            }
-            Rectangle { width: 12px; }
             Txt {
                 text: Fmt.loader(root.loader);
                 width: self.preferred-width;
@@ -538,17 +530,7 @@ component EditionTile inherits ListCell {
         padding-bottom: 12px;
         spacing: 4px;
         alignment: start;
-        HorizontalLayout {
-            spacing: 8px;
-            Rectangle {
-                width: 7px;
-                height: 7px;
-                y: (parent.height - self.height) / 2;
-                border-radius: 2px;
-                background: Fmt.loader-color(root.info.id == "java" ? "vanilla" : root.info.id);
-            }
-            Txt { text: root.info.name; style: Type.title-medium; }
-        }
+        Txt { text: root.info.name; style: Type.title; }
         Para { text: root.info.line; style: Type.body-small; }
         Rectangle { vertical-stretch: 1; }
         if root.info.status != "": Para {

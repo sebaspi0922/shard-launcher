@@ -601,6 +601,15 @@ pub const ESTADOS: &[Estado] = &[
             x.updating = i < 2;
         }));
     }),
+    est("instance_content_es", "origen desconocido", |c| {
+        let st = c.ui.global::<InstContentState>();
+        st.set_rows(con(st.get_rows(), |i, x| {
+            x.unknown = true;
+            x.has_icon = false;
+            x.enabled = i != 1;
+            x.kind = ["mod", "resourcepack", "shader"][i % 3].into();
+        }));
+    }),
     est("instance_content_es", "quitar", |c| {
         let st = c.ui.global::<InstContentState>();
         st.set_remove_name("Sodium".into());
@@ -820,24 +829,23 @@ pub const ESTADOS: &[Estado] = &[
             BedrockRow {
                 file: "a".into(),
                 kind: "behavior".into(),
-                kind_label: "Comportamiento".into(),
                 name: "Más animales".into(),
-                details: "1.2.0 · 3 MB".into(),
-                marketplace: false,
+                details: "Pack de comportamiento · 1.2.0 · Activo en Isla".into(),
                 removable: true,
                 activable: true,
             },
             BedrockRow {
                 file: "b".into(),
                 kind: "resource".into(),
-                kind_label: "Recursos".into(),
                 name: "Texturas suaves".into(),
-                details: "2.0.1 · 18 MB".into(),
-                marketplace: true,
+                details: "Pack de recursos · Marketplace".into(),
                 removable: false,
                 activable: false,
             },
         ]));
+    }),
+    est("instance_bedrock_content_es", "filtro vacío", |c| {
+        c.ui.global::<BedrockContentState>().set_rows(nada())
     }),
     est("instance_content_es", "Bedrock vacío", |c| {
         bedrock(c);

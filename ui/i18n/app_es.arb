@@ -505,7 +505,7 @@
   "filterAny": "Cualquiera",
   "filterVersion": "Versión",
   "filterLoader": "Loader",
-  "sourceUnknown": "Desconocido",
+  "sourceUnknown": "Origen desconocido",
   "byAuthor": "de {author}",
   "@byAuthor": {
     "placeholders": {

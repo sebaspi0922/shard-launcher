@@ -277,7 +277,7 @@
   "filterAny": "Any",
   "filterVersion": "Version",
   "filterLoader": "Loader",
-  "sourceUnknown": "Unknown",
+  "sourceUnknown": "Unknown source",
   "byAuthor": "by {author}",
   "errCurseforgeKey": "The CurseForge API key is missing. Add it in Settings › Integrations.",
   "errSecrets": "The system keyring could not be used.",

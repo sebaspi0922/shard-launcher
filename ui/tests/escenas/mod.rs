@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use shard_ui::accounts::Accounts;
 use shard_ui::backups::Backups; // F3 copias
+use shard_ui::bedrock_content::{BedrockContent, Listing};
 use shard_ui::console::Console;
 use shard_ui::content::Content;
 use shard_ui::controller::Controller;
@@ -43,6 +44,7 @@ pub struct Ctx<'a> {
     pub detail: &'a InstanceDetail,
     // F3 content
     pub inst_content: &'a InstContent,
+    pub bedrock: &'a BedrockContent,
     pub console: &'a Console,
     pub inst_settings: &'a InstSettings,
     // F3 backups
@@ -68,6 +70,28 @@ pub fn detail(c: &Ctx, id: &str, tab: InstanceTab) {
         id,
         Ok(fixtures::detail::sample_detail(id).expect("instancia de ejemplo")),
     );
+}
+
+/// `survival-amigos` turned into a Bedrock instance of BedrockOnLinux, in the list; returns its
+/// detail, to open it on a tab.
+pub fn bedrock_instance(c: &Ctx) -> shard_ui::instance::Detail {
+    let mut d = fixtures::detail::sample_detail("survival-amigos").unwrap();
+    d.instance.game = lcore::instance::GameVersion {
+        mc: "latest".into(),
+        loader: lcore::instance::LoaderKind::Bedrock,
+        loader_version: Some("bedrock_on_linux".into()),
+        extra: Default::default(),
+    };
+    let mut list = fixtures::sample_instances();
+    let r = list.iter_mut().find(|r| r.id == "survival-amigos").unwrap();
+    *r = shard_ui::instances::Record::from(d.instance.clone());
+    c.ctl.set_instances(list);
+    let worlds = PathBuf::from(
+        "/home/ana/.local/share/bedrock-on-linux/profiles/shard-survival-amigos/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock",
+    );
+    d.game_dir = worlds.clone();
+    d.bedrock_worlds = Some(worlds);
+    d
 }
 
 /// A scene: language and what to do after loading the sample data.
@@ -447,6 +471,21 @@ pub const SCENES: &[Scene] = &[
             fixtures::inst_content::deliver(c.inst_content, "survival-amigos");
         },
     },
+    // The same tab of a Bedrock instance: its own rows.
+    Scene {
+        name: "instance_bedrock_content_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            let d = bedrock_instance(c);
+            c.detail.open("survival-amigos", Some(InstanceTab::Content));
+            c.detail.loaded("survival-amigos", Ok(d));
+            c.bedrock.listed_now(
+                "survival-amigos",
+                Ok(Listing::Items(fixtures::sample_bedrock_content())),
+            );
+        },
+    },
     // F3 worlds
     Scene {
         name: "instance_worlds_es",
@@ -527,22 +566,7 @@ pub const SCENES: &[Scene] = &[
         lang: "es",
         language: Some("es"),
         setup: |c| {
-            let mut d = fixtures::detail::sample_detail("survival-amigos").unwrap();
-            d.instance.game = lcore::instance::GameVersion {
-                mc: "latest".into(),
-                loader: lcore::instance::LoaderKind::Bedrock,
-                loader_version: Some("bedrock_on_linux".into()),
-                extra: Default::default(),
-            };
-            let mut list = fixtures::sample_instances();
-            let r = list.iter_mut().find(|r| r.id == "survival-amigos").unwrap();
-            *r = shard_ui::instances::Record::from(d.instance.clone());
-            c.ctl.set_instances(list);
-            let worlds = PathBuf::from(
-                "/home/ana/.local/share/bedrock-on-linux/profiles/shard-survival-amigos/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock",
-            );
-            d.game_dir = worlds.clone();
-            d.bedrock_worlds = Some(worlds);
+            let mut d = bedrock_instance(c);
             d.xbox_signed_out = true;
             c.detail
                 .open("survival-amigos", Some(InstanceTab::Settings));
@@ -798,6 +822,7 @@ pub struct Montada {
     pub skins: Rc<Skins>,
     pub detail: Rc<InstanceDetail>,
     pub inst_content: Rc<InstContent>,
+    pub bedrock: Rc<BedrockContent>,
     pub console: Rc<Console>,
     pub inst_settings: Rc<InstSettings>,
     pub backups: Rc<Backups>,
@@ -829,6 +854,7 @@ impl Montada {
             console: &self.console,
             inst_settings: &self.inst_settings,
             inst_content: &self.inst_content,
+            bedrock: &self.bedrock,
             settings: &self.settings,
             doctor: &self.doctor,
             first_run: &self.first_run,
@@ -898,6 +924,7 @@ pub fn montar(scene: &Scene, refs: &Path, viewport: Option<(u32, u32, f32)>) -> 
     let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
     // F3 content
     let inst_content = InstContent::new(&ui, &detail, Box::new(rec.clone()));
+    let bedrock = BedrockContent::new(&ui, &detail, Box::new(rec.clone()));
     let console = Console::new(&ui, &detail);
     let inst_settings = InstSettings::new(&ui, &detail, Box::new(rec.clone()));
     // F3 backups
@@ -943,6 +970,7 @@ pub fn montar(scene: &Scene, refs: &Path, viewport: Option<(u32, u32, f32)>) -> 
         skins,
         detail,
         inst_content,
+        bedrock,
         console,
         inst_settings,
         backups,

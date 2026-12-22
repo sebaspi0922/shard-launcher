@@ -5,7 +5,7 @@
 // `Tips.hover`) and `MainWindow` paints `TipLayer` on top of everything.
 
 import { Palette, Theme, TextStyle, Type } from "../theme.slint";
-import { Txt, Icon, Spinner } from "base.slint";
+import { Txt, Wrapped, Icon, Spinner } from "base.slint";
 import { FocusRing } from "focus.slint";
 
 // Tag: a word over art. Data on a surface is text (`MetaLine`).
@@ -134,7 +134,7 @@ export component TipLayer inherits Rectangle {
     property <length> gx: Tips.side == TipSide.right ? Tips.ax + Tips.aw + 8px
         : max(8px, min(root.width - bubble.width - 8px, Tips.ax + (Tips.aw - bubble.width) / 2));
     property <length> gy: Tips.side == TipSide.right ? Tips.ay + (Tips.ah - bubble.height) / 2
-        : Tips.ay + Tips.ah / 2 + 24px;
+        : min(root.height - bubble.height - 8px, Tips.ay + Tips.ah / 2 + 24px);
     accessible-role: none;
     Timer {
         interval: 350ms;
@@ -144,8 +144,9 @@ export component TipLayer inherits Rectangle {
     bubble := Rectangle {
         x: root.gx;
         y: root.gy;
-        width: label.preferred-width + 20px + 2px;
-        height: 16px + 12px + 2px;
+        // One line while it is short; a long text wraps and never leaves the window.
+        width: min(480px, root.width - 16px, label.natural-width + 20px + 2px);
+        height: label.height + 13px;
         opacity: Tips.shown ? 1 : 0;
         animate opacity { duration: Theme.fast; easing: cubic-bezier(0.215, 0.61, 0.355, 1); }
         border-radius: Theme.radius-control;
@@ -155,10 +156,13 @@ export component TipLayer inherits Rectangle {
         accessible-role: AccessibleRole.text;
         accessible-label: Tips.shown ? Tips.text : "";
         accessible-id: "tooltip";
-        label := Txt {
+        label := Wrapped {
+            spaced: true;
             x: 11px;
+            width: parent.width - 22px;
             text: Tips.text;
             style: Type.label-medium;
+            color: Palette.text;
         }
     }
 }
