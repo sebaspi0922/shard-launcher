@@ -649,20 +649,20 @@ export component ContentPage inherits Rectangle {
         y: root.pills-y;
         height: 36px;
         items: ContentState.edition == "bedrock" ? [
-            { value: "addon", label: @tr("kindAddons"), icon: Icons.extension, count: -1 },
-            { value: "texture", label: @tr("kindTextures"), icon: Icons.palette, count: -1 },
-            { value: "world", label: @tr("kindWorlds"), icon: Icons.public, count: -1 },
+            { value: "addon", label: @tr("kindAddons"), count: -1 },
+            { value: "texture", label: @tr("kindTextures"), count: -1 },
+            { value: "world", label: @tr("kindWorlds"), count: -1 },
         ] : ContentState.edition == "horizon" ? [
-            { value: "mod", label: @tr("kindMods"), icon: Icons.extension, count: -1 },
-            { value: "shader", label: @tr("kindShaders"), icon: Icons.wb-sunny, count: -1 },
-            { value: "resourcepack", label: @tr("kindResourcepacks"), icon: Icons.palette, count: -1 },
-            { value: "datapack", label: @tr("kindDatapacks"), icon: Icons.data-object, count: -1 },
+            { value: "mod", label: @tr("kindMods"), count: -1 },
+            { value: "shader", label: @tr("kindShaders"), count: -1 },
+            { value: "resourcepack", label: @tr("kindResourcepacks"), count: -1 },
+            { value: "datapack", label: @tr("kindDatapacks"), count: -1 },
         ] : [
-            { value: "mod", label: @tr("kindMods"), icon: Icons.extension, count: -1 },
-            { value: "resourcepack", label: @tr("kindResourcepacks"), icon: Icons.palette, count: -1 },
-            { value: "shader", label: @tr("kindShaders"), icon: Icons.wb-sunny, count: -1 },
-            { value: "datapack", label: @tr("kindDatapacks"), icon: Icons.data-object, count: -1 },
-            { value: "modpack", label: @tr("kindModpacks"), icon: Icons.inventory-2, count: -1 },
+            { value: "mod", label: @tr("kindMods"), count: -1 },
+            { value: "resourcepack", label: @tr("kindResourcepacks"), count: -1 },
+            { value: "shader", label: @tr("kindShaders"), count: -1 },
+            { value: "datapack", label: @tr("kindDatapacks"), count: -1 },
+            { value: "modpack", label: @tr("kindModpacks"), count: -1 },
         ];
         selected: ContentState.kind;
         changed(v) => { ContentState.kind-changed(v); }

@@ -494,13 +494,11 @@ pub const ESTADOS: &[Estado] = &[
             PillItem {
                 value: "java".into(),
                 label: "Java".into(),
-                icon: "".into(),
                 count: -1,
             },
             PillItem {
                 value: "bedrock".into(),
                 label: "Bedrock".into(),
-                icon: "".into(),
                 count: 3,
             },
         ]));

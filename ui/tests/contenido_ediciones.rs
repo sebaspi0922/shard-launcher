@@ -319,7 +319,7 @@ fn explorar_por_chips(a: &App, out: &Path, lang: &str) {
     assert_eq!(a.ctl.content_edition(), "horizon");
     snap(&a.ui, &out.join(format!("explorar-horizon-{lang}.png")));
 
-    // Keyboard: the chips are one Tab stop; the arrow keys change chip and Enter chooses.
+    // Keyboard: the chips are one Tab stop; the arrow keys change chip, more than once.
     teclado::comprobar_acciones(&a.ui, "Explorar Horizon", false);
     let paradas = teclado::recorrer_con_tab(&a.ui, 60);
     let horizon = a
@@ -335,9 +335,12 @@ fn explorar_por_chips(a: &App, out: &Path, lang: &str) {
     }
     teclado::izquierda(&a.ui, &[]);
     teclado::settle();
-    teclado::enter(&a.ui);
-    teclado::settle();
     assert_eq!(a.st().get_edition(), "bedrock");
+    assert_eq!(
+        teclado::focused(&a.ui).map(|f| f.id).as_deref(),
+        Some("edition-pill"),
+        "the pill the arrow reaches keeps the focus"
+    );
     a.contestar();
     a.rec.take();
 }

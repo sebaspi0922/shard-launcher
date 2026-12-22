@@ -360,7 +360,7 @@ export component InstancesPage inherits Rectangle {
         height: 36px;
         pill-id: "edition-pill";
         items: InstancesState.edition-items;
-        selected <=> InstancesState.edition;
+        selected: InstancesState.edition;
         changed(v) => { InstancesState.edition-changed(v); }
     }
 
