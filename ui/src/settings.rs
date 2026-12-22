@@ -39,8 +39,6 @@ pub struct Values {
     pub concurrency: u32,
     pub check_updates: bool,
     pub update_channel: UpdateChannel,
-    /// There is an Azure client for the Microsoft login.
-    pub msa_set: bool,
 }
 
 impl Values {
@@ -54,7 +52,6 @@ impl Values {
             concurrency: s.max_concurrent_downloads.min(u32::MAX as usize) as u32,
             check_updates: s.check_updates,
             update_channel: s.update_channel,
-            msa_set: s.effective_msa_client_id().is_some(),
         }
     }
 
@@ -138,7 +135,6 @@ impl Values {
         if !keep.has(Fields::UPDATE_CHANNEL) {
             self.update_channel = disk.update_channel;
         }
-        self.msa_set = disk.msa_set;
     }
 }
 
@@ -308,14 +304,14 @@ pub struct Settings {
 
 impl Settings {
     /// Creates the controller and registers it for [`post`]. `total_mb` = RAM of the machine;
-    /// `data_dir` = data folder; `core_version` = version shown in About.
+    /// `data_dir` = data folder; `app_version` = version shown in About.
     pub fn new(
         ui: &MainWindow,
         shell: Rc<Controller>,
         actions: Box<dyn SettingsActions>,
         total_mb: u64,
         data_dir: &str,
-        core_version: &str,
+        app_version: &str,
     ) -> Rc<Self> {
         let me = Rc::new(Self {
             ui: ui.as_weak(),
@@ -351,7 +347,7 @@ impl Settings {
         )));
         st.set_total_mb(total_mb.min(i32::MAX as u64) as i32);
         st.set_data_dir(data_dir.into());
-        st.set_core_version(core_version.into());
+        st.set_app_version(app_version.into());
         st.set_autostart_supported(me.actions.autostart_supported());
 
         on!(me, st, on_language_changed, |s, i| s.edit(false, |v| {
@@ -667,7 +663,6 @@ impl Settings {
                 UpdateChannel::Stable => 0,
                 UpdateChannel::Beta => 1,
             });
-            st.set_msa_configured(v.msa_set);
             st.set_state(LoadState::Ready);
         });
     }

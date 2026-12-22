@@ -180,6 +180,8 @@ pub const ESTADOS: &[Estado] = &[
     estrecha("home_es"),
     estrecha("instances_grid_es"),
     estrecha("notices_both_es"),
+    // Ajustes without its index.
+    estrecha("settings_es"),
     // Custom background: the veil is all that separates the text from the photo.
     foto("home_es", "foto clara", Fondo::Claro, 0.45),
     foto("home_es", "foto oscura", Fondo::Oscuro, 0.45),
@@ -1258,5 +1260,16 @@ pub const ESTADOS: &[Estado] = &[
     }),
     est("settings_update_en", "buscando", |c| {
         c.ui.global::<SettingsState>().set_update_checking(true)
+    }),
+    est("settings_update_en", "instalando", |c| {
+        let nt = c.ui.global::<Notices>();
+        nt.set_update_phase(UpdatePhase::Installing);
+        nt.set_update_progress(0.4);
+    }),
+    est("settings_update_en", "falló", |c| {
+        let nt = c.ui.global::<Notices>();
+        nt.set_update_phase(UpdatePhase::Failed);
+        nt.set_update_can_install(true);
+        nt.set_update_status(que());
     }),
 ];

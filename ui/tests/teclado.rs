@@ -256,6 +256,9 @@ fn ajustes_cargados() {
     assert_eq!(teclado::focused(&a.ui), None, "Ajustes: foco al arrancar");
     assert_tab_sin_paradas_invisibles(&a.ui, "Ajustes");
     teclado::quitar_foco(&a.ui);
+    // The round left the page further down, and the stop of the index is the section in view.
+    a.settings.scroll_to(0.0);
+    settle();
     assert_orden_tab(
         &a.ui,
         &[
@@ -264,6 +267,8 @@ fn ajustes_cargados() {
             "Minimizar",
             "Maximizar",
             "Cerrar",
+            // The index: one stop, the current section.
+            "General",
             "Idioma",
             "Al cerrar la ventana",
             "Permitir varias partidas",
@@ -291,6 +296,77 @@ fn ajustes_cargados() {
             "Copiar",
         ],
     );
+}
+
+/// The index of Ajustes is one Tab stop, the current section. Arrows, Home and End choose, and
+/// Tab then goes into the chosen section. Without choosing, Tab goes on to the first group.
+fn indice_de_ajustes() {
+    use slint::platform::Key;
+
+    let nuevo = || {
+        let a = app(Route::Settings);
+        cargar_ajustes(&a);
+        a
+    };
+    // The section where Tab enters the index.
+    let entrar = |a: &App| {
+        let f = tab_hasta(&a.ui, 20, |f| f.id == "index-item").expect("Tab reaches the index");
+        assert_eq!(f.rol, "Tab");
+        assert_eq!(anillos(&a.ui), 1, "ring on {}", f.etiqueta);
+        f.etiqueta
+    };
+    // Scrolls to a group, as the wheel would: nothing is chosen in the index. A group has a
+    // position only while it is in view.
+    let bajar_a = |a: &App, name: &str| {
+        let mut y = 0.0;
+        let group = loop {
+            let mut groups = by_id(&a.ui, "group").into_iter();
+            if let Some(g) = groups.find(|e| e.accessible_label().as_deref() == Some(name)) {
+                break g;
+            }
+            y += 300.0;
+            assert!(y < 3000.0, "there is no group {name}");
+            a.settings.scroll_to(y);
+            settle();
+        };
+        // 20 px under the title bar (44 px).
+        a.settings.scroll_to(y + group.absolute_position().y - 64.0);
+        settle();
+    };
+
+    let a = nuevo();
+    assert_eq!(entrar(&a), "General");
+    teclado::pulsar(&a.ui, &[], Key::End);
+    assert_eq!(nombre_foco(&a.ui), "Acerca de");
+    assert_eq!(anillos(&a.ui), 1);
+    teclado::tab(&a.ui);
+    assert_eq!(nombre_foco(&a.ui), "Copiar");
+
+    let b = nuevo();
+    entrar(&b);
+    for _ in 0..3 {
+        teclado::abajo(&b.ui, &[]);
+    }
+    assert_eq!(nombre_foco(&b.ui), "Java");
+    teclado::tab(&b.ui);
+    assert_eq!(nombre_foco(&b.ui), "Volver a buscar");
+    assert_eq!(anillos(&b.ui), 1);
+    teclado::shift_tab(&b.ui);
+    assert_eq!(nombre_foco(&b.ui), "-XX:+UseG1GC");
+
+    let c = nuevo();
+    bajar_a(&c, "Descargas");
+    assert_eq!(entrar(&c), "Descargas");
+    teclado::tab(&c.ui);
+    assert_eq!(nombre_foco(&c.ui), "Idioma");
+
+    // The wheel moves the mark with the focus still on «General»: the arrows go on from the mark.
+    let d = nuevo();
+    assert_eq!(entrar(&d), "General");
+    bajar_a(&d, "Java");
+    teclado::abajo(&d.ui, &[]);
+    assert_eq!(nombre_foco(&d.ui), "Descargas");
+    assert_eq!(anillos(&d.ui), 1);
 }
 
 /// The «Java N» buttons of Ajustes are Tab stops, with a ring, and Enter requests
@@ -1713,6 +1789,7 @@ fn recorridos_con_tab() {
     sin_paradas_invisibles();
     servidores_con_lista();
     ajustes_cargados();
+    indice_de_ajustes();
     instalar_java_con_teclado();
     instancias_orden();
     registros_sin_paradas_invisibles();

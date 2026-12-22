@@ -23,7 +23,7 @@ use shard_ui::fixtures::{self, Recorder};
 use shard_ui::settings::Settings;
 use shard_ui::theme::Style;
 use shard_ui::{
-    AccountsState, DoctorState, FirstRunState, LoadState, MainWindow, Route, SettingsState,
+    AccountsState, DoctorState, FirstRunState, LoadState, MainWindow, Notices, Route, SettingsState,
 };
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
@@ -166,6 +166,103 @@ fn open_settings(a: &App) {
 fn scroll(a: &App, y: f32) {
     a.settings.scroll_to(y);
     settle();
+}
+
+/// A section in the index of Ajustes.
+fn indice(a: &App, section: &str) -> ElementHandle {
+    by_id(&a.ui, "index-item")
+        .into_iter()
+        .find(|e| e.accessible_label().as_deref() == Some(section))
+        .unwrap_or_else(|| panic!("{section} is not in the index"))
+}
+
+/// Resize as winit sends it: physical size converted with the window's current scale (the
+/// test backend would use scale 1).
+fn resize_physical(ui: &MainWindow, w: f32, h: f32) {
+    let sf = ui.window().scale_factor();
+    ui.window().dispatch_event(WindowEvent::Resized {
+        size: slint::LogicalSize::new(w / sf, h / sf),
+    });
+    settle();
+}
+
+/// The index of Ajustes: a name per group, and a click takes the page to it. The wheel over it
+/// scrolls the page. The narrowest window has no room for it.
+fn indice_de_ajustes(a: &App) {
+    open_settings(a);
+    let ui = &a.ui;
+    let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+    let title = by_id(ui, "txt-title");
+    assert_eq!(title.len(), 1);
+    let p = title[0].absolute_position();
+    assert!(near(p.x, 108.0) && near(p.y, 48.0), "title at {p:?}");
+
+    let names: Vec<String> = by_id(ui, "index-item")
+        .iter()
+        .map(|e| e.accessible_label().unwrap().to_string())
+        .collect();
+    assert_eq!(names.len(), 8);
+    let marked = || -> Vec<String> {
+        by_id(ui, "index-item")
+            .iter()
+            .filter(|e| e.accessible_item_selected() == Some(true))
+            .map(|e| e.accessible_label().unwrap().to_string())
+            .collect()
+    };
+    for name in &names {
+        click(&indice(a, name));
+        assert_eq!(marked(), [name.as_str()]);
+        let group = by_id(ui, "group")
+            .into_iter()
+            .find(|e| e.accessible_label().as_deref() == Some(name.as_str()))
+            .unwrap_or_else(|| panic!("there is no group {name}"));
+        let top = group.absolute_position().y;
+        assert!((44.0..800.0).contains(&top), "{name} starts at {top}");
+    }
+
+    // The search finds a version: its strip takes room from the page and its row grows. The mark
+    // stays on the picked section, which is still in view, and also when the strip goes.
+    for name in &names[5..] {
+        click(&indice(a, name));
+        a.ctl.update_checking();
+        a.ctl.update_checked(Some(fixtures::sample_update()), true);
+        settle();
+        assert!(by_id(ui, "update-banner")[0].size().height > 1.0);
+        assert_eq!(marked(), [name.as_str()], "with the strip");
+        ui.global::<Notices>().invoke_update_dismiss();
+        settle();
+        assert_eq!(marked(), [name.as_str()], "without the strip");
+    }
+    // Forty Javas push it out of view: the mark says what is in view.
+    let javas = fixtures::sample_javas().into_iter().cycle().take(40);
+    a.settings.java_listed(Ok(javas.collect()));
+    settle();
+    assert_eq!(marked(), ["Java"]);
+
+    scroll(a, 0.0);
+    ui.window().dispatch_event(WindowEvent::PointerScrolled {
+        position: slint::LogicalPosition::new(150.0, 300.0),
+        delta_x: 0.0,
+        delta_y: -200.0,
+    });
+    settle();
+    let y = ui.global::<SettingsState>().get_scroll();
+    assert!(near(y, -200.0), "the wheel over the index leaves it at {y}");
+
+    scroll(a, 0.0);
+    // 1200 × 750 logical: the index fits and the groups keep their width.
+    resize_physical(ui, 960.0, 600.0);
+    assert_eq!(by_id(ui, "index-item").len(), 8);
+    let panel = &by_id(ui, "panel")[0];
+    let (x, w) = (panel.absolute_position().x, panel.size().width);
+    assert!(near(w, 720.0) && x + w < 1200.0, "panel at {x}, {w} wide");
+    // 960 × 600 logical, the minimum.
+    resize_physical(ui, 768.0, 480.0);
+    assert!(by_id(ui, "index-item").is_empty());
+    assert_eq!(by_id(ui, "txt-title").len(), 1);
+    let panel = &by_id(ui, "panel")[0];
+    let (x, w) = (panel.absolute_position().x, panel.size().width);
+    assert!(near(w, 720.0) && near(x, 92.0), "panel at {x}, {w} wide");
 }
 
 /// El último guardado de ajustes apuntado.
@@ -381,7 +478,7 @@ fn ajustes(a: &App) {
 
     // Integraciones (diálogo de la clave de F4): quitar pide confirmación.
     a.keys.state(true);
-    scroll(a, 1684.0);
+    click(&indice(a, "Integraciones"));
     click(&by_label(&a.ui, "Quitar"));
     assert!(a.rec.take().is_empty(), "sin confirmar no se borra");
     let quitar: Vec<_> = ElementHandle::find_by_accessible_label(&a.ui, "Quitar").collect();
@@ -393,7 +490,7 @@ fn ajustes(a: &App) {
         .set_dialog_open(false);
     settle();
 
-    // Acerca de: copiar la carpeta de datos y buscar versión nueva.
+    // Copies the data folder and looks for a new version.
     click(&by_label(&a.ui, "Copiar"));
     assert_eq!(a.rec.take(), [format!("copy {}", fixtures::DATA_DIR)]);
     assert_eq!(a.ui.get_toast_message(), "Copiado");
@@ -403,10 +500,7 @@ fn ajustes(a: &App) {
     assert!(st.get_update_checking());
     assert_eq!(st.get_update_description(), "Buscando…");
     a.ctl.update_checked(None, true);
-    assert_eq!(
-        st.get_update_description(),
-        format!("Tienes la última versión ({}).", env!("CARGO_PKG_VERSION"))
-    );
+    assert_eq!(st.get_update_description(), "Tienes la última versión");
     // Con la actualización instalada («Listo») «Buscar» no consulta ni cambia el estado.
     a.ctl.update_installed(Ok("/x/Shard.AppImage".into()));
     let listo = st.get_update_description();
@@ -1162,6 +1256,8 @@ fn fase5() {
         },
     )))
     .expect("plataforma");
+    // Before `a`: the newest app is the one `doctor::with` and the like reach.
+    indice_de_ajustes(&app("es"));
     let a = app("es");
     ajustes(&a);
     doctor(&a);

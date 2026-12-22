@@ -706,6 +706,7 @@ mod tests {
     const SLINT_EN_DURO_OK: &[&str] = &[
         // Brands and proper names.
         "Shard",
+        "Shard ", // before its version
         "Horizon",
         "Modrinth",
         "CurseForge",
