@@ -33,9 +33,6 @@ DEFAULT_SSIM = 0.97
 SSIM_EXCEPTIONS = {
     "backup_restore_es": 0.96,
     "create_instance_es": 0.96,
-    # Doctor 5b: the "Identificar y arreglar" button, which the Flutter app does not have
-    # (0.9703 without it, 0.968 with it).
-    "doctor_es": 0.96,
     # Credit "Interfaz con Slint." after the version in Acerca de, which the Flutter
     # app does not have (0.9709 without it, 0.9696 with it).
     "settings_integrations_es": 0.965,

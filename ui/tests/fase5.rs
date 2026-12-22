@@ -8,7 +8,7 @@
 //! proceso.
 
 mod comun;
-use comun::by_id;
+use comun::{by_id, teclado};
 
 use std::rc::Rc;
 
@@ -484,13 +484,23 @@ fn doctor(a: &App) {
         (1, 1, 1)
     );
     assert_eq!(st.get_diagnoses().row_count(), 3);
-    assert!(
-        by_id(&a.ui, "diag").len() >= 2,
-        "las que caben sin desplazar"
+    assert_eq!(by_id(&a.ui, "diag").len(), 3);
+    assert_eq!(status(a), "2 problemas y 1 nota");
+    assert_eq!(
+        by_id(&a.ui, "possible-cause").len(),
+        1,
+        "the 64 % warning, not the 40 % note"
     );
+    let details = by_id(&a.ui, "diag-detail");
+    assert_eq!(details.len(), 1, "nothing already on screen is repeated");
+    assert_eq!(
+        details[0].accessible_label().as_deref(),
+        Some("saves/Mundo de verano/session.lock")
+    );
+    assert_eq!(by_id(&a.ui, "auto-fix").len(), 1, "one primary");
 
     // Abrir el crash report.
-    click(&by_label(&a.ui, "Abrir crash report"));
+    click(&by_label(&a.ui, "Ver informe completo"));
     let asked = a.rec.take();
     assert!(
         asked[0].starts_with("open-path /home/user/.local/share/shard/instances/survival-amigos"),
@@ -610,6 +620,14 @@ fn last_seq(asked: &[String]) -> u64 {
         .unwrap_or_else(|| panic!("sin seq: {last}"))
 }
 
+/// The fixed line over the list of the Doctor.
+fn status(a: &App) -> String {
+    by_id(&a.ui, "txt-doctor-status")[0]
+        .accessible_label()
+        .unwrap_or_default()
+        .into()
+}
+
 fn identificar_y_arreglar(a: &App) {
     let st = a.ui.global::<DoctorState>();
     a.doctor.open("survival-amigos");
@@ -648,6 +666,11 @@ fn identificar_y_arreglar(a: &App) {
         by_id(&a.ui, "auto-fix").is_empty(),
         "el botón se oculta mientras hay plan"
     );
+    // The plan takes the place of the findings, with its own two buttons.
+    assert_eq!(by_id(&a.ui, "plan-item").len(), 3);
+    for id in ["diag", "cancel", "close"] {
+        assert!(by_id(&a.ui, id).is_empty(), "{id} with the plan open");
+    }
 
     // Cancelar vuelve atrás sin pedir nada.
     click(&by_id(&a.ui, "auto-cancel")[0]);
@@ -678,8 +701,44 @@ fn identificar_y_arreglar(a: &App) {
         "{asked:?}"
     );
     assert!(st.get_plan().row_data(0).unwrap().ok);
+    // Until the new analysis arrives the findings are the old ones: starting from them would
+    // throw that analysis away.
+    assert!(st.get_applying());
+    assert_eq!(
+        status(a),
+        "Revisando el último cierre, los registros y los mods…"
+    );
+    st.invoke_auto_fix();
+    assert!(a.rec.take().is_empty());
     let mut r = fixtures::sample_report();
     r.can_undo = true;
+    a.doctor.report(last_seq(&asked), Ok(r.clone()));
+    settle();
+    assert!(!st.get_applying());
+    assert!(!by_id(&a.ui, "diag").is_empty(), "the findings are back");
+    assert_eq!(status(a), "2 problemas y 1 nota");
+    // The log is still the one of the crash: fixing again what it says is not the next step.
+    assert!(by_id(&a.ui, "auto-fix").is_empty(), "no primary");
+    by_label(
+        &a.ui,
+        "Juega de nuevo para comprobar los arreglos. Lo de abajo puede ser de la última partida.",
+    );
+
+    // With nothing left to fix, the results and «Deshacer» are still there.
+    click(&by_label(&a.ui, "Volver a analizar"));
+    let asked = a.rec.take();
+    let empty = shard_ui::doctor::Report {
+        can_undo: true,
+        ..Default::default()
+    };
+    a.doctor.report(last_seq(&asked), Ok(empty));
+    settle();
+    assert_eq!(status(a), "No vemos ningún problema");
+    assert_eq!(by_id(&a.ui, "plan-item").len(), 3);
+    assert_eq!(by_id(&a.ui, "auto-undo").len(), 1);
+    assert!(by_id(&a.ui, "auto-fix").is_empty(), "nothing to propose");
+    click(&by_label(&a.ui, "Volver a analizar"));
+    let asked = a.rec.take();
     a.doctor.report(last_seq(&asked), Ok(r));
     settle();
     assert_eq!(
@@ -691,6 +750,7 @@ fn identificar_y_arreglar(a: &App) {
     // Deshacer.
     click(&by_id(&a.ui, "auto-undo")[0]);
     assert_eq!(a.rec.take(), ["undo survival-amigos"]);
+    assert_eq!(status(a), "Deshaciendo…");
     // «Volver a analizar» con el deshacer en vuelo no lo suelta: cuando llega
     // el informe no reaparecen «Deshacer» ni «Identificar y arreglar».
     click(&by_label(&a.ui, "Volver a analizar"));
@@ -724,6 +784,142 @@ fn identificar_y_arreglar(a: &App) {
             .find(|e| e.accessible_label().as_deref() == Some("Cerrar"))
             .unwrap(),
     );
+}
+
+/// A plan with nothing that can be applied: the single fixes are still there, and after one of
+/// them the dialog is as when it opens. If every action failed, it can be tried again.
+fn planes_que_no_arreglan(a: &App) {
+    let st = a.ui.global::<DoctorState>();
+    let shown = |id: &str| by_id(&a.ui, id).len();
+    a.doctor.open("survival-amigos");
+    let seq = last_seq(&a.rec.take());
+    a.doctor.report(seq, Ok(fixtures::sample_report()));
+    settle();
+    click(&by_id(&a.ui, "auto-fix")[0]);
+    let seq = last_seq(&a.rec.take());
+    a.doctor.planned(seq, Ok(Default::default()));
+    settle();
+    assert_eq!(
+        status(a),
+        "No hay nada que se pueda arreglar automáticamente."
+    );
+    click(&by_id(&a.ui, "apply-fix")[0]);
+    assert_eq!(a.rec.take(), ["fix survival-amigos mod_dependency"]);
+    a.doctor.fixed("survival-amigos", Ok(String::new()));
+    settle();
+    assert_eq!((shown("cancel"), shown("close")), (1, 1), "while analyzing");
+    let seq = last_seq(&a.rec.take());
+    a.doctor.report(seq, Ok(fixtures::sample_report()));
+    settle();
+    assert_eq!(st.get_auto_stage(), 0);
+    assert_eq!(status(a), "2 problemas y 1 nota");
+
+    click(&by_id(&a.ui, "auto-fix")[0]);
+    let seq = last_seq(&a.rec.take());
+    a.doctor.planned(seq, Ok(fixtures::sample_plan(false)));
+    settle();
+    click(&by_id(&a.ui, "auto-apply")[0]);
+    let seq = last_seq(&a.rec.take());
+    let mut failed = fixtures::sample_plan(true);
+    for action in &mut failed.actions {
+        action.result = action.result.take().map(|(_, m)| (false, m));
+    }
+    a.doctor.planned(seq, Ok(failed));
+    let seq = last_seq(&a.rec.take());
+    a.doctor.report(seq, Ok(fixtures::sample_report()));
+    settle();
+    assert_eq!(st.get_auto_stage(), 4);
+    assert_eq!(shown("auto-fix"), 1, "nothing was fixed: try again");
+    assert_eq!(shown("play-again"), 0);
+    click(&by_id(&a.ui, "close")[0]);
+}
+
+/// With the keyboard, the focus never stays on a button that is gone: Esc keeps closing.
+fn doctor_con_teclado(a: &App) {
+    let st = a.ui.global::<DoctorState>();
+    let focus = || teclado::focused(&a.ui).map(|f| f.id).unwrap_or_default();
+    let open_on = |id: &str| {
+        a.doctor.open("survival-amigos");
+        let seq = last_seq(&a.rec.take());
+        a.doctor.report(seq, Ok(fixtures::sample_report()));
+        settle();
+        for _ in 0..12 {
+            teclado::tab(&a.ui);
+            if focus() == id {
+                return;
+            }
+        }
+        panic!("Tab does not reach {id}");
+    };
+
+    open_on("auto-fix");
+    teclado::enter(&a.ui);
+    let seq = last_seq(&a.rec.take());
+    a.doctor.planned(seq, Ok(fixtures::sample_plan(false)));
+    settle();
+    assert_eq!(focus(), "auto-apply", "the same button, now with the plan");
+    teclado::shift_tab(&a.ui);
+    assert_eq!(focus(), "auto-cancel");
+    teclado::enter(&a.ui);
+    settle();
+    assert_eq!(st.get_auto_stage(), 0);
+    teclado::esc(&a.ui);
+    assert!(!st.get_open(), "Esc after cancelling the plan");
+
+    // The button that had the focus goes away with the plan: with nothing to apply, all of
+    // them; with something, all but the primary.
+    let nothing = shard_ui::doctor::Plan::default();
+    for (id, plan) in [
+        ("auto-fix", &nothing),
+        ("close", &nothing),
+        ("close", &fixtures::sample_plan(false)),
+        ("cancel", &fixtures::sample_plan(false)),
+        ("open-report", &fixtures::sample_plan(false)),
+    ] {
+        for back in [false, true] {
+            open_on("auto-fix");
+            let seq = {
+                teclado::enter(&a.ui);
+                last_seq(&a.rec.take())
+            };
+            for _ in 0..12 {
+                if focus() == id {
+                    break;
+                }
+                teclado::tab(&a.ui);
+            }
+            assert_eq!(focus(), id);
+            a.doctor.planned(seq, Ok(plan.clone()));
+            settle();
+            assert_eq!(st.get_auto_stage(), 2);
+            if back {
+                for _ in 0..12 {
+                    if focus() == "auto-cancel" {
+                        break;
+                    }
+                    teclado::tab(&a.ui);
+                }
+                assert_eq!(focus(), "auto-cancel", "Tab stays in the dialog ({id})");
+                teclado::enter(&a.ui);
+                settle();
+                assert_eq!(st.get_auto_stage(), 0);
+            }
+            teclado::esc(&a.ui);
+            assert!(!st.get_open(), "Esc with the focus on {id}, back: {back}");
+        }
+    }
+
+    // The row of the fix is gone as soon as the new analysis starts.
+    open_on("apply-fix");
+    teclado::enter(&a.ui);
+    assert_eq!(a.rec.take(), ["fix survival-amigos mod_dependency"]);
+    settle();
+    a.doctor.fixed("survival-amigos", Ok(String::new()));
+    settle();
+    assert_eq!(st.get_state(), LoadState::Loading);
+    teclado::esc(&a.ui);
+    assert!(!st.get_open(), "Esc before the new report arrives");
+    a.rec.take();
 }
 
 fn primer_arranque(a: &App) {
@@ -940,6 +1136,8 @@ fn fase5() {
     ajustes(&a);
     doctor(&a);
     identificar_y_arreglar(&a);
+    planes_que_no_arreglan(&a);
+    doctor_con_teclado(&a);
     primer_arranque(&a);
     avisos_de_importar_en_el_idioma_de_la_interfaz();
     origen_con_su_launcher();

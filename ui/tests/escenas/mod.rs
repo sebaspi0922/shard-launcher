@@ -767,6 +767,18 @@ pub const SCENES: &[Scene] = &[
         },
     },
     Scene {
+        name: "doctor_plan_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            c.ctl.set_instances(fixtures::sample_instances());
+            c.doctor.open("survival-amigos");
+            c.doctor.report(1, Ok(fixtures::sample_report()));
+            c.ui.global::<shard_ui::DoctorState>().invoke_auto_fix();
+            c.doctor.planned(2, Ok(fixtures::sample_plan(false)));
+        },
+    },
+    Scene {
         name: "settings_es",
         lang: "es",
         language: Some("es"),

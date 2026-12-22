@@ -1,26 +1,28 @@
-// Doctor (doctor/doctor_dialog.dart): diagnósticos de la última partida por
-// gravedad, con su explicación, el culpable y el arreglo automático.
-// Rust (`doctor.rs`) rellena `DoctorState`.
+// Doctor: the findings of the last game by severity, as flat rows with their explanation, the
+// line that proves them and their fix, and one primary button that fixes them together.
+// Rust (`doctor.rs`) fills `DoctorState`.
 
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.slint";
 import { FormDialog, DialogActions, EmptyState, ErrorNote } from "../components/feedback.slint";
-import { ColorBadge } from "../components/panels.slint";
+import { Overline } from "../components/common.slint";
+import { Fmt } from "../fmt.slint";
 import { LoadState } from "instances.slint";
 
 // Un diagnóstico (DiagnosisView).
 export struct DiagnosisItem {
     id: string,
-    // java, memory, jvm_args, mod_conflict… (decide el icono).
+    // java, memory, jvm_args, mod_conflict… Only `unknown` changes what is shown.
     category: string,
     // 0 grave, 1 aviso, 2 nota.
     severity: int,
     title: string,
     explanation: string,
     confidence: int,
-    culprit: string,
+    // Log line or file that proves it; "" = nothing to add.
+    detail: string,
     // Arreglo automático («» = no hay).
     fix: string,
     applying: bool,
@@ -49,6 +51,14 @@ export global DoctorState {
     in property <bool> has-report;
     // Hay un arreglo aplicándose (los demás botones esperan).
     in property <bool> applying;
+    // A problem (not a note) has a fix: the primary button has something to propose.
+    in property <bool> can-fix;
+    // The analysis after an applied plan is on its way: the findings are the old ones.
+    in property <bool> rechecking;
+    // The plan fixed something: until the next game, the log still has the errors of before.
+    in property <bool> play-again;
+    // «Deshacer» in flight: `auto-stage` is 3 then too.
+    in property <bool> undoing;
     // Cuántos hay de cada gravedad.
     in property <int> critical;
     in property <int> warnings;
@@ -70,301 +80,213 @@ export global DoctorState {
     callback open-report;
     callback closed;
 
-    // Color e icono de cada gravedad y categoría (severityColor, categoryIcon).
+    // Colour of each severity, for the dot of its row.
     public pure function severity-color(s: int) -> color {
-        return s == 0 ? Palette.danger : s == 1 ? Palette.warning : Palette.info;
+        return s == 0 ? Palette.danger : s == 1 ? Palette.warning : Palette.text-muted;
     }
-    public pure function category-icon(c: string) -> string {
-        if c == "java" { return Icons.coffee; }
-        if c == "memory" { return Icons.memory; }
-        if c == "jvm_args" { return Icons.terminal; }
-        if c == "mod_conflict" { return Icons.extension-off; }
-        if c == "missing_dependency" { return Icons.link-off; }
-        if c == "corrupted_file" { return Icons.broken-image; }
-        if c == "graphics_driver" { return Icons.monitor; }
-        if c == "loader" { return Icons.build; }
-        if c == "account" { return Icons.person; }
-        if c == "network" { return Icons.wifi-off; }
-        if c == "system" { return Icons.computer; }
-        if c == "world_corruption" { return Icons.public-off; }
-        return Icons.help;
+    // Its name, for screen readers: the dot alone is only a colour.
+    public pure function severity-name(s: int) -> string {
+        return s == 0 ? @tr("doctorSeverityCritical") : s == 1 ? @tr("doctorSeverityWarning") : @tr("doctorSeverityNote");
     }
 }
 
-// Resumen del crash report (_CrashExcerpt).
+// The last error of the game and the way to its whole report. There can be a report without a
+// known excerpt: then only the heading is shown.
 component CrashExcerpt inherits Rectangle {
-    border-radius: Theme.radius-control;
-    background: Palette.inset;
-    border-width: Theme.card-edge;
-    border-color: Palette.border;
     height: lay.preferred-height;
     accessible-role: groupbox;
     accessible-label: @tr("doctorCrashExcerpt");
     accessible-id: "excerpt";
     lay := VerticalLayout {
-        padding: 13px;
         HorizontalLayout {
-            spacing: 8px;
-            Icon { glyph: Icons.description; size: 16px; color: Palette.text-muted; y: (parent.height - self.height) / 2; }
-            Txt { text: @tr("doctorCrashExcerpt"); style: Type.label-medium; horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
+            height: 36px;
+            Overline { text: @tr("doctorCrashExcerpt"); horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
             if DoctorState.has-report: TextButton {
-                height: 48px;
                 pad: 8px;
-                tint: Palette.text-secondary;
+                icon: Icons.open-in-new;
+                icon-size: 16px;
                 text: @tr("doctorOpenReport");
+                accessible-id: "open-report";
                 clicked => { DoctorState.open-report(); }
             }
-            if !DoctorState.has-report: Rectangle { height: 48px; }
         }
-        Rectangle { height: 8px; }
-        Wrapped {
-            text: DoctorState.crash-excerpt;
-            font-family: Theme.family-mono;
-            natural: 1.32;
-            spaced: true;
-            style: Type.mono;
-            color: Palette.text-secondary;
-            max-lines: 6;
-        }
-    }
-}
-
-// Tarjeta de un diagnóstico (_DiagnosisCard): franja del color de la
-// gravedad, icono de la categoría, explicación, culpable y arreglo.
-component DiagnosisCard inherits Rectangle {
-    in property <DiagnosisItem> d;
-    property <color> tint: DoctorState.severity-color(d.severity);
-    border-radius: Theme.radius-card;
-    background: Palette.surface1;
-    border-width: Theme.card-edge;
-    border-color: Palette.border;
-    clip: true;
-    height: lay.preferred-height + 2px;
-    accessible-role: groupbox;
-    accessible-label: d.title;
-    Rectangle { x: 1px; y: 1px; width: 4px; height: parent.height - 2px; background: root.tint; }
-    lay := HorizontalLayout {
-        x: 5px;
-        y: 1px;
-        width: parent.width - 6px;
-        padding: 16px;
-        spacing: 12px;
-        alignment: stretch;
-        VerticalLayout {
-            alignment: start;
+        if DoctorState.crash-excerpt != "": VerticalLayout {
+            padding-top: 4px;
             Rectangle {
-                width: 36px;
-                height: 36px;
                 border-radius: Theme.radius-control;
-                background: root.tint.with-alpha(0.14);
-                Icon { glyph: DoctorState.category-icon(root.d.category); size: 20px; color: root.tint; }
-            }
-        }
-        VerticalLayout {
-            horizontal-stretch: 1;
-            HorizontalLayout {
-                spacing: 8px;
-                Txt { text: root.d.title; style: Type.title-small; horizontal-stretch: 1; }
-                Txt { text: @tr("doctorConfidence", root.d.confidence); style: Type.label-small; color: Palette.text-muted; y: (parent.height - self.height) / 2; horizontal-stretch: 0; }
-            }
-            Rectangle { height: 4px; }
-            Wrapped { text: root.d.explanation; spaced: true; style: Type.caption; color: Palette.text-secondary; }
-            if root.d.culprit != "": VerticalLayout {
-                padding-top: 8px;
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: start;
-                    Txt { text: @tr("doctorCulprit"); style: Type.label-small; color: Palette.text-muted; y: (parent.height - self.height) / 2; horizontal-stretch: 0; }
-                    Rectangle {
-                        border-radius: 6px;
-                        background: Palette.inset;
-                        width: min(chip.preferred-width + 16px, 480px);
-                        height: chip.height + 6px;
-                        chip := Txt {
-                            x: 8px;
-                            width: parent.width - 16px;
-                            text: root.d.culprit;
-                            style: Type.mono;
-                            family: Theme.family-mono;
-                        }
-                    }
-                }
-            }
-            if root.d.fix != "": VerticalLayout {
-                padding-top: 12px;
-                Rectangle {
-                    border-radius: Theme.radius-control;
-                    background: Palette.accent-fill(0.35);
-                    border-width: 1px;
-                    border-color: Palette.accent.with-alpha(0.25);
-                    height: fix.preferred-height;
-                    fix := HorizontalLayout {
-                        padding-left: 13px;
-                        padding-right: 9px;
-                        padding-top: 9px;
-                        padding-bottom: 9px;
-                        spacing: 8px;
-                        Icon { glyph: Icons.auto-fix-high; size: 18px; color: Palette.accent; y: (parent.height - self.height) / 2; }
-                        Wrapped {
-                            y: (parent.height - self.height) / 2;
-                            text: root.d.fix;
-                            spaced: true;
-                            style: Type.caption;
-                            color: Palette.text;
-                            horizontal-stretch: 1;
-                        }
-                        FilledButton {
-                            text: @tr("doctorApplyFix");
-                            icon: Icons.build;
-                            icon-size: 16px;
-                            busy: root.d.applying;
-                            enabled: !DoctorState.applying;
-                            accessible-id: "apply-fix";
-                            clicked => { DoctorState.apply(root.d.id); }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// «Identificar y arreglar»: diagnóstico → acciones propuestas → aplicar → deshacer.
-component AutoFixPanel inherits Rectangle {
-    property <int> stage: DoctorState.auto-stage;
-    border-radius: Theme.radius-card;
-    background: Palette.accent-fill(0.25);
-    border-width: 1px;
-    border-color: Palette.accent.with-alpha(0.35);
-    height: lay.preferred-height;
-    accessible-role: groupbox;
-    accessible-label: @tr("doctorAutoFix");
-    accessible-id: "auto-panel";
-    lay := VerticalLayout {
-        padding: 16px;
-        spacing: 10px;
-        HorizontalLayout {
-            spacing: 8px;
-            Icon { glyph: Icons.auto-fix-high; size: 20px; color: Palette.accent; y: (parent.height - self.height) / 2; }
-            Txt {
-                text: root.stage == 4 ? @tr("doctorAutoDoneTitle") : @tr("doctorAutoPlanTitle");
-                style: Type.title-small;
-                horizontal-stretch: 1;
-                y: (parent.height - self.height) / 2;
-            }
-        }
-        if root.stage == 1 || root.stage == 3: HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            Spinner { }
-            Txt {
-                text: root.stage == 1 ? @tr("doctorAutoPlanning") : @tr("doctorAutoApplying");
-                style: Type.body-small;
-                color: Palette.text-secondary;
-                y: (parent.height - self.height) / 2;
-            }
-        }
-        if (root.stage == 2 || root.stage == 4) && DoctorState.plan.length == 0: Wrapped {
-            text: @tr("doctorAutoNothing");
-            spaced: true;
-            style: Type.caption;
-            color: Palette.text-secondary;
-        }
-        if root.stage == 2 || root.stage == 4: VerticalLayout {
-            spacing: 8px;
-            for a in DoctorState.plan: HorizontalLayout {
-                spacing: 10px;
-                accessible-role: list-item;
-                accessible-label: a.title;
-                accessible-id: "plan-item";
+                background: Palette.background-deep;
                 VerticalLayout {
-                    alignment: start;
-                    Icon {
-                        glyph: a.error != "" ? Icons.block : a.done ? (a.ok ? Icons.check-circle : Icons.error) : Icons.build;
-                        size: 18px;
-                        color: a.error != "" ? Palette.text-muted : a.done ? (a.ok ? Palette.success : Palette.danger) : Palette.accent;
-                    }
-                }
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    Txt { text: a.title; style: Type.label-medium; }
+                    padding: 12px;
                     Wrapped {
-                        text: a.description;
+                        text: DoctorState.crash-excerpt;
                         font-family: Theme.family-mono;
                         natural: 1.32;
                         spaced: true;
                         style: Type.mono;
                         color: Palette.text-secondary;
-                    }
-                    if a.error != "": Wrapped {
-                        text: a.error;
-                        spaced: true;
-                        style: Type.caption;
-                        color: Palette.text-muted;
-                    }
-                    if a.done && !a.ok: Wrapped {
-                        text: a.result;
-                        spaced: true;
-                        style: Type.caption;
-                        color: Palette.danger;
+                        max-lines: 6;
                     }
                 }
             }
         }
-        if root.stage == 2 && DoctorState.plan-offline: Wrapped {
-            text: @tr("doctorAutoOffline");
-            spaced: true;
-            style: Type.caption;
-            color: Palette.warning;
+    }
+}
+
+// A finding: dot of its severity, title, explanation, proof and fix.
+component DiagnosisRow inherits Rectangle {
+    in property <DiagnosisItem> d;
+    in property <bool> first; // no line above, no air above
+    in property <bool> last;
+    // Not for a note (it is not a cause) nor for the crash nobody recognises.
+    property <bool> unsure: d.confidence < 70 && d.severity < 2 && d.category != "unknown";
+    height: lay.preferred-height;
+    accessible-role: groupbox;
+    accessible-label: d.title;
+    accessible-description: Fmt.dot(DoctorState.severity-name(d.severity), root.unsure ? @tr("doctorPossibleCause") : "");
+    if !root.first: Rectangle { y: 0; height: 1px; background: Palette.border; }
+    lay := HorizontalLayout {
+        padding-top: root.first ? 0px : 16px;
+        // The 48 px target of «Aplicar» already leaves 6 px under its edge.
+        padding-bottom: root.last ? 0px : root.d.fix != "" ? 10px : 16px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 7px;
+            Rectangle { width: 8px; height: 8px; border-radius: 4px; background: DoctorState.severity-color(root.d.severity); }
         }
-        if root.stage == 2 && DoctorState.plan-runnable > 0: Wrapped {
-            text: @tr("doctorAutoBackupNote");
-            spaced: true;
-            style: Type.caption;
-            color: Palette.text-muted;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 12px;
+                Wrapped { text: root.d.title; style: Type.title; color: Palette.text; spaced: true; max-lines: 2; horizontal-stretch: 1; }
+                if root.unsure: Txt {
+                    y: 3px;
+                    min-width: self.preferred-width;
+                    horizontal-stretch: 0;
+                    text: @tr("doctorPossibleCause");
+                    style: Type.caption;
+                    color: Palette.text-muted;
+                    accessible-id: "possible-cause";
+                }
+            }
+            Rectangle { height: 4px; }
+            Wrapped { text: root.d.explanation; style: Type.body; color: Palette.text-secondary; spaced: true; }
+            if root.d.detail != "": VerticalLayout {
+                padding-top: 6px;
+                Wrapped {
+                    text: root.d.detail;
+                    font-family: Theme.family-mono;
+                    natural: 1.32;
+                    spaced: true;
+                    style: Type.mono;
+                    color: Palette.text-secondary;
+                    max-lines: 2;
+                    accessible-id: "diag-detail";
+                }
+            }
+            if root.d.fix != "": VerticalLayout {
+                padding-top: 4px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Wrapped {
+                        y: (parent.height - self.height) / 2;
+                        horizontal-stretch: 1;
+                        text: @tr("doctorFixLine", root.d.fix);
+                        style: Type.body;
+                        color: Palette.text;
+                        spaced: true;
+                        max-lines: 3;
+                    }
+                    if root.d.applying: Spinner { size: 16px; stroke: 2px; tint: Palette.text-secondary; y: (parent.height - self.height) / 2; }
+                    OutlinedButton {
+                        horizontal-stretch: 0;
+                        visible-height: 36px;
+                        text: @tr("doctorApplyFix");
+                        enabled: !DoctorState.applying;
+                        accessible-label: @tr("doctorApplyFix") + ": " + root.d.fix;
+                        accessible-id: "apply-fix";
+                        clicked => { DoctorState.apply(root.d.id); }
+                    }
+                }
+            }
         }
-        if root.stage == 2 || root.stage == 4: HorizontalLayout {
-            spacing: 8px;
-            alignment: end;
-            TextButton {
-                height: 48px;
-                text: root.stage == 2 ? @tr("cancel") : @tr("close");
-                accessible-id: "auto-cancel";
-                clicked => { DoctorState.auto-cancel(); }
+    }
+}
+
+// An action of the plan: what it does and, once applied, how it went.
+component PlanRow inherits Rectangle {
+    in property <PlanItem> a;
+    in property <bool> first;
+    height: lay.preferred-height;
+    accessible-role: list-item;
+    accessible-label: a.title;
+    accessible-id: "plan-item";
+    if !root.first: Rectangle { y: 0; height: 1px; background: Palette.border; }
+    lay := HorizontalLayout {
+        padding-top: root.first ? 0px : 12px;
+        padding-bottom: 12px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 2px;
+            Icon {
+                glyph: root.a.error != "" ? Icons.block : root.a.done ? (root.a.ok ? Icons.check-circle : Icons.error) : Icons.build;
+                size: 18px;
+                color: root.a.error != "" ? Palette.text-muted : root.a.done ? (root.a.ok ? Palette.success : Palette.danger) : Palette.text-secondary;
             }
-            if root.stage == 4 && DoctorState.can-undo: TextButton {
-                height: 48px;
-                text: @tr("doctorUndo");
-                icon: Icons.settings-backup-restore;
-                accessible-id: "auto-undo";
-                clicked => { DoctorState.undo(); }
-            }
-            if root.stage == 2 && DoctorState.plan-runnable > 0: FilledButton {
-                text: @tr("doctorAutoApply" | "doctorAutoApply" % DoctorState.plan-runnable);
-                icon: Icons.build;
-                icon-size: 16px;
-                accessible-id: "auto-apply";
-                clicked => { DoctorState.auto-apply(); }
-            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Wrapped { text: root.a.title; style: Type.title; color: Palette.text; spaced: true; }
+            Wrapped { text: root.a.description; style: Type.body; color: Palette.text-secondary; spaced: true; }
+            if root.a.error != "": Wrapped { text: root.a.error; style: Type.body; color: Palette.text-secondary; spaced: true; }
+            if root.a.done && !root.a.ok: Wrapped { text: root.a.result; style: Type.body; color: Palette.danger; spaced: true; }
         }
     }
 }
 
 // Diálogo de Doctor (va en MainWindow, encima de todo).
 export component DoctorLayer inherits Rectangle {
-    property <int> critical: DoctorState.critical;
-    property <int> warnings: DoctorState.warnings;
-    property <int> notes: DoctorState.notes;
+    property <int> stage: DoctorState.auto-stage;
+    property <bool> loading: DoctorState.state == LoadState.loading;
+    property <bool> ready: DoctorState.state == LoadState.ready;
+    property <int> problems: DoctorState.critical + DoctorState.warnings;
+    property <string> problems-text: @tr("doctorProblems" | "doctorProblems" % root.problems);
+    property <string> notes-text: @tr("doctorInfo" | "doctorInfo" % DoctorState.notes);
+    property <string> summary: root.problems > 0 && DoctorState.notes > 0 ? @tr("doctorSummary", root.problems-text, root.notes-text)
+        : root.problems > 0 ? root.problems-text : DoctorState.notes > 0 ? root.notes-text : @tr("doctorHealthyTitle");
+    property <bool> has-plan: DoctorState.plan.length > 0;
+    // The plan takes the place of the findings; its results go above them.
+    property <bool> plan-view: root.has-plan && (root.stage == 2 || (root.stage == 3 && !DoctorState.undoing));
+    property <bool> results: root.has-plan && (root.stage == 4 || DoctorState.undoing);
+    property <bool> excerpt: DoctorState.crash-excerpt != "" || DoctorState.has-report;
+    // Not after a fix: its findings can be the same ones, and the next step is to play.
+    property <bool> primary: root.ready && (root.stage == 2 || (root.stage == 3 && !DoctorState.undoing) ? DoctorState.plan-runnable > 0
+        : root.stage != 3 && DoctorState.can-fix && !DoctorState.play-again);
+    property <bool> primary-focused;
+    property <bool> busy: root.stage == 1 || root.stage == 3 || DoctorState.rechecking;
+    property <string> status: DoctorState.rechecking ? @tr("doctorAnalyzing") : DoctorState.undoing ? @tr("doctorUndoing") : root.stage == 1 ? @tr("doctorAutoPlanning")
+        : root.stage == 3 ? @tr("doctorAutoApplying") : root.stage == 2 ? (root.has-plan ? @tr("doctorAutoPlanTitle") : @tr("doctorAutoNothing")) : root.summary;
     if DoctorState.open: FormDialog {
         title: @tr("doctorTitle", DoctorState.instance-name);
         icon: Icons.stethoscope;
         panel-width: 720px;
         accessible-id: "doctor";
+        // The button that was pressed is gone when these end: the focus comes back to the dialog.
+        covered: DoctorState.applying || root.stage == 2;
+        // And with each stage from the plan on, unless it was on the primary, which stays.
+        property <int> stage: root.stage;
+        changed stage => {
+            if self.stage > 1 && !(root.primary && root.primary-focused) {
+                root.primary-focused = false;
+                self.take-focus();
+            }
+        }
         dismissed => {
             DoctorState.open = false;
             DoctorState.closed();
         }
-        if DoctorState.state == LoadState.loading: VerticalLayout {
+        if root.loading: VerticalLayout {
             height: 220px;
             alignment: center;
             spacing: 16px;
@@ -376,72 +298,114 @@ export component DoctorLayer inherits Rectangle {
             detail: DoctorState.error-detail;
             details-label: @tr("details");
         }
-        if DoctorState.state == LoadState.ready && DoctorState.diagnoses.length == 0: EmptyState {
+        if root.ready && DoctorState.diagnoses.length == 0 && root.stage == 0: EmptyState {
             height: 260px;
             icon: Icons.verified;
             title: @tr("doctorHealthyTitle");
             body: @tr("doctorHealthyBody");
         }
-        if DoctorState.state == LoadState.ready && DoctorState.diagnoses.length > 0: Flickable {
-            // Tope de 520, o lo que deje la ventana (208 = cabecera, acciones
-            // y márgenes del diálogo) para que los botones no queden fuera.
-            height: min(520px, list.preferred-height, max(120px, root.height - 208px));
-            list := VerticalLayout {
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: start;
-                    if root.critical > 0: ColorBadge { background: Palette.surface2; text: @tr("doctorCritical" | "doctorCritical" % root.critical); icon: Icons.error; tint: Palette.danger; }
-                    if root.warnings > 0: ColorBadge { background: Palette.surface2; text: @tr("doctorWarnings" | "doctorWarnings" % root.warnings); icon: Icons.warning; tint: Palette.warning; }
-                    if root.notes > 0: ColorBadge { background: Palette.surface2; text: @tr("doctorInfo" | "doctorInfo" % root.notes); icon: Icons.info; tint: Palette.info; }
-                }
-                if DoctorState.auto-stage > 0: VerticalLayout {
-                    padding-top: 16px;
-                    AutoFixPanel { }
-                }
-                if DoctorState.crash-excerpt != "": VerticalLayout {
-                    padding-top: 16px;
-                    CrashExcerpt { }
-                }
-                Rectangle { height: 16px; }
-                for d in DoctorState.diagnoses: VerticalLayout {
-                    padding-bottom: 12px;
-                    DiagnosisCard { d: d; accessible-id: "diag"; }
+        if root.ready && (DoctorState.diagnoses.length > 0 || root.stage > 0): VerticalLayout {
+            HorizontalLayout {
+                spacing: 8px;
+                padding-bottom: 12px;
+                if root.busy: Spinner { size: 16px; stroke: 2px; tint: Palette.text-secondary; y: 2px; }
+                Txt { text: root.status; style: Type.body; color: Palette.text-secondary; horizontal-stretch: 1; accessible-id: "txt-doctor-status"; }
+            }
+            Flickable {
+                property <int> view: root.plan-view ? 1 : root.results ? 2 : 0;
+                changed view => { self.content-y = 0; }
+                // 520 at most, or what the window leaves: 260 = padding 44, title 42, status 33,
+                // actions 72, two more title lines and 17 of margin.
+                height: min(520px, list.preferred-height, max(120px, root.height - 260px));
+                // 4 px around: the focus ring sticks out and the Flickable clips.
+                list := VerticalLayout {
+                    padding-top: 4px;
+                    padding-right: 4px;
+                    padding-bottom: 4px;
+                    if root.results: VerticalLayout {
+                        padding-bottom: 8px;
+                        Overline { text: @tr("doctorAutoDoneTitle"); }
+                    }
+                    if root.plan-view || root.results: VerticalLayout {
+                        for a[i] in DoctorState.plan: PlanRow { a: a; first: i == 0; }
+                    }
+                    if root.stage == 2 && DoctorState.plan-offline: Wrapped {
+                        text: @tr("doctorAutoOffline");
+                        spaced: true;
+                        style: Type.caption;
+                        color: Palette.warning;
+                    }
+                    if root.stage == 2 && DoctorState.plan-runnable > 0: VerticalLayout {
+                        padding-top: 8px;
+                        Wrapped { text: @tr("doctorAutoBackupNote"); spaced: true; style: Type.caption; color: Palette.text-muted; }
+                    }
+                    if root.results && DoctorState.play-again && DoctorState.diagnoses.length > 0: VerticalLayout {
+                        padding-bottom: 16px;
+                        Wrapped { text: @tr("doctorPlayAgain"); spaced: true; style: Type.body; color: Palette.text; accessible-id: "play-again"; }
+                    }
+                    if root.results && (DoctorState.diagnoses.length > 0 || root.excerpt): VerticalLayout {
+                        padding-bottom: 16px;
+                        Rectangle { height: 1px; background: Palette.border; }
+                    }
+                    if !root.plan-view && root.excerpt: VerticalLayout {
+                        padding-bottom: 16px;
+                        CrashExcerpt { }
+                    }
+                    if !root.plan-view: VerticalLayout {
+                        for d[i] in DoctorState.diagnoses: DiagnosisRow {
+                            d: d;
+                            first: i == 0;
+                            last: i == DoctorState.diagnoses.length - 1;
+                            accessible-id: "diag";
+                        }
+                    }
                 }
             }
         }
         DialogActions {
-            if DoctorState.can-undo && DoctorState.auto-stage == 0: TextButton {
+            if root.ready && DoctorState.can-undo && (root.stage == 0 || root.stage == 4 || DoctorState.undoing): TextButton {
                 height: 48px;
                 text: @tr("doctorUndo");
-                icon: Icons.settings-backup-restore;
                 enabled: !DoctorState.applying;
-                accessible-id: "undo";
+                accessible-id: root.stage == 0 ? "undo" : "auto-undo";
                 clicked => { DoctorState.undo(); }
             }
-            if DoctorState.state == LoadState.ready && DoctorState.diagnoses.length > 0 && DoctorState.auto-stage == 0: TextButton {
+            if root.ready && root.stage == 2: TextButton {
                 height: 48px;
-                text: @tr("doctorAutoFix");
-                icon: Icons.auto-fix-high;
-                tint: Palette.accent;
-                enabled: !DoctorState.applying;
-                accessible-id: "auto-fix";
-                clicked => { DoctorState.auto-fix(); }
+                text: DoctorState.plan-runnable > 0 ? @tr("cancel") : @tr("back");
+                accessible-id: "auto-cancel";
+                clicked => { DoctorState.auto-cancel(); }
             }
-            TextButton {
+            if root.stage != 2: TextButton {
                 height: 48px;
                 text: @tr("doctorRerun");
-                icon: Icons.refresh;
-                enabled: DoctorState.state != LoadState.loading;
+                enabled: !root.loading;
                 accessible-id: "cancel";
                 clicked => { DoctorState.rerun(); }
             }
-            // Outlined: the primary action here is each diagnosis's fix.
-            OutlinedButton {
+            if root.stage != 2: TextButton {
+                height: 48px;
                 text: @tr("close");
                 accessible-id: "close";
                 clicked => {
                     DoctorState.open = false;
                     DoctorState.closed();
+                }
+            }
+            // One element from «Revisar arreglos» to «Aplicar 2 arreglos»: the focus stays on it.
+            if root.primary: FilledButton {
+                text: root.stage == 2 || root.stage == 3 ? @tr("doctorAutoApply" | "doctorAutoApply" % DoctorState.plan-runnable) : @tr("doctorAutoFix");
+                busy: root.stage == 1 || root.stage == 3;
+                enabled: !DoctorState.applying;
+                init => { root.primary-focused = false; }
+                changed has-focus => { root.primary-focused = self.has-focus; }
+                accessible-id: root.stage == 2 || root.stage == 3 ? "auto-apply" : "auto-fix";
+                clicked => {
+                    if root.stage == 2 {
+                        DoctorState.auto-apply();
+                    } else {
+                        DoctorState.auto-fix();
+                    }
                 }
             }
         }

@@ -273,6 +273,24 @@ fn dependencia_sin_restriccion_de_version() {
 }
 
 #[test]
+fn la_linea_del_log_llega_a_la_interfaz() {
+    use lcore::doctor::Evidence;
+    use shard_ui::doctor::Report;
+
+    let mut report = informe_con_dependencia("base", &[]);
+    let line = "[main/ERROR]: mapa requires base";
+    report.diagnoses[0].evidence = Some(Evidence {
+        source: "latest.log".into(),
+        line: 12,
+        text: line.into(),
+    });
+    for lang in i18n::LANGS {
+        let d = &Report::localized(&report, lang).diagnoses[0];
+        assert_eq!(d.evidence.as_deref(), Some(line));
+    }
+}
+
+#[test]
 fn dependencia_con_versiones_alternativas() {
     use shard_ui::doctor::Report;
 
