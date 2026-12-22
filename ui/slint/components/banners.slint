@@ -1,4 +1,4 @@
-// Notices docked under the page: new version and unexpected game close.
+// Notices docked under the page: unexpected game close, modpack and new version.
 
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
@@ -8,8 +8,9 @@ import { TipArea } from "common.slint";
 import { CloseButton } from "feedback.slint";
 
 export enum UpdatePhase { available, installing, ready, failed }
+export enum ModpackNotice { none, installing, ready, failed }
 
-// State of the notices (Rust fills it in: `notices.rs`).
+// State of the notices (Rust fills it in: `notices.rs`; the modpack, `content.rs`).
 export global Notices {
     // New version.
     in property <bool> update-shown;
@@ -37,6 +38,19 @@ export global Notices {
     callback crash-dismiss;
     callback crash-diagnose;
     callback crash-logs;
+
+    // Modpack with its dialog closed.
+    in property <ModpackNotice> modpack;
+    in property <string> modpack-title;
+    in property <string> modpack-line;
+    // 0..1; < 0 = no known progress.
+    in property <float> modpack-progress: -1;
+    in property <bool> modpack-has-warnings;
+    // Opens the dialog again.
+    callback modpack-show;
+    callback modpack-open;
+    callback modpack-retry;
+    callback modpack-dismiss;
 }
 
 // One notice: a line with its own room under the page. Its actions are the children.
@@ -46,6 +60,8 @@ component NoticeStrip inherits Rectangle {
     in property <string> title;
     in property <string> line;
     in property <color> line-color: Palette.text-secondary;
+    // `false` leaves the room of the close button empty: the actions do not move when it comes.
+    in property <bool> closable: true;
     in property <length> content-max; // widest page: on ultrawide the text lines up with it
     callback dismissed;
     height: 52px;
@@ -60,11 +76,13 @@ component NoticeStrip inherits Rectangle {
         TipArea {
             x: 62px;
             width: max(0px, actions.x - 16px - self.x);
-            tip: detail.elided ? root.line : "";
+            // What is cut, whole; both if both are.
+            tip: (heading.elided ? root.title : "") + (heading.elided && detail.elided ? " · " : "") + (detail.elided ? root.line : "");
             heading := Txt {
                 x: 0;
                 y: (parent.height - self.height) / 2;
-                width: min(self.preferred-width, parent.width);
+                // A long title gives up what the line needs, down to half.
+                width: min(self.preferred-width, max(parent.width * 0.5, parent.width - 12px - detail.preferred-width));
                 text: root.title;
                 style: Type.label;
             }
@@ -85,19 +103,20 @@ component NoticeStrip inherits Rectangle {
             spacing: 4px;
             @children
         }
-        CloseButton { x: parent.width - 68px; y: 6px; clicked => { root.dismissed(); } }
+        if root.closable: CloseButton { x: parent.width - 68px; y: 6px; clicked => { root.dismissed(); } }
     }
 }
 
 // Progress of the installation; without a known one, a third of the bar.
 component UpdateProgress inherits Rectangle {
+    in property <float> value: Notices.update-progress;
     height: 4px;
     border-radius: 2px;
     clip: true;
     background: Palette.progress-track;
     Rectangle {
         x: 0;
-        width: Notices.update-progress >= 0 ? parent.width * Notices.update-progress : parent.width * 0.3;
+        width: root.value >= 0 ? parent.width * root.value : parent.width * 0.3;
         background: Palette.accent;
     }
 }
@@ -145,11 +164,12 @@ export component UpdateDetails inherits VerticalLayout {
     }
 }
 
-// The strips there are, the crash on top. Its height comes from the flags and never from a
-// layout: the page is what this leaves.
+// The strips there are, two at most: the crash on top and, under it, the modpack or else the new
+// version (still in Ajustes; restarting would cut the installation). Its height comes from the
+// flags and never from a layout: the page is what this leaves.
 export component NoticeDock inherits Rectangle {
     in property <length> content-max;
-    height: (Notices.crash-shown ? 52px : 0px) + (Notices.update-shown ? 52px : 0px);
+    height: (Notices.crash-shown ? 52px : 0px) + (Notices.modpack != ModpackNotice.none || Notices.update-shown ? 52px : 0px);
     if Notices.crash-shown: NoticeStrip {
         y: 0;
         width: root.width;
@@ -172,7 +192,48 @@ export component NoticeDock inherits Rectangle {
             TextButton { text: @tr("launchSeeLogs"); accessible-id: "crash-logs"; clicked => { Notices.crash-logs(); } }
         }
     }
-    if Notices.update-shown: NoticeStrip {
+    if Notices.modpack != ModpackNotice.none: NoticeStrip {
+        y: root.height - 52px;
+        width: root.width;
+        content-max: root.content-max;
+        glyph: Notices.modpack == ModpackNotice.failed ? Icons.error
+            : Notices.modpack == ModpackNotice.ready ? Icons.check-circle : Icons.download;
+        glyph-color: Notices.modpack == ModpackNotice.failed ? Palette.danger
+            : Notices.modpack == ModpackNotice.ready ? Palette.success : Palette.text-secondary;
+        title: Notices.modpack-title;
+        line: Notices.modpack-line;
+        line-color: Notices.modpack == ModpackNotice.failed ? Palette.danger : Palette.text-secondary;
+        closable: Notices.modpack != ModpackNotice.installing;
+        accessible-id: "modpack-banner";
+        dismissed => { Notices.modpack-dismiss(); }
+        if Notices.modpack == ModpackNotice.installing: VerticalLayout {
+            alignment: center;
+            // Empty while it prepares: a third would read as progress, and go back with the first file.
+            UpdateProgress { width: 160px; value: max(0, Notices.modpack-progress); }
+        }
+        if Notices.modpack == ModpackNotice.ready: OutlinedButton {
+            text: @tr("modpackOpenInstance");
+            visible-height: 36px;
+            accessible-id: "modpack-open";
+            clicked => { Notices.modpack-open(); }
+        }
+        if Notices.modpack == ModpackNotice.failed: OutlinedButton {
+            text: @tr("retry");
+            visible-height: 36px;
+            accessible-id: "modpack-retry";
+            clicked => { Notices.modpack-retry(); }
+        }
+        if Notices.modpack != ModpackNotice.ready || Notices.modpack-has-warnings: VerticalLayout {
+            alignment: center;
+            TextButton {
+                text: Notices.modpack == ModpackNotice.installing ? @tr("modpackSeeProgress")
+                    : Notices.modpack == ModpackNotice.failed ? @tr("details") : @tr("modpackSeeWarnings");
+                accessible-id: "modpack-show";
+                clicked => { Notices.modpack-show(); }
+            }
+        }
+    }
+    if Notices.update-shown && Notices.modpack == ModpackNotice.none: NoticeStrip {
         y: root.height - 52px;
         width: root.width;
         content-max: root.content-max;

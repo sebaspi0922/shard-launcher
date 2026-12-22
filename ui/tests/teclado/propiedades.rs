@@ -616,7 +616,7 @@ struct Capa {
     abierta: fn(&App) -> bool,
     encima: Option<Encima>,
     tipo: Tipo,
-    /// `false`: Esc does not close it (Microsoft login, modpack).
+    /// `false`: Esc does not close it (Microsoft login, modpack form).
     descartable: bool,
     /// Layers of the .slint that this entry tests for the first time: 0 if it only repeats
     /// others in the table (the accounts panel and its confirmation are already there), 1 if
@@ -898,6 +898,15 @@ fn capas() -> Vec<Capa> {
         fija(
             "modpack: formulario",
             |a| a.ui.global::<ContentState>().set_modpack_open(true),
+            |a| a.ui.global::<ContentState>().get_modpack_open(),
+        ),
+        c(
+            "modpack: instalando",
+            |a| {
+                let st = a.ui.global::<ContentState>();
+                st.set_modpack_phase(ModpackPhase::Installing);
+                st.set_modpack_open(true);
+            },
             |a| a.ui.global::<ContentState>().get_modpack_open(),
         ),
         c(

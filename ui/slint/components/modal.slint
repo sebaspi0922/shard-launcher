@@ -29,8 +29,11 @@ export component ModalScope inherits FocusScope {
     // from the field that has it.
     focus-on-click: false;
     init => {
-        self.focus();
-        root.opened();
+        // Under another layer it does not take its focus: it gets it on being uncovered.
+        if !self.covered {
+            self.focus();
+            root.opened();
+        }
     }
     key-pressed(e) => {
         if e.text == Key.Escape {

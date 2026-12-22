@@ -42,6 +42,7 @@ export { Palette, Theme, Fmt, Route, AccountChip, Activity, InstancesState, Inst
     HomeState, ServerItem, LaunchFailure, Notices, UpdatePhase, Tips }
 export { AccountsState, AccountItem, LoginPhase, SkinsState, CapeItem, SkinView }
 export { SelectMenu, SelectOption }
+export { ModpackNotice } from "components/banners.slint";
 export { PillItem } from "components/pills.slint";
 export { InstanceState, InstanceTab }
 export { InstContentState, ContentRow }
@@ -263,7 +264,7 @@ export component MainWindow inherits Window {
     WorldsLayer { }
     ScreenshotsLayer { }
     FriendsLayer { }
-    ContentLayer { }
+    ContentLayer { covered: root.close-dialog-open; }
     ServersLayer { }
     Snackbar {
         x: (parent.width - self.width) / 2;
@@ -281,6 +282,7 @@ export component MainWindow inherits Window {
         VerticalLayout {
             spacing: 12px;
             Para { text: @tr("closeDialogBody"); }
+            if ContentState.modpack-running != "": Para { text: @tr("closeDialogModpack", ContentState.modpack-running); color: Palette.text; }
             remember := Checkbox { text: @tr("closeDialogRemember"); }
         }
         DialogActions {
@@ -295,7 +297,15 @@ export component MainWindow inherits Window {
                     root.close-chosen(false, remember.checked);
                 }
             }
-            FilledButton {
+            // With a modpack installing, quitting loses it: it is not the one that stands out.
+            if ContentState.modpack-running == "": FilledButton {
+                text: @tr("closeDialogQuit");
+                clicked => {
+                    root.close-dialog-open = false;
+                    root.close-chosen(true, remember.checked);
+                }
+            }
+            if ContentState.modpack-running != "": OutlinedButton {
                 text: @tr("closeDialogQuit");
                 clicked => {
                     root.close-dialog-open = false;

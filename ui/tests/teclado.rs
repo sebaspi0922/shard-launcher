@@ -34,8 +34,8 @@ use shard_ui::theme::Style;
 use shard_ui::trash::Trash;
 use shard_ui::{
     AccountsState, ChangeVersionState, ContentState, CreateInstanceState, CurseforgeKey,
-    DoctorState, InstanceState, InstanceTab, MainWindow, Notices, Route, SelectMenu, ServersState,
-    SettingsState, SkinsState, TrashState,
+    DoctorState, InstanceState, InstanceTab, MainWindow, ModpackNotice, Notices, Route, SelectMenu,
+    ServersState, SettingsState, SkinsState, TrashState,
 };
 use slint::platform::PointerEventButton;
 use slint::{ComponentHandle, Model};
@@ -427,6 +427,28 @@ fn avisos_con_teclado() {
         ),
         "{round:?}"
     );
+
+    // The modpack goes where the new version was, after the crash.
+    teclado::quitar_foco(ui);
+    let notices = ui.global::<Notices>();
+    notices.set_modpack(ModpackNotice::Failed);
+    settle();
+    let round = teclado::recorrer_con_tab(ui, 80);
+    assert!(
+        round.ends_with(
+            &[
+                "Diagnosticar",
+                "Ver registros",
+                "Cerrar",
+                "Reintentar",
+                "Detalles",
+                "Cerrar"
+            ]
+            .map(String::from)
+        ),
+        "{round:?}"
+    );
+    notices.set_modpack(ModpackNotice::None);
 
     teclado::quitar_foco(ui);
     ui.set_first_run(true);

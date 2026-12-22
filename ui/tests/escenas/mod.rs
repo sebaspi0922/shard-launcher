@@ -72,6 +72,18 @@ pub fn detail(c: &Ctx, id: &str, tab: InstanceTab) {
     );
 }
 
+/// Fabulously Optimized downloading its files, with its dialog open over Contenido.
+fn modpack_installing(c: &Ctx) {
+    c.ctl.set_instances(fixtures::sample_instances());
+    content_ready(c);
+    c.content.open_modpack(
+        Some("https://cdn.modrinth.com/data/fo/pack.mrpack".into()),
+        "Fabulously Optimized",
+    );
+    by_id(c.ui, "filled")[0].mock_single_click(PointerEventButton::Left);
+    c.content.set_modpack_progress(87, 212);
+}
+
 /// `survival-amigos` turned into a Bedrock instance of BedrockOnLinux, in the list; returns its
 /// detail, to open it on a tab.
 pub fn bedrock_instance(c: &Ctx) -> shard_ui::instance::Detail {
@@ -709,15 +721,19 @@ pub const SCENES: &[Scene] = &[
         name: "modpack_installing_es",
         lang: "es",
         language: Some("es"),
+        setup: modpack_installing,
+    },
+    // The same with its dialog closed: the strip under the page.
+    Scene {
+        name: "modpack_background_es",
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
-            c.ctl.set_instances(fixtures::sample_instances());
-            content_ready(c);
-            c.content.open_modpack(
-                Some("https://cdn.modrinth.com/data/fo/pack.mrpack".into()),
-                "Fabulously Optimized",
-            );
-            by_id(c.ui, "filled")[0].mock_single_click(PointerEventButton::Left);
-            c.content.set_modpack_progress(87, 212);
+            modpack_installing(c);
+            by_id(c.ui, "modpack-background")[0].mock_single_click(PointerEventButton::Left);
+            // The button is gone: without this the card that was under it shows as hovered.
+            c.ui.window()
+                .dispatch_event(slint::platform::WindowEvent::PointerExited);
         },
     },
     Scene {

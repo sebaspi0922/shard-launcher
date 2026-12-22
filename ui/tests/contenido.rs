@@ -5,22 +5,26 @@
 //! A single `#[test]`: the Slint test backend starts once per process.
 
 mod comun;
-use comun::{by_id, click_y_settle as click, settle, type_text};
+use comun::{by_id, click_y_settle as click, key, settle, type_text};
 
 use std::rc::Rc;
 
 use i_slint_backend_testing::ElementHandle;
+use lcore::settings::CloseBehavior;
 use shard_ui::accounts::Accounts;
 use shard_ui::content::{Content, Filters, ModpackDone, Outcome, Page};
 use shard_ui::controller::Controller;
 use shard_ui::curseforge::Keys;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
+use shard_ui::instance::InstanceDetail;
 use shard_ui::servers::Servers;
+use shard_ui::window::{Shell, quit_from_tray};
 use shard_ui::{
-    ContentState, CurseforgeKey, HomeState, MainWindow, ModpackPhase, Route, ServersState, Tips,
+    ContentState, CurseforgeKey, HomeState, MainWindow, ModpackNotice, ModpackPhase, Notices,
+    Route, ServersState, Tips,
 };
-use slint::platform::{PointerEventButton, WindowEvent};
+use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model};
 
 struct App {
@@ -690,9 +694,17 @@ fn modpacks() {
         a.ui.global::<ContentState>().get_modpack_phase(),
         ModpackPhase::Installing
     );
-    // While installing it does not close.
-    click(&by_id(&a.ui, "cancel").last().unwrap().clone());
+    // While installing the dialog can go and come back; the install does not notice.
+    click(&by_id(&a.ui, "modpack-background")[0]);
+    assert!(!a.ui.global::<ContentState>().get_modpack_open());
+    assert_eq!(
+        a.ui.global::<ContentState>().get_modpack_phase(),
+        ModpackPhase::Installing
+    );
+    assert_eq!(by_id(&a.ui, "modpack-banner").len(), 1);
+    click(&by_id(&a.ui, "modpack-show")[0]);
     assert!(a.ui.global::<ContentState>().get_modpack_open());
+    assert!(by_id(&a.ui, "modpack-banner").is_empty());
     a.content.on_event(&lcore::events::Event::Progress {
         task_id: 1,
         owner: None,
@@ -755,6 +767,300 @@ fn modpacks() {
         a.rec.take(),
         ["modpack https://cdn.modrinth.com/data/fo/pack.mrpack sha1=abc123 Some(\"Fo\") a3"]
     );
+}
+
+fn progress(a: &App, done: u64, total: u64) {
+    a.content.on_event(&lcore::events::Event::Progress {
+        task_id: 1,
+        owner: None,
+        stage: "modpack".into(),
+        done,
+        total,
+        unit: lcore::events::ProgressUnit::Files,
+    });
+    settle();
+}
+
+/// The pack installed as the first sample instance, with that many warnings.
+fn installed(warnings: usize) -> Result<ModpackDone, Failure> {
+    Ok(ModpackDone {
+        instance: fixtures::sample_instances()[0].clone(),
+        files_total: 10,
+        files_downloaded: 10,
+        warnings: (1..=warnings)
+            .map(|i| lcore::notice::pack_file_no_hash(format!("{i}.jar")))
+            .collect(),
+    })
+}
+
+/// Content with the page of a project open and, over it, a pack from its page being installed.
+fn installing_over_a_sheet() -> App {
+    let a = app("es");
+    open_content(&a);
+    a.content.open_sheet("sodium");
+    a.content
+        .open_modpack(Some("https://x.net/fo.mrpack".into()), "Fo");
+    settle();
+    a.rec.take();
+    click(&by_id(&a.ui, "filled").last().unwrap().clone());
+    assert_eq!(
+        a.rec.take(),
+        ["modpack https://x.net/fo.mrpack Some(\"Fo\") a1"]
+    );
+    a
+}
+
+/// What the modpack strip says: state, title and line.
+fn modpack_notice(a: &App) -> (ModpackNotice, String, String) {
+    let n = a.ui.global::<Notices>();
+    let shown = n.get_modpack() != ModpackNotice::None;
+    assert_eq!(by_id(&a.ui, "modpack-banner").len(), usize::from(shown));
+    (
+        n.get_modpack(),
+        n.get_modpack_title().into(),
+        n.get_modpack_line().into(),
+    )
+}
+
+fn is_notice(a: &App, state: ModpackNotice, title: &str, line: &str) {
+    assert_eq!(modpack_notice(a), (state, title.into(), line.into()));
+}
+
+fn modpack_en_segundo_plano() {
+    let a = installing_over_a_sheet();
+    let st = a.ui.global::<ContentState>();
+    assert_eq!(st.get_modpack_title(), "Instalando «Fo»");
+    assert_eq!(st.get_modpack_status(), "Preparando la instalación…");
+    assert_eq!(modpack_notice(&a).0, ModpackNotice::None);
+    click(&by_id(&a.ui, "modpack-background")[0]);
+    assert!(!a.content.sheet_open() && !st.get_modpack_open());
+    assert_eq!(a.ui.get_route(), Route::Content);
+    let title = "Instalando «Fo»";
+    is_notice(
+        &a,
+        ModpackNotice::Installing,
+        title,
+        "Preparando la instalación…",
+    );
+    progress(&a, 5, 10);
+    is_notice(
+        &a,
+        ModpackNotice::Installing,
+        title,
+        "Descargando archivos · 5 de 10",
+    );
+    assert_eq!(a.ui.global::<Notices>().get_modpack_progress(), 0.5);
+    progress(&a, 10, 10);
+    is_notice(
+        &a,
+        ModpackNotice::Installing,
+        title,
+        "Terminando la instalación…",
+    );
+    a.content.modpack_done(1, installed(0));
+    settle();
+    is_notice(
+        &a,
+        ModpackNotice::Ready,
+        "Se instaló «Survival con amigos»",
+        "Se descargaron 10 de 10 archivos.",
+    );
+    assert!(!st.get_modpack_open());
+    assert!(
+        by_id(&a.ui, "modpack-show").is_empty(),
+        "no warnings to see"
+    );
+    click(&by_id(&a.ui, "modpack-open")[0]);
+    assert_eq!(a.rec.take(), ["open-instance survival-amigos"]);
+    assert_eq!(modpack_notice(&a).0, ModpackNotice::None);
+}
+
+fn modpack_que_falla_en_segundo_plano() {
+    let a = installing_over_a_sheet();
+    let st = a.ui.global::<ContentState>();
+    click(&by_id(&a.ui, "modpack-background")[0]);
+    let failed = |a: &App| {
+        a.content.modpack_done(1, Err(fail()));
+        settle();
+        is_notice(
+            a,
+            ModpackNotice::Failed,
+            "No se pudo instalar «Fo»",
+            "Sin conexión",
+        );
+    };
+    let retry = |a: &App| {
+        click(&by_id(&a.ui, "modpack-retry")[0]);
+        assert_eq!(
+            a.rec.take(),
+            ["modpack https://x.net/fo.mrpack Some(\"Fo\") a1"]
+        );
+        assert_eq!(modpack_notice(a).0, ModpackNotice::Installing);
+        assert!(!a.ui.global::<ContentState>().get_modpack_open());
+    };
+    failed(&a);
+    retry(&a);
+    failed(&a);
+    // «Detalles»: the form, with its data and the error.
+    click(&by_id(&a.ui, "modpack-show")[0]);
+    assert_eq!(st.get_modpack_phase(), ModpackPhase::Form);
+    assert_eq!(st.get_modpack_name(), "Fo");
+    assert_eq!(by_id(&a.ui, "error").len(), 1);
+    click(&by_id(&a.ui, "cancel").last().unwrap().clone());
+    assert!(!st.get_modpack_open());
+    assert_eq!(modpack_notice(&a).0, ModpackNotice::None);
+
+    let a = installing_over_a_sheet();
+    click(&by_id(&a.ui, "modpack-background")[0]);
+    failed(&a);
+    let banner = &by_id(&a.ui, "modpack-banner")[0];
+    let close = banner
+        .query_descendants()
+        .match_predicate(|e| e.accessible_label().as_deref() == Some("Cerrar"))
+        .find_first()
+        .unwrap();
+    click(&close);
+    assert_eq!(modpack_notice(&a).0, ModpackNotice::None);
+}
+
+fn un_modpack_a_la_vez() {
+    let one = "Solo se instala un modpack a la vez. Cuando termine este, podrás instalar otro.";
+    let a = installing_over_a_sheet();
+    let st = a.ui.global::<ContentState>();
+    assert_ne!(st.get_modpack_hint(), one);
+    click(&by_id(&a.ui, "modpack-background")[0]);
+    click(&by_id(&a.ui, "import")[0]);
+    assert!(st.get_modpack_open());
+    assert_eq!(st.get_modpack_phase(), ModpackPhase::Installing);
+    assert_eq!(st.get_modpack_title(), "Instalando «Fo»");
+    assert_eq!(st.get_modpack_hint(), one);
+    assert!(a.rec.take().is_empty());
+    click(&by_id(&a.ui, "modpack-background")[0]);
+
+    // The same from the page of another project, which stays under the dialog.
+    a.content.open_sheet("iris");
+    a.content
+        .open_modpack(Some("https://x.net/otro.mrpack".into()), "Otro");
+    settle();
+    assert_eq!(st.get_modpack_title(), "Instalando «Fo»");
+    assert_eq!(st.get_modpack_hint(), one);
+    key(&a.ui, Key::Escape.into());
+    settle();
+    assert!(!st.get_modpack_open() && a.content.sheet_open());
+    key(&a.ui, Key::Escape.into());
+    settle();
+    assert!(!a.content.sheet_open(), "Esc goes back to the page");
+    // «Ver progreso» is not asking for another.
+    click(&by_id(&a.ui, "modpack-show")[0]);
+    assert_ne!(st.get_modpack_hint(), one);
+    // The first one is still the one that ends.
+    a.content.modpack_done(1, installed(0));
+    settle();
+    assert_eq!(st.get_modpack_phase(), ModpackPhase::Done);
+}
+
+/// Quitting would cancel the install: with `close_behavior = quit` it asks first.
+fn cerrar_con_un_modpack_instalando() {
+    let a = app("es");
+    let _shell = Shell::new(&a.ui, CloseBehavior::Quit, None);
+    a.content
+        .open_modpack(Some("https://x.net/p.mrpack".into()), "Pack");
+    settle();
+    click(&by_id(&a.ui, "filled").last().unwrap().clone());
+    click(&by_id(&a.ui, "modpack-background")[0]);
+    a.ui.invoke_close_requested();
+    settle();
+    assert!(a.ui.get_close_dialog_open());
+    let warning = "Si sales, se cancela la instalación de «Pack».";
+    assert_eq!(by_label(&a.ui, warning).len(), 1);
+    a.content.modpack_done(1, installed(0));
+    settle();
+    assert_eq!(a.ui.global::<ContentState>().get_modpack_running(), "");
+    assert!(by_label(&a.ui, warning).is_empty());
+}
+
+/// «Salir» in the tray with the window minimized: the question comes where it can be seen.
+fn salir_desde_la_bandeja_con_un_modpack_instalando() {
+    let a = installing_over_a_sheet();
+    let shown = Rc::new(std::cell::Cell::new(false));
+    let seen = shown.clone();
+    let notice: shard_ui::window::Shown =
+        std::cell::RefCell::new(Some(Box::new(move |s| seen.set(s))));
+    a.ui.window().set_minimized(true);
+    quit_from_tray(Some(&a.ui), &notice);
+    settle();
+    assert!(a.ui.get_close_dialog_open());
+    assert!(a.ui.window().is_visible() && !a.ui.window().is_minimized());
+    assert!(shown.get(), "the background moves again");
+}
+
+/// The close dialog over the one of the install: the keyboard is of the one on top, also if the
+/// install ends meanwhile, and goes back to the one below.
+fn el_dialogo_de_cerrar_encima_del_modpack() {
+    let escape = |a: &App| {
+        key(&a.ui, Key::Escape.into());
+        settle();
+    };
+    let a = installing_over_a_sheet();
+    let st = a.ui.global::<ContentState>();
+    a.ui.set_close_dialog_open(true);
+    settle();
+    escape(&a);
+    assert!(!a.ui.get_close_dialog_open() && st.get_modpack_open());
+    escape(&a);
+    assert!(!st.get_modpack_open(), "Esc goes on in the background");
+
+    let a = installing_over_a_sheet();
+    let st = a.ui.global::<ContentState>();
+    a.ui.set_close_dialog_open(true);
+    settle();
+    a.content.modpack_done(1, installed(6));
+    settle();
+    escape(&a);
+    assert!(!a.ui.get_close_dialog_open());
+    assert!(st.get_modpack_open(), "its warnings were not seen yet");
+    assert_eq!(st.get_modpack_phase(), ModpackPhase::Done);
+    escape(&a);
+    assert!(!st.get_modpack_open());
+}
+
+/// «Abrir instancia» does not stay after deleting that instance.
+fn modpack_borrado() {
+    let a = installing_over_a_sheet();
+    let detail = InstanceDetail::new(&a.ui, a.ctl.clone(), Box::new(a.rec.clone()));
+    click(&by_id(&a.ui, "modpack-background")[0]);
+    a.content.modpack_done(1, installed(0));
+    settle();
+    detail.deleted("otra", "Otra", Ok(()));
+    settle();
+    assert_eq!(modpack_notice(&a).0, ModpackNotice::Ready);
+    detail.deleted("survival-amigos", "Survival con amigos", Ok(()));
+    settle();
+    assert_eq!(modpack_notice(&a).0, ModpackNotice::None);
+}
+
+/// The dialog lists four warnings and says how many are left; the strip says how many there are.
+fn avisos_del_modpack() {
+    for (lang, more, line) in [
+        ("es", "• Y 2 avisos más", "Con 6 avisos"),
+        ("en", "• And 2 more warnings", "With 6 warnings"),
+    ] {
+        let a = app(lang);
+        a.content
+            .open_modpack(Some("https://x.net/p.mrpack".into()), "Pack");
+        settle();
+        click(&by_id(&a.ui, "filled").last().unwrap().clone());
+        click(&by_id(&a.ui, "modpack-background")[0]);
+        a.content.modpack_done(1, installed(6));
+        settle();
+        assert_eq!(modpack_notice(&a).2, line);
+        click(&by_id(&a.ui, "modpack-show")[0]);
+        let st = a.ui.global::<ContentState>();
+        assert_eq!(st.get_modpack_phase(), ModpackPhase::Done);
+        let shown = st.get_modpack_warnings();
+        assert_eq!(shown.row_count(), 5);
+        assert_eq!(shown.row_data(4).unwrap(), more);
+    }
 }
 
 /// Servers with list and statuses.
@@ -1084,6 +1390,14 @@ fn contenido_y_servidores() {
     destino_desde_una_instancia();
     curseforge_solo_con_clave();
     modpacks();
+    modpack_en_segundo_plano();
+    modpack_que_falla_en_segundo_plano();
+    un_modpack_a_la_vez();
+    cerrar_con_un_modpack_instalando();
+    salir_desde_la_bandeja_con_un_modpack_instalando();
+    el_dialogo_de_cerrar_encima_del_modpack();
+    modpack_borrado();
+    avisos_del_modpack();
     modpack_avisos_en_el_idioma_de_la_interfaz();
     servidores_lista_y_entrar();
     servidores_estrecho_con_nombres_largos();

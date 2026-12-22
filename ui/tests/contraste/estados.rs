@@ -530,6 +530,39 @@ pub const ESTADOS: &[Estado] = &[
         st.set_modpack_warnings(lista(vec!["Falta un archivo opcional".into()]));
         st.set_modpack_phase(ModpackPhase::Done);
     }),
+    estrecha("modpack_background_es"),
+    foto("modpack_background_es", "foto clara", Fondo::Claro, 0.45),
+    est("modpack_background_es", "preparando", |c| {
+        c.content.set_modpack_progress(0, 0)
+    }),
+    est("modpack_background_es", "terminado con avisos", |c| {
+        c.content.modpack_done(
+            1,
+            Ok(content::ModpackDone {
+                instance: fixtures::sample_instances()[0].clone(),
+                files_total: 212,
+                files_downloaded: 210,
+                warnings: vec![
+                    lcore::notice::pack_file_no_hash("a.jar"),
+                    lcore::notice::pack_file_no_hash("b.jar"),
+                ],
+            }),
+        )
+    }),
+    est("modpack_background_es", "falló", |c| {
+        c.content.modpack_done(
+            1,
+            Err(errors::Failure {
+                kind: "network".into(),
+                cause: None,
+                message: QUE.into(),
+                detail: DETALLE.into(),
+            }),
+        )
+    }),
+    est("modpack_background_es", "cerrar Shard", |c| {
+        c.ui.set_close_dialog_open(true)
+    }),
     // Servidores.
     est("servers_es", "cargando", |c| {
         c.ui.global::<ServersState>().set_loaded(false)
