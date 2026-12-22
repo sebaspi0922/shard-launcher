@@ -1509,6 +1509,37 @@ fn crear_instancia_con_teclado() {
     assert_eq!(anillos(ui), 1);
 }
 
+/// Settings of an instance: the button of a value flips it between the own and the global one
+/// and keeps the focus, and what edits the own value is the next stop.
+fn ajustes_de_instancia_con_teclado() {
+    let a = app(Route::Instances);
+    let ui = &a.ui;
+    let settings =
+        shard_ui::inst_settings::InstSettings::new(ui, &a.detail, Box::new(a.rec.clone()));
+    let id = "survival-amigos";
+    a.detail.open(id, Some(InstanceTab::Settings));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    settings.globals_loaded(fixtures::logs::sample_globals());
+    settle();
+    let st = ui.global::<shard_ui::InstSettingsState>();
+    let focus_id = || teclado::focused(ui).map(|f| f.id).unwrap_or_default();
+
+    tab_hasta(ui, 40, |f| f.id == "own-memory").expect("Tab llega a la memoria");
+    for own in [false, true] {
+        teclado::enter(ui);
+        assert_eq!(st.get_custom_memory(), own);
+        assert_eq!(focus_id(), "own-memory", "el foco sigue en el botón");
+        assert_eq!(anillos(ui), 1);
+    }
+    teclado::tab(ui);
+    assert_eq!(focus_id(), "slider");
+    teclado::tab(ui);
+    assert_eq!(focus_id(), "own-jvm");
+    teclado::tab(ui);
+    assert_eq!(focus_id(), "jvm-field");
+}
+
 /// Enter accepts a confirmation that is not a delete one (Restablecer skin); a repeated key
 /// (Enter that stayed pressed when it opened) does not. In the delete ones (`danger`, e.g.
 /// remove server) Enter does nothing.
@@ -1965,6 +1996,7 @@ fn recorridos_con_tab() {
     confirmaciones_encima_de_otra_capa();
     crear_instancia_foco_dentro();
     crear_instancia_con_teclado();
+    ajustes_de_instancia_con_teclado();
     intro_confirma();
     tarjetas_y_filas();
     papelera_conserva_el_foco();

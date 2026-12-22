@@ -420,13 +420,19 @@
   "createLatestRelease": "Última",
   "loaderVanilla": "Vanilla",
   "loaderCustom": "Personalizado",
-  "isGeneral": "General",
   "isName": "Nombre",
-  "isMemory": "Memoria",
-  "isMemoryDesc": "RAM máxima para el juego.",
-  "isUseGlobal": "Usar el valor global",
-  "isMemoryGlobal": "Global: {value}",
-  "@isMemoryGlobal": {
+  "isMemory": "RAM máxima para el juego",
+  "isMemoryOwn": "Solo para esta instancia",
+  "isGlobalValue": "Global: {value}",
+  "@isGlobalValue": {
+    "placeholders": {
+      "value": {}
+    }
+  },
+  "isCustomize": "Personalizar",
+  "isUseGlobal": "Usar los globales",
+  "isUseGlobalValue": "Usar global ({value})",
+  "@isUseGlobalValue": {
     "placeholders": {
       "value": {}
     }
@@ -438,14 +444,15 @@
     }
   },
   "isJvm": "Argumentos de JVM",
-  "isJvmDesc": "Opciones extra de Java, separadas por espacios.",
+  "isJvmOwn": "Solo para esta instancia, separados por espacios",
+  "isJvmNone": "sin argumentos",
   "isWindow": "Ventana del juego",
   "isResolution": "Resolución",
-  "isResolutionDesc": "Vacío = tamaño por defecto del juego.",
+  "isResolutionDesc": "Vacío = tamaño por defecto del juego",
   "isWidth": "Ancho",
   "isHeight": "Alto",
   "isFullscreen": "Pantalla completa",
-  "isFullscreenDesc": "Abrir el juego a pantalla completa.",
+  "isFullscreenDesc": "Abrir el juego a pantalla completa",
   "saved": "Cambios guardados",
   "unsavedChanges": "Hay cambios sin guardar",
   "consoleFilter": "Filtrar líneas",

@@ -651,6 +651,24 @@ pub const SCENES: &[Scene] = &[
                 .globals_loaded(fixtures::logs::sample_globals());
         },
     },
+    // The same instance without values of its own: the global ones, inline.
+    Scene {
+        name: "instance_settings_global_en",
+        lang: "en",
+        language: Some("en"),
+        setup: |c| {
+            let id = "survival-amigos";
+            let mut d = fixtures::detail::sample_detail(id).expect("instancia de ejemplo");
+            d.instance.java.memory_mb = None;
+            d.instance.java.jvm_args = None;
+            d.instance.window = Default::default();
+            c.ctl.set_instances(fixtures::sample_instances());
+            c.detail.open(id, Some(InstanceTab::Settings));
+            c.detail.loaded(id, Ok(d));
+            c.inst_settings
+                .globals_loaded(fixtures::logs::sample_globals());
+        },
+    },
     // BedrockOnLinux played signed out of Xbox: the notice with «Iniciar sesión en Xbox».
     Scene {
         name: "instance_bedrock_xbox_es",
