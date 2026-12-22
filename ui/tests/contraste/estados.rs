@@ -184,6 +184,7 @@ pub const ESTADOS: &[Estado] = &[
     estrecha("settings_es"),
     estrecha("content_search_es"),
     estrecha("instances_noresults_es"),
+    estrecha("skins_es"),
     // Custom background: the veil is all that separates the text from the photo.
     foto("home_es", "foto clara", Fondo::Claro, 0.45),
     foto("home_es", "foto oscura", Fondo::Oscuro, 0.45),
@@ -199,6 +200,11 @@ pub const ESTADOS: &[Estado] = &[
     foto("settings_es", "foto oscura", Fondo::Oscuro, 0.45),
     foto("content_search_es", "foto clara", Fondo::Claro, 0.45),
     foto("skins_es", "foto clara", Fondo::Claro, 0.45),
+    Estado {
+        poner: |c| c.ui.global::<SkinsState>().set_from_url(true),
+        ..foto("skins_es", "foto clara, enlace", Fondo::Claro, 0.45)
+    },
+    foto("skins_offline_en", "foto clara", Fondo::Claro, 0.45),
     foto("instance_logs_es", "foto clara", Fondo::Claro, 0.45),
     foto("instance_settings_es", "foto clara", Fondo::Claro, 0.45),
     foto("home_empty_en", "foto clara", Fondo::Claro, 0.45),
@@ -412,6 +418,11 @@ pub const ESTADOS: &[Estado] = &[
         st.set_error_message(que());
         st.set_error_detail(detalle());
         st.set_state(LoadState::Failed);
+    }),
+    est("skins_es", "sin textura", |c| {
+        let st = c.ui.global::<SkinsState>();
+        st.set_has_texture(false);
+        st.set_texture_loading(false);
     }),
     est("skins_es", "aplicando", |c| {
         let st = c.ui.global::<SkinsState>();

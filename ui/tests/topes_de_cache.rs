@@ -15,7 +15,7 @@ use shard_ui::controller::{Actions, Controller};
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::skin::sample_cape;
 use shard_ui::skins::{CapeRef, Profile, SkinRef, Skins};
-use shard_ui::{MainWindow, SkinsState};
+use shard_ui::{MainWindow, Palette, SkinsState};
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, Image, Model, Rgba8Pixel};
 
@@ -132,6 +132,13 @@ fn los_fondos_del_visor_tienen_tope() {
         bufer(&primeros[0]),
         "con cien tamaños el primero ya no está guardado"
     );
+    // The light takes its colour from the style: with another one, the same size is painted
+    // again.
+    let before = fondo(0);
+    assert_eq!(bufer(&fondo(0)), bufer(&before));
+    ui.global::<Palette>()
+        .set_text(slint::Color::from_rgb_u8(0x20, 0x90, 0xF0));
+    assert_ne!(bufer(&fondo(0)), bufer(&before), "la luz del estilo viejo");
 }
 
 /// Cape previews: the cap is 16 MiB. At scale 4 each one weighs about 340 KB: with a few

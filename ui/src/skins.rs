@@ -10,7 +10,7 @@ use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 
 use crate::accounts::{Account, Accounts};
 use crate::cache::Capped;
-use crate::controller::Controller;
+use crate::controller::{Controller, sync};
 use crate::errors::Failure;
 use crate::skin::SkinTexture;
 use crate::skin_mesh::{self, Camera, Pixels};
@@ -290,6 +290,9 @@ pub fn post(f: impl FnOnce(&Skins) + Send + 'static) {
 /// Key of the last image painted by view.
 type RenderKey = (i32, u32, u32, i64, i64, i32);
 
+/// Key of a light behind the skin: its size and its colour, which changes with the style.
+type StageKey = (u32, u32, [u8; 3]);
+
 /// Cap of the cape previews (one per cape and scale).
 const CAPE_PREVIEW_BYTES: usize = 16 << 20;
 
@@ -300,7 +303,7 @@ pub struct Skins {
     actions: Box<dyn SkinActions>,
     pub model: RefCell<Model>,
     renders: RefCell<HashMap<i32, (RenderKey, Image)>>,
-    stages: RefCell<HashMap<(u32, u32), Image>>,
+    stages: RefCell<HashMap<StageKey, Image>>,
     capes: Rc<VecModel<CapeItem>>,
     cape_previews: RefCell<Capped<(String, u32)>>,
 }
@@ -323,14 +326,13 @@ fn visual_revision(m: &Model) -> i32 {
     h.finish() as i32
 }
 
-/// "Studio" background (SkinStage): `RadialGradient` centered at (0, −0.2), radius 0.9 of
-/// the short side, from the accent at 16 % to surface 1. Both colors are white in Grafito:
-/// only the alpha changes.
+/// Light behind the skin: a radial gradient of one colour centered at (0, −0.2), radius 0.9 of
+/// the short side. Only the alpha changes, from `from_alpha` at the centre to `to_alpha`.
 pub fn stage_pixels(
     w: f64,
     h: f64,
     scale: f64,
-    accent: [u8; 3],
+    tint: [u8; 3],
     from_alpha: f64,
     to_alpha: f64,
 ) -> Pixels {
@@ -346,7 +348,7 @@ pub fn stage_pixels(
             let d = ((x as f64 + 0.5 - cx).powi(2) + (y as f64 + 0.5 - cy).powi(2)).sqrt();
             let t = (d / r).min(1.0);
             let a = from_alpha + (to_alpha - from_alpha) * t;
-            rgba.extend_from_slice(&[accent[0], accent[1], accent[2], (a * 255.0).round() as u8]);
+            rgba.extend_from_slice(&[tint[0], tint[1], tint[2], (a * 255.0).round() as u8]);
         }
     }
     Pixels {
@@ -775,30 +777,22 @@ impl Skins {
     }
 
     fn stage(&self, w: f32, h: f32) -> Image {
+        let Some(ui) = self.ui.upgrade() else {
+            return Image::default();
+        };
+        // Before the cache: reading it is what makes Slint ask again when the style changes.
+        let c = ui.global::<crate::Palette>().get_text();
+        let tint = [c.red(), c.green(), c.blue()];
         let scale = self.scale();
         let key = (
             (w as f64 * scale * 4.0) as u32,
             (h as f64 * scale * 4.0) as u32,
+            tint,
         );
         if let Some(img) = self.stages.borrow().get(&key) {
             return img.clone();
         }
-        let img = match self.ui.upgrade() {
-            Some(ui) => {
-                let pal = ui.global::<crate::Palette>();
-                let (acc, s1) = (pal.get_accent(), pal.get_surface1());
-                let to = s1.alpha() as f64 / 255.0;
-                image(&stage_pixels(
-                    w as f64,
-                    h as f64,
-                    scale,
-                    [acc.red(), acc.green(), acc.blue()],
-                    0.16,
-                    to,
-                ))
-            }
-            None => Image::default(),
-        };
+        let img = image(&stage_pixels(w as f64, h as f64, scale, tint, 0.16, 0.0));
         let mut stages = self.stages.borrow_mut();
         // When the window is resized the sizes change: do not keep all of them.
         if stages.len() >= 8 {
@@ -828,6 +822,8 @@ impl Skins {
         st.set_has_account(m.account.is_some());
         st.set_accounts_loading(!m.accounts_loaded);
         st.set_microsoft(m.account.as_ref().is_some_and(|a| a.microsoft));
+        let accounts = self.accounts.accounts();
+        st.set_other_microsoft(accounts.iter().any(|a| a.microsoft && !a.unavailable));
         match &m.profile {
             ProfileLoad::Loading => st.set_state(LoadState::Loading),
             ProfileLoad::Ready(_) => st.set_state(LoadState::Ready),
@@ -888,7 +884,8 @@ impl Skins {
         if capes.is_empty() {
             rows.clear();
         }
-        self.capes.set_vec(rows);
+        // Row by row: recreating the tiles would take the focus and the tooltip away.
+        sync(&self.capes, rows);
     }
 }
 

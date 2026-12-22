@@ -335,6 +335,20 @@ pub const SCENES: &[Scene] = &[
             sample_skins(c);
         },
     },
+    // A PNG chosen and not applied yet: the stage says so.
+    Scene {
+        name: "skins_preview_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            c.ui.set_route(Route::Skins);
+            sample_skins(c);
+            let path = "/home/ana/mi-skin.png";
+            c.skins.file_picked(Some(path.into()));
+            c.skins
+                .local_loaded(path, Some(shard_ui::skin::sample_skin()));
+        },
+    },
     Scene {
         name: "skins_offline_en",
         lang: "en",

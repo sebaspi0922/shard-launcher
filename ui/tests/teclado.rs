@@ -36,7 +36,7 @@ use shard_ui::settings::Settings;
 use shard_ui::theme::Style;
 use shard_ui::trash::Trash;
 use shard_ui::{
-    AccountsState, ChangeVersionState, ContentState, CreateInstanceState, CurseforgeKey,
+    AccountsState, CapeItem, ChangeVersionState, ContentState, CreateInstanceState, CurseforgeKey,
     DoctorState, InstanceState, InstanceTab, MainWindow, ModpackNotice, Notices, Route, SelectMenu,
     ServersState, SettingsState, SkinsState, TrashState,
 };
@@ -473,6 +473,65 @@ fn acciones_de_avisos_skins_registros_y_aspecto() {
     tab_hasta(&b.ui, 60, |f| f.id == "pick").expect("Tab llega a «Elegir un PNG…»");
     teclado::enter(&b.ui);
     assert!(elegido.get(), "Intro en «Elegir un PNG…» abre el selector");
+
+    // With a file chosen, its ✕ is the next stop; it goes away and leaves the focus on the box.
+    let ui = b.ui.as_weak();
+    st.on_clear_file(move || {
+        let ui = ui.unwrap();
+        ui.global::<SkinsState>().set_file_name("".into());
+    });
+    st.set_file_name("x.png".into());
+    settle();
+    tab_hasta(&b.ui, 60, |f| f.id == "clear-file").expect("Tab llega a quitar el archivo");
+    assert_eq!(anillos(&b.ui), 1);
+    teclado::enter(&b.ui);
+    assert_eq!(st.get_file_name(), "", "Intro quita el archivo");
+    assert_eq!(teclado::focused(&b.ui).unwrap().id, "pick");
+
+    // While the skin is being applied the box cannot take the focus: a click on it or on its ✕
+    // leaves the focus where it was.
+    st.set_file_name("x.png".into());
+    st.set_can_apply(true);
+    settle();
+    tab_hasta(&b.ui, 60, |f| f.id == "apply").expect("Tab llega a «Aplicar skin»");
+    st.set_busy(true);
+    settle();
+    for id in ["pick", "clear-file"] {
+        click(&by_id(&b.ui, id)[0]);
+        settle();
+        let now = teclado::focused(&b.ui);
+        assert!(
+            now.as_ref().is_some_and(|f| f.id == "apply"),
+            "{id}: {now:?}"
+        );
+    }
+    assert_eq!(st.get_file_name(), "");
+    st.set_busy(false);
+    st.set_can_apply(false);
+    settle();
+
+    // Every cape is a stop, and Enter puts it on.
+    let cape = |id: &str, label: &str, selected| CapeItem {
+        id: id.into(),
+        label: label.into(),
+        selected,
+        ..Default::default()
+    };
+    let capes = vec![cape("", "Sin capa", true), cape("c1", "Pionera", false)];
+    st.set_capes(slint::ModelRc::new(slint::VecModel::from(capes)));
+    st.set_capes_count(1);
+    let asked = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = asked.clone();
+    st.on_cape(move |id| log.borrow_mut().push(id.to_string()));
+    settle();
+    for name in ["Sin capa", "Pionera"] {
+        tab_hasta(&b.ui, 60, |f| f.id == "cape" && f.etiqueta == name)
+            .unwrap_or_else(|| panic!("Tab no llega a «{name}»"));
+        assert_eq!(anillos(&b.ui), 1, "anillo en «{name}»");
+        teclado::enter(&b.ui);
+    }
+    assert_eq!(*asked.borrow(), ["c1"], "la puesta no se vuelve a pedir");
+
     tab_hasta(&b.ui, 60, |f| f.id == "chip").expect("Tab llega a la cuenta");
     teclado::enter(&b.ui);
     assert!(b.ui.global::<AccountsState>().get_panel_open());
