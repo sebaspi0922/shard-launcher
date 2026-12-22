@@ -110,6 +110,8 @@ component RecentCard inherits ListCell {
     // Material con borde: el hijo no se mete dentro del borde.
     HorizontalLayout {
         padding: 12px;
+        // MiniPlay is 48 wide with 40 visible: 12 of air to its right as well.
+        padding-right: 8px;
         VerticalLayout {
             alignment: center;
             InstanceIcon { item: root.item; size: 44px; accessible-id: "recent-icon"; }
@@ -123,6 +125,7 @@ component RecentCard inherits ListCell {
             Txt { text: Fmt.version-line(root.item.mc, root.item.loader); style: Type.body-small; color: Palette.text-secondary; }
             Txt { text: Fmt.relative(root.item.last-ago); style: Type.body-small; color: Palette.text-muted; }
         }
+        Rectangle { width: 4px; }
         VerticalLayout {
             alignment: center;
             MiniPlay { state: root.item.launch; clicked => { root.play(); } }
@@ -133,6 +136,7 @@ component RecentCard inherits ListCell {
 // Fila de un servidor rápido.
 component ServerRow inherits HorizontalLayout {
     in property <ServerItem> item;
+    out property <bool> status-elided: status.elided;
     callback join;
     padding-top: 4px;
     padding-bottom: 4px;
@@ -160,19 +164,20 @@ component ServerRow inherits HorizontalLayout {
             }
         }
     }
-    Rectangle { width: 12px; }
+    // Tight gaps: «31,8 mil / 200 mil · 118 ms» has to fit next to the bars.
+    Rectangle { width: 8px; }
     VerticalLayout {
         alignment: center;
         horizontal-stretch: 1;
         Txt { text: root.item.name; style: Type.title-small; }
         Rectangle { height: 2px; }
         HorizontalLayout {
-            spacing: 6px;
+            spacing: 4px;
             VerticalLayout {
                 alignment: center;
                 PingBars { level: root.item.level; online: root.item.online; }
             }
-            Txt { text: root.item.status; style: Type.body-small; color: Palette.text-secondary; horizontal-stretch: 1; }
+            status := Txt { text: root.item.status; style: Type.body-small; color: Palette.text-secondary; horizontal-stretch: 1; }
         }
     }
     TonalIconButton {
@@ -341,6 +346,7 @@ component QuickServersCard inherits Panel {
             accessible-enabled: s.can-join;
             accessible-action-default => { self.activate(); }
             activate => { if s.can-join { HomeState.join(s.id); } }
+            TipArea { tip: row.status-elided ? s.status : ""; }
             row := ServerRow {
                 item: s;
                 join => { HomeState.join(s.id); }
@@ -445,6 +451,8 @@ component HeroCard inherits Rectangle {
             y: 32px;
             width: parent.width - 64px;
             height: parent.height - 64px;
+            // Width of the name in display (hidden).
+            full-name := Txt { visible: false; text: root.item.name; style: Type.display; }
             HorizontalLayout {
                 y: 0;
                 height: 40px;
@@ -454,7 +462,7 @@ component HeroCard inherits Rectangle {
                 Txt {
                     y: (parent.height - self.height) / 2;
                     text: @tr("homeContinue");
-                    style: { size: 12px, weight: 600, line-height: 1.35, letter-spacing: 0 };
+                    style: Type.caption;
                     color: Palette.text-secondary;
                 }
             }
@@ -462,7 +470,8 @@ component HeroCard inherits Rectangle {
                 y: parent.height - self.height;
                 height: self.preferred-height;
                 alignment: end;
-                Txt { text: root.item.name; style: Type.display-small; accessible-id: "txt-hero-name"; }
+                // A name that does not fit in display goes down to headline before it is cut.
+                Txt { text: root.item.name; style: full-name.preferred-width > parent.width ? Type.headline : Type.display; accessible-id: "txt-hero-name"; }
                 Rectangle { height: 12px; }
                 HorizontalLayout {
                     alignment: start;
@@ -560,8 +569,8 @@ export component HomePage inherits Rectangle {
     // Recientes que caben sin recortar el nombre: tres, o dos si es estrecha.
     property <int> recent-cols: main-w >= 780px ? 3 : 2;
     property <length> hero-needed;
-    // Cabecera (86) + tarjeta + recientes (24 + 48 + 12 + 78) + 32 de pie.
-    property <length> main-needed: 86px + hero-needed + (HomeState.recent.length > 0 ? 162px : 0) + 32px;
+    // Cabecera + tarjeta + recientes (24 + 48 + 12 + 78) + 32 de pie.
+    property <length> main-needed: 4px + greeting.height + 4px + subtitle.height + 24px + hero-needed + (HomeState.recent.length > 0 ? 162px : 0) + 32px;
     Flickable {
         width: parent.width;
         height: parent.height;
@@ -574,13 +583,13 @@ export component HomePage inherits Rectangle {
             padding-right: 32px;
             padding-top: 4px;
             padding-bottom: 32px;
-            Txt {
+            greeting := Txt {
                 text: root.account.present ? @tr("homeGreeting", root.account.name) : @tr("homeGreetingAnon");
                 style: Type.headline-medium;
                 accessible-id: "txt-greeting";
             }
             Rectangle { height: 4px; }
-            Txt {
+            subtitle := Txt {
                 text: @tr("homeSubtitle");
                 style: Type.body-large;
                 color: Palette.text-secondary;

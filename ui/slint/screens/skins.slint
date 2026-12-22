@@ -255,7 +255,7 @@ component SourceToggle inherits Rectangle {
                 alignment: center;
                 spacing: 8px;
                 Icon { glyph: seg.glyph; size: 18px; color: on ? Palette.on-accent-container : Palette.text-secondary; y: (parent.height - self.height) / 2; }
-                Txt { text: seg.label; style: on ? Type.title-small : Type.label-medium; color: on ? Palette.on-accent-container : Palette.text-secondary; y: (parent.height - self.height) / 2; }
+                Txt { text: seg.label; style: { size: Type.label.size, weight: on ? 600 : 500, line-height: Type.label.line-height, letter-spacing: 0, nudge: Type.label.nudge }; color: on ? Palette.on-accent-container : Palette.text-secondary; y: (parent.height - self.height) / 2; }
             }
             TouchArea { mouse-cursor: pointer; clicked => { parent.press(); } }
         }
@@ -473,10 +473,10 @@ component CapesCard inherits Panel {
     // Wrap con 12 entre fichas.
     if SkinsState.capes-count > 0: tiles := Rectangle {
         property <int> per-row: max(1, floor((self.width + 12px) / 104px));
-        height: ceil(SkinsState.capes.length / per-row) * 148px - 12px;
+        height: ceil(SkinsState.capes.length / per-row) * 149px - 12px;
         for c[i] in SkinsState.capes: CapeTile {
             x: mod(i, tiles.per-row) * 104px;
-            y: floor(i / tiles.per-row) * 148px;
+            y: floor(i / tiles.per-row) * 149px;
             cape: c;
         }
     }

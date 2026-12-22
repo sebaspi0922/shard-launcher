@@ -118,9 +118,7 @@ component Lines {
     accessible-label: text;
     t := Text {
         x: 0;
-        // bodyMedium: Slint deja el glifo ~1 px más abajo que Skia (medido
-        // con el arnés en el diálogo de restaurar); bodySmall ya cae bien.
-        y: root.style.size > 13px ? -1px : 0;
+        y: 0;
         width: parent.width;
         text: root.text;
         font-family: Theme.family;
@@ -313,7 +311,7 @@ component Pill inherits GroupItem {
         y: (parent.height - self.height) / 2;
         width: self.preferred-width;
         text: root.text;
-        style: { size: Type.label-large.size, weight: root.selected ? 600 : 500, line-height: Type.label-large.line-height, letter-spacing: 0 };
+        style: { size: Type.label-large.size, weight: root.selected ? 600 : 500, line-height: Type.label-large.line-height, letter-spacing: 0, nudge: Type.label-large.nudge };
         color: root.selected ? Palette.on-accent-container : Palette.text-secondary;
     }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }

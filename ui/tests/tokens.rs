@@ -5,6 +5,8 @@
 //! A literal outside `theme.slint` is allowed only with its reason next to it:
 //! `// color-ok: <reason>` at the end of the line, or a block between
 //! `// color-ok-begin: <reason>` and `// color-ok-end`.
+//!
+//! Text is never smaller than 12 px, in `theme.slint` or anywhere else.
 
 use std::path::{Path, PathBuf};
 
@@ -131,25 +133,68 @@ fn unexplained(rel: &str, text: &str) -> Vec<String> {
     out
 }
 
-#[test]
-fn colours_outside_the_theme_come_from_tokens() {
+/// Smallest text of the app, in px.
+const MIN_TEXT_PX: f32 = 12.0;
+
+/// Text sizes in a line of code (already without strings and comments) that are under
+/// 12 px or can be: a `…px` literal below it, or a size scaled with `*` without a
+/// `max(12px, …)`. A bare `size:` is a text size only inside a `TextStyle` (it carries a
+/// `weight:`); elsewhere it is the size of an icon or a spinner.
+fn small_text(code: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    for (i, key) in code.match_indices("size:") {
+        let prefix = &code[code[..i].rfind(|c| !ident(c)).map_or(0, |p| p + 1)..i];
+        let style = prefix.is_empty() && code[i..].contains("weight:");
+        if !(style || matches!(prefix, "font-" | "text-")) {
+            continue;
+        }
+        let rest = &code[i + key.len()..];
+        let mut depth = 0;
+        let end = rest.find(|c| {
+            depth += i32::from(c == '(') - i32::from(c == ')');
+            c == ';' || c == '}' || (c == ',' && depth == 0)
+        });
+        let value = rest[..end.unwrap_or(rest.len())].trim();
+        let small = value.match_indices("px").any(|(at, _)| {
+            let from = value[..at].rfind(|c: char| !c.is_ascii_digit() && c != '.');
+            let n = &value[from.map_or(0, |p| p + 1)..at];
+            n.parse::<f32>().is_ok_and(|n| n < MIN_TEXT_PX)
+        });
+        if small || (value.contains('*') && !value.starts_with("max(12px,")) {
+            found.push(value.to_owned());
+        }
+    }
+    found
+}
+
+/// Each `.slint` file with its path from `ui/slint`.
+fn sources() -> Vec<(String, String)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("slint");
     let mut files = Vec::new();
     slints(&root, &mut files);
     files.sort();
     // If the walk does not see the screens, the test proves nothing.
     assert!(files.len() > 30, "only {} .slint files", files.len());
-    let mut found = Vec::new();
-    for p in files {
-        let rel = p
-            .strip_prefix(&root)
+    let rel = |p: &Path| {
+        p.strip_prefix(&root)
             .unwrap()
             .to_string_lossy()
-            .replace('\\', "/");
-        if rel == "theme.slint" {
-            continue;
+            .replace('\\', "/")
+    };
+    files
+        .iter()
+        .map(|p| (rel(p), std::fs::read_to_string(p).unwrap()))
+        .collect()
+}
+
+#[test]
+fn colours_outside_the_theme_come_from_tokens() {
+    let mut found = Vec::new();
+    for (rel, text) in sources() {
+        if rel != "theme.slint" {
+            found.extend(unexplained(&rel, &text));
         }
-        found.extend(unexplained(&rel, &std::fs::read_to_string(&p).unwrap()));
     }
     assert!(
         found.is_empty(),
@@ -179,4 +224,43 @@ fn the_check_sees_literals_and_skips_strings_comments_and_reasons() {
         .map(|l| l.rsplit(": ").next().unwrap().to_owned())
         .collect();
     assert_eq!(found, ["#FFFFFF24", "white", "rgba", "#ABC"]);
+}
+
+#[test]
+fn no_text_is_smaller_than_12_px() {
+    let mut found = Vec::new();
+    for (rel, text) in sources() {
+        let mut in_block = false;
+        for (n, line) in text.lines().enumerate() {
+            let small = small_text(&code(line, &mut in_block));
+            found.extend(small.into_iter().map(|v| format!("{rel}:{}: {v}", n + 1)));
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "text under 12 px: use a role of Type (or `max(12px, …)` for a size that scales):\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn the_size_check_sees_text_and_skips_icons() {
+    for (line, expected) in [
+        ("font-size: 11.5px;", &["11.5px"][..]),
+        ("text-size: on ? 14px : 9px;", &["on ? 14px : 9px"]),
+        ("style: { size: 11px, weight: 600 };", &["11px"]),
+        (
+            "a: { size: T.x.size * 0.75, weight: 400 }; font-size: 26px * 0.36;",
+            &["T.x.size * 0.75", "26px * 0.36"],
+        ),
+        ("font-size: max(12px, root.size * 0.36);", &[]),
+        (
+            "style: { size: 12px, weight: 400 }; font-size: 12.5px;",
+            &[],
+        ),
+        ("Icon { size: 11px; } icon-size: 10px;", &[]),
+        ("font-size: root.size;", &[]),
+    ] {
+        assert_eq!(small_text(line), expected, "{line}");
+    }
 }

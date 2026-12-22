@@ -3,7 +3,7 @@
 // (memory_slider.dart). Shared by Ajustes, the instance's Ajustes tab, Contenido
 // and Copias.
 
-import { Palette, Theme, Type } from "../theme.slint";
+import { Palette, Theme, Type, TextStyle } from "../theme.slint";
 import { Fmt } from "../fmt.slint";
 import { Txt, Wrapped, Icon } from "base.slint";
 import { FocusRing } from "focus.slint";
@@ -203,11 +203,11 @@ export component SegmentedButton inherits Rectangle {
     accessible-role: groupbox;
     accessible-label: label;
     // Text measurements (hidden).
-    m0 := Txt { visible: false; style: Type.label-medium; text: root.options[0]; }
-    m1 := Txt { visible: false; style: Type.label-medium; text: root.options[1]; }
-    m2 := Txt { visible: false; style: Type.label-medium; text: root.options[2]; }
-    m3 := Txt { visible: false; style: Type.label-medium; text: root.options[3]; }
-    m4 := Txt { visible: false; style: Type.label-medium; text: root.options[4]; }
+    m0 := Txt { visible: false; style: Type.label; text: root.options[0]; }
+    m1 := Txt { visible: false; style: Type.label; text: root.options[1]; }
+    m2 := Txt { visible: false; style: Type.label; text: root.options[2]; }
+    m3 := Txt { visible: false; style: Type.label; text: root.options[3]; }
+    m4 := Txt { visible: false; style: Type.label; text: root.options[4]; }
     Rectangle {
         y: 4px;
         height: 32px;
@@ -227,20 +227,21 @@ export component SegmentedButton inherits Rectangle {
             accessible-enabled: root.enabled;
             accessible-action-default => { root.pick(i); }
             property <color> fg: !root.enabled ? Palette.text.with-alpha(0.38) : i == root.selected ? Palette.on-accent-container : Palette.text-secondary;
+            property <TextStyle> text-style: { size: Type.label.size, weight: i == root.selected ? 600 : 500, line-height: Type.label.line-height, letter-spacing: 0, nudge: Type.label.nudge };
             if i > 0: Rectangle { x: 0; width: 1px; background: Palette.border; }
             if root.icons.length > 0: HorizontalLayout {
                 alignment: center;
                 padding-right: 4px;
                 spacing: 8px;
                 Icon { glyph: root.icons[i]; size: 16px; color: fg; y: (parent.height - self.height) / 2; }
-                Txt { text: text; style: Type.label-medium; color: fg; y: (parent.height - self.height) / 2; }
+                Txt { text: text; style: text-style; color: fg; y: (parent.height - self.height) / 2; }
             }
             if root.icons.length == 0: Txt {
                 x: root.pad;
                 width: parent.width - 2 * root.pad;
                 y: (parent.height - self.height) / 2;
                 text: text;
-                style: Type.label-medium;
+                style: text-style;
                 horizontal-alignment: center;
                 color: fg;
             }
