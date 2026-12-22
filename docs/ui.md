@@ -45,7 +45,7 @@ Tray (validated on niri/Wayland, 2026-10-11): `tray_manager` 0.8 uses nativeapi,
 
 A window without system decorations, 1280×800 by default, resizable and with a minimum of 960×600 logical. The UI shrinks with the window down to a total scale (system × UI) of 0.8, so the minimum is 768×480 physical pixels at any system scale and it also fits in 1366×768 at 150 % or 200 %. The title bar is its own: drag, double click to maximize, and minimize/maximize/close buttons. Closing follows `close_behavior` (ask, tray or quit).
 
-Side rail with icons and a label on hover: «Inicio», «Instancias», «Contenido», «Servidores», «Skins» and «Ajustes». At the bottom, the active account (skin head) with its selector.
+Side rail with an icon and its name under it: «Inicio», «Instancias», «Contenido», «Servidores», «Skins» and «Ajustes». Below 1100 px of logical width it shows only the icons, with the name on hover. At the bottom, the active account (skin head) with its selector.
 
 | Screen | Content |
 |---|---|
