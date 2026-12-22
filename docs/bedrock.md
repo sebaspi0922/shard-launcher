@@ -108,8 +108,9 @@ signing in or opening the game).
 - **Xbox Live**: BoL 3.0.2 signs everyone out once ("Signed out by this update…"), and
   `play` then opens the game offline, with worlds but without Realms, servers, friends or
   Marketplace. Shard reads `play`'s first line about the account: a sign-out line (`Not
-  signed in`, `No Microsoft account is linked`, `Signed out by this update`, `Sign in
-  with: … login`) or the start line (`Starting Minecraft …`). The first one decides and
+  signed in`, `No Microsoft account is linked`, `Signed out by this update`, `The
+  Microsoft account an earlier version`, `Sign in with: … login`) or the start line
+  (`Starting Minecraft …`). The first one decides and
   is saved as the file `bedrock/bol-xbox-signed-out` (it exists = signed out); the UI and
   `shard launch` get `Event::BedrockSignIn`. Only launches that Shard follows count (the
   app and `shard launch` without `--detach`; not `--detach` or the MCP's
@@ -118,7 +119,11 @@ signing in or opening the game).
   login`): it runs `bedrock-on-linux login`, which opens BoL's own Microsoft window, and
   waits until it ends. Exit 0 removes the file. Shard never sees the account or its tokens.
   BoL before 3.0 signs in with a device code that Shard cannot show: it is refused with
-  `invalid_input`.
+  `invalid_input`. If BoL is no longer detected, the file is removed too (`invalid_input`;
+  a later `play` sets it again). Any other exit is `auth_unexpected` with BoL's last
+  `error` message, all its paragraphs; the app treats "The Microsoft sign-in window was
+  closed…" as a cancel, not a failure. A launch from Home, the list or the tray that
+  comes out signed out gets a toast that points to the instance's page.
 - **Worlds**: `<datos>/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock`
   (`~/.local/share/bedrock-on-linux`, or `~/.var/app/<id>/data/bedrock-on-linux` in Flatpak).
 - **Never** calls `inject`, `betterrtx` or LeviLamina.

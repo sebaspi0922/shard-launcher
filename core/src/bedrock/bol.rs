@@ -263,12 +263,25 @@ pub async fn set_sign_in_needed(data: &Path, needed: bool) -> Result<()> {
 /// Before, it printed a device code and waited, with nothing for the app to show.
 const LOGIN_SINCE_MAJOR: u32 = 3;
 
+/// Part of the too-old error of [`login`]: the app tells it apart from "not installed".
+pub const LOGIN_TOO_OLD: &str = "signs in with a device code";
+/// Before BoL's own reason in the `auth_unexpected` detail of [`login`]. Without it the
+/// detail is Shard's (`sign-in did not finish (exit code N)`): BoL printed nothing.
+pub const LOGIN_FAILED: &str = "sign-in did not finish: ";
+/// Start of BoL's reason when the person closed its Microsoft window before finishing
+/// (3.0.2 and 3.0.3: auth.py for Xbox Live, xodus.py for the download account): a cancel.
+pub const LOGIN_WINDOW_CLOSED: &str = "The Microsoft sign-in window was closed";
+
 /// What `login` printed, for its result.
 #[derive(Debug, Default)]
 struct LoginOutput {
     already_linked: bool,
-    /// Message of the last `error` line.
+    /// Message of the last `error` line, with the unlabeled lines that follow it: BoL prints
+    /// a message of several paragraphs (`die(…)`) in one go, and only its first line has
+    /// the label. The cause or the remedy is in the next ones.
     last_error: Option<String>,
+    /// The last line was part of `last_error` (blank lines between paragraphs do not end it).
+    in_error: bool,
     /// The last non-empty line (a Python traceback ends on stderr without a label).
     last_line: Option<String>,
 }
@@ -282,8 +295,18 @@ impl LoginOutput {
         if msg == "A Microsoft account is already linked." {
             self.already_linked = true;
         }
-        if label == "error" {
-            self.last_error = Some(msg.clone());
+        match label {
+            "error" => {
+                self.last_error = Some(msg.clone());
+                self.in_error = true;
+            }
+            "" if self.in_error => {
+                if let Some(e) = self.last_error.as_mut() {
+                    e.push(' ');
+                    e.push_str(&msg);
+                }
+            }
+            _ => self.in_error = false,
         }
         self.last_line = Some(msg);
     }
@@ -291,19 +314,22 @@ impl LoginOutput {
     /// Why `login` did not link the account, without BoL's "Click 'Sign in' …", which names
     /// a button of its own window.
     fn failure(self, status: std::process::ExitStatus) -> Error {
-        let why = self.last_error.or(self.last_line).map_or_else(
-            || match status.code() {
-                Some(code) => format!("exit code {code}"),
-                None => format!("ended by {status}"),
+        let detail = match self.last_error.or(self.last_line) {
+            Some(m) => {
+                let why = match m.find(" Click 'Sign in'") {
+                    Some(i) => &m[..i],
+                    None => &m,
+                };
+                format!("{LOGIN_FAILED}{why}")
+            }
+            None => match status.code() {
+                Some(code) => format!("sign-in did not finish (exit code {code})"),
+                None => format!("sign-in did not finish (ended by {status})"),
             },
-            |m| match m.find(" Click 'Sign in'") {
-                Some(i) => m[..i].to_owned(),
-                None => m,
-            },
-        );
+        };
         Error::Auth(crate::auth::AuthError::Unexpected {
             service: "BedrockOnLinux",
-            detail: format!("sign-in did not finish: {why}"),
+            detail,
         })
     }
 }
@@ -327,7 +353,7 @@ pub async fn login(
         && major < LOGIN_SINCE_MAJOR
     {
         return Err(Error::InvalidInput(format!(
-            "BedrockOnLinux {v} signs in with a device code that Shard cannot show: update \
+            "BedrockOnLinux {v} {LOGIN_TOO_OLD} that Shard cannot show: update \
              BedrockOnLinux, or sign in from BedrockOnLinux itself"
         )));
     }

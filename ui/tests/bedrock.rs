@@ -334,45 +334,95 @@ fn bedrock_en_crear_y_en_el_detalle() {
         rec.take().is_empty(),
         "una sola ventana de Microsoft a la vez"
     );
-    // The window was closed: the notice stays, and it can be tried again.
+    let falla = |kind: &str, detail: &str| Failure {
+        kind: kind.into(),
+        cause: None,
+        message: "generic".into(),
+        detail: format!("{kind}: {detail}"),
+    };
+    let bol_dijo = "unexpected response from BedrockOnLinux: sign-in did not finish: ";
+    // The person closed the window, as the notice says they can: a cancel, not a red
+    // failure, and not BoL's English. The notice stays, and it can be tried again.
     detail.xbox_signed_in(
         "survival-amigos",
-        Err(Failure {
-            kind: "auth_unexpected".into(),
-            cause: None,
-            message: "the sign-in did not finish".into(),
-            detail: "auth_unexpected: unexpected response from BedrockOnLinux: sign-in did not \
-                     finish: The Microsoft sign-in window was closed before sign-in finished."
-                .into(),
-        }),
+        Err(falla(
+            "auth_unexpected",
+            &format!("{bol_dijo}The Microsoft sign-in window was closed before sign-in finished."),
+        )),
     );
     assert!(!ist.get_xbox_signing_in());
     assert!(ist.get_xbox_signed_out());
-    assert!(ui.get_toast_error());
-    // BoL's own reason, not a bare "try again" (some failures repeat every time).
+    assert!(!ui.get_toast_error());
     assert_eq!(
         ui.get_toast_message(),
-        shard_ui::i18n::text("es", "bedrockXboxSignInFailed").replace(
-            "{reason}",
-            "The Microsoft sign-in window was closed before sign-in finished."
-        )
+        shard_ui::i18n::text("es", "bedrockXboxSignInCanceled")
     );
-    // An engine too old to sign in from Shard: it says what to do.
+    // Microsoft refused: BoL's own reason, all of it, not a bare "try again" (some failures
+    // repeat every time).
+    ist.invoke_xbox_sign_in();
+    assert_eq!(rec.take(), ["bedrock-sign-in survival-amigos"]);
+    let razon = "Microsoft stopped this sign-in on a page of its account site. Sign in once at \
+                 https://account.microsoft.com in your web browser, then click Sign in here again.";
+    detail.xbox_signed_in(
+        "survival-amigos",
+        Err(falla("auth_unexpected", &format!("{bol_dijo}{razon}"))),
+    );
+    assert!(ui.get_toast_error());
+    assert_eq!(
+        ui.get_toast_message(),
+        shard_ui::i18n::text("es", "bedrockXboxSignInFailed").replace("{reason}", razon)
+    );
+    // BoL printed nothing: Shard's "exit code N" is not presented as BoL's words.
+    ist.invoke_xbox_sign_in();
+    rec.take();
+    detail.xbox_signed_in(
+        "survival-amigos",
+        Err(falla(
+            "auth_unexpected",
+            "unexpected response from BedrockOnLinux: sign-in did not finish (exit code 3)",
+        )),
+    );
+    assert!(ui.get_toast_error());
+    assert_eq!(
+        ui.get_toast_message(),
+        shard_ui::i18n::text("es", "bedrockXboxSignInFailedQuiet")
+    );
+    // An engine too old to sign in from Shard: it says what to do, and the notice stays.
     ist.invoke_xbox_sign_in();
     assert_eq!(rec.take(), ["bedrock-sign-in survival-amigos"]);
     detail.xbox_signed_in(
         "survival-amigos",
-        Err(Failure {
-            kind: "invalid_input".into(),
-            cause: None,
-            message: "BedrockOnLinux 2.3.1 signs in with a device code".into(),
-            detail: "invalid_input".into(),
-        }),
+        Err(falla(
+            "invalid_input",
+            "BedrockOnLinux 2.3.1 signs in with a device code that Shard cannot show",
+        )),
     );
     assert_eq!(
         ui.get_toast_message(),
         shard_ui::i18n::text("es", "bedrockXboxSignInTerminal")
     );
+    assert!(ist.get_xbox_signed_out());
+    // The engine is gone: no advice to update it, and the notice goes (the core removed the
+    // marker), since its button can only fail.
+    ist.invoke_xbox_sign_in();
+    rec.take();
+    detail.xbox_signed_in(
+        "survival-amigos",
+        Err(falla(
+            "invalid_input",
+            "BedrockOnLinux is not installed (install it with `shard bedrock install \
+             bedrock_on_linux`)",
+        )),
+    );
+    assert!(ui.get_toast_error());
+    assert_eq!(
+        ui.get_toast_message(),
+        shard_ui::i18n::text("es", "bedrockXboxSignInNoEngine")
+    );
+    assert!(!ist.get_xbox_signed_out());
+    assert!(by_id(&ui, "xbox-note").is_empty());
+    detail.loaded("survival-amigos", Ok(sin_xbox.clone()));
+    assert!(ist.get_xbox_signed_out());
     ist.invoke_xbox_sign_in();
     rec.take();
     detail.xbox_signed_in("survival-amigos", Ok(()));
@@ -425,5 +475,29 @@ fn bedrock_en_crear_y_en_el_detalle() {
     java.xbox_signed_out = true;
     detail.loaded("survival-amigos", Ok(java));
     assert!(by_id(&ui, "xbox-note").is_empty());
+
+    // Launched from Home, the list or the tray (no BedrockOnLinux page open): a toast says
+    // it, once per launch, and where to sign in. Signed in, nothing.
+    detail.close();
+    ui.set_toast_message("".into());
+    ctl.on_event(&lcore::events::Event::BedrockSignIn {
+        game_id: 4,
+        instance_id: "survival-amigos".into(),
+        needed: false,
+    });
+    assert_eq!(ui.get_toast_message(), "");
+    ctl.on_event(&lcore::events::Event::BedrockSignIn {
+        game_id: 5,
+        instance_id: "survival-amigos".into(),
+        needed: true,
+    });
+    let nombre = ctl
+        .instance_item("survival-amigos")
+        .map_or("survival-amigos".into(), |i| i.name.to_string());
+    assert_eq!(
+        ui.get_toast_message(),
+        shard_ui::i18n::text("es", "bedrockXboxSignedOutLaunched").replace("{name}", &nombre)
+    );
+    assert!(!ui.get_toast_error());
     ui.hide().unwrap();
 }

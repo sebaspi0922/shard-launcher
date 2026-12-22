@@ -729,10 +729,11 @@ they arrive; with `--json` they only go to the log.
 
 | Case | `error` | Code |
 |---|---|---|
-| BedrockOnLinux is not installed (how to install it in `message`), or it is older than 3.0 (it signs in with a device code that Shard cannot show) | `invalid_input` | 2 |
+| BedrockOnLinux is not installed (how to install it in `message`; `sign_in_needed` goes back to `false`), or it is older than 3.0 (it signs in with a device code that Shard cannot show) | `invalid_input` | 2 |
+| Not on Linux (`message`: `BedrockOnLinux does not work on this system`, no install hint) | `invalid_input` | 2 |
 | Ctrl+C (the Microsoft window may stay open) | `invalid_input` | 2 |
 | Run with `--offline` | `offline` | 5 |
-| The window was closed, Microsoft refused, or it ended with another code (BedrockOnLinux's last error in `message`) | `auth_unexpected` | 6 |
+| The window was closed, Microsoft refused, or it ended with another code. `message` has BedrockOnLinux's last error with all its paragraphs (`… sign-in did not finish: <reason>`), or only the exit code if it printed nothing (`… sign-in did not finish (exit code N)`) | `auth_unexpected` | 6 |
 | It could not be run | `io` | 1 |
 
 Not on the MCP server: signing in to an account is the user's

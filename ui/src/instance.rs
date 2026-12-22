@@ -417,21 +417,38 @@ impl InstanceDetail {
             }
             Err(f) => {
                 tracing::warn!(id, error = %f.detail, "BedrockOnLinux did not sign in");
-                let msg = match f.kind.as_str() {
-                    // BoL ended without an account (the window was closed, Microsoft refused,
-                    // the window could not start…): its own reason, since trying again does not
-                    // fix every one of them.
-                    "auth_unexpected" => i18n::text(&lang, "bedrockXboxSignInFailed").replace(
-                        "{reason}",
-                        f.detail
-                            .split_once("sign-in did not finish: ")
-                            .map_or(f.detail.as_str(), |(_, why)| why),
-                    ),
-                    // The engine went away, or it is too old to sign in from Shard.
-                    "invalid_input" => i18n::text(&lang, "bedrockXboxSignInTerminal"),
-                    _ => f.message,
+                use lcore::bedrock::bol;
+                let text = |key| i18n::text(&lang, key);
+                let (msg, error) = match f.kind.as_str() {
+                    // BoL ended without an account. The person closed its window, as the
+                    // notice says they can: a cancel, not a failure.
+                    "auth_unexpected" => match f.detail.split_once(bol::LOGIN_FAILED) {
+                        Some((_, why)) if why.starts_with(bol::LOGIN_WINDOW_CLOSED) => {
+                            (text("bedrockXboxSignInCanceled"), false)
+                        }
+                        // Microsoft refused, the window could not start…: BoL's own reason
+                        // (in English: its CLI is not translated), since trying again does
+                        // not fix every one of them.
+                        Some((_, why)) => (
+                            text("bedrockXboxSignInFailed").replace("{reason}", why),
+                            true,
+                        ),
+                        // BoL printed nothing: no reason to quote.
+                        None => (text("bedrockXboxSignInFailedQuiet"), true),
+                    },
+                    // Too old to sign in from Shard.
+                    "invalid_input" if f.detail.contains(bol::LOGIN_TOO_OLD) => {
+                        (text("bedrockXboxSignInTerminal"), true)
+                    }
+                    // The engine is not there any more: the core removed the marker, since
+                    // nothing else could, so the notice goes too.
+                    "invalid_input" => {
+                        self.xbox_state(false);
+                        (text("bedrockXboxSignInNoEngine"), true)
+                    }
+                    _ => (f.message, true),
                 };
-                self.ctl.toast(&msg, true);
+                self.ctl.toast(&msg, error);
             }
         }
     }
@@ -446,17 +463,18 @@ impl InstanceDetail {
 
     /// BedrockOnLinux said whether Xbox Live is signed out (`Event::BedrockSignIn`, or a
     /// sign-in that ended well). The state is the engine's: it shows on whichever
-    /// BedrockOnLinux instance is open.
-    pub fn xbox_state(&self, needed: bool) {
+    /// BedrockOnLinux instance is open. `false` if none is open (nothing showed it).
+    pub fn xbox_state(&self, needed: bool) -> bool {
         let mut detail = self.detail.borrow_mut();
         let Some(d) = detail.as_mut().filter(|d| is_bol(d)) else {
-            return;
+            return false;
         };
         d.xbox_signed_out = needed;
         drop(detail);
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<InstanceState>().set_xbox_signed_out(needed);
         }
+        true
     }
 
     /// Resultado de [`InstanceActions::delete`]: aviso y vuelta a la lista.

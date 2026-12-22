@@ -769,6 +769,36 @@ async fn bol_login_por_path_y_flatpak() {
     let msg = err.to_string();
     assert!(msg.contains("window was closed"), "{msg}");
     assert!(!msg.contains("Click"), "{msg}");
+    assert!(
+        msg.contains(&format!(
+            "{}{}",
+            bol::LOGIN_FAILED,
+            bol::LOGIN_WINDOW_CLOSED
+        )),
+        "the app recognises the cancel: {msg}"
+    );
+
+    // `die(…)` prints a message of several paragraphs at once and only its first line has
+    // the label (auth.py: `_format_login_failure`, `ACCOUNT_SITE_MESSAGE`): the cause and
+    // the remedy are in the next ones.
+    bol_login_falso(
+        dir.path(),
+        "3.0.2",
+        "printf 'error  Microsoft sign-in did not complete\n\nwebview: EGL could not start\n\nLog file: /x/xbl-login.log\n'\nexit 1",
+    );
+    let msg = login(&h).await.0.unwrap_err().to_string();
+    assert!(
+        msg.contains("did not complete webview: EGL could not start Log file: /x/xbl-login.log"),
+        "{msg}"
+    );
+    bol_login_falso(
+        dir.path(),
+        "3.0.2",
+        "printf 'error  Microsoft stopped this sign-in on a page of its account site.\n\nSign in once at https://account.microsoft.com in your web browser, then click Sign in here again.\n'\necho 'warn   a later line with its own label' >&2\nexit 1",
+    );
+    let msg = login(&h).await.0.unwrap_err().to_string();
+    assert!(msg.contains("account.microsoft.com"), "{msg}");
+    assert!(!msg.contains("later line"), "{msg}");
 
     // A Python traceback (stderr, no label) is the reason when there is no `error` line.
     bol_login_falso(
@@ -785,12 +815,17 @@ async fn bol_login_por_path_y_flatpak() {
     bol_login_falso(dir.path(), "3.0.2", "exit 3");
     let err = login(&h).await.0.unwrap_err();
     assert!(err.to_string().contains("exit code 3"), "{err}");
+    assert!(
+        !err.to_string().contains(bol::LOGIN_FAILED),
+        "Shard's words are not quoted as BoL's: {err}"
+    );
 
     // Before 3.0.0 `login` showed a device code on the terminal: it is not run.
     std::fs::write(dir.path().join("args.log"), "").unwrap();
     bol_login_falso(dir.path(), "2.3.1", "exit 0");
     let err = login(&h).await.0.unwrap_err();
     assert_eq!(err.kind(), "invalid_input", "{err}");
+    assert!(err.to_string().contains(bol::LOGIN_TOO_OLD), "{err}");
     let log = std::fs::read_to_string(dir.path().join("args.log")).unwrap();
     assert!(!log.contains("login"), "{log}");
 
@@ -1109,6 +1144,18 @@ esac
     let info = core.launch(&i.id, Default::default()).await.unwrap();
     assert_eq!(avisos_de_xbox(&mut events, info.game_id).await, [false]);
     assert!(!bol::sign_in_needed(&core.bedrock_dir()));
+
+    // BoL went away with the marker still there: the button cannot work and nothing else
+    // would clear it, so `login` removes it with its `invalid_input`.
+    bol::set_sign_in_needed(&core.bedrock_dir(), true)
+        .await
+        .unwrap();
+    std::fs::remove_file(&appimage).unwrap();
+    let err = core.bedrock_login(|_| {}).await.unwrap_err();
+    assert_eq!(err.kind(), "invalid_input", "{err}");
+    assert!(err.to_string().contains("not installed"), "{err}");
+    assert!(!err.to_string().contains(bol::LOGIN_TOO_OLD), "{err}");
+    assert!(!core.bedrock_sign_in_needed(&i).await);
 }
 
 /// With `--offline` nothing runs, also without the engine.
