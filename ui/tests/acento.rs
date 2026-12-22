@@ -166,7 +166,7 @@ fn loader_dots(ui: &MainWindow, x: f32, y: f32, w: f32, h: f32) -> Vec<&'static 
 
 fn the_hero_and_the_cards_have_no_loader_dot() {
     let (ui, _ctl) = app(Route::Home);
-    // The tags of the hero: between its name and its play button.
+    // The data line of the hero: between its name and its play button.
     let name = &by_id(&ui, "txt-hero-name")[0];
     let play = &by_id(&ui, "hero-play-btn")[0];
     let (top, left) = (
@@ -174,7 +174,7 @@ fn the_hero_and_the_cards_have_no_loader_dot() {
         play.absolute_position().x,
     );
     let height = play.absolute_position().y - top;
-    assert!(height > 28.0, "the tags fit in {height} px");
+    assert!(height > 28.0, "the line fits in {height} px");
     let dots = loader_dots(&ui, left, top, 400.0, height);
     assert!(dots.is_empty(), "hero: {dots:?}");
     ui.hide().unwrap();

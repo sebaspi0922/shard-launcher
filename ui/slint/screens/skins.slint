@@ -80,17 +80,8 @@ export global SkinsState {
     callback retry;
 }
 
-// Text over the bright stage: on its own dark plate, like a `Tag` over art.
-component StageNote inherits Rectangle {
-    in property <string> text;
-    width: note.preferred-width + 16px;
-    height: note.height + 6px;
-    border-radius: self.height / 2;
-    background: Palette.art-chip;
-    note := Txt { x: 8px; text: root.text; style: Type.label-small; color: Palette.text; }
-}
-
-// Fondo de estudio con borde y etiqueta opcional (SkinStage).
+// Fondo de estudio con borde y etiqueta opcional (SkinStage). It is painted with the accent
+// (solid amber in Shard), so what is written on it is a `Tag`.
 component Stage inherits Rectangle {
     in property <string> label;
     border-radius: Theme.radius-card;
@@ -106,7 +97,7 @@ component Stage inherits Rectangle {
     }
     @children
     // Container suma el borde (1) al relleno: todo va 1 más adentro.
-    if root.label != "": StageNote { x: 6px; y: 6px; text: root.label; }
+    if root.label != "": Tag { x: 6px; y: 6px; text: root.label; }
     Rectangle {
         border-radius: Theme.radius-card;
         border-width: Theme.card-edge;
@@ -191,9 +182,9 @@ component ViewerPanel inherits Panel {
                 height: self.preferred-height;
                 spacing: 8px;
                 if SkinsState.preview: ColorBadge { text: @tr("skinsPreview"); icon: Icons.visibility; }
-                Tag { text: SkinsState.slim ? @tr("skinsSlim") : @tr("skinsClassic"); icon: Icons.accessibility-new; strong: true; }
+                Tag { y: (parent.height - self.height) / 2; text: SkinsState.slim ? @tr("skinsSlim") : @tr("skinsClassic"); }
             }
-            if SkinsState.has-texture: StageNote {
+            if SkinsState.has-texture: Tag {
                 y: parent.height - 10px - self.height;
                 text: @tr("skinsDragHint");
             }

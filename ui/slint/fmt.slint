@@ -61,6 +61,16 @@ export global Fmt {
         return @tr("relYears" | "relYears" % floor(days / 365));
     }
 
+    // Two pieces of a data line; an empty one leaves no separator behind.
+    public pure function dot(a: string, b: string) -> string {
+        return a == "" ? b : b == "" ? a : a + " · " + b;
+    }
+
+    // Last session without its own label: "hace 2 horas" or "Sin jugar todavía".
+    public pure function last-session(ago: int) -> string {
+        return ago < 0 ? @tr("homeNeverPlayed") : relative(ago);
+    }
+
     // loaderName.
     public pure function loader(id: string) -> string {
         if id == "vanilla" { return @tr("loaderVanilla"); }

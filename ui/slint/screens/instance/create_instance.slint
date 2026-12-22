@@ -14,7 +14,6 @@ import { InstancesState } from "../instances.slint";
 import { FilledButton, TextButton } from "../../components/buttons.slint";
 import { FormDialog, DialogActions, ErrorNote } from "../../components/feedback.slint";
 import { TextField, LabeledField } from "../../components/inputs.slint";
-import { Tag } from "../../components/common.slint";
 import { SelectMenu, SelectOption } from "../../components/select.slint";
 
 // Una fila de la lista de versiones.
@@ -186,7 +185,7 @@ component VersionItem inherits Rectangle {
         }
         if root.version.latest: HorizontalLayout {
             Rectangle { width: 8px; }
-            Tag { text: @tr("createLatestRelease"); strong: root.selected; y: (parent.height - self.height) / 2; accessible-id: "version-tag"; }
+            Txt { text: @tr("createLatestRelease"); style: Type.caption; color: root.selected ? Palette.on-accent-container : Palette.text-muted; y: (parent.height - self.height) / 2; accessible-id: "version-tag"; }
         }
         Rectangle { horizontal-stretch: 1; }
         if root.version.kind != "release": Txt {

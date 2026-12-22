@@ -1,22 +1,22 @@
-//! The Library with editions: badge on card, row and detail, and chips to filter by
-//! edition. It leaves screenshots in `target/ediciones-capturas/` (or
-//! `EDICIONES_CAPTURAS`) for review.
+//! The Library with editions: the word on card, row and detail, and chips to filter by
+//! edition. The data line of the detail. It leaves screenshots in
+//! `target/ediciones-capturas/` (or `EDICIONES_CAPTURAS`) for review.
 
 mod comun;
-use comun::{by_id, click_y_settle};
+use comun::{by_id, click_y_settle, juego_de, mixta, settle};
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use lcore::instance::{GameVersion, LoaderKind};
 use shard_ui::controller::{Actions, Controller};
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::inst_settings::InstSettings;
 use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Record;
 use shard_ui::prefs::UiPrefs;
-use shard_ui::{InstanceState, InstancesState, MainWindow, Route};
+use shard_ui::{Fmt, InstanceState, InstancesState, MainWindow, Route, Tips};
+use slint::platform::WindowEvent;
 use slint::{ComponentHandle, Model};
 
 /// Saves what the Library asks to save in `ui.json`.
@@ -53,48 +53,6 @@ fn snap(ui: &MainWindow, path: &Path) {
         .unwrap();
 }
 
-fn game(loader: LoaderKind, mc: &str, loader_version: Option<&str>) -> GameVersion {
-    GameVersion {
-        mc: mc.into(),
-        loader,
-        loader_version: loader_version.map(Into::into),
-        extra: Default::default(),
-    }
-}
-
-/// The game that is set on the two instances that are not Java.
-fn juego_de(id: &str) -> Option<GameVersion> {
-    match id {
-        "survival-amigos" => Some(game(
-            LoaderKind::Bedrock,
-            "latest",
-            Some("bedrock_on_linux"),
-        )),
-        "skyblock-tecnico" => Some(game(
-            LoaderKind::Horizon,
-            "26.3",
-            Some("nightly-2026-12-13-7ec3f5b"),
-        )),
-        _ => None,
-    }
-}
-
-/// Three Java (Create, Vanilla puro, Pruebas de shaders), a Bedrock with BedrockOnLinux
-/// (Survival con amigos) and a Horizon with a nightly (Skyblock técnico).
-fn mixta() -> Vec<Record> {
-    fixtures::sample_instances()
-        .into_iter()
-        .map(|r| match juego_de(&r.id) {
-            Some(g) => {
-                let mut d = fixtures::detail::sample_detail(&r.id).unwrap();
-                d.instance.game = g;
-                Record::from(d.instance)
-            }
-            None => r,
-        })
-        .collect()
-}
-
 fn solo_java() -> Vec<Record> {
     fixtures::sample_instances()
 }
@@ -114,10 +72,7 @@ fn ui_items(ui: &MainWindow) -> Vec<(String, String, String)> {
 }
 
 fn pills(ui: &MainWindow) -> Vec<String> {
-    by_id(ui, "edition-pill")
-        .iter()
-        .map(|e| e.accessible_label().unwrap().to_string())
-        .collect()
+    labels(ui, "edition-pill")
 }
 
 fn pill(ui: &MainWindow, label: &str) -> i_slint_backend_testing::ElementHandle {
@@ -125,6 +80,14 @@ fn pill(ui: &MainWindow, label: &str) -> i_slint_backend_testing::ElementHandle 
         .into_iter()
         .find(|e| e.accessible_label().as_deref() == Some(label))
         .unwrap_or_else(|| panic!("no hay la píldora «{label}»"))
+}
+
+/// The accessible labels of the elements with that id.
+fn labels(ui: &MainWindow, id: &str) -> Vec<String> {
+    by_id(ui, id)
+        .iter()
+        .map(|e| e.accessible_label().unwrap().to_string())
+        .collect()
 }
 
 fn first_card_y(ui: &MainWindow) -> f32 {
@@ -184,10 +147,7 @@ fn biblioteca_con_ediciones() {
         ("java".into(), "1.20.1 · Forge".into())
     );
     // The word of the edition is on each card: no colour stands in for it.
-    let mut palabras: Vec<String> = by_id(&ui, "card-edition")
-        .iter()
-        .map(|e| e.accessible_label().unwrap().to_string())
-        .collect();
+    let mut palabras = labels(&ui, "card-edition");
     palabras.sort();
     assert_eq!(palabras, ["Bedrock", "Horizon", "Java", "Java", "Java"]);
     let con_chips = first_card_y(&ui);
@@ -256,15 +216,39 @@ fn biblioteca_con_ediciones() {
     );
     ctl.set_prefs(UiPrefs::default());
 
-    // 6. With a single edition there is no chip row and the body goes up its 48 px.
+    // With only Bedrock there is nothing to filter, but the word is still news.
+    ctl.set_instances(
+        mixta()
+            .into_iter()
+            .filter(|r| r.edition == "bedrock")
+            .collect(),
+    );
+    assert!(pills(&ui).is_empty());
+    assert_eq!(labels(&ui, "card-edition"), ["Bedrock"]);
+
+    // 6. With a single edition there is no chip row and the body goes up its 48 px. Only Java:
+    //    nobody has to be told, neither on the cards nor in a detail.
     ctl.set_instances(solo_java());
     assert!(pills(&ui).is_empty());
     assert!(!st.get_show_editions());
     let sin_chips = first_card_y(&ui);
     assert_eq!(con_chips - sin_chips, 48.0, "la fila ocupa 36 + 12 px");
     snap(&ui, &out.join("biblioteca-solo-java.png"));
+    assert!(labels(&ui, "card-edition").is_empty());
+    detail.open("vanilla-puro", None);
+    detail.loaded(
+        "vanilla-puro",
+        Ok(fixtures::detail::sample_detail("vanilla-puro").unwrap()),
+    );
+    settle();
+    assert!(labels(&ui, "tag-edition").is_empty());
+    assert_eq!(
+        labels(&ui, "header-line"),
+        ["1.21.4 · Vanilla · 10 h 40 min · ayer"]
+    );
+    detail.close();
 
-    // 7. Detail: edition badge before the version.
+    // 7. Detail: the edition before the version, on the data line.
     ctl.set_instances(mixta());
     let ficha = |id: &str, file: &str| {
         let mut d = fixtures::detail::sample_detail(id).unwrap();
@@ -276,7 +260,7 @@ fn biblioteca_con_ediciones() {
         snap(&ui, &out.join(file));
         let state = ui.global::<InstanceState>();
         let tag = by_id(&ui, "tag-edition");
-        assert_eq!(tag.len(), 1, "una insignia de edición en la cabecera");
+        assert_eq!(tag.len(), 1, "la palabra de la edición en la cabecera");
         (
             tag[0].accessible_label().unwrap().to_string(),
             state.get_item().meta.to_string(),
@@ -288,6 +272,10 @@ fn biblioteca_con_ediciones() {
     assert_eq!(
         ficha("survival-amigos", "ficha-bedrock.png"),
         ("Bedrock".into(), "BedrockOnLinux".into(), "".into())
+    );
+    assert_eq!(
+        labels(&ui, "header-line"),
+        ["BedrockOnLinux · 86 h 12 min · hace 2 horas"]
     );
     assert_eq!(
         ficha("skyblock-tecnico", "ficha-horizon.png"),
@@ -306,9 +294,28 @@ fn biblioteca_con_ediciones() {
         loader_version, "47.3.0",
         "en Java, la versión del loader sigue"
     );
+    // Never played: no «0 min» next to it.
+    ficha("quilt-pruebas", "ficha-sin-jugar.png");
+    assert_eq!(
+        labels(&ui, "header-line"),
+        ["1.21.5 · Quilt · Sin jugar todavía"]
+    );
+
+    // An unknown Bedrock engine has no version: no loose separator.
+    let fmt = ui.global::<Fmt>();
+    assert_eq!(
+        fmt.invoke_dot("".into(), "hace 2 horas".into()),
+        "hace 2 horas"
+    );
+    assert_eq!(fmt.invoke_dot("1.21.4".into(), "".into()), "1.21.4");
 
     // 8. In English.
     ctl.set_language("en");
+    settle();
+    assert_eq!(
+        labels(&ui, "header-line"),
+        ["1.21.5 · Quilt · Not played yet"]
+    );
     detail.close();
     ui.set_route(Route::Instances);
     assert_eq!(pills(&ui), ["All", "Java", "Bedrock", "Horizon"]);
@@ -330,5 +337,22 @@ fn biblioteca_con_ediciones() {
     assert_eq!(meta_de_la_primera(&ui), "1.19.2 · Custom");
     ctl.set_language("es");
     assert_eq!(meta_de_la_primera(&ui), "1.19.2 · Personalizado");
+
+    // 10. A recent card is too narrow for a Horizon nightly: the tooltip has what is cut.
+    ctl.set_instances(mixta());
+    ui.set_route(Route::Home);
+    settle();
+    let recent = by_id(&ui, "recent")
+        .into_iter()
+        .find(|e| e.accessible_label().as_deref() == Some("Skyblock técnico"))
+        .expect("the third recent");
+    let (p, size) = (recent.absolute_position(), recent.size());
+    ui.window().dispatch_event(WindowEvent::PointerMoved {
+        position: slint::LogicalPosition::new(p.x + size.width / 2.0, p.y + size.height / 2.0),
+    });
+    settle();
+    let tips = ui.global::<Tips>();
+    assert!(tips.get_shown());
+    assert_eq!(tips.get_text(), "26.3 · nightly 2026-12-13");
     ui.hide().unwrap();
 }
