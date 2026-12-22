@@ -1032,6 +1032,17 @@ pub const ESTADOS: &[Estado] = &[
         st.set_confirm_count(3);
         st.set_confirm_open(true);
     }),
+    est("trash_en", "muchas", |c| {
+        let st = c.ui.global::<TrashState>();
+        let row = st.get_items().row_data(0).unwrap();
+        st.set_items(lista(vec![row; 8]));
+    }),
+    est("trash_en", "borrar Bedrock", |c| {
+        let st = c.ui.global::<TrashState>();
+        st.set_confirm_name("Survival con amigos".into());
+        st.set_confirm_bedrock(2);
+        st.set_confirm_open(true);
+    }),
     // Doctor.
     est("doctor_es", "analizando", |c| {
         c.ui.global::<DoctorState>().set_state(LoadState::Loading)

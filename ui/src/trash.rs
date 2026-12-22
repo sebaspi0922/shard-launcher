@@ -11,22 +11,19 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::accounts::fill;
 use crate::backend::Backend;
-use crate::controller::Controller;
+use crate::controller::{Controller, sync};
 use crate::errors::Failure;
+use crate::instances::{Record, display_meta};
 use crate::{MainWindow, TrashItem, TrashState, art, i18n};
 
 /// Days an instance spends in the trash (`kTrashRetentionDays`).
 pub const RETENTION_DAYS: i64 = 30;
 
 /// An instance in the trash (`TrashedView`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Trashed {
     pub trash_id: String,
-    pub id: String,
-    pub name: String,
-    pub mc: String,
-    pub loader: String,
-    pub playtime_seconds: u64,
+    pub instance: Record,
     /// Segundos Unix.
     pub deleted_at: i64,
 }
@@ -35,11 +32,7 @@ impl From<lcore::instance::TrashedInstance> for Trashed {
     fn from(t: lcore::instance::TrashedInstance) -> Self {
         Self {
             trash_id: t.trash_id,
-            id: t.instance.id,
-            name: t.instance.name,
-            mc: t.instance.game.mc,
-            loader: t.instance.game.loader.as_str().into(),
-            playtime_seconds: t.instance.playtime_seconds,
+            instance: Record::from(t.instance),
             deleted_at: t.deleted_at,
         }
     }
@@ -111,6 +104,9 @@ pub struct Trash {
     actions: Box<dyn TrashActions>,
     now: Box<dyn Fn() -> i64>,
     state: RefCell<State>,
+    /// Kept for the whole life of the dialog: a new model would recreate the rows and the button
+    /// with the focus with them.
+    rows: Rc<VecModel<TrashItem>>,
 }
 
 impl Trash {
@@ -135,9 +131,11 @@ impl Trash {
                 busy_session: 0,
                 list_seq: 0,
             }),
+            rows: Rc::default(),
         });
         TRASH.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<TrashState>();
+        st.set_items(ModelRc::from(me.rows.clone()));
         on!(me, st, on_close, |t| t.close());
         on!(me, st, on_restore, |t, id| t.restore(&id));
         on!(me, st, on_ask_purge, |t, id| t.ask_purge(Some(id.as_str())));
@@ -305,7 +303,7 @@ impl Trash {
         let st = ui.global::<TrashState>();
         let s = self.state.borrow();
         st.set_open(s.open);
-        let now = (self.now)();
+        let (now, lang) = ((self.now)(), self.lang());
         let (state, rows) = match &s.list {
             List::Loading => (0, Vec::new()),
             List::Failed(f) => {
@@ -314,21 +312,35 @@ impl Trash {
                 (3, Vec::new())
             }
             List::Ready(l) if l.is_empty() => (1, Vec::new()),
-            List::Ready(l) => (2, l.iter().map(|t| item(t, now, s.busy.as_ref())).collect()),
+            List::Ready(l) => (
+                2,
+                l.iter()
+                    .map(|t| item(t, now, s.busy.as_ref(), &lang))
+                    .collect(),
+            ),
         };
         st.set_state(state);
-        st.set_items(ModelRc::new(VecModel::from(rows)));
+        sync(&self.rows, rows);
         st.set_busy(s.busy.is_some());
         match &s.confirm {
             Some(ids) => {
-                let single = (ids.len() == 1)
-                    .then(|| {
-                        self.items()
-                            .into_iter()
-                            .find(|t| t.trash_id == ids[0])
-                            .map(|t| t.name)
-                    })
-                    .flatten();
+                let going: Vec<Record> = self
+                    .items()
+                    .into_iter()
+                    .filter(|t| ids.contains(&t.trash_id))
+                    .map(|t| t.instance)
+                    .collect();
+                let single = match &going[..] {
+                    [one] if ids.len() == 1 => Some(one.name.as_str()),
+                    _ => None,
+                };
+                // The worlds and packs of Bedrock are in the game's folder, not in the trash.
+                let bedrock = going.iter().filter(|i| i.edition == "bedrock").count();
+                st.set_confirm_bedrock(match bedrock {
+                    0 => 0,
+                    n if n == ids.len() => 2,
+                    _ => 1,
+                });
                 // A single row: "Delete «x» forever?" (in Spanish); empty: the plural.
                 st.set_confirm_name(single.unwrap_or_default().into());
                 st.set_confirm_count(ids.len() as i32);
@@ -339,17 +351,16 @@ impl Trash {
     }
 }
 
-fn item(t: &Trashed, now: i64, busy: Option<&Busy>) -> TrashItem {
-    let (from, to) = art::icon_colors(&t.id);
+fn item(t: &Trashed, now: i64, busy: Option<&Busy>, lang: &str) -> TrashItem {
+    let i = &t.instance;
+    let (from, to) = art::icon_colors(&i.id);
     TrashItem {
         trash_id: t.trash_id.as_str().into(),
-        name: t.name.as_str().into(),
-        mc: t.mc.as_str().into(),
-        loader: t.loader.as_str().into(),
-        playtime: t.playtime_seconds.min(i32::MAX as u64) as i32,
-        ago: (now - t.deleted_at).clamp(0, i32::MAX as i64) as i32,
+        name: i.name.as_str().into(),
+        edition: i.edition.as_str().into(),
+        meta: display_meta(lang, i).into(),
         days_left: days_left(t.deleted_at, now) as i32,
-        initials: art::initials(&t.name).into(),
+        initials: art::initials(&i.name).into(),
         icon_from: from.into(),
         icon_to: to.into(),
         busy: matches!(busy, Some(Busy::All)) || busy == Some(&Busy::One(t.trash_id.clone())),
@@ -434,14 +445,23 @@ mod tests {
     #[test]
     fn fila_ocupada_segun_lo_que_se_hace() {
         let t = &crate::fixtures::trash::sample_trash()[0];
-        assert!(!item(t, NOW, None).busy);
-        assert!(item(t, NOW, Some(&Busy::All)).busy);
-        assert!(item(t, NOW, Some(&Busy::One(t.trash_id.clone()))).busy);
-        assert!(!item(t, NOW, Some(&Busy::One("otra".into()))).busy);
-        let i = item(t, NOW, None);
+        assert!(!item(t, NOW, None, "es").busy);
+        assert!(item(t, NOW, Some(&Busy::All), "es").busy);
+        assert!(item(t, NOW, Some(&Busy::One(t.trash_id.clone())), "es").busy);
+        assert!(!item(t, NOW, Some(&Busy::One("otra".into())), "es").busy);
+        let i = item(t, NOW, None, "es");
         assert_eq!(
-            (i.days_left, i.ago, i.initials.as_str()),
-            (28, 2 * D as i32, "PV")
+            (i.days_left, i.meta.as_str(), i.initials.as_str()),
+            (28, "1.20.4 · Fabric", "PV")
         );
+        // The name of a custom loader depends on the language.
+        let mut custom = t.clone();
+        custom.instance.loader = "custom".into();
+        custom.instance.meta = "1.19.2".into();
+        assert_eq!(
+            item(&custom, NOW, None, "es").meta,
+            "1.19.2 · Personalizado"
+        );
+        assert_eq!(item(&custom, NOW, None, "en").meta, "1.19.2 · Custom");
     }
 }
