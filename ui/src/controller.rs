@@ -21,7 +21,7 @@ use crate::launch::{self, Failure};
 use crate::notices::{CrashNotice, Crashes, Update, UpdateStatus, UpdateView};
 use crate::prefs::UiPrefs;
 use crate::{
-    AccountChip, Activity, Fmt, HomeState, InstanceItem, InstanceTab, InstancesState,
+    AccountChip, Activity, ContentState, Fmt, HomeState, InstanceItem, InstanceTab, InstancesState,
     LaunchFailure, LaunchPhase, LaunchState, LoadState, MainWindow, Notices, PillItem, Route,
     ServerItem, SettingsState, UpdatePhase, art, errors, face, i18n,
 };
@@ -156,7 +156,7 @@ pub fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
 
 /// `{nombre}` → value in an ARB text.
 /// The file a URL points to (the last part of the path, without query or anchor).
-fn nombre_de_url(url: &str) -> &str {
+pub(crate) fn nombre_de_url(url: &str) -> &str {
     let ruta = url.split(['?', '#']).next().unwrap_or(url);
     ruta.rsplit('/')
         .next()
@@ -293,6 +293,16 @@ impl Controller {
             }
         });
         on!(ctl, nt, on_update_restart, |c| {
+            // Restarting quits the app, and with it the modpack being installed.
+            let running =
+                c.ui.upgrade()
+                    .map(|u| u.global::<ContentState>().get_modpack_running())
+                    .unwrap_or_default();
+            if !running.is_empty() {
+                let msg = i18n::text(&c.lang(), "modpackRestartLater");
+                c.toast(&fill(msg, &[("name", &running)]), true);
+                return;
+            }
             let path = c.update.borrow().path.clone();
             if let Some(p) = path {
                 c.actions.restart_update(&p);

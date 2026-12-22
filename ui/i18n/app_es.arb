@@ -17,6 +17,12 @@
     }
   },
   "closeDialogBody": "Puedes dejarlo en segundo plano o salir del todo. Las partidas abiertas no se cierran.",
+  "closeDialogModpack": "Si sales, se cancela la instalación de «{name}».",
+  "@closeDialogModpack": {
+    "placeholders": {
+      "name": {}
+    }
+  },
   "closeDialogMinimize": "Dejar en segundo plano",
   "closeDialogQuit": "Salir",
   "closeDialogRemember": "Recordar mi elección",
@@ -890,8 +896,64 @@
   "modpackName": "Nombre de la instancia",
   "modpackNameHint": "El del modpack",
   "modpackInstall": "Instalar modpack",
-  "modpackInstalling": "Descargando los archivos del modpack…",
-  "modpackInstallingHint": "Puede tardar unos minutos. Si algo falla, la instancia a medias se borra.",
+  "modpackInstallingTitle": "Instalando «{name}»",
+  "@modpackInstallingTitle": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "modpackPreparing": "Preparando la instalación…",
+  "modpackInstalling": "Descargando archivos · {done} de {total}",
+  "@modpackInstalling": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "modpackFinishing": "Terminando la instalación…",
+  "modpackInstallingHint": "Puede tardar unos minutos. Si falla, no queda nada a medias.",
+  "modpackOneAtATime": "Solo se instala un modpack a la vez. Cuando termine este, podrás instalar otro.",
+  "modpackBackground": "Seguir en segundo plano",
+  "modpackSeeProgress": "Ver progreso",
+  "modpackReady": "Se instaló «{name}»",
+  "@modpackReady": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "modpackWarnings": "{count, plural, =1{Con 1 aviso} other{Con {count} avisos}}",
+  "@modpackWarnings": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "modpackSeeWarnings": "Ver avisos",
+  "modpackMoreWarnings": "{count, plural, =1{Y 1 aviso más} other{Y {count} avisos más}}",
+  "@modpackMoreWarnings": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "modpackFailed": "No se pudo instalar «{name}»",
+  "@modpackFailed": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "modpackRestartLater": "«{name}» se está instalando. Reinicia cuando termine.",
+  "@modpackRestartLater": {
+    "placeholders": {
+      "name": {}
+    }
+  },
   "modpackDoneTitle": "Modpack instalado",
   "modpackDoneBody": "Se descargaron {done} de {total} archivos.",
   "@modpackDoneBody": {

@@ -144,8 +144,6 @@ export global ContentState {
     in property <string> modpack-title;
     in property <string> modpack-file;
     in property <ModpackPhase> modpack-phase;
-    in property <int> modpack-done-count;
-    in property <int> modpack-total;
     in property <float> modpack-progress: -1;
     in property <bool> modpack-has-error;
     in property <string> modpack-error-message;
@@ -157,6 +155,10 @@ export global ContentState {
     in-out property <bool> modpack-from-url;
     in-out property <string> modpack-url;
     in-out property <string> modpack-name;
+    // Name of the modpack being installed, also with the dialog closed; "" = none.
+    in property <string> modpack-running;
+    in property <string> modpack-status;
+    in property <string> modpack-hint;
 
     callback shown();
     callback edition-changed(string);
@@ -186,6 +188,8 @@ export global ContentState {
     callback modpack-pick();
     callback modpack-install(string, string);
     callback modpack-close();
+    // Closes the dialog and the installation goes on.
+    callback modpack-background();
     callback modpack-open-instance();
 }
 
@@ -828,6 +832,7 @@ component VersionRow inherits Rectangle {
 // Ficha del proyecto (ProjectSheet): panel de 580 a la derecha, sobre un
 // velo; entra deslizándose.
 component ProjectSheet inherits Rectangle {
+    in property <bool> covered;
     property <ProjectItem> p: ContentState.sheet-project;
     property <bool> shown;
     init => { shown = true; }
@@ -838,6 +843,7 @@ component ProjectSheet inherits Rectangle {
     TouchArea { clicked => { ContentState.sheet-close(); } }
     // Fuera del panel, como en AccountPanel: no adelanta su animación.
     ModalScope {
+        covered: root.covered || ContentState.modpack-open;
         dismissed => { ContentState.sheet-close(); }
         panel := Rectangle {
             x: parent.width - 580px + (root.shown ? 0 : 145px);
@@ -1002,27 +1008,20 @@ component ProjectSheet inherits Rectangle {
     }
 }
 
-// StageProgress (backups_tab.dart): texto, cuenta y barra de 6.
+// StageProgress (backups_tab.dart): texto y barra de 6.
 component StageProgress inherits VerticalLayout {
     in property <string> label;
-    in property <int> done;
-    in property <int> total;
     // < 0 = indeterminada.
     in property <float> progress: -1;
-    HorizontalLayout {
-        Txt { text: root.label; style: Type.body-medium; color: Palette.text; horizontal-stretch: 1; }
-        if root.total > 0: HorizontalLayout {
-            horizontal-stretch: 0;
-            Txt { text: root.done + " / " + root.total; style: Type.body-small; color: Palette.text-muted; y: (parent.height - self.height) / 2; }
-        }
-    }
+    Txt { text: root.label; style: Type.body-medium; color: Palette.text; }
     Rectangle { height: 8px; }
     Rectangle {
         height: 6px;
         border-radius: 4px;
         clip: true;
-        background: Palette.surface2;
+        background: Palette.progress-track;
         accessible-role: progress-indicator;
+        accessible-label: root.label;
         accessible-value: root.progress < 0 ? "" : round(root.progress * 100) + " %";
         accessible-id: "progress";
         if root.progress >= 0: Rectangle {
@@ -1042,10 +1041,11 @@ component StageProgress inherits VerticalLayout {
 
 // Instalar un modpack (ModpackDialog): formulario, progreso y resultado.
 component ModpackDialog inherits Rectangle {
-    property <bool> busy: ContentState.modpack-phase == ModpackPhase.installing;
+    in property <bool> covered;
     property <bool> can-install: ContentState.modpack-fixed
         || (ContentState.modpack-from-url ? ContentState.modpack-url != "" : ContentState.modpack-file != "");
-    if ContentState.modpack-phase != ModpackPhase.done: FormDialog {
+    if ContentState.modpack-phase == ModpackPhase.form: FormDialog {
+        covered: root.covered;
         title: ContentState.modpack-title;
         icon: Icons.inventory-2;
         panel-width: 500px;
@@ -1063,7 +1063,6 @@ component ModpackDialog inherits Rectangle {
                         { value: "url", label: @tr("modpackFromUrl"), icon: Icons.link },
                     ];
                     selected: ContentState.modpack-from-url ? "url" : "file";
-                    enabled: !root.busy;
                     accessible-id: "modpack-from";
                     changed(v) => { ContentState.modpack-from(v == "url"); }
                 }
@@ -1073,13 +1072,12 @@ component ModpackDialog inherits Rectangle {
                 text: ContentState.modpack-file != "" ? ContentState.modpack-file : @tr("modpackChooseFile");
                 icon: Icons.upload-file;
                 accessible-id: "modpack-file";
-                clicked => { if !root.busy { ContentState.modpack-pick(); } }
+                clicked => { ContentState.modpack-pick(); }
             }
             if ContentState.modpack-from-url: LabeledField {
                 label: "URL";
                 placeholder: "https://cdn.modrinth.com/…/pack.mrpack";
                 prefix-icon: Icons.link;
-                enabled: !root.busy;
                 text <=> ContentState.modpack-url;
                 accessible-id: "modpack-url";
             }
@@ -1088,20 +1086,8 @@ component ModpackDialog inherits Rectangle {
         LabeledField {
             label: @tr("modpackName");
             placeholder: @tr("modpackNameHint");
-            enabled: !root.busy;
             text <=> ContentState.modpack-name;
             accessible-id: "field";
-        }
-        if root.busy: VerticalLayout {
-            Rectangle { height: 16px; }
-            StageProgress {
-                label: @tr("modpackInstalling");
-                done: ContentState.modpack-done-count;
-                total: ContentState.modpack-total;
-                progress: ContentState.modpack-progress;
-            }
-            Rectangle { height: 8px; }
-            Txt { text: @tr("modpackInstallingHint"); style: Type.body-small; color: Palette.text-secondary; }
         }
         if ContentState.modpack-has-error: VerticalLayout {
             Rectangle { height: 12px; }
@@ -1111,19 +1097,33 @@ component ModpackDialog inherits Rectangle {
             TextButton {
                 text: @tr("cancel");
                 height: 48px;
-                enabled: !root.busy;
                 accessible-id: "cancel";
                 clicked => { ContentState.modpack-close(); }
             }
             FilledButton {
                 text: @tr("modpackInstall");
-                enabled: !root.busy && root.can-install;
+                enabled: root.can-install;
                 accessible-id: "filled";
                 clicked => { ContentState.modpack-install(ContentState.modpack-url, ContentState.modpack-name); }
             }
         }
     }
+    // It can go on without the dialog: Esc and the veil do the same as the button.
+    if ContentState.modpack-phase == ModpackPhase.installing: FormDialog {
+        covered: root.covered;
+        title: ContentState.modpack-title;
+        panel-width: 500px;
+        accessible-id: "modpack-dialog";
+        dismissed => { ContentState.modpack-background(); }
+        StageProgress { label: ContentState.modpack-status; progress: ContentState.modpack-progress; }
+        Rectangle { height: 8px; }
+        Wrapped { spaced: true; text: ContentState.modpack-hint; style: Type.caption; color: Palette.text-secondary; }
+        DialogActions {
+            OutlinedButton { text: @tr("modpackBackground"); accessible-id: "modpack-background"; clicked => { ContentState.modpack-background(); } }
+        }
+    }
     if ContentState.modpack-phase == ModpackPhase.done: FormDialog {
+        covered: root.covered;
         title: @tr("modpackDoneTitle");
         icon: Icons.check-circle;
         accessible-id: "modpack-done";
@@ -1155,6 +1155,8 @@ component ModpackDialog inherits Rectangle {
 
 // Lo que va encima de toda la ventana: la ficha y el diálogo del modpack.
 export component ContentLayer inherits Rectangle {
-    if ContentState.sheet-open: ProjectSheet { }
-    if ContentState.modpack-open: ModpackDialog { }
+    // The close dialog is on top.
+    in property <bool> covered;
+    if ContentState.sheet-open: ProjectSheet { covered: root.covered; }
+    if ContentState.modpack-open: ModpackDialog { covered: root.covered; }
 }

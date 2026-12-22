@@ -22,8 +22,9 @@ use shard_ui::prefs::UiPrefs;
 use shard_ui::theme::Style;
 use shard_ui::window::Shell;
 use shard_ui::{
-    AccountsState, Backdrop, BackdropKind, HomeState, InstanceState, InstancesState, LaunchPhase,
-    LoadState, MainWindow, Notices, Palette, Route, Theme, Tips, UpdatePhase, fixtures,
+    AccountsState, Backdrop, BackdropKind, ContentState, HomeState, InstanceState, InstancesState,
+    LaunchPhase, LoadState, MainWindow, ModpackNotice, Notices, Palette, Route, Theme, Tips,
+    UpdatePhase, fixtures,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
@@ -809,6 +810,17 @@ fn aviso_de_version_nueva() {
     a.ctl.update_installed(Ok("/tmp/Shard.AppImage".into()));
     settle();
     assert_eq!(n.get_update_phase(), UpdatePhase::Ready);
+    // Restarting quits: with a modpack installing it says to wait instead.
+    let content = a.ui.global::<ContentState>();
+    content.set_modpack_running("Pack".into());
+    click(&by_label(&a.ui, "Reiniciar"));
+    assert_eq!(a.log.0.borrow().last().unwrap(), "install");
+    assert_eq!(
+        a.ui.get_toast_message(),
+        "«Pack» se está instalando. Reinicia cuando termine."
+    );
+    assert!(a.ui.get_toast_error(), "nothing was restarted: no check");
+    content.set_modpack_running("".into());
     click(&by_label(&a.ui, "Reiniciar"));
     assert_eq!(
         a.log.0.borrow().last().unwrap(),
@@ -875,6 +887,106 @@ fn los_avisos_ocupan_su_sitio() {
             near(bottom(&by_id(&a.ui, "toast")[0]), top - 24.0, "the toast");
         }
     }
+}
+
+/// The modpack strip takes the place of the new version one, under the crash: two at most.
+fn la_franja_del_modpack() {
+    let a = home_app("es");
+    a.ctl.show_crash(CrashNotice {
+        game_id: 2,
+        instance_id: "create-aeronautica".into(),
+        code: Some(1),
+        crash_report: None,
+        signal: None,
+    });
+    a.ctl.update_checked(Some(fixtures::sample_update()), false);
+    let n = a.ui.global::<Notices>();
+    let line = "Descargando archivos · 187 de 212";
+    n.set_modpack_line(line.into());
+    n.set_modpack_progress(0.88);
+    n.set_modpack_has_warnings(true);
+    for (w, h) in [(1280.0, 800.0), (960.0, 600.0), (768.0, 480.0)] {
+        resize_physical(&a.ui, w, h);
+        let sf = a.ui.window().scale_factor();
+        let (w, h) = (w / sf, h / sf);
+        for (state, buttons) in [
+            (ModpackNotice::Installing, vec!["Ver progreso"]),
+            (
+                ModpackNotice::Ready,
+                vec!["Abrir instancia", "Ver avisos", "Cerrar"],
+            ),
+            (
+                ModpackNotice::Failed,
+                vec!["Reintentar", "Detalles", "Cerrar"],
+            ),
+        ] {
+            let at = format!("{state:?} {w} × {h}");
+            n.set_modpack(state);
+            n.set_modpack_title("Instalando «Fabulously Optimized»".into());
+            settle();
+            assert!(by_id(&a.ui, "update-banner").is_empty(), "{at}");
+            let crash = &by_id(&a.ui, "crash-banner")[0];
+            let strip = &by_id(&a.ui, "modpack-banner")[0];
+            let top = strip.absolute_position().y;
+            assert!((top - bottom(crash)).abs() < 0.5, "{at}: {top}");
+            assert!((strip.size().height - 52.0).abs() < 0.5, "{at}");
+            assert!((bottom(strip) - h).abs() < 0.5, "{at}: {}", bottom(strip));
+            for b in &buttons {
+                let b = inside(strip, b);
+                assert!(
+                    right(&b) <= w && bottom(&b) <= h,
+                    "{at}: {} × {}",
+                    right(&b),
+                    bottom(&b)
+                );
+            }
+            let closes = strip
+                .query_descendants()
+                .match_predicate(|e| e.accessible_label().as_deref() == Some("Cerrar"))
+                .find_all()
+                .len();
+            assert_eq!(closes, usize::from(buttons.contains(&"Cerrar")), "{at}");
+        }
+    }
+
+    // A long name is the one that is cut, and it is whole in its tooltip.
+    let long = "Instalando «Un modpack con un nombre larguísimo que no cabe en su franja»";
+    n.set_modpack(ModpackNotice::Installing);
+    n.set_modpack_title(long.into());
+    settle();
+    let strip = &by_id(&a.ui, "modpack-banner")[0];
+    let (title, count) = (inside(strip, long), inside(strip, line));
+    assert!(count.size().width >= 180.0, "{:?}", count.size());
+    assert!(right(&title) <= count.absolute_position().x);
+    point_at(&a.ui, &title);
+    settle();
+    slint::platform::update_timers_and_animations();
+    let tooltip = by_id(&a.ui, "tooltip").remove(0);
+    assert_eq!(tooltip.accessible_label().unwrap(), long);
+
+    // With the reason of a failure cut too, the tooltip has both.
+    let reason = shard_ui::i18n::text("es", "errNetConnect");
+    n.set_modpack(ModpackNotice::Failed);
+    n.set_modpack_title("No se pudo instalar «Fabulously Optimized»".into());
+    n.set_modpack_line(reason.as_str().into());
+    a.ui.window().dispatch_event(WindowEvent::PointerExited);
+    settle();
+    let strip = &by_id(&a.ui, "modpack-banner")[0];
+    point_at(
+        &a.ui,
+        &inside(strip, "No se pudo instalar «Fabulously Optimized»"),
+    );
+    settle();
+    slint::platform::update_timers_and_animations();
+    let tooltip = by_id(&a.ui, "tooltip").remove(0);
+    assert_eq!(
+        tooltip.accessible_label().unwrap(),
+        format!("No se pudo instalar «Fabulously Optimized» · {reason}")
+    );
+
+    n.set_modpack(ModpackNotice::None);
+    settle();
+    assert_eq!(by_id(&a.ui, "update-banner").len(), 1);
 }
 
 /// At the bottom of the window a tooltip goes above what it explains, not over it.
@@ -1315,6 +1427,7 @@ fn interacciones() {
     cierre_por_senal();
     aviso_de_version_nueva();
     los_avisos_ocupan_su_sitio();
+    la_franja_del_modpack();
     los_globos_no_tapan_su_aviso();
     entrar_a_un_servidor();
     jugar_visible_en_ventanas_bajas();
