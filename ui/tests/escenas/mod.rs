@@ -261,6 +261,17 @@ pub const SCENES: &[Scene] = &[
             type_into(c.ui, "search", "zzz");
         },
     },
+    Scene {
+        name: "instances_error_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            c.ctl.set_failed(
+                "No se pudieron leer las instancias".into(),
+                "io: permission denied".into(),
+            )
+        },
+    },
     // Mixed library: the edition word on the covers, the rows and the hero (a Bedrock one).
     Scene {
         name: "instances_mixed_es",

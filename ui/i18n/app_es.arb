@@ -299,6 +299,17 @@
       }
     }
   },
+  "instancesCountFiltered": "{shown} de {total}",
+  "@instancesCountFiltered": {
+    "placeholders": {
+      "shown": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
   "instancesSearch": "Buscar por nombre, versión o loader",
   "instancesNew": "Nueva instancia",
   "instancesEmptyTitle": "Aún no tienes instancias",
@@ -306,6 +317,13 @@
   "instancesNoResults": "Nada coincide con «{q}»",
   "@instancesNoResults": {
     "placeholders": {
+      "q": {}
+    }
+  },
+  "instancesNoResultsIn": "Nada de {edition} coincide con «{q}»",
+  "@instancesNoResultsIn": {
+    "placeholders": {
+      "edition": {},
       "q": {}
     }
   },
