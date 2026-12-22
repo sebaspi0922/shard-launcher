@@ -186,6 +186,8 @@ pub const ESTADOS: &[Estado] = &[
     estrecha("instances_noresults_es"),
     estrecha("skins_es"),
     estrecha("instance_content_es"),
+    estrecha("create_instance_es"),
+    estrecha("server_dialog_en"),
     // Custom background: the veil is all that separates the text from the photo.
     foto("home_es", "foto clara", Fondo::Claro, 0.45),
     foto("home_es", "foto oscura", Fondo::Oscuro, 0.45),
@@ -1015,6 +1017,10 @@ pub const ESTADOS: &[Estado] = &[
         let st = c.ui.global::<CreateInstanceState>();
         st.set_name("Mi mundo".into());
         st.set_busy(true);
+    }),
+    est("create_instance_es", "nombre largo", |c| {
+        c.ui.global::<CreateInstanceState>()
+            .set_name("Aeronáutica ".repeat(10).into())
     }),
     est("create_instance_es", "falló al crear", |c| {
         let st = c.ui.global::<CreateInstanceState>();

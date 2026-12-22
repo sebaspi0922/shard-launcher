@@ -334,7 +334,6 @@ component ChangeSkin inherits VerticalLayout {
     }
     if SkinsState.from-url: VerticalLayout {
         spacing: 6px;
-        // Not a LabeledField: its label needs a flat colour behind, and this can be over a photo.
         TextField {
             text <=> SkinsState.url;
             placeholder: "https://…/skin.png";

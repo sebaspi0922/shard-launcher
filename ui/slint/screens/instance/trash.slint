@@ -167,7 +167,6 @@ component TrashRow inherits ListCell {
 component TrashDialog inherits FormDialog {
     property <int> destination: -1;
     title: @tr("trashTitle");
-    icon: Icons.delete;
     panel-width: 620px;
     covered: TrashState.confirm-open;
     dismissed => { TrashState.close(); }

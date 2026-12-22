@@ -948,6 +948,17 @@ pub const SCENES: &[Scene] = &[
             settings(c, Some("es"));
         },
     },
+    // The dialog of a single field: its name above and its help below.
+    Scene {
+        name: "curseforge_key_en",
+        lang: "en",
+        language: Some("en"),
+        setup: |c| {
+            settings(c, Some("en"));
+            c.ui.global::<shard_ui::CurseforgeKey>()
+                .set_dialog_open(true);
+        },
+    },
     Scene {
         name: "settings_update_en",
         lang: "en",

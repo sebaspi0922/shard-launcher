@@ -89,7 +89,6 @@ component BackupCheck inherits Rectangle {
 
 component ChangeVersionDialog inherits FormDialog {
     title: @tr("changeVersionTitle", ChangeVersionState.name);
-    icon: Icons.swap-vert;
     panel-width: 720px;
     dismissed => { ChangeVersionState.cancel(); }
     HorizontalLayout {

@@ -155,7 +155,6 @@ export component SettingsTab inherits Rectangle {
     in property <bool> bedrock;
     // Horizon: no memory or JVM (it is Rust, not Java); the window yes.
     in property <bool> horizon;
-    property <color> field-backdrop: Palette.card(Palette.surface1);
     if InstSettingsState.ready: VerticalLayout {
         fl := Flickable {
             vertical-stretch: 1;
@@ -181,7 +180,6 @@ export component SettingsTab inherits Rectangle {
                         LabeledField {
                             text <=> InstSettingsState.name;
                             label: @tr("isName");
-                            backdrop: root.field-backdrop;
                             accessible-id: "name-field";
                             edited => { InstSettingsState.edited(); }
                         }
@@ -261,7 +259,6 @@ export component SettingsTab inherits Rectangle {
                                 preferred-width: 0;
                                 text <=> InstSettingsState.width;
                                 label: @tr("isWidth");
-                                backdrop: root.field-backdrop;
                                 accessible-id: "width-field";
                                 edited => { InstSettingsState.edited(); }
                             }
@@ -269,14 +266,14 @@ export component SettingsTab inherits Rectangle {
                                 horizontal-stretch: 0;
                                 padding-left: 8px;
                                 padding-right: 8px;
-                                Txt { width: self.preferred-width; y: (parent.height - self.height) / 2; text: "×"; style: Type.title-medium; color: Palette.text-muted; }
+                                // Level with the boxes, which start under their 23 px of label.
+                                Txt { width: self.preferred-width; y: 23px + (40px - self.height) / 2; text: "×"; style: Type.title-medium; color: Palette.text-muted; }
                             }
                             LabeledField {
                                 horizontal-stretch: 1;
                                 preferred-width: 0;
                                 text <=> InstSettingsState.height;
                                 label: @tr("isHeight");
-                                backdrop: root.field-backdrop;
                                 accessible-id: "height-field";
                                 edited => { InstSettingsState.edited(); }
                             }

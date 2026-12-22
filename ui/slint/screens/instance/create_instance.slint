@@ -696,7 +696,6 @@ component CreateInstanceDialog inherits FormDialog {
     // Sin otras ediciones el diálogo es el de siempre, con su título de siempre.
     property <bool> has-editions: CreateInstanceState.horizon || CreateInstanceState.bedrock;
     title: CreateInstanceState.picking || !root.has-editions ? @tr("createTitle") : @tr("createTitleEdition", CreateInstanceState.edition-name);
-    icon: Icons.add-box;
     panel-width: 720px;
     dismissed => { CreateInstanceState.cancel(); }
     if CreateInstanceState.picking: EditionStep {
@@ -706,7 +705,6 @@ component CreateInstanceDialog inherits FormDialog {
         LabeledField {
             text <=> CreateInstanceState.name;
             label: @tr("createName");
-            text-size: Type.body-large.size;
             placeholder: @tr("createNameHint");
             error: CreateInstanceState.name-error;
             accessible-id: "field";
@@ -714,7 +712,7 @@ component CreateInstanceDialog inherits FormDialog {
             // Al abrir ya en el formulario o al llegar desde las tarjetas.
             init => { self.focus-input(); }
         }
-        Rectangle { height: 20px; }
+        Rectangle { height: 16px; }
         if CreateInstanceState.edition == "java": HorizontalLayout {
             height: 330px;
             VersionPicker {
