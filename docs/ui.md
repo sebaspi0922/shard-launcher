@@ -66,7 +66,7 @@ System notifications: game closed with an error, modpack download finished and a
 ## 4. Visual system (own)
 
 - **Dark theme** by default. The light one is left for later.
-- **Tokens:** near-black base background with a slight tint of the accent, layered surfaces (1–3) with transparency and 1 px borders at low opacity, radius 12 on cards and 8 on controls, spacing in multiples of 4.
+- **Tokens:** near-black base background with a slight tint of the accent, layered surfaces (1–3), radius 12 on cards and 8 on controls, spacing in multiples of 4. Shard separates surfaces by tone and keeps lines for controls and floating layers; the other styles add transparency and 1 px borders at low opacity.
 - **Accent:** extracted from the background with `material_color_utilities` (quantizer + scoring) or chosen from presets. From it the tone scale is generated (container, text on accent, hover).
 - **Background:** image chosen by the user or a generated gradient (no Roxy art), with adjustable blur and darkening. In «modo rendimiento» (performance mode) there is no blur or background animation.
 - **Typography:** Inter (OFL, included) for the interface and a monospaced font for the console. No Mojang fonts.

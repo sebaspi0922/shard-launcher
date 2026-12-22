@@ -13,10 +13,10 @@ import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
 import { PlayButton, OutlinedButton, TextButton, LaunchPhase } from "../components/buttons.slint";
 import { StopState } from "../components/stop.slint";
 import { EmptyState, LaunchFailureNote, LaunchFailure, ConfirmDialog } from "../components/feedback.slint";
-import { Tag, TipArea } from "../components/common.slint";
+import { MetaLine, TipArea } from "../components/common.slint";
 import { MenuPanel, MenuEntry, MenuDivider } from "../components/menu.slint";
 import { ModalScope } from "../components/modal.slint";
-import { InstanceIcon, InstanceItem } from "instances.slint";
+import { InstanceIcon, InstanceItem, InstancesState } from "instances.slint";
 import { ContentTab } from "instance/content.slint";
 import { BedrockContentTab } from "instance/bedrock_content.slint";
 import { WorldsTab } from "instance/worlds.slint";
@@ -99,9 +99,11 @@ component HeaderIconButton inherits Rectangle {
 }
 
 // Header (_Header): landscape, veil, "← Instancias", icon, name,
-// tags, folder, menu and Jugar.
+// data line, folder, menu and Jugar.
 component Header inherits Rectangle {
     property <InstanceItem> item: InstanceState.item;
+    property <string> version: InstanceState.loader-version == "" ? root.item.meta
+        : root.item.meta + " " + InstanceState.loader-version;
     height: 168px;
     border-radius: Theme.radius-panel;
     accessible-id: "header";
@@ -124,7 +126,7 @@ component Header inherits Rectangle {
             image-fit: fill;
             accessible-role: none;
         }
-        Rectangle { background: @linear-gradient(90deg, #000000B8 0%, #00000054 100%); }  // color-ok: veil tuned to the landscape art; P10 replaces it with scrim
+        Rectangle { background: @linear-gradient(90deg, #000000B8 0%, #00000062 100%); }  // color-ok: veil tuned to the landscape art; P10 replaces it with scrim
         // 48 touch area; the 32 pill is visible.
         back := Rectangle {
             x: 12px;
@@ -167,23 +169,13 @@ component Header inherits Rectangle {
                 horizontal-stretch: 1;
                 Txt { text: root.item.name; style: Type.headline-medium; accessible-id: "txt-name"; }
                 Rectangle { height: 8px; }
-                HorizontalLayout {
-                    alignment: start;
-                    spacing: 8px;
-                    Tag { text: Fmt.edition(root.item.edition); strong: true; accessible-id: "tag-edition"; }
-                    Tag {
-                        text: InstanceState.loader-version == "" ? root.item.meta
-                            : root.item.meta + " " + InstanceState.loader-version;
-                        strong: true;
-                        accessible-id: "tag";
-                    }
-                    Tag { text: Fmt.playtime(root.item.playtime); icon: Icons.schedule; strong: true; accessible-id: "tag"; }
-                    Tag {
-                        text: root.item.last-ago < 0 ? @tr("homeNeverPlayed") : Fmt.relative(root.item.last-ago);
-                        icon: Icons.history;
-                        strong: true;
-                        accessible-id: "tag";
-                    }
+                MetaLine {
+                    edition: InstancesState.edition-tag(root.item.edition);
+                    text: Fmt.dot(root.version, Fmt.dot(root.item.playtime >= 60 ? Fmt.playtime(root.item.playtime) : "", Fmt.last-session(root.item.last-ago)));
+                    style: Type.body;
+                    color: Palette.text;
+                    edition-id: "tag-edition";
+                    line-id: "header-line";
                 }
             }
             Rectangle { width: 16px; }
@@ -228,7 +220,7 @@ component Header inherits Rectangle {
     // Border above the clipped landscape.
     Rectangle {
         border-radius: root.border-radius;
-        border-width: 1px;
+        border-width: Theme.card-edge;
         border-color: Palette.border;
     }
 }

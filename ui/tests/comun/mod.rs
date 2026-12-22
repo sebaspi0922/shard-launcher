@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
+use lcore::instance::{GameVersion, LoaderKind};
 use shard_ui::controller::{Actions, Controller};
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
@@ -193,4 +194,46 @@ pub fn type_line(ui: &MainWindow, text: &str) {
         ui.window()
             .dispatch_event(WindowEvent::KeyReleased { text: t });
     }
+}
+
+pub fn game(loader: LoaderKind, mc: &str, loader_version: Option<&str>) -> GameVersion {
+    GameVersion {
+        mc: mc.into(),
+        loader,
+        loader_version: loader_version.map(Into::into),
+        extra: Default::default(),
+    }
+}
+
+/// The game that [`mixta`] sets on its two instances that are not Java.
+pub fn juego_de(id: &str) -> Option<GameVersion> {
+    match id {
+        "survival-amigos" => Some(game(
+            LoaderKind::Bedrock,
+            "latest",
+            Some("bedrock_on_linux"),
+        )),
+        "skyblock-tecnico" => Some(game(
+            LoaderKind::Horizon,
+            "26.3",
+            Some("nightly-2026-12-13-7ec3f5b"),
+        )),
+        _ => None,
+    }
+}
+
+/// Three Java (Create, Vanilla puro, Pruebas de shaders), a Bedrock with BedrockOnLinux
+/// (Survival con amigos) and a Horizon with a nightly (Skyblock técnico).
+pub fn mixta() -> Vec<Record> {
+    fixtures::sample_instances()
+        .into_iter()
+        .map(|r| match juego_de(&r.id) {
+            Some(g) => {
+                let mut d = fixtures::detail::sample_detail(&r.id).unwrap();
+                d.instance.game = g;
+                Record::from(d.instance)
+            }
+            None => r,
+        })
+        .collect()
 }

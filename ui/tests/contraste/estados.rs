@@ -3,7 +3,7 @@
 //! changes the state globals, as the controllers would.
 
 use crate::comun::{by_id, click};
-use crate::escenas::{Ctx, parando, type_into};
+use crate::escenas::{Ctx, detail, parando, type_into};
 
 use shard_ui::instances::Phase;
 use shard_ui::launch::Failure;
@@ -161,6 +161,8 @@ pub const ESTADOS: &[Estado] = &[
     foto("home_es", "foto clara sin atenuar", Fondo::Claro, 0.0),
     foto("instances_grid_es", "foto clara", Fondo::Claro, 0.45),
     foto("instances_grid_es", "foto oscura", Fondo::Oscuro, 0.45),
+    // The names of the columns sit on the page itself.
+    foto("instances_list_en", "foto clara", Fondo::Claro, 0.45),
     foto("settings_es", "foto clara", Fondo::Claro, 0.45),
     foto("settings_es", "foto oscura", Fondo::Oscuro, 0.45),
     foto("content_search_es", "foto clara", Fondo::Claro, 0.45),
@@ -219,6 +221,28 @@ pub const ESTADOS: &[Estado] = &[
         st.set_hero(h);
     }),
     est("home_es", "el juego se cerró", se_cierra),
+    // The brightest art there is under the data line of the hero: with a long one, that leaves
+    // the veil of the left side, and with the failure note, that pushes it up.
+    est("home_es", "nieve en el héroe", |c| {
+        let st = c.ui.global::<HomeState>();
+        st.invoke_select("vanilla-puro".into());
+        let mut h = st.get_hero();
+        h.edition = "horizon".into();
+        h.meta = "26.3 · nightly 2026-12-13".into();
+        st.set_hero(h);
+    }),
+    est("home_es", "nieve en el héroe y un fallo", |c| {
+        c.ui.global::<HomeState>()
+            .invoke_select("vanilla-puro".into());
+        c.ctl.set_failure(
+            "vanilla-puro",
+            Failure::Launch {
+                kind: "java_required".into(),
+                cause: None,
+                message: "hace falta Java 21".into(),
+            },
+        );
+    }),
     est("home_es", "sin servidores", |c| c.ctl.set_servers(vec![])),
     est("home_es", "cuenta sin conexión", |c| {
         c.ctl.set_account_kind(false)
@@ -524,6 +548,9 @@ pub const ESTADOS: &[Estado] = &[
         st.set_confirm_name(s.name);
         st.set_confirm_id(s.id);
     }),
+    est("server_dialog_en", "lista abierta", |c| {
+        click(&by_id(c.ui, "select")[0])
+    }),
     est("server_dialog_en", "error", |c| {
         let st = c.ui.global::<ServersState>();
         st.set_dialog_error("Type an address".into());
@@ -542,6 +569,9 @@ pub const ESTADOS: &[Estado] = &[
         let st = c.ui.global::<InstanceState>();
         st.set_found(false);
         st.set_loading(true);
+    }),
+    est("instance_worlds_es", "nieve en la cabecera", |c| {
+        detail(c, "vanilla-puro", InstanceTab::Worlds)
     }),
     est("instance_worlds_es", "no existe", |c| {
         let st = c.ui.global::<InstanceState>();
