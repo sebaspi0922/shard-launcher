@@ -243,6 +243,17 @@ pub const ESTADOS: &[Estado] = &[
             },
         );
     }),
+    est("home_es", "nieve en el héroe, en marcha", |c| {
+        c.ui.global::<HomeState>()
+            .invoke_select("vanilla-puro".into());
+        c.ctl.set_phase("vanilla-puro", Phase::Running);
+    }),
+    est("home_es", "nieve en el héroe, parando", |c| {
+        c.ui.global::<HomeState>()
+            .invoke_select("vanilla-puro".into());
+        c.ctl.set_phase("vanilla-puro", Phase::Running);
+        parando(c, "vanilla-puro");
+    }),
     est("home_es", "sin servidores", |c| c.ctl.set_servers(vec![])),
     est("home_es", "cuenta sin conexión", |c| {
         c.ctl.set_account_kind(false)
@@ -290,6 +301,18 @@ pub const ESTADOS: &[Estado] = &[
     est("instances_list_en", "parando", |c| {
         c.ctl.set_phase("survival-amigos", Phase::Running);
         parando(c, "survival-amigos");
+    }),
+    // One of each edition, and the cover of «Vanilla puro» is snow.
+    est("instances_mixed_es", "en marcha", |c| {
+        for id in ["survival-amigos", "vanilla-puro", "skyblock-tecnico"] {
+            c.ctl.set_phase(id, Phase::Running);
+        }
+    }),
+    est("instances_mixed_es", "parando", |c| {
+        for id in ["survival-amigos", "vanilla-puro", "skyblock-tecnico"] {
+            c.ctl.set_phase(id, Phase::Running);
+            parando(c, id);
+        }
     }),
     est("instances_grid_es", "no se pudo parar", |c| {
         aviso(c, "stopFailed", true)
@@ -572,6 +595,19 @@ pub const ESTADOS: &[Estado] = &[
     }),
     est("instance_worlds_es", "nieve en la cabecera", |c| {
         detail(c, "vanilla-puro", InstanceTab::Worlds)
+    }),
+    est(
+        "instance_worlds_es",
+        "nieve en la cabecera, en marcha",
+        |c| {
+            detail(c, "vanilla-puro", InstanceTab::Worlds);
+            c.ctl.set_phase("vanilla-puro", Phase::Running);
+        },
+    ),
+    est("instance_worlds_es", "nieve en la cabecera, parando", |c| {
+        detail(c, "vanilla-puro", InstanceTab::Worlds);
+        c.ctl.set_phase("vanilla-puro", Phase::Running);
+        parando(c, "vanilla-puro");
     }),
     est("instance_worlds_es", "no existe", |c| {
         let st = c.ui.global::<InstanceState>();

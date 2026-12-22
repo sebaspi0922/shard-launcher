@@ -214,13 +214,8 @@ pub const SCENES: &[Scene] = &[
         lang: "en",
         language: Some("en"),
         setup: |c| {
-            let mut l = fixtures::sample_instances();
-            let r = &mut l[0];
-            r.name = "Survival with friends season 3".into();
-            r.loader = "bedrock".into();
-            r.edition = "bedrock".into();
-            r.mc = "BedrockOnLinux".into();
-            r.meta = "BedrockOnLinux".into();
+            let mut l = mixta();
+            l[0].name = "Survival with friends season 3".into();
             c.ctl.set_instances(l);
             c.ctl.set_phase("survival-amigos", Phase::Running);
             c.ctl.ask_stop("survival-amigos");

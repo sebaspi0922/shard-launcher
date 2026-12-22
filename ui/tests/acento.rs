@@ -204,17 +204,15 @@ fn the_hero_and_the_cards_have_no_loader_dot() {
 }
 
 /// Cards and rows have no line that marks the pointer: only their tone. A row keeps it over
-/// its play button, whose TouchArea takes the pointer from the row's.
-fn a_row_stays_lit_over_its_play_button() {
+/// its play button, whose TouchArea takes the pointer from the row's. So does a card, and it
+/// is the same with Play, with the Stop of a running game and while it is stopping.
+fn cards_and_rows_stay_lit_over_their_play_button() {
     let (ui, ctl) = app(Route::Instances);
-    ctl.model.borrow_mut().grid = false;
-    ctl.refresh();
-    settle();
     let c = ui.global::<Palette>();
-    // 6 px inside the left edge, at mid height: clear of the icon and of the dividers.
-    let grounds = || {
+    // 6 px inside the left edge, at mid height: clear of the cover, the icon and the dividers.
+    let grounds = |id: &str| {
         let s = snap(&ui);
-        by_id(&ui, "row")
+        by_id(&ui, id)
             .iter()
             .map(|e| {
                 let (p, size) = (e.absolute_position(), e.size());
@@ -222,13 +220,36 @@ fn a_row_stays_lit_over_its_play_button() {
             })
             .collect::<Vec<_>>()
     };
-    let g = grounds();
-    assert_eq!(g.len(), 5);
-    assert!(g.iter().all(|&p| near(p, c.get_surface1())), "{g:02X?}");
-    point(&ui, center(&by_id(&ui, "row-play")[0]));
-    let g = grounds();
-    assert!(near(g[0], c.get_surface2()), "the row pointed at: {g:02X?}");
-    assert!(near(g[1], c.get_surface1()), "the next one: {g:02X?}");
+    let id = "survival-amigos";
+    for (cell, play, grid) in [("card", "card-play", true), ("row", "row-play", false)] {
+        ctl.model.borrow_mut().grid = grid;
+        ctl.set_phase(id, Phase::Idle);
+        settle();
+        point(&ui, LogicalPosition::new(640.0, 4.0));
+        let g = grounds(cell);
+        assert_eq!(g.len(), 5);
+        assert!(g.iter().all(|&p| near(p, c.get_surface1())), "{g:02X?}");
+        for label in ["Jugar", "Parar", "Parando…"] {
+            match label {
+                "Parar" => ctl.set_phase(id, Phase::Running),
+                "Parando…" => {
+                    ctl.ask_stop(id);
+                    ctl.accept_stop();
+                }
+                _ => {}
+            }
+            settle();
+            let button = &by_id(&ui, play)[0];
+            assert_eq!(button.accessible_label().as_deref(), Some(label));
+            point(&ui, center(button));
+            let g = grounds(cell);
+            assert!(near(g[0], c.get_surface2()), "{cell}, {label}: {g:02X?}");
+            assert!(
+                near(g[1], c.get_surface1()),
+                "{cell} next, {label}: {g:02X?}"
+            );
+        }
+    }
 
     // In a style that draws the edge of its panels, the lit row does not cover it.
     ctl.set_prefs(UiPrefs {
@@ -259,5 +280,5 @@ fn accent_only_for_play_selection_and_focus() {
     .expect("platform");
     play_and_join_are_neutral_until_pointed_or_focused();
     the_hero_and_the_cards_have_no_loader_dot();
-    a_row_stays_lit_over_its_play_button();
+    cards_and_rows_stay_lit_over_their_play_button();
 }

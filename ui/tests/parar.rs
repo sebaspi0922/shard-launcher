@@ -430,6 +430,68 @@ fn varias_a_la_vez() {
     a.ui.hide().unwrap();
 }
 
+/// A Bedrock and a Horizon at once in the mixed library: each Stop asks about its own game,
+/// and only the BedrockOnLinux one warns that it may close without saving.
+fn dos_ediciones_a_la_vez() {
+    let a = vacia(Route::Instances);
+    a.ctl.set_instances(comun::mixta());
+    let (bedrock, horizon) = ("survival-amigos", "skyblock-tecnico");
+    a.poner(bedrock, Phase::Running);
+    a.poner(horizon, Phase::Running);
+    a.rec.take();
+    let etiquetas = |id: &str| -> Vec<String> {
+        by_id(&a.ui, id)
+            .iter()
+            .map(|b| b.accessible_label().unwrap_or_default().to_string())
+            .collect()
+    };
+    let st = a.ui.global::<StopState>();
+    let pregunta = |boton: &ElementHandle, id: &str, nombre: &str, aviso: &str| {
+        click_y_settle(boton);
+        assert_eq!((st.get_id(), st.get_name()), (id.into(), nombre.into()));
+        comun::by_label(&a.ui, &i18n::text("es", aviso));
+        click_y_settle(&boton_del_dialogo(&a.ui, "Cancelar"));
+    };
+    for (boton, route, grid) in [
+        ("card-play", Route::Instances, true),
+        ("row-play", Route::Instances, false),
+        ("mini-play", Route::Home, true),
+    ] {
+        a.ctl.model.borrow_mut().grid = grid;
+        a.ctl.refresh();
+        a.ui.set_route(route);
+        settle();
+        let k: Vec<_> = (0..)
+            .zip(etiquetas(boton))
+            .filter_map(|(k, e)| (e == "Parar").then_some(k))
+            .collect();
+        let b = by_id(&a.ui, boton);
+        // At home the first one is in the big card.
+        let primero = match boton {
+            "mini-play" => by_id(&a.ui, "hero-play-btn")[0].clone(),
+            _ => b[k[0]].clone(),
+        };
+        pregunta(&primero, bedrock, "Survival con amigos", "stopBodyBedrock");
+        let otro = &b[*k.last().unwrap()];
+        pregunta(otro, horizon, "Skyblock técnico", "stopBody");
+    }
+    assert!(a.rec.take().is_empty());
+    let otro = by_id(&a.ui, "mini-play")
+        .into_iter()
+        .find(|b| b.accessible_label().as_deref() == Some("Parar"))
+        .unwrap();
+    click_y_settle(&otro);
+    click_y_settle(&boton_del_dialogo(&a.ui, "Parar"));
+    assert_eq!(a.rec.take(), [format!("stop {horizon}")]);
+    a.ui.set_route(Route::Instances);
+    settle();
+    assert_eq!(
+        etiquetas("card-play"),
+        ["Parar", "Jugar", "Jugar", "Parando…", "Jugar"]
+    );
+    a.ui.hide().unwrap();
+}
+
 fn la_barra_dice_lo_que_sabe() {
     // While the list loads, or if it failed, it says nothing.
     let a = vacia(Route::Instances);
@@ -534,5 +596,6 @@ fn parar_una_partida() {
     la_partida_que_acaba_cierra_la_pregunta();
     sin_proceso_no_hay_parar();
     varias_a_la_vez();
+    dos_ediciones_a_la_vez();
     la_barra_dice_lo_que_sabe();
 }

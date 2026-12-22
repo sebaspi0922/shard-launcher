@@ -510,11 +510,5 @@ fn bedrock_en_crear_y_en_el_detalle() {
     assert!(!ui.get_toast_error());
     ui.hide().unwrap();
 
-    let mut lista = instances();
-    lista.iter_mut().for_each(|r| {
-        if r.loader == "bedrock" {
-            r.edition = "bedrock".into();
-        }
-    });
-    comun::la_partida_se_para(lista, "survival-amigos");
+    comun::la_partida_se_para(comun::mixta(), "survival-amigos");
 }
