@@ -263,7 +263,6 @@ component Category inherits Rectangle {
     background: Palette.surface2;
     t := Txt {
         x: 7px;
-        y: 2px;
         width: parent.width - 14px;
         text: root.text;
         style: Type.label-small;
@@ -312,13 +311,13 @@ component ProjectCard inherits ListCell {
         // Título y autor en una línea (Text.rich): misma línea base.
         HorizontalLayout {
             y: 0;
-            height: 20px;
+            height: title.height;
             title := Txt { text: root.item.title; style: Type.title-medium; horizontal-stretch: 0; }
             // Los dos espacios de «  de autor» (Slint los mide un poco más).
             if root.item.author != "": Rectangle { width: 6px; }
             if root.item.author != "": Txt {
                 // Línea base de bodySmall alineada con la de titleMedium.
-                y: 3.3px;
+                y: 4px;
                 text: root.item.author;
                 style: Type.body-small;
                 color: Palette.text-muted;
@@ -327,16 +326,16 @@ component ProjectCard inherits ListCell {
         }
         Wrapped {
             spaced: true;
-            y: 24px;
+            y: title.height + 4px;
             width: parent.width;
             text: root.item.description;
             style: Type.body-small;
             max-lines: 2;
         }
-        // Fila inferior: 48 de alto con el botón, 23 con la insignia (el medio
+        // Fila inferior: 48 de alto con el botón, 25 con la insignia (el medio
         // píxel del centrado va hacia abajo, como en Flutter).
         HorizontalLayout {
-            property <length> row-h: root.item.installed ? 23px : 48px;
+            property <length> row-h: root.item.installed ? 25px : 48px;
             y: parent.height - self.row-h;
             height: self.row-h;
             Icon { glyph: Icons.download; size: 15px; color: Palette.text-muted; y: ceil((parent.height - self.height) / 2 / 1px) * 1px; }
@@ -390,8 +389,8 @@ component Segments inherits Rectangle {
     width: options.length * seg;
     height: 40px;
     accessible-role: groupbox;
-    m0 := Txt { visible: false; style: Type.label-medium; text: root.options[0].label; }
-    m1 := Txt { visible: false; style: Type.label-medium; text: root.options[1].label; }
+    m0 := Txt { visible: false; style: Type.label; text: root.options[0].label; }
+    m1 := Txt { visible: false; style: Type.label; text: root.options[1].label; }
     box := Rectangle {
         y: 4px;
         height: 32px;
@@ -425,7 +424,7 @@ component Segments inherits Rectangle {
                 if o.icon != "": Icon { glyph: o.icon; size: 16px; color: on ? Palette.on-accent-container : Palette.text-secondary; y: (parent.height - self.height) / 2; }
                 Txt {
                     text: o.label;
-                    style: on ? Type.title-small : Type.label-medium;
+                    style: { size: Type.label.size, weight: on ? 600 : 500, line-height: Type.label.line-height, letter-spacing: 0, nudge: Type.label.nudge };
                     color: on ? Palette.on-accent-container : Palette.text-secondary;
                     y: (parent.height - self.height) / 2;
                 }
@@ -509,8 +508,8 @@ export component ContentPage inherits Rectangle {
     property <length> pad: 32px;
     property <length> top: 4px;
     property <length> avail: root.width - 2 * pad;
-    // Cabecera: 31 + 4 + 20.
-    property <length> header-h: 55px;
+    // Cabecera: título y subtítulo, 4 entre ellos.
+    property <length> header-h: title.height + 4px + subtitle.height;
     // El aviso de destino o, sin él, los chips de edición.
     property <length> target-h: ContentState.has-target ? 66px + 16px : ContentState.show-editions ? 36px + 16px : 0;
     property <length> search-y: top + header-h + 16px + target-h;
@@ -522,16 +521,16 @@ export component ContentPage inherits Rectangle {
     property <int> rows: ceil(ContentState.items.length / cols);
     init => { ContentState.shown(); }
 
-    Txt {
+    title := Txt {
         x: root.pad;
         y: root.top;
         text: @tr("contentTitle");
         style: Type.headline-medium;
         accessible-id: "txt-title";
     }
-    Txt {
+    subtitle := Txt {
         x: root.pad;
-        y: root.top + 35px;
+        y: title.y + title.height + 4px;
         text: ContentState.edition == "bedrock" ? @tr("contentSubtitleBedrock")
             : ContentState.edition == "horizon" ? @tr("contentSubtitleHorizon")
             : @tr("contentSubtitle");

@@ -117,7 +117,7 @@ component Pill inherits GroupItem {
         spacing: 6px;
         Txt {
             text: root.text;
-            style: { size: Type.label-large.size, weight: root.selected ? 600 : 500, line-height: Type.label-large.line-height, letter-spacing: 0 };
+            style: { size: Type.label-large.size, weight: root.selected ? 600 : 500, line-height: Type.label-large.line-height, letter-spacing: 0, nudge: Type.label-large.nudge };
             color: root.selected ? Palette.on-accent-container : Palette.text-secondary;
         }
         Txt {

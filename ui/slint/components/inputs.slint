@@ -172,11 +172,11 @@ export component LabeledField inherits VerticalLayout {
         }
         lab := Txt {
             x: root.floating ? 18px : root.lead + 4px;
-            // Up top, the floating label shrinks to 75 % (Material).
-            y: root.floating ? 0.75px - self.height / 2 : (parent.height - self.height) / 2 - 2.5px;
+            // Up top, centred on the border.
+            y: root.floating ? 0.5px - self.height / 2 : (parent.height - self.height) / 2;
             width: self.preferred-width;
             text: root.label;
-            style: root.floating ? { size: Type.body-small.size * 0.75, weight: Type.body-small.weight, line-height: Type.body-small.line-height, letter-spacing: 0 } : { size: Type.body-medium.size, weight: Type.body-medium.weight, line-height: Type.body-medium.line-height, letter-spacing: 0, nudge: 0 };
+            style: root.floating ? Type.caption : Type.body;
             color: root.error != "" ? Palette.danger : root.floating ? Palette.accent : Palette.text-secondary;
             accessible-role: none;
         }

@@ -390,7 +390,7 @@ component WorldDetail inherits Rectangle {
     in property <WorldItem> world;
     property <bool> editable: !WorldsState.running && world.error == "";
     // Panel estrecho: los segmentos de modo y dificultad van bajo su título.
-    property <bool> narrow: self.width < 640px;
+    property <bool> narrow: self.width < 660px;
     border-radius: Theme.radius-card;
     background: Palette.card(Palette.surface1);
     border-width: 1px;
@@ -478,8 +478,8 @@ component WorldDetail inherits Rectangle {
                 title: @tr("worldMode");
                 mode := SegmentedButton {
                     options: [@tr("modeSurvival"), @tr("modeCreative"), @tr("modeAdventure"), @tr("modeSpectator")];
-                    // Sin iconos en el panel estrecho: con ellos no caben los cuatro.
-                    icons: root.narrow ? [] : [Icons.swords, Icons.brush, Icons.explore, Icons.visibility];
+                    // Sin iconos si el panel no es ancho: con ellos no caben los cuatro.
+                    icons: root.width < 780px ? [] : [Icons.swords, Icons.brush, Icons.explore, Icons.visibility];
                     selected: root.world.mode;
                     enabled: root.editable;
                     label: @tr("worldMode");

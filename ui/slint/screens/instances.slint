@@ -79,7 +79,7 @@ export component InstanceIcon inherits Rectangle {
     Text {
         text: root.item.initials;
         font-family: Theme.family;
-        font-size: root.size * 0.36;
+        font-size: max(12px, root.size * 0.36);
         font-weight: 700;
         letter-spacing: -0.5px;
         color: Palette.on-tile;
@@ -156,7 +156,7 @@ component InstanceCard inherits ListCell {
         }
         Rectangle {
             x: 16px;
-            y: 104px + 48px - 16px + 20px + 3px;
+            y: name.y + name.height + 3px;
             width: parent.width - 32px;
             height: 17px;
             Rectangle {
@@ -275,10 +275,8 @@ export component InstancesPage inherits Rectangle {
     property <[InstanceItem]> items: InstancesState.items;
     property <int> total: InstancesState.total;
 
-    // Header: title column (31.2 + 4 + 20.25) aligned at the bottom with the
-    // 48 controls.
-    // Heights rounded like Flutter: 31 + 4 + 20.
-    property <length> header-h: 31px + 4px + 20px;
+    // Header: title and count, 4 apart, aligned at the bottom with the 48 controls.
+    property <length> header-h: title.height + 4px + count.height;
     property <length> pad: 32px;
     property <length> top: 4px;
     // Edition chips row: 36 high and 12 of air; the body moves down only if it is shown.
@@ -300,9 +298,9 @@ export component InstancesPage inherits Rectangle {
         style: Type.headline-medium;
         accessible-id: "txt-title";
     }
-    Txt {
+    count := Txt {
         x: root.pad;
-        y: root.top + 31px + 4px;
+        y: title.y + title.height + 4px;
         text: Fmt.instances-count(root.total);
         style: Type.body-medium;
         color: Palette.text-secondary;
@@ -315,7 +313,8 @@ export component InstancesPage inherits Rectangle {
         height: 48px;
         spacing: 12px;
         search := TextField {
-            width: 300px;
+            // 320 for the whole hint; a narrow window takes it from here, not from the title.
+            width: min(320px, root.avail - 520px);
             placeholder: @tr("instancesSearch");
             prefix-icon: Icons.search;
             clearable: true;
