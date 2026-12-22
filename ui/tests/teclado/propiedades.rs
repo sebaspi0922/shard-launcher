@@ -475,9 +475,9 @@ fn montar_con_alto(vista: Vista, datos: bool, alto: f32) -> Escena {
         }
         Vista::Servidores if !datos => a.ui.global::<ServersState>().set_has_instances(false),
         Vista::SkinsConCuenta => {
-            // With a Microsoft account and the profile already read, the «Cambiar skin» card
-            // appears with its Archivo | URL selector. Without the Skins controller, the selector
-            // is wired as it does.
+            // With a Microsoft account and the profile already read, «Cambiar skin» appears with
+            // its Archivo | URL and Clásica | Delgada selectors. Without the Skins controller,
+            // they are wired as it does.
             let st = a.ui.global::<SkinsState>();
             st.set_has_account(true);
             st.set_microsoft(true);
@@ -486,6 +486,12 @@ fn montar_con_alto(vista: Vista, datos: bool, alto: f32) -> Escena {
             st.on_source_changed(move |url| {
                 if let Some(ui) = ui.upgrade() {
                     ui.global::<SkinsState>().set_from_url(url);
+                }
+            });
+            let ui = a.ui.as_weak();
+            st.on_slim_changed(move |slim| {
+                if let Some(ui) = ui.upgrade() {
+                    ui.global::<SkinsState>().set_slim(slim);
                 }
             });
         }
@@ -1968,7 +1974,7 @@ const GRUPOS: [(Vista, &str, usize); 11] = [
     (Vista::Inicio, "RailItem", 1),
     (Vista::Contenido, "Pill", 1),
     (Vista::Contenido, "GroupItem", 1),
-    (Vista::SkinsConCuenta, "GroupItem", 1),
+    (Vista::SkinsConCuenta, "GroupItem", 2),
     (Vista::Ajustes, "StyleOption", 1),
     (Vista::Ajustes, "ModeChip|Swatch", 1),
     (Vista::PestanaContenido, "TabItem", 1),

@@ -7,12 +7,12 @@ import { GroupItem } from "../components/group.slint";
 import { FocusRing } from "../components/focus.slint";
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
-import { Txt, Para, Icon, Spinner } from "../components/base.slint";
+import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.slint";
 import { EmptyState, ErrorNote, ConfirmDialog } from "../components/feedback.slint";
-import { LabeledField } from "../components/inputs.slint";
-import { Panel, SectionTitle, ColorBadge } from "../components/panels.slint";
-import { Tag } from "../components/common.slint";
+import { TextField } from "../components/inputs.slint";
+import { SectionTitle } from "../components/panels.slint";
+import { Tag, TipArea } from "../components/common.slint";
 import { PlayerAvatar, AccountChip } from "../components/shell.slint";
 import { LoadState } from "instances.slint";
 import { AccountsState } from "accounts.slint";
@@ -37,6 +37,8 @@ export global SkinsState {
     in property <bool> accounts-loading;
     in property <bool> microsoft;
     in property <AccountChip> chip;
+    // Another account of the list is from Microsoft: it is enough to switch.
+    in property <bool> other-microsoft;
 
     // Perfil de la cuenta de Microsoft.
     in property <LoadState> state: LoadState.loading;
@@ -67,7 +69,7 @@ export global SkinsState {
 
     // Imagen del visor a un tamaño lógico y con la cámara dada.
     pure callback render(SkinView, length, length, float, float, int) -> image;
-    // Fondo de «estudio» (SkinStage) a un tamaño lógico.
+    // Light behind the skin at a logical size.
     pure callback stage(length, length) -> image;
     callback source-changed(bool);
     callback pick-file;
@@ -78,31 +80,6 @@ export global SkinsState {
     callback reset;
     callback cape(string);
     callback retry;
-}
-
-// Fondo de estudio con borde y etiqueta opcional (SkinStage). It is painted with the accent
-// (solid amber in Shard), so what is written on it is a `Tag`.
-component Stage inherits Rectangle {
-    in property <string> label;
-    border-radius: Theme.radius-card;
-    clip: true;
-    Image {
-        width: parent.width;
-        height: parent.height;
-        // Sin tamaño preferido: el tamaño lo pone el layout, no la imagen.
-        preferred-width: 0;
-        preferred-height: 0;
-        source: SkinsState.stage(self.width, self.height);
-        image-fit: fill;
-    }
-    @children
-    // Container suma el borde (1) al relleno: todo va 1 más adentro.
-    if root.label != "": Tag { x: 6px; y: 6px; text: root.label; }
-    Rectangle {
-        border-radius: Theme.radius-card;
-        border-width: Theme.card-edge;
-        border-color: Palette.border;
-    }
 }
 
 // Modelo del jugador pintado por Rust.
@@ -122,99 +99,128 @@ component Viewer inherits Rectangle {
     }
 }
 
-// Panel izquierdo: visor girable, etiqueta del modelo y miniaturas.
-component ViewerPanel inherits Panel {
-    pad: 12px;
+// A still side of the skin, on the stage itself.
+component SideView inherits VerticalLayout {
+    in property <SkinView> view;
+    in property <string> label;
+    in property <length> view-h;
+    spacing: 6px;
     accessible-role: groupbox;
-    accessible-id: "viewer";
-    // Cámara del visor principal (kDefaultSkinCamera).
+    accessible-label: label;
+    accessible-id: "skin-side";
+    Viewer { height: root.view-h; view: root.view; }
+    Txt { text: root.label; style: Type.caption; color: Palette.text-secondary; horizontal-alignment: center; accessible-role: none; }
+}
+
+// The only surface of the skin: the figure, that turns, and its two sides. The light behind it
+// is grey: a coloured one changes how the colours of the skin are seen.
+component Stage inherits Rectangle {
+    // Camera of the figure (kDefaultSkinCamera).
     property <float> yaw: -0.5;
     property <float> pitch: 0.16;
-    HorizontalLayout {
+    property <bool> ready: SkinsState.has-texture;
+    property <length> side-h: max(60px, min(160px, (root.height - 110px) / 2));
+    property <length> main-w: root.ready ? root.width - 0.75 * root.side-h - 24px : root.width;
+    border-radius: Theme.radius-panel;
+    clip: true;
+    background: Palette.card(Palette.surface1);
+    accessible-role: groupbox;
+    accessible-id: "stage";
+    // Centred on the figure and wide enough to reach the right edge.
+    if root.ready: Image {
+        x: root.main-w - root.width;
+        width: 2 * root.width - root.main-w;
+        height: parent.height;
+        source: SkinsState.stage(self.width, self.height);
+        image-fit: fill;
+        accessible-role: none;
+    }
+    if !root.ready && SkinsState.texture-loading: Spinner { }
+    if !root.ready && !SkinsState.texture-loading: VerticalLayout {
+        alignment: center;
         spacing: 12px;
-        main := Stage {
-            horizontal-stretch: 1;
-            accessible-role: groupbox;
-            accessible-id: "stage";
-            if !SkinsState.has-texture && SkinsState.texture-loading: Spinner { }
-            if !SkinsState.has-texture && !SkinsState.texture-loading: VerticalLayout {
-                alignment: center;
-                spacing: 8px;
-                HorizontalLayout { alignment: center; Icon { glyph: Icons.image-not-supported; size: 32px; color: Palette.text-muted; } }
-                HorizontalLayout { alignment: center; Txt { text: @tr("skinsTextureMissing"); style: Type.body-small; color: Palette.text-secondary; } }
-            }
-            if SkinsState.has-texture: Viewer {
-                x: 1px;
-                y: 41px;
-                width: parent.width - 2px;
-                height: parent.height - 74px;
-                view: SkinView.main;
-                yaw: root.yaw;
-                pitch: root.pitch;
-            }
-            if SkinsState.has-texture: drag := TouchArea {
-                mouse-cursor: grab;
-                property <length> last-x;
-                property <length> last-y;
-                pointer-event(e) => {
-                    if e.kind == PointerEventKind.down {
-                        self.last-x = self.mouse-x;
-                        self.last-y = self.mouse-y;
-                    }
-                }
-                moved => {
-                    if self.pressed {
-                        root.yaw += (self.mouse-x - self.last-x) / 1px * 0.012;
-                        root.pitch = max(-0.6, min(0.8, root.pitch + (self.mouse-y - self.last-y) / 1px * 0.008));
-                        self.last-x = self.mouse-x;
-                        self.last-y = self.mouse-y;
-                    }
-                }
-                double-clicked => {
-                    root.yaw = -0.5;
-                    root.pitch = 0.16;
-                }
-            }
-            HorizontalLayout {
-                x: 13px;
-                y: 13px;
-                width: self.preferred-width;
-                height: self.preferred-height;
-                spacing: 8px;
-                if SkinsState.preview: ColorBadge { text: @tr("skinsPreview"); icon: Icons.visibility; }
-                Tag { y: (parent.height - self.height) / 2; text: SkinsState.slim ? @tr("skinsSlim") : @tr("skinsClassic"); }
-            }
-            if SkinsState.has-texture: Tag {
-                y: parent.height - 10px - self.height;
-                text: @tr("skinsDragHint");
+        HorizontalLayout { alignment: center; Icon { glyph: Icons.image-not-supported; size: 32px; color: Palette.text-muted; } }
+        Txt { text: @tr("skinsTextureMissing"); color: Palette.text-secondary; horizontal-alignment: center; }
+        HorizontalLayout {
+            alignment: center;
+            OutlinedButton { text: @tr("retry"); icon: Icons.refresh; accessible-id: "retry"; clicked => { SkinsState.retry(); } }
+        }
+    }
+    if root.ready: Viewer {
+        x: 0;
+        y: 24px;
+        width: root.main-w;
+        height: root.height - 72px;
+        view: SkinView.main;
+        yaw: root.yaw;
+        pitch: root.pitch;
+    }
+    if root.ready: TouchArea {
+        x: 0;
+        width: root.main-w;
+        mouse-cursor: grab;
+        property <length> last-x;
+        property <length> last-y;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                self.last-x = self.mouse-x;
+                self.last-y = self.mouse-y;
             }
         }
-        if SkinsState.has-texture: VerticalLayout {
-            width: 132px;
-            spacing: 12px;
-            Stage {
-                label: @tr("skinsFront");
-                accessible-role: groupbox;
-            accessible-id: "stage";
-                Viewer { x: 9px; y: 23px; width: parent.width - 18px; height: parent.height - 32px; view: SkinView.front; }
-            }
-            Stage {
-                label: @tr("skinsBack");
-                accessible-role: groupbox;
-            accessible-id: "stage";
-                Viewer { x: 9px; y: 23px; width: parent.width - 18px; height: parent.height - 32px; view: SkinView.back; }
+        moved => {
+            if self.pressed {
+                root.yaw += (self.mouse-x - self.last-x) / 1px * 0.012;
+                root.pitch = max(-0.6, min(0.8, root.pitch + (self.mouse-y - self.last-y) / 1px * 0.008));
+                self.last-x = self.mouse-x;
+                self.last-y = self.mouse-y;
             }
         }
+        double-clicked => {
+            root.yaw = -0.5;
+            root.pitch = 0.16;
+        }
+    }
+    if root.ready: Txt {
+        x: 0;
+        y: root.height - 16px - self.height;
+        width: root.main-w;
+        text: @tr("skinsDragHint");
+        style: Type.caption;
+        color: Palette.text-secondary;
+        horizontal-alignment: center;
+    }
+    if root.ready: VerticalLayout {
+        x: root.main-w;
+        y: (root.height - self.height) / 2;
+        width: 0.75 * root.side-h;
+        // Each caption adds 6 + 17.
+        height: 2 * root.side-h + 62px;
+        spacing: 16px;
+        SideView { view: SkinView.front; view-h: root.side-h; label: @tr("skinsFront"); }
+        SideView { view: SkinView.back; view-h: root.side-h; label: @tr("skinsBack"); }
+    }
+    if SkinsState.preview: Tag { x: 16px; y: 16px; text: @tr("skinsPreview"); }
+    Rectangle {
+        border-radius: root.border-radius;
+        border-width: Theme.card-edge;
+        border-color: Palette.border;
     }
 }
 
-// Archivo PNG | URL (SegmentedButton con icono y texto, sin marca).
-component SourceToggle inherits Rectangle {
+struct TwoWayOption {
+    glyph: string,
+    label: string,
+}
+
+// Two options side by side, the chosen one filled: one Tab stop, and ←/→ choose.
+component TwoWay inherits Rectangle {
+    in property <[TwoWayOption]> options;
+    in property <int> chosen;
+    callback picked(int);
     property <int> destination: -1;
-    // 32 visibles en 40 (como SegmentedIcons).
+    // 32 visible in 40, like SegmentedIcons.
     height: 40px;
     accessible-role: groupbox;
-    accessible-id: "source";
     box := Rectangle {
         y: 4px;
         height: 32px;
@@ -222,17 +228,14 @@ component SourceToggle inherits Rectangle {
         border-width: 1px;
         border-color: Palette.border-strong;
         clip: true;
-        for seg[i] in [
-            { glyph: Icons.upload-file, label: @tr("skinsFromFile"), url: false },
-            { glyph: Icons.link, label: @tr("skinsFromUrl"), url: true },
-        ]: GroupItem {
+        for seg[i] in root.options: GroupItem {
             position: i;
             total: 2;
             target <=> root.destination;
             inset: 4px;
-            selected: SkinsState.from-url == seg.url;
+            selected: root.chosen == i;
             available: true;
-            clicked => { SkinsState.source-changed(seg.url); }
+            clicked => { root.picked(i); }
             x: i * box.width / 2;
             width: box.width / 2;
             property <bool> on: self.selected;
@@ -241,11 +244,11 @@ component SourceToggle inherits Rectangle {
             accessible-label: seg.label;
             accessible-checkable: true;
             accessible-checked: on;
-            accessible-action-default => { SkinsState.source-changed(seg.url); }
+            accessible-action-default => { root.picked(i); }
             HorizontalLayout {
                 alignment: center;
                 spacing: 8px;
-                Icon { glyph: seg.glyph; size: 18px; color: on ? Palette.on-accent-container : Palette.text-secondary; y: (parent.height - self.height) / 2; }
+                if seg.glyph != "": Icon { glyph: seg.glyph; size: 18px; color: on ? Palette.on-accent-container : Palette.text-secondary; y: (parent.height - self.height) / 2; }
                 Txt { text: seg.label; style: { size: Type.label.size, weight: on ? 600 : 500, line-height: Type.label.line-height, letter-spacing: 0, nudge: Type.label.nudge }; color: on ? Palette.on-accent-container : Palette.text-secondary; y: (parent.height - self.height) / 2; }
             }
             TouchArea { mouse-cursor: pointer; clicked => { parent.press(); } }
@@ -254,51 +257,24 @@ component SourceToggle inherits Rectangle {
     }
 }
 
-// Opción de modelo (_ModelOption).
-component ModelOption inherits Rectangle {
-    in property <string> label;
-    in property <string> detail;
-    in property <bool> selected;
-    callback clicked;
-    height: 59px;
-    border-radius: Theme.radius-control;
-    background: selected ? Palette.accent-fill(0.7) : ta.has-hover ? Palette.surface2 : Palette.surface1;
-    border-width: 1px;
-    border-color: selected ? Palette.accent.with-alpha(0.75) : Palette.border-strong;
-    accessible-role: radio-button;
-    accessible-label: label;
-    accessible-checkable: true;
-    accessible-checked: selected;
-    accessible-id: "model";
-    accessible-action-default => { root.clicked(); }
-    HorizontalLayout {
-        padding: 12px;
-        spacing: 8px;
-        Icon {
-            glyph: root.selected ? Icons.radio-checked : Icons.radio-unchecked;
-            size: 18px;
-            color: root.selected ? Palette.accent : Palette.text-muted;
-            y: (parent.height - self.height) / 2;
-        }
-        VerticalLayout {
-            horizontal-stretch: 1;
-            Txt { text: root.label; style: Type.title-small; }
-            Txt { text: root.detail; style: Type.body-small; color: Palette.text-secondary; }
-        }
-    }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
-}
-
-// Tarjeta «Cambiar skin» (_ChangeSkinCard).
-component ChangeSkinCard inherits Panel {
+// «Cambiar skin»: a PNG or a URL, the model, reset and apply.
+component ChangeSkin inherits VerticalLayout {
     accessible-role: groupbox;
     accessible-id: "change";
     SectionTitle { text: @tr("skinsChange"); }
-    SourceToggle { }
+    TwoWay {
+        accessible-id: "source";
+        options: [
+            { glyph: Icons.upload-file, label: @tr("skinsFromFile") },
+            { glyph: Icons.link, label: @tr("skinsFromUrl") },
+        ];
+        chosen: SkinsState.from-url ? 1 : 0;
+        picked(i) => { SkinsState.source-changed(i == 1); }
+    }
     Rectangle { height: 16px; }
     if !SkinsState.from-url: Rectangle {
         border-radius: Theme.radius-control;
-        background: pick-ta.has-hover && !SkinsState.busy ? Theme.blend(Palette.surface1, Palette.background-deep.with-alpha(0.35)) : Palette.background-deep.with-alpha(0.35);
+        background: Palette.card(pick-ta.has-hover && !SkinsState.busy ? Palette.surface2 : Palette.surface1);
         border-width: 1px;
         border-color: SkinsState.preview-error ? Palette.danger.with-alpha(0.8) : Palette.border-strong;
         height: pick-row.preferred-height;
@@ -311,21 +287,21 @@ component ChangeSkinCard inherits Panel {
             ring-radius: Theme.radius-control;
             activated => { SkinsState.pick-file(); }
         }
-        pick-ta := TouchArea { mouse-cursor: pointer; clicked => { pick-fr.clicked(); if !SkinsState.busy { SkinsState.pick-file(); } } }
+        pick-ta := TouchArea { mouse-cursor: pointer; clicked => { if !SkinsState.busy { pick-fr.clicked(); SkinsState.pick-file(); } } }
         pick-row := HorizontalLayout {
             padding: 17px;
             spacing: 12px;
             Icon {
                 glyph: SkinsState.file-name == "" ? Icons.add-photo-alternate : Icons.image;
                 size: 20px;
-                color: SkinsState.file-name == "" ? Palette.text-muted : Palette.accent;
+                color: Palette.text-secondary;
                 y: (parent.height - self.height) / 2;
             }
             VerticalLayout {
                 horizontal-stretch: 1;
                 Txt { text: SkinsState.file-name != "" ? SkinsState.file-name : @tr("skinsPickPng"); style: Type.title-small; }
                 Rectangle { height: 2px; }
-                Txt {
+                Wrapped {
                     text: SkinsState.preview-error ? @tr("skinsInvalidPng") : @tr("skinsPngHint");
                     style: Type.body-small;
                     color: SkinsState.preview-error ? Palette.danger : Palette.text-secondary;
@@ -335,6 +311,7 @@ component ChangeSkinCard inherits Panel {
                 width: 40px;
                 accessible-role: button;
                 accessible-label: @tr("remove");
+                accessible-id: "clear-file";
                 accessible-action-default => { SkinsState.clear-file(); }
                 Rectangle {
                     width: 40px;
@@ -343,43 +320,46 @@ component ChangeSkinCard inherits Panel {
                     background: clear-ta.has-hover ? Palette.surface2 : transparent;
                 }
                 Icon { glyph: Icons.close; size: 18px; color: Palette.text-secondary; }
-                clear-ta := TouchArea { mouse-cursor: pointer; clicked => { SkinsState.clear-file(); } }
+                // This button goes away with the file: the focus stays on the box it is in, which
+                // cannot take it while something is being applied.
+                clear-fr := FocusRing {
+                    enabled: !SkinsState.busy;
+                    ring-y: (self.height - 40px) / 2;
+                    ring-height: 40px;
+                    activated => { pick-fr.grab(); SkinsState.clear-file(); }
+                }
+                clear-ta := TouchArea { mouse-cursor: pointer; clicked => { if !SkinsState.busy { pick-fr.clicked(); } SkinsState.clear-file(); } }
             }
         }
     }
-    if SkinsState.from-url: LabeledField {
-        text: SkinsState.url;
-        label: @tr("skinsUrl");
-        placeholder: "https://…/skin.png";
-        helper: @tr("skinsUrlHint");
-        prefix-icon: Icons.link;
-        backdrop: Palette.card(Palette.surface1);
-        accessible-id: "url";
-        edited(t) => {
-            SkinsState.url = t;
-            SkinsState.url-edited(t);
+    if SkinsState.from-url: VerticalLayout {
+        spacing: 6px;
+        // Not a LabeledField: its label needs a flat colour behind, and this can be over a photo.
+        TextField {
+            text <=> SkinsState.url;
+            placeholder: "https://…/skin.png";
+            prefix-icon: Icons.link;
+            accessible-label: @tr("skinsUrl");
+            accessible-id: "url";
+            edited(t) => { SkinsState.url-edited(t); }
         }
+        Wrapped { text: @tr("skinsUrlHint"); style: Type.caption; }
     }
     Rectangle { height: 20px; }
-    Txt { text: @tr("skinsModel"); style: Type.title-small; }
+    Txt { text: @tr("skinsModel"); style: Type.label; }
     Rectangle { height: 8px; }
-    HorizontalLayout {
-        spacing: 12px;
-        ModelOption {
-            horizontal-stretch: 1;
-            label: @tr("skinsClassic");
-            detail: @tr("skinsClassicDesc");
-            selected: !SkinsState.slim;
-            clicked => { SkinsState.slim-changed(false); }
-        }
-        ModelOption {
-            horizontal-stretch: 1;
-            label: @tr("skinsSlim");
-            detail: @tr("skinsSlimDesc");
-            selected: SkinsState.slim;
-            clicked => { SkinsState.slim-changed(true); }
-        }
+    TwoWay {
+        accessible-id: "model";
+        accessible-label: @tr("skinsModel");
+        options: [
+            { glyph: "", label: @tr("skinsClassic") },
+            { glyph: "", label: @tr("skinsSlim") },
+        ];
+        chosen: SkinsState.slim ? 1 : 0;
+        picked(i) => { SkinsState.slim-changed(i == 1); }
     }
+    Rectangle { height: 4px; }
+    Txt { text: SkinsState.slim ? @tr("skinsSlimDesc") : @tr("skinsClassicDesc"); style: Type.caption; color: Palette.text-secondary; }
     Rectangle { height: 20px; }
     HorizontalLayout {
         TextButton {
@@ -435,7 +415,7 @@ component CapeTile inherits Rectangle {
             }
             if !root.cape.busy && !root.cape.loading && root.cape.id != "" && !root.cape.has-preview: Icon { glyph: Icons.flag; size: 20px; color: Palette.text-muted; }
         }
-        Txt {
+        name := Txt {
             text: root.cape.label;
             style: Type.label-medium;
             color: root.cape.selected ? Palette.text : Palette.text-secondary;
@@ -443,8 +423,16 @@ component CapeTile inherits Rectangle {
             accessible-role: none;
         }
     }
-    // Toda la ficha (también el nombre) responde al clic.
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.pick(); } }
+    // Every cape is a Tab stop: in a group, each arrow would send a change to Microsoft.
+    fr := FocusRing {
+        enabled: !SkinsState.cape-busy;
+        ring-height: 112px;
+        ring-radius: Theme.radius-card;
+        activated => { root.pick(); }
+    }
+    // The whole tile answers to the click, its name too. A disabled ring would send the focus to
+    // the next control of the window.
+    ta := TipArea { tip: name.elided ? root.cape.label : ""; mouse-cursor: pointer; clicked => { if !SkinsState.cape-busy { fr.clicked(); } root.pick(); } }
     function pick() {
         if !SkinsState.cape-busy && !root.cape.selected {
             SkinsState.cape(root.cape.id);
@@ -452,15 +440,12 @@ component CapeTile inherits Rectangle {
     }
 }
 
-// Tarjeta «Capas» (_CapesCard).
-component CapesCard inherits Panel {
+// «Capas»: the ones of the account, and none.
+component Capes inherits VerticalLayout {
     accessible-role: groupbox;
     accessible-id: "capes";
-    SectionTitle {
-        text: @tr("skinsCapes");
-        Txt { text: SkinsState.capes-count == 0 ? @tr("skinsCapesCount.zero") : @tr("skinsCapesCount" | "skinsCapesCount" % SkinsState.capes-count); style: Type.body-small; color: Palette.text-secondary; }
-    }
-    if SkinsState.capes-count == 0: Txt { text: @tr("skinsNoCapes"); style: Type.body-small; color: Palette.text-secondary; }
+    SectionTitle { text: @tr("skinsCapes"); }
+    if SkinsState.capes-count == 0: Wrapped { text: @tr("skinsNoCapes"); style: Type.caption; }
     // Wrap con 12 entre fichas.
     if SkinsState.capes-count > 0: tiles := Rectangle {
         property <int> per-row: max(1, floor((self.width + 12px) / 104px));
@@ -502,6 +487,8 @@ component AccountPill inherits Rectangle {
 }
 
 export component SkinsPage inherits Rectangle {
+    property <length> body-w: root.width - 64px;
+    property <length> form-w: max(320px, min(480px, (root.body-w - 32px) * 9 / 20));
     VerticalLayout {
         padding-left: 32px;
         padding-right: 32px;
@@ -527,21 +514,27 @@ export component SkinsPage inherits Rectangle {
                 icon: Icons.checkroom;
                 title: @tr("skinsNoAccountTitle");
                 body: @tr("skinsNoAccountBody");
-                action: @tr("skinsAddAccount");
-                action-icon: Icons.person-add;
-                action-icon-size: 18px;
-                accessible-id: "empty";
-                act => { AccountsState.panel-open = true; }
-            }
-            if SkinsState.has-account && !SkinsState.microsoft: EmptyState {
-                icon: Icons.no-accounts;
-                title: @tr("skinsOfflineTitle");
-                body: @tr("skinsOfflineBody", SkinsState.chip.name);
                 action: @tr("accountsAddMicrosoft");
                 action-icon: Icons.login;
                 action-icon-size: 18px;
                 accessible-id: "empty";
                 act => { AccountsState.add-microsoft(); }
+            }
+            if SkinsState.has-account && !SkinsState.microsoft: EmptyState {
+                icon: Icons.no-accounts;
+                title: @tr("skinsOfflineTitle");
+                body: @tr("skinsOfflineBody", SkinsState.chip.name);
+                action: SkinsState.other-microsoft ? @tr("skinsSwitchAccount") : @tr("accountsAddMicrosoft");
+                action-icon: SkinsState.other-microsoft ? Icons.swap-horiz : Icons.login;
+                action-icon-size: 18px;
+                accessible-id: "empty";
+                act => {
+                    if SkinsState.other-microsoft {
+                        AccountsState.panel-open = true;
+                    } else {
+                        AccountsState.add-microsoft();
+                    }
+                }
             }
             if SkinsState.has-account && SkinsState.microsoft && SkinsState.state == LoadState.loading: Spinner { }
             if SkinsState.has-account && SkinsState.microsoft && SkinsState.state == LoadState.failed: VerticalLayout {
@@ -560,17 +553,32 @@ export component SkinsPage inherits Rectangle {
                 }
             }
             if SkinsState.has-account && SkinsState.microsoft && SkinsState.state == LoadState.ready: HorizontalLayout {
-                spacing: 20px;
-                // Expanded flex 11 | 9.
-                ViewerPanel { width: (parent.width - 20px) * 11 / 20; }
+                // 4 px more on each side of the form: its focus rings need them inside the Flickable.
+                // With a width of its own, Slint would centre it without this x.
+                x: 0;
+                width: parent.width + 4px;
+                spacing: 28px;
+                Stage { width: root.body-w - 32px - root.form-w; }
                 Flickable {
-                    width: (parent.width - 20px) * 9 / 20;
-                    content-height: max(self.height, side.preferred-height);
-                    side := VerticalLayout {
-                        alignment: start;
-                        spacing: 20px;
-                        ChangeSkinCard { }
-                        CapesCard { }
+                    width: root.form-w + 8px;
+                    content-height: max(self.height, panel.height + 8px);
+                    // One surface in the styles with glass, which can have a photo behind; in Shard,
+                    // none.
+                    panel := Rectangle {
+                        x: 4px;
+                        y: 0;
+                        width: root.form-w;
+                        height: form.preferred-height;
+                        background: Theme.card-border ? Palette.card(Palette.surface1) : transparent;
+                        border-radius: Theme.radius-card;
+                        border-width: Theme.card-edge;
+                        border-color: Palette.border;
+                        form := VerticalLayout {
+                            padding: Theme.card-border ? 21px : 0px;
+                            spacing: 32px;
+                            ChangeSkin { }
+                            Capes { }
+                        }
                     }
                 }
             }
