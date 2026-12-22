@@ -3,7 +3,7 @@
 //! `target/ediciones-capturas/` (or `EDICIONES_CAPTURAS`) for review.
 
 mod comun;
-use comun::{by_id, click_y_settle, juego_de, mixta, settle};
+use comun::{by_id, click_y_settle, juego_de, mixta, settle, teclado};
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -184,6 +184,20 @@ fn biblioteca_con_ediciones() {
     click_y_settle(&pill(&ui, "Todas"));
     assert_eq!(ui_items(&ui).len(), 5);
     assert_eq!(guardado.borrow().last().unwrap().library_edition, "all");
+
+    // With the keyboard the arrows filter too, and the pill they reach keeps the focus.
+    teclado::quitar_foco(&ui);
+    teclado::tab_hasta(&ui, 40, |f| f.id == "edition-pill").expect("Tab reaches the pills");
+    for edition in ["java", "bedrock"] {
+        teclado::derecha(&ui, &[]);
+        assert_eq!(st.get_edition(), edition);
+        assert_eq!(
+            teclado::focused(&ui).map(|f| f.id).as_deref(),
+            Some("edition-pill"),
+            "focus after {edition}"
+        );
+    }
+    click_y_settle(&pill(&ui, "Todas"));
 
     // 4. In list view: «Java · 1.21.4 · Fabric», a single line.
     st.set_grid(false);

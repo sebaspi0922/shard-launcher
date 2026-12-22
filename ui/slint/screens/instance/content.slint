@@ -1,20 +1,20 @@
 // Contenido tab of the instance detail (content_tab.dart): mods,
-// resource packs and shaders with a filter by type and text, notices of
-// updates and of unknown files, and per row enable/disable,
+// resource packs and shaders with a filter by type and text, a line with
+// the updates and the unknown files, and per row enable/disable,
 // update and remove. Rust (`inst_content.rs`) fills in `InstContentState`.
 
-import { GroupItem } from "../../components/group.slint";
 import { Palette, Theme, Type } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
 import { Fmt } from "../../fmt.slint";
 import { FocusRing } from "../../components/focus.slint";
 import { ListCell } from "../../components/list.slint";
 import { Txt, Icon, Spinner } from "../../components/base.slint";
-import { FilledButton, TextButton } from "../../components/buttons.slint";
+import { OutlinedButton, TextButton } from "../../components/buttons.slint";
 import { EmptyState, ErrorNote, ConfirmDialog } from "../../components/feedback.slint";
 import { TipArea } from "../../components/common.slint";
 import { TextField } from "../../components/inputs.slint";
 import { Switch } from "../../components/controls.slint";
+import { PillTabs, PillItem } from "../../components/pills.slint";
 import { LoadState } from "../instances.slint";
 
 // A row of the list (`_ContentRow`).
@@ -46,15 +46,16 @@ export global InstContentState {
     in property <LoadState> load: LoadState.loading;
     in property <string> error;
     in property <string> error-detail;
-    // Filter by type: 0 All, 1 Mods, 2 Resource packs, 3 Shaders.
-    in property <int> filter;
-    // How many there are for each filter (same order).
-    in property <[int]> counts: [0, 0, 0, 0];
+    // Filter by type, with how many there are of each.
+    in property <[PillItem]> filters;
+    in property <string> filter: "all";
     // There is content (without datapacks), even if the filter shows nothing.
     in property <bool> any;
     in property <[ContentRow]> rows;
     in property <bool> updates-loading;
     in property <int> updates-count;
+    // Nothing to update: what is known ("" = there are updates, or no list yet).
+    in property <string> status;
     in property <int> unknown-count;
     in property <bool> updating-all;
     in property <bool> identifying;
@@ -63,7 +64,7 @@ export global InstContentState {
     // Confirmation of "Quitar" (key "" = closed).
     in-out property <string> remove-key;
     in-out property <string> remove-name;
-    callback select-filter(int);
+    callback select-filter(string);
     callback query(string);
     callback refresh;
     callback add;
@@ -83,46 +84,6 @@ export global InstContentState {
             : kind == "modpack" ? Icons.inventory-2
             : Icons.draft;
     }
-}
-
-// PillTabs pill (media.dart) with a counter.
-component Pill inherits GroupItem {
-    in property <string> text;
-    in property <int> count;
-    // Slint's text width comes out rounded up; half a pixel
-    // less per text (as in TabItem) leaves the pills where Flutter has them.
-    width: row.preferred-width - 1px;
-    height: row.preferred-height;
-    border-radius: self.height / 2;
-    background: root.selected ? Palette.accent-container : Palette.card(Palette.surface1);
-    border-width: 1px;
-    border-color: root.selected ? Palette.accent.with-alpha(0.75) : Palette.border-strong;
-    animate background, border-color { duration: Theme.motion ? Theme.fast : 0ms; }
-    accessible-role: tab;
-    accessible-label: text;
-    accessible-item-selected: root.selected;
-    accessible-action-default => { root.clicked(); }
-    // Padding 14 × 8 plus the border (Container adds it).
-    row := HorizontalLayout {
-        padding-left: 15px;
-        padding-right: 15px;
-        padding-top: 9px;
-        padding-bottom: 9px;
-        spacing: 6px;
-        Txt {
-            text: root.text;
-            style: { size: Type.label-large.size, weight: root.selected ? 600 : 500, line-height: Type.label-large.line-height, letter-spacing: 0, nudge: Type.label-large.nudge };
-            color: root.selected ? Palette.on-accent-container : Palette.text-secondary;
-        }
-        Txt {
-            text: root.count;
-            style: Type.label-medium;
-            family: Theme.family-tnum;
-            color: root.selected ? Palette.accent : Palette.text-muted;
-            y: (parent.height - self.height) / 2;
-        }
-    }
-    TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
 }
 
 // Standard IconButton (iconButtonTheme): 40 visible in 48 touch, icon
@@ -150,7 +111,7 @@ export component IconBtn inherits Rectangle {
         // Only to measure it (the harness boxes); the button is the outer one.
         accessible-role: image;
         accessible-id: root.visible-id;
-        if root.busy: Spinner { size: 16px; stroke: 2px; }
+        if root.busy: Spinner { size: 16px; stroke: 2px; tint: Palette.text-secondary; }
         if !root.busy: Icon { glyph: root.icon; size: root.icon-size; color: Palette.text-secondary; }
     }
     ta := TipArea {
@@ -160,61 +121,51 @@ export component IconBtn inherits Rectangle {
     }
 }
 
-// Colored notice with an action on the right (_Banner).
-component Banner inherits Rectangle {
-    in property <string> icon;
-    in property <color> tint;
+// A fact of the status line and what can be done about it. While it works the button is off and
+// keeps its width, so nothing slides under the pointer.
+component StatusFact inherits HorizontalLayout {
     in property <string> text;
     in property <string> action;
-    in property <bool> busy;
     // accessible-id of the action.
     in property <string> action-id;
+    in property <color> tint: Palette.text;
+    in property <bool> busy;
     callback act;
-    height: lay.preferred-height;
-    border-radius: Theme.radius-card;
-    background: Palette.tinted(tint, 0.08);
-    border-width: 1px;
-    border-color: tint.with-alpha(0.28);
+    horizontal-stretch: 0;
     accessible-role: groupbox;
     accessible-label: text;
-    lay := HorizontalLayout {
-        // Padding 16/8/8/8 plus the border.
-        padding-left: 17px;
-        padding-right: 9px;
-        padding-top: 9px;
-        padding-bottom: 9px;
-        Icon { glyph: root.icon; size: 18px; color: root.tint; y: (parent.height - self.height) / 2; }
-        Rectangle { width: 12px; }
-        Txt { text: root.text; horizontal-stretch: 1; accessible-id: "txt-banner"; y: (parent.height - self.height) / 2; }
-        if root.busy: Rectangle {
-            width: 40px;
-            height: 48px;
-            accessible-role: button;
-            accessible-label: root.action;
-            accessible-enabled: false;
-            accessible-id: root.action-id;
-            Spinner { size: 16px; stroke: 2px; tint: root.tint; }
-        }
-        if !root.busy: TextButton {
-            text: root.action;
-            tint: root.tint;
-            height: 48px;
-            accessible-id: root.action-id;
-            clicked => { root.act(); }
-        }
+    Txt {
+        horizontal-stretch: 0;
+        text: root.text;
+        // The line of a button label, to share its baseline.
+        style: { size: Type.label.size, weight: Type.body.weight, line-height: Type.label.line-height, letter-spacing: 0, nudge: Type.label.nudge };
+        color: Palette.text-secondary;
+        accessible-id: "txt-banner";
+        y: (parent.height - self.height) / 2;
+    }
+    if root.action != "": TextButton {
+        pad: 8px;
+        text: root.action;
+        tint: root.tint;
+        enabled: !root.busy;
+        accessible-id: root.action-id;
+        y: (parent.height - self.height) / 2;
+        clicked => { root.act(); }
+    }
+    // Also the gap to the next fact.
+    Rectangle {
+        width: 24px;
+        if root.busy: Spinner { size: 14px; stroke: 2px; tint: Palette.text-secondary; }
     }
 }
 
-// "↑ versión" button of a row (neutral OutlinedButton.icon, 32 visible
-// in 48 touch, padding 12).
+// "↑ versión" button of a row (neutral, 36 visible in 48 touch, padding 12).
 component UpdateButton inherits Rectangle {
     // What it shows; `version` is the full one, for the tooltip and the screen reader.
     in property <string> text;
     in property <string> version;
     in property <bool> busy;
     callback clicked;
-    // Neutral like the "updates available" banner: an update is news, not a warning.
-    private property <color> tint: Palette.text;
     // A CurseForge version can be a whole file name.
     width: min(lay.preferred-width, 200px);
     height: 48px;
@@ -222,26 +173,31 @@ component UpdateButton inherits Rectangle {
     accessible-label: @tr("contentUpdateTo", version);
     accessible-enabled: !busy;
     accessible-action-default => { if !busy { clicked(); } }
-    fr := FocusRing { enabled: !root.busy; activated => { root.clicked(); } }
+    fr := FocusRing {
+        enabled: !root.busy;
+        ring-y: 6px;
+        ring-height: 36px;
+        activated => { root.clicked(); }
+    }
     Rectangle {
         y: (parent.height - self.height) / 2;
-        height: 32px;
+        height: 36px;
         border-radius: Theme.radius-control;
         border-width: 1px;
         border-color: root.busy ? Palette.border : Palette.border-strong;
-        background: ta.has-hover && !root.busy ? Theme.blend(root.tint.with-alpha(0.08), root.tint.with-alpha(0.08)) : root.tint.with-alpha(0.08);
+        background: ta.has-hover && !root.busy ? Palette.hover : transparent;
     }
     lay := HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
         spacing: 8px;
         alignment: center;
-        if root.busy: Spinner { size: 14px; stroke: 2px; y: (parent.height - self.height) / 2; }
-        if !root.busy: Icon { glyph: Icons.arrow-upward; size: 16px; color: root.tint; y: (parent.height - self.height) / 2; }
+        if root.busy: Spinner { size: 14px; stroke: 2px; tint: Palette.text-secondary; y: (parent.height - self.height) / 2; }
+        if !root.busy: Icon { glyph: Icons.arrow-upward; size: 16px; color: Palette.text; y: (parent.height - self.height) / 2; }
         Txt {
             text: root.text;
             style: Type.label;
-            color: root.busy ? Palette.text-disabled : root.tint;
+            color: root.busy ? Palette.text-disabled : Palette.text;
             y: (parent.height - self.height) / 2;
         }
     }
@@ -360,6 +316,7 @@ component RowView inherits ListCell {
         Rectangle { width: 16px; }
         toggle-ring := Switch {
             checked <=> root.enabled;
+            quiet: true;
             label: root.item.enabled ? @tr("contentDisable") : @tr("contentEnable");
             accessible-id: "content-switch";
             y: (parent.height - self.height) / 2;
@@ -381,97 +338,109 @@ component RowView inherits ListCell {
 }
 
 export component ContentTab inherits Rectangle {
-    property <int> destination: -1;
     in property <string> instance-id;
     property <int> row-target: -1;
+    // Always there while there are files or the list is on its way: an answer that comes late
+    // does not move the rows under the pointer. Datapacks are not listed here, but this is the
+    // only place that updates them.
+    property <bool> status-line: InstContentState.any || InstContentState.updates-count > 0 || InstContentState.load == LoadState.loading;
     VerticalLayout {
         HorizontalLayout {
             height: 48px;
-            HorizontalLayout {
-                spacing: 8px;
-                for f[i] in [@tr("filterAll"), @tr("kindMods"), @tr("kindResourcepacks"), @tr("kindShaders")]: Pill {
-                    position: i;
-                    total: 4;
-                    target <=> root.destination;
-                    text: f;
-                    count: InstContentState.counts[i];
-                    selected: InstContentState.filter == i;
-                    accessible-id: "filter";
-                    y: (parent.height - self.height) / 2;
-                    clicked => { InstContentState.select-filter(i); }
-                }
+            PillTabs {
+                pill-id: "filter";
+                items: InstContentState.filters;
+                selected: InstContentState.filter;
+                y: (parent.height - self.height) / 2;
+                height: 36px;
+                changed(v) => { InstContentState.select-filter(v); }
             }
             // Minimum gap of 8 between the pills and the filter.
             Rectangle { horizontal-stretch: 1; min-width: 8px; }
-            TextField {
+            search := TextField {
                 // 230; it yields (down to 120) if the row does not fit in the window.
                 horizontal-stretch: 0;
                 min-width: 120px;
                 preferred-width: 230px;
                 max-width: 230px;
+                height: 36px;
+                y: (parent.height - self.height) / 2;
                 placeholder: @tr("contentFilterHint");
                 prefix-icon: Icons.search;
                 accessible-id: "content-search";
                 edited(t) => { InstContentState.query(t); }
             }
             Rectangle { width: 8px; }
-            IconBtn {
-                icon: Icons.refresh;
-                tooltip: @tr("contentCheckUpdates");
-                busy: InstContentState.updates-loading;
-                visible-id: "content-refresh";
-                clicked => { InstContentState.refresh(); }
-            }
-            if InstContentState.horizon: Rectangle { width: 8px; }
-            if InstContentState.horizon: TextButton {
-                // Height of the button next to it, centered like it.
-                height: 44px;
+            if InstContentState.horizon && root.width >= 900px: TextButton {
                 horizontal-stretch: 0;
+                y: (parent.height - self.height) / 2;
                 text: @tr("contentAddFile");
                 accessible-id: "content-add-file";
                 clicked => { InstContentState.add-file(); }
             }
-            Rectangle { width: 8px; }
-            FilledButton {
+            // The words do not fit.
+            if InstContentState.horizon && root.width < 900px: IconBtn {
+                y: (parent.height - self.height) / 2;
+                icon: Icons.upload-file;
+                tooltip: @tr("contentAddFile");
+                accessible-id: "content-add-file";
+                clicked => { InstContentState.add-file(); }
+            }
+            if InstContentState.horizon: Rectangle { width: 8px; }
+            // Outlined: Jugar is the amber of the view.
+            OutlinedButton {
+                visible-height: 36px;
+                horizontal-stretch: 0;
+                // Only the search field yields.
+                min-width: self.preferred-width;
+                y: (parent.height - self.height) / 2;
                 text: @tr("contentAdd");
                 icon: Icons.add;
                 accessible-id: "content-add-play";
                 clicked => { InstContentState.add(); }
             }
         }
-        if InstContentState.updates-count > 0 || InstContentState.unknown-count > 0: VerticalLayout {
-            padding-top: 12px;
-            banners := HorizontalLayout {
-                // Expanded: half and half (or the full width if there is only one).
-                property <length> each: InstContentState.updates-count > 0 && InstContentState.unknown-count > 0 ? (self.width - 12px) / 2 : self.width;
-                spacing: 12px;
-                if InstContentState.updates-count > 0: Banner {
-                    width: banners.each;
-                    icon: Icons.upgrade;
-                    // Updates are news, not a warning: neutral, so only "unknown" is amber.
-                    tint: Palette.text;
+        // Its buttons stay on the left, away from the column of the switches and the bins.
+        if root.status-line: VerticalLayout {
+            padding-top: 8px;
+            padding-bottom: 4px;
+            HorizontalLayout {
+                height: 40px;
+                if InstContentState.updates-count == 0: StatusFact {
+                    text: InstContentState.status;
+                    accessible-id: "content-status";
+                }
+                if InstContentState.updates-count > 0: StatusFact {
                     text: @tr("contentUpdatesAvailable" | "contentUpdatesAvailable" % InstContentState.updates-count);
                     action: @tr("contentUpdateAll");
-                    busy: InstContentState.updating-all;
                     action-id: "update-all-play";
+                    busy: InstContentState.updating-all;
                     accessible-id: "banner";
                     act => { InstContentState.update-all(); }
                 }
-                if InstContentState.unknown-count > 0: Banner {
-                    width: banners.each;
-                    icon: Icons.help;
-                    tint: Palette.warning;
+                if InstContentState.unknown-count > 0: StatusFact {
                     text: @tr("contentUnknownFiles" | "contentUnknownFiles" % InstContentState.unknown-count);
                     action: @tr("contentIdentify");
-                    busy: InstContentState.identifying;
                     action-id: "identify-play";
+                    tint: Palette.text-secondary;
+                    busy: InstContentState.identifying;
                     accessible-id: "banner";
                     act => { InstContentState.identify(); }
                 }
+                Rectangle { horizontal-stretch: 1; }
+                IconBtn {
+                    y: (parent.height - self.height) / 2;
+                    icon: Icons.refresh;
+                    tooltip: @tr("contentCheckUpdates");
+                    busy: InstContentState.updates-loading;
+                    visible-id: "content-refresh";
+                    clicked => { InstContentState.refresh(); }
+                }
             }
         }
-        if InstContentState.horizon && InstContentState.filter == 3: VerticalLayout {
-            padding-top: 12px;
+        if !root.status-line: Rectangle { height: 12px; }
+        if InstContentState.horizon && InstContentState.filter == "shader": VerticalLayout {
+            padding-bottom: 8px;
             Txt {
                 text: @tr("contentHorizonShaderHint");
                 style: Type.body-small;
@@ -479,7 +448,6 @@ export component ContentTab inherits Rectangle {
                 accessible-id: "content-horizon-hint";
             }
         }
-        Rectangle { height: 12px; }
         body := Rectangle {
             vertical-stretch: 1;
             if !InstContentState.any && InstContentState.load == LoadState.failed: VerticalLayout {
@@ -506,10 +474,18 @@ export component ContentTab inherits Rectangle {
                 accessible-id: "content-empty";
                 act => { InstContentState.add(); }
             }
-            if InstContentState.any && InstContentState.rows.length == 0: Txt {
-                text: @tr("contentNoMatches");
-                color: Palette.text-secondary;
+            if InstContentState.any && InstContentState.rows.length == 0: EmptyState {
+                quiet: true;
+                icon: Icons.search-off;
+                title: @tr("contentNoMatches");
+                action: @tr("contentResetFilters");
                 accessible-id: "content-no-matches";
+                act => {
+                    search.clear();
+                    InstContentState.select-filter("all");
+                    // The button that had it goes away.
+                    search.focus();
+                }
             }
             if InstContentState.any && InstContentState.rows.length > 0: Rectangle {
                 // List fitted to its content (shrinkWrap) and at the top, at

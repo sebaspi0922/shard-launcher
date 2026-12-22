@@ -86,6 +86,7 @@ pub struct Controller {
     /// Landscapes already painted by (seed, block, physical width, physical height).
     art: RefCell<Capped<(String, u32, u32, u32)>>,
     items: Rc<VecModel<InstanceItem>>,
+    editions: Rc<VecModel<PillItem>>,
     home_recent: Rc<VecModel<InstanceItem>>,
     home_picker: Rc<VecModel<InstanceItem>>,
     home_running: Rc<VecModel<InstanceItem>>,
@@ -197,6 +198,7 @@ impl Controller {
             now,
             art: RefCell::new(Capped::new(ART_BYTES)),
             items: Rc::new(VecModel::default()),
+            editions: Rc::new(VecModel::default()),
             home_recent: Rc::new(VecModel::default()),
             home_picker: Rc::new(VecModel::default()),
             home_running: Rc::new(VecModel::default()),
@@ -224,6 +226,7 @@ impl Controller {
         ui.global::<Fmt>().set_decimal(i18n::decimal(lang).into());
         let st = ui.global::<InstancesState>();
         st.set_items(ModelRc::from(ctl.items.clone()));
+        st.set_edition_items(ModelRc::from(ctl.editions.clone()));
         on!(ctl, st, on_search, |c, q| {
             c.model.borrow_mut().query = q.to_string();
             c.refresh();
@@ -1171,13 +1174,13 @@ impl Controller {
             .map(|(value, label, count)| PillItem {
                 value: value.into(),
                 label: label.into(),
-                icon: "".into(),
                 count: count as i32,
             })
             .collect();
         st.set_show_editions(m.shows_editions());
         st.set_edition(m.edition_filter().map_or("all", Edition::as_str).into());
-        st.set_edition_items(ModelRc::new(VecModel::from(pills)));
+        // In place: a new model would drop the pill that has the focus.
+        sync(&self.editions, pills);
         let state = match &m.load {
             Load::Loading => LoadState::Loading,
             Load::Ready => LoadState::Ready,

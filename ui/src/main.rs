@@ -571,7 +571,7 @@ impl shard_ui::inst_content::ContentActions for NoCore {
     fn list(&self, _: &str, _: u64) {}
     fn icons(&self, _: &str) {}
     fn icon_image(&self, _: &str) {}
-    fn check_updates(&self, _: &str) {}
+    fn check_updates(&self, _: &str, _: u64) {}
     fn set_enabled(&self, _: &str, _: &str, _: bool) {}
     fn remove(&self, _: &str, _: &str, _: &str) {}
     fn update(&self, _: &str, _: &str, _: &str) {}

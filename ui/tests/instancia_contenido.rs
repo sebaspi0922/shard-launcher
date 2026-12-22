@@ -109,6 +109,15 @@ fn names(a: &App) -> Vec<String> {
         .collect()
 }
 
+/// What the status line says when there is nothing to update («» = there is).
+fn status(a: &App) -> String {
+    by_id(&a.ui, "content-status")
+        .first()
+        .and_then(|e| e.accessible_label())
+        .unwrap_or_default()
+        .to_string()
+}
+
 fn toast(a: &App) -> String {
     a.ui.get_toast_message().to_string()
 }
@@ -128,6 +137,7 @@ fn carga_lista_iconos_y_avisos() {
     assert_eq!(st(&a).get_load(), LoadState::Loading);
     assert_eq!(by_id(&a.ui, "content-loading").len(), 1);
     assert!(by_id(&a.ui, "banner").is_empty());
+    assert_eq!(status(&a), "Buscando actualizaciones…");
     // Looking for updates: the refresh button is busy.
     assert!(st(&a).get_updates_loading());
     click(&by_label(&a.ui, "Buscar actualizaciones")[0]);
@@ -138,7 +148,8 @@ fn carga_lista_iconos_y_avisos() {
     a.rec.take();
     // Everything but datapacks; counters per type.
     assert_eq!(names(&a).len(), 9);
-    assert_eq!(st(&a).get_counts().iter().collect::<Vec<_>>(), [9, 7, 1, 1]);
+    let counts: Vec<i32> = st(&a).get_filters().iter().map(|p| p.count).collect();
+    assert_eq!(counts, [9, 7, 1, 1]);
     assert_eq!(by_id(&a.ui, "filter").len(), 4);
     // Two notices: 2 updates and 1 unknown file.
     let banners = by_id(&a.ui, "banner");
@@ -151,6 +162,7 @@ fn carga_lista_iconos_y_avisos() {
         banners[1].accessible_label().unwrap(),
         "1 archivo de origen desconocido"
     );
+    assert_eq!(status(&a), "");
     // Project icons where there are any; the unknown one, that of its type.
     let rows: Vec<_> = st(&a).get_rows().iter().collect();
     assert!(rows.iter().filter(|r| !r.unknown).all(|r| r.has_icon));
@@ -190,19 +202,98 @@ fn carga_lista_iconos_y_avisos() {
         ]
     );
     assert!(st(&a).get_updates_loading());
-    // An error when searching: no updates notice (no toast).
+    // The old count stays until the answer.
+    assert_eq!(by_id(&a.ui, "banner").len(), 2);
+    // An error when searching: the line says it (no toast).
     a.content
         .updates_loaded(ID, Err(failure("network", "Sin conexión")));
     settle();
     assert!(!st(&a).get_updates_loading());
     assert_eq!(by_id(&a.ui, "banner").len(), 1);
+    assert_eq!(status(&a), "No se pudieron buscar actualizaciones");
+    assert_eq!(toast(&a), "");
+    // Nothing new. JourneyMap comes from CurseForge, where Shard does not look.
+    a.content.updates_loaded(ID, Ok(vec![]));
+    settle();
+    assert_eq!(status(&a), "Sin actualizaciones en Modrinth");
+    let mut items = fx::sample_content();
+    items.retain(|c| c.source != "curseforge");
+    a.content.listed(ID, Ok(items));
+    settle();
+    assert_eq!(status(&a), "Sin actualizaciones");
+}
+
+/// The answer about the updates arrives with the pointer already over the list: the rows stay
+/// where they were, and so do the buttons of the line, away from the switches.
+fn la_linea_no_mueve_la_lista() {
+    let a = app("es");
+    a.content.listed(ID, Ok(fx::sample_content()));
+    settle();
+    let top = || by_id(&a.ui, "content-list")[0].absolute_position().y;
+    let span = |id: &str| {
+        let e = &by_id(&a.ui, id)[0];
+        let x = e.absolute_position().x;
+        (x, x + e.size().width)
+    };
+    let start = top();
+    let switches = span("content-switch").0;
+    let identify = span("identify-play");
+    assert!(identify.1 < switches, "{identify:?}, switches {switches}");
+
+    a.content.updates_loaded(ID, Ok(fx::sample_updates()));
+    settle();
+    assert_eq!(top(), start, "with updates");
+    // A click meant for «Identificar» does not land on «Actualizar todo».
+    let update = span("update-all-play");
+    assert!(
+        update.1 <= identify.0 || identify.1 <= update.0,
+        "{update:?} over {identify:?}"
+    );
+    for id in ["update-all-play", "identify-play"] {
+        assert!(span(id).1 < switches, "{id}: {:?}", span(id));
+    }
+    // While it works, the button keeps its place.
+    click(&by_id(&a.ui, "update-all-play")[0]);
+    assert!(st(&a).get_updating_all());
+    assert_eq!(span("update-all-play"), update);
+
+    a.content.updates_loaded(ID, Ok(vec![]));
+    settle();
+    assert_eq!(top(), start, "without updates");
+    a.content
+        .updates_loaded(ID, Err(failure("network", "Sin conexión")));
+    settle();
+    assert_eq!(top(), start, "after an error");
+}
+
+/// «Quitar filtros»: the type and the text go, everything is back and the cursor is in the
+/// search field. With the keyboard: a click leaves the focus where it was, in the field.
+fn sin_coincidencias_se_quitan_los_filtros() {
+    let a = loaded("es");
+    click(&by_label(&a.ui, "Shaders")[0]);
+    click(&by_id(&a.ui, "content-search")[0]);
+    type_text(&a.ui, "zz");
+    assert!(names(&a).is_empty());
+    assert_eq!(by_id(&a.ui, "content-no-matches").len(), 1);
+    teclado::tab_hasta(&a.ui, 10, |f| f.etiqueta == "Quitar filtros")
+        .expect("Tab reaches «Quitar filtros»");
+    teclado::enter(&a.ui);
+    assert_eq!(names(&a).len(), 9);
+    assert_eq!(st(&a).get_filter(), "all");
+    let search = &by_id(&a.ui, "content-search")[0];
+    assert_eq!(search.accessible_value().unwrap_or_default(), "");
+    assert_eq!(
+        teclado::focused(&a.ui).map(|f| f.id).as_deref(),
+        Some("content-search")
+    );
+    assert!(a.rec.take().is_empty(), "no file is touched");
 }
 
 fn filtros_texto_y_anadir() {
     let a = loaded("es");
     // «Mods» pill.
     click(&by_label(&a.ui, "Mods")[0]);
-    assert_eq!(st(&a).get_filter(), 1);
+    assert_eq!(st(&a).get_filter(), "mod");
     assert_eq!(names(&a).len(), 7);
     // «Añadir» with a filter searches that type.
     click(&by_label(&a.ui, "Shaders")[0]);
@@ -225,7 +316,7 @@ fn filtros_texto_y_anadir() {
     );
     type_text(&a.ui, "ric-api");
     assert_eq!(names(&a), ["Fabric API"]);
-    // Nothing matches: the "no results" text, not the empty state.
+    // Nothing matches: it says so, which is not the same as having nothing.
     type_text(&a.ui, "zz");
     assert!(names(&a).is_empty());
     assert_eq!(by_id(&a.ui, "content-no-matches").len(), 1);
@@ -239,7 +330,7 @@ fn filtros_texto_y_anadir() {
     a.detail.select_tab(InstanceTab::Worlds);
     a.detail.select_tab(InstanceTab::Content);
     settle();
-    assert_eq!(st(&a).get_filter(), 0);
+    assert_eq!(st(&a).get_filter(), "all");
     assert_eq!(
         a.rec.take(),
         [
@@ -417,7 +508,7 @@ fn actualizar_uno_y_todos() {
     );
     assert!(st(&a).get_updating_all());
     assert!(st(&a).get_rows().iter().all(|r| r.updating));
-    // Meanwhile, the notice's action is a spinner and does nothing.
+    // Meanwhile, the button is off and does nothing.
     click(&by_id(&a.ui, "update-all-play")[0]);
     assert!(a.rec.take().is_empty());
     a.content.updated_all(ID, 2, 0);
@@ -468,10 +559,37 @@ fn vacio_error_e_ingles() {
     settle();
     assert_eq!(by_id(&a.ui, "content-empty").len(), 1);
     assert!(by_id(&a.ui, "banner").is_empty());
+    assert_eq!(status(&a), "", "nothing to update: no line");
     click(&by_label(&a.ui, "Explorar contenido")[0]);
     assert_eq!(a.rec.take(), [format!("content-browse {ID} mod")]);
     // That «Añadir» opens Content for the instance is checked by
     // `contenido_anadir_con_destino.rs` (there is no Content screen here).
+
+    // Datapacks are listed in Mundos, but they are updated from here.
+    let a = app("es");
+    let mut pack = fx::sample_content().remove(0);
+    pack.kind = "datapack".into();
+    pack.file = "terralith-2.5.8.zip".into();
+    a.content.listed(ID, Ok(vec![pack]));
+    let mut update = fx::sample_updates().remove(0);
+    update.kind = "datapack".into();
+    update.file = "terralith-2.5.8.zip".into();
+    a.content.updates_loaded(ID, Ok(vec![update]));
+    settle();
+    assert_eq!(by_id(&a.ui, "content-empty").len(), 1);
+    assert_eq!(
+        by_id(&a.ui, "banner")[0].accessible_label().unwrap(),
+        "1 actualización disponible"
+    );
+    assert_eq!(by_id(&a.ui, "content-refresh").len(), 1);
+    a.rec.take();
+    click(&by_id(&a.ui, "update-all-play")[0]);
+    assert_eq!(
+        a.rec.take(),
+        [format!(
+            "content-update-all {ID} datapack/terralith-2.5.8.zip"
+        )]
+    );
 
     // Error when reading: the note with its text and its detail.
     let a = app("es");
@@ -511,7 +629,9 @@ fn pestana_contenido() {
     )))
     .unwrap();
     carga_lista_iconos_y_avisos();
+    la_linea_no_mueve_la_lista();
     filtros_texto_y_anadir();
+    sin_coincidencias_se_quitan_los_filtros();
     archivo_en_el_globo_y_origen_desconocido();
     activar_desactivar_con_vuelta_atras();
     quitar_con_confirmacion();

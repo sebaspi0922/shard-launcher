@@ -199,7 +199,7 @@ impl ContentActions for Recorder {
     fn icon_image(&self, url: &str) {
         self.push(format!("content-icon {url}"));
     }
-    fn check_updates(&self, id: &str) {
+    fn check_updates(&self, id: &str, _seq: u64) {
         self.push(format!("content-updates {id}"));
     }
     fn set_enabled(&self, id: &str, key: &str, enabled: bool) {

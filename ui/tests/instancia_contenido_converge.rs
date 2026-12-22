@@ -23,7 +23,7 @@ use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
 use shard_ui::controller::Controller;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures;
-use shard_ui::inst_content::{ContentActions, InstContent, Item};
+use shard_ui::inst_content::{ContentActions, InstContent, Item, Update};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::{InstContentState, InstanceTab, MainWindow};
 use slint::ComponentHandle;
@@ -99,6 +99,8 @@ struct Nucleo {
     /// deleted stays done.
     indice_roto: bool,
     tareas: Vec<(Peticion, Fase)>,
+    /// Checks for updates requested; each test answers them by hand.
+    comprobaciones: Vec<u64>,
 }
 
 #[derive(Clone, Default)]
@@ -113,7 +115,9 @@ impl ContentActions for Falso {
     }
     fn icons(&self, _id: &str) {}
     fn icon_image(&self, _url: &str) {}
-    fn check_updates(&self, _id: &str) {}
+    fn check_updates(&self, _id: &str, seq: u64) {
+        self.0.borrow_mut().comprobaciones.push(seq);
+    }
     fn set_enabled(&self, _id: &str, key: &str, enabled: bool) {
         self.0.borrow_mut().tareas.push((
             Peticion::Cambia {
@@ -482,6 +486,35 @@ fn shaders_horizon_concurrentes() {
     }
 }
 
+/// «Identificar» finishes while the first check for updates is still on its way and starts
+/// another one: only the last one counts, whatever the order in which they answer.
+fn comprobacion_vieja_de_actualizaciones() {
+    let a = app(false, &[true; 4]);
+    a.termina(&[]).unwrap();
+    a.content.identified(ID, Ok((1, 0)));
+    a.termina(&[]).unwrap();
+    let seqs = a.nucleo.0.borrow().comprobaciones.clone();
+    assert_eq!(seqs.len(), 2, "{seqs:?}");
+    let st = a.estado();
+
+    a.content.updates_loaded_seq(ID, seqs[0], Ok(vec![]));
+    assert!(st.get_updates_loading(), "the last one has not answered");
+    assert_eq!(st.get_status(), "Buscando actualizaciones…");
+
+    let update = Update {
+        kind: "mod".into(),
+        file: "a.jar".into(),
+        project_name: None,
+        latest: "2.0".into(),
+    };
+    a.content.updates_loaded_seq(ID, seqs[1], Ok(vec![update]));
+    assert!(!st.get_updates_loading());
+    assert_eq!(st.get_updates_count(), 1);
+
+    a.content.updates_loaded_seq(ID, seqs[0], Err(failure()));
+    assert_eq!(st.get_updates_count(), 1, "the old one wiped it");
+}
+
 #[test]
 fn contenido_converge_al_disco() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -497,6 +530,7 @@ fn contenido_converge_al_disco() {
     indice_roto_tras_renombrar();
     indice_roto_tras_quitar();
     shaders_horizon_concurrentes();
+    comprobacion_vieja_de_actualizaciones();
     let mut runner = TestRunner::new(config(160));
     let casos = (
         any::<bool>(),

@@ -185,6 +185,7 @@ pub const ESTADOS: &[Estado] = &[
     estrecha("content_search_es"),
     estrecha("instances_noresults_es"),
     estrecha("skins_es"),
+    estrecha("instance_content_es"),
     // Custom background: the veil is all that separates the text from the photo.
     foto("home_es", "foto clara", Fondo::Claro, 0.45),
     foto("home_es", "foto oscura", Fondo::Oscuro, 0.45),
@@ -205,6 +206,7 @@ pub const ESTADOS: &[Estado] = &[
         ..foto("skins_es", "foto clara, enlace", Fondo::Claro, 0.45)
     },
     foto("skins_offline_en", "foto clara", Fondo::Claro, 0.45),
+    foto("instance_content_es", "foto clara", Fondo::Claro, 0.45),
     foto("instance_logs_es", "foto clara", Fondo::Claro, 0.45),
     foto("instance_settings_es", "foto clara", Fondo::Claro, 0.45),
     foto("home_empty_en", "foto clara", Fondo::Claro, 0.45),
@@ -494,13 +496,11 @@ pub const ESTADOS: &[Estado] = &[
             PillItem {
                 value: "java".into(),
                 label: "Java".into(),
-                icon: "".into(),
                 count: -1,
             },
             PillItem {
                 value: "bedrock".into(),
                 label: "Bedrock".into(),
-                icon: "".into(),
                 count: 3,
             },
         ]));
@@ -712,6 +712,20 @@ pub const ESTADOS: &[Estado] = &[
     est("instance_content_es", "filtro vacío", |c| {
         c.ui.global::<InstContentState>().set_rows(nada())
     }),
+    est("instance_content_es", "sin actualizaciones", |c| {
+        let st = c.ui.global::<InstContentState>();
+        st.set_updates_count(0);
+        st.set_unknown_count(0);
+        st.set_status("No se pudieron buscar actualizaciones".into());
+    }),
+    Estado {
+        ventana: (960.0, 600.0),
+        ..est("instance_content_es", "Horizon estrecha", |c| {
+            let st = c.ui.global::<InstContentState>();
+            st.set_horizon(true);
+            st.set_filter("shader".into());
+        })
+    },
     est("instance_content_es", "filas desactivadas", |c| {
         let st = c.ui.global::<InstContentState>();
         st.set_updating_all(true);

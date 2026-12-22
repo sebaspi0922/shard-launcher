@@ -186,7 +186,10 @@ fn rail_y_pestanas() {
     mover(Key::RightArrow, "Mods");
     mover(Key::RightArrow, "Paquetes de recursos");
     mover(Key::End, "Shaders");
-    assert_eq!(ui.global::<shard_ui::InstContentState>().get_filter(), 3);
+    assert_eq!(
+        ui.global::<shard_ui::InstContentState>().get_filter(),
+        "shader"
+    );
     mover(Key::Home, "Todo");
     click(&by_id(ui, "tab")[1]);
     assert_eq!(ui.global::<InstanceState>().get_tab(), InstanceTab::Worlds);
@@ -1488,8 +1491,8 @@ fn intro_confirma() {
 }
 
 /// The Contenido tab of a Bedrock instance with the keyboard: Tab reaches everything with
-/// its ring, Space imports, Enter opens the worlds menu (↓ and Enter activate the pack in a
-/// world) and the «Quitar» confirmation; Esc closes both.
+/// its ring, the arrows change the filter, Space imports, Enter opens the worlds menu (↓ and
+/// Enter activate the pack in a world) and the «Quitar» confirmation; Esc closes both.
 fn contenido_bedrock_con_teclado() {
     use lcore::instance::{GameVersion, LoaderKind};
     use shard_ui::BedrockContentState;
@@ -1526,6 +1529,27 @@ fn contenido_bedrock_con_teclado() {
     teclado::comprobar_acciones(&a.ui, "Contenido de Bedrock", false);
     let st = a.ui.global::<BedrockContentState>();
     a.rec.take();
+
+    // The arrows change the filter and the pill they reach keeps the focus.
+    teclado::quitar_foco(&a.ui);
+    tab_hasta(&a.ui, 40, |f| f.id == "bedrock-filter").expect("Tab llega al filtro");
+    for filtro in ["packs", "worlds"] {
+        teclado::derecha(&a.ui, &[]);
+        assert_eq!(st.get_filter(), filtro);
+        assert_eq!(
+            teclado::focused(&a.ui).map(|f| f.id).as_deref(),
+            Some("bedrock-filter")
+        );
+        assert_eq!(anillos(&a.ui), 1, "anillo en {filtro}");
+    }
+    // Rust can change it too, and the pills follow.
+    st.invoke_select_filter("all".into());
+    settle();
+    let elegidas: Vec<_> = by_id(&a.ui, "bedrock-filter")
+        .iter()
+        .map(|p| p.accessible_checked())
+        .collect();
+    assert_eq!(elegidas, [Some(true), Some(false), Some(false)]);
 
     teclado::quitar_foco(&a.ui);
     tab_hasta(&a.ui, 40, |f| f.nombre() == "Importar archivo").expect("Tab llega a Importar");

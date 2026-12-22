@@ -4,7 +4,7 @@
 
 #![allow(dead_code)]
 
-use crate::comun::{NoActions, by_id, by_label, mixta, papelera_mixta};
+use crate::comun::{NoActions, by_id, by_label, juego_de, mixta, papelera_mixta};
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -18,7 +18,7 @@ use shard_ui::controller::Controller;
 use shard_ui::doctor::Doctor;
 use shard_ui::first_run::FirstRun;
 use shard_ui::fixtures;
-use shard_ui::inst_content::InstContent;
+use shard_ui::inst_content::{InstContent, Item};
 use shard_ui::inst_settings::InstSettings;
 use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
@@ -29,7 +29,8 @@ use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
 use shard_ui::skins::Skins;
 use shard_ui::theme::Style;
-use shard_ui::{AccountsState, Backdrop, InstanceTab, InstancesState, MainWindow, Route, Theme};
+use shard_ui::{AccountsState, Backdrop, InstContentState, InstanceTab, InstancesState};
+use shard_ui::{MainWindow, Route, Theme};
 use shard_ui::{change_version, create_instance, trash};
 use slint::ComponentHandle;
 use slint::platform::{PointerEventButton, WindowEvent};
@@ -539,6 +540,41 @@ pub const SCENES: &[Scene] = &[
                 "survival-amigos",
                 Ok(Listing::Items(fixtures::sample_bedrock_content())),
             );
+        },
+    },
+    // And of a Horizon one, with the Shaders filter: the file button and the hint.
+    Scene {
+        name: "instance_horizon_content_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            let id = "skyblock-tecnico";
+            let mut d = fixtures::detail::sample_detail(id).expect("instancia de ejemplo");
+            d.instance.game = juego_de(id).expect("instancia de Horizon");
+            c.ctl.set_instances(mixta());
+            c.detail.open(id, Some(InstanceTab::Content));
+            c.detail.loaded(id, Ok(d));
+            let item = |kind: &str, file: &str, name: &str, version: &str, enabled| Item {
+                kind: kind.into(),
+                file: file.into(),
+                enabled,
+                source: "horizon".into(),
+                project_name: Some(name.into()),
+                version_number: Some(version.into()),
+                size: 180 * 1024,
+                is_dir: false,
+            };
+            c.inst_content.listed(
+                id,
+                Ok(vec![
+                    item("mod", "minimap.hmod", "Minimap", "1.0.0", true),
+                    item("shader", "lumina-1.1.0.hshader", "Lumina", "1.1.0", false),
+                    item("shader", "aurora-2.0.0.hshader", "Aurora", "2.0.0", true),
+                ]),
+            );
+            c.inst_content.updates_loaded(id, Ok(vec![]));
+            c.ui.global::<InstContentState>()
+                .invoke_select_filter("shader".into());
         },
     },
     // F3 worlds

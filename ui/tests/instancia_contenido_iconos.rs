@@ -118,8 +118,8 @@ fn rojo(r: &ContentRow) -> Option<u8> {
 /// is shown.
 fn rehecha(a: &App) -> Vec<ContentRow> {
     let st = a.ui.global::<InstContentState>();
-    st.invoke_select_filter(1);
-    st.invoke_select_filter(0);
+    st.invoke_select_filter("mod".into());
+    st.invoke_select_filter("all".into());
     filas(a)
 }
 

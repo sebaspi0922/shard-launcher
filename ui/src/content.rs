@@ -916,6 +916,7 @@ pub struct Content {
     modpack_progress: Cell<Option<(u64, u64)>>,
     debounce: slint::Timer,
     items: Rc<VecModel<ProjectItem>>,
+    edition_items: Rc<VecModel<PillItem>>,
     versions: Rc<VecModel<SheetVersion>>,
 }
 
@@ -1092,11 +1093,13 @@ impl Content {
             modpack_progress: Cell::new(None),
             debounce: slint::Timer::default(),
             items: Rc::new(VecModel::default()),
+            edition_items: Rc::new(VecModel::default()),
             versions: Rc::new(VecModel::default()),
         });
         CONTENT.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<ContentState>();
         st.set_items(ModelRc::from(me.items.clone()));
+        st.set_edition_items(ModelRc::from(me.edition_items.clone()));
         st.set_sheet_versions(ModelRc::from(me.versions.clone()));
         on!(me, st, on_shown, |c| c.shown());
         on!(me, st, on_edition_changed, |c, v| c.choose_edition(&v));
@@ -2257,17 +2260,16 @@ impl Content {
         let target = self.target.borrow().clone();
         st.set_edition(f.edition.as_str().into());
         st.set_show_editions(self.editions && target.is_none());
-        st.set_edition_items(ModelRc::from(Rc::new(VecModel::from(
-            Edition::ALL
-                .iter()
-                .map(|e| PillItem {
-                    value: e.as_str().into(),
-                    label: crate::create_instance::edition_name(&lang, e.as_str()).into(),
-                    icon: "".into(),
-                    count: -1,
-                })
-                .collect::<Vec<_>>(),
-        ))));
+        let pills: Vec<PillItem> = Edition::ALL
+            .iter()
+            .map(|e| PillItem {
+                value: e.as_str().into(),
+                label: crate::create_instance::edition_name(&lang, e.as_str()).into(),
+                count: -1,
+            })
+            .collect();
+        // In place: a new model would drop the pill that has the focus.
+        sync(&self.edition_items, pills);
         st.set_needs_key(f.edition == Edition::Bedrock && self.has_key.get() != Some(true));
         st.set_uses_mc(f.edition == Edition::Java);
         st.set_source(f.source.as_str().into());
