@@ -1151,14 +1151,10 @@
     }
   },
   "trashPurgeBody": "Se borran sus mundos, mods y copias de seguridad. No se puede deshacer.",
+  "trashPurgeBodyBedrock": "No se puede deshacer. Los mundos y packs de Bedrock no se tocan: están en la carpeta del juego.",
+  "trashPurgeBodyMixed": "Se borran sus mundos, mods y copias de seguridad. No se puede deshacer. Los mundos y packs de Bedrock no se tocan: están en la carpeta del juego.",
   "trashEmptyAll": "Vaciar papelera",
-  "trashDeletedAgo": "eliminada {when}",
-  "@trashDeletedAgo": {
-    "placeholders": {
-      "when": {}
-    }
-  },
-  "trashDaysLeft": "{days, plural, =0{se borra hoy} =1{queda 1 día} other{quedan {days} días}}",
+  "trashDaysLeft": "{days, plural, =0{se borra al volver a abrir Shard} =1{se borra en 1 día} other{se borra en {days} días}}",
   "@trashDaysLeft": {
     "placeholders": {
       "days": {

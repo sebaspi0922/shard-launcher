@@ -90,6 +90,8 @@ export component OutlinedButton inherits Rectangle {
     accessible-label: text;
     accessible-enabled: enabled;
     accessible-action-default => { if enabled { clicked(); } }
+    // Takes the focus with its ring (a row that leads here with Enter).
+    public function grab() { fr.grab(); }
     Rectangle {
         y: (parent.height - root.visible-height) / 2;
         height: root.visible-height;

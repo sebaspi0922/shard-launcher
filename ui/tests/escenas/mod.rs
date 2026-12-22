@@ -4,7 +4,7 @@
 
 #![allow(dead_code)]
 
-use crate::comun::{NoActions, by_id, by_label, mixta};
+use crate::comun::{NoActions, by_id, by_label, mixta, papelera_mixta};
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -647,6 +647,17 @@ pub const SCENES: &[Scene] = &[
             c.ctl.set_instances(fixtures::sample_instances());
             by_id(c.ui, "trash")[0].mock_single_click(PointerEventButton::Left);
             trash::with(|t| t.listed(Ok(fixtures::trash::sample_trash())));
+        },
+    },
+    // One of each edition: with weeks, days and nothing left.
+    Scene {
+        name: "trash_mixed_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            c.ctl.set_instances(mixta());
+            by_id(c.ui, "trash")[0].mock_single_click(PointerEventButton::Left);
+            trash::with(|t| t.listed(Ok(papelera_mixta())));
         },
     },
     // Fase 4: contenido y servidores.

@@ -24,6 +24,7 @@ use shard_ui::controller::Controller;
 use shard_ui::create_instance::CreateInstance;
 use shard_ui::curseforge::Keys;
 use shard_ui::doctor::Doctor;
+use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::notices::CrashNotice;
@@ -1546,6 +1547,35 @@ fn tarjetas_y_filas() {
     assert!(!s.ui.global::<ServersState>().get_menu().is_empty());
 }
 
+fn fallo() -> Failure {
+    Failure {
+        kind: "io".into(),
+        cause: None,
+        message: "Sin espacio".into(),
+        detail: "io: x".into(),
+    }
+}
+
+/// Recovering repaints the rows. The button that was pressed keeps the focus, so that Tab and
+/// Esc still work if it fails.
+fn papelera_conserva_el_foco() {
+    let a = app(Route::Instances);
+    a.trash.open();
+    a.trash.listed(Ok(fixtures::trash::sample_trash()));
+    settle();
+    tab_hasta(&a.ui, 20, |f| f.id == "outlined").expect("Tab llega a «Recuperar»");
+    teclado::enter(&a.ui);
+    let asked = a.rec.take();
+    assert!(asked.iter().any(|r| r.starts_with("restore ")), "{asked:?}");
+    a.trash.restored(Err(fallo()));
+    settle();
+    let f = teclado::focused(&a.ui).expect("el foco sigue en la papelera");
+    assert_eq!(f.id, "outlined");
+    assert_eq!(anillos(&a.ui), 1);
+    teclado::esc(&a.ui);
+    assert!(!a.trash.is_open(), "Esc cierra la papelera");
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -1579,6 +1609,7 @@ fn recorridos_con_tab() {
     crear_instancia_foco_dentro();
     intro_confirma();
     tarjetas_y_filas();
+    papelera_conserva_el_foco();
     contenido_bedrock_con_teclado();
     propiedades::todas();
 }
