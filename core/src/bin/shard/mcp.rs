@@ -1741,12 +1741,19 @@ impl Shard {
         description = "Closes the running game of an instance, also one opened by the Shard \
                        app or another shard process. Use it only when the user asks to close \
                        the game or a change needs it closed (instance_running errors); \
-                       launch_instance opens it again. It kills the game's whole process \
-                       group at once: progress since the last autosave is lost, so it needs \
-                       `confirm: true`. Returns {instance_id, stopped, pid}; `stopped` is \
-                       false, with nothing done, if Shard sees no running game (Bedrock opened \
-                       through the Microsoft Store cannot be stopped); if the game is still \
-                       alive 5 s later it fails with instance_running. Local, no network.",
+                       launch_instance opens it again. It asks the game to save and close, \
+                       and force-closes it if it is still open after 60 s, losing what it had \
+                       not saved, so it needs `confirm: true`. The call can take 65 s (almost \
+                       two minutes with BedrockOnLinux); if the client times out or cancels, \
+                       Shard still goes on with the stop. A BedrockOnLinux game is never \
+                       forced, but as a Flatpak it closes without saving, and only the Shard \
+                       process that opened it can stop it: this server, if launch_instance \
+                       did. Returns {instance_id, stopped, pid}; `stopped` is false, with \
+                       nothing done, if Shard sees no running game (or cannot see it: Bedrock \
+                       opened by another Shard process or through the Microsoft Store). It \
+                       fails with instance_running if the game is still open at the end, and \
+                       with invalid_input while a bisection is testing the instance. Local, no \
+                       network.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,

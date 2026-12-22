@@ -379,7 +379,7 @@ impl Core {
         self.paths().root().join("bedrock")
     }
 
-    fn bedrock_host(&self) -> Host {
+    pub(crate) fn bedrock_host(&self) -> Host {
         Host::current(self.bedrock_dir())
     }
 
@@ -640,7 +640,7 @@ async fn status(engine: EngineId, host: &Host) -> EngineStatus {
 }
 
 /// The detected engine, or the error that explains why it cannot be used.
-async fn installed(engine: EngineId, host: &Host) -> Result<Detected> {
+pub(crate) async fn installed(engine: EngineId, host: &Host) -> Result<Detected> {
     if !engine.available_on(host.os) {
         return Err(Error::InvalidInput(format!(
             "{engine} does not work on this system"

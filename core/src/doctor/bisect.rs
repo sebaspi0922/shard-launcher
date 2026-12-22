@@ -415,6 +415,30 @@ impl Core {
         Ok(self.instance_dir(instance_id)?.join(SNAPSHOT_DIR))
     }
 
+    /// `true` if the bisection that saved `snap` is still running. If this same process saved
+    /// it, it is only in progress while its bisection lives: if it could not be restored (a
+    /// locked jar, for example), the app, which is still alive, cannot be left unable to launch.
+    fn bisect_owner_alive(&self, id: &str, snap: &Snapshot) -> bool {
+        if snap.pid == Some(std::process::id()) {
+            self.inner
+                .bisecting
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(id)
+        } else {
+            owner_alive(snap)
+        }
+    }
+
+    /// `true` if a bisection is testing the instance now, in this process or in another: its
+    /// running game is a test, not the user's.
+    pub async fn bisect_running(&self, instance_id: &str) -> Result<bool> {
+        let state = self.bisect_dir(instance_id)?.join("state.json");
+        Ok(read_json::<Snapshot>(&state)
+            .await?
+            .is_some_and(|snap| self.bisect_owner_alive(instance_id, &snap)))
+    }
+
     /// If a bisection was left half-done, leaves the instance as it was (only the mods if
     /// the snapshot is older than [`STALE_AFTER`]). If the bisection is still running
     /// (its process lives), it touches nothing and returns an error.
@@ -423,19 +447,7 @@ impl Core {
         let Some(snap) = read_json::<Snapshot>(&dir.join("state.json")).await? else {
             return Ok(PendingBisect::None);
         };
-        // If this same process saved it, it is only in progress while its bisection lives:
-        // if it could not be restored (a locked jar, for example), the app, which is still
-        // alive, cannot be left unable to launch.
-        let en_curso = if snap.pid == Some(std::process::id()) {
-            self.inner
-                .bisecting
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .contains(instance_id)
-        } else {
-            owner_alive(&snap)
-        };
-        if en_curso {
+        if self.bisect_owner_alive(instance_id, &snap) {
             return Err(Error::InvalidInput(format!(
                 "a bisection is already running on this instance (process {}); wait for it to finish or cancel it",
                 snap.pid.unwrap_or_default()

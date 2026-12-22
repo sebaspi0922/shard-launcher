@@ -991,8 +991,9 @@ enum InstanceCmd {
     /// Permanently delete an instance from the trash.
     Purge { trash_id: String },
     /// Close the running game of an instance, also one opened by another Shard process (the
-    /// app, `launch --detach`). Kills its whole process group: progress since the last
-    /// autosave is lost. Bedrock opened through the Microsoft Store cannot be stopped.
+    /// app, `launch --detach`). Asks it to save and close, which can take a minute, and
+    /// force-closes it if it is still open after 60 s. It does not see Bedrock games: only the
+    /// Shard process that opened one with BedrockOnLinux (the app, an MCP server) can stop it.
     Stop { instance: String },
     /// Copy an instance into a new one with its own id: game folder (worlds, mods, config),
     /// content and settings, without its backups or play time. The game must be closed.

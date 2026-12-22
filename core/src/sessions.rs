@@ -4,15 +4,34 @@
 //! core seeing it (launcher closed during the game or `--detach`) and letting Doctor
 //! look only at the crash reports of the last game.
 
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::bedrock::host::Host;
+use crate::bedrock::{EngineId, bol, engine_of, installed};
 use crate::fsutil::{blocking, mtime_secs, now_secs, read_json, write_json};
+use crate::instance::Instance;
+use crate::launch::{ask_to_close, kill_group};
 use crate::launcher::Core;
 use crate::{Error, Result};
 
 pub(crate) const RECORD_FILE: &str = ".last_launch.json";
+
+/// How long a game has to save and close before it is killed, like the user's own servers
+/// (`hosting::process::DEFAULT_STOP_TIMEOUT`): a big modpack can take more than 20 s.
+const SAVE_GRACE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
+/// How often it is asked again where that is harmless (Windows).
+const ASK_EVERY: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5000 });
+/// How long BedrockOnLinux has to end after it was asked: its own limit is 20 s for the game
+/// plus closing its Wine prefix (`HOLD_LIMIT_S`).
+const BOL_GRACE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 45 });
+/// How long to wait for another Shard that is deciding who asks (it writes one small file).
+const LOCK_WAIT: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 10_000 });
+/// How long a killed game may take to disappear.
+const KILL_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LaunchRecord {
@@ -22,8 +41,8 @@ pub struct LaunchRecord {
     pub running: bool,
     #[serde(default)]
     pub ended_at: Option<i64>,
-    /// It was closed by Shard (`stop_instance` from another process): the watcher that
-    /// launched it does not report the signal as a failure.
+    /// Shard asked it to close (`stop_instance`, also from another process): the watcher that
+    /// launched it does not report the signal as a failure, and nobody sends it a second one.
     #[serde(default)]
     pub stop_requested: bool,
 }
@@ -35,6 +54,41 @@ pub struct StoppedGame {
     /// `false`: there was no running game that Shard could see (nothing was done).
     pub stopped: bool,
     pub pid: Option<u32>,
+}
+
+/// The game that `stop_instance` closes.
+enum Partida {
+    /// Watched by this process (its `game_id`): it is gone when its watcher removes it.
+    Propia(u64),
+    /// Opened by another process: it is gone when its process is.
+    Ajena { game_dir: PathBuf, started_at: i64 },
+}
+
+/// What a `stop_instance` has to do, among all those that stop the same game at once.
+enum Turno {
+    /// It asks the game to close. The lock is kept until the end if the record could not say so.
+    Pide(Option<File>),
+    /// Another one already asked, or the game just ended: it only waits.
+    Espera,
+    /// The record is no longer that open game: there is nothing to close.
+    Terminada,
+}
+
+/// Locks the instance folder between processes, like `.run.lock` in `hosting`, but on the folder
+/// itself: it needs no file, so it also works with a read-only or full disk. The system releases
+/// it when the process ends, however it ends. Windows cannot lock a folder and does not need to:
+/// there every stop repeats the request.
+fn lock_instance(dir: &Path) -> std::result::Result<Option<File>, TryLockError> {
+    if cfg!(windows) {
+        return Ok(None);
+    }
+    let folder = File::open(dir).map_err(TryLockError::Error)?;
+    folder.try_lock()?;
+    Ok(Some(folder))
+}
+
+fn is_bol(inst: &Instance) -> bool {
+    engine_of(&inst.game).ok() == Some(EngineId::BedrockOnLinux)
 }
 
 impl Core {
@@ -118,15 +172,34 @@ impl Core {
     }
 
     /// Closes the running game of the instance, whether this process or another launched
-    /// it (`launch --detach`, another CLI, the app), like `stop_game`: the whole process
-    /// group and marked as requested by Shard, so its watcher does not report it as a
-    /// failure. It only closes a process that is the game of that instance (it carries
-    /// its `game_dir`; the pid may have been reused). Without a game to see (or Bedrock
-    /// opened by the Store, which leaves no pid) it returns `stopped: false`. If after 5 s
-    /// it is still alive (the signal did not arrive), it removes the mark and fails with
-    /// `instance_running`.
+    /// it (`launch --detach`, another CLI, the app). It asks the game to close, so it saves
+    /// the world, and only kills its process group if it is still there after `SAVE_GRACE`:
+    /// it can take a minute. BedrockOnLinux closes its own game and is never killed. The
+    /// game is marked as closed by Shard, so its watcher does not report it as a failure.
+    ///
+    /// It only closes a process that is the game of that instance (it carries its
+    /// `game_dir`; the pid may have been reused). Without a game to see (or Bedrock opened
+    /// by the Store, which leaves no pid) it returns `stopped: false`. If the game is still
+    /// open at the end it fails with `instance_running`, and with `invalid_input` during a
+    /// bisection: closing its test game would read as "this mod breaks the game".
     pub async fn stop_instance(&self, instance_id: &str) -> Result<StoppedGame> {
-        let id = self.get_instance(instance_id).await?.id;
+        self.stop_instance_on(&self.bedrock_host(), instance_id)
+            .await
+    }
+
+    /// `stop_instance` with the system that the Bedrock engines see (the tests use a fake one).
+    pub(crate) async fn stop_instance_on(
+        &self,
+        host: &Host,
+        instance_id: &str,
+    ) -> Result<StoppedGame> {
+        let inst = self.get_instance(instance_id).await?;
+        let id = inst.id.clone();
+        if self.bisect_running(&id).await? {
+            return Err(Error::InvalidInput(
+                "a bisection is testing this instance: cancel it where it runs".into(),
+            ));
+        }
         let propia = self
             .inner
             .games
@@ -134,15 +207,30 @@ impl Core {
             .await
             .values()
             .find(|g| g.instance_id == id)
-            .map(|g| (g.game_id, g.pid));
-        if let Some((game_id, pid)) = propia
-            && self.stop_game(game_id).await
-        {
-            return Ok(StoppedGame {
-                instance_id: id,
-                stopped: true,
-                pid,
-            });
+            .and_then(|g| Some((g.game_id, g.pid?, g.started_at)));
+        if let Some((game_id, pid, started_at)) = propia {
+            // Before asking: the watcher looks at the mark when it learns how it died.
+            self.inner.stopped.lock().unwrap().insert(game_id);
+            let partida = Partida::Propia(game_id);
+            let turno = self.claim_stop(&id, &partida, pid, started_at).await?;
+            let (asked, _lock) = match turno {
+                Turno::Pide(lock) => (false, lock),
+                Turno::Espera | Turno::Terminada => (true, None),
+            };
+            if self.close_game(host, &inst, &partida, pid, asked).await? {
+                return Ok(StoppedGame {
+                    instance_id: id,
+                    stopped: true,
+                    pid: Some(pid),
+                });
+            }
+            // Without the mark, a later close of that game counts as its own. BoL keeps it:
+            // `play` may end later because of what Shard asked, and it would show as a crash.
+            if !is_bol(&inst) {
+                self.inner.stopped.lock().unwrap().remove(&game_id);
+                self.unmark_stop_requested(&id, pid, started_at).await;
+            }
+            return Err(Error::InstanceRunning(id));
         }
         let game_dir = self.instance_game_dir(&id)?;
         let viva = match self.last_launch(&id).await? {
@@ -160,33 +248,26 @@ impl Core {
         let Some((record, pid)) = viva else {
             return Ok(nada());
         };
-        // Before the signal, like `stop_game`: the watcher looks at the mark when it learns
-        // how it died. If it finished in the meantime (its record is already closed), there
-        // is nothing to close.
-        if !self
-            .mark_stop_requested(&id, pid, record.started_at, true)
-            .await?
-        {
-            return Ok(nada());
-        }
-        crate::launch::kill_group(pid);
-        // SIGKILL cannot be ignored: it dies almost instantly. Afterwards its record is
-        // closed and its time added, as the watcher would do.
-        let mut sigue = true;
-        for _ in 0..50 {
-            sigue = process_alive(pid, &game_dir, record.started_at);
-            if !sigue {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-        if sigue {
+        let partida = Partida::Ajena {
+            game_dir,
+            started_at: record.started_at,
+        };
+        let turno = self
+            .claim_stop(&id, &partida, pid, record.started_at)
+            .await?;
+        let (asked, _lock) = match turno {
+            Turno::Pide(lock) => (false, lock),
+            Turno::Espera => (true, None),
+            Turno::Terminada => return Ok(nada()),
+        };
+        if !self.close_game(host, &inst, &partida, pid, asked).await? {
             // The signal did not arrive (no permission, or taskkill denied): without the mark, a
             // real close of that game will be reported as a failure.
-            self.mark_stop_requested(&id, pid, record.started_at, false)
-                .await?;
+            self.unmark_stop_requested(&id, pid, record.started_at)
+                .await;
             return Err(Error::InstanceRunning(id));
         }
+        // Its record is closed and its time added, as the watcher would do.
         if let Err(e) = self.reconcile_instances(std::slice::from_ref(&id)).await {
             tracing::warn!(error = %e, "could not close the record of the stopped game");
         }
@@ -197,26 +278,178 @@ impl Core {
         })
     }
 
+    /// Decides, also between processes, which `stop_instance` asks the game to close: the one
+    /// that finds its record without the mark and writes it, with the instance folder locked.
+    /// Whoever cannot write it (a read-only or full disk) asks as well and keeps the lock until
+    /// the game closes: for the others, a lock that is not released is also "already asked".
+    async fn claim_stop(
+        &self,
+        instance_id: &str,
+        p: &Partida,
+        pid: u32,
+        started_at: i64,
+    ) -> Result<Turno> {
+        let dir = self.instance_dir(instance_id)?;
+        let fin = tokio::time::Instant::now() + LOCK_WAIT;
+        let lock = loop {
+            let intento = lock_instance(&dir);
+            // With the lock in hand too: another one may have closed it while this one waited.
+            if self.game_gone(p, pid).await {
+                return Ok(Turno::Espera);
+            }
+            match intento {
+                Ok(lock) => break lock,
+                Err(TryLockError::WouldBlock) => {
+                    if tokio::time::Instant::now() >= fin {
+                        return Ok(Turno::Espera);
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                // A file system without locks: the mark in the record is all there is.
+                Err(TryLockError::Error(e)) => {
+                    tracing::warn!(error = %e, "could not lock the instance to stop its game");
+                    break None;
+                }
+            }
+        };
+        Ok(
+            match self
+                .mark_stop_requested(instance_id, pid, started_at, true)
+                .await
+            {
+                Ok(Some(true)) => Turno::Espera,
+                Ok(Some(false)) => Turno::Pide(None),
+                // Its record could not be written when it was opened.
+                Ok(None) if matches!(p, Partida::Propia(_)) => Turno::Pide(lock),
+                Ok(None) => Turno::Terminada,
+                Err(e) => {
+                    tracing::warn!(error = %e, "could not mark the game as closed by Shard");
+                    Turno::Pide(lock)
+                }
+            },
+        )
+    }
+
+    /// Asks it to close (unless `asked`: somebody already did), waits, and only then kills.
+    /// On Windows it asks in any case. `false` = still there.
+    async fn close_game(
+        &self,
+        host: &Host,
+        inst: &Instance,
+        p: &Partida,
+        pid: u32,
+        asked: bool,
+    ) -> Result<bool> {
+        if is_bol(inst) {
+            // It ignores `asked`: asking BoL twice is harmless and a retry needs it. SIGTERM
+            // also reaches the game and closes it without saving, so it is the fallback: with
+            // no window open yet, `play` ends at once. Never a kill: it would leave BoL's GPU
+            // marker behind, and after a reboot BoL refuses to play.
+            let cerrada = match installed(EngineId::BedrockOnLinux, host).await {
+                Ok(d) => bol::close(&d).await,
+                Err(_) => false,
+            };
+            if !cerrada {
+                blocking(move || {
+                    ask_to_close(pid);
+                    Ok(())
+                })
+                .await?;
+            }
+            return Ok(self.wait_gone(p, pid, BOL_GRACE).await);
+        }
+        // Horizon takes a second SIGTERM as "now" and exits without saving. On Windows the
+        // request is lost if the game has no window yet, and repeating it is harmless.
+        if self.ask_and_wait(p, pid, !asked, cfg!(windows)).await? {
+            return Ok(true);
+        }
+        blocking(move || {
+            kill_group(pid);
+            Ok(())
+        })
+        .await?;
+        Ok(self.wait_gone(p, pid, KILL_WAIT).await)
+    }
+
+    /// Waits up to `SAVE_GRACE` for the game to be gone, asking it to close first (`ask`) or
+    /// first and every `ASK_EVERY` (`repeat`). `false` = still there.
+    async fn ask_and_wait(&self, p: &Partida, pid: u32, ask: bool, repeat: bool) -> Result<bool> {
+        let fin = tokio::time::Instant::now() + SAVE_GRACE;
+        let mut ask = ask || repeat;
+        loop {
+            if ask {
+                blocking(move || {
+                    ask_to_close(pid);
+                    Ok(())
+                })
+                .await?;
+            }
+            ask = repeat;
+            let queda = fin.saturating_duration_since(tokio::time::Instant::now());
+            if self.wait_gone(p, pid, queda.min(ASK_EVERY)).await {
+                return Ok(true);
+            }
+            if tokio::time::Instant::now() >= fin {
+                return Ok(false);
+            }
+        }
+    }
+
+    /// Waits up to `limit` for the game to be gone. `false` = still there.
+    async fn wait_gone(&self, p: &Partida, pid: u32, limit: Duration) -> bool {
+        let fin = tokio::time::Instant::now() + limit;
+        while !self.game_gone(p, pid).await {
+            if tokio::time::Instant::now() >= fin {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        true
+    }
+
+    async fn game_gone(&self, p: &Partida, pid: u32) -> bool {
+        match p {
+            Partida::Propia(game_id) => !self.inner.games.lock().await.contains_key(game_id),
+            Partida::Ajena {
+                game_dir,
+                started_at,
+            } => !process_alive(pid, game_dir, *started_at),
+        }
+    }
+
+    /// Removes the mark of a game that could not be closed. If the record cannot be written, what
+    /// matters is still that the game is open.
+    async fn unmark_stop_requested(&self, instance_id: &str, pid: u32, started_at: i64) {
+        if let Err(e) = self
+            .mark_stop_requested(instance_id, pid, started_at, false)
+            .await
+        {
+            tracing::warn!(error = %e, "could not remove the mark of the game that is still open");
+        }
+    }
+
     /// Sets or removes the requested-stop mark in the record of the game opened at
     /// `started_at` with `pid`. It rereads the record right before writing and does not
     /// touch it if it is no longer that open game: this way it does not reopen one that
     /// the watcher just closed (in another process a window of one read and one write
-    /// remains). `false` if it did not touch it.
+    /// remains). Returns the mark it had, or `None` if it did not touch it.
     async fn mark_stop_requested(
         &self,
         instance_id: &str,
         pid: u32,
         started_at: i64,
         value: bool,
-    ) -> Result<bool> {
+    ) -> Result<Option<bool>> {
         let _cierre = self.inner.sessions_lock.lock().await;
         match self.last_launch(instance_id).await? {
             Some(mut r) if r.running && r.pid == Some(pid) && r.started_at == started_at => {
-                r.stop_requested = value;
-                self.write_launch_record(instance_id, &r).await?;
-                Ok(true)
+                let antes = std::mem::replace(&mut r.stop_requested, value);
+                if antes != value {
+                    self.write_launch_record(instance_id, &r).await?;
+                }
+                Ok(Some(antes))
             }
-            _ => Ok(false),
+            _ => Ok(None),
         }
     }
 
@@ -538,7 +771,7 @@ fn sondear(pid: u32, game_dir: &Path) -> Proceso {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::instance::{GameVersion, LoaderKind, NewInstance};
     use crate::testutil::core;
@@ -576,7 +809,7 @@ mod tests {
     /// Live process acting as the game of the instance: it carries its `game_dir` in the
     /// command line. It is killed when dropped, even if an assertion fails.
     #[cfg(unix)]
-    struct Hijo(std::process::Child);
+    pub(crate) struct Hijo(pub(crate) std::process::Child);
 
     #[cfg(unix)]
     impl Drop for Hijo {
@@ -588,6 +821,12 @@ mod tests {
 
     #[cfg(unix)]
     fn juego_vivo(game_dir: &Path) -> Hijo {
+        juego_con(game_dir, "echo listo; read _")
+    }
+
+    /// Like `juego_vivo`, with the body of its `sh` script, which must say "listo".
+    #[cfg(unix)]
+    pub(crate) fn juego_con(game_dir: &Path, script: &str) -> Hijo {
         use std::io::{BufRead, BufReader};
         use std::process::Stdio;
         // It says "ready" and keeps reading its input: no children or pending exec. On macOS,
@@ -597,7 +836,7 @@ mod tests {
         use std::os::unix::process::CommandExt;
         // In its own group, like the real game (`stop_instance` closes the group).
         let mut child = std::process::Command::new("sh")
-            .args(["-c", "echo listo; read _"])
+            .args(["-c", script])
             .arg(game_dir)
             .process_group(0)
             .stdin(Stdio::piped())
@@ -668,6 +907,237 @@ mod tests {
         let otra = core.stop_instance(&id).await.unwrap();
         assert!(!otra.stopped);
         assert_eq!(otra.pid, None);
+    }
+
+    /// The signal that ended the process.
+    #[cfg(unix)]
+    pub(crate) fn murio_por(hijo: &mut Hijo) -> Option<i32> {
+        use std::os::unix::process::ExitStatusExt;
+        hijo.0.wait().unwrap().signal()
+    }
+
+    /// A game that does not close when asked is given its time and only then killed.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stop_instance_mata_solo_despues_del_plazo() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        let game_dir = core.instance_game_dir(&id).unwrap();
+        let mut hijo = juego_con(&game_dir, "trap '' TERM; echo listo; read _");
+        core.write_launch_record(&id, &abierta(now_secs(), Some(hijo.0.id())))
+            .await
+            .unwrap();
+
+        let inicio = std::time::Instant::now();
+        assert!(core.stop_instance(&id).await.unwrap().stopped);
+        assert!(inicio.elapsed() >= SAVE_GRACE, "{:?}", inicio.elapsed());
+        assert_eq!(murio_por(&mut hijo), Some(libc::SIGKILL));
+        assert!(!core.stop_instance(&id).await.unwrap().stopped);
+    }
+
+    /// If another process already asked it to close, it gets no second SIGTERM (Horizon would
+    /// exit without saving): this game dies from the first one, and here it only ends when
+    /// its time is up.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stop_instance_no_pide_el_cierre_dos_veces() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        let mut hijo = juego_vivo(&core.instance_game_dir(&id).unwrap());
+        let mut registro = abierta(now_secs(), Some(hijo.0.id()));
+        registro.stop_requested = true;
+        core.write_launch_record(&id, &registro).await.unwrap();
+
+        let inicio = std::time::Instant::now();
+        assert!(core.stop_instance(&id).await.unwrap().stopped);
+        assert!(inicio.elapsed() >= SAVE_GRACE, "{:?}", inicio.elapsed());
+        assert_eq!(murio_por(&mut hijo), Some(libc::SIGKILL));
+    }
+
+    /// Several Shards stop the same game at once (each `Core` has its own locks in memory,
+    /// like another process), one of them the one that opened it. Returns the SIGTERMs that
+    /// the game got; it ignores them and ends when its time is up. With `solo_lectura`, the
+    /// record cannot be written.
+    #[cfg(unix)]
+    async fn sigterm_de_varios_shard(solo_lectura: bool) -> usize {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let mut cores = Vec::new();
+        for _ in 0..6 {
+            cores.push(core(dir.path()).await);
+        }
+        let id = nueva_instancia(&cores[0], "X").await;
+        let game_dir = cores[0].instance_game_dir(&id).unwrap();
+        let cuenta = dir.path().join("sigterm");
+        // Without children: see `juego_con`. The arguments of a process that forks may not
+        // be readable.
+        let script = format!(
+            "trap 'echo x >> \"{}\"' TERM; echo listo; while :; do :; done",
+            cuenta.display()
+        );
+        let hijo = juego_con(&game_dir, &script);
+        let (pid, inicio) = (hijo.0.id(), now_secs());
+        cores[0]
+            .write_launch_record(&id, &abierta(inicio, Some(pid)))
+            .await
+            .unwrap();
+        cores[0].inner.games.lock().await.insert(
+            7,
+            GameInfo {
+                game_id: 7,
+                instance_id: id.clone(),
+                pid: Some(pid),
+                started_at: inicio,
+            },
+        );
+        let carpeta = cores[0].instance_dir(&id).unwrap();
+        let permisos = |modo| {
+            std::fs::set_permissions(&carpeta, std::fs::Permissions::from_mode(modo)).unwrap()
+        };
+        if solo_lectura {
+            permisos(0o555);
+        }
+
+        let salida = Arc::new(tokio::sync::Barrier::new(cores.len()));
+        let paradas: Vec<_> = cores
+            .iter()
+            .map(|core| {
+                let (core, id, salida) = (core.clone(), id.clone(), salida.clone());
+                tokio::spawn(async move {
+                    salida.wait().await;
+                    core.stop_instance(&id).await
+                })
+            })
+            .collect();
+        // The watcher of the Shard that opened it.
+        while process_alive(pid, &game_dir, inicio) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        cores[0].inner.games.lock().await.remove(&7);
+        let mut resultados = Vec::new();
+        for parada in paradas {
+            resultados.push(parada.await.unwrap());
+        }
+        permisos(0o755);
+        assert!(
+            resultados
+                .iter()
+                .all(|r| r.as_ref().is_ok_and(|r| r.stopped)),
+            "{resultados:?}"
+        );
+        std::fs::read_to_string(&cuenta).unwrap().lines().count()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn varios_shard_a_la_vez_mandan_un_solo_sigterm() {
+        assert_eq!(sigterm_de_varios_shard(false).await, 1);
+    }
+
+    /// With a read-only or full disk the game is closed all the same, also with one SIGTERM.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn sin_poder_escribir_se_cierra_con_un_solo_sigterm() {
+        assert_eq!(sigterm_de_varios_shard(true).await, 1);
+    }
+
+    /// Windows: the first request is lost if the game has no window yet, so it is repeated
+    /// until the game closes by itself, also if an earlier stop was cut short. Here, a game
+    /// that ignores the first SIGTERM.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn donde_repetir_no_dania_se_pide_hasta_que_cierra() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        let game_dir = core.instance_game_dir(&id).unwrap();
+        let mut hijo = juego_con(
+            &game_dir,
+            "n=0; trap 'n=$((n+1)); [ $n -lt 2 ] || exit 7' TERM; echo listo; while :; do sleep 0.02; done",
+        );
+        let pid = hijo.0.id();
+        let partida = Partida::Ajena {
+            game_dir,
+            started_at: now_secs(),
+        };
+        assert!(core.ask_and_wait(&partida, pid, false, true).await.unwrap());
+        assert_eq!(hijo.0.wait().unwrap().code(), Some(7));
+    }
+
+    /// While this process closes a game it watches, the record already says so: another CLI
+    /// or the MCP does not ask it again.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn la_partida_propia_que_se_cierra_queda_marcada_en_el_registro() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        let mut hijo = juego_vivo(&core.instance_game_dir(&id).unwrap());
+        let pid = hijo.0.id();
+        let registro = abierta(now_secs(), Some(pid));
+        core.write_launch_record(&id, &registro).await.unwrap();
+        core.inner.games.lock().await.insert(
+            7,
+            GameInfo {
+                game_id: 7,
+                instance_id: id.clone(),
+                pid: Some(pid),
+                started_at: registro.started_at,
+            },
+        );
+
+        let vigilante = async {
+            while !core.last_launch(&id).await.unwrap().unwrap().stop_requested {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            core.inner.games.lock().await.remove(&7);
+        };
+        let (r, ()) = tokio::time::timeout(Duration::from_secs(30), async {
+            tokio::join!(core.stop_instance(&id), vigilante)
+        })
+        .await
+        .expect("el registro nunca dijo que Shard pidió el cierre");
+        assert!(r.unwrap().stopped);
+        assert_eq!(murio_por(&mut hijo), Some(libc::SIGTERM));
+    }
+
+    /// The test game of a bisection is not closed: that would accuse a mod that is fine. A
+    /// snapshot whose owner is dead does not count.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stop_instance_no_toca_la_partida_de_una_biseccion() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        let mut hijo = juego_vivo(&core.instance_game_dir(&id).unwrap());
+        let pid = hijo.0.id();
+        core.write_launch_record(&id, &abierta(now_secs(), Some(pid)))
+            .await
+            .unwrap();
+        let foto = core
+            .instance_dir(&id)
+            .unwrap()
+            .join(crate::doctor::bisect::SNAPSHOT_DIR);
+        std::fs::create_dir_all(&foto).unwrap();
+        // The owner: any other live process, here the game itself.
+        let estado = |dueno: u32| {
+            let v = serde_json::json!({
+                "enabled": [], "created_at": now_secs() + 60, "pid": dueno, "absent": [],
+            });
+            std::fs::write(foto.join("state.json"), v.to_string()).unwrap();
+        };
+
+        estado(pid);
+        let e = core.stop_instance(&id).await.unwrap_err();
+        assert!(matches!(e, Error::InvalidInput(_)), "{e:?}");
+        assert!(hijo.0.try_wait().unwrap().is_none(), "sigue abierta");
+        assert!(!core.last_launch(&id).await.unwrap().unwrap().stop_requested);
+
+        estado(NO_EXISTE);
+        assert!(core.stop_instance(&id).await.unwrap().stopped);
+        assert_eq!(murio_por(&mut hijo), Some(libc::SIGTERM));
     }
 
     /// An open record whose pid is another process (not the game) is not closed: the pid

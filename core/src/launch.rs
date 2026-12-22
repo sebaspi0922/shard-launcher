@@ -25,6 +25,9 @@ pub const LAUNCHER_NAME: &str = "shard";
 pub const LOG_RELAY_ARG: &str = "__mask-log";
 /// The token reaches the relay through the environment, not through the command line.
 const LOG_RELAY_SECRET_ENV: &str = "SHARD_LOG_SECRET";
+/// Without it, a console program opened from the app flashes a window over it.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MIN_HEAP_MB: u32 = 512;
 const KEPT_LOGS: usize = 10;
 
@@ -752,6 +755,12 @@ impl Core {
             let asked_here = core.inner.stopped.lock().unwrap().remove(&game_id);
             // Shard also closes it from another process (`stop_instance`).
             let asked = asked_here || core.stop_requested(&instance_id, pid, started_at).await;
+            // The code of a game Shard closed (1 from taskkill, 143 from a JVM) is not a failure.
+            let code = if asked {
+                code.filter(|c| *c == 0)
+            } else {
+                code
+            };
             let seconds = started.elapsed().as_secs();
             // The record is closed first: this way another process does not count it as well.
             core.end_watched_session(&instance_id, pid, started_at, seconds)
@@ -879,8 +888,10 @@ pub fn signal_name(signal: i32) -> Option<&'static str> {
 }
 
 impl Core {
-    /// Closes the game `game_id` (and its process group) and records it as requested by Shard:
-    /// dying from the signal is not reported as a failure. `false` if that game is not running.
+    /// Kills the game `game_id` (and its process group) at once, without letting it save, and
+    /// records it as requested by Shard: dying from the signal is not reported as a failure.
+    /// `false` if that game is not running. For the test games of a bisection; a real one is
+    /// closed with `stop_instance`.
     pub async fn stop_game(&self, game_id: u64) -> bool {
         let Some(pid) = self
             .inner
@@ -905,19 +916,55 @@ pub(crate) fn kill_group(pid: u32) {
         return;
     }
     #[cfg(unix)]
-    unsafe {
-        // The game is launched in its own group: it is closed whole. If it is not a group leader
-        // (another program opened it), at least the process.
-        if libc::kill(-(pid as i32), libc::SIGKILL) != 0 {
-            libc::kill(pid as i32, libc::SIGKILL);
-        }
+    signal_group(pid, libc::SIGKILL);
+    #[cfg(windows)]
+    taskkill(pid, &["/T", "/F"]);
+}
+
+/// Asks a game to save and close.
+///
+/// Unix: SIGTERM to its group, once per game (Horizon takes a second signal as "now").
+/// Windows: `taskkill` without `/F`, which closes its window. With no window yet it reaches
+/// nobody; asking again is harmless there.
+pub(crate) fn ask_to_close(pid: u32) {
+    // Like `kill_group`: 0 and 1 are not a game.
+    if pid <= 1 {
+        return;
     }
+    #[cfg(unix)]
+    signal_group(pid, libc::SIGTERM);
     #[cfg(windows)]
     {
-        let _ = std::process::Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .status();
+        taskkill(pid, &[]);
+        // Its children too: Oracle's `javapath\java.exe` opens the real Java as one. Not only
+        // `/T`, which may refuse the parent if a child has no window (its conhost).
+        taskkill(pid, &["/T"]);
     }
+}
+
+/// The game is launched in its own group: the signal goes to all of it. If it is not a group
+/// leader (another program opened it), at least to the process.
+#[cfg(unix)]
+fn signal_group(pid: u32, signal: i32) {
+    unsafe {
+        if libc::kill(-(pid as i32), signal) != 0 {
+            libc::kill(pid as i32, signal);
+        }
+    }
+}
+
+/// Its result is ignored (the caller looks at whether the game is still there) and what it
+/// prints is dropped: stdout may be the CLI's JSON or the MCP channel.
+#[cfg(windows)]
+fn taskkill(pid: u32, extra: &[&str]) {
+    use std::os::windows::process::CommandExt;
+    let _ = std::process::Command::new("taskkill")
+        .args(["/PID", &pid.to_string()])
+        .args(extra)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 /// Byte limit of a line of the game output. Longer (a progress bar with `\r`, a mod that does
@@ -1123,7 +1170,6 @@ pub(crate) fn detach(command: &mut Command) {
     }
     #[cfg(windows)]
     {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
     }

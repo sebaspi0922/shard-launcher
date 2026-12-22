@@ -173,3 +173,146 @@ async fn el_juego_cerrado_por_shard_es_un_cierre_normal() {
         "{vistos:?}"
     );
 }
+
+/// Waits for the "game" to print `texto`.
+async fn hasta_la_linea(
+    eventos: &mut tokio::sync::broadcast::Receiver<Event>,
+    game_id: u64,
+    texto: &str,
+) {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(60), eventos.recv()).await {
+            Ok(Ok(Event::GameLog {
+                game_id: g, line, ..
+            })) if g == game_id && line == texto => return,
+            Ok(Ok(_)) | Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {}
+            otro => panic!("el juego no dijo {texto:?}: {otro:?}"),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn parar_la_instancia_le_da_tiempo_a_guardar() {
+    // Like a JVM: SIGTERM makes it save and exit with 143. The trap is set before "listo".
+    let dir = tempfile::tempdir().unwrap();
+    let (core, id) = instancia_con(
+        dir.path(),
+        "trap 'echo guardado > guardado; exit 143' TERM\necho listo\nwhile :; do sleep 0.05; done",
+    )
+    .await;
+    let mut eventos = core.subscribe();
+    let info: GameInfo = core.launch(&id, LaunchOptions::default()).await.unwrap();
+    hasta_la_linea(&mut eventos, info.game_id, "listo").await;
+
+    let r = core.stop_instance(&id).await.unwrap();
+    assert!(r.stopped && r.pid == info.pid, "{r:?}");
+    assert!(
+        core.instance_game_dir(&id)
+            .unwrap()
+            .join("guardado")
+            .is_file(),
+        "murió sin poder guardar"
+    );
+    assert!(
+        core.running_games().await.is_empty(),
+        "al volver ya no está abierta"
+    );
+    let vistos = hasta_el_cierre(&mut eventos, info.game_id).await;
+    assert!(
+        !vistos
+            .iter()
+            .any(|e| matches!(e, Event::GameCrashed { .. })),
+        "lo cerró Shard: {vistos:?}"
+    );
+    assert!(
+        matches!(vistos.last(), Some(Event::GameExited { code: None, .. })),
+        "{vistos:?}"
+    );
+}
+
+/// Several `shard instance stop` at the same time send one SIGTERM (Horizon takes the second
+/// one as "now" and does not save), also one that arrives after another was killed halfway.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn varios_procesos_que_paran_la_misma_partida_mandan_un_solo_sigterm() {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Child, Command, Stdio};
+
+    /// Whatever happens in the test, no process stays alive.
+    struct Proceso(Child);
+    impl Drop for Proceso {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let (core, id) = instancia_con(dir.path(), "exit 0").await;
+    let game_dir = core.instance_game_dir(&id).unwrap();
+    let (cuenta, fin) = (dir.path().join("sigterm"), dir.path().join("fin"));
+    // The "game" counts its SIGTERMs and saves until `fin` exists. Without children: on macOS
+    // the arguments of a process that forks may not be readable.
+    let script = format!(
+        "trap 'echo x >> \"{}\"' TERM; echo listo; until [ -e \"{}\" ]; do :; done",
+        cuenta.display(),
+        fin.display()
+    );
+    let mut juego = Proceso(
+        Command::new("sh")
+            .args(["-c", &script])
+            .arg(&game_dir)
+            .process_group(0)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut listo = String::new();
+    std::io::BufRead::read_line(
+        &mut std::io::BufReader::new(juego.0.stdout.take().unwrap()),
+        &mut listo,
+    )
+    .unwrap();
+    assert_eq!(listo.trim(), "listo");
+    let registro = serde_json::json!({
+        "started_at": lcore::fsutil::now_secs(), "pid": juego.0.id(), "running": true,
+    });
+    write(
+        core.instance_dir(&id).unwrap().join(".last_launch.json"),
+        registro.to_string(),
+    );
+
+    let parar = || {
+        Proceso(
+            Command::new(env!("CARGO_BIN_EXE_shard"))
+                .arg("--data-dir")
+                .arg(dir.path())
+                .args(["--offline", "--json", "instance", "stop", &id])
+                .env_remove("SHARD_DATA_DIR")
+                .env("RUST_LOG", "off")
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        )
+    };
+    let mut paradas: Vec<Proceso> = (0..6).map(|_| parar()).collect();
+    let limite = std::time::Instant::now() + Duration::from_secs(60);
+    while !cuenta.exists() {
+        assert!(std::time::Instant::now() < limite, "nadie pidió el cierre");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    drop(paradas.remove(0));
+    paradas.push(parar());
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let recibidos = std::fs::read_to_string(&cuenta).unwrap().lines().count();
+    write(&fin, "");
+    for mut parada in paradas {
+        let mut json = String::new();
+        std::io::Read::read_to_string(&mut parada.0.stdout.take().unwrap(), &mut json).unwrap();
+        assert!(parada.0.wait().unwrap().success(), "{json}");
+        let r: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(r["stopped"], true, "{r}");
+    }
+    assert!(juego.0.wait().unwrap().success(), "terminó por sí mismo");
+    assert_eq!(recibidos, 1, "SIGTERM recibidos");
+}

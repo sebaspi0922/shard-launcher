@@ -430,16 +430,20 @@ taken as they are give `invalid_input`.
 ### `instance stop <inst>`
 
 Closes the running game of the instance, including one opened by another Shard
-process (the app, `launch --detach`, another CLI): it kills its whole process
-group, like the app's «Stop» button, and marks it as closed by Shard
+process (the app, `launch --detach`, another CLI). It asks the game to save and
+close (SIGTERM to its process group; on Windows it closes its window) and waits,
+so it can take a minute. If the game is still open after 60 s it is force-closed
+and what it had not saved is lost. The game is marked as closed by Shard
 (`stop_requested` in `.last_launch.json`) so that whoever watches it does not
-report it as a failure. It only closes a process that is the game of that
-instance (its command line carries the game folder; the pid could have been
-reused). What was not saved since the last autosave is lost. With no game that
-Shard can see (or Bedrock opened by the Store, which gives no pid) it does
-nothing: `stopped` is `false`, with a warning. If after 5 s the game is still
-alive (the signal did not arrive: no permission, `taskkill` denied), it removes
-the mark and fails with `instance_running` (7).
+report it as a failure and it gets no second SIGTERM. It only closes a process that
+is the game of that instance (its command line carries the game folder; the pid
+could have been reused). With no game that Shard can see it does nothing: `stopped`
+is `false`, with a warning. That is always the case with Bedrock in the CLI: only
+the Shard process that opened a BedrockOnLinux game (the app, an MCP server) can
+stop it, and the other engines give no pid. See
+[bedrock.md](bedrock.md#stopping-the-game). If the game is still open at the end it
+fails with `instance_running` (7), and while a bisection is testing the instance with
+`invalid_input` (2): cancel the bisection where it runs.
 
 ```json
 {"instance_id": "mi-pack", "stopped": true, "pid": 12345}
@@ -1007,7 +1011,7 @@ extension get the same guidance from the tools and `shard://skill/SKILL.md`.
 | `create_backup` | manual backup of an instance (optional `label`), like `backup create` | writes, not destructive |
 | `restore_backup` | goes back to a backup; asks for `confirm: true` | saves the current state first, destructive |
 | `read_logs` | end of `latest.log` of the running game or the last one (`lines`, 200 by default, up to 2000) or, with `crash`, of the most recent crash report; the same as `logs` (session tokens as `***`), without following the file | read-only |
-| `stop_instance` | closes the running game of an instance, whoever opened it; the same as `instance stop`; asks for `confirm: true` | destructive |
+| `stop_instance` | closes the running game of an instance, whoever opened it (BedrockOnLinux: only if this server did); the same as `instance stop`; it can take 65 s (almost two minutes with BedrockOnLinux) and goes on even if the client times out; asks for `confirm: true` | destructive |
 | `find_command` | searches the catalog of CLI commands that `run_command` runs (by text with `query` or a whole group with `group`; with neither, the groups) and returns each one's schema | read-only |
 | `run_command` | runs a command from the catalog in the process and returns its `--json` JSON; destructive ones ask for `confirm: true` | worst-case annotations: destructive, not idempotent, network |
 
