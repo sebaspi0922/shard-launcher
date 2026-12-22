@@ -246,6 +246,35 @@ fn cambiar_a_lista_y_jugar() {
     assert_eq!(by_id(&a.ui, "card").len(), 0);
     assert_eq!(by_id(&a.ui, "row").len(), 5);
 
+    // A long label grows into the last session: the button keeps its right edge, and the played
+    // column neither moves nor ends up under it.
+    let edge = right(&by_id(&a.ui, "row-play")[0]);
+    let column = by_id(&a.ui, "row-played")[0].absolute_position().x;
+    a.ctl.set_phase(
+        "survival-amigos",
+        Phase::Downloading {
+            done: 1834,
+            total: 3920,
+        },
+    );
+    settle();
+    let play = &by_id(&a.ui, "row-play")[0];
+    assert_eq!(
+        play.accessible_label().as_deref(),
+        Some("Descargando 1834/3920")
+    );
+    assert_eq!(right(play), edge);
+    let played = &by_id(&a.ui, "row-played")[0];
+    assert_eq!(played.absolute_position().x, column);
+    assert!(
+        right(played) <= play.absolute_position().x,
+        "the played column ends at {} and the button starts at {}",
+        right(played),
+        play.absolute_position().x
+    );
+    a.ctl.set_phase("survival-amigos", Phase::Idle);
+    settle();
+
     // First row = the most recent play.
     click(&by_id(&a.ui, "row-play")[0]);
     assert_eq!(*a.log.0.borrow(), ["play survival-amigos"]);
@@ -997,6 +1026,7 @@ fn el_globo_del_avatar_sale_al_venir_de_ajustes() {
 
 fn estilos_y_escala_de_ui() {
     let a = home_app("es");
+    assert!(!a.ui.global::<Theme>().get_card_border(), "Shard");
     a.ctl.set_prefs(UiPrefs {
         style: Style::Aurora,
         ..Default::default()
@@ -1007,6 +1037,7 @@ fn estilos_y_escala_de_ui() {
     assert_ne!(pal.get_accent(), slint::Color::from_rgb_u8(255, 255, 255));
     assert_eq!(a.ui.global::<Backdrop>().get_kind(), BackdropKind::Image);
     assert_eq!(a.ui.global::<Theme>().get_radius_card(), 12.0);
+    assert!(a.ui.global::<Theme>().get_card_border());
     a.ctl.set_prefs(UiPrefs {
         style: Style::Graphite,
         ..Default::default()
@@ -1120,9 +1151,18 @@ fn se_adapta_al_ancho_de_la_ventana() {
     let rows = by_id(&a.ui, "row");
     assert_eq!(rows[0].absolute_position().y, rows[1].absolute_position().y);
     assert!(rows[1].absolute_position().x >= right(&rows[0]));
+    assert_eq!(by_id(&a.ui, "instances-list").len(), 2);
     resize_physical(&a.ui, 1280.0, 800.0);
     let rows = by_id(&a.ui, "row");
-    assert!(rows[1].absolute_position().y > rows[0].absolute_position().y);
+    // One panel holds them all, one row right under the other.
+    let panel = by_id(&a.ui, "instances-list");
+    assert_eq!(panel.len(), 1);
+    assert_eq!(panel[0].size().height, 5.0 * 56.0);
+    assert_eq!(rows[0].size().height, 56.0);
+    assert_eq!(
+        rows[1].absolute_position().y - rows[0].absolute_position().y,
+        56.0
+    );
 }
 
 /// Resize as winit sends it: physical size converted with the window's current scale (the

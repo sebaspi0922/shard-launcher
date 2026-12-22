@@ -14,7 +14,6 @@ import { InstancesState } from "../instances.slint";
 import { FilledButton, TextButton } from "../../components/buttons.slint";
 import { FormDialog, DialogActions, ErrorNote } from "../../components/feedback.slint";
 import { TextField, LabeledField } from "../../components/inputs.slint";
-import { Tag } from "../../components/common.slint";
 import { SelectMenu, SelectOption } from "../../components/select.slint";
 
 // Una fila de la lista de versiones.
@@ -186,7 +185,7 @@ component VersionItem inherits Rectangle {
         }
         if root.version.latest: HorizontalLayout {
             Rectangle { width: 8px; }
-            Tag { text: @tr("createLatestRelease"); strong: root.selected; y: (parent.height - self.height) / 2; accessible-id: "version-tag"; }
+            Txt { text: @tr("createLatestRelease"); style: Type.caption; color: root.selected ? Palette.on-accent-container : Palette.text-muted; y: (parent.height - self.height) / 2; accessible-id: "version-tag"; }
         }
         Rectangle { horizontal-stretch: 1; }
         if root.version.kind != "release": Txt {
@@ -238,7 +237,7 @@ export component VersionPicker inherits VerticalLayout {
         vertical-stretch: 1;
         border-radius: Theme.radius-control;
         background: Palette.background-deep.with-alpha(0.4);
-        border-width: 1px;
+        border-width: Theme.card-edge;
         border-color: Palette.border;
         accessible-role: groupbox;
         accessible-id: root.box-id;
@@ -348,7 +347,7 @@ component LoaderVersionField inherits Rectangle {
         y: -1px;
         width: lab.preferred-width + 8px;
         height: 3px;
-        background: Theme.blend(Palette.surface2, Palette.background);
+        background: Palette.dialog;
     }
     lab := Txt {
         x: 18px;
@@ -397,7 +396,7 @@ component EngineItem inherits Rectangle {
     min-height: 56px;
     border-radius: Theme.radius-control;
     background: root.selected ? Palette.accent-fill(0.7)
-        : ta.has-hover && root.engine.selectable ? Palette.surface2 : transparent;
+        : ta.has-hover && root.engine.selectable ? Palette.hover : transparent;
     border-width: 1px;
     border-color: root.selected ? Palette.accent.with-alpha(0.75) : root.engine.selectable ? Palette.border-strong : Palette.border;
     accessible-role: radio-button;
@@ -507,11 +506,9 @@ component EditionTile inherits ListCell {
     callback picked;
     activate => { root.picked(); }
     height: 232px;
+    card: true;
+    hovered: ta.has-hover;
     border-radius: Theme.radius-card + 2px;
-    background: Palette.card(ta.has-hover ? Palette.surface2 : Palette.surface1);
-    border-width: 1px;
-    border-color: ta.has-hover ? Palette.border-strong : Palette.border;
-    animate background, border-color { duration: Theme.fast; }
     clip: true;
     accessible-role: button;
     accessible-label: root.info.name;
@@ -522,9 +519,9 @@ component EditionTile inherits ListCell {
     // La portada queda detrás del anillo sin cambiar el orden de Tab.
     Image {
         z: -1;
-        x: 1px;
-        y: 1px;
-        width: parent.width - 2px;
+        x: Theme.card-edge;
+        y: Theme.card-edge;
+        width: parent.width - 2 * Theme.card-edge;
         height: 104px;
         source: InstancesState.art(root.info.art, self.width / 1px);
         image-fit: fill;
@@ -686,7 +683,7 @@ component HorizonForm inherits HorizontalLayout {
         width: (parent.width - 20px) * 5 / 9;
         border-radius: Theme.radius-control;
         background: Palette.surface1;
-        border-width: 1px;
+        border-width: Theme.card-edge;
         border-color: Palette.border;
         VerticalLayout {
             padding: 16px;

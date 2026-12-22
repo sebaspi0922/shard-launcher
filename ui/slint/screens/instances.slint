@@ -5,11 +5,11 @@ import { ListCell } from "../components/list.slint";
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Fmt } from "../fmt.slint";
-import { Txt, Icon, Spinner } from "../components/base.slint";
+import { Txt, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedIconButton, SegmentedIcons, PlayButton, LaunchState, LaunchPhase } from "../components/buttons.slint";
 import { TextField } from "../components/inputs.slint";
 import { EmptyState, ErrorNote } from "../components/feedback.slint";
-import { TipArea, Tag } from "../components/common.slint";
+import { TipArea, Tag, MetaLine } from "../components/common.slint";
 import { PillTabs, PillItem } from "../components/pills.slint";
 
 // An instance ready to paint (Rust prepares it in `state::instances`).
@@ -59,6 +59,10 @@ export global InstancesState {
     callback show-trash;
     // Block landscape of the card (art.dart) for a logical width.
     pure callback art(string, float) -> image;
+    // Edition word for a data line; "" when it would only repeat what is obvious.
+    public pure function edition-tag(edition: string) -> string {
+        return show-editions || edition != "java" ? Fmt.edition(edition) : "";
+    }
 }
 
 // Icono de la instancia (InstanceIcon): degradado, iniciales y sombra.
@@ -95,47 +99,44 @@ component InstanceCard inherits ListCell {
     callback open;
     callback play;
     height: 232px;
+    card: true;
+    hovered: ta.has-hover || play-btn.has-hover;
     border-radius: Theme.radius-card + 2px;
-    background: Palette.card(ta.has-hover ? Palette.surface2 : Palette.surface1);
-    border-width: 1px;
-    border-color: ta.has-hover ? Palette.border-strong : Palette.border;
-    animate background, border-color { duration: Theme.fast; }
     clip: true;
     accessible-role: list-item;
     accessible-id: "card";
     accessible-label: item.name;
     accessible-action-default => { open(); }
-    ta := TipArea { tip: name.elided ? root.item.name : ""; mouse-cursor: pointer; clicked => { root.press(); } }
+    ta := TipArea { tip: name.elided ? root.item.name : line.elided ? root.item.meta : ""; mouse-cursor: pointer; clicked => { root.press(); } }
     // The cover stays behind the ring without changing the Tab order.
     Image {
         z: -1;
-        x: 1px;
-        y: 1px;
-        width: parent.width - 2px;
+        x: Theme.card-edge;
+        y: Theme.card-edge;
+        width: parent.width - 2 * Theme.card-edge;
         height: 104px;
         source: InstancesState.art(root.item.id, self.width / 1px);
         image-fit: fill;
         accessible-role: none;
     }
-    // Container with border: Flutter puts the child 1 px inside (BoxDecoration.padding).
+    // Inside the edge, like the cover.
     inner := Rectangle {
-        x: 1px;
-        y: 1px;
-        width: parent.width - 2px;
-        height: parent.height - 2px;
-        Tag {
+        x: Theme.card-edge;
+        y: Theme.card-edge;
+        width: parent.width - 2 * Theme.card-edge;
+        height: parent.height - 2 * Theme.card-edge;
+        if InstancesState.edition-tag(root.item.edition) != "": Tag {
             x: 12px;
             y: 12px;
             text: Fmt.edition(root.item.edition);
-            strong: true;
             accessible-id: "card-edition";
         }
-        PlayButton {
+        play-btn := PlayButton {
             x: parent.width - self.width - 12px;
             y: 12px;
             state: root.item.launch;
             label: Fmt.launch-label(root.item.launch);
-            opacity: ta.has-hover || self.has-focus || root.item.launch.phase != LaunchPhase.idle ? 1 : 0;
+            opacity: root.hovered || self.has-focus || root.item.launch.phase != LaunchPhase.idle ? 1 : 0;
             animate opacity { duration: Theme.fast; }
             accessible-id: "card-play";
             clicked => { root.play(); }
@@ -154,104 +155,93 @@ component InstanceCard inherits ListCell {
             text: root.item.name;
             style: Type.title-medium;
         }
-        Rectangle {
+        line := MetaLine {
             x: 16px;
             y: name.y + name.height + 3px;
             width: parent.width - 32px;
             height: 17px;
-            Txt {
-                width: parent.width;
-                text: root.item.meta;
-                style: Type.body-small;
-                color: Palette.text-secondary;
-            }
+            text: root.item.meta;
         }
         // Bottom row: it ends 16 px above the end (translate -16).
-        Rectangle {
+        MetaLine {
             x: 16px;
             y: parent.height - 16px - self.height;
             width: parent.width - 32px;
             height: 17px;
-            Icon { x: 0; glyph: Icons.schedule; size: 14px; color: Palette.text-muted; }
-            Txt {
-                x: 18px;
-                text: Fmt.playtime(root.item.playtime);
-                style: Type.body-small;
-                color: Palette.text-muted;
-            }
-            Txt {
-                x: parent.width - self.width;
-                width: self.preferred-width;
-                text: Fmt.relative(root.item.last-ago);
-                style: Type.body-small;
-                color: Palette.text-muted;
-                horizontal-alignment: right;
-            }
+            text: Fmt.dot(root.item.playtime >= 60 ? Fmt.playtime(root.item.playtime) : "", Fmt.last-session(root.item.last-ago));
+            color: Palette.text-muted;
         }
     }
 }
 
-// Fila de la lista (InstanceRow).
+// Columns shared by the header and the rows of the list.
+global ListColumns {
+    out property <length> played: 112px;
+    out property <length> tail: 256px;
+}
+
+// Row of the list (InstanceRow): flat, on the panel `InstancesPage` paints behind each column.
 component InstanceRow inherits ListCell {
     activate => { root.open(); }
     in property <InstanceItem> item;
+    // Line on top (all but the first row of the panel).
+    in property <bool> divider;
     callback open;
     callback play;
-    height: 64px;
+    height: 56px;
     border-radius: Theme.radius-card;
-    background: Palette.card(ta.has-hover ? Palette.surface2 : Palette.surface1);
-    border-width: 1px;
-    border-color: Palette.border;
-    animate background { duration: Theme.fast; }
-    clip: true;
+    hovered: ta.has-hover || play-btn.has-hover;
     accessible-role: list-item;
     accessible-id: "row";
     accessible-label: item.name;
+    // The names of the columns are in the header, out of the row.
+    accessible-description: root.item.meta + ", " + @tr("instancePlaytime") + ": " + Fmt.playtime(root.item.playtime)
+        + ", " + @tr("instanceLastPlayed") + ": " + Fmt.relative(root.item.last-ago);
     accessible-action-default => { open(); }
-    ta := TipArea { tip: name.elided ? root.item.name : ""; mouse-cursor: pointer; clicked => { root.press(); } }
+    if root.divider && !root.hovered: Rectangle { x: 12px; y: 0; width: parent.width - 24px; height: 1px; background: Palette.border; }
+    ta := TipArea { tip: name.elided ? root.item.name : line.elided ? root.item.meta : ""; mouse-cursor: pointer; clicked => { root.press(); } }
     HorizontalLayout {
         padding-left: 16px;
-        padding-right: 16px;
-        padding-top: 12px;
-        padding-bottom: 12px;
-        spacing: 0;
-        InstanceIcon { item: root.item; size: 40px; accessible-id: "row-icon"; }
-        Rectangle { width: 16px; }
+        padding-right: 12px;
         VerticalLayout {
-            // Expanded(flex: 3): distributes the entire width, not the leftover.
+            alignment: center;
+            InstanceIcon { item: root.item; size: 36px; accessible-id: "row-icon"; }
+        }
+        Rectangle { width: 12px; }
+        VerticalLayout {
             preferred-width: 0;
             min-width: 0;
-            horizontal-stretch: 3;
+            horizontal-stretch: 1;
             alignment: center;
-            name := Txt { text: root.item.name; style: Type.title-small; }
+            name := Txt { text: root.item.name; style: Type.title; }
             Rectangle { height: 2px; }
+            line := MetaLine { edition: InstancesState.edition-tag(root.item.edition); text: root.item.meta; }
+        }
+        Rectangle { width: 16px; }
+        Txt {
+            width: ListColumns.played;
+            y: (parent.height - self.height) / 2;
+            text: root.item.playtime < 60 ? "" : Fmt.playtime(root.item.playtime);
+            style: Type.body;
+            color: Palette.text-secondary;
+            accessible-id: "row-played";
+        }
+        // Last session on the left, Jugar on the right: a long label ("Descargando 1834/3920")
+        // takes the room of the first and does not push the columns.
+        Rectangle {
+            width: ListColumns.tail;
             Txt {
-                text: Fmt.edition(root.item.edition) + " · " + root.item.meta;
-                style: Type.body-small;
+                x: 0;
+                y: (parent.height - self.height) / 2;
+                width: max(0px, play-btn.x - 12px);
+                visible: root.item.launch.phase == LaunchPhase.idle || root.item.launch.phase == LaunchPhase.error;
+                text: Fmt.relative(root.item.last-ago);
+                style: Type.body;
                 color: Palette.text-secondary;
             }
-        }
-        VerticalLayout {
-            // Expanded(flex: 2): distributes the entire width, not the leftover.
-            preferred-width: 0;
-            min-width: 0;
-            horizontal-stretch: 2;
-            alignment: center;
-            Txt { text: @tr("instancePlaytime"); style: Type.body-small; color: Palette.text-muted; }
-            Txt { text: Fmt.playtime(root.item.playtime); style: Type.body-medium; }
-        }
-        VerticalLayout {
-            // Expanded(flex: 2): distributes the entire width, not the leftover.
-            preferred-width: 0;
-            min-width: 0;
-            horizontal-stretch: 2;
-            alignment: center;
-            Txt { text: @tr("instanceLastPlayed"); style: Type.body-small; color: Palette.text-muted; }
-            Txt { text: Fmt.relative(root.item.last-ago); style: Type.body-medium; }
-        }
-        VerticalLayout {
-            alignment: center;
-            PlayButton {
+            play-btn := PlayButton {
+                x: parent.width - self.width;
+                y: (parent.height - self.height) / 2;
                 state: root.item.launch;
                 label: Fmt.launch-label(root.item.launch);
                 accessible-id: "row-play";
@@ -282,6 +272,13 @@ export component InstancesPage inherits Rectangle {
     // List: one column; two when a single row would end up stretched.
     property <int> row-cols: avail >= 1440px ? 2 : 1;
     property <length> row-w: (avail - (row-cols - 1) * 16px) / row-cols;
+    property <length> list-head: 32px;
+    property <length> row-h: 56px;
+    // Panels of the list: one per column that has rows.
+    property <int> list-panels: min(row-cols, items.length);
+    pure function panel-h(c: int) -> length {
+        return ceil((root.items.length - c) / root.row-cols) * root.row-h;
+    }
 
     title := Txt {
         x: root.pad;
@@ -409,19 +406,69 @@ export component InstancesPage inherits Rectangle {
                 play => { InstancesState.play(it.id); }
             }
         }
-        if root.state == LoadState.ready && root.items.length > 0 && !InstancesState.grid: Flickable {
-            x: root.pad;
-            width: root.avail;
-            content-height: ceil(root.items.length / root.row-cols) * (64px + 8px) - 8px + 32px;
-            for it[i] in root.items: InstanceRow {
-                index: i; total: root.items.length; columns: root.row-cols;
-                destination <=> root.destination;
-                x: mod(i, root.row-cols) * (root.row-w + 16px);
-                y: floor(i / root.row-cols) * (64px + 8px);
+        if root.state == LoadState.ready && root.items.length > 0 && !InstancesState.grid: Rectangle {
+            // Column names, once per panel. They sit on the page and do not scroll.
+            for c in root.list-panels: HorizontalLayout {
+                x: root.pad + c * (root.row-w + 16px);
+                y: 0;
                 width: root.row-w;
-                item: it;
-                open => { InstancesState.open(it.id); }
-                play => { InstancesState.play(it.id); }
+                height: root.list-head;
+                padding-left: 16px;
+                padding-right: 12px;
+                Rectangle { horizontal-stretch: 1; }
+                Txt {
+                    width: ListColumns.played;
+                    y: (parent.height - self.height) / 2;
+                    text: @tr("instancePlaytime");
+                    style: Type.caption;
+                    color: Palette.text-muted;
+                }
+                Txt {
+                    width: ListColumns.tail;
+                    y: (parent.height - self.height) / 2;
+                    text: @tr("instanceLastPlayed");
+                    style: Type.caption;
+                    color: Palette.text-muted;
+                }
+            }
+            Flickable {
+                x: root.pad;
+                y: root.list-head;
+                width: root.avail;
+                height: parent.height - root.list-head;
+                content-height: ceil(root.items.length / root.row-cols) * root.row-h + 32px;
+                // Behind the rows: the surface they share.
+                for c in root.list-panels: Rectangle {
+                    x: c * (root.row-w + 16px);
+                    y: 0;
+                    width: root.row-w;
+                    height: root.panel-h(c);
+                    border-radius: Theme.radius-card;
+                    background: Palette.card(Palette.surface1);
+                    accessible-role: groupbox;
+                    accessible-id: "instances-list";
+                }
+                for it[i] in root.items: InstanceRow {
+                    index: i; total: root.items.length; columns: root.row-cols;
+                    destination <=> root.destination;
+                    x: mod(i, root.row-cols) * (root.row-w + 16px);
+                    y: floor(i / root.row-cols) * root.row-h;
+                    width: root.row-w;
+                    divider: i >= root.row-cols;
+                    item: it;
+                    open => { InstancesState.open(it.id); }
+                    play => { InstancesState.play(it.id); }
+                }
+                // The edge of each panel, over the rows: a hovered one fills its whole width.
+                for c in root.list-panels: Rectangle {
+                    x: c * (root.row-w + 16px);
+                    y: 0;
+                    width: root.row-w;
+                    height: root.panel-h(c);
+                    border-radius: Theme.radius-card;
+                    border-width: Theme.card-edge;
+                    border-color: Palette.border;
+                }
             }
         }
     }

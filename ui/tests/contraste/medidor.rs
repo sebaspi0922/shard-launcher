@@ -133,7 +133,8 @@ pub enum Clase {
     Foco,
     /// Edge of a control (its border, or its fill if it has none).
     Borde,
-    /// Edge of a disabled control: how many times fainter it is than when it is on.
+    /// Edge of a disabled control: how many times fainter it is than when it is on. Without
+    /// one, how far its fill is from what is around it.
     Apagado,
     /// Fill of a control under the pointer: how far it is from the same place at rest.
     Puntero,

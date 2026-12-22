@@ -19,7 +19,7 @@ global TextScroll {
     }
 }
 
-// Filled TextField (surface 1), 1 px border that turns to the accent on
+// Filled TextField (surface 1), 1 px strong border that turns to the accent on
 // focus, optional leading icon and trailing clear button.
 export component TextField inherits Rectangle {
     in-out property <string> text <=> input.text;
@@ -134,7 +134,7 @@ export component LabeledField inherits VerticalLayout {
     // Size of the typed text (bodyLarge, like Flutter).
     in property <length> text-size: Type.body-large.size;
     // Color of what is behind (label gap over the border).
-    in property <color> backdrop: Theme.blend(Palette.surface2, Palette.background);
+    in property <color> backdrop: Palette.dialog;
     out property <bool> has-focus: input.has-focus;
     callback edited(string);
     callback accepted(string);

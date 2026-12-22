@@ -4,7 +4,7 @@
 
 #![allow(dead_code)]
 
-use crate::comun::{NoActions, by_id, by_label};
+use crate::comun::{NoActions, by_id, by_label, mixta};
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -223,6 +223,31 @@ pub const SCENES: &[Scene] = &[
         setup: |c| {
             c.ctl.set_instances(fixtures::sample_instances());
             type_into(c.ui, "search", "zzz");
+        },
+    },
+    // Mixed library: the edition word on the covers, the rows and the hero (a Bedrock one).
+    Scene {
+        name: "instances_mixed_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| c.ctl.set_instances(mixta()),
+    },
+    Scene {
+        name: "instances_mixed_list_en",
+        lang: "en",
+        language: Some("en"),
+        setup: |c| {
+            c.ctl.model.borrow_mut().grid = false;
+            c.ctl.set_instances(mixta());
+        },
+    },
+    Scene {
+        name: "home_mixed_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            home(c.ctl, c.ui);
+            c.ctl.set_instances(mixta());
         },
     },
     // Fase 2. Panel and dialogs over Instancias (like their references).
