@@ -93,6 +93,7 @@ enum Event {
     GameExited { game_id, instance_id, code, seconds_played },
     DoctorAlert { instance_id },
     LanLink { game_id, instance_id, domain } / LanLinkEnded { game_id, instance_id },  // e4mc (lan.rs)
+    BedrockSignIn { game_id, instance_id, needed },  // BedrockOnLinux's `play` said whether Xbox Live is signed out
 }
 ```
 

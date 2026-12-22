@@ -511,6 +511,36 @@ const SCENES: &[Scene] = &[
                 .globals_loaded(fixtures::logs::sample_globals());
         },
     },
+    // BedrockOnLinux played signed out of Xbox: the notice with «Iniciar sesión en Xbox».
+    Scene {
+        name: "instance_bedrock_xbox_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            let mut d = fixtures::detail::sample_detail("survival-amigos").unwrap();
+            d.instance.game = lcore::instance::GameVersion {
+                mc: "latest".into(),
+                loader: lcore::instance::LoaderKind::Bedrock,
+                loader_version: Some("bedrock_on_linux".into()),
+                extra: Default::default(),
+            };
+            let mut list = fixtures::sample_instances();
+            let r = list.iter_mut().find(|r| r.id == "survival-amigos").unwrap();
+            *r = shard_ui::instances::Record::from(d.instance.clone());
+            c.ctl.set_instances(list);
+            let worlds = PathBuf::from(
+                "/home/ana/.local/share/bedrock-on-linux/profiles/shard-survival-amigos/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock",
+            );
+            d.game_dir = worlds.clone();
+            d.bedrock_worlds = Some(worlds);
+            d.xbox_signed_out = true;
+            c.detail
+                .open("survival-amigos", Some(InstanceTab::Settings));
+            c.detail.loaded("survival-amigos", Ok(d));
+            c.inst_settings
+                .globals_loaded(fixtures::logs::sample_globals());
+        },
+    },
     // F3 create instance
     Scene {
         name: "create_instance_es",

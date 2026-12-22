@@ -76,6 +76,15 @@ pub enum Event {
         game_id: u64,
         instance_id: String,
     },
+    /// BedrockOnLinux's `play` said whether Xbox Live is signed out
+    /// (`bedrock::bol::account_line`). `needed`: the game plays offline (no Realms, servers,
+    /// friends or Marketplace) until `shard bedrock login`. At most once per game; the state is
+    /// the engine's, not the instance's.
+    BedrockSignIn {
+        game_id: u64,
+        instance_id: String,
+        needed: bool,
+    },
 }
 
 /// What an [`Event::Notice`] reports.
@@ -246,6 +255,21 @@ mod tests {
         // With `owner` removed, it is the same document: whoever does not know it ignores it.
         con.as_object_mut().unwrap().remove("owner");
         assert_eq!(con, progreso(None));
+    }
+
+    #[test]
+    fn el_json_del_aviso_de_xbox() {
+        let e = Event::BedrockSignIn {
+            game_id: 4,
+            instance_id: "roca".into(),
+            needed: true,
+        };
+        assert_eq!(
+            serde_json::to_value(e).unwrap(),
+            serde_json::json!({
+                "type": "bedrock_sign_in", "game_id": 4, "instance_id": "roca", "needed": true
+            })
+        );
     }
 
     #[test]

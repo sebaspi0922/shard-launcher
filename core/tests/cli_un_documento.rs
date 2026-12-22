@@ -149,6 +149,8 @@ fn las_ordenes_sin_red_dan_un_solo_documento() {
         (&["loader", "versions", "fabric", "1.21.1"], 5),
         (&["launch", "uno", "--print"], 5),
         (&["launch", "nada", "--print"], 3),
+        // Before looking for the engine: the same on every system.
+        (&["bedrock", "login"], 5),
         (&["update"], 5),
     ];
     for (args, esperado) in tabla {
