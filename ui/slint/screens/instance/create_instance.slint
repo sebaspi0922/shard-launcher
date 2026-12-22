@@ -167,7 +167,7 @@ component VersionItem inherits Rectangle {
     callback clicked;
     height: 36px;
     border-radius: 6px;
-    background: root.selected ? Palette.accent-container : ta.has-hover ? Palette.surface1 : transparent;
+    background: root.selected ? Palette.accent-container : ta.has-hover ? Palette.hover : transparent;
     accessible-role: list-item;
     accessible-label: version.id;
     accessible-checkable: true;
@@ -180,13 +180,13 @@ component VersionItem inherits Rectangle {
         Txt {
             text: root.version.id;
             width: self.preferred-width;
-            style: root.selected ? { size: Type.body-medium.size, weight: 600, line-height: Type.body-medium.line-height, letter-spacing: 0 } : Type.body-medium;
+            style: root.selected ? { size: Type.body-medium.size, weight: 600, line-height: Type.body-medium.line-height, letter-spacing: 0, nudge: Type.body-medium.nudge } : Type.body-medium;
             color: root.selected ? Palette.on-accent-container : Palette.text;
             y: (parent.height - self.height) / 2;
         }
         if root.version.latest: HorizontalLayout {
             Rectangle { width: 8px; }
-            Tag { text: @tr("createLatestRelease"); y: (parent.height - self.height) / 2; accessible-id: "version-tag"; }
+            Tag { text: @tr("createLatestRelease"); strong: root.selected; y: (parent.height - self.height) / 2; accessible-id: "version-tag"; }
         }
         Rectangle { horizontal-stretch: 1; }
         if root.version.kind != "release": Txt {
@@ -288,7 +288,7 @@ component LoaderOption inherits Rectangle {
         border-radius: Theme.radius-control;
         background: root.selected ? Palette.accent-fill(0.7) : ta.has-hover ? Palette.surface2 : Palette.surface1;
         border-width: 1px;
-        border-color: root.selected ? Palette.accent.with-alpha(0.6) : Palette.border;
+        border-color: root.selected ? Palette.accent.with-alpha(0.75) : Palette.border-strong;
         HorizontalLayout {
             padding-left: 12px;
             padding-right: 12px;
@@ -303,7 +303,7 @@ component LoaderOption inherits Rectangle {
             Txt {
                 text: Fmt.loader(root.loader);
                 width: self.preferred-width;
-                style: root.selected ? { size: Type.body-medium.size, weight: 600, line-height: Type.body-medium.line-height, letter-spacing: 0 } : Type.body-medium;
+                style: root.selected ? { size: Type.body-medium.size, weight: 600, line-height: Type.body-medium.line-height, letter-spacing: 0, nudge: Type.body-medium.nudge } : Type.body-medium;
                 y: (parent.height - self.height) / 2;
             }
             Rectangle { horizontal-stretch: 1; }
@@ -336,7 +336,7 @@ component LoaderVersionField inherits Rectangle {
     border-radius: Theme.radius-control;
     background: Palette.surface1;
     border-width: 1px;
-    border-color: Palette.border;
+    border-color: Palette.border-strong;
     accessible-role: combobox;
     accessible-label: root.data.loader == "horizon" ? @tr("createHorizonBuild") : root.data.loader == "bedrock" ? @tr("createBedrockVersion") : @tr("createLoaderVersion");
     accessible-value: data.lv-label;
@@ -352,10 +352,10 @@ component LoaderVersionField inherits Rectangle {
     }
     lab := Txt {
         x: 18px;
-        y: 0.75px - self.height / 2;
+        y: 0.5px - self.height / 2;
         width: self.preferred-width;
         text: root.data.loader == "horizon" ? @tr("createHorizonBuild") : root.data.loader == "bedrock" ? @tr("createBedrockVersion") : @tr("createLoaderVersion");
-        style: { size: Type.body-small.size * 0.75, weight: Type.body-small.weight, line-height: Type.body-small.line-height, letter-spacing: 0 };
+        style: Type.caption;
         color: Palette.accent;
         accessible-role: none;
     }
@@ -399,7 +399,7 @@ component EngineItem inherits Rectangle {
     background: root.selected ? Palette.accent-fill(0.7)
         : ta.has-hover && root.engine.selectable ? Palette.surface2 : transparent;
     border-width: 1px;
-    border-color: root.selected ? Palette.accent.with-alpha(0.6) : Palette.border;
+    border-color: root.selected ? Palette.accent.with-alpha(0.75) : root.engine.selectable ? Palette.border-strong : Palette.border;
     accessible-role: radio-button;
     accessible-label: root.engine.name;
     accessible-description: root.engine.status;
@@ -422,7 +422,7 @@ component EngineItem inherits Rectangle {
         Icon {
             glyph: root.selected ? Icons.radio-checked : Icons.radio-unchecked;
             size: 18px;
-            color: root.selected ? Palette.on-accent-container : root.engine.selectable ? Palette.text-muted : Palette.border-strong;
+            color: root.selected ? Palette.on-accent-container : root.engine.selectable ? Palette.text-muted : Palette.text-disabled;
             y: (parent.height - self.height) / 2;
         }
         VerticalLayout {
@@ -431,7 +431,7 @@ component EngineItem inherits Rectangle {
             horizontal-stretch: 1;
             Txt {
                 text: root.engine.name;
-                style: root.selected ? { size: Type.body-medium.size, weight: 600, line-height: Type.body-medium.line-height, letter-spacing: 0 } : Type.body-medium;
+                style: root.selected ? { size: Type.body-medium.size, weight: 600, line-height: Type.body-medium.line-height, letter-spacing: 0, nudge: Type.body-medium.nudge } : Type.body-medium;
                 color: root.selected ? Palette.on-accent-container : root.engine.available ? Palette.text : Palette.text-muted;
             }
             Txt {
@@ -469,7 +469,7 @@ component LoaderVersionBox inherits VerticalLayout {
     callback select-version(string);
     if root.data.lv-state == 1: Rectangle {
         height: 2px;
-        background: Palette.surface3;
+        background: Palette.progress-track;
         Rectangle { x: 0; width: parent.width * 0.4; background: Palette.accent; }
     }
     if root.data.lv-state == 2: LoaderVersionField {
@@ -694,7 +694,7 @@ component HorizonForm inherits HorizontalLayout {
             alignment: start;
             HorizontalLayout {
                 spacing: 10px;
-                Icon { glyph: Icons.info; size: 20px; color: Fmt.loader-color("horizon"); }
+                Icon { glyph: Icons.info; size: 20px; color: Palette.text-secondary; }
                 Txt { text: "Horizon"; style: Type.title-small; }
             }
             Para { text: @tr("createHorizonInfo"); }

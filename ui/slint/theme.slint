@@ -1,6 +1,6 @@
 // Tokens del sistema visual, copiados de app/lib/ui/theme/{tokens,app_theme,
-// styles}.dart. Valores por defecto = estilo «Grafito» (el de los goldens);
-// Rust cambia `Palette` cuando el usuario elige otro estilo o acento.
+// styles}.dart. Default values = the Shard style (`Colors::shard`), the default
+// one; Rust changes `Palette` when the user picks another style or accent.
 
 import "../fonts/Inter-Regular.ttf";
 import "../fonts/Inter-Medium.ttf";
@@ -14,33 +14,36 @@ import "../fonts/ShardIconsFill.ttf";
 
 // AppColors (tokens.dart). `panel-base` transparente = superficies de cristal.
 export global Palette {
-    in-out property <color> background: #212121;
-    in-out property <color> background-deep: #171717;
-    in-out property <color> surface1: #FFFFFF0D;
-    in-out property <color> surface2: #FFFFFF14;
-    in-out property <color> surface3: #FFFFFF1C;
-    in-out property <color> border: #FFFFFF1F;
-    in-out property <color> border-strong: #FFFFFF33;
-    in-out property <color> text: #ECECEC;
-    in-out property <color> text-secondary: #B4B4B4;
-    in-out property <color> text-muted: #8F8F8F;
-    in-out property <color> accent: #FFFFFF;
-    in-out property <color> accent-hover: #E6E6E6;
-    in-out property <color> on-accent: #0D0D0D;
-    in-out property <color> accent-container: #FFFFFF29;
-    in-out property <color> on-accent-container: #FFFFFF;
-    in-out property <color> glow: #AEBCFF;
-    in-out property <color> success: #10A37F;
-    in-out property <color> warning: #E0B04A;
-    in-out property <color> danger: #F87171;
-    in-out property <color> info: #8FD4FF;
-    in-out property <color> panel-base: #212121EB;
+    in-out property <color> background: #14110E;
+    in-out property <color> background-deep: #0C0A07;
+    in-out property <color> surface1: #1D1A17;
+    in-out property <color> surface2: #272320;
+    in-out property <color> surface3: #302D2A;
+    in-out property <color> border: #3D3A36;
+    in-out property <color> border-strong: #7D7873;
+    in-out property <color> text: #EEEBE5;
+    in-out property <color> text-secondary: #B8B4AD;
+    in-out property <color> text-muted: #9C9792;
+    // Text, icons and marks of what is off: quieter than `text-muted`, but still read (3:1 on
+    // every surface). Nothing that is off is dimmed with opacity on top of this.
+    in-out property <color> text-disabled: #86817C;
+    in-out property <color> accent: #F9AE24;
+    in-out property <color> accent-hover: #FFC14D;
+    in-out property <color> on-accent: #14100A;
+    in-out property <color> accent-container: #342711;
+    in-out property <color> on-accent-container: #F4D29B;
+    in-out property <color> glow: #F9AE24;
+    in-out property <color> success: #4CC38A;
+    in-out property <color> warning: #F9AE24;
+    in-out property <color> danger: #F8846F;
+    in-out property <color> info: #B8B4AD;
+    in-out property <color> panel-base: #00000000;
     // 1 px frame over images: avatars and the icons of servers, worlds and recents.
-    in-out property <color> hairline: #FFFFFF24;
+    in-out property <color> hairline: #FFF4E214;
     // Veil behind a dialog.
-    in-out property <color> scrim: #00000080;
+    in-out property <color> scrim: #0000008C;
     // Text and icons on a `danger` fill.
-    in-out property <color> on-danger: #2B0A0A;
+    in-out property <color> on-danger: #1A0905;
     // Close button of the title bar under the pointer, as the system paints it.
     in-out property <color> window-close: #E5484D;
     // Anillo de foco de teclado (FocusRing): sigue al acento.
@@ -52,13 +55,21 @@ export global Palette {
     // Rim of a generated initials tile and of a button over art.
     out property <color> hairline-strong: #FFFFFF29;
     // Initials on a generated tile.
-    out property <color> on-tile: #FFFFFFF2;
+    out property <color> on-tile: #FFFFFF;
+    // Empty part of a progress bar: the end of the bar shows, and the full part stands out. A
+    // translucent edge already takes light from what is under it, so less of it is needed.
+    out property <color> progress-track: border-strong.transparentize(border-strong.alpha == 255 ? 0.5 : 0.57);
+    // Selected text of a field: faint enough for `text` to stay readable on it.
+    out property <color> selection: accent.with-alpha(0.22);
+    // Under the pointer, for what has no fill at rest. It lifts whatever is behind; a surface
+    // token would vanish on a panel of its own colour, and over a photo the glass is opaque.
+    out property <color> hover: text.with-alpha(0.06);
     // Buttons over art (the hero, the instance header): fill, a lighter fill and rim.
-    out property <color> art-button: #0000004D;
-    out property <color> art-button-soft: #00000040;
-    out property <color> art-button-rim: #FFFFFF2E;
+    out property <color> art-button: #000000B8;
+    out property <color> art-button-soft: #00000099;
+    out property <color> art-button-rim: #FFFFFFB3;
     // A `Tag` over art.
-    out property <color> art-chip: #00000059;
+    out property <color> art-chip: #000000A6;
     // Sunken wells inside a card (crash excerpt, culprit chip, first-run steps).
     out property <color> inset: #0000004D;
     out property <color> inset-soft: #0000002E;
@@ -71,13 +82,19 @@ export global Palette {
     out property <color> dropdown-arrow: #FFFFFFB3;
 
     // Tonos de la marca (HCT del acento a 88/72/56/42).
-    in-out property <[color]> brand: [#DEDEDE, #B1B1B1, #878787, #636363];
+    in-out property <[color]> brand: [#FFD69E, #EBA214, #B57B00, #875A00];
 
     // `accent-container` at `share` of its own opacity, for selected rows and
     // cards. `with-alpha` would replace the alpha instead: Grafito's 16 % white
     // container became a 70 % white fill under light text.
     public pure function accent-fill(share: float) -> color {
         return accent-container.transparentize(1 - share);
+    }
+
+    // `tint` over the opaque page colour: badges, notices and the state of the game keep their
+    // colour and read the same on a card, on art or on a photo.
+    public pure function tinted(tint: color, share: float) -> color {
+        return Theme.blend(tint.with-alpha(share), background);
     }
 
     // `AppColors.card`: superficie sobre la base casi opaca.
@@ -98,10 +115,10 @@ export global Chrome {
 
 // Radios, movimiento y tipografía.
 export global Theme {
-    // Radii del estilo activo (Grafito: 8 / 8 / 10).
+    // Radii of the active style (Shard: 8 / 10 / 12).
     in-out property <length> radius-control: 8px;
-    in-out property <length> radius-card: 8px;
-    in-out property <length> radius-panel: 10px;
+    in-out property <length> radius-card: 10px;
+    in-out property <length> radius-panel: 12px;
 
     // Motion.
     out property <duration> fast: 150ms;
@@ -146,28 +163,47 @@ export global Theme {
     }
 }
 
-// TextTheme (app_theme.dart): tamaño, peso, alto de línea y espaciado.
+// A text role: size, weight, line height (× size) and tracking.
 export struct TextStyle {
     size: length,
     weight: int,
     line-height: float,
     letter-spacing: length,
-    // Corrección vertical del glifo (medida con el arnés a escala 1): el
-    // rasterizador de Slint deja los pesos 400/500 algo más abajo que Skia.
+    // Vertical correction of the glyph: `Txt` and `Wrapped` put most of the leading above
+    // the text, which leaves it low in the line. Measured at scale 1 so that capitals sit
+    // in the middle, level with the icons next to them (ui/tests/escala_tipo.rs). The
+    // fraction keeps the baseline away from the half pixel, where it would round either way.
     nudge: length,
 }
 
+// The eight text roles. Nothing is smaller than 12 px (ui/tests/tokens.rs).
 export global Type {
-    out property <TextStyle> display-small: { size: 34px, weight: 700, line-height: 1.15, letter-spacing: -0.8px };
-    out property <TextStyle> headline-medium: { size: 26px, weight: 700, line-height: 1.2, letter-spacing: -0.5px };
-    out property <TextStyle> headline-small: { size: 22px, weight: 600, line-height: 1.25, letter-spacing: -0.3px };
-    out property <TextStyle> title-large: { size: 18px, weight: 600, line-height: 1.35, letter-spacing: -0.2px };
-    out property <TextStyle> title-medium: { size: 15px, weight: 600, line-height: 1.35, letter-spacing: -0.1px };
-    out property <TextStyle> title-small: { size: 13px, weight: 600, line-height: 1.35, letter-spacing: 0 };
-    out property <TextStyle> body-large: { size: 15px, weight: 400, line-height: 1.5, letter-spacing: 0 };
-    out property <TextStyle> body-medium: { size: 13.5px, weight: 400, line-height: 1.5, letter-spacing: 0, nudge: -2px };
-    out property <TextStyle> body-small: { size: 12px, weight: 400, line-height: 1.45, letter-spacing: 0, nudge: -1px };
-    out property <TextStyle> label-large: { size: 13.5px, weight: 600, line-height: 1.35, letter-spacing: 0 };
-    out property <TextStyle> label-medium: { size: 12px, weight: 500, line-height: 1.35, letter-spacing: 0, nudge: -1px };
-    out property <TextStyle> label-small: { size: 11px, weight: 600, line-height: 1.35, letter-spacing: 0.4px, nudge: -1px };
+    // Name of the instance in the hero.
+    out property <TextStyle> display: { size: 48px, weight: 700, line-height: 1.05, letter-spacing: -1.2px, nudge: 2px };
+    // Page titles.
+    out property <TextStyle> headline: { size: 28px, weight: 700, line-height: 1.2, letter-spacing: -0.5px };
+    // Section and dialog titles.
+    out property <TextStyle> title-large: { size: 20px, weight: 600, line-height: 1.3, nudge: -0.8px };
+    // Card and row titles.
+    out property <TextStyle> title: { size: 16px, weight: 600, line-height: 1.35, nudge: -0.4px };
+    out property <TextStyle> body: { size: 14px, weight: 400, line-height: 1.5, nudge: -0.8px };
+    // Buttons and tabs.
+    out property <TextStyle> label: { size: 14px, weight: 600, line-height: 1.3, nudge: -0.5px };
+    // Metadata, small headings and help.
+    out property <TextStyle> caption: { size: 12px, weight: 500, line-height: 1.4, nudge: -0.5px };
+    // Paths, logs and excerpts, with Theme.family-mono.
+    out property <TextStyle> mono: { size: 12.5px, weight: 400, line-height: 1.45, nudge: -1px };
+
+    // Old names, until their call sites move to the roles.
+    out property <TextStyle> display-small: display;
+    out property <TextStyle> headline-medium: headline;
+    out property <TextStyle> headline-small: title-large;
+    out property <TextStyle> title-medium: title;
+    out property <TextStyle> title-small: label;
+    out property <TextStyle> body-large: body;
+    out property <TextStyle> body-medium: body;
+    out property <TextStyle> body-small: caption;
+    out property <TextStyle> label-large: label;
+    out property <TextStyle> label-medium: caption;
+    out property <TextStyle> label-small: caption;
 }

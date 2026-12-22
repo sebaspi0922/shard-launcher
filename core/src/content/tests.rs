@@ -851,6 +851,126 @@ async fn busca_y_aplica_actualizaciones() {
     assert_eq!(e.project_name.as_deref(), Some("Proyecto A"));
 }
 
+/// The project page changes the installed version, also to an older one: the file and its
+/// entry are replaced (with a backup first), which `install` does not do.
+#[tokio::test]
+async fn cambia_a_otra_version_del_mismo_proyecto() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    mount_simple(&env.server, "A", "mod", "a-1.jar", b"uno").await;
+    env.content
+        .install(&inst.id, Source::Modrinth, "A", None, None)
+        .await
+        .unwrap();
+    let mut older = Ver::new("v0", "A", "a-0.jar", b"cero");
+    older.number = "0.9.0";
+    let other = Ver::new("w1", "B", "b-1.jar", b"otro");
+    for v in [&older, &other] {
+        Mock::given(method("GET"))
+            .and(path(format!("/v2/version/{}", v.id)))
+            .respond_with(ResponseTemplate::new(200).set_body_json(v.json(&env.server)))
+            .mount(&env.server)
+            .await;
+    }
+    mount_file(&env.server, "a-0.jar", b"cero").await;
+    let game = game_dir(&env, &inst);
+
+    // A version of another project never replaces the file.
+    let e = env
+        .content
+        .change_version(&inst.id, "a-1.jar", "w1")
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), "invalid_input");
+    assert!(game.join("mods/a-1.jar").is_file());
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+
+    let (done, added) = env
+        .content
+        .change_version(&inst.id, "a-1.jar", "v0")
+        .await
+        .unwrap();
+    assert_eq!(
+        (done.file.as_str(), done.to_version.as_str()),
+        ("a-0.jar", "0.9.0")
+    );
+    assert!(added.is_empty());
+    assert_eq!(std::fs::read(game.join("mods/a-0.jar")).unwrap(), b"cero");
+    assert!(!game.join("mods/a-1.jar").exists());
+    let index = index_of(&env, &inst).await;
+    assert_eq!(index.files.len(), 1);
+    assert_eq!(index.files[0].version_id.as_deref(), Some("v0"));
+    assert_eq!(env.core.list_backups(&inst.id).await.unwrap().len(), 1);
+}
+
+/// A version that needs something new brings it, like `install`; what is already there is
+/// not touched.
+#[tokio::test]
+async fn cambiar_de_version_instala_las_dependencias_que_faltan() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    for (project, file) in [("A", "a-1.jar"), ("B", "b.jar"), ("C", "c.jar")] {
+        mount_simple(&env.server, project, "mod", file, file.as_bytes()).await;
+    }
+    env.content
+        .install_many(&inst.id, Source::Modrinth, &["A", "C"], None, None, false)
+        .await
+        .unwrap();
+    let mut newer = Ver::new("v2", "A", "a-2.jar", b"dos");
+    newer.deps = vec![("B", "required"), ("C", "required"), ("X", "optional")];
+    Mock::given(method("GET"))
+        .and(path("/v2/version/v2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(newer.json(&env.server)))
+        .mount(&env.server)
+        .await;
+    mount_file(&env.server, "a-2.jar", b"dos").await;
+
+    let (done, added) = env
+        .content
+        .change_version(&inst.id, "mod/a-1.jar", "v2")
+        .await
+        .unwrap();
+    assert_eq!(done.file, "a-2.jar");
+    let added: Vec<_> = added.iter().map(|i| i.project_id.as_str()).collect();
+    assert_eq!(added, ["B"]);
+    let mods = game_dir(&env, &inst).join("mods");
+    assert!(mods.join("a-2.jar").is_file() && mods.join("b.jar").is_file());
+    assert!(!mods.join("a-1.jar").exists());
+}
+
+/// Terralith and others publish a data pack (.zip) and a mod (.jar) under the same project: the
+/// jar never replaces the zip of a world, where the game would not load it.
+#[tokio::test]
+async fn un_datapack_no_se_cambia_por_el_jar_de_su_proyecto() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let packs = game_dir(&env, &inst).join("saves/Mundo/datapacks");
+    std::fs::create_dir_all(&packs).unwrap();
+    mount_simple(&env.server, "T", "datapack", "t.zip", b"zip").await;
+    env.content
+        .install(&inst.id, Source::Modrinth, "T", None, Some("Mundo"))
+        .await
+        .unwrap();
+    Mock::given(method("GET"))
+        .and(path("/v2/version/vjar"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(Ver::new("vjar", "T", "t.jar", b"jar").json(&env.server)),
+        )
+        .mount(&env.server)
+        .await;
+    mount_file(&env.server, "t.jar", b"jar").await;
+
+    let e = env
+        .content
+        .change_version(&inst.id, "datapack/Mundo/t.zip", "vjar")
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), "invalid_input");
+    assert!(packs.join("t.zip").is_file() && !packs.join("t.jar").exists());
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn aplicar_actualizaciones_hace_backup_antes_y_dry_run_no_toca_nada() {
     let env = env().await;

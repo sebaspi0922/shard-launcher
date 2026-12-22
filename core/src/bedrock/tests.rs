@@ -459,6 +459,117 @@ fn bol_sumas() {
     );
 }
 
+/// A BoL line as `play` prints it on a pipe (`bol/log.py`): the label padded to 5, two spaces
+/// and the message.
+fn bol_linea(label: &str, msg: &str) -> String {
+    format!("{label:<5}  {msg}")
+}
+
+/// The same line as BoL colours it on a terminal.
+fn bol_linea_color(label: &str, msg: &str) -> String {
+    format!("\x1b[38;5;179m{label:<5}\x1b[0m  \x1b[38;5;179m{msg}\x1b[0m")
+}
+
+/// The sign-in lines of BoL 3.0.2 and 3.0.3, copied from `bol/cli.py` and `bol/launch.py`.
+#[test]
+fn bol_lee_la_sesion_de_xbox() {
+    use bol::AccountLine::{SignedOut, Started};
+    let fuera = [
+        (
+            "warn",
+            "Signed out by this update: Xbox Live now signs in another way, so the account an earlier version linked has to sign in once more. Until then: no Realms, no servers, no friends, no Marketplace and none of the skin packs the account owns.",
+        ),
+        (
+            "warn",
+            "Signed out by this update: Xbox Live now signs in another way, so the account an earlier version linked has to sign in once more.",
+        ),
+        (
+            "warn",
+            "Not signed in for online play: no Realms, no servers, no friends, no Marketplace and none of the skin packs the account owns.",
+        ),
+        ("warn", "Not signed in: the game cannot reach Xbox Live."),
+        ("info", "Sign in with:  bedrock-on-linux login"),
+        (
+            "warn",
+            "The Microsoft account an earlier version of the launcher linked has to sign in again, because Xbox Live now signs in another way, so Minecraft starts in offline mode \u{2014} single-player worlds and LAN play work, while Realms, servers, the Marketplace, the skin packs the account owns and Xbox friends stay unavailable until Xbox Live sign-in succeeds. Use 'Sign in' to link it again.",
+        ),
+        (
+            "warn",
+            "No Microsoft account is linked, so Minecraft starts in offline mode \u{2014} single-player worlds and LAN play work. Use 'Sign in' to add one.",
+        ),
+    ];
+    let dentro = [
+        ("info", "Starting Minecraft \u{2026}"),
+        (
+            "info",
+            "Starting Minecraft \u{2026} your account is already linked; join your server from the Servers tab.",
+        ),
+    ];
+    let nada = [
+        // The download account, not Xbox Live.
+        ("info", "Sign in with:  bedrock-on-linux store-login"),
+        // 3.0.3: the person turned Xbox Live off.
+        (
+            "info",
+            "Xbox Live sign-in is turned off in Settings \u{25b8} Accounts, so Minecraft starts signed out: single-player worlds and LAN play work.",
+        ),
+        (
+            "info",
+            "Minecraft Education signs in with your school or work account in a window of its own once it starts; the Xbox account linked here is not used for it.",
+        ),
+        // Linked, but the session failed: `login` does not fix it.
+        (
+            "warn",
+            "Could not prepare a complete Xbox Live multiplayer session, so Minecraft starts in offline mode.",
+        ),
+        (
+            "warn",
+            "Microsoft refused the Xbox Live session saved on this computer: invalid_grant",
+        ),
+        ("ok", "A Microsoft account is already linked."),
+        // The diagnosis after a failed session.
+        (
+            "warn",
+            "  \u{2022} No Microsoft account linked \u{2014} the game runs, but in offline mode.",
+        ),
+        // Other games of the same launcher, and a UWP build: they say nothing about Bedrock's
+        // account.
+        ("info", "Starting Minecraft Education \u{2026}"),
+        ("info", "Starting Minecraft Dungeons \u{2026}"),
+        (
+            "info",
+            "Starting Minecraft for Windows 1.16.40 on wine-uwp \u{2026}",
+        ),
+        (
+            "info",
+            "Downloading the Minecraft downloader (one-time) \u{2026}",
+        ),
+    ];
+    for (label, msg) in fuera {
+        for l in [bol_linea(label, msg), bol_linea_color(label, msg)] {
+            assert_eq!(bol::account_line(&l), Some(SignedOut), "{l}");
+        }
+    }
+    for (label, msg) in dentro {
+        for l in [bol_linea(label, msg), bol_linea_color(label, msg)] {
+            assert_eq!(bol::account_line(&l), Some(Started), "{l}");
+        }
+    }
+    for (label, msg) in nada {
+        for l in [bol_linea(label, msg), bol_linea_color(label, msg)] {
+            assert_eq!(bol::account_line(&l), None, "{l}");
+        }
+    }
+    // A line that only mentions a phrase further in does not count, nor one of Java's.
+    for l in [
+        "info   Run: Sign in with:  bedrock-on-linux login",
+        "[12:00:00] [Render thread/INFO]: Starting Minecraft \u{2026}",
+        "",
+    ] {
+        assert_eq!(bol::account_line(l), None, "{l}");
+    }
+}
+
 /// A fake `bedrock-on-linux` that answers like 3.0.2 and records its arguments.
 #[cfg(unix)]
 fn bol_falso(dir: &std::path::Path, name: &str) {
@@ -560,6 +671,243 @@ async fn bol_como_flatpak() {
     assert_eq!(bol::worlds_dir(&h, Some(&d)), None, "solo si existe");
     std::fs::create_dir_all(&w).unwrap();
     assert_eq!(bol::worlds_dir(&h, Some(&d)), Some(w));
+}
+
+/// A fake `bedrock-on-linux` of version `version` whose `login` does `login` (shell builtins
+/// only). It records its arguments in `args.log`.
+#[cfg(unix)]
+fn bol_login_falso(dir: &std::path::Path, version: &str, login: &str) {
+    let log = dir.join("args.log");
+    fake(
+        dir,
+        bol::EXE,
+        &format!(
+            "echo \"$*\" >> '{}'\ncase \"$1\" in\n  --version) echo 'BedrockOnLinux {version}';;\n  login)\n{login}\n;;\nesac",
+            log.display()
+        ),
+    );
+}
+
+/// BoL's message comes on stdout while something else prints on stderr: in whatever order the
+/// lines arrive, the whole message is kept and nothing from the other pipe gets in.
+#[test]
+fn bol_login_no_mezcla_stdout_con_stderr() {
+    let (causa, remedio) = (
+        "error  Microsoft stopped this sign-in.",
+        "Sign in once at the site.",
+    );
+    for ajena in ["warn   a line with its own label", "a line without a label"] {
+        for donde in 0..3 {
+            let mut lineas = vec![(causa, true), (remedio, true)];
+            lineas.insert(donde, (ajena, false));
+            let mut out = bol::LoginOutput::default();
+            for (l, stdout) in &lineas {
+                out.push(l, *stdout);
+            }
+            assert_eq!(
+                out.last_error.as_deref(),
+                Some("Microsoft stopped this sign-in. Sign in once at the site."),
+                "{lineas:?}"
+            );
+        }
+    }
+}
+
+/// `login` with the real 3.0.2 lines (`bol/cli.py`, `bol/auth.py`), through the `PATH` and
+/// through Flatpak. Every program here is a fake script: nothing signs in.
+#[cfg(unix)]
+#[tokio::test]
+async fn bol_login_por_path_y_flatpak() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, dir.path());
+    let login = async |h: &Host| {
+        let d = bol::detect(h).await.unwrap();
+        let mut lineas = Vec::new();
+        let r = bol::login(h, &d, |l| lineas.push(l.to_owned())).await;
+        (r, lineas)
+    };
+
+    // Already linked: no window, exit 0.
+    bol_login_falso(
+        dir.path(),
+        "3.0.2",
+        "echo 'ok     A Microsoft account is already linked.'",
+    );
+    let (r, lineas) = login(&h).await;
+    assert!(r.unwrap(), "ya estaba vinculada");
+    assert_eq!(lineas, ["ok     A Microsoft account is already linked."]);
+    let log = std::fs::read_to_string(dir.path().join("args.log")).unwrap();
+    assert_eq!(
+        log.lines()
+            .filter(|l| *l != "--version")
+            .collect::<Vec<_>>(),
+        ["login"]
+    );
+
+    // Linked now: the lines arrive as BoL prints them.
+    bol_login_falso(
+        dir.path(),
+        "3.0.2",
+        "echo 'info   Sign in to your Microsoft account for Xbox Live \u{2026}'\necho 'ok     Microsoft account linked (Xbox Live)'",
+    );
+    let (r, lineas) = login(&h).await;
+    assert!(!r.unwrap());
+    assert_eq!(lineas.len(), 2, "{lineas:?}");
+
+    // stderr too, while BoL is still running: this one only goes on once its stderr line
+    // has reached `on_line` (or fails after ~10 s).
+    let go = dir.path().join("go");
+    bol_login_falso(
+        dir.path(),
+        "3.0.2",
+        &format!(
+            "echo 'warn   downloading the sign-in helper' >&2\ni=0\nwhile [ ! -e '{go}' ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done\n[ -e '{go}' ] || exit 4\necho 'ok     Microsoft account linked (Xbox Live)'",
+            go = go.display()
+        ),
+    );
+    let d = bol::detect(&h).await.unwrap();
+    let mut lineas = Vec::new();
+    let r = bol::login(&h, &d, |l| {
+        if l.contains("helper") {
+            std::fs::write(&go, b"").unwrap();
+        }
+        lineas.push(l.to_owned());
+    })
+    .await;
+    assert!(!r.unwrap(), "{lineas:?}");
+    assert_eq!(
+        lineas,
+        [
+            "warn   downloading the sign-in helper",
+            "ok     Microsoft account linked (Xbox Live)"
+        ]
+    );
+
+    // The person closed the window: exit 1 with BoL's reason, without its "Click 'Sign in'".
+    bol_login_falso(
+        dir.path(),
+        "3.0.2",
+        "echo 'info   Sign in to your Microsoft account for Xbox Live \u{2026}'\necho \"error  The Microsoft sign-in window was closed before sign-in finished. Click 'Sign in' to try again.\"\nexit 1",
+    );
+    let err = login(&h).await.0.unwrap_err();
+    assert_eq!(err.kind(), "auth_unexpected", "{err}");
+    let msg = err.to_string();
+    assert!(msg.contains("window was closed"), "{msg}");
+    assert!(!msg.contains("Click"), "{msg}");
+    assert!(
+        msg.contains(&format!(
+            "{}{}",
+            bol::LOGIN_FAILED,
+            bol::LOGIN_WINDOW_CLOSED
+        )),
+        "the app recognises the cancel: {msg}"
+    );
+
+    // `die(…)` prints a message of several paragraphs at once and only its first line has
+    // the label (auth.py: `_format_login_failure`, `ACCOUNT_SITE_MESSAGE`): the cause and
+    // the remedy are in the next ones.
+    bol_login_falso(
+        dir.path(),
+        "3.0.2",
+        "printf 'error  Microsoft sign-in did not complete\n\nwebview: EGL could not start\n\nLog file: /x/xbl-login.log\n'\nexit 1",
+    );
+    let msg = login(&h).await.0.unwrap_err().to_string();
+    assert!(
+        msg.contains("did not complete webview: EGL could not start Log file: /x/xbl-login.log"),
+        "{msg}"
+    );
+    bol_login_falso(
+        dir.path(),
+        "3.0.2",
+        "printf 'error  Microsoft stopped this sign-in on a page of its account site.\n\nSign in once at https://account.microsoft.com in your web browser, then click Sign in here again.\n'\necho 'warn   a later line with its own label' >&2\nexit 1",
+    );
+    let msg = login(&h).await.0.unwrap_err().to_string();
+    assert!(msg.contains("account.microsoft.com"), "{msg}");
+    assert!(!msg.contains("later line"), "{msg}");
+
+    // A Python traceback (stderr, no label) is the reason when there is no `error` line.
+    bol_login_falso(
+        dir.path(),
+        "3.0.2",
+        "echo 'Traceback (most recent call last):' >&2\necho 'OSError: [Errno 28] No space left on device' >&2\nexit 1",
+    );
+    let (r, lineas) = login(&h).await;
+    assert!(
+        r.unwrap_err().to_string().contains("No space left"),
+        "{lineas:?}"
+    );
+    // Nothing printed: the exit code.
+    bol_login_falso(dir.path(), "3.0.2", "exit 3");
+    let err = login(&h).await.0.unwrap_err();
+    assert!(err.to_string().contains("exit code 3"), "{err}");
+    assert!(
+        !err.to_string().contains(bol::LOGIN_FAILED),
+        "Shard's words are not quoted as BoL's: {err}"
+    );
+
+    // Before 3.0.0 `login` showed a device code on the terminal: it is not run.
+    std::fs::write(dir.path().join("args.log"), "").unwrap();
+    bol_login_falso(dir.path(), "2.3.1", "exit 0");
+    let err = login(&h).await.0.unwrap_err();
+    assert_eq!(err.kind(), "invalid_input", "{err}");
+    assert!(err.to_string().contains(bol::LOGIN_TOO_OLD), "{err}");
+    let log = std::fs::read_to_string(dir.path().join("args.log")).unwrap();
+    assert!(!log.contains("login"), "{log}");
+
+    // Flatpak: `flatpak run <id> login`.
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, dir.path());
+    let log = dir.path().join("args.log");
+    fake(
+        dir.path(),
+        "flatpak",
+        &format!(
+            "echo \"$*\" >> '{}'\ncase \"$*\" in\n  'info {id}') printf 'ID: x\\nVersion: 3.0.2\\n';;\n  'run {id} login') echo 'ok     A Microsoft account is already linked.';;\n  *) exit 1;;\nesac",
+            log.display(),
+            id = bol::FLATPAK_ID
+        ),
+    );
+    assert!(login(&h).await.0.unwrap());
+    let log = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        log.lines()
+            .any(|l| l == format!("run {} login", bol::FLATPAK_ID)),
+        "{log}"
+    );
+}
+
+/// The marker of the last `play` and what `bedrock engines` says with it.
+#[cfg(unix)]
+#[tokio::test]
+async fn bol_marca_y_estado_del_motor() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, dir.path());
+    assert!(!bol::sign_in_needed(&h.data));
+    // Removing it when it is not there, before `bedrock/` exists, is fine.
+    bol::set_sign_in_needed(&h.data, false).await.unwrap();
+    bol::set_sign_in_needed(&h.data, true).await.unwrap();
+    assert!(bol::sign_in_needed(&h.data));
+    let de = |list: &[EngineStatus], e| list.iter().find(|s| s.id == e).unwrap().sign_in_needed;
+    // Without the engine there is nothing to sign in: no field for anyone.
+    let list = engines_with(&h).await;
+    assert!(list.iter().all(|s| s.sign_in_needed.is_none()));
+    bol_falso(dir.path(), bol::EXE);
+    let list = engines_with(&h).await;
+    assert_eq!(de(&list, EngineId::BedrockOnLinux), Some(true));
+    for e in [
+        EngineId::WindowsStore,
+        EngineId::Blockintosh,
+        EngineId::Mcpelauncher,
+    ] {
+        assert_eq!(de(&list, e), None, "{e}");
+    }
+    let json = serde_json::to_value(&list).unwrap();
+    assert_eq!(json[1]["sign_in_needed"], true);
+    assert!(json[0].get("sign_in_needed").is_none(), "{}", json[0]);
+    bol::set_sign_in_needed(&h.data, false).await.unwrap();
+    assert!(!bol::sign_in_needed(&h.data));
+    let list = engines_with(&h).await;
+    assert_eq!(de(&list, EngineId::BedrockOnLinux), Some(false));
 }
 
 /// GitHub release served by wiremock, with `appimage` as the AppImage.
@@ -695,6 +1043,153 @@ async fn bol_se_instala_comprobado_y_se_lanza() {
         .filter(|l| l.starts_with("setup") || *l == "play")
         .collect();
     assert_eq!(orden, ["setup --mc release --version 1.26.70.3", "play"]);
+}
+
+/// Writes Shard's AppImage as a fake script and waits until it can be run (see [`fake`]).
+#[cfg(target_os = "linux")]
+fn appimage_falsa(path: &std::path::Path, script: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, script).unwrap();
+    bol::make_executable(path).unwrap();
+    for _ in 0..100 {
+        match std::process::Command::new(path)
+            .env("SHARD_FAKE_PROBE", "1")
+            .status()
+        {
+            Err(e) if e.raw_os_error() == Some(26) => {
+                std::thread::sleep(std::time::Duration::from_millis(10))
+            }
+            r => {
+                r.unwrap();
+                return;
+            }
+        }
+    }
+    panic!("{} sigue ocupado", path.display());
+}
+
+/// The `BedrockSignIn` events of a game, until it closes.
+#[cfg(target_os = "linux")]
+async fn avisos_de_xbox(
+    events: &mut tokio::sync::broadcast::Receiver<crate::events::Event>,
+    game: u64,
+) -> Vec<bool> {
+    use crate::events::Event;
+    let mut vistos = Vec::new();
+    loop {
+        match events.recv().await.unwrap() {
+            Event::BedrockSignIn {
+                game_id, needed, ..
+            } if game_id == game => vistos.push(needed),
+            Event::GameExited { game_id, .. } if game_id == game => return vistos,
+            _ => {}
+        }
+    }
+}
+
+/// BoL 3.0.2 signed the account out: the launch says so once, the engine status too, and
+/// `login` clears it. A sign-in made in BoL's own window clears it at the next `play`.
+/// Everything is a fake AppImage: no real BoL, no Microsoft window.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn bol_sin_sesion_de_xbox_avisa_y_login_lo_quita() {
+    let dir = tempfile::tempdir().unwrap();
+    // A real BedrockOnLinux (PATH or Flatpak) would be found before the fake one, and its
+    // `login` opens the Microsoft window: then this test does not run.
+    if bol::detect(&host::Host::current(dir.path().join("sin-datos")))
+        .await
+        .is_some()
+    {
+        return;
+    }
+    let core = crate::testutil::core_un_intento(dir.path(), false).await;
+    let appimage = core.bedrock_dir().join(bol::APPIMAGE);
+    let linked = dir.path().join("linked");
+    let script = format!(
+        r#"#!/bin/sh
+[ -n "$SHARD_FAKE_PROBE" ] && exit 0
+case "$1" in
+  --version) echo 'BedrockOnLinux 3.0.2';;
+  play)
+    if [ -f '{linked}' ]; then
+      echo 'info   Starting Minecraft … your account is already linked; join your server from the Servers tab.'
+    else
+      echo 'warn   Signed out by this update: Xbox Live now signs in another way, so the account an earlier version linked has to sign in once more.'
+      echo 'info   Sign in with:  bedrock-on-linux login'
+      echo "warn   The Microsoft account an earlier version of the launcher linked has to sign in again. Use 'Sign in' to link it again."
+      echo 'info   Starting Minecraft …'
+    fi;;
+  login) : > '{linked}'; echo 'ok     Microsoft account linked (Xbox Live)';;
+  *) exit 2;;
+esac
+"#,
+        linked = linked.display()
+    );
+    appimage_falsa(&appimage, &script);
+    let d = bol::detect(&core.bedrock_host()).await.unwrap();
+    assert_eq!(
+        (d.via, &d.path),
+        (Via::AppImage, &appimage),
+        "solo la falsa"
+    );
+
+    let i = core
+        .create_bedrock_instance("Roca", EngineId::BedrockOnLinux, None)
+        .await
+        .unwrap();
+    assert!(!core.bedrock_sign_in_needed(&i).await);
+    let mut events = core.subscribe();
+    let info = core.launch(&i.id, Default::default()).await.unwrap();
+    assert_eq!(avisos_de_xbox(&mut events, info.game_id).await, [true]);
+    assert!(core.bedrock_sign_in_needed(&i).await);
+    assert_eq!(
+        core.bedrock_engine(EngineId::BedrockOnLinux)
+            .await
+            .sign_in_needed,
+        Some(true)
+    );
+
+    let mut lineas = Vec::new();
+    let r = core
+        .bedrock_login(|l| lineas.push(l.to_owned()))
+        .await
+        .unwrap();
+    assert_eq!(
+        (r.engine, r.already_linked),
+        (EngineId::BedrockOnLinux, false)
+    );
+    assert_eq!(lineas, ["ok     Microsoft account linked (Xbox Live)"]);
+    assert!(linked.exists());
+    assert!(!core.bedrock_sign_in_needed(&i).await);
+
+    // Signed in from BoL's own window: Shard's marker is stale until the next `play`.
+    bol::set_sign_in_needed(&core.bedrock_dir(), true)
+        .await
+        .unwrap();
+    let info = core.launch(&i.id, Default::default()).await.unwrap();
+    assert_eq!(avisos_de_xbox(&mut events, info.game_id).await, [false]);
+    assert!(!bol::sign_in_needed(&core.bedrock_dir()));
+
+    // BoL went away with the marker still there: the button cannot work and nothing else
+    // would clear it, so `login` removes it with its `invalid_input`.
+    bol::set_sign_in_needed(&core.bedrock_dir(), true)
+        .await
+        .unwrap();
+    std::fs::remove_file(&appimage).unwrap();
+    let err = core.bedrock_login(|_| {}).await.unwrap_err();
+    assert_eq!(err.kind(), "invalid_input", "{err}");
+    assert!(err.to_string().contains("not installed"), "{err}");
+    assert!(!err.to_string().contains(bol::LOGIN_TOO_OLD), "{err}");
+    assert!(!core.bedrock_sign_in_needed(&i).await);
+}
+
+/// With `--offline` nothing runs, also without the engine.
+#[tokio::test]
+async fn bol_login_sin_red_no_corre() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let err = core.bedrock_login(|_| {}).await.unwrap_err();
+    assert_eq!(err.kind(), "offline", "{err}");
 }
 
 // --- Blockintosh --------------------------------------------------------------------------

@@ -311,6 +311,7 @@ mod tests {
         "firstRunSklauncher",
         "settingsCurseforge",
         "firstRunRoxy",
+        "styleShard",
         "styleSebaspi",
         "appearanceAurora",
         "loaderVanilla",

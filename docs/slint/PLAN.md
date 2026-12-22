@@ -176,7 +176,7 @@ shard-launcher/
       instances.rs   pure screen logic (order, search, phases)
       art.rs face.rs procedural art (same result as Dart)
       arb.rs i18n.rs errors.rs prefs.rs fixtures.rs
-    tests/       paridad.rs, interaccion.rs
+    tests/       paridad.rs, contraste.rs, interaccion.rs
   tools/         paridad.sh, paridad/, medir.sh, slint/
 ```
 
@@ -269,7 +269,7 @@ with the same data.
 
 **Adding a scene** (each phase): a `testWidgets` in
 `parity_ref_test.dart` with its boxes (`put('nombre', finder)`), `--refs`, and
-the same scene in `SCENES` of `paridad.rs` with `accessible-id` on the
+the same scene in `SCENES` of `ui/tests/escenas/mod.rs` with `accessible-id` on the
 elements. A screen is done when it passes the harness **and** Sebas sees it
 right in the report.
 

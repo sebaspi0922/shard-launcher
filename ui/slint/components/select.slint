@@ -50,7 +50,7 @@ component Lead inherits Rectangle {
         Text {
             text: root.option.lead-initials;
             font-family: Theme.family;
-            font-size: root.size * 0.36;
+            font-size: max(12px, root.size * 0.36);
             font-weight: 700;
             letter-spacing: -0.5px;
             color: Palette.on-tile;
@@ -209,7 +209,7 @@ export component SelectButton inherits Rectangle {
         border-radius: Theme.radius-control;
         border-width: 1px;
         border-color: root.enabled ? Palette.border-strong : Palette.border;
-        background: !root.enabled ? transparent : ta.has-hover ? Palette.surface2 : Palette.surface1;
+        background: !root.enabled ? transparent : Palette.card(ta.has-hover ? Palette.surface2 : Palette.surface1);
         animate background { duration: Theme.fast; }
     }
     lay := HorizontalLayout {
@@ -231,7 +231,7 @@ export component SelectButton inherits Rectangle {
         if root.prefix != "": HorizontalLayout {
             Txt {
                 text: root.prefix;
-                style: { size: Type.label-large.size, weight: 500, line-height: Type.label-large.line-height, letter-spacing: 0 };
+                style: { size: Type.label-large.size, weight: 500, line-height: Type.label-large.line-height, letter-spacing: 0, nudge: Type.label-large.nudge };
                 color: Palette.text-muted;
                 y: (parent.height - self.height) / 2;
             }
@@ -338,7 +338,7 @@ export component SelectMenuLayer inherits Rectangle {
             border-radius: Theme.radius-card;
             background: Theme.blend(Palette.surface3, Palette.background);
             border-width: 1px;
-            border-color: Palette.border-strong;
+            border-color: Palette.border;
             drop-shadow-color: Theme.shadow;
             drop-shadow-blur: 16px;
             drop-shadow-offset-y: 6px;

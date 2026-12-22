@@ -569,8 +569,11 @@ impl Launches {
                 }
                 vec![Timer::Cancel(instance_id.clone())]
             }
-            // The e4mc link does not change the launch state.
-            Event::AccountsChanged | Event::LanLink { .. } | Event::LanLinkEnded { .. } => vec![],
+            // The e4mc link and BedrockOnLinux's Xbox sign-in do not change the launch state.
+            Event::AccountsChanged
+            | Event::LanLink { .. }
+            | Event::LanLinkEnded { .. }
+            | Event::BedrockSignIn { .. } => vec![],
         }
     }
 
@@ -734,6 +737,20 @@ mod tests {
         // Nor of a stage that is not a launch one.
         l.on_event(&aviso(10, "content", "https://m/x/b.jar"));
         assert!(l.unverified("a").is_empty());
+    }
+
+    #[test]
+    fn el_aviso_de_xbox_no_cambia_la_fase() {
+        let mut l = Launches::default();
+        l.begin("a");
+        l.launched("a", 3);
+        let timers = l.on_event(&Event::BedrockSignIn {
+            game_id: 3,
+            instance_id: "a".into(),
+            needed: true,
+        });
+        assert!(timers.is_empty());
+        assert_eq!(l.phase("a"), Phase::Starting);
     }
 
     #[test]

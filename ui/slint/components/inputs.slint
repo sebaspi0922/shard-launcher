@@ -35,9 +35,9 @@ export component TextField inherits Rectangle {
     callback accepted(string);
     height: 48px;
     border-radius: Theme.radius-control;
-    background: Palette.surface1;
+    background: Palette.card(Palette.surface1);
     border-width: input.has-focus ? 1.5px : 1px;
-    border-color: input.has-focus ? Palette.accent : Palette.border;
+    border-color: input.has-focus ? Palette.accent : Palette.border-strong;
     accessible-role: text-input;
     // No visible label: the screen reader names the field by its
     // hint ("Buscar instancias..."); AT-SPI gives no name from the hint alone.
@@ -84,7 +84,7 @@ export component TextField inherits Rectangle {
             font-family: root.font-family;
             font-size: root.font-size;
             color: Palette.text;
-            selection-background-color: Palette.accent.with-alpha(0.35);
+            selection-background-color: Palette.selection;
             selection-foreground-color: Palette.text;
             vertical-alignment: center;
             single-line: true;
@@ -148,7 +148,7 @@ export component LabeledField inherits VerticalLayout {
         root.edited(v);
     }
     property <bool> floating: input.has-focus || root.text != "";
-    property <color> edge: root.error != "" ? Palette.danger : input.has-focus ? Palette.accent : Palette.border;
+    property <color> edge: !root.enabled ? Palette.border : root.error != "" ? Palette.danger : input.has-focus ? Palette.accent : Palette.border-strong;
     property <length> lead: root.prefix-icon != "" ? 48px : 14px;
     box := Rectangle {
         // Dense: 47; the leading icon asks for 48 (the prefix's BoxConstraints).
@@ -168,16 +168,17 @@ export component LabeledField inherits VerticalLayout {
             y: -1px;
             width: lab.preferred-width + 8px;
             height: 3px;
-            background: root.backdrop;
+            // Opaque: through glass, the border would run behind the label.
+            background: Theme.blend(root.backdrop, Palette.background);
         }
         lab := Txt {
             x: root.floating ? 18px : root.lead + 4px;
-            // Up top, the floating label shrinks to 75 % (Material).
-            y: root.floating ? 0.75px - self.height / 2 : (parent.height - self.height) / 2 - 2.5px;
+            // Up top, centred on the border.
+            y: root.floating ? 0.5px - self.height / 2 : (parent.height - self.height) / 2;
             width: self.preferred-width;
             text: root.label;
-            style: root.floating ? { size: Type.body-small.size * 0.75, weight: Type.body-small.weight, line-height: Type.body-small.line-height, letter-spacing: 0 } : { size: Type.body-medium.size, weight: Type.body-medium.weight, line-height: Type.body-medium.line-height, letter-spacing: 0, nudge: 0 };
-            color: root.error != "" ? Palette.danger : root.floating ? Palette.accent : Palette.text-secondary;
+            style: root.floating ? Type.caption : Type.body;
+            color: !root.enabled ? Palette.text-disabled : root.error != "" ? Palette.danger : root.floating ? Palette.accent : Palette.text-secondary;
             accessible-role: none;
         }
         if root.text == "" && root.floating: Text {
@@ -205,9 +206,8 @@ export component LabeledField inherits VerticalLayout {
                 height: parent.height;
                 font-family: Theme.family;
                 font-size: root.text-size;
-                // Disabled: text at 38 % (Material).
-                color: root.enabled ? Palette.text : Palette.text.with-alpha(0.38);
-                selection-background-color: Palette.accent.with-alpha(0.35);
+                color: root.enabled ? Palette.text : Palette.text-disabled;
+                selection-background-color: Palette.selection;
                 selection-foreground-color: Palette.text;
                 vertical-alignment: center;
                 single-line: true;

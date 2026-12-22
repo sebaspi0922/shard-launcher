@@ -198,7 +198,7 @@ fn ajustes(a: &App) {
     assert!(last_save(&a.rec).contains("language: Some(\"en\")"));
     assert_eq!(a.ctl.lang(), "en");
     // Los nombres de los estilos siguen al idioma.
-    assert_eq!(st.get_styles().row_data(2).unwrap().name, "Landscape");
+    assert_eq!(st.get_styles().row_data(3).unwrap().name, "Landscape");
     click(&by_label(&a.ui, "Español"));
     assert!(last_save(&a.rec).contains("language: Some(\"es\")"));
     assert_eq!(a.ctl.lang(), "es");
@@ -274,8 +274,13 @@ fn ajustes(a: &App) {
         "{saved:?}"
     );
     assert_eq!(st.get_preset(), 1);
-    // Volver al estilo por defecto para el resto.
-    click(&by_label(&a.ui, "Grafito"));
+    // Back to the default style for the rest (its card: "Shard" also names the brand mark).
+    click(&by_id(&a.ui, "option")[0]);
+    assert_eq!(a.ctl.appearance.prefs().style, Style::Shard);
+    assert!(
+        by_id(&a.ui, "swatch").is_empty(),
+        "Shard keeps its amber: no accent swatches"
+    );
     a.rec.take();
 
     // Desenfoque con el teclado: el cambio se ve ya y se guarda tras 400 ms.

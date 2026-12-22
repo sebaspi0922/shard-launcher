@@ -239,9 +239,21 @@ fn main() {
     let open_failure = open_error.map(|e| shard_ui::errors::Failure::new(lang, &e));
     let backend = core.map(|core| Backend::new(core, rt.handle().clone()));
     stamp!("ajustes");
+    let has_instances = |b: &Backend| {
+        rt.block_on(b.core.list_instances())
+            .is_ok_and(|l| !l.is_empty())
+    };
+    let has_accounts = |b: &Backend| {
+        rt.block_on(b.core.accounts())
+            .is_ok_and(|a| !a.accounts.is_empty())
+    };
     let ui_prefs = backend
         .as_ref()
-        .map(|b| prefs::load(b.core.paths().root()))
+        .map(|b| {
+            prefs::load(b.core.paths().root(), || {
+                has_instances(b) || has_accounts(b)
+            })
+        })
         .unwrap_or_default();
     stamp!("prefs");
 
@@ -482,13 +494,7 @@ fn main() {
     // First start: decided before painting so Home is not shown for a moment (main.dart).
     let first_run = match &backend {
         Some(b) if ui_prefs.first_run_done != Some(true) => {
-            let has_instances = rt
-                .block_on(b.core.list_instances())
-                .is_ok_and(|l| !l.is_empty());
-            let has_accounts = rt
-                .block_on(b.core.accounts())
-                .is_ok_and(|a| !a.accounts.is_empty());
-            shard_ui::first_run::needs_first_run(&ui_prefs, has_instances, has_accounts)
+            shard_ui::first_run::needs_first_run(&ui_prefs, has_instances(b), has_accounts(b))
         }
         _ => false,
     };

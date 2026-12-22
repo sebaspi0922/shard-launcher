@@ -8,7 +8,7 @@ import { Palette, Theme, Type } from "../theme.slint";
 import { Txt, Icon, Spinner } from "base.slint";
 import { FocusRing } from "focus.slint";
 
-// Tag: píldora pequeña con punto de color o icono. `strong` = sobre imagen.
+// Tag: píldora pequeña con punto de color o icono. `strong` = over an image or an accent fill.
 export component Tag inherits Rectangle {
     in property <string> text;
     in property <string> icon;
@@ -52,7 +52,7 @@ export component Tag inherits Rectangle {
 
 // Section label of a panel («Sesión», «En marcha»), in sentence case.
 export component Overline inherits Txt {
-    style: { size: 12px, weight: 600, line-height: 1.35, letter-spacing: 0 };
+    style: Type.caption;
     color: Palette.text-muted;
 }
 
@@ -153,7 +153,7 @@ export component TipLayer inherits Rectangle {
         border-radius: Theme.radius-control;
         background: Theme.blend(Palette.surface3, Palette.background-deep);
         border-width: 1px;
-        border-color: Palette.border-strong;
+        border-color: Palette.border;
         accessible-role: AccessibleRole.text;
         accessible-label: Tips.shown ? Tips.text : "";
         accessible-id: "tooltip";
@@ -166,7 +166,7 @@ export component TipLayer inherits Rectangle {
 }
 
 // IconButton.filledTonal: 40 × 40 visibles en un área de 48, radio de
-// control, fondo del contenedor del acento.
+// control. Neutral at rest; the accent only with the pointer or the keyboard focus on it.
 export component TonalIconButton inherits Rectangle {
     in property <string> icon;
     in property <bool> filled;
@@ -174,8 +174,19 @@ export component TonalIconButton inherits Rectangle {
     in property <string> tooltip;
     in property <bool> enabled: true;
     in property <bool> busy;
-    in property <color> tint: Palette.on-accent-container;
-    in property <color> fill: Palette.accent-container;
+    // What it launches is already running: success tint, also while disabled.
+    in property <bool> running;
+    // No fill at rest and never the accent (the copy and rescan buttons of Settings).
+    in property <bool> ghost;
+    property <bool> lit: enabled && !ghost && (ta.has-hover || fr.focus-visible);
+    property <color> tint: running ? Palette.success
+        : !enabled ? Palette.text-disabled
+        : lit ? Palette.on-accent-container : Palette.text-secondary;
+    // Disabled keeps the rest fill, so it does not stand out more than an enabled one.
+    property <color> fill: running ? Palette.success.with-alpha(0.15)
+        : lit ? Palette.accent-container
+        : !ghost || !enabled ? Palette.surface2
+        : ta.has-hover ? Palette.text-secondary.with-alpha(0.08) : transparent;
     callback clicked;
     width: 48px;
     height: 48px;
@@ -187,16 +198,14 @@ export component TonalIconButton inherits Rectangle {
         width: 40px;
         height: 40px;
         border-radius: Theme.radius-control;
-        // Deshabilitado: onSurface al 12 % (Material 3).
-        background: !root.enabled ? Palette.text.with-alpha(0.12)
-            : ta.has-hover ? Theme.blend(root.tint.with-alpha(0.08), root.fill) : root.fill;
+        background: root.fill;
         animate background { duration: Theme.fast; }
-        if root.busy: Spinner { size: 16px; stroke: 2px; tint: root.tint; }
+        if root.busy: Spinner { size: 16px; stroke: 2px; tint: Palette.text-secondary; }
         if !root.busy: Icon {
             glyph: root.icon;
             filled: root.filled;
             size: root.icon-size;
-            color: root.enabled ? root.tint : Palette.text.with-alpha(0.38);
+            color: root.tint;
         }
     }
     fr := FocusRing {
@@ -214,7 +223,8 @@ export component TonalIconButton inherits Rectangle {
     }
 }
 
-// Barras de señal (PingBars).
+// Signal bars (PingBars). An empty bar is a stub at the foot: with full-height grey bars, no
+// signal looked like full signal in grey.
 export component PingBars inherits Rectangle {
     in property <int> level;
     in property <bool> online;
@@ -225,8 +235,8 @@ export component PingBars inherits Rectangle {
         x: i * 5.5px;
         y: parent.height - self.height;
         width: 3.5px;
-        height: 5px + i * 3px;
+        height: i < root.level ? 5px + i * 3px : 3px;
         border-radius: 1px;
-        background: i < root.level ? root.on : Palette.surface3;
+        background: i < root.level ? root.on : Palette.border-strong;
     }
 }

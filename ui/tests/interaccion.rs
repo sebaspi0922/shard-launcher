@@ -10,7 +10,7 @@ use comun::{by_id, click_y_settle as click, settle, type_text};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use i_slint_backend_testing::ElementHandle;
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use lcore::events::{Event, LogStream, ProgressUnit};
 use lcore::settings::CloseBehavior;
 use shard_ui::controller::{Actions, Controller};
@@ -21,8 +21,9 @@ use shard_ui::prefs::UiPrefs;
 use shard_ui::theme::Style;
 use shard_ui::window::Shell;
 use shard_ui::{
-    AccountsState, Backdrop, BackdropKind, HomeState, InstanceState, InstancesState, LaunchPhase,
-    LoadState, MainWindow, Notices, Palette, Route, Theme, Tips, UpdatePhase, fixtures,
+    AccountsState, Backdrop, BackdropKind, Chrome, HomeState, InstanceState, InstancesState,
+    LaunchPhase, LoadState, MainWindow, Notices, Palette, Route, Theme, Tips, UpdatePhase,
+    fixtures,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
@@ -870,25 +871,136 @@ fn sin_cuenta_ni_instancias() {
     assert_eq!(a.log.0.borrow().last().unwrap(), "new");
 }
 
+/// Moves the pointer to the centre of an element.
+fn point_at(ui: &MainWindow, e: &ElementHandle) {
+    let (p, s) = (e.absolute_position(), e.size());
+    ui.window().dispatch_event(WindowEvent::PointerMoved {
+        position: slint::LogicalPosition::new(p.x + s.width / 2.0, p.y + s.height / 2.0),
+    });
+}
+
 fn tooltip_del_rail_tras_la_espera() {
     let a = home_app("es");
-    let item = by_label(&a.ui, "Contenido");
-    let p = item.absolute_position();
-    let s = item.size();
-    let center = slint::LogicalPosition::new(p.x + s.width / 2.0, p.y + s.height / 2.0);
-    a.ui.window()
-        .dispatch_event(WindowEvent::PointerMoved { position: center });
+    // Narrow rail (icons only): the name is in the tooltip.
+    resize_physical(&a.ui, 768.0, 480.0);
+    point_at(&a.ui, &by_label(&a.ui, "Contenido"));
     i_slint_backend_testing::testing_backend::mock_elapsed_time(100);
     assert!(!a.ui.global::<Tips>().get_shown(), "Material espera 350 ms");
     i_slint_backend_testing::testing_backend::mock_elapsed_time(400);
     slint::platform::update_timers_and_animations();
     assert!(a.ui.global::<Tips>().get_shown());
     assert_eq!(a.ui.global::<Tips>().get_text(), "Contenido");
+    // The empty gap between Skins and Ajustes.
     a.ui.window().dispatch_event(WindowEvent::PointerMoved {
-        position: slint::LogicalPosition::new(640.0, 400.0),
+        position: slint::LogicalPosition::new(30.0, 420.0),
     });
     settle();
     assert!(!a.ui.global::<Tips>().get_shown());
+}
+
+/// A rail entry offers its tooltip only when its name is hidden or cut: none here, so the
+/// twelve names are whole.
+fn el_rail_lleva_nombres_que_caben() {
+    // Inicio goes last: `home_app` leaves the pointer on it, and without a hover change the
+    // check would prove nothing.
+    for (lang, names) in [
+        (
+            "es",
+            [
+                "Instancias",
+                "Contenido",
+                "Servidores",
+                "Skins",
+                "Ajustes",
+                "Inicio",
+            ],
+        ),
+        (
+            "en",
+            [
+                "Instances",
+                "Content",
+                "Servers",
+                "Skins",
+                "Settings",
+                "Home",
+            ],
+        ),
+    ] {
+        let a = home_app(lang);
+        for name in names {
+            point_at(&a.ui, &by_label(&a.ui, name));
+            settle();
+            let tips = a.ui.global::<Tips>();
+            assert!(!tips.get_shown(), "«{name}» no se lee entero en el raíl");
+        }
+        // The entry already says its name: the visible text is not read again.
+        let twice = ElementHandle::find_by_accessible_label(&a.ui, names[4])
+            .any(|e| e.accessible_role() == Some(AccessibleRole::Text));
+        assert!(!twice, "«{}» sale dos veces", names[4]);
+    }
+}
+
+fn el_rail_cabe_en_600_de_alto() {
+    let a = home_app("es");
+    // 1200 × 600 logical (names) and 960 × 600 (only icons), with Shard's frame and with the
+    // native one of macOS, which pushes the entries down.
+    for (w, rail_width, native) in [
+        (960.0, 76.0, false),
+        (768.0, 60.0, false),
+        (960.0, 76.0, true),
+        (768.0, 60.0, true),
+    ] {
+        a.ui.global::<Chrome>().set_native(native);
+        resize_physical(&a.ui, w, 480.0);
+        let rail = by_id(&a.ui, "rail")[0].size();
+        assert!((rail.height - 600.0).abs() < 0.01, "alto {}", rail.height);
+        assert_eq!(rail.width, rail_width);
+        for name in [
+            "Inicio",
+            "Instancias",
+            "Contenido",
+            "Servidores",
+            "Skins",
+            "Ajustes",
+        ] {
+            let s = by_label(&a.ui, name).size();
+            assert_eq!((s.width, s.height), (rail_width, 60.0), "{name}");
+        }
+        let skins = bottom(&by_label(&a.ui, "Skins"));
+        let settings = by_label(&a.ui, "Ajustes").absolute_position().y;
+        assert!(skins + 8.0 <= settings, "Skins {skins}, Ajustes {settings}");
+        let avatar = ElementHandle::find_by_accessible_label(&a.ui, "NadiaK")
+            .find(|e| e.accessible_role() == Some(AccessibleRole::Button))
+            .expect("avatar del raíl");
+        assert!(bottom(&avatar) <= 600.0, "avatar hasta {}", bottom(&avatar));
+    }
+}
+
+/// The window grows with the pointer still on the rail: the name comes into view and its
+/// tooltip leaves.
+fn el_globo_del_rail_se_va_al_crecer_la_ventana() {
+    let a = home_app("es");
+    resize_physical(&a.ui, 768.0, 480.0);
+    point_at(&a.ui, &by_label(&a.ui, "Ajustes"));
+    settle();
+    let tips = a.ui.global::<Tips>();
+    assert_eq!(tips.get_text(), "Ajustes");
+    assert!(tips.get_shown());
+    resize_physical(&a.ui, 1280.0, 800.0);
+    assert!(!tips.get_shown());
+}
+
+/// Leaving an entry without a tooltip does not cancel the avatar's.
+fn el_globo_del_avatar_sale_al_venir_de_ajustes() {
+    let a = home_app("es");
+    point_at(&a.ui, &by_label(&a.ui, "Ajustes"));
+    settle();
+    point_at(&a.ui, &by_label(&a.ui, "NadiaK"));
+    settle();
+    let tips = a.ui.global::<Tips>();
+    assert!(tips.get_shown());
+    assert_eq!(tips.get_text(), "NadiaK");
 }
 
 fn estilos_y_escala_de_ui() {
@@ -954,6 +1066,11 @@ fn cabe_en_1366x768_con_escala_alta() {
     a.ui.window()
         .dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 1.0 });
     resize_physical(&a.ui, 1280.0, 800.0);
+}
+
+/// Bottom edge of an element, in logical pixels.
+fn bottom(e: &ElementHandle) -> f32 {
+    e.absolute_position().y + e.size().height
 }
 
 /// Right edge of an element, in logical pixels.
@@ -1060,6 +1177,10 @@ fn interacciones() {
     cambiar_cuenta_desde_inicio();
     sin_cuenta_ni_instancias();
     tooltip_del_rail_tras_la_espera();
+    el_rail_lleva_nombres_que_caben();
+    el_rail_cabe_en_600_de_alto();
+    el_globo_del_rail_se_va_al_crecer_la_ventana();
+    el_globo_del_avatar_sale_al_venir_de_ajustes();
     estilos_y_escala_de_ui();
     cabe_en_1366x768_con_escala_alta();
     se_adapta_al_ancho_de_la_ventana();

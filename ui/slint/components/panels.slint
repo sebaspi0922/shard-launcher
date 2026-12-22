@@ -37,7 +37,7 @@ export component ColorBadge inherits Rectangle {
     width: row.preferred-width;
     height: row.preferred-height;
     border-radius: self.height / 2;
-    background: tint.with-alpha(0.12);
+    background: Palette.tinted(tint, 0.12);
     border-width: 1px;
     border-color: tint.with-alpha(0.3);
     accessible-role: AccessibleRole.text;
@@ -49,6 +49,6 @@ export component ColorBadge inherits Rectangle {
         padding-bottom: 4px;
         spacing: 4px;
         if root.icon != "": Icon { glyph: root.icon; size: 13px; color: root.tint; y: (parent.height - self.height) / 2; }
-        Txt { text: root.text; style: { size: 11px, weight: 600, line-height: 1.35, letter-spacing: 0.2px }; color: root.tint; }
+        Txt { text: root.text; style: Type.caption; color: root.tint; }
     }
 }

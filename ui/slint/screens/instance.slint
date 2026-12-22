@@ -43,6 +43,10 @@ export global InstanceState {
     in property <string> loader-update;
     // Bedrock: worlds folder ("" = unknown, and then the line is not shown).
     in property <string> bedrock-worlds;
+    // BedrockOnLinux: its last launch played signed out of Xbox Live, and the
+    // sign-in it opens (its own Microsoft window) is running.
+    in property <bool> xbox-signed-out;
+    in property <bool> xbox-signing-in;
     // The Amigos tab is shown (`friends::available`).
     in property <bool> friends;
     in property <LaunchFailure> failure;
@@ -66,10 +70,10 @@ export global InstanceState {
     callback diagnose;
     callback delete;
     callback dismiss-failure;
+    callback xbox-sign-in;
 }
 
-// Rounded 44 button in the header (_HeaderIconButton): black background at
-// 30 %, white border at 16 %.
+// Rounded 44 button in the header (_HeaderIconButton), over the landscape.
 // 48 touch area (Material), as in Flutter.
 component HeaderIconButton inherits Rectangle {
     in property <string> icon;
@@ -85,9 +89,9 @@ component HeaderIconButton inherits Rectangle {
         width: 44px;
         height: 44px;
         border-radius: Theme.radius-control;
-        background: ta.has-hover ? Theme.blend(Palette.text.with-alpha(0.08), Palette.art-button) : Palette.art-button;
+        background: ta.has-hover ? Theme.blend(Palette.hover, Palette.art-button) : Palette.art-button;
         border-width: 1px;
-        border-color: Palette.hairline-strong;
+        border-color: Palette.art-button-rim;
         Icon { glyph: root.icon; size: 20px; color: Palette.text; }
     }
     ta := TipArea { tip: root.tooltip; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
@@ -119,7 +123,7 @@ component Header inherits Rectangle {
             image-fit: fill;
             accessible-role: none;
         }
-        Rectangle { background: @linear-gradient(90deg, #000000B8 0%, #00000026 100%); }  // color-ok: veil tuned to the landscape art; P10 replaces it with scrim
+        Rectangle { background: @linear-gradient(90deg, #000000B8 0%, #00000054 100%); }  // color-ok: veil tuned to the landscape art; P10 replaces it with scrim
         // 48 touch area; the 32 pill is visible.
         back := Rectangle {
             x: 12px;
@@ -169,7 +173,6 @@ component Header inherits Rectangle {
                     Tag {
                         text: InstanceState.loader-version == "" ? root.item.meta
                             : root.item.meta + " " + InstanceState.loader-version;
-                        dot: Fmt.loader-color(root.item.loader);
                         strong: true;
                         accessible-id: "tag";
                     }
@@ -224,7 +227,7 @@ component Header inherits Rectangle {
     Rectangle {
         border-radius: root.border-radius;
         border-width: 1px;
-        border-color: Palette.border-strong;
+        border-color: Palette.border;
     }
 }
 
@@ -261,7 +264,7 @@ component TabItem inherits GroupItem {
         }
         Txt {
             text: root.text;
-            style: { size: Type.label-large.size, weight: root.selected ? 600 : 500, line-height: Type.label-large.line-height, letter-spacing: 0 };
+            style: { size: Type.label-large.size, weight: root.selected ? 600 : 500, line-height: Type.label-large.line-height, letter-spacing: 0, nudge: Type.label-large.nudge };
             color: root.selected ? Palette.text : Palette.text-muted;
             y: (parent.height - self.height) / 2;
         }
@@ -323,7 +326,7 @@ component BedrockWorlds inherits HorizontalLayout {
     spacing: 8px;
     accessible-role: groupbox;
     accessible-id: "bedrock-worlds";
-    Icon { glyph: Icons.public; size: 18px; color: Fmt.loader-color("bedrock"); y: (parent.height - self.height) / 2; }
+    Icon { glyph: Icons.public; size: 18px; color: Palette.text-secondary; y: (parent.height - self.height) / 2; }
     Txt {
         horizontal-stretch: 1;
         text: @tr("bedrockWorldsAt", InstanceState.bedrock-worlds);
@@ -337,6 +340,58 @@ component BedrockWorlds inherits HorizontalLayout {
         tint: Palette.accent;
         accessible-id: "bedrock-worlds-open";
         clicked => { InstanceState.open-folder(); }
+    }
+}
+
+// BedrockOnLinux plays signed out of Xbox Live (its launch said so): no Realms, servers,
+// friends or Marketplace. The button runs its sign-in, which opens BedrockOnLinux's own
+// Microsoft window; meanwhile the text says to finish there. The action is a TextButton:
+// Play stays the only filled button, and a warning is never a filled amber button.
+component XboxSignInNote inherits VerticalLayout {
+    property <string> text: InstanceState.xbox-signing-in ? @tr("bedrockXboxSigningIn") : @tr("bedrockXboxSignedOut");
+    // Apart from the launch failure card above it, when both show.
+    padding-top: InstanceState.item.launch.phase == LaunchPhase.error && InstanceState.failure.present ? 8px : 0px;
+    Rectangle {
+        height: lay.preferred-height + 2px;
+        border-radius: Theme.radius-card;
+        background: Palette.tinted(Palette.warning, 0.08);
+        border-width: 1px;
+        border-color: Palette.warning.with-alpha(0.3);
+        accessible-role: groupbox;
+        accessible-label: root.text;
+        accessible-id: "xbox-note";
+        lay := HorizontalLayout {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            padding-left: 12px;
+            padding-right: 8px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                Icon { glyph: Icons.warning; size: 18px; color: Palette.warning; }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Wrapped { text: root.text; style: Type.body-small; color: Palette.text; }
+            }
+            VerticalLayout {
+                alignment: center;
+                TextButton {
+                    text: @tr("bedrockXboxSignIn");
+                    icon: Icons.login;
+                    icon-size: 16px;
+                    pad: 8px;
+                    tint: Palette.text;
+                    enabled: !InstanceState.xbox-signing-in;
+                    accessible-id: "xbox-signin";
+                    clicked => { InstanceState.xbox-sign-in(); }
+                }
+            }
+        }
     }
 }
 
@@ -368,6 +423,7 @@ export component InstancePage inherits Rectangle {
             diagnose => { InstanceState.diagnose(); }
             show-logs => { InstanceState.select-tab(InstanceTab.logs); }
         }
+        if InstanceState.item.loader == "bedrock" && InstanceState.xbox-signed-out: XboxSignInNote { }
         if InstanceState.item.loader == "bedrock" && InstanceState.bedrock-worlds != "": BedrockWorlds { }
         Rectangle { height: 8px; }
         TabBar { bedrock: InstanceState.item.loader == "bedrock"; friends: InstanceState.friends; }

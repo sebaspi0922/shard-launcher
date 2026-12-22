@@ -497,12 +497,7 @@ impl Content {
                 .install_horizon(&inst, projects, version, world, dry_run)
                 .await;
         }
-        let game_dir = self.core.instance_game_dir(&inst.id)?;
-        let index_path = self.index_path(&inst.id)?;
-        let index = load_index(&index_path).await?;
-
-        let mut plan = Plan::default();
-        let mut queue: VecDeque<Work> = projects
+        let queue = projects
             .iter()
             .map(|p| Work {
                 project: Some((*p).to_owned()),
@@ -510,6 +505,24 @@ impl Content {
                 depth: 0,
             })
             .collect();
+        self.install_queue(inst, source, queue, world, dry_run)
+            .await
+    }
+
+    /// `install_many` from its queue: depth 0 is what was requested; the rest, dependencies.
+    async fn install_queue(
+        &self,
+        inst: Instance,
+        source: Source,
+        mut queue: VecDeque<Work>,
+        world: Option<&str>,
+        dry_run: bool,
+    ) -> Result<InstallOutcome> {
+        let game_dir = self.core.instance_game_dir(&inst.id)?;
+        let index_path = self.index_path(&inst.id)?;
+        let index = load_index(&index_path).await?;
+
+        let mut plan = Plan::default();
         while let Some(work) = queue.pop_front() {
             self.plan_one(
                 &inst, &index, &game_dir, source, world, work, &mut queue, &mut plan,
@@ -997,6 +1010,79 @@ impl Content {
         self.backup_once(&inst.id, "antes de actualizar contenido", backup)
             .await?;
         Ok(Some(self.apply_update(&inst.id, u).await?))
+    }
+
+    /// Changes an installed file to another version of its project, newer or older (`install`
+    /// skips a project that is already there), and installs the required dependencies that are
+    /// missing, which it returns. Like `update`, it makes a backup first and fails without
+    /// touching anything if it cannot, e.g. with the game open.
+    pub async fn change_version(
+        &self,
+        instance: &str,
+        file: &str,
+        version: &str,
+    ) -> Result<(UpdatedContent, Vec<InstalledItem>)> {
+        let inst = self.core.find_instance(instance).await?;
+        let list = self.list_disk(&inst.id).await?;
+        let item = resolve_one(&list, file)?.clone();
+        let (Some(source), Some(project_id), false) =
+            (Source::parse(&item.source), item.project_id, item.is_dir)
+        else {
+            return Err(Error::InvalidInput(format!(
+                "cannot change the version of {}: its project is not known",
+                item.file
+            )));
+        };
+        let latest = self.version(source, &project_id, version).await?;
+        if latest.project_id != project_id {
+            return Err(Error::InvalidInput(format!(
+                "version {version} does not belong to the project of {}",
+                item.file
+            )));
+        }
+        let update = UpdateAvailable {
+            kind: item.kind,
+            file: item.file,
+            enabled: item.enabled,
+            project_id,
+            project_name: item.project_name,
+            current_version: item.version_number,
+            latest,
+        };
+        let plan = check_update(self, &self.core.instance_game_dir(&inst.id)?, &update).await?;
+        // A project can have both a data pack (.zip) and a mod (.jar): the game only loads jars
+        // from `mods/`.
+        if update.kind != ContentKind::Mod
+            && plan.new_entry_file.to_ascii_lowercase().ends_with(".jar")
+        {
+            return Err(Error::InvalidInput(format!(
+                "cannot change {} to version {version}: it is a mod, not a {}",
+                update.file,
+                update.kind.as_str()
+            )));
+        }
+        self.backup_once(&inst.id, "antes de actualizar contenido", &mut None)
+            .await?;
+        // The dependencies go first: if they cannot be downloaded, the file stays as it was.
+        let deps: VecDeque<Work> = update
+            .latest
+            .required_dependencies()
+            .filter(|d| d.project_id.is_some() || d.version_id.is_some())
+            .map(|d| Work {
+                project: d.project_id.clone(),
+                version: d.version_id.clone(),
+                depth: 1,
+            })
+            .collect();
+        let mut added = Vec::new();
+        if !deps.is_empty() {
+            let world = update.file.split_once('/').map(|(world, _)| world);
+            added = self
+                .install_queue(inst.clone(), source, deps, world, false)
+                .await?
+                .installed;
+        }
+        Ok((self.apply_update(&inst.id, &update).await?, added))
     }
 
     /// Full manual backup before touching the instance's files; fails (without anything

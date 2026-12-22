@@ -57,7 +57,9 @@ export { SettingsState, StyleCard, JavaItem, JavaInstallItem, DoctorState, Diagn
 
 // App background (backdrop.dart): the style's own or a custom image.
 export enum BackdropKind {
-    // Grafito: drifting shapes.
+    // Shard: the page colour alone, with no shapes and no clock.
+    plain,
+    // Grafito: two rings, still unless `animate-background` is on.
     atmosphere,
     // An image already painted by Rust (landscape, aurora, custom image).
     image,
@@ -66,7 +68,7 @@ export enum BackdropKind {
 }
 
 export global Backdrop {
-    in property <BackdropKind> kind: BackdropKind.atmosphere;
+    in property <BackdropKind> kind: BackdropKind.plain;
     in property <image> base;
     // Darkened with the background tint (landscape and custom image); < 0 = without it.
     in property <float> dim: -1;
@@ -121,8 +123,9 @@ export component MainWindow inherits Window {
     in property <AccountChip> account;
     in property <Activity> activity;
     in property <bool> is-maximized;
-    // Fondo: animado o quieto en un instante dado (modo rendimiento, capturas).
-    in property <bool> animate-background: true;
+    // Grafito's rings: still at `background-still-at` unless something turns the clock on
+    // (only the background tests do; the app leaves them still).
+    in property <bool> animate-background: false;
     in property <duration> background-still-at: 0ms;
     // First-run wizard at full screen (no rail).
     in-out property <bool> first-run;
@@ -145,7 +148,7 @@ export component MainWindow inherits Window {
     // Starts resizing from an edge (frameless window).
     callback resize-start(ResizeEdge);
 
-    // Narrow window: the rail (which is already icons only) gives up 16 px.
+    // Narrow window: the rail gives up 16 px and shows only the icons.
     property <length> rail-width: root.width < 1100px ? 60px : 76px;
     // Maximum width of a section: on ultrawide it does not stretch, it is centered.
     property <length> page-max: 1600px;
@@ -158,7 +161,8 @@ export component MainWindow inherits Window {
         still-at: root.background-still-at;
         paused: Backdrop.paused;
     }
-    if !Backdrop.hidden && Backdrop.kind != BackdropKind.atmosphere: Rectangle {
+    // `plain` paints nothing: the window background is already `Palette.background`.
+    if !Backdrop.hidden && (Backdrop.kind == BackdropKind.image || Backdrop.kind == BackdropKind.sphere): Rectangle {
         background: Palette.background-deep;
         Image {
             width: parent.width;

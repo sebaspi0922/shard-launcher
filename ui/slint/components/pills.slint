@@ -27,9 +27,9 @@ component Pill inherits GroupItem {
     // Slint's text measures half a pixel more than Flutter's.
     width: row.preferred-width + 1.5px;
     border-radius: self.height / 2;
-    background: on ? Palette.accent-container : Palette.surface1;
+    background: on ? Palette.accent-container : Palette.card(Palette.surface1);
     border-width: 1px;
-    border-color: on ? Palette.accent.with-alpha(0.45) : Palette.border;
+    border-color: on ? Palette.accent.with-alpha(0.75) : Palette.border-strong;
     animate background, border-color { duration: Theme.fast; easing: cubic-bezier(0.16, 1, 0.3, 1); }
     accessible-role: tab;
     accessible-label: item.label;
@@ -47,7 +47,7 @@ component Pill inherits GroupItem {
         }
         Txt {
             text: root.item.label;
-            style: { size: Type.label-large.size, weight: root.on ? 600 : 500, line-height: Type.label-large.line-height, letter-spacing: 0 };
+            style: { size: Type.label-large.size, weight: root.on ? 600 : 500, line-height: Type.label-large.line-height, letter-spacing: 0, nudge: Type.label-large.nudge };
             color: root.on ? Palette.on-accent-container : Palette.text-secondary;
             y: (parent.height - self.height) / 2;
         }

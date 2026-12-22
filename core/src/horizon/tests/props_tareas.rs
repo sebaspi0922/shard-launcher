@@ -41,7 +41,7 @@ async fn descarga(caso: Caso) -> (Vec<Event>, Option<bool>) {
     use sha2::Digest;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), false).await;
-    let buena = fake_archive();
+    let buena = fake_archive(ARCHIVE);
     let (servido, firmado) = match caso {
         Caso::HashDistinto => {
             let mut mala = buena.clone();
@@ -52,12 +52,12 @@ async fn descarga(caso: Caso) -> (Vec<Event>, Option<bool>) {
         Caso::ArchivoRoto => (b"esto no es un tar.gz".repeat(50), None),
         _ => (buena, None),
     };
-    let server = release_server(&servido, firmado.as_deref()).await;
+    let server = release_server(ARCHIVE, &servido, firmado.as_deref()).await;
     point_to(&core, &server).await;
     let (_, public) = test_key();
     let mut rx = core.subscribe();
     let claves = [public.as_str()];
-    let instalacion = core.install_horizon_build_with("latest", false, &claves);
+    let instalacion = core.install_horizon_build_with("latest", false, Some(ARCHIVE), &claves);
     let resultado = match caso {
         Caso::CancelaTras(k) => hasta_k_consultas(instalacion, k).await.map(|r| r.is_ok()),
         _ => {

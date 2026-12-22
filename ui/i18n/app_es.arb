@@ -746,8 +746,9 @@
   "backupModeFullDesc": "Mundos, mods, recursos, shaders y configuración del juego.",
   "backupModeWorlds": "Solo los mundos",
   "backupModeWorldsDesc": "Sustituye la carpeta de mundos; los mods y la configuración se quedan como están.",
-  "backupWarnFull": "Todo lo que hay ahora en la instancia se sustituye por la copia. Los cambios posteriores a la copia se pierden.",
-  "backupWarnWorlds": "Los mundos actuales se sustituyen por los de la copia. El progreso posterior a la copia se pierde.",
+  "backupWarnFull": "Lo que hay ahora en la instancia se sustituye por la copia.",
+  "backupWarnWorlds": "Los mundos vuelven a como estaban en la copia.",
+  "backupWarnNoSafety": "Sin una copia previa, lo que se sustituye no se puede recuperar.",
   "backupSafety": "Crear antes una copia del estado actual",
   "backupSafetyLabel": "Antes de restaurar",
   "backupRestoreFull": "Restaurar todo",
@@ -785,6 +786,32 @@
       "version": {}
     }
   },
+  "contentVersionInstalled": "Instalada",
+  "contentUpToDate": "Al día",
+  "contentChangeTo": "Cambiar a {version}",
+  "@contentChangeTo": {
+    "placeholders": {
+      "version": {}
+    }
+  },
+  "contentDownloads": "{count, plural, =1{1 descarga} other{{short} descargas}}",
+  "@contentDownloads": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "short": {}
+    }
+  },
+  "contentFollows": "{count, plural, =1{1 seguidor} other{{short} seguidores}}",
+  "@contentFollows": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "short": {}
+    }
+  },
   "contentTargetPrefix": "Añadiendo a ",
   "contentTargetWorld": "mundo «{world}»",
   "@contentTargetWorld": {
@@ -807,7 +834,6 @@
   "installLatest": "Instalar la última",
   "versionsCompatible": "Versiones compatibles",
   "versionsNoneCompatible": "No hay versiones para esta versión de Minecraft y este loader.",
-  "releaseStable": "Estable",
   "releaseBeta": "Beta",
   "releaseAlpha": "Alfa",
   "installedIn": "{name} instalado en {instance}",
@@ -976,7 +1002,8 @@
   "appearanceChangeImage": "Cambiar imagen",
   "appearanceImages": "Imágenes",
   "appearanceStyle": "Estilo",
-  "appearanceStyleDesc": "Colores, formas y fondo de toda la app. Debajo puedes cambiar el fondo y el acento.",
+  "appearanceStyleDesc": "Colores y fondo de la app.",
+  "styleShard": "Shard",
   "styleGraphite": "Grafito",
   "styleSebaspi": "sebaspi",
   "appearanceBackgroundStyle": "El del estilo",
@@ -1050,8 +1077,10 @@
     }
   },
   "changeVersionApply": "Cambiar versión",
-  "changeVersionWarning": "Bajar de versión puede romper los mundos, y los mods tienen que ser de la nueva versión.",
-  "changeVersionBackup": "Copia antes",
+  "changeVersionDowngrade": "Bajar de versión puede estropear los mundos.",
+  "changeVersionMods": "Tus mods se quedan, pero pueden no cargar con el nuevo loader.",
+  "changeVersionModsVanilla": "Tus mods se quedan, pero Vanilla no los carga.",
+  "changeVersionBackup": "Hacer una copia antes",
   "changeVersionBackupLabel": "Antes de cambiar desde {version}",
   "@changeVersionBackupLabel": {
     "placeholders": {
@@ -1447,7 +1476,7 @@
   "firstRunDoneBody": "Ya puedes jugar. Esto es lo que hemos preparado:",
   "firstRunNoInstances": "ninguna todavía",
   "firstRunAccount": "Cuenta",
-  "firstRunAppearanceHint": "fondo y acento en Ajustes",
+  "firstRunAppearanceHint": "estilo y fondo en Ajustes",
   "firstRunFinish": "Ir a {app}",
   "@firstRunFinish": {
     "placeholders": {
@@ -1603,6 +1632,16 @@
   "bedrockAndroidWarning": "Va atrasada respecto a la versión actual: puede que no entres a Realms ni a servidores actualizados.",
   "bedrockWorldsAt": "Los mundos están en {path}",
   "bedrockInstalling": "Instalando y comprobando…",
+  "bedrockXboxSignedOut": "Minecraft se abre sin sesión de Xbox: tus mundos funcionan, pero no hay Realms, servidores, amigos ni Marketplace. Inicia sesión una vez con tu cuenta de Microsoft.",
+  "bedrockXboxSignIn": "Iniciar sesión en Xbox",
+  "bedrockXboxSigningIn": "BedrockOnLinux está abriendo la ventana de Microsoft. Termina de iniciar sesión ahí; si la cierras, se cancela.",
+  "bedrockXboxSignedIn": "Iniciaste sesión en Xbox. Minecraft se conecta en línea la próxima vez que lo abras.",
+  "bedrockXboxSignInFailed": "No se completó el inicio de sesión en Xbox. BedrockOnLinux dice: {reason}",
+  "bedrockXboxSignInTerminal": "Shard no pudo abrir el inicio de sesión de BedrockOnLinux. Actualízalo o inicia sesión desde BedrockOnLinux.",
+  "bedrockXboxSignInFailedQuiet": "No se completó el inicio de sesión en Xbox y BedrockOnLinux no dijo por qué. Vuelve a intentarlo o inicia sesión desde BedrockOnLinux.",
+  "bedrockXboxSignInCanceled": "Cerraste la ventana de Microsoft antes de terminar. Puedes volver a intentarlo cuando quieras.",
+  "bedrockXboxSignInNoEngine": "BedrockOnLinux ya no está instalado. Vuelve a instalarlo para iniciar sesión en Xbox.",
+  "bedrockXboxSignedOutLaunched": "{name} se abrió sin sesión de Xbox: no hay Realms, servidores ni amigos. Para iniciar sesión, abre la instancia.",
   "createPickEdition": "¿Qué Minecraft quieres jugar?",
   "editionJavaLine": "Mods y cualquier versión del juego.",
   "editionBedrockLine": "Juega con amigos que están en consola o en el celular.",

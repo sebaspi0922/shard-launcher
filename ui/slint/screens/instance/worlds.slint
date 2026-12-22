@@ -136,7 +136,7 @@ component IconBtn inherits Rectangle {
     accessible-enabled: enabled;
     accessible-action-default => { if enabled { clicked(); } }
     fr := FocusRing { enabled: root.enabled; activated => { root.clicked(); } }
-    Icon { glyph: root.icon; size: root.icon-size; color: root.enabled ? Palette.text-secondary : Palette.text.with-alpha(0.38); }
+    Icon { glyph: root.icon; size: root.icon-size; color: root.enabled ? Palette.text-secondary : Palette.text-disabled; }
     ta := TipArea {
         tip: root.tooltip;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
@@ -228,9 +228,9 @@ component Note inherits Rectangle {
     in property <string> icon;
     in property <string> text;
     border-radius: Theme.radius-control;
-    background: Palette.info.with-alpha(0.08);
+    background: Palette.surface2;
     border-width: 1px;
-    border-color: Palette.info.with-alpha(0.3);
+    border-color: Palette.border;
     height: lay.preferred-height;
     accessible-role: AccessibleRole.text;
     accessible-label: text;
@@ -238,7 +238,7 @@ component Note inherits Rectangle {
     lay := HorizontalLayout {
         padding: 13px;
         spacing: 8px;
-        Icon { glyph: root.icon; size: 18px; color: Palette.info; y: (parent.height - self.height) / 2; }
+        Icon { glyph: root.icon; size: 18px; color: Palette.text-secondary; y: (parent.height - self.height) / 2; }
         Para { text: root.text; color: Palette.text; horizontal-stretch: 1; }
     }
 }
@@ -256,13 +256,13 @@ component DangerButton inherits Rectangle {
     accessible-enabled: enabled;
     accessible-action-default => { if enabled { clicked(); } }
     fr := FocusRing { enabled: root.enabled; activated => { root.clicked(); } }
-    property <color> fg: enabled ? Palette.danger : Palette.text.with-alpha(0.38);
+    property <color> fg: enabled ? Palette.danger : Palette.text-disabled;
     Rectangle {
         y: 2px;
         height: 44px;
         border-radius: Theme.radius-control;
         border-width: 1px;
-        border-color: root.enabled ? Palette.danger.with-alpha(0.5) : Palette.text.with-alpha(0.12);
+        border-color: root.enabled ? Palette.danger.with-alpha(0.75) : Palette.border;
         background: ta.has-hover && root.enabled ? Palette.danger.with-alpha(0.08) : transparent;
     }
     lay := HorizontalLayout {
@@ -298,7 +298,7 @@ component DatapackRow inherits Rectangle {
         Icon {
             glyph: root.pack.is-dir ? Icons.folder : Icons.data-object;
             size: 18px;
-            color: root.pack.enabled ? #86EFAC : Palette.text-muted;  // color-ok: the datapack hue, see KindStyle (P3 removes it)
+            color: root.pack.enabled ? #86EFAC : Palette.text-muted;  // color-ok: the datapack hue (P3 of the UI plan removes it)
             y: (parent.height - self.height) / 2;
         }
         Rectangle { width: 12px; }
@@ -390,7 +390,7 @@ component WorldDetail inherits Rectangle {
     in property <WorldItem> world;
     property <bool> editable: !WorldsState.running && world.error == "";
     // Panel estrecho: los segmentos de modo y dificultad van bajo su título.
-    property <bool> narrow: self.width < 640px;
+    property <bool> narrow: self.width < 660px;
     border-radius: Theme.radius-card;
     background: Palette.card(Palette.surface1);
     border-width: 1px;
@@ -478,8 +478,8 @@ component WorldDetail inherits Rectangle {
                 title: @tr("worldMode");
                 mode := SegmentedButton {
                     options: [@tr("modeSurvival"), @tr("modeCreative"), @tr("modeAdventure"), @tr("modeSpectator")];
-                    // Sin iconos en el panel estrecho: con ellos no caben los cuatro.
-                    icons: root.narrow ? [] : [Icons.swords, Icons.brush, Icons.explore, Icons.visibility];
+                    // Sin iconos si el panel no es ancho: con ellos no caben los cuatro.
+                    icons: root.width < 780px ? [] : [Icons.swords, Icons.brush, Icons.explore, Icons.visibility];
                     selected: root.world.mode;
                     enabled: root.editable;
                     label: @tr("worldMode");

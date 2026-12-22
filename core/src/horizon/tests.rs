@@ -1,7 +1,7 @@
 //! Download, import and preparation with a fake build: two scripts that answer the Launch
 //! API with the real responses saved in `tests/fixtures/horizon/`. No network: wiremock
 //! serves the releases.
-#![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#![cfg(any(all(target_os = "linux", target_arch = "x86_64"), target_os = "macos"))]
 
 use std::path::Path;
 use std::sync::Arc;
@@ -14,7 +14,9 @@ use super::*;
 use crate::Options;
 use crate::secrets::MemoryStore;
 
+/// The two formats Horizon ships: `.tar.gz` for Linux and `.zip` for macOS (and Windows).
 const ARCHIVE: &str = "horizon-linux-x86_64.tar.gz";
+const ARCHIVE_ZIP: &str = "horizon-macos-arm64.zip";
 
 /// Fake `horizon-prepare`: `--check` passes if `<output>/ok` exists; `--prepare` writes
 /// JSON progress, saves its arguments and creates `ok`.
@@ -87,17 +89,44 @@ fn fake_build(dir: &Path) {
     std::fs::write(dir.join("research-lock.json"), "{}").unwrap();
 }
 
-/// `tar.gz` with the root folder `horizon-linux-x86_64/`, like the official ones.
-fn fake_archive() -> Vec<u8> {
+/// Package `name` with its root folder (`horizon-linux-x86_64/`) and the unix mode of each
+/// file, like the official ones: `.zip` or `.tar.gz`, as the name says.
+fn fake_archive(name: &str) -> Vec<u8> {
     let src = tempfile::tempdir().unwrap();
     fake_build(src.path());
+    if let Some(root) = name.strip_suffix(".zip") {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip_dir(&mut zip, src.path(), root);
+        return zip.finish().unwrap().into_inner();
+    }
+    let root = name.strip_suffix(".tar.gz").unwrap();
     let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
         Vec::new(),
         flate2::Compression::fast(),
     ));
-    tar.append_dir_all("horizon-linux-x86_64", src.path())
-        .unwrap();
+    tar.append_dir_all(root, src.path()).unwrap();
     tar.into_inner().unwrap().finish().unwrap()
+}
+
+/// Adds `dir` to the zip as `name/`, with the mode each file has on disk.
+fn zip_dir(zip: &mut zip::ZipWriter<std::io::Cursor<Vec<u8>>>, dir: &Path, name: &str) {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    let options = |path: &Path| {
+        let mode = std::fs::metadata(path).unwrap().permissions().mode();
+        zip::write::SimpleFileOptions::default().unix_permissions(mode & 0o777)
+    };
+    zip.add_directory(name, options(dir)).unwrap();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let child = format!("{name}/{}", path.file_name().unwrap().to_str().unwrap());
+        if path.is_dir() {
+            zip_dir(zip, &path, &child);
+        } else {
+            zip.start_file(child, options(&path)).unwrap();
+            zip.write_all(&std::fs::read(&path).unwrap()).unwrap();
+        }
+    }
 }
 
 async fn core(dir: &Path, offline: bool) -> Core {
@@ -117,13 +146,13 @@ async fn core(dir: &Path, offline: bool) -> Core {
 
 /// Server like Horizon's: the nightly is the moving tag `nightly`, its title states the
 /// version `nightly-2026-12-04-abc1234` and `SHA256SUMS.v2.sig` signs it (the `.sig`
-/// signs the channel) with the test key.
-async fn release_server(archive: &[u8], signed_sums: Option<&str>) -> MockServer {
+/// signs the channel) with the test key. `name` is its only package.
+async fn release_server(name: &str, archive: &[u8], signed_sums: Option<&str>) -> MockServer {
     use sha2::Digest;
     let server = MockServer::start().await;
     let version = "nightly-2026-12-04-abc1234";
     let hex = hex::encode(sha2::Sha256::digest(archive));
-    let sums = signed_sums.map_or_else(|| format!("{hex}  {ARCHIVE}\n"), str::to_owned);
+    let sums = signed_sums.map_or_else(|| format!("{hex}  {name}\n"), str::to_owned);
     let (pair, _) = test_key();
     let sig = sign(&pair, "nightly", sums.as_bytes());
     let sig_v2 = sign(&pair, version, sums.as_bytes());
@@ -134,7 +163,7 @@ async fn release_server(archive: &[u8], signed_sums: Option<&str>) -> MockServer
         {"tag_name": "launcher@0.2.110", "name": "Horizon launcher 0.2.110", "published_at": "2026-12-06T00:00:00Z",
          "assets": [asset(release::SUMS), asset(release::SUMS_SIG)]},
         {"tag_name": "nightly", "name": "Nightly 2026-12-04 · abc1234", "published_at": "2026-12-04T00:00:00Z",
-         "assets": [asset(ARCHIVE), asset(release::SUMS), asset(release::SUMS_SIG), asset(release::SUMS_SIG_V2)]},
+         "assets": [asset(name), asset(release::SUMS), asset(release::SUMS_SIG), asset(release::SUMS_SIG_V2)]},
     ]);
     Mock::given(method("GET"))
         .and(path("/releases"))
@@ -142,7 +171,7 @@ async fn release_server(archive: &[u8], signed_sums: Option<&str>) -> MockServer
         .mount(&server)
         .await;
     for (name, body) in [
-        (ARCHIVE, archive.to_vec()),
+        (name, archive.to_vec()),
         (release::SUMS, sums.into_bytes()),
         (release::SUMS_SIG, format!("{sig}\n").into_bytes()),
         (release::SUMS_SIG_V2, format!("{sig_v2}\n").into_bytes()),
@@ -165,14 +194,27 @@ async fn point_to(core: &Core, server: &MockServer) {
 
 #[tokio::test]
 async fn descarga_la_ultima_build_firmada_y_la_registra() {
+    descarga_y_registra(ARCHIVE).await;
+}
+
+/// The package of macOS: `horizon-client --launch-api` only runs if the zip gives back the
+/// executable bit (issue #544).
+#[tokio::test]
+async fn descarga_la_ultima_build_en_zip_y_la_registra() {
+    descarga_y_registra(ARCHIVE_ZIP).await;
+}
+
+/// The whole installation of the package `archive`: release list, signature, hash,
+/// extraction, `--launch-api` and registration.
+async fn descarga_y_registra(archive: &str) {
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), false).await;
-    let server = release_server(&fake_archive(), None).await;
+    let server = release_server(archive, &fake_archive(archive), None).await;
     point_to(&core, &server).await;
     let (_, public) = test_key();
 
     let plan = core
-        .install_horizon_build_with("latest", true, &[&public])
+        .install_horizon_build_with("latest", true, Some(archive), &[&public])
         .await
         .unwrap();
     assert_eq!(plan.tag, "nightly-2026-12-04-abc1234");
@@ -183,7 +225,7 @@ async fn descarga_la_ultima_build_firmada_y_la_registra() {
     );
 
     let done = core
-        .install_horizon_build_with("latest", false, &[&public])
+        .install_horizon_build_with("latest", false, Some(archive), &[&public])
         .await
         .unwrap();
     let build = done.build.unwrap();
@@ -201,7 +243,12 @@ async fn descarga_la_ultima_build_firmada_y_la_registra() {
 
     // The second time it downloads nothing.
     let again = core
-        .install_horizon_build_with("nightly-2026-12-04-abc1234", false, &[&public])
+        .install_horizon_build_with(
+            "nightly-2026-12-04-abc1234",
+            false,
+            Some(archive),
+            &[&public],
+        )
         .await
         .unwrap();
     assert!(again.already_installed);
@@ -211,7 +258,8 @@ async fn descarga_la_ultima_build_firmada_y_la_registra() {
 async fn sin_la_firma_de_horizon_no_se_instala() {
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), false).await;
-    let server = release_server(&fake_archive(), None).await;
+    let archive = release::platform_archive().expect("Horizon ships for this platform");
+    let server = release_server(archive, &fake_archive(archive), None).await;
     point_to(&core, &server).await;
     // Signed with the test key, verified with Horizon's real one.
     let err = core
@@ -226,17 +274,17 @@ async fn sin_la_firma_de_horizon_no_se_instala() {
 async fn archivo_cambiado_tras_firmar_da_hash_mismatch() {
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), false).await;
-    let good = fake_archive();
+    let good = fake_archive(ARCHIVE);
     let mut bad = good.clone();
     bad.extend_from_slice(b"basura");
     // The signed list is the one of the good archive; the server gives another.
     use sha2::Digest;
     let sums = format!("{}  {ARCHIVE}\n", hex::encode(sha2::Sha256::digest(&good)));
-    let server = release_server(&bad, Some(&sums)).await;
+    let server = release_server(ARCHIVE, &bad, Some(&sums)).await;
     point_to(&core, &server).await;
     let (_, public) = test_key();
     let err = core
-        .install_horizon_build_with("latest", false, &[&public])
+        .install_horizon_build_with("latest", false, Some(ARCHIVE), &[&public])
         .await
         .unwrap_err();
     assert_eq!(err.kind(), "hash_mismatch");

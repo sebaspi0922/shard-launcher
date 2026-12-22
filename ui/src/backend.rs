@@ -355,7 +355,7 @@ pub async fn ping_statuses(core: &lcore::Core, addresses: &[String]) -> Vec<(Str
 /// `GameStarted`, a `GameExited` or an `AccountsChanged`. When that happens, it reads
 /// again which games are still alive, brings the console and the phases up to date
 /// (`resync`), tells each live game's console that lines may be missing and reloads the
-/// instance list and the accounts.
+/// instance list, the accounts and the Xbox notice of an open BedrockOnLinux instance.
 pub async fn relay<F, Fut>(
     mut rx: tokio::sync::broadcast::Receiver<Event>,
     running: F,
@@ -456,6 +456,9 @@ pub async fn relay<F, Fut>(
                 // idempotent.
                 crate::accounts::post(|a| a.reload());
                 reload();
+                // And a lost `BedrockSignIn` (sent once per game): the Xbox notice of the open
+                // BedrockOnLinux instance, from its marker.
+                crate::instance::post(|d| d.recheck_xbox());
             }
             Err(RecvError::Closed) => break,
         }

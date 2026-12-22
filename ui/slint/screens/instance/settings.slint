@@ -60,14 +60,14 @@ component GlobalSwitch inherits HorizontalLayout {
     }
 }
 
-// Header of _Section (inside a Panel): accent icon, title,
+// Header of _Section (inside a Panel): icon, title,
 // optional subtitle and something on the right; the content goes 16 below.
 component SectionHeader inherits HorizontalLayout {
     in property <string> icon;
     in property <string> title;
     in property <string> subtitle;
     spacing: 8px;
-    Icon { y: (parent.height - self.height) / 2; glyph: root.icon; size: 18px; color: Palette.accent; }
+    Icon { y: (parent.height - self.height) / 2; glyph: root.icon; size: 18px; color: Palette.text-secondary; }
     VerticalLayout {
         alignment: center;
         horizontal-stretch: 1;
@@ -90,7 +90,7 @@ component ArgsField inherits Rectangle {
     border-radius: Theme.radius-control;
     background: Palette.surface1;
     border-width: input.has-focus ? 1.5px : 1px;
-    border-color: input.has-focus ? Palette.accent : Palette.border;
+    border-color: input.has-focus ? Palette.accent : Palette.border-strong;
     accessible-role: text-input;
     accessible-label: @tr("isJvm");
     accessible-value: text;
@@ -120,7 +120,7 @@ component ArgsField inherits Rectangle {
         font-family: Theme.family-mono;
         font-size: 12.5px;
         color: Palette.text;
-        selection-background-color: Palette.accent.with-alpha(0.35);
+        selection-background-color: Palette.selection;
         selection-foreground-color: Palette.text;
         single-line: false;
         wrap: word-wrap;

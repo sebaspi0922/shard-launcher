@@ -80,6 +80,16 @@ export global SkinsState {
     callback retry;
 }
 
+// Text over the bright stage: on its own dark plate, like a `Tag` over art.
+component StageNote inherits Rectangle {
+    in property <string> text;
+    width: note.preferred-width + 16px;
+    height: note.height + 6px;
+    border-radius: self.height / 2;
+    background: Palette.art-chip;
+    note := Txt { x: 8px; text: root.text; style: Type.label-small; color: Palette.text; }
+}
+
 // Fondo de estudio con borde y etiqueta opcional (SkinStage).
 component Stage inherits Rectangle {
     in property <string> label;
@@ -96,13 +106,7 @@ component Stage inherits Rectangle {
     }
     @children
     // Container suma el borde (1) al relleno: todo va 1 más adentro.
-    if root.label != "": Txt {
-        x: 13px;
-        y: 9px;
-        text: root.label;
-        style: Type.label-small;
-        color: Palette.text-muted;
-    }
+    if root.label != "": StageNote { x: 6px; y: 6px; text: root.label; }
     Rectangle {
         border-radius: Theme.radius-card;
         border-width: 1px;
@@ -187,15 +191,11 @@ component ViewerPanel inherits Panel {
                 height: self.preferred-height;
                 spacing: 8px;
                 if SkinsState.preview: ColorBadge { text: @tr("skinsPreview"); icon: Icons.visibility; }
-                Tag { text: SkinsState.slim ? @tr("skinsSlim") : @tr("skinsClassic"); icon: Icons.accessibility-new; }
+                Tag { text: SkinsState.slim ? @tr("skinsSlim") : @tr("skinsClassic"); icon: Icons.accessibility-new; strong: true; }
             }
-            if SkinsState.has-texture: Txt {
-                y: parent.height - 13px - self.height;
-                width: parent.width;
+            if SkinsState.has-texture: StageNote {
+                y: parent.height - 10px - self.height;
                 text: @tr("skinsDragHint");
-                style: Type.label-small;
-                color: Palette.text-muted;
-                horizontal-alignment: center;
             }
         }
         if SkinsState.has-texture: VerticalLayout {
@@ -229,7 +229,7 @@ component SourceToggle inherits Rectangle {
         height: 32px;
         border-radius: Theme.radius-control;
         border-width: 1px;
-        border-color: Palette.border;
+        border-color: Palette.border-strong;
         clip: true;
         for seg[i] in [
             { glyph: Icons.upload-file, label: @tr("skinsFromFile"), url: false },
@@ -255,7 +255,7 @@ component SourceToggle inherits Rectangle {
                 alignment: center;
                 spacing: 8px;
                 Icon { glyph: seg.glyph; size: 18px; color: on ? Palette.on-accent-container : Palette.text-secondary; y: (parent.height - self.height) / 2; }
-                Txt { text: seg.label; style: on ? Type.title-small : Type.label-medium; color: on ? Palette.on-accent-container : Palette.text-secondary; y: (parent.height - self.height) / 2; }
+                Txt { text: seg.label; style: { size: Type.label.size, weight: on ? 600 : 500, line-height: Type.label.line-height, letter-spacing: 0, nudge: Type.label.nudge }; color: on ? Palette.on-accent-container : Palette.text-secondary; y: (parent.height - self.height) / 2; }
             }
             TouchArea { mouse-cursor: pointer; clicked => { parent.press(); } }
         }
@@ -273,7 +273,7 @@ component ModelOption inherits Rectangle {
     border-radius: Theme.radius-control;
     background: selected ? Palette.accent-fill(0.7) : ta.has-hover ? Palette.surface2 : Palette.surface1;
     border-width: 1px;
-    border-color: selected ? Palette.accent.with-alpha(0.6) : Palette.border;
+    border-color: selected ? Palette.accent.with-alpha(0.75) : Palette.border-strong;
     accessible-role: radio-button;
     accessible-label: label;
     accessible-checkable: true;
@@ -309,7 +309,7 @@ component ChangeSkinCard inherits Panel {
         border-radius: Theme.radius-control;
         background: pick-ta.has-hover && !SkinsState.busy ? Theme.blend(Palette.surface1, Palette.background-deep.with-alpha(0.35)) : Palette.background-deep.with-alpha(0.35);
         border-width: 1px;
-        border-color: SkinsState.preview-error ? Palette.danger.with-alpha(0.6) : Palette.border-strong;
+        border-color: SkinsState.preview-error ? Palette.danger.with-alpha(0.8) : Palette.border-strong;
         height: pick-row.preferred-height;
         accessible-role: button;
         accessible-label: SkinsState.file-name != "" ? SkinsState.file-name : @tr("skinsPickPng");
@@ -432,7 +432,7 @@ component CapeTile inherits Rectangle {
             border-radius: Theme.radius-card;
             background: root.cape.selected ? Palette.accent-fill(0.6) : ta.has-hover && !SkinsState.cape-busy ? Palette.surface2 : Palette.surface1;
             border-width: root.cape.selected ? 2px : 1px;
-            border-color: root.cape.selected ? Palette.accent : Palette.border;
+            border-color: root.cape.selected ? Palette.accent : Palette.border-strong;
             if root.cape.busy || (root.cape.loading && root.cape.id != ""): Spinner { size: root.cape.busy ? 18px : 16px; stroke: 2px; }
             if !root.cape.busy && root.cape.id == "": Icon { glyph: Icons.block; size: 20px; color: Palette.text-muted; }
             if !root.cape.busy && !root.cape.loading && root.cape.id != "" && root.cape.has-preview: Image {
@@ -473,10 +473,10 @@ component CapesCard inherits Panel {
     // Wrap con 12 entre fichas.
     if SkinsState.capes-count > 0: tiles := Rectangle {
         property <int> per-row: max(1, floor((self.width + 12px) / 104px));
-        height: ceil(SkinsState.capes.length / per-row) * 148px - 12px;
+        height: ceil(SkinsState.capes.length / per-row) * 149px - 12px;
         for c[i] in SkinsState.capes: CapeTile {
             x: mod(i, tiles.per-row) * 104px;
-            y: floor(i / tiles.per-row) * 148px;
+            y: floor(i / tiles.per-row) * 149px;
             cape: c;
         }
     }
@@ -487,9 +487,9 @@ component AccountPill inherits Rectangle {
     height: 40px;
     width: row.preferred-width;
     border-radius: self.height / 2;
-    background: ta.has-hover ? Palette.surface3 : Palette.surface2;
+    background: Palette.card(ta.has-hover ? Palette.surface3 : Palette.surface2);
     border-width: 1px;
-    border-color: Palette.border;
+    border-color: Palette.border-strong;
     accessible-role: button;
     accessible-label: SkinsState.chip.name;
     accessible-id: "chip";

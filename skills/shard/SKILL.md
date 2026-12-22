@@ -74,8 +74,8 @@ delete") or a `group` (e.g. "backup"): it returns each command's path, `access`
 `run_command` with `command` (the path), `args` (an object by argument name) and,
 when the command says `confirm_required` or its arguments match `confirm_when`,
 `confirm: true`. It returns the same JSON as `--json`. Accounts, skins, the
-CurseForge key, the Java path of an instance, `horizon import`, `doctor --bisect`
-and `update --install` are not available over MCP. There is no `launch --print`: for a modpack found with
+CurseForge key, the Java path of an instance, `horizon import`, `doctor --bisect`,
+`bedrock login` and `update --install` are not available over MCP. There is no `launch --print`: for a modpack found with
 `search_content`, ask the user for its `.mrpack` file or download URL.
 
 Tools and commands that delete, replace or install something
@@ -190,6 +190,11 @@ Horizon client, Minecraft 26.3).
   downloads the file and you install it with `content import <id> <file>`.
 - Bedrock packs and worlds live in the engine's folder: no backup covers them,
   so removing one cannot be undone.
+- Xbox Live on BedrockOnLinux: `sign_in_needed: true` in `engines status`
+  means the game opened offline (no Realms, servers, friends or Marketplace).
+  Tell the user to run `shard bedrock login` in a terminal or use the Sign in
+  to Xbox button on the instance in the app: it opens a Microsoft window only
+  they can complete, so do not run it for them.
 
 ## Play with friends (Java, e4mc)
 
@@ -231,6 +236,7 @@ is not there, because only the person can accept it.
 - `instance create <name> --edition bedrock [--engine M] | --edition horizon [--build B]`
 - `launch <id> | launch --edition <e>`
 - `engines status [--edition E] | engines install <engine> [--build T] [--dry-run]`
+- `bedrock login` (BedrockOnLinux's Xbox sign-in; the user runs it)
 - `content search <text> [--type mod|resourcepack|shader|datapack|modpack] [--instance <id>]`
 - `content list <id> | enable <id> <file> | disable <id> <file>`
 - `content install <id> <project>... [--version <id>] [--world W] [--dry-run]`

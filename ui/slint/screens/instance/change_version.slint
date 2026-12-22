@@ -2,7 +2,7 @@
 // loader of an instance, with an optional prior backup. It uses the
 // selector from create_instance.slint; Rust (change_version.rs) decides.
 
-import { Palette, Theme, Type } from "../../theme.slint";
+import { Palette, Type } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
 import { Fmt } from "../../fmt.slint";
 import { Txt, Icon, Wrapped } from "../../components/base.slint";
@@ -21,6 +21,9 @@ export global ChangeVersionState {
     in property <bool> changed;
     in property <string> target;
     in property <string> target-loader;
+    // What the change can break: worlds (going down) and mods (another loader).
+    in property <bool> downgrade;
+    in property <bool> mods-at-risk;
     in property <PickerData> picker;
     in-out property <string> search;
     in property <bool> backup: true;
@@ -38,7 +41,7 @@ export global ChangeVersionState {
     callback select-loader-version(string);
 }
 
-// Checkbox (48 area) and "Copia antes" in an InkWell.
+// Checkbox (48 area) and "Hacer una copia antes" in an InkWell.
 component BackupCheck inherits Rectangle {
     in property <bool> checked;
     in property <bool> enabled: true;
@@ -65,15 +68,14 @@ component BackupCheck inherits Rectangle {
                 height: 18px;
                 border-radius: 4px;
                 border-width: root.checked ? 0 : 1.5px;
-                border-color: Palette.border-strong;
-                background: root.checked ? Palette.accent : transparent;
-                opacity: root.enabled ? 1 : 0.38;
+                border-color: root.enabled ? Palette.border-strong : Palette.border;
+                background: !root.checked ? (root.enabled ? transparent : Palette.surface2) : root.enabled ? Palette.accent : Palette.text-disabled;
                 if root.checked: Path {
                     width: 14px;
                     height: 14px;
                     viewbox-width: 24;
                     viewbox-height: 24;
-                    stroke: Palette.on-accent;
+                    stroke: root.enabled ? Palette.on-accent : Palette.background;
                     stroke-width: 2.5px;
                     MoveTo { x: 4; y: 12.5; }
                     LineTo { x: 9.5; y: 18; }
@@ -81,7 +83,7 @@ component BackupCheck inherits Rectangle {
                 }
             }
         }
-        Txt { text: @tr("changeVersionBackup"); style: Type.label-large; y: (parent.height - self.height) / 2; }
+        Txt { text: @tr("changeVersionBackup"); style: Type.label-large; color: root.enabled ? Palette.text : Palette.text-disabled; y: (parent.height - self.height) / 2; }
         Rectangle { width: 8px; }
     }
     ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.toggled(!root.checked); } }
@@ -131,30 +133,22 @@ component ChangeVersionDialog inherits FormDialog {
         }
     }
     Rectangle { height: 16px; }
-    Rectangle {
-        border-radius: Theme.radius-control;
-        background: Palette.warning.with-alpha(0.08);
-        border-width: 1px;
-        border-color: Palette.warning.with-alpha(0.3);
-        accessible-role: groupbox;
-        accessible-id: "warning";
-        HorizontalLayout {
-            padding-left: 13px;
-            padding-right: 13px;
-            padding-top: 9px;
-            padding-bottom: 9px;
-            Icon { glyph: Icons.warning; size: 18px; color: Palette.warning; y: (parent.height - self.height) / 2; }
-            Rectangle { width: 12px; }
-            VerticalLayout {
-                horizontal-stretch: 1;
-                alignment: center;
-                Wrapped { text: @tr("changeVersionWarning"); style: Type.body-small; }
-            }
-            Rectangle { width: 12px; }
-            BackupCheck {
-                checked: ChangeVersionState.backup;
-                enabled: !ChangeVersionState.busy;
-                toggled(v) => { ChangeVersionState.backup-toggled(v); }
+    HorizontalLayout {
+        spacing: 12px;
+        BackupCheck {
+            checked: ChangeVersionState.backup;
+            enabled: !ChangeVersionState.busy;
+            toggled(v) => { ChangeVersionState.backup-toggled(v); }
+        }
+        // Only what the chosen change can break.
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            if ChangeVersionState.downgrade: Wrapped { text: @tr("changeVersionDowngrade"); style: Type.body-small; accessible-id: "warning"; }
+            if ChangeVersionState.mods-at-risk: Wrapped {
+                text: ChangeVersionState.target-loader == "vanilla" ? @tr("changeVersionModsVanilla") : @tr("changeVersionMods");
+                style: Type.body-small;
+                accessible-id: "warning";
             }
         }
     }

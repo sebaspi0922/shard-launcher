@@ -183,6 +183,13 @@ fn biblioteca_con_ediciones() {
         meta("Create: Aeronáutica"),
         ("java".into(), "1.20.1 · Forge".into())
     );
+    // The word of the edition is on each card: no colour stands in for it.
+    let mut palabras: Vec<String> = by_id(&ui, "card-edition")
+        .iter()
+        .map(|e| e.accessible_label().unwrap().to_string())
+        .collect();
+    palabras.sort();
+    assert_eq!(palabras, ["Bedrock", "Horizon", "Java", "Java", "Java"]);
     let con_chips = first_card_y(&ui);
     snap(&ui, &out.join("biblioteca-todas.png"));
 
