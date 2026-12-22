@@ -4,6 +4,7 @@
 import { Palette, Theme, Type } from "../theme.slint";
 import { Txt, Icon, Spinner } from "base.slint";
 import { FocusRing } from "focus.slint";
+import { TipArea } from "common.slint";
 
 // FilledButton(.icon): acento, alto 12 + contenido + 12 (44 con el icono de
 // 20 de serie), radio de control. Área de toque de 48 (MaterialTapTargetSize
@@ -51,7 +52,7 @@ export component FilledButton inherits Rectangle {
             color: root.fg;
         }
         if busy: Spinner { size: 16px; stroke: 2px; tint: root.fg; y: (parent.height - self.height) / 2; }
-        Txt {
+        label := Txt {
             text: root.text;
             style: Type.label-large;
             color: root.fg;
@@ -64,7 +65,8 @@ export component FilledButton inherits Rectangle {
         ring-height: root.visible-height;
         activated => { root.clicked(); }
     }
-    ta := TouchArea {
+    ta := TipArea {
+        tip: label.elided ? root.text : "";
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { fr.clicked(); root.clicked(); }

@@ -513,6 +513,17 @@ impl Core {
             .await
     }
 
+    /// Changes an installed file to another version of its project, with a backup first, and
+    /// says which dependencies it added (see `Content::change_version`).
+    pub async fn change_content_version(
+        &self,
+        instance: &str,
+        file: &str,
+        version: &str,
+    ) -> Result<(UpdatedContent, Vec<InstalledItem>)> {
+        self.content().change_version(instance, file, version).await
+    }
+
     pub async fn identify_content(&self, instance: &str) -> Result<IdentifyReport> {
         self.content().identify(instance).await
     }

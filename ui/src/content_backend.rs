@@ -123,6 +123,7 @@ pub fn outcome(o: &lcore::content::InstallOutcome, project: &str) -> Outcome {
             .filter(|i| i.dependency && i.project_id != project)
             .count(),
         skipped: o.skipped.len(),
+        ..Default::default()
     }
 }
 
@@ -187,6 +188,15 @@ impl ContentActions for CoreContent {
         self.backend.rt.spawn(async move {
             let out = if r.edition == Edition::Bedrock {
                 install_bedrock(&core, &lang, &r).await
+            } else if let (Some(file), Some(version)) = (&r.replaces, &r.version) {
+                core.change_content_version(&r.instance_id, file, version)
+                    .await
+                    .map(|(done, added)| Outcome {
+                        new_dependencies: added.len(),
+                        updated_to: Some(done.to_version),
+                        ..Default::default()
+                    })
+                    .map_err(|e| Failure::new(&lang, &e))
             } else {
                 core.install_content(
                     &r.instance_id,
@@ -215,7 +225,7 @@ impl ContentActions for CoreContent {
             let list = match core.list_content(&id).await {
                 Ok(l) => l
                     .into_iter()
-                    .map(|x| Installed { project_id: x.project_id, version_number: x.version_number, file: x.file })
+                    .map(|x| Installed { project_id: x.project_id, version_id: x.version_id, version_number: x.version_number, kind: x.kind.as_str().into(), file: x.file })
                     .collect(),
                 Err(e) => {
                     tracing::warn!(error = %e, instance = %id, "no se pudo leer el contenido instalado");
@@ -379,8 +389,8 @@ async fn install_bedrock(
         }
     };
     Ok(Outcome {
-        new_dependencies: 0,
         skipped: out.projects.iter().map(|p| p.report.skipped.len()).sum(),
+        ..Default::default()
     })
 }
 

@@ -86,6 +86,7 @@ fn versions(q: &VersionsQuery, n: u64) -> Vec<Version> {
             loaders: vec![],
             release: "release".into(),
             date_published: "2026-01-01T00:00:00.000".into(),
+            file_name: None,
             file_url: None,
             file_sha1: None,
             file_size: 0,
