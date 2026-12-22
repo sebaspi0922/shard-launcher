@@ -1,0 +1,1060 @@
+aurora | borde | AccountPill < SkinsPage | border
+aurora | borde | ArgsField < Panel < SettingsTab | border
+aurora | borde | BackupCheck < ChangeVersionDialog < ChangeVersionLayer | border-strong
+aurora | borde | ChangeSkinCard < SkinsPage | border-strong
+aurora | borde | ChangeSkinCard < SkinsPage | danger @ 60 %
+aurora | borde | CheckTile < CreateBackupDialog < BackupsLayer | border-strong
+aurora | borde | CheckTile < RestoreBackupDialog < BackupsLayer | border-strong
+aurora | borde | Checkbox < FormDialog | border-strong
+aurora | borde | DangerButton < WorldDetail < WorldsTab | danger @ 50 %
+aurora | borde | FilledButton < EmptyState < Panel | accent
+aurora | borde | FilledButton < InstancesPage | accent
+aurora | borde | FilledButton < SessionCard < HomePage | accent
+aurora | borde | HeaderIconButton < Header < InstancePage | hairline-strong
+aurora | borde | HeroCard < HomePage | art-button-rim
+aurora | borde | InstallButton < SettingRow < SettingsGroup | border-strong
+aurora | borde | LabeledField < ChangeSkinCard < SkinsPage | border
+aurora | borde | LabeledField < CreateBackupDialog < BackupsLayer | border
+aurora | borde | LabeledField < CreateInstanceDialog < CreateInstanceLayer | border
+aurora | borde | LabeledField < FormDialog < CurseforgeKeyLayer | border
+aurora | borde | LabeledField < FormDialog < ModpackDialog | border
+aurora | borde | LabeledField < FormDialog < ServerDialog | border
+aurora | borde | LabeledField < OfflineAccountDialog < AccountsLayer | border
+aurora | borde | LabeledField < Panel < SettingsTab | border
+aurora | borde | LabeledField < RenameDialog < WorldsLayer | border
+aurora | borde | LoaderVersionField < LoaderVersionBox < BedrockForm | border
+aurora | borde | LoaderVersionField < LoaderVersionBox < LoaderColumn | border
+aurora | borde | ModeChip < SettingRow < SettingsGroup | border
+aurora | borde | OutlinedButton < BedrockContentTab < InstancePage | border-strong
+aurora | borde | OutlinedButton < ContentPage | border-strong
+aurora | borde | OutlinedButton < DialogActions < FormDialog | border-strong
+aurora | borde | OutlinedButton < MicrosoftLoginDialog < AccountsLayer | border-strong
+aurora | borde | OutlinedButton < QuickServersCard < HomePage | border-strong
+aurora | borde | OutlinedButton < ServersPage | border-strong
+aurora | borde | OutlinedButton < SessionCard < HomePage | border-strong
+aurora | borde | OutlinedButton < SettingRow < SettingsGroup | border-strong
+aurora | borde | OutlinedButton < SkinsPage | border-strong
+aurora | borde | OutlinedIconButton < FriendsTab < InstancePage | border-strong
+aurora | borde | OutlinedIconButton < InstancesPage | border-strong
+aurora | borde | Pill < ContentTab < InstancePage | border
+aurora | borde | Pill < IntervalPills < AutoSettings | border
+aurora | borde | Pill < PillTabs < ContentPage | accent @ 45 %
+aurora | borde | Pill < PillTabs < ContentPage | border
+aurora | borde | PlayButton < Header < InstancePage | danger @ 45 %
+aurora | borde | PlayButton < Header < InstancePage | success @ 40 %
+aurora | borde | PlayButton < HeroCard < HomePage | accent @ 35 %
+aurora | borde | PlayButton < HeroCard < HomePage | danger @ 45 %
+aurora | borde | PlayButton < HeroCard < HomePage | success @ 40 %
+aurora | borde | PlayButton < InstanceCard < InstancesPage | accent @ 35 %
+aurora | borde | PlayButton < InstanceCard < InstancesPage | danger @ 45 %
+aurora | borde | PlayButton < InstanceCard < InstancesPage | success @ 40 %
+aurora | borde | PlayButton < InstanceRow < InstancesPage | accent @ 35 %
+aurora | borde | PlayButton < InstanceRow < InstancesPage | danger @ 45 %
+aurora | borde | RestoreButton < BackupRow < Panel | border-strong
+aurora | borde | RestoreButton < TrashRow < TrashDialog | border-strong
+aurora | borde | SegmentedButton < SettingRow < SettingsGroup | border
+aurora | borde | SegmentedButton < SettingRow < WorldDetail | border
+aurora | borde | SegmentedIcons < InstancesPage | border
+aurora | borde | SelectButton < ContentPage | border-strong
+aurora | borde | SelectButton < FormDialog < ServerDialog | border-strong
+aurora | borde | SelectButton < ProjectSheet < ContentLayer | border-strong
+aurora | borde | SmallSwitch < VersionPicker < ChangeVersionDialog | border-strong
+aurora | borde | SmallSwitch < VersionPicker < CreateInstanceDialog | border-strong
+aurora | borde | Switch < AutoSettings < BackupsTab | border-strong
+aurora | borde | Switch < GlobalSwitch < SectionHeader | border-strong
+aurora | borde | Switch < RowView < ContentTab | border-strong
+aurora | borde | Switch < SettingRow < Panel | border-strong
+aurora | borde | Switch < SettingRow < SettingsGroup | border-strong
+aurora | borde | Switch < SettingRow < WorldDetail | border-strong
+aurora | borde | TextField < ContentPage | border
+aurora | borde | TextField < ContentTab < InstancePage | border
+aurora | borde | TextField < InstancesPage | border
+aurora | borde | TextField < LogsTab < InstancePage | border
+aurora | borde | TextField < SettingRow < SettingsGroup | border
+aurora | borde | TextField < VersionPicker < ChangeVersionDialog | border
+aurora | borde | TextField < VersionPicker < CreateInstanceDialog | border
+aurora | borde | TitleBar | border
+aurora | icono | BackupCheck < ChangeVersionDialog < ChangeVersionLayer | on-accent · opacity 0.38
+aurora | icono | CheckTile < RestoreBackupDialog < BackupsLayer | on-accent · opacity 0.38
+aurora | icono | Icon < AccountPill < SkinsPage | text-muted
+aurora | icono | Icon < BackgroundOption < SettingsGroup | text-muted
+aurora | icono | Icon < CapeTile < CapesCard | text-muted
+aurora | icono | Icon < ChangeSkinCard < SkinsPage | text-muted
+aurora | icono | Icon < ColorBadge < Stage | accent
+aurora | icono | Icon < FilledButton < ChangeSkinCard | text-muted
+aurora | icono | Icon < InstanceCard < InstancesPage | text-muted
+aurora | icono | Icon < ModelOption < ChangeSkinCard | text-muted
+aurora | icono | Icon < OutlinedIconButton < InstancesPage | text-secondary
+aurora | icono | Icon < Pill < PillTabs | text-muted
+aurora | icono | Icon < PlayButton < Header | danger
+aurora | icono | Icon < ProjectCard < ContentPage | text-muted
+aurora | icono | Icon < RunningCard < HomePage | text-muted
+aurora | icono | Icon < SectionHeader < Panel | text-secondary
+aurora | icono | Icon < SegmentedIcons < InstancesPage | text-secondary
+aurora | icono | Icon < SelectButton < ContentPage | text-muted
+aurora | icono | Icon < SelectButton < ContentPage | text-secondary
+aurora | icono | Icon < SessionCard < HomePage | text-secondary
+aurora | icono | Icon < SettingsGroup < SettingsPage | text-secondary
+aurora | icono | Icon < SourceToggle < ChangeSkinCard | text-secondary
+aurora | icono | Icon < TabItem < TabBar | accent
+aurora | icono | Icon < TabItem < TabBar | text-muted
+aurora | icono | Icon < Tag < Stage | text-secondary
+aurora | icono | Icon < TextButton < ChangeSkinCard | text-secondary
+aurora | icono | Icon < TextField < ContentPage | text-muted
+aurora | icono | Icon < TextField < InstancesPage | text-muted
+aurora | icono | Icon < TextField < LogsTab | text-muted
+aurora | icono | Icon < TonalIconButton < MiniPlay | text-secondary
+aurora | icono | Icon < TonalIconButton < ServerRow | text @ 38 %
+aurora | icono | Icon < TonalIconButton < ServerRow | text-secondary
+aurora | icono | Icon < TonalIconButton < SettingsGroup | text @ 38 %
+aurora | icono | Icon < ToolButton < LogsTab | text-secondary
+aurora | icono | Icon < ViewerButton < Viewer | on-tile @ 25 %/on-window-close @ 24 %
+aurora | icono | Icon < WindowButton < TitleBar | text-secondary
+aurora | icono | SourceCard < ImportStep < FirstRunPage | on-accent · opacity 0.38
+aurora | marca | PingBars < ServerRow < QuickServersCard | success
+aurora | marca | PlayButton < InstanceCard < InstancesPage | success
+aurora | marca | Slider < AutoSettings < BackupsTab | accent · opacity 0.45
+aurora | marca | Slider < AutoSettings < BackupsTab | surface3
+aurora | marca | Slider < AutoSettings < BackupsTab | surface3 · opacity 0.45
+aurora | marca | Slider < MemorySlider < Panel | accent
+aurora | marca | Slider < MemorySlider < Panel | surface3
+aurora | marca | Slider < MemorySlider < SettingRow | surface3
+aurora | marca | Slider < PercentSlider < SettingRow | surface3
+aurora | marca | Slider < PercentSlider < SettingRow | text @ 12 %
+aurora | marca | Slider < SettingRow < SettingsGroup | surface3
+aurora | marca | Switch < GlobalSwitch < SectionHeader | text-secondary
+aurora | marca | Switch < SettingRow < Panel | text-secondary
+aurora | marca | Switch < SettingRow < SettingsGroup | text-secondary
+aurora | marca | Switch < SettingRow < WorldDetail | text-secondary · opacity 0.38
+aurora | marca | TitleBar | success
+aurora | texto | ArgsField < Panel < SettingsTab | text
+aurora | texto | InstanceIcon < FormDialog < ModpackDialog | on-tile
+aurora | texto | InstanceIcon < HeroCard < HomePage | on-tile
+aurora | texto | InstanceIcon < InstanceCard < InstancesPage | on-tile
+aurora | texto | InstanceIcon < InstanceRow < InstancesPage | on-tile
+aurora | texto | InstanceIcon < PickerMenu | on-tile
+aurora | texto | InstanceIcon < RecentCard < HomePage | on-tile
+aurora | texto | InstanceIcon < RunningCard < HomePage | on-tile
+aurora | texto | InstanceIcon < ServerCardView < ServersPage | on-tile
+aurora | texto | InstanceIcon < TargetBanner < ContentPage | on-tile
+aurora | texto | LabeledField < CreateInstanceDialog < CreateInstanceLayer | text
+aurora | texto | LabeledField < FormDialog < ModpackDialog | text @ 38 % | 3:1
+aurora | texto | LabeledField < FormDialog < ServerDialog | text @ 38 % | 3:1
+aurora | texto | LabeledField < Panel < SettingsTab | text
+aurora | texto | LabeledField < RenameDialog < WorldsLayer | text
+aurora | texto | Lead < SelectButton < FormDialog | on-tile
+aurora | texto | Lead < SelectButton < ProjectSheet | on-tile
+aurora | texto | LogLine < ListView < LogsTab | text-muted @ 60 %
+aurora | texto | Overline < QuickServersCard < HomePage | text-muted
+aurora | texto | Overline < RunningCard < HomePage | text-muted
+aurora | texto | Overline < SessionCard < HomePage | text-muted
+aurora | texto | Para < EditionTile < EditionStep | text-muted
+aurora | texto | SmallIcon < SourceCard < ImportStep | on-tile
+aurora | texto | TextField < ContentPage | text-muted
+aurora | texto | TextField < InstancesPage | text-muted
+aurora | texto | TextField < LogsTab < InstancePage | text-muted
+aurora | texto | Txt < AccountPill < SkinsPage | text
+aurora | texto | Txt < AutoSettings < BackupsTab | accent · opacity 0.45 | 3:1
+aurora | texto | Txt < AutoSettings < BackupsTab | text · opacity 0.45 | 3:1
+aurora | texto | Txt < CapeTile < CapesCard | text
+aurora | texto | Txt < CapeTile < CapesCard | text-secondary
+aurora | texto | Txt < Category < ProjectCard | text-secondary
+aurora | texto | Txt < ChangeSkinCard < SkinsPage | text
+aurora | texto | Txt < ChangeSkinCard < SkinsPage | text-secondary
+aurora | texto | Txt < ColorBadge < RowView | text-muted · opacity 0.55 | 3:1
+aurora | texto | Txt < ColorBadge < Stage | accent
+aurora | texto | Txt < ContentPage | text-muted
+aurora | texto | Txt < ContentPage | text-secondary
+aurora | texto | Txt < FilledButton < ChangeSkinCard | text-muted | 3:1
+aurora | texto | Txt < GlobalSwitch < SectionHeader | text-secondary
+aurora | texto | Txt < HomePage | text
+aurora | texto | Txt < HomePage | text | 3:1
+aurora | texto | Txt < HomePage | text-secondary
+aurora | texto | Txt < InstanceCard < InstancesPage | text
+aurora | texto | Txt < InstanceCard < InstancesPage | text-muted
+aurora | texto | Txt < InstanceCard < InstancesPage | text-secondary
+aurora | texto | Txt < InstancesPage | text-secondary
+aurora | texto | Txt < LabeledField < FormDialog | danger
+aurora | texto | Txt < LabeledField < Panel | accent
+aurora | texto | Txt < LevelChip < LogsTab | text
+aurora | texto | Txt < LevelChip < LogsTab | text-muted
+aurora | texto | Txt < LogsTab < InstancePage | text-secondary
+aurora | texto | Txt < MemorySlider < Panel | text-secondary
+aurora | texto | Txt < MenuEntry < MenuPanel | danger
+aurora | texto | Txt < MenuRow < MenuPanel | danger
+aurora | texto | Txt < ModelOption < ChangeSkinCard | text
+aurora | texto | Txt < ModelOption < ChangeSkinCard | text-secondary
+aurora | texto | Txt < OutlinedButton < ContentPage | text
+aurora | texto | Txt < OutlinedButton < SessionCard | text
+aurora | texto | Txt < Panel < SettingsTab | text-muted
+aurora | texto | Txt < Panel < SettingsTab | text-secondary
+aurora | texto | Txt < Pill < IntervalPills | text-secondary · opacity 0.45 | 3:1
+aurora | texto | Txt < Pill < PillTabs | text-secondary
+aurora | texto | Txt < PlayButton < Header | danger
+aurora | texto | Txt < PlayButton < Header | success
+aurora | texto | Txt < PlayButton < HeroCard | danger
+aurora | texto | Txt < PlayButton < InstanceCard | danger
+aurora | texto | Txt < PlayButton < InstanceCard | success
+aurora | texto | Txt < ProjectCard < ContentPage | text
+aurora | texto | Txt < ProjectCard < ContentPage | text-muted
+aurora | texto | Txt < ProjectCard < ContentPage | text-secondary
+aurora | texto | Txt < RecentCard < HomePage | text
+aurora | texto | Txt < RecentCard < HomePage | text-muted
+aurora | texto | Txt < RecentCard < HomePage | text-secondary
+aurora | texto | Txt < RowView < ContentTab | text-muted · opacity 0.55 | 3:1
+aurora | texto | Txt < RunningCard < HomePage | text-secondary
+aurora | texto | Txt < SectionHeader < Panel | text
+aurora | texto | Txt < SectionHeader < Panel | text-secondary
+aurora | texto | Txt < SectionTitle < CapesCard | text
+aurora | texto | Txt < SectionTitle < CapesCard | text-secondary
+aurora | texto | Txt < SectionTitle < ChangeSkinCard | text
+aurora | texto | Txt < SegmentedButton < SettingRow | text @ 38 % | 3:1
+aurora | texto | Txt < SegmentedButton < SettingRow | text-secondary
+aurora | texto | Txt < Segments < ContentPage | text-secondary
+aurora | texto | Txt < SelectButton < ContentPage | text
+aurora | texto | Txt < SelectButton < ContentPage | text-muted
+aurora | texto | Txt < ServerRow < QuickServersCard | text
+aurora | texto | Txt < ServerRow < QuickServersCard | text-secondary
+aurora | texto | Txt < SessionCard < HomePage | text
+aurora | texto | Txt < SessionCard < HomePage | text-secondary
+aurora | texto | Txt < SettingRow < Panel | text
+aurora | texto | Txt < SettingRow < Panel | text-secondary
+aurora | texto | Txt < SettingRow < SettingsGroup | text
+aurora | texto | Txt < SettingsGroup < SettingsPage | text
+aurora | texto | Txt < SkinsPage | text-secondary
+aurora | texto | Txt < SourceToggle < ChangeSkinCard | text-secondary
+aurora | texto | Txt < Stage < ViewerPanel | text-muted
+aurora | texto | Txt < StyleOption < SettingsGroup | text
+aurora | texto | Txt < StyleOption < SettingsGroup | text-secondary
+aurora | texto | Txt < TabItem < TabBar | text
+aurora | texto | Txt < TabItem < TabBar | text-muted
+aurora | texto | Txt < Tag < Stage | text-secondary
+aurora | texto | Txt < TextButton < ChangeSkinCard | text-secondary
+aurora | texto | Txt < TextButton < DialogActions | danger
+aurora | texto | Txt < TextButton < HomePage | text-secondary
+aurora | texto | Txt < TextButton < QuickServersCard | text-secondary
+aurora | texto | Txt < TextButton < SessionCard | text-secondary
+aurora | texto | Txt < TitleBar | success
+aurora | texto | Txt < TitleBar | text
+aurora | texto | Txt < TonalButton < ProjectCard | text @ 38 % | 3:1
+aurora | texto | Txt < ValueBox < MemorySlider | text
+aurora | texto | Txt < WorldCard < WorldsTab | text-muted
+aurora | texto | Wrapped < EmptyState < Panel | text
+aurora | texto | Wrapped < EmptyState < Panel | text-secondary
+aurora | texto | Wrapped < LaunchFailureNote < HeroCard | text-muted
+aurora | texto | Wrapped < ProjectCard < ContentPage | text-secondary
+aurora | texto | Wrapped < SettingRow < SettingsGroup | text-secondary
+aurora | texto | Wrapped < SettingsGroup < SettingsPage | text-secondary
+aurora | texto | Wrapped < UpdateDetails < UpdateBanner | danger
+graphite | borde | AccountPill < SkinsPage | border
+graphite | borde | ArgsField < Panel < SettingsTab | border
+graphite | borde | BackupCheck < ChangeVersionDialog < ChangeVersionLayer | border-strong
+graphite | borde | ChangeSkinCard < SkinsPage | border-strong
+graphite | borde | ChangeSkinCard < SkinsPage | danger @ 60 %
+graphite | borde | CheckTile < CreateBackupDialog < BackupsLayer | border-strong
+graphite | borde | CheckTile < RestoreBackupDialog < BackupsLayer | border-strong
+graphite | borde | Checkbox < FormDialog | border-strong
+graphite | borde | DangerButton < WorldDetail < WorldsTab | danger @ 50 %
+graphite | borde | HeaderIconButton < Header < InstancePage | accent-container/hairline-strong
+graphite | borde | HeroCard < HomePage | art-button-rim
+graphite | borde | InstallButton < SettingRow < SettingsGroup | border-strong
+graphite | borde | LabeledField < ChangeSkinCard < SkinsPage | border
+graphite | borde | LabeledField < CreateBackupDialog < BackupsLayer | border
+graphite | borde | LabeledField < CreateInstanceDialog < CreateInstanceLayer | border
+graphite | borde | LabeledField < FormDialog < CurseforgeKeyLayer | border
+graphite | borde | LabeledField < FormDialog < ModpackDialog | border
+graphite | borde | LabeledField < FormDialog < ServerDialog | border
+graphite | borde | LabeledField < OfflineAccountDialog < AccountsLayer | border
+graphite | borde | LabeledField < Panel < SettingsTab | border
+graphite | borde | LabeledField < RenameDialog < WorldsLayer | border
+graphite | borde | LoaderVersionField < LoaderVersionBox < BedrockForm | border
+graphite | borde | LoaderVersionField < LoaderVersionBox < LoaderColumn | border
+graphite | borde | ModeChip < SettingRow < SettingsGroup | border
+graphite | borde | OutlinedButton < BedrockContentTab < InstancePage | border-strong
+graphite | borde | OutlinedButton < ContentPage | border-strong
+graphite | borde | OutlinedButton < DialogActions < FormDialog | border-strong
+graphite | borde | OutlinedButton < MicrosoftLoginDialog < AccountsLayer | border-strong
+graphite | borde | OutlinedButton < QuickServersCard < HomePage | border-strong
+graphite | borde | OutlinedButton < ServersPage | border-strong
+graphite | borde | OutlinedButton < SessionCard < HomePage | border-strong
+graphite | borde | OutlinedButton < SettingRow < SettingsGroup | border-strong
+graphite | borde | OutlinedButton < SkinsPage | border-strong
+graphite | borde | OutlinedIconButton < FriendsTab < InstancePage | border-strong
+graphite | borde | OutlinedIconButton < InstancesPage | border-strong
+graphite | borde | Pill < ContentTab < InstancePage | border
+graphite | borde | Pill < IntervalPills < AutoSettings | border
+graphite | borde | Pill < PillTabs < ContentPage | accent @ 45 %/on-accent-container @ 45 %
+graphite | borde | Pill < PillTabs < ContentPage | border
+graphite | borde | PlayButton < Header < InstancePage | danger @ 45 %
+graphite | borde | PlayButton < Header < InstancePage | success @ 40 %
+graphite | borde | PlayButton < HeroCard < HomePage | danger @ 45 %
+graphite | borde | PlayButton < HeroCard < HomePage | success @ 40 %
+graphite | borde | PlayButton < InstanceCard < InstancesPage | danger @ 45 %
+graphite | borde | PlayButton < InstanceCard < InstancesPage | success @ 40 %
+graphite | borde | PlayButton < InstanceRow < InstancesPage | danger @ 45 %
+graphite | borde | PlayButton < InstanceRow < InstancesPage | success @ 40 %
+graphite | borde | RestoreButton < BackupRow < Panel | border-strong
+graphite | borde | RestoreButton < TrashRow < TrashDialog | border-strong
+graphite | borde | SegmentedButton < SettingRow < SettingsGroup | border
+graphite | borde | SegmentedButton < SettingRow < WorldDetail | border
+graphite | borde | SegmentedIcons < InstancesPage | border
+graphite | borde | SelectButton < ContentPage | border-strong
+graphite | borde | SelectButton < FormDialog < ServerDialog | border-strong
+graphite | borde | SelectButton < ProjectSheet < ContentLayer | border-strong
+graphite | borde | SmallSwitch < VersionPicker < ChangeVersionDialog | border-strong
+graphite | borde | SmallSwitch < VersionPicker < CreateInstanceDialog | border-strong
+graphite | borde | Switch < AutoSettings < BackupsTab | border-strong
+graphite | borde | Switch < GlobalSwitch < SectionHeader | border-strong
+graphite | borde | Switch < RowView < ContentTab | border-strong
+graphite | borde | Switch < SettingRow < Panel | border-strong
+graphite | borde | Switch < SettingRow < SettingsGroup | border-strong
+graphite | borde | Switch < SettingRow < WorldDetail | border-strong
+graphite | borde | TextField < ContentPage | border
+graphite | borde | TextField < ContentTab < InstancePage | border
+graphite | borde | TextField < InstancesPage | border
+graphite | borde | TextField < LogsTab < InstancePage | border
+graphite | borde | TextField < SettingRow < SettingsGroup | border
+graphite | borde | TextField < VersionPicker < ChangeVersionDialog | border
+graphite | borde | TextField < VersionPicker < CreateInstanceDialog | border
+graphite | borde | TitleBar | border
+graphite | icono | BackupCheck < ChangeVersionDialog < ChangeVersionLayer | on-accent · opacity 0.38
+graphite | icono | CheckTile < RestoreBackupDialog < BackupsLayer | on-accent · opacity 0.38
+graphite | icono | Icon < AccountPill < SkinsPage | text-muted
+graphite | icono | Icon < ColorBadge < Stage | accent/on-accent-container/on-window-close
+graphite | icono | Icon < IconBtn < WorldDetail | text @ 38 %
+graphite | icono | Icon < OutlinedButton < ContentPage | text
+graphite | icono | Icon < OutlinedIconButton < InstancesPage | text-secondary
+graphite | icono | Icon < Pill < PillTabs | text-muted
+graphite | icono | Icon < PlayButton < Header | danger
+graphite | icono | Icon < RestoreButton < BackupRow | text @ 38 %
+graphite | icono | Icon < SegmentedIcons < InstancesPage | accent/on-accent-container/on-window-close
+graphite | icono | Icon < SegmentedIcons < InstancesPage | text-secondary
+graphite | icono | Icon < SelectButton < ContentPage | text-muted
+graphite | icono | Icon < SelectButton < ContentPage | text-secondary
+graphite | icono | Icon < SettingsGroup < SettingsPage | text-secondary
+graphite | icono | Icon < TabItem < TabBar | text-muted
+graphite | icono | Icon < Tag < Stage | text-secondary
+graphite | icono | Icon < TextField < ContentPage | text-muted
+graphite | icono | Icon < TextField < InstancesPage | text-muted
+graphite | icono | Icon < TextField < LogsTab | text-muted
+graphite | icono | Icon < TonalIconButton < ServerRow | text @ 38 %
+graphite | icono | Icon < TonalIconButton < SettingsGroup | text @ 38 %
+graphite | icono | Icon < ToolButton < LogsTab | accent/on-accent-container/on-window-close
+graphite | icono | Icon < ToolButton < LogsTab | text-secondary
+graphite | icono | Icon < ViewerButton < Viewer | accent @ 24 %/on-accent-container @ 24 %
+graphite | icono | Icon < WindowButton < TitleBar | text-secondary
+graphite | icono | SourceCard < ImportStep < FirstRunPage | on-accent · opacity 0.38
+graphite | marca | DiagnosisCard < FormDialog < DoctorLayer | danger
+graphite | marca | PlayButton < Header < InstancePage | success
+graphite | marca | PlayButton < InstanceCard < InstancesPage | success
+graphite | marca | Slider < AutoSettings < BackupsTab | surface3
+graphite | marca | Slider < AutoSettings < BackupsTab | surface3 · opacity 0.45
+graphite | marca | Slider < MemorySlider < Panel | surface3
+graphite | marca | Slider < MemorySlider < SettingRow | surface3
+graphite | marca | Slider < PercentSlider < SettingRow | #6E6E6EFF
+graphite | marca | Slider < PercentSlider < SettingRow | surface3
+graphite | marca | Slider < PercentSlider < SettingRow | text @ 12 %
+graphite | marca | Slider < SettingRow < SettingsGroup | surface3
+graphite | marca | Switch < SettingRow < WorldDetail | text-secondary · opacity 0.38
+graphite | marca | TitleBar | success
+graphite | texto | InstanceIcon < FormDialog < ModpackDialog | on-tile
+graphite | texto | InstanceIcon < HeroCard < HomePage | on-tile
+graphite | texto | InstanceIcon < InstanceCard < InstancesPage | on-tile
+graphite | texto | InstanceIcon < InstanceRow < InstancesPage | on-tile
+graphite | texto | InstanceIcon < PickerMenu | on-tile
+graphite | texto | InstanceIcon < RecentCard < HomePage | on-tile
+graphite | texto | InstanceIcon < RunningCard < HomePage | on-tile
+graphite | texto | InstanceIcon < ServerCardView < ServersPage | on-tile
+graphite | texto | InstanceIcon < TargetBanner < ContentPage | on-tile
+graphite | texto | LabeledField < CreateInstanceDialog < CreateInstanceLayer | text
+graphite | texto | LabeledField < FormDialog < ModpackDialog | text @ 38 % | 3:1
+graphite | texto | LabeledField < FormDialog < ServerDialog | text @ 38 % | 3:1
+graphite | texto | LabeledField < RenameDialog < WorldsLayer | text
+graphite | texto | Lead < SelectButton < FormDialog | on-tile
+graphite | texto | Lead < SelectButton < ProjectSheet | on-tile
+graphite | texto | LogLine < ListView < LogsTab | danger
+graphite | texto | LogLine < ListView < LogsTab | text-muted @ 60 %
+graphite | texto | SmallIcon < SourceCard < ImportStep | on-tile
+graphite | texto | SmallIcon < SourceCard < ImportStep | on-tile · opacity 0.50 | 3:1
+graphite | texto | TextField < ContentPage | text-muted
+graphite | texto | TextField < InstancesPage | text-muted
+graphite | texto | TextField < LogsTab < InstancePage | text-muted
+graphite | texto | Txt < AccountPill < SkinsPage | text
+graphite | texto | Txt < AccountTile < AccountPanel | text-secondary
+graphite | texto | Txt < ColorBadge < FormDialog | danger
+graphite | texto | Txt < ColorBadge < ProjectCard | success
+graphite | texto | Txt < ColorBadge < RowView | #F59E0BFF · opacity 0.55 | 3:1
+graphite | texto | Txt < ColorBadge < RowView | text-muted · opacity 0.55 | 3:1
+graphite | texto | Txt < ColorBadge < Stage | accent/on-accent-container/on-window-close
+graphite | texto | Txt < ContentPage | text-muted
+graphite | texto | Txt < ContentPage | text-secondary
+graphite | texto | Txt < DangerButton < WorldDetail | danger
+graphite | texto | Txt < HomePage | text
+graphite | texto | Txt < HomePage | text | 3:1
+graphite | texto | Txt < HomePage | text-secondary
+graphite | texto | Txt < InstancesPage | text-secondary
+graphite | texto | Txt < LabeledField < FormDialog | danger
+graphite | texto | Txt < LevelChip < LogsTab | text
+graphite | texto | Txt < LevelChip < LogsTab | text-muted
+graphite | texto | Txt < LogsTab < InstancePage | text-secondary
+graphite | texto | Txt < MenuEntry < MenuPanel | danger
+graphite | texto | Txt < MenuRow < MenuPanel | danger
+graphite | texto | Txt < ModelOption < ChangeSkinCard | text-secondary
+graphite | texto | Txt < OutlinedButton < ContentPage | text
+graphite | texto | Txt < PickerMenu | text-secondary
+graphite | texto | Txt < Pill < IntervalPills | text-secondary · opacity 0.45 | 3:1
+graphite | texto | Txt < Pill < PillTabs | accent/on-accent-container/on-window-close
+graphite | texto | Txt < Pill < PillTabs | text-secondary
+graphite | texto | Txt < PlayButton < Header | danger
+graphite | texto | Txt < PlayButton < Header | success
+graphite | texto | Txt < PlayButton < HeroCard | accent/on-accent-container/on-window-close
+graphite | texto | Txt < PlayButton < HeroCard | danger
+graphite | texto | Txt < PlayButton < HeroCard | success
+graphite | texto | Txt < PlayButton < InstanceCard | accent/on-accent-container/on-window-close
+graphite | texto | Txt < PlayButton < InstanceCard | danger
+graphite | texto | Txt < PlayButton < InstanceCard | success
+graphite | texto | Txt < PlayButton < InstanceRow | accent/on-accent-container/on-window-close
+graphite | texto | Txt < PlayButton < InstanceRow | danger
+graphite | texto | Txt < PlayButton < InstanceRow | success
+graphite | texto | Txt < ProjectSheet < ContentLayer | success
+graphite | texto | Txt < RestoreButton < BackupRow | text @ 38 % | 3:1
+graphite | texto | Txt < RowView < ContentTab | text-muted · opacity 0.55 | 3:1
+graphite | texto | Txt < RunningCard < HomePage | success
+graphite | texto | Txt < SegmentedButton < SettingRow | text @ 38 % | 3:1
+graphite | texto | Txt < Segments < ContentPage | accent/on-accent-container/on-window-close
+graphite | texto | Txt < Segments < ContentPage | text-secondary
+graphite | texto | Txt < SelectButton < ContentPage | text
+graphite | texto | Txt < SelectButton < ContentPage | text-muted
+graphite | texto | Txt < SettingsGroup < SettingsPage | text
+graphite | texto | Txt < SkinsPage | text-secondary
+graphite | texto | Txt < SourceCard < ImportStep | text · opacity 0.50 | 3:1
+graphite | texto | Txt < SourceCard < ImportStep | text-secondary · opacity 0.50 | 3:1
+graphite | texto | Txt < Stage < ViewerPanel | text-muted
+graphite | texto | Txt < TabItem < TabBar | text
+graphite | texto | Txt < TabItem < TabBar | text-muted
+graphite | texto | Txt < Tag < Stage | text-secondary
+graphite | texto | Txt < Tag < VersionItem | text-secondary
+graphite | texto | Txt < TextButton < DialogActions | danger
+graphite | texto | Txt < TextButton < HomePage | text-secondary
+graphite | texto | Txt < TextButton < UpdateDetails | text-secondary
+graphite | texto | Txt < TitleBar | success
+graphite | texto | Txt < TitleBar | text
+graphite | texto | Txt < TonalButton < ProjectCard | text @ 38 % | 3:1
+graphite | texto | Txt < UpdateButton < RowView | text @ 38 % | 3:1
+graphite | texto | Wrapped < AutoFixPanel < FormDialog | danger
+graphite | texto | Wrapped < UpdateDetails < UpdateBanner | danger
+graphite | texto | Wrapped < UpdateDetails < UpdateBanner | text-secondary
+landscape | borde | AccountPill < SkinsPage | border
+landscape | borde | ArgsField < Panel < SettingsTab | border
+landscape | borde | BackupCheck < ChangeVersionDialog < ChangeVersionLayer | border-strong
+landscape | borde | ChangeSkinCard < SkinsPage | border-strong
+landscape | borde | ChangeSkinCard < SkinsPage | danger @ 60 %
+landscape | borde | CheckTile < CreateBackupDialog < BackupsLayer | border-strong
+landscape | borde | CheckTile < RestoreBackupDialog < BackupsLayer | border-strong
+landscape | borde | Checkbox < FormDialog | border-strong
+landscape | borde | DangerButton < WorldDetail < WorldsTab | danger @ 50 %
+landscape | borde | FilledButton < EmptyState < Panel | accent
+landscape | borde | FilledButton < InstancesPage | accent
+landscape | borde | FilledButton < SessionCard < HomePage | accent
+landscape | borde | HeaderIconButton < Header < InstancePage | hairline-strong
+landscape | borde | HeroCard < HomePage | art-button-rim
+landscape | borde | InstallButton < SettingRow < SettingsGroup | border-strong
+landscape | borde | LabeledField < ChangeSkinCard < SkinsPage | border
+landscape | borde | LabeledField < CreateBackupDialog < BackupsLayer | border
+landscape | borde | LabeledField < CreateInstanceDialog < CreateInstanceLayer | border
+landscape | borde | LabeledField < FormDialog < CurseforgeKeyLayer | border
+landscape | borde | LabeledField < FormDialog < ModpackDialog | border
+landscape | borde | LabeledField < FormDialog < ServerDialog | border
+landscape | borde | LabeledField < OfflineAccountDialog < AccountsLayer | border
+landscape | borde | LabeledField < Panel < SettingsTab | border
+landscape | borde | LabeledField < RenameDialog < WorldsLayer | border
+landscape | borde | LoaderVersionField < LoaderVersionBox < BedrockForm | border
+landscape | borde | LoaderVersionField < LoaderVersionBox < LoaderColumn | border
+landscape | borde | ModeChip < SettingRow < SettingsGroup | accent @ 60 %
+landscape | borde | ModeChip < SettingRow < SettingsGroup | border
+landscape | borde | OutlinedButton < BedrockContentTab < InstancePage | border-strong
+landscape | borde | OutlinedButton < ContentPage | border-strong
+landscape | borde | OutlinedButton < DialogActions < FormDialog | border-strong
+landscape | borde | OutlinedButton < MicrosoftLoginDialog < AccountsLayer | border-strong
+landscape | borde | OutlinedButton < QuickServersCard < HomePage | border-strong
+landscape | borde | OutlinedButton < ServersPage | border-strong
+landscape | borde | OutlinedButton < SessionCard < HomePage | border-strong
+landscape | borde | OutlinedButton < SettingRow < SettingsGroup | border-strong
+landscape | borde | OutlinedButton < SkinsPage | border-strong
+landscape | borde | OutlinedIconButton < FriendsTab < InstancePage | border-strong
+landscape | borde | OutlinedIconButton < InstancesPage | border-strong
+landscape | borde | Pill < ContentTab < InstancePage | border
+landscape | borde | Pill < IntervalPills < AutoSettings | accent @ 45 %
+landscape | borde | Pill < IntervalPills < AutoSettings | border
+landscape | borde | Pill < PillTabs < ContentPage | accent @ 45 %
+landscape | borde | Pill < PillTabs < ContentPage | border
+landscape | borde | PlayButton < Header < InstancePage | danger @ 45 %
+landscape | borde | PlayButton < Header < InstancePage | success @ 40 %
+landscape | borde | PlayButton < HeroCard < HomePage | accent @ 35 %
+landscape | borde | PlayButton < HeroCard < HomePage | danger @ 45 %
+landscape | borde | PlayButton < HeroCard < HomePage | success @ 40 %
+landscape | borde | PlayButton < InstanceCard < InstancesPage | accent @ 35 %
+landscape | borde | PlayButton < InstanceCard < InstancesPage | danger @ 45 %
+landscape | borde | PlayButton < InstanceCard < InstancesPage | success @ 40 %
+landscape | borde | PlayButton < InstanceRow < InstancesPage | accent @ 35 %
+landscape | borde | PlayButton < InstanceRow < InstancesPage | danger @ 45 %
+landscape | borde | PlayButton < InstanceRow < InstancesPage | success @ 40 %
+landscape | borde | RestoreButton < BackupRow < Panel | border-strong
+landscape | borde | RestoreButton < TrashRow < TrashDialog | border-strong
+landscape | borde | SegmentedButton < SettingRow < SettingsGroup | border
+landscape | borde | SegmentedButton < SettingRow < WorldDetail | border
+landscape | borde | SegmentedIcons < InstancesPage | border
+landscape | borde | SelectButton < ContentPage | border-strong
+landscape | borde | SelectButton < FormDialog < ServerDialog | border-strong
+landscape | borde | SelectButton < ProjectSheet < ContentLayer | border-strong
+landscape | borde | SmallSwitch < VersionPicker < ChangeVersionDialog | border-strong
+landscape | borde | SmallSwitch < VersionPicker < CreateInstanceDialog | border-strong
+landscape | borde | Switch < AutoSettings < BackupsTab | border-strong
+landscape | borde | Switch < GlobalSwitch < SectionHeader | border-strong
+landscape | borde | Switch < RowView < ContentTab | border-strong
+landscape | borde | Switch < SettingRow < Panel | border-strong
+landscape | borde | Switch < SettingRow < SettingsGroup | border-strong
+landscape | borde | Switch < SettingRow < WorldDetail | border-strong
+landscape | borde | TextField < ContentPage | border
+landscape | borde | TextField < ContentTab < InstancePage | border
+landscape | borde | TextField < InstancesPage | border
+landscape | borde | TextField < LogsTab < InstancePage | border
+landscape | borde | TextField < SettingRow < SettingsGroup | border
+landscape | borde | TextField < VersionPicker < ChangeVersionDialog | border
+landscape | borde | TextField < VersionPicker < CreateInstanceDialog | border
+landscape | borde | TitleBar | border
+landscape | icono | BackupCheck < ChangeVersionDialog < ChangeVersionLayer | on-accent · opacity 0.38
+landscape | icono | CheckTile < RestoreBackupDialog < BackupsLayer | on-accent · opacity 0.38
+landscape | icono | Icon < AccountPill < SkinsPage | text-muted
+landscape | icono | Icon < BackgroundOption < SettingsGroup | text-muted
+landscape | icono | Icon < CapeTile < CapesCard | text-muted
+landscape | icono | Icon < ChangeSkinCard < SkinsPage | text-muted
+landscape | icono | Icon < ColorBadge < Stage | accent
+landscape | icono | Icon < FilledButton < ChangeSkinCard | text-muted
+landscape | icono | Icon < IconBtn < WorldDetail | text @ 38 %
+landscape | icono | Icon < InstanceCard < InstancesPage | text-muted
+landscape | icono | Icon < ModelOption < ChangeSkinCard | text-muted
+landscape | icono | Icon < OutlinedIconButton < InstancesPage | text-secondary
+landscape | icono | Icon < Pill < PillTabs | text-muted
+landscape | icono | Icon < PlayButton < Header | danger
+landscape | icono | Icon < ProjectCard < ContentPage | text-muted
+landscape | icono | Icon < RestoreButton < BackupRow | text @ 38 %
+landscape | icono | Icon < RunningCard < HomePage | text-muted
+landscape | icono | Icon < SectionHeader < Panel | text-secondary
+landscape | icono | Icon < SegmentedIcons < InstancesPage | text-secondary
+landscape | icono | Icon < SelectButton < ContentPage | text-muted
+landscape | icono | Icon < SelectButton < ContentPage | text-secondary
+landscape | icono | Icon < SessionCard < HomePage | text-secondary
+landscape | icono | Icon < SettingsGroup < SettingsPage | text-secondary
+landscape | icono | Icon < SourceToggle < ChangeSkinCard | text-secondary
+landscape | icono | Icon < StyleOption < SettingsGroup | accent
+landscape | icono | Icon < TabItem < TabBar | accent
+landscape | icono | Icon < TabItem < TabBar | text-muted
+landscape | icono | Icon < Tag < Stage | text-secondary
+landscape | icono | Icon < TextButton < ChangeSkinCard | text-secondary
+landscape | icono | Icon < TextField < ContentPage | text-muted
+landscape | icono | Icon < TextField < InstancesPage | text-muted
+landscape | icono | Icon < TextField < LogsTab | text-muted
+landscape | icono | Icon < TonalIconButton < MiniPlay | text-secondary
+landscape | icono | Icon < TonalIconButton < ServerRow | text @ 38 %
+landscape | icono | Icon < TonalIconButton < ServerRow | text-secondary
+landscape | icono | Icon < TonalIconButton < SettingsGroup | text @ 38 %
+landscape | icono | Icon < ToolButton < LogsTab | text-secondary
+landscape | icono | Icon < ViewerButton < Viewer | on-tile @ 25 %/on-window-close @ 24 %
+landscape | icono | Icon < WindowButton < TitleBar | text-secondary
+landscape | icono | SourceCard < ImportStep < FirstRunPage | on-accent · opacity 0.38
+landscape | icono | Spinner < TonalButton < ProjectCard | text-muted
+landscape | marca | BackgroundOption < SettingsGroup < SettingsPage | accent
+landscape | marca | PingBars < ServerRow < QuickServersCard | success
+landscape | marca | PlayButton < InstanceCard < InstancesPage | success
+landscape | marca | Slider < AutoSettings < BackupsTab | accent · opacity 0.45
+landscape | marca | Slider < AutoSettings < BackupsTab | surface3
+landscape | marca | Slider < AutoSettings < BackupsTab | surface3 · opacity 0.45
+landscape | marca | Slider < MemorySlider < Panel | accent
+landscape | marca | Slider < MemorySlider < Panel | surface3
+landscape | marca | Slider < MemorySlider < SettingRow | surface3
+landscape | marca | Slider < PercentSlider < SettingRow | #72665CFF
+landscape | marca | Slider < PercentSlider < SettingRow | surface3
+landscape | marca | Slider < PercentSlider < SettingRow | text @ 12 %
+landscape | marca | Slider < SettingRow < SettingsGroup | surface3
+landscape | marca | StyleOption < SettingsGroup < SettingsPage | accent
+landscape | marca | Switch < GlobalSwitch < SectionHeader | text-secondary
+landscape | marca | Switch < SettingRow < Panel | text-secondary
+landscape | marca | Switch < SettingRow < SettingsGroup | text-secondary
+landscape | marca | Switch < SettingRow < WorldDetail | text-secondary · opacity 0.38
+landscape | marca | TitleBar | success
+landscape | texto | ArgsField < Panel < SettingsTab | text
+landscape | texto | InstanceIcon < FormDialog < ModpackDialog | on-tile
+landscape | texto | InstanceIcon < HeroCard < HomePage | on-tile
+landscape | texto | InstanceIcon < InstanceCard < InstancesPage | on-tile
+landscape | texto | InstanceIcon < InstanceRow < InstancesPage | on-tile
+landscape | texto | InstanceIcon < PickerMenu | on-tile
+landscape | texto | InstanceIcon < RecentCard < HomePage | on-tile
+landscape | texto | InstanceIcon < RunningCard < HomePage | on-tile
+landscape | texto | InstanceIcon < ServerCardView < ServersPage | on-tile
+landscape | texto | InstanceIcon < TargetBanner < ContentPage | on-tile
+landscape | texto | LabeledField < FormDialog < ModpackDialog | text @ 38 % | 3:1
+landscape | texto | LabeledField < FormDialog < ServerDialog | text @ 38 % | 3:1
+landscape | texto | LabeledField < Panel < SettingsTab | text
+landscape | texto | LabeledField < RenameDialog < WorldsLayer | text
+landscape | texto | Lead < SelectButton < FormDialog | on-tile
+landscape | texto | Lead < SelectButton < ProjectSheet | on-tile
+landscape | texto | LogLine < ListView < LogsTab | text-muted @ 60 %
+landscape | texto | Overline < QuickServersCard < HomePage | text-muted
+landscape | texto | Overline < RunningCard < HomePage | text-muted
+landscape | texto | Overline < SessionCard < HomePage | text-muted
+landscape | texto | Para < EditionTile < EditionStep | text-muted
+landscape | texto | SmallIcon < SourceCard < ImportStep | on-tile
+landscape | texto | TextField < ContentPage | text-muted
+landscape | texto | TextField < ContentTab < InstancePage | text-muted
+landscape | texto | TextField < InstancesPage | text-muted
+landscape | texto | TextField < LogsTab < InstancePage | text-muted
+landscape | texto | Txt < AccountPill < SkinsPage | text
+landscape | texto | Txt < AutoSettings < BackupsTab | accent · opacity 0.45 | 3:1
+landscape | texto | Txt < AutoSettings < BackupsTab | text · opacity 0.45 | 3:1
+landscape | texto | Txt < BackupRow < Panel | text-muted
+landscape | texto | Txt < CapeTile < CapesCard | text
+landscape | texto | Txt < CapeTile < CapesCard | text-secondary
+landscape | texto | Txt < Category < ProjectCard | text-secondary
+landscape | texto | Txt < ChangeSkinCard < SkinsPage | danger
+landscape | texto | Txt < ChangeSkinCard < SkinsPage | text
+landscape | texto | Txt < ChangeSkinCard < SkinsPage | text-secondary
+landscape | texto | Txt < ColorBadge < FormDialog | danger
+landscape | texto | Txt < ColorBadge < ProjectCard | success
+landscape | texto | Txt < ColorBadge < RowView | #F59E0BFF
+landscape | texto | Txt < ColorBadge < RowView | #F59E0BFF · opacity 0.55 | 3:1
+landscape | texto | Txt < ColorBadge < RowView | success · opacity 0.55 | 3:1
+landscape | texto | Txt < ColorBadge < RowView | text-muted
+landscape | texto | Txt < ColorBadge < RowView | text-muted · opacity 0.55 | 3:1
+landscape | texto | Txt < ColorBadge < Stage | accent
+landscape | texto | Txt < ContentPage | text-muted
+landscape | texto | Txt < ContentPage | text-secondary
+landscape | texto | Txt < DangerButton < WorldDetail | danger
+landscape | texto | Txt < DatapackRow < Datapacks | text
+landscape | texto | Txt < DatapackRow < Datapacks | text-muted
+landscape | texto | Txt < FilledButton < ChangeSkinCard | text-muted | 3:1
+landscape | texto | Txt < FilledButton < SettingsTab | text-muted | 3:1
+landscape | texto | Txt < GlobalSwitch < SectionHeader | text-secondary
+landscape | texto | Txt < HomePage | text
+landscape | texto | Txt < HomePage | text | 3:1
+landscape | texto | Txt < HomePage | text-secondary
+landscape | texto | Txt < InstanceCard < InstancesPage | text
+landscape | texto | Txt < InstanceCard < InstancesPage | text-muted
+landscape | texto | Txt < InstanceCard < InstancesPage | text-secondary
+landscape | texto | Txt < InstanceRow < InstancesPage | text
+landscape | texto | Txt < InstanceRow < InstancesPage | text-muted
+landscape | texto | Txt < InstancesPage | text-secondary
+landscape | texto | Txt < JavaRow < SettingsGroup | text-muted
+landscape | texto | Txt < LabeledField < Panel | accent
+landscape | texto | Txt < LevelChip < LogsTab | text
+landscape | texto | Txt < LevelChip < LogsTab | text-muted
+landscape | texto | Txt < LogsTab < InstancePage | text-secondary
+landscape | texto | Txt < MemorySlider < Panel | text-secondary
+landscape | texto | Txt < MenuEntry < MenuPanel | danger
+landscape | texto | Txt < MenuRow < MenuPanel | danger
+landscape | texto | Txt < ModelOption < ChangeSkinCard | text
+landscape | texto | Txt < ModelOption < ChangeSkinCard | text-secondary
+landscape | texto | Txt < OutlinedButton < ContentPage | text
+landscape | texto | Txt < OutlinedButton < SessionCard | text
+landscape | texto | Txt < Panel < SettingsTab | text-muted
+landscape | texto | Txt < Panel < SettingsTab | text-secondary
+landscape | texto | Txt < PercentSlider < SettingRow | text-muted
+landscape | texto | Txt < Pill < ContentTab | text-muted
+landscape | texto | Txt < Pill < IntervalPills | text-secondary · opacity 0.45 | 3:1
+landscape | texto | Txt < Pill < PillTabs | text-secondary
+landscape | texto | Txt < PlayButton < Header | danger
+landscape | texto | Txt < PlayButton < Header | success
+landscape | texto | Txt < PlayButton < HeroCard | danger
+landscape | texto | Txt < PlayButton < InstanceCard | danger
+landscape | texto | Txt < PlayButton < InstanceCard | success
+landscape | texto | Txt < PlayButton < InstanceRow | danger
+landscape | texto | Txt < ProjectCard < ContentPage | text
+landscape | texto | Txt < ProjectCard < ContentPage | text-muted
+landscape | texto | Txt < ProjectCard < ContentPage | text-secondary
+landscape | texto | Txt < RecentCard < HomePage | text
+landscape | texto | Txt < RecentCard < HomePage | text-muted
+landscape | texto | Txt < RecentCard < HomePage | text-secondary
+landscape | texto | Txt < RestoreButton < BackupRow | text @ 38 % | 3:1
+landscape | texto | Txt < RowView < ContentTab | text-muted
+landscape | texto | Txt < RowView < ContentTab | text-muted · opacity 0.55 | 3:1
+landscape | texto | Txt < RunningCard < HomePage | text-secondary
+landscape | texto | Txt < SectionHeader < Panel | text
+landscape | texto | Txt < SectionHeader < Panel | text-secondary
+landscape | texto | Txt < SectionTitle < CapesCard | text
+landscape | texto | Txt < SectionTitle < CapesCard | text-secondary
+landscape | texto | Txt < SectionTitle < ChangeSkinCard | text
+landscape | texto | Txt < SegmentedButton < SettingRow | text @ 38 % | 3:1
+landscape | texto | Txt < SegmentedButton < SettingRow | text-secondary
+landscape | texto | Txt < Segments < ContentPage | text-secondary
+landscape | texto | Txt < SelectButton < ContentPage | text
+landscape | texto | Txt < SelectButton < ContentPage | text-muted
+landscape | texto | Txt < ServerCardView < ServersPage | text-muted
+landscape | texto | Txt < ServerRow < QuickServersCard | text
+landscape | texto | Txt < ServerRow < QuickServersCard | text-secondary
+landscape | texto | Txt < SessionCard < HomePage | text
+landscape | texto | Txt < SessionCard < HomePage | text-secondary
+landscape | texto | Txt < SettingRow < Panel | text
+landscape | texto | Txt < SettingRow < Panel | text-secondary
+landscape | texto | Txt < SettingRow < SettingsGroup | text
+landscape | texto | Txt < SettingsGroup < SettingsPage | text
+landscape | texto | Txt < SkinsPage | text-secondary
+landscape | texto | Txt < SourceCard < ImportStep | text · opacity 0.50 | 3:1
+landscape | texto | Txt < SourceCard < ImportStep | text-secondary · opacity 0.50 | 3:1
+landscape | texto | Txt < SourceToggle < ChangeSkinCard | text-secondary
+landscape | texto | Txt < Stage < ViewerPanel | text-muted
+landscape | texto | Txt < StyleOption < SettingsGroup | text
+landscape | texto | Txt < StyleOption < SettingsGroup | text-secondary
+landscape | texto | Txt < TabItem < TabBar | text
+landscape | texto | Txt < TabItem < TabBar | text-muted
+landscape | texto | Txt < Tag < Datapacks | text-secondary
+landscape | texto | Txt < Tag < Stage | text-secondary
+landscape | texto | Txt < Tag < WorldDetail | text-secondary
+landscape | texto | Txt < TextButton < ChangeSkinCard | text-secondary
+landscape | texto | Txt < TextButton < HomePage | text-secondary
+landscape | texto | Txt < TextButton < QuickServersCard | text-secondary
+landscape | texto | Txt < TextButton < SessionCard | text-secondary
+landscape | texto | Txt < TitleBar | success
+landscape | texto | Txt < TitleBar | text
+landscape | texto | Txt < TonalButton < ProjectCard | text @ 38 % | 3:1
+landscape | texto | Txt < UpdateButton < RowView | text @ 38 % | 3:1
+landscape | texto | Txt < ValueBox < MemorySlider | text
+landscape | texto | Txt < WorldCard < WorldsTab | text-muted
+landscape | texto | Wrapped < EmptyState < Panel | text
+landscape | texto | Wrapped < EmptyState < Panel | text-secondary
+landscape | texto | Wrapped < LaunchFailureNote < HeroCard | text-muted
+landscape | texto | Wrapped < ProjectCard < ContentPage | text-secondary
+landscape | texto | Wrapped < SettingRow < SettingsGroup | text-secondary
+landscape | texto | Wrapped < SettingsGroup < SettingsPage | text-secondary
+landscape | texto | Wrapped < UpdateDetails < UpdateBanner | danger
+sebaspi | borde | AccountPill < SkinsPage | border/hairline
+sebaspi | borde | ArgsField < Panel < SettingsTab | border/hairline
+sebaspi | borde | BackupCheck < ChangeVersionDialog < ChangeVersionLayer | border-strong
+sebaspi | borde | ChangeSkinCard < SkinsPage | border-strong
+sebaspi | borde | ChangeSkinCard < SkinsPage | danger @ 60 %
+sebaspi | borde | CheckTile < CreateBackupDialog < BackupsLayer | border-strong
+sebaspi | borde | CheckTile < RestoreBackupDialog < BackupsLayer | border-strong
+sebaspi | borde | Checkbox < FormDialog | border-strong
+sebaspi | borde | DangerButton < WorldDetail < WorldsTab | danger @ 50 %
+sebaspi | borde | FilledButton < InstancesPage | accent
+sebaspi | borde | HeaderIconButton < Header < InstancePage | hairline-strong
+sebaspi | borde | HeroCard < HomePage | art-button-rim
+sebaspi | borde | InstallButton < SettingRow < SettingsGroup | border-strong
+sebaspi | borde | LabeledField < ChangeSkinCard < SkinsPage | border/hairline
+sebaspi | borde | LabeledField < CreateBackupDialog < BackupsLayer | border/hairline
+sebaspi | borde | LabeledField < CreateInstanceDialog < CreateInstanceLayer | border/hairline
+sebaspi | borde | LabeledField < FormDialog < CurseforgeKeyLayer | border/hairline
+sebaspi | borde | LabeledField < FormDialog < ModpackDialog | border/hairline
+sebaspi | borde | LabeledField < FormDialog < ServerDialog | border/hairline
+sebaspi | borde | LabeledField < OfflineAccountDialog < AccountsLayer | border/hairline
+sebaspi | borde | LabeledField < Panel < SettingsTab | border/hairline
+sebaspi | borde | LabeledField < RenameDialog < WorldsLayer | border/hairline
+sebaspi | borde | LoaderVersionField < LoaderVersionBox < BedrockForm | border/hairline
+sebaspi | borde | LoaderVersionField < LoaderVersionBox < LoaderColumn | border/hairline
+sebaspi | borde | ModeChip < SettingRow < SettingsGroup | border/hairline
+sebaspi | borde | OutlinedButton < BedrockContentTab < InstancePage | border-strong
+sebaspi | borde | OutlinedButton < ContentPage | border-strong
+sebaspi | borde | OutlinedButton < DialogActions < FormDialog | border-strong
+sebaspi | borde | OutlinedButton < MicrosoftLoginDialog < AccountsLayer | border-strong
+sebaspi | borde | OutlinedButton < QuickServersCard < HomePage | border-strong
+sebaspi | borde | OutlinedButton < ServersPage | border-strong
+sebaspi | borde | OutlinedButton < SessionCard < HomePage | border-strong
+sebaspi | borde | OutlinedButton < SettingRow < SettingsGroup | border-strong
+sebaspi | borde | OutlinedButton < SkinsPage | border-strong
+sebaspi | borde | OutlinedIconButton < FriendsTab < InstancePage | border-strong
+sebaspi | borde | OutlinedIconButton < InstancesPage | border-strong
+sebaspi | borde | Pill < ContentTab < InstancePage | border/hairline
+sebaspi | borde | Pill < IntervalPills < AutoSettings | border/hairline
+sebaspi | borde | Pill < PillTabs < ContentPage | accent @ 45 %
+sebaspi | borde | Pill < PillTabs < ContentPage | border/hairline
+sebaspi | borde | PlayButton < Header < InstancePage | danger @ 45 %
+sebaspi | borde | PlayButton < Header < InstancePage | success @ 40 %
+sebaspi | borde | PlayButton < HeroCard < HomePage | accent @ 35 %
+sebaspi | borde | PlayButton < HeroCard < HomePage | danger @ 45 %
+sebaspi | borde | PlayButton < HeroCard < HomePage | success @ 40 %
+sebaspi | borde | PlayButton < InstanceCard < InstancesPage | accent @ 35 %
+sebaspi | borde | PlayButton < InstanceCard < InstancesPage | danger @ 45 %
+sebaspi | borde | PlayButton < InstanceCard < InstancesPage | success @ 40 %
+sebaspi | borde | PlayButton < InstanceRow < InstancesPage | danger @ 45 %
+sebaspi | borde | PlayButton < InstanceRow < InstancesPage | success @ 40 %
+sebaspi | borde | RestoreButton < BackupRow < Panel | border-strong
+sebaspi | borde | RestoreButton < TrashRow < TrashDialog | border-strong
+sebaspi | borde | SegmentedButton < SettingRow < SettingsGroup | border/hairline
+sebaspi | borde | SegmentedButton < SettingRow < WorldDetail | border/hairline
+sebaspi | borde | SegmentedIcons < InstancesPage | border/hairline
+sebaspi | borde | SelectButton < ContentPage | border-strong
+sebaspi | borde | SelectButton < FormDialog < ServerDialog | border-strong
+sebaspi | borde | SelectButton < ProjectSheet < ContentLayer | border-strong
+sebaspi | borde | SmallSwitch < VersionPicker < ChangeVersionDialog | border-strong
+sebaspi | borde | SmallSwitch < VersionPicker < CreateInstanceDialog | border-strong
+sebaspi | borde | Switch < AutoSettings < BackupsTab | border-strong
+sebaspi | borde | Switch < GlobalSwitch < SectionHeader | border-strong
+sebaspi | borde | Switch < RowView < ContentTab | border-strong
+sebaspi | borde | Switch < SettingRow < Panel | border-strong
+sebaspi | borde | Switch < SettingRow < SettingsGroup | border-strong
+sebaspi | borde | Switch < SettingRow < WorldDetail | border-strong
+sebaspi | borde | TextField < ContentPage | border/hairline
+sebaspi | borde | TextField < ContentTab < InstancePage | border/hairline
+sebaspi | borde | TextField < InstancesPage | border/hairline
+sebaspi | borde | TextField < LogsTab < InstancePage | border/hairline
+sebaspi | borde | TextField < SettingRow < SettingsGroup | border/hairline
+sebaspi | borde | TextField < VersionPicker < ChangeVersionDialog | border/hairline
+sebaspi | borde | TextField < VersionPicker < CreateInstanceDialog | border/hairline
+sebaspi | borde | TitleBar | border/hairline
+sebaspi | icono | BackupCheck < ChangeVersionDialog < ChangeVersionLayer | on-accent · opacity 0.38
+sebaspi | icono | CheckTile < RestoreBackupDialog < BackupsLayer | on-accent · opacity 0.38
+sebaspi | icono | Icon < AccountPill < SkinsPage | text-muted
+sebaspi | icono | Icon < ColorBadge < Stage | accent
+sebaspi | icono | Icon < IconBtn < ContentTab | text-secondary
+sebaspi | icono | Icon < OutlinedButton < ContentPage | text
+sebaspi | icono | Icon < OutlinedIconButton < InstancesPage | text-secondary
+sebaspi | icono | Icon < Pill < PillTabs | accent
+sebaspi | icono | Icon < Pill < PillTabs | text-muted
+sebaspi | icono | Icon < PlayButton < Header | danger
+sebaspi | icono | Icon < PlayButton < HeroCard | danger
+sebaspi | icono | Icon < PlayButton < InstanceCard | danger
+sebaspi | icono | Icon < SegmentedIcons < InstancesPage | on-accent-container
+sebaspi | icono | Icon < SegmentedIcons < InstancesPage | text-secondary
+sebaspi | icono | Icon < SelectButton < ContentPage | text-muted
+sebaspi | icono | Icon < SelectButton < ContentPage | text-secondary
+sebaspi | icono | Icon < SettingsGroup < SettingsPage | text-secondary
+sebaspi | icono | Icon < TabItem < TabBar | accent
+sebaspi | icono | Icon < TabItem < TabBar | text-muted
+sebaspi | icono | Icon < Tag < Stage | text-secondary
+sebaspi | icono | Icon < TextButton < ScreenshotsTab | text-secondary
+sebaspi | icono | Icon < TextField < ContentPage | text-muted
+sebaspi | icono | Icon < TextField < InstancesPage | text-muted
+sebaspi | icono | Icon < TextField < LogsTab | text-muted
+sebaspi | icono | Icon < TonalIconButton < ServerRow | text @ 38 %
+sebaspi | icono | Icon < TonalIconButton < SettingsGroup | text @ 38 %
+sebaspi | icono | Icon < ToolButton < LogsTab | on-accent-container
+sebaspi | icono | Icon < ToolButton < LogsTab | text @ 38 %
+sebaspi | icono | Icon < ToolButton < LogsTab | text-secondary
+sebaspi | icono | Icon < ViewerButton < Viewer | on-tile @ 25 %/on-window-close @ 24 %
+sebaspi | icono | Icon < WindowButton < TitleBar | text-secondary
+sebaspi | icono | SourceCard < ImportStep < FirstRunPage | on-accent · opacity 0.38
+sebaspi | marca | DiagnosisCard < FormDialog < DoctorLayer | danger
+sebaspi | marca | PlayButton < InstanceCard < InstancesPage | success
+sebaspi | marca | Slider < AutoSettings < BackupsTab | surface3
+sebaspi | marca | Slider < AutoSettings < BackupsTab | surface3 · opacity 0.45
+sebaspi | marca | Slider < MemorySlider < Panel | surface3
+sebaspi | marca | Slider < MemorySlider < SettingRow | surface3
+sebaspi | marca | Slider < PercentSlider < SettingRow | #575757FF
+sebaspi | marca | Slider < PercentSlider < SettingRow | surface3
+sebaspi | marca | Slider < PercentSlider < SettingRow | text @ 12 %
+sebaspi | marca | Slider < SettingRow < SettingsGroup | surface3
+sebaspi | marca | Switch < SettingRow < WorldDetail | text-secondary · opacity 0.38
+sebaspi | marca | TitleBar | success
+sebaspi | texto | ErrorNote < BackupsTab < InstancePage | text-secondary
+sebaspi | texto | ErrorNote < ContentPage | text-secondary
+sebaspi | texto | ErrorNote < InstancesPage | text-secondary
+sebaspi | texto | ErrorNote < ScreenshotsTab < InstancePage | text-secondary
+sebaspi | texto | ErrorNote < SettingsPage | text-secondary
+sebaspi | texto | ErrorNote < WorldsTab < InstancePage | text-secondary
+sebaspi | texto | InstanceIcon < FormDialog < ModpackDialog | on-tile
+sebaspi | texto | InstanceIcon < HeroCard < HomePage | on-tile
+sebaspi | texto | InstanceIcon < InstanceCard < InstancesPage | on-tile
+sebaspi | texto | InstanceIcon < InstanceRow < InstancesPage | on-tile
+sebaspi | texto | InstanceIcon < PickerMenu | on-tile
+sebaspi | texto | InstanceIcon < RecentCard < HomePage | on-tile
+sebaspi | texto | InstanceIcon < RunningCard < HomePage | on-tile
+sebaspi | texto | InstanceIcon < ServerCardView < ServersPage | on-tile
+sebaspi | texto | InstanceIcon < TargetBanner < ContentPage | on-tile
+sebaspi | texto | LabeledField < CreateInstanceDialog < CreateInstanceLayer | text
+sebaspi | texto | LabeledField < RenameDialog < WorldsLayer | text
+sebaspi | texto | Lead < SelectButton < FormDialog | on-tile
+sebaspi | texto | Lead < SelectButton < ProjectSheet | on-tile
+sebaspi | texto | LogLine < ListView < LogsTab | danger
+sebaspi | texto | LogLine < ListView < LogsTab | text-muted @ 60 %
+sebaspi | texto | SmallIcon < SourceCard < ImportStep | on-tile
+sebaspi | texto | TextField < ContentPage | text-muted
+sebaspi | texto | TextField < InstancesPage | text-muted
+sebaspi | texto | TextField < LogsTab < InstancePage | text-muted
+sebaspi | texto | Txt < AccountPill < SkinsPage | text
+sebaspi | texto | Txt < AutoSettings < BackupsTab | accent · opacity 0.45 | 3:1
+sebaspi | texto | Txt < AutoSettings < BackupsTab | text · opacity 0.45 | 3:1
+sebaspi | texto | Txt < BedrockWorlds < InstancePage | text-secondary
+sebaspi | texto | Txt < ColorBadge < FormDialog | danger
+sebaspi | texto | Txt < ColorBadge < RowView | text-muted · opacity 0.55 | 3:1
+sebaspi | texto | Txt < ColorBadge < Stage | accent
+sebaspi | texto | Txt < ContentPage | text-muted
+sebaspi | texto | Txt < ContentPage | text-secondary
+sebaspi | texto | Txt < DangerButton < WorldDetail | danger
+sebaspi | texto | Txt < HomePage | text
+sebaspi | texto | Txt < HomePage | text | 3:1
+sebaspi | texto | Txt < HomePage | text-secondary
+sebaspi | texto | Txt < InstancesPage | text-secondary
+sebaspi | texto | Txt < LabeledField < FormDialog | danger
+sebaspi | texto | Txt < LevelChip < LogsTab | text
+sebaspi | texto | Txt < LevelChip < LogsTab | text-muted
+sebaspi | texto | Txt < LogsTab < InstancePage | text-secondary
+sebaspi | texto | Txt < MenuEntry < MenuPanel | danger
+sebaspi | texto | Txt < MenuRow < MenuPanel | danger
+sebaspi | texto | Txt < OutlinedButton < ContentPage | text
+sebaspi | texto | Txt < Pill < IntervalPills | text-secondary · opacity 0.45 | 3:1
+sebaspi | texto | Txt < Pill < PillTabs | on-accent-container
+sebaspi | texto | Txt < Pill < PillTabs | text-secondary
+sebaspi | texto | Txt < PlayButton < Header | danger
+sebaspi | texto | Txt < PlayButton < Header | success
+sebaspi | texto | Txt < PlayButton < HeroCard | danger
+sebaspi | texto | Txt < PlayButton < HeroCard | on-accent-container
+sebaspi | texto | Txt < PlayButton < HeroCard | success
+sebaspi | texto | Txt < PlayButton < InstanceCard | danger
+sebaspi | texto | Txt < PlayButton < InstanceCard | on-accent-container
+sebaspi | texto | Txt < PlayButton < InstanceCard | success
+sebaspi | texto | Txt < PlayButton < InstanceRow | danger
+sebaspi | texto | Txt < RestoreButton < BackupRow | text @ 38 % | 3:1
+sebaspi | texto | Txt < RowView < ContentTab | text-muted · opacity 0.55 | 3:1
+sebaspi | texto | Txt < SegmentedButton < SettingRow | text @ 38 % | 3:1
+sebaspi | texto | Txt < Segments < ContentPage | on-accent-container
+sebaspi | texto | Txt < Segments < ContentPage | text-secondary
+sebaspi | texto | Txt < SelectButton < ContentPage | text
+sebaspi | texto | Txt < SelectButton < ContentPage | text-muted
+sebaspi | texto | Txt < SettingsGroup < SettingsPage | text
+sebaspi | texto | Txt < SkinsPage | text-secondary
+sebaspi | texto | Txt < SourceCard < ImportStep | text · opacity 0.50 | 3:1
+sebaspi | texto | Txt < SourceCard < ImportStep | text-secondary · opacity 0.50 | 3:1
+sebaspi | texto | Txt < Stage < ViewerPanel | text-muted
+sebaspi | texto | Txt < TabItem < TabBar | text
+sebaspi | texto | Txt < TabItem < TabBar | text-muted
+sebaspi | texto | Txt < Tag < Stage | text-secondary
+sebaspi | texto | Txt < TextButton < BedrockWorlds | accent
+sebaspi | texto | Txt < TextButton < DialogActions | danger
+sebaspi | texto | Txt < TextButton < HomePage | text-secondary
+sebaspi | texto | Txt < TextButton < ScreenshotsTab | text-secondary
+sebaspi | texto | Txt < TextButton < XboxSignInNote | text
+sebaspi | texto | Txt < TextButton < XboxSignInNote | text-muted | 3:1
+sebaspi | texto | Txt < TitleBar | success
+sebaspi | texto | Txt < TitleBar | text
+sebaspi | texto | Txt < TonalButton < ProjectCard | text @ 38 % | 3:1
+sebaspi | texto | Txt < UpdateButton < RowView | text @ 38 % | 3:1
+sebaspi | texto | Wrapped < EmptyState < BedrockContentTab | text-secondary
+sebaspi | texto | Wrapped < EmptyState < ContentPage | text-secondary
+sebaspi | texto | Wrapped < EmptyState < ContentTab | text-secondary
+sebaspi | texto | Wrapped < EmptyState < InstancesPage | text-secondary
+sebaspi | texto | Wrapped < EmptyState < ScreenshotsTab | text-secondary
+sebaspi | texto | Wrapped < EmptyState < ServersPage | text-secondary
+sebaspi | texto | Wrapped < EmptyState < SkinsPage | text-secondary
+sebaspi | texto | Wrapped < EmptyState < WorldsTab | text-secondary
+sebaspi | texto | Wrapped < LaunchFailureNote < HeroCard | text-muted
+sebaspi | texto | Wrapped < UpdateDetails < UpdateBanner | danger
+sebaspi | texto | Wrapped < XboxSignInNote < InstancePage | text
+shard | borde | AccountPill < SkinsPage | border
+shard | borde | ArgsField < Panel < SettingsTab | border
+shard | borde | BackupCheck < ChangeVersionDialog < ChangeVersionLayer | border-strong
+shard | borde | ChangeSkinCard < SkinsPage | danger @ 60 %
+shard | borde | CheckTile < CreateBackupDialog < BackupsLayer | border-strong
+shard | borde | CheckTile < RestoreBackupDialog < BackupsLayer | border-strong
+shard | borde | Checkbox < FormDialog | border-strong
+shard | borde | DangerButton < WorldDetail < WorldsTab | danger @ 50 %
+shard | borde | FilledButton < InstancesPage | accent/warning
+shard | borde | HeaderIconButton < Header < InstancePage | hairline-strong
+shard | borde | HeroCard < HomePage | art-button-rim
+shard | borde | LabeledField < ChangeSkinCard < SkinsPage | border
+shard | borde | LabeledField < FormDialog < ModpackDialog | border
+shard | borde | LabeledField < FormDialog < ServerDialog | border
+shard | borde | LabeledField < Panel < SettingsTab | border
+shard | borde | LoaderVersionField < LoaderVersionBox < BedrockForm | border
+shard | borde | LoaderVersionField < LoaderVersionBox < LoaderColumn | border
+shard | borde | OutlinedButton < DialogActions < FormDialog | border-strong
+shard | borde | OutlinedButton < MicrosoftLoginDialog < AccountsLayer | border-strong
+shard | borde | OutlinedIconButton < InstancesPage | border-strong
+shard | borde | Pill < ContentTab < InstancePage | border
+shard | borde | Pill < IntervalPills < AutoSettings | border
+shard | borde | Pill < PillTabs < ContentPage | accent @ 45 %/warning @ 45 %
+shard | borde | Pill < PillTabs < ContentPage | border
+shard | borde | PlayButton < Header < InstancePage | danger @ 45 %
+shard | borde | PlayButton < Header < InstancePage | success @ 40 %
+shard | borde | PlayButton < HeroCard < HomePage | accent @ 35 %/warning @ 35 %
+shard | borde | PlayButton < HeroCard < HomePage | danger @ 45 %
+shard | borde | PlayButton < HeroCard < HomePage | success @ 40 %
+shard | borde | PlayButton < InstanceCard < InstancesPage | accent @ 35 %/warning @ 35 %
+shard | borde | PlayButton < InstanceCard < InstancesPage | danger @ 45 %
+shard | borde | PlayButton < InstanceCard < InstancesPage | success @ 40 %
+shard | borde | PlayButton < InstanceRow < InstancesPage | accent @ 35 %/warning @ 35 %
+shard | borde | PlayButton < InstanceRow < InstancesPage | danger @ 45 %
+shard | borde | PlayButton < InstanceRow < InstancesPage | success @ 40 %
+shard | borde | SegmentedButton < SettingRow < SettingsGroup | border
+shard | borde | SegmentedButton < SettingRow < WorldDetail | border
+shard | borde | SegmentedIcons < InstancesPage | border
+shard | borde | SelectButton < FormDialog < ServerDialog | border-strong
+shard | borde | SmallSwitch < VersionPicker < ChangeVersionDialog | border-strong
+shard | borde | SmallSwitch < VersionPicker < CreateInstanceDialog | border-strong
+shard | borde | TextField < ContentPage | border
+shard | borde | TextField < ContentTab < InstancePage | border
+shard | borde | TextField < InstancesPage | border
+shard | borde | TextField < LogsTab < InstancePage | border
+shard | borde | TextField < SettingRow < SettingsGroup | border
+shard | borde | TextField < VersionPicker < ChangeVersionDialog | border
+shard | borde | TextField < VersionPicker < CreateInstanceDialog | border
+shard | borde | TitleBar | border
+shard | icono | BackupCheck < ChangeVersionDialog < ChangeVersionLayer | on-accent · opacity 0.38
+shard | icono | CheckTile < RestoreBackupDialog < BackupsLayer | on-accent · opacity 0.38
+shard | icono | Icon < ColorBadge < Stage | accent/warning
+shard | icono | Icon < OutlinedIconButton < InstancesPage | text-secondary/info
+shard | icono | Icon < PlayButton < Header | danger
+shard | icono | Icon < PlayButton < InstanceCard | danger
+shard | icono | Icon < SettingsGroup < SettingsPage | text-secondary/info
+shard | icono | Icon < TabItem < TabBar | accent/warning
+shard | icono | Icon < TabItem < TabBar | text-muted
+shard | icono | Icon < TonalIconButton < SettingsGroup | text @ 38 %
+shard | icono | Icon < ToolButton < LogsTab | text-secondary/info
+shard | icono | Icon < ViewerButton < Viewer | on-tile @ 25 %/on-window-close @ 24 %
+shard | icono | Icon < WindowButton < TitleBar | text-secondary/info
+shard | icono | SourceCard < ImportStep < FirstRunPage | on-accent · opacity 0.38
+shard | marca | PlayButton < InstanceCard < InstancesPage | success
+shard | marca | Slider < AutoSettings < BackupsTab | accent/warning · opacity 0.45
+shard | marca | Slider < AutoSettings < BackupsTab | surface3
+shard | marca | Slider < AutoSettings < BackupsTab | surface3 · opacity 0.45
+shard | marca | Slider < MemorySlider < Panel | surface3
+shard | marca | Slider < MemorySlider < SettingRow | surface3
+shard | marca | Slider < PercentSlider < SettingRow | #66635FFF
+shard | marca | Slider < PercentSlider < SettingRow | surface3
+shard | marca | Slider < PercentSlider < SettingRow | text @ 12 %
+shard | marca | Slider < SettingRow < SettingsGroup | surface3
+shard | marca | Switch < SettingRow < WorldDetail | text-secondary/info · opacity 0.38
+shard | texto | InstanceIcon < FormDialog < ModpackDialog | on-tile
+shard | texto | InstanceIcon < HeroCard < HomePage | on-tile
+shard | texto | InstanceIcon < InstanceCard < InstancesPage | on-tile
+shard | texto | InstanceIcon < InstanceRow < InstancesPage | on-tile
+shard | texto | InstanceIcon < PickerMenu | on-tile
+shard | texto | InstanceIcon < RecentCard < HomePage | on-tile
+shard | texto | InstanceIcon < RunningCard < HomePage | on-tile
+shard | texto | InstanceIcon < ServerCardView < ServersPage | on-tile
+shard | texto | InstanceIcon < TargetBanner < ContentPage | on-tile
+shard | texto | LabeledField < RenameDialog < WorldsLayer | text
+shard | texto | Lead < SelectButton < FormDialog | on-tile
+shard | texto | Lead < SelectButton < ProjectSheet | on-tile
+shard | texto | LogLine < ListView < LogsTab | text-muted @ 60 %
+shard | texto | SmallIcon < SourceCard < ImportStep | on-tile
+shard | texto | Txt < AutoSettings < BackupsTab | accent/warning · opacity 0.45 | 3:1
+shard | texto | Txt < AutoSettings < BackupsTab | text · opacity 0.45 | 3:1
+shard | texto | Txt < ColorBadge < RowView | text-muted · opacity 0.55 | 3:1
+shard | texto | Txt < ColorBadge < Stage | accent/warning
+shard | texto | Txt < ContentPage | text-muted
+shard | texto | Txt < ContentPage | text-secondary/info
+shard | texto | Txt < HomePage | text
+shard | texto | Txt < HomePage | text | 3:1
+shard | texto | Txt < HomePage | text-secondary/info
+shard | texto | Txt < InstancesPage | text-secondary/info
+shard | texto | Txt < LevelChip < LogsTab | text-muted
+shard | texto | Txt < LogsTab < InstancePage | text-secondary/info
+shard | texto | Txt < MenuEntry < MenuPanel | danger
+shard | texto | Txt < Pill < IntervalPills | text-secondary/info · opacity 0.45 | 3:1
+shard | texto | Txt < PlayButton < Header | danger
+shard | texto | Txt < PlayButton < Header | success
+shard | texto | Txt < PlayButton < HeroCard | danger
+shard | texto | Txt < PlayButton < HeroCard | success
+shard | texto | Txt < PlayButton < InstanceCard | danger
+shard | texto | Txt < PlayButton < InstanceCard | success
+shard | texto | Txt < RowView < ContentTab | text-muted · opacity 0.55 | 3:1
+shard | texto | Txt < SettingsGroup < SettingsPage | text
+shard | texto | Txt < SkinsPage | text-secondary/info
+shard | texto | Txt < SourceCard < ImportStep | text · opacity 0.50 | 3:1
+shard | texto | Txt < SourceCard < ImportStep | text-secondary/info · opacity 0.50 | 3:1
+shard | texto | Txt < Stage < ViewerPanel | text-muted
+shard | texto | Txt < TabItem < TabBar | text
+shard | texto | Txt < TabItem < TabBar | text-muted
+shard | texto | Txt < TextButton < HomePage | text-secondary/info
+shard | texto | Txt < TonalButton < ProjectCard | text @ 38 % | 3:1
+shard | texto | Wrapped < LaunchFailureNote < HeroCard | text-muted
+shard | texto | Wrapped < UpdateDetails < UpdateBanner | danger
