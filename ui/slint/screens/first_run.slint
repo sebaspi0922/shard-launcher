@@ -9,7 +9,6 @@ import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, TextButton, Checkbox } from "../components/buttons.slint";
 import { EmptyState, ErrorNote } from "../components/feedback.slint";
 import { ColorBadge } from "../components/panels.slint";
-import { Tag } from "../components/common.slint";
 import { Divider } from "../components/controls.slint";
 import { BrandMark, PlayerAvatar, AccountChip } from "../components/shell.slint";
 import { AccountsState } from "accounts.slint";
@@ -67,7 +66,8 @@ export global FirstRunState {
     in property <string> minecraft-mc;
     in property <string> minecraft-loader;
     in property <string> minecraft-size;
-    in property <[string]> minecraft-tags;
+    // What it brings, in one line: "Mundos 1,2 GB · Mods 96 MB".
+    in property <string> minecraft-tags;
     in property <[string]> minecraft-warnings;
     // Progreso en archivos (total 0 = sin saber).
     in property <int> import-done;
@@ -96,7 +96,7 @@ component StepItem inherits HorizontalLayout {
         height: 28px;
         border-radius: 14px;
         background: root.state == 0 ? Palette.accent : root.state == 1 ? Palette.accent-container : Palette.surface2;
-        border-width: root.state == 1 ? 2px : 1px;
+        border-width: root.state == 1 ? 2px : Theme.card-edge;
         border-color: root.state == 1 ? Palette.accent : Palette.border;
         animate background { duration: Theme.motion ? Theme.medium : 0ms; }
         if root.state == 0: Text {
@@ -243,8 +243,8 @@ component SourceCard inherits Rectangle {
     // Left out of an import that is running; the ones it brings keep their colours.
     property <bool> off: !enabled && !selected;
     border-radius: Theme.radius-card;
-    background: selected ? Palette.surface2 : Palette.surface1;
-    border-width: 1px;
+    background: selected || !Theme.card-border ? Palette.surface2 : Palette.surface1;
+    border-width: selected ? 1px : Theme.card-edge;
     border-color: selected ? Palette.accent.with-alpha(0.55) : Palette.border;
     height: lay.preferred-height;
     accessible-role: groupbox;
@@ -496,24 +496,7 @@ component ImportStep inherits VerticalLayout {
                             color: Palette.text-secondary;
                         }
                         Rectangle { height: 12px; }
-                        // Wrap: filas de etiquetas que caben a lo ancho.
-                        tags := Rectangle {
-                            property <length> row-h: 29px;
-                            height: tag-layout.preferred-height;
-                            tag-layout := VerticalLayout {
-                                spacing: 8px;
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    alignment: start;
-                                    for t[i] in FirstRunState.minecraft-tags: Tag { visible: i < 4; text: t; icon: Icons.check; width: i < 4 ? self.preferred-width : 0; }
-                                }
-                                if FirstRunState.minecraft-tags.length > 4: HorizontalLayout {
-                                    spacing: 8px;
-                                    alignment: start;
-                                    for t[i] in FirstRunState.minecraft-tags: Tag { visible: i >= 4; text: t; icon: Icons.check; width: i >= 4 ? self.preferred-width : 0; }
-                                }
-                            }
-                        }
+                        Wrapped { text: FirstRunState.minecraft-tags; style: Type.caption; }
                         for w in FirstRunState.minecraft-warnings: VerticalLayout {
                             padding-top: 8px;
                             Wrapped { text: "· " + w; style: Type.body-small; color: Palette.warning; }
@@ -607,8 +590,8 @@ component AccountStep inherits VerticalLayout {
                 Rectangle {
                     height: 58px;
                     border-radius: Theme.radius-card;
-                    background: Palette.card(Palette.surface1);
-                    border-width: 1px;
+                    background: Palette.card(Palette.surface2);
+                    border-width: Theme.card-edge;
                     border-color: Palette.border;
                     accessible-role: groupbox;
                     accessible-label: a.name;
@@ -664,8 +647,8 @@ component DoneStep inherits VerticalLayout {
     Rectangle { height: 24px; }
     Rectangle {
         border-radius: Theme.radius-card;
-        background: Palette.card(Palette.surface1);
-        border-width: 1px;
+        background: Palette.card(Palette.surface2);
+        border-width: Theme.card-edge;
         border-color: Palette.border;
         height: sum.preferred-height;
         sum := VerticalLayout {

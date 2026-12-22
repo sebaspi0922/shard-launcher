@@ -61,6 +61,16 @@ export global Fmt {
         return @tr("relYears" | "relYears" % floor(days / 365));
     }
 
+    // Two pieces of a data line; an empty one leaves no separator behind.
+    public pure function dot(a: string, b: string) -> string {
+        return a == "" ? b : b == "" ? a : a + " · " + b;
+    }
+
+    // Last session without its own label: "hace 2 horas" or "Sin jugar todavía".
+    public pure function last-session(ago: int) -> string {
+        return ago < 0 ? @tr("homeNeverPlayed") : relative(ago);
+    }
+
     // loaderName.
     public pure function loader(id: string) -> string {
         if id == "vanilla" { return @tr("loaderVanilla"); }
@@ -84,22 +94,6 @@ export global Fmt {
     // versionLine: «1.21.1 · Fabric».
     public pure function version-line(mc: string, loader-id: string) -> string {
         return mc + " · " + loader(loader-id);
-    }
-
-    // Color of the loader dot (loaderColor in format.dart). Only where loaders have to
-    // be told apart side by side (create instance, change version): elsewhere the name says it.
-    public pure function loader-color(id: string) -> color {
-        // color-ok-begin: data hue (loader, content kind or source), not a palette role; P3 of the UI plan removes it
-        if id == "vanilla" { return #6CCB5F; }
-        if id == "fabric" { return #DBC59C; }
-        if id == "quilt" { return #B28CF5; }
-        if id == "forge" { return #8FA6C9; }
-        if id == "neoforge" { return #F0954A; }
-        if id == "labymod" { return #5BB0F0; }
-        if id == "horizon" { return #4FD1C5; }
-        if id == "bedrock" { return #B5C455; }
-        return #A0A0A0;
-        // color-ok-end
     }
 
     // `instancesCount` (with its "=0" case).

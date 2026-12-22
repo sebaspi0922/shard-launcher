@@ -112,12 +112,8 @@ pub fn compact(lang: &str, n: u64) -> String {
     format!("{s}{suffix}")
 }
 
-/// `serverPlayers`: «3 / 20», «31,8 mil / 200 mil», «Sin conexión» or «…».
-pub fn players(lang: &str, s: Option<&Status>) -> String {
-    let Some(s) = s else { return "…".into() };
-    if !s.online {
-        return crate::i18n::text(lang, "serverOffline");
-    }
+/// `serverPlayers`: «3 / 20» or «31,8 mil / 200 mil».
+fn players(lang: &str, s: &Status) -> String {
     let n = |v: u32| {
         if v >= 10_000 {
             compact(lang, v as u64)
@@ -130,16 +126,16 @@ pub fn players(lang: &str, s: Option<&Status>) -> String {
         .replace("{max}", &n(s.players_max))
 }
 
-/// `serverPlayers` + latency: «3 / 20 · 23 ms», «Sin conexión» or «…».
+/// `serverPlayers` + latency: «3 / 20 · 23 ms», «No responde» or «…».
 pub fn status_line(lang: &str, s: Option<&Status>) -> String {
     let t = |k| crate::i18n::text(lang, k);
     let Some(s) = s else { return "…".into() };
     if !s.online {
-        return t("serverOffline");
+        return t("serverUnreachable");
     }
     format!(
         "{} · {}",
-        players(lang, Some(s)),
+        players(lang, s),
         t("serverPing").replace("{ms}", &s.latency_ms.to_string())
     )
 }
@@ -203,7 +199,7 @@ mod tests {
             "31,8\u{a0}mil / 200\u{a0}mil · 118 ms"
         );
         assert_eq!(status_line("en", Some(&s)), "31.8K / 200K · 118 ms");
-        assert_eq!(status_line("es", Some(&Status::default())), "Sin conexión");
+        assert_eq!(status_line("es", Some(&Status::default())), "No responde");
         assert_eq!(status_line("es", None), "…");
         assert_eq!(ping_level(Some(&s)), 3);
         assert_eq!(ping_level(None), 0);

@@ -358,6 +358,9 @@ its files) without creating the instance:
 }
 ```
 
+The instance is listed only when it is complete; an install that is cut leaves
+none.
+
 ## Other commands meant for agents
 
 ### `logs <inst> [--tail N] [--crash]`

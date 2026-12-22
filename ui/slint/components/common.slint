@@ -1,53 +1,51 @@
-// Piezas comunes de common.dart y del tema: etiqueta, título de
-// sección, botón de icono tonal y tooltips (Tooltip y SideTooltip).
+// Shared pieces of common.dart and the theme: label over art, data line, section label,
+// tonal icon button and tooltips (Tooltip and SideTooltip).
 //
-// Tooltips: un solo globo por ventana. Quien quiera uno pone `TipArea`
-// (o llama a `Tips.hover`) y `MainWindow` pinta `TipLayer` encima de todo.
+// Tooltips: a single bubble per window. Whoever wants one puts a `TipArea` (or calls
+// `Tips.hover`) and `MainWindow` paints `TipLayer` on top of everything.
 
-import { Palette, Theme, Type } from "../theme.slint";
-import { Txt, Icon, Spinner } from "base.slint";
+import { Palette, Theme, TextStyle, Type } from "../theme.slint";
+import { Txt, Wrapped, Icon, Spinner } from "base.slint";
 import { FocusRing } from "focus.slint";
 
-// Tag: píldora pequeña con punto de color o icono. `strong` = over an image or an accent fill.
+// Tag: a word over art. Data on a surface is text (`MetaLine`).
 export component Tag inherits Rectangle {
     in property <string> text;
-    in property <string> icon;
-    in property <color> dot: transparent;
-    in property <bool> strong;
-    height: 28px;
-    width: row.preferred-width + 2px;
-    border-radius: self.height / 2;
-    background: strong ? Palette.art-chip : Palette.surface2;
-    border-width: 1px;
-    border-color: Palette.border;
+    height: 22px;
+    width: word.preferred-width + 16px;
+    border-radius: 4px;
+    background: Palette.art-chip;
     accessible-role: AccessibleRole.text;
     accessible-label: root.text;
-    row := HorizontalLayout {
-        x: 1px;
-        padding-left: 10px;
-        padding-right: 10px;
-        spacing: 0;
-        if root.dot != transparent: HorizontalLayout {
-            Rectangle {
-                width: 7px;
-                height: 7px;
-                y: (parent.height - 7px) / 2;
-                border-radius: 3.5px;
-                background: root.dot;
-            }
-            Rectangle { width: 6px; }
-        }
-        if root.icon != "": HorizontalLayout {
-            Icon { glyph: root.icon; size: 14px; y: (parent.height - 14px) / 2; }
-            Rectangle { width: 5px; }
-        }
-        Txt {
-            text: root.text;
-            style: Type.label-medium;
-            color: root.strong ? Palette.text : Palette.text-secondary;
-            y: (parent.height - self.height) / 2;
-        }
+    word := Txt {
+        x: 8px;
+        y: (parent.height - self.height) / 2;
+        width: self.preferred-width;
+        text: root.text;
+        style: Type.caption;
+        color: Palette.text;
     }
+}
+
+// One line of data under a name. The edition is its own element and never shrinks; the rest elides.
+export component MetaLine inherits HorizontalLayout {
+    in property <string> edition; // "" = not shown
+    in property <string> text;
+    in property <TextStyle> style: Type.caption;
+    in property <color> color: Palette.text-secondary;
+    in property <string> edition-id;
+    in property <string> line-id;
+    out property <bool> elided: line.elided;
+    spacing: 4px;
+    if root.edition != "": Txt { width: self.preferred-width; text: root.edition; style: root.style; color: root.color; accessible-id: root.edition-id; }
+    if root.edition != "" && root.text != "": Rectangle {
+        width: 2px;
+        height: 2px;
+        y: (parent.height - self.height) / 2;
+        border-radius: 1px;
+        background: root.color;
+    }
+    line := Txt { horizontal-stretch: 1; text: root.text; style: root.style; color: root.color; accessible-id: root.line-id; }
 }
 
 // Section label of a panel («Sesión», «En marcha»), in sentence case.
@@ -120,8 +118,13 @@ export global Tips {
 export component TipArea inherits TouchArea {
     in property <string> tip;
     in property <TipSide> side: TipSide.below;
+    // What it asked to show: `tip` can change with the pointer still here.
+    property <string> asked;
     changed has-hover => {
-        Tips.hover(self.has-hover, root.tip, root.side, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+        if self.has-hover {
+            root.asked = root.tip;
+        }
+        Tips.hover(self.has-hover, root.asked, root.side, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
     }
     pointer-event(e) => {
         if e.kind == PointerEventKind.down {
@@ -132,11 +135,15 @@ export component TipArea inherits TouchArea {
 
 // Capa que pinta el globo (va al final de MainWindow, encima de todo).
 export component TipLayer inherits Rectangle {
-    // Tooltip de Material: debajo del elemento, 24 px bajo su centro.
+    // Material's tooltip: 24 px under the centre of the element, or over it at the bottom of
+    // the window, where it would cover the element.
+    property <length> middle: Tips.ay + Tips.ah / 2;
+    property <bool> over: middle + 24px + bubble.height + 8px > root.height && middle - 24px - bubble.height >= 8px;
     property <length> gx: Tips.side == TipSide.right ? Tips.ax + Tips.aw + 8px
         : max(8px, min(root.width - bubble.width - 8px, Tips.ax + (Tips.aw - bubble.width) / 2));
     property <length> gy: Tips.side == TipSide.right ? Tips.ay + (Tips.ah - bubble.height) / 2
-        : Tips.ay + Tips.ah / 2 + 24px;
+        : root.over ? root.middle - 24px - bubble.height
+        : min(root.height - bubble.height - 8px, root.middle + 24px);
     accessible-role: none;
     Timer {
         interval: 350ms;
@@ -146,21 +153,25 @@ export component TipLayer inherits Rectangle {
     bubble := Rectangle {
         x: root.gx;
         y: root.gy;
-        width: label.preferred-width + 20px + 2px;
-        height: 16px + 12px + 2px;
+        // One line while it is short; a long text wraps and never leaves the window.
+        width: min(480px, root.width - 16px, label.natural-width + 20px + 2px);
+        height: label.height + 13px;
         opacity: Tips.shown ? 1 : 0;
         animate opacity { duration: Theme.fast; easing: cubic-bezier(0.215, 0.61, 0.355, 1); }
         border-radius: Theme.radius-control;
         background: Theme.blend(Palette.surface3, Palette.background-deep);
         border-width: 1px;
-        border-color: Palette.border;
+        border-color: Palette.layer-edge;
         accessible-role: AccessibleRole.text;
         accessible-label: Tips.shown ? Tips.text : "";
         accessible-id: "tooltip";
-        label := Txt {
+        label := Wrapped {
+            spaced: true;
             x: 11px;
+            width: parent.width - 22px;
             text: Tips.text;
             style: Type.label-medium;
+            color: Palette.text;
         }
     }
 }
@@ -182,9 +193,11 @@ export component TonalIconButton inherits Rectangle {
     property <color> tint: running ? Palette.success
         : !enabled ? Palette.text-disabled
         : lit ? Palette.on-accent-container : Palette.text-secondary;
+    // In Shard rest is surface 3: these buttons sit on cards that turn surface 2 under the pointer.
     // Disabled keeps the rest fill, so it does not stand out more than an enabled one.
     property <color> fill: running ? Palette.success.with-alpha(0.15)
         : lit ? Palette.accent-container
+        : !ghost && !Theme.card-border ? Palette.surface3
         : !ghost || !enabled ? Palette.surface2
         : ta.has-hover ? Palette.text-secondary.with-alpha(0.08) : transparent;
     callback clicked;

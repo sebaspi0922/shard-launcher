@@ -270,10 +270,10 @@ thread_local! {
         const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
 }
 
-/// The element falls inside the window (even if no ancestor clips it). It is the one that
-/// trips with the always-`visible` notices (B116): its button ends up outside the window. A
-/// loose ring at `x: -2000px` on the Contenido page did not receive focus and was not seen,
-/// so it is only tested with that.
+/// The element falls inside the window (even if no ancestor clips it). It tripped with the
+/// notices when a closed one stayed `visible` below the window (B116). A loose ring at
+/// `x: -2000px` on the Contenido page did not receive focus and was not seen, so it is only
+/// tested with that.
 fn en_la_ventana(ui: &MainWindow, item: &ItemRc) -> bool {
     let p = i_slint_core::builtin_functions::item_absolute_position(item.clone());
     let g = item.geometry();
@@ -616,7 +616,7 @@ struct Capa {
     abierta: fn(&App) -> bool,
     encima: Option<Encima>,
     tipo: Tipo,
-    /// `false`: Esc does not close it (Microsoft login, modpack).
+    /// `false`: Esc does not close it (Microsoft login, modpack form).
     descartable: bool,
     /// Layers of the .slint that this entry tests for the first time: 0 if it only repeats
     /// others in the table (the accounts panel and its confirmation are already there), 1 if
@@ -901,6 +901,15 @@ fn capas() -> Vec<Capa> {
             |a| a.ui.global::<ContentState>().get_modpack_open(),
         ),
         c(
+            "modpack: instalando",
+            |a| {
+                let st = a.ui.global::<ContentState>();
+                st.set_modpack_phase(ModpackPhase::Installing);
+                st.set_modpack_open(true);
+            },
+            |a| a.ui.global::<ContentState>().get_modpack_open(),
+        ),
+        c(
             "modpack: terminado",
             |a| {
                 let st = a.ui.global::<ContentState>();
@@ -973,7 +982,7 @@ fn poblar(a: &App, ruta: Route, instancias: usize, servidores: bool, ajustes: bo
     settle();
 }
 
-/// 0 = never shown; 1 = visible; 2 = shown and closed (it stays at opacity 0).
+/// 0 = never shown; 1 = visible; 2 = shown and closed.
 fn aviso(fase: u8, poner: impl Fn(bool)) {
     if fase > 0 {
         poner(true);
@@ -1029,8 +1038,7 @@ fn foco_visible_en_cualquier_escena() {
     );
 }
 
-/// Those of `PANTALLAS`, empty and with the notices that were shown and closed (they stay
-/// at opacity 0).
+/// Those of `PANTALLAS`, empty and with the notices that were shown and closed.
 fn foco_visible_vacio_y_con_avisos_cerrados() {
     let mut escenas: Vec<(Vista, bool, u8)> = Vec::new();
     for v in PANTALLAS {
@@ -1129,10 +1137,16 @@ fn caso_foco(
 /// and `OutlinedIconButton` have no `enabled`: there is no way to turn them off.
 fn deshabilitados_cubiertos() {
     let vistos = DESHABILITADOS.with(|d| d.borrow().clone());
-    let faltan: Vec<&str> = ["FilledButton", "OutlinedButton", "TextButton", "PlayButton"]
-        .into_iter()
-        .filter(|t| !vistos.contains(*t))
-        .collect();
+    let faltan: Vec<&str> = [
+        "FilledButton",
+        "OutlinedButton",
+        "TextButton",
+        "PlayButton",
+        "JoinButton",
+    ]
+    .into_iter()
+    .filter(|t| !vistos.contains(*t))
+    .collect();
     assert!(
         faltan.is_empty(),
         "ninguna escena tiene deshabilitado un {faltan:?} (vistos: {vistos:?}): su anillo no se prueba"

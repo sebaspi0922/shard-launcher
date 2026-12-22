@@ -6,12 +6,12 @@
 import { GroupItem } from "../../components/group.slint";
 import { Palette, Theme, Type } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
+import { Fmt } from "../../fmt.slint";
 import { FocusRing } from "../../components/focus.slint";
 import { ListCell } from "../../components/list.slint";
 import { Txt, Icon, Spinner } from "../../components/base.slint";
 import { FilledButton, TextButton } from "../../components/buttons.slint";
 import { EmptyState, ErrorNote, ConfirmDialog } from "../../components/feedback.slint";
-import { ColorBadge } from "../../components/panels.slint";
 import { TipArea } from "../../components/common.slint";
 import { TextField } from "../../components/inputs.slint";
 import { Switch } from "../../components/controls.slint";
@@ -24,16 +24,20 @@ export struct ContentRow {
     kind: string,
     // Project name or, without it, the file.
     name: string,
-    // "file  ·  version  ·  size".
+    // The file, if `name` is the project ("" = `name` is already the file).
+    file: string,
+    // "version · size · source", the source only if it is not the usual one of the instance.
     details: string,
-    // `modrinth`, `curseforge`, `horizon` o `unknown`.
-    source: string,
+    // Unknown origin that "Identificar" can look for: it goes after the details, in amber.
+    unknown: bool,
     enabled: bool,
     // Icon of the project already downloaded (otherwise, the one for its type).
     has-icon: bool,
     icon: image,
     // New version ("" = up to date).
     update: string,
+    // The same as its button shows it, without what the installed one already says.
+    update-label: string,
     // Updating (this row or "Actualizar todo").
     updating: bool,
 }
@@ -70,7 +74,7 @@ export global InstContentState {
     callback update(string);
     callback remove(string);
 
-    // contentKindIcon / contentKindColor de content_tab.dart.
+    // contentKindIcon (content_tab.dart).
     public pure function kind-icon(kind: string) -> string {
         return kind == "mod" ? Icons.extension
             : kind == "resourcepack" ? Icons.palette
@@ -78,16 +82,6 @@ export global InstContentState {
             : kind == "datapack" ? Icons.data-object
             : kind == "modpack" ? Icons.inventory-2
             : Icons.draft;
-    }
-    public pure function kind-color(kind: string) -> color {
-        // color-ok-begin: data hue (loader, content kind or source), not a palette role; P3 of the UI plan removes it
-        return kind == "mod" ? #7DD3FC
-            : kind == "resourcepack" ? #F0ABFC
-            : kind == "shader" ? #FCD34D
-            : kind == "datapack" ? #86EFAC
-            : kind == "modpack" ? #FDA4AF
-            : #A0A0A0;
-        // color-ok-end
     }
 }
 
@@ -214,12 +208,15 @@ component Banner inherits Rectangle {
 // "↑ versión" button of a row (neutral OutlinedButton.icon, 32 visible
 // in 48 touch, padding 12).
 component UpdateButton inherits Rectangle {
+    // What it shows; `version` is the full one, for the tooltip and the screen reader.
+    in property <string> text;
     in property <string> version;
     in property <bool> busy;
     callback clicked;
     // Neutral like the "updates available" banner: an update is news, not a warning.
     private property <color> tint: Palette.text;
-    width: lay.preferred-width;
+    // A CurseForge version can be a whole file name.
+    width: min(lay.preferred-width, 200px);
     height: 48px;
     accessible-role: button;
     accessible-label: @tr("contentUpdateTo", version);
@@ -242,8 +239,8 @@ component UpdateButton inherits Rectangle {
         if root.busy: Spinner { size: 14px; stroke: 2px; y: (parent.height - self.height) / 2; }
         if !root.busy: Icon { glyph: Icons.arrow-upward; size: 16px; color: root.tint; y: (parent.height - self.height) / 2; }
         Txt {
-            text: root.version;
-            style: Type.label-large;
+            text: root.text;
+            style: Type.label;
             color: root.busy ? Palette.text-disabled : root.tint;
             y: (parent.height - self.height) / 2;
         }
@@ -255,11 +252,21 @@ component UpdateButton inherits Rectangle {
     }
 }
 
+// Icon of an item without an image: the glyph of its type on a neutral square.
+export component KindTile inherits Rectangle {
+    in property <string> glyph;
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    background: Palette.surface2;
+    accessible-role: none;
+    Icon { glyph: root.glyph; size: 20px; color: Palette.text-muted; }
+}
+
 // Row icon: the project's or, without it, its type's (ProjectIcon
 // with `fallback`).
 component RowIcon inherits Rectangle {
     in property <ContentRow> item;
-    property <color> kc: InstContentState.kind-color(item.kind);
     width: 40px;
     height: 40px;
     accessible-role: image;
@@ -270,13 +277,7 @@ component RowIcon inherits Rectangle {
         clip: true;
         Image { width: parent.width; height: parent.height; source: root.item.icon; image-fit: cover; accessible-role: none; }
     }
-    if !root.item.has-icon: Rectangle {
-        border-radius: 10px;
-        background: root.kc.with-alpha(0.12);
-        border-width: 1px;
-        border-color: root.kc.with-alpha(0.25);
-        Icon { glyph: InstContentState.kind-icon(root.item.kind); size: 20px; color: root.kc; }
-    }
+    if !root.item.has-icon: KindTile { glyph: InstContentState.kind-icon(root.item.kind); }
 }
 
 // Fila de la lista (_ContentRow): 68 de alto (10 + 48 + 10).
@@ -288,6 +289,8 @@ component RowView inherits ListCell {
     height: 68px;
     accessible-role: list-item;
     accessible-label: item.name;
+    // The row shows that it is off with its opacity, and the file in a tooltip.
+    accessible-description: Fmt.dot(item.enabled ? "" : @tr("contentDisabled"), item.file);
     accessible-id: "content-row";
     HorizontalLayout {
         padding-left: 16px;
@@ -303,33 +306,50 @@ component RowView inherits ListCell {
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
+            spacing: 3px;
             opacity: root.item.enabled ? 1 : 0.75;
             animate opacity { duration: Theme.motion ? Theme.fast : 0ms; }
             HorizontalLayout {
-                Txt { text: root.item.name; style: Type.title-small; horizontal-stretch: 0; accessible-id: "txt-content-name"; y: (parent.height - self.height) / 2; }
-                Rectangle { width: 8px; }
-                ColorBadge {
-                    text: root.item.source == "modrinth" ? "Modrinth" : root.item.source == "curseforge" ? "CurseForge"
-                        : root.item.source == "horizon" ? @tr("editionHorizon") : @tr("sourceUnknown");
-                    // color-ok-begin: data hue (loader, content kind or source), not a palette role; P3 of the UI plan removes it
-                    tint: root.item.source == "modrinth" ? #4ADE80 : root.item.source == "curseforge" ? #F59E0B
-                        : root.item.source == "horizon" ? #4FD1C5 : Palette.text-muted;
-                    // color-ok-end
-                }
-                if !root.item.enabled: HorizontalLayout {
-                    padding-left: 4px;
-                    ColorBadge { text: @tr("contentDisabled"); tint: Palette.text-muted; }
+                // `x: 0` keeps the text out of the layout info of its wrapper, whose width
+                // depends on it.
+                Rectangle {
+                    horizontal-stretch: 0;
+                    min-width: 0;
+                    preferred-width: name.preferred-width;
+                    height: name.height;
+                    name := Txt { x: 0; width: parent.width; text: root.item.name; style: Type.label; accessible-id: "txt-content-name"; }
+                    TipArea {
+                        // Both lines, so that the bubble goes under the data and not over it.
+                        y: 0;
+                        height: 38px;
+                        tip: Fmt.dot(name.elided ? root.item.name : "", root.item.file);
+                    }
                 }
                 Rectangle { horizontal-stretch: 1; }
             }
-            // Flutter's SizedBox(height: 2) (the baseline of bodySmall is
-            // corrected by `TextStyle.nudge`).
-            Rectangle { height: 2px; }
-            Txt { text: root.item.details; style: Type.body-small; color: Palette.text-muted; }
+            HorizontalLayout {
+                spacing: 4px;
+                if root.item.details != "": Txt {
+                    horizontal-stretch: root.item.unknown ? 0 : 1;
+                    text: root.item.unknown ? root.item.details + " ·" : root.item.details;
+                    style: Type.caption;
+                    color: Palette.text-muted;
+                    accessible-id: "txt-content-details";
+                }
+                if root.item.unknown: Txt {
+                    horizontal-stretch: 1;
+                    min-width: self.preferred-width;
+                    text: @tr("sourceUnknown");
+                    style: Type.caption;
+                    color: Palette.warning;
+                    accessible-id: "txt-content-unknown";
+                }
+            }
         }
         if root.item.update != "": HorizontalLayout {
             padding-left: 12px;
             UpdateButton {
+                text: root.item.update-label;
                 version: root.item.update;
                 busy: root.item.updating;
                 accessible-id: "content-update-play";
@@ -499,7 +519,7 @@ export component ContentTab inherits Rectangle {
                 height: min(body.height, self.list-height);
                 border-radius: Theme.radius-card;
                 background: Palette.card(Palette.surface1);
-                border-width: 1px;
+                border-width: Theme.card-edge;
                 border-color: Palette.border;
                 accessible-role: list;
                 accessible-id: "content-list";

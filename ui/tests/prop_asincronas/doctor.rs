@@ -90,6 +90,7 @@ fn report(tag: &str) -> Report {
             explanation: String::new(),
             confidence: 50,
             culprit: None,
+            evidence: None,
             fix: None,
         }],
         ..Default::default()

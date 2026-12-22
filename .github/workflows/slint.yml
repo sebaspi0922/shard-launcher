@@ -97,11 +97,21 @@ jobs:
   # nextest kills a test at 10 minutes. The renderer is the software one, so one system is
   # enough. To take it out of what a PR has to pass, remove it from `needs` in `linux`.
   linux-contraste:
-    name: Linux · contraste
+    name: Linux · contraste (${{ matrix.parte }} de 2)
     needs: cambios
     if: needs.cambios.outputs.codigo == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    # Measuring takes about 14 minutes: two machines share it. The second one runs everything
+    # the first does not, so a new test is never left out.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - parte: 1
+            filtro: contraste_0 contraste_1 contraste_2 contraste_3 contraste_4
+          - parte: 2
+            filtro: --skip contraste_0 --skip contraste_1 --skip contraste_2 --skip contraste_3 --skip contraste_4
     env:
       CARGO_PROFILE_DEV_OPT_LEVEL: "1"
     steps:
@@ -113,7 +123,7 @@ jobs:
         with:
           key: contraste
       - name: Contraste de todas las pantallas
-        run: cargo test -p shard-ui --locked --test contraste
+        run: cargo test -p shard-ui --locked --test contraste -- ${{ matrix.filtro }}
 
   linux-lcore:
     name: Linux · lcore

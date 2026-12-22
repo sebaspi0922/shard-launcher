@@ -70,14 +70,22 @@ export global Palette {
     out property <color> art-button-rim: #FFFFFFB3;
     // A `Tag` over art.
     out property <color> art-chip: #000000A6;
-    // Sunken wells inside a card (crash excerpt, culprit chip, first-run steps).
-    out property <color> inset: #0000004D;
+    // Sunken well inside a card (first-run steps).
     out property <color> inset-soft: #0000002E;
     // Lighter veils than `scrim`: the account panel and the side sheet; a stronger one
     // under the launch-failure banner.
     out property <color> scrim-light: #00000040;
     out property <color> scrim-sheet: #00000073;
     out property <color> scrim-strong: #0000008C;
+    // Dialogs: surface 3 in Shard. The styles with glass keep surface 2: their fields and options
+    // are one more veil on top of it.
+    out property <color> dialog: Theme.blend(Theme.card-border ? surface2 : surface3, background);
+    // Fill of a filled button that is off. In Shard a veil, because a dialog is surface 3 itself:
+    // it looks like surface 3 on a card and one step above it on a dialog.
+    out property <color> disabled-fill: Theme.card-border ? surface3 : text.with-alpha(0.1);
+    // Edge of what can open over a dialog (the dropdown of a field, the tooltip): in Shard both
+    // are the same surface 3, and `border` there is 1.2:1.
+    out property <color> layer-edge: Theme.card-border ? border : border-strong;
     // Arrow of the version field in the create-instance dialog.
     out property <color> dropdown-arrow: #FFFFFFB3;
 
@@ -120,6 +128,10 @@ export global Theme {
     in-out property <length> radius-card: 10px;
     in-out property <length> radius-panel: 12px;
 
+    // Whether cards and panels draw their edge. Shard separates them by tone.
+    in-out property <bool> card-border: false;
+    out property <length> card-edge: card-border ? 1px : 0px;
+
     // Motion.
     out property <duration> fast: 150ms;
     out property <duration> medium: 220ms;
@@ -138,11 +150,10 @@ export global Theme {
 
     // Elevaciones: sombras de las tarjetas, diálogos y menús.
     out property <color> shadow: #00000059;
-    // Shadows by elevation: dropdown menu, popup panel, floating banner, a lifted
-    // card (dragged) or the account panel.
+    // Shadows by elevation: dropdown menu, popup panel, a lifted card (dragged) or the
+    // account panel.
     out property <color> shadow-menu: #00000040;
     out property <color> shadow-popup: #00000066;
-    out property <color> shadow-banner: #00000073;
     out property <color> shadow-lifted: #00000080;
     out property <length> shadow-dialog-blur: 32px;
     out property <length> shadow-dialog-y: 12px;

@@ -5,28 +5,25 @@
 import { FocusRing } from "../../components/focus.slint";
 import { ListCell } from "../../components/list.slint";
 import { Palette, Theme, Type } from "../../theme.slint";
-import { Icons } from "../../icons.slint";
 import { Fmt } from "../../fmt.slint";
+import { Icons } from "../../icons.slint";
 import { Txt, Icon, Spinner, Wrapped } from "../../components/base.slint";
-import { FilledButton, TextButton } from "../../components/buttons.slint";
-import { FormDialog, DialogActions, ErrorNote, EmptyState, ConfirmDialog } from "../../components/feedback.slint";
-import { Tag, TipArea } from "../../components/common.slint";
-import { Panel } from "../../components/panels.slint";
-import { InstanceIcon } from "../instances.slint";
+import { OutlinedButton, TextButton } from "../../components/buttons.slint";
+import { FormDialog, ErrorNote, EmptyState, ConfirmDialog } from "../../components/feedback.slint";
+import { TipArea, MetaLine } from "../../components/common.slint";
+import { InstanceIcon, InstancesState } from "../instances.slint";
 
 export struct TrashItem {
     trash-id: string,
     name: string,
-    mc: string,
-    loader: string,
-    playtime: int,
-    // Seconds since it was deleted.
-    ago: int,
+    edition: string,
+    // Version line without the edition.
+    meta: string,
     days-left: int,
     initials: string,
     icon-from: color,
     icon-to: color,
-    // Recovering or deleting this one (spinner on "Recuperar").
+    // Recovering or deleting this one.
     busy: bool,
 }
 
@@ -43,6 +40,8 @@ export global TrashState {
     // A row: its name; empty: "" and how many.
     in property <string> confirm-name;
     in property <int> confirm-count;
+    // What is about to go: 0 = no Bedrock, 1 = some, 2 = only Bedrock.
+    in property <int> confirm-bedrock;
     callback close();
     callback restore(string);
     callback ask-purge(string);
@@ -51,73 +50,38 @@ export global TrashState {
     callback cancel-confirm();
 }
 
-// "Recuperar" OutlinedButton.icon, with a spinner while recovering and
-// disabled if something is in progress.
-component RestoreButton inherits Rectangle {
-    in property <bool> busy;
-    in property <bool> enabled: true;
-    callback clicked;
-    height: 48px;
-    width: lay.preferred-width;
-    accessible-role: button;
-    accessible-label: @tr("trashRestore");
-    accessible-enabled: enabled;
-    accessible-action-default => { if root.enabled { root.clicked(); } }
-    public function grab() { fr.grab(); }
-    fr := FocusRing { enabled: root.enabled; activated => { root.clicked(); } }
-    property <color> fg: root.enabled ? Palette.text : Palette.text-muted;
-    Rectangle {
-        y: 2px;
-        height: 44px;
-        border-radius: Theme.radius-control;
-        border-width: 1px;
-        border-color: root.enabled ? Palette.border-strong : Palette.border;
-        background: !root.enabled ? transparent : ta.has-hover ? Palette.surface2 : Palette.surface1;
-    }
-    lay := HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        spacing: 8px;
-        alignment: center;
-        if !root.busy: Icon { glyph: Icons.restore-from-trash; size: 18px; color: root.fg; y: (parent.height - self.height) / 2; }
-        if root.busy: Rectangle {
-            width: 18px;
-            Spinner { size: 14px; stroke: 2px; tint: root.fg; }
-        }
-        Txt { text: @tr("trashRestore"); style: Type.label-large; color: root.fg; y: (parent.height - self.height) / 2; }
-    }
-    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
-}
-
-// _TrashRow: dimmed icon, name and detail, days left, delete and
+// A flat row: dimmed icon, name over one line of data that ends in when it goes, delete and
 // recover.
 component TrashRow inherits ListCell {
-    Panel { pad: 0px; z: -1; }
     available: root.enabled;
     // Enter leads to Recuperar. The operation needs another press.
-    activate => { if root.enabled { restore.grab(); } }
+    activate => { if root.enabled { restore-btn.grab(); } }
     accessible-action-default => { root.activate(); }
     accessible-enabled: root.enabled;
     in property <TrashItem> item;
     in property <bool> enabled;
     callback restore;
     callback purge;
-    height: 74px;
+    property <string> expiry: item.days-left == 0 ? @tr("trashDaysLeft.zero") : @tr("trashDaysLeft" | "trashDaysLeft" % item.days-left);
+    height: 64px;
     accessible-role: list-item;
     accessible-label: item.name;
+    accessible-description: root.item.meta + ", " + root.expiry;
     accessible-id: "trash-row";
-    // The first row is also the reference's `code` box.
-    Rectangle { accessible-role: groupbox; accessible-id: "code"; }
+    if root.index > 0: Rectangle { x: 8px; y: 0; width: parent.width - 16px; height: 1px; background: Palette.border; }
+    // What does not fit is read whole here: deleting cannot be undone.
+    TipArea { tip: Fmt.dot(name.elided ? root.item.name : "", line.elided ? root.item.meta : ""); }
     HorizontalLayout {
-        padding: 13px;
+        padding-left: 8px;
+        padding-right: 8px;
         Rectangle {
-            width: 44px;
-            height: 44px;
+            width: 40px;
+            height: 40px;
             y: (parent.height - self.height) / 2;
             accessible-role: groupbox;
             accessible-id: "trash-icon";
             InstanceIcon {
-                size: 44px;
+                size: 40px;
                 opacity: 0.75;
                 item: { name: root.item.name, initials: root.item.initials, icon-from: root.item.icon-from, icon-to: root.item.icon-to };
             }
@@ -126,51 +90,73 @@ component TrashRow inherits ListCell {
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
-            Txt { text: root.item.name; style: Type.title-small; }
+            name := Txt { text: root.item.name; style: Type.label; }
             Rectangle { height: 2px; }
-            Txt {
-                text: Fmt.version-line(root.item.mc, root.item.loader) + " · " + @tr("trashDeletedAgo", Fmt.relative(root.item.ago)) + " · " + Fmt.playtime(root.item.playtime);
-                style: Type.body-small;
-                color: Palette.text-secondary;
+            HorizontalLayout {
+                spacing: 4px;
+                line := MetaLine {
+                    horizontal-stretch: 0;
+                    edition: InstancesState.edition-tag(root.item.edition);
+                    text: root.item.meta;
+                }
+                Rectangle { width: 2px; height: 2px; y: (parent.height - self.height) / 2; border-radius: 1px; background: Palette.text-secondary; }
+                // Never cut: the version gives way first.
+                Txt {
+                    horizontal-stretch: 1;
+                    min-width: self.preferred-width;
+                    text: root.expiry;
+                    style: Type.caption;
+                    color: root.item.days-left <= 3 ? Palette.warning : Palette.text-secondary;
+                    accessible-id: "trash-left";
+                }
             }
         }
         Rectangle { width: 8px; }
-        Tag {
-            text: root.item.days-left == 0 ? @tr("trashDaysLeft.zero") : @tr("trashDaysLeft" | "trashDaysLeft" % root.item.days-left);
-            icon: Icons.hourglass-bottom;
-            y: (parent.height - self.height) / 2;
-            accessible-id: "trash-left";
-        }
-        Rectangle { width: 8px; }
         Rectangle {
-            width: 48px;
-            height: 48px;
+            width: 40px;
+            height: 40px;
             y: (parent.height - self.height) / 2;
             accessible-role: button;
             accessible-label: @tr("trashPurge");
+            accessible-description: root.item.name;
             accessible-enabled: root.enabled;
             accessible-id: "trash-purge";
             accessible-action-default => { if root.enabled { root.purge(); } }
             Rectangle {
-                width: 40px;
-                height: 40px;
-                border-radius: 20px;
-                background: purge-ta.has-hover && root.enabled ? Palette.surface2 : transparent;
-                Icon { glyph: Icons.delete-forever; size: 20px; color: root.enabled ? Palette.danger : Palette.text-muted; }
+                width: 36px;
+                height: 36px;
+                border-radius: Theme.radius-control;
+                background: purge-ta.has-hover && root.enabled ? Palette.hover : transparent;
+                // Recovering or deleting: here it does not say which.
+                if root.item.busy: Spinner { size: 16px; stroke: 2px; tint: Palette.text-secondary; }
+                if !root.item.busy: Icon {
+                    glyph: Icons.delete-forever;
+                    size: 20px;
+                    color: !root.enabled ? Palette.text-disabled : purge-ta.has-hover || purge-ring.focus-visible ? Palette.danger : Palette.text-muted;
+                }
             }
-            purge-ring := FocusRing { enabled: root.enabled; activated => { root.purge(); } }
+            purge-ring := FocusRing {
+                enabled: root.enabled;
+                ring-x: 2px;
+                ring-y: 2px;
+                ring-width: 36px;
+                ring-height: 36px;
+                activated => { root.purge(); }
+            }
             purge-ta := TipArea { tip: @tr("trashPurge"); enabled: root.enabled; mouse-cursor: pointer; clicked => { purge-ring.clicked(); root.purge(); } }
         }
         Rectangle { width: 4px; }
         Rectangle {
-            width: restore.width;
+            width: restore-btn.preferred-width;
             height: 48px;
             y: (parent.height - self.height) / 2;
             accessible-role: groupbox;
             accessible-id: "trash-restore";
-            restore := RestoreButton {
-                busy: root.item.busy;
+            restore-btn := OutlinedButton {
+                visible-height: 36px;
+                text: @tr("trashRestore");
                 enabled: root.enabled;
+                accessible-description: root.item.name;
                 accessible-id: "outlined";
                 clicked => { root.restore(); }
             }
@@ -200,36 +186,53 @@ component TrashDialog inherits FormDialog {
     if TrashState.state == 2: VerticalLayout {
         Wrapped { text: @tr("trashHint", 30); style: Type.body-small; accessible-id: "txt-trash-hint"; }
         Rectangle { height: 16px; }
-        Flickable {
-            property <length> full: TrashState.items.length * (74px + 8px) - 8px;
-            height: min(420px, self.full);
-            content-height: self.full;
-            for it[i] in TrashState.items: TrashRow {
-                index: i; total: TrashState.items.length;
-                destination <=> root.destination;
-                y: i * (74px + 8px);
-                width: parent.width;
-                item: it;
-                enabled: !TrashState.busy;
-                restore => { TrashState.restore(it.trash-id); }
-                purge => { TrashState.ask-purge(it.trash-id); }
+        Rectangle {
+            property <length> full: TrashState.items.length * 64px;
+            // Six rows and a half at most, so that a cut row says there is more, or what the
+            // window leaves: 240 = padding 44, title 42, hint 33, actions 72 and margins.
+            height: min(416px, self.full, max(128px, root.height - 240px));
+            // 8 px out at each side: the focus ring of a row has room and the icons line up
+            // with the title.
+            Flickable {
+                x: -8px;
+                width: parent.width + 16px;
+                content-height: parent.full;
+                for it[i] in TrashState.items: TrashRow {
+                    index: i; total: TrashState.items.length;
+                    destination <=> root.destination;
+                    y: i * 64px;
+                    width: parent.width;
+                    item: it;
+                    enabled: !TrashState.busy;
+                    restore => { TrashState.restore(it.trash-id); }
+                    purge => { TrashState.ask-purge(it.trash-id); }
+                }
             }
         }
     }
     if TrashState.state == 3: ErrorNote { message: TrashState.error; detail: TrashState.error-detail; details-label: @tr("details"); }
-    DialogActions {
-        if TrashState.state == 2: TextButton {
+    HorizontalLayout {
+        padding-top: 24px;
+        spacing: 8px;
+        // Its text, not its padding, starts under the title and the icons.
+        if TrashState.state == 2: Rectangle {
+            width: empty.width - 12px;
             height: 48px;
-            text: @tr("trashEmptyAll");
-            icon: Icons.delete-forever;
-            tint: Palette.danger;
-            enabled: !TrashState.busy;
-            accessible-id: "cancel";
-            clicked => { TrashState.ask-empty(); }
+            empty := TextButton {
+                x: -12px;
+                height: 48px;
+                text: @tr("trashEmptyAll");
+                tint: Palette.danger;
+                enabled: !TrashState.busy;
+                accessible-id: "trash-empty";
+                clicked => { TrashState.ask-empty(); }
+            }
         }
-        FilledButton {
+        Rectangle { horizontal-stretch: 1; }
+        TextButton {
+            height: 48px;
             text: @tr("close");
-            accessible-id: "filled";
+            accessible-id: "close";
             clicked => { TrashState.close(); }
         }
     }
@@ -239,7 +242,8 @@ export component TrashLayer inherits Rectangle {
     if TrashState.open: TrashDialog { }
     if TrashState.open && TrashState.confirm-open: ConfirmDialog {
         title: TrashState.confirm-name != "" ? @tr("trashPurgeTitle", TrashState.confirm-name) : @tr("trashEmptyTitle" | "trashEmptyTitle" % TrashState.confirm-count);
-        body: @tr("trashPurgeBody");
+        body: TrashState.confirm-bedrock == 2 ? @tr("trashPurgeBodyBedrock")
+            : TrashState.confirm-bedrock == 1 ? @tr("trashPurgeBodyMixed") : @tr("trashPurgeBody");
         action: @tr("trashPurge");
         cancel-label: @tr("cancel");
         danger: true;

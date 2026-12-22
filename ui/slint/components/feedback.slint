@@ -140,6 +140,8 @@ export component FormDialog inherits Rectangle {
     callback enter;
     // Al abrir, ya con el foco dentro: aquí se enfoca el primer campo.
     callback opened;
+    // For when the button with the focus goes away: without it Esc and Tab are lost.
+    public function take-focus() { scope.focus(); }
     background: Palette.scrim;
     accessible-role: none;
     TouchArea { clicked => { if root.dismissible { root.dismissed(); } } }
@@ -147,7 +149,7 @@ export component FormDialog inherits Rectangle {
         width: min(root.panel-width, root.width - 48px);
         height: body.preferred-height;
         border-radius: Theme.radius-panel;
-        background: Theme.blend(Palette.surface2, Palette.background);
+        background: Palette.dialog;
         border-width: 1px;
         border-color: Palette.border;
         drop-shadow-color: Theme.shadow;
@@ -157,7 +159,7 @@ export component FormDialog inherits Rectangle {
         accessible-label: root.title;
         accessible-id: "dialog";
         TouchArea { }
-        ModalScope {
+        scope := ModalScope {
             dismissible: root.dismissible;
             enter-accepts: root.enter-accepts;
             covered: root.covered;

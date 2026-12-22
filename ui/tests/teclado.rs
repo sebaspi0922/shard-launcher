@@ -24,16 +24,18 @@ use shard_ui::controller::Controller;
 use shard_ui::create_instance::CreateInstance;
 use shard_ui::curseforge::Keys;
 use shard_ui::doctor::Doctor;
+use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
+use shard_ui::notices::CrashNotice;
 use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
 use shard_ui::theme::Style;
 use shard_ui::trash::Trash;
 use shard_ui::{
     AccountsState, ChangeVersionState, ContentState, CreateInstanceState, CurseforgeKey,
-    DoctorState, InstanceState, InstanceTab, MainWindow, Notices, Route, SelectMenu, ServersState,
-    SettingsState, SkinsState, TrashState,
+    DoctorState, InstanceState, InstanceTab, MainWindow, ModpackNotice, Notices, Route, SelectMenu,
+    ServersState, SettingsState, SkinsState, TrashState,
 };
 use slint::platform::PointerEventButton;
 use slint::{ComponentHandle, Model};
@@ -393,6 +395,81 @@ fn acciones_de_avisos_skins_registros_y_aspecto() {
     tab_hasta(&b.ui, 60, |f| f.id == "chip").expect("Tab llega a la cuenta");
     teclado::enter(&b.ui);
     assert!(b.ui.global::<AccountsState>().get_panel_open());
+}
+
+/// The strips of the notices come after the page. A closed one is gone, and Tab goes on from a
+/// valid stop; in the first run, with the page hidden, they are not stops.
+fn avisos_con_teclado() {
+    let a = app(Route::Home);
+    let ui = &a.ui;
+    a.ctl.show_crash(CrashNotice {
+        game_id: 2,
+        instance_id: "create-aeronautica".into(),
+        code: Some(1),
+        crash_report: None,
+        signal: None,
+    });
+    a.ctl.update_checked(Some(fixtures::sample_update()), false);
+    settle();
+    let round = teclado::recorrer_con_tab(ui, 80);
+    assert!(round.len() < 80, "Tab does not come back: {round:?}");
+    assert!(
+        round.ends_with(
+            &[
+                "Diagnosticar",
+                "Ver registros",
+                "Cerrar",
+                "Actualizar",
+                "Novedades",
+                "Cerrar"
+            ]
+            .map(String::from)
+        ),
+        "{round:?}"
+    );
+
+    // The modpack goes where the new version was, after the crash.
+    teclado::quitar_foco(ui);
+    let notices = ui.global::<Notices>();
+    notices.set_modpack(ModpackNotice::Failed);
+    settle();
+    let round = teclado::recorrer_con_tab(ui, 80);
+    assert!(
+        round.ends_with(
+            &[
+                "Diagnosticar",
+                "Ver registros",
+                "Cerrar",
+                "Reintentar",
+                "Detalles",
+                "Cerrar"
+            ]
+            .map(String::from)
+        ),
+        "{round:?}"
+    );
+    notices.set_modpack(ModpackNotice::None);
+
+    teclado::quitar_foco(ui);
+    ui.set_first_run(true);
+    settle();
+    let wizard = teclado::recorrer_con_tab(ui, 80);
+    assert!(!wizard.contains(&"Actualizar".into()), "{wizard:?}");
+    teclado::quitar_foco(ui);
+    ui.set_first_run(false);
+    settle();
+    let back = teclado::recorrer_con_tab(ui, 80);
+    assert!(back.contains(&"Actualizar".into()), "{back:?}");
+
+    tab_hasta(ui, 80, |f| f.id == "crash-logs").expect("Tab llega a «Ver registros»");
+    teclado::tab(ui);
+    assert_eq!(nombre_foco(ui), "Cerrar");
+    teclado::enter(ui);
+    assert!(by_id(ui, "crash-banner").is_empty());
+    assert_eq!(by_id(ui, "update-banner").len(), 1);
+    teclado::tab(ui);
+    let stop = teclado::focused(ui).expect("Tab goes on after closing a notice");
+    assert!(stop.es_valido(), "{stop}");
 }
 
 /// Ajustes appearance without a background image: the "from the style" background is its
@@ -1430,6 +1507,14 @@ fn tarjetas_y_filas() {
     entrar(&c.ui, "card", Key::RightArrow);
     teclado::enter(&c.ui);
     assert!(c.ui.global::<ContentState>().get_sheet_open());
+    c.ui.global::<ContentState>().invoke_sheet_close();
+    settle();
+    // From the card, Tab goes to its «Instalar»: without a target it opens the sheet.
+    entrar(&c.ui, "card", Key::RightArrow);
+    teclado::tab(&c.ui);
+    assert_eq!(teclado::focused(&c.ui).unwrap().id, "card-play");
+    teclado::enter(&c.ui);
+    assert!(c.ui.global::<ContentState>().get_sheet_open());
 
     let id = "survival-amigos";
     let d = app(Route::Instances);
@@ -1484,6 +1569,35 @@ fn tarjetas_y_filas() {
     assert!(!s.ui.global::<ServersState>().get_menu().is_empty());
 }
 
+fn fallo() -> Failure {
+    Failure {
+        kind: "io".into(),
+        cause: None,
+        message: "Sin espacio".into(),
+        detail: "io: x".into(),
+    }
+}
+
+/// Recovering repaints the rows. The button that was pressed keeps the focus, so that Tab and
+/// Esc still work if it fails.
+fn papelera_conserva_el_foco() {
+    let a = app(Route::Instances);
+    a.trash.open();
+    a.trash.listed(Ok(fixtures::trash::sample_trash()));
+    settle();
+    tab_hasta(&a.ui, 20, |f| f.id == "outlined").expect("Tab llega a «Recuperar»");
+    teclado::enter(&a.ui);
+    let asked = a.rec.take();
+    assert!(asked.iter().any(|r| r.starts_with("restore ")), "{asked:?}");
+    a.trash.restored(Err(fallo()));
+    settle();
+    let f = teclado::focused(&a.ui).expect("el foco sigue en la papelera");
+    assert_eq!(f.id, "outlined");
+    assert_eq!(anillos(&a.ui), 1);
+    teclado::esc(&a.ui);
+    assert!(!a.trash.is_open(), "Esc cierra la papelera");
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -1502,6 +1616,7 @@ fn recorridos_con_tab() {
     instancias_orden();
     registros_sin_paradas_invisibles();
     acciones_de_avisos_skins_registros_y_aspecto();
+    avisos_con_teclado();
     aspecto_con_teclado();
     lapiz_de_la_imagen_con_teclado();
     amigos_con_teclado();
@@ -1516,6 +1631,7 @@ fn recorridos_con_tab() {
     crear_instancia_foco_dentro();
     intro_confirma();
     tarjetas_y_filas();
+    papelera_conserva_el_foco();
     contenido_bedrock_con_teclado();
     propiedades::todas();
 }

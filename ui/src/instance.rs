@@ -484,6 +484,7 @@ impl InstanceDetail {
             Ok(()) => {
                 let msg = i18n::text(&lang, "instanceDeleted").replace("{name}", name);
                 self.ctl.toast(&msg, false);
+                crate::content::with(|c| c.instance_deleted(id));
                 if self.id().as_deref() == Some(id) {
                     self.close();
                 }

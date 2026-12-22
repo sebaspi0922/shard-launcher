@@ -17,13 +17,14 @@ use shard_ui::controller::{Actions, Controller};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
 use shard_ui::launch::Failure;
+use shard_ui::notices::{CrashNotice, UpdateView};
 use shard_ui::prefs::UiPrefs;
 use shard_ui::theme::Style;
 use shard_ui::window::Shell;
 use shard_ui::{
-    AccountsState, Backdrop, BackdropKind, Chrome, HomeState, InstanceState, InstancesState,
-    LaunchPhase, LoadState, MainWindow, Notices, Palette, Route, Theme, Tips, UpdatePhase,
-    fixtures,
+    AccountsState, Backdrop, BackdropKind, Chrome, ContentState, HomeState, InstanceState,
+    InstancesState, LaunchPhase, LoadState, MainWindow, ModpackNotice, Notices, Palette, Route,
+    Theme, Tips, UpdatePhase, fixtures,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
@@ -246,6 +247,35 @@ fn cambiar_a_lista_y_jugar() {
     assert!(!a.ui.global::<InstancesState>().get_grid());
     assert_eq!(by_id(&a.ui, "card").len(), 0);
     assert_eq!(by_id(&a.ui, "row").len(), 5);
+
+    // A long label grows into the last session: the button keeps its right edge, and the played
+    // column neither moves nor ends up under it.
+    let edge = right(&by_id(&a.ui, "row-play")[0]);
+    let column = by_id(&a.ui, "row-played")[0].absolute_position().x;
+    a.ctl.set_phase(
+        "survival-amigos",
+        Phase::Downloading {
+            done: 1834,
+            total: 3920,
+        },
+    );
+    settle();
+    let play = &by_id(&a.ui, "row-play")[0];
+    assert_eq!(
+        play.accessible_label().as_deref(),
+        Some("Descargando 1834/3920")
+    );
+    assert_eq!(right(play), edge);
+    let played = &by_id(&a.ui, "row-played")[0];
+    assert_eq!(played.absolute_position().x, column);
+    assert!(
+        right(played) <= play.absolute_position().x,
+        "the played column ends at {} and the button starts at {}",
+        right(played),
+        play.absolute_position().x
+    );
+    a.ctl.set_phase("survival-amigos", Phase::Idle);
+    settle();
 
     // First row = the most recent play.
     click(&by_id(&a.ui, "row-play")[0]);
@@ -689,6 +719,7 @@ fn aviso_de_cierre_inesperado() {
     assert_eq!(n.get_crash_line(), "Create: Aeronáutica · código 1");
     click(&by_id(&a.ui, "crash-diagnose")[0]);
     assert!(!n.get_crash_shown());
+    assert!(by_id(&a.ui, "crash-banner").is_empty());
     assert_eq!(
         a.log.0.borrow().last().unwrap(),
         "diagnose create-aeronautica"
@@ -754,13 +785,24 @@ fn cierre_por_senal() {
 
 fn aviso_de_version_nueva() {
     let a = home_app("es");
-    a.ctl.update_checked(Some(fixtures::sample_update()), false);
+    let update = UpdateView {
+        notes: Some("Novedades:\n- Actualizador integrado\n- Bandeja".into()),
+        ..fixtures::sample_update()
+    };
+    a.ctl.update_checked(Some(update), false);
     settle();
     let n = a.ui.global::<Notices>();
     assert!(n.get_update_shown());
+    // The package revision (`.r40`) says nothing to the user.
+    assert_eq!(n.get_update_version(), "0.2.0");
     assert_eq!(
         n.get_update_status(),
-        "Actualizador integrado y arreglos de la bandeja."
+        "Novedades:\n- Actualizador integrado\n- Bandeja"
+    );
+    // The strip has one line.
+    assert_eq!(
+        n.get_update_line(),
+        "Novedades: - Actualizador integrado - Bandeja"
     );
     click(&by_id(&a.ui, "update-install")[0]);
     assert_eq!(a.log.0.borrow().last().unwrap(), "install");
@@ -768,6 +810,17 @@ fn aviso_de_version_nueva() {
     a.ctl.update_installed(Ok("/tmp/Shard.AppImage".into()));
     settle();
     assert_eq!(n.get_update_phase(), UpdatePhase::Ready);
+    // Restarting quits: with a modpack installing it says to wait instead.
+    let content = a.ui.global::<ContentState>();
+    content.set_modpack_running("Pack".into());
+    click(&by_label(&a.ui, "Reiniciar"));
+    assert_eq!(a.log.0.borrow().last().unwrap(), "install");
+    assert_eq!(
+        a.ui.get_toast_message(),
+        "«Pack» se está instalando. Reinicia cuando termine."
+    );
+    assert!(a.ui.get_toast_error(), "nothing was restarted: no check");
+    content.set_modpack_running("".into());
     click(&by_label(&a.ui, "Reiniciar"));
     assert_eq!(
         a.log.0.borrow().last().unwrap(),
@@ -781,8 +834,205 @@ fn aviso_de_version_nueva() {
     // A dismissed notice does not come back with the same version on an automatic check.
     click(&inside(&by_id(&a.ui, "update-banner")[0], "Cerrar"));
     assert!(!n.get_update_shown());
+    assert!(by_id(&a.ui, "update-banner").is_empty());
     a.ctl.update_checked(Some(fixtures::sample_update()), false);
     assert!(!n.get_update_shown());
+}
+
+/// The notices have their own room: strips of 52 px under the page, the crash on top, right of
+/// the rail. They cover neither «Jugar» nor the toast.
+fn los_avisos_ocupan_su_sitio() {
+    for lang in ["es", "en"] {
+        let a = home_app(lang);
+        a.ctl.show_crash(CrashNotice {
+            game_id: 2,
+            instance_id: "create-aeronautica".into(),
+            code: Some(1),
+            crash_report: None,
+            signal: None,
+        });
+        a.ctl.update_checked(Some(fixtures::sample_update()), false);
+        a.ui.set_toast_message("Copiado".into());
+        a.ui.set_toast_shown(true);
+        // Physical: 1280 × 800, 1200 × 750 and 960 × 600 logical, the smallest window.
+        for (w, h) in [(1280.0, 800.0), (960.0, 600.0), (768.0, 480.0)] {
+            resize_physical(&a.ui, w, h);
+            let at = format!("{lang} {w} × {h}");
+            let sf = a.ui.window().scale_factor();
+            let (w, h) = (w / sf, h / sf);
+            let near = |got: f32, want: f32, what: &str| {
+                assert!((got - want).abs() < 0.5, "{at}, {what}: {got}, want {want}");
+            };
+            let rail = right(&by_id(&a.ui, "rail")[0]);
+            let (crash, update) = (
+                &by_id(&a.ui, "crash-banner")[0],
+                &by_id(&a.ui, "update-banner")[0],
+            );
+            near(
+                update.absolute_position().y,
+                bottom(crash),
+                "one on the other",
+            );
+            near(bottom(update), h, "the bottom");
+            for strip in [crash, update] {
+                near(strip.size().height, 52.0, "height");
+                near(strip.absolute_position().x, rail, "left");
+                near(right(strip), w, "right");
+                let close = inside(strip, if lang == "es" { "Cerrar" } else { "Close" });
+                assert!(right(&close) <= w, "{at}: the close button is outside");
+            }
+            let top = crash.absolute_position().y;
+            let play = bottom(&by_id(&a.ui, "hero-play-btn")[0]);
+            assert!(play <= top, "{at}: «Jugar» ends at {play}, strips at {top}");
+            near(bottom(&by_id(&a.ui, "toast")[0]), top - 24.0, "the toast");
+        }
+    }
+}
+
+/// The modpack strip takes the place of the new version one, under the crash: two at most.
+fn la_franja_del_modpack() {
+    let a = home_app("es");
+    a.ctl.show_crash(CrashNotice {
+        game_id: 2,
+        instance_id: "create-aeronautica".into(),
+        code: Some(1),
+        crash_report: None,
+        signal: None,
+    });
+    a.ctl.update_checked(Some(fixtures::sample_update()), false);
+    let n = a.ui.global::<Notices>();
+    let line = "Descargando archivos · 187 de 212";
+    n.set_modpack_line(line.into());
+    n.set_modpack_progress(0.88);
+    n.set_modpack_has_warnings(true);
+    for (w, h) in [(1280.0, 800.0), (960.0, 600.0), (768.0, 480.0)] {
+        resize_physical(&a.ui, w, h);
+        let sf = a.ui.window().scale_factor();
+        let (w, h) = (w / sf, h / sf);
+        for (state, buttons) in [
+            (ModpackNotice::Installing, vec!["Ver progreso"]),
+            (
+                ModpackNotice::Ready,
+                vec!["Abrir instancia", "Ver avisos", "Cerrar"],
+            ),
+            (
+                ModpackNotice::Failed,
+                vec!["Reintentar", "Detalles", "Cerrar"],
+            ),
+        ] {
+            let at = format!("{state:?} {w} × {h}");
+            n.set_modpack(state);
+            n.set_modpack_title("Instalando «Fabulously Optimized»".into());
+            settle();
+            assert!(by_id(&a.ui, "update-banner").is_empty(), "{at}");
+            let crash = &by_id(&a.ui, "crash-banner")[0];
+            let strip = &by_id(&a.ui, "modpack-banner")[0];
+            let top = strip.absolute_position().y;
+            assert!((top - bottom(crash)).abs() < 0.5, "{at}: {top}");
+            assert!((strip.size().height - 52.0).abs() < 0.5, "{at}");
+            assert!((bottom(strip) - h).abs() < 0.5, "{at}: {}", bottom(strip));
+            for b in &buttons {
+                let b = inside(strip, b);
+                assert!(
+                    right(&b) <= w && bottom(&b) <= h,
+                    "{at}: {} × {}",
+                    right(&b),
+                    bottom(&b)
+                );
+            }
+            let closes = strip
+                .query_descendants()
+                .match_predicate(|e| e.accessible_label().as_deref() == Some("Cerrar"))
+                .find_all()
+                .len();
+            assert_eq!(closes, usize::from(buttons.contains(&"Cerrar")), "{at}");
+        }
+    }
+
+    // A long name is the one that is cut, and it is whole in its tooltip.
+    let long = "Instalando «Un modpack con un nombre larguísimo que no cabe en su franja»";
+    n.set_modpack(ModpackNotice::Installing);
+    n.set_modpack_title(long.into());
+    settle();
+    let strip = &by_id(&a.ui, "modpack-banner")[0];
+    let (title, count) = (inside(strip, long), inside(strip, line));
+    assert!(count.size().width >= 180.0, "{:?}", count.size());
+    assert!(right(&title) <= count.absolute_position().x);
+    point_at(&a.ui, &title);
+    settle();
+    slint::platform::update_timers_and_animations();
+    let tooltip = by_id(&a.ui, "tooltip").remove(0);
+    assert_eq!(tooltip.accessible_label().unwrap(), long);
+
+    // With the reason of a failure cut too, the tooltip has both.
+    let reason = shard_ui::i18n::text("es", "errNetConnect");
+    n.set_modpack(ModpackNotice::Failed);
+    n.set_modpack_title("No se pudo instalar «Fabulously Optimized»".into());
+    n.set_modpack_line(reason.as_str().into());
+    a.ui.window().dispatch_event(WindowEvent::PointerExited);
+    settle();
+    let strip = &by_id(&a.ui, "modpack-banner")[0];
+    point_at(
+        &a.ui,
+        &inside(strip, "No se pudo instalar «Fabulously Optimized»"),
+    );
+    settle();
+    slint::platform::update_timers_and_animations();
+    let tooltip = by_id(&a.ui, "tooltip").remove(0);
+    assert_eq!(
+        tooltip.accessible_label().unwrap(),
+        format!("No se pudo instalar «Fabulously Optimized» · {reason}")
+    );
+
+    n.set_modpack(ModpackNotice::None);
+    settle();
+    assert_eq!(by_id(&a.ui, "update-banner").len(), 1);
+}
+
+/// At the bottom of the window a tooltip goes above what it explains, not over it.
+fn los_globos_no_tapan_su_aviso() {
+    let a = home_app("es");
+    a.ctl.show_crash(CrashNotice {
+        game_id: 2,
+        instance_id: "create-aeronautica".into(),
+        code: Some(1),
+        crash_report: None,
+        signal: None,
+    });
+    let update = UpdateView {
+        notes: Some("Una lista de novedades que no cabe en la franja. ".repeat(6)),
+        ..fixtures::sample_update()
+    };
+    a.ctl.update_checked(Some(update), false);
+    settle();
+    let strip = |id: &str| by_id(&a.ui, id).remove(0);
+    let title = inside(&strip("update-banner"), "Shard 0.2.0 disponible");
+    for (what, on, tip) in [
+        (
+            "close, on top",
+            inside(&strip("crash-banner"), "Cerrar"),
+            "Cerrar",
+        ),
+        (
+            "close, at the bottom",
+            inside(&strip("update-banner"), "Cerrar"),
+            "Cerrar",
+        ),
+        ("the notes", title, "Una lista"),
+    ] {
+        point_at(&a.ui, &on);
+        settle();
+        slint::platform::update_timers_and_animations();
+        let tooltip = by_id(&a.ui, "tooltip").remove(0);
+        let text = tooltip.accessible_label().unwrap();
+        assert!(text.starts_with(tip), "{what}: «{text}»");
+        let (top, end) = (tooltip.absolute_position().y, bottom(&tooltip));
+        assert!(
+            end <= on.absolute_position().y || top >= bottom(&on),
+            "{what}: the tooltip, {top} to {end}, covers it"
+        );
+        assert!(top >= 8.0 && end <= 792.0, "{what}: {top} to {end}");
+    }
 }
 
 /// Element with that label inside another.
@@ -1005,6 +1255,7 @@ fn el_globo_del_avatar_sale_al_venir_de_ajustes() {
 
 fn estilos_y_escala_de_ui() {
     let a = home_app("es");
+    assert!(!a.ui.global::<Theme>().get_card_border(), "Shard");
     a.ctl.set_prefs(UiPrefs {
         style: Style::Aurora,
         ..Default::default()
@@ -1015,6 +1266,7 @@ fn estilos_y_escala_de_ui() {
     assert_ne!(pal.get_accent(), slint::Color::from_rgb_u8(255, 255, 255));
     assert_eq!(a.ui.global::<Backdrop>().get_kind(), BackdropKind::Image);
     assert_eq!(a.ui.global::<Theme>().get_radius_card(), 12.0);
+    assert!(a.ui.global::<Theme>().get_card_border());
     a.ctl.set_prefs(UiPrefs {
         style: Style::Graphite,
         ..Default::default()
@@ -1128,9 +1380,18 @@ fn se_adapta_al_ancho_de_la_ventana() {
     let rows = by_id(&a.ui, "row");
     assert_eq!(rows[0].absolute_position().y, rows[1].absolute_position().y);
     assert!(rows[1].absolute_position().x >= right(&rows[0]));
+    assert_eq!(by_id(&a.ui, "instances-list").len(), 2);
     resize_physical(&a.ui, 1280.0, 800.0);
     let rows = by_id(&a.ui, "row");
-    assert!(rows[1].absolute_position().y > rows[0].absolute_position().y);
+    // One panel holds them all, one row right under the other.
+    let panel = by_id(&a.ui, "instances-list");
+    assert_eq!(panel.len(), 1);
+    assert_eq!(panel[0].size().height, 5.0 * 56.0);
+    assert_eq!(rows[0].size().height, 56.0);
+    assert_eq!(
+        rows[1].absolute_position().y - rows[0].absolute_position().y,
+        56.0
+    );
 }
 
 /// Resize as winit sends it: physical size converted with the window's current scale (the
@@ -1172,6 +1433,9 @@ fn interacciones() {
     aviso_de_cierre_inesperado();
     cierre_por_senal();
     aviso_de_version_nueva();
+    los_avisos_ocupan_su_sitio();
+    la_franja_del_modpack();
+    los_globos_no_tapan_su_aviso();
     entrar_a_un_servidor();
     jugar_visible_en_ventanas_bajas();
     cambiar_cuenta_desde_inicio();

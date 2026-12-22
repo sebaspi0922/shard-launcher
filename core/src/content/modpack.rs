@@ -1,6 +1,6 @@
-//! Modpacks: Modrinth `.mrpack` and CurseForge zip. They create an instance, download the
-//! files with SHA-1 and extract the `overrides` with zip-slip protection. If something
-//! fails, the half-built instance is deleted.
+//! Modpacks: Modrinth `.mrpack` and CurseForge zip. They download the files with SHA-1 and
+//! extract the `overrides` with zip-slip protection into a hidden folder, which is placed as an
+//! instance when it is complete. If something fails, the folder is deleted.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -14,9 +14,9 @@ use super::types::{ContentKind, Source};
 use super::{Content, ContentFile, ContentIndex, save_index};
 use crate::download::{DownloadTask, Verify, download_all, download_one, sha1_file};
 use crate::events::{Event, ProgressUnit, TaskGuard};
-use crate::fsutil::blocking;
+use crate::fsutil::{blocking, sync_tree};
 use crate::install::next_task_id;
-use crate::instance::{GameVersion, Instance, LoaderKind, NewInstance};
+use crate::instance::{GameVersion, Instance, LoaderKind, slugify};
 use crate::notice::{self, Notice, Warnings};
 use crate::paths::{safe_join, single_segment};
 use crate::{Error, Result};
@@ -613,9 +613,10 @@ impl Content {
         })
     }
 
-    /// Skeleton common to both formats: creates the plan's instance, installs (`armar` gives the
-    /// downloads and the `content.json` entries from the planned files) and, if something fails,
-    /// discards it whole.
+    /// Skeleton common to both formats: builds the plan's instance in a hidden folder (`armar`
+    /// gives the downloads and the `content.json` entries from the planned files) and places it
+    /// when it is complete, so a half-made one is never listed, played or deleted. If something
+    /// fails, the folder is deleted; if the app closes halfway, a later start deletes it.
     async fn run_pack_install<T>(
         &self,
         plan: PackPlan<T>,
@@ -629,32 +630,60 @@ impl Content {
             files: planned,
             warnings,
         } = plan;
-        let instance = self
-            .core
-            .create_instance(NewInstance { name, game })
-            .await?;
-        let game_dir = self.core.instance_game_dir(&instance.id)?;
-
-        let result = async {
+        // What `create_instance` checks, before downloading anything.
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::InvalidInput("the name cannot be empty".into()));
+        }
+        self.core.validate_game(&game).await?;
+        let base = slugify(name);
+        let planned_id = self.core.unique_instance_id(name).await?;
+        let new = Instance::nueva(name, game);
+        let staged = self.core.import_staging_dir().await?;
+        let task_id = next_task_id();
+        let task = TaskGuard::new(&self.core.inner.events, task_id);
+        let filled = async {
+            let game_dir = staged.join("game");
+            tokio::fs::create_dir(&game_dir)
+                .await
+                .map_err(|e| Error::io(&game_dir, e))?;
             let (tasks, entries) = armar(&game_dir, &planned)?;
-            self.finish_pack(&instance, pack, tasks, entries, override_prefixes)
+            self.fill_pack(task_id, &staged, pack, tasks, entries, override_prefixes)
                 .await
         }
         .await;
-
-        match result {
-            Ok((downloaded, overrides)) => Ok(ModpackInstall {
-                instance,
-                files_total: planned.len(),
-                files_downloaded: downloaded,
-                overrides_extracted: overrides,
-                warnings,
-            }),
-            Err(e) => {
-                self.discard_instance(&instance.id).await;
-                Err(e)
+        let placed = match filled {
+            Ok(counts) => {
+                let core = self.core.clone();
+                // In its own task: once the folder starts to move, dropping the install does not
+                // leave an instance in place whose task closed as failed.
+                tokio::spawn(async move {
+                    let r = core.place_imported(&staged, &planned_id, &base, new).await;
+                    if r.is_err() {
+                        staged.discard().await;
+                    }
+                    task.finish(&r);
+                    r
+                })
+                .await
+                .unwrap_or_else(|e| Err(Error::InvalidInput(format!("place task: {e}"))))
+                .map(|instance| (instance, counts))
             }
-        }
+            Err(e) => {
+                staged.discard().await;
+                let r = Err(e);
+                task.finish(&r);
+                r
+            }
+        };
+        let (instance, (files_downloaded, overrides_extracted)) = placed?;
+        Ok(ModpackInstall {
+            instance,
+            files_total: planned.len(),
+            files_downloaded,
+            overrides_extracted,
+            warnings,
+        })
     }
 
     async fn install_mrpack_file(
@@ -972,34 +1001,17 @@ impl Content {
         ))
     }
 
-    /// Downloads, extracts the overrides and writes `content.json`.
-    async fn finish_pack(
-        &self,
-        instance: &Instance,
-        pack: &Path,
-        tasks: Vec<DownloadTask>,
-        entries: Vec<(String, ContentFile)>,
-        override_prefixes: Vec<String>,
-    ) -> Result<(usize, usize)> {
-        let task_id = next_task_id();
-        let tarea = TaskGuard::new(&self.core.inner.events, task_id);
-        let result = self
-            .finish_pack_tarea(task_id, instance, pack, tasks, entries, override_prefixes)
-            .await;
-        tarea.finish(&result);
-        result
-    }
-
-    async fn finish_pack_tarea(
+    /// Downloads, extracts the overrides and writes `content.json` in `staged`. Returns the
+    /// files downloaded and the overrides extracted.
+    async fn fill_pack(
         &self,
         task_id: u64,
-        instance: &Instance,
+        staged: &Path,
         pack: &Path,
         tasks: Vec<DownloadTask>,
         entries: Vec<(String, ContentFile)>,
         override_prefixes: Vec<String>,
     ) -> Result<(usize, usize)> {
-        let game_dir = self.core.instance_game_dir(&instance.id)?;
         let events = self.core.inner.events.clone();
         let concurrency = self.core.settings().await.max_concurrent_downloads;
         let downloaded = download_all(
@@ -1022,7 +1034,7 @@ impl Content {
 
         let written = {
             let pack = pack.to_path_buf();
-            let game_dir = game_dir.clone();
+            let game_dir = staged.join("game");
             blocking(move || extract_overrides(&pack, &override_prefixes, &game_dir)).await?
         };
         let overwritten: HashSet<&str> = written.iter().map(String::as_str).collect();
@@ -1033,17 +1045,11 @@ impl Content {
             .map(|(_, e)| e)
             .collect();
         let index = ContentIndex { schema: 1, files };
-        save_index(&self.index_path(&instance.id)?, &index).await?;
+        save_index(&staged.join("content.json"), &index).await?;
+        // Its `instance.json` says that the instance is complete: after a power cut too.
+        let game_dir = staged.join("game");
+        blocking(move || sync_tree(&game_dir)).await?;
         Ok((downloaded, written.len()))
-    }
-
-    /// Completely deletes the half-created instance (without going through the trash).
-    async fn discard_instance(&self, id: &str) {
-        if let Ok(dir) = self.core.instance_dir(id)
-            && let Err(e) = tokio::fs::remove_dir_all(&dir).await
-        {
-            tracing::warn!(error = %e, "could not clean up the half-created instance");
-        }
     }
 }
 

@@ -338,7 +338,7 @@ export component SelectMenuLayer inherits Rectangle {
             border-radius: Theme.radius-card;
             background: Theme.blend(Palette.surface3, Palette.background);
             border-width: 1px;
-            border-color: Palette.border;
+            border-color: Palette.layer-edge;
             drop-shadow-color: Theme.shadow;
             drop-shadow-blur: 16px;
             drop-shadow-offset-y: 6px;
@@ -365,7 +365,7 @@ export component SelectMenuLayer inherits Rectangle {
                         min-height: root.row-h;
                         preferred-width: row.preferred-width;
                         border-radius: Theme.radius-control;
-                        background: item-ta.has-hover || active ? Palette.surface2 : transparent;
+                        background: item-ta.has-hover || active ? Palette.hover : transparent;
                         accessible-role: list-item;
                         accessible-label: o.label;
                         accessible-checkable: true;

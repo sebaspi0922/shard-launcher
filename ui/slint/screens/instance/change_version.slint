@@ -4,19 +4,16 @@
 
 import { Palette, Type } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
-import { Fmt } from "../../fmt.slint";
 import { Txt, Icon, Wrapped } from "../../components/base.slint";
 import { FilledButton, TextButton } from "../../components/buttons.slint";
 import { FormDialog, DialogActions, ErrorNote } from "../../components/feedback.slint";
-import { Tag } from "../../components/common.slint";
 import { PickerData, VersionPicker, LoaderColumn } from "create_instance.slint";
 
 export global ChangeVersionState {
     in property <bool> open;
     in property <string> name;
-    // «Ahora: 1.21.4 · Fabric 0.16.10» y su loader.
+    // «Ahora: 1.21.4 · Fabric 0.16.10».
     in property <string> current;
-    in property <string> current-loader;
     // There are changes: the arrow and the new value are shown ("1.21.4 · NeoForge").
     in property <bool> changed;
     in property <string> target;
@@ -56,7 +53,7 @@ component BackupCheck inherits Rectangle {
     accessible-action-default => { if root.enabled { root.toggled(!root.checked); } }
     Rectangle {
         border-radius: 6px;
-        background: ta.has-hover && root.enabled ? Palette.surface1 : transparent;
+        background: ta.has-hover && root.enabled ? Palette.hover : transparent;
     }
     row := HorizontalLayout {
         Rectangle {
@@ -68,7 +65,8 @@ component BackupCheck inherits Rectangle {
                 height: 18px;
                 border-radius: 4px;
                 border-width: root.checked ? 0 : 1.5px;
-                border-color: root.enabled ? Palette.border-strong : Palette.border;
+                // On the lighter row under the pointer `border-strong` falls to 2.7:1 in Shard.
+                border-color: !root.enabled ? Palette.border : ta.has-hover ? Palette.text-muted : Palette.border-strong;
                 background: !root.checked ? (root.enabled ? transparent : Palette.surface2) : root.enabled ? Palette.accent : Palette.text-disabled;
                 if root.checked: Path {
                     width: 14px;
@@ -102,13 +100,13 @@ component ChangeVersionDialog inherits FormDialog {
             height: current.height;
             accessible-role: groupbox;
             accessible-id: "code";
-            current := Tag { text: @tr("changeVersionCurrent", ChangeVersionState.current); dot: Fmt.loader-color(ChangeVersionState.current-loader); accessible-id: "version-tag"; }
+            current := Txt { width: self.preferred-width; text: @tr("changeVersionCurrent", ChangeVersionState.current); style: Type.body; color: Palette.text-secondary; accessible-id: "version-tag"; }
         }
         if ChangeVersionState.changed: HorizontalLayout {
             Rectangle { width: 8px; }
             Icon { glyph: Icons.arrow-forward; size: 16px; color: Palette.text-muted; y: (parent.height - self.height) / 2; }
             Rectangle { width: 8px; }
-            Tag { text: ChangeVersionState.target; dot: Fmt.loader-color(ChangeVersionState.target-loader); strong: true; accessible-id: "version-tag"; }
+            Txt { text: ChangeVersionState.target; style: Type.body; color: Palette.text; accessible-id: "version-tag"; }
         }
     }
     Rectangle { height: 16px; }

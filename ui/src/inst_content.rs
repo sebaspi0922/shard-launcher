@@ -150,28 +150,52 @@ pub fn matches(c: &Item, filter: Filter, query: &str) -> bool {
             .contains(&q)
 }
 
-/// Files of unknown origin (the ones «Identificar» ("Identify") tries to recognize on
-/// Modrinth and CurseForge: a Horizon `.hmod` is not there).
-pub fn unknown(items: &[Item]) -> usize {
-    listed(items)
-        .filter(|c| c.source == "unknown" && !c.file.ends_with(".hmod"))
-        .count()
+/// Its origin is unknown and «Identificar» ("Identify") can look for it on Modrinth and
+/// CurseForge: a Horizon `.hmod` is not there, and the core skips folders.
+fn identifiable(c: &Item) -> bool {
+    c.source == "unknown" && !c.is_dir && !c.file.ends_with(".hmod")
 }
 
-/// Second line of the row: file (if there is a project name), version and size (if it is
-/// not a folder).
-pub fn details(lang: &str, c: &Item) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    if c.project_name.is_some() {
-        parts.push(c.file.clone());
-    }
-    if let Some(v) = &c.version_number {
-        parts.push(v.clone());
-    }
+/// Files that «Identificar» would try to recognize.
+pub fn unknown(items: &[Item]) -> usize {
+    listed(items).filter(|c| identifiable(c)).count()
+}
+
+/// Where most files of the instance come from: a row only says its source when it is another.
+/// From every file, not from what the filter leaves, so that filtering does not change a row.
+pub fn usual_source(items: &[Item]) -> &'static str {
+    // `max_by_key` keeps the last one on a tie: Modrinth first, then CurseForge.
+    ["horizon", "curseforge", "modrinth"]
+        .into_iter()
+        .max_by_key(|s| listed(items).filter(|c| c.source == *s).count())
+        .unwrap_or("modrinth")
+}
+
+/// Second line of the row: version, size (if it is not a folder) and the source if it is not
+/// the `usual` one. What «Identificar» can solve goes apart, in amber (`ContentRow::unknown`).
+pub fn details(lang: &str, c: &Item, usual: &str) -> String {
+    let mut parts: Vec<String> = c.version_number.iter().cloned().collect();
     if !c.is_dir {
         parts.push(i18n::format_bytes(lang, c.size));
     }
-    parts.join("  ·  ")
+    if c.source == "unknown" {
+        if !identifiable(c) {
+            parts.push(i18n::text(lang, "sourceUnknown"));
+        }
+    } else if c.source != usual {
+        parts.push(crate::content::source_name(lang, &c.source));
+    }
+    parts.join(" · ")
+}
+
+/// `latest` as the update button says it: without its build metadata (`+mc1.21.4`) when the
+/// installed version has the same. A `-beta` always shows.
+pub fn short_version<'a>(current: Option<&str>, latest: &'a str) -> &'a str {
+    let build = |v: &str| v.split_once('+').map(|(_, b)| b.to_owned());
+    match latest.split_once('+') {
+        Some((short, b)) if current.and_then(build).as_deref() == Some(b) => short,
+        _ => latest,
+    }
 }
 
 /// Text of an ARB key with a plural (`{n, plural, =1{…} other{…}}`) for `n`, with the
@@ -851,22 +875,26 @@ impl InstContent {
             .map(|u| (u.key(), u.latest.as_str()))
             .collect();
         let updating = self.updating.borrow();
+        let usual = usual_source(&items);
         let rows: Vec<ContentRow> = items
             .iter()
             .filter(|c| matches(c, filter, &query))
             .map(|c| {
                 let k = c.key();
+                let new = latest.get(&k).copied().unwrap_or("");
                 let image = icons.get(&k).and_then(|u| images.get(u).cloned().flatten());
                 ContentRow {
                     key: k.as_str().into(),
                     kind: c.kind.as_str().into(),
                     name: c.name().into(),
-                    details: details(&lang, c).into(),
-                    source: c.source.as_str().into(),
+                    file: c.project_name.as_ref().map_or("", |_| &c.file).into(),
+                    details: details(&lang, c, usual).into(),
+                    unknown: identifiable(c),
                     enabled: c.enabled,
                     has_icon: image.is_some(),
                     icon: image.unwrap_or_default(),
-                    update: latest.get(&k).copied().unwrap_or("").into(),
+                    update: new.into(),
+                    update_label: short_version(c.version_number.as_deref(), new).into(),
                     updating: updating.contains(&k) || self.updating_all.get(),
                 }
             })
@@ -1091,12 +1119,69 @@ mod tests {
         let mut c = item("mod", "sodium.jar", Some("Sodium"), "modrinth");
         c.version_number = Some("0.6.13".into());
         c.size = 1180 * 1024;
-        assert_eq!(details("es", &c), "sodium.jar  ·  0.6.13  ·  1,2 MB");
-        // Without a project the file is already the title; a folder has no size.
+        assert_eq!(details("es", &c, "modrinth"), "0.6.13 · 1,2 MB");
+        assert_eq!(
+            details("es", &c, "curseforge"),
+            "0.6.13 · 1,2 MB · Modrinth"
+        );
+        // Nothing to do about a folder or a `.hmod` of unknown origin: it is one more datum.
         let mut d = item("resourcepack", "pack", None, "unknown");
         d.is_dir = true;
-        assert_eq!(details("es", &d), "");
+        assert_eq!(details("es", &d, "modrinth"), "Origen desconocido");
         assert_eq!(d.name(), "pack");
+        let h = item("mod", "x.hmod", None, "unknown");
+        assert_eq!(details("en", &h, "horizon"), "0 B · Unknown source");
+        // «Identificar» can try this one: it is said apart, in amber.
+        let j = item("mod", "x.jar", None, "unknown");
+        assert_eq!(details("es", &j, "modrinth"), "0 B");
+        assert_eq!(unknown(&[d, h, j]), 1);
+    }
+
+    #[test]
+    fn origen_habitual() {
+        let of = |sources: &[&str]| {
+            let list: Vec<Item> = sources
+                .iter()
+                .map(|s| item("mod", "x.jar", None, s))
+                .collect();
+            usual_source(&list)
+        };
+        assert_eq!(
+            of(&["modrinth", "curseforge", "curseforge", "unknown"]),
+            "curseforge"
+        );
+        assert_eq!(of(&["horizon", "unknown", "unknown"]), "horizon");
+        assert_eq!(of(&["curseforge", "modrinth"]), "modrinth");
+        assert_eq!(of(&["horizon", "curseforge"]), "curseforge");
+        assert_eq!(of(&["unknown"]), "modrinth");
+        assert_eq!(of(&[]), "modrinth");
+        // Datapacks are listed in Mundos.
+        let list = [
+            item("datapack", "a.zip", None, "modrinth"),
+            item("datapack", "b.zip", None, "modrinth"),
+            item("mod", "c.jar", None, "curseforge"),
+        ];
+        assert_eq!(usual_source(&list), "curseforge");
+    }
+
+    #[test]
+    fn version_corta() {
+        for (current, latest, shown) in [
+            (Some("0.6.13+mc1.21.4"), "0.6.14+mc1.21.4", "0.6.14"),
+            (
+                Some("0.6.13+mc1.21.4"),
+                "0.6.14+mc1.21.5",
+                "0.6.14+mc1.21.5",
+            ),
+            (Some("0.6.13"), "0.6.14+mc1.21.4", "0.6.14+mc1.21.4"),
+            (Some("0.6.13+mc1.21.4"), "0.6.14", "0.6.14"),
+            (None, "0.6.14+mc1.21.4", "0.6.14+mc1.21.4"),
+            (Some("0.9"), "1.0-beta", "1.0-beta"),
+            (Some("0.9-beta"), "1.0-beta", "1.0-beta"),
+            (Some("1.0+a+b"), "1.1+a+b", "1.1"),
+        ] {
+            assert_eq!(short_version(current, latest), shown, "{current:?}");
+        }
     }
 
     #[test]

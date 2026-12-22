@@ -23,9 +23,9 @@ use shard_ui::instance::InstanceDetail;
 use shard_ui::trash::Trash;
 use shard_ui::{
     ChangeVersionState, CreateInstanceState, InstanceState, InstanceTab, MainWindow, Route,
-    SelectMenu, TrashState,
+    SelectMenu, Tips, TrashState,
 };
-use slint::platform::Key;
+use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, Model};
 
 struct App {
@@ -528,7 +528,7 @@ fn papelera_recuperar_borrar_y_vaciar() {
     let left: Vec<i32> = st.get_items().iter().map(|i| i.days_left).collect();
     assert_eq!(left, [28, 11]);
     assert!(
-        ElementHandle::find_by_accessible_label(&a.ui, "28 days left")
+        ElementHandle::find_by_accessible_label(&a.ui, "deleted in 28 days")
             .next()
             .is_some()
     );
@@ -619,6 +619,104 @@ fn papelera_recuperar_borrar_y_vaciar() {
     let _ = &a.ctl;
 }
 
+/// The trash says of each edition the same as the other lists, and the confirmation does not
+/// promise to delete the worlds of Bedrock, which are not in the trash.
+fn papelera_de_las_tres_ediciones() {
+    let a = app("es");
+    a.ctl.set_instances(mixta());
+    let st = a.ui.global::<TrashState>();
+    a.trash.open();
+    let list = papelera_mixta();
+    a.trash.listed(Ok(list.clone()));
+    settle();
+    for label in [
+        "se borra en 27 días",
+        "se borra en 2 días",
+        "se borra al volver a abrir Shard",
+    ] {
+        assert!(hay(&a.ui, label), "no está «{label}»");
+    }
+    let rows: Vec<_> = st
+        .get_items()
+        .iter()
+        .map(|i| (i.edition.to_string(), i.meta.to_string()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("java", "1.20.1 · Forge"),
+            ("horizon", "26.3 · nightly 2026-12-13"),
+            ("bedrock", "BedrockOnLinux"),
+        ]
+        .map(|(e, m)| (e.to_owned(), m.to_owned()))
+    );
+
+    let java = "Se borran sus mundos, mods y copias de seguridad. No se puede deshacer.";
+    let bedrock = "Los mundos y packs de Bedrock no se tocan: están en la carpeta del juego.";
+    let only_bedrock = format!("No se puede deshacer. {bedrock}");
+    let mixed = format!("{java} {bedrock}");
+    let confirms = |row: Option<usize>, kind: i32, body: &str| {
+        match row {
+            Some(i) => st.invoke_ask_purge(list[i].trash_id.as_str().into()),
+            None => st.invoke_ask_empty(),
+        }
+        settle();
+        assert_eq!(st.get_confirm_bedrock(), kind, "{row:?}");
+        assert!(hay(&a.ui, body), "{row:?}: no dice «{body}»");
+        st.invoke_cancel_confirm();
+        settle();
+    };
+    confirms(Some(2), 2, &only_bedrock);
+    confirms(Some(1), 0, java);
+    confirms(None, 1, &mixed);
+
+    // A name that does not fit pushes nothing out of its place. All of them are overdue: the
+    // longest date.
+    let mut long = list;
+    let (name, overdue) = ("Expedición".repeat(12), long[2].deleted_at);
+    for t in &mut long {
+        t.instance.name = name.clone();
+        t.deleted_at = overdue;
+    }
+    a.trash.listed(Ok(long));
+    settle();
+    let edges = |id: &str| -> Vec<(f32, f32)> {
+        by_id(&a.ui, id)
+            .iter()
+            .map(|e| {
+                let x = e.absolute_position().x;
+                (x, x + e.size().width)
+            })
+            .collect()
+    };
+    let dialog = edges("dialog")[0];
+    let (left, purge, restore) = (
+        edges("trash-left"),
+        edges("trash-purge"),
+        edges("trash-restore"),
+    );
+    assert_eq!((left.len(), purge.len(), restore.len()), (3, 3, 3));
+    for i in 0..3 {
+        assert!(left[i].1 <= purge[i].0, "fila {i}: {left:?} {purge:?}");
+        assert!(restore[i].1 <= dialog.1, "fila {i}: {restore:?}");
+    }
+
+    // The tooltip has all that is cut: of the Horizon one, its nightly too.
+    for (i, tip) in [
+        (0, name.clone()),
+        (1, format!("{name} · 26.3 · nightly 2026-12-13")),
+    ] {
+        let p = by_id(&a.ui, "trash-left")[i].absolute_position();
+        a.ui.window().dispatch_event(WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(p.x, p.y),
+        });
+        settle();
+        let tips = a.ui.global::<Tips>();
+        assert!(tips.get_shown());
+        assert_eq!(tips.get_text(), tip.as_str(), "fila {i}");
+    }
+}
+
 #[test]
 fn dialogos_de_instancias() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -636,4 +734,5 @@ fn dialogos_de_instancias() {
     cambiar_version_con_y_sin_copia();
     actualizar_loader_desde_el_menu();
     papelera_recuperar_borrar_y_vaciar();
+    papelera_de_las_tres_ediciones();
 }

@@ -1,5 +1,5 @@
 //! The accent says three things: this is the action, this is chosen, the focus is here. The
-//! small play and join buttons of Home are neutral until the pointer or the keyboard is on
+//! small play and join buttons of Home and «Entrar» in Servidores are neutral until the pointer or the keyboard is on
 //! them, and no dot repeats the loader the line next to it already names. Real pixels of the
 //! software renderer.
 //!
@@ -7,18 +7,32 @@
 
 mod comun;
 use comun::teclado::{focused, quitar_foco, tab};
-use comun::{NoActions, by_id, settle};
+use comun::{NoActions, by_id, by_label, settle};
 
 use std::rc::Rc;
 
 use i_slint_backend_testing::ElementHandle;
+use shard_ui::accounts::Accounts;
+use shard_ui::content::{Content, PAGE};
 use shard_ui::controller::Controller;
+use shard_ui::fixtures::Recorder;
 use shard_ui::instances::Phase;
-use shard_ui::{Fmt, MainWindow, Palette, Route, fixtures};
+use shard_ui::prefs::UiPrefs;
+use shard_ui::servers::Servers;
+use shard_ui::theme::Style;
+use shard_ui::{MainWindow, Palette, Route, fixtures};
 use slint::platform::WindowEvent;
 use slint::{Color, ComponentHandle, LogicalPosition, Rgba8Pixel, SharedPixelBuffer};
 
-const LOADERS: [&str; 6] = ["vanilla", "fabric", "forge", "quilt", "bedrock", "horizon"];
+/// The colours the loaders had, which no screen paints any more.
+const LOADERS: [(&str, [u8; 3]); 6] = [
+    ("vanilla", [0x6C, 0xCB, 0x5F]),
+    ("fabric", [0xDB, 0xC5, 0x9C]),
+    ("forge", [0x8F, 0xA6, 0xC9]),
+    ("quilt", [0xB2, 0x8C, 0xF5]),
+    ("bedrock", [0xB5, 0xC4, 0x55]),
+    ("horizon", [0x4F, 0xD1, 0xC5]),
+];
 
 fn app(route: Route) -> (MainWindow, Rc<Controller>) {
     let ui = MainWindow::new().unwrap();
@@ -89,7 +103,7 @@ fn center(e: &ElementHandle) -> LogicalPosition {
 fn play_and_join_are_neutral_until_pointed_or_focused() {
     let (ui, ctl) = app(Route::Home);
     let c = ui.global::<Palette>();
-    let (rest, lit) = (c.get_surface2(), c.get_accent_container());
+    let (rest, lit) = (c.get_surface3(), c.get_accent_container());
     let running = over(c.get_success(), 0.15, c.get_surface1());
     let nowhere = LogicalPosition::new(640.0, 60.0);
     for id in ["mini-play", "server-join"] {
@@ -150,21 +164,19 @@ fn play_and_join_are_neutral_until_pointed_or_focused() {
 /// Loader colours painted in a box of the window.
 fn loader_dots(ui: &MainWindow, x: f32, y: f32, w: f32, h: f32) -> Vec<&'static str> {
     let s = snap(ui);
-    let fmt = ui.global::<Fmt>();
     LOADERS
         .into_iter()
-        .filter(|l| {
-            let c = fmt.invoke_loader_color((*l).into());
-            let want = [c.red(), c.green(), c.blue()];
+        .filter(|(_, hue)| {
             (0..h as usize)
-                .any(|dy| (0..w as usize).any(|dx| pixel(&s, x + dx as f32, y + dy as f32) == want))
+                .any(|dy| (0..w as usize).any(|dx| pixel(&s, x + dx as f32, y + dy as f32) == *hue))
         })
+        .map(|(l, _)| l)
         .collect()
 }
 
 fn the_hero_and_the_cards_have_no_loader_dot() {
     let (ui, _ctl) = app(Route::Home);
-    // The tags of the hero: between its name and its play button.
+    // The data line of the hero: between its name and its play button.
     let name = &by_id(&ui, "txt-hero-name")[0];
     let play = &by_id(&ui, "hero-play-btn")[0];
     let (top, left) = (
@@ -172,7 +184,7 @@ fn the_hero_and_the_cards_have_no_loader_dot() {
         play.absolute_position().x,
     );
     let height = play.absolute_position().y - top;
-    assert!(height > 28.0, "the tags fit in {height} px");
+    assert!(height > 28.0, "the line fits in {height} px");
     let dots = loader_dots(&ui, left, top, 400.0, height);
     assert!(dots.is_empty(), "hero: {dots:?}");
     ui.hide().unwrap();
@@ -189,6 +201,186 @@ fn the_hero_and_the_cards_have_no_loader_dot() {
     ui.hide().unwrap();
 }
 
+/// Cards and rows have no line that marks the pointer: only their tone. A row keeps it over
+/// its play button, whose TouchArea takes the pointer from the row's.
+fn a_row_stays_lit_over_its_play_button() {
+    let (ui, ctl) = app(Route::Instances);
+    ctl.model.borrow_mut().grid = false;
+    ctl.refresh();
+    settle();
+    let c = ui.global::<Palette>();
+    // 6 px inside the left edge, at mid height: clear of the icon and of the dividers.
+    let grounds = || {
+        let s = snap(&ui);
+        by_id(&ui, "row")
+            .iter()
+            .map(|e| {
+                let (p, size) = (e.absolute_position(), e.size());
+                pixel(&s, p.x + 6.0, p.y + size.height / 2.0)
+            })
+            .collect::<Vec<_>>()
+    };
+    let g = grounds();
+    assert_eq!(g.len(), 5);
+    assert!(g.iter().all(|&p| near(p, c.get_surface1())), "{g:02X?}");
+    point(&ui, center(&by_id(&ui, "row-play")[0]));
+    let g = grounds();
+    assert!(near(g[0], c.get_surface2()), "the row pointed at: {g:02X?}");
+    assert!(near(g[1], c.get_surface1()), "the next one: {g:02X?}");
+
+    // In a style that draws the edge of its panels, the lit row does not cover it.
+    ctl.set_prefs(UiPrefs {
+        style: Style::Graphite,
+        ..Default::default()
+    });
+    settle();
+    let s = snap(&ui);
+    let row = &by_id(&ui, "row")[0];
+    let (x, y) = (
+        row.absolute_position().x,
+        row.absolute_position().y + row.size().height / 2.0,
+    );
+    let (edge, fill) = (pixel(&s, x, y), pixel(&s, x + 6.0, y));
+    assert!(edge[0] > fill[0] + 10, "edge {edge:02X?}, row {fill:02X?}");
+    ui.hide().unwrap();
+}
+
+/// «Instalar» is text on its card until the pointer or the keyboard is on it, and the card stays
+/// lit under it.
+fn install_is_quiet_until_pointed_or_focused() {
+    let (ui, ctl) = app(Route::Content);
+    let content = Content::new(&ui, ctl, Box::new(fixtures::Recorder::default()));
+    content.shown();
+    let s = content.search_state();
+    let page = fixtures::search_page(&s.filters, 0, PAGE);
+    content.page(s.generation(), Ok(page));
+    settle();
+    let c = ui.global::<Palette>();
+    let (rest, hovered, lit) = (c.get_surface1(), c.get_surface2(), c.get_accent());
+    // 4 px inside the left edge of the first two buttons, at mid height: clear of the text.
+    let grounds = || {
+        let s = snap(&ui);
+        [0, 1].map(|i| {
+            let e = &by_id(&ui, "card-play")[i];
+            pixel(&s, e.absolute_position().x + 4.0, center(e).y)
+        })
+    };
+    let shows = |want: Color, when: &str| {
+        let g = grounds();
+        assert!(near(g[0], want), "{when}: {g:02X?}");
+        assert!(near(g[1], rest), "the next card, {when}: {g:02X?}");
+    };
+    shows(rest, "at rest");
+    let icon = center(&by_id(&ui, "card-icon")[0]);
+    let button = center(&by_id(&ui, "card-play")[0]);
+    point(&ui, icon);
+    shows(hovered, "with the pointer on the card");
+    point(&ui, button);
+    shows(lit, "with the pointer on the button");
+    // The card under the button: 4 px above its fill, in the same column.
+    let s = snap(&ui);
+    let above = pixel(&s, button.x, button.y - 22.0);
+    assert!(near(above, hovered), "the card goes dark: {above:02X?}");
+    point(&ui, LogicalPosition::new(640.0, 60.0));
+    shows(rest, "after the pointer left");
+    let reached = (0..60).any(|_| {
+        tab(&ui);
+        focused(&ui).is_some_and(|f| f.id == "card-play")
+    });
+    assert!(reached, "Tab does not reach card-play");
+    shows(lit, "with the keyboard focus");
+    ui.hide().unwrap();
+}
+
+/// Servidores with its four servers and their statuses.
+fn servers_app() -> (MainWindow, Rc<Controller>) {
+    let (ui, ctl) = app(Route::Servers);
+    let rec = Recorder::default();
+    let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec.clone()), Box::new(|| 0));
+    let servers = Servers::new(&ui, ctl.clone(), acc, Box::new(rec));
+    ctl.on_refresh(move |_| servers.refresh());
+    ctl.set_statuses(fixtures::sample_statuses_all());
+    settle();
+    (ui, ctl)
+}
+
+/// «Entrar» weighs the same in every row of Servidores: neutral until the pointer or the
+/// keyboard is on it, so the amber of «Añadir servidor» is the only one at rest. The drag handle
+/// shows with the pointer on its row.
+fn servers_have_one_quiet_join() {
+    let (ui, ctl) = servers_app();
+    let c = ui.global::<Palette>();
+    let (rest, lit, card) = (c.get_surface3(), c.get_accent(), c.get_surface1());
+    let nowhere = LogicalPosition::new(640.0, 60.0);
+    let count = |when: &str, amber: usize| {
+        let f = fills(&ui, "server-play");
+        let n = f.iter().filter(|&&p| near(p, lit)).count();
+        let quiet = f.iter().filter(|&&p| near(p, rest)).count();
+        assert_eq!((n, quiet), (amber, 4 - amber), "{when}: {f:02X?}");
+    };
+    count("at rest", 0);
+
+    // The 28 px column of the handle, inside the edge of the card.
+    let handle_seen = || {
+        let s = snap(&ui);
+        let p = by_id(&ui, "server")[0].absolute_position();
+        (20..64)
+            .any(|dy| (9..37).any(|dx| !near(pixel(&s, p.x + dx as f32, p.y + dy as f32), card)))
+    };
+    assert!(!handle_seen(), "the handle shows at rest");
+    point(&ui, center(&by_id(&ui, "server")[0]));
+    assert!(handle_seen(), "no handle with the pointer on the row");
+    count("with the pointer on the row", 0);
+
+    point(&ui, center(&by_id(&ui, "server-play")[0]));
+    count("under the pointer", 1);
+    assert!(handle_seen(), "the button takes the handle away");
+    point(&ui, nowhere);
+    count("after the pointer left", 0);
+    let reached = (0..60).any(|_| {
+        tab(&ui);
+        focused(&ui).is_some_and(|f| f.id == "server-play")
+    });
+    assert!(reached, "Tab does not reach server-play");
+    count("with the keyboard focus", 1);
+    quitar_foco(&ui);
+    count("after the focus left", 0);
+
+    ctl.set_phase("vanilla-puro", Phase::Running);
+    settle();
+    let f = fills(&ui, "server-play");
+    let running = over(c.get_success(), 0.15, card);
+    assert!(near(f[1], running), "«En juego»: {f:02X?}");
+    ui.hide().unwrap();
+}
+
+/// The address and its instance read as one line: their first two letters, none with a
+/// descender, stand on the same row of pixels with and without a MOTD under them.
+fn the_instance_shares_the_baseline_of_the_address() {
+    let (ui, _ctl) = servers_app();
+    let s = snap(&ui);
+    let card = ui.global::<Palette>().get_surface1();
+    let inked = |p: [u8; 3]| p[0].abs_diff(card.red()) > 40;
+    for server in fixtures::sample_servers() {
+        let address = by_label(&ui, &server.address).absolute_position();
+        let foot = |x: f32| {
+            (0..18)
+                .rev()
+                .find(|dy| {
+                    (0..13).any(|dx| inked(pixel(&s, x + dx as f32, address.y + *dy as f32)))
+                })
+                .expect("the text is painted")
+        };
+        let instance = by_id(&ui, "server-instance")
+            .into_iter()
+            .map(|e| e.absolute_position())
+            .find(|p| (p.y - address.y).abs() < 4.0)
+            .expect("the instance is next to the address");
+        assert_eq!(foot(address.x), foot(instance.x), "{}", server.address);
+    }
+    ui.hide().unwrap();
+}
+
 #[test]
 fn accent_only_for_play_selection_and_focus() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -201,4 +393,8 @@ fn accent_only_for_play_selection_and_focus() {
     .expect("platform");
     play_and_join_are_neutral_until_pointed_or_focused();
     the_hero_and_the_cards_have_no_loader_dot();
+    a_row_stays_lit_over_its_play_button();
+    install_is_quiet_until_pointed_or_focused();
+    servers_have_one_quiet_join();
+    the_instance_shares_the_baseline_of_the_address();
 }

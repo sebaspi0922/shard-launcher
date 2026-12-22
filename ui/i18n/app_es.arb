@@ -17,6 +17,12 @@
     }
   },
   "closeDialogBody": "Puedes dejarlo en segundo plano o salir del todo. Las partidas abiertas no se cierran.",
+  "closeDialogModpack": "Si sales, se cancela la instalación de «{name}».",
+  "@closeDialogModpack": {
+    "placeholders": {
+      "name": {}
+    }
+  },
   "closeDialogMinimize": "Dejar en segundo plano",
   "closeDialogQuit": "Salir",
   "closeDialogRemember": "Recordar mi elección",
@@ -505,7 +511,7 @@
   "filterAny": "Cualquiera",
   "filterVersion": "Versión",
   "filterLoader": "Loader",
-  "sourceUnknown": "Desconocido",
+  "sourceUnknown": "Origen desconocido",
   "byAuthor": "de {author}",
   "@byAuthor": {
     "placeholders": {
@@ -890,8 +896,64 @@
   "modpackName": "Nombre de la instancia",
   "modpackNameHint": "El del modpack",
   "modpackInstall": "Instalar modpack",
-  "modpackInstalling": "Descargando los archivos del modpack…",
-  "modpackInstallingHint": "Puede tardar unos minutos. Si algo falla, la instancia a medias se borra.",
+  "modpackInstallingTitle": "Instalando «{name}»",
+  "@modpackInstallingTitle": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "modpackPreparing": "Preparando la instalación…",
+  "modpackInstalling": "Descargando archivos · {done} de {total}",
+  "@modpackInstalling": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "modpackFinishing": "Terminando la instalación…",
+  "modpackInstallingHint": "Puede tardar unos minutos. Si falla, no queda nada a medias.",
+  "modpackOneAtATime": "Solo se instala un modpack a la vez. Cuando termine este, podrás instalar otro.",
+  "modpackBackground": "Seguir en segundo plano",
+  "modpackSeeProgress": "Ver progreso",
+  "modpackReady": "Se instaló «{name}»",
+  "@modpackReady": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "modpackWarnings": "{count, plural, =1{Con 1 aviso} other{Con {count} avisos}}",
+  "@modpackWarnings": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "modpackSeeWarnings": "Ver avisos",
+  "modpackMoreWarnings": "{count, plural, =1{Y 1 aviso más} other{Y {count} avisos más}}",
+  "@modpackMoreWarnings": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "modpackFailed": "No se pudo instalar «{name}»",
+  "@modpackFailed": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "modpackRestartLater": "«{name}» se está instalando. Reinicia cuando termine.",
+  "@modpackRestartLater": {
+    "placeholders": {
+      "name": {}
+    }
+  },
   "modpackDoneTitle": "Modpack instalado",
   "modpackDoneBody": "Se descargaron {done} de {total} archivos.",
   "@modpackDoneBody": {
@@ -954,6 +1016,12 @@
       "instance": {}
     }
   },
+  "serverWith": "con {instance}",
+  "@serverWith": {
+    "placeholders": {
+      "instance": {}
+    }
+  },
   "serverAlreadyRunning": "{instance} ya está abierta",
   "@serverAlreadyRunning": {
     "placeholders": {
@@ -961,7 +1029,6 @@
     }
   },
   "serverNoInstance": "Sin instancia asignada",
-  "serverOffline": "Sin conexión",
   "serverUnreachable": "No responde",
   "serverPinging": "Consultando…",
   "serverPing": "{ms} ms",
@@ -1060,9 +1127,9 @@
       "version": {}
     }
   },
-  "javaManaged": "Gestionada",
-  "javaOverride": "Elegida a mano",
-  "javaSystem": "Del sistema",
+  "javaManaged": "gestionada por Shard",
+  "javaOverride": "elegida a mano",
+  "javaSystem": "del sistema",
   "instanceChangeVersion": "Cambiar versión",
   "changeVersionTitle": "Cambiar versión de «{name}»",
   "@changeVersionTitle": {
@@ -1146,14 +1213,10 @@
     }
   },
   "trashPurgeBody": "Se borran sus mundos, mods y copias de seguridad. No se puede deshacer.",
+  "trashPurgeBodyBedrock": "No se puede deshacer. Los mundos y packs de Bedrock no se tocan: están en la carpeta del juego.",
+  "trashPurgeBodyMixed": "Se borran sus mundos, mods y copias de seguridad. No se puede deshacer. Los mundos y packs de Bedrock no se tocan: están en la carpeta del juego.",
   "trashEmptyAll": "Vaciar papelera",
-  "trashDeletedAgo": "eliminada {when}",
-  "@trashDeletedAgo": {
-    "placeholders": {
-      "when": {}
-    }
-  },
-  "trashDaysLeft": "{days, plural, =0{se borra hoy} =1{queda 1 día} other{quedan {days} días}}",
+  "trashDaysLeft": "{days, plural, =0{se borra al volver a abrir Shard} =1{se borra en 1 día} other{se borra en {days} días}}",
   "@trashDaysLeft": {
     "placeholders": {
       "days": {
@@ -1168,25 +1231,9 @@
       "name": {}
     }
   },
-  "doctorAnalyzing": "Revisando el crash report, los registros y los mods…",
+  "doctorAnalyzing": "Revisando el último cierre, los registros y los mods…",
   "doctorHealthyTitle": "No vemos ningún problema",
   "doctorHealthyBody": "La última partida no dejó errores conocidos. Si el juego sigue fallando, revisa los registros.",
-  "doctorCritical": "{count, plural, =1{1 grave} other{{count} graves}}",
-  "@doctorCritical": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "doctorWarnings": "{count, plural, =1{1 aviso} other{{count} avisos}}",
-  "@doctorWarnings": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "doctorInfo": "{count, plural, =1{1 nota} other{{count} notas}}",
   "@doctorInfo": {
     "placeholders": {
@@ -1195,20 +1242,39 @@
       }
     }
   },
-  "doctorCrashExcerpt": "Resumen del cierre",
-  "doctorOpenReport": "Abrir crash report",
-  "doctorConfidence": "Confianza {value} %",
-  "@doctorConfidence": {
+  "doctorProblems": "{count, plural, =1{1 problema} other{{count} problemas}}",
+  "@doctorProblems": {
     "placeholders": {
-      "value": {
+      "count": {
         "type": "int"
       }
     }
   },
-  "doctorCulprit": "Culpable",
-  "doctorApplyFix": "Aplicar arreglo",
+  "doctorSummary": "{problems} y {notes}",
+  "@doctorSummary": {
+    "placeholders": {
+      "problems": {},
+      "notes": {}
+    }
+  },
+  "doctorPossibleCause": "Causa posible",
+  "doctorFixLine": "Arreglo: {fix}",
+  "@doctorFixLine": {
+    "placeholders": {
+      "fix": {}
+    }
+  },
+  "doctorSeverityCritical": "Grave",
+  "doctorSeverityWarning": "Aviso",
+  "doctorSeverityNote": "Nota",
+  "doctorUndoing": "Deshaciendo…",
+  "doctorUnsupportedTitle": "Doctor no revisa Bedrock",
+  "doctorUnsupportedBody": "Solo lee los registros y los mods de Java. Si el juego se cerró, mira la pestaña Registros de la instancia.",
+  "doctorCrashExcerpt": "Último error",
+  "doctorOpenReport": "Ver informe completo",
+  "doctorApplyFix": "Aplicar",
   "fixDisableMod": "Desactivar el mod {value}",
-  "fixDisableModDone": "Mod {value} desactivado. Para reactivarlo, quita «.disabled».",
+  "fixDisableModDone": "Se desactivó {value}. Puedes activarlo de nuevo en la pestaña Contenido de la instancia.",
   "fixSetMemory": "Asignar {value} MB de memoria",
   "fixSetMemoryDone": "Se asignaron {value} MB a esta instancia.",
   "fixInstallJava": "Instalar Java {value}",
@@ -1219,7 +1285,7 @@
   "fixClearJvmArgsDone": "Se vaciaron los argumentos JVM personalizados.",
   "fixDeleteInstanceFile": "Borrar {value} (se regenera al iniciar)",
   "fixDeleteInstanceFileDone": "Se borró {value}. El juego lo regenerará al iniciar.",
-  "fixReinstallLoader": "Reinstalar el loader",
+  "fixReinstallLoader": "Reinstalar el loader la próxima vez que juegues",
   "fixReinstallLoaderDone": "Se comprobará el loader al iniciar y se instalará si falta.",
   "fixClearWorldLocks": "Borrar los bloqueos de mundo (session.lock)",
   "fixClearWorldLocksDone": "Se borraron los bloqueos de mundo.",
@@ -1236,7 +1302,7 @@
   "diagBisectFailsWithoutModsTitle": "Falla también sin mods",
   "diagBisectFailsWithoutModsBody": "El juego no llega al menú ni con todos los mods desactivados: el problema es de Java, del driver gráfico o del entorno, no de un mod.",
   "diagUnknownCrashTitle": "El juego se cerró de forma inesperada",
-  "diagUnknownCrashBody": "No se reconoce la causa. Revisa el resumen del cierre y el crash report.",
+  "diagUnknownCrashBody": "No se reconoce la causa. Revisa el último error y el informe completo.",
   "diagJavaVersionMismatchTitle": "Versión de Java incompatible",
   "diagJavaVersionMismatchBody": "El juego o un mod necesita una versión más reciente de Java.",
   "diagJavaVersionMismatchRequiredTitle": "Versión de Java incompatible",
@@ -1356,14 +1422,15 @@
   "doctorPlanInstall": "Instalar {file} ({version})",
   "doctorExpectedAny": "cualquier versión",
   "doctorExpectedOr": "o",
-  "doctorAutoFix": "Identificar y arreglar",
+  "doctorAutoFix": "Revisar arreglos",
   "doctorAutoPlanTitle": "Acciones propuestas",
-  "doctorAutoDoneTitle": "Arreglos aplicados",
+  "doctorAutoDoneTitle": "Resultado de los arreglos",
+  "doctorPlayAgain": "Juega de nuevo para comprobar los arreglos. Lo de abajo puede ser de la última partida.",
   "doctorAutoPlanning": "Identificando el contenido y buscando arreglos…",
   "doctorAutoApplying": "Aplicando…",
   "doctorAutoNothing": "No hay nada que se pueda arreglar automáticamente.",
   "doctorAutoOffline": "Sin conexión: solo se identificó lo que ya estaba en la caché.",
-  "doctorAutoBackupNote": "Antes de aplicar se hace una copia de seguridad de la instancia; «Deshacer» devuelve los mods y los ajustes, pero no toca los mundos.",
+  "doctorAutoBackupNote": "Antes de aplicar se guarda una copia. «Deshacer» devuelve los mods y los ajustes; los mundos no se tocan.",
   "doctorAutoApply": "{n, plural, =1{Aplicar 1 arreglo} other{Aplicar {n} arreglos}}",
   "@doctorAutoApply": {
     "placeholders": {
@@ -1582,7 +1649,7 @@
   "updateReady": "Lista. Reinicia Shard para usar la nueva versión.",
   "updateRestart": "Reiniciar",
   "updateFailed": "No se pudo actualizar",
-  "updateManualHint": "Este paquete se actualiza a mano: descarga el nuevo e instálalo.",
+  "updateManualHint": "Descárgala e instálala a mano.",
   "settingsUpdates": "Actualizaciones",
   "settingsUpdatesCurrent": "Versión {version}.",
   "@settingsUpdatesCurrent": {

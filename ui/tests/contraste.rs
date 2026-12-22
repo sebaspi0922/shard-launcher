@@ -4,7 +4,8 @@
 //! Needed: 4.5:1 for text, 3:1 for large text (24 px, or 18.66 px in bold), for icons,
 //! control edges and the focus ring, and 3:1 for the text of a disabled control (WCAG asks
 //! nothing there, but it has to be readable), whose outline has to be fainter than when it
-//! is on. A control whose fill changes under the pointer has to look different there.
+//! is on. A filled button that is off keeps a shape: a fill apart from what is under it.
+//! A control whose fill changes under the pointer has to look different there.
 //! The app has no light mode: the five styles
 //! of `Style::ALL` are dark, which `los_cinco_estilos_son_oscuros` checks.
 //!
@@ -47,6 +48,10 @@ use medidor::{Clase, Foto, Medida, Nodo, Par, Tinta, Toma, contiene, hex, linaje
 
 /// How much the fill of a control has to change under the pointer.
 const PUNTERO: f64 = 1.03;
+
+/// How far the fill of a control that is off, with no outline, is from what is around it: one
+/// step of surface in the style with the closest ones.
+const FORMA: f64 = 1.1;
 
 /// The scenes are shared out among this many tests, which run in parallel.
 const TANDAS: usize = 10;
@@ -101,12 +106,12 @@ fn fichas(ui: &MainWindow) -> Vec<(&'static str, Color)> {
         "art-button-soft" get_art_button_soft,
         "art-button-rim" get_art_button_rim,
         "art-chip" get_art_chip,
-        "inset" get_inset,
         "inset-soft" get_inset_soft,
         "window-close" get_window_close,
         "on-window-close" get_on_window_close,
         "selection" get_selection,
         "hover" get_hover,
+        "disabled-fill" get_disabled_fill,
         "dropdown-arrow" get_dropdown_arrow,
     ];
     // The surfaces the screens blend by hand: cards, dialogs, menus, notices.
@@ -121,6 +126,7 @@ fn fichas(ui: &MainWindow) -> Vec<(&'static str, Color)> {
         ("surface3 over background", t.invoke_blend(s3, bg)),
         ("surface2 over background-deep", t.invoke_blend(s2, deep)),
         ("surface3 over background-deep", t.invoke_blend(s3, deep)),
+        ("dialog", p.get_dialog()),
     ]);
     v
 }
@@ -745,6 +751,10 @@ fn medir(
                     ..m
                 };
                 anota(i, Clase::Apagado, que, 0.0, 1.2, token, m);
+            } else {
+                // Without an outline its fill is all its shape: a dialog can have the very
+                // colour of the button.
+                anota(i, Clase::Apagado, que, 0.0, FORMA, token, m);
             }
             continue;
         }
@@ -938,6 +948,7 @@ impl Vestidor {
                     get_radius_control set_radius_control,
                     get_radius_card set_radius_card,
                     get_radius_panel set_radius_panel,
+                    get_card_border set_card_border,
                 ));
                 let telon = copia!(Backdrop:
                     get_kind set_kind,

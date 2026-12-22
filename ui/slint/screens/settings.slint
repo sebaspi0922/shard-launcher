@@ -10,8 +10,7 @@ import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
 import { OutlinedButton, TextButton } from "../components/buttons.slint";
 import { TextField } from "../components/inputs.slint";
 import { ErrorNote, ConfirmDialog } from "../components/feedback.slint";
-import { Panel, ColorBadge } from "../components/panels.slint";
-import { Tag, TonalIconButton, TipArea } from "../components/common.slint";
+import { TonalIconButton, TipArea } from "../components/common.slint";
 import { BrandMark, Atmosphere } from "../components/shell.slint";
 import { Switch, Slider, SegmentedButton, ValueBox, MemorySlider, SettingRow, Divider } from "../components/controls.slint";
 import { UpdateDetails } from "../components/banners.slint";
@@ -139,25 +138,17 @@ export global SettingsState {
     in property <bool> msa-configured;
 }
 
-// SettingsGroup: icon and title (titleMedium) above a panel with 20 × 8
-// padding.
+// SettingsGroup: a small title above a panel with 20 × 8 padding.
 component SettingsGroup inherits VerticalLayout {
     in property <string> title;
-    in property <string> icon;
     accessible-role: groupbox;
     accessible-label: title;
-    HorizontalLayout {
-        padding-left: 4px;
-        padding-bottom: 8px;
-        spacing: 8px;
-        // A section icon is a label, not an action: never the accent.
-        Icon { glyph: root.icon; size: 18px; color: Palette.text-secondary; y: (parent.height - self.height) / 2; }
-        Txt { text: root.title; style: Type.title-medium; horizontal-stretch: 1; }
-    }
+    Txt { text: root.title; style: Type.caption; color: Palette.text-secondary; }
+    Rectangle { height: 8px; }
     Rectangle {
         border-radius: Theme.radius-card;
         background: Palette.card(Palette.surface1);
-        border-width: 1px;
+        border-width: Theme.card-edge;
         border-color: Palette.border;
         accessible-role: groupbox;
         accessible-id: "panel";
@@ -207,8 +198,9 @@ component BackgroundOption inherits GroupItem {
             background: ta.has-hover ? Palette.hover : transparent;
             animate border-color { duration: Theme.fast; }
             Rectangle {
-                x: 3px + parent.border-width;
-                y: 3px + parent.border-width;
+                // Fixed: the thumbnail does not move when the edge appears.
+                x: 5px;
+                y: 5px;
                 width: parent.width - 2 * self.x;
                 height: parent.height - 2 * self.y;
                 border-radius: Theme.radius-card - 3px;
@@ -250,7 +242,7 @@ component BackgroundOption inherits GroupItem {
                     image-fit: cover;
                 }
                 if !root.is-style && !root.has-photo: Rectangle {
-                    background: Palette.surface1;
+                    background: Theme.blend(Palette.surface2, Palette.background);
                     Icon { glyph: Icons.add-photo-alternate; size: 28px; color: Palette.text-muted; }
                 }
             }
@@ -378,33 +370,28 @@ component PercentSlider inherits HorizontalLayout {
 // Row of a detected Java (_JavaRow).
 component JavaRow inherits HorizontalLayout {
     in property <JavaItem> java;
+    property <string> origin: root.java.source == 0 ? @tr("javaManaged") : root.java.source == 1 ? @tr("javaOverride") : @tr("javaSystem");
     padding-top: 6px;
     padding-bottom: 6px;
     spacing: 12px;
     accessible-role: AccessibleRole.text;
-    accessible-label: java.title;
-    Rectangle {
-        width: 44px;
-        height: 38px;
+    accessible-label: root.java.title + " · " + root.origin;
+    Txt {
+        width: 32px;
         y: (parent.height - self.height) / 2;
-        border-radius: Theme.radius-control;
-        background: Palette.surface2;
-        border-width: 1px;
-        border-color: Palette.border;
-        Txt { width: parent.width; text: root.java.major; style: Type.title-medium; horizontal-alignment: center; }
+        text: root.java.major;
+        style: Type.title;
+        family: Theme.family-tnum;
     }
     VerticalLayout {
         alignment: center;
         horizontal-stretch: 1;
         HorizontalLayout {
-            spacing: 8px;
+            spacing: 0;
             alignment: start;
-            Txt { text: root.java.title; style: Type.body; y: (parent.height - self.height) / 2; }
-            ColorBadge {
-                y: (parent.height - self.height) / 2;
-                text: root.java.source == 0 ? @tr("javaManaged") : root.java.source == 1 ? @tr("javaOverride") : @tr("javaSystem");
-                tint: root.java.source == 0 ? Palette.text-secondary : root.java.source == 1 ? Palette.warning : Palette.info;
-            }
+            Txt { text: root.java.title; style: Type.body; }
+            // Never cut: a long title gives way first.
+            Txt { min-width: self.preferred-width; text: " · " + root.origin; style: Type.body; color: Palette.text-muted; }
         }
         Rectangle { height: 2px; }
         Txt { text: root.java.path; style: Type.mono; family: Theme.family-mono; color: Palette.text-muted; }
@@ -488,7 +475,6 @@ export component SettingsPage inherits Rectangle {
 
                     SettingsGroup {
                         title: @tr("settingsGeneral");
-                        icon: Icons.tune;
                         accessible-id: "group";
                         SettingRow {
                             title: @tr("settingsLanguage");
@@ -540,7 +526,6 @@ export component SettingsPage inherits Rectangle {
 
                     SettingsGroup {
                         title: @tr("settingsAppearance");
-                        icon: Icons.palette;
                         accessible-id: "group";
                         VerticalLayout {
                             padding-top: 12px;
@@ -701,7 +686,6 @@ export component SettingsPage inherits Rectangle {
 
                     SettingsGroup {
                         title: @tr("settingsGame");
-                        icon: Icons.sports-esports;
                         accessible-id: "group";
                         SettingRow {
                             title: @tr("settingsMemory");
@@ -734,7 +718,6 @@ export component SettingsPage inherits Rectangle {
 
                     SettingsGroup {
                         title: @tr("settingsJava");
-                        icon: Icons.coffee;
                         accessible-id: "group";
                         HorizontalLayout {
                             padding-top: 12px;
@@ -795,7 +778,6 @@ export component SettingsPage inherits Rectangle {
 
                     SettingsGroup {
                         title: @tr("settingsDownloads");
-                        icon: Icons.download;
                         accessible-id: "group";
                         SettingRow {
                             title: @tr("settingsConcurrency");
@@ -819,17 +801,18 @@ export component SettingsPage inherits Rectangle {
 
                     SettingsGroup {
                         title: @tr("settingsIntegrations");
-                        icon: Icons.hub;
                         accessible-id: "group";
                         SettingRow {
                             title: @tr("settingsCurseforge");
                             description: @tr("settingsCurseforgeDesc");
                             HorizontalLayout {
                                 spacing: 12px;
-                                Tag {
+                                Txt {
+                                    width: self.preferred-width;
                                     y: (parent.height - self.height) / 2;
                                     text: CurseforgeKey.has-key ? @tr("cfKeySet") : @tr("cfKeyNotSet");
-                                    dot: CurseforgeKey.has-key ? Palette.success : Palette.text-muted;
+                                    style: Type.caption;
+                                    color: Palette.text-secondary;
                                 }
                                 HorizontalLayout {
                                     if CurseforgeKey.has-key: TextButton {
@@ -850,7 +833,6 @@ export component SettingsPage inherits Rectangle {
 
                     SettingsGroup {
                         title: @tr("settingsAbout");
-                        icon: Icons.info;
                         accessible-id: "group";
                         HorizontalLayout {
                             padding-top: 12px;
@@ -912,10 +894,12 @@ export component SettingsPage inherits Rectangle {
                         Divider { }
                         SettingRow {
                             title: @tr("settingsMsa");
-                            Tag {
+                            Txt {
+                                width: self.preferred-width;
                                 y: (parent.height - self.height) / 2;
                                 text: SettingsState.msa-configured ? @tr("msaConfigured") : @tr("msaNotConfigured");
-                                dot: SettingsState.msa-configured ? Palette.success : Palette.warning;
+                                style: Type.caption;
+                                color: SettingsState.msa-configured ? Palette.text-secondary : Palette.warning;
                             }
                         }
                     }

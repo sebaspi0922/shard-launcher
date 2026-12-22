@@ -24,6 +24,7 @@ export component FilledButton inherits Rectangle {
     // Ruedita en lugar del icono (acción en curso).
     in property <bool> busy;
     callback clicked;
+    out property <bool> has-focus: fr.has-focus;
     property <length> visible-height: max(root.min-visible, 2 * root.pad-v + max(root.icon != "" ? root.icon-size : 0px, 18px));
     height: max(48px, visible-height);
     // Sin ancho mínimo (minimumSize: Size(0, 40) en app_theme.dart).
@@ -37,7 +38,7 @@ export component FilledButton inherits Rectangle {
         y: (parent.height - root.visible-height) / 2;
         height: root.visible-height;
         border-radius: Theme.radius-control;
-        background: !root.enabled ? Palette.surface3 : root.danger ? Palette.danger : ta.pressed ? Palette.accent-hover.darker(0.05) : ta.has-hover ? Palette.accent-hover : Palette.accent;
+        background: !root.enabled ? Palette.disabled-fill : root.danger ? Palette.danger : ta.pressed ? Palette.accent-hover.darker(0.05) : ta.has-hover ? Palette.accent-hover : Palette.accent;
         animate background { duration: Theme.fast; }
     }
     lay := HorizontalLayout {
@@ -89,6 +90,8 @@ export component OutlinedButton inherits Rectangle {
     accessible-label: text;
     accessible-enabled: enabled;
     accessible-action-default => { if enabled { clicked(); } }
+    // Takes the focus with its ring (a row that leads here with Enter).
+    public function grab() { fr.grab(); }
     Rectangle {
         y: (parent.height - root.visible-height) / 2;
         height: root.visible-height;
@@ -281,6 +284,8 @@ export component PlayButton inherits Rectangle {
     callback clicked;
     // Con foco de teclado (la tarjeta lo muestra aunque no haya ratón).
     out property <bool> has-focus: fr.has-focus;
+    // The pointer is here: it takes the hover from the card behind, which has to stay lit.
+    out property <bool> has-hover: ta.has-hover;
     property <bool> idle: state.phase == LaunchPhase.idle;
     property <bool> running: state.phase == LaunchPhase.running;
     property <bool> failed: state.phase == LaunchPhase.error;

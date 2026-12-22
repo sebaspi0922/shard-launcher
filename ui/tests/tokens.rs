@@ -226,6 +226,48 @@ fn the_check_sees_literals_and_skips_strings_comments_and_reasons() {
     assert_eq!(found, ["#FFFFFF24", "white", "rgba", "#ABC"]);
 }
 
+/// What floats over the page keeps its line in every style: dialogs, menus, panels and toasts,
+/// and the first run. How many there are in each file.
+const FLOATING: [(&str, usize); 6] = [
+    // Snackbar and FormDialog.
+    ("components/feedback.slint", 2),
+    ("components/menu.slint", 1),
+    ("screens/accounts.slint", 1),
+    ("screens/first_run.slint", 1),
+    ("screens/home.slint", 1),
+    ("screens/servers.slint", 1),
+];
+
+/// Lines with a `border-width: 1px;` whose next line is `border-color: Palette.border;`. The
+/// edge of a control is `border-strong`, and is not here.
+fn fixed_edges(text: &str) -> Vec<usize> {
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    lines
+        .windows(2)
+        .enumerate()
+        .filter(|(_, w)| **w == ["border-width: 1px;", "border-color: Palette.border;"])
+        .map(|(n, _)| n + 1)
+        .collect()
+}
+
+#[test]
+fn cards_take_their_edge_from_the_theme() {
+    let mut found = Vec::new();
+    for (rel, text) in sources() {
+        let floating = FLOATING.iter().find(|(f, _)| *f == rel).map_or(0, |f| f.1);
+        let edges = fixed_edges(&text);
+        if edges.len() != floating {
+            found.push(format!("{rel}: {floating} expected, at {edges:?}"));
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "a card or a panel with a fixed line: use `border-width: Theme.card-edge;` (in Shard \
+         surfaces separate by tone), or update FLOATING:\n{}",
+        found.join("\n")
+    );
+}
+
 #[test]
 fn no_text_is_smaller_than_12_px() {
     let mut found = Vec::new();

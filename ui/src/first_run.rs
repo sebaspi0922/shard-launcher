@@ -487,10 +487,10 @@ impl FirstRun {
                         let name = section_key(&s.section)
                             .map(|k| i18n::text(&lang, k))
                             .unwrap_or_else(|| s.section.clone());
-                        format!("{name} · {}", i18n::format_bytes(&lang, s.bytes))
+                        format!("{name} {}", i18n::format_bytes(&lang, s.bytes))
                     })
                     .collect();
-                st.set_minecraft_tags(strings(&tags));
+                st.set_minecraft_tags(tags.join(" · ").into());
                 st.set_minecraft_warnings(strings(&notices(&lang, &p.warnings)));
                 st.set_minecraft_plan_state(LoadState::Ready);
             }
