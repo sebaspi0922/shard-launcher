@@ -202,8 +202,12 @@ fn rail_y_pestanas() {
     backups.listed(id, Ok(fixtures::backups::sample_backups()));
     settle();
     tab_hasta(ui, 60, |f| f.id == "interval").expect("frecuencia de las copias");
-    mover(Key::LeftArrow, "Cada 12 h");
+    teclado::enter(ui);
+    teclado::arriba(ui, &[]);
+    teclado::enter(ui);
     assert_eq!(ui.global::<shard_ui::BackupsState>().get_interval(), 12);
+    assert_eq!(teclado::focused(ui).unwrap().id, "interval");
+    assert_eq!(anillos(ui), 1, "anillo en la frecuencia");
 
     let b = app(Route::Content);
     b.content.shown();

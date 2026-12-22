@@ -307,9 +307,7 @@ pub fn faltan_acciones<C: ComponentHandle>(ui: &C, dialogo: bool) -> Vec<String>
                 return;
             }
         }
-        if matches!(id.as_deref(), Some("segment" | "interval"))
-            && checked.as_deref() == Some("false")
-        {
+        if id.as_deref() == Some("segment") && checked.as_deref() == Some("false") {
             return;
         }
         // A group of options has a single stop, the chosen option.

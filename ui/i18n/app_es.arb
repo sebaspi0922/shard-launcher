@@ -658,6 +658,18 @@
   "worldHardcoreDesc": "Una sola vida: al morir, el mundo queda en modo espectador.",
   "worldCheats": "Permitir trucos",
   "worldCheatsDesc": "Habilita los comandos como /gamemode o /tp.",
+  "worldFolder": "Carpeta: {folder}",
+  "@worldFolder": {
+    "placeholders": {
+      "folder": {}
+    }
+  },
+  "worldSavedWith": "Guardado con {version}",
+  "@worldSavedWith": {
+    "placeholders": {
+      "version": {}
+    }
+  },
   "worldDelete": "Borrar el mundo",
   "worldDeleteDesc": "Se borra para siempre, sin pasar por la papelera.",
   "worldDeleteTitle": "¿Borrar «{name}»?",
@@ -721,7 +733,6 @@
   "backupAutomatic": "Copia automática",
   "backupManual": "Copia manual",
   "backupAutoBadge": "Automática",
-  "backupPinnedBadge": "Fijada",
   "backupPin": "Fijar",
   "backupUnpin": "Dejar de fijar",
   "backupRestore": "Restaurar",
@@ -753,7 +764,7 @@
       }
     }
   },
-  "backupKeep": "Copias automáticas que se conservan",
+  "backupKeep": "Cuántas se conservan",
   "backupKeepCount": "{count}",
   "@backupKeepCount": {
     "placeholders": {

@@ -180,6 +180,37 @@ fn mundos_lista_y_seleccion() {
     );
 }
 
+/// Each world says in its row how it is played, and in the detail only what is not already in view.
+fn mundos_lo_que_dice_cada_uno() {
+    let a = app();
+    worlds_loaded(&a);
+    let labels = |id: &str| -> Vec<String> {
+        by_id(&a.ui, id)
+            .iter()
+            .map(|e| e.accessible_label().unwrap_or_default().to_string())
+            .collect()
+    };
+    assert_eq!(
+        labels("txt-world-mode"),
+        [
+            "Supervivencia · Normal",
+            "Creativo · Pacífica",
+            "Supervivencia · Difícil · Hardcore"
+        ]
+    );
+    for (i, line) in [
+        &[] as &[&str],
+        &["Carpeta: Creativo-pruebas"],
+        &["Guardado con 1.21.1"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        click(&by_id(&a.ui, "world")[i]);
+        assert_eq!(labels("txt-world-line"), line);
+    }
+}
+
 fn mundos_modo_dificultad_hardcore_y_trucos() {
     let a = app();
     worlds_loaded(&a);
@@ -528,7 +559,7 @@ fn capturas_rejilla_y_visor() {
 }
 
 /// A world whose `level.dat` cannot be read shows the reason in the interface language (the
-/// core gives it in English with a `kind`).
+/// core gives it in English with a `kind`), and its row does not say that nobody played it.
 fn mundo_ilegible_en_el_idioma_de_la_interfaz() {
     for (lang, esperado) in [
         ("es", "level.dat está incompleto: le falta la sección Data"),
@@ -541,13 +572,22 @@ fn mundo_ilegible_en_el_idioma_de_la_interfaz() {
         let why = lcore::notice::level_dat_no_data();
         w.error = Some(why.message.clone());
         w.error_notice = Some(why);
+        w.last_played_ms = None;
         a.worlds.listed(ID, Ok(vec![w]));
+        settle();
         let item =
             a.ui.global::<WorldsState>()
                 .get_items()
                 .row_data(0)
                 .unwrap();
         assert_eq!(item.error, esperado, "{lang}");
+        assert!(!item.size.is_empty());
+        assert!(
+            ElementHandle::find_by_accessible_label(&a.ui, &item.size)
+                .next()
+                .is_some(),
+            "{lang}: the row of an unreadable world only gives its size"
+        );
     }
 }
 
@@ -562,6 +602,7 @@ fn mundos_y_capturas() {
     )))
     .unwrap();
     mundos_lista_y_seleccion();
+    mundos_lo_que_dice_cada_uno();
     mundos_modo_dificultad_hardcore_y_trucos();
     mundos_renombrar_y_borrar();
     mundos_datapacks();
