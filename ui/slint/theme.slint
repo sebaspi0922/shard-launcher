@@ -19,11 +19,14 @@ export global Palette {
     in-out property <color> surface1: #1D1A17;
     in-out property <color> surface2: #272320;
     in-out property <color> surface3: #302D2A;
-    in-out property <color> border: #312D28;
-    in-out property <color> border-strong: #6D6863;
+    in-out property <color> border: #3D3A36;
+    in-out property <color> border-strong: #7D7873;
     in-out property <color> text: #EEEBE5;
     in-out property <color> text-secondary: #B8B4AD;
     in-out property <color> text-muted: #9C9792;
+    // Text, icons and marks of what is off: quieter than `text-muted`, but still read (3:1 on
+    // every surface). Nothing that is off is dimmed with opacity on top of this.
+    in-out property <color> text-disabled: #86817C;
     in-out property <color> accent: #F9AE24;
     in-out property <color> accent-hover: #FFC14D;
     in-out property <color> on-accent: #14100A;
@@ -32,7 +35,7 @@ export global Palette {
     in-out property <color> glow: #F9AE24;
     in-out property <color> success: #4CC38A;
     in-out property <color> warning: #F9AE24;
-    in-out property <color> danger: #F0705A;
+    in-out property <color> danger: #F8846F;
     in-out property <color> info: #B8B4AD;
     in-out property <color> panel-base: #00000000;
     // 1 px frame over images: avatars and the icons of servers, worlds and recents.
@@ -52,13 +55,21 @@ export global Palette {
     // Rim of a generated initials tile and of a button over art.
     out property <color> hairline-strong: #FFFFFF29;
     // Initials on a generated tile.
-    out property <color> on-tile: #FFFFFFF2;
+    out property <color> on-tile: #FFFFFF;
+    // Empty part of a progress bar: the end of the bar shows, and the full part stands out. A
+    // translucent edge already takes light from what is under it, so less of it is needed.
+    out property <color> progress-track: border-strong.transparentize(border-strong.alpha == 255 ? 0.5 : 0.57);
+    // Selected text of a field: faint enough for `text` to stay readable on it.
+    out property <color> selection: accent.with-alpha(0.22);
+    // Under the pointer, for what has no fill at rest. It lifts whatever is behind; a surface
+    // token would vanish on a panel of its own colour, and over a photo the glass is opaque.
+    out property <color> hover: text.with-alpha(0.06);
     // Buttons over art (the hero, the instance header): fill, a lighter fill and rim.
-    out property <color> art-button: #0000004D;
-    out property <color> art-button-soft: #00000040;
-    out property <color> art-button-rim: #FFFFFF2E;
+    out property <color> art-button: #000000B8;
+    out property <color> art-button-soft: #00000099;
+    out property <color> art-button-rim: #FFFFFFB3;
     // A `Tag` over art.
-    out property <color> art-chip: #00000059;
+    out property <color> art-chip: #000000A6;
     // Sunken wells inside a card (crash excerpt, culprit chip, first-run steps).
     out property <color> inset: #0000004D;
     out property <color> inset-soft: #0000002E;
@@ -78,6 +89,12 @@ export global Palette {
     // container became a 70 % white fill under light text.
     public pure function accent-fill(share: float) -> color {
         return accent-container.transparentize(1 - share);
+    }
+
+    // `tint` over the opaque page colour: badges, notices and the state of the game keep their
+    // colour and read the same on a card, on art or on a photo.
+    public pure function tinted(tint: color, share: float) -> color {
+        return Theme.blend(tint.with-alpha(share), background);
     }
 
     // `AppColors.card`: superficie sobre la base casi opaca.

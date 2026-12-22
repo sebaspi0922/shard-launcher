@@ -1,5 +1,5 @@
 // Material dropdown menu (MenuAnchor + MenuItemButton with the
-// menuTheme of app_theme.dart): surface3 panel over the background, strong border,
+// menuTheme of app_theme.dart): surface3 panel over the background, thin border,
 // card radius, 6 px padding; entries of at least 180 × 38 with
 // 18 icon and bodyMedium text.
 //
@@ -36,7 +36,7 @@ export component MenuPanel inherits Rectangle {
     border-radius: Theme.radius-card;
     background: Theme.blend(Palette.surface3, Palette.background);
     border-width: 1px;
-    border-color: Palette.border-strong;
+    border-color: Palette.border;
     drop-shadow-color: Theme.shadow-menu;
     drop-shadow-blur: 8px;
     drop-shadow-offset-y: 3px;
@@ -58,7 +58,7 @@ export component MenuEntry inherits Rectangle {
     min-width: 180px;
     preferred-width: row.preferred-width;
     border-radius: Theme.radius-control;
-    background: ta.has-hover ? Palette.text.with-alpha(0.08) : transparent;
+    background: ta.has-hover ? Palette.hover : transparent;
     accessible-role: button;
     accessible-label: text;
     accessible-action-default => { activated(); }

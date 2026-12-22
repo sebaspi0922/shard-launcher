@@ -34,10 +34,9 @@ export component Switch inherits Rectangle {
         width: 52px;
         height: 32px;
         border-radius: 16px;
-        background: root.checked ? Palette.accent : Palette.surface2;
+        background: !root.checked ? Palette.surface2 : root.enabled ? Palette.accent : Palette.text-disabled;
         border-width: root.checked ? 0 : 2px;
-        border-color: Palette.border-strong;
-        opacity: root.enabled ? 1 : 0.38;
+        border-color: root.enabled ? Palette.border-strong : Palette.border;
         animate background { duration: Theme.motion ? Theme.fast : 0ms; }
         Rectangle {
             width: root.knob;
@@ -45,7 +44,7 @@ export component Switch inherits Rectangle {
             x: (root.checked ? parent.width - 16px : 16px) - self.width / 2;
             y: (parent.height - self.height) / 2;
             border-radius: self.width / 2;
-            background: root.checked ? Palette.on-accent : Palette.text-secondary;
+            background: root.checked ? (root.enabled ? Palette.on-accent : Palette.background) : root.enabled ? Palette.text-secondary : Palette.text-disabled;
             animate x, width, height { duration: Theme.motion ? Theme.fast : 0ms; easing: ease-out; }
         }
     }
@@ -75,8 +74,8 @@ export component Switch inherits Rectangle {
 // Material Slider (sliderTheme, 2023 shape): 48 high, track of 4
 // (6 the active part) at 24 from each edge, thumb of 20. `step` > 0 = discrete
 // values (divisions). `tint` changes the active color (memory warning).
-// Disabled: Material's default colors (text at 38 % / 12 % and
-// opaque thumb over the background). Without the floating label when dragging.
+// Disabled: the thumb and the active part in `text-disabled`, the rest of the track in the
+// thin border colour. Without the floating label when dragging.
 export component Slider inherits Rectangle {
     in-out property <float> value;
     in property <float> minimum: 0;
@@ -105,6 +104,15 @@ export component Slider inherits Rectangle {
     property <length> span: max(1px, root.width - 2 * inset);
     property <float> fraction: maximum > minimum ? clamp((value - minimum) / (maximum - minimum), 0, 1) : 0;
     property <length> thumb-x: inset + fraction * span;
+    // Halo on hover, drag or focus (overlayColor, radius 24), under the track so as not to dull it.
+    if root.enabled && (ta.has-hover || ta.pressed || fs.has-focus): Rectangle {
+        x: root.thumb-x - 24px;
+        y: (parent.height - 48px) / 2;
+        width: 48px;
+        height: 48px;
+        border-radius: 24px;
+        background: root.tint.with-alpha(0.06);
+    }
     // Pista inactiva y activa (6 de alto) encima.
     Rectangle {
         x: root.inset;
@@ -112,7 +120,7 @@ export component Slider inherits Rectangle {
         width: root.span;
         height: 4px;
         border-radius: 2px;
-        background: root.enabled ? Palette.surface3 : Palette.text.with-alpha(0.12);
+        background: root.enabled ? Palette.border-strong : Palette.border;
     }
     Rectangle {
         x: root.inset;
@@ -120,16 +128,7 @@ export component Slider inherits Rectangle {
         width: root.thumb-x - root.inset;
         height: 6px;
         border-radius: 3px;
-        background: root.enabled ? root.tint : Palette.text.with-alpha(0.38);
-    }
-    // Halo on hover, drag or focus (overlayColor, radius 24).
-    if root.enabled && (ta.has-hover || ta.pressed || fs.has-focus): Rectangle {
-        x: root.thumb-x - 24px;
-        y: (parent.height - 48px) / 2;
-        width: 48px;
-        height: 48px;
-        border-radius: 24px;
-        background: root.tint.with-alpha(0.12);
+        background: root.enabled ? root.tint : Palette.text-disabled;
     }
     Rectangle {
         x: root.thumb-x - 10px;
@@ -137,7 +136,7 @@ export component Slider inherits Rectangle {
         width: 20px;
         height: 20px;
         border-radius: 10px;
-        background: root.enabled ? root.tint : Theme.blend(Palette.text.with-alpha(0.38), Palette.background);
+        background: root.enabled ? root.tint : Palette.text-disabled;
     }
     ta := TouchArea {
         enabled: root.enabled;
@@ -213,7 +212,7 @@ export component SegmentedButton inherits Rectangle {
         height: 32px;
         border-radius: Theme.radius-control;
         border-width: 1px;
-        border-color: Palette.border;
+        border-color: root.enabled ? Palette.border-strong : Palette.border;
         clip: true;
         for text[i] in root.options: Rectangle {
             x: i * root.seg;
@@ -226,7 +225,7 @@ export component SegmentedButton inherits Rectangle {
             accessible-checked: i == root.selected;
             accessible-enabled: root.enabled;
             accessible-action-default => { root.pick(i); }
-            property <color> fg: !root.enabled ? Palette.text.with-alpha(0.38) : i == root.selected ? Palette.on-accent-container : Palette.text-secondary;
+            property <color> fg: !root.enabled ? (i == root.selected ? Palette.text-muted : Palette.text-disabled) : i == root.selected ? Palette.on-accent-container : Palette.text-secondary;
             property <TextStyle> text-style: { size: Type.label.size, weight: i == root.selected ? 600 : 500, line-height: Type.label.line-height, letter-spacing: 0, nudge: Type.label.nudge };
             if i > 0: Rectangle { x: 0; width: 1px; background: Palette.border; }
             if root.icons.length > 0: HorizontalLayout {

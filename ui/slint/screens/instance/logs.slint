@@ -113,7 +113,7 @@ component LevelChip inherits Rectangle {
     border-radius: self.height / 2;
     background: selected ? Palette.surface2 : transparent;
     border-width: 1px;
-    border-color: selected ? Palette.border-strong : Palette.border;
+    border-color: Palette.border-strong;
     animate background, border-color { duration: Theme.motion ? Theme.fast : 0ms; }
     accessible-role: checkbox;
     accessible-checkable: true;
@@ -123,7 +123,7 @@ component LevelChip inherits Rectangle {
     accessible-action-default => { clicked(); }
     Rectangle {
         border-radius: parent.border-radius;
-        background: ta.has-hover ? Palette.text.with-alpha(0.08) : transparent;
+        background: ta.has-hover ? Palette.text.with-alpha(0.05) : transparent;
     }
     row := HorizontalLayout {
         padding-left: 11px;
@@ -175,7 +175,7 @@ component ToolButton inherits Rectangle {
     accessible-checked: active;
     accessible-id: "tool";
     accessible-action-default => { if enabled { clicked(); } }
-    property <color> fg: !enabled ? Palette.text.with-alpha(0.38) : active ? Palette.on-accent-container : Palette.text-secondary;
+    property <color> fg: !enabled ? Palette.text-disabled : active ? Palette.on-accent-container : Palette.text-secondary;
     Rectangle {
         width: 40px;
         height: 40px;
@@ -232,7 +232,7 @@ component LogLine inherits Rectangle {
             text: root.item.number;
             font-family: Theme.family-mono;
             font-size: 12px;
-            color: Palette.text-muted.with-alpha(0.6);
+            color: Palette.text-muted;
             horizontal-alignment: right;
             accessible-role: none;
         }

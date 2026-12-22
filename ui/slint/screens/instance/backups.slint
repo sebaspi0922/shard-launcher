@@ -186,13 +186,13 @@ component RestoreButton inherits Rectangle {
     accessible-enabled: enabled;
     accessible-action-default => { if enabled { clicked(); } }
     fr := FocusRing { enabled: root.enabled; activated => { root.clicked(); } }
-    property <color> fg: enabled ? Palette.text : Palette.text.with-alpha(0.38);
+    property <color> fg: enabled ? Palette.text : Palette.text-disabled;
     Rectangle {
         y: 3px;
         height: 42px;
         border-radius: Theme.radius-control;
         border-width: 1px;
-        border-color: root.enabled ? Palette.border-strong : Palette.text.with-alpha(0.12);
+        border-color: root.enabled ? Palette.border-strong : Palette.border;
         background: !root.enabled ? transparent : ta.has-hover ? Palette.surface2 : Palette.surface1;
         animate background { duration: Theme.fast; }
     }
@@ -216,7 +216,6 @@ component BackupRow inherits ListCell {
     available: !BackupsState.locked;
     activate => { if !BackupsState.locked { BackupsState.open-restore(root.item); } }
     in property <BackupItem> item;
-    property <color> tint: item.automatic ? Palette.info : Palette.accent;
     height: 68px;
     accessible-role: groupbox;
     accessible-label: item.title;
@@ -233,10 +232,10 @@ component BackupRow inherits ListCell {
             height: 42px;
             y: (parent.height - self.height) / 2;
             border-radius: 10px;
-            background: root.tint.with-alpha(0.12);
+            background: Palette.surface2;
             border-width: 1px;
-            border-color: root.tint.with-alpha(0.25);
-            Icon { glyph: root.item.automatic ? Icons.schedule : Icons.inventory-2; size: 20px; color: root.tint; }
+            border-color: Palette.border;
+            Icon { glyph: root.item.automatic ? Icons.schedule : Icons.inventory-2; size: 20px; color: Palette.text-secondary; }
         }
         Rectangle { width: 16px; }
         VerticalLayout {
@@ -246,7 +245,7 @@ component BackupRow inherits ListCell {
                 alignment: start;
                 Txt { text: root.item.title; style: Type.title-small; y: (parent.height - self.height) / 2; }
                 Rectangle { width: 8px; }
-                if root.item.automatic && root.item.label != "": ColorBadge { text: @tr("backupAutoBadge"); tint: Palette.info; y: (parent.height - self.height) / 2; }
+                if root.item.automatic && root.item.label != "": ColorBadge { text: @tr("backupAutoBadge"); tint: Palette.text-secondary; y: (parent.height - self.height) / 2; }
                 if root.item.pinned: Rectangle { width: 4px; }
                 if root.item.pinned: ColorBadge { text: @tr("backupPinnedBadge"); tint: Palette.warning; y: (parent.height - self.height) / 2; }
             }
@@ -297,24 +296,25 @@ component Pill inherits GroupItem {
     width: t.preferred-width + 30px;
     height: 36px;
     border-radius: 18px;
-    background: root.selected ? Palette.accent-container : ta.has-hover ? Palette.surface2 : Palette.surface1;
+    background: !root.available ? (root.selected ? Palette.surface2 : transparent) : root.selected ? Palette.accent-container : ta.has-hover ? Palette.surface2 : Palette.surface1;
     border-width: 1px;
-    border-color: root.selected ? Palette.accent.with-alpha(0.45) : Palette.border;
+    border-color: !root.available ? Palette.border : root.selected ? Palette.accent.with-alpha(0.75) : Palette.border-strong;
     animate background { duration: Theme.fast; }
     accessible-role: button;
     accessible-label: text;
     accessible-checkable: true;
     accessible-checked: root.selected;
-    accessible-action-default => { root.clicked(); }
+    accessible-enabled: root.available;
+    accessible-action-default => { if root.available { root.clicked(); } }
     t := Txt {
         x: 15px;
         y: (parent.height - self.height) / 2;
         width: self.preferred-width;
         text: root.text;
         style: { size: Type.label-large.size, weight: root.selected ? 600 : 500, line-height: Type.label-large.line-height, letter-spacing: 0, nudge: Type.label-large.nudge };
-        color: root.selected ? Palette.on-accent-container : Palette.text-secondary;
+        color: !root.available ? Palette.text-disabled : root.selected ? Palette.on-accent-container : Palette.text-secondary;
     }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
+    ta := TouchArea { enabled: root.available; mouse-cursor: pointer; clicked => { root.press(); } }
 }
 
 // PillTabs de las frecuencias: Wrap con 8 entre píldoras y entre filas.
@@ -424,7 +424,7 @@ component AutoSettings inherits Panel {
     accessible-id: "auto";
     HorizontalLayout {
         height: 48px;
-        Icon { glyph: Icons.autorenew; size: 18px; color: Palette.accent; y: (parent.height - self.height) / 2; }
+        Icon { glyph: Icons.autorenew; size: 18px; color: Palette.text-secondary; y: (parent.height - self.height) / 2; }
         Rectangle { width: 8px; }
         Txt { text: @tr("backupAutoTitle"); style: Type.title-small; horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
         Switch {
@@ -436,14 +436,12 @@ component AutoSettings inherits Panel {
     }
     Rectangle { height: 4px; }
     Lines { text: @tr("backupAutoDesc"); style: Type.body-small; }
-    // Apagadas: al 45 % y sin responder (AnimatedOpacity + IgnorePointer).
+    // Off: every option in the disabled colours, and it does not answer.
     Rectangle {
         height: opts.preferred-height;
-        opacity: BackupsState.auto ? 1 : 0.45;
-        animate opacity { duration: Theme.fast; }
         opts := VerticalLayout {
             Rectangle { height: 20px; }
-            Txt { text: @tr("backupInterval"); style: Type.label-large; }
+            Txt { text: @tr("backupInterval"); style: Type.label-large; color: BackupsState.auto ? Palette.text : Palette.text-disabled; }
             Rectangle { height: 8px; }
             IntervalPills {
                 hours: BackupsState.intervals;
@@ -452,8 +450,8 @@ component AutoSettings inherits Panel {
             }
             Rectangle { height: 20px; }
             HorizontalLayout {
-                Txt { text: @tr("backupKeep"); style: Type.label-large; horizontal-stretch: 1; accessible-id: "txt-keep"; }
-                Txt { text: @tr("backupKeepCount", BackupsState.keep); style: Type.title-small; color: Palette.accent; horizontal-stretch: 0; width: self.preferred-width; }
+                Txt { text: @tr("backupKeep"); style: Type.label-large; color: BackupsState.auto ? Palette.text : Palette.text-disabled; horizontal-stretch: 1; accessible-id: "txt-keep"; }
+                Txt { text: @tr("backupKeepCount", BackupsState.keep); style: Type.title-small; color: BackupsState.auto ? Palette.accent : Palette.text-disabled; horizontal-stretch: 0; width: self.preferred-width; }
             }
             Slider {
                 value: clamp(BackupsState.keep, 1, 20);
@@ -461,6 +459,7 @@ component AutoSettings inherits Panel {
                 maximum: 20;
                 step: 1;
                 label: @tr("backupKeep");
+                enabled: BackupsState.auto;
                 accessible-id: "keep";
                 changed(v) => { BackupsState.set-keep(round(v)); }
             }
@@ -588,16 +587,15 @@ component CheckTile inherits Rectangle {
         height: 18px;
         border-radius: 4px;
         border-width: root.checked ? 0 : 1.5px;
-        border-color: Palette.border-strong;
-        background: root.checked ? Palette.accent : transparent;
-        opacity: root.enabled ? 1 : 0.38;
+        border-color: root.enabled ? Palette.border-strong : Palette.border;
+        background: !root.checked ? (root.enabled ? transparent : Palette.surface2) : root.enabled ? Palette.accent : Palette.text-disabled;
         // Marca de Material: (0,15; 0,45) → (0,4; 0,7) → (0,85; 0,25), trazo 2.
         if root.checked: Path {
             width: 18px;
             height: 18px;
             viewbox-width: 18;
             viewbox-height: 18;
-            stroke: Palette.on-accent;
+            stroke: root.enabled ? Palette.on-accent : Palette.background;
             stroke-width: 2px;
             MoveTo { x: 2.7; y: 8.1; } LineTo { x: 7.2; y: 12.6; } LineTo { x: 15.3; y: 4.5; }
         }
@@ -606,8 +604,8 @@ component CheckTile inherits Rectangle {
         x: 56px;
         width: parent.width - 56px;
         alignment: center;
-        Txt { text: root.text; style: Type.body-medium; color: root.enabled ? Palette.text : Palette.text-muted; }
-        if root.subtitle != "": Lines { text: root.subtitle; style: Type.body-small; }
+        Txt { text: root.text; style: Type.body-medium; color: root.enabled ? Palette.text : Palette.text-disabled; }
+        if root.subtitle != "": Lines { text: root.subtitle; style: Type.body-small; color: root.enabled ? Palette.text-secondary : Palette.text-disabled; }
     }
     TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { fr.clicked(); root.toggle(); } }
     function toggle() {
@@ -634,7 +632,7 @@ component StageProgress inherits VerticalLayout {
         height: 6px;
         border-radius: 4px;
         clip: true;
-        background: Palette.accent.with-alpha(0.24);
+        background: Palette.progress-track;
         // Sin total: un tramo que va y viene (indeterminado).
         property <float> t: Theme.motion ? mod(animation-tick() / 1800ms, 1) : 0;
         Rectangle {
@@ -658,28 +656,29 @@ component ModeOption inherits Rectangle {
     border-radius: Theme.radius-card;
     background: selected ? Palette.accent-fill(0.5) : Palette.surface1;
     border-width: selected ? 1.5px : 1px;
-    border-color: selected ? Palette.accent.with-alpha(0.6) : Palette.border;
+    border-color: !enabled ? Palette.border : selected ? Palette.accent.with-alpha(0.75) : Palette.border-strong;
     accessible-role: radio-button;
     accessible-label: title;
     accessible-checkable: true;
     accessible-checked: selected;
+    accessible-enabled: enabled;
     accessible-action-default => { if enabled { clicked(); } }
     if ta.has-hover && root.enabled: Rectangle { border-radius: root.border-radius; background: Palette.text.with-alpha(0.04); }
     lay := HorizontalLayout {
         padding: 12px;
         spacing: 12px;
-        Icon { glyph: root.icon; size: 22px; color: root.selected ? Palette.accent : Palette.text-secondary; y: (parent.height - self.height) / 2; }
+        Icon { glyph: root.icon; size: 22px; color: !root.enabled ? Palette.text-disabled : root.selected ? Palette.accent : Palette.text-secondary; y: (parent.height - self.height) / 2; }
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
-            Txt { text: root.title; style: Type.title-small; }
+            Txt { text: root.title; style: Type.title-small; color: root.enabled ? Palette.text : Palette.text-disabled; }
             Rectangle { height: 2px; }
-            Lines { text: root.body; style: Type.body-small; }
+            Lines { text: root.body; style: Type.body-small; color: root.enabled ? Palette.text-secondary : Palette.text-disabled; }
         }
         Icon {
             glyph: root.selected ? Icons.radio-checked : Icons.radio-unchecked;
             size: 20px;
-            color: root.selected ? Palette.accent : Palette.text-muted;
+            color: !root.enabled ? Palette.text-disabled : root.selected ? Palette.accent : Palette.text-muted;
             y: (parent.height - self.height) / 2;
         }
     }

@@ -6,7 +6,7 @@ import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Txt, Icon, Spinner } from "base.slint";
 import { LaunchPhase } from "buttons.slint";
-import { TipArea, TipSide } from "common.slint";
+import { TipArea, TipSide, Tips } from "common.slint";
 import { FocusRing } from "focus.slint";
 
 struct Shape { x: float, fx: float, y: float, fy: float, sx: float, lx: float, sy: float, ly: float, size: float, c: color, radius: float, outline: bool }
@@ -136,19 +136,26 @@ export enum Route { home, instances, content, servers, skins, settings }
 component RailItem inherits GroupItem {
     in property <string> glyph;
     in property <string> label;
-    height: 54px;
+    // `false` in the narrow rail: the icon alone, with the name in the tooltip.
+    in property <bool> labelled: true;
+    height: 60px;
     total: 6;
     vertical: true;
     inset: 5px;
+    // Neutral: the amber bar is the only selection mark.
+    background: root.selected ? Palette.surface2 : ta.has-hover ? Palette.surface1 : transparent;
+    animate background { duration: Theme.fast; }
     accessible-role: tab;
     accessible-label: label;
     accessible-item-selectable: true;
     accessible-item-selected: root.selected;
     accessible-action-default => { root.clicked(); }
-    // Indicador lateral de la sección activa.
+    // The rail widens with the pointer still here: the name is in view, its tooltip leaves.
+    changed labelled => { if ta.has-hover { Tips.hide(); } }
+    // Bar of the active section.
     Rectangle {
         x: 0;
-        y: root.selected ? 15px : 27px;
+        y: root.selected ? 18px : 30px;
         width: 3px;
         height: root.selected ? 24px : 0px;
         background: root.selected ? Palette.accent : transparent;
@@ -156,20 +163,31 @@ component RailItem inherits GroupItem {
         border-bottom-right-radius: 3px;
         animate y, height { duration: Theme.medium; easing: cubic-bezier(0.215, 0.61, 0.355, 1); }
     }
-    Rectangle {
-        width: 48px;
-        height: 44px;
-        border-radius: Theme.radius-card;
-        background: root.selected ? Palette.accent-fill(0.75) : ta.has-hover ? Palette.surface2 : transparent;
-        animate background { duration: Theme.fast; }
-        Icon {
-            glyph: root.glyph;
-            size: 24px;
-            filled: root.selected;
-            color: root.selected ? Palette.on-accent-container : Palette.text-secondary;
-        }
+    Icon {
+        y: root.labelled ? 9px : 19px;
+        glyph: root.glyph;
+        size: 22px;
+        filled: root.selected;
+        color: root.selected ? Palette.text : Palette.text-secondary;
     }
-    ta := TipArea { tip: root.label; side: TipSide.right; mouse-cursor: pointer; clicked => { root.press(); } }
+    name := Txt {
+        visible: root.labelled;
+        x: (root.width - 64px) / 2;
+        y: 35px;
+        width: 64px;
+        horizontal-alignment: center;
+        text: root.label;
+        style: Type.caption;
+        color: root.selected ? Palette.text : Palette.text-secondary;
+        // The item already carries the name.
+        accessible-role: none;
+    }
+    ta := TipArea {
+        tip: root.labelled && !name.elided ? "" : root.label;
+        side: TipSide.right;
+        mouse-cursor: pointer;
+        clicked => { root.press(); }
+    }
 }
 
 // Raíl de navegación (_NavRail).
@@ -182,9 +200,10 @@ export component NavRail inherits Rectangle {
     callback toggle-max;
     // Ancho del raíl: lo decide la ventana (más estrecho en ventanas pequeñas).
     width: 76px;
-    background: Palette.background-deep.with-alpha(0.55);
+    // The names need the full width; the narrow rail keeps only the icons.
+    property <bool> labelled: root.width >= 76px;
+    background: Palette.background-deep;
     accessible-role: tab-list;
-    Rectangle { x: parent.width - 1px; width: 1px; background: Palette.border; }
     VerticalLayout {
         alignment: start;
         width: root.width;
@@ -205,17 +224,17 @@ export component NavRail inherits Rectangle {
             }
         }
         Rectangle { height: 8px; }
-        RailItem { position: 0; target <=> root.destination; glyph: Icons.home; label: @tr("navHome"); selected: route == Route.home; clicked => { navigate(Route.home); } }
-        RailItem { position: 1; target <=> root.destination; glyph: Icons.deployed-code; label: @tr("navInstances"); selected: route == Route.instances; clicked => { navigate(Route.instances); } }
-        RailItem { position: 2; target <=> root.destination; glyph: Icons.extension; label: @tr("navContent"); selected: route == Route.content; clicked => { navigate(Route.content); } }
-        RailItem { position: 3; target <=> root.destination; glyph: Icons.dns; label: @tr("navServers"); selected: route == Route.servers; clicked => { navigate(Route.servers); } }
-        RailItem { position: 4; target <=> root.destination; glyph: Icons.checkroom; label: @tr("navSkins"); selected: route == Route.skins; clicked => { navigate(Route.skins); } }
+        RailItem { position: 0; target <=> root.destination; labelled: root.labelled; glyph: Icons.home; label: @tr("navHome"); selected: route == Route.home; clicked => { navigate(Route.home); } }
+        RailItem { position: 1; target <=> root.destination; labelled: root.labelled; glyph: Icons.deployed-code; label: @tr("navInstances"); selected: route == Route.instances; clicked => { navigate(Route.instances); } }
+        RailItem { position: 2; target <=> root.destination; labelled: root.labelled; glyph: Icons.extension; label: @tr("navContent"); selected: route == Route.content; clicked => { navigate(Route.content); } }
+        RailItem { position: 3; target <=> root.destination; labelled: root.labelled; glyph: Icons.dns; label: @tr("navServers"); selected: route == Route.servers; clicked => { navigate(Route.servers); } }
+        RailItem { position: 4; target <=> root.destination; labelled: root.labelled; glyph: Icons.checkroom; label: @tr("navSkins"); selected: route == Route.skins; clicked => { navigate(Route.skins); } }
     }
     VerticalLayout {
         alignment: end;
         width: root.width;
         padding-bottom: 16px;
-        RailItem { position: 5; target <=> root.destination; glyph: Icons.settings; label: @tr("navSettings"); selected: route == Route.settings; clicked => { navigate(Route.settings); } }
+        RailItem { position: 5; target <=> root.destination; labelled: root.labelled; glyph: Icons.settings; label: @tr("navSettings"); selected: route == Route.settings; clicked => { navigate(Route.settings); } }
         Rectangle { height: 8px; }
         Rectangle { height: 1px; Rectangle { width: 36px; background: Palette.border; } }
         Rectangle { height: 12px; }
@@ -227,7 +246,7 @@ export component NavRail inherits Rectangle {
             Rectangle {
                 width: 52px;
                 border-radius: Theme.radius-card;
-                background: account-ta.has-hover ? Palette.surface2 : transparent;
+                background: account-ta.has-hover ? Palette.surface1 : transparent;
             }
             PlayerAvatar { account: root.account; size: 40px; }
             if !root.account.present: Rectangle {
@@ -285,7 +304,7 @@ component WindowButton inherits Rectangle {
         x: 2px;
         width: 40px;
         border-radius: Theme.radius-control;
-        background: !ta.has-hover ? transparent : root.danger ? Palette.window-close : Palette.surface2;
+        background: !ta.has-hover ? transparent : root.danger ? Palette.window-close : Palette.hover;
         animate background { duration: Theme.fast; }
     }
     Icon { glyph: root.glyph; size: root.glyph-size; color: ta.has-hover && root.danger ? Palette.on-window-close : Palette.text-secondary; }
@@ -322,9 +341,9 @@ export component TitleBar inherits Rectangle {
         width: row.preferred-width;
         height: 28px;
         border-radius: 14px;
-        background: Palette.surface2;
+        background: Palette.card(Palette.surface2);
         border-width: 1px;
-        border-color: Palette.border;
+        border-color: Palette.border-strong;
         clip: true;
         accessible-role: button;
         accessible-label: root.activity.name + " " + root.activity-label;

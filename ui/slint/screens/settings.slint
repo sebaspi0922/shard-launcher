@@ -203,8 +203,8 @@ component BackgroundOption inherits GroupItem {
             height: 92px;
             border-radius: Theme.radius-card;
             border-width: root.selected ? 2px : 1px;
-            border-color: root.selected ? Palette.accent : Palette.border;
-            background: ta.has-hover ? Palette.surface1 : transparent;
+            border-color: root.selected ? Palette.accent : Palette.border-strong;
+            background: ta.has-hover ? Palette.hover : transparent;
             animate border-color { duration: Theme.fast; }
             Rectangle {
                 x: 3px + parent.border-width;
@@ -301,7 +301,7 @@ component ModeChip inherits GroupItem {
     border-radius: self.height / 2;
     background: root.selected ? Palette.accent-container : ta.has-hover ? Palette.surface2 : Palette.surface1;
     border-width: 1px;
-    border-color: root.selected ? Palette.accent.with-alpha(0.6) : Palette.border;
+    border-color: root.selected ? Palette.accent.with-alpha(0.75) : Palette.border-strong;
     animate background { duration: Theme.fast; }
     accessible-role: button;
     accessible-label: label;
@@ -427,7 +427,7 @@ component InstallButton inherits Rectangle {
         height: 40px;
         border-radius: Theme.radius-control;
         border-width: 1px;
-        border-color: root.enabled || root.item.installing ? Palette.border-strong : Palette.text.with-alpha(0.12);
+        border-color: root.enabled ? Palette.border-strong : Palette.border;
         background: ta.has-hover && root.enabled ? Palette.surface2 : Palette.surface1;
     }
     row := HorizontalLayout {
@@ -439,10 +439,10 @@ component InstallButton inherits Rectangle {
         if !root.item.installing: Icon {
             glyph: root.item.installed ? Icons.check : Icons.download;
             size: 16px;
-            color: !root.enabled ? Palette.text.with-alpha(0.38) : root.item.installed ? Palette.success : Palette.text;
+            color: !root.enabled ? Palette.text-disabled : root.item.installed ? Palette.success : Palette.text;
             y: (parent.height - self.height) / 2;
         }
-        Txt { text: "Java " + root.item.major; style: Type.label-large; color: root.enabled ? Palette.text : Palette.text.with-alpha(0.38); y: (parent.height - self.height) / 2; }
+        Txt { text: "Java " + root.item.major; style: Type.label-large; color: root.enabled ? Palette.text : Palette.text-disabled; y: (parent.height - self.height) / 2; }
     }
     fr := FocusRing {
         enabled: root.enabled;
@@ -749,8 +749,7 @@ export component SettingsPage inherits Rectangle {
                             TonalIconButton {
                                 icon: Icons.refresh;
                                 tooltip: @tr("javaRescan");
-                                fill: transparent;
-                                tint: Palette.text-secondary;
+                                ghost: true;
                                 enabled: SettingsState.java-state != LoadState.loading;
                                 clicked => { SettingsState.java-rescan(); }
                             }
@@ -906,8 +905,7 @@ export component SettingsPage inherits Rectangle {
                             TonalIconButton {
                                 icon: Icons.content-copy;
                                 tooltip: @tr("copy");
-                                fill: transparent;
-                                tint: Palette.text-secondary;
+                                ghost: true;
                                 clicked => { SettingsState.copy-data-dir(); }
                             }
                         }

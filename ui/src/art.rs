@@ -342,7 +342,8 @@ pub fn landscape(seed: &str, block: f64, w: f64, h: f64, scale: f64) -> Canvas {
 /// Colors of the instance icon gradient (top-left, bottom-right).
 pub fn icon_colors(id: &str) -> (Rgba, Rgba) {
     let hue = hue_for(id);
-    (tone(hue + 25.0, 45.0, 62.0), tone(hue - 15.0, 45.0, 34.0))
+    // Tone 55 and not more: the white initials have to read on the light corner.
+    (tone(hue + 25.0, 45.0, 55.0), tone(hue - 15.0, 45.0, 34.0))
 }
 
 /// Initials like `InstanceIcon._initials`.

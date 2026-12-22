@@ -454,7 +454,7 @@ component MenuRow inherits Rectangle {
     callback activated;
     height: 40px;
     width: max(180px, lay.preferred-width);
-    background: ta.has-hover ? Palette.surface3 : transparent;
+    background: ta.has-hover ? Palette.hover : transparent;
     accessible-role: AccessibleRole.button;
     accessible-label: text;
     accessible-action-default => { activated(); }

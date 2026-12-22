@@ -37,7 +37,7 @@ export component FilledButton inherits Rectangle {
         y: (parent.height - root.visible-height) / 2;
         height: root.visible-height;
         border-radius: Theme.radius-control;
-        background: !root.enabled ? Palette.surface2 : root.danger ? Palette.danger : ta.pressed ? Palette.accent-hover.darker(0.05) : ta.has-hover ? Palette.accent-hover : Palette.accent;
+        background: !root.enabled ? Palette.surface3 : root.danger ? Palette.danger : ta.pressed ? Palette.accent-hover.darker(0.05) : ta.has-hover ? Palette.accent-hover : Palette.accent;
         animate background { duration: Theme.fast; }
     }
     lay := HorizontalLayout {
@@ -95,7 +95,7 @@ export component OutlinedButton inherits Rectangle {
         border-radius: Theme.radius-control;
         border-width: 1px;
         border-color: root.enabled ? Palette.border-strong : Palette.border;
-        background: !root.enabled ? transparent : ta.has-hover ? Palette.surface2 : Palette.surface1;
+        background: !root.enabled ? transparent : Palette.card(ta.has-hover ? Palette.surface2 : Palette.surface1);
         animate background { duration: Theme.fast; }
     }
     lay := HorizontalLayout {
@@ -137,7 +137,7 @@ export component TextButton inherits Rectangle {
         y: (parent.height - self.height) / 2;
         height: min(parent.height, 40px);
         border-radius: Theme.radius-control;
-        background: ta.has-hover && root.enabled ? Palette.surface1 : transparent;
+        background: ta.has-hover && root.enabled ? Palette.hover : transparent;
     }
     lay := HorizontalLayout {
         padding-left: root.pad;
@@ -172,7 +172,7 @@ export component OutlinedIconButton inherits Rectangle {
         border-radius: Theme.radius-control;
         border-width: 1px;
         border-color: Palette.border-strong;
-        background: ta.has-hover ? Palette.surface2 : transparent;
+        background: ta.has-hover ? Palette.hover : transparent;
         animate background { duration: Theme.fast; }
         Icon { glyph: icon; size: 20px; }
     }
@@ -204,7 +204,7 @@ export component SegmentedIcons inherits Rectangle {
         height: 32px;
         border-radius: Theme.radius-control;
         border-width: 1px;
-        border-color: Palette.border;
+        border-color: Palette.border-strong;
         clip: true;
         a := Rectangle {
             x: 0;
@@ -291,11 +291,11 @@ export component PlayButton inherits Rectangle {
     width: max(large ? 220px : medium ? 150px : 96px, lay.preferred-width);
     border-radius: large ? 14px : Theme.radius-control;
     background: idle ? (ta.has-hover ? Palette.accent-hover : Palette.accent)
-        : running ? Palette.success.with-alpha(0.14)
-        : failed ? Palette.danger.with-alpha(0.12) : Palette.accent-container;
+        : running ? Palette.tinted(Palette.success, 0.14)
+        : failed ? Palette.tinted(Palette.danger, 0.12) : Theme.blend(Palette.accent-container, Palette.background);
     border-width: 1px;
-    border-color: idle ? transparent : running ? Palette.success.with-alpha(0.4)
-        : failed ? Palette.danger.with-alpha(0.45) : Palette.accent.with-alpha(0.35);
+    border-color: idle ? transparent : running ? Palette.success
+        : failed ? Palette.danger : Palette.accent;
     animate background, border-color { duration: Theme.medium; easing: cubic-bezier(0.215, 0.61, 0.355, 1); }
     accessible-role: button;
     accessible-label: label;
@@ -307,7 +307,7 @@ export component PlayButton inherits Rectangle {
         if state.phase == LaunchPhase.downloading && state.progress >= 0: Rectangle {
             x: 0;
             width: parent.width * state.progress;
-            background: Palette.accent.with-alpha(0.28);
+            background: Palette.accent.with-alpha(0.2);
         }
     }
     lay := HorizontalLayout {

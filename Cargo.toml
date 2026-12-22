@@ -15,3 +15,8 @@ inherits = "release"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# The tests paint whole windows (parity, contrast): without optimizing, the software
+# renderer takes most of their time.
+[profile.dev.package.i-slint-renderer-software]
+opt-level = 3
