@@ -15,6 +15,7 @@ use ab_glyph::{Font, FontRef, PxScale, point};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 use crate::art;
+use crate::theme::GROUND_MAX;
 
 /// Seed of the background landscape (`kBackdropLandscapeSeed`).
 pub const LANDSCAPE_SEED: &str = "shard-ocaso";
@@ -33,6 +34,165 @@ impl Pixels {
             self.w as u32,
             self.h as u32,
         ))
+    }
+}
+
+/// The lightest `background_deep` of the styles (Grafito), which is what the veil is made of.
+const VEIL: f64 = 23.0;
+
+/// WCAG luminance of an sRGB value.
+fn linear(v: f64) -> f64 {
+    let v = v / 255.0;
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Grey (0–255) of a WCAG luminance.
+fn grey(l: f64) -> f64 {
+    255.0
+        * if l <= 0.003_130_8 {
+            l * 12.92
+        } else {
+            1.055 * l.powf(1.0 / 2.4) - 0.055
+        }
+}
+
+/// Grey (0–255) that an image may have so that, under the veil of the page at `dim`, it is no
+/// brighter than [`GROUND_MAX`]: the text of the page goes right on top. The more veil is
+/// asked for, the lower that ceiling, so that asking for it always darkens the page.
+pub fn brightest_grey(dim: f64) -> f64 {
+    (grey(GROUND_MAX) - dim * (VEIL + 10.0)) / (1.0 - dim).max(0.01)
+}
+
+impl Pixels {
+    /// Keeps the lights of an image under the grey `top`. A light picture is exposed darker as
+    /// a whole, which keeps its detail. What still stands out (a moon, a lamp) is bent under
+    /// the ceiling instead of cut at it, so that it is still brighter than its halo, and it
+    /// takes the hue of the lights around: a white that is lowered to a dark grey looks like a
+    /// stain. A dark picture is left as it is.
+    pub fn tame(&mut self, top: f64) {
+        /// From this share of `top` on, the lights are bent.
+        const KNEE: f64 = 0.7;
+        if top >= 255.0 {
+            return;
+        }
+        let lin: Vec<f32> = (0..256).map(|v| linear(v as f64) as f32).collect();
+        // Steps of luminance, by its square root so that the darks keep theirs.
+        let step = |c: &[u8]| {
+            let l = 0.2126 * lin[c[0] as usize]
+                + 0.7152 * lin[c[1] as usize]
+                + 0.0722 * lin[c[2] as usize];
+            (l.sqrt() * 1024.0).ceil().min(1024.0) as usize
+        };
+        let greys: Vec<f64> = (0..=1024)
+            .map(|i| grey((i as f64 / 1024.0).powi(2)))
+            .collect();
+        let px = self.px.as_chunks_mut::<4>().0;
+        let mut count = [0u32; 1025];
+        for c in px.iter().step_by(7) {
+            count[step(c)] += 1;
+        }
+        // The 5 % of lightest pixels does not decide the exposure.
+        let (mut left, mut high) = (count.iter().sum::<u32>() / 20, 1024);
+        while high > 0 && count[high] <= left {
+            left -= count[high];
+            high -= 1;
+        }
+        let exposure = (top / greys[high].max(1.0)).min(1.0);
+        let knee = top * KNEE;
+        // By step: what the pixel is multiplied by, and its share of the hue of the lights.
+        let curve: Vec<(f64, f64)> = greys
+            .iter()
+            .map(|g| {
+                let g = g * exposure;
+                if g <= knee {
+                    return (exposure, 0.0);
+                }
+                let bent = knee + (top - knee) * (1.0 - (-(g - knee) / (top - knee)).exp());
+                (exposure * bent / g, (1.5 * (1.0 - bent / g)).min(1.0))
+            })
+            .collect();
+        let hues = Hues::of(px, self.w, |c| {
+            let g = greys[step(c)] * exposure;
+            g > knee && g < top
+        });
+        for (n, c) in px.iter_mut().enumerate() {
+            let i = step(c);
+            let (k, hue) = curve[i];
+            if k >= 1.0 {
+                continue;
+            }
+            let (l, hue) = match hue {
+                0.0 => ([0.0; 3], 0.0),
+                _ => hues
+                    .at(n % self.w, n / self.w)
+                    .map_or(([0.0; 3], 0.0), |l| (l, hue)),
+            };
+            let out = greys[i] * k;
+            for (v, l) in c[..3].iter_mut().zip(l) {
+                *v = (*v as f64 * k * (1.0 - hue) + l * out * hue) as u8;
+            }
+        }
+    }
+}
+
+/// The hue around each place of an image, from its lights that fit under the ceiling: a mean by
+/// cells where the near ones count the most.
+struct Hues {
+    /// Colour of each cell for a grey of 1.
+    cells: Vec<Option<[f64; 3]>>,
+    cols: usize,
+    side: usize,
+}
+
+impl Hues {
+    fn of(px: &[[u8; 4]], w: usize, fits: impl Fn(&[u8]) -> bool) -> Self {
+        let h = px.len() / w.max(1);
+        let side = w.max(h).div_ceil(32).max(1);
+        let (cols, rows) = (w.div_ceil(side), h.div_ceil(side));
+        let mut sums = vec![[0f64; 4]; cols * rows];
+        for (n, c) in px.iter().enumerate().step_by(3) {
+            if fits(&c[..3]) {
+                let s = &mut sums[n / w / side * cols + n % w / side];
+                (0..3).for_each(|i| s[i] += c[i] as f64);
+                s[3] += 1.0;
+            }
+        }
+        let cells = (0..cols * rows)
+            .map(|n| {
+                let mut near = [0f64; 4];
+                for (m, s) in sums.iter().enumerate() {
+                    let (dx, dy) = (
+                        (n % cols).abs_diff(m % cols) as f64,
+                        (n / cols).abs_diff(m / cols) as f64,
+                    );
+                    let share = 1.0 / (1.0 + dx * dx + dy * dy).powi(3);
+                    (0..4).for_each(|i| near[i] += s[i] * share);
+                }
+                let c = [0, 1, 2].map(|i| near[i] / near[3].max(1e-9));
+                let g = grey(0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2]));
+                (g > 1.0).then(|| c.map(|v| v / g))
+            })
+            .collect();
+        Self { cells, cols, side }
+    }
+
+    /// Between the centres of the four cells around, so that no edge of a cell shows.
+    fn at(&self, x: usize, y: usize) -> Option<[f64; 3]> {
+        let rows = self.cells.len() / self.cols;
+        let place = |v: usize, n: usize| {
+            let v = ((v as f64 + 0.5) / self.side as f64 - 0.5).clamp(0.0, n as f64 - 1.0);
+            let a = v as usize;
+            (a, (a + 1).min(n - 1), v.fract())
+        };
+        let ((x0, x1, tx), (y0, y1, ty)) = (place(x, self.cols), place(y, rows));
+        let cell = |x: usize, y: usize| self.cells[y * self.cols + x];
+        let (a, b, c, d) = (cell(x0, y0)?, cell(x1, y0)?, cell(x0, y1)?, cell(x1, y1)?);
+        let mix = |a: f64, b: f64, t: f64| a + (b - a) * t;
+        Some([0, 1, 2].map(|i| mix(mix(a[i], b[i], tx), mix(c[i], d[i], tx), ty)))
     }
 }
 
@@ -453,7 +613,7 @@ pub fn sebaspi_base(accent: u32, w: f64, h: f64, scale: f64) -> Pixels {
             cy: cy * scale,
             r: r * 1.6 * scale,
             color: [a[0], a[1], a[2]],
-            a0: 0.10,
+            a0: 0.07,
             to_black: false,
         }],
     )
@@ -761,7 +921,8 @@ impl Sphere {
             if idx == 0 {
                 continue;
             }
-            let alpha = 0.16 + 0.42 * v;
+            // Text of the page goes over the glyphs: brighter, `text_muted` does not read.
+            let alpha = 0.10 + 0.15 * v;
             // Origin of the glyph in the atlas. The atlas columns that each pixel of the cell
             // samples do not depend on the row.
             let src = idx as f64 * cw * scale;
@@ -823,6 +984,180 @@ impl Sphere {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Brightest point of an image once the page's veil is on it.
+    fn brightest(p: &Pixels, dim: f64) -> f64 {
+        p.px.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| {
+                let v = |i: usize| linear(c[i] as f64 * (1.0 - dim) + VEIL * dim);
+                0.2126 * v(0) + 0.7152 * v(1) + 0.0722 * v(2)
+            })
+            .fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn el_texto_de_la_pagina_se_lee_sobre_cualquier_imagen() {
+        // White, saturated colours and a grey ramp: whatever a photo may have.
+        let mut px: Vec<u8> = Vec::new();
+        for i in 0..=255u8 {
+            for c in [[i, i, i], [255, i, 0], [i, 255, 255], [0, 255 - i, 255]] {
+                px.extend_from_slice(&[c[0], c[1], c[2], 255]);
+            }
+        }
+        for dim in [0.0, 0.2, 0.45, 0.85] {
+            let mut p = Pixels {
+                w: 1024,
+                h: 1,
+                px: px.clone(),
+            };
+            p.tame(brightest_grey(0.0));
+            let l = brightest(&p, dim);
+            assert!(l <= GROUND_MAX * 1.03, "dim {dim}: {l:.4}");
+            // And it is not simply black: the detail of a light photo stays.
+            assert!(dim > 0.0 || l >= GROUND_MAX * 0.6, "{l:.4}");
+        }
+        for dim in [0.0, 0.45, 0.85] {
+            let mut p = landscape(320.0, 200.0, 1.0, 0.0);
+            p.tame(brightest_grey(dim));
+            assert!(
+                brightest(&p, dim) <= GROUND_MAX * 1.03,
+                "landscape at {dim}"
+            );
+        }
+    }
+
+    /// The glyphs of the sphere are too thin for the contrast test to count them, but a line
+    /// of text runs over them: the brightest one still has to leave it readable.
+    #[test]
+    fn el_texto_de_la_pagina_se_lee_sobre_la_esfera() {
+        let c = crate::theme::Colors::for_style(crate::theme::Style::Sebaspi, None);
+        let lum =
+            |v: [f64; 3]| 0.2126 * linear(v[0]) + 0.7152 * linear(v[1]) + 0.0722 * linear(v[2]);
+        let muted = rgba(c.text_muted);
+        let text = lum([muted[0], muted[1], muted[2]]);
+        let f = Sphere::new().frame(0.0, 1280.0, 800.0, 2.0, c.accent.accent);
+        let base = sebaspi_base(c.accent.accent, 1280.0, 800.0, 1.0);
+        let halo = base
+            .px
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| [p[0] as f64, p[1] as f64, p[2] as f64])
+            .fold([0.0; 3], |a, b| if lum(b) > lum(a) { b } else { a });
+        let ground = f
+            .bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| {
+                let a = p[3] as f64 / 255.0;
+                lum([0, 1, 2].map(|i| p[i] as f64 * a + halo[i] * (1.0 - a)))
+            })
+            .fold(0.0, f64::max);
+        let ratio = (text + 0.05) / (ground + 0.05);
+        assert!(ratio >= 4.5, "{ratio:.2}:1");
+    }
+
+    /// Mean luminance of an image under a veil of that grey at `dim`.
+    fn mean(p: &Pixels, dim: f64, veil: f64) -> f64 {
+        let v = |c: u8| linear(c as f64 * (1.0 - dim) + veil * dim);
+        let px = p.px.as_chunks::<4>().0;
+        px.iter()
+            .map(|c| 0.2126 * v(c[0]) + 0.7152 * v(c[1]) + 0.0722 * v(c[2]))
+            .sum::<f64>()
+            / px.len() as f64
+    }
+
+    /// «Oscurecido» does what it says: each step of the slider leaves the page darker.
+    #[test]
+    fn oscurecer_oscurece() {
+        // Snow with detail: the case where the ceiling works the most.
+        let snow: Vec<u8> = (0..4000u32)
+            .flat_map(|i| [205 + (i % 50) as u8, 214 + (i % 41) as u8, 226, 255])
+            .collect();
+        let mut photo = Pixels {
+            w: 80,
+            h: 50,
+            px: snow,
+        };
+        photo.tame(brightest_grey(0.0));
+        let of_landscape = |dim| {
+            let mut p = landscape(320.0, 200.0, 1.0, 12.0);
+            p.tame(brightest_grey(dim));
+            // The veil of Paisaje, darker than that of Grafito.
+            mean(&p, dim, 13.0)
+        };
+        let dims = [0.0, 0.2, 0.45, 0.65, 0.85];
+        for d in dims.windows(2) {
+            let (a, b) = (mean(&photo, d[0], VEIL), mean(&photo, d[1], VEIL));
+            assert!(
+                b < a * 0.87,
+                "photo, from {} to {}: {a:.4} {b:.4}",
+                d[0],
+                d[1]
+            );
+            let (a, b) = (of_landscape(d[0]), of_landscape(d[1]));
+            assert!(
+                b < a * 0.97,
+                "landscape, from {} to {}: {a:.4} {b:.4}",
+                d[0],
+                d[1]
+            );
+        }
+    }
+
+    /// A light over the ceiling is still a light: brighter towards its centre, and of the hue
+    /// of its halo.
+    #[test]
+    fn la_luna_sigue_siendo_una_luz() {
+        // From a teal sky to a white moon.
+        let mix = |a: f64, b: f64, t: f64| (a + (b - a) * t) as u8;
+        let mut p = Pixels {
+            w: 100,
+            h: 40,
+            px: (0..4000)
+                .flat_map(|i| {
+                    let t = ((i % 100) as f64 / 99.0 - 0.96).max(0.0) * 25.0;
+                    let halo = ((i % 100) as f64 / 99.0 - 0.7).clamp(0.0, 0.26) / 0.26;
+                    [
+                        mix(12.0 + 40.0 * halo, 240.0, t),
+                        mix(70.0 + 40.0 * halo, 250.0, t),
+                        mix(66.0 + 40.0 * halo, 250.0, t),
+                        255,
+                    ]
+                })
+                .collect(),
+        };
+        p.tame(brightest_grey(0.45));
+        let row = &p.px.as_chunks::<4>().0[..100];
+        let lum = |c: &[u8; 4]| {
+            0.2126 * linear(c[0] as f64)
+                + 0.7152 * linear(c[1] as f64)
+                + 0.0722 * linear(c[2] as f64)
+        };
+        // One level of a channel is the rounding.
+        assert!(row.windows(2).all(|c| lum(&c[1]) >= lum(&c[0]) * 0.985));
+        assert!(lum(&row[99]) > lum(&row[80]) * 1.1);
+        let core = row[99];
+        assert!(
+            (core[1] as f64) > core[0] as f64 * 1.3,
+            "grey moon: {core:?}"
+        );
+    }
+
+    #[test]
+    fn una_imagen_oscura_se_queda_como_estaba() {
+        let mut p = Pixels {
+            w: 20,
+            h: 20,
+            px: [30u8, 40, 52, 255].repeat(400),
+        };
+        let before = p.px.clone();
+        p.tame(brightest_grey(0.0));
+        assert_eq!(p.px, before);
+    }
 
     #[test]
     fn cajas_de_la_gaussiana() {
@@ -1184,7 +1519,8 @@ mod tests {
                 if idx == 0 {
                     continue;
                 }
-                let alpha = 0.16 + 0.42 * v;
+                // Text of the page goes over the glyphs: brighter, `text_muted` does not read.
+                let alpha = 0.10 + 0.15 * v;
                 let (gx, gy) = ((x - cw / 2.0 - ox) * scale, (y - ch / 2.0 - oy) * scale);
                 let src = idx as f64 * cw * scale;
                 let (x0, y0) = (gx.floor() as i64, gy.floor() as i64);

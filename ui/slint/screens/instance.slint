@@ -73,8 +73,7 @@ export global InstanceState {
     callback xbox-sign-in;
 }
 
-// Rounded 44 button in the header (_HeaderIconButton): black background at
-// 30 %, white border at 16 %.
+// Rounded 44 button in the header (_HeaderIconButton), over the landscape.
 // 48 touch area (Material), as in Flutter.
 component HeaderIconButton inherits Rectangle {
     in property <string> icon;
@@ -90,9 +89,9 @@ component HeaderIconButton inherits Rectangle {
         width: 44px;
         height: 44px;
         border-radius: Theme.radius-control;
-        background: ta.has-hover ? Theme.blend(Palette.text.with-alpha(0.08), Palette.art-button) : Palette.art-button;
+        background: ta.has-hover ? Theme.blend(Palette.hover, Palette.art-button) : Palette.art-button;
         border-width: 1px;
-        border-color: Palette.hairline-strong;
+        border-color: Palette.art-button-rim;
         Icon { glyph: root.icon; size: 20px; color: Palette.text; }
     }
     ta := TipArea { tip: root.tooltip; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
@@ -124,7 +123,7 @@ component Header inherits Rectangle {
             image-fit: fill;
             accessible-role: none;
         }
-        Rectangle { background: @linear-gradient(90deg, #000000B8 0%, #00000026 100%); }  // color-ok: veil tuned to the landscape art; P10 replaces it with scrim
+        Rectangle { background: @linear-gradient(90deg, #000000B8 0%, #00000054 100%); }  // color-ok: veil tuned to the landscape art; P10 replaces it with scrim
         // 48 touch area; the 32 pill is visible.
         back := Rectangle {
             x: 12px;
@@ -228,7 +227,7 @@ component Header inherits Rectangle {
     Rectangle {
         border-radius: root.border-radius;
         border-width: 1px;
-        border-color: Palette.border-strong;
+        border-color: Palette.border;
     }
 }
 
@@ -355,7 +354,7 @@ component XboxSignInNote inherits VerticalLayout {
     Rectangle {
         height: lay.preferred-height + 2px;
         border-radius: Theme.radius-card;
-        background: Palette.warning.with-alpha(0.08);
+        background: Palette.tinted(Palette.warning, 0.08);
         border-width: 1px;
         border-color: Palette.warning.with-alpha(0.3);
         accessible-role: groupbox;

@@ -367,7 +367,7 @@ component PickerMenu inherits Rectangle {
     border-radius: Theme.radius-card;
     background: Theme.blend(Palette.surface3, Palette.background);
     border-width: 1px;
-    border-color: Palette.border-strong;
+    border-color: Palette.border;
     drop-shadow-color: Theme.shadow;
     drop-shadow-blur: 16px;
     drop-shadow-offset-y: 6px;
@@ -495,7 +495,7 @@ component HeroCard inherits Rectangle {
                         height: 56px;
                         width: prow.preferred-width;
                         border-radius: 14px;
-                        background: pta.has-hover ? Theme.blend(Palette.text.with-alpha(0.08), Palette.art-button) : Palette.art-button;
+                        background: pta.has-hover ? Theme.blend(Palette.hover, Palette.art-button) : Palette.art-button;
                         border-width: 1px;
                         border-color: Palette.art-button-rim;
                         accessible-role: button;
@@ -557,7 +557,7 @@ component HeroCard inherits Rectangle {
     Rectangle {
         border-radius: root.border-radius;
         border-width: 1px;
-        border-color: Palette.border-strong;
+        border-color: Palette.border;
     }
 }
 

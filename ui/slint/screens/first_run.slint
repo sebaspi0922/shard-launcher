@@ -150,7 +150,7 @@ component ChoiceCard inherits Rectangle {
     border-radius: Theme.radius-card;
     background: selected ? Palette.accent-fill(0.55) : ta.has-hover ? Palette.surface2 : Palette.surface1;
     border-width: selected ? 2px : 1px;
-    border-color: selected ? Palette.accent : Palette.border;
+    border-color: selected ? Palette.accent : Palette.border-strong;
     accessible-role: button;
     accessible-label: title;
     accessible-checkable: true;
@@ -240,6 +240,8 @@ component SourceCard inherits Rectangle {
     in property <bool> enabled;
     in-out property <bool> selected;
     callback toggled(bool);
+    // Left out of an import that is running; the ones it brings keep their colours.
+    property <bool> off: !enabled && !selected;
     border-radius: Theme.radius-card;
     background: selected ? Palette.surface2 : Palette.surface1;
     border-width: 1px;
@@ -263,13 +265,13 @@ component SourceCard inherits Rectangle {
                     y: (parent.height - self.height) / 2;
                     border-radius: Theme.radius-control;
                     background: Palette.accent-fill(0.6);
-                    Icon { glyph: root.icon; size: 20px; color: Palette.accent; }
+                    Icon { glyph: root.icon; size: 20px; color: root.off ? Palette.text-disabled : Palette.accent; }
                 }
                 VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 1;
-                    Txt { text: root.title; style: Type.title-small; }
-                    Txt { text: root.path; style: Type.mono; family: Theme.family-mono; color: Palette.text-muted; }
+                    Txt { text: root.title; style: Type.title-small; color: root.off ? Palette.text-disabled : Palette.text; }
+                    Txt { text: root.path; style: Type.mono; family: Theme.family-mono; color: root.off ? Palette.text-disabled : Palette.text-muted; }
                 }
                 if root.status != 0: ColorBadge { text: root.status == 1 ? @tr("firstRunImporting") : @tr("firstRunSourceDone"); tint: Palette.accent; y: (parent.height - self.height) / 2; }
                 Rectangle {
@@ -286,15 +288,14 @@ component SourceCard inherits Rectangle {
                         height: 18px;
                         border-radius: 4px;
                         border-width: root.selected ? 0 : 1.5px;
-                        border-color: Palette.border-strong;
-                        background: root.selected ? Palette.accent : transparent;
-                        opacity: root.enabled ? 1 : 0.38;
+                        border-color: root.enabled ? Palette.border-strong : Palette.border;
+                        background: !root.selected ? (root.enabled ? transparent : Palette.surface2) : root.enabled ? Palette.accent : Palette.text-disabled;
                         if root.selected: Path {
                             width: 12px;
                             height: 12px;
                             viewbox-width: 24;
                             viewbox-height: 24;
-                            stroke: Palette.on-accent;
+                            stroke: root.enabled ? Palette.on-accent : Palette.background;
                             stroke-width: 2.5px;
                             MoveTo { x: 4; y: 12.5; } LineTo { x: 9.5; y: 18; } LineTo { x: 20; y: 6.5; }
                         }
@@ -441,7 +442,7 @@ component ImportStep inherits VerticalLayout {
                     status: FirstRunState.roxy-status;
                     accessible-id: "source";
                     toggled(v) => { FirstRunState.roxy-toggled(v); }
-                    if FirstRunState.roxy-plan-state == LoadState.loading: Rectangle { height: 2px; background: Palette.surface3; }
+                    if FirstRunState.roxy-plan-state == LoadState.loading: Rectangle { height: 2px; background: Palette.progress-track; }
                     if FirstRunState.roxy-plan-state == LoadState.failed: ErrorNote { message: FirstRunState.roxy-plan-error; }
                     if FirstRunState.roxy-plan-state == LoadState.ready: VerticalLayout {
                         Wrapped {
@@ -454,7 +455,7 @@ component ImportStep inherits VerticalLayout {
                         for r in FirstRunState.roxy-rows: VerticalLayout {
                             padding-bottom: 6px;
                             HorizontalLayout {
-                                opacity: r.skipped != "" ? 0.5 : 1;
+                                opacity: r.skipped != "" ? 0.75 : 1;
                                 SmallIcon { item: r; }
                                 Rectangle { width: 12px; }
                                 Txt { text: r.name; style: Type.body-medium; color: Palette.text; horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
@@ -486,7 +487,7 @@ component ImportStep inherits VerticalLayout {
                     status: FirstRunState.minecraft-status;
                     accessible-id: "source";
                     toggled(v) => { FirstRunState.minecraft-toggled(v); }
-                    if FirstRunState.minecraft-plan-state == LoadState.loading: Rectangle { height: 2px; background: Palette.surface3; }
+                    if FirstRunState.minecraft-plan-state == LoadState.loading: Rectangle { height: 2px; background: Palette.progress-track; }
                     if FirstRunState.minecraft-plan-state == LoadState.failed: ErrorNote { message: FirstRunState.minecraft-plan-error; }
                     if FirstRunState.minecraft-plan-state == LoadState.ready: VerticalLayout {
                         Wrapped {
@@ -531,7 +532,7 @@ component ImportStep inherits VerticalLayout {
             y: (parent.height - self.height) / 2;
             border-radius: 4px;
             clip: true;
-            background: Palette.surface3;
+            background: Palette.progress-track;
             Rectangle {
                 x: 0;
                 width: FirstRunState.import-total > 0 ? parent.width * min(1, FirstRunState.import-done / FirstRunState.import-total) : parent.width * 0.3;
@@ -699,7 +700,7 @@ export component FirstRunPage inherits Rectangle {
         border-radius: Theme.radius-panel + 4px;
         background: Theme.blend(Palette.surface1, Palette.background-deep.with-alpha(0.82));
         border-width: 1px;
-        border-color: Palette.border-strong;
+        border-color: Palette.border;
         drop-shadow-color: Theme.shadow-popup;
         drop-shadow-blur: 48px;
         drop-shadow-offset-y: 18px;

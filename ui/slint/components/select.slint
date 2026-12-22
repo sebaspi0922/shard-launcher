@@ -209,7 +209,7 @@ export component SelectButton inherits Rectangle {
         border-radius: Theme.radius-control;
         border-width: 1px;
         border-color: root.enabled ? Palette.border-strong : Palette.border;
-        background: !root.enabled ? transparent : ta.has-hover ? Palette.surface2 : Palette.surface1;
+        background: !root.enabled ? transparent : Palette.card(ta.has-hover ? Palette.surface2 : Palette.surface1);
         animate background { duration: Theme.fast; }
     }
     lay := HorizontalLayout {
@@ -338,7 +338,7 @@ export component SelectMenuLayer inherits Rectangle {
             border-radius: Theme.radius-card;
             background: Theme.blend(Palette.surface3, Palette.background);
             border-width: 1px;
-            border-color: Palette.border-strong;
+            border-color: Palette.border;
             drop-shadow-color: Theme.shadow;
             drop-shadow-blur: 16px;
             drop-shadow-offset-y: 6px;

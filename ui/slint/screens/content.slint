@@ -242,7 +242,7 @@ component TonalButton inherits Rectangle {
         y: 8px;
         height: 32px;
         border-radius: Theme.radius-control;
-        background: root.busy ? Palette.text.with-alpha(0.12)
+        background: root.busy ? Palette.surface2
             : ta.has-hover ? Theme.blend(Palette.on-accent-container.with-alpha(0.08), Palette.accent-container) : Palette.accent-container;
         animate background { duration: Theme.fast; }
     }
@@ -253,7 +253,7 @@ component TonalButton inherits Rectangle {
         alignment: center;
         if root.busy: Spinner { size: 14px; stroke: 2px; tint: Palette.text-muted; y: (parent.height - self.height) / 2; }
         if !root.busy: Icon { glyph: root.icon; size: 16px; color: Palette.on-accent-container; y: (parent.height - self.height) / 2; }
-        Txt { text: root.text; style: Type.label-large; color: root.busy ? Palette.text.with-alpha(0.38) : Palette.on-accent-container; y: (parent.height - self.height) / 2; }
+        Txt { text: root.text; style: Type.label-large; color: root.busy ? Palette.text-disabled : Palette.on-accent-container; y: (parent.height - self.height) / 2; }
     }
     ta := TouchArea { enabled: !root.busy; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
@@ -401,7 +401,7 @@ component Segments inherits Rectangle {
         height: 32px;
         border-radius: Theme.radius-control;
         border-width: 1px;
-        border-color: Palette.border;
+        border-color: Palette.border-strong;
         clip: true;
         for o[i] in root.options: GroupItem {
             position: i;
@@ -838,7 +838,7 @@ component VersionRow inherits Rectangle {
                 if !root.version.busy: Txt {
                     text: root.pack ? @tr("modpackInstall") : @tr("install");
                     style: Type.label-large;
-                    color: !root.version.enabled ? Palette.text-muted : btn.lit ? Palette.on-accent : Palette.text-secondary;
+                    color: !root.version.enabled ? Palette.text-disabled : btn.lit ? Palette.on-accent : Palette.text-secondary;
                     y: (parent.height - self.height) / 2;
                 }
             }
@@ -870,7 +870,7 @@ component ProjectSheet inherits Rectangle {
             accessible-label: root.p.title;
             accessible-id: "sheet";
             TouchArea { }
-            Rectangle { x: 0; width: 1px; background: Palette.border-strong; }
+            Rectangle { x: 0; width: 1px; background: Palette.border; }
             VerticalLayout {
                 // Cabecera: icono, título, autor, datos, categorías y cerrar.
                 HorizontalLayout {

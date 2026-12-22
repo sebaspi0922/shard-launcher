@@ -304,7 +304,7 @@ component WindowButton inherits Rectangle {
         x: 2px;
         width: 40px;
         border-radius: Theme.radius-control;
-        background: !ta.has-hover ? transparent : root.danger ? Palette.window-close : Palette.surface2;
+        background: !ta.has-hover ? transparent : root.danger ? Palette.window-close : Palette.hover;
         animate background { duration: Theme.fast; }
     }
     Icon { glyph: root.glyph; size: root.glyph-size; color: ta.has-hover && root.danger ? Palette.on-window-close : Palette.text-secondary; }
@@ -341,9 +341,9 @@ export component TitleBar inherits Rectangle {
         width: row.preferred-width;
         height: 28px;
         border-radius: 14px;
-        background: Palette.surface2;
+        background: Palette.card(Palette.surface2);
         border-width: 1px;
-        border-color: Palette.border;
+        border-color: Palette.border-strong;
         clip: true;
         accessible-role: button;
         accessible-label: root.activity.name + " " + root.activity-label;

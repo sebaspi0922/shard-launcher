@@ -90,7 +90,7 @@ component ArgsField inherits Rectangle {
     border-radius: Theme.radius-control;
     background: Palette.surface1;
     border-width: input.has-focus ? 1.5px : 1px;
-    border-color: input.has-focus ? Palette.accent : Palette.border;
+    border-color: input.has-focus ? Palette.accent : Palette.border-strong;
     accessible-role: text-input;
     accessible-label: @tr("isJvm");
     accessible-value: text;
@@ -120,7 +120,7 @@ component ArgsField inherits Rectangle {
         font-family: Theme.family-mono;
         font-size: 12.5px;
         color: Palette.text;
-        selection-background-color: Palette.accent.with-alpha(0.35);
+        selection-background-color: Palette.selection;
         selection-foreground-color: Palette.text;
         single-line: false;
         wrap: word-wrap;

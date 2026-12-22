@@ -131,6 +131,8 @@ pub struct Colors {
     pub text: u32,
     pub text_secondary: u32,
     pub text_muted: u32,
+    /// Text, icons and marks of what is off: at least 3:1 on every surface.
+    pub text_disabled: u32,
     pub accent: AccentSet,
     pub success: u32,
     pub warning: u32,
@@ -146,6 +148,32 @@ pub struct Colors {
     pub on_danger: u32,
     /// Close button of the title bar under the pointer.
     pub window_close: u32,
+}
+
+/// The brightest ground (WCAG luminance) a landscape or a photo leaves behind the page:
+/// `text_muted` reads at 4.5:1 on it.
+pub const GROUND_MAX: f64 = 0.053;
+const BLACK: u32 = 0xFF000000;
+/// Share of the page colour under the glass over a photo.
+const PHOTO_FILM: f64 = 0.8;
+
+/// `c` with the opacity `share`.
+fn film(c: u32, share: f64) -> u32 {
+    (c & 0x00FF_FFFF) | (((share * 255.0).round() as u32) << 24)
+}
+
+/// `fg` painted over `bg`, both ARGB and both maybe translucent.
+fn blend(fg: u32, bg: u32) -> u32 {
+    let (fa, ba) = ((fg >> 24) as f64 / 255.0, (bg >> 24) as f64 / 255.0);
+    let oa = fa + ba * (1.0 - fa);
+    if oa == 0.0 {
+        return 0;
+    }
+    let ch = |s: u32| {
+        let (f, b) = (((fg >> s) & 0xff) as f64, ((bg >> s) & 0xff) as f64);
+        (((f * fa + b * ba * (1.0 - fa)) / oa).round() as u32) << s
+    };
+    (((oa * 255.0).round() as u32) << 24) | ch(16) | ch(8) | ch(0)
 }
 
 /// `hairline`, `scrim`, `on_danger` and `window_close` of the styles that do not set their
@@ -167,11 +195,12 @@ impl Colors {
             surface1: 0xFF1D1A17,
             surface2: 0xFF272320,
             surface3: 0xFF302D2A,
-            border: 0xFF312D28,
-            border_strong: 0xFF6D6863,
+            border: 0xFF3D3A36,
+            border_strong: 0xFF7D7873,
             text: 0xFFEEEBE5,
             text_secondary,
             text_muted: 0xFF9C9792,
+            text_disabled: 0xFF86817C,
             accent: AccentSet {
                 accent: SHARD_AMBER,
                 hover: 0xFFFFC14D,
@@ -183,7 +212,7 @@ impl Colors {
             success: 0xFF4CC38A,
             // A warning is amber text or a dot, never a filled amber button.
             warning: SHARD_AMBER,
-            danger: 0xFFF0705A,
+            danger: 0xFFF8846F,
             // No cyan: information reads as secondary text.
             info: text_secondary,
             panel_base: 0,
@@ -202,18 +231,22 @@ impl Colors {
         Self {
             background: t(6),
             background_deep: t(4),
-            surface1: 0x0FFFFFFF,
-            surface2: 0x17FFFFFF,
-            surface3: 0x21FFFFFF,
-            border: 0x14FFFFFF,
-            border_strong: 0x26FFFFFF,
+            // White glass on a thin black film. The film takes light and not hue, so the
+            // landscape keeps its colour behind a card, and the lighter the glass, the more
+            // of it: text still reads over the lights of the landscape.
+            surface1: blend(0x0FFFFFFF, film(BLACK, 0.15)),
+            surface2: blend(0x17FFFFFF, film(BLACK, 0.22)),
+            surface3: blend(0x21FFFFFF, film(BLACK, 0.30)),
+            border: 0x1FFFFFFF,
+            border_strong: 0x6CFFFFFF,
             text: t(96),
-            text_secondary: t(78),
-            text_muted: t(65),
+            text_secondary: t(82),
+            text_muted: t(72),
+            text_disabled: t(62),
             accent: AccentSet::from_seed(seed),
             success: 0xFF4ADE80,
             warning: 0xFFFBBF24,
-            danger: 0xFFF87171,
+            danger: 0xFFFF9292,
             info: 0xFF7DD3FC,
             panel_base: 0,
             hairline: HAIRLINE,
@@ -232,10 +265,11 @@ impl Colors {
             surface2: 0x14FFFFFF,
             surface3: 0x1CFFFFFF,
             border: 0x1FFFFFFF,
-            border_strong: 0x33FFFFFF,
+            border_strong: 0x69FFFFFF,
             text: 0xFFECECEC,
-            text_secondary: 0xFFB4B4B4,
-            text_muted: 0xFFA8A8A8,
+            text_secondary: 0xFFBEBEBE,
+            text_muted: 0xFFACACAC,
+            text_disabled: 0xFF8E8E8E,
             accent: accent.unwrap_or(AccentSet {
                 accent: 0xFFFFFFFF,
                 hover: 0xFFE6E6E6,
@@ -244,9 +278,9 @@ impl Colors {
                 on_container: 0xFFFFFFFF,
                 glow: 0xFFAEBCFF,
             }),
-            success: 0xFF10A37F,
+            success: 0xFF1FC296,
             warning: 0xFFE0B04A,
-            danger: 0xFFF87171,
+            danger: 0xFFFF9B9B,
             info: 0xFF8FD4FF,
             panel_base: 0xEB212121,
             hairline: HAIRLINE,
@@ -265,10 +299,11 @@ impl Colors {
             surface2: 0x14FFFFFF,
             surface3: 0x1FFFFFFF,
             border: 0x24FFFFFF,
-            border_strong: 0x38FFFFFF,
+            border_strong: 0x6EFFFFFF,
             text: 0xFFE5E5E5,
-            text_secondary: 0xFFA8A8A8,
-            text_muted: 0xFF8A8A8A,
+            text_secondary: 0xFFBABABA,
+            text_muted: 0xFFA6A6A6,
+            text_disabled: 0xFF8C8C8C,
             accent: accent.unwrap_or(AccentSet {
                 accent: 0xFFF1C40F,
                 hover: 0xFFFAC814,
@@ -279,13 +314,38 @@ impl Colors {
             }),
             success: 0xFF21C45D,
             warning: 0xFFF39C12,
-            danger: 0xFFE74C3C,
+            danger: 0xFFFF7F70,
             info: 0xFF7DD3FC,
             panel_base: 0xF0000000,
             hairline: HAIRLINE,
             scrim: SCRIM,
             on_danger: ON_DANGER,
             window_close: WINDOW_CLOSE,
+        }
+    }
+
+    /// The style over a photo of the user, whose lights [`crate::backdrop::Pixels::tame`]
+    /// keeps down to [`GROUND_MAX`]: the glass turns nearly opaque and dark, and what is
+    /// written on the page goes one step brighter. Main text stays the brightest.
+    pub fn over_photo(self) -> Self {
+        let on_film = |c| blend(c, film(self.background, PHOTO_FILM));
+        Self {
+            surface1: on_film(self.surface1),
+            surface2: on_film(self.surface2),
+            surface3: on_film(self.surface3),
+            border_strong: if self.border_strong >> 24 == 0xFF {
+                self.text_muted
+            } else {
+                0x7AFFFFFF
+            },
+            text_secondary: blend(film(self.text, 0.5), self.text_secondary),
+            text_muted: self.text_secondary,
+            text_disabled: self.text_muted,
+            accent: AccentSet {
+                container: on_film(self.accent.container),
+                ..self.accent
+            },
+            ..self
         }
     }
 
@@ -406,6 +466,8 @@ mod tests {
                 ("accent", c.accent.accent, 4.5),
                 ("success", c.success, 4.5),
                 ("danger", c.danger, 4.5),
+                ("text-disabled", c.text_disabled, 3.0),
+                ("border-strong", over(c.border_strong, bg), 3.0),
             ] {
                 let ratio = contrast(fg, bg);
                 assert!(ratio >= min, "{role} on {ground} is {ratio:.2}:1");
@@ -448,6 +510,7 @@ mod tests {
             ("text", c.text),
             ("text-secondary", c.text_secondary),
             ("text-muted", c.text_muted),
+            ("text-disabled", c.text_disabled),
             ("accent", c.accent.accent),
             ("accent-hover", c.accent.hover),
             ("on-accent", c.accent.on_accent),
@@ -557,6 +620,65 @@ mod tests {
                      is {ratio:.2}:1",
                     c.text_muted
                 );
+            }
+        }
+    }
+
+    /// Every accent a style can have: its own and the presets.
+    fn styles_and_accents() -> impl Iterator<Item = (Style, Option<u32>)> {
+        Style::ALL.into_iter().flat_map(|s| {
+            std::iter::once(None)
+                .chain(crate::settings::ACCENT_PRESETS.map(Some))
+                .map(move |a| (s, a))
+        })
+    }
+
+    #[test]
+    fn lo_apagado_y_los_bordes_llegan_a_3_en_todas_las_superficies() {
+        for (style, accent) in styles_and_accents() {
+            let c = Colors::for_style(style, accent);
+            for (ground, bg) in grounds(&c) {
+                for (role, fg) in [
+                    ("text-disabled", c.text_disabled),
+                    ("border-strong", over(c.border_strong, bg)),
+                ] {
+                    let ratio = contrast(fg, bg);
+                    assert!(
+                        ratio >= 3.0,
+                        "{style:?} with {accent:08X?}: {role} on {ground} {bg:08X} is {ratio:.2}:1"
+                    );
+                }
+                let (muted, off) = (contrast(c.text_muted, bg), contrast(c.text_disabled, bg));
+                assert!(off < muted, "{style:?}: what is off has to look off");
+            }
+        }
+    }
+
+    /// Over a photo: the page is as light as [`GROUND_MAX`] lets it be, in any hue.
+    #[test]
+    fn sobre_una_foto_se_lee_todo() {
+        for (style, accent) in styles_and_accents() {
+            let c = Colors::for_style(style, accent).over_photo();
+            // The brightest grey, red and blue the page can have.
+            for page in [0xFF414141, 0xFF8B0F0F, 0xFF2A3F90] {
+                for (ground, bg) in grounds(&Colors {
+                    background: page,
+                    ..c
+                }) {
+                    for (role, fg, min) in [
+                        ("text", c.text, 7.0),
+                        ("text-secondary", c.text_secondary, 4.5),
+                        ("text-muted", c.text_muted, 4.5),
+                        ("text-disabled", c.text_disabled, 3.0),
+                        ("border-strong", over(c.border_strong, bg), 3.0),
+                    ] {
+                        let ratio = contrast(fg, bg);
+                        assert!(
+                            ratio >= min,
+                            "{style:?} {accent:08X?}: {role} on {ground} {bg:08X} is {ratio:.2}:1"
+                        );
+                    }
+                }
             }
         }
     }
