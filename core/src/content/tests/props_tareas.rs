@@ -40,6 +40,14 @@ fn caso() -> impl Strategy<Value = Caso> {
     ]
 }
 
+/// Whether a task with `Progress` is still without its `TaskFinished`.
+fn tareas_abiertas(eventos: &[Event]) -> bool {
+    eventos.iter().any(|e| {
+        matches!(e, Event::Progress { task_id, .. }
+            if !eventos.iter().any(|f| matches!(f, Event::TaskFinished { task_id: id, .. } if id == task_id)))
+    })
+}
+
 /// Installs a two-file pack. Returns the events, whether the install finished (`Some(ok)`) or
 /// was dropped (`None`), and whether an instance with both files and its content index was left
 /// on disk.
@@ -108,6 +116,17 @@ fn instala(caso: Caso) -> (Vec<Event>, Option<bool>, bool) {
             }
             _ => Some(env.content.install_modpack(&url, None).await.is_ok()),
         };
+        // Dropped while its folder was being placed, the install goes on in its own task: wait
+        // for it to close before looking at the disk.
+        let mut eventos = vaciar(&mut rx);
+        if resultado.is_none() {
+            let cierre = async {
+                while tareas_abiertas(&eventos) {
+                    eventos.push(rx.recv().await.unwrap());
+                }
+            };
+            let _ = tokio::time::timeout(Duration::from_secs(10), cierre).await;
+        }
         let mut completa = false;
         for i in env.core.list_instances().await.unwrap() {
             let mods = env.core.instance_game_dir(&i.id).unwrap().join("mods");
@@ -116,7 +135,8 @@ fn instala(caso: Caso) -> (Vec<Event>, Option<bool>, bool) {
                 && mods.join("dos.jar").is_file()
                 && index.is_ok_and(|x| x.files.len() == 2);
         }
-        (vaciar(&mut rx), resultado, completa)
+        eventos.extend(vaciar(&mut rx));
+        (eventos, resultado, completa)
     })
 }
 

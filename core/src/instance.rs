@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::fsutil::{blocking, now_secs, read_json, write_json, write_json_std};
+use crate::fsutil::{blocking, mtime_secs, now_secs, read_json, write_json, write_json_std};
 use crate::launcher::Core;
 use crate::paths::single_segment;
 use crate::{Error, Result};
@@ -15,10 +15,12 @@ pub const TRASH_RETENTION_SECS: i64 = 30 * 24 * 3600;
 const TRASH_SEPARATOR: &str = "__";
 /// Folder, inside the instance in the trash (or prepared by an import), with its backups.
 pub(crate) const TRASH_BACKUPS: &str = ".backups";
-/// Prefix of the `instances/` folders where an import is prepared.
+/// Prefix of the `instances/` folders where an import or a modpack is prepared.
 const IMPORT_STAGING: &str = ".importando-";
-/// After this, an import folder belongs to an interrupted import.
+/// After this, that folder belongs to an import or a modpack that was interrupted.
 const IMPORT_STAGING_MAX_SECS: i64 = 24 * 3600;
+/// Inside that folder: whoever fills it keeps this file locked (see `Staging`).
+const IMPORT_STAGING_LOCK: &str = ".in-use";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -350,7 +352,94 @@ pub(crate) fn otra_con_mayusculas(instances: &Path, id: &str) -> Result<Option<S
     Ok(None)
 }
 
+/// Folder from `import_staging_dir` being filled. Its lock tells the sweep of any process that it
+/// is in use, however old it is: a computer can sleep for days halfway through a download. The
+/// system releases it if the process dies.
+pub(crate) struct Staging {
+    dir: PathBuf,
+    lock: std::sync::Mutex<Option<std::fs::File>>,
+}
+
+impl Staging {
+    fn new(dir: PathBuf) -> Result<Self> {
+        let path = dir.join(IMPORT_STAGING_LOCK);
+        let file = std::fs::File::create(&path).map_err(|e| Error::io(&path, e))?;
+        // On a disk without locks the sweep cannot take it either, and leaves the folder.
+        if let Err(e) = file.try_lock() {
+            tracing::warn!(error = %e, "could not lock the staging folder");
+        }
+        Ok(Self {
+            dir,
+            lock: std::sync::Mutex::new(Some(file)),
+        })
+    }
+
+    /// Lets go of the lock: Windows does not move a folder with an open file inside. The file
+    /// gets today's date first, so the sweep does not take the folder for an old one before it
+    /// is moved.
+    fn release(&self) {
+        if let Some(file) = self.lock.lock().unwrap().take()
+            && let Err(e) = file.set_modified(std::time::SystemTime::now())
+        {
+            tracing::warn!(error = %e, "could not date the staging folder");
+        }
+    }
+
+    /// Deletes the folder, which is only its owner's.
+    pub(crate) async fn discard(self) {
+        self.release();
+        let _ = tokio::fs::remove_dir_all(&self.dir).await;
+    }
+}
+
+impl std::ops::Deref for Staging {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.dir
+    }
+}
+
+/// Whether the staging folder `dir`, created at `created`, was left by an import or a modpack
+/// interrupted more than a day before `now`.
+fn is_stale_staging(dir: &Path, created: i64, now: i64) -> bool {
+    let old = |t: i64| now - t >= IMPORT_STAGING_MAX_SECS;
+    if !old(created) {
+        return false;
+    }
+    match std::fs::File::open(dir.join(IMPORT_STAGING_LOCK)) {
+        // First the lock and then its date: `Staging::release` does them the other way round.
+        Ok(file) => {
+            file.try_lock().is_ok()
+                && file
+                    .metadata()
+                    .is_ok_and(|m| mtime_secs(&m).is_none_or(old))
+        }
+        // From a version without locks, or cut before creating it.
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 impl Instance {
+    /// A new instance with default settings; its id is set when it is placed.
+    pub(crate) fn nueva(name: &str, game: GameVersion) -> Instance {
+        Instance {
+            schema: INSTANCE_SCHEMA,
+            id: String::new(),
+            name: name.to_owned(),
+            game,
+            created_at: now_secs(),
+            last_played: None,
+            playtime_seconds: 0,
+            java: JavaSettings::default(),
+            window: WindowSettings::default(),
+            backups: BackupSettings::default(),
+            dev_console: false,
+            imported_from: None,
+            extra: Default::default(),
+        }
+    }
+
     /// Memoria efectiva en MB.
     pub fn memory_mb(&self, default_mb: u32) -> u32 {
         self.java.memory_mb.unwrap_or(default_mb)
@@ -536,10 +625,10 @@ impl Core {
             .map_err(|e| Error::io(&backups, e))
     }
 
-    /// New hidden folder in `instances/` where an import copies the instance before placing it
-    /// with `place_imported`. Without `instance.json` it is not listed and no id starts with a
-    /// dot, so if the import is interrupted it takes up nothing; a later start deletes it.
-    pub(crate) async fn import_staging_dir(&self) -> Result<PathBuf> {
+    /// New hidden folder in `instances/` where an import or a modpack builds the instance before
+    /// placing it with `place_imported`. It is never listed and no id starts with a dot, so if it
+    /// is interrupted it takes up no id; a later start deletes it.
+    pub(crate) async fn import_staging_dir(&self) -> Result<Staging> {
         static SIGUIENTE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let instances = self.paths().instances_dir();
         tokio::fs::create_dir_all(&instances)
@@ -550,17 +639,17 @@ impl Core {
             let nombre = format!("{IMPORT_STAGING}{}-{}-{n}", now_secs(), std::process::id());
             let dir = instances.join(nombre);
             match tokio::fs::create_dir(&dir).await {
-                Ok(()) => return Ok(dir),
+                Ok(()) => return Staging::new(dir),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(Error::io(&dir, e)),
             }
         }
     }
 
-    /// Places `staged` (from `import_staging_dir`, with its `.backups` if any) as the instance
-    /// `planned`, the id the plan foresaw. If between the plan and now another took it (its
-    /// folder or `backups/<id>`), it uses the next free one: nothing is ever written into
-    /// someone else's folder.
+    /// Places `staged` (an import or a modpack, from `import_staging_dir`, with its `.backups` if
+    /// any) as the instance `planned`, the id the plan foresaw. If between the plan and now
+    /// another took it (its folder or `backups/<id>`), it uses the next free one: nothing is ever
+    /// written into someone else's folder.
     ///
     /// `base` is the slug of the name that `planned` came from: `planned` is `base` or `base-N`,
     /// and the next free one continues from there (`base-2`, `base-3`…), as on create. The base
@@ -568,11 +657,12 @@ impl Core {
     /// release.
     pub(crate) async fn place_imported(
         &self,
-        staged: &Path,
+        staged: &Staging,
         planned: &str,
         base: &str,
         mut instance: Instance,
     ) -> Result<Instance> {
+        staged.release();
         // Queued with the recoveries, which also move a folder to a reserved id (see
         // `restore_instance`).
         let _guard = self.inner.instances_lock.lock().await;
@@ -590,9 +680,11 @@ impl Core {
             let (de, a) = (staged.to_path_buf(), self.instance_dir(&instance.id)?);
             let backups = self.paths().backups_dir().join(&instance.id);
             let nueva = instance.clone();
-            // Reserving (exclusive `create_dir`), moving, writing `instance.json` and extracting
+            // Writing `instance.json`, reserving (exclusive `create_dir`), moving and extracting
             // the backups all go on the same thread: if the future is dropped halfway, the thread
-            // finishes anyway and no folder without an instance is left taking up the id.
+            // finishes anyway and no folder without an instance is left taking up the id. The
+            // `instance.json` goes first, so that not even a power cut leaves the files under the
+            // id without it: they are either hidden or a whole instance.
             let instances = self.paths().instances_dir();
             let id = instance.id.clone();
             let colocada = blocking(move || {
@@ -601,12 +693,14 @@ impl Core {
                 {
                     return Ok(Err(std::io::ErrorKind::AlreadyExists.into()));
                 }
+                write_json_std(&de.join("instance.json"), &nueva)?;
                 if let Err(e) = reservar_y_mover(&de, &a) {
                     return Ok(Err(e));
                 }
-                let r = colocar_recuperada(&a, &nueva, &backups);
+                let _ = std::fs::remove_file(a.join(IMPORT_STAGING_LOCK));
+                let r = sacar_backups(&a, &backups);
                 if r.is_err() {
-                    // This import reserved the folder: everything inside is its own.
+                    // This import or modpack reserved the folder: everything inside is its own.
                     let _ = std::fs::remove_dir_all(&a);
                 }
                 r.map(Ok)
@@ -617,16 +711,16 @@ impl Core {
                     instance.id = self.free_id(base, n).await?;
                     n = siguiente_n(base, &instance.id);
                 }
-                Err(e) => return Err(Error::io(staged, e)),
+                Err(e) => return Err(Error::io(&**staged, e)),
             }
         }
     }
 
-    /// Deletes the folders of interrupted imports (`import_staging_dir`) older than a day: by
-    /// the name they belong to an import and by the date none is still running.
-    pub(crate) async fn purge_stale_imports(&self) {
+    /// Deletes the folders of interrupted imports and modpacks (`import_staging_dir`) older than
+    /// a day at `ahora`: by the name they belong to one of them and by the lock none is still
+    /// running, neither here nor in another process.
+    pub(crate) async fn purge_stale_imports(&self, ahora: i64) {
         let instances = self.paths().instances_dir();
-        let ahora = now_secs();
         let _ = blocking(move || {
             let Ok(entradas) = std::fs::read_dir(&instances) else {
                 return Ok(());
@@ -638,7 +732,7 @@ impl Core {
                     .and_then(|resto| resto.split('-').next())
                     .and_then(|t| t.parse::<i64>().ok());
                 let es_carpeta = e.file_type().is_ok_and(|t| t.is_dir());
-                if es_carpeta && creada.is_some_and(|t| ahora - t >= IMPORT_STAGING_MAX_SECS) {
+                if es_carpeta && creada.is_some_and(|t| is_stale_staging(&e.path(), t, ahora)) {
                     let _ = std::fs::remove_dir_all(e.path());
                 }
             }
@@ -657,21 +751,7 @@ impl Core {
         tokio::fs::create_dir_all(&instances)
             .await
             .map_err(|e| Error::io(&instances, e))?;
-        let mut instance = Instance {
-            schema: INSTANCE_SCHEMA,
-            id: String::new(),
-            name: name.to_owned(),
-            game: new.game,
-            created_at: now_secs(),
-            last_played: None,
-            playtime_seconds: 0,
-            java: JavaSettings::default(),
-            window: WindowSettings::default(),
-            backups: BackupSettings::default(),
-            dev_console: false,
-            imported_from: None,
-            extra: Default::default(),
-        };
+        let mut instance = Instance::nueva(name, new.game);
         let base = slugify(name);
         // Queued with import and recover: otherwise, checking case and reserving the folder do not
         // go together, and creating "Survival" while `SURVIVAL` is recovered left both.
@@ -709,7 +789,7 @@ impl Core {
         };
         let planned = self.unique_instance_id(&name).await?;
         let staged = self.import_staging_dir().await?;
-        let (from, to) = (self.instance_dir(&original.id)?, staged.clone());
+        let (from, to) = (self.instance_dir(&original.id)?, staged.to_path_buf());
         let original_id = original.id.clone();
         let copiada = blocking(move || {
             use crate::import::common::{Progress, Tree, copy_tree};
@@ -720,6 +800,7 @@ impl Core {
                 crate::doctor::autofix::UNDO_FILE,
                 crate::doctor::bisect::SNAPSHOT_DIR,
                 TRASH_BACKUPS,
+                IMPORT_STAGING_LOCK,
             ];
             let (mut tree, mut enlaces) = (Tree::default(), crate::notice::Warnings::default());
             let mut nombres: Vec<std::ffi::OsString> = std::fs::read_dir(&from)
@@ -760,7 +841,7 @@ impl Core {
             Err(e) => Err(e),
         };
         if colocada.is_err() {
-            let _ = tokio::fs::remove_dir_all(&staged).await;
+            staged.discard().await;
         }
         colocada
     }
@@ -1062,8 +1143,8 @@ impl Core {
 }
 
 /// Reads the `instance.json` of each folder in `dir`, in disk order, with the folder id.
-/// Without a folder or without `instance.json`, it is skipped; an unreadable one is warned
-/// about and skipped.
+/// Without a folder or without `instance.json`, it is skipped, and so is the one an import or a
+/// modpack is still building; an unreadable one is warned about and skipped.
 fn leer_instancias(dir: &Path) -> Result<Vec<Instance>> {
     let mut out = Vec::new();
     let entries = match std::fs::read_dir(dir) {
@@ -1073,6 +1154,13 @@ fn leer_instancias(dir: &Path) -> Result<Vec<Instance>> {
     };
     for entry in entries {
         let entry = entry.map_err(|e| Error::io(dir, e))?;
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(IMPORT_STAGING)
+        {
+            continue;
+        }
         let path = entry.path().join("instance.json");
         match std::fs::read(&path) {
             Ok(bytes) => match serde_json::from_slice::<Instance>(&bytes) {
@@ -1174,11 +1262,16 @@ fn crear_en(dir: &Path, instance: &Instance) -> Result<bool> {
     r.map(|()| true)
 }
 
-/// Leaves the instance just moved to `dir` with its id in `instance.json` and its backups
-/// (from the trash or the import) in `backups`. The id first: it is what the following
-/// actions use.
+/// Leaves the instance just recovered to `dir` with its id in `instance.json` and its backups in
+/// `backups`. The id first: it is what the following actions use.
 fn colocar_recuperada(dir: &Path, instance: &Instance, backups: &Path) -> Result<()> {
     write_json_std(&dir.join("instance.json"), instance)?;
+    sacar_backups(dir, backups)
+}
+
+/// Moves the backups that the instance just moved to `dir` brings (from the trash or the import)
+/// to `backups`.
+fn sacar_backups(dir: &Path, backups: &Path) -> Result<()> {
     let dentro = dir.join(TRASH_BACKUPS);
     if dentro.exists() {
         if let Some(padre) = backups.parent() {
@@ -1896,6 +1989,60 @@ mod tests {
             let marca = core.instance_game_dir(&importada).unwrap().join("marca");
             assert_eq!(std::fs::read_to_string(marca).unwrap(), "importada");
         }
+    }
+
+    /// The sweep leaves alone a folder in use, however old: it is a download of a computer that
+    /// slept for days. Released to be placed, it counts as just made; if its owner dies, it goes.
+    #[tokio::test]
+    async fn the_sweep_respects_a_staging_folder_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let day = IMPORT_STAGING_MAX_SECS;
+        let staged = core.import_staging_dir().await.unwrap();
+        std::fs::create_dir(staged.join("game")).unwrap();
+        core.purge_stale_imports(now_secs() + 3 * day).await;
+        assert!(staged.join("game").is_dir(), "swept while in use");
+
+        // Its lock file is old by now, as after that sleep.
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * day as u64);
+        let lock = staged.lock.lock().unwrap().take().unwrap();
+        lock.set_modified(old).unwrap();
+        *staged.lock.lock().unwrap() = Some(lock);
+        staged.release();
+        assert!(!is_stale_staging(&staged, now_secs() - 3 * day, now_secs()));
+
+        let left = staged.to_path_buf();
+        drop(staged);
+        core.purge_stale_imports(now_secs() + day / 2).await;
+        assert!(left.is_dir(), "swept before a day");
+        core.purge_stale_imports(now_secs() + 3 * day).await;
+        assert!(!left.exists(), "an interrupted one stays for ever");
+    }
+
+    /// While it is being placed the hidden folder already has its `instance.json`: it is not
+    /// listed, and if the process dies there it takes up no id. Placed, only the instance is left.
+    #[tokio::test]
+    async fn a_staging_folder_is_not_listed_and_leaves_no_lock_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let staged = core.import_staging_dir().await.unwrap();
+        std::fs::create_dir(staged.join("game")).unwrap();
+        let i = Instance::nueva("Pack", fabric());
+        write_json_std(&staged.join("instance.json"), &i).unwrap();
+        assert!(core.list_instances().await.unwrap().is_empty());
+        let i = core
+            .place_imported(&staged, "pack", "pack", i)
+            .await
+            .unwrap();
+        assert_eq!(i.id, "pack");
+        assert_eq!(core.list_instances().await.unwrap().len(), 1);
+        let placed = core.instance_dir("pack").unwrap();
+        let mut names: Vec<_> = std::fs::read_dir(placed)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["game", "instance.json"]);
     }
 
     /// On startup the folders of interrupted imports older than a day are deleted; recent ones
