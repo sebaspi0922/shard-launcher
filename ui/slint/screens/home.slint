@@ -73,15 +73,14 @@ component MiniPlay inherits Rectangle {
     property <bool> running: state.phase == LaunchPhase.running;
     width: 48px;
     height: 48px;
-    if root.busy: Spinner { size: 18px; stroke: 2px; }
+    if root.busy: Spinner { size: 18px; stroke: 2px; tint: Palette.text-secondary; }
     if !root.busy: TonalIconButton {
         icon: root.running ? Icons.sports-esports : Icons.play-arrow;
         filled: true;
         icon-size: 20px;
         tooltip: root.running ? @tr("launchRunning") : @tr("play");
         enabled: !root.running;
-        fill: root.running ? Palette.success.with-alpha(0.15) : Palette.accent-container;
-        tint: root.running ? Palette.success : Palette.on-accent-container;
+        running: root.running;
         accessible-id: "mini-play";
         clicked => { root.clicked(); }
     }
@@ -183,6 +182,7 @@ component ServerRow inherits HorizontalLayout {
     TonalIconButton {
         icon: root.item.running ? Icons.sports-esports : Icons.login;
         busy: root.item.busy;
+        running: root.item.running;
         enabled: root.item.can-join;
         tooltip: root.item.tooltip;
         accessible-id: "server-join";
@@ -236,7 +236,7 @@ component SessionCard inherits Panel {
                         y: (parent.height - self.height) / 2;
                         glyph: HomeState.account-microsoft ? Icons.verified : Icons.wifi-off;
                         size: 14px;
-                        color: HomeState.account-microsoft ? Palette.info : Palette.text-muted;
+                        color: HomeState.account-microsoft ? Palette.text-secondary : Palette.text-muted;
                     }
                     Txt {
                         text: HomeState.account-microsoft ? @tr("accountMicrosoft") : @tr("accountOffline");
@@ -463,7 +463,7 @@ component HeroCard inherits Rectangle {
                     y: (parent.height - self.height) / 2;
                     text: @tr("homeContinue");
                     style: Type.caption;
-                    color: Palette.text-secondary;
+                    color: Palette.text-muted;
                 }
             }
             bottom := VerticalLayout {
@@ -476,7 +476,7 @@ component HeroCard inherits Rectangle {
                 HorizontalLayout {
                     alignment: start;
                     spacing: 8px;
-                    Tag { text: Fmt.version-line(root.item.mc, root.item.loader); dot: Fmt.loader-color(root.item.loader); strong: true; }
+                    Tag { text: Fmt.version-line(root.item.mc, root.item.loader); strong: true; }
                     Tag { text: Fmt.playtime(root.item.playtime); icon: Icons.schedule; strong: true; }
                     Tag { text: root.item.last-ago < 0 ? @tr("homeNeverPlayed") : Fmt.relative(root.item.last-ago); icon: Icons.history; strong: true; }
                 }

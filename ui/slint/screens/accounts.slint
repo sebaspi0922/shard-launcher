@@ -100,7 +100,7 @@ component AccountTile inherits Rectangle {
                         glyph: root.account.microsoft ? Icons.verified : Icons.wifi-off;
                         size: 13px;
                         y: (parent.height - self.height) / 2;
-                        color: root.account.microsoft ? Palette.info : Palette.text-muted;
+                        color: root.account.microsoft ? Palette.text-secondary : Palette.text-muted;
                     }
                     Txt {
                         text: root.account.unavailable ? @tr("accountUnavailable") : root.account.microsoft ? @tr("accountMicrosoft") : @tr("accountOffline");

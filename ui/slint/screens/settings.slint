@@ -749,8 +749,7 @@ export component SettingsPage inherits Rectangle {
                             TonalIconButton {
                                 icon: Icons.refresh;
                                 tooltip: @tr("javaRescan");
-                                fill: transparent;
-                                tint: Palette.text-secondary;
+                                ghost: true;
                                 enabled: SettingsState.java-state != LoadState.loading;
                                 clicked => { SettingsState.java-rescan(); }
                             }
@@ -906,8 +905,7 @@ export component SettingsPage inherits Rectangle {
                             TonalIconButton {
                                 icon: Icons.content-copy;
                                 tooltip: @tr("copy");
-                                fill: transparent;
-                                tint: Palette.text-secondary;
+                                ghost: true;
                                 clicked => { SettingsState.copy-data-dir(); }
                             }
                         }
