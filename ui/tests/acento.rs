@@ -131,6 +131,18 @@ fn play_and_join_are_neutral_until_pointed_or_focused() {
         assert_eq!(n, 1, "{id} while its instance runs: {f:02X?}");
         assert!(!f.iter().any(|&p| near(p, lit)), "{id}: {f:02X?}");
     }
+    // It stops the game: red under the pointer, never the accent.
+    let red = over(c.get_danger(), 0.25, c.get_surface1());
+    let stop = by_id(&ui, "mini-play")
+        .into_iter()
+        .find(|e| e.accessible_label().as_deref() == Some("Parar"))
+        .expect("the running recent offers Parar");
+    point(&ui, center(&stop));
+    let f = fills(&ui, "mini-play");
+    let n = f.iter().filter(|&&p| near(p, red)).count();
+    assert_eq!(n, 1, "mini-play under the pointer while it runs: {f:02X?}");
+    assert!(!f.iter().any(|&p| near(p, lit)), "mini-play: {f:02X?}");
+    point(&ui, nowhere);
 
     // The first server loses its instance: its button is disabled and no brighter than an
     // enabled one.

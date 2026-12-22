@@ -252,6 +252,8 @@ component LogLine inherits Rectangle {
 
 export component LogsTab inherits Rectangle {
     in property <string> instance-id;
+    // The game was opened by another process: nothing will arrive here.
+    in property <bool> outside;
     property <[string]> labels: [@tr("logLevelError"), @tr("logLevelWarn"), @tr("logLevelInfo"), @tr("logLevelDebug")];
     property <[color]> tints: [Palette.danger, Palette.warning, Palette.text-secondary, Palette.text-muted];
     function to-end() {
@@ -336,8 +338,8 @@ export component LogsTab inherits Rectangle {
                 clip: true;
                 if ConsoleState.total == 0: EmptyState {
                     icon: Icons.terminal;
-                    title: @tr("consoleEmptyTitle");
-                    body: @tr("consoleEmptyBody");
+                    title: root.outside ? @tr("consoleOutsideTitle") : @tr("consoleEmptyTitle");
+                    body: root.outside ? @tr("consoleOutsideBody") : @tr("consoleEmptyBody");
                 }
                 if ConsoleState.total > 0 && ConsoleState.shown == 0: Txt {
                     y: (parent.height - self.height) / 2;

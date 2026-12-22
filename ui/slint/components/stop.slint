@@ -1,0 +1,39 @@
+// Stopping a game: every Stop button asks the same question here first. There is no way to know
+// if a world is open, so it always asks.
+
+import { ConfirmDialog } from "feedback.slint";
+
+export global StopState {
+    // Instance whose stop is being confirmed; "" = closed.
+    in-out property <string> id;
+    in property <string> name;
+    // BedrockOnLinux, the only Bedrock engine whose game Shard can stop: it may close it without
+    // saving, and Shard never forces it.
+    in property <bool> bedrock;
+    callback ask(string);
+    callback accept;
+}
+
+export component StopLayer inherits Rectangle {
+    // The second click of a double click lands on the dialog, maybe on one of its
+    // buttons: for that long, no click closes it or answers it.
+    property <bool> settled;
+    Timer {
+        interval: 500ms;
+        running: StopState.id != "" && !root.settled;
+        triggered => { root.settled = true; }
+    }
+    if StopState.id != "": ConfirmDialog {
+        init => { root.settled = false; }
+        dismissible: root.settled;
+        title: @tr("stopTitle", StopState.name);
+        body: StopState.bedrock ? @tr("stopBodyBedrock") : @tr("stopBody");
+        action: @tr("launchStop");
+        cancel-label: @tr("cancel");
+        // An Enter without thinking must not close a game.
+        enter-accepts: false;
+        accessible-id: "confirm-stop";
+        dismissed => { if root.settled { StopState.id = ""; } }
+        accepted => { if root.settled { StopState.accept(); } }
+    }
+}

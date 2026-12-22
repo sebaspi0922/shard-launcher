@@ -171,6 +171,51 @@
   },
   "launchStarting": "Iniciando…",
   "launchRunning": "En juego",
+  "launchStop": "Parar",
+  "launchStopping": "Parando…",
+  "stopTitle": "¿Parar «{name}»?",
+  "@stopTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "stopBody": "Shard le pide al juego que guarde y se cierre. Si no responde, lo cierra a la fuerza y se pierde lo jugado desde el último guardado.",
+  "stopBodyBedrock": "BedrockOnLinux cierra el juego y puede que no guarde lo último que hiciste. Para no perderlo, sal del mundo desde el propio juego antes de pararlo.",
+  "stopFailed": "No se pudo cerrar «{name}». Ciérralo desde el propio juego.",
+  "@stopFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "stopBisect": "Doctor está probando los mods de «{name}». Cancélalo donde lo abriste.",
+  "@stopBisect": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "launchOutside": "«{name}» se abre fuera de Shard: aquí no saldrá en marcha ni se podrá parar.",
+  "@launchOutside": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "activityIdle": "Nada en marcha",
+  "activityMore": "y {n} más",
+  "@activityMore": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
   "launchFailed": "No se pudo iniciar",
   "launchCrashed": "El juego se cerró con un error",
   "launchExitCode": "El juego terminó con el código {code}.",
@@ -429,6 +474,8 @@
   "consoleClear": "Limpiar",
   "consoleEmptyTitle": "Aún no hay registros",
   "consoleEmptyBody": "Lanza la instancia para ver aquí la salida del juego.",
+  "consoleOutsideTitle": "Sin registros de esta partida",
+  "consoleOutsideBody": "El juego se abrió fuera de esta sesión de Shard. Lo que escribe está en la carpeta «logs» de la instancia.",
   "consoleLinesSkipped": "Shard: puede que aquí falten líneas del juego. Llegaron más rápido de lo que la consola podía mostrarlas.",
   "consoleCopied": "{n, plural, one{1 línea copiada} other{{n} líneas copiadas}}",
   "@consoleCopied": {

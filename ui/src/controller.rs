@@ -23,7 +23,7 @@ use crate::prefs::UiPrefs;
 use crate::{
     AccountChip, Activity, Fmt, HomeState, InstanceItem, InstanceTab, InstancesState,
     LaunchFailure, LaunchPhase, LaunchState, LoadState, MainWindow, Notices, PillItem, Route,
-    ServerItem, SettingsState, UpdatePhase, art, errors, face, i18n,
+    ServerItem, SettingsState, StopState, UpdatePhase, art, errors, face, i18n,
 };
 
 /// What the UI asks to do outside itself (core, dialogs). The real app uses the core;
@@ -34,6 +34,8 @@ pub trait Actions {
     fn open_instance(&self, _id: &str) {}
     /// Launch (the controller already marked the instance as «Preparando», "Preparing").
     fn play(&self, id: &str);
+    /// Close the running game.
+    fn stop(&self, _id: &str) {}
     /// «Nueva instancia» ("New instance") (if there are no dialog hooks).
     fn new_instance(&self) {}
     /// Trash (if there are no dialog hooks).
@@ -59,6 +61,15 @@ pub trait Actions {
     fn refresh_servers(&self) {}
     /// Save `ui.json` (the Library's edition filter).
     fn save_prefs(&self, _prefs: &UiPrefs) {}
+}
+
+/// Why a game was not stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopFailure {
+    /// `shard doctor --bisect` is testing it: closing it would read as "this mod breaks it".
+    Bisect,
+    /// It is still open.
+    StillOpen,
 }
 
 /// Whoever wants to hear about each model change (tray, etc.).
@@ -137,6 +148,8 @@ fn phase_state(p: Phase) -> LaunchState {
         total: total.min(i32::MAX as u64) as i32,
         progress,
         notice: Default::default(),
+        stopping: false,
+        outside: false,
     }
 }
 
@@ -337,6 +350,10 @@ impl Controller {
 
         on!(ctl, ui, on_activity_clicked, |c, id| c
             .open_instance(&id, None));
+        on!(ctl, ui, on_activity_logs, |c, id| c.show_logs(&id));
+        let stop = ui.global::<StopState>();
+        on!(ctl, stop, on_ask, |c, id| c.ask_stop(&id));
+        on!(ctl, stop, on_accept, |c| c.accept_stop());
         on!(ctl, ui, on_route_changed, |c, r| {
             if r == Route::Home {
                 c.actions.refresh_servers();
@@ -452,6 +469,68 @@ impl Controller {
             self.refresh();
             self.actions.play(id);
         }
+    }
+
+    /// Any Stop button: opens the question.
+    pub fn ask_stop(&self, id: &str) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let m = self.model.borrow();
+        if m.phase(id) != Phase::Running || m.launches.stopping(id) {
+            return;
+        }
+        let Some(r) = m.by_id(id) else { return };
+        let st = ui.global::<StopState>();
+        st.set_name(r.name.as_str().into());
+        st.set_bedrock(r.edition == Edition::Bedrock.as_str());
+        st.set_id(id.into());
+    }
+
+    /// The question was answered yes.
+    pub fn accept_stop(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let st = ui.global::<StopState>();
+        let id = st.get_id();
+        st.set_id("".into());
+        let begun = self.model.borrow_mut().launches.begin_stop(&id);
+        if begun {
+            self.refresh();
+            self.actions.stop(&id);
+        }
+    }
+
+    /// Result of `Core::stop_instance` (`false` = it saw no game to close). Closed, the
+    /// phase changes with the event of the core or with the poll of other processes.
+    pub fn stop_done(&self, id: &str, result: Result<bool, StopFailure>) {
+        if !matches!(result, Ok(true)) {
+            self.model.borrow_mut().launches.end_stop(id);
+        }
+        if let Err(f) = result {
+            let key = match f {
+                StopFailure::Bisect => "stopBisect",
+                StopFailure::StillOpen => "stopFailed",
+            };
+            self.toast_about(id, key, true);
+        }
+        self.refresh();
+    }
+
+    /// The core opened the game. Without a process, it is in an app that Shard cannot follow
+    /// (Microsoft Store and the like): it says so, since Play comes back at once.
+    pub fn launched(&self, id: &str, game: &lcore::launch::GameInfo) {
+        self.launch_done(id, Ok(game.game_id));
+        if game.pid.is_none() {
+            self.toast_about(id, "launchOutside", false);
+        }
+    }
+
+    /// Toast with a text about an instance (`{name}`).
+    fn toast_about(&self, id: &str, key: &str, error: bool) {
+        let name = self.model.borrow().by_id(id).map(|r| r.name.clone());
+        let name = name.as_deref().unwrap_or(id);
+        self.toast(
+            &fill(i18n::text(&self.lang(), key), &[("name", name)]),
+            error,
+        );
     }
 
     /// «Entrar» de un servidor (Inicio y Servidores).
@@ -934,6 +1013,8 @@ impl Controller {
             icon_to: to.into(),
             launch: LaunchState {
                 notice: self.launch_notice(m.launches.unverified(&r.id)).into(),
+                stopping: m.launches.stopping(&r.id),
+                outside: m.launches.outside(&r.id),
                 ..phase_state(m.phase(&r.id))
             },
         }
@@ -1215,6 +1296,13 @@ impl Controller {
         for f in self.listeners.borrow().iter() {
             f(&m);
         }
+        // The game whose stop is being confirmed ended: a late «Parar» must not close the next
+        // one.
+        let st = ui.global::<StopState>();
+        let asked = st.get_id();
+        if !asked.is_empty() && m.phase(&asked) != Phase::Running {
+            st.set_id("".into());
+        }
         ui.set_activity(match m.active() {
             Some((r, p)) => {
                 let s = phase_state(p);
@@ -1226,6 +1314,13 @@ impl Controller {
                     done: s.done,
                     total: s.total,
                     progress: s.progress,
+                    stopping: m.launches.stopping(&r.id),
+                    others: m
+                        .all
+                        .iter()
+                        .filter(|o| o.id != r.id)
+                        .filter(|o| !matches!(m.phase(&o.id), Phase::Idle | Phase::Error))
+                        .count() as i32,
                 }
             }
             None => Activity::default(),

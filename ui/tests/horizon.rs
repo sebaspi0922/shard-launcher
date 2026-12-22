@@ -181,4 +181,6 @@ fn horizon_en_crear_y_en_contenido() {
     content.listed("survival-amigos", Ok(vec![item("mod", "a.jar", true)]));
     assert!(!ui.global::<InstContentState>().get_horizon());
     ui.hide().unwrap();
+
+    comun::la_partida_se_para(instances(), "survival-amigos");
 }

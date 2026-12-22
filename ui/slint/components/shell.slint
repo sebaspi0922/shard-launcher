@@ -287,6 +287,10 @@ export struct Activity {
     done: int,
     total: int,
     progress: float,
+    // Shard asked the game to close and it is still there.
+    stopping: bool,
+    // Other instances being prepared or running.
+    others: int,
 }
 
 component WindowButton inherits Rectangle {
@@ -319,15 +323,93 @@ component WindowButton inherits Rectangle {
     ta := TouchArea { clicked => { fr.clicked(); root.clicked(); } }
 }
 
-// Barra de título propia (TitleBar): arrastre, doble clic, píldora y botones.
+// One button of the activity chip: it takes the height of the title bar, and its fill under
+// the pointer stays inside the chip.
+component ChipPart inherits Rectangle {
+    in property <string> label;
+    in property <string> tip;
+    in property <bool> enabled: true;
+    in property <color> hover-fill: Palette.hover;
+    out property <bool> lit: root.enabled && ta.has-hover;
+    callback clicked;
+    width: lay.preferred-width;
+    height: 44px;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-enabled: enabled;
+    accessible-action-default => { if enabled { clicked(); } }
+    Rectangle {
+        x: 3px;
+        y: 9px;
+        width: parent.width - 6px;
+        height: 26px;
+        border-radius: max(0px, Theme.radius-control - 3px);
+        background: root.lit ? root.hover-fill : transparent;
+        animate background { duration: Theme.fast; }
+    }
+    lay := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 8px;
+        @children
+    }
+    fr := FocusRing {
+        enabled: root.enabled;
+        ring-x: 6px;
+        ring-y: 12px;
+        ring-width: self.width - 12px;
+        ring-height: 20px;
+        ring-radius: 4px;
+        activated => { root.clicked(); }
+    }
+    ta := TipArea { tip: root.tip; enabled: root.enabled; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
+}
+
+component ChipButton inherits ChipPart {
+    in property <string> text;
+    // It closes the game: a square before the text, red under the pointer.
+    in property <bool> stop;
+    // Already asked: a spinner instead of the square.
+    in property <bool> busy;
+    label: text;
+    enabled: !busy;
+    hover-fill: stop ? Palette.danger.with-alpha(0.12) : Palette.hover;
+    if root.stop && !root.busy: Rectangle {
+        y: (44px - self.height) / 2;
+        width: 8px;
+        height: 8px;
+        border-radius: 1px;
+        background: root.lit ? Palette.danger : Palette.text-secondary;
+    }
+    if root.busy: Spinner { size: 12px; stroke: 1.6px; tint: Palette.text-secondary; y: (44px - self.height) / 2; }
+    Txt {
+        y: (44px - self.height) / 2;
+        text: root.text;
+        style: Type.caption;
+        color: root.busy ? Palette.text-muted : root.lit ? Palette.text : Palette.text-secondary;
+    }
+}
+
+component ChipDivider inherits Rectangle {
+    y: (44px - self.height) / 2;
+    width: 1px;
+    height: 16px;
+    background: Palette.border;
+}
+
+// Barra de título propia (TitleBar): arrastre, doble clic, actividad y botones.
 export component TitleBar inherits Rectangle {
     in property <bool> maximized;
     in property <Activity> activity;
     in property <string> activity-label;
+    // It says «Nada en marcha» when nothing is: only once that is known.
+    in property <bool> idle-shown;
     callback minimize;
     callback toggle-max;
     callback close;
     callback activity-clicked;
+    callback stop-clicked;
+    callback logs-clicked;
     height: 44px;
     accessible-role: groupbox;
     drag := WindowMoveArea {
@@ -335,62 +417,106 @@ export component TitleBar inherits Rectangle {
         width: parent.width - 3 * 44px - 4px;
         TouchArea { double-clicked => { root.toggle-max(); } }
     }
-    if activity.present: pill := Rectangle {
+    // Only text: the window is dragged through it.
+    if root.idle-shown && !root.activity.present: HorizontalLayout {
         x: (drag.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        width: row.preferred-width;
-        height: 28px;
-        border-radius: 14px;
-        background: Palette.card(Palette.surface2);
-        border-width: 1px;
-        border-color: Palette.border-strong;
-        clip: true;
-        accessible-role: button;
+        width: self.preferred-width;
+        height: 44px;
+        spacing: 8px;
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 7px;
+            height: 7px;
+            border-radius: 3.5px;
+            background: Palette.text-muted;
+        }
+        Txt {
+            y: (parent.height - self.height) / 2;
+            text: @tr("activityIdle");
+            style: Type.caption;
+            color: Palette.text-muted;
+            accessible-id: "activity-idle";
+        }
+    }
+    if root.activity.present: pill := Rectangle {
+        property <bool> running: root.activity.phase == LaunchPhase.running;
+        x: (drag.width - self.width) / 2;
+        y: 0;
+        width: parts.preferred-width;
+        height: 44px;
+        accessible-role: groupbox;
         accessible-label: root.activity.name + " " + root.activity-label;
         accessible-id: "pill";
-        accessible-action-default => { root.activity-clicked(); }
-        if root.activity.progress >= 0: Rectangle {
-            x: 0;
-            width: parent.width * root.activity.progress;
-            background: Palette.accent.with-alpha(0.18);
-        }
-        // Centred in the 28 px of the pill (Flutter left it at the top).
-        row := HorizontalLayout {
-            y: (parent.height - self.height) / 2;
-            height: 16px;
-            padding-left: 12px;
-            padding-right: 12px;
-            spacing: 8px;
-            if root.activity.phase == LaunchPhase.running: Rectangle {
-                width: 7px;
-                height: 7px;
-                y: (16px - 7px) / 2;
-                border-radius: 3.5px;
-                background: Palette.success;
-            }
-            if root.activity.phase != LaunchPhase.running: Spinner {
-                size: 12px;
-                stroke: 1.6px;
-                track: Palette.accent.with-alpha(0.25);
-                y: (16px - 12px) / 2;
-            }
-            Txt { text: root.activity.name; style: Type.label-medium; }
-            Txt {
-                text: root.activity-label;
-                style: Type.label-medium;
-                family: Theme.family-tnum;
-                color: root.activity.phase == LaunchPhase.running ? Palette.success : Palette.text-secondary;
+        Rectangle {
+            y: 6px;
+            height: 32px;
+            border-radius: Theme.radius-control;
+            background: Palette.card(Palette.surface2);
+            border-width: 1px;
+            border-color: Palette.border-strong;
+            clip: true;
+            if root.activity.progress >= 0: Rectangle {
+                x: 0;
+                width: parent.width * root.activity.progress;
+                background: Palette.accent.with-alpha(0.14);
             }
         }
-        activity-ring := FocusRing {
-            ring-x: 4px;
-            ring-y: 4px;
-            ring-width: self.width - 8px;
-            ring-height: self.height - 8px;
-            ring-radius: 10px;
-            activated => { root.activity-clicked(); }
+        parts := HorizontalLayout {
+            ChipPart {
+                label: root.activity.name + " " + root.activity-label;
+                tip: name.elided ? root.activity.name : "";
+                accessible-id: "pill-open";
+                clicked => { root.activity-clicked(); }
+                if pill.running: Rectangle {
+                    y: (44px - self.height) / 2;
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 3.5px;
+                    background: Palette.success;
+                }
+                if !pill.running: Spinner {
+                    y: (44px - self.height) / 2;
+                    size: 12px;
+                    stroke: 1.6px;
+                    track: Palette.accent.with-alpha(0.25);
+                }
+                name := Txt {
+                    y: (44px - self.height) / 2;
+                    width: min(self.preferred-width, 260px);
+                    text: root.activity.name;
+                    style: Type.label;
+                }
+                if !pill.running: Txt {
+                    y: (44px - self.height) / 2;
+                    text: root.activity-label;
+                    style: Type.caption;
+                    family: Theme.family-tnum;
+                    color: Palette.text-secondary;
+                }
+                if root.activity.others > 0: Txt {
+                    y: (44px - self.height) / 2;
+                    text: @tr("activityMore", root.activity.others);
+                    style: Type.caption;
+                    color: Palette.text-muted;
+                }
+            }
+            if pill.running: HorizontalLayout {
+                ChipDivider { }
+                ChipButton {
+                    stop: true;
+                    busy: root.activity.stopping;
+                    text: self.busy ? @tr("launchStopping") : @tr("launchStop");
+                    accessible-id: "pill-stop";
+                    clicked => { root.stop-clicked(); }
+                }
+                ChipDivider { }
+                ChipButton {
+                    text: @tr("tabLogs");
+                    accessible-id: "pill-logs";
+                    clicked => { root.logs-clicked(); }
+                }
+            }
         }
-        TouchArea { mouse-cursor: pointer; clicked => { activity-ring.clicked(); root.activity-clicked(); } }
     }
     HorizontalLayout {
         x: parent.width - 3 * 44px - 4px;

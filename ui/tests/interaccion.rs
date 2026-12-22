@@ -274,15 +274,17 @@ fn partida_en_marcha_en_tarjeta_y_titulo() {
     assert!(act.present);
     assert_eq!(act.name, "Create: Aeronáutica");
     assert_eq!(by_id(&a.ui, "pill").len(), 1);
-    // La tarjeta en marcha muestra «En juego» y no deja relanzar.
+    assert!(by_id(&a.ui, "activity-idle").is_empty());
+    // The card of a running instance offers to stop it.
     // Orden «recientes»: Survival, Vanilla, Create…
     let play = &by_id(&a.ui, "card-play")[2];
-    assert_eq!(play.accessible_label().as_deref(), Some("En juego"));
-    assert_eq!(play.accessible_enabled(), Some(false));
+    assert_eq!(play.accessible_label().as_deref(), Some("Parar"));
+    assert_eq!(play.accessible_enabled(), Some(true));
     a.ctl.set_phase("create-aeronautica", Phase::Idle);
     settle();
     assert!(!a.ui.get_activity().present);
     assert!(by_id(&a.ui, "pill").is_empty());
+    assert_eq!(by_id(&a.ui, "activity-idle").len(), 1);
 }
 
 /// Title bar pill: the spinner or the dot and both texts sit on the pill's middle line, with
@@ -327,7 +329,9 @@ fn pildora_centrada_en_cada_estado() {
             .iter()
             .filter(|e| e.accessible_role() == Some(AccessibleRole::Text))
             .count();
-        assert_eq!(texts, 2, "{phase:?}: nombre y estado");
+        // Name and state; running, the name, «Parar» and «Registros».
+        let expected = if phase == Phase::Running { 3 } else { 2 };
+        assert_eq!(texts, expected, "{phase:?}");
         if phase != Phase::Running {
             assert_eq!(content.len(), 3, "{phase:?}: con el spinner");
         }

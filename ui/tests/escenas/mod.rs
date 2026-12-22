@@ -70,6 +70,12 @@ pub fn detail(c: &Ctx, id: &str, tab: InstanceTab) {
     );
 }
 
+/// Stop was accepted for the game of `id`, which is running.
+pub fn parando(c: &Ctx, id: &str) {
+    c.ctl.ask_stop(id);
+    c.ctl.accept_stop();
+}
+
 /// A scene: language and what to do after loading the sample data.
 pub struct Scene {
     pub name: &'static str,
@@ -189,6 +195,35 @@ pub const SCENES: &[Scene] = &[
         setup: |c| {
             c.ctl.set_instances(fixtures::sample_instances());
             c.ctl.set_phase("create-aeronautica", Phase::Running);
+        },
+    },
+    // The question before stopping a game.
+    Scene {
+        name: "stop_confirm_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            c.ctl.set_instances(fixtures::sample_instances());
+            c.ctl.set_phase("create-aeronautica", Phase::Running);
+            c.ctl.ask_stop("create-aeronautica");
+        },
+    },
+    // The same for BedrockOnLinux, which may not save, and with a name of two lines.
+    Scene {
+        name: "stop_confirm_bedrock_en",
+        lang: "en",
+        language: Some("en"),
+        setup: |c| {
+            let mut l = fixtures::sample_instances();
+            let r = &mut l[0];
+            r.name = "Survival with friends season 3".into();
+            r.loader = "bedrock".into();
+            r.edition = "bedrock".into();
+            r.mc = "BedrockOnLinux".into();
+            r.meta = "BedrockOnLinux".into();
+            c.ctl.set_instances(l);
+            c.ctl.set_phase("survival-amigos", Phase::Running);
+            c.ctl.ask_stop("survival-amigos");
         },
     },
     Scene {
@@ -483,6 +518,19 @@ pub const SCENES: &[Scene] = &[
             c.ctl.set_phase("survival-amigos", Phase::Running);
             c.console.started(1, "survival-amigos");
             c.console.lines(1, fixtures::logs::sample_log());
+        },
+    },
+    // Asked to close and still open: the header and the title bar.
+    Scene {
+        name: "instance_stopping_en",
+        lang: "en",
+        language: Some("en"),
+        setup: |c| {
+            detail(c, "survival-amigos", InstanceTab::Logs);
+            c.ctl.set_phase("survival-amigos", Phase::Running);
+            c.console.started(1, "survival-amigos");
+            c.console.lines(1, fixtures::logs::sample_log());
+            parando(c, "survival-amigos");
         },
     },
     // F3 settings

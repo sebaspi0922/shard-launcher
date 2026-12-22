@@ -172,7 +172,8 @@ export component FormDialog inherits Rectangle {
                 HorizontalLayout {
                     spacing: 12px;
                     if root.icon != "": Icon { glyph: root.icon; size: 22px; color: Palette.text-secondary; y: (parent.height - self.height) / 2; }
-                    Txt { text: root.title; style: Type.title-large; accessible-id: "txt-dialog-title"; horizontal-stretch: 1; }
+                    // Up to three lines: many titles carry a name, and it is what the question is about.
+                    Wrapped { text: root.title; style: Type.title-large; color: Palette.text; max-lines: 3; accessible-id: "txt-dialog-title"; horizontal-stretch: 1; }
                 }
                 Rectangle { height: 16px; }
                 @children
