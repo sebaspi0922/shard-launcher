@@ -1,7 +1,7 @@
 //! The accent says three things: this is the action, this is chosen, the focus is here. The
 //! small play and join buttons of Home and «Entrar» in Servidores are neutral until the pointer or the keyboard is on
-//! them, and no dot repeats the loader the line next to it already names. Real pixels of the
-//! software renderer.
+//! them, no dot repeats the loader the line next to it already names, and in the content of an
+//! instance only the chosen filter wears it. Real pixels of the software renderer.
 //!
 //! A single `#[test]`: the Slint test backend starts once per process.
 
@@ -16,11 +16,16 @@ use shard_ui::accounts::Accounts;
 use shard_ui::content::{Content, PAGE};
 use shard_ui::controller::Controller;
 use shard_ui::fixtures::Recorder;
+use shard_ui::inst_content::InstContent;
+use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
 use shard_ui::prefs::UiPrefs;
 use shard_ui::servers::Servers;
+use shard_ui::settings::Settings;
 use shard_ui::theme::Style;
-use shard_ui::{AccountsState, MainWindow, Palette, Route, fixtures};
+use shard_ui::{
+    AccountsState, InstContentState, InstanceTab, MainWindow, Palette, Route, fixtures,
+};
 use slint::platform::WindowEvent;
 use slint::{Color, ComponentHandle, LogicalPosition, Rgba8Pixel, SharedPixelBuffer};
 
@@ -428,6 +433,90 @@ fn the_accounts_panel_marks_only_the_active_one() {
     ui.hide().unwrap();
 }
 
+/// Whether something in the box of `e` is painted with `want`.
+fn paints(ui: &MainWindow, e: &ElementHandle, want: Color) -> bool {
+    let s = snap(ui);
+    let (p, z) = (e.absolute_position(), e.size());
+    (0..z.height as usize).any(|dy| {
+        (0..z.width as usize).any(|dx| near(pixel(&s, p.x + dx as f32, p.y + dy as f32), want))
+    })
+}
+
+/// In the content of an instance almost every row is on: its switch says it without the accent,
+/// and «Añadir» leaves it to «Jugar». The switches of Ajustes keep it.
+fn the_content_tab_is_quiet() {
+    let (ui, ctl) = app(Route::Instances);
+    let rec = Recorder::default();
+    let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
+    let content = InstContent::new(&ui, &detail, Box::new(rec));
+    let id = "survival-amigos";
+    detail.open(id, Some(InstanceTab::Content));
+    detail.loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    fixtures::inst_content::deliver(&content, id);
+    settle();
+    let c = ui.global::<Palette>();
+    let (accent, chosen) = (c.get_accent(), c.get_accent_container());
+    // The rows in view, all of them on.
+    for (i, e) in by_id(&ui, "content-switch").iter().take(5).enumerate() {
+        assert_eq!(e.accessible_checked(), Some(true), "switch {i}");
+        assert!(!paints(&ui, e, accent), "switch {i}");
+    }
+    let add = &by_id(&ui, "content-add-play")[0];
+    assert!(!paints(&ui, add, accent), "«Añadir»");
+    // Inside the left end of the first two pills, clear of the text.
+    let s = snap(&ui);
+    let fills = [0, 1].map(|i| {
+        let e = &by_id(&ui, "filter")[i];
+        pixel(&s, e.absolute_position().x + 8.0, center(e).y)
+    });
+    assert!(near(fills[0], chosen), "the chosen filter: {fills:02X?}");
+    assert!(!near(fills[1], chosen), "the next one: {fills:02X?}");
+    // Nor do the spinners of a check and of an update.
+    let st = ui.global::<InstContentState>();
+    st.invoke_update(fixtures::inst_content::sample_updates()[0].key().into());
+    st.invoke_refresh();
+    let _ = snap(&ui); // A spinner starts as a dot when it is first drawn.
+    settle();
+    let s = snap(&ui);
+    let amber = |id: &&str| {
+        let e = &by_id(&ui, id)[0];
+        let (p, z) = (e.absolute_position(), e.size());
+        // Its thin arc may not fill a whole pixel: any tone far from grey counts.
+        (0..z.height as usize).any(|dy| {
+            (0..z.width as usize).any(|dx| {
+                let [r, _, b] = pixel(&s, p.x + dx as f32, p.y + dy as f32);
+                r.saturating_sub(b) > 60
+            })
+        })
+    };
+    let spinners = ["content-refresh", "content-update-play"];
+    let wrong: Vec<_> = spinners.iter().filter(|id| amber(id)).collect();
+    assert!(wrong.is_empty(), "amber spinners: {wrong:?}");
+    ui.hide().unwrap();
+
+    let (ui, ctl) = app(Route::Settings);
+    let settings = Settings::new(
+        &ui,
+        ctl,
+        Box::new(Recorder::default()),
+        fixtures::TOTAL_MB,
+        fixtures::DATA_DIR,
+        fixtures::CORE_VERSION,
+    );
+    settings.loaded(
+        settings.last_load(),
+        Ok(fixtures::sample_values(Some("es"))),
+    );
+    settings.autostart_loaded(true);
+    settle();
+    let on = by_id(&ui, "switch")
+        .into_iter()
+        .find(|e| e.accessible_checked() == Some(true))
+        .expect("a switch that is on");
+    assert!(paints(&ui, &on, accent), "the switches of Ajustes");
+    ui.hide().unwrap();
+}
+
 #[test]
 fn accent_only_for_play_selection_and_focus() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -445,4 +534,5 @@ fn accent_only_for_play_selection_and_focus() {
     servers_have_one_quiet_join();
     the_instance_shares_the_baseline_of_the_address();
     the_accounts_panel_marks_only_the_active_one();
+    the_content_tab_is_quiet();
 }

@@ -8,7 +8,7 @@ import { Palette, Theme, Type } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
 import { ListCell } from "../../components/list.slint";
 import { Txt, Spinner } from "../../components/base.slint";
-import { FilledButton, OutlinedButton } from "../../components/buttons.slint";
+import { OutlinedButton } from "../../components/buttons.slint";
 import { EmptyState, ErrorNote, ConfirmDialog } from "../../components/feedback.slint";
 import { PillTabs, PillItem } from "../../components/pills.slint";
 import { MenuPanel, MenuEntry } from "../../components/menu.slint";
@@ -167,16 +167,18 @@ export component BedrockContentTab inherits Rectangle {
             OutlinedButton {
                 text: @tr("bedrockImportFile");
                 icon: Icons.upload-file;
-                visible-height: 42px;
+                visible-height: 36px;
                 horizontal-stretch: 0;
                 enabled: !BedrockContentState.importing;
                 accessible-id: "bedrock-import";
                 clicked => { BedrockContentState.import(); }
             }
             Rectangle { width: 8px; }
-            FilledButton {
+            OutlinedButton {
                 text: @tr("contentAdd");
                 icon: Icons.add;
+                visible-height: 36px;
+                horizontal-stretch: 0;
                 accessible-id: "bedrock-add-play";
                 clicked => { BedrockContentState.add(); }
             }
@@ -204,9 +206,9 @@ export component BedrockContentTab inherits Rectangle {
                 body: @tr("bedrockEmptyBody");
                 accessible-id: "bedrock-empty";
             }
-            if BedrockContentState.any && BedrockContentState.rows.length == 0: Txt {
-                text: @tr("contentNoMatches");
-                color: Palette.text-secondary;
+            if BedrockContentState.any && BedrockContentState.rows.length == 0: EmptyState {
+                icon: Icons.search-off;
+                title: @tr("contentNoMatches");
                 accessible-id: "bedrock-no-matches";
             }
             if BedrockContentState.any && BedrockContentState.rows.length > 0: Rectangle {

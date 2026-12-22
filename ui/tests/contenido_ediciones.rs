@@ -796,6 +796,29 @@ fn contenido_horizon(a: &App, out: &Path, lang: &str) {
     assert_eq!(filas[2].details, a_mano);
     assert!(filas.iter().all(|f| !f.unknown));
     snap(&a.ui, &out.join(format!("contenido-horizon-{lang}.png")));
+    // In the smallest window (768 × 480 physical, 960 × 600 logical) «Añadir archivo» is an icon,
+    // and the toolbar still fits.
+    let resize = |w: f32, h: f32| {
+        let sf = a.ui.window().scale_factor();
+        a.ui.window().dispatch_event(WindowEvent::Resized {
+            size: slint::LogicalSize::new(w / sf, h / sf),
+        });
+        settle();
+    };
+    let whole = by_id(&a.ui, "content-add-play")[0].size().width;
+    resize(768.0, 480.0);
+    let width = 768.0 / a.ui.window().scale_factor();
+    assert!((width - 960.0).abs() < 0.5, "logical width {width}");
+    assert_eq!(by_id(&a.ui, "content-add-file").len(), 1);
+    let add = &by_id(&a.ui, "content-add-play")[0];
+    let right = add.absolute_position().x + add.size().width;
+    assert!(right <= width, "«Añadir» ends at {right}");
+    assert!(
+        (add.size().width - whole).abs() < 4.0,
+        "«Añadir» measures {} and {whole} in a wide window",
+        add.size().width
+    );
+    resize(1280.0, 800.0);
     a.rec.take();
     ist.invoke_set_enabled("mod/zoom.hmod".into(), true);
     assert_eq!(

@@ -14,10 +14,10 @@ use std::rc::Rc;
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use crate::backend::Backend;
-use crate::controller::{Controller, fill};
+use crate::controller::{Controller, fill, sync};
 use crate::errors::Failure;
 use crate::instance::{DetailEvent, InstanceDetail};
-use crate::{ContentRow, InstContentState, InstanceTab, LoadState, MainWindow, i18n};
+use crate::{ContentRow, InstContentState, InstanceTab, LoadState, MainWindow, PillItem, i18n};
 
 /// Unambiguous identifier of a file (`type/file`), the one that `set_content_enabled`,
 /// `remove_content` and `update_content` accept.
@@ -97,15 +97,16 @@ impl Filter {
         Filter::Shader,
     ];
 
-    pub fn from_index(i: i32) -> Self {
-        usize::try_from(i)
-            .ok()
-            .and_then(|i| Self::ALL.get(i).copied())
-            .unwrap_or_default()
+    /// What its pill is called in the UI.
+    pub fn value(self) -> &'static str {
+        self.kind().unwrap_or("all")
     }
 
-    pub fn index(self) -> i32 {
-        Self::ALL.iter().position(|f| *f == self).unwrap_or(0) as i32
+    pub fn from_value(v: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|f| f.value() == v)
+            .unwrap_or_default()
     }
 
     /// Type it lets through (`None` = all).
@@ -159,6 +160,34 @@ fn identifiable(c: &Item) -> bool {
 /// Files that «Identificar» would try to recognize.
 pub fn unknown(items: &[Item]) -> usize {
     listed(items).filter(|c| identifiable(c)).count()
+}
+
+/// The core asks for new versions of this one: neither CurseForge, nor an unknown origin, nor
+/// folders (`updates_for`).
+fn checked(c: &Item) -> bool {
+    matches!(c.source.as_str(), "modrinth" | "horizon") && !c.is_dir
+}
+
+/// What the status line says when there is nothing to update (ARB key); `None` = there is, or
+/// the list has not arrived. CurseForge files are not checked, so with one of them it names where
+/// it looked; and with none that is checked, it does not give a result.
+fn status_key(updates: usize, loading: bool, failed: bool, items: &[Item]) -> Option<&'static str> {
+    if updates > 0 {
+        return None;
+    }
+    Some(if loading {
+        "contentCheckingUpdates"
+    } else if failed {
+        "contentUpdatesFailed"
+    } else if listed(items).next().is_none() {
+        return None;
+    } else if !listed(items).any(checked) {
+        "contentNotChecked"
+    } else if listed(items).any(|c| c.source == "curseforge") {
+        "contentNoUpdatesModrinth"
+    } else {
+        "contentNoUpdates"
+    })
 }
 
 /// Where most files of the instance come from: a row only says its source when it is another.
@@ -266,8 +295,8 @@ pub trait ContentActions {
     fn icons(&self, id: &str);
     /// Imagen de un icono → [`InstContent::icon_loaded`].
     fn icon_image(&self, url: &str);
-    /// Versiones nuevas → [`InstContent::updates_loaded`].
-    fn check_updates(&self, id: &str);
+    /// Versiones nuevas → [`InstContent::updates_loaded_seq`] with the same `seq`.
+    fn check_updates(&self, id: &str, seq: u64);
     /// → [`InstContent::enabled_set`].
     fn set_enabled(&self, id: &str, key: &str, enabled: bool);
     /// → [`InstContent::removed`].
@@ -324,6 +353,10 @@ pub struct InstContent {
     loaded_due: Cell<bool>,
     updates: RefCell<Vec<Update>>,
     updates_loading: Cell<bool>,
+    /// Number of the last check for updates: responses to others are ignored.
+    updates_seq: Cell<u64>,
+    /// The last check for updates failed.
+    updates_failed: Cell<bool>,
     filter: Cell<Filter>,
     query: RefCell<String>,
     /// Number of the last list requested: responses to others are ignored.
@@ -340,6 +373,7 @@ pub struct InstContent {
     /// Times the whole view was rebuilt (`refresh`). Only for benches and tests.
     refreshes: Cell<u64>,
     rows: Rc<VecModel<ContentRow>>,
+    filters: Rc<VecModel<PillItem>>,
 }
 
 impl InstContent {
@@ -362,6 +396,8 @@ impl InstContent {
             loaded_due: Cell::new(false),
             updates: RefCell::default(),
             updates_loading: Cell::new(false),
+            updates_seq: Cell::new(0),
+            updates_failed: Cell::new(false),
             filter: Cell::new(Filter::All),
             query: RefCell::default(),
             list_seq: Cell::new(0),
@@ -372,12 +408,14 @@ impl InstContent {
             identifying: Cell::new(false),
             refreshes: Cell::new(0),
             rows: Rc::new(VecModel::default()),
+            filters: Rc::new(VecModel::default()),
         });
         CONTENT.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<InstContentState>();
         st.set_rows(ModelRc::from(me.rows.clone()));
-        on!(me, st, on_select_filter, |c, i| {
-            c.filter.set(Filter::from_index(i));
+        st.set_filters(ModelRc::from(me.filters.clone()));
+        on!(me, st, on_select_filter, |c, f| {
+            c.filter.set(Filter::from_value(&f));
             c.refresh();
         });
         on!(me, st, on_query, |c, q| {
@@ -465,6 +503,7 @@ impl InstContent {
         }
         self.loaded_due.set(false);
         self.updates.borrow_mut().clear();
+        self.updates_failed.set(false);
         self.filter.set(Filter::All);
         self.query.borrow_mut().clear();
         self.updating.borrow_mut().clear();
@@ -489,8 +528,10 @@ impl InstContent {
     /// Refresh button: new versions and icons.
     fn check_updates(&self) {
         let Some(id) = self.id() else { return };
+        let seq = self.updates_seq.get() + 1;
+        self.updates_seq.set(seq);
         self.updates_loading.set(true);
-        self.actions.check_updates(&id);
+        self.actions.check_updates(&id, seq);
         self.actions.icons(&id);
         self.refresh();
     }
@@ -610,12 +651,20 @@ impl InstContent {
         }
     }
 
-    /// Result of [`ContentActions::check_updates`] (an error = no notices).
+    /// Response to the last check for updates. Only for tests and fixtures, like
+    /// [`Self::listed`].
     pub fn updates_loaded(&self, id: &str, result: Result<Vec<Update>, Failure>) {
-        if !self.is_current(id) {
+        self.updates_loaded_seq(id, self.updates_seq.get(), result);
+    }
+
+    /// Result of [`ContentActions::check_updates`] (an error is said in the status line). If it
+    /// is not from the last check, it is discarded: it may be about the files from before.
+    pub fn updates_loaded_seq(&self, id: &str, seq: u64, result: Result<Vec<Update>, Failure>) {
+        if seq != self.updates_seq.get() || !self.is_current(id) {
             return;
         }
         self.updates_loading.set(false);
+        self.updates_failed.set(result.is_err());
         *self.updates.borrow_mut() = result.unwrap_or_else(|f| {
             tracing::warn!(id, error = %f.detail, "no se pudieron buscar actualizaciones");
             Vec::new()
@@ -910,12 +959,35 @@ impl InstContent {
         for i in (rows.len()..n).rev() {
             self.rows.remove(i);
         }
-        st.set_counts(ModelRc::new(VecModel::from(counts(&items).to_vec())));
+        let labels = ["filterAll", "kindMods", "kindResourcepacks", "kindShaders"];
+        let pills: Vec<PillItem> = Filter::ALL
+            .into_iter()
+            .zip(labels)
+            .zip(counts(&items))
+            .map(|((f, label), count)| PillItem {
+                value: f.value().into(),
+                label: i18n::text(&lang, label).into(),
+                count,
+            })
+            .collect();
+        // In place: a new model would drop the pill that has the focus.
+        sync(&self.filters, pills);
         st.set_any(listed(&items).next().is_some());
-        st.set_filter(filter.index());
+        st.set_filter(filter.value().into());
         st.set_unknown_count(unknown(&items) as i32);
         st.set_updates_count(updates.len() as i32);
         st.set_updates_loading(self.updates_loading.get());
+        let status = status_key(
+            updates.len(),
+            self.updates_loading.get(),
+            self.updates_failed.get(),
+            &items,
+        );
+        st.set_status(
+            status
+                .map_or_else(String::new, |k| i18n::text(&lang, k))
+                .into(),
+        );
         st.set_updating_all(self.updating_all.get());
         st.set_identifying(self.identifying.get());
         st.set_horizon(self.id().is_some_and(|id| self.is_horizon(&id)));
@@ -979,7 +1051,7 @@ impl ContentActions for CoreContent {
         });
     }
 
-    fn check_updates(&self, id: &str) {
+    fn check_updates(&self, id: &str, seq: u64) {
         let (core, id) = (self.0.core.clone(), id.to_owned());
         self.0.rt.spawn(async move {
             let r = core.check_content_updates(&id).await.map(|v| {
@@ -992,7 +1064,7 @@ impl ContentActions for CoreContent {
                     })
                     .collect::<Vec<_>>()
             });
-            post(move |c| c.updates_loaded(&id, r.map_err(|e| fail(c, &e))));
+            post(move |c| c.updates_loaded_seq(&id, seq, r.map_err(|e| fail(c, &e))));
         });
     }
 
@@ -1222,9 +1294,58 @@ mod tests {
     fn anadir_busca_el_tipo_del_filtro() {
         assert_eq!(Filter::All.add_kind(), "mod");
         assert_eq!(Filter::ResourcePack.add_kind(), "resourcepack");
-        assert_eq!(Filter::from_index(3), Filter::Shader);
-        assert_eq!(Filter::from_index(9), Filter::All);
-        assert_eq!(Filter::Shader.index(), 3);
+        assert_eq!(Filter::from_value("shader"), Filter::Shader);
+        assert_eq!(Filter::from_value("x"), Filter::All);
+        assert_eq!(Filter::Shader.value(), "shader");
+    }
+
+    #[test]
+    fn lo_que_dice_la_linea_de_estado() {
+        let modrinth = item("mod", "sodium.jar", Some("Sodium"), "modrinth");
+        let curseforge = item("mod", "journeymap.jar", Some("JourneyMap"), "curseforge");
+        let datapack = item("datapack", "a.zip", Some("A"), "curseforge");
+        let java = [modrinth.clone(), curseforge];
+        // There are updates: that is what the line says, even while it checks again.
+        assert_eq!(status_key(2, true, false, &java), None);
+        assert_eq!(
+            status_key(0, true, true, &java),
+            Some("contentCheckingUpdates")
+        );
+        assert_eq!(
+            status_key(0, false, true, &java),
+            Some("contentUpdatesFailed")
+        );
+        assert_eq!(
+            status_key(0, false, false, &java),
+            Some("contentNoUpdatesModrinth")
+        );
+        // Datapacks are listed in Mundos.
+        assert_eq!(
+            status_key(0, false, false, &[modrinth, datapack]),
+            Some("contentNoUpdates")
+        );
+        // Nobody was asked about these: there is no result to give.
+        let mut folder = item("resourcepack", "pack", Some("Pack"), "modrinth");
+        folder.is_dir = true;
+        let [_, curseforge] = java;
+        let by_hand = item("mod", "zoom.hmod", None, "unknown");
+        for c in [folder, curseforge, by_hand.clone()] {
+            assert_eq!(
+                status_key(0, false, false, std::slice::from_ref(&c)),
+                Some("contentNotChecked"),
+                "{}",
+                c.file
+            );
+        }
+        for source in ["modrinth", "horizon"] {
+            let asked = item("mod", "minimap.hmod", Some("Minimap"), source);
+            assert_eq!(
+                status_key(0, false, false, &[by_hand.clone(), asked]),
+                Some("contentNoUpdates")
+            );
+        }
+        // The answer arrived before the list.
+        assert_eq!(status_key(0, false, false, &[]), None);
     }
 
     #[test]

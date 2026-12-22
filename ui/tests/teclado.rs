@@ -186,7 +186,10 @@ fn rail_y_pestanas() {
     mover(Key::RightArrow, "Mods");
     mover(Key::RightArrow, "Paquetes de recursos");
     mover(Key::End, "Shaders");
-    assert_eq!(ui.global::<shard_ui::InstContentState>().get_filter(), 3);
+    assert_eq!(
+        ui.global::<shard_ui::InstContentState>().get_filter(),
+        "shader"
+    );
     mover(Key::Home, "Todo");
     click(&by_id(ui, "tab")[1]);
     assert_eq!(ui.global::<InstanceState>().get_tab(), InstanceTab::Worlds);
