@@ -11,13 +11,14 @@ use comun::{NoActions, by_id, click_y_settle as click, settle, type_text};
 use std::rc::Rc;
 
 use i_slint_backend_testing::ElementHandle;
-use shard_ui::accounts::{Accounts, Login};
+use i_slint_core::window::WindowInner;
+use shard_ui::accounts::{Account, Accounts, Login};
 use shard_ui::controller::Controller;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::skins::{Apply, Skins};
 use shard_ui::{AccountsState, LoginPhase, MainWindow, Route, SkinsState};
-use slint::platform::{PointerEventButton, WindowEvent};
+use slint::platform::{Clipboard, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
 
 struct App {
@@ -86,6 +87,13 @@ fn toast(ui: &MainWindow) -> String {
     ui.get_toast_message().to_string()
 }
 
+fn clipboard(ui: &MainWindow) -> Option<String> {
+    WindowInner::from_pub(ui.window())
+        .context()
+        .platform()
+        .clipboard_text(Clipboard::DefaultClipboard)
+}
+
 fn panel_cambia_de_cuenta_y_quita_con_confirmacion() {
     let a = app("es");
     // The avatar in the rail opens the panel with the two accounts.
@@ -129,6 +137,41 @@ fn panel_cambia_de_cuenta_y_quita_con_confirmacion() {
         detail: "y".into(),
     }));
     assert!(a.ui.get_toast_error());
+}
+
+/// A list that does not fit opens with the active account in sight, the only one with a mark, and
+/// ends or starts at half a row, so that it shows there is more.
+fn una_lista_larga_se_ve_cortada_y_con_la_activa() {
+    let a = app("es");
+    let st = a.ui.global::<AccountsState>();
+    // Which one is active and how many rows down the list it shows.
+    for (active, down) in [(0, 0.0), (8, 8.0), (9, 8.0), (10, 8.5)] {
+        let many = (0..11).map(|i| Account {
+            id: format!("c{i}"),
+            name: format!("Cuenta_{i:02}"),
+            microsoft: false,
+            unavailable: false,
+            skin_url: None,
+            active: i == active,
+        });
+        st.set_panel_open(false);
+        a.acc.set_accounts(Ok(many.collect()));
+        settle();
+        st.set_panel_open(true);
+        settle();
+        let title = &by_id(&a.ui, "txt-panel-title")[0];
+        let top = title.absolute_position().y + title.size().height + 12.0;
+        // The gap over the actions: 8 + 1 + 8.
+        let bottom = by_id(&a.ui, "action")[0].absolute_position().y - 17.0;
+        assert_eq!((bottom - top) / 58.0, 9.5, "activa {active}");
+        // The rows out of sight are not among the elements.
+        let name = format!("Cuenta_{active:02}");
+        let row = by_id(&a.ui, "account")
+            .into_iter()
+            .find(|e| e.accessible_label().as_deref() == Some(name.as_str()))
+            .expect("the active account is in sight");
+        assert_eq!((row.absolute_position().y - top) / 58.0, down, "{name}");
+    }
 }
 
 fn alta_offline_valida_el_nombre() {
@@ -234,15 +277,34 @@ fn login_de_microsoft_con_codigo_y_caducidad() {
     assert_eq!(st.get_verification_label(), "www.microsoft.com/link");
     assert_eq!(st.get_expires_label(), "15:00");
 
-    click(&by_label(&a.ui, "Abrir navegador")[0]);
-    assert_eq!(a.rec.take(), ["open https://www.microsoft.com/link"]);
+    // The address opens the page and copies nothing.
+    let open = "open https://www.microsoft.com/link";
+    click(&by_label(&a.ui, "www.microsoft.com/link")[0]);
+    assert_eq!(a.rec.take(), [open]);
+    assert_eq!((toast(&a.ui).as_str(), clipboard(&a.ui)), ("", None));
+    // One press copies the code and opens the page.
+    click(&by_label(&a.ui, "Copiar código y abrir")[0]);
+    assert_eq!(a.rec.take(), [open]);
+    assert_eq!(clipboard(&a.ui).as_deref(), Some("K7QF-M2XP"));
+    assert_eq!(toast(&a.ui), "Copiado");
+    a.ui.set_toast_message("".into());
     click(&by_label(&a.ui, "Copiar código")[0]);
+    assert!(a.rec.take().is_empty(), "solo copia");
     assert_eq!(toast(&a.ui), "Copiado");
 
-    // Time passes: the countdown goes down and at 0 it expires.
-    a.clock.set(61_000);
-    i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
-    assert_eq!(st.get_expires_label(), "13:59");
+    // Time passes: the countdown goes down, warns in the last minute and at 0 it expires.
+    for (secs, label, soon) in [
+        (61, "13:59", false),
+        (840, "1:00", false),
+        (841, "0:59", true),
+    ] {
+        a.clock.set(secs * 1000);
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
+        assert_eq!(
+            (st.get_expires_label().as_str(), st.get_expires_soon()),
+            (label, soon)
+        );
+    }
     a.clock.set(900_000);
     i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
     assert_eq!(st.get_login_phase(), LoginPhase::Expired);
@@ -660,6 +722,7 @@ fn cuentas_y_skins() {
     )))
     .unwrap();
     panel_cambia_de_cuenta_y_quita_con_confirmacion();
+    una_lista_larga_se_ve_cortada_y_con_la_activa();
     cuenta_antigua_visible_sin_activacion();
     alta_offline_valida_el_nombre();
     campo_con_etiqueta_se_desplaza_hasta_el_cursor();
