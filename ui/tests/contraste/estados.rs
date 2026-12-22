@@ -178,6 +178,7 @@ pub const ESTADOS: &[Estado] = &[
     // The rail with only its icons, and its tooltip.
     estrecha("home_es"),
     estrecha("instances_grid_es"),
+    estrecha("notices_both_es"),
     // Custom background: the veil is all that separates the text from the photo.
     foto("home_es", "foto clara", Fondo::Claro, 0.45),
     foto("home_es", "foto oscura", Fondo::Oscuro, 0.45),
@@ -193,6 +194,7 @@ pub const ESTADOS: &[Estado] = &[
     foto("instance_logs_es", "foto clara", Fondo::Claro, 0.45),
     foto("instance_settings_es", "foto clara", Fondo::Claro, 0.45),
     foto("home_empty_en", "foto clara", Fondo::Claro, 0.45),
+    foto("notices_both_es", "foto clara", Fondo::Claro, 0.45),
     foto("accounts_panel_es", "foto clara", Fondo::Claro, 0.45),
     Estado {
         poner: menu_de_servidor,
@@ -318,12 +320,22 @@ pub const ESTADOS: &[Estado] = &[
         let n = c.ui.global::<Notices>();
         n.set_update_phase(UpdatePhase::Installing);
         n.set_update_progress(0.4);
-        n.set_update_status("Descargando…".into());
+        n.set_update_line("Descargando y verificando…".into());
+    }),
+    est("update_banner_es", "lista", |c| {
+        let n = c.ui.global::<Notices>();
+        n.set_update_phase(UpdatePhase::Ready);
+        n.set_update_line("Lista. Reinicia Shard para usar la nueva versión.".into());
+    }),
+    est("update_banner_es", "a mano", |c| {
+        let n = c.ui.global::<Notices>();
+        n.set_update_can_install(false);
+        n.set_update_line("Descárgala e instálala a mano.".into());
     }),
     est("update_banner_es", "falló", |c| {
         let n = c.ui.global::<Notices>();
         n.set_update_phase(UpdatePhase::Failed);
-        n.set_update_status(que());
+        n.set_update_line(que());
     }),
     est("crash_banner_es", "sin instancia", |c| {
         c.ui.global::<Notices>().set_crash_has_instance(false)

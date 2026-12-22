@@ -47,6 +47,8 @@ A window without system decorations, 1280×800 by default, resizable and with a 
 
 Side rail with an icon and its name under it: «Inicio», «Instancias», «Contenido», «Servidores», «Skins» and «Ajustes». Below 1100 px of logical width it shows only the icons, with the name on hover. At the bottom, the active account (skin head) with its selector.
 
+Notices (unexpected close, new version) are 52 px strips under the page: they take their own room and cover nothing.
+
 | Screen | Content |
 |---|---|
 | **First launch** | Welcome and language choice. It asks whether to import from Roxy (if `~/.local/share/.roxy` exists), `.minecraft` or Prism, showing the simulation before importing. Then add an account (Microsoft or offline). It can be skipped. |

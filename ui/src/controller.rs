@@ -1072,7 +1072,8 @@ impl Controller {
         let u = self.update.borrow();
         nt.set_update_shown(u.visible());
         if let Some(info) = &u.info {
-            nt.set_update_version(info.version.as_str().into());
+            let (version, current) = info.labels();
+            nt.set_update_version(version.into());
             nt.set_update_can_install(info.can_install);
             nt.set_update_has_notes(info.notes_url.is_some());
             nt.set_update_phase(match u.status {
@@ -1086,10 +1087,14 @@ impl Controller {
                 (UpdateStatus::Ready, _) => t("updateReady"),
                 (UpdateStatus::Failed, Some((msg, _))) => format!("{}: {msg}", t("updateFailed")),
                 _ if !info.can_install => t("updateManualHint"),
-                _ => info.notes.clone().unwrap_or_else(|| {
-                    fill(t("updateAvailableBody"), &[("current", &info.current)])
-                }),
+                _ => info
+                    .notes
+                    .clone()
+                    .unwrap_or_else(|| fill(t("updateAvailableBody"), &[("current", current)])),
             };
+            // The notes may have several lines and the strip has one.
+            let line: Vec<_> = status.split_whitespace().collect();
+            nt.set_update_line(line.join(" ").into());
             nt.set_update_status(status.into());
         }
         nt.set_update_progress(self.update_progress.get());
