@@ -1168,25 +1168,9 @@
       "name": {}
     }
   },
-  "doctorAnalyzing": "Revisando el crash report, los registros y los mods…",
+  "doctorAnalyzing": "Revisando el último cierre, los registros y los mods…",
   "doctorHealthyTitle": "No vemos ningún problema",
   "doctorHealthyBody": "La última partida no dejó errores conocidos. Si el juego sigue fallando, revisa los registros.",
-  "doctorCritical": "{count, plural, =1{1 grave} other{{count} graves}}",
-  "@doctorCritical": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "doctorWarnings": "{count, plural, =1{1 aviso} other{{count} avisos}}",
-  "@doctorWarnings": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "doctorInfo": "{count, plural, =1{1 nota} other{{count} notas}}",
   "@doctorInfo": {
     "placeholders": {
@@ -1195,20 +1179,39 @@
       }
     }
   },
-  "doctorCrashExcerpt": "Resumen del cierre",
-  "doctorOpenReport": "Abrir crash report",
-  "doctorConfidence": "Confianza {value} %",
-  "@doctorConfidence": {
+  "doctorProblems": "{count, plural, =1{1 problema} other{{count} problemas}}",
+  "@doctorProblems": {
     "placeholders": {
-      "value": {
+      "count": {
         "type": "int"
       }
     }
   },
-  "doctorCulprit": "Culpable",
-  "doctorApplyFix": "Aplicar arreglo",
+  "doctorSummary": "{problems} y {notes}",
+  "@doctorSummary": {
+    "placeholders": {
+      "problems": {},
+      "notes": {}
+    }
+  },
+  "doctorPossibleCause": "Causa posible",
+  "doctorFixLine": "Arreglo: {fix}",
+  "@doctorFixLine": {
+    "placeholders": {
+      "fix": {}
+    }
+  },
+  "doctorSeverityCritical": "Grave",
+  "doctorSeverityWarning": "Aviso",
+  "doctorSeverityNote": "Nota",
+  "doctorUndoing": "Deshaciendo…",
+  "doctorUnsupportedTitle": "Doctor no revisa Bedrock",
+  "doctorUnsupportedBody": "Solo lee los registros y los mods de Java. Si el juego se cerró, mira la pestaña Registros de la instancia.",
+  "doctorCrashExcerpt": "Último error",
+  "doctorOpenReport": "Ver informe completo",
+  "doctorApplyFix": "Aplicar",
   "fixDisableMod": "Desactivar el mod {value}",
-  "fixDisableModDone": "Mod {value} desactivado. Para reactivarlo, quita «.disabled».",
+  "fixDisableModDone": "Se desactivó {value}. Puedes activarlo de nuevo en la pestaña Contenido de la instancia.",
   "fixSetMemory": "Asignar {value} MB de memoria",
   "fixSetMemoryDone": "Se asignaron {value} MB a esta instancia.",
   "fixInstallJava": "Instalar Java {value}",
@@ -1219,7 +1222,7 @@
   "fixClearJvmArgsDone": "Se vaciaron los argumentos JVM personalizados.",
   "fixDeleteInstanceFile": "Borrar {value} (se regenera al iniciar)",
   "fixDeleteInstanceFileDone": "Se borró {value}. El juego lo regenerará al iniciar.",
-  "fixReinstallLoader": "Reinstalar el loader",
+  "fixReinstallLoader": "Reinstalar el loader la próxima vez que juegues",
   "fixReinstallLoaderDone": "Se comprobará el loader al iniciar y se instalará si falta.",
   "fixClearWorldLocks": "Borrar los bloqueos de mundo (session.lock)",
   "fixClearWorldLocksDone": "Se borraron los bloqueos de mundo.",
@@ -1236,7 +1239,7 @@
   "diagBisectFailsWithoutModsTitle": "Falla también sin mods",
   "diagBisectFailsWithoutModsBody": "El juego no llega al menú ni con todos los mods desactivados: el problema es de Java, del driver gráfico o del entorno, no de un mod.",
   "diagUnknownCrashTitle": "El juego se cerró de forma inesperada",
-  "diagUnknownCrashBody": "No se reconoce la causa. Revisa el resumen del cierre y el crash report.",
+  "diagUnknownCrashBody": "No se reconoce la causa. Revisa el último error y el informe completo.",
   "diagJavaVersionMismatchTitle": "Versión de Java incompatible",
   "diagJavaVersionMismatchBody": "El juego o un mod necesita una versión más reciente de Java.",
   "diagJavaVersionMismatchRequiredTitle": "Versión de Java incompatible",
@@ -1356,14 +1359,15 @@
   "doctorPlanInstall": "Instalar {file} ({version})",
   "doctorExpectedAny": "cualquier versión",
   "doctorExpectedOr": "o",
-  "doctorAutoFix": "Identificar y arreglar",
+  "doctorAutoFix": "Revisar arreglos",
   "doctorAutoPlanTitle": "Acciones propuestas",
-  "doctorAutoDoneTitle": "Arreglos aplicados",
+  "doctorAutoDoneTitle": "Resultado de los arreglos",
+  "doctorPlayAgain": "Juega de nuevo para comprobar los arreglos. Lo de abajo puede ser de la última partida.",
   "doctorAutoPlanning": "Identificando el contenido y buscando arreglos…",
   "doctorAutoApplying": "Aplicando…",
   "doctorAutoNothing": "No hay nada que se pueda arreglar automáticamente.",
   "doctorAutoOffline": "Sin conexión: solo se identificó lo que ya estaba en la caché.",
-  "doctorAutoBackupNote": "Antes de aplicar se hace una copia de seguridad de la instancia; «Deshacer» devuelve los mods y los ajustes, pero no toca los mundos.",
+  "doctorAutoBackupNote": "Antes de aplicar se guarda una copia. «Deshacer» devuelve los mods y los ajustes; los mundos no se tocan.",
   "doctorAutoApply": "{n, plural, =1{Aplicar 1 arreglo} other{Aplicar {n} arreglos}}",
   "@doctorAutoApply": {
     "placeholders": {

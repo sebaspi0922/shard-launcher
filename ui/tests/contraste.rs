@@ -106,7 +106,6 @@ fn fichas(ui: &MainWindow) -> Vec<(&'static str, Color)> {
         "art-button-soft" get_art_button_soft,
         "art-button-rim" get_art_button_rim,
         "art-chip" get_art_chip,
-        "inset" get_inset,
         "inset-soft" get_inset_soft,
         "window-close" get_window_close,
         "on-window-close" get_on_window_close,

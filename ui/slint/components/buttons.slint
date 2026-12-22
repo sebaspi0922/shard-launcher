@@ -24,6 +24,7 @@ export component FilledButton inherits Rectangle {
     // Ruedita en lugar del icono (acción en curso).
     in property <bool> busy;
     callback clicked;
+    out property <bool> has-focus: fr.has-focus;
     property <length> visible-height: max(root.min-visible, 2 * root.pad-v + max(root.icon != "" ? root.icon-size : 0px, 18px));
     height: max(48px, visible-height);
     // Sin ancho mínimo (minimumSize: Size(0, 40) en app_theme.dart).

@@ -131,6 +131,29 @@ fn bedrock(c: &Ctx) {
     st.set_item(it);
 }
 
+/// An action of the Doctor's plan: still to do, or done with that result.
+fn accion(title: &str, done: Option<bool>) -> PlanItem {
+    PlanItem {
+        title: title.into(),
+        description: "Descarga la versión que pide el mod".into(),
+        error: "".into(),
+        done: done.is_some(),
+        ok: done == Some(true),
+        result: if done.is_some() { QUE } else { "" }.into(),
+    }
+}
+
+/// A plan of the Doctor already applied: one action went well and the other did not.
+fn resultado_del_doctor(c: &Ctx) {
+    let st = c.ui.global::<DoctorState>();
+    st.set_plan(lista(vec![
+        accion("Actualizar Fabric API", Some(true)),
+        accion("Instalar Java 21", Some(false)),
+    ]));
+    st.set_can_undo(true);
+    st.set_play_again(true);
+}
+
 /// The toast with that text of the app, which its timer would take away between styles.
 fn aviso(c: &Ctx, clave: &str, error: bool) {
     let texto = i18n::text("es", clave)
@@ -1016,23 +1039,55 @@ pub const ESTADOS: &[Estado] = &[
     }),
     est("doctor_es", "plan", |c| {
         let st = c.ui.global::<DoctorState>();
-        let p = |title: &str, done: bool, ok: bool, error: &str| PlanItem {
-            title: title.into(),
-            description: "Descarga la versión que pide el mod".into(),
-            error: error.into(),
-            done,
-            ok,
-            result: if done { "Listo" } else { "" }.into(),
+        let blocked = PlanItem {
+            error: QUE.into(),
+            ..accion("Instalar Java 21", None)
         };
         st.set_plan(lista(vec![
-            p("Actualizar Fabric API", true, true, ""),
-            p("Instalar Java 21", true, false, QUE),
-            p("Quitar un mod duplicado", false, false, ""),
+            accion("Actualizar Fabric API", None),
+            blocked,
+            accion("Quitar un mod duplicado", None),
         ]));
         st.set_plan_runnable(2);
         st.set_plan_offline(true);
         st.set_auto_stage(2);
     }),
+    est("doctor_es", "resultado", |c| {
+        resultado_del_doctor(c);
+        c.ui.global::<DoctorState>().set_auto_stage(4);
+    }),
+    est("doctor_es", "comprobando", |c| {
+        resultado_del_doctor(c);
+        let st = c.ui.global::<DoctorState>();
+        st.set_rechecking(true);
+        st.set_applying(true);
+        st.set_auto_stage(4);
+    }),
+    est("doctor_es", "deshaciendo", |c| {
+        resultado_del_doctor(c);
+        let st = c.ui.global::<DoctorState>();
+        st.set_undoing(true);
+        st.set_applying(true);
+        st.set_auto_stage(3);
+    }),
+    est("doctor_es", "sin Bedrock", |c| {
+        c.ui.global::<DoctorState>().set_unsupported(true)
+    }),
+    est("doctor_es", "solo informe", |c| {
+        c.ui.global::<DoctorState>().set_crash_excerpt("".into())
+    }),
+    Estado {
+        ventana: (960.0, 600.0),
+        ..est("doctor_es", "ventana estrecha", |c| {
+            let st = c.ui.global::<DoctorState>();
+            let long = "un-mod-con-un-nombre-muy-largo-que-no-cabe-1.21.4+fabric.jar ";
+            st.set_diagnoses(con(st.get_diagnoses(), |_, x| {
+                x.title = format!("{} {}", x.title, long.repeat(2)).into();
+                x.detail = long.repeat(4).into();
+                x.fix = format!("Desactivar el mod {}", long.repeat(3)).into();
+            }));
+        })
+    },
     // Primer arranque.
     est("first_run_import_es", "buscando", |c| {
         c.ui.global::<FirstRunState>()

@@ -59,7 +59,7 @@ Side rail with an icon and its name under it: «Inicio», «Instancias», «Cont
 | **Skins** | 3D view of the current skin, upload PNG or URL (classic or slim), reset and layers. Microsoft accounts only. |
 | **Ajustes** | «General» (language, on close, several games, autostart), «Juego» (default memory and JVM, detected Javas and install), «Apariencia» (background, auto accent or preset, blur, darkening, performance mode), «Descargas» (concurrency), «Integraciones» (CurseForge key, Rich Presence) and «Acerca de». |
 | **Consola** | Panel or separate window: lines colored by level, filter by text and level, follow the end, copy, open the log. When a crash is detected: «Diagnosticar» button. |
-| **Doctor** | Dialog with diagnostics by severity, explanation, culprit and an «Aplicar arreglo» button. |
+| **Doctor** | Dialog with the findings as flat rows (dot, explanation, log line and its «Aplicar») and one primary, «Revisar arreglos». Java and Horizon; Bedrock is not covered. |
 
 System notifications: game closed with an error, modpack download finished and automatic backup failed.
 
