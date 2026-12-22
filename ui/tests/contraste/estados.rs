@@ -1070,6 +1070,9 @@ pub const ESTADOS: &[Estado] = &[
         st.set_applying(true);
         st.set_auto_stage(3);
     }),
+    est("doctor_es", "sin Bedrock", |c| {
+        c.ui.global::<DoctorState>().set_unsupported(true)
+    }),
     est("doctor_es", "solo informe", |c| {
         c.ui.global::<DoctorState>().set_crash_excerpt("".into())
     }),

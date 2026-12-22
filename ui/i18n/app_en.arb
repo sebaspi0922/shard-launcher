@@ -579,6 +579,8 @@
   "doctorSeverityWarning": "Warning",
   "doctorSeverityNote": "Note",
   "doctorUndoing": "Undoing…",
+  "doctorUnsupportedTitle": "Doctor doesn't check Bedrock",
+  "doctorUnsupportedBody": "It only reads Java logs and mods. If the game closed, check the instance's Logs tab.",
   "doctorCrashExcerpt": "Last error",
   "doctorOpenReport": "View full report",
   "doctorApplyFix": "Apply",

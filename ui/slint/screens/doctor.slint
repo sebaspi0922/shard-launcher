@@ -51,6 +51,8 @@ export global DoctorState {
     in property <bool> has-report;
     // Hay un arreglo aplicándose (los demás botones esperan).
     in property <bool> applying;
+    // The instance is Bedrock: nothing is read, and the dialog says so.
+    in property <bool> unsupported;
     // A problem (not a note) has a fix: the primary button has something to propose.
     in property <bool> can-fix;
     // The analysis after an applied plan is on its way: the findings are the old ones.
@@ -248,8 +250,8 @@ component PlanRow inherits Rectangle {
 // Diálogo de Doctor (va en MainWindow, encima de todo).
 export component DoctorLayer inherits Rectangle {
     property <int> stage: DoctorState.auto-stage;
-    property <bool> loading: DoctorState.state == LoadState.loading;
-    property <bool> ready: DoctorState.state == LoadState.ready;
+    property <bool> loading: !DoctorState.unsupported && DoctorState.state == LoadState.loading;
+    property <bool> ready: !DoctorState.unsupported && DoctorState.state == LoadState.ready;
     property <int> problems: DoctorState.critical + DoctorState.warnings;
     property <string> problems-text: @tr("doctorProblems" | "doctorProblems" % root.problems);
     property <string> notes-text: @tr("doctorInfo" | "doctorInfo" % DoctorState.notes);
@@ -293,10 +295,16 @@ export component DoctorLayer inherits Rectangle {
             HorizontalLayout { alignment: center; Spinner { } }
             HorizontalLayout { alignment: center; Txt { text: @tr("doctorAnalyzing"); style: Type.body-small; color: Palette.text-secondary; } }
         }
-        if DoctorState.state == LoadState.failed: ErrorNote {
+        if !DoctorState.unsupported && DoctorState.state == LoadState.failed: ErrorNote {
             message: DoctorState.error-message;
             detail: DoctorState.error-detail;
             details-label: @tr("details");
+        }
+        if DoctorState.unsupported: EmptyState {
+            height: 260px;
+            icon: Icons.stethoscope;
+            title: @tr("doctorUnsupportedTitle");
+            body: @tr("doctorUnsupportedBody");
         }
         if root.ready && DoctorState.diagnoses.length == 0 && root.stage == 0: EmptyState {
             height: 260px;
@@ -376,7 +384,7 @@ export component DoctorLayer inherits Rectangle {
                 accessible-id: "auto-cancel";
                 clicked => { DoctorState.auto-cancel(); }
             }
-            if root.stage != 2: TextButton {
+            if !DoctorState.unsupported && root.stage != 2: TextButton {
                 height: 48px;
                 text: @tr("doctorRerun");
                 enabled: !root.loading;

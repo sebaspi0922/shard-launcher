@@ -357,19 +357,34 @@ impl Doctor {
 
     /// Opens Doctor for an instance (`showDoctor`).
     pub fn open(&self, instance_id: &str) {
-        let name = self
+        // Bedrock keeps its logs and packs elsewhere, and no signature is for them.
+        let (name, bedrock) = self
             .shell
             .model
             .borrow()
             .by_id(instance_id)
-            .map(|r| r.name.clone())
-            .unwrap_or_else(|| instance_id.to_owned());
+            .map(|r| {
+                (
+                    r.name.clone(),
+                    r.loader == lcore::instance::LoaderKind::Bedrock.as_str(),
+                )
+            })
+            .unwrap_or_else(|| (instance_id.to_owned(), false));
         *self.instance.borrow_mut() = Some(instance_id.to_owned());
         self.reset_auto();
         if let Some(ui) = self.ui.upgrade() {
             let st = ui.global::<DoctorState>();
             st.set_instance_name(name.into());
+            st.set_unsupported(bedrock);
             st.set_open(true);
+        }
+        if bedrock {
+            // A late answer of another instance must not land here.
+            self.seq.set(self.seq.get() + 1);
+            self.rechecking.set(false);
+            *self.report.borrow_mut() = None;
+            self.refresh(None);
+            return;
         }
         self.analyze();
     }

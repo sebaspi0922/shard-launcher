@@ -1205,6 +1205,8 @@
   "doctorSeverityWarning": "Aviso",
   "doctorSeverityNote": "Nota",
   "doctorUndoing": "Deshaciendo…",
+  "doctorUnsupportedTitle": "Doctor no revisa Bedrock",
+  "doctorUnsupportedBody": "Solo lee los registros y los mods de Java. Si el juego se cerró, mira la pestaña Registros de la instancia.",
   "doctorCrashExcerpt": "Último error",
   "doctorOpenReport": "Ver informe completo",
   "doctorApplyFix": "Aplicar",

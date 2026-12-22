@@ -922,6 +922,36 @@ fn doctor_con_teclado(a: &App) {
     a.rec.take();
 }
 
+/// Doctor reads nothing of Bedrock: it says so instead of «No vemos ningún problema».
+fn doctor_en_bedrock(a: &App) {
+    a.ctl.set_instances(comun::mixta());
+    let st = a.ui.global::<DoctorState>();
+    a.doctor.open("create-aeronautica");
+    let seq = last_seq(&a.rec.take());
+    a.doctor.open("survival-amigos");
+    assert!(a.rec.take().is_empty(), "nothing to analyze");
+    a.doctor.report(seq, Ok(fixtures::sample_report()));
+    settle();
+    assert_eq!(st.get_diagnoses().row_count(), 0, "the report of the other");
+    by_label(&a.ui, "Doctor no revisa Bedrock");
+    let shown = |id: &str| by_id(&a.ui, id).len();
+    assert_eq!(shown("close"), 1);
+    for id in ["cancel", "undo", "auto-undo", "auto-cancel", "auto-fix"] {
+        assert_eq!(shown(id), 0, "{id} in the footer");
+    }
+    click(&by_id(&a.ui, "close")[0]);
+
+    // The next one, Java or Horizon, is analyzed as always.
+    for id in ["create-aeronautica", "skyblock-tecnico"] {
+        a.doctor.open(id);
+        assert!(!st.get_unsupported(), "{id}");
+        assert!(a.rec.take()[0].starts_with(&format!("diagnose {id} ")));
+    }
+    st.set_open(false);
+    st.invoke_closed();
+    a.ctl.set_instances(fixtures::sample_instances());
+}
+
 fn primer_arranque(a: &App) {
     a.first_run.show(0);
     settle();
@@ -1138,6 +1168,7 @@ fn fase5() {
     identificar_y_arreglar(&a);
     planes_que_no_arreglan(&a);
     doctor_con_teclado(&a);
+    doctor_en_bedrock(&a);
     primer_arranque(&a);
     avisos_de_importar_en_el_idioma_de_la_interfaz();
     origen_con_su_launcher();
