@@ -15,6 +15,7 @@
 //! check whether there is one.
 
 use std::cell::{Cell, RefCell};
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
@@ -219,6 +220,7 @@ pub struct Version {
     /// `release`, `beta` o `alpha`.
     pub release: String,
     pub date_published: String,
+    pub file_name: Option<String>,
     pub file_url: Option<String>,
     /// SHA-1 of the file, if the API provides it.
     pub file_sha1: Option<String>,
@@ -249,6 +251,7 @@ impl From<lcore::content::ContentVersion> for Version {
             mc_versions: v.mc_versions,
             loaders: v.loaders,
             date_published: v.date_published,
+            file_name: file.as_ref().map(|f| f.filename.clone()),
             file_url: file.as_ref().map(|f| f.url.clone()),
             file_sha1: file.as_ref().and_then(|f| f.sha1.clone()),
             file_size: file.map(|f| f.size).unwrap_or(0),
@@ -260,8 +263,64 @@ impl From<lcore::content::ContentVersion> for Version {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Installed {
     pub project_id: Option<String>,
+    /// Only if `content.json` keeps it (what was installed from Shard or identified).
+    pub version_id: Option<String>,
     pub version_number: Option<String>,
+    pub kind: String,
+    /// For datapacks, `<world>/<file>`.
     pub file: String,
+}
+
+/// The one of `versions` that is installed: the one with its id; if the id is not known, the
+/// one with its version number or, failing that, with its file name.
+pub fn installed_version<'a>(versions: &'a [Version], x: &Installed) -> Option<&'a Version> {
+    if let Some(id) = &x.version_id {
+        return versions.iter().find(|v| v.id == *id);
+    }
+    let file = x.file.rsplit('/').next();
+    versions
+        .iter()
+        .find(|v| Some(&v.version_number) == x.version_number.as_ref())
+        .or_else(|| versions.iter().find(|v| v.file_name.as_deref() == file))
+}
+
+/// What is installed of a project, and whether it is what another version would replace: the
+/// same kind (a project can have both a mod and a datapack) and, for a datapack, in `world`.
+/// Installed elsewhere, the core does not install it again.
+fn installed_project<'a>(
+    list: &'a [Installed],
+    project: &str,
+    kind: &str,
+    world: Option<&str>,
+) -> Option<(&'a Installed, bool)> {
+    let here = |x: &Installed| {
+        x.kind == kind && (kind != "datapack" || x.file.split_once('/').map(|(w, _)| w) == world)
+    };
+    list.iter()
+        .filter(|x| x.project_id.as_deref() == Some(project))
+        .map(|x| (x, here(x)))
+        .min_by_key(|(_, here)| !here)
+}
+
+/// What the main button of the project page installs: the best version, like the core's
+/// `pick_best` (a release before a beta, then the newest). With `current` installed, only
+/// something newer that does not go down a channel (release > beta > alpha); `None` = up to
+/// date.
+pub fn offered<'a>(versions: &'a [Version], current: Option<&Version>) -> Option<&'a Version> {
+    let rank = |v: &Version| match v.release.as_str() {
+        "release" => 2,
+        "beta" => 1,
+        _ => 0,
+    };
+    // With the same date (or none), the list goes from newest to oldest.
+    let newest = |i: usize| (&versions[i].date_published, Reverse(i));
+    let at = current.and_then(|c| versions.iter().position(|v| v.id == c.id));
+    (0..versions.len())
+        .filter(|&i| {
+            at.is_none_or(|at| rank(&versions[i]) >= rank(&versions[at]) && newest(i) > newest(at))
+        })
+        .max_by_key(|&i| (rank(&versions[i]), newest(i)))
+        .map(|i| &versions[i])
 }
 
 /// Result of an installation (`InstallOutcomeView` summarized).
@@ -270,6 +329,8 @@ pub struct Outcome {
     /// Installed dependencies that were not there.
     pub new_dependencies: usize,
     pub skipped: usize,
+    /// The version that replaced the installed one.
+    pub updated_to: Option<String>,
 }
 
 /// Search with filters and pages (`ContentSearchController`). Each new search raises the
@@ -403,8 +464,26 @@ pub fn loader_name(lang: &str, id: &str) -> String {
     }
 }
 
-/// Data line of a version: «1.21.4  ·  Fabric  ·  7 oct 2026  ·  1,1 MB».
-pub fn version_meta(lang: &str, v: &Version) -> String {
+/// Whether the rows say their Minecraft versions and their loaders: not if all of them say
+/// the same and it includes what `target` (Minecraft and loader of the instance) uses.
+fn meta_shown(versions: &[Version], target: Option<(&str, &str)>) -> (bool, bool) {
+    let Some((mc, loader)) = target else {
+        return (true, true);
+    };
+    let differs = |of: fn(&Version) -> &Vec<String>, used: &str| {
+        versions
+            .iter()
+            .any(|v| of(v) != of(&versions[0]) || !of(v).iter().any(|x| x == used))
+    };
+    (
+        differs(|v| &v.mc_versions, mc),
+        differs(|v| &v.loaders, loader),
+    )
+}
+
+/// Data line of a version: «1.21.4  ·  Fabric  ·  7 oct 2026  ·  1,1 MB». `shown`: whether
+/// it says the Minecraft versions and the loaders.
+pub fn version_meta(lang: &str, v: &Version, shown: (bool, bool)) -> String {
     let mc = if v.mc_versions.len() > 3 {
         format!(
             "{} – {}",
@@ -421,10 +500,10 @@ pub fn version_meta(lang: &str, v: &Version) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     let mut parts = vec![];
-    if !mc.is_empty() {
+    if shown.0 && !mc.is_empty() {
         parts.push(mc);
     }
-    if !loaders.is_empty() {
+    if shown.1 && !loaders.is_empty() {
         parts.push(loaders);
     }
     if let Some(d) = format_date(lang, &v.date_published) {
@@ -434,6 +513,33 @@ pub fn version_meta(lang: &str, v: &Version) -> String {
         parts.push(i18n::format_bytes(lang, v.file_size));
     }
     parts.join("  ·  ")
+}
+
+/// Data line of the project page: «Mod · Modrinth · 98,4 M descargas · 1,09 M seguidores»,
+/// without the counts that are 0 (CurseForge gives no followers).
+fn project_facts(lang: &str, p: &Project) -> String {
+    let count = |key: &str, n: u64| {
+        let args = [
+            ("count", &*n.to_string()),
+            ("short", &*crate::home::compact(lang, n)),
+        ];
+        (n > 0).then(|| message(lang, key, &args))
+    };
+    let source = match p.source.as_str() {
+        "curseforge" => "CurseForge".into(),
+        "horizon" => i18n::text(lang, "editionHorizon"),
+        _ => "Modrinth".into(),
+    };
+    [
+        Some(i18n::text(lang, kind_singular_key(p.kind()))),
+        Some(source),
+        count("contentDownloads", p.downloads),
+        count("contentFollows", p.follows),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ")
 }
 
 /// ICU message from the ARB with arguments and, if there is one, a plural (`=0`, `=1`,
@@ -515,6 +621,9 @@ pub fn install_toast(lang: &str, project: &str, instance: &str, out: &Outcome) -
             ),
             false,
         )
+    } else if let Some(version) = &out.updated_to {
+        let args = [("name", project), ("version", version.as_str())];
+        (message(lang, "contentUpdated", &args), false)
     } else {
         (
             message(
@@ -552,6 +661,8 @@ pub struct InstallRequest {
     pub project_title: String,
     /// `None` = the newest compatible one.
     pub version: Option<String>,
+    /// Installed file (`kind/file`) that `version` replaces.
+    pub replaces: Option<String>,
     pub world: Option<String>,
 }
 
@@ -675,14 +786,14 @@ struct Modpack {
 ///
 /// Memory in the worst case: for each icon the card and the project page versions, already
 /// scaled, are always kept, whatever the source. With the cap full that is
-/// 200 x (64² + 76²) x 4 x scale² bytes: 7.5 MiB at scale 1, 30 MiB at scale 2 and about
-/// 68 MiB at scale 3 (Windows at 300 %). Scaling the project page one only for the open
+/// 200 x (64² + 64²) x 4 x scale² bytes: 6.3 MiB at scale 1, 25 MiB at scale 2 and about
+/// 56 MiB at scale 3 (Windows at 300 %). Scaling the project page one only for the open
 /// page's icon would reduce it, but it forces re-reading the icon when opening it
 /// (flicker); it stays as a product decision.
 pub const ICONS_CAP: usize = 200;
 /// Logical side of a card's icon and of the project page's.
 pub const CARD_ICON: f32 = 64.0;
-pub const SHEET_ICON: f32 = 76.0;
+pub const SHEET_ICON: f32 = 64.0;
 
 /// Icon already scaled to the size at which it is painted (the original is not kept).
 struct Scaled {
@@ -1257,6 +1368,7 @@ impl Content {
                     project: p.id.clone(),
                     project_title: p.title.clone(),
                     version: None,
+                    replaces: None,
                     world: t.world,
                 });
                 self.refresh();
@@ -1369,12 +1481,12 @@ impl Content {
             .as_deref()
             .and_then(|id| self.shell.model.borrow().by_id(id).cloned());
         if let Some(id) = &instance {
-            if !pack && !self.installed.borrow().contains_key(id) {
+            // What is installed and the worlds are always requested again: since the last project
+            // page, something could have been installed, imported or removed (or the game opened
+            // for the first time, in Bedrock). While they arrive, the list that was there is valid.
+            if !pack {
                 self.actions.load_installed(id);
             }
-            // They are always requested again: since the last project page, a world could have been
-            // installed, imported or removed (or the game opened for the first time, in Bedrock).
-            // While they arrive, the list that was there is valid.
             if wants_world(edition, &kind) {
                 self.actions.load_worlds(id);
             }
@@ -1465,6 +1577,14 @@ impl Content {
         self.refresh();
     }
 
+    /// [`installed_project`] for the project of `s`, its instance and its world.
+    fn sheet_installed(&self, s: &Sheet) -> Option<(Installed, bool)> {
+        let installed = self.installed.borrow();
+        let list = installed.get(s.instance.as_deref()?)?;
+        installed_project(list, &s.project.id, s.project.kind(), s.world.as_deref())
+            .map(|(x, here)| (x.clone(), here))
+    }
+
     /// «Instalar» ("Install") of a version (`""` = the latest) or, for a modpack, the modpack
     /// dialog with that version's file.
     fn sheet_install(&self, version: &str) {
@@ -1491,6 +1611,19 @@ impl Content {
         if s.installing.is_some() || (needs_world(s.edition, &kind) && s.world.is_none()) {
             return;
         }
+        // Over something installed, the main button installs the version it names: without one,
+        // the core skips what is already there.
+        let installed = self.sheet_installed(&s);
+        let chosen = match (&installed, &s.versions) {
+            (Some((_, false)), _) => return,
+            _ if !version.is_empty() => Some(version.to_owned()),
+            (None, _) => None,
+            (Some((x, _)), Load::Ready(list)) => match offered(list, installed_version(list, x)) {
+                Some(v) => Some(v.id.clone()),
+                None => return,
+            },
+            _ => return,
+        };
         if let Some(x) = self.sheet.borrow_mut().as_mut() {
             x.installing = Some(version.into());
             x.blocked = false;
@@ -1501,7 +1634,8 @@ impl Content {
             source: s.project.source.clone(),
             project: s.project.id.clone(),
             project_title: s.project.title.clone(),
-            version: Some(version.to_owned()).filter(|v| !v.is_empty()),
+            version: chosen,
+            replaces: installed.map(|(x, _)| crate::inst_content::key(&x.kind, &x.file)),
             world: if wants_world(s.edition, &kind) {
                 s.world.clone()
             } else {
@@ -2098,8 +2232,8 @@ impl Content {
         st.set_sheet_project(self.item(lang, p, &HashSet::new()));
         st.set_sheet_has_icon(icon.is_some());
         st.set_sheet_icon(icon.unwrap_or_default());
-        st.set_sheet_kind(kind.into());
-        st.set_sheet_kind_label(t(kind_singular_key(kind)).into());
+        st.set_sheet_facts(project_facts(lang, p).into());
+        st.set_sheet_categories(p.categories.join(" · ").into());
         st.set_sheet_versions_title(
             t(if s.edition == Edition::Bedrock {
                 "versionsFiles"
@@ -2108,20 +2242,6 @@ impl Content {
             })
             .into(),
         );
-        st.set_sheet_source_label(
-            match p.source.as_str() {
-                "curseforge" => "CurseForge".into(),
-                "horizon" => t("editionHorizon"),
-                _ => "Modrinth".into(),
-            }
-            .into(),
-        );
-        st.set_sheet_categories(ModelRc::from(Rc::new(VecModel::from(
-            p.categories
-                .iter()
-                .map(|c| slint::SharedString::from(c.as_str()))
-                .collect::<Vec<_>>(),
-        ))));
         st.set_sheet_pack(pack);
         let m = self.shell.model.borrow();
         let mut opts = vec![];
@@ -2137,10 +2257,12 @@ impl Content {
         );
         st.set_sheet_instance_options(ModelRc::from(Rc::new(VecModel::from(opts))));
         st.set_sheet_instance(s.instance.clone().unwrap_or_default().into());
-        let has_instance = s
+        let used = s
             .instance
             .as_deref()
-            .is_some_and(|id| m.by_id(id).is_some());
+            .and_then(|id| m.by_id(id))
+            .map(|r| (r.mc.clone(), r.loader.clone()));
+        let has_instance = used.is_some();
         drop(m);
         let worlds = s
             .instance
@@ -2172,20 +2294,45 @@ impl Content {
         );
         st.set_sheet_world_options(ModelRc::from(Rc::new(VecModel::from(wopts))));
         st.set_sheet_world(s.world.clone().unwrap_or_default().into());
-        let already = if pack {
-            None
-        } else {
-            s.instance.as_deref().and_then(|id| {
-                self.installed.borrow().get(id).and_then(|l| {
-                    l.iter()
-                        .find(|x| x.project_id.as_deref() == Some(p.id.as_str()))
-                        .cloned()
-                })
-            })
+        let (state, versions) = match &s.versions {
+            Load::Loading => (crate::LoadState::Loading, &[][..]),
+            Load::Failed(f) => {
+                st.set_sheet_error_message(f.message.as_str().into());
+                st.set_sheet_error_detail(f.detail.as_str().into());
+                (crate::LoadState::Failed, &[][..])
+            }
+            Load::Ready(v) => (crate::LoadState::Ready, &v[..]),
         };
+        // Modpacks are not installed into an instance.
+        let installed = self.sheet_installed(s).filter(|_| !pack);
+        let elsewhere = matches!(installed, Some((_, false)));
+        let current = installed
+            .as_ref()
+            .filter(|(_, here)| *here)
+            .and_then(|(x, _)| installed_version(versions, x));
+        let offer = offered(versions, current).filter(|_| !elsewhere);
+        st.set_sheet_up_to_date(current.is_some() && offer.is_none());
+        // Without a button if there is something installed and nothing to change it to (yet). If
+        // it is not in the list, it is not known whether the other one is newer.
+        let change = if current.is_some() {
+            "contentUpdateTo"
+        } else {
+            "contentChangeTo"
+        };
+        st.set_sheet_primary(
+            match (&installed, offer) {
+                (None, _) => t("installLatest"),
+                (_, Some(v)) => message(lang, change, &[("version", &v.version_number)]),
+                _ => String::new(),
+            }
+            .into(),
+        );
+        // Its row says it; the line is for when it is not in the list.
         st.set_sheet_installed(
-            already
-                .map(|x| {
+            installed
+                .as_ref()
+                .filter(|_| current.is_none() && state != crate::LoadState::Loading)
+                .map(|(x, _)| {
                     message(
                         lang,
                         "contentAlreadyInstalled",
@@ -2197,16 +2344,7 @@ impl Content {
         );
         let world_ok = !needs_world(s.edition, kind) || s.world.is_some();
         let can = |installing: &Option<String>| {
-            installing.is_none() && (pack || (has_instance && world_ok))
-        };
-        let (state, versions) = match &s.versions {
-            Load::Loading => (crate::LoadState::Loading, vec![]),
-            Load::Failed(f) => {
-                st.set_sheet_error_message(f.message.as_str().into());
-                st.set_sheet_error_detail(f.detail.as_str().into());
-                (crate::LoadState::Failed, vec![])
-            }
-            Load::Ready(v) => (crate::LoadState::Ready, v.clone()),
+            installing.is_none() && (pack || (has_instance && world_ok && !elsewhere))
         };
         st.set_sheet_state(state);
         st.set_sheet_count(if matches!(s.versions, Load::Ready(_)) {
@@ -2245,16 +2383,23 @@ impl Content {
         );
         st.set_sheet_has_page(p.page_url.is_some());
         st.set_sheet_latest_busy(s.installing.as_deref() == Some(""));
+        let shown = meta_shown(
+            versions,
+            used.as_ref()
+                .filter(|_| !pack)
+                .map(|(mc, loader)| (mc.as_str(), loader.as_str())),
+        );
         let rows: Vec<SheetVersion> = versions
             .iter()
             .map(|v| SheetVersion {
                 id: v.id.as_str().into(),
                 number: v.version_number.as_str().into(),
                 release: v.release.as_str().into(),
-                meta: version_meta(lang, v).into(),
+                meta: version_meta(lang, v, shown).into(),
                 busy: s.installing.as_deref() == Some(v.id.as_str()),
                 enabled: can(&s.installing),
                 blocked: s.edition == Edition::Bedrock && v.blocked(),
+                installed: current.is_some_and(|c| c.id == v.id),
             })
             .collect();
         sync(&self.versions, rows);
@@ -2389,6 +2534,7 @@ mod tests {
             loaders: vec![],
             release: "release".into(),
             date_published: String::new(),
+            file_name: None,
             file_url: file_url.map(Into::into),
             file_sha1: None,
             file_size: 0,
@@ -2668,13 +2814,18 @@ mod tests {
             loaders: vec!["fabric".into()],
             release: "release".into(),
             date_published: "2026-10-07T00:00:00.000".into(),
+            file_name: None,
             file_url: None,
             file_sha1: None,
             file_size: 1_200_000,
         };
         assert_eq!(
-            version_meta("es", &v),
+            version_meta("es", &v, (true, true)),
             "1.21.4  ·  Fabric  ·  7 oct 2026  ·  1,1 MB"
+        );
+        assert_eq!(
+            version_meta("es", &v, (false, false)),
+            "7 oct 2026  ·  1,1 MB"
         );
         let many = Version {
             mc_versions: vec![
@@ -2687,16 +2838,125 @@ mod tests {
             ..v
         };
         assert_eq!(
-            version_meta("en", &many),
+            version_meta("en", &many, (true, true)),
             "1.20 – 1.21  ·  Fabric  ·  Oct 7, 2026"
         );
+    }
+
+    fn ver(id: &str, release: &str, date: &str) -> Version {
+        Version {
+            id: id.into(),
+            version_number: format!("n-{id}"),
+            mc_versions: vec!["1.21.4".into()],
+            loaders: vec!["fabric".into()],
+            release: release.into(),
+            date_published: date.into(),
+            file_name: Some(format!("mod-{id}.jar")),
+            file_url: None,
+            file_sha1: None,
+            file_size: 0,
+        }
+    }
+
+    fn put(id: Option<&str>, number: Option<&str>, file: &str) -> Installed {
+        Installed {
+            project_id: Some("p".into()),
+            version_id: id.map(Into::into),
+            version_number: number.map(Into::into),
+            kind: "mod".into(),
+            file: file.into(),
+        }
+    }
+
+    #[test]
+    fn version_instalada_por_id_numero_o_archivo() {
+        let list = [
+            ver("c", "release", "2026-03-01"),
+            ver("b", "release", "2026-02-01"),
+            ver("a", "release", "2026-01-01"),
+        ];
+        let which = |x: Installed| installed_version(&list, &x).map(|v| v.id.as_str());
+        assert_eq!(which(put(None, Some("n-b"), "otro.jar")), Some("b"));
+        assert_eq!(which(put(None, Some("b+mc1.21.4"), "mod-b.jar")), Some("b"));
+        assert_eq!(which(put(None, None, "Mi mundo/mod-a.jar")), Some("a"));
+        assert_eq!(which(put(None, Some("9"), "x.jar")), None);
+        // The id decides: two versions can share the number, and the installed one may no
+        // longer be in the list (the instance changed Minecraft version).
+        assert_eq!(which(put(Some("a"), Some("n-b"), "mod-b.jar")), Some("a"));
+        assert_eq!(which(put(Some("z"), Some("n-b"), "mod-b.jar")), None);
+    }
+
+    #[test]
+    fn un_datapack_instalado_es_de_su_mundo() {
+        let pack = |file: &str| Installed {
+            kind: "datapack".into(),
+            ..put(None, None, file)
+        };
+        let mut list = vec![pack("Uno/d.zip"), pack("Dos/d.zip")];
+        let file = |list: &[Installed], kind, world| {
+            installed_project(list, "p", kind, world).map(|(x, here)| (x.file.clone(), here))
+        };
+        let uno = |here| Some(("Uno/d.zip".to_owned(), here));
+        assert_eq!(
+            file(&list, "datapack", Some("Dos")),
+            Some(("Dos/d.zip".into(), true))
+        );
+        assert_eq!(file(&list, "datapack", Some("Tres")), uno(false));
+        assert_eq!(file(&list, "datapack", None), uno(false));
+        // The mod of the same project never replaces the datapack.
+        assert_eq!(file(&list, "mod", None), uno(false));
+        list.push(put(None, None, "d.jar"));
+        assert_eq!(file(&list, "mod", None), Some(("d.jar".into(), true)));
+        assert_eq!(installed_project(&list, "q", "mod", None), None);
+    }
+
+    #[test]
+    fn lo_que_ofrece_el_boton_principal() {
+        let list = [
+            ver("beta2", "beta", "2026-04-01"),
+            ver("r2", "release", "2026-03-01"),
+            ver("beta1", "beta", "2026-02-01"),
+            ver("r1", "release", "2026-01-01"),
+        ];
+        let with = |i: Option<usize>| offered(&list, i.map(|i| &list[i])).map(|v| v.id.as_str());
+        assert_eq!(
+            with(None),
+            Some("r2"),
+            "como el núcleo: estable antes que beta"
+        );
+        assert_eq!(with(Some(3)), Some("r2"));
+        assert_eq!(
+            with(Some(1)),
+            None,
+            "la beta más nueva no se ofrece a una estable"
+        );
+        assert_eq!(with(Some(2)), Some("r2"));
+        assert_eq!(with(Some(0)), None, "nunca una más vieja");
+        assert_eq!(offered(&[], None), None);
+        // Without dates (or with the same one), the list goes from newest to oldest.
+        let same = [ver("n", "release", ""), ver("v", "release", "")];
+        assert_eq!(offered(&same, None), Some(&same[0]));
+        assert_eq!(offered(&same, Some(&same[1])), Some(&same[0]));
+        assert_eq!(offered(&same, Some(&same[0])), None);
+    }
+
+    #[test]
+    fn minecraft_y_loader_solo_si_dicen_algo() {
+        let list = [ver("b", "release", ""), ver("a", "release", "")];
+        let shown = |l: &[Version], mc, loader| meta_shown(l, Some((mc, loader)));
+        assert_eq!(shown(&list, "1.21.4", "fabric"), (false, false));
+        assert_eq!(shown(&list, "1.21.4", "quilt"), (false, true));
+        assert_eq!(meta_shown(&list, None), (true, true), "sin destino");
+        let mut mixed = list.clone();
+        mixed[1].mc_versions.push("1.21.5".into());
+        assert_eq!(shown(&mixed, "1.21.4", "fabric"), (true, false));
     }
 
     #[test]
     fn textos_con_plural() {
         let out = Outcome {
             new_dependencies: 2,
-            skipped: 0,
+            ..Default::default()
         };
         assert_eq!(
             install_toast("es", "Sodium", "Survival", &out),
@@ -2707,7 +2967,7 @@ mod tests {
         );
         let one = Outcome {
             new_dependencies: 1,
-            skipped: 0,
+            ..Default::default()
         };
         assert_eq!(
             install_toast("en", "Sodium", "Survival", &one).0,
@@ -2722,12 +2982,20 @@ mod tests {
             "Sodium",
             "Survival",
             &Outcome {
-                new_dependencies: 0,
                 skipped: 1,
+                ..Default::default()
             },
         );
         assert!(error);
         assert_eq!(text, "Sodium instalado, pero se omitieron 1 dependencia");
+        let changed = Outcome {
+            updated_to: Some("0.6.14".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            install_toast("es", "Sodium", "Survival", &changed),
+            ("Sodium actualizado a 0.6.14".into(), false)
+        );
         assert_eq!(
             message("es", "contentResults", &[("count", "6")]),
             "6 resultados"

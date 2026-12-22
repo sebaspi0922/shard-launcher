@@ -786,6 +786,32 @@
       "version": {}
     }
   },
+  "contentVersionInstalled": "Instalada",
+  "contentUpToDate": "Al día",
+  "contentChangeTo": "Cambiar a {version}",
+  "@contentChangeTo": {
+    "placeholders": {
+      "version": {}
+    }
+  },
+  "contentDownloads": "{count, plural, =1{1 descarga} other{{short} descargas}}",
+  "@contentDownloads": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "short": {}
+    }
+  },
+  "contentFollows": "{count, plural, =1{1 seguidor} other{{short} seguidores}}",
+  "@contentFollows": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "short": {}
+    }
+  },
   "contentTargetPrefix": "Añadiendo a ",
   "contentTargetWorld": "mundo «{world}»",
   "@contentTargetWorld": {
@@ -808,7 +834,6 @@
   "installLatest": "Instalar la última",
   "versionsCompatible": "Versiones compatibles",
   "versionsNoneCompatible": "No hay versiones para esta versión de Minecraft y este loader.",
-  "releaseStable": "Estable",
   "releaseBeta": "Beta",
   "releaseAlpha": "Alfa",
   "installedIn": "{name} instalado en {instance}",
