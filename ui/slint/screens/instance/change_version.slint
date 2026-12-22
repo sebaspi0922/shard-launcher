@@ -4,11 +4,9 @@
 
 import { Palette, Type } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
-import { Fmt } from "../../fmt.slint";
 import { Txt, Icon, Wrapped } from "../../components/base.slint";
 import { FilledButton, TextButton } from "../../components/buttons.slint";
 import { FormDialog, DialogActions, ErrorNote } from "../../components/feedback.slint";
-import { Tag } from "../../components/common.slint";
 import { PickerData, VersionPicker, LoaderColumn } from "create_instance.slint";
 
 export global ChangeVersionState {
@@ -103,13 +101,13 @@ component ChangeVersionDialog inherits FormDialog {
             height: current.height;
             accessible-role: groupbox;
             accessible-id: "code";
-            current := Tag { text: @tr("changeVersionCurrent", ChangeVersionState.current); dot: Fmt.loader-color(ChangeVersionState.current-loader); accessible-id: "version-tag"; }
+            current := Txt { width: self.preferred-width; text: @tr("changeVersionCurrent", ChangeVersionState.current); style: Type.body; color: Palette.text-secondary; accessible-id: "version-tag"; }
         }
         if ChangeVersionState.changed: HorizontalLayout {
             Rectangle { width: 8px; }
             Icon { glyph: Icons.arrow-forward; size: 16px; color: Palette.text-muted; y: (parent.height - self.height) / 2; }
             Rectangle { width: 8px; }
-            Tag { text: ChangeVersionState.target; dot: Fmt.loader-color(ChangeVersionState.target-loader); strong: true; accessible-id: "version-tag"; }
+            Txt { text: ChangeVersionState.target; style: Type.body; color: Palette.text; accessible-id: "version-tag"; }
         }
     }
     Rectangle { height: 16px; }

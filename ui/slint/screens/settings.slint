@@ -10,7 +10,7 @@ import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
 import { OutlinedButton, TextButton } from "../components/buttons.slint";
 import { TextField } from "../components/inputs.slint";
 import { ErrorNote, ConfirmDialog } from "../components/feedback.slint";
-import { Tag, TonalIconButton, TipArea } from "../components/common.slint";
+import { TonalIconButton, TipArea } from "../components/common.slint";
 import { BrandMark, Atmosphere } from "../components/shell.slint";
 import { Switch, Slider, SegmentedButton, ValueBox, MemorySlider, SettingRow, Divider } from "../components/controls.slint";
 import { UpdateDetails } from "../components/banners.slint";
@@ -807,10 +807,12 @@ export component SettingsPage inherits Rectangle {
                             description: @tr("settingsCurseforgeDesc");
                             HorizontalLayout {
                                 spacing: 12px;
-                                Tag {
+                                Txt {
+                                    width: self.preferred-width;
                                     y: (parent.height - self.height) / 2;
                                     text: CurseforgeKey.has-key ? @tr("cfKeySet") : @tr("cfKeyNotSet");
-                                    dot: CurseforgeKey.has-key ? Palette.success : Palette.text-muted;
+                                    style: Type.caption;
+                                    color: Palette.text-secondary;
                                 }
                                 HorizontalLayout {
                                     if CurseforgeKey.has-key: TextButton {
@@ -892,10 +894,12 @@ export component SettingsPage inherits Rectangle {
                         Divider { }
                         SettingRow {
                             title: @tr("settingsMsa");
-                            Tag {
+                            Txt {
+                                width: self.preferred-width;
                                 y: (parent.height - self.height) / 2;
                                 text: SettingsState.msa-configured ? @tr("msaConfigured") : @tr("msaNotConfigured");
-                                dot: SettingsState.msa-configured ? Palette.success : Palette.warning;
+                                style: Type.caption;
+                                color: SettingsState.msa-configured ? Palette.text-secondary : Palette.warning;
                             }
                         }
                     }

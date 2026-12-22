@@ -10,7 +10,7 @@ import { Fmt } from "../../fmt.slint";
 import { Txt, Icon, Spinner, Wrapped } from "../../components/base.slint";
 import { FilledButton, TextButton } from "../../components/buttons.slint";
 import { FormDialog, DialogActions, ErrorNote, EmptyState, ConfirmDialog } from "../../components/feedback.slint";
-import { Tag, TipArea } from "../../components/common.slint";
+import { TipArea } from "../../components/common.slint";
 import { Panel } from "../../components/panels.slint";
 import { InstanceIcon } from "../instances.slint";
 
@@ -135,9 +135,13 @@ component TrashRow inherits ListCell {
             }
         }
         Rectangle { width: 8px; }
-        Tag {
+        // Never cut: the name gives way first.
+        Txt {
+            horizontal-stretch: 0;
+            min-width: self.preferred-width;
             text: root.item.days-left == 0 ? @tr("trashDaysLeft.zero") : @tr("trashDaysLeft" | "trashDaysLeft" % root.item.days-left);
-            icon: Icons.hourglass-bottom;
+            style: Type.caption;
+            color: Palette.text-secondary;
             y: (parent.height - self.height) / 2;
             accessible-id: "trash-left";
         }

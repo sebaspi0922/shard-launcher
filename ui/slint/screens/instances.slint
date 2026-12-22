@@ -5,11 +5,11 @@ import { ListCell } from "../components/list.slint";
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Fmt } from "../fmt.slint";
-import { Txt, Icon, Spinner } from "../components/base.slint";
+import { Txt, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedIconButton, SegmentedIcons, PlayButton, LaunchState, LaunchPhase } from "../components/buttons.slint";
 import { TextField } from "../components/inputs.slint";
 import { EmptyState, ErrorNote } from "../components/feedback.slint";
-import { TipArea, Tag } from "../components/common.slint";
+import { TipArea, Tag, MetaLine } from "../components/common.slint";
 import { PillTabs, PillItem } from "../components/pills.slint";
 
 // An instance ready to paint (Rust prepares it in `state::instances`).
@@ -59,6 +59,10 @@ export global InstancesState {
     callback show-trash;
     // Block landscape of the card (art.dart) for a logical width.
     pure callback art(string, float) -> image;
+    // Edition word for a data line; "" when it would only repeat what is obvious.
+    public pure function edition-tag(edition: string) -> string {
+        return show-editions || edition != "java" ? Fmt.edition(edition) : "";
+    }
 }
 
 // Icono de la instancia (InstanceIcon): degradado, iniciales y sombra.
@@ -103,7 +107,7 @@ component InstanceCard inherits ListCell {
     accessible-id: "card";
     accessible-label: item.name;
     accessible-action-default => { open(); }
-    ta := TipArea { tip: name.elided ? root.item.name : ""; mouse-cursor: pointer; clicked => { root.press(); } }
+    ta := TipArea { tip: name.elided ? root.item.name : line.elided ? root.item.meta : ""; mouse-cursor: pointer; clicked => { root.press(); } }
     // The cover stays behind the ring without changing the Tab order.
     Image {
         z: -1;
@@ -121,11 +125,10 @@ component InstanceCard inherits ListCell {
         y: Theme.card-edge;
         width: parent.width - 2 * Theme.card-edge;
         height: parent.height - 2 * Theme.card-edge;
-        Tag {
+        if InstancesState.edition-tag(root.item.edition) != "": Tag {
             x: 12px;
             y: 12px;
             text: Fmt.edition(root.item.edition);
-            strong: true;
             accessible-id: "card-edition";
         }
         play-btn := PlayButton {
@@ -152,39 +155,21 @@ component InstanceCard inherits ListCell {
             text: root.item.name;
             style: Type.title-medium;
         }
-        Rectangle {
+        line := MetaLine {
             x: 16px;
             y: name.y + name.height + 3px;
             width: parent.width - 32px;
             height: 17px;
-            Txt {
-                width: parent.width;
-                text: root.item.meta;
-                style: Type.body-small;
-                color: Palette.text-secondary;
-            }
+            text: root.item.meta;
         }
         // Bottom row: it ends 16 px above the end (translate -16).
-        Rectangle {
+        MetaLine {
             x: 16px;
             y: parent.height - 16px - self.height;
             width: parent.width - 32px;
             height: 17px;
-            Icon { x: 0; glyph: Icons.schedule; size: 14px; color: Palette.text-muted; }
-            Txt {
-                x: 18px;
-                text: Fmt.playtime(root.item.playtime);
-                style: Type.body-small;
-                color: Palette.text-muted;
-            }
-            Txt {
-                x: parent.width - self.width;
-                width: self.preferred-width;
-                text: Fmt.relative(root.item.last-ago);
-                style: Type.body-small;
-                color: Palette.text-muted;
-                horizontal-alignment: right;
-            }
+            text: Fmt.dot(root.item.playtime >= 60 ? Fmt.playtime(root.item.playtime) : "", Fmt.last-session(root.item.last-ago));
+            color: Palette.text-muted;
         }
     }
 }
@@ -214,7 +199,7 @@ component InstanceRow inherits ListCell {
         + ", " + @tr("instanceLastPlayed") + ": " + Fmt.relative(root.item.last-ago);
     accessible-action-default => { open(); }
     if root.divider && !root.hovered: Rectangle { x: 12px; y: 0; width: parent.width - 24px; height: 1px; background: Palette.border; }
-    ta := TipArea { tip: name.elided ? root.item.name : ""; mouse-cursor: pointer; clicked => { root.press(); } }
+    ta := TipArea { tip: name.elided ? root.item.name : line.elided ? root.item.meta : ""; mouse-cursor: pointer; clicked => { root.press(); } }
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 12px;
@@ -230,11 +215,7 @@ component InstanceRow inherits ListCell {
             alignment: center;
             name := Txt { text: root.item.name; style: Type.title; }
             Rectangle { height: 2px; }
-            Txt {
-                text: (InstancesState.show-editions ? Fmt.edition(root.item.edition) + " · " : "") + root.item.meta;
-                style: Type.caption;
-                color: Palette.text-secondary;
-            }
+            line := MetaLine { edition: InstancesState.edition-tag(root.item.edition); text: root.item.meta; }
         }
         Rectangle { width: 16px; }
         Txt {
