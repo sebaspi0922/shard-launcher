@@ -64,6 +64,9 @@ pub trait InstanceActions {
     /// «Iniciar sesión en Xbox» ("Sign in to Xbox") on a BedrockOnLinux instance: its `login`,
     /// which opens its own Microsoft window → [`InstanceDetail::xbox_signed_in`].
     fn bedrock_sign_in(&self, _id: &str) {}
+    /// Whether that BedrockOnLinux instance still has to sign in to Xbox
+    /// (`Core::bedrock_sign_in_needed`) → [`InstanceDetail::xbox_state`] if it is still open.
+    fn bedrock_sign_in_needed(&self, _instance: &lcore::instance::Instance) {}
 }
 
 thread_local! {
@@ -415,14 +418,29 @@ impl InstanceDetail {
             Err(f) => {
                 tracing::warn!(id, error = %f.detail, "BedrockOnLinux did not sign in");
                 let msg = match f.kind.as_str() {
-                    // BoL ended without an account: the window was closed, or Microsoft refused.
-                    "auth_unexpected" => i18n::text(&lang, "bedrockXboxSignInFailed"),
+                    // BoL ended without an account (the window was closed, Microsoft refused,
+                    // the window could not start…): its own reason, since trying again does not
+                    // fix every one of them.
+                    "auth_unexpected" => i18n::text(&lang, "bedrockXboxSignInFailed").replace(
+                        "{reason}",
+                        f.detail
+                            .split_once("sign-in did not finish: ")
+                            .map_or(f.detail.as_str(), |(_, why)| why),
+                    ),
                     // The engine went away, or it is too old to sign in from Shard.
                     "invalid_input" => i18n::text(&lang, "bedrockXboxSignInTerminal"),
                     _ => f.message,
                 };
                 self.ctl.toast(&msg, true);
             }
+        }
+    }
+
+    /// Reads the Xbox state of the open BedrockOnLinux instance again: the relay lost events
+    /// (`Lagged`), perhaps the one `Event::BedrockSignIn` of a launch.
+    pub fn recheck_xbox(&self) {
+        if let Some(d) = self.detail().filter(is_bol) {
+            self.actions.bedrock_sign_in_needed(&d.instance);
         }
     }
 
@@ -611,6 +629,19 @@ impl InstanceActions for CoreInstance {
                 .await
                 .map(|u| u.to);
             post(move |d| d.loader_updated(&id, r.map_err(|e| Failure::new(&d.lang(), &e))));
+        });
+    }
+
+    fn bedrock_sign_in_needed(&self, instance: &lcore::instance::Instance) {
+        let core = self.0.core.clone();
+        let instance = instance.clone();
+        self.0.rt.spawn(async move {
+            let needed = core.bedrock_sign_in_needed(&instance).await;
+            post(move |d| {
+                if d.id().as_deref() == Some(instance.id.as_str()) {
+                    d.xbox_state(needed);
+                }
+            });
         });
     }
 

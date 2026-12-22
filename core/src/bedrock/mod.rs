@@ -599,22 +599,17 @@ impl Core {
     }
 
     /// The Xbox notice of an instance: BedrockOnLinux only, when its last `play` said Xbox Live
-    /// is signed out and the engine is still there (the button needs it).
+    /// is signed out. Only the marker is read (no engine probe): if the engine went away, the
+    /// button says so (`invalid_input`).
     pub async fn bedrock_sign_in_needed(&self, instance: &Instance) -> bool {
-        if engine_of(&instance.game).ok() != Some(EngineId::BedrockOnLinux)
-            || !bol::sign_in_needed(&self.bedrock_dir())
-        {
-            return false;
-        }
-        installed(EngineId::BedrockOnLinux, &self.bedrock_host())
-            .await
-            .is_ok()
+        engine_of(&instance.game).ok() == Some(EngineId::BedrockOnLinux)
+            && bol::sign_in_needed(&self.bedrock_dir())
     }
 
     /// Signs BedrockOnLinux in to Xbox Live: `bedrock-on-linux login`, which opens its own
     /// Microsoft window and waits for the person ([`bol::login`]; `on_line` gets what it
-    /// prints). On success the notice goes away. One at a time in this process; two processes
-    /// (the app and the CLI) are not coordinated.
+    /// prints). On success the notice goes away. The UI starts one at a time; Shard does not
+    /// coordinate processes (the app and the CLI).
     pub async fn bedrock_login(&self, on_line: impl FnMut(&str) + Send) -> Result<BolLogin> {
         let engine = EngineId::BedrockOnLinux;
         // `offline` first, then the engine: `--offline` gives `offline` on every system, which
@@ -626,13 +621,6 @@ impl Core {
         }
         let host = self.bedrock_host();
         let detected = installed(engine, &host).await?;
-        let Ok(_turn) = self.inner.bol_login.try_lock() else {
-            return Err(Error::InvalidInput(
-                "a BedrockOnLinux sign-in is already open: finish it in its Microsoft window or \
-                 close the window"
-                    .into(),
-            ));
-        };
         let already_linked = bol::login(&host, &detected, on_line).await?;
         if let Err(e) = bol::set_sign_in_needed(&self.bedrock_dir(), false).await {
             tracing::warn!(error = %e, "could not clear the Xbox sign-in notice");

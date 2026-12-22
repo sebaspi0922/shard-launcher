@@ -118,7 +118,7 @@ signing in or opening the game).
   login`): it runs `bedrock-on-linux login`, which opens BoL's own Microsoft window, and
   waits until it ends. Exit 0 removes the file. Shard never sees the account or its tokens.
   BoL before 3.0 signs in with a device code that Shard cannot show: it is refused with
-  `invalid_input`. One sign-in at a time per Shard process.
+  `invalid_input`.
 - **Worlds**: `<datos>/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock`
   (`~/.local/share/bedrock-on-linux`, or `~/.var/app/<id>/data/bedrock-on-linux` in Flatpak).
 - **Never** calls `inject`, `betterrtx` or LeviLamina.

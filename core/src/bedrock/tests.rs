@@ -729,6 +729,35 @@ async fn bol_login_por_path_y_flatpak() {
     assert!(!r.unwrap());
     assert_eq!(lineas.len(), 2, "{lineas:?}");
 
+    // stderr too, while BoL is still running: this one only goes on once its stderr line
+    // has reached `on_line` (or fails after ~10 s).
+    let go = dir.path().join("go");
+    bol_login_falso(
+        dir.path(),
+        "3.0.2",
+        &format!(
+            "echo 'warn   downloading the sign-in helper' >&2\ni=0\nwhile [ ! -e '{go}' ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done\n[ -e '{go}' ] || exit 4\necho 'ok     Microsoft account linked (Xbox Live)'",
+            go = go.display()
+        ),
+    );
+    let d = bol::detect(&h).await.unwrap();
+    let mut lineas = Vec::new();
+    let r = bol::login(&h, &d, |l| {
+        if l.contains("helper") {
+            std::fs::write(&go, b"").unwrap();
+        }
+        lineas.push(l.to_owned());
+    })
+    .await;
+    assert!(!r.unwrap(), "{lineas:?}");
+    assert_eq!(
+        lineas,
+        [
+            "warn   downloading the sign-in helper",
+            "ok     Microsoft account linked (Xbox Live)"
+        ]
+    );
+
     // The person closed the window: exit 1 with BoL's reason, without its "Click 'Sign in'".
     bol_login_falso(
         dir.path(),

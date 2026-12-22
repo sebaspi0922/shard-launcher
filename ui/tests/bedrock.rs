@@ -341,15 +341,21 @@ fn bedrock_en_crear_y_en_el_detalle() {
             kind: "auth_unexpected".into(),
             cause: None,
             message: "the sign-in did not finish".into(),
-            detail: "auth_unexpected: sign-in did not finish".into(),
+            detail: "auth_unexpected: unexpected response from BedrockOnLinux: sign-in did not \
+                     finish: The Microsoft sign-in window was closed before sign-in finished."
+                .into(),
         }),
     );
     assert!(!ist.get_xbox_signing_in());
     assert!(ist.get_xbox_signed_out());
     assert!(ui.get_toast_error());
+    // BoL's own reason, not a bare "try again" (some failures repeat every time).
     assert_eq!(
         ui.get_toast_message(),
-        shard_ui::i18n::text("es", "bedrockXboxSignInFailed")
+        shard_ui::i18n::text("es", "bedrockXboxSignInFailed").replace(
+            "{reason}",
+            "The Microsoft sign-in window was closed before sign-in finished."
+        )
     );
     // An engine too old to sign in from Shard: it says what to do.
     ist.invoke_xbox_sign_in();
@@ -390,6 +396,10 @@ fn bedrock_en_crear_y_en_el_detalle() {
         needed: false,
     });
     assert!(by_id(&ui, "xbox-note").is_empty());
+    // The relay lost events (`Lagged`), maybe that one: the open instance reads its marker.
+    rec.take();
+    detail.recheck_xbox();
+    assert_eq!(rec.take(), ["bedrock-sign-in-needed survival-amigos"]);
 
     // Only BedrockOnLinux has this sign-in: not the Store, not Java.
     let mut tienda = sin_xbox.clone();
@@ -408,6 +418,9 @@ fn bedrock_en_crear_y_en_el_detalle() {
         rec.take().is_empty(),
         "la Store no inicia sesión desde Shard"
     );
+    rec.take();
+    detail.recheck_xbox();
+    assert!(rec.take().is_empty(), "la Store no tiene esa marca");
     let mut java = fixtures::detail::sample_detail("survival-amigos").unwrap();
     java.xbox_signed_out = true;
     detail.loaded("survival-amigos", Ok(java));

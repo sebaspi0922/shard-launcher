@@ -73,8 +73,6 @@ pub(crate) struct Inner {
     pub turnos_modrinth: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
     /// Last `index.json` of the Horizon registry that was read (in memory only).
     pub horizon_index: std::sync::Mutex<Option<crate::content::horizon::IndexCache>>,
-    /// Held while BedrockOnLinux's `login` runs: two at once share its webview state.
-    pub bol_login: Mutex<()>,
 }
 
 impl Core {
@@ -117,7 +115,6 @@ impl Core {
                 hashes,
                 turnos_modrinth: std::sync::Mutex::new(HashMap::new()),
                 horizon_index: std::sync::Mutex::new(None),
-                bol_login: Mutex::new(()),
             }),
         };
         core.purge_stale_imports().await;

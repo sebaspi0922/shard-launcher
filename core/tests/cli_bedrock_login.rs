@@ -75,13 +75,18 @@ impl Env {
     /// A `bedrock-on-linux` of version `version` whose `login` runs `login`. Shell builtins
     /// only: the `PATH` has nothing else. It records its arguments in `args.log`.
     fn bol(&self, version: &str, login: &str) {
+        self.bol_play(version, login, "exit 2");
+    }
+
+    /// [`Env::bol`] whose `play` also runs `play`.
+    fn bol_play(&self, version: &str, login: &str, play: &str) {
         use std::os::unix::fs::PermissionsExt;
         let exe = self.bin().join("bedrock-on-linux");
         let log = self.dir.path().join("args.log");
         std::fs::write(
             &exe,
             format!(
-                "#!/bin/sh\n[ -n \"$SHARD_FAKE_PROBE\" ] && exit 0\necho \"$*\" >> '{}'\ncase \"$1\" in\n  --version) echo 'BedrockOnLinux {version}';;\n  login)\n{login}\n;;\n  *) exit 2;;\nesac\n",
+                "#!/bin/sh\n[ -n \"$SHARD_FAKE_PROBE\" ] && exit 0\necho \"$*\" >> '{}'\ncase \"$1\" in\n  --version) echo 'BedrockOnLinux {version}';;\n  login)\n{login}\n;;\n  play)\n{play}\n;;\n  *) exit 2;;\nesac\n",
                 log.display()
             ),
         )
@@ -231,4 +236,66 @@ fn sin_red_es_offline() {
     assert_eq!(r.code, 5, "{}", r.stdout);
     assert_eq!(r.json["error"], "offline");
     assert!(!env.args_log().contains("login"), "{}", env.args_log());
+}
+
+/// `shard launch` (text mode, followed until the game closes) of a BedrockOnLinux whose `play`
+/// says the account was signed out: the `note:` on stderr, the marker, and the line of
+/// `engines status`. A signed-in `play` clears it again.
+#[test]
+fn launch_sin_sesion_avisa_en_texto() {
+    let env = Env::new();
+    let play = "if [ -e '{linked}' ]; then\n  echo 'info   Starting Minecraft \u{2026} your account is already linked; join your server from the Servers tab.'\nelse\n  echo 'warn   Signed out by this update: Xbox Live now signs in another way, so the account an earlier version linked has to sign in once more.'\n  echo 'info   Sign in with:  bedrock-on-linux login'\n  echo 'info   Starting Minecraft \u{2026}'\nfi";
+    let linked = env.dir.path().join("linked");
+    env.bol_play(
+        "3.0.2",
+        "exit 0",
+        &play.replace("{linked}", &linked.display().to_string()),
+    );
+    let r = env.shard(&[
+        "instance",
+        "create",
+        "Roca",
+        "--edition",
+        "bedrock",
+        "--engine",
+        "bedrock_on_linux",
+    ]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+
+    let r = env.shard(&["launch", "roca"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(
+        r.stderr
+            .contains("note: BedrockOnLinux is signed out of Xbox Live"),
+        "{}",
+        r.stderr
+    );
+    assert!(
+        r.stderr.contains("Sign in with: shard bedrock login"),
+        "{}",
+        r.stderr
+    );
+    assert!(!r.stdout.contains("note:"), "{}", r.stdout);
+    assert!(env.marker().exists());
+    let text = env.shard(&["engines", "status", "--edition", "bedrock"]);
+    assert_eq!(text.code, 0, "{}", text.stderr);
+    assert!(
+        text.stdout
+            .contains("Xbox Live signed out: run `shard bedrock login`"),
+        "{}",
+        text.stdout
+    );
+
+    // Signed in from BedrockOnLinux itself: the next launch says nothing and clears it.
+    std::fs::write(&linked, "").unwrap();
+    let r = env.shard(&["launch", "roca"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(!r.stderr.contains("note:"), "{}", r.stderr);
+    assert!(!env.marker().exists());
+    let text = env.shard(&["engines", "status", "--edition", "bedrock"]);
+    assert!(
+        !text.stdout.contains("Xbox Live signed out"),
+        "{}",
+        text.stdout
+    );
 }

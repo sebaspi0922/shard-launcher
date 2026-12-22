@@ -310,8 +310,9 @@ impl LoginOutput {
 
 /// `<engine> login`: BoL opens its own Microsoft window (an xodus webview) and returns when
 /// the person finishes or closes it. Exit 0 = an account is linked (now or already: `Ok(true)`
-/// if it was already); anything else, `auth_unexpected` with BoL's reason. Each line it prints
-/// goes to `on_line` as it arrives (before the window it may download a helper for a while).
+/// if it was already); anything else, `auth_unexpected` with BoL's reason. Each line it prints,
+/// on stdout or stderr, goes to `on_line` as it arrives (before the window it may download a
+/// helper for a while).
 ///
 /// No time limit: signing in can take minutes. Nothing stops it from Shard either: the window
 /// runs in its own session (`start_new_session`), so killing BoL would leave it open; closing
@@ -340,34 +341,32 @@ pub async fn login(
         .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| Error::io(&program, e))?;
-    // stderr apart, so that a full pipe never stops BoL: only its tail is kept.
-    let stderr = child.stderr.take().map(|err| {
-        tokio::spawn(async move {
-            let mut tail = std::collections::VecDeque::new();
-            let mut lines = tokio::io::BufReader::new(err).split(b'\n');
-            while let Ok(Some(l)) = lines.next_segment().await {
-                if tail.len() == 20 {
-                    tail.pop_front();
-                }
-                tail.push_back(String::from_utf8_lossy(&l).trim_end().to_owned());
-            }
-            tail
-        })
-    });
+    // Both pipes at once, so that a full one never stops BoL and each line, from either,
+    // goes to `on_line` as it arrives.
+    let mut stdout = child
+        .stdout
+        .take()
+        .map(|o| tokio::io::BufReader::new(o).split(b'\n'));
+    let mut stderr = child
+        .stderr
+        .take()
+        .map(|e| tokio::io::BufReader::new(e).split(b'\n'));
     let mut out = LoginOutput::default();
-    if let Some(stdout) = child.stdout.take() {
-        let mut lines = tokio::io::BufReader::new(stdout).split(b'\n');
-        while let Ok(Some(l)) = lines.next_segment().await {
-            let line = String::from_utf8_lossy(&l);
-            let line = line.trim_end();
-            on_line(line);
-            out.push(line);
-        }
-    }
-    if let Some(task) = stderr {
-        for line in task.await.unwrap_or_default() {
-            on_line(&line);
-            out.push(&line);
+    loop {
+        let (next, from_stdout) = tokio::select! {
+            l = async { stdout.as_mut()?.next_segment().await.ok()? }, if stdout.is_some() => (l, true),
+            l = async { stderr.as_mut()?.next_segment().await.ok()? }, if stderr.is_some() => (l, false),
+            else => break,
+        };
+        match next {
+            Some(l) => {
+                let line = String::from_utf8_lossy(&l);
+                let line = line.trim_end();
+                on_line(line);
+                out.push(line);
+            }
+            None if from_stdout => stdout = None,
+            None => stderr = None,
         }
     }
     let status = child.wait().await.map_err(|e| Error::io(&program, e))?;

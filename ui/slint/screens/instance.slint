@@ -10,7 +10,7 @@ import { Icons } from "../icons.slint";
 import { Fmt } from "../fmt.slint";
 import { FocusRing } from "../components/focus.slint";
 import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
-import { PlayButton, FilledButton, OutlinedButton, TextButton, LaunchPhase } from "../components/buttons.slint";
+import { PlayButton, OutlinedButton, TextButton, LaunchPhase } from "../components/buttons.slint";
 import { EmptyState, LaunchFailureNote, LaunchFailure, ConfirmDialog } from "../components/feedback.slint";
 import { Tag, TipArea } from "../components/common.slint";
 import { MenuPanel, MenuEntry, MenuDivider } from "../components/menu.slint";
@@ -347,42 +347,52 @@ component BedrockWorlds inherits HorizontalLayout {
 
 // BedrockOnLinux plays signed out of Xbox Live (its launch said so): no Realms, servers,
 // friends or Marketplace. The button runs its sign-in, which opens BedrockOnLinux's own
-// Microsoft window; meanwhile the text says to finish there.
-component XboxSignInNote inherits Rectangle {
+// Microsoft window; meanwhile the text says to finish there. The action is a TextButton:
+// Play stays the only filled button, and a warning is never a filled amber button.
+component XboxSignInNote inherits VerticalLayout {
     property <string> text: InstanceState.xbox-signing-in ? @tr("bedrockXboxSigningIn") : @tr("bedrockXboxSignedOut");
-    height: lay.preferred-height + 2px;
-    border-radius: Theme.radius-card;
-    background: Palette.warning.with-alpha(0.08);
-    border-width: 1px;
-    border-color: Palette.warning.with-alpha(0.3);
-    accessible-role: groupbox;
-    accessible-label: root.text;
-    accessible-id: "xbox-note";
-    lay := HorizontalLayout {
-        x: 1px;
-        y: 1px;
-        width: parent.width - 2px;
-        padding-left: 12px;
-        padding-right: 8px;
-        padding-top: 4px;
-        padding-bottom: 4px;
-        spacing: 12px;
-        VerticalLayout {
-            alignment: center;
-            Icon { glyph: Icons.warning; size: 18px; color: Palette.warning; }
-        }
-        VerticalLayout {
-            horizontal-stretch: 1;
-            alignment: center;
-            Wrapped { text: root.text; style: Type.body-small; color: Palette.text; }
-        }
-        FilledButton {
-            text: @tr("bedrockXboxSignIn");
-            icon: Icons.login;
-            busy: InstanceState.xbox-signing-in;
-            enabled: !InstanceState.xbox-signing-in;
-            accessible-id: "xbox-signin";
-            clicked => { InstanceState.xbox-sign-in(); }
+    // Apart from the launch failure card above it, when both show.
+    padding-top: InstanceState.item.launch.phase == LaunchPhase.error && InstanceState.failure.present ? 8px : 0px;
+    Rectangle {
+        height: lay.preferred-height + 2px;
+        border-radius: Theme.radius-card;
+        background: Palette.warning.with-alpha(0.08);
+        border-width: 1px;
+        border-color: Palette.warning.with-alpha(0.3);
+        accessible-role: groupbox;
+        accessible-label: root.text;
+        accessible-id: "xbox-note";
+        lay := HorizontalLayout {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            padding-left: 12px;
+            padding-right: 8px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                Icon { glyph: Icons.warning; size: 18px; color: Palette.warning; }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Wrapped { text: root.text; style: Type.body-small; color: Palette.text; }
+            }
+            VerticalLayout {
+                alignment: center;
+                TextButton {
+                    text: @tr("bedrockXboxSignIn");
+                    icon: Icons.login;
+                    icon-size: 16px;
+                    pad: 8px;
+                    tint: Palette.text;
+                    enabled: !InstanceState.xbox-signing-in;
+                    accessible-id: "xbox-signin";
+                    clicked => { InstanceState.xbox-sign-in(); }
+                }
+            }
         }
     }
 }

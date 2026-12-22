@@ -707,9 +707,9 @@ language.
 detected: `true` if the last launch that Shard followed (the app, or `shard
 launch` without `--detach`) said Xbox Live is signed out, `false` otherwise.
 `false` does not prove a session: launches with `--detach` or from `shard
-mcp` are not followed. In text mode the engine gets the line `Xbox Live
-signed out: run \`shard bedrock login\``. `bedrock login`, or a later launch
-signed in, sets it back to `false`.
+mcp` are not followed. In text mode the engine gets the line
+`` Xbox Live signed out: run `shard bedrock login` ``. `bedrock login`, or a
+later launch signed in, sets it back to `false`.
 
 ### `bedrock login`
 
@@ -729,7 +729,7 @@ they arrive; with `--json` they only go to the log.
 
 | Case | `error` | Code |
 |---|---|---|
-| BedrockOnLinux is not installed (how to install it in `message`), it is older than 3.0 (it signs in with a device code that Shard cannot show), or another sign-in is already open in the same process | `invalid_input` | 2 |
+| BedrockOnLinux is not installed (how to install it in `message`), or it is older than 3.0 (it signs in with a device code that Shard cannot show) | `invalid_input` | 2 |
 | Ctrl+C (the Microsoft window may stay open) | `invalid_input` | 2 |
 | Run with `--offline` | `offline` | 5 |
 | The window was closed, Microsoft refused, or it ended with another code (BedrockOnLinux's last error in `message`) | `auth_unexpected` | 6 |
@@ -1126,6 +1126,7 @@ Left out on purpose, with the reason:
 | Command | Reason |
 |---|---|
 | `account *` | accounts, login and tokens stay with the user |
+| `bedrock login` | it opens BedrockOnLinux's Microsoft sign-in window: accounts stay with the user |
 | `settings set-curseforge-key`, `settings clear-curseforge-key` | they save or delete the CurseForge key: agents neither read nor write secrets |
 | `skin *`, `cape *` | they change the skin or the cape on Mojang's servers |
 | `mcp` | it starts this same server |
