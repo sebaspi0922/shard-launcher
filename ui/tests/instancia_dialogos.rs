@@ -289,6 +289,54 @@ fn crear_descarta_respuestas_de_un_dialogo_cerrado() {
     click(&by_label(&a.ui, "Cancelar"));
 }
 
+/// The lines of «Cambiar versión» that warn about what the chosen change does.
+fn avisos(ui: &MainWindow) -> Vec<String> {
+    by_id(ui, "warning")
+        .iter()
+        .map(|e| e.accessible_label().unwrap().to_string())
+        .collect()
+}
+
+/// Each line only with the change it is about.
+fn cambiar_version_avisa_solo_si_aplica() {
+    const MUNDOS: &str = "Bajar de versión puede estropear los mundos.";
+    const MODS: &str = "Tus mods se quedan, pero pueden no cargar con el nuevo loader.";
+    let a = app("es");
+    a.detail
+        .open("survival-amigos", Some(InstanceTab::Settings));
+    a.detail.loaded(
+        "survival-amigos",
+        Ok(fixtures::detail::sample_detail("survival-amigos").unwrap()),
+    );
+    settle();
+    let current = shard_ui::change_version::Current::from_detail(&a.detail.detail().unwrap());
+    a.change.open(current);
+    a.change.versions_loaded(false, Ok(sample_versions(false)));
+    settle();
+    assert!(avisos(&a.ui).is_empty(), "sin cambios");
+    let st = a.ui.global::<ChangeVersionState>();
+    st.invoke_select_version("1.21.5".into());
+    assert!(avisos(&a.ui).is_empty(), "subir de versión");
+    st.invoke_select_version("1.21.3".into());
+    assert_eq!(avisos(&a.ui), [MUNDOS]);
+    st.invoke_select_loader("neoforge".into());
+    assert_eq!(avisos(&a.ui), [MUNDOS, MODS]);
+    st.invoke_select_version("1.21.4".into());
+    assert_eq!(avisos(&a.ui), [MODS]);
+    st.invoke_select_loader("quilt".into());
+    assert!(avisos(&a.ui).is_empty(), "Quilt carga los de Fabric");
+    st.invoke_select_loader("vanilla".into());
+    assert_eq!(
+        avisos(&a.ui),
+        ["Tus mods se quedan, pero Vanilla no los carga."]
+    );
+    st.invoke_select_loader("fabric".into());
+    st.invoke_snapshots(true);
+    a.change.versions_loaded(true, Ok(sample_versions(true)));
+    st.invoke_select_version("25w14a".into());
+    assert!(avisos(&a.ui).is_empty(), "subir a una snapshot");
+}
+
 fn cambiar_version_con_y_sin_copia() {
     let a = app("es");
     let st = a.ui.global::<ChangeVersionState>();
@@ -345,8 +393,8 @@ fn cambiar_version_con_y_sin_copia() {
     assert_eq!(st.get_error(), "Sin conexión");
     assert!(!st.get_busy());
 
-    // Without a backup (click on «Copia antes»).
-    click(&by_label(&a.ui, "Copia antes"));
+    // Without a backup (click on «Hacer una copia antes»).
+    click(&by_label(&a.ui, "Hacer una copia antes"));
     assert!(!st.get_backup());
     click(&by_label(&a.ui, "Cambiar versión"));
     let req = a.rec.take();
@@ -373,7 +421,7 @@ fn cambiar_version_con_y_sin_copia() {
     settle();
     a.rec.take();
     click(&by_label(&a.ui, "Vanilla"));
-    click(&by_label(&a.ui, "Copia antes"));
+    click(&by_label(&a.ui, "Hacer una copia antes"));
     click(&by_label(&a.ui, "Cambiar versión"));
     let req = a.rec.take();
     assert!(
@@ -584,6 +632,7 @@ fn dialogos_de_instancias() {
     crear_elige_version_loader_y_nombre();
     crear_valida_el_nombre_snapshots_y_cancelar();
     crear_descarta_respuestas_de_un_dialogo_cerrado();
+    cambiar_version_avisa_solo_si_aplica();
     cambiar_version_con_y_sin_copia();
     actualizar_loader_desde_el_menu();
     papelera_recuperar_borrar_y_vaciar();
