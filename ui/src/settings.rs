@@ -39,8 +39,6 @@ pub struct Values {
     pub concurrency: u32,
     pub check_updates: bool,
     pub update_channel: UpdateChannel,
-    /// There is an Azure client for the Microsoft login.
-    pub msa_set: bool,
 }
 
 impl Values {
@@ -54,7 +52,6 @@ impl Values {
             concurrency: s.max_concurrent_downloads.min(u32::MAX as usize) as u32,
             check_updates: s.check_updates,
             update_channel: s.update_channel,
-            msa_set: s.effective_msa_client_id().is_some(),
         }
     }
 
@@ -138,7 +135,6 @@ impl Values {
         if !keep.has(Fields::UPDATE_CHANNEL) {
             self.update_channel = disk.update_channel;
         }
-        self.msa_set = disk.msa_set;
     }
 }
 
@@ -207,8 +203,12 @@ impl From<lcore::java::JavaInstall> for Java {
 /// Major versions offered for install (those Minecraft asks for).
 pub const INSTALLABLE_JAVA: [u32; 4] = [8, 17, 21, 25];
 
-/// `kAccentPresets` (ARGB).
-pub const ACCENT_PRESETS: [u32; 8] = [
+/// Accents on offer (ARGB): amber and green. Their names are in settings.slint, in this order.
+pub const ACCENT_PRESETS: [u32; 2] = [crate::theme::SHARD_AMBER, 0xFF4CC38A];
+
+/// Accents that were on offer before. Whoever chose one keeps it, so they have to read as well.
+#[cfg(test)]
+pub const PAST_ACCENT_PRESETS: [u32; 8] = [
     0xFF35D69B, 0xFF4FA8FF, 0xFF9B7BFF, 0xFFFF6F91, 0xFFFFA94D, 0xFF3CC8E0, 0xFFE5C04A, 0xFFE879C6,
 ];
 
@@ -301,6 +301,10 @@ pub struct Settings {
     image_thumb: RefCell<Option<(PathBuf, Image)>>,
     /// Photo whose thumbnail is being decoded now on another thread.
     thumb_pending: RefCell<Option<PathBuf>>,
+    /// The swatches: [`ACCENT_PRESETS`] and, if there is one, `own_accent`.
+    presets: Rc<VecModel<slint::Color>>,
+    /// The accent the person saved when it was on offer, if it no longer is.
+    own_accent: Cell<Option<u32>>,
     javas: Rc<VecModel<JavaItem>>,
     installs: Rc<VecModel<JavaInstallItem>>,
     close_listeners: RefCell<Vec<CloseListener>>,
@@ -308,14 +312,14 @@ pub struct Settings {
 
 impl Settings {
     /// Creates the controller and registers it for [`post`]. `total_mb` = RAM of the machine;
-    /// `data_dir` = data folder; `core_version` = version shown in About.
+    /// `data_dir` = data folder; `app_version` = version shown in About.
     pub fn new(
         ui: &MainWindow,
         shell: Rc<Controller>,
         actions: Box<dyn SettingsActions>,
         total_mb: u64,
         data_dir: &str,
-        core_version: &str,
+        app_version: &str,
     ) -> Rc<Self> {
         let me = Rc::new(Self {
             ui: ui.as_weak(),
@@ -338,6 +342,8 @@ impl Settings {
             styles: RefCell::default(),
             image_thumb: RefCell::default(),
             thumb_pending: RefCell::default(),
+            presets: Rc::new(VecModel::from(ACCENT_PRESETS.map(color).to_vec())),
+            own_accent: Cell::default(),
             javas: Rc::new(VecModel::default()),
             installs: Rc::new(VecModel::default()),
             close_listeners: RefCell::default(),
@@ -346,12 +352,10 @@ impl Settings {
         let st = ui.global::<SettingsState>();
         st.set_javas(ModelRc::from(me.javas.clone()));
         st.set_installs(ModelRc::from(me.installs.clone()));
-        st.set_presets(ModelRc::new(VecModel::from(
-            ACCENT_PRESETS.iter().map(|c| color(*c)).collect::<Vec<_>>(),
-        )));
+        st.set_presets(ModelRc::from(me.presets.clone()));
         st.set_total_mb(total_mb.min(i32::MAX as u64) as i32);
         st.set_data_dir(data_dir.into());
-        st.set_core_version(core_version.into());
+        st.set_app_version(app_version.into());
         st.set_autostart_supported(me.actions.autostart_supported());
 
         on!(me, st, on_language_changed, |s, i| s.edit(false, |v| {
@@ -405,10 +409,15 @@ impl Settings {
             .prefs(false, |p| p.accent = AccentMode::Style));
         on!(me, st, on_accent_auto, |s| s
             .prefs(false, |p| p.accent = AccentMode::Auto));
-        on!(me, st, on_accent_preset, |s, i| s.prefs(false, |p| {
-            p.accent = AccentMode::Preset;
-            p.accent_preset = ACCENT_PRESETS[(i.clamp(0, 7)) as usize];
-        }));
+        on!(me, st, on_accent_preset, |s, i| {
+            let offered = ACCENT_PRESETS.get(i.max(0) as usize).copied();
+            if let Some(c) = offered.or(s.own_accent.get()) {
+                s.prefs(false, |p| {
+                    p.accent = AccentMode::Preset;
+                    p.accent_preset = c;
+                });
+            }
+        });
         on!(me, st, on_blur_changed, |s, x| s.prefs(true, |p| p.blur =
             (x as f64).clamp(0.0, 1.0) * BLUR_MAX));
         on!(me, st, on_dim_changed, |s, x| s.prefs(true, |p| p.dim =
@@ -667,7 +676,6 @@ impl Settings {
                 UpdateChannel::Stable => 0,
                 UpdateChannel::Beta => 1,
             });
-            st.set_msa_configured(v.msa_set);
             st.set_state(LoadState::Ready);
         });
     }
@@ -752,6 +760,26 @@ impl Settings {
                 ..c.clone()
             })
             .collect();
+        // A saved accent that is not on offer has a swatch of its own, last. It stays there whatever
+        // is chosen next, because the arrows choose at once and looking around must not lose it. The
+        // default nobody chose is not one of them.
+        let offered = ACCENT_PRESETS.iter().position(|c| *c == p.accent_preset);
+        let chosen =
+            p.accent == AccentMode::Preset || p.accent_preset != UiPrefs::default().accent_preset;
+        if offered.is_none() && chosen {
+            self.own_accent.set(Some(p.accent_preset));
+        }
+        let last = ACCENT_PRESETS.len();
+        let own = self.own_accent.get().map(color);
+        if let Some(c) = own
+            && self.presets.row_data(last) != own
+        {
+            if self.presets.row_count() > last {
+                self.presets.set_row_data(last, c);
+            } else {
+                self.presets.push(c);
+            }
+        }
         self.set_state(|st| {
             set_styles(st, styles);
             st.set_style(Style::ALL.iter().position(|s| *s == p.style).unwrap_or(0) as i32);
@@ -764,13 +792,7 @@ impl Settings {
                 AccentMode::Preset => 2,
             });
             st.set_accent_fixed(p.style.fixed_accent());
-            st.set_preset(
-                ACCENT_PRESETS
-                    .iter()
-                    .position(|c| *c == p.accent_preset)
-                    .map(|i| i as i32)
-                    .unwrap_or(-1),
-            );
+            st.set_preset(offered.or(own.map(|_| last)).map_or(-1, |i| i as i32));
             st.set_blur((p.blur / BLUR_MAX) as f32);
             st.set_dim((p.dim / DIM_MAX) as f32);
             st.set_tunable(image || p.style == Style::Landscape);

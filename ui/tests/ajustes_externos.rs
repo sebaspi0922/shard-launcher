@@ -180,7 +180,6 @@ impl App {
             } else {
                 UpdateChannel::Stable
             },
-            msa_set: false,
         }
     }
 }
@@ -437,12 +436,8 @@ fn comprobar(pasos: &[Paso]) -> Result<(), TestCaseError> {
     // what is on disk.
     let (externos, vistos) = *a.nucleo.externos.borrow();
     if vistos == Some(externos) || externos == 0 {
-        let mut visto = a.visto();
-        let mut disco = Values::from_core(&a.nucleo.disco.borrow());
-        // Settings neither edits nor shows the Azure client.
-        visto.msa_set = false;
-        disco.msa_set = false;
-        prop_assert_eq!(visto, disco, "pantalla al final");
+        let disco = Values::from_core(&a.nucleo.disco.borrow());
+        prop_assert_eq!(a.visto(), disco, "pantalla al final");
     }
     Ok(())
 }

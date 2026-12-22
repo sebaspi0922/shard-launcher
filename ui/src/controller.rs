@@ -1108,23 +1108,16 @@ impl Controller {
             nt.set_update_status(status.into());
         }
         nt.set_update_progress(self.update_progress.get());
-        // Fila de Ajustes › Acerca de (_UpdateRow).
-        let version = if crate::backend::PACKAGE_VERSION.is_empty() {
-            env!("CARGO_PKG_VERSION")
-        } else {
-            crate::backend::PACKAGE_VERSION
-        };
+        // The row of a new version in Ajustes › Actualizaciones.
         let ss = ui.global::<SettingsState>();
         ss.set_update_details(u.info.is_some() && u.status != UpdateStatus::Checking);
         ss.set_update_checking(u.status == UpdateStatus::Checking);
         ss.set_update_description(
             match (&u.status, &u.error) {
                 (UpdateStatus::Checking, _) => t("settingsUpdatesChecking"),
-                (UpdateStatus::UpToDate, _) => {
-                    fill(t("settingsUpdatesUpToDate"), &[("version", version)])
-                }
+                (UpdateStatus::UpToDate, _) => t("settingsUpdatesUpToDate"),
                 (UpdateStatus::Failed, Some((msg, _))) => format!("{}: {msg}", t("updateFailed")),
-                _ => fill(t("settingsUpdatesCurrent"), &[("version", version)]),
+                _ => String::new(),
             }
             .into(),
         );

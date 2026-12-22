@@ -149,6 +149,7 @@ fn boxes(ui: &MainWindow, wanted: &[String]) -> BTreeMap<String, [f32; 4]> {
         "stage",
         "model",
         "cape",
+        "index-item",
         "group",
         "panel",
         "seg",
