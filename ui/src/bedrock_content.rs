@@ -203,6 +203,7 @@ pub struct BedrockContent {
     seq: Cell<u64>,
     importing: Cell<bool>,
     rows: Rc<VecModel<BedrockRow>>,
+    filters: Rc<VecModel<PillItem>>,
 }
 
 impl BedrockContent {
@@ -221,10 +222,12 @@ impl BedrockContent {
             seq: Cell::new(0),
             importing: Cell::new(false),
             rows: Rc::new(VecModel::default()),
+            filters: Rc::new(VecModel::default()),
         });
         BEDROCK.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<BedrockContentState>();
         st.set_rows(ModelRc::from(me.rows.clone()));
+        st.set_filters(ModelRc::from(me.filters.clone()));
         on!(me, st, on_select_filter, |c, f| {
             *c.filter.borrow_mut() = f.to_string();
             c.refresh();
@@ -452,11 +455,11 @@ impl BedrockContent {
             .map(|(f, label)| PillItem {
                 value: (*f).into(),
                 label: label.into(),
-                icon: "".into(),
                 count: items.iter().filter(|c| matches(c, f)).count() as i32,
             })
             .collect();
-        st.set_filters(ModelRc::new(VecModel::from(pills)));
+        // In place: a new model would drop the pill that has the focus.
+        sync(&self.filters, pills);
         st.set_filter(filter.as_str().into());
         st.set_any(!items.is_empty());
         st.set_importing(self.importing.get());

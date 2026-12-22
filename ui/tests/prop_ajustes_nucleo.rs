@@ -8,7 +8,6 @@ use lcore::{Core, Options};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed, TestError, TestRunner};
 use shard_ui::backend::Backend;
-use shard_ui::fixtures::sample_values;
 use shard_ui::settings::{SettingsActions, Values};
 use shard_ui::settings_backend::CoreSettings;
 
@@ -58,7 +57,6 @@ fn values() -> impl Strategy<Value = Values> {
                     } else {
                         lcore::update::UpdateChannel::Stable
                     },
-                    ..sample_values(None)
                 }
             },
         )
@@ -119,15 +117,10 @@ fn el_ultimo_guardado_es_el_que_queda() {
             assert!(std::time::Instant::now() < limit, "el runtime no termina");
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        let want = Values {
-            msa_set: false,
-            ..expected(list.last().unwrap())
-        };
+        let want = expected(list.last().unwrap());
         let on_disk = std::fs::read(core.paths().settings_file()).expect("settings.json");
-        let got = Values {
-            msa_set: false,
-            ..Values::from_core(&serde_json::from_slice(&on_disk).expect("settings.json válido"))
-        };
+        let got =
+            Values::from_core(&serde_json::from_slice(&on_disk).expect("settings.json válido"));
         prop_assert_eq!(got, want, "tras {} guardados seguidos", list.len());
         Ok(())
     });

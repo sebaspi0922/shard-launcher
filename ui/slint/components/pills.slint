@@ -1,21 +1,19 @@
-// Selectable pills (PillTabs from media.dart): a row of pills with
-// optional icon and counter; the chosen one with the accent container.
+// Selectable pills: a row of words with an optional counter; the chosen one with the accent
+// container.
 //
 //   PillTabs {
-//       items: [{ value: "mod", label: "Mods", icon: Icons.extension, count: -1 }, ...];
-//       selected: "mod";
-//       changed(v) => { ... }
+//       items: [{ value: "mod", label: "Mods", count: -1 }, ...];
+//       selected: State.kind;
+//       changed(v) => { State.kind-changed(v); }
 //   }
 
 import { GroupItem } from "group.slint";
 import { Palette, Theme, Type } from "../theme.slint";
-import { Txt, Icon } from "base.slint";
+import { Txt } from "base.slint";
 
 export struct PillItem {
     value: string,
     label: string,
-    // "" = no icon.
-    icon: string,
     // < 0 = no counter.
     count: int,
 }
@@ -23,52 +21,45 @@ export struct PillItem {
 component Pill inherits GroupItem {
     in property <PillItem> item;
     property <bool> on: root.selected;
+    property <color> ink: root.on ? Palette.accent : Palette.text-secondary;
     height: 36px;
-    // Slint's text measures half a pixel more than Flutter's.
-    width: row.preferred-width + 1.5px;
+    width: row.preferred-width;
     border-radius: self.height / 2;
-    background: on ? Palette.accent-container : Palette.card(Palette.surface1);
-    border-width: 1px;
-    border-color: on ? Palette.accent.with-alpha(0.75) : Palette.border-strong;
-    animate background, border-color { duration: Theme.fast; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    // Without an edge: the text is the control.
+    background: root.on ? Palette.accent-container : ta.has-hover ? Palette.hover : transparent;
+    animate background { duration: Theme.motion ? Theme.fast : 0ms; }
     accessible-role: tab;
     accessible-label: item.label;
     accessible-checkable: true;
     accessible-checked: on;
+    accessible-item-selected: on;
     accessible-action-default => { root.clicked(); }
-    // Container with border: the content goes 1 px inside.
     row := HorizontalLayout {
-        x: 1px;
         padding-left: 14px;
         padding-right: 14px;
-        if root.item.icon != "": HorizontalLayout {
-            Icon { glyph: root.item.icon; size: 16px; color: root.on ? Palette.accent : Palette.text-muted; y: (parent.height - self.height) / 2; }
-            Rectangle { width: 6px; }
-        }
+        spacing: 6px;
         Txt {
             text: root.item.label;
-            style: { size: Type.label-large.size, weight: root.on ? 600 : 500, line-height: Type.label-large.line-height, letter-spacing: 0, nudge: Type.label-large.nudge };
-            color: root.on ? Palette.on-accent-container : Palette.text-secondary;
+            style: { size: Type.label.size, weight: root.on ? 600 : 500, line-height: Type.label.line-height, letter-spacing: 0, nudge: Type.label.nudge };
+            color: root.ink;
             y: (parent.height - self.height) / 2;
         }
-        if root.item.count >= 0: HorizontalLayout {
-            Rectangle { width: 6px; }
-            Txt {
-                text: root.item.count;
-                style: Type.label-medium;
-                family: Theme.family-tnum;
-                color: root.on ? Palette.accent : Palette.text-muted;
-                y: (parent.height - self.height) / 2;
-            }
+        if root.item.count >= 0: Txt {
+            text: root.item.count;
+            style: Type.caption;
+            family: Theme.family-tnum;
+            color: root.ink;
+            y: (parent.height - self.height) / 2;
         }
     }
-    TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
 }
 
 export component PillTabs inherits HorizontalLayout {
     property <int> destination: -1;
     in property <[PillItem]> items;
-    in-out property <string> selected;
+    // The caller changes it when `changed` arrives: assigning it here would break its binding.
+    in property <string> selected;
     // `accessible-id` of each pill (it changes if two screens use these pills).
     in property <string> pill-id: "kind-pill";
     callback changed(string);
@@ -83,10 +74,7 @@ export component PillTabs inherits HorizontalLayout {
         selected: it.value == root.selected;
         accessible-id: root.pill-id;
         clicked => {
-            if root.selected != it.value {
-                root.selected = it.value;
-                root.changed(it.value);
-            }
+            if root.selected != it.value { root.changed(it.value); }
         }
     }
 }

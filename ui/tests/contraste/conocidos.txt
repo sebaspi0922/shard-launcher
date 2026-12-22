@@ -4,5 +4,5 @@
 # 2.75:1, wanted 3:1. The accent bar inside the miniature of Paisaje, in Ajustes: it is a
 # drawing of the style, over its landscape, and not a control. The name, the tick and the
 # border of the card say which one is chosen, and those are measured.
-landscape | marca | BackgroundOption < SettingsGroup < SettingsPage | accent
-landscape | marca | StyleOption < SettingsGroup < SettingsPage | accent
+landscape | marca | BackgroundOption < SettingsGroup < SettingsBody | accent
+landscape | marca | StyleOption < SettingsGroup < SettingsBody | accent

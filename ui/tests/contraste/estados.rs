@@ -180,6 +180,12 @@ pub const ESTADOS: &[Estado] = &[
     estrecha("home_es"),
     estrecha("instances_grid_es"),
     estrecha("notices_both_es"),
+    // Ajustes without its index.
+    estrecha("settings_es"),
+    estrecha("content_search_es"),
+    estrecha("instances_noresults_es"),
+    estrecha("skins_es"),
+    estrecha("instance_content_es"),
     // Custom background: the veil is all that separates the text from the photo.
     foto("home_es", "foto clara", Fondo::Claro, 0.45),
     foto("home_es", "foto oscura", Fondo::Oscuro, 0.45),
@@ -188,10 +194,19 @@ pub const ESTADOS: &[Estado] = &[
     foto("instances_grid_es", "foto oscura", Fondo::Oscuro, 0.45),
     // The names of the columns sit on the page itself.
     foto("instances_list_en", "foto clara", Fondo::Claro, 0.45),
+    // An empty state has no surface of its own either.
+    foto("instances_empty_es", "foto clara", Fondo::Claro, 0.45),
+    foto("instances_noresults_es", "foto clara", Fondo::Claro, 0.45),
     foto("settings_es", "foto clara", Fondo::Claro, 0.45),
     foto("settings_es", "foto oscura", Fondo::Oscuro, 0.45),
     foto("content_search_es", "foto clara", Fondo::Claro, 0.45),
     foto("skins_es", "foto clara", Fondo::Claro, 0.45),
+    Estado {
+        poner: |c| c.ui.global::<SkinsState>().set_from_url(true),
+        ..foto("skins_es", "foto clara, enlace", Fondo::Claro, 0.45)
+    },
+    foto("skins_offline_en", "foto clara", Fondo::Claro, 0.45),
+    foto("instance_content_es", "foto clara", Fondo::Claro, 0.45),
     foto("instance_logs_es", "foto clara", Fondo::Claro, 0.45),
     foto("instance_settings_es", "foto clara", Fondo::Claro, 0.45),
     foto("home_empty_en", "foto clara", Fondo::Claro, 0.45),
@@ -406,6 +421,11 @@ pub const ESTADOS: &[Estado] = &[
         st.set_error_detail(detalle());
         st.set_state(LoadState::Failed);
     }),
+    est("skins_es", "sin textura", |c| {
+        let st = c.ui.global::<SkinsState>();
+        st.set_has_texture(false);
+        st.set_texture_loading(false);
+    }),
     est("skins_es", "aplicando", |c| {
         let st = c.ui.global::<SkinsState>();
         st.set_file_name("mi-skin.png".into());
@@ -453,6 +473,12 @@ pub const ESTADOS: &[Estado] = &[
         st.set_items(nada());
         st.set_total(0);
     }),
+    est("content_search_es", "sin resultados con filtros", |c| {
+        let st = c.ui.global::<ContentState>();
+        st.set_items(nada());
+        st.set_total(0);
+        st.set_has_filters(true);
+    }),
     est("content_target_es", "instalando", |c| {
         let st = c.ui.global::<ContentState>();
         st.set_items(con(st.get_items(), |i, x| {
@@ -470,13 +496,11 @@ pub const ESTADOS: &[Estado] = &[
             PillItem {
                 value: "java".into(),
                 label: "Java".into(),
-                icon: "".into(),
                 count: -1,
             },
             PillItem {
                 value: "bedrock".into(),
                 label: "Bedrock".into(),
-                icon: "".into(),
                 count: 3,
             },
         ]));
@@ -688,6 +712,20 @@ pub const ESTADOS: &[Estado] = &[
     est("instance_content_es", "filtro vacío", |c| {
         c.ui.global::<InstContentState>().set_rows(nada())
     }),
+    est("instance_content_es", "sin actualizaciones", |c| {
+        let st = c.ui.global::<InstContentState>();
+        st.set_updates_count(0);
+        st.set_unknown_count(0);
+        st.set_status("No se pudieron buscar actualizaciones".into());
+    }),
+    Estado {
+        ventana: (960.0, 600.0),
+        ..est("instance_content_es", "Horizon estrecha", |c| {
+            let st = c.ui.global::<InstContentState>();
+            st.set_horizon(true);
+            st.set_filter("shader".into());
+        })
+    },
     est("instance_content_es", "filas desactivadas", |c| {
         let st = c.ui.global::<InstContentState>();
         st.set_updating_all(true);
@@ -1221,7 +1259,7 @@ pub const ESTADOS: &[Estado] = &[
     est("settings_appearance_es", "modo rendimiento", |c| {
         let st = c.ui.global::<SettingsState>();
         st.set_performance(true);
-        st.set_tunable(false);
+        st.set_tunable(true);
     }),
     est("settings_appearance_es", "con imagen propia", |c| {
         let st = c.ui.global::<SettingsState>();
@@ -1230,6 +1268,14 @@ pub const ESTADOS: &[Estado] = &[
         st.set_tunable(true);
         st.set_accent_mode(2);
         st.set_preset(1);
+    }),
+    est("settings_appearance_es", "acento guardado", |c| {
+        let st = c.ui.global::<SettingsState>();
+        let mut presets: Vec<_> = st.get_presets().iter().collect();
+        presets.push(slint::Color::from_argb_encoded(0xFF9B7BFF));
+        st.set_presets(lista(presets));
+        st.set_accent_mode(2);
+        st.set_preset(2);
     }),
     est("settings_java_es", "instalando Java", |c| {
         let st = c.ui.global::<SettingsState>();
@@ -1258,5 +1304,16 @@ pub const ESTADOS: &[Estado] = &[
     }),
     est("settings_update_en", "buscando", |c| {
         c.ui.global::<SettingsState>().set_update_checking(true)
+    }),
+    est("settings_update_en", "instalando", |c| {
+        let nt = c.ui.global::<Notices>();
+        nt.set_update_phase(UpdatePhase::Installing);
+        nt.set_update_progress(0.4);
+    }),
+    est("settings_update_en", "falló", |c| {
+        let nt = c.ui.global::<Notices>();
+        nt.set_update_phase(UpdatePhase::Failed);
+        nt.set_update_can_install(true);
+        nt.set_update_status(que());
     }),
 ];

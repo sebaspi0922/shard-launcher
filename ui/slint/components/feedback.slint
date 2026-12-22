@@ -2,12 +2,12 @@
 
 import { Palette, Theme, Type } from "../theme.slint";
 import { Txt, Para, Wrapped, Icon } from "base.slint";
-import { FilledButton, TextButton } from "buttons.slint";
+import { FilledButton, OutlinedButton, TextButton } from "buttons.slint";
 import { TipArea } from "common.slint";
 import { FocusRing } from "focus.slint";
 import { ModalScope } from "modal.slint";
 
-// EmptyState (common.dart): icono en caja de acento, título, texto y acción.
+// Nothing to show: a quiet icon, a title, one line and, if there is one, the way out.
 export component EmptyState inherits VerticalLayout {
     in property <string> icon;
     in property <string> title;
@@ -15,6 +15,8 @@ export component EmptyState inherits VerticalLayout {
     in property <string> action;
     in property <string> action-icon;
     in property <length> action-icon-size: 20px;
+    // Outlined instead of amber: it is not the main action of the screen.
+    in property <bool> quiet;
     callback act;
     alignment: center;
     accessible-role: groupbox;
@@ -26,27 +28,18 @@ export component EmptyState inherits VerticalLayout {
             spacing: 0;
             HorizontalLayout {
                 alignment: center;
-                Rectangle {
-                    width: 64px;
-                    height: 64px;
-                    border-radius: Theme.radius-panel;
-                    // withValues(alpha: 0.6) reemplaza el alfa (no lo multiplica).
-                    background: Palette.accent-fill(0.6);
-                    border-width: 1px;
-                    border-color: Palette.accent.with-alpha(0.25);
-                    Icon { glyph: root.icon; size: 30px; color: Palette.accent; }
-                }
+                Icon { glyph: root.icon; size: 32px; color: Palette.text-muted; }
             }
-            Rectangle { height: 20px; }
-            Wrapped { text: root.title; style: Type.title-large; color: Palette.text; horizontal-alignment: center; spaced: true; }
-            Rectangle { height: 8px; }
-            Wrapped { text: root.body; horizontal-alignment: center; spaced: true; }
-            if root.action != "": VerticalLayout {
-                Rectangle { height: 20px; }
-                HorizontalLayout {
-                    alignment: center;
-                    FilledButton { text: root.action; icon: root.action-icon; icon-size: root.action-icon-size; accessible-id: "empty-action"; clicked => { root.act(); } }
-                }
+            Rectangle { height: 16px; }
+            // Three lines at most: it can carry what the user typed.
+            Wrapped { text: root.title; style: Type.title-large; color: Palette.text; horizontal-alignment: center; spaced: true; max-lines: 3; }
+            if root.body != "": Rectangle { height: 8px; }
+            if root.body != "": Wrapped { text: root.body; horizontal-alignment: center; spaced: true; }
+            if root.action != "": HorizontalLayout {
+                alignment: center;
+                padding-top: 20px;
+                if !root.quiet: FilledButton { text: root.action; icon: root.action-icon; icon-size: root.action-icon-size; accessible-id: "empty-action"; clicked => { root.act(); } }
+                if root.quiet: OutlinedButton { text: root.action; icon: root.action-icon; accessible-id: "empty-action"; clicked => { root.act(); } }
             }
         }
     }

@@ -2,8 +2,8 @@
 
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
-import { Txt, Wrapped, Icon } from "base.slint";
-import { FilledButton, OutlinedButton, TextButton } from "buttons.slint";
+import { Txt, Icon } from "base.slint";
+import { OutlinedButton, TextButton } from "buttons.slint";
 import { TipArea } from "common.slint";
 import { CloseButton } from "feedback.slint";
 
@@ -107,8 +107,8 @@ component NoticeStrip inherits Rectangle {
     }
 }
 
-// Progress of the installation; without a known one, a third of the bar.
-component UpdateProgress inherits Rectangle {
+// Progress of an installation (the strips and Ajustes); without a known one, a third of the bar.
+export component UpdateProgress inherits Rectangle {
     in property <float> value: Notices.update-progress;
     height: 4px;
     border-radius: 2px;
@@ -118,49 +118,6 @@ component UpdateProgress inherits Rectangle {
         x: 0;
         width: root.value >= 0 ? parent.width * root.value : parent.width * 0.3;
         background: Palette.accent;
-    }
-}
-
-// The new version in Ajustes: title, status, progress and buttons.
-export component UpdateDetails inherits VerticalLayout {
-    in property <length> pad-v: 0px;
-    padding-top: root.pad-v;
-    padding-bottom: root.pad-v;
-    Txt { text: @tr("updateAvailableTitle", Notices.update-version); style: Type.title-small; }
-    Rectangle { height: 2px; }
-    Wrapped {
-        text: Notices.update-status;
-        style: Type.body-small;
-        color: Notices.update-phase == UpdatePhase.failed ? Palette.danger : Palette.text-secondary;
-        max-lines: 3;
-    }
-    Rectangle { height: 12px; }
-    if Notices.update-phase == UpdatePhase.installing: UpdateProgress { }
-    if Notices.update-phase != UpdatePhase.installing: HorizontalLayout {
-        alignment: start;
-        spacing: 8px;
-        if Notices.update-phase == UpdatePhase.ready: FilledButton {
-            text: @tr("updateRestart");
-            icon: Icons.restart-alt;
-            icon-size: 18px;
-            clicked => { Notices.update-restart(); }
-        }
-        if Notices.update-phase != UpdatePhase.ready && Notices.update-can-install: FilledButton {
-            text: @tr("updateInstall");
-            icon: Icons.download;
-            icon-size: 18px;
-            clicked => { Notices.update-install(); }
-        }
-        if Notices.update-phase != UpdatePhase.ready && !Notices.update-can-install: FilledButton {
-            text: @tr("updateDownload");
-            icon: Icons.open-in-new;
-            icon-size: 18px;
-            clicked => { Notices.update-download(); }
-        }
-        if Notices.update-has-notes: VerticalLayout {
-            alignment: center;
-            TextButton { text: @tr("updateNotes"); clicked => { Notices.update-notes(); } }
-        }
     }
 }
 

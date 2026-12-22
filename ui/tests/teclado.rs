@@ -11,7 +11,9 @@ mod propiedades;
 
 use std::rc::Rc;
 
-use comun::teclado::{self, Foco, assert_orden_tab, assert_tab_sin_paradas_invisibles, settle};
+use comun::teclado::{
+    self, assert_orden_tab, assert_tab_sin_paradas_invisibles, settle, tab_hasta,
+};
 use comun::{by_id, click_y_settle as click};
 use i_slint_backend_testing::ElementHandle;
 use i_slint_core::items::FocusScope;
@@ -28,12 +30,13 @@ use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::notices::CrashNotice;
+use shard_ui::prefs::{AccentMode, UiPrefs};
 use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
 use shard_ui::theme::Style;
 use shard_ui::trash::Trash;
 use shard_ui::{
-    AccountsState, ChangeVersionState, ContentState, CreateInstanceState, CurseforgeKey,
+    AccountsState, CapeItem, ChangeVersionState, ContentState, CreateInstanceState, CurseforgeKey,
     DoctorState, InstanceState, InstanceTab, MainWindow, ModpackNotice, Notices, Route, SelectMenu,
     ServersState, SettingsState, SkinsState, TrashState,
 };
@@ -183,7 +186,10 @@ fn rail_y_pestanas() {
     mover(Key::RightArrow, "Mods");
     mover(Key::RightArrow, "Paquetes de recursos");
     mover(Key::End, "Shaders");
-    assert_eq!(ui.global::<shard_ui::InstContentState>().get_filter(), 3);
+    assert_eq!(
+        ui.global::<shard_ui::InstContentState>().get_filter(),
+        "shader"
+    );
     mover(Key::Home, "Todo");
     click(&by_id(ui, "tab")[1]);
     assert_eq!(ui.global::<InstanceState>().get_tab(), InstanceTab::Worlds);
@@ -256,6 +262,9 @@ fn ajustes_cargados() {
     assert_eq!(teclado::focused(&a.ui), None, "Ajustes: foco al arrancar");
     assert_tab_sin_paradas_invisibles(&a.ui, "Ajustes");
     teclado::quitar_foco(&a.ui);
+    // The round left the page further down, and the stop of the index is the section in view.
+    a.settings.scroll_to(0.0);
+    settle();
     assert_orden_tab(
         &a.ui,
         &[
@@ -264,6 +273,8 @@ fn ajustes_cargados() {
             "Minimizar",
             "Maximizar",
             "Cerrar",
+            // The index: one stop, the current section.
+            "General",
             "Idioma",
             "Al cerrar la ventana",
             "Permitir varias partidas",
@@ -291,6 +302,77 @@ fn ajustes_cargados() {
             "Copiar",
         ],
     );
+}
+
+/// The index of Ajustes is one Tab stop, the current section. Arrows, Home and End choose, and
+/// Tab then goes into the chosen section. Without choosing, Tab goes on to the first group.
+fn indice_de_ajustes() {
+    use slint::platform::Key;
+
+    let nuevo = || {
+        let a = app(Route::Settings);
+        cargar_ajustes(&a);
+        a
+    };
+    // The section where Tab enters the index.
+    let entrar = |a: &App| {
+        let f = tab_hasta(&a.ui, 20, |f| f.id == "index-item").expect("Tab reaches the index");
+        assert_eq!(f.rol, "Tab");
+        assert_eq!(anillos(&a.ui), 1, "ring on {}", f.etiqueta);
+        f.etiqueta
+    };
+    // Scrolls to a group, as the wheel would: nothing is chosen in the index. A group has a
+    // position only while it is in view.
+    let bajar_a = |a: &App, name: &str| {
+        let mut y = 0.0;
+        let group = loop {
+            let mut groups = by_id(&a.ui, "group").into_iter();
+            if let Some(g) = groups.find(|e| e.accessible_label().as_deref() == Some(name)) {
+                break g;
+            }
+            y += 300.0;
+            assert!(y < 3000.0, "there is no group {name}");
+            a.settings.scroll_to(y);
+            settle();
+        };
+        // 20 px under the title bar (44 px).
+        a.settings.scroll_to(y + group.absolute_position().y - 64.0);
+        settle();
+    };
+
+    let a = nuevo();
+    assert_eq!(entrar(&a), "General");
+    teclado::pulsar(&a.ui, &[], Key::End);
+    assert_eq!(nombre_foco(&a.ui), "Acerca de");
+    assert_eq!(anillos(&a.ui), 1);
+    teclado::tab(&a.ui);
+    assert_eq!(nombre_foco(&a.ui), "Copiar");
+
+    let b = nuevo();
+    entrar(&b);
+    for _ in 0..3 {
+        teclado::abajo(&b.ui, &[]);
+    }
+    assert_eq!(nombre_foco(&b.ui), "Java");
+    teclado::tab(&b.ui);
+    assert_eq!(nombre_foco(&b.ui), "Volver a buscar");
+    assert_eq!(anillos(&b.ui), 1);
+    teclado::shift_tab(&b.ui);
+    assert_eq!(nombre_foco(&b.ui), "-XX:+UseG1GC");
+
+    let c = nuevo();
+    bajar_a(&c, "Descargas");
+    assert_eq!(entrar(&c), "Descargas");
+    teclado::tab(&c.ui);
+    assert_eq!(nombre_foco(&c.ui), "Idioma");
+
+    // The wheel moves the mark with the focus still on «General»: the arrows go on from the mark.
+    let d = nuevo();
+    assert_eq!(entrar(&d), "General");
+    bajar_a(&d, "Java");
+    teclado::abajo(&d.ui, &[]);
+    assert_eq!(nombre_foco(&d.ui), "Descargas");
+    assert_eq!(anillos(&d.ui), 1);
 }
 
 /// The «Java N» buttons of Ajustes are Tab stops, with a ring, and Enter requests
@@ -394,6 +476,65 @@ fn acciones_de_avisos_skins_registros_y_aspecto() {
     tab_hasta(&b.ui, 60, |f| f.id == "pick").expect("Tab llega a «Elegir un PNG…»");
     teclado::enter(&b.ui);
     assert!(elegido.get(), "Intro en «Elegir un PNG…» abre el selector");
+
+    // With a file chosen, its ✕ is the next stop; it goes away and leaves the focus on the box.
+    let ui = b.ui.as_weak();
+    st.on_clear_file(move || {
+        let ui = ui.unwrap();
+        ui.global::<SkinsState>().set_file_name("".into());
+    });
+    st.set_file_name("x.png".into());
+    settle();
+    tab_hasta(&b.ui, 60, |f| f.id == "clear-file").expect("Tab llega a quitar el archivo");
+    assert_eq!(anillos(&b.ui), 1);
+    teclado::enter(&b.ui);
+    assert_eq!(st.get_file_name(), "", "Intro quita el archivo");
+    assert_eq!(teclado::focused(&b.ui).unwrap().id, "pick");
+
+    // While the skin is being applied the box cannot take the focus: a click on it or on its ✕
+    // leaves the focus where it was.
+    st.set_file_name("x.png".into());
+    st.set_can_apply(true);
+    settle();
+    tab_hasta(&b.ui, 60, |f| f.id == "apply").expect("Tab llega a «Aplicar skin»");
+    st.set_busy(true);
+    settle();
+    for id in ["pick", "clear-file"] {
+        click(&by_id(&b.ui, id)[0]);
+        settle();
+        let now = teclado::focused(&b.ui);
+        assert!(
+            now.as_ref().is_some_and(|f| f.id == "apply"),
+            "{id}: {now:?}"
+        );
+    }
+    assert_eq!(st.get_file_name(), "");
+    st.set_busy(false);
+    st.set_can_apply(false);
+    settle();
+
+    // Every cape is a stop, and Enter puts it on.
+    let cape = |id: &str, label: &str, selected| CapeItem {
+        id: id.into(),
+        label: label.into(),
+        selected,
+        ..Default::default()
+    };
+    let capes = vec![cape("", "Sin capa", true), cape("c1", "Pionera", false)];
+    st.set_capes(slint::ModelRc::new(slint::VecModel::from(capes)));
+    st.set_capes_count(1);
+    let asked = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = asked.clone();
+    st.on_cape(move |id| log.borrow_mut().push(id.to_string()));
+    settle();
+    for name in ["Sin capa", "Pionera"] {
+        tab_hasta(&b.ui, 60, |f| f.id == "cape" && f.etiqueta == name)
+            .unwrap_or_else(|| panic!("Tab no llega a «{name}»"));
+        assert_eq!(anillos(&b.ui), 1, "anillo en «{name}»");
+        teclado::enter(&b.ui);
+    }
+    assert_eq!(*asked.borrow(), ["c1"], "la puesta no se vuelve a pedir");
+
     tab_hasta(&b.ui, 60, |f| f.id == "chip").expect("Tab llega a la cuenta");
     teclado::enter(&b.ui);
     assert!(b.ui.global::<AccountsState>().get_panel_open());
@@ -504,7 +645,7 @@ fn aspecto_con_teclado() {
     teclado::derecha(&a.ui, &[]);
     assert_eq!(
         nombre_foco(&a.ui),
-        "Color de acento",
+        "Acento ámbar",
         "la flecha pasa del modo a la primera muestra"
     );
     teclado::enter(&a.ui);
@@ -516,6 +657,31 @@ fn aspecto_con_teclado() {
         "Intro elige la muestra"
     );
     assert_eq!(anillos(&a.ui), 1);
+
+    // An accent that is no longer on offer is the stop of its group. The arrows choose at once,
+    // and coming back with them finds it where it was.
+    let b = app(Route::Settings);
+    b.ctl.set_prefs(UiPrefs {
+        style: Style::Graphite,
+        accent: AccentMode::Preset,
+        accent_preset: 0xFF9B7BFF,
+        ..UiPrefs::default()
+    });
+    b.settings.open();
+    cargar_ajustes(&b);
+    tab_hasta(&b.ui, 60, |f| f.etiqueta == "Acento guardado").expect("Tab reaches the accent");
+    assert_eq!(anillos(&b.ui), 1);
+    teclado::derecha(&b.ui, &[]);
+    assert_eq!(nombre_foco(&b.ui), "Del estilo");
+    assert_eq!(anillos(&b.ui), 1);
+    teclado::izquierda(&b.ui, &[]);
+    assert_eq!(nombre_foco(&b.ui), "Acento guardado");
+    assert_eq!(anillos(&b.ui), 1);
+    let p = b.ctl.appearance.prefs();
+    assert_eq!(
+        (p.accent, p.accent_preset),
+        (AccentMode::Preset, 0xFF9B7BFF)
+    );
 }
 
 /// With an image saved, its pencil («Cambiar imagen») is a Tab stop after the card and
@@ -595,17 +761,6 @@ fn amigos_con_teclado() {
     teclado::enter(ui);
     settle();
     assert_eq!(a.rec.take(), ["copy tierra-roja.sa.e4mc.link"]);
-}
-
-/// Presses Tab until the focus meets `pred` (or `max` times).
-fn tab_hasta(ui: &MainWindow, max: usize, pred: impl Fn(&Foco) -> bool) -> Option<Foco> {
-    for _ in 0..max {
-        teclado::tab(ui);
-        if let Some(f) = teclado::focused(ui).filter(|f| pred(f)) {
-            return Some(f);
-        }
-    }
-    None
 }
 
 fn nombre_foco(ui: &MainWindow) -> String {
@@ -1336,8 +1491,8 @@ fn intro_confirma() {
 }
 
 /// The Contenido tab of a Bedrock instance with the keyboard: Tab reaches everything with
-/// its ring, Space imports, Enter opens the worlds menu (↓ and Enter activate the pack in a
-/// world) and the «Quitar» confirmation; Esc closes both.
+/// its ring, the arrows change the filter, Space imports, Enter opens the worlds menu (↓ and
+/// Enter activate the pack in a world) and the «Quitar» confirmation; Esc closes both.
 fn contenido_bedrock_con_teclado() {
     use lcore::instance::{GameVersion, LoaderKind};
     use shard_ui::BedrockContentState;
@@ -1374,6 +1529,27 @@ fn contenido_bedrock_con_teclado() {
     teclado::comprobar_acciones(&a.ui, "Contenido de Bedrock", false);
     let st = a.ui.global::<BedrockContentState>();
     a.rec.take();
+
+    // The arrows change the filter and the pill they reach keeps the focus.
+    teclado::quitar_foco(&a.ui);
+    tab_hasta(&a.ui, 40, |f| f.id == "bedrock-filter").expect("Tab llega al filtro");
+    for filtro in ["packs", "worlds"] {
+        teclado::derecha(&a.ui, &[]);
+        assert_eq!(st.get_filter(), filtro);
+        assert_eq!(
+            teclado::focused(&a.ui).map(|f| f.id).as_deref(),
+            Some("bedrock-filter")
+        );
+        assert_eq!(anillos(&a.ui), 1, "anillo en {filtro}");
+    }
+    // Rust can change it too, and the pills follow.
+    st.invoke_select_filter("all".into());
+    settle();
+    let elegidas: Vec<_> = by_id(&a.ui, "bedrock-filter")
+        .iter()
+        .map(|p| p.accessible_checked())
+        .collect();
+    assert_eq!(elegidas, [Some(true), Some(false), Some(false)]);
 
     teclado::quitar_foco(&a.ui);
     tab_hasta(&a.ui, 40, |f| f.nombre() == "Importar archivo").expect("Tab llega a Importar");
@@ -1713,6 +1889,7 @@ fn recorridos_con_tab() {
     sin_paradas_invisibles();
     servidores_con_lista();
     ajustes_cargados();
+    indice_de_ajustes();
     instalar_java_con_teclado();
     instancias_orden();
     registros_sin_paradas_invisibles();

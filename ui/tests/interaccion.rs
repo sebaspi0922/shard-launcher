@@ -5,7 +5,7 @@
 //! a new window.
 
 mod comun;
-use comun::{by_id, click_y_settle as click, settle, type_text};
+use comun::{by_id, click_y_settle as click, mixta, settle, teclado, type_text};
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -45,6 +45,9 @@ impl Actions for Log {
     }
     fn show_trash(&self) {
         self.0.borrow_mut().push("trash".into());
+    }
+    fn load_instances(&self) {
+        self.0.borrow_mut().push("load".into());
     }
     fn join_server(&self, id: &str, address: &str, account: Option<&str>) {
         self.0
@@ -125,6 +128,86 @@ fn buscar_filtra_y_borrar_restaura() {
     type_text(&a.ui, "zzz");
     assert!(visible_names(&a.ui).is_empty());
     assert_eq!(by_id(&a.ui, "no-results").len(), 1);
+}
+
+/// The counter says how many are in view, and the empty search is left with its button, which
+/// clears only the text and puts the cursor back in the search box.
+fn la_biblioteca_dice_cuantas_y_como_salir() {
+    let a = app("es");
+    let label = |id: &str| {
+        by_id(&a.ui, id)[0]
+            .accessible_label()
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert_eq!(label("txt-count"), "5 instancias");
+    click(&by_id(&a.ui, "search")[0]);
+    type_text(&a.ui, "sur");
+    assert_eq!(label("txt-count"), "1 de 5");
+    click(&by_label(&a.ui, "Limpiar"));
+    type_text(&a.ui, "zzz");
+    assert_eq!(label("txt-count"), "0 de 5");
+    assert_eq!(label("no-results"), "Nada coincide con «zzz»");
+    assert_eq!(label("empty-action"), "Borrar búsqueda");
+    // With the keyboard: a click would leave the focus in the field, while here the button that
+    // holds it goes away.
+    teclado::tab_hasta(&a.ui, 40, |f| f.id == "empty-action").expect("Tab llega al botón");
+    teclado::enter(&a.ui);
+    assert_eq!(a.ctl.model.borrow().query, "");
+    assert_eq!(by_id(&a.ui, "card").len(), 5);
+    assert_eq!(
+        teclado::focused(&a.ui).map(|f| f.id).as_deref(),
+        Some("search")
+    );
+    type_text(&a.ui, "sur");
+    assert_eq!(a.ctl.model.borrow().query, "sur");
+
+    // With an edition chip on, it says which one and keeps it.
+    click(&by_label(&a.ui, "Limpiar"));
+    a.ctl.set_instances(mixta());
+    let st = a.ui.global::<InstancesState>();
+    st.invoke_edition_changed("bedrock".into());
+    settle();
+    type_text(&a.ui, "zzz");
+    assert_eq!(label("no-results"), "Nada de Bedrock coincide con «zzz»");
+    click(&by_id(&a.ui, "empty-action")[0]);
+    assert_eq!(a.ctl.model.borrow().query, "");
+    assert_eq!(st.get_edition(), "bedrock");
+    assert_eq!(label("txt-count"), "1 de 5");
+}
+
+/// Without instances there is one «Nueva instancia» and nothing to search, but the trash stays;
+/// a failed read can be asked again.
+fn biblioteca_vacia_y_con_error() {
+    let a = app("es");
+    a.ctl.set_instances(vec![]);
+    settle();
+    for id in ["search", "view-toggle", "new"] {
+        assert!(by_id(&a.ui, id).is_empty(), "{id} without instances");
+    }
+    let new = ElementHandle::find_by_accessible_label(&a.ui, "Nueva instancia")
+        .filter(|e| e.accessible_role() == Some(AccessibleRole::Button))
+        .count();
+    assert_eq!(new, 1);
+    click(&by_id(&a.ui, "trash")[0]);
+    assert_eq!(a.log.0.borrow().last().unwrap(), "trash");
+
+    a.ctl
+        .set_failed("No se pudo leer".into(), "io: denied".into());
+    settle();
+    for id in ["search", "view-toggle", "empty"] {
+        assert!(by_id(&a.ui, id).is_empty(), "{id} after a failed read");
+    }
+    click(&by_id(&a.ui, "retry")[0]);
+    assert_eq!(a.log.0.borrow().last().unwrap(), "load");
+    let st = a.ui.global::<InstancesState>();
+    assert_eq!(st.get_state(), LoadState::Loading);
+    assert_eq!(by_id(&a.ui, "loading").len(), 1);
+    assert!(by_id(&a.ui, "error").is_empty());
+    a.ctl.set_instances(fixtures::sample_instances());
+    settle();
+    assert_eq!(by_id(&a.ui, "card").len(), 5);
+    assert_eq!(by_id(&a.ui, "search").len(), 1);
 }
 
 /// The key `k` pressed `n` times in a row. Arrow keys are used to go to the start or the
@@ -1415,6 +1498,8 @@ fn interacciones() {
     )))
     .unwrap();
     buscar_filtra_y_borrar_restaura();
+    la_biblioteca_dice_cuantas_y_como_salir();
+    biblioteca_vacia_y_con_error();
     buscador_se_desplaza_hasta_el_cursor();
     cambiar_a_lista_y_jugar();
     botones_de_la_cabecera();

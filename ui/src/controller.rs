@@ -38,6 +38,8 @@ pub trait Actions {
     fn new_instance(&self) {}
     /// Trash (if there are no dialog hooks).
     fn show_trash(&self) {}
+    /// Reads the instances again («Reintentar», "Retry").
+    fn load_instances(&self) {}
     /// Launch going straight into a server, with its account if it has one.
     fn join_server(&self, instance_id: &str, _address: &str, _account: Option<&str>) {
         self.play(instance_id)
@@ -84,6 +86,7 @@ pub struct Controller {
     /// Landscapes already painted by (seed, block, physical width, physical height).
     art: RefCell<Capped<(String, u32, u32, u32)>>,
     items: Rc<VecModel<InstanceItem>>,
+    editions: Rc<VecModel<PillItem>>,
     home_recent: Rc<VecModel<InstanceItem>>,
     home_picker: Rc<VecModel<InstanceItem>>,
     home_running: Rc<VecModel<InstanceItem>>,
@@ -195,6 +198,7 @@ impl Controller {
             now,
             art: RefCell::new(Capped::new(ART_BYTES)),
             items: Rc::new(VecModel::default()),
+            editions: Rc::new(VecModel::default()),
             home_recent: Rc::new(VecModel::default()),
             home_picker: Rc::new(VecModel::default()),
             home_running: Rc::new(VecModel::default()),
@@ -222,6 +226,7 @@ impl Controller {
         ui.global::<Fmt>().set_decimal(i18n::decimal(lang).into());
         let st = ui.global::<InstancesState>();
         st.set_items(ModelRc::from(ctl.items.clone()));
+        st.set_edition_items(ModelRc::from(ctl.editions.clone()));
         on!(ctl, st, on_search, |c, q| {
             c.model.borrow_mut().query = q.to_string();
             c.refresh();
@@ -233,6 +238,7 @@ impl Controller {
         on!(ctl, st, on_play, |c, id| c.play(&id));
         on!(ctl, st, on_new_instance, |c| c.new_instance());
         on!(ctl, st, on_show_trash, |c| c.show_trash());
+        on!(ctl, st, on_retry, |c| c.retry_instances());
         let weak = Rc::downgrade(&ctl);
         st.on_art(move |id, width| {
             weak.upgrade()
@@ -646,6 +652,13 @@ impl Controller {
     pub fn set_failed(&self, message: String, detail: String) {
         self.model.borrow_mut().load = Load::Failed { message, detail };
         self.refresh();
+    }
+
+    /// «Reintentar» ("Retry") after a failed read of the list.
+    pub fn retry_instances(&self) {
+        self.model.borrow_mut().load = Load::Loading;
+        self.refresh();
+        self.actions.load_instances();
     }
 
     /// Like `set_failed`, for the failure of read number `seq`.
@@ -1108,23 +1121,16 @@ impl Controller {
             nt.set_update_status(status.into());
         }
         nt.set_update_progress(self.update_progress.get());
-        // Fila de Ajustes › Acerca de (_UpdateRow).
-        let version = if crate::backend::PACKAGE_VERSION.is_empty() {
-            env!("CARGO_PKG_VERSION")
-        } else {
-            crate::backend::PACKAGE_VERSION
-        };
+        // The row of a new version in Ajustes › Actualizaciones.
         let ss = ui.global::<SettingsState>();
         ss.set_update_details(u.info.is_some() && u.status != UpdateStatus::Checking);
         ss.set_update_checking(u.status == UpdateStatus::Checking);
         ss.set_update_description(
             match (&u.status, &u.error) {
                 (UpdateStatus::Checking, _) => t("settingsUpdatesChecking"),
-                (UpdateStatus::UpToDate, _) => {
-                    fill(t("settingsUpdatesUpToDate"), &[("version", version)])
-                }
+                (UpdateStatus::UpToDate, _) => t("settingsUpdatesUpToDate"),
                 (UpdateStatus::Failed, Some((msg, _))) => format!("{}: {msg}", t("updateFailed")),
-                _ => fill(t("settingsUpdatesCurrent"), &[("version", version)]),
+                _ => String::new(),
             }
             .into(),
         );
@@ -1168,13 +1174,13 @@ impl Controller {
             .map(|(value, label, count)| PillItem {
                 value: value.into(),
                 label: label.into(),
-                icon: "".into(),
                 count: count as i32,
             })
             .collect();
         st.set_show_editions(m.shows_editions());
         st.set_edition(m.edition_filter().map_or("all", Edition::as_str).into());
-        st.set_edition_items(ModelRc::new(VecModel::from(pills)));
+        // In place: a new model would drop the pill that has the focus.
+        sync(&self.editions, pills);
         let state = match &m.load {
             Load::Loading => LoadState::Loading,
             Load::Ready => LoadState::Ready,

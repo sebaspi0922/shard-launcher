@@ -299,6 +299,17 @@
       }
     }
   },
+  "instancesCountFiltered": "{shown} de {total}",
+  "@instancesCountFiltered": {
+    "placeholders": {
+      "shown": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
   "instancesSearch": "Buscar por nombre, versión o loader",
   "instancesNew": "Nueva instancia",
   "instancesEmptyTitle": "Aún no tienes instancias",
@@ -309,6 +320,14 @@
       "q": {}
     }
   },
+  "instancesNoResultsIn": "Nada de {edition} coincide con «{q}»",
+  "@instancesNoResultsIn": {
+    "placeholders": {
+      "edition": {},
+      "q": {}
+    }
+  },
+  "clearSearch": "Borrar búsqueda",
   "viewGrid": "Cuadrícula",
   "viewList": "Lista",
   "libraryEditionAll": "Todas",
@@ -460,15 +479,15 @@
   "settingsTitle": "Ajustes",
   "settingsGeneral": "General",
   "settingsLanguage": "Idioma",
-  "settingsLanguageDesc": "Idioma de la interfaz.",
+  "settingsLanguageDesc": "Idioma de la interfaz",
   "languageSystem": "Del sistema",
   "settingsClose": "Al cerrar la ventana",
-  "settingsCloseDesc": "Qué hacer al pulsar el botón de cerrar.",
+  "settingsCloseDesc": "Qué hacer al pulsar el botón de cerrar",
   "closeAsk": "Preguntar",
   "closeTray": "Segundo plano",
   "closeQuit": "Salir",
   "settingsMultiple": "Permitir varias partidas",
-  "settingsMultipleDesc": "Abrir más de una instancia a la vez.",
+  "settingsMultipleDesc": "Abrir más de una instancia a la vez",
   "settingsGame": "Juego",
   "settingsMemory": "Memoria por defecto",
   "settingsMemoryDesc": "Para las instancias sin un valor propio. Este equipo tiene {total}.",
@@ -478,22 +497,13 @@
     }
   },
   "settingsJvm": "Argumentos de JVM por defecto",
-  "settingsJvmDesc": "Separados por espacios.",
+  "settingsJvmDesc": "Separados por espacios",
   "settingsDownloads": "Descargas",
   "settingsConcurrency": "Descargas simultáneas",
-  "settingsConcurrencyDesc": "Con buena conexión, más es más rápido.",
+  "settingsConcurrencyDesc": "Con buena conexión, más es más rápido",
   "settingsAbout": "Acerca de",
-  "settingsAboutBody": "Launcher de Minecraft rápido y de código abierto. Núcleo {version}.",
-  "settingsAboutCredits": "Interfaz con Slint.",
-  "@settingsAboutBody": {
-    "placeholders": {
-      "version": {}
-    }
-  },
+  "settingsAboutCredits": "Interfaz con Slint",
   "settingsDataDir": "Carpeta de datos",
-  "settingsMsa": "Inicio de sesión de Microsoft",
-  "msaConfigured": "Disponible",
-  "msaNotConfigured": "Sin configurar",
   "settingsSaveFailed": "No se pudieron guardar los ajustes",
   "memoryGb": "{value} GB",
   "@memoryGb": {
@@ -533,13 +543,18 @@
   "contentAdd": "Añadir",
   "contentBrowse": "Explorar contenido",
   "contentCheckUpdates": "Buscar actualizaciones",
+  "contentCheckingUpdates": "Buscando actualizaciones…",
+  "contentNoUpdates": "Sin actualizaciones",
+  "contentNoUpdatesModrinth": "Sin actualizaciones en Modrinth",
+  "contentNotChecked": "No se buscan actualizaciones de estos archivos",
+  "contentUpdatesFailed": "No se pudieron buscar actualizaciones",
   "contentFilterHint": "Filtrar…",
   "contentEnable": "Activar",
   "contentDisable": "Desactivar",
   "contentDisabled": "Desactivado",
   "contentEmptyTitle": "Sin contenido todavía",
   "contentEmptyBody": "Añade mods, paquetes de recursos o shaders desde Modrinth.",
-  "contentNoMatches": "Nada coincide con el filtro.",
+  "contentNoMatches": "Nada coincide con el filtro",
   "contentIdentify": "Identificar",
   "contentUpdateAll": "Actualizar todo",
   "contentUpdatesAvailable": "{count, plural, =1{1 actualización disponible} other{{count} actualizaciones disponibles}}",
@@ -784,6 +799,10 @@
   },
   "contentNoResultsTitle": "Sin resultados",
   "contentNoResultsBody": "Prueba con otras palabras o quita algún filtro.",
+  "contentNoResultsFilters": "Quita algún filtro para ampliar la búsqueda.",
+  "contentNoResultsWords": "Prueba con otras palabras.",
+  "contentNoResultsKind": "Prueba con otro tipo de contenido.",
+  "contentResetFilters": "Quitar filtros",
   "contentEnd": "No hay más resultados",
   "contentInstalled": "Instalado",
   "contentAlreadyInstalled": "Ya está instalado en esta instancia ({version}).",
@@ -876,8 +895,6 @@
   "cfKeyLabel": "Clave de API",
   "cfKeyHelper": "Se guarda en el llavero del sistema y no se vuelve a mostrar.",
   "cfKeySaved": "Clave guardada",
-  "cfKeySet": "Configurada",
-  "cfKeyNotSet": "Sin configurar",
   "cfKeyRemoveTitle": "¿Quitar la clave de CurseForge?",
   "cfKeyRemoveBody": "Dejarás de poder buscar en CurseForge hasta que añadas otra.",
   "modpackImport": "Importar modpack",
@@ -1050,7 +1067,8 @@
   "homeQuickServersEmpty": "Añade tus servidores favoritos para entrar con un clic.",
   "settingsIntegrations": "Integraciones",
   "settingsCurseforge": "CurseForge",
-  "settingsCurseforgeDesc": "Con tu clave de API personal, Contenido también busca en CurseForge.",
+  "settingsCurseforgeDesc": "Añade tu clave de API para que Contenido también busque en CurseForge",
+  "settingsCurseforgeOn": "Clave guardada. Contenido también busca en CurseForge.",
   "serverPlayersText": "{online} / {max}",
   "@serverPlayersText": {
     "placeholders": {
@@ -1061,33 +1079,34 @@
   "homeSeeAllServers": "Ver todos",
   "settingsAppearance": "Apariencia",
   "appearanceBackground": "Fondo",
-  "appearanceBackgroundDesc": "Detrás de toda la app: el del estilo o una imagen tuya (se copia a la carpeta de datos).",
+  "appearanceBackgroundDesc": "El del estilo o una imagen tuya, que se copia a la carpeta de datos",
   "appearanceAurora": "Aurora",
   "appearanceLandscape": "Paisaje",
-  "appearanceImage": "Imagen propia",
+  "appearanceImage": "Tu imagen",
   "appearancePickImage": "Elegir imagen…",
   "appearanceChangeImage": "Cambiar imagen",
   "appearanceImages": "Imágenes",
   "appearanceStyle": "Estilo",
-  "appearanceStyleDesc": "Colores y fondo de la app.",
+  "appearanceStyleDesc": "Colores y fondo de la app",
   "styleShard": "Shard",
   "styleGraphite": "Grafito",
-  "styleSebaspi": "sebaspi",
+  "styleSebaspi": "Sebaspi",
   "appearanceBackgroundStyle": "El del estilo",
   "appearanceAccentStyle": "Del estilo",
-  "appearanceAccentStyleDesc": "El color propio del estilo.",
   "appearanceAccent": "Color de acento",
-  "appearanceAccentDesc": "Botones, selección y detalles.",
-  "appearanceAccentAuto": "Auto",
-  "appearanceAccentAutoDesc": "Automático: se toma de tu imagen de fondo.",
+  "appearanceAccentDesc": "Botones, selección y detalles",
+  "appearanceAccentAuto": "De la imagen",
+  "appearanceAccentAmber": "Acento ámbar",
+  "appearanceAccentGreen": "Acento verde",
+  "appearanceAccentSaved": "Acento guardado",
   "appearanceBlur": "Desenfoque",
-  "appearanceBlurDesc": "Del paisaje o de tu imagen.",
+  "appearanceBlurDesc": "Del paisaje o de tu imagen",
   "appearanceDim": "Oscurecido",
-  "appearanceDimDesc": "Para que el texto se lea bien sobre el fondo.",
+  "appearanceDimDesc": "Para que el texto se lea bien sobre el fondo",
   "appearancePerformance": "Modo rendimiento",
   "appearancePerformanceDesc": "Sin desenfoque ni animaciones de fondo, y cambio de página instantáneo. Útil en equipos modestos.",
   "settingsAutostart": "Abrir al iniciar sesión",
-  "settingsAutostartDesc": "{app} arranca con el sistema, oculto en la bandeja.",
+  "settingsAutostartDesc": "{app} arranca con el sistema, oculto en la bandeja",
   "@settingsAutostartDesc": {
     "placeholders": {
       "app": {}
@@ -1095,11 +1114,11 @@
   },
   "settingsJava": "Java",
   "javaDetected": "Javas detectadas",
-  "javaDetectedDesc": "Para cada versión se usa la adecuada; si falta, se instala sola al jugar.",
+  "javaDetectedDesc": "Para cada versión se usa la adecuada; si falta, se instala sola al jugar",
   "javaRescan": "Volver a buscar",
   "javaNone": "No se encontró ninguna Java. Se instalará la necesaria al jugar.",
   "javaInstall": "Instalar Java",
-  "javaInstallDesc": "Descarga un JRE de Eclipse Adoptium a la carpeta de datos.",
+  "javaInstallDesc": "Descarga un JRE de Eclipse Adoptium a la carpeta de datos",
   "javaInstalling": "Instalando Java {major}…",
   "@javaInstalling": {
     "placeholders": {
@@ -1560,11 +1579,11 @@
   "sectionServers": "Servidores",
   "skinsTitle": "Skins",
   "skinsSubtitle": "Tu skin y tus capas, tal y como te ven los demás",
-  "skinsNoAccountTitle": "Sin cuenta",
-  "skinsNoAccountBody": "Añade una cuenta de Microsoft para ver y cambiar tu skin.",
-  "skinsAddAccount": "Añadir cuenta",
+  "skinsNoAccountTitle": "Aquí van tu skin y tus capas",
+  "skinsNoAccountBody": "Las skins son de las cuentas de Microsoft. Añade la tuya para ver tu skin y cambiarla.",
+  "skinsSwitchAccount": "Cambiar de cuenta",
   "skinsOfflineTitle": "Las skins son de las cuentas de Microsoft",
-  "skinsOfflineBody": "«{name}» es una cuenta offline: el juego le pone una skin por defecto y no se puede cambiar desde aquí. Añade una cuenta de Microsoft para elegir tu skin y tus capas.",
+  "skinsOfflineBody": "«{name}» es una cuenta offline: el juego le pone una skin por defecto.",
   "@skinsOfflineBody": {
     "placeholders": {
       "name": {}
@@ -1577,8 +1596,8 @@
   "skinsResetBody": "Tu cuenta volverá a la skin por defecto. La actual no se guarda: si la quieres, ten a mano el PNG.",
   "skinsReset": "Restablecer",
   "skinsResetDone": "Skin restablecida",
-  "skinsTextureMissing": "No se pudo cargar la textura",
-  "skinsPreview": "Vista previa",
+  "skinsTextureMissing": "No se pudo cargar tu skin",
+  "skinsPreview": "Vista previa, sin aplicar",
   "skinsSlim": "Delgada",
   "skinsClassic": "Clásica",
   "skinsSlimDesc": "Brazos de 3 píxeles",
@@ -1592,19 +1611,11 @@
   "skinsPickPng": "Elegir un PNG…",
   "skinsPngHint": "64×64 o 64×32 píxeles. Se ve aquí antes de aplicarla.",
   "skinsUrl": "URL de la imagen",
-  "skinsUrlHint": "Un enlace directo a un PNG público.",
+  "skinsUrlHint": "Enlace directo a un PNG. Se ve aquí al aplicarla.",
   "skinsModel": "Modelo",
   "skinsApply": "Aplicar skin",
   "skinsCapes": "Capas",
-  "skinsCapesCount": "{count, plural, =0{ninguna} =1{1 capa} other{{count} capas}}",
-  "@skinsCapesCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "skinsNoCapes": "Esta cuenta no tiene capas.",
+  "skinsNoCapes": "Esta cuenta no tiene capas. Mojang las da en algunos eventos y promociones.",
   "skinsNoCape": "Sin capa",
   "skinsCape": "Capa",
   "crashBannerCode": "código {code}",
@@ -1651,18 +1662,8 @@
   "updateFailed": "No se pudo actualizar",
   "updateManualHint": "Descárgala e instálala a mano.",
   "settingsUpdates": "Actualizaciones",
-  "settingsUpdatesCurrent": "Versión {version}.",
-  "@settingsUpdatesCurrent": {
-    "placeholders": {
-      "version": {}
-    }
-  },
-  "settingsUpdatesUpToDate": "Tienes la última versión ({version}).",
-  "@settingsUpdatesUpToDate": {
-    "placeholders": {
-      "version": {}
-    }
-  },
+  "settingsUpdatesNew": "Nuevas versiones",
+  "settingsUpdatesUpToDate": "Tienes la última versión",
   "settingsUpdatesChecking": "Buscando…",
   "settingsUpdatesCheck": "Buscar",
   "settingsUpdatesAuto": "Buscar actualizaciones automáticamente",
