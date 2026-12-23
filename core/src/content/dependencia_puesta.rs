@@ -12,17 +12,19 @@ use crate::doctor::metadata::ModMeta;
 /// disabled one is not loaded by the game and does not count. A copy whose version fails
 /// what some downloaded mod asks for is no good: then the dependency is not skipped (the
 /// usual behavior is kept, installing it). If the rule cannot be decided, the copy is good.
+/// The mods that the copy only provides count too: the mod of a library jar is one of them.
 pub(super) fn copia_puesta<'a>(
     nuevo: &[ModMeta],
     presentes: &'a [ModMeta],
     bajados: &[ModMeta],
 ) -> Option<&'a ModMeta> {
     presentes.iter().find(|p| {
+        let covered = std::iter::once((&p.id, &p.version))
+            .chain(p.provides.iter().map(|(id, version)| (id, version)));
         nuevo.iter().any(|n| n.id == p.id)
-            && bajados
-                .iter()
-                .flat_map(|b| &b.depends)
-                .filter(|r| r.id == p.id)
-                .all(|r| r.matches(&p.version) != Some(false))
+            && bajados.iter().flat_map(|b| &b.depends).all(|r| {
+                let mut versions = covered.clone().filter(|(id, _)| **id == r.id).peekable();
+                versions.peek().is_none() || versions.any(|(_, v)| r.matches(v) != Some(false))
+            })
     })
 }

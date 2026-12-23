@@ -310,3 +310,25 @@ fn un_jar_sin_mods_o_sin_copias_no_omite_nada() {
     assert!(copia_puesta(&[], std::slice::from_ref(&dep), &[]).is_none());
     assert!(copia_puesta(&[dep], &[], &[]).is_none());
 }
+
+/// Kotlin for Forge is a library jar: its mod is among what it provides, and an old copy is
+/// not good for who asks for a newer one.
+#[test]
+fn the_version_of_a_provided_mod_also_decides() {
+    let library = |file: &str, version: &str| ModMeta {
+        provides: vec![("kotlinforforge".into(), version.into())],
+        ..mod_meta(file, "thedarkcolour.kotlinforforge", version, vec![])
+    };
+    let nuevo = [library("kff-4.12.0-all.jar", "4.12.0")];
+    let presentes = [library("kff-4.9.0-all.jar", "4.9.0")];
+    let pide = |exigencia| {
+        [mod_meta(
+            "m.jar",
+            "m",
+            "1.0",
+            vec![regla("kotlinforforge", exigencia)],
+        )]
+    };
+    assert!(copia_puesta(&nuevo, &presentes, &pide(">=4.0.0")).is_some());
+    assert!(copia_puesta(&nuevo, &presentes, &pide(">=4.10.0")).is_none());
+}
