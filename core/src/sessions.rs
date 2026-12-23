@@ -36,6 +36,10 @@ const LOCK_WAIT: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 1
 /// How long to wait for another Shard that is opening or closing a game, which takes
 /// milliseconds. One that hangs does not stop the games of this one.
 const TURN_WAIT: Duration = Duration::from_secs(10);
+/// Longest game that is believed when only its dates are known: 30 days. Nobody plays that long
+/// without closing it; what happens is that the clock was corrected meanwhile (a PC without a
+/// battery starts in 1970), and there is no way to know how much of it was play time.
+const MAX_ESTIMATE: u64 = 30 * 24 * 3600;
 /// How long a killed game may take to disappear.
 const KILL_WAIT: Duration = Duration::from_secs(5);
 
@@ -192,7 +196,7 @@ impl Core {
             return Ok(Some(seconds));
         };
         // Closed by another process, which already added up to `ended_at`.
-        let sumado = ended_at.saturating_sub(started_at).max(0) as u64;
+        let sumado = estimated_seconds(started_at, ended_at);
         Ok(Some(seconds.saturating_sub(sumado)).filter(|s| *s > 0))
     }
 
@@ -693,7 +697,7 @@ impl Core {
                 .await
                 .filter(|t| *t >= record.started_at)
                 .unwrap_or(record.started_at);
-            let seconds = ended_at.saturating_sub(record.started_at).max(0) as u64;
+            let seconds = estimated_seconds(record.started_at, ended_at);
             self.update_instance(&id, |i| {
                 i.playtime_seconds = i.playtime_seconds.saturating_add(seconds);
                 i.last_played = Some(ended_at.max(i.last_played.unwrap_or(0)));
@@ -706,6 +710,12 @@ impl Core {
         }
         Ok(closed)
     }
+}
+
+/// Play time between two dates of the system clock. 0 if it is longer than `MAX_ESTIMATE`.
+fn estimated_seconds(started_at: i64, ended_at: i64) -> u64 {
+    let seconds = ended_at.saturating_sub(started_at).max(0) as u64;
+    if seconds > MAX_ESTIMATE { 0 } else { seconds }
 }
 
 /// `.last_launch.json` of a path, like `read_json` but blocking.
@@ -2945,5 +2955,24 @@ pub(crate) mod tests {
             a.last_launch(&id).await.unwrap()
         );
         assert!(a.is_instance_running(&id).await);
+    }
+
+    /// A game opened with the clock at 1970 (no battery, before the network sets it) does not add
+    /// half a century of play time. Its watcher still adds what it measured.
+    #[tokio::test]
+    async fn a_clock_that_jumps_during_the_game_does_not_add_years() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        core.write_launch_record(&id, &abierta(30, Some(NO_EXISTE)))
+            .await
+            .unwrap();
+        log_con_mtime(&core, &id, now_secs());
+
+        assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
+        assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 0);
+        core.end_watched_session(&id, Some(NO_EXISTE), 30, 100)
+            .await;
+        assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 100);
     }
 }
