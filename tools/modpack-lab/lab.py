@@ -326,6 +326,16 @@ NETWORK_CAUSES = {"timeout", "connect", "dns", "interrupted", "tls", "tls_cert_t
                   "no_ca_certs", "server_error", "rate_limited"}
 
 
+# How the core says that a file has another size: with another hash it names the hashes.
+WRONG_SIZE = re.compile(r"expected (?:at most )?\d+ bytes, got \d+ bytes")
+
+
+def file_of(message: str, index: dict):
+    """The file of the pack that an error names. One URL can be the start of another."""
+    named = [(len(u), i) for i, f in enumerate(index.get("files", [])) for u in f.get("downloads", []) if u and u in message]
+    return index["files"][max(named)[1]] if named else None
+
+
 def blame(error: dict, stage: str, index: dict, game: tuple,
           published=loader_published, available=file_available) -> tuple:
     """(`shard` | `pack` | `internet` | `unclear`, why) for a stage that fails every time.
@@ -335,14 +345,15 @@ def blame(error: dict, stage: str, index: dict, game: tuple,
     problems = index_problems(index)
     if problems:
         return "pack", "; ".join(problems[:3])
-    for f in index.get("files", []):
-        if any(u in error["message"] for u in f.get("downloads", [])):
-            there = available(f)
-            if there is None:
-                return "internet", f"{f['path']}: its server does not answer"
-            if there:
-                return "shard", f"{f['path']} can be downloaded and matches its hash, but Shard fails"
-            return "pack", f"{f['path']}: no URL gives the file that the index describes"
+    if f := file_of(error["message"], index):
+        there = available(f)
+        if there is None:
+            return "internet", f"{f['path']}: its server does not answer"
+        if there and (size := WRONG_SIZE.search(error["message"])):
+            return "shard", f"{f['path']}: rejected only for its size ({size[0]}), its hash matches"
+        if there:
+            return "shard", f"{f['path']} can be downloaded and matches its hash, but Shard fails"
+        return "pack", f"{f['path']}: no URL gives the file that the index describes"
     if error["kind"] in ("network", "offline") or error.get("cause") in NETWORK_CAUSES:
         return "internet", error["message"]
     if game[1] != "vanilla" and stage in ("read", "files", "loader"):
@@ -411,7 +422,7 @@ def check(args, data: Path, pack: dict, work: Path) -> dict:
     if not args.budget.take(bytes_):
         return {**out, "verdict": "skipped", "reason": f"the {args.max_download_gb} GiB of downloads are spent"}
 
-    first_error = None
+    error = None
     for attempt in range(1, ATTEMPTS + 1):
         data.mkdir(parents=True, exist_ok=True)
         (data / "settings.json").write_text(json.dumps({"max_concurrent_downloads": max(1, args.connections // args.jobs)}))
@@ -419,12 +430,12 @@ def check(args, data: Path, pack: dict, work: Path) -> dict:
         failed = next((s for s in probe["stages"] if not s["ok"]), None)
         if not failed:
             break
-        first_error = first_error or {"stage": failed["name"], **failed["error"]}
+        error = {"stage": failed["name"], **failed["error"]}
         if attempt < ATTEMPTS:
             time.sleep(args.retry_wait * attempt)
     out.update(attempts=attempt, stages={s["name"]: s.get("seconds") for s in probe["stages"]})
-    if first_error:
-        out["error"] = first_error
+    if error:
+        out["error"] = error
     if failed:
         out["verdict"], out["reason"] = blame({"message": "", **failed["error"]}, failed["name"], index, game)
     else:
@@ -434,7 +445,7 @@ def check(args, data: Path, pack: dict, work: Path) -> dict:
         unavailable = [f["path"] for f in files if not allowed(f)]
         findings = [{k: d[k] for k in ("kind", "severity", "title", "culprit")}
                     for d in probe.get("doctor", []) if d["severity"] != "info"]
-        out.update(version_id=probe["version_id"], java=probe["java"]["chosen"]["major"],
+        out.update(version_id=probe["version_id"], java=probe["java"]["chosen"]["major"], java_wanted=probe["java"]["wanted"],
                    warnings=[w for w in install["warnings"]["warnings"]], problems=problems, doctor=findings)
         if problems:
             out.update(verdict="shard", reason="; ".join(problems[:3]))
@@ -444,7 +455,7 @@ def check(args, data: Path, pack: dict, work: Path) -> dict:
             # The pack may be right and the Doctor wrong: a person has to look at it.
             out.update(verdict="review", reason="; ".join(d["title"] for d in findings[:3]))
         else:
-            out.update(verdict="ok", reason=f"passed on attempt {attempt}" if first_error else "")
+            out.update(verdict="ok", reason=f"passed on attempt {attempt}" if error else "")
     out["seconds"] = round(time.monotonic() - started, 1)
     return out
 
@@ -520,7 +531,10 @@ def table(results: list) -> str:
     for r in results:
         loader = f"{r.get('loader', '?')} {r.get('loader_version') or ''}".strip()
         why = re.sub(r"\s+", " ", (r.get("reason") or "").replace("|", "/"))[:160]
-        lines.append(f"| {r['slug']} | {r.get('version_number') or ''} | {r.get('minecraft', '?')} | {loader} | {r.get('java', '')} "
+        java = r.get("java", "")
+        if java != r.get("java_wanted", java):
+            java = f"{java} (asks for {r['java_wanted']})"
+        lines.append(f"| {r['slug']} | {r.get('version_number') or ''} | {r.get('minecraft', '?')} | {loader} | {java} "
                      f"| {r.get('files', '')} | {round(r.get('bytes', 0) / (1 << 20))} | {r.get('attempts', '')} | {r['verdict']} | {why} |")
     return "\n".join(lines) + "\n"
 

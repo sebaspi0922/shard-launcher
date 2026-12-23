@@ -32,6 +32,22 @@ class WhoseFault(unittest.TestCase):
             got = self.blame(f"{URL}: expected x", "hash_mismatch", available=lambda f, there=there: there)
             self.assertEqual(got, verdict)
 
+    def test_the_file_of_the_error_and_not_one_with_a_shorter_url(self):
+        pack = index()
+        pack["files"].append({**pack["files"][0], "path": "mods/b.jar", "downloads": [URL + ".b"]})
+        got = lab.blame({"kind": "hash_mismatch", "message": f"downloaded from {URL}.b does not match"}, "files",
+                        pack, FORGE, available=lambda f: True)
+        self.assertEqual(got[0], "shard")
+        self.assertIn("mods/b.jar", got[1])
+
+    def test_a_file_rejected_only_for_its_size(self):
+        message = f"the file downloaded from {URL} does not match (expected 17468 bytes, got 16312 bytes)"
+        error = {"kind": "hash_mismatch", "message": message}
+        got = lab.blame(error, "files", index(), FORGE, available=lambda f: True)
+        self.assertEqual(got, ("shard", "mods/a.jar: rejected only for its size (expected 17468 bytes, got 16312 bytes), "
+                                        "its hash matches"))
+        self.assertEqual(lab.blame(error, "files", index(), FORGE, available=lambda f: False)[0], "pack")
+
     def test_a_loader(self):
         for there, verdict in [(True, "shard"), (False, "pack"), (None, "unclear")]:
             self.assertEqual(self.blame("Forge x is not for y", published=lambda g, there=there: there), verdict)
@@ -95,6 +111,35 @@ class Disk(unittest.TestCase):
             (game / "server.properties").write_bytes(b"s")
             self.assertEqual(problems(), ["missing: mods/a.jar", "wrong content: a.txt",
                                           "only for the server: mods/server.jar", "only for the server: server.properties"])
+
+
+class Report(unittest.TestCase):
+    def test_the_error_is_the_one_that_the_reason_explains(self):
+        """With several bad files, each attempt can stop at another one."""
+        data = index()
+        data["files"].append({**data["files"][0], "path": "mods/b.jar", "downloads": [URL + ".b"]})
+        errors = [{"kind": "hash_mismatch", "message": f"downloaded from {u} does not match (expected 1 bytes, got 2 bytes)"}
+                  for u in (URL, URL, URL + ".b")]
+        probes = [{"stages": [{"name": "files", "ok": False, "error": e}]} for e in errors]
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+
+            def fetch(url, dest):
+                body = zip_bytes({"modrinth.index.json": json.dumps(data)}) if dest.name == "pack.mrpack" else b"a"
+                dest.write_bytes(body)
+                return {"size": len(body), "sha1": sha1(body)}
+
+            args = mock.Mock(max_disk_gb=100, jobs=1, connections=1, retry_wait=0)
+            with mock.patch.object(lab, "fetch", fetch), mock.patch.object(lab, "run_probe", side_effect=probes):
+                got = lab.check(args, tmp / "data", {"slug": "x", "url": "https://x/p.mrpack"}, tmp)
+        self.assertIn("mods/b.jar", got["reason"])
+        self.assertIn(URL + ".b", got["error"]["message"])
+
+    def test_the_java_that_the_game_asks_for(self):
+        def java(chosen, wanted):
+            return lab.table([{"slug": "x", "verdict": "ok", "java": chosen, "java_wanted": wanted}]).splitlines()[-1]
+        self.assertIn("| 25 (asks for 17) |", java(25, 17))
+        self.assertIn("| 17 |", java(17, 17))
 
 
 class Choosing(unittest.TestCase):

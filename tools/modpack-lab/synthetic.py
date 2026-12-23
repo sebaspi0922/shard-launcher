@@ -8,7 +8,7 @@ from mirror import CDN, World, sha1, zip_bytes
 # here with the change that fixes them.
 KNOWN_FAILURES = {
     "forge-1.7.10-short-version", "forge-1.8.9-short-version", "neoforge-1.20.1-long-version", "second-url",
-    "forge-1.12.2", "forge-1.16.5-window-only", "forge-1.20.1-window-only",
+    "forge-1.12.2", "forge-1.16.5-window-only", "forge-1.20.1-window-only", "wrong-size",
 }
 
 
@@ -34,12 +34,13 @@ class Pack:
     def url(self, name: str) -> str:
         return f"https://{CDN}/data/{self.slug}/versions/1/{name}"
 
-    def file(self, path: str, body: bytes, urls=None, client: str = "required", serve: bool = True, **answer):
+    def file(self, path: str, body: bytes, urls=None, client: str = "required", serve: bool = True,
+             size: int = None, **answer):
         url = self.url(path.rsplit("/", 1)[-1])
         if serve:
             self.world.put(url, body, **answer)
         self.files.append({"path": path, "hashes": {"sha1": sha1(body), "sha512": hashlib.sha512(body).hexdigest()},
-                           "env": {"client": client, "server": "optional"}, "downloads": urls or [url], "fileSize": len(body)})
+                           "env": {"client": client, "server": "optional"}, "downloads": urls or [url], "fileSize": len(body) if size is None else size})
         return self
 
     def mod(self, mod_id: str, depends=(), **options):
@@ -107,6 +108,10 @@ def add_packs(world: World) -> list:
     many = pack("many-files", "1.20.1", "fabric", "0.19.3")
     for i in range(400):
         many.mod(f"m{i}")
+
+    # The hash is right and only the size is wrong: Better MC does it.
+    p = pack("wrong-size", "1.20.1", "fabric", "0.19.3").mod("lab_one")
+    p.mod("too_small", size=100).mod("too_large", size=17468)
 
     # Failures of the server that go away, and that do not.
     pack("server-hiccup", "1.20.1", "fabric", "0.19.3").mod("lab_one", fail_first=2)

@@ -1,7 +1,7 @@
 # Modpack lab
 
 Installs a fixed list of modpacks with the core of Shard and says which ones fail and why. It
-goes as far as the launch command: it never starts the game, uses no account and accepts no EULA.
+goes as far as the launch command: it never starts the game, logs in nowhere and accepts no EULA.
 
 ```sh
 cargo build -p lcore --example pack_probe --locked
@@ -29,8 +29,10 @@ maven.neoforged.net, api.adoptium.net, github.com and release-assets.githubuserc
 
 ## What it checks
 
-`core/examples/pack_probe.rs` installs the pack like the app does and builds the arguments with an
-empty session. Then `lab.py` reads the `.mrpack` on its own and compares: every file for the client
+`core/examples/pack_probe.rs` installs the pack like the app does and asks the real launch
+(`Core::prepare_launch`) for the command, with an offline account that only exists in the data
+folder of the lab. So the Java in the report is the one that the game would start with; when the
+game asks for another version, the table says which. Then `lab.py` reads the `.mrpack` on its own and compares: every file for the client
 is there with its SHA-1, overrides win in their order, nothing that is only for the server is left,
 the loader and the Minecraft version are the declared ones, the Java is the one the game asks for
 and the command has every library, a main class and no `${variable}`. The Doctor reads the metadata

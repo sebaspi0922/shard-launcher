@@ -1,9 +1,10 @@
 //! Installs one modpack with the core and prints, as JSON, how far it got: the pack is read,
-//! its files and overrides are placed, the loader and the game are installed, a Java is chosen
-//! and the launch arguments are built. The game is never started.
+//! its files and overrides are placed, the loader and the game are installed and
+//! `Core::prepare_launch`, the one of the real launch, chooses the Java and builds the command.
+//! The game is never started.
 //!
-//! No account is involved: `Core::prepare_launch` asks for one, so the arguments are built with
-//! `build_args` and an empty session, which is only text and opens nothing.
+//! `prepare_launch` asks for an account: it gets an offline one that only exists in the data
+//! folder of the probe. Nothing logs in.
 //!
 //! `tools/modpack-lab/lab.py` runs it once per pack. By hand:
 //!
@@ -15,13 +16,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use lcore::auth::{Session, UserType};
 use lcore::content::{Content, ContentEndpoints};
 use lcore::download::Verify;
-use lcore::launch::{ArgsInput, build_args};
-use lcore::meta::rules::Platform;
-use lcore::secrets::{MemoryStore, Secret};
-use lcore::{Core, Error, Options, Result};
+use lcore::launch::LaunchOptions;
+use lcore::secrets::MemoryStore;
+use lcore::{Core, Error, Options, Result, java};
 use serde_json::{Value, json};
 
 /// The stages that ran, in order. The first one that fails is the last.
@@ -51,6 +50,16 @@ fn error_json(e: &Error) -> Value {
         "cause": e.cause(),
         "message": e.to_string(),
         "detail": e.detail(),
+    })
+}
+
+/// The offline account of the data folder, which several packs can share.
+async fn lab_account(core: &Core) -> Result<String> {
+    const NAME: &str = "lab";
+    let accounts = core.accounts().await?.accounts;
+    Ok(match accounts.into_iter().find(|a| a.name == NAME) {
+        Some(account) => account.id,
+        None => core.add_offline_account(NAME).await?.id,
     })
 }
 
@@ -100,39 +109,28 @@ async fn probe(
     let game = stages
         .run("game", core.install_version(&version_id, Verify::Full))
         .await?;
-    let major = game.version.java_major();
-    let java = stages.run("java", core.ensure_java(major)).await?;
-    out["java"] = json!({ "wanted": major, "chosen": java });
 
     let command = async {
-        let settings = core.settings().await;
-        let session = Session {
-            uuid: "00000000000000000000000000000000".into(),
-            name: "lab".into(),
-            access_token: Secret::new("0"),
-            user_type: UserType::Legacy,
+        let options = LaunchOptions {
+            account: Some(lab_account(core).await?),
+            ..Default::default()
         };
-        let args = build_args(&ArgsInput {
-            installed: &game,
-            instance: &instance,
-            session: &session,
-            game_dir: &game_dir,
-            libraries_dir: &core.paths().libraries_dir(),
-            memory_mb: instance.memory_mb(settings.default_memory_mb),
-            jvm_args: settings.default_jvm_args.clone(),
-            server: None,
-            platform: &Platform::current(),
-        });
-        Ok(json!({
-            "program": java.path,
-            "args": args,
-            "cwd": game_dir,
-            "main_class": game.version.main_class,
-            "client_jar": game.client_jar,
-            "classpath": game.classpath,
-        }))
+        core.prepare_launch(&instance.id, &options).await
     };
-    out["command"] = stages.run("command", command).await?;
+    let (_, command) = stages.run("command", command).await?;
+    out["command"] = json!({
+        "program": command.program,
+        "args": command.args,
+        "cwd": command.cwd,
+        "main_class": game.version.main_class,
+        "client_jar": game.client_jar,
+        "classpath": game.classpath,
+    });
+    let java = stages.run("java", java::probe(&command.program)).await?;
+    out["java"] = json!({
+        "wanted": game.version.java_major(),
+        "chosen": { "path": java.path, "version": java.version, "major": java.major },
+    });
     Some(())
 }
 
