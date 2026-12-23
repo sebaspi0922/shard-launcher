@@ -131,11 +131,10 @@ Some older code comments and the design notes in `docs/` are still in Spanish. T
 
 ## Ideas for a first change
 
-These come from the list of known debt in [#435](https://github.com/sebaspi0922/shard-launcher/issues/435). None changes what the app does, so they are a good way to learn the project. The rule is the same: say which one you want in an issue and wait for a yes.
+Neither of these changes what the app does, so they are a good way to learn the project. The rule is the same: say which one you want in an issue and wait for a yes. The [open issues](https://github.com/sebaspi0922/shard-launcher/issues) have the rest.
 
-- **One helper instead of several copies** ([#278](https://github.com/sebaspi0922/shard-launcher/issues/278), [#268](https://github.com/sebaspi0922/shard-launcher/issues/268)). Some tests in `core/` compute SHA-1 on their own instead of using `sha1_hex`.
-- **Repeated helpers in the UI tests** ([#314](https://github.com/sebaspi0922/shard-launcher/issues/314)). `by_label` and `wait` are written again in several files of `ui/tests/`, although `ui/tests/comun/` has them.
-- **Slint components with the same name** ([#411](https://github.com/sebaspi0922/shard-launcher/issues/411)). `IconAction`, `StageProgress` and `Viewer` are each defined in two screens. The images must stay the same.
+- **Two tests with their own copy of a helper.** `ui/tests/progreso_sin_controlador.rs` and `ui/tests/progreso_tanda.rs` write `wait` again, although `ui/tests/comun/` has `wait_hasta`, which does the same with the time limit you give it. Keep their 30 seconds.
+- **One icon button instead of two.** `IconAction` is defined in `ui/slint/screens/content.slint` and in `servers.slint`. They differ in the corners, the icon's size and color, and the disabled and busy states, so the shared one needs those as properties. The images must stay the same.
 
 ## License
 
