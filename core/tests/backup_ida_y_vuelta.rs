@@ -8,15 +8,15 @@
 //! link to a folder inside is not stored and comes back as it was, like the rest of what
 //! is omitted.
 
+mod comun;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
+use comun::abrir_con_instancia;
+use lcore::Core;
 use lcore::backup::{BackupRequest, RestoreMode};
-use lcore::instance::{GameVersion, LoaderKind, NewInstance};
-use lcore::secrets::MemoryStore;
-use lcore::{Core, Options};
 use proptest::prelude::*;
 use proptest::sample::Index;
 use proptest::test_runner::{Config, RngSeed};
@@ -213,31 +213,6 @@ fn crear_extras(_: &Path, _: &Path, _: &[PathBuf], _: &[PathBuf], _: &Extras) ->
     Copias::default()
 }
 
-async fn abrir(dir: &Path) -> (Core, String) {
-    let core = Core::open(Options {
-        data_dir: Some(dir.to_path_buf()),
-        secrets: Some(Arc::new(MemoryStore::default())),
-        offline: true,
-        ..Options::default()
-    })
-    .await
-    .unwrap();
-    let id = core
-        .create_instance(NewInstance {
-            name: "Pruebas".into(),
-            game: GameVersion {
-                mc: "1.21".into(),
-                loader: LoaderKind::Vanilla,
-                loader_version: None,
-                extra: Default::default(),
-            },
-        })
-        .await
-        .unwrap()
-        .id;
-    (core, id)
-}
-
 proptest! {
     #![proptest_config(config(32))]
 
@@ -250,7 +225,7 @@ proptest! {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(async {
             let tmp = tempfile::tempdir().unwrap();
-            let (core, id) = abrir(&tmp.path().join("datos")).await;
+            let (core, id) = abrir_con_instancia(&tmp.path().join("datos")).await;
             let game = core.instance_game_dir(&id).unwrap();
             fs::create_dir_all(&game).unwrap();
             let (mut carpetas, mut archivos) = (Vec::new(), Vec::new());
@@ -307,7 +282,7 @@ proptest! {
 #[tokio::test]
 async fn restaurar_completo_conserva_la_copia_previa_si_lo_omitido_no_cabe() {
     let tmp = tempfile::tempdir().unwrap();
-    let (core, id) = abrir(tmp.path()).await;
+    let (core, id) = abrir_con_instancia(tmp.path()).await;
     let game = core.instance_game_dir(&id).unwrap();
     fs::create_dir_all(&game).unwrap();
     fs::write(game.join("config"), "archivo").unwrap();
@@ -378,7 +353,7 @@ fn retocar_zip(core: &Core, id: &str, backup: &str, entradas: &[(&str, &str)]) {
 #[tokio::test]
 async fn restaurar_completo_junta_las_carpetas_omitidas_con_las_del_backup() {
     let tmp = tempfile::tempdir().unwrap();
-    let (core, id) = abrir(tmp.path()).await;
+    let (core, id) = abrir_con_instancia(tmp.path()).await;
     let game = core.instance_game_dir(&id).unwrap();
     fs::create_dir_all(game.join("logs/viejos")).unwrap();
     fs::write(game.join("logs/otro.log"), "otro").unwrap();
@@ -414,7 +389,7 @@ async fn restaurar_completo_junta_las_carpetas_omitidas_con_las_del_backup() {
 #[tokio::test]
 async fn restaurar_completo_si_chocan_gana_lo_restaurado_y_se_conserva_lo_previo() {
     let tmp = tempfile::tempdir().unwrap();
-    let (core, id) = abrir(tmp.path()).await;
+    let (core, id) = abrir_con_instancia(tmp.path()).await;
     let game = core.instance_game_dir(&id).unwrap();
     fs::create_dir_all(game.join("logs")).unwrap();
     fs::write(game.join("a.tmp"), "viejo").unwrap();
@@ -460,7 +435,7 @@ async fn restaurar_completo_falla_antes_de_tocar_game_si_no_puede_recorrerlo() {
     use std::os::unix::fs::PermissionsExt;
 
     let tmp = tempfile::tempdir().unwrap();
-    let (core, id) = abrir(tmp.path()).await;
+    let (core, id) = abrir_con_instancia(tmp.path()).await;
     let game = core.instance_game_dir(&id).unwrap();
     fs::create_dir_all(game.join("logs")).unwrap();
     fs::write(game.join("logs/latest.log"), "log").unwrap();

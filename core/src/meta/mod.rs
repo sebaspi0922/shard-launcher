@@ -78,6 +78,18 @@ impl Core {
         crate::fsutil::read_json(&self.version_json_path(id)?).await
     }
 
+    /// Like [`Self::installed_version_json`], for a loader that can put its profile back: with a
+    /// network, a damaged one (cut by a power loss) counts as missing.
+    pub(crate) async fn readable_version_json(&self, id: &str) -> Result<Option<VersionInfo>> {
+        match self.installed_version_json(id).await {
+            Err(e @ Error::Json { .. }) if !self.http().is_offline() => {
+                tracing::warn!(error = %e, "damaged loader profile; installing it again");
+                Ok(None)
+            }
+            r => r,
+        }
+    }
+
     /// Saves a version JSON (loader profile, installer...).
     pub async fn save_version_json(&self, raw: &[u8]) -> Result<VersionInfo> {
         let info: VersionInfo =
@@ -167,14 +179,21 @@ impl Core {
             }
             // Mojang ones are validated against the manifest; loader profiles and imported
             // versions are used as they are.
-            let info = match self.installed_version_json(&current).await? {
-                Some(info) if info.inherits_from.is_some() => info,
-                Some(info) => match self.vanilla_version(&current).await {
+            let info = match self.installed_version_json(&current).await {
+                Ok(Some(info)) if info.inherits_from.is_some() => info,
+                Ok(Some(info)) => match self.vanilla_version(&current).await {
                     Ok(v) => v,
                     Err(Error::VersionNotFound(_)) => info,
                     Err(e) => return Err(e),
                 },
-                None => self.vanilla_version(&current).await?,
+                Ok(None) => self.vanilla_version(&current).await?,
+                // Damaged: Mojang's are downloaded again. An imported one cannot be, and its
+                // error is the one that says what is wrong.
+                Err(damaged @ Error::Json { .. }) => match self.vanilla_version(&current).await {
+                    Err(Error::VersionNotFound(_)) => return Err(damaged),
+                    r => r?,
+                },
+                Err(e) => return Err(e),
             };
             let parent = info.inherits_from.clone();
             chain.push(info);

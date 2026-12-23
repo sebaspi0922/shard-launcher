@@ -1240,7 +1240,7 @@ async fn iconos_de_lo_instalado_por_proyecto_y_por_sha1_con_cache() {
     std::fs::write(game.join("mods/registrado.jar"), b"registrado").unwrap();
     std::fs::write(game.join("mods/suelto.jar"), b"suelto").unwrap();
     std::fs::write(game.join("mods/casero.jar"), b"casero").unwrap();
-    update_index(&env.content.index_path(&inst.id).unwrap(), |idx| {
+    update_index(&env.content, &inst.id, |idx| {
         idx.upsert(ContentFile {
             kind: "mod".into(),
             file: "registrado.jar".into(),
@@ -2592,7 +2592,7 @@ async fn doctor_identifica_sin_red_lo_que_registro_shard() {
     std::fs::create_dir_all(game.join("mods")).unwrap();
     std::fs::write(game.join("mods/a.jar"), b"a").unwrap();
     std::fs::write(game.join("mods/b.jar"), b"b-cambiado").unwrap();
-    update_index(&env.content.index_path(&inst.id).unwrap(), |idx| {
+    update_index(&env.content, &inst.id, |idx| {
         for (file, data) in [("a.jar", &b"a"[..]), ("b.jar", &b"b"[..])] {
             idx.upsert(ContentFile {
                 kind: "mod".into(),
@@ -4064,14 +4064,18 @@ async fn un_arreglo_de_contenido_que_no_se_puede_resolver_no_deja_backup() {
     assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
 }
 
+mod actualizar_cortado;
 mod curseforge_opcionales;
 mod dependencia_puesta_a_mano;
 mod disabled_ida_y_vuelta;
 mod doctor_dependencia_desactivada;
 mod en_paralelo;
+#[cfg(target_os = "linux")]
+mod half_copied;
 mod hash_instalado;
 mod horizon_registro;
 mod indice_huerfano;
+mod instalar_a_la_vez;
 mod lista_grande;
 mod no_bajar_canal;
 mod origen;
@@ -4080,3 +4084,4 @@ mod props_backups;
 mod props_tareas;
 mod quitar_shader_horizon;
 mod tamano_declarado;
+mod two_processes;

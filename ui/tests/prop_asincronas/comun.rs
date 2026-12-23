@@ -2,13 +2,17 @@
 //! window and a structured record of what the UI requests from the core (with the turn
 //! numbers the backend would return).
 
+#[path = "../comun/mod.rs"]
+mod compartido;
+use compartido::NoActions;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use proptest::test_runner::{Config, RngSeed, TestError, TestRunner};
 use shard_ui::MainWindow;
 use shard_ui::accounts::{AccountActions, Accounts};
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::fixtures;
 use shard_ui::skins::{Apply, SkinActions, Skins};
 use slint::ComponentHandle;
@@ -49,15 +53,6 @@ pub fn run<S: proptest::strategy::Strategy>(
         Err(TestError::Fail(why, input)) => panic!("{why}\nentrada mínima: {input:#?}"),
         Err(e) => panic!("{e}"),
     }
-}
-
-pub struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
 }
 
 /// Test window and controller, without accounts or anything else.

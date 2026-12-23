@@ -6,25 +6,21 @@
 //! A single `#[test]` (Slint's test backend starts once per process). The landscape cap
 //! (64 MiB) is in `tope_de_paisajes.rs`.
 
+mod comun;
+use comun::NoActions;
+
 use std::io::Cursor;
 use std::rc::Rc;
 
 use base64::Engine as _;
 use shard_ui::accounts::Accounts;
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::skin::sample_cape;
 use shard_ui::skins::{CapeRef, Profile, SkinRef, Skins};
 use shard_ui::{MainWindow, Palette, SkinsState};
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, Image, Model, Rgba8Pixel};
-
-/// Actions that do nothing: only the caches matter here.
-struct Nada;
-
-impl Actions for Nada {
-    fn play(&self, _: &str) {}
-}
 
 /// Where the image's pixels are: two images that come out of the same cache share a buffer;
 /// one created anew does not.
@@ -50,7 +46,7 @@ fn app() -> (MainWindow, Rc<Controller>, Rc<Skins>) {
     let ui = MainWindow::new().unwrap();
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
     ui.set_animate_background(false);
-    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(Nada));
+    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
     let rec = Recorder::default();
     let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec.clone()), Box::new(|| 0));
     let skins = Skins::new(&ui, ctl.clone(), acc.clone(), Box::new(rec.clone()));

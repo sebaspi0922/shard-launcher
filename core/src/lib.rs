@@ -11,6 +11,7 @@ pub mod download;
 pub mod engines;
 pub mod error;
 pub mod events;
+mod file_lock;
 pub mod fsutil;
 #[cfg(fuzzing)]
 #[doc(hidden)]

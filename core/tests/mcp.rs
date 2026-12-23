@@ -1,8 +1,11 @@
 //! Smoke test of `shard mcp`: JSON-RPC over stdio as an MCP client speaks it.
 
+mod comun;
+
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 
+use comun::sha1_hex;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
 use serde_json::{Value, json};
@@ -797,7 +800,6 @@ fn jar_de(slug: &str) -> Vec<u8> {
 /// Minecraft 1.21.1 with Fabric. The jar download is in no cache: without network it only
 /// works if the jar is already on disk.
 fn sembrar_mod(data: &std::path::Path, (slug, id, archivo): (&str, &str, &str)) {
-    use sha1::{Digest, Sha1};
     let api = "https://api.modrinth.com/v2";
     let jar = jar_de(slug);
     let proyecto = json!({"id": id, "slug": slug, "project_type": "mod", "title": slug});
@@ -813,7 +815,7 @@ fn sembrar_mod(data: &std::path::Path, (slug, id, archivo): (&str, &str, &str)) 
             "id": format!("v-{slug}"), "project_id": id, "name": slug,
             "version_number": "1.0.0", "game_versions": ["1.21.1"], "loaders": ["fabric"],
             "version_type": "release", "date_published": "2026-01-01T00:00:00Z",
-            "files": [{"hashes": {"sha1": hex::encode(Sha1::digest(&jar))},
+            "files": [{"hashes": {"sha1": sha1_hex(&jar)},
                        "url": format!("https://cdn.modrinth.com/{archivo}"),
                        "filename": archivo, "primary": true, "size": jar.len()}],
             "dependencies": [],
@@ -825,11 +827,10 @@ fn sembrar_mod(data: &std::path::Path, (slug, id, archivo): (&str, &str, &str)) 
 /// a backup): it does not return the test plan as if it had been requested.
 #[test]
 fn install_de_un_mod_ya_presente_lo_registra() {
-    use sha1::{Digest, Sha1};
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
     let jar = b"jar de sodium".to_vec();
-    let sha1 = hex::encode(Sha1::digest(&jar));
+    let sha1 = sha1_hex(&jar);
     let mut c = Client::start(data);
     c.call(
         1,

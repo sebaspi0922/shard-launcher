@@ -5,7 +5,9 @@
 //! A single `#[test]`: the Slint test backend starts once per process.
 
 mod comun;
-use comun::{by_id, click_y_settle as click, key, settle, teclado, type_text};
+use comun::{
+    all_by_label as by_label, by_id, click_y_settle as click, key, settle, teclado, type_text,
+};
 
 use std::rc::Rc;
 
@@ -73,10 +75,6 @@ fn app(lang: &str) -> App {
         servers,
         rec,
     }
-}
-
-fn by_label(ui: &MainWindow, label: &str) -> Vec<ElementHandle> {
-    ElementHandle::find_by_accessible_label(ui, label).collect()
 }
 
 /// The accessible labels of the elements with that id.

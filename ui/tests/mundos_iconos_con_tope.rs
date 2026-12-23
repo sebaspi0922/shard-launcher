@@ -4,21 +4,18 @@
 //!
 //! A single `#[test]`: Slint's test backend starts once per process.
 
+mod comun;
+use comun::NoActions;
+
 use std::path::{Path, PathBuf};
 
 use lcore::world::WorldInfo;
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::worlds::{ICON_SIDE, Worlds};
 use shard_ui::{InstanceTab, MainWindow};
 use slint::ComponentHandle;
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn play(&self, _: &str) {}
-}
 
 const ID: &str = "survival-amigos";
 const MUNDOS: usize = 4;
