@@ -49,8 +49,13 @@ def callbacks_por_global() -> dict:
 
 class BancoCompilable(unittest.TestCase):
     def test_los_callbacks_que_invoca_el_banco_existen(self):
-        invocaciones = INVOCACION.findall(sin_comentarios(DRIVER.read_text(encoding="utf-8")))
+        driver = sin_comentarios(DRIVER.read_text(encoding="utf-8"))
+        invocaciones = INVOCACION.findall(driver)
         self.assertTrue(invocaciones, "no invocation found; did the script format change?")
+        # Through a variable (`let st = ui.global::<X>(); st.invoke_y()`) it would not be checked.
+        self.assertEqual(
+            len(invocaciones), driver.count(".invoke_"), "invoke callbacks as `global::<X>().invoke_y(`"
+        )
         declarados = callbacks_por_global()
         faltan = [
             f"{g}.{n}"

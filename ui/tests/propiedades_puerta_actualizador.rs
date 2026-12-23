@@ -4,16 +4,17 @@
 //! tested, which decides and schedules; `schedule_update_checks` only calls it with
 //! `PACKAGE_VERSION` and `Package::detect()`. Not covered: that wiring (a condition added in
 //! `schedule_update_checks`, outside `programar_consultas`, is not caught by this test) and
-//! the 20 s wait with its loop, which are not waited for: the runtime is dropped at the end.
+//! what the task does after its 20 s wait, which is not waited for: only that it is alive.
 
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use lcore::update::Package;
 use lcore::{Core, Options};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 use shard_ui::backend::Backend;
+use tokio::runtime::Runtime;
 
 fn config(cases: u32) -> Config {
     Config {
@@ -24,17 +25,21 @@ fn config(cases: u32) -> Config {
     }
 }
 
-/// A real backend (core in a temporary folder, no network) that lasts the whole test
-/// process; the tasks it schedules sleep 20 s and never get to run.
-fn backend() -> &'static Backend {
-    static B: OnceLock<(Backend, tokio::runtime::Runtime, tempfile::TempDir)> = OnceLock::new();
-    &B.get_or_init(|| {
+/// A real backend (core in a temporary folder, no network) and the runtime where it schedules,
+/// apart from the one of the core so that its tasks are the only ones there. They sleep 20 s and
+/// never get to run.
+fn backend() -> &'static (Backend, Runtime, Runtime, tempfile::TempDir) {
+    static B: OnceLock<(Backend, Runtime, Runtime, tempfile::TempDir)> = OnceLock::new();
+    B.get_or_init(|| {
         let dir = tempfile::tempdir().unwrap();
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()
-            .unwrap();
+        let runtime = || {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_all()
+                .build()
+                .unwrap()
+        };
+        let (tareas, rt) = (runtime(), runtime());
         let core = rt
             .block_on(Core::open(Options {
                 data_dir: Some(dir.path().to_path_buf()),
@@ -43,9 +48,19 @@ fn backend() -> &'static Backend {
                 ..Default::default()
             }))
             .unwrap();
-        (Backend::new(core, rt.handle().clone()), rt, dir)
+        (Backend::new(core, tareas.handle().clone()), tareas, rt, dir)
     })
-    .0
+}
+
+/// What `programar_consultas` returns and how many tasks it leaves alive.
+fn programa(version: &str, paquete: &Package) -> (bool, usize) {
+    // One property at a time: the count is of all the tasks.
+    static TURNO: Mutex<()> = Mutex::new(());
+    let _turno = TURNO.lock().unwrap_or_else(|e| e.into_inner());
+    let (backend, tareas, ..) = backend();
+    let antes = tareas.metrics().num_alive_tasks();
+    let dicho = backend.programar_consultas(version, paquete);
+    (dicho, tareas.metrics().num_alive_tasks() - antes)
 }
 
 /// The seven packages, with varied AppImage paths.
@@ -92,12 +107,12 @@ proptest! {
     /// With a package version they are scheduled, whatever the package.
     #[test]
     fn con_version_de_paquete_siempre_busca(v in version(), p in paquete()) {
-        prop_assert!(backend().programar_consultas(&v, &p), "{v:?} {p:?}");
+        prop_assert_eq!(programa(&v, &p), (true, 1), "{:?} {:?}", v, p);
     }
 
     /// Without a package version (own build) it never schedules.
     #[test]
     fn sin_version_de_paquete_nunca_busca(p in paquete()) {
-        prop_assert!(!backend().programar_consultas("", &p), "{p:?}");
+        prop_assert_eq!(programa("", &p), (false, 0), "{:?}", p);
     }
 }

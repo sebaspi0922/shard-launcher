@@ -184,3 +184,119 @@ async fn otro_proceso_abre_la_instancia_mientras_se_prepara() {
         "el registro de la primera partida sigue intacto"
     );
 }
+
+/// An instance ready to launch whose client is downloaded from `base` and whose game would save a
+/// world as soon as it opens.
+async fn instance_that_saves_a_world(core: &Core, dir: &Path, base: &str) -> String {
+    escribir_version_falsa(core.paths(), base, CLIENTE, None);
+    core.add_offline_account("Alex").await.unwrap();
+    let java = dir.join("java.sh");
+    comun::write(&java, "#!/bin/sh\nmkdir -p saves/New\n");
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&java, mode).unwrap();
+    let id = core
+        .create_instance(NewInstance {
+            name: "X".into(),
+            game: GameVersion {
+                mc: "falsa".into(),
+                loader: LoaderKind::Vanilla,
+                loader_version: None,
+                extra: Default::default(),
+            },
+        })
+        .await
+        .unwrap()
+        .id;
+    core.update_instance(&id, |i| i.java.path = Some(java))
+        .await
+        .unwrap();
+    id
+}
+
+/// The launch of a deleted instance fails and leaves nothing in its place: a game there would save
+/// its worlds in a folder that is no longer an instance.
+async fn assert_not_opened(
+    core: &Core,
+    id: &str,
+    launch: tokio::task::JoinHandle<lcore::Result<lcore::launch::GameInfo>>,
+) {
+    let launched = tokio::time::timeout(Duration::from_secs(30), launch)
+        .await
+        .unwrap()
+        .unwrap();
+    while !core.running_games().await.is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let folder = core.instance_dir(id).unwrap();
+    let left: Option<Vec<_>> = std::fs::read_dir(&folder)
+        .ok()
+        .map(|d| d.map(|e| e.unwrap().file_name()).collect());
+    let error = launched.map(|g| g.pid).map_err(|e| e.kind());
+    assert_eq!((error, left), (Err("instance_not_found"), None));
+}
+
+/// The instance goes to the trash while its client is being downloaded.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_instance_deleted_while_it_is_prepared_is_not_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = MockServer::start().await;
+    let (go_on, senal) = mpsc::channel();
+    let (llegada, download_started) = mpsc::channel();
+    Mock::given(method("GET"))
+        .and(path("/cliente.jar"))
+        .respond_with(JarTrasLaSenal {
+            senal: Mutex::new(senal),
+            llegada,
+        })
+        .mount(&server)
+        .await;
+    let core = comun::abrir(dir.path()).await;
+    let id = instance_that_saves_a_world(&core, dir.path(), &server.uri()).await;
+
+    let launch = tokio::spawn({
+        let (core, id) = (core.clone(), id.clone());
+        async move { core.launch(&id, LaunchOptions::default()).await }
+    });
+    let limit = Instant::now() + Duration::from_secs(30);
+    while download_started.try_recv().is_err() {
+        assert!(Instant::now() < limit, "the download did not start");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    core.delete_instance(&id).await.unwrap();
+    go_on.send(()).unwrap();
+    assert_not_opened(&core, &id, launch).await;
+}
+
+/// The instance goes to the trash once everything is ready, while the launch waits for another
+/// Shard to finish opening a game.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_instance_deleted_right_before_opening_it_is_not_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = comun::abrir_sin_red(dir.path()).await;
+    let id = instance_that_saves_a_world(&core, dir.path(), "http://invalid.test").await;
+    // Already installed: nothing to download.
+    comun::write(core.paths().versions_dir().join("falsa/falsa.jar"), CLIENTE);
+    let locks = core.paths().root().join("locks");
+    std::fs::create_dir_all(&locks).unwrap();
+    let turn = std::fs::File::create(locks.join("sessions.lock")).unwrap();
+    turn.lock().unwrap();
+    // Preparing the launch creates it again.
+    let game_dir = core.instance_game_dir(&id).unwrap();
+    let _ = std::fs::remove_dir_all(&game_dir);
+
+    let launch = tokio::spawn({
+        let (core, id) = (core.clone(), id.clone());
+        async move { core.launch(&id, LaunchOptions::default()).await }
+    });
+    let limit = Instant::now() + Duration::from_secs(30);
+    while !game_dir.exists() {
+        assert!(Instant::now() < limit, "the launch was not prepared");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // From here on it only has to build the arguments.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!launch.is_finished());
+    core.delete_instance(&id).await.unwrap();
+    drop(turn);
+    assert_not_opened(&core, &id, launch).await;
+}

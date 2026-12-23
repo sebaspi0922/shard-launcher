@@ -8,7 +8,7 @@ use lcore::backup::BackupEntry;
 use lcore::instance::BackupSettings;
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
-use shard_ui::backups::{BackupActions, Backups};
+use shard_ui::backups::{BackupActions, Backups, Edited};
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::{BackupsState, InstanceTab};
@@ -50,7 +50,7 @@ impl BackupActions for Rec {
         });
     }
     fn restore(&self, _: &str, _: &str, _: bool, _: Option<String>) {}
-    fn save_settings(&self, _: &str, _: BackupSettings) {}
+    fn save_settings(&self, _: &str, _: BackupSettings, _: Edited) {}
 }
 
 #[derive(Debug, Clone)]

@@ -181,7 +181,7 @@ fn sembrar_manifiesto(core: &Core, sha1_mc: &str) {
     let entrada = json!({
         "url": MANIFEST_URL, "etag": null, "last_modified": null,
         "fetched_at": std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(),
+            .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs(),
         "body": cuerpo.to_string(),
     });
     let nombre = hex::encode(Sha256::digest(MANIFEST_URL.as_bytes()));

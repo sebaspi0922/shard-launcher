@@ -11,7 +11,7 @@ mod comun;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use comun::abrir_sin_red;
+use comun::{abrir_sin_red, write};
 use lcore::doctor::FixAction;
 use lcore::instance::{GameVersion, LoaderKind, NewInstance};
 use lcore::secrets::MemoryStore;
@@ -26,11 +26,6 @@ fn config(cases: u32) -> Config {
         failure_persistence: None,
         ..Config::default()
     }
-}
-
-fn escribir(path: &Path, text: &str) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
 }
 
 /// Everything under `dir` (relative paths, with `/`).
@@ -152,8 +147,8 @@ proptest! {
         }
         let viejo = lineas.join("\n") + "\n";
         let options = env.game.join("options.txt");
-        escribir(&options, &viejo);
-        escribir(&env.game.join("resourcepacks").join(&pack), "zip");
+        write(&options, &viejo);
+        write(env.game.join("resourcepacks").join(&pack), "zip");
         let enlace = enlazar(&options);
         let antes_de = listar(&env.game);
 
@@ -197,9 +192,9 @@ proptest! {
             env.game.join("config/iris.properties"),
             env.game.join("optionsshaders.txt"),
         );
-        escribir(&p_iris, &iris_viejo);
-        escribir(&p_optsh, &optsh_viejo);
-        escribir(&env.game.join("shaderpacks").join(&shader), "zip");
+        write(&p_iris, &iris_viejo);
+        write(&p_optsh, &optsh_viejo);
+        write(env.game.join("shaderpacks").join(&shader), "zip");
         let enlaces = (enlazar(&p_iris), enlazar(&p_optsh));
         let antes_de = listar(&env.game);
 
@@ -238,7 +233,7 @@ fn antiguo(path: &Path) {
 
 fn nueva(core_dir: &Path, rel: &str) -> PathBuf {
     let p = core_dir.join(rel);
-    escribir(&p, "resto");
+    write(&p, "resto");
     p
 }
 
@@ -282,7 +277,7 @@ async fn al_abrir_se_recupera_el_game_apartado_por_una_restauracion_cortada() {
         .await
         .unwrap();
     let dir = core.instance_dir(&inst.id).unwrap();
-    escribir(&dir.join("game/saves/mundo/level.dat"), "mundo");
+    write(dir.join("game/saves/mundo/level.dat"), "mundo");
     // Cut between the two renames of the restore: the previous content is already
     // set aside and the restored one has not come in yet.
     std::fs::rename(dir.join("game"), dir.join("game.old-5")).unwrap();
