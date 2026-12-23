@@ -35,7 +35,8 @@ import { TrashLayer, TrashState, TrashItem } from "screens/instance/trash.slint"
 import { CurseforgeKey, CurseforgeKeyLayer } from "components/curseforge_key.slint";
 import { ContentPage, ContentLayer, ContentState, ProjectItem, SheetVersion, ModpackPhase } from "screens/content.slint";
 import { ServersPage, ServersLayer, ServersState, ServerCard, ServerMenu } from "screens/servers.slint";
-import { FirstRunPage, FirstRunState, RoxyRow } from "screens/first_run.slint";
+import { FirstRunPage, FirstRunState, RoxyRow, OtherCard } from "screens/first_run.slint";
+import { ImportLayer } from "screens/import_dialog.slint";
 import { DoctorLayer, DoctorState, DiagnosisItem } from "screens/doctor.slint";
 import { SettingsPage, SettingsState, StyleCard, JavaItem, JavaInstallItem } from "screens/settings.slint";
 
@@ -55,7 +56,7 @@ export { FriendsState, FriendsView }
 export { CreateInstanceState, PickerData, VersionRow, ChangeVersionState, TrashState, TrashItem }
 export { ContentState, ProjectItem, SheetVersion, ModpackPhase, CurseforgeKey }
 export { ServersState, ServerCard, ServerMenu }
-export { SettingsState, StyleCard, JavaItem, JavaInstallItem, DoctorState, DiagnosisItem, FirstRunState, RoxyRow }
+export { SettingsState, StyleCard, JavaItem, JavaInstallItem, DoctorState, DiagnosisItem, FirstRunState, RoxyRow, OtherCard }
 
 // App background (backdrop.dart): the style's own or a custom image.
 export enum BackdropKind {
@@ -272,6 +273,7 @@ export component MainWindow inherits Window {
     InstanceLayer { }
     BackupsLayer { } // F3 copias
     CreateInstanceLayer { }
+    ImportLayer { }
     ChangeVersionLayer { }
     TrashLayer { }
     ContentTabLayer { }

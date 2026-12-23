@@ -157,6 +157,10 @@ notices! {
     unknown_loader(loader) => "unknown loader: {loader:?}";
     instance_json_unreadable(error) => "unreadable instance.json: {error}";
     instance_json_invalid(error) => "invalid instance.json: {error}";
+    instance_file_unreadable(file, error) => "unreadable {file}: {error}";
+    instance_file_invalid(file, error) => "invalid {file}: {error}";
+    instance_file_missing(file) => "{file} is missing";
+    instance_no_minecraft(file) => "{file} has no Minecraft version";
 
     // --- Instalar un modpack -------------------------------------------------
     pack_no_hash(name) => "{name}: the modpack has no hash; could not verify";

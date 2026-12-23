@@ -6,7 +6,7 @@ import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Fmt } from "../fmt.slint";
 import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
-import { FilledButton, TextButton, Checkbox } from "../components/buttons.slint";
+import { FilledButton, OutlinedButton, TextButton, Checkbox } from "../components/buttons.slint";
 import { EmptyState, ErrorNote } from "../components/feedback.slint";
 import { ColorBadge } from "../components/panels.slint";
 import { Divider } from "../components/controls.slint";
@@ -27,6 +27,22 @@ export struct RoxyRow {
     backups: int,
     // Motivo para omitirla («» = se importa).
     skipped: string,
+}
+
+// Another launcher: Prism, PolyMC, MultiMC or ATLauncher (`other_launchers.rs`).
+export struct OtherCard {
+    title: string,
+    path: string,
+    // 0 nothing, 1 importing, 2 in, 3 failed.
+    status: int,
+    selected: bool,
+    plan-state: LoadState,
+    plan-error: string,
+    count: int,
+    unread: bool,
+    size: string,
+    rows: [RoxyRow],
+    warnings: [string],
 }
 
 export global FirstRunState {
@@ -78,6 +94,15 @@ export global FirstRunState {
     in property <int> import-count;
     in property <string> import-error;
     in property <string> import-error-detail;
+    in property <[OtherCard]> others;
+    // Something ticked in them is still to come, or failed.
+    in property <bool> others-chosen;
+    in property <bool> others-failed;
+    callback other-toggled(int, bool);
+    // Asks for the folder of one that was not found.
+    callback pick-folder;
+    // The import on its own, from Instances.
+    in-out property <bool> import-open;
     callback roxy-toggled(bool);
     callback minecraft-toggled(bool);
     // Also to try again after an error.
@@ -92,8 +117,8 @@ export global FirstRunState {
     // Something ticked is still to come (a Roxy with nothing new is not), and something ticked
     // failed.
     out property <bool> chosen: sources-state == LoadState.ready
-        && (failed || take-minecraft || (take-roxy && (roxy-plan-state != LoadState.ready || roxy-count > 0 || roxy-unread)));
-    out property <bool> failed: (take-roxy && roxy-status == 3) || (take-minecraft && minecraft-status == 3);
+        && (failed || others-chosen || take-minecraft || (take-roxy && (roxy-plan-state != LoadState.ready || roxy-count > 0 || roxy-unread)));
+    out property <bool> failed: (take-roxy && roxy-status == 3) || (take-minecraft && minecraft-status == 3) || others-failed;
 }
 
 // Paso de la columna izquierda (_StepItem).
@@ -285,7 +310,7 @@ component SourceCard inherits Rectangle {
                     alignment: center;
                     horizontal-stretch: 1;
                     Txt { text: root.title; style: Type.title-small; color: root.off ? Palette.text-disabled : Palette.text; }
-                    Txt { text: root.path; style: Type.mono; family: Theme.family-mono; color: root.off ? Palette.text-disabled : Palette.text-muted; }
+                    Txt { text: root.path; style: Type.mono; family: Theme.family-mono; color: root.off ? Palette.text-disabled : Palette.text-secondary; }
                 }
                 if root.status != 0: ColorBadge {
                     text: root.status == 1 ? @tr("firstRunImporting") : root.status == 2 ? @tr("firstRunSourceDone") : @tr("firstRunSourceFailed");
@@ -421,18 +446,46 @@ component WelcomeStep inherits VerticalLayout {
     }
 }
 
-component ImportStep inherits VerticalLayout {
+// What a source brings: the instances, or why not, and its notices.
+component PlanRows inherits VerticalLayout {
+    in property <string> summary;
+    in property <[RoxyRow]> rows;
+    in property <[string]> warnings;
+    if root.summary != "": VerticalLayout {
+        padding-bottom: 12px;
+        Wrapped { text: root.summary; style: Type.body-small; color: Palette.text-secondary; }
+    }
+    for r in root.rows: VerticalLayout {
+        padding-bottom: 6px;
+        HorizontalLayout {
+            opacity: r.skipped != "" ? 0.75 : 1;
+            SmallIcon { item: r; }
+            Rectangle { width: 12px; }
+            Txt { text: r.name; style: Type.body-medium; color: Palette.text; horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
+            // One that could not be read has no version; the reason takes its room.
+            Txt { text: r.mc == "" ? "" : Fmt.version-line(r.mc, r.loader); style: Type.body-small; color: Palette.text-secondary; horizontal-stretch: 0; y: (parent.height - self.height) / 2; }
+            Rectangle { width: 16px; }
+            Txt {
+                width: r.mc == "" ? 280px : 150px;
+                y: (parent.height - self.height) / 2;
+                text: r.skipped != "" ? @tr("firstRunSkipped", r.skipped)
+                    : r.backups > 0 ? r.size + " · " + @tr("firstRunBackups" | "firstRunBackups" % r.backups) : r.size;
+                style: Type.body-small;
+                family: Theme.family-tnum;
+                color: Palette.text-secondary;
+                horizontal-alignment: right;
+            }
+        }
+    }
+    for w in root.warnings: Wrapped { text: "· " + w; style: Type.body-small; color: Palette.warning; }
+}
+
+// The sources, the progress and how it went. The wizard and the dialog of Instances add their
+// title and their buttons.
+export component ImportBody inherits VerticalLayout {
     property <bool> has-roxy: FirstRunState.roxy-path != "";
     property <bool> has-minecraft: FirstRunState.minecraft-path != "";
-    property <bool> none: FirstRunState.sources-state == LoadState.ready && !has-roxy && !has-minecraft;
-    property <bool> chosen: FirstRunState.chosen;
-    property <bool> failed: FirstRunState.failed;
-    property <bool> running: FirstRunState.running;
-    StepHeader {
-        title: @tr("firstRunImportTitle");
-        body: @tr("firstRunImportBody");
-    }
-    Rectangle { height: 24px; }
+    out property <bool> none: FirstRunState.sources-state == LoadState.ready && !has-roxy && !has-minecraft && FirstRunState.others.length == 0;
     Rectangle {
         vertical-stretch: 1;
         if FirstRunState.sources-state == LoadState.loading: Spinner { }
@@ -443,90 +496,103 @@ component ImportStep inherits VerticalLayout {
         if root.none: EmptyState {
             icon: Icons.travel-explore;
             title: @tr("firstRunImportNoneTitle");
-            body: @tr("firstRunImportNoneBody");
+            body: @tr("importNoneBody");
+            quiet: true;
+            action: @tr("importPickFolder");
+            action-icon: Icons.folder-open;
+            act => { FirstRunState.pick-folder(); }
         }
-        if FirstRunState.sources-state == LoadState.ready && !root.none: Flickable {
-            content-height: list.preferred-height;
-            list := VerticalLayout {
-                alignment: start;
-                spacing: 12px;
-                if root.has-roxy: SourceCard {
-                    icon: Icons.rocket-launch;
-                    title: @tr("firstRunRoxy");
-                    path: FirstRunState.roxy-path;
-                    selected <=> FirstRunState.roxy-selected;
-                    enabled: FirstRunState.roxy-open;
-                    status: FirstRunState.roxy-status;
-                    accessible-id: "source";
-                    toggled(v) => { FirstRunState.roxy-toggled(v); }
-                    if FirstRunState.roxy-plan-state == LoadState.loading: Rectangle { height: 2px; background: Palette.progress-track; }
-                    if FirstRunState.roxy-plan-state == LoadState.failed: ErrorNote { message: FirstRunState.roxy-plan-error; }
-                    if FirstRunState.roxy-plan-state == LoadState.ready: VerticalLayout {
-                        // With nothing to count, the notices below say why.
-                        if FirstRunState.roxy-count > 0 || !FirstRunState.roxy-unread: VerticalLayout {
-                            padding-bottom: 12px;
+        if FirstRunState.sources-state == LoadState.ready && !root.none: VerticalLayout {
+            spacing: 12px;
+            Flickable {
+                content-height: list.preferred-height;
+                list := VerticalLayout {
+                    alignment: start;
+                    spacing: 12px;
+                    if root.has-roxy: SourceCard {
+                        icon: Icons.rocket-launch;
+                        title: @tr("firstRunRoxy");
+                        path: FirstRunState.roxy-path;
+                        selected <=> FirstRunState.roxy-selected;
+                        enabled: FirstRunState.roxy-open;
+                        status: FirstRunState.roxy-status;
+                        accessible-id: "source";
+                        toggled(v) => { FirstRunState.roxy-toggled(v); }
+                        if FirstRunState.roxy-plan-state == LoadState.loading: Rectangle { height: 2px; background: Palette.progress-track; }
+                        if FirstRunState.roxy-plan-state == LoadState.failed: ErrorNote { message: FirstRunState.roxy-plan-error; }
+                        if FirstRunState.roxy-plan-state == LoadState.ready: PlanRows {
+                            // With nothing to count, the notices below say why.
+                            summary: FirstRunState.roxy-count == 0 && FirstRunState.roxy-unread ? ""
+                                : FirstRunState.roxy-count == 0 ? @tr("firstRunRoxySummary.zero", FirstRunState.roxy-size, FirstRunState.roxy-shared)
+                                : @tr("firstRunRoxySummary" | "firstRunRoxySummary" % FirstRunState.roxy-count, FirstRunState.roxy-size, FirstRunState.roxy-shared);
+                            rows: FirstRunState.roxy-rows;
+                            warnings: FirstRunState.roxy-warnings;
+                        }
+                    }
+                    if root.has-minecraft: SourceCard {
+                        icon: Icons.deployed-code;
+                        title: FirstRunState.minecraft-launcher == 1 ? @tr("firstRunTlauncher")
+                            : FirstRunState.minecraft-launcher == 2 ? @tr("firstRunSklauncher")
+                            : @tr("firstRunMinecraft");
+                        path: FirstRunState.minecraft-path;
+                        selected <=> FirstRunState.minecraft-selected;
+                        enabled: FirstRunState.minecraft-open;
+                        status: FirstRunState.minecraft-status;
+                        accessible-id: "source";
+                        toggled(v) => { FirstRunState.minecraft-toggled(v); }
+                        if FirstRunState.minecraft-plan-state == LoadState.loading: Rectangle { height: 2px; background: Palette.progress-track; }
+                        if FirstRunState.minecraft-plan-state == LoadState.failed: ErrorNote { message: FirstRunState.minecraft-plan-error; }
+                        if FirstRunState.minecraft-plan-state == LoadState.ready: VerticalLayout {
                             Wrapped {
-                                text: (FirstRunState.roxy-count == 0 ? @tr("firstRunRoxySummary.zero", FirstRunState.roxy-size, FirstRunState.roxy-shared)
-                                    : @tr("firstRunRoxySummary" | "firstRunRoxySummary" % FirstRunState.roxy-count, FirstRunState.roxy-size, FirstRunState.roxy-shared));
+                                text: @tr("firstRunMinecraftSummary", FirstRunState.minecraft-name, Fmt.version-line(FirstRunState.minecraft-mc, FirstRunState.minecraft-loader), FirstRunState.minecraft-size);
                                 style: Type.body-small;
                                 color: Palette.text-secondary;
                             }
-                        }
-                        for r in FirstRunState.roxy-rows: VerticalLayout {
-                            padding-bottom: 6px;
-                            HorizontalLayout {
-                                opacity: r.skipped != "" ? 0.75 : 1;
-                                SmallIcon { item: r; }
-                                Rectangle { width: 12px; }
-                                Txt { text: r.name; style: Type.body-medium; color: Palette.text; horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
-                                Txt { text: Fmt.version-line(r.mc, r.loader); style: Type.body-small; color: Palette.text-secondary; horizontal-stretch: 0; y: (parent.height - self.height) / 2; }
-                                Rectangle { width: 16px; }
-                                Txt {
-                                    width: 150px;
-                                    y: (parent.height - self.height) / 2;
-                                    text: r.skipped != "" ? @tr("firstRunSkipped", r.skipped)
-                                        : r.backups > 0 ? r.size + " · " + @tr("firstRunBackups" | "firstRunBackups" % r.backups) : r.size;
-                                    style: Type.body-small;
-                                    family: Theme.family-tnum;
-                                    color: Palette.text-secondary;
-                                    horizontal-alignment: right;
-                                }
+                            Rectangle { height: 12px; }
+                            Wrapped { text: FirstRunState.minecraft-tags; style: Type.caption; }
+                            for w in FirstRunState.minecraft-warnings: VerticalLayout {
+                                padding-top: 8px;
+                                Wrapped { text: "· " + w; style: Type.body-small; color: Palette.warning; }
                             }
                         }
-                        for w in FirstRunState.roxy-warnings: Wrapped { text: "· " + w; style: Type.body-small; color: Palette.warning; }
                     }
-                }
-                if root.has-minecraft: SourceCard {
-                    icon: Icons.deployed-code;
-                    title: FirstRunState.minecraft-launcher == 1 ? @tr("firstRunTlauncher")
-                        : FirstRunState.minecraft-launcher == 2 ? @tr("firstRunSklauncher")
-                        : @tr("firstRunMinecraft");
-                    path: FirstRunState.minecraft-path;
-                    selected <=> FirstRunState.minecraft-selected;
-                    enabled: FirstRunState.minecraft-open;
-                    status: FirstRunState.minecraft-status;
-                    accessible-id: "source";
-                    toggled(v) => { FirstRunState.minecraft-toggled(v); }
-                    if FirstRunState.minecraft-plan-state == LoadState.loading: Rectangle { height: 2px; background: Palette.progress-track; }
-                    if FirstRunState.minecraft-plan-state == LoadState.failed: ErrorNote { message: FirstRunState.minecraft-plan-error; }
-                    if FirstRunState.minecraft-plan-state == LoadState.ready: VerticalLayout {
-                        Wrapped {
-                            text: @tr("firstRunMinecraftSummary", FirstRunState.minecraft-name, Fmt.version-line(FirstRunState.minecraft-mc, FirstRunState.minecraft-loader), FirstRunState.minecraft-size);
-                            style: Type.body-small;
-                            color: Palette.text-secondary;
-                        }
-                        Rectangle { height: 12px; }
-                        Wrapped { text: FirstRunState.minecraft-tags; style: Type.caption; }
-                        for w in FirstRunState.minecraft-warnings: VerticalLayout {
-                            padding-top: 8px;
-                            Wrapped { text: "· " + w; style: Type.body-small; color: Palette.warning; }
+                    for o[i] in FirstRunState.others: SourceCard {
+                        icon: Icons.deployed-code;
+                        title: o.title;
+                        path: o.path;
+                        selected <=> o.selected;
+                        enabled: !FirstRunState.running && o.status != 2;
+                        status: o.status;
+                        accessible-id: "source";
+                        toggled(v) => { FirstRunState.other-toggled(i, v); }
+                        if o.plan-state == LoadState.loading: Rectangle { height: 2px; background: Palette.progress-track; }
+                        if o.plan-state == LoadState.failed: ErrorNote { message: o.plan-error; }
+                        if o.plan-state == LoadState.ready: PlanRows {
+                            summary: o.count == 0 && o.unread ? ""
+                                : o.count == 0 ? @tr("importOtherSummary.zero", o.size)
+                                : @tr("importOtherSummary" | "importOtherSummary" % o.count, o.size);
+                            rows: o.rows;
+                            warnings: o.warnings;
                         }
                     }
                 }
             }
+            // Always in view: the plan of a source can be long.
+            HorizontalLayout {
+                spacing: 12px;
+                Wrapped { text: @tr("importPickHint"); style: Type.body-small; color: Palette.text-secondary; horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
+                OutlinedButton {
+                    horizontal-stretch: 0;
+                    text: @tr("importPickFolder");
+                    icon: Icons.folder-open;
+                    enabled: !FirstRunState.running;
+                    accessible-id: "pick-folder";
+                    clicked => { FirstRunState.pick-folder(); }
+                }
+            }
         }
     }
-    if root.running: HorizontalLayout {
+    if FirstRunState.running: HorizontalLayout {
         padding-top: 16px;
         spacing: 12px;
         Rectangle {
@@ -544,7 +610,8 @@ component ImportStep inherits VerticalLayout {
         }
         Txt { text: FirstRunState.import-total == 0 ? @tr("firstRunImporting") : @tr("firstRunImportingFiles", FirstRunState.import-done, FirstRunState.import-total); style: Type.body-small; color: Palette.text-secondary; horizontal-stretch: 0; }
     }
-    if FirstRunState.import-phase == 2 && FirstRunState.import-error == "": HorizontalLayout {
+    // Also after an error, if something did come in.
+    if FirstRunState.import-phase == 2 && (FirstRunState.import-error == "" || FirstRunState.import-count > 0): HorizontalLayout {
         padding-top: 16px;
         spacing: 8px;
         Icon { glyph: Icons.check-circle; filled: true; size: 20px; color: Palette.success; }
@@ -554,10 +621,22 @@ component ImportStep inherits VerticalLayout {
         padding-top: 16px;
         ErrorNote { message: FirstRunState.import-error; detail: FirstRunState.import-error-detail; details-label: @tr("details"); }
     }
+}
+
+component ImportStep inherits VerticalLayout {
+    property <bool> chosen: FirstRunState.chosen;
+    property <bool> failed: FirstRunState.failed;
+    property <bool> running: FirstRunState.running;
+    StepHeader {
+        title: @tr("firstRunImportTitle");
+        body: @tr("firstRunImportBody");
+    }
+    Rectangle { height: 24px; }
+    body := ImportBody { vertical-stretch: 1; }
     Rectangle { height: 20px; }
     StepActions {
         back: !root.running;
-        secondary: root.failed ? @tr("next") : (FirstRunState.import-phase == 0 && !root.none) || root.chosen ? @tr("firstRunNotNow") : "";
+        secondary: root.failed ? @tr("next") : (FirstRunState.import-phase == 0 && !body.none) || root.chosen ? @tr("firstRunNotNow") : "";
         primary: root.failed ? @tr("retry") : root.chosen ? @tr("firstRunImportAction") : @tr("next");
         primary-icon: root.failed ? Icons.refresh : root.chosen ? Icons.download : Icons.arrow-forward;
         primary-enabled: !root.running;

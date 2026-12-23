@@ -17,13 +17,14 @@ use serde::{Deserialize, Serialize};
 use super::common::{
     MAX_META_BYTES, Progress, Tree, alloc_id, copy_tree, guard_overlap, read_capped, split_jvm_args,
 };
+use super::roxy::not_read;
 use crate::fsutil::{blocking, now_secs};
 use crate::instance::{
     BackupSettings, GameVersion, INSTANCE_SCHEMA, ImportedFrom, Instance, JavaSettings, LoaderKind,
     Staging, WindowSettings, slugify,
 };
 use crate::launcher::Core;
-use crate::notice::{self, Warnings};
+use crate::notice::{self, Notice, Warnings};
 use crate::{Error, Result};
 
 /// Value of `imported_from.kind` for instances that come from Prism/MultiMC.
@@ -54,6 +55,48 @@ pub struct PrismInstanceInfo {
     pub playtime_seconds: u64,
     /// `Some` = it cannot be imported, with the reason.
     pub unusable_reason: Option<String>,
+    /// The same reason with its stable type (so the UI can translate it).
+    pub unusable_notice: Option<Notice>,
+    /// It cannot be imported because something of it could not be read: once fixed, it can.
+    #[serde(skip)]
+    pub unread: Option<io::ErrorKind>,
+}
+
+impl PrismInstanceInfo {
+    /// The instance in `dir`, of which nothing has been read yet.
+    pub(super) fn new(dir: &Path, folder: &str) -> Self {
+        Self {
+            dir: dir.to_path_buf(),
+            folder: folder.to_owned(),
+            name: folder.to_owned(),
+            icon_key: None,
+            game: None,
+            game_dir: None,
+            memory_mb: None,
+            jvm_args: None,
+            width: None,
+            height: None,
+            last_played: None,
+            playtime_seconds: 0,
+            unusable_reason: None,
+            unusable_notice: None,
+            unread: None,
+        }
+    }
+
+    /// It cannot be imported because of `why`, unless there was already a reason.
+    pub(super) fn unusable(&mut self, why: Notice) {
+        if self.unusable_notice.is_none() {
+            self.unusable_reason = Some(why.message.clone());
+            self.unusable_notice = Some(why);
+        }
+    }
+
+    /// [`Self::unusable`], because reading it gave `e`.
+    pub(super) fn unreadable(&mut self, why: Notice, e: &io::Error) {
+        self.unusable(why);
+        self.unread.get_or_insert(e.kind());
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -107,12 +150,12 @@ fn inspect(path: &Path) -> Result<PrismInfo> {
     names.sort();
     for name in names {
         let dir = list_dir.join(&name);
-        if dir.join("instance.cfg").is_file() {
-            instances.push(read_instance(&dir, &name));
-        } else {
-            warnings.push(notice::prism_no_instance_cfg(&name));
+        match look_in(&dir, &name, "instance.cfg", read_instance) {
+            Some(info) => instances.push(info),
+            None => warnings.push(notice::prism_no_instance_cfg(&name)),
         }
     }
+    some_open(&instances)?;
     if instances.is_empty() {
         return Err(Error::InvalidInput(format!(
             "{} is neither an instance nor a Prism/MultiMC root (no instance.cfg or instances/)",
@@ -125,6 +168,44 @@ fn inspect(path: &Path) -> Result<PrismInfo> {
         instances,
         warnings,
     })
+}
+
+/// The instance in `dir`, if its `file` is there. One whose folder cannot be opened is an instance
+/// that cannot be imported.
+pub(super) fn look_in(
+    dir: &Path,
+    folder: &str,
+    file: &str,
+    read: fn(&Path, &str) -> PrismInstanceInfo,
+) -> Option<PrismInstanceInfo> {
+    match fs::metadata(dir.join(file)) {
+        Ok(m) => m.is_file().then(|| read(dir, folder)),
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            let mut info = PrismInstanceInfo::new(dir, folder);
+            info.unreadable(notice::unreadable_skipped(dir.display()), &e);
+            Some(info)
+        }
+        Err(_) => None,
+    }
+}
+
+/// Folders that cannot be opened do not say which launcher they are from: with nothing else, the
+/// first one is the error.
+pub(super) fn some_open(instances: &[PrismInstanceInfo]) -> Result<()> {
+    let shut = |i: &PrismInstanceInfo| {
+        let why = i.unusable_notice.as_ref();
+        why.is_some_and(|n| n.kind == "unreadable_skipped")
+    };
+    match instances.first() {
+        Some(first) if instances.iter().all(shut) => Err(Error::io(
+            &first.dir,
+            first
+                .unread
+                .unwrap_or(io::ErrorKind::PermissionDenied)
+                .into(),
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Settings files of Prism Launcher, PolyMC and MultiMC, in a data root.
@@ -211,6 +292,9 @@ pub(super) fn folder_name(dir: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// The file with the version and the loader of an instance.
+const PACK: &str = "mmc-pack.json";
+
 /// `mmc-pack.json`: only the components.
 #[derive(Debug, Default, Deserialize)]
 struct Pack {
@@ -226,50 +310,25 @@ struct Component {
 }
 
 fn read_instance(dir: &Path, folder: &str) -> PrismInstanceInfo {
-    let mut info = PrismInstanceInfo {
-        dir: dir.to_path_buf(),
-        folder: folder.to_owned(),
-        name: folder.to_owned(),
-        icon_key: None,
-        game: None,
-        game_dir: None,
-        memory_mb: None,
-        jvm_args: None,
-        width: None,
-        height: None,
-        last_played: None,
-        playtime_seconds: 0,
-        unusable_reason: None,
-    };
+    let mut info = PrismInstanceInfo::new(dir, folder);
 
     match read_capped(&dir.join("instance.cfg"), MAX_META_BYTES) {
         Ok(bytes) => apply_cfg(&mut info, &parse_ini(&String::from_utf8_lossy(&bytes))),
-        Err(e) => info.unusable_reason = Some(format!("unreadable instance.cfg: {e}")),
+        Err(e) => info.unreadable(notice::instance_file_unreadable("instance.cfg", &e), &e),
     }
 
-    match read_capped(&dir.join("mmc-pack.json"), MAX_META_BYTES) {
+    match read_capped(&dir.join(PACK), MAX_META_BYTES) {
         Ok(bytes) => match serde_json::from_slice::<Pack>(&bytes) {
             Ok(pack) => match game_from_components(&pack.components) {
                 Some(game) => info.game = Some(game),
-                None => {
-                    info.unusable_reason.get_or_insert_with(|| {
-                        "mmc-pack.json has no net.minecraft component".into()
-                    });
-                }
+                None => info.unusable(notice::instance_no_minecraft(PACK)),
             },
-            Err(e) => {
-                info.unusable_reason
-                    .get_or_insert_with(|| format!("invalid mmc-pack.json: {e}"));
-            }
+            Err(e) => info.unusable(notice::instance_file_invalid(PACK, e)),
         },
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            info.unusable_reason
-                .get_or_insert_with(|| "mmc-pack.json is missing".into());
+            info.unusable(notice::instance_file_missing(PACK));
         }
-        Err(e) => {
-            info.unusable_reason
-                .get_or_insert_with(|| format!("unreadable mmc-pack.json: {e}"));
-        }
+        Err(e) => info.unreadable(notice::instance_file_unreadable(PACK, &e), &e),
     }
 
     info.game_dir = [".minecraft", "minecraft"]
@@ -395,9 +454,19 @@ pub struct PrismPlanned {
     pub bytes: u64,
     /// `Some` = it is not imported, with the reason.
     pub skipped_reason: Option<String>,
+    /// The same reason with its stable type (so the UI can translate it).
+    pub skipped_notice: Option<Notice>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+impl PrismPlanned {
+    /// It is not imported, because of `why`.
+    fn skip(&mut self, why: Notice) {
+        self.skipped_reason = Some(why.message.clone());
+        self.skipped_notice = Some(why);
+    }
+}
+
+#[derive(Debug, Serialize)]
 pub struct PrismReport {
     pub instances: Vec<PrismPlanned>,
     /// New ids of the imported instances.
@@ -405,6 +474,10 @@ pub struct PrismReport {
     pub copied_files: u64,
     #[serde(flatten)]
     pub warnings: Warnings,
+    /// The first error, if something did not come in; the rest did. Each instance that did not says
+    /// why.
+    #[serde(skip)]
+    pub failed: Option<Error>,
 }
 
 /// A launcher whose instances this importer brings in: Prism and its forks, or ATLauncher
@@ -458,29 +531,49 @@ impl Core {
 
         let total = work.iter().map(|w| w.tree.files).sum();
         let progress = Arc::new(Progress::new(self.inner.events.clone(), total));
-        let mut outcome = Ok(());
+        // Without room the next ones would only be copied to be thrown away.
+        let mut no_room = None;
         for iw in work {
-            match self.import_prism_instance(&iw, &progress).await {
+            let result = match &no_room {
+                Some(why) => Err(Notice::clone(why)),
+                None => self
+                    .import_prism_instance(&iw, &progress)
+                    .await
+                    .map_err(|e| {
+                        let why = notice::import_failed(&e);
+                        if matches!(e.cause(), Some("disk_full" | "quota")) {
+                            no_room = Some(why.clone());
+                            report.failed = Some(e);
+                        } else {
+                            report.failed.get_or_insert(e);
+                        }
+                        why
+                    }),
+            };
+            let planned = report
+                .instances
+                .iter_mut()
+                .find(|p| p.skipped_reason.is_none() && p.source_dir == iw.info.dir);
+            match result {
                 Ok((id, copied)) => {
                     report.copied_files += copied;
                     // The id may differ from the planned one if another took it in the meantime.
-                    if let Some(p) = report
-                        .instances
-                        .iter_mut()
-                        .find(|p| p.skipped_reason.is_none() && p.source_dir == iw.info.dir)
-                    {
+                    if let Some(p) = planned {
                         p.new_id.clone_from(&id);
                     }
                     report.imported.push(id);
                 }
-                Err(e) => {
-                    outcome = Err(e);
-                    break;
+                Err(why) => {
+                    if let Some(p) = planned {
+                        p.skip(why);
+                    }
                 }
             }
         }
-        progress.finish(&outcome);
-        outcome.map(|()| report)
+        let result = report.failed.take().map_or(Ok(()), Err);
+        progress.finish(&result);
+        report.failed = result.err();
+        Ok(report)
     }
 
     /// Copies the instance to a hidden folder and places it with the planned id (or the next
@@ -612,6 +705,7 @@ fn plan(
         imported: Vec::new(),
         copied_files: 0,
         warnings: info.warnings.clone(),
+        failed: None,
     };
     let mut work = Vec::new();
     let mut reserved = HashSet::new();
@@ -633,13 +727,19 @@ fn plan(
             files: 0,
             bytes: 0,
             skipped_reason: inst.unusable_reason.clone(),
+            skipped_notice: inst.unusable_notice.clone(),
         };
+        if let Some(kind) = inst.unread {
+            report
+                .failed
+                .get_or_insert(Error::io(&inst.dir, kind.into()));
+        }
         if planned.skipped_reason.is_none()
             && !opts.force
             && let Some(id) = existing.get(&original_id)
         {
             planned.new_id = id.clone();
-            planned.skipped_reason = Some(format!("already imported as {id} (use --force)"));
+            planned.skip(notice::already_imported(id));
         }
         if planned.skipped_reason.is_some() {
             report.instances.push(planned);
@@ -647,14 +747,26 @@ fn plan(
         }
 
         let mut tree = Tree::default();
-        match &inst.game_dir {
-            Some(dir) => add_game_dir(&mut tree, dir, from.skip, &mut report.warnings)
-                .map_err(|e| Error::io(dir, e))?,
-            None => report
-                .warnings
-                .push(notice::prism_no_game_dir(&inst.folder)),
-        }
-        planned.new_id = alloc_id(paths, &inst.name, &mut reserved)?;
+        let mut read = || {
+            match &inst.game_dir {
+                Some(dir) => add_game_dir(&mut tree, dir, from.skip, &mut report.warnings)
+                    .map_err(|e| Error::io(unreadable_dir(dir).unwrap_or(dir.clone()), e))?,
+                None => report
+                    .warnings
+                    .push(notice::prism_no_game_dir(&inst.folder)),
+            }
+            alloc_id(paths, &inst.name, &mut reserved)
+        };
+        planned.new_id = match read() {
+            Ok(id) => id,
+            // Only this one is left out.
+            Err(e) => {
+                planned.skip(not_read(&e));
+                report.instances.push(planned);
+                report.failed.get_or_insert(e);
+                continue;
+            }
+        };
         planned.files = tree.files;
         planned.bytes = tree.bytes;
         work.push(InstWork {
@@ -668,6 +780,17 @@ fn plan(
         report.instances.push(planned);
     }
     Ok((report, work))
+}
+
+/// The first folder in `dir`, itself included, that cannot be listed.
+fn unreadable_dir(dir: &Path) -> Option<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Some(dir.to_path_buf());
+    };
+    entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .find_map(|e| unreadable_dir(&e.path()))
 }
 
 /// The game folder whole, without the top entries in `skip`.
@@ -713,21 +836,7 @@ pub(crate) fn para_fuzz(bytes: &[u8]) {
         assert!(!k.contains('='), "clave con `=`: {k:?}");
         acotado(v, bytes, "valor del INI");
     }
-    let mut info = PrismInstanceInfo {
-        dir: PathBuf::new(),
-        folder: String::new(),
-        name: String::new(),
-        icon_key: None,
-        game: None,
-        game_dir: None,
-        memory_mb: None,
-        jvm_args: None,
-        width: None,
-        height: None,
-        last_played: None,
-        playtime_seconds: 0,
-        unusable_reason: None,
-    };
+    let mut info = PrismInstanceInfo::new(Path::new(""), "");
     apply_cfg(&mut info, &cfg);
     assert!(info.memory_mb != Some(0) && info.width != Some(0) && info.height != Some(0));
     assert!(info.last_played.is_none_or(|t| t > 0));

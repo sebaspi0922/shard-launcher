@@ -1138,3 +1138,144 @@ async fn importa_atlauncher() {
                 .is_some_and(|r| r.contains("already imported")))
     );
 }
+
+/// Every file and folder of `root` with its content and date, to see that nothing changed.
+#[cfg(unix)]
+fn snapshot(root: &Path) -> Vec<(PathBuf, std::time::SystemTime, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for e in fs::read_dir(&dir).unwrap() {
+            let path = e.unwrap().path();
+            let meta = fs::symlink_metadata(&path).unwrap();
+            let bytes = if meta.is_dir() {
+                dirs.push(path.clone());
+                Vec::new()
+            } else {
+                fs::read(&path).unwrap()
+            };
+            out.push((path, meta.modified().unwrap(), bytes));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// What cannot be read leaves out only its own instance, with the reason, and comes in once it is
+/// fixed. Two instances with the same name both come in. The source stays as it was.
+#[cfg(unix)]
+#[tokio::test]
+async fn lo_que_no_se_puede_leer_no_deja_fuera_al_resto() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    for atlauncher in [false, true] {
+        let e = env(|root| {
+            for (folder, name) in [
+                ("cerrada", "Cerrada"),
+                ("jar", "Jar"),
+                ("mundo", "Mundo"),
+                ("mundo-otra", "Mundo"),
+                ("saves", "Saves"),
+            ] {
+                let dir = root.join("instances").join(folder);
+                let game = if atlauncher {
+                    write(
+                        dir.join("instance.json"),
+                        json!({"id": "1.20.1", "launcher": {"name": name}}).to_string(),
+                    );
+                    dir
+                } else {
+                    write(root.join("multimc.cfg"), "Language=es\n");
+                    write(dir.join("instance.cfg"), format!("name={name}\n"));
+                    write(
+                        dir.join("mmc-pack.json"),
+                        pack(&[("net.minecraft", "1.20.1")]),
+                    );
+                    dir.join("minecraft")
+                };
+                write(game.join("saves/Mundo/level.dat"), folder);
+                write(game.join("mods/a.jar"), folder);
+            }
+        })
+        .await;
+        let before = snapshot(&e.src);
+        let at = |folder: &str, inside: &str| {
+            let dir = e.src.join("instances").join(folder);
+            match (inside, atlauncher) {
+                ("", _) => dir,
+                (_, true) => dir.join(inside),
+                (_, false) => dir.join("minecraft").join(inside),
+            }
+        };
+        let shut = [
+            (at("cerrada", ""), 0o755),
+            (at("saves", "saves/Mundo"), 0o755),
+            (at("jar", "mods/a.jar"), 0o644),
+        ];
+        shut.iter().for_each(|(path, _)| mode(path, 0));
+        if fs::read(at("jar", "mods/a.jar")).is_ok() {
+            // Root reads everything.
+            shut.iter().for_each(|(path, m)| mode(path, *m));
+            return;
+        }
+
+        let run = async |dry_run| {
+            let opts = PrismImport {
+                source: e.src.clone(),
+                dry_run,
+                ..PrismImport::default()
+            };
+            if atlauncher {
+                e.core.import_atlauncher(&opts).await.unwrap()
+            } else {
+                e.core.import_prism(&opts).await.unwrap()
+            }
+        };
+        let why = |r: &lcore::import::PrismReport, folder: &str| {
+            let i = r.instances.iter().find(|i| i.folder == folder).unwrap();
+            let why = i.skipped_notice.as_ref();
+            why.map(|n| (n.kind, n.params.get("path").cloned().unwrap_or_default()))
+        };
+        let path = |p: &Path| {
+            p.canonicalize()
+                .unwrap_or(p.to_path_buf())
+                .display()
+                .to_string()
+        };
+
+        let dry = run(true).await;
+        assert!(dry.failed.is_some());
+        assert_eq!(
+            why(&dry, "cerrada"),
+            Some(("unreadable_skipped", path(&shut[0].0)))
+        );
+        assert_eq!(
+            why(&dry, "saves"),
+            Some(("unreadable_skipped", path(&shut[1].0))),
+            "the folder itself, not the instance"
+        );
+        assert_eq!(why(&dry, "jar"), None, "known when it is copied");
+
+        let first = run(false).await;
+        assert_eq!(first.imported, ["mundo", "mundo-2"]);
+        assert_eq!(first.failed.unwrap().kind(), "io");
+        for (id, folder) in [("mundo", "mundo"), ("mundo-2", "mundo-otra")] {
+            let game = e.core.instance_game_dir(id).unwrap();
+            assert_eq!(fs::read_to_string(game.join("mods/a.jar")).unwrap(), folder);
+        }
+        let left: Vec<_> = fs::read_dir(e.data.join("instances"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left.len(), 2, "nothing half copied: {left:?}");
+
+        // Fixed, only what was left comes in.
+        shut.iter().for_each(|(path, m)| mode(path, *m));
+        let again = run(false).await;
+        assert!(again.failed.is_none());
+        assert_eq!(again.imported, ["cerrada", "jar", "saves"]);
+        assert_eq!(snapshot(&e.src), before);
+    }
+}

@@ -38,8 +38,8 @@ use shard_ui::theme::Style;
 use shard_ui::trash::Trash;
 use shard_ui::{
     AccountsState, CapeItem, ChangeVersionState, ContentState, CreateInstanceState, CurseforgeKey,
-    DoctorState, InstanceState, InstanceTab, MainWindow, ModpackNotice, Notices, Route, SelectMenu,
-    ServersState, SettingsState, SkinsState, StopState, TrashState,
+    DoctorState, FirstRunState, InstanceState, InstanceTab, MainWindow, ModpackNotice, Notices,
+    Route, SelectMenu, ServersState, SettingsState, SkinsState, StopState, TrashState,
 };
 use slint::platform::PointerEventButton;
 use slint::{ComponentHandle, Model};
@@ -427,6 +427,7 @@ fn instancias_orden() {
             "Cerrar",
             "Buscar por nombre, versión o loader",
             "#view-toggle",
+            "Importar de otro launcher",
             "Papelera",
             "Nueva instancia",
             "Survival con amigos",
@@ -461,6 +462,7 @@ fn instancias_orden() {
             "Cerrar",
             "Buscar por nombre, versión o loader",
             "#view-toggle",
+            "Importar de otro launcher",
             "Papelera",
             "Nueva instancia",
             "Survival con amigos",

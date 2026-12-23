@@ -58,6 +58,7 @@ export global InstancesState {
     callback play(string);
     callback new-instance;
     callback show-trash;
+    callback import;
     callback retry;
     // Block landscape of a cover (art.dart) for a logical width and height.
     pure callback art(string, float, float) -> image;
@@ -339,7 +340,7 @@ export component InstancesPage inherits Rectangle {
         spacing: 12px;
         if root.searchable: TextField {
             // 320 for the whole hint; a narrow window takes it from here, not from the title.
-            width: min(320px, root.avail - 568px);
+            width: min(320px, root.avail - 568px - importer.width - 12px);
             placeholder: @tr("instancesSearch");
             prefix-icon: Icons.search;
             clearable: true;
@@ -361,6 +362,13 @@ export component InstancesPage inherits Rectangle {
                 accessible-id: "view-toggle";
                 changed(v) => { InstancesState.grid-changed(v); }
             }
+        }
+        importer := TextButton {
+            text: @tr("firstRunImportAction");
+            label: @tr("importTitle");
+            height: 48px;
+            accessible-id: "import-others";
+            clicked => { InstancesState.import(); }
         }
         // Always here: whoever deletes their only instance gets it back from the trash.
         TextButton {

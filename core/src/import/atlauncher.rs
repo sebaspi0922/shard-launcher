@@ -12,11 +12,13 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use super::common::{MAX_META_BYTES, read_capped, split_jvm_args};
-use super::prism::{PrismImport, PrismInfo, PrismInstanceInfo, PrismReport, Source, folder_name};
+use super::prism::{
+    PrismImport, PrismInfo, PrismInstanceInfo, PrismReport, Source, folder_name, look_in, some_open,
+};
 use crate::fsutil::blocking;
 use crate::instance::{GameVersion, LoaderKind};
 use crate::launcher::Core;
-use crate::notice::{self, Warnings};
+use crate::notice::{self, Notice, Warnings};
 use crate::{Error, Result};
 
 /// Value of `imported_from.kind` for instances that come from ATLauncher.
@@ -94,12 +96,12 @@ fn inspect(path: &Path) -> Result<PrismInfo> {
     let mut instances = Vec::new();
     for name in names {
         let dir = list_dir.join(&name);
-        if dir.join("instance.json").is_file() {
-            instances.push(read_instance(&dir, &name));
-        } else {
-            warnings.push(notice::atlauncher_no_instance_json(&name));
+        match look_in(&dir, &name, "instance.json", read_instance) {
+            Some(info) => instances.push(info),
+            None => warnings.push(notice::atlauncher_no_instance_json(&name)),
         }
     }
+    some_open(&instances)?;
     if instances.is_empty() {
         return Err(Error::InvalidInput(format!(
             "{} is neither an ATLauncher instance nor its data folder (no instance.json or instances/)",
@@ -140,32 +142,19 @@ struct RawLoader {
 }
 
 fn read_instance(dir: &Path, folder: &str) -> PrismInstanceInfo {
-    let mut info = PrismInstanceInfo {
-        dir: dir.to_path_buf(),
-        folder: folder.to_owned(),
-        name: folder.to_owned(),
-        icon_key: None,
-        game: None,
-        // The game lives in the instance folder itself.
-        game_dir: Some(dir.to_path_buf()),
-        memory_mb: None,
-        jvm_args: None,
-        width: None,
-        height: None,
-        last_played: None,
-        playtime_seconds: 0,
-        unusable_reason: None,
-    };
+    let mut info = PrismInstanceInfo::new(dir, folder);
+    // The game lives in the instance folder itself.
+    info.game_dir = Some(dir.to_path_buf());
     let raw = match read_capped(&dir.join("instance.json"), MAX_META_BYTES) {
         Ok(bytes) => match serde_json::from_slice::<RawInstance>(&bytes) {
             Ok(raw) => raw,
             Err(e) => {
-                info.unusable_reason = Some(format!("invalid instance.json: {e}"));
+                info.unusable(notice::instance_json_invalid(e));
                 return info;
             }
         },
         Err(e) => {
-            info.unusable_reason = Some(format!("unreadable instance.json: {e}"));
+            info.unreadable(notice::instance_json_unreadable(&e), &e);
             return info;
         }
     };
@@ -182,17 +171,17 @@ fn read_instance(dir: &Path, folder: &str) -> PrismInstanceInfo {
         .and_then(split_jvm_args);
     match game(raw.id, raw.launcher.loader_version) {
         Ok(game) => info.game = Some(game),
-        Err(reason) => info.unusable_reason = Some(reason),
+        Err(reason) => info.unusable(reason),
     }
     info
 }
 
 /// Minecraft version and loader of an instance; the reason if Shard cannot run it.
-fn game(id: Option<String>, loader: Option<RawLoader>) -> std::result::Result<GameVersion, String> {
+fn game(id: Option<String>, loader: Option<RawLoader>) -> std::result::Result<GameVersion, Notice> {
     let mc = id
         .map(|v| v.trim().to_owned())
         .filter(|v| !v.is_empty())
-        .ok_or("instance.json has no Minecraft version")?;
+        .ok_or_else(|| notice::instance_no_minecraft("instance.json"))?;
     let (loader, loader_version) = match loader {
         None => (LoaderKind::Vanilla, None),
         Some(l) => {
@@ -201,7 +190,7 @@ fn game(id: Option<String>, loader: Option<RawLoader>) -> std::result::Result<Ga
                 "quilt" => LoaderKind::Quilt,
                 "forge" => LoaderKind::Forge,
                 "neoforge" => LoaderKind::NeoForge,
-                _ => return Err(format!("loader {:?} is not supported", l.kind)),
+                _ => return Err(notice::unknown_loader(&l.kind)),
             };
             (kind, l.version.filter(|v| !v.trim().is_empty()))
         }

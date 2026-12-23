@@ -20,6 +20,7 @@ use shard_ui::doctor::Doctor;
 use shard_ui::errors::Failure;
 use shard_ui::first_run::FirstRun;
 use shard_ui::fixtures::{self, Recorder};
+use shard_ui::other_launchers::{Launcher, OtherSource};
 use shard_ui::prefs::{AccentMode, UiPrefs};
 use shard_ui::settings::Settings;
 use shard_ui::theme::Style;
@@ -1471,10 +1472,9 @@ fn saltar_mientras_importa() {
         assert_eq!(done(), Some(!fails));
         assert_eq!(a.ui.get_toast_shown(), fails);
         if fails {
-            // Closing the window may leave Shard in the tray, where it does not come back.
             assert_eq!(
                 a.ui.get_toast_message(),
-                "No se importó todo. No hay espacio. Para reintentarlo, sal de Shard y ábrelo de nuevo."
+                "No se importó todo. No hay espacio. Para reintentarlo, abre «Importar» en Instancias."
             );
         }
     }
@@ -1575,6 +1575,166 @@ fn importar_lo_que_quedo_sin_marcar() {
     );
 }
 
+fn other(launcher: Launcher, path: &str) -> OtherSource {
+    OtherSource {
+        launcher,
+        path: path.into(),
+    }
+}
+
+/// The checkbox of a source.
+fn source_box(a: &App, title: &str) -> ElementHandle {
+    ElementHandle::find_by_accessible_label(&a.ui, title)
+        .find(|e| e.accessible_checked().is_some())
+        .unwrap_or_else(|| panic!("no checkbox for {title}"))
+}
+
+fn no_room() -> Option<Failure> {
+    Some(Failure {
+        kind: "io".into(),
+        cause: None,
+        message: "No hay espacio.".into(),
+        detail: "d".into(),
+    })
+}
+
+/// Prism, MultiMC and ATLauncher in the wizard: chosen, copied and tried again like Roxy.
+fn otros_launchers_en_el_asistente() {
+    let a = app("es");
+    let st = a.ui.global::<FirstRunState>();
+    a.first_run.show(1);
+    a.first_run.sources(Ok(shard_ui::first_run::Sources {
+        others: vec![
+            other(Launcher::Prism, "/p/PrismLauncher"),
+            other(Launcher::Atlauncher, "/p/at"),
+        ],
+        ..Default::default()
+    }));
+    settle();
+    let label = || primary(&a.ui).accessible_label().unwrap_or_default();
+    assert_eq!(label(), "Siguiente", "found, but not ticked");
+    a.rec.take();
+    click(&source_box(&a, "Prism Launcher"));
+    click(&source_box(&a, "ATLauncher"));
+    assert_eq!(
+        a.rec.take(),
+        ["plan-other /p/PrismLauncher", "plan-other /p/at"]
+    );
+    a.first_run
+        .other_plan("/p/PrismLauncher", Ok(fixtures::sample_roxy_plan()));
+    settle();
+    by_label(&a.ui, "Survival con amigos");
+    assert_eq!(label(), "Importar");
+
+    // One that is missing is chosen by hand, once.
+    click(&by_label(&a.ui, "Elegir carpeta"));
+    assert_eq!(a.rec.take(), ["pick-folder"]);
+    for _ in 0..2 {
+        a.first_run.picked(Ok(other(Launcher::MultiMc, "/p/mmc")));
+    }
+    settle();
+    assert_eq!(a.rec.take()[0], "plan-other /p/mmc");
+    assert_eq!(st.get_others().row_count(), 3);
+    a.first_run.other_plan("/p/mmc", Ok(Default::default()));
+
+    click(&primary(&a.ui));
+    assert_eq!(
+        a.rec.take()[1..],
+        ["import roxy=false minecraft=false /p/mmc /p/PrismLauncher /p/at"]
+    );
+    let status = || -> Vec<i32> { st.get_others().iter().map(|o| o.status).collect() };
+    a.first_run.importing("/p/mmc");
+    assert_eq!(status(), [1, 0, 0]);
+    a.first_run.importing("/p/PrismLauncher");
+    a.first_run.importing("/p/at");
+    a.first_run.source_failed();
+    a.first_run.imported(2, no_room());
+    settle();
+    assert_eq!(status(), [2, 2, 3]);
+    assert_eq!(label(), "Reintentar");
+    a.rec.take();
+    click(&primary(&a.ui));
+    assert_eq!(
+        a.rec.take()[1..],
+        ["import roxy=false minecraft=false /p/at"],
+        "only the one that failed"
+    );
+    a.first_run.importing("/p/at");
+    a.first_run.imported(1, None);
+    settle();
+    assert_eq!(status(), [2, 2, 2]);
+    by_label(&a.ui, "3 instancias importadas");
+    assert_eq!(label(), "Siguiente");
+}
+
+/// The same import from Instances. It looks again each time it opens, does not touch the mark of
+/// the wizard, and closed while it copies it goes on and says how it went.
+fn importar_desde_instancias() {
+    for fails in [false, true] {
+        let a = app("es");
+        a.ui.set_route(Route::Instances);
+        settle();
+        let st = a.ui.global::<FirstRunState>();
+        let open = || {
+            click(&by_id(&a.ui, "import-others")[0]);
+            settle();
+            assert!(st.get_import_open());
+        };
+        let asks = || {
+            let asked = a.rec.take();
+            assert!(!asked.iter().any(|x| x.starts_with("prefs")), "{asked:?}");
+            asked
+        };
+        open();
+        assert_eq!(asks(), ["detect"]);
+        a.first_run.sources(Ok(Default::default()));
+        settle();
+        by_label(&a.ui, "No encontramos otros launchers");
+        click(&by_id(&a.ui, "empty-action")[0]);
+        assert_eq!(asks(), ["pick-folder"]);
+        a.first_run.picked(Err(no_room().unwrap()));
+        settle();
+        assert_eq!(a.ui.get_toast_message(), "No hay espacio.");
+        a.first_run.picked(Ok(other(Launcher::PolyMc, "/p/PolyMC")));
+        settle();
+        assert_eq!(asks(), ["plan-other /p/PolyMC"], "chosen, it comes ticked");
+        a.first_run
+            .other_plan("/p/PolyMC", Ok(fixtures::sample_roxy_plan()));
+        settle();
+        click(&primary(&a.ui));
+        assert_eq!(asks(), ["import roxy=false minecraft=false /p/PolyMC"]);
+        a.first_run.importing("/p/PolyMC");
+        settle();
+
+        // Closed and opened again, it is the same import.
+        click(&by_label(&a.ui, "Cerrar"));
+        assert!(!st.get_import_open());
+        open();
+        assert_eq!(asks(), [""; 0]);
+        assert_eq!(st.get_others().row_data(0).unwrap().status, 1);
+        assert_eq!(primary(&a.ui).accessible_enabled(), Some(false));
+        click(&by_label(&a.ui, "Cerrar"));
+        if fails {
+            a.first_run.source_failed();
+        }
+        a.first_run.imported(2, no_room().filter(|_| fails));
+        settle();
+        assert_eq!(asks(), ["reload"]);
+        assert_eq!(a.ui.get_toast_error(), fails);
+        assert_eq!(
+            a.ui.get_toast_message(),
+            if fails {
+                "No se importó todo. No hay espacio. Para reintentarlo, abre «Importar» en Instancias."
+            } else {
+                "2 instancias importadas"
+            }
+        );
+        open();
+        assert_eq!(asks(), ["detect"]);
+        assert_eq!((st.get_others().row_count(), st.get_import_phase()), (0, 0));
+    }
+}
+
 #[test]
 fn fase5() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -1603,4 +1763,6 @@ fn fase5() {
     lo_que_no_se_puede_leer_se_puede_reintentar();
     saltar_mientras_importa();
     importar_lo_que_quedo_sin_marcar();
+    otros_launchers_en_el_asistente();
+    importar_desde_instancias();
 }

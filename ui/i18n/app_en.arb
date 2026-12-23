@@ -804,7 +804,6 @@
   "firstRunImportTitle": "Bring what you already have",
   "firstRunImportBody": "You see what would be imported first; nothing is copied until you confirm. The originals are left untouched.",
   "firstRunImportNoneTitle": "No other launchers found",
-  "firstRunImportNoneBody": "You can create instances from scratch or import later.",
   "firstRunRoxy": "Roxy Launcher",
   "firstRunMinecraft": "Official launcher (.minecraft)",
   "firstRunTlauncher": "TLauncher (.minecraft)",
@@ -819,7 +818,21 @@
   "firstRunImported": "{count, plural, =0{No instances imported} =1{1 instance imported} other{{count} instances imported}}",
   "firstRunSourceDone": "Done",
   "firstRunSourceFailed": "Failed",
-  "firstRunImportCut": "Not everything was imported. {reason} To try again, quit Shard and open it again.",
+  "firstRunImportCut": "Not everything was imported. {reason} To try again, open Import in Instances.",
+  "importTitle": "Import from another launcher",
+  "importPickFolder": "Choose folder",
+  "importPickHint": "Is one missing? Choose the folder of Prism, PolyMC, MultiMC or ATLauncher.",
+  "importNoneBody": "If you use Prism, PolyMC, MultiMC or ATLauncher, choose its folder. You can also do it later, from Instances.",
+  "importNotALauncher": "There are no Prism, PolyMC, MultiMC or ATLauncher instances there. Choose the launcher folder or the one with its instances.",
+  "importOtherSummary": "{count, plural, =0{Nothing new to import} =1{1 instance · {size}} other{{count} instances · {size}}}",
+  "@importOtherSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {}
+    }
+  },
   "firstRunNotNow": "Not now",
   "firstRunAccountTitle": "Add your account",
   "firstRunAccountBody": "A Microsoft account lets you join servers and use your skin. An offline one is fine for playing alone.",
@@ -1147,6 +1160,32 @@
   "@noticeInstanceJsonInvalid": {
     "placeholders": {
       "error": {}
+    }
+  },
+  "noticeInstanceFileUnreadable": "Cannot read {file}: {error}",
+  "@noticeInstanceFileUnreadable": {
+    "placeholders": {
+      "file": {},
+      "error": {}
+    }
+  },
+  "noticeInstanceFileInvalid": "{file} is not valid: {error}",
+  "@noticeInstanceFileInvalid": {
+    "placeholders": {
+      "file": {},
+      "error": {}
+    }
+  },
+  "noticeInstanceFileMissing": "{file} is missing",
+  "@noticeInstanceFileMissing": {
+    "placeholders": {
+      "file": {}
+    }
+  },
+  "noticeInstanceNoMinecraft": "{file} does not say the Minecraft version",
+  "@noticeInstanceNoMinecraft": {
+    "placeholders": {
+      "file": {}
     }
   },
   "noticePackNoHash": "{name}: the modpack has no hash; could not verify",
