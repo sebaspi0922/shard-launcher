@@ -1,6 +1,7 @@
 //! Leftovers of an abrupt shutdown, cleaned up when the core opens: the `.part` files
 //! of downloads and copies that nobody finished, and what a restore cut between its
-//! renames left set aside in `game.old-N` (the whole `game/`, or its mods and settings).
+//! renames left set aside in `game.old-N` (the whole `game/`, or its mods and settings),
+//! and what one cut while extracting left in `game.new-N` or `saves.new-N`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -148,6 +149,8 @@ fn barrer(paths: &Paths) {
         devolver_apartada(&instancia, &instancia, "game");
         devolver_apartada(&instancia, &game, "saves");
         put_back_cut_undo(&instancia);
+        remove_half_extracted(&instancia, &instancia, "game");
+        remove_half_extracted(&instancia, &game, "saves");
         remove_dead_markers(&instancia);
         for carpeta in CONTENIDO {
             barrer_part(&game.join(carpeta), false);
@@ -325,6 +328,26 @@ fn put_back_cut_undo(instance: &Path) {
             }
             Err(e) => {
                 tracing::warn!(error = %e, from = %old.display(), "could not move back what an interrupted undo had set aside");
+            }
+        }
+    }
+}
+
+/// Deletes the `<dir>/<name>.new-<epoch>` of the cut restores of `instance`: a copy, often a
+/// partial one, of what is still in the backup. If there is a `.old-` of that epoch, the restore
+/// was cut later than that and nothing is touched.
+fn remove_half_extracted(instance: &Path, dir: &Path, name: &str) {
+    for (epoch, new) in staging_dirs(dir, name) {
+        let owner = Owner::of(instance, epoch);
+        if !owner.is_gone(epoch) || dir.join(format!("{name}.old-{epoch}")).exists() {
+            continue;
+        }
+        match fs::remove_dir_all(&new) {
+            Ok(()) => {
+                tracing::info!(path = %new.display(), "deleted what an interrupted restore had extracted");
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, path = %new.display(), "could not delete what an interrupted restore had extracted");
             }
         }
     }
@@ -568,6 +591,44 @@ mod tests {
         testutil::core(tmp.path()).await;
         assert_eq!(leer(&inst.join("game/marca.txt")), "set aside");
         assert_eq!(names_in(&inst), ["game"]);
+    }
+
+    /// What a restore killed while extracting leaves: a second copy of the game, or of the worlds
+    /// (which then goes into every backup). It is deleted at once if the restore left its marker,
+    /// and when it is old if it did not; never while the restore is alive.
+    #[tokio::test]
+    async fn half_extracted_folders_are_deleted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let inst = tmp.path().join("instances/mi");
+        carpeta(&inst.join("game/saves/m"), "world");
+        let now = now_secs();
+        let cut = now - 60;
+        escribir(&marker_path(&inst, cut), "");
+        let gone = [
+            inst.join("game.new-1700000000"),
+            inst.join("game/saves.new-1700000000"),
+            inst.join(format!("game.new-{cut}")),
+            inst.join(format!("game/saves.new-{cut}")),
+        ];
+        let marker = RestoreMarker::new(&inst).unwrap();
+        let stay = [
+            inst.join(format!("game.new-{}", marker.epoch())),
+            // Without a marker: a Shard of another version may be restoring now.
+            inst.join(format!("game.new-{}", now - 30)),
+        ];
+        for p in gone.iter().chain(&stay) {
+            carpeta(p, "half");
+        }
+        testutil::core(tmp.path()).await;
+        assert_eq!(leer(&inst.join("game/saves/m/marca.txt")), "world");
+        for p in &gone {
+            assert!(!p.exists(), "still there: {}", p.display());
+        }
+        for p in &stay {
+            assert!(p.exists(), "deleted: {}", p.display());
+        }
+        assert!(!marker_path(&inst, cut).exists());
+        assert!(marker.path.exists());
     }
 
     #[tokio::test]
