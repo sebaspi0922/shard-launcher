@@ -531,7 +531,7 @@ impl Core {
         }
 
         let mods = list_mods(&game_dir.join("mods")).await?;
-        let jars = resolve::read_jars(&game_dir.join("mods"), mods.clone()).await?;
+        let jars = resolve::read_jars_for(&instance, &game_dir.join("mods"), mods.clone()).await?;
         // No network: only what is already in the identification cache.
         let identified = match self.content().identify_files(instance_id, false).await {
             Ok(ident) => ident
