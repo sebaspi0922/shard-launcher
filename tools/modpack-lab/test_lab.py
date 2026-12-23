@@ -40,6 +40,24 @@ class WhoseFault(unittest.TestCase):
         self.assertEqual(got[0], "shard")
         self.assertIn("mods/b.jar", got[1])
 
+    def test_two_files_with_the_same_url(self):
+        pack = index()
+        pack["files"].append({**pack["files"][0], "path": "mods/b.jar", "fileSize": 7})
+        pack["files"].append({**pack["files"][0], "path": "mods/server.jar", "env": {"client": "unsupported"}})
+        for expected, path in [("7 bytes", "mods/b.jar"), ("1 bytes", "mods/a.jar"), (sha1(b"a"), "mods/a.jar")]:
+            got = lab.blame({"kind": "hash_mismatch", "message": f"downloaded from {URL} does not match (expected {expected}, got 2 bytes)"},
+                            "files", pack, FORGE, available=lambda f: True)
+            self.assertIn(path, got[1])
+
+    def test_another_url_with_the_right_file_is_not_a_wrong_size(self):
+        pack = index()
+        pack["files"][0]["downloads"].append(URL + "?mirror")
+        message = f"the file downloaded from {URL} does not match (expected 1 bytes, got 500 bytes)"
+        got = lab.blame({"kind": "hash_mismatch", "message": message}, "files", pack, FORGE,
+                        available=lambda f: URL + "?mirror" in f["downloads"])
+        self.assertEqual(got[0], "shard")
+        self.assertNotIn("size", got[1])
+
     def test_a_file_rejected_only_for_its_size(self):
         message = f"the file downloaded from {URL} does not match (expected 17468 bytes, got 16312 bytes)"
         error = {"kind": "hash_mismatch", "message": message}

@@ -331,9 +331,13 @@ WRONG_SIZE = re.compile(r"expected (?:at most )?\d+ bytes, got \d+ bytes")
 
 
 def file_of(message: str, index: dict):
-    """The file of the pack that an error names. One URL can be the start of another."""
-    named = [(len(u), i) for i, f in enumerate(index.get("files", [])) for u in f.get("downloads", []) if u and u in message]
-    return index["files"][max(named)[1]] if named else None
+    """(file of the pack that an error names, its URL) or None. One URL can be the start of another,
+    and two files can have the same one: then it is the one with the hash or size of the error."""
+    def fits(f):
+        return f["hashes"]["sha1"] in message or f"expected {f.get('fileSize')} bytes" in message
+
+    named = [(f, u) for f in index.get("files", []) if for_client(f) for u in f.get("downloads", []) if u and u in message]
+    return max(named, key=lambda fu: (len(fu[1]), fits(fu[0])), default=None)
 
 
 def blame(error: dict, stage: str, index: dict, game: tuple,
@@ -345,11 +349,13 @@ def blame(error: dict, stage: str, index: dict, game: tuple,
     problems = index_problems(index)
     if problems:
         return "pack", "; ".join(problems[:3])
-    if f := file_of(error["message"], index):
+    if named := file_of(error["message"], index):
+        f, url = named
         there = available(f)
         if there is None:
             return "internet", f"{f['path']}: its server does not answer"
-        if there and (size := WRONG_SIZE.search(error["message"])):
+        size = WRONG_SIZE.search(error["message"])
+        if there and size and available({**f, "downloads": [url]}):
             return "shard", f"{f['path']}: rejected only for its size ({size[0]}), its hash matches"
         if there:
             return "shard", f"{f['path']} can be downloaded and matches its hash, but Shard fails"
