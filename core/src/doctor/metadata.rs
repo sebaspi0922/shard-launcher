@@ -45,6 +45,8 @@ struct Budget {
     output: u64,
     /// Whether something did not fit in `output` and was left out.
     recortado: bool,
+    /// Whether the jar has no mods of its own and only carries them (see [`library_mods`]).
+    library: bool,
 }
 
 impl Budget {
@@ -56,6 +58,7 @@ impl Budget {
             entries: MAX_NESTED_ENTRIES,
             output: MAX_OUTPUT_BYTES,
             recortado: false,
+            library: false,
         }
     }
 
@@ -207,7 +210,12 @@ pub fn read_archive<R: Read + Seek>(reader: R, file: &str, enabled: bool) -> Jar
             }
             JarMeta::Mods {
                 mods,
-                packages: class_packages(&zip),
+                // Everybody uses the classes of a library: a crash in them is not its fault.
+                packages: if budget.library {
+                    Vec::new()
+                } else {
+                    class_packages(&zip)
+                },
             }
         }
         Err(e) => JarMeta::Corrupt {
@@ -306,8 +314,9 @@ fn covered(m: ModMeta) -> impl Iterator<Item = (String, String)> {
 /// mods are only provided, like those of any other jar. With the id of a nested one, a copy of
 /// that mod in `mods/` would be a duplicate, and Forge takes one of the two and starts.
 ///
-/// There is one for each format, so that only what the loader reads counts. If it carries a
-/// single mod, that one's rules are the jar's too: nobody else would look at them.
+/// There is one for each format, so that only what the loader reads counts; Forge and NeoForge
+/// do not read those of Fabric and Quilt. If it carries a single mod, that one's rules are the
+/// jar's too: nobody else would look at them.
 fn library_mods(
     file: &str,
     manifest: &str,
@@ -318,6 +327,9 @@ fn library_mods(
     let version = attribute(manifest, "Implementation-Version");
     let mut out: Vec<ModMeta> = Vec::new();
     for m in nested {
+        if !matches!(m.format, MetaFormat::Forge | MetaFormat::NeoForge) {
+            continue;
+        }
         if let Some(library) = out.iter_mut().find(|l| l.format == m.format) {
             library.name = None;
             library.depends.clear();
@@ -422,7 +434,10 @@ fn mods_in<R: Read + Seek>(
         // Nested content is covered by the jar's main mod.
         match out.first_mut() {
             Some(main) => main.provides.extend(nested.into_iter().flat_map(covered)),
-            None => out = library_mods(file, &manifest, nested, budget),
+            None => {
+                out = library_mods(file, &manifest, nested, budget);
+                budget.library |= depth == 0;
+            }
         }
     }
     out

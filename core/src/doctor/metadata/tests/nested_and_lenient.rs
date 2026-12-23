@@ -245,6 +245,41 @@ fn a_version_that_starts_with_the_one_of_minecraft_is_not_a_prerelease() {
     }
 }
 
+/// The classes of Kotlin for Forge are used by every Kotlin mod: a crash that goes through them
+/// does not blame the library.
+#[test]
+fn a_library_jar_is_not_the_owner_of_its_classes() {
+    let JarMeta::Mods { mods, packages } = read("kff-all.jar", {
+        let kffmod = jar(&[(
+            "META-INF/mods.toml",
+            mods_toml("kotlinforforge", "4.12.0", &[]).as_bytes(),
+        )]);
+        jarjar(
+            LIBRARY,
+            &[
+                ("META-INF/jarjar/kffmod.jar", &kffmod),
+                ("kotlinx/serialization/json/Json.class", b"\xca\xfe"),
+            ],
+        )
+    }) else {
+        panic!("broken jar");
+    };
+    assert_eq!(mods.len(), 1);
+    assert!(packages.is_empty(), "{packages:?}");
+}
+
+/// Forge does load a library or a service that carries something of Fabric: it is not a mod for
+/// another loader.
+#[test]
+fn a_library_jar_with_only_a_fabric_mod_says_nothing() {
+    let inner = fabric_jar(json!({"id": "shared", "version": "1.0"}));
+    let service = read(
+        "service.jar",
+        jarjar(LIBRARY, &[("META-INF/jarjar/shared.jar", &inner)]),
+    );
+    assert!(check(&[service], &FORGE_1_20_1, &[]).is_empty());
+}
+
 /// Of two copies, Forge keeps the newest for Maven: with another order, the one that is left
 /// here did not satisfy a range that the game accepts.
 #[test]
