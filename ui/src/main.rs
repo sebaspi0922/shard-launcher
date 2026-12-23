@@ -233,11 +233,7 @@ fn main() {
     };
     let ui_prefs = backend
         .as_ref()
-        .map(|b| {
-            prefs::load(b.core.paths().root(), || {
-                has_instances(b) || has_accounts(b)
-            })
-        })
+        .map(|b| b.load_ui_prefs(|| has_instances(b) || has_accounts(b)))
         .unwrap_or_default();
     stamp!("prefs");
 

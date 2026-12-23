@@ -199,6 +199,24 @@ pub fn save(root: &Path, p: &UiPrefs) -> std::io::Result<()> {
     write(root, &json)
 }
 
+/// Saves only what changed from `known`, what this window last read or wrote: another one may have
+/// changed the rest. Without a file, or with one from before the styles (`parse` reads it with
+/// other rules), all of `p`.
+pub fn save_changes(root: &Path, known: &UiPrefs, p: &UiPrefs) -> std::io::Result<()> {
+    let Some(mut json) = on_disk(root).filter(|j| j.get("style").is_some()) else {
+        return save(root, p);
+    };
+    let (known, new) = (known.to_json(), p.to_json());
+    for (k, v) in new.as_object().into_iter().flatten() {
+        // Done stays done, as in `save`.
+        let done = k == FIRST_RUN_DONE && json[FIRST_RUN_DONE] == true;
+        if known.get(k) != Some(v) && !done {
+            json[k] = v.clone();
+        }
+    }
+    write(root, &json)
+}
+
 /// Saves only `first_run_done`: while this window imported, another one may have changed the rest.
 /// Without a file, all of `p`.
 pub fn save_first_run(root: &Path, p: &UiPrefs) -> std::io::Result<()> {
@@ -309,6 +327,63 @@ mod tests {
         importing.first_run_done = Some(false);
         save_first_run(dir.path(), &importing).unwrap();
         assert_eq!(on_disk().first_run_done, Some(false));
+    }
+
+    /// Each window saves only what was changed in it since it read or wrote `ui.json`.
+    #[test]
+    fn a_window_does_not_undo_what_another_one_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let on_disk = || load(dir.path(), || unreachable!("the file is there"));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let window = || {
+            let core = rt.block_on(lcore::Core::open(lcore::Options {
+                data_dir: Some(dir.path().to_owned()),
+                offline: true,
+                secrets: Some(std::sync::Arc::new(lcore::secrets::MemoryStore::default())),
+                ..Default::default()
+            }));
+            let b = crate::backend::Backend::new(core.unwrap(), rt.handle().clone());
+            let p = b.load_ui_prefs(|| false);
+            (b, p)
+        };
+        save(dir.path(), &UiPrefs::default()).unwrap();
+        // A key of a newer version.
+        let mut json: serde_json::Value = super::on_disk(dir.path()).unwrap();
+        json["future"] = 1.into();
+        write(dir.path(), &json).unwrap();
+        let ((a, mut in_a), (b, mut in_b)) = (window(), window());
+
+        in_a.style = Style::Aurora;
+        in_a.background_image = true;
+        in_a.background_path = Some("/d/new.png".into());
+        a.save_ui_prefs(&in_a);
+        in_b.library_edition = "java".into();
+        b.save_ui_prefs(&in_b);
+        in_a.library_edition = "java".into();
+        assert_eq!(on_disk(), in_a, "the other window undid the appearance");
+        // Changing it back is also a change.
+        in_b.library_edition = ALL_EDITIONS.into();
+        b.save_ui_prefs(&in_b);
+        in_a.library_edition = ALL_EDITIONS.into();
+        assert_eq!(on_disk(), in_a);
+        assert_eq!(super::on_disk(dir.path()).unwrap()["future"], 1);
+    }
+
+    /// A file from before the styles is read with other rules: it is saved whole, or its old
+    /// accent would come back to life next to the new `style`.
+    #[test]
+    fn a_change_in_a_file_from_before_the_styles_saves_it_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("ui.json"),
+            r#"{"accent":"auto","first_run_done":true}"#,
+        )
+        .unwrap();
+        let known = load(dir.path(), || unreachable!("the file is there"));
+        let mut p = known.clone();
+        p.blur = 7.0;
+        save_changes(dir.path(), &known, &p).unwrap();
+        assert_eq!(load(dir.path(), || unreachable!()), p);
     }
 
     #[test]

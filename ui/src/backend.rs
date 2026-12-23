@@ -22,6 +22,7 @@ use crate::home::{Server, Status};
 use crate::instances::Record;
 use crate::launch::{Failure, is_ready_line};
 use crate::notices::UpdateView;
+use crate::prefs::{self, UiPrefs};
 use crate::tanda::Tanda;
 
 /// How many reads of the instance list have started.
@@ -120,6 +121,8 @@ pub struct Backend {
     pub rt: Handle,
     /// Last new version found (the one `install_update` installs).
     pending_update: Arc<Mutex<Option<UpdateInfo>>>,
+    /// `ui.json` as this window last read or wrote it: only what changed since then is saved.
+    known_prefs: Arc<Mutex<Option<UiPrefs>>>,
 }
 
 impl Backend {
@@ -128,14 +131,29 @@ impl Backend {
             core,
             rt,
             pending_update: Arc::default(),
+            known_prefs: Arc::default(),
         }
+    }
+
+    /// Reads `ui.json` when the window opens (see [`prefs::load`]).
+    pub fn load_ui_prefs(&self, has_data: impl FnOnce() -> bool) -> UiPrefs {
+        let p = prefs::load(self.core.paths().root(), has_data);
+        *self.known_prefs.lock().expect("ui.json") = Some(p.clone());
+        p
     }
 
     /// Saves `ui.json`. It is done on the UI thread: it is a small file and this way the
     /// writes do not overlap or arrive out of order.
-    pub fn save_ui_prefs(&self, prefs: &crate::prefs::UiPrefs) {
-        if let Err(e) = crate::prefs::save(self.core.paths().root(), prefs) {
-            tracing::warn!(error = %e, "no se pudo guardar ui.json");
+    pub fn save_ui_prefs(&self, p: &UiPrefs) {
+        let root = self.core.paths().root();
+        let mut known = self.known_prefs.lock().expect("ui.json");
+        let saved = match &*known {
+            Some(known) => prefs::save_changes(root, known, p),
+            None => prefs::save(root, p),
+        };
+        match saved {
+            Ok(()) => *known = Some(p.clone()),
+            Err(e) => tracing::warn!(error = %e, "no se pudo guardar ui.json"),
         }
     }
 
