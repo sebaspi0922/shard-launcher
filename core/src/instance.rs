@@ -794,6 +794,7 @@ impl Core {
     /// worlds live in the engine's folder, which both share.
     pub async fn duplicate_instance(&self, id: &str, name: Option<&str>) -> Result<Instance> {
         let original = self.get_instance(id).await?;
+        let last_game = self.last_game_opened(&original.id).await;
         self.ensure_instance_stopped(&original.id).await?;
         let name = match name.map(str::trim) {
             Some("") => return Err(Error::InvalidInput("the name cannot be empty".into())),
@@ -838,6 +839,17 @@ impl Core {
             Ok(())
         })
         .await;
+        #[cfg(test)]
+        crate::sessions::tests::pausa(&self.instance_dir(&original.id)?).await;
+        // Copying takes a while: a game that opened meanwhile, even if it already ended, may have
+        // been saving the worlds.
+        let copiada = match copiada {
+            Ok(()) if self.last_game_opened(&original.id).await != last_game => {
+                Err(Error::InstanceRunning(original.id.clone()))
+            }
+            Ok(()) => self.ensure_instance_stopped(&original.id).await,
+            e => e,
+        };
         let copia = Instance {
             name,
             created_at: now_secs(),
@@ -857,6 +869,13 @@ impl Core {
             staged.discard().await;
         }
         colocada
+    }
+
+    /// Which game was the last one to open, by its record (`None`: there is none or it cannot be
+    /// read).
+    async fn last_game_opened(&self, id: &str) -> Option<(i64, Option<u32>)> {
+        let record = self.last_launch(id).await.ok()??;
+        Some((record.started_at, record.pid))
     }
 
     pub async fn save_instance(&self, instance: &Instance) -> Result<()> {
@@ -3861,6 +3880,45 @@ mod tests {
                 .join("b.zip")
                 .is_file()
         );
+    }
+
+    /// If the game opens while its instance is being copied, the copy is not given as good: its
+    /// worlds could be half saved. Not even if the game has already ended.
+    #[tokio::test]
+    async fn duplicating_fails_if_the_game_opens_meanwhile() {
+        for still_open in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = core(dir.path()).await;
+            let id = nueva(&core, "Survival").await.id;
+            let (copied, go_on) =
+                crate::sessions::tests::pause_at(&core.instance_dir(&id).unwrap());
+            let copying = tokio::spawn({
+                let (core, id) = (core.clone(), id.clone());
+                async move { core.duplicate_instance(&id, None).await }
+            });
+            copied.await.unwrap();
+            if still_open {
+                partida_en_marcha(&core, &id);
+            } else {
+                let record = crate::sessions::LaunchRecord {
+                    started_at: now_secs(),
+                    pid: None,
+                    running: false,
+                    ended_at: Some(now_secs()),
+                    stop_requested: false,
+                };
+                core.write_launch_record(&id, &record).await.unwrap();
+            }
+            go_on.send(()).unwrap();
+            let copy = copying.await.unwrap().map(|i| i.id);
+            assert!(
+                matches!(copy, Err(Error::InstanceRunning(_))),
+                "still_open={still_open}: {copy:?}"
+            );
+            // Nothing is left of the copy.
+            let left = std::fs::read_dir(core.paths().instances_dir()).unwrap();
+            assert_eq!(left.count(), 1);
+        }
     }
 
     /// Two processes that change different fields of the same instance at once (the app and a
