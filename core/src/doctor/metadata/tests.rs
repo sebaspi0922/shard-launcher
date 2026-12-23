@@ -763,3 +763,46 @@ fn a_library_jar_with_several_mods_provides_them_all() {
     let needs = forge("needs.jar", "needs", "1.0", &[("a", "[1,)"), ("b", "[2,)")]);
     assert!(check(&[needs, lib], &FORGE_1_20_1, &[]).is_empty());
 }
+
+/// Better MC BMC4 v59: `aether-1.20.1-1.5.2-neoforge.jar` takes its version from the manifest,
+/// and Forge accepts it for every range that the pack asks for (checked with maven-artifact
+/// 3.8.5, the one it uses). `[1.20.1,]` and `[1.20.1-,)` were criticals here.
+#[test]
+fn a_version_that_starts_with_the_one_of_minecraft_is_not_a_prerelease() {
+    let aether = read(
+        "aether-1.20.1-1.5.2-neoforge.jar",
+        jar(&[
+            (
+                "META-INF/MANIFEST.MF",
+                b"Implementation-Version: 1.20.1-1.5.2-neoforge\r\n",
+            ),
+            (
+                "META-INF/mods.toml",
+                mods_toml("aether", "${file.jarVersion}", &[]).as_bytes(),
+            ),
+        ]),
+    );
+    let ask = |range| {
+        let addon = forge("addon.jar", "addon", "1.0", &[("aether", range)]);
+        check(&[addon, aether.clone()], &FORGE_1_20_1, &[])
+    };
+    for range in [
+        "[1.20.1-1.0.0-beta.1-forge,)",
+        "[1.5.0,)",
+        "[1.0.0-beta.6,)",
+        "[1.0.0,)",
+        "[1.20.1,]",
+        "[1.20.1-1.0.0-beta.1.2-neoforge,)",
+        "[1.20.1-,)",
+    ] {
+        assert!(ask(range).is_empty(), "{range}: {:?}", ask(range));
+    }
+    // Forge does reject these.
+    for range in ["[1.20.1]", "[1.20.1-1.6,)", "[1.20.2,)"] {
+        assert_eq!(
+            kinds(&ask(range)),
+            ["dependency_version_mismatch"],
+            "{range}"
+        );
+    }
+}

@@ -47,6 +47,11 @@ fn version() -> impl Strategy<Value = String> {
     })
 }
 
+/// Maven's order is another one (see [`maven`]).
+fn maven_order(a: &str, b: &str) -> Ordering {
+    MavenVersion::parse(a).compare(&MavenVersion::parse(b))
+}
+
 fn parse(s: &str) -> Version {
     Version::parse(s).unwrap_or_else(|| panic!("«{s}» debería ser una versión"))
 }
@@ -155,13 +160,13 @@ proptest! {
     #[test]
     fn maven_cumplir_es_un_tramo(range in rango_maven(), v in version(), u in version(), w in version()) {
         let mut vs = [v, u, w];
-        vs.sort_by_key(|s| parse(s));
+        vs.sort_by(|a, b| maven_order(a, b));
         let [v, u, w] = vs;
         let m = |x: &str| maven_matches(&range, x);
         if m(&v) == Some(true) && m(&w) == Some(true) {
             prop_assert_eq!(m(&u), Some(true), "«{}» cumple {} y {} pero no {}", range, v, w, u);
         }
-        if parse(&v) == parse(&u) {
+        if maven_order(&v, &u).is_eq() {
             prop_assert_eq!(m(&v), m(&u), "«{}» con {} y {}", range, v, u);
         }
     }
@@ -182,6 +187,7 @@ proptest! {
                 prop_assert_eq!(fabric_matches(&pred, a_), Some(true), "«{}» con {} y {}", pred, de, a_);
             }
         }
+        let (lo, hi) = if maven_order(&lo, &hi).is_le() { (lo, hi) } else { (hi, lo) };
         for (range, sube) in [(format!("[{a},)"), true), (format!("({a},)"), true), (format!("(,{a}]"), false), (format!("(,{a})"), false)] {
             let (de, a_) = if sube { (&lo, &hi) } else { (&hi, &lo) };
             if maven_matches(&range, de) == Some(true) {
