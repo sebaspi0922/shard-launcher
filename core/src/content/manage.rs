@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use super::types::ContentKind;
 use super::{Content, SOURCE_UNKNOWN, horizon, load_index, update_index};
-use crate::fsutil::blocking;
+use crate::fsutil::{blocking, copy_whole};
 use crate::instance::LoaderKind;
 use crate::paths::{safe_join, single_segment};
 use crate::world::{DISABLED_DIR as DATAPACK_DISABLED_DIR, datapack_disabled_paths, datapack_off};
@@ -460,9 +460,8 @@ impl Content {
                 .await
                 .map_err(|e| Error::io(dir, e))?;
         }
-        tokio::fs::copy(source, &dest)
-            .await
-            .map_err(|e| Error::io(source, e))?;
+        let from = source.to_path_buf();
+        blocking(move || copy_whole(&from, &dest).map_err(|e| Error::io(&from, e))).await?;
         let list = self.list(&inst.id).await?;
         Ok(resolve_one(&list, &format!("{}/{name}", kind.as_str()))?.clone())
     }
