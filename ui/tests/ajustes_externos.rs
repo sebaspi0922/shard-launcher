@@ -23,13 +23,16 @@ use shard_ui::backend::Backend;
 use shard_ui::controller::Controller;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures;
+use shard_ui::prefs::UiPrefs;
 use shard_ui::settings::{Fields, Settings, SettingsActions, Values};
 use shard_ui::settings_backend::CoreSettings;
+use shard_ui::theme::Style;
 use shard_ui::window::Shell;
-use shard_ui::{MainWindow, SettingsState};
-use slint::ComponentHandle;
+use shard_ui::{MainWindow, Route, SettingsState};
+use slint::platform::{PointerEventButton, WindowEvent};
+use slint::{ComponentHandle, LogicalPosition, LogicalSize};
 
-use comun::{NoActions, by_label, click, settle};
+use comun::{NoActions, by_id, by_label, click, settle};
 
 /// What the backend would deliver to the UI.
 enum Entrega {
@@ -706,6 +709,116 @@ fn fallo_y_reabrir() {
     assert!(!a.nucleo.disco.borrow().check_updates);
 }
 
+/// A slider of Settings, once dragged, still goes where the number next to it goes: blur and
+/// darkening to the saved preferences, the simultaneous downloads to the value of the CLI and
+/// back to the disk after a save that failed.
+fn los_deslizadores_arrastrados_siguen_al_valor() {
+    let a = app();
+    // The sliders are found by their text: "automatic" would be English on macOS.
+    a.externo(Campo::Idioma, 1);
+    a.abrir();
+    a.entregar();
+    // The style with something to blur and darken.
+    let prefs = UiPrefs {
+        style: Style::Landscape,
+        blur: 10.0,
+        dim: 0.2,
+        ..UiPrefs::default()
+    };
+    a._ctl.set_prefs(prefs.clone());
+    a.abrir();
+    a.ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    a.ui.set_route(Route::Settings);
+    a.mostrar();
+    let slider = |label: &str| {
+        by_id(&a.ui, "slider")
+            .into_iter()
+            .find(|e| e.accessible_label().as_deref() == Some(label))
+            .unwrap_or_else(|| panic!("no slider {label}"))
+    };
+    let position = |label| {
+        let shown = slider(label).accessible_value().unwrap();
+        shown.replace(',', ".").parse::<f32>().unwrap()
+    };
+    let drag = |label, from: f32, to: f32| {
+        // With the focus from before: this is about the drag, not about the first press.
+        click(&slider(label));
+        let s = slider(label);
+        let (p, size) = (s.absolute_position(), s.size());
+        assert!(
+            p.y > 0.0 && p.y + size.height < 800.0,
+            "{label} out of view: {p:?}"
+        );
+        let at = |x: f32| LogicalPosition::new(p.x + size.width * x, p.y + size.height / 2.0);
+        let button = PointerEventButton::Left;
+        let send = |e| a.ui.window().dispatch_event(e);
+        send(WindowEvent::PointerPressed {
+            position: at(from),
+            button,
+        });
+        // The page scrolls: it waits a moment before it passes the press on.
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(200);
+        send(WindowEvent::PointerMoved { position: at(to) });
+        send(WindowEvent::PointerReleased {
+            position: at(to),
+            button,
+        });
+        settle();
+    };
+
+    let scroll = |y| {
+        a.settings.scroll_to(y);
+        settle();
+    };
+    scroll(500.0);
+    let percents = || {
+        let st = a.st();
+        [
+            (position("Desenfoque"), st.get_blur()),
+            (position("Oscurecido"), st.get_dim()),
+        ]
+    };
+    let saved = percents();
+    assert!(saved.iter().all(|(at, v)| at == v), "{saved:?}");
+    drag("Desenfoque", 0.2, 0.95);
+    drag("Oscurecido", 0.2, 0.95);
+    assert_eq!(percents(), [(1.0, 1.0); 2], "they follow the pointer");
+    a._ctl.set_prefs(prefs);
+    a.abrir();
+    scroll(500.0);
+    assert_eq!(percents(), saved, "the saved preferences");
+
+    scroll(1250.0);
+    let downloads = || {
+        (
+            position("Descargas simultáneas") as i32,
+            a.st().get_concurrency(),
+        )
+    };
+    assert_eq!(downloads(), (12, 12));
+    drag("Descargas simultáneas", 0.2, 0.95);
+    assert_eq!(downloads(), (32, 32), "it follows the pointer");
+    a.esperar();
+    a.entregar();
+    assert_eq!(a.nucleo.disco.borrow().max_concurrent_downloads, 32);
+    a.externo(Campo::Concurrencia, 3);
+    a.edita(Campo::Actualizaciones, 0);
+    a.entregar();
+    settle();
+    assert_eq!(downloads(), (4, 4), "the value of the CLI");
+
+    a.nucleo.fallar.set(true);
+    drag("Descargas simultáneas", 0.2, 0.95);
+    assert_eq!(downloads(), (32, 32), "it can still be dragged");
+    a.esperar();
+    a.entregar();
+    a.abrir();
+    a.entregar();
+    // Opening Settings goes back to the top.
+    scroll(1250.0);
+    assert_eq!(downloads(), (4, 4), "what is on disk after a failed save");
+}
+
 #[test]
 fn ajustes_externos() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -739,5 +852,6 @@ fn ajustes_externos() {
     abrir_aplica_lo_de_la_cli();
     abrir_con_guardado_en_curso_no_pisa();
     fallo_y_reabrir();
+    los_deslizadores_arrastrados_siguen_al_valor();
     guardados_juntados();
 }
