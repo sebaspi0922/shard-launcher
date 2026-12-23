@@ -59,8 +59,8 @@ const RAIL_INICIO: (f32, f32) = (36.0, 110.0);
 const RAIL_INSTANCIAS: (f32, f32) = (36.0, 170.0);
 const RAIL_CONTENIDO: (f32, f32) = (36.0, 230.0);
 const RAIL_SKINS: (f32, f32) = (36.0, 350.0);
-/// Contenido search field (without a target instance).
-const BUSCADOR: (f32, f32) = (228.0, 143.0);
+/// Search field of Explorar (without a target instance), under the edition chips.
+const BUSCADOR: (f32, f32) = (228.0, 174.0);
 
 #[derive(Clone)]
 enum Step {

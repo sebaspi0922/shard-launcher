@@ -355,8 +355,12 @@ component PercentSlider inherits HorizontalLayout {
     in property <bool> enabled: true;
     in property <string> label;
     callback changed(float);
-    Slider {
-        value: clamp(root.value, 0, 1);
+    property <float> shown: clamp(root.value, 0, 1);
+    // The slider changes its own value and loses the binding: when the saved one changes on its own,
+    // it is told.
+    changed shown => { slider.value = root.shown; }
+    slider := Slider {
+        value: root.shown;
         enabled: root.enabled;
         label: root.label;
         changed(v) => { root.changed(v); }
@@ -364,7 +368,7 @@ component PercentSlider inherits HorizontalLayout {
     Txt {
         width: 48px;
         y: (parent.height - self.height) / 2;
-        text: round(clamp(root.value, 0, 1) * 100) + " %";
+        text: round(root.shown * 100) + " %";
         style: Type.label-large;
         family: Theme.family-tnum;
         horizontal-alignment: right;
@@ -915,11 +919,15 @@ component SettingsBody inherits Rectangle {
                     control-width: 320px;
                     HorizontalLayout {
                         spacing: 12px;
-                        Slider {
+                        property <int> shown: clamp(SettingsState.concurrency, 1, 32);
+                        // Like PercentSlider: the number changes on its own with the CLI, or when a save
+                        // failed.
+                        changed shown => { slider.value = self.shown; }
+                        slider := Slider {
                             minimum: 1;
                             maximum: 32;
                             step: 1;
-                            value: clamp(SettingsState.concurrency, 1, 32);
+                            value: parent.shown;
                             label: @tr("settingsConcurrency");
                             changed(v) => { SettingsState.concurrency-changed(round(v)); }
                         }

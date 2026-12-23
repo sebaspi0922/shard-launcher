@@ -1,5 +1,5 @@
 // Shared pieces of common.dart and the theme: label over art, data line, section label,
-// tonal icon button and tooltips (Tooltip and SideTooltip).
+// icon button and tooltips (Tooltip and SideTooltip).
 //
 // Tooltips: a single bubble per window. Whoever wants one puts a `TipArea` (or calls
 // `Tips.hover`) and `MainWindow` paints `TipLayer` on top of everything.
@@ -54,8 +54,9 @@ export component Overline inherits Txt {
     color: Palette.text-muted;
 }
 
-// Globo de ayuda: uno por ventana.
-export enum TipSide { below, right }
+// Globo de ayuda: uno por ventana. `left` is for a button at the end of a row, with another one
+// right under it.
+export enum TipSide { below, right, left }
 
 export global Tips {
     // Lo que se ve ahora.
@@ -140,8 +141,9 @@ export component TipLayer inherits Rectangle {
     property <length> middle: Tips.ay + Tips.ah / 2;
     property <bool> over: middle + 24px + bubble.height + 8px > root.height && middle - 24px - bubble.height >= 8px;
     property <length> gx: Tips.side == TipSide.right ? Tips.ax + Tips.aw + 8px
+        : Tips.side == TipSide.left ? max(8px, Tips.ax - bubble.width - 8px)
         : max(8px, min(root.width - bubble.width - 8px, Tips.ax + (Tips.aw - bubble.width) / 2));
-    property <length> gy: Tips.side == TipSide.right ? Tips.ay + (Tips.ah - bubble.height) / 2
+    property <length> gy: Tips.side != TipSide.below ? Tips.ay + (Tips.ah - bubble.height) / 2
         : root.over ? root.middle - 24px - bubble.height
         : min(root.height - bubble.height - 8px, root.middle + 24px);
     accessible-role: none;
@@ -176,13 +178,14 @@ export component TipLayer inherits Rectangle {
     }
 }
 
-// IconButton.filledTonal: 40 × 40 visibles en un área de 48, radio de
-// control. Neutral at rest; the accent only with the pointer or the keyboard focus on it.
+// Icon button: 40 × 40 visible in a touch area of 48. Only its icon at rest, so that in a list of
+// them none asks for more than its row; the accent with the pointer or the keyboard focus on it.
 export component TonalIconButton inherits Rectangle {
     in property <string> icon;
     in property <bool> filled;
     in property <length> icon-size: 18px;
     in property <string> tooltip;
+    in property <TipSide> tip-side: TipSide.below;
     in property <bool> enabled: true;
     in property <bool> busy;
     // What it launches is already running: success tint, also while disabled.
@@ -190,22 +193,20 @@ export component TonalIconButton inherits Rectangle {
     // It stops what is running: a square instead of the icon, red under the pointer or the
     // keyboard focus.
     in property <bool> stop;
-    // No fill at rest and never the accent (the copy and rescan buttons of Settings).
+    // Never the accent (the copy and rescan buttons of Settings).
     in property <bool> ghost;
     // The pointer is here: it takes the hover from the card behind, which has to stay lit.
     out property <bool> has-hover: ta.has-hover;
     property <bool> lit: enabled && !ghost && (ta.has-hover || fr.focus-visible);
     property <color> tint: stop && lit ? Palette.danger : running ? Palette.success
         : !enabled ? Palette.text-disabled
-        : lit ? Palette.on-accent-container : Palette.text-secondary;
-    // In Shard rest is surface 3: these buttons sit on cards that turn surface 2 under the pointer.
-    // Disabled keeps the rest fill, so it does not stand out more than an enabled one.
+        : lit ? Palette.on-accent : Palette.text-secondary;
     // The red is stronger than in the other Stop buttons: it replaces a green just as dark.
     property <color> fill: stop && lit ? Palette.danger.with-alpha(0.25)
         : running ? Palette.success.with-alpha(0.15)
-        : lit ? Palette.accent-container
-        : !ghost && !Theme.card-border ? Palette.surface3
-        : !ghost || !enabled ? Palette.surface2
+        : lit ? Palette.accent
+        : !ghost ? transparent
+        : !enabled ? Palette.surface2
         : ta.has-hover ? Palette.text-secondary.with-alpha(0.08) : transparent;
     callback clicked;
     width: 48px;
@@ -244,25 +245,8 @@ export component TonalIconButton inherits Rectangle {
     }
     ta := TipArea {
         tip: root.tooltip;
+        side: root.tip-side;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => { if root.enabled { fr.clicked(); root.clicked(); } }
-    }
-}
-
-// Signal bars (PingBars). An empty bar is a stub at the foot: with full-height grey bars, no
-// signal looked like full signal in grey.
-export component PingBars inherits Rectangle {
-    in property <int> level;
-    in property <bool> online;
-    property <color> on: !online ? Palette.text-muted : level >= 3 ? Palette.success : level == 2 ? Palette.warning : Palette.danger;
-    width: 4 * 3.5px + 3 * 2px;
-    height: 14px;
-    for i in 4: Rectangle {
-        x: i * 5.5px;
-        y: parent.height - self.height;
-        width: 3.5px;
-        height: i < root.level ? 5px + i * 3px : 3px;
-        border-radius: 1px;
-        background: i < root.level ? root.on : Palette.border-strong;
     }
 }

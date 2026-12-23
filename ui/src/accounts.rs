@@ -350,17 +350,14 @@ impl Accounts {
         sync(&self.items, rows);
         st.set_loading(!self.loaded.get());
         let chip = self.chip(act);
-        // Rail and Home: the generated face painted at its size (Controller),
-        // or the skin's face once it is ready.
+        // The rail: the generated face painted at its size (Controller), or the skin's face once
+        // it is ready.
         self.shell.set_account(act.map(|a| a.name.as_str()));
-        self.shell
-            .set_account_kind(act.is_some_and(|a| a.microsoft));
-        if let Some(face) = act
+        if act
             .and_then(|a| a.skin_url.as_ref())
-            .and_then(|u| self.faces.borrow().get(u).cloned().flatten())
+            .is_some_and(|u| matches!(self.faces.borrow().get(u), Some(Some(_))))
         {
             ui.set_account(chip.clone());
-            ui.global::<crate::HomeState>().set_session_face(face);
         }
         for f in self.listeners.borrow().iter() {
             f(act, chip.clone());

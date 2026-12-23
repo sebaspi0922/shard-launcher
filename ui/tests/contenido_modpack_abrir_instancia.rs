@@ -40,7 +40,7 @@ fn app() -> App {
 
 /// Installs a modpack from the dialog and marks it as finished.
 fn modpack_instalado(a: &App) {
-    click(&by_label(&a.ui, "Content"));
+    click(&by_label(&a.ui, "Explore"));
     assert_eq!(a.ui.get_route(), Route::Content);
     a.content
         .open_modpack(Some("https://x.net/p.mrpack".into()), "Pack");

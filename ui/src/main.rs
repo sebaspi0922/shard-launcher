@@ -520,15 +520,17 @@ fn main() {
     }
     // With the wizard pending, it does not start hidden.
     // Hidden only with a tray (like Flutter): otherwise there would be no way back.
-    if shard_ui::window::start_hidden(
+    let opened = if shard_ui::window::start_hidden(
         args.background,
         first_run,
         shard_ui::window::tray_host_available,
     ) {
         shell.to_background();
+        shard_ui::fit::open(&ui, false)
     } else {
-        ui.show().expect("mostrar la ventana");
-    }
+        shard_ui::fit::open(&ui, true)
+    };
+    opened.expect("mostrar la ventana");
     stamp!("show");
     // The HTTP client is built after the first frame and off the UI thread, so the first
     // search or ping does not pay its ~3 ms.

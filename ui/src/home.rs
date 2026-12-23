@@ -1,5 +1,5 @@
 //! Home logic (`app/lib/ui/home/home_page.dart`), without Slint or core: instance of the
-//! big card, recents and quick servers with their ping status.
+//! big card, recents and the first servers with their ping status.
 
 use crate::instances::Record;
 
@@ -11,11 +11,23 @@ pub fn home_instance<'a>(recent: &'a [Record], selected: Option<&str>) -> Option
         .or_else(|| recent.first())
 }
 
-/// The three after the big card's.
-pub fn recent_cards<'a>(recent: &'a [Record], home: Option<&str>) -> Vec<&'a Record> {
-    recent
-        .iter()
-        .filter(|r| Some(r.id.as_str()) != home)
+/// The three after the big card's. One that is `live` (in game or on its way) always has its row:
+/// it takes the place of the oldest idle one, and the rest stay where they were.
+pub fn recent_cards<'a>(
+    recent: &'a [Record],
+    home: Option<&str>,
+    live: impl Fn(&Record) -> bool,
+) -> Vec<&'a Record> {
+    let rest = || recent.iter().filter(|r| Some(r.id.as_str()) != home);
+    let mut idle = 3usize.saturating_sub(rest().filter(|r| live(r)).count());
+    rest()
+        .filter(|r| {
+            live(r) || {
+                let fits = idle > 0;
+                idle = idle.saturating_sub(1);
+                fits
+            }
+        })
         .take(3)
         .collect()
 }
@@ -68,19 +80,6 @@ impl From<lcore::servers::ServerStatus> for Status {
             motd: s.motd_plain,
             sample: s.sample,
         }
-    }
-}
-
-/// Signal bars (`PingBars`): 0 offline, 4 = under 60 ms.
-pub fn ping_level(s: Option<&Status>) -> i32 {
-    match s {
-        Some(s) if s.online => match s.latency_ms {
-            0..60 => 4,
-            60..120 => 3,
-            120..250 => 2,
-            _ => 1,
-        },
-        _ => 0,
     }
 }
 
@@ -165,11 +164,18 @@ mod tests {
         assert_eq!(home_instance(&v, Some("c")).unwrap().id, "c");
         assert_eq!(home_instance(&v, Some("borrada")).unwrap().id, "a");
         assert!(home_instance(&[], Some("a")).is_none());
-        let ids: Vec<_> = recent_cards(&v, Some("c"))
-            .iter()
-            .map(|r| r.id.as_str())
-            .collect();
-        assert_eq!(ids, ["a", "b", "d"]);
+        let cards = |live: &[&str]| -> Vec<String> {
+            recent_cards(&v, Some("c"), |r| live.contains(&r.id.as_str()))
+                .iter()
+                .map(|r| r.id.clone())
+                .collect()
+        };
+        assert_eq!(cards(&[]), ["a", "b", "d"]);
+        // The big card and the rows that are already there change nothing.
+        assert_eq!(cards(&["c", "b"]), ["a", "b", "d"]);
+        assert_eq!(cards(&["c", "e"]), ["a", "b", "e"]);
+        assert_eq!(cards(&["a", "d", "e"]), ["a", "d", "e"]);
+        assert_eq!(cards(&["a", "b", "d", "e"]), ["a", "b", "d"]);
     }
 
     #[test]
@@ -201,7 +207,5 @@ mod tests {
         assert_eq!(status_line("en", Some(&s)), "31.8K / 200K · 118 ms");
         assert_eq!(status_line("es", Some(&Status::default())), "No responde");
         assert_eq!(status_line("es", None), "…");
-        assert_eq!(ping_level(Some(&s)), 3);
-        assert_eq!(ping_level(None), 0);
     }
 }

@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::error::ErrorKind;
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use lcore::auth::mc::{Profile, SkinVariant};
 use lcore::auth::{Account, AccountKind};
 use lcore::backup::{BackupEntry, BackupRequest, RestoreMode};
@@ -975,6 +976,8 @@ enum InstanceCmd {
         /// space-separated, e.g. "-XX:+UseG1GC". width, height: pixels. fullscreen,
         /// dev-console: true or false. java-path: path of the java binary. mc: Minecraft
         /// version. loader: vanilla, fabric, quilt, forge or neoforge (resets loader-version).
+        // Only for `jvm-args`: see `flag_as_setting`.
+        #[arg(allow_hyphen_values = true)]
         value: String,
     },
     /// Move the loader to the latest stable (with a backup first). The loader version is pinned
@@ -1177,6 +1180,14 @@ async fn main() -> ExitCode {
         _ => {}
     }
     let cli = Cli::parse();
+    if let Some(flag) = flag_as_setting(&cli.command) {
+        let message = format!(
+            "unexpected argument '{flag}' found; to use it as the value, put `--` before it"
+        );
+        Cli::command()
+            .error(ErrorKind::UnknownArgument, message)
+            .exit();
+    }
     init_tracing(cli.verbose);
     let verbose = cli.verbose > 0;
     let out = Out::new(cli.json);
@@ -1199,6 +1210,26 @@ async fn main() -> ExitCode {
             }
             ExitCode::from(code)
         }
+    }
+}
+
+/// The value of `instance set` that is a mistyped flag: JVM arguments start with a hyphen, but in
+/// the other settings (`name --dry-run`) that is a mistake unless it goes after `--` or is a
+/// hyphen alone, as clap does with the rest.
+fn flag_as_setting(command: &Command) -> Option<&str> {
+    match command {
+        Command::Instance(InstanceCmd::Set { key, value, .. })
+            if value.len() > 1
+                && value.starts_with('-')
+                && !matches!(key, InstanceKey::JvmArgs)
+                && !std::env::args_os()
+                    .skip_while(|a| a != "--")
+                    .skip(1)
+                    .any(|a| a == value.as_str()) =>
+        {
+            Some(value)
+        }
+        _ => None,
     }
 }
 

@@ -356,6 +356,7 @@ fn item(t: &Trashed, now: i64, busy: Option<&Busy>, lang: &str) -> TrashItem {
     let (from, to) = art::icon_colors(&i.id);
     TrashItem {
         trash_id: t.trash_id.as_str().into(),
+        id: i.id.as_str().into(),
         name: i.name.as_str().into(),
         edition: i.edition.as_str().into(),
         meta: display_meta(lang, i).into(),

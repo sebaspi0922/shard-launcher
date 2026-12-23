@@ -313,7 +313,7 @@ fn bring_to_front(ui: &MainWindow, shown: &Shown) {
     {
         tracing::warn!(error = %e, "could not hide the window");
     }
-    if let Err(e) = ui.show() {
+    if let Err(e) = crate::fit::reopen(ui) {
         tracing::warn!(error = %e, "could not show the window");
         return;
     }

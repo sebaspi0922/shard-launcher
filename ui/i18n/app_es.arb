@@ -2,7 +2,7 @@
   "@@locale": "es",
   "navHome": "Inicio",
   "navInstances": "Instancias",
-  "navContent": "Contenido",
+  "navContent": "Explorar",
   "navServers": "Servidores",
   "navSkins": "Skins",
   "navSettings": "Ajustes",
@@ -73,7 +73,7 @@
     }
   },
   "accountNone": "Sin cuenta",
-  "accountNoneHint": "Añade una cuenta para jugar",
+  "accountNoneHint": "Para jugar necesitas una cuenta",
   "offlineTitle": "Cuenta offline",
   "offlineBody": "Para jugar sin conexión o en servidores que no verifican cuentas. No permite cambiar la skin.",
   "offlineNameLabel": "Nombre de jugador",
@@ -142,35 +142,44 @@
   "errIoPermission": "Shard no tiene permiso para leer o escribir un archivo o una carpeta. Revisa sus permisos.",
   "errIoReadOnly": "El disco es de solo lectura. Elige otra carpeta o móntalo con permiso de escritura.",
   "errIoNotFound": "No se encontró el archivo o la carpeta.",
-  "homeGreeting": "Hola, {name}",
-  "@homeGreeting": {
+  "homeNeverPlayed": "Sin jugar todavía",
+  "homeLastPlayed": "última partida {ago}",
+  "@homeLastPlayed": {
     "placeholders": {
-      "name": {}
+      "ago": {}
     }
   },
-  "homeGreetingAnon": "Te damos la bienvenida",
-  "homeSubtitle": "¿A qué jugamos hoy?",
-  "homeContinue": "Continuar",
-  "homeNeverPlayed": "Sin jugar todavía",
+  "homeLastPlayedNow": "última partida ahora mismo",
+  "playedHours": "{n, plural, one{1 h jugada} other{{n} h jugadas}}",
+  "@playedHours": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "playedMinutes": "{n, plural, one{1 min jugado} other{{n} min jugados}}",
+  "@playedMinutes": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
   "homeChangeInstance": "Cambiar instancia",
   "homeRecent": "Recientes",
   "homeSeeAll": "Ver todas",
   "homeNoInstancesTitle": "Crea tu primera instancia",
   "homeNoInstancesBody": "Una instancia es una carpeta de juego con su versión, sus mods y sus mundos, separada de las demás.",
-  "homeSession": "Sesión",
-  "homeChangeAccount": "Cambiar",
-  "homeQuickServers": "Servidores rápidos",
-  "homeRunningNow": "En marcha",
-  "homeNothingRunning": "Ninguna partida abierta",
+  "homeServersNeedInstance": "Crea una instancia para entrar",
+  "homeAddAccount": "Añadir cuenta",
   "play": "Jugar",
   "launchPreparing": "Preparando…",
-  "launchDownloading": "Descargando {done}/{total}",
-  "@launchDownloading": {
+  "launchDownloadingShort": "Descargando…",
+  "launchDownloadingPercent": "Descargando · {percent} %",
+  "@launchDownloadingPercent": {
     "placeholders": {
-      "done": {
-        "type": "int"
-      },
-      "total": {
+      "percent": {
         "type": "int"
       }
     }
@@ -846,8 +855,7 @@
       "name": {}
     }
   },
-  "contentTitle": "Contenido",
-  "contentSubtitle": "Mods, paquetes de recursos, shaders, datapacks y modpacks.",
+  "contentTitle": "Explorar",
   "contentSearchHint": "Buscar {kind}…",
   "@contentSearchHint": {
     "placeholders": {
@@ -868,7 +876,6 @@
   "contentNoResultsWords": "Prueba con otras palabras.",
   "contentNoResultsKind": "Prueba con otro tipo de contenido.",
   "contentResetFilters": "Quitar filtros",
-  "contentEnd": "No hay más resultados",
   "contentInstalled": "Instalado",
   "contentAlreadyInstalled": "Ya está instalado en esta instancia ({version}).",
   "@contentAlreadyInstalled": {
@@ -902,21 +909,37 @@
       "short": {}
     }
   },
-  "contentTargetPrefix": "Añadiendo a ",
+  "contentNoInstance": "Sin instancia",
   "contentTargetWorld": "mundo «{world}»",
   "@contentTargetWorld": {
     "placeholders": {
       "world": {}
     }
   },
-  "contentBackToInstance": "Volver a la instancia",
-  "contentClearTarget": "Buscar sin instancia",
+  "contentBackTo": "Volver a {instance}",
+  "@contentBackTo": {
+    "placeholders": {
+      "instance": {}
+    }
+  },
+  "contentTargetGone": "{instance} ya no está en tus instancias. Buscas sin instancia.",
+  "@contentTargetGone": {
+    "placeholders": {
+      "instance": {}
+    }
+  },
   "sortRelevance": "Relevancia",
   "sortDownloads": "Descargas",
   "sortFollows": "Seguidores",
   "sortNewest": "Más nuevos",
   "sortUpdated": "Actualizados",
   "installIn": "Instalar en",
+  "installInInstance": "Instalar en {instance}",
+  "@installInInstance": {
+    "placeholders": {
+      "instance": {}
+    }
+  },
   "installInWorld": "Mundo",
   "chooseInstance": "Elige una instancia",
   "chooseInstanceFirst": "Elige una instancia para ver las versiones compatibles.",
@@ -943,13 +966,30 @@
       }
     }
   },
-  "installPartial": "{name} instalado, pero se omitieron {count, plural, =1{1 dependencia} other{{count} dependencias}}",
+  "installPartial": "{name} instalado en {instance}, pero {count, plural, =1{se omitió 1 dependencia} other{se omitieron {count} dependencias}}",
   "@installPartial": {
     "placeholders": {
       "name": {},
+      "instance": {},
       "count": {
         "type": "int"
       }
+    }
+  },
+  "installUpdated": "{name} actualizado a {version} en {instance}",
+  "@installUpdated": {
+    "placeholders": {
+      "name": {},
+      "version": {},
+      "instance": {}
+    }
+  },
+  "installFailed": "No se pudo instalar {name} en {instance}. {reason}",
+  "@installFailed": {
+    "placeholders": {
+      "name": {},
+      "instance": {},
+      "reason": {}
     }
   },
   "cfKeyNeededTitle": "CurseForge necesita una clave de API",
@@ -963,6 +1003,7 @@
   "cfKeyRemoveTitle": "¿Quitar la clave de CurseForge?",
   "cfKeyRemoveBody": "Dejarás de poder buscar en CurseForge hasta que añadas otra.",
   "modpackImport": "Importar modpack",
+  "modpackImportShort": "Importar",
   "modpackImportTitle": "Importar un modpack",
   "modpackInstallTitle": "Instalar «{name}»",
   "@modpackInstallTitle": {
@@ -1139,8 +1180,8 @@
   "homeQuickServersEmpty": "Añade tus servidores favoritos para entrar con un clic.",
   "settingsIntegrations": "Integraciones",
   "settingsCurseforge": "CurseForge",
-  "settingsCurseforgeDesc": "Añade tu clave de API para que Contenido también busque en CurseForge",
-  "settingsCurseforgeOn": "Clave guardada. Contenido también busca en CurseForge.",
+  "settingsCurseforgeDesc": "Añade tu clave de API para que Explorar también busque en CurseForge",
+  "settingsCurseforgeOn": "Clave guardada. Explorar también busca en CurseForge.",
   "serverPlayersText": "{online} / {max}",
   "@serverPlayersText": {
     "placeholders": {

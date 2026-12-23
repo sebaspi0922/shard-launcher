@@ -211,7 +211,7 @@ Differences from the original: stable id without epoch (with a suffix if it coll
 - Stable Flutter (version pinned with fvm in `app/.fvmrc`), Dart 3.
 - Stable `flutter_rust_bridge` 2.x (the latest stable seen is 2.12.0; 2.13/2.14 are in beta). The exact version is pinned in milestone 4.
 - State: Riverpod. Routes: go_router. i18n: `gen-l10n` with es and en ARB (own texts, not copied from the original).
-- Screens: startup, accounts (add MS with device code and offline), Home (play, account and version selector, quick servers), Instancias (list, detail with tabs for mods, worlds, screenshots, backups, settings, console), Contenido (search in Modrinth and CurseForge), Skins, Ajustes, Doctor (modal), console in a separate window or panel.
+- Screens: startup, accounts (add MS with device code and offline), Home (play, account and version selector, quick servers), Instancias (list, detail with tabs for mods, worlds, screenshots, backups, settings, console), Explorar (search in Modrinth and CurseForge), Skins, Ajustes, Doctor (modal), console in a separate window or panel.
 - Own design: dark theme with an accent derived from the background (palette extracted locally), configurable blur and darkening, resizable 1280×800 base, own window decorations (`window_manager`). The original's assets are not used.
 - Tray, autostart, single instance and notifications with Flutter desktop plugins (`tray_manager`, `launch_at_startup`, `local_notifier` or equivalents, to be validated in milestone 4).
 

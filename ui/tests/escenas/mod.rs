@@ -29,9 +29,9 @@ use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
 use shard_ui::skins::Skins;
 use shard_ui::theme::Style;
-use shard_ui::{AccountsState, Backdrop, InstContentState, InstanceTab, InstancesState};
-use shard_ui::{Chrome, MainWindow, Route, Theme};
-use shard_ui::{change_version, create_instance, trash};
+use shard_ui::{AccountsState, Backdrop, HomeState, InstContentState, InstanceTab, InstancesState};
+use shard_ui::{MainWindow, Route, Theme};
+use shard_ui::{Chrome, change_version, create_instance, trash};
 use slint::ComponentHandle;
 use slint::platform::{PointerEventButton, WindowEvent};
 
@@ -136,11 +136,9 @@ pub fn sample_skins(c: &Ctx) {
     }
 }
 
-/// Inicio with the golden sample data (instances, Microsoft account, servers with their
-/// status).
+/// Inicio with the golden sample data (instances and servers with their status).
 pub fn home(c: &Controller, ui: &MainWindow) {
     ui.set_route(Route::Home);
-    c.set_account_kind(true);
     c.set_instances(fixtures::sample_instances());
     c.set_servers(fixtures::sample_servers());
     c.set_statuses(fixtures::sample_statuses());
@@ -190,8 +188,8 @@ pub fn answer_search(c: &Ctx) {
     }
 }
 
-/// `/content?instance=survival-amigos&kind=mod`: as in Flutter, the target is configured
-/// before the instances arrive (filters without a version).
+/// `/content?instance=survival-amigos&kind=mod`: the target is set before the list, and the
+/// filters arrive with it.
 pub fn content_target(c: &Ctx) {
     with_key(c);
     c.content.open_for("survival-amigos", Some("mod"), None);
@@ -437,6 +435,39 @@ pub const SCENES: &[Scene] = &[
             home(c, ui);
             c.set_account(None);
             c.set_instances(vec![]);
+        },
+    },
+    // Without an account the hero has one more line under «Jugar».
+    Scene {
+        name: "home_no_account_en",
+        lang: "en",
+        language: Some("en"),
+        setup: |x| {
+            home(x.ctl, x.ui);
+            x.ctl.set_account(None);
+        },
+    },
+    // A name of 60 characters across the whole hero, over snow, the brightest art there is.
+    Scene {
+        name: "home_long_name_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |x| {
+            let (c, ui) = (x.ctl, x.ui);
+            home(c, ui);
+            let id = "vanilla-puro";
+            let mut l = fixtures::sample_instances();
+            let r = l.iter_mut().find(|r| r.id == id).unwrap();
+            r.name = "Supervivencia con los amigos del instituto, cuarta temporada".into();
+            c.set_instances(l);
+            ui.global::<HomeState>().invoke_select(id.into());
+            c.set_phase(
+                id,
+                Phase::Downloading {
+                    done: 1834,
+                    total: 3920,
+                },
+            );
         },
     },
     Scene {
@@ -838,6 +869,18 @@ pub const SCENES: &[Scene] = &[
         language: Some("es"),
         setup: content_ready,
     },
+    // The only kind with «Importar modpack».
+    Scene {
+        name: "content_modpacks_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            content_ready(c);
+            c.ui.global::<shard_ui::ContentState>()
+                .invoke_kind_changed("modpack".into());
+            answer_search(c);
+        },
+    },
     // Nothing for that version and loader: the empty state offers to remove them.
     Scene {
         name: "content_noresults_es",
@@ -882,6 +925,25 @@ pub const SCENES: &[Scene] = &[
             c.content.shown();
             answer_search(c);
             by_id(c.ui, "card-play")[1].mock_single_click(PointerEventButton::Left);
+        },
+    },
+    // The longest target: its build gives way and its name is read.
+    Scene {
+        name: "content_target_horizon_en",
+        lang: "en",
+        language: Some("en"),
+        setup: |c| {
+            with_key(c);
+            let mut list = mixta();
+            let r = list
+                .iter_mut()
+                .find(|r| r.id == "skyblock-tecnico")
+                .unwrap();
+            r.name = "Skyblock técnico con islas, comercio y misiones".into();
+            c.ctl.set_instances(list);
+            c.content.open_for("skyblock-tecnico", Some("mod"), None);
+            c.content.shown();
+            answer_search(c);
         },
     },
     Scene {

@@ -352,7 +352,8 @@ fn biblioteca_con_ediciones() {
     ctl.set_language("es");
     assert_eq!(meta_de_la_primera(&ui), "1.19.2 · Personalizado");
 
-    // 10. A recent card is too narrow for a Horizon nightly: the tooltip has what is cut.
+    // 10. A recent has room for a Horizon nightly and what follows it: nothing is cut, so there
+    //     is no tooltip.
     ctl.set_instances(mixta());
     ui.set_route(Route::Home);
     settle();
@@ -365,8 +366,10 @@ fn biblioteca_con_ediciones() {
         position: slint::LogicalPosition::new(p.x + size.width / 2.0, p.y + size.height / 2.0),
     });
     settle();
-    let tips = ui.global::<Tips>();
-    assert!(tips.get_shown());
-    assert_eq!(tips.get_text(), "26.3 · nightly 2026-12-13");
+    assert!(!ui.global::<Tips>().get_shown());
+    assert_eq!(
+        labels(&ui, "recent-line")[2],
+        "26.3 · nightly 2026-12-13 · hace 2 meses"
+    );
     ui.hide().unwrap();
 }

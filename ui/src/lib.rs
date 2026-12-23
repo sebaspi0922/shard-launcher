@@ -39,6 +39,7 @@ pub mod doctor;
 pub mod errors;
 pub mod face;
 pub mod first_run;
+pub mod fit;
 pub mod fixtures;
 pub mod home;
 pub mod i18n;

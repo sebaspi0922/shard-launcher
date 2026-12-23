@@ -5,19 +5,20 @@
 //! A single `#[test]`: the Slint test backend starts once per process.
 
 mod comun;
-use comun::{by_id, click_y_settle as click, key, settle, type_text};
+use comun::{by_id, click_y_settle as click, key, settle, teclado, type_text};
 
 use std::rc::Rc;
 
 use i_slint_backend_testing::ElementHandle;
 use lcore::settings::CloseBehavior;
 use shard_ui::accounts::Accounts;
-use shard_ui::content::{Content, Filters, ModpackDone, Outcome, Page};
+use shard_ui::content::{Content, Filters, InstallRequest, ModpackDone, Outcome, Page};
 use shard_ui::controller::Controller;
 use shard_ui::curseforge::Keys;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
+use shard_ui::instances::Record;
 use shard_ui::servers::Servers;
 use shard_ui::window::{Shell, quit_from_tray};
 use shard_ui::{
@@ -121,6 +122,13 @@ fn answer(a: &App) {
     settle();
 }
 
+/// Explore on that kind, with its results.
+fn on_kind(a: &App, kind: &str) {
+    click(&by_label(&a.ui, kind)[0]);
+    answer(a);
+    a.rec.take();
+}
+
 fn searches(rec: &Recorder) -> Vec<String> {
     rec.take()
         .into_iter()
@@ -206,7 +214,7 @@ fn busqueda_filtros_y_texto() {
 }
 
 /// Without results the page offers the way out: the user's version and loader first, then the
-/// text. With a target, "without filters" is its instance's version, never something wider.
+/// text. With a target the filters are its instance's: there is nothing to remove.
 fn sin_resultados_ofrece_salida() {
     let a = app("es");
     open_content(&a);
@@ -285,18 +293,11 @@ fn sin_resultados_ofrece_salida() {
     // From an instance.
     a.content.open_for("survival-amigos", Some("mod"), None);
     nothing();
+    filter(Some("1.20.1"), Some("quilt"));
+    assert_eq!(version_y_loader(&a), ("1.21.4".into(), "fabric".into()));
     assert!(!st.get_has_filters());
-    filter(Some("1.20.1"), Some("fabric"));
-    assert_eq!(labels(&a.ui, "empty-action"), ["Quitar filtros"]);
-    click(&by_id(&a.ui, "empty-action")[0]);
-    let f = a.content.filters();
-    assert_eq!(
-        (f.mc.as_deref(), f.loader.as_deref()),
-        (Some("1.21.4"), Some("fabric"))
-    );
-    // «Cualquiera» is wider than the instance's: there is nothing to remove.
-    filter(None, Some("fabric"));
-    assert!(!st.get_has_filters());
+    assert_eq!(labels(&a.ui, "empty"), ["Sin resultados"]);
+    assert!(by_id(&a.ui, "empty-action").is_empty());
 }
 
 fn mas_resultados_al_bajar() {
@@ -314,15 +315,19 @@ fn mas_resultados_al_bajar() {
     );
     let g2 = a.content.search_state().generation();
     assert!(g2 > g);
-    let mut items = Vec::new();
-    for i in 0..20 {
-        let mut p = fixtures::sample_projects()[0].clone();
-        p.id = format!("p{i}");
-        p.icon_url = None;
-        items.push(p);
-    }
+    let page = |ids: std::ops::Range<usize>| Page {
+        items: ids
+            .map(|i| {
+                let mut p = fixtures::sample_projects()[0].clone();
+                p.id = format!("p{i}");
+                p.icon_url = None;
+                p
+            })
+            .collect(),
+        total: 30,
+    };
     a.rec.take();
-    a.content.page(g2, Ok(Page { items, total: 30 }));
+    a.content.page(g2, Ok(page(0..20)));
     settle();
     a.ui.global::<ContentState>().invoke_scrolled(100.0);
     assert_eq!(
@@ -351,6 +356,25 @@ fn mas_resultados_al_bajar() {
     assert!(a.ui.global::<ContentState>().get_loading());
     assert!(!a.ui.global::<ContentState>().get_has_error());
     assert_eq!(a.content.search_state().items.len(), 20);
+
+    // How many there are is said at the end of the list, once they are all in it.
+    let bottom = || {
+        let position = LogicalPosition::new(640.0, 600.0);
+        let w = a.ui.window();
+        w.dispatch_event(WindowEvent::PointerMoved { position });
+        w.dispatch_event(WindowEvent::PointerScrolled {
+            position,
+            delta_x: 0.0,
+            delta_y: -9000.0,
+        });
+        settle();
+        by_id(&a.ui, "txt-results").len()
+    };
+    assert_eq!(bottom(), 0, "there is more on its way");
+    a.content.page(g2, Ok(page(20..30)));
+    settle();
+    assert_eq!(bottom(), 1);
+    assert_eq!(labels(&a.ui, "txt-results"), ["30 resultados"]);
 }
 
 /// In a large window a page can be shorter than the list: there is nothing to scroll, so the
@@ -704,7 +728,10 @@ fn destino_desde_una_instancia() {
         plays[0].accessible_role(),
         Some(i_slint_backend_testing::AccessibleRole::Button)
     );
-    assert_eq!(plays[3].accessible_label().unwrap(), "Instalar");
+    assert_eq!(
+        plays[3].accessible_label().unwrap(),
+        "Instalar en Survival con amigos"
+    );
     let width = plays[3].size().width;
     click(&plays[3]);
     assert_eq!(
@@ -716,12 +743,520 @@ fn destino_desde_una_instancia() {
     let busy = &by_id(&a.ui, "card-play")[3];
     assert_eq!(busy.accessible_enabled(), Some(false));
     assert_eq!(busy.size().width, width);
-    // «Volver a la instancia» and remove the destination.
+    // The arrow goes back to the instance.
+    assert_eq!(
+        labels(&a.ui, "back-to-instance"),
+        ["Volver a Survival con amigos"]
+    );
     click(&by_id(&a.ui, "back-to-instance")[0]);
     assert_eq!(a.rec.take(), ["open-instance survival-amigos"]);
-    click(&by_id(&a.ui, "clear-target")[0]);
+    // «Sin instancia»: version and loader come back, at «Cualquiera».
+    assert_eq!(by_id(&a.ui, "filter").len(), 1);
+    elegir_destino(&a, "Sin instancia");
     assert!(a.content.target().is_none());
     assert!(by_id(&a.ui, "target").is_empty());
+    assert!(by_id(&a.ui, "back-to-instance").is_empty());
+    assert_eq!(by_id(&a.ui, "filter").len(), 3);
+    assert_eq!(searches(&a.rec).len(), 1);
+    assert_eq!(version_y_loader(&a), (String::new(), String::new()));
+}
+
+/// Version and loader of the search; "" = any.
+fn version_y_loader(a: &App) -> (String, String) {
+    let f = a.content.filters();
+    (f.mc.unwrap_or_default(), f.loader.unwrap_or_default())
+}
+
+/// Picks in the open menu the option with that text.
+fn elegir(a: &App, name: &str) {
+    let options = by_id(&a.ui, "select-option");
+    let option = options
+        .iter()
+        .find(|e| e.accessible_label().as_deref() == Some(name));
+    click(option.unwrap_or_else(|| panic!("«{name}» is not in the menu")));
+}
+
+/// Picks an instance in «Instalar en».
+fn elegir_destino(a: &App, name: &str) {
+    click(&by_id(&a.ui, "target")[0]);
+    elegir(a, name);
+}
+
+/// The sample instances with a change in one.
+fn con(id: &str, change: impl Fn(&mut Record)) -> Vec<Record> {
+    let mut list = fixtures::sample_instances();
+    change(list.iter_mut().find(|r| r.id == id).unwrap());
+    list
+}
+
+/// The sample instances without one.
+fn sin(id: &str) -> Vec<Record> {
+    let mut list = fixtures::sample_instances();
+    list.retain(|r| r.id != id);
+    list
+}
+
+/// Explore to add mods to Survival, with its results.
+fn anadir_a_survival() -> App {
+    let a = app("es");
+    a.content.open_for("survival-amigos", Some("mod"), None);
+    answer(&a);
+    a.rec.take();
+    a
+}
+
+/// What was asked to install since the last time.
+fn installs(rec: &Recorder) -> Vec<String> {
+    rec.take()
+        .into_iter()
+        .filter(|x| x.starts_with("install "))
+        .collect()
+}
+
+/// The install of the newest version of a project.
+fn pedido(instance: &str, project: &str, title: &str) -> InstallRequest {
+    InstallRequest {
+        edition: lcore::instance::Edition::Java,
+        instance_id: instance.into(),
+        source: "modrinth".into(),
+        project: project.into(),
+        project_title: title.into(),
+        version: None,
+        replaces: None,
+        world: None,
+    }
+}
+
+/// That install ended well.
+fn instalado(a: &App, instance: &str, project: &str, title: &str) {
+    a.content
+        .install_done(&pedido(instance, project, title), Ok(Outcome::default()));
+    settle();
+}
+
+/// The target is set before the list has its instance: the filters arrive with it.
+fn el_destino_fija_los_filtros_al_llegar_la_lista() {
+    let a = app("es");
+    a.ctl.set_instances(vec![]);
+    a.content.open_for("survival-amigos", Some("mod"), None);
+    settle();
+    assert!(by_id(&a.ui, "target").is_empty());
+    a.rec.take();
+    a.ctl.set_instances(fixtures::sample_instances());
+    settle();
+    assert_eq!(version_y_loader(&a), ("1.21.4".into(), "fabric".into()));
+    assert_eq!(searches(&a.rec).len(), 1);
+    let button = by_id(&a.ui, "target").remove(0);
+    assert_eq!(
+        button.accessible_value().as_deref(),
+        Some("Survival con amigos")
+    );
+    // The same list again changes nothing, with the search still on its way.
+    a.ctl.set_instances(fixtures::sample_instances());
+    settle();
+    assert!(searches(&a.rec).is_empty());
+}
+
+/// The search follows the instance: its version changes, or it is left without a mod loader.
+fn el_destino_cambia_de_version() {
+    let a = anadir_a_survival();
+    a.ctl
+        .set_instances(con("survival-amigos", |r| r.mc = "1.21.5".into()));
+    settle();
+    assert_eq!(version_y_loader(&a), ("1.21.5".into(), "fabric".into()));
+    assert_eq!(searches(&a.rec).len(), 1);
+    answer(&a);
+    assert_eq!(
+        labels(&a.ui, "kind-pill"),
+        ["Mods", "Paquetes de recursos", "Shaders", "Datapacks"]
+    );
+
+    a.rec.take();
+    a.ctl
+        .set_instances(con("survival-amigos", |r| r.loader = "vanilla".into()));
+    settle();
+    assert_eq!(a.content.filters().kind, "resourcepack");
+    assert_eq!(version_y_loader(&a), ("1.21.4".into(), String::new()));
+    assert_eq!(searches(&a.rec).len(), 1);
+    assert_eq!(
+        labels(&a.ui, "kind-pill"),
+        ["Paquetes de recursos", "Shaders", "Datapacks"]
+    );
+}
+
+/// The instance is deleted with Explore open: nothing is installed in it any more.
+fn el_destino_desaparece() {
+    let a = anadir_a_survival();
+    a.ctl.set_instances(sin("survival-amigos"));
+    settle();
+    assert_eq!(a.content.target(), None);
+    assert_eq!(
+        toast(&a.ui),
+        "Survival con amigos ya no está en tus instancias. Buscas sin instancia."
+    );
+    assert!(a.ui.get_toast_error(), "it is not something that went well");
+    assert_eq!(by_id(&a.ui, "filter").len(), 3);
+    assert_eq!(version_y_loader(&a), (String::new(), String::new()));
+    answer(&a);
+    a.rec.take();
+    click(&by_id(&a.ui, "card-play")[3]);
+    assert!(a.content.sheet_open());
+    assert!(installs(&a.rec).is_empty());
+
+    // One that has never been in the list may still arrive: it stays, and meanwhile nothing goes
+    // to it.
+    let a = app("es");
+    a.ctl.set_instances(sin("survival-amigos"));
+    a.content.open_for("survival-amigos", Some("mod"), None);
+    answer(&a);
+    a.ctl.set_instances(sin("survival-amigos"));
+    settle();
+    assert!(a.content.target().is_some());
+    assert_eq!(toast(&a.ui), "");
+    a.rec.take();
+    click(&by_id(&a.ui, "card-play")[3]);
+    assert!(a.content.sheet_open());
+    assert_eq!(a.ui.global::<ContentState>().get_sheet_instance(), "");
+    assert!(installs(&a.rec).is_empty());
+}
+
+/// The instance chosen in an open sheet is deleted: nothing of it stays in the sheet.
+fn la_instancia_de_la_ficha_desaparece() {
+    let a = anadir_a_survival();
+    a.content.open_sheet("sodium");
+    let con_datos = |instance: &str, mc: &str, loader: &str, offer: &str| {
+        let world = ("mundo".to_owned(), "Mundo".to_owned());
+        a.content
+            .installed_loaded(instance, fixtures::sample_installed());
+        a.content.worlds_loaded(instance, vec![world]);
+        a.content.versions_loaded(
+            a.content.versions_seq(),
+            Ok(fixtures::sample_versions("sodium", Some(mc), Some(loader))),
+        );
+        settle();
+        assert_eq!(by_id(&a.ui, "version").len(), 4);
+        assert_eq!(labels(&a.ui, "latest-play"), [offer]);
+        assert!(a.ui.global::<ContentState>().get_sheet_has_worlds());
+    };
+    let vacia = || {
+        let st = a.ui.global::<ContentState>();
+        assert!(a.content.sheet_open());
+        assert_eq!(st.get_sheet_instance(), "");
+        assert!(!st.get_sheet_has_worlds());
+        assert!(by_id(&a.ui, "version").is_empty());
+        assert!(by_id(&a.ui, "txt-installed").is_empty());
+        assert_eq!(
+            labels(&a.ui, "txt-no-versions"),
+            ["Elige una instancia para ver las versiones compatibles."]
+        );
+        let latest = by_id(&a.ui, "latest-play").remove(0);
+        assert_eq!(latest.accessible_enabled(), Some(false));
+    };
+    // The target's.
+    con_datos("survival-amigos", "1.21.4", "fabric", "Actualizar a 0.6.14");
+    a.ctl.set_instances(sin("survival-amigos"));
+    settle();
+    vacia();
+    // One picked in the sheet, without a target.
+    a.ui.global::<ContentState>()
+        .invoke_sheet_pick_instance("create-aeronautica".into());
+    con_datos("create-aeronautica", "1.20.1", "forge", "Cambiar a 0.6.14");
+    assert_eq!(by_id(&a.ui, "txt-installed").len(), 1);
+    a.ctl.set_instances(sin("create-aeronautica"));
+    settle();
+    vacia();
+}
+
+/// The versions of the sheet are the ones of its instance as it is now, the target or not: a
+/// row installs that exact file.
+fn la_ficha_sigue_a_su_instancia() {
+    for con_destino in [false, true] {
+        let a = app("es");
+        if con_destino {
+            a.content.open_for("create-aeronautica", Some("mod"), None);
+            answer(&a);
+        } else {
+            open_content(&a);
+        }
+        a.content.open_sheet("sodium");
+        a.ui.global::<ContentState>()
+            .invoke_sheet_pick_instance("survival-amigos".into());
+        a.content.versions_loaded(
+            a.content.versions_seq(),
+            Ok(fixtures::sample_versions(
+                "sodium",
+                Some("1.21.4"),
+                Some("fabric"),
+            )),
+        );
+        settle();
+        assert_eq!(by_id(&a.ui, "version-play").len(), 4);
+        a.rec.take();
+        let versions = || {
+            let mut asked = a.rec.take();
+            asked.retain(|x| x.starts_with("versions "));
+            asked
+        };
+        // The same list: nothing to ask.
+        a.ctl.set_instances(fixtures::sample_instances());
+        settle();
+        assert_eq!(versions(), [""; 0]);
+
+        a.ctl
+            .set_instances(con("survival-amigos", |r| r.mc = "1.21.5".into()));
+        settle();
+        let asked = versions();
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        let expected = "versions sodium Some(\"1.21.5\") Some(\"fabric\") ";
+        assert!(asked[0].starts_with(expected), "{asked:?}");
+        assert!(by_id(&a.ui, "version-play").is_empty());
+        let st = a.ui.global::<ContentState>();
+        assert_eq!(st.get_sheet_instance(), "survival-amigos");
+    }
+}
+
+/// Another instance in «Instalar en»: from then on everything is for that one, and what was on
+/// its way still says where it went.
+fn cambiar_de_destino() {
+    let a = anadir_a_survival();
+    let busy = |i: usize| {
+        let items = a.ui.global::<ContentState>().get_items();
+        items.row_data(i).unwrap().busy
+    };
+    click(&by_id(&a.ui, "card-play")[3]);
+    assert_eq!(
+        installs(&a.rec),
+        ["install survival-amigos entityculling None None"]
+    );
+    assert!(busy(3));
+    elegir_destino(&a, "Create: Aeronáutica");
+    assert_eq!(version_y_loader(&a), ("1.20.1".into(), "forge".into()));
+    answer(&a);
+    assert!(!busy(3), "that wait is of the other instance");
+    a.rec.take();
+    let play = by_id(&a.ui, "card-play").remove(3);
+    assert_eq!(
+        play.accessible_label().unwrap(),
+        "Instalar en Create: Aeronáutica"
+    );
+    click(&play);
+    assert_eq!(
+        installs(&a.rec),
+        ["install create-aeronautica entityculling None None"]
+    );
+    instalado(&a, "survival-amigos", "entityculling", "Entity Culling");
+    assert_eq!(
+        toast(&a.ui),
+        "Entity Culling instalado en Survival con amigos"
+    );
+    assert!(busy(3), "the one of Create goes on");
+    // One that fails also says what was left out, and of which instance.
+    let request = pedido("survival-amigos", "lithium", "Lithium");
+    a.content.install_done(&request, Err(fail()));
+    settle();
+    assert!(a.ui.get_toast_error());
+    assert_eq!(
+        toast(&a.ui),
+        "No se pudo instalar Lithium en Survival con amigos. Sin conexión"
+    );
+    assert!(busy(3));
+    instalado(&a, "create-aeronautica", "entityculling", "Entity Culling");
+    assert!(!busy(3));
+    a.rec.take();
+    click(&by_id(&a.ui, "back-to-instance")[0]);
+    assert_eq!(a.rec.take(), ["open-instance create-aeronautica"]);
+
+    // The sheet waits for its own install, not for the one of the same project in Survival.
+    a.content.open_sheet("sodium");
+    a.content.versions_loaded(
+        a.content.versions_seq(),
+        Ok(fixtures::sample_versions(
+            "sodium",
+            Some("1.20.1"),
+            Some("forge"),
+        )),
+    );
+    settle();
+    click(&by_id(&a.ui, "latest-play")[0]);
+    assert_eq!(
+        installs(&a.rec),
+        ["install create-aeronautica sodium None None"]
+    );
+    let waiting = || {
+        let st = a.ui.global::<ContentState>();
+        a.content.sheet_open() && st.get_sheet_latest_busy()
+    };
+    instalado(&a, "survival-amigos", "sodium", "Sodium");
+    assert!(waiting());
+    instalado(&a, "create-aeronautica", "sodium", "Sodium");
+    assert!(!a.content.sheet_open());
+
+    // Only the instances that take what is being searched.
+    click(&by_id(&a.ui, "target")[0]);
+    assert_eq!(
+        labels(&a.ui, "select-option"),
+        [
+            "Sin instancia",
+            "Survival con amigos",
+            "Create: Aeronáutica",
+            "Skyblock técnico",
+            "Pruebas de shaders"
+        ]
+    );
+    key(&a.ui, Key::Escape.into());
+    settle();
+    click(&by_label(&a.ui, "Paquetes de recursos")[0]);
+    elegir_destino(&a, "Vanilla puro");
+    assert_eq!(a.content.filters().kind, "resourcepack");
+    assert_eq!(version_y_loader(&a), ("1.21.4".into(), String::new()));
+}
+
+/// The menu of the widest button: a long name is cut before the ✓, which stays inside.
+fn el_menu_del_destino_con_un_nombre_largo() {
+    let a = anadir_a_survival();
+    let long = "Una instancia con un nombre que no cabe en el botón ni en su menú";
+    a.ctl
+        .set_instances(con("survival-amigos", |r| r.name = long.into()));
+    settle();
+    click(&by_id(&a.ui, "target")[0]);
+    let end = |e: &ElementHandle| e.absolute_position().x + e.size().width;
+    let menu = end(&by_id(&a.ui, "select-menu")[0]);
+    let options = by_id(&a.ui, "select-option");
+    assert_eq!(options.len(), 5);
+    for option in options {
+        assert!(end(&option) <= menu - 6.0, "{} of {menu}", end(&option));
+    }
+}
+
+/// By keyboard, «Sin instancia» takes its own button away: the focus goes to the search box.
+fn sin_instancia_deja_el_foco_en_buscar() {
+    let a = anadir_a_survival();
+    teclado::tab_hasta(&a.ui, 40, |f| f.id == "target").expect("Tab reaches «Instalar en»");
+    teclado::enter(&a.ui);
+    teclado::pulsar(&a.ui, &[], Key::Home);
+    teclado::enter(&a.ui);
+    assert_eq!(a.content.target(), None);
+    type_text(&a.ui, "sod");
+    assert_eq!(a.content.filters().text, "sod");
+}
+
+/// At the usual size the name has the room before the version: two instances with a long name
+/// are told apart.
+fn el_nombre_del_destino_antes_que_su_version() {
+    let name = "Survival de los martes con los amigos 2";
+    let a = anadir_a_survival();
+    a.ctl
+        .set_instances(con("survival-amigos", |r| r.name = name.into()));
+    settle();
+    let text = by_id(&a.ui, "target")[0]
+        .query_descendants()
+        .match_accessible_role(i_slint_backend_testing::AccessibleRole::Text)
+        .match_accessible_label(name)
+        .find_first()
+        .expect("name of the target");
+    // 268 px is the whole name.
+    assert!(text.size().width >= 267.0, "{}", text.size().width);
+}
+
+/// A dropdown says what Rust has, also after a pick in it.
+fn los_controles_dicen_lo_que_se_busca() {
+    let a = app("es");
+    a.content
+        .releases_loaded(vec!["1.21.4".into(), "1.8.9".into()]);
+    open_content(&a);
+    let value = |id: &str| by_id(&a.ui, id)[0].accessible_value().unwrap().to_string();
+    click(&by_id(&a.ui, "filter")[0]);
+    elegir(&a, "1.8.9");
+    assert_eq!(value("filter"), "1.8.9");
+    a.content.page(
+        a.content.search_state().generation(),
+        Ok(Page {
+            items: vec![],
+            total: 0,
+        }),
+    );
+    settle();
+    click(&by_id(&a.ui, "empty-action")[0]);
+    assert_eq!(a.content.filters().mc, None);
+    assert_eq!(value("filter"), "");
+
+    // Two instances with a world folder of the same name: the world picked for one is not picked
+    // for the other.
+    click(&by_label(&a.ui, "Datapacks")[0]);
+    answer(&a);
+    click(&by_id(&a.ui, "card-play")[0]);
+    for id in ["survival-amigos", "create-aeronautica"] {
+        a.content
+            .worlds_loaded(id, vec![("Mundo".into(), "Mundo nuevo".into())]);
+    }
+    settle();
+    click(&by_id(&a.ui, "world-select")[0]);
+    elegir(&a, "Mundo nuevo");
+    assert_eq!(value("world-select"), "Mundo");
+    click(&by_id(&a.ui, "sheet-select")[0]);
+    elegir(&a, "Create: Aeronáutica");
+    assert_eq!(value("sheet-select"), "create-aeronautica");
+    assert_eq!(value("world-select"), "");
+}
+
+/// In the smallest window «Instalar en» is whole, whatever the name of the instance measures,
+/// and nothing covers anything.
+fn explorar_en_960() {
+    let long = "Una instancia con un nombre que no cabe en una ventana pequeña";
+    for lang in ["es", "en"] {
+        let a = app(lang);
+        a.content.open_for("survival-amigos", Some("mod"), None);
+        answer(&a);
+        let sf = a.ui.window().scale_factor();
+        a.ui.window().dispatch_event(WindowEvent::Resized {
+            size: slint::LogicalSize::new(768.0 / sf, 480.0 / sf),
+        });
+        settle();
+        let width = 768.0 / a.ui.window().scale_factor();
+        assert!((width - 960.0).abs() < 0.5, "logical width {width}");
+        // Left edge and right edge.
+        let span = |id: &str| {
+            let e = &by_id(&a.ui, id)[0];
+            let x = e.absolute_position().x;
+            (x, x + e.size().width)
+        };
+        let prefix = || {
+            let text = shard_ui::i18n::text(lang, "installIn");
+            let words = by_id(&a.ui, "target")[0]
+                .query_descendants()
+                .match_accessible_role(i_slint_backend_testing::AccessibleRole::Text)
+                .match_accessible_label(text)
+                .find_first();
+            words.expect("«Instalar en»").size().width
+        };
+        let whole = prefix();
+        a.ctl
+            .set_instances(con("survival-amigos", |r| r.name = long.into()));
+        settle();
+        assert!((prefix() - whole).abs() < 0.5, "{lang}: {}", prefix());
+        let (search, target, order) = (span("search"), span("target"), span("filter"));
+        assert!(search.1 - search.0 >= 200.0, "{lang}: {search:?}");
+        assert!(search.1 <= target.0, "{lang}: {search:?} {target:?}");
+        assert!(target.1 <= order.0, "{lang}: {target:?} {order:?}");
+        assert!(order.1 <= width - 32.0 + 0.5, "{lang}: {order:?}");
+        // The glyph of the arrow, 20 px, is in the middle of its button.
+        let (back, title) = (span("back-to-instance"), span("txt-title"));
+        assert!((back.0 + back.1) / 2.0 + 10.0 < title.0, "{lang}: {back:?}");
+        assert!(title.1 <= span("source").0, "{lang}: {title:?}");
+
+        // «Importar» is short here, and is still called by its whole name.
+        elegir_destino(&a, &shard_ui::i18n::text(lang, "contentNoInstance"));
+        click(&by_label(&a.ui, "Modpacks")[0]);
+        let pills = by_id(&a.ui, "kind-pill");
+        assert_eq!(pills.len(), 5);
+        let end = pills[4].absolute_position().x + pills[4].size().width;
+        assert!(end <= span("import").0, "{lang}: {end}");
+        assert!(span("import").1 <= width - 32.0 + 0.5, "{lang}");
+        assert_eq!(
+            labels(&a.ui, "import"),
+            [shard_ui::i18n::text(lang, "modpackImport")]
+        );
+    }
 }
 
 fn curseforge_solo_con_clave() {
@@ -771,7 +1306,8 @@ fn curseforge_solo_con_clave() {
 fn modpacks() {
     let a = app("es");
     open_content(&a);
-    a.rec.take();
+    assert!(by_id(&a.ui, "import").is_empty(), "only with Modpacks");
+    on_kind(&a, "Modpacks");
     click(&by_id(&a.ui, "import")[0]);
     assert!(a.ui.global::<ContentState>().get_modpack_open());
     // Without a file or URL it cannot be installed.
@@ -1025,6 +1561,7 @@ fn un_modpack_a_la_vez() {
     let st = a.ui.global::<ContentState>();
     assert_ne!(st.get_modpack_hint(), one);
     click(&by_id(&a.ui, "modpack-background")[0]);
+    on_kind(&a, "Modpacks");
     click(&by_id(&a.ui, "import")[0]);
     assert!(st.get_modpack_open());
     assert_eq!(st.get_modpack_phase(), ModpackPhase::Installing);
@@ -1032,6 +1569,7 @@ fn un_modpack_a_la_vez() {
     assert_eq!(st.get_modpack_hint(), one);
     assert!(a.rec.take().is_empty());
     click(&by_id(&a.ui, "modpack-background")[0]);
+    on_kind(&a, "Mods");
 
     // The same from the page of another project, which stays under the dialog.
     a.content.open_sheet("iris");
@@ -1470,7 +2008,7 @@ fn modpack_avisos_en_el_idioma_de_la_interfaz() {
     ] {
         let a = app(lang);
         open_content(&a);
-        a.rec.take();
+        on_kind(&a, "Modpacks");
         click(&by_id(&a.ui, "import")[0]);
         a.content.modpack_picked(Some("/tmp/pack.mrpack".into()));
         settle();
@@ -1517,6 +2055,17 @@ fn contenido_y_servidores() {
     ficha_e_instalacion();
     ficha_con_la_instancia_de_inicio_y_respuesta_en_camino();
     destino_desde_una_instancia();
+    el_destino_fija_los_filtros_al_llegar_la_lista();
+    el_destino_cambia_de_version();
+    el_destino_desaparece();
+    la_instancia_de_la_ficha_desaparece();
+    la_ficha_sigue_a_su_instancia();
+    cambiar_de_destino();
+    el_menu_del_destino_con_un_nombre_largo();
+    el_nombre_del_destino_antes_que_su_version();
+    sin_instancia_deja_el_foco_en_buscar();
+    los_controles_dicen_lo_que_se_busca();
+    explorar_en_960();
     curseforge_solo_con_clave();
     modpacks();
     modpack_en_segundo_plano();

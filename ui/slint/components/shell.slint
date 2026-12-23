@@ -285,8 +285,7 @@ export struct Activity {
     instance-id: string,
     name: string,
     phase: LaunchPhase,
-    done: int,
-    total: int,
+    // 0..1; < 0 = no known progress.
     progress: float,
     // Shard asked the game to close and it is still there.
     stopping: bool,
@@ -403,6 +402,8 @@ export component TitleBar inherits Rectangle {
     in property <bool> maximized;
     in property <Activity> activity;
     in property <string> activity-label;
+    // Fills the chip as the download goes.
+    in property <bool> show-progress: true;
     // It says «Nada en marcha» when nothing is: only once that is known.
     in property <bool> idle-shown;
     callback minimize;
@@ -442,6 +443,8 @@ export component TitleBar inherits Rectangle {
     }
     if root.activity.present: pill := Rectangle {
         property <bool> running: root.activity.phase == LaunchPhase.running;
+        // The download goes under the text, which then takes the brightest tone.
+        property <bool> filled: root.show-progress && root.activity.progress >= 0;
         x: (drag.width - self.width) / 2;
         y: 0;
         width: parts.preferred-width;
@@ -457,7 +460,7 @@ export component TitleBar inherits Rectangle {
             border-width: Theme.hairline;
             border-color: Palette.border-strong;
             clip: true;
-            if root.activity.progress >= 0: Rectangle {
+            if pill.filled: Rectangle {
                 x: 0;
                 width: parent.width * root.activity.progress;
                 background: Palette.accent.with-alpha(0.14);
@@ -493,13 +496,13 @@ export component TitleBar inherits Rectangle {
                     text: root.activity-label;
                     style: Type.caption;
                     family: Theme.family-tnum;
-                    color: Palette.text-secondary;
+                    color: pill.filled ? Palette.text : Palette.text-secondary;
                 }
                 if root.activity.others > 0: Txt {
                     y: (44px - self.height) / 2;
                     text: @tr("activityMore", root.activity.others);
                     style: Type.caption;
-                    color: Palette.text-muted;
+                    color: pill.filled ? Palette.text : Palette.text-muted;
                 }
             }
             if pill.running: HorizontalLayout {

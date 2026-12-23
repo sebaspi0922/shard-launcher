@@ -123,6 +123,8 @@ export component OutlinedButton inherits Rectangle {
 // alto; en diálogos, 48 (área de toque de Material) con 40 visibles.
 export component TextButton inherits Rectangle {
     in property <string> text;
+    // Accessible name, for a text shortened to fit.
+    in property <string> label: root.text;
     in property <string> icon;
     in property <color> tint: Palette.text-secondary;
     in property <length> pad: 12px;
@@ -133,7 +135,7 @@ export component TextButton inherits Rectangle {
     width: lay.preferred-width;
     property <color> fg: root.enabled ? root.tint : Palette.text-muted;
     accessible-role: button;
-    accessible-label: text;
+    accessible-label: root.label;
     accessible-enabled: enabled;
     accessible-action-default => { clicked(); }
     Rectangle {
@@ -281,11 +283,14 @@ export struct LaunchState {
     stopping: bool,
     // It runs, but this session did not open it: its output does not reach Shard.
     outside: bool,
+    // The `error` is of a game that did open and closed on its own.
+    crashed: bool,
 }
 
-// Botón «Jugar» (play_button.dart). Pequeño (34 de alto, mínimo 96),
-// mediano (`medium`: 44, mínimo 150) o grande (`large`: 56, mínimo 220); el
-// mediano y el grande llevan sombra del acento en reposo.
+// «Jugar»: small (34 high, at least 96 wide), `medium` (44, at least 150) or `large` (52), which
+// is always 240 wide so that what is next to it does not move. The accent is for what it asks to
+// press: play and, where the reason of a failure is next to it, try again. While it works it is
+// neutral, and a download adds a bar under the text.
 // While the game runs it is its Stop: neutral, with a small green square that turns red under
 // the pointer. The label comes from `Fmt.launch-label`.
 export component PlayButton inherits Rectangle {
@@ -304,25 +309,27 @@ export component PlayButton inherits Rectangle {
     property <bool> idle: state.phase == LaunchPhase.idle;
     property <bool> running: state.phase == LaunchPhase.running;
     property <bool> failed: state.phase == LaunchPhase.error;
+    // The small one keeps the red: it is the only sign of the failure in the library.
+    property <bool> call: idle || (failed && (large || medium));
     property <bool> stopping: running && state.stopping;
     // It can be pressed.
     property <bool> live: idle || failed || (running && !state.stopping);
     property <bool> stop-hover: running && live && ta.has-hover;
     // Opaque, like the other fills: the button sits on art.
-    property <color> stop-fill: Theme.blend(Palette.surface3, Palette.background-deep);
-    property <color> fg: idle ? Palette.on-accent : stopping ? Palette.text-secondary : running ? Palette.text : failed ? Palette.danger : Palette.on-accent-container;
-    property <length> h: large ? 56px : medium ? 44px : 34px;
+    property <color> neutral: Theme.blend(Palette.surface3, Palette.background-deep);
+    property <color> fg: call ? Palette.on-accent : stopping ? Palette.text-secondary : failed ? Palette.danger : Palette.text;
+    property <length> h: large ? 52px : medium ? 44px : 34px;
+    property <length> side: large ? 12px : h * 0.45;
     property <length> icon: large ? 24px : medium ? 20px : 18px;
     height: h;
-    width: max(large ? 220px : medium ? 150px : 96px, lay.preferred-width);
-    border-radius: large ? 14px : Theme.radius-control;
-    background: idle ? (ta.has-hover ? Palette.accent-hover : Palette.accent)
-        : running ? (stop-hover ? Theme.blend(Palette.danger.with-alpha(0.12), stop-fill) : stop-fill)
-        : failed ? Palette.tinted(Palette.danger, 0.12) : Theme.blend(Palette.accent-container, Palette.background);
+    width: large ? 240px : max(medium ? 150px : 96px, lay.preferred-width);
+    border-radius: large ? Theme.radius-card : Theme.radius-control;
+    background: call ? (ta.has-hover ? Palette.accent-hover : Palette.accent)
+        : stop-hover ? Theme.blend(Palette.danger.with-alpha(0.12), neutral)
+        : failed ? Palette.tinted(Palette.danger, 0.12) : neutral;
     border-width: Theme.hairline;
     // `border-strong` is lost on the brighter covers.
-    border-color: idle ? transparent : running ? Palette.text-secondary
-        : failed ? Palette.danger : Palette.accent;
+    border-color: call ? transparent : failed ? Palette.danger : Palette.text-secondary;
     animate background, border-color { duration: Theme.medium; easing: cubic-bezier(0.215, 0.61, 0.355, 1); }
     accessible-role: button;
     accessible-label: label;
@@ -331,18 +338,24 @@ export component PlayButton inherits Rectangle {
     function press() {
         if running { stop(); } else { clicked(); }
     }
-    Rectangle {
-        clip: true;
-        border-radius: root.border-radius;
-        if state.phase == LaunchPhase.downloading && state.progress >= 0: Rectangle {
+    // Inside the edge, with a gap: on top of it the amber would be lost.
+    if state.phase == LaunchPhase.downloading && state.progress >= 0: Rectangle {
+        x: root.side;
+        y: parent.height - self.height - (root.large ? 6px : 3px);
+        width: parent.width - 2 * root.side;
+        height: 4px;
+        border-radius: 2px;
+        background: Palette.progress-track;
+        Rectangle {
             x: 0;
-            width: parent.width * state.progress;
-            background: Palette.accent.with-alpha(0.2);
+            width: parent.width * root.state.progress;
+            border-radius: parent.border-radius;
+            background: Palette.accent;
         }
     }
     lay := HorizontalLayout {
-        padding-left: root.h * 0.45;
-        padding-right: root.h * 0.45;
+        padding-left: root.side;
+        padding-right: root.side;
         spacing: root.h * 0.2;
         alignment: center;
         // The slot measures what it holds: icon, stop square (0.55) or spinner (0.8).
@@ -367,7 +380,7 @@ export component PlayButton inherits Rectangle {
         Txt {
             text: root.label;
             // Sin alto de línea propio (TextStyle sin height): el natural.
-            style: { size: root.large ? 17px : root.medium ? 14.5px : 13px, weight: 700, line-height: 1.20996, letter-spacing: root.large ? 0.2px : 0 };
+            style: { size: root.large ? 16px : root.medium ? 14.5px : 13px, weight: 700, line-height: 1.20996, letter-spacing: 0 };
             family: Theme.family-tnum;
             color: root.fg;
             y: (parent.height - self.height) / 2;

@@ -1,11 +1,12 @@
-//! Content (content/*.dart): Modrinth search (and CurseForge if there is a saved key) with
+//! Explore (content/*.dart): Modrinth search (and CurseForge if there is a saved key) with
 //! filters and infinite scroll, project page with its versions, installation into an
-//! instance (with a fixed target when entering from an instance), modpacks with progress
-//! and the CurseForge API key.
+//! instance (the target, when entering from one), modpacks with progress and the CurseForge
+//! API key.
 //!
 //! One edition is browsed at a time ([`Filters::edition`]): Java as always, Bedrock on
 //! CurseForge (add-ons, textures and worlds) and Horizon in its registry. The target
-//! decides; without one, the edition chips choose and it is remembered.
+//! decides, the version and the loader too; without one, the edition chips choose and it is
+//! remembered.
 //!
 //! The pure logic (filters, search by generations, formats) goes at the top and has
 //! tests; `Content` runs on the UI thread, copies the state to `ContentState`/`CurseforgeKey`
@@ -89,6 +90,11 @@ fn for_instance(f: &mut Filters, r: &Record) {
         Edition::Horizon => f.instance = Some(r.id.clone()),
         Edition::Bedrock => {}
     }
+}
+
+/// Whether it loads mods: in Java, only with one of the loaders that have them.
+fn loads_mods(r: &Record) -> bool {
+    record_edition(r) != Edition::Java || FILTER_LOADERS.contains(&r.loader.as_str())
 }
 
 /// Version line of an instance: «1.21.4 · Fabric» in Java; in Bedrock and Horizon, the
@@ -387,6 +393,15 @@ impl Search {
         Some(self.reload())
     }
 
+    /// New filters with the page out of view: what there was goes, and the next visit asks.
+    pub fn rest(&mut self, f: Filters) {
+        *self = Search {
+            filters: f,
+            generation: self.generation + 1,
+            ..Default::default()
+        };
+    }
+
     /// First search when the page opens.
     pub fn ensure_loaded(&mut self) -> Option<u64> {
         (!self.started && !self.loading).then(|| self.reload())
@@ -648,7 +663,11 @@ pub fn install_toast(lang: &str, project: &str, instance: &str, out: &Outcome) -
     if out.skipped > 0 {
         let n = out.skipped.to_string();
         (
-            message(lang, "installPartial", &[("name", project), ("count", &n)]),
+            message(
+                lang,
+                "installPartial",
+                &[("name", project), ("instance", instance), ("count", &n)],
+            ),
             true,
         )
     } else if out.new_dependencies > 0 {
@@ -662,8 +681,12 @@ pub fn install_toast(lang: &str, project: &str, instance: &str, out: &Outcome) -
             false,
         )
     } else if let Some(version) = &out.updated_to {
-        let args = [("name", project), ("version", version.as_str())];
-        (message(lang, "contentUpdated", &args), false)
+        let args = [
+            ("name", project),
+            ("version", version.as_str()),
+            ("instance", instance),
+        ];
+        (message(lang, "installUpdated", &args), false)
     } else {
         (
             message(
@@ -802,6 +825,8 @@ struct Sheet {
     versions: Load<Vec<Version>>,
     /// Version being installed (`Some("")` = the latest).
     installing: Option<String>,
+    /// Instance `installing` goes to.
+    installing_in: Option<String>,
     /// Installing failed because the author does not allow downloading it from other apps.
     blocked: bool,
 }
@@ -894,6 +919,8 @@ pub struct Content {
     edition_restored: Cell<bool>,
     search: RefCell<Search>,
     target: RefCell<Option<Target>>,
+    /// The target as last seen in the list; `None` = it has not been there yet.
+    target_seen: RefCell<Option<Record>>,
     /// `open_for` is changing the route: that change does not remove the target.
     entering: Cell<bool>,
     /// What is installed per instance (for «Instalado» and «Ya está instalado»).
@@ -907,8 +934,8 @@ pub struct Content {
     icons_tick: Cell<u64>,
     /// Times the whole state has been copied to the UI (only for measuring).
     refreshes: Cell<u64>,
-    /// Projects being installed from their card.
-    busy: RefCell<HashSet<String>>,
+    /// (instance, project) being installed from its card.
+    busy: RefCell<HashSet<(String, String)>>,
     sheet: RefCell<Option<Sheet>>,
     sheet_seq: Cell<u64>,
     modpack: RefCell<Modpack>,
@@ -920,7 +947,7 @@ pub struct Content {
     versions: Rc<VecModel<SheetVersion>>,
 }
 
-/// Instance icon (initials and gradient) for the UI.
+/// What the UI needs to paint an instance's icon and name.
 pub fn instance_badge(r: &Record) -> InstanceItem {
     let (from, to) = art::icon_colors(&r.id);
     InstanceItem {
@@ -938,16 +965,12 @@ pub fn instance_badge(r: &Record) -> InstanceItem {
     }
 }
 
-/// Option of a dropdown with the instance's icon.
+/// Option of a dropdown for an instance, without its icon (`Controller::instance_icon`).
 pub fn instance_option(lang: &str, r: &Record) -> SelectOption {
-    let (from, to) = art::icon_colors(&r.id);
     SelectOption {
         value: r.id.as_str().into(),
         label: r.name.as_str().into(),
         subtitle: record_line(lang, r).into(),
-        lead_initials: art::initials(&r.name).into(),
-        lead_from: from.into(),
-        lead_to: to.into(),
         ..Default::default()
     }
 }
@@ -1077,6 +1100,7 @@ impl Content {
             actions,
             search: RefCell::default(),
             target: RefCell::default(),
+            target_seen: RefCell::default(),
             entering: Cell::new(false),
             installed: RefCell::default(),
             worlds: RefCell::default(),
@@ -1133,7 +1157,7 @@ impl Content {
         on!(me, st, on_install, |c, id| c.install_from_card(&id));
         on!(me, st, on_import_modpack, |c| c.open_modpack(None, ""));
         on!(me, st, on_back_to_instance, |c| c.back_to_instance());
-        on!(me, st, on_clear_target, |c| c.clear_target());
+        on!(me, st, on_target_picked, |c, id| c.pick_target(&id));
         on!(me, st, on_sheet_close, |c| c.close_sheet());
         on!(me, st, on_sheet_pick_instance, |c, id| c
             .sheet_instance(&id));
@@ -1222,7 +1246,7 @@ impl Content {
     }
 
     pub fn set_filters(&self, f: Filters, debounce: bool) {
-        let mut f = f.normalized();
+        let mut f = self.pinned(f).normalized();
         // Without a CurseForge key, Java only searches Modrinth.
         if f.edition == Edition::Java
             && f.source == "curseforge"
@@ -1231,7 +1255,10 @@ impl Content {
             f.source = "modrinth".into();
         }
         let generation = self.search.borrow_mut().set_filters(f);
-        let Some(g) = generation else { return };
+        let Some(g) = generation else {
+            // Nothing to search, but a control may show a pick that was not taken.
+            return self.refresh();
+        };
         crate::stamp!("search_filters", "gen={g} debounce={}", u8::from(debounce));
         if let Some(ui) = self.ui() {
             let st = ui.global::<ContentState>();
@@ -1260,27 +1287,14 @@ impl Content {
         self.search.borrow().filters.clone()
     }
 
-    /// The filters without a version or loader of the user's: with a target, its instance's.
-    /// What is on «Cualquiera» ("Any") stays there: it already is the widest.
+    /// The filters without the user's version and loader; with a target, its instance's.
     fn unfiltered(&self) -> Filters {
-        let now = self.filters();
-        let mut f = Filters {
+        self.pinned(Filters {
             mc: None,
             loader: None,
-            ..now.clone()
-        };
-        let id = self.target.borrow().as_ref().map(|t| t.instance_id.clone());
-        let record = id.and_then(|id| self.shell.model.borrow().by_id(&id).cloned());
-        if let Some(r) = &record {
-            for_instance(&mut f, r);
-        }
-        if now.mc.is_none() {
-            f.mc = None;
-        }
-        if now.loader.is_none() {
-            f.loader = None;
-        }
-        f
+            instance: None,
+            ..self.filters()
+        })
     }
 
     /// Edition chip (without a target): browses that edition and remembers it.
@@ -1347,28 +1361,129 @@ impl Content {
 
     // --- Target (from an instance) ---
 
-    /// Enters Content to add to an instance (`/content?instance=…&kind=…&world=…`). It
-    /// adjusts type, version and loader to the instance (if it is already known).
+    /// The target as the list has it (`None` = no target, or its instance has not arrived).
+    fn target_record(&self) -> Option<Record> {
+        let id = self.target.borrow().as_ref()?.instance_id.clone();
+        self.shell.model.borrow().by_id(&id).cloned()
+    }
+
+    /// `f` with what the target decides: edition, version and loader, and only kinds it takes
+    /// (a modpack makes an instance of its own).
+    fn pinned(&self, mut f: Filters) -> Filters {
+        let Some(r) = self.target_record() else {
+            return f;
+        };
+        let edition = record_edition(&r);
+        if edition != f.edition {
+            f = f.in_edition(edition);
+        }
+        let mods = loads_mods(&r);
+        if f.kind == "modpack" || (f.kind == "mod" && !mods) {
+            f.kind = if mods { "mod" } else { "resourcepack" }.into();
+        }
+        for_instance(&mut f, &r);
+        f
+    }
+
+    /// Keeps the search in step with the target: it arrived in the list, changed version or is
+    /// gone. `true` = the screen is already up to date.
+    fn follow_target(&self) -> bool {
+        if self.target.borrow().is_none() {
+            return false;
+        }
+        let Some(r) = self.target_record() else {
+            // Never seen: the list is still on its way.
+            let Some(old) = self.target_seen.take() else {
+                return false;
+            };
+            self.clear_target();
+            let args = [("instance", old.name.as_str())];
+            let text = message(&self.lang(), "contentTargetGone", &args);
+            // Not as something that went well: installing no longer goes there.
+            self.shell.toast(&text, true);
+            return true;
+        };
+        let before = self.target_seen.replace(Some(r.clone()));
+        let now = self.filters();
+        let f = self.pinned(now.clone()).normalized();
+        let rebuilt =
+            record_edition(&r) == Edition::Horizon && before.is_some_and(|b| b.meta != r.meta);
+        // Compared here because `Search::set_filters` starts over a search that has not
+        // answered, and this runs with every launch event.
+        if f != now {
+            self.set_filters(f, false);
+        } else if rebuilt {
+            // Another Horizon build: the same filters give other results.
+            self.retry();
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Keeps an open sheet in step with its instance, the target or not: another version or
+    /// loader takes other files, and one that is gone leaves with its versions, its worlds and
+    /// what is installed in it. `true` = the screen is already up to date.
+    fn follow_sheet(&self) -> bool {
+        let gone = {
+            let sheet = self.sheet.borrow();
+            let Some(s) = sheet.as_ref() else {
+                return false;
+            };
+            // Only a target can be waiting for the list; any other instance was taken from it.
+            let gone = s.instance.as_ref().is_some_and(|id| {
+                self.shell.model.borrow().by_id(id).is_none()
+                    && self.target().is_none_or(|t| t.instance_id != *id)
+            });
+            if !gone && s.query == self.sheet_query(s) {
+                return false;
+            }
+            gone
+        };
+        if gone && let Some(s) = self.sheet.borrow_mut().as_mut() {
+            s.instance = None;
+            s.world = None;
+        }
+        self.sheet_changed();
+        true
+    }
+
+    /// Another instance to install into, or `""` to search without one.
+    fn pick_target(&self, id: &str) {
+        if id.is_empty() {
+            return self.clear_target();
+        }
+        let current = self.target().map(|t| t.instance_id);
+        // The menu can be older than the list: one that is gone is not taken.
+        if current.as_deref() == Some(id) || self.shell.model.borrow().by_id(id).is_none() {
+            return self.refresh();
+        }
+        // A world belongs to its instance: it does not go along.
+        *self.target.borrow_mut() = Some(Target {
+            instance_id: id.into(),
+            world: None,
+        });
+        *self.target_seen.borrow_mut() = None;
+        self.actions.load_installed(id);
+        self.set_filters(self.filters(), false);
+    }
+
+    /// Enters Content to add to an instance (`/content?instance=…&kind=…&world=…`). Its
+    /// version and loader are the filters; if it is not in the list yet, they arrive with it
+    /// ([`Self::follow_target`]).
     pub fn open_for(&self, instance_id: &str, kind: Option<&str>, world: Option<&str>) {
         *self.target.borrow_mut() = Some(Target {
             instance_id: instance_id.into(),
             world: world.map(Into::into),
         });
-        let record = self.shell.model.borrow().by_id(instance_id).cloned();
-        let mut f = self.filters();
-        if let Some(r) = &record {
-            // The target decides: the instance's edition is browsed.
-            let edition = record_edition(r);
-            if edition != f.edition {
-                f = f.in_edition(edition);
-            }
-            for_instance(&mut f, r);
-        }
+        *self.target_seen.borrow_mut() = None;
+        let known = self.target_record().is_some();
+        let mut f = self.pinned(self.filters());
         if let Some(k) = kind.filter(|k| edition_kinds(f.edition).contains(k)) {
             f.kind = k.into();
         }
         self.actions.load_installed(instance_id);
-        if kind.is_some() || record.is_some() {
+        if kind.is_some() || known {
             self.set_filters(f, false);
         }
         if let Some(ui) = self.ui() {
@@ -1392,17 +1507,17 @@ impl Content {
         self.target.borrow().clone()
     }
 
+    /// Without a target, and without the version and loader that were its instance's.
     fn clear_target(&self) {
         *self.target.borrow_mut() = None;
-        // Horizon used to search for what the instance's build loads: now, the whole registry.
-        if self.search.borrow().filters.instance.is_some() {
-            self.set_filters(
-                Filters {
-                    instance: None,
-                    ..self.filters()
-                },
-                false,
-            );
+        *self.target_seen.borrow_mut() = None;
+        let f = self.unfiltered();
+        let in_view = self.ui().is_some_and(|ui| ui.get_route() == Route::Content);
+        if in_view {
+            self.set_filters(f, false);
+        } else if f != self.filters() {
+            // Nothing is requested for a page nobody sees.
+            self.search.borrow_mut().rest(f);
         }
         self.refresh();
     }
@@ -1446,12 +1561,15 @@ impl Content {
     /// page.
     fn install_from_card(&self, id: &str) {
         let Some(p) = self.project(id) else { return };
-        let t = self.target.borrow().clone();
+        // The sheet asks for an instance if the target is not in the list yet.
+        let t = self.target().filter(|_| self.target_record().is_some());
         let kind = p.kind().to_owned();
         let edition = self.search.borrow().filters.edition;
         match t {
             Some(t) if kind != "modpack" && !(kind == "datapack" && t.world.is_none()) => {
-                self.busy.borrow_mut().insert(p.id.clone());
+                self.busy
+                    .borrow_mut()
+                    .insert((t.instance_id.clone(), p.id.clone()));
                 self.actions.install(&InstallRequest {
                     edition,
                     instance_id: t.instance_id,
@@ -1470,48 +1588,68 @@ impl Content {
 
     /// Resultado de [`ContentActions::install`].
     pub fn install_done(&self, req: &InstallRequest, result: Result<Outcome, Failure>) {
-        self.busy.borrow_mut().remove(&req.project);
+        self.busy
+            .borrow_mut()
+            .remove(&(req.instance_id.clone(), req.project.clone()));
         let lang = self.lang();
         let ok = result.is_ok();
+        let name = self
+            .shell
+            .model
+            .borrow()
+            .by_id(&req.instance_id)
+            .map(|r| r.name.clone())
+            .unwrap_or(req.instance_id.clone());
+        // By now the page can be on another instance: the notice says which one was left without it.
+        let failed = |f: &Failure| {
+            let args = [
+                ("name", req.project_title.as_str()),
+                ("instance", name.as_str()),
+                ("reason", f.message.as_str()),
+            ];
+            self.shell
+                .toast(&message(&lang, "installFailed", &args), true);
+        };
         match result {
             Ok(out) => {
                 self.actions.load_installed(&req.instance_id);
-                let name = self
-                    .shell
-                    .model
-                    .borrow()
-                    .by_id(&req.instance_id)
-                    .map(|r| r.name.clone())
-                    .unwrap_or(req.instance_id.clone());
                 let (text, error) = install_toast(&lang, &req.project_title, &name, &out);
                 self.shell.toast(&text, error);
             }
             // The author does not allow downloading it from other apps: the project page says how
             // and opens its page. Only this project's page is touched, and without overwriting
             // another's: if there is no page to say it (the project is no longer in the list, or
-            // another is open), it goes to the toast.
+            // another is open), it goes to the toast. The same if the page would offer another
+            // instance: what was asked for this one would go there.
             Err(f) if f.cause.as_deref() == Some(DOWNLOAD_BLOCKED) => {
-                if self.sheet.borrow().is_none() {
+                let here = |id: Option<&str>| id == Some(req.instance_id.as_str());
+                if self.sheet.borrow().is_none()
+                    && here(self.target().as_ref().map(|t| t.instance_id.as_str()))
+                {
                     self.open_sheet(&req.project);
                 }
                 let shown = match self.sheet.borrow_mut().as_mut() {
                     Some(s) if s.project.id == req.project => {
-                        s.installing = None;
                         s.blocked = true;
-                        true
+                        here(s.instance.as_deref())
                     }
                     _ => false,
                 };
                 if !shown {
-                    self.shell.toast(&f.message, true);
+                    failed(&f);
                 }
             }
-            Err(f) => self.shell.toast(&f.message, true),
+            Err(f) => failed(&f),
         }
+        // The sheet waits for its own install: the same project can be going to another instance.
         let close = {
             let mut sheet = self.sheet.borrow_mut();
             match sheet.as_mut() {
-                Some(s) if s.project.id == req.project && s.installing.is_some() => {
+                Some(s)
+                    if s.project.id == req.project
+                        && s.installing.is_some()
+                        && s.installing_in.as_deref() == Some(req.instance_id.as_str()) =>
+                {
                     s.installing = None;
                     ok
                 }
@@ -1548,6 +1686,7 @@ impl Content {
             query: None,
             versions: Load::Ready(vec![]),
             installing: None,
+            installing_in: None,
             blocked: false,
         });
         // A response from the previous project page does not belong to this one.
@@ -1555,57 +1694,57 @@ impl Content {
         self.sheet_changed();
     }
 
+    /// The versions to ask for with the instance of the sheet as the list has it now.
+    fn sheet_query(&self, s: &Sheet) -> Option<VersionsQuery> {
+        let kind = s.project.kind();
+        let record = s
+            .instance
+            .as_deref()
+            .and_then(|id| self.shell.model.borrow().by_id(id).cloned());
+        let ask =
+            |mc: Option<String>, loader: Option<String>, instance: Option<String>| VersionsQuery {
+                edition: s.edition,
+                source: s.project.source.clone(),
+                project: s.project.id.clone(),
+                mc,
+                loader,
+                instance,
+            };
+        match s.edition {
+            _ if kind == "modpack" => {
+                let f = self.filters();
+                Some(ask(f.mc, f.loader, None))
+            }
+            // The files of a Bedrock project do not depend on the instance.
+            Edition::Bedrock => Some(ask(None, None, None)),
+            // Horizon offers what the instance's build loads.
+            Edition::Horizon => record.map(|r| ask(None, None, Some(r.id))),
+            Edition::Java => {
+                record.map(|r| ask(Some(r.mc), kind_uses_loader(kind).then_some(r.loader), None))
+            }
+        }
+    }
+
     /// The project page's instance or world changed: what is installed, the worlds and the
     /// versions that apply.
     fn sheet_changed(&self) {
-        let Some((edition, project, instance)) = self
-            .sheet
-            .borrow()
-            .as_ref()
-            .map(|s| (s.edition, s.project.clone(), s.instance.clone()))
-        else {
+        let Some((edition, kind, instance, query)) = self.sheet.borrow().as_ref().map(|s| {
+            let kind = s.project.kind().to_owned();
+            (s.edition, kind, s.instance.clone(), self.sheet_query(s))
+        }) else {
             return;
         };
-        let kind = project.kind().to_owned();
-        let pack = kind == "modpack";
-        let record = instance
-            .as_deref()
-            .and_then(|id| self.shell.model.borrow().by_id(id).cloned());
         if let Some(id) = &instance {
             // What is installed and the worlds are always requested again: since the last project
             // page, something could have been installed, imported or removed (or the game opened
             // for the first time, in Bedrock). While they arrive, the list that was there is valid.
-            if !pack {
+            if kind != "modpack" {
                 self.actions.load_installed(id);
             }
             if wants_world(edition, &kind) {
                 self.actions.load_worlds(id);
             }
         }
-        let f = self.filters();
-        let ask =
-            |mc: Option<String>, loader: Option<String>, instance: Option<String>| VersionsQuery {
-                edition,
-                source: project.source.clone(),
-                project: project.id.clone(),
-                mc,
-                loader,
-                instance,
-            };
-        let query = match edition {
-            _ if pack => Some(ask(f.mc.clone(), f.loader.clone(), None)),
-            // The files of a Bedrock project do not depend on the instance.
-            Edition::Bedrock => Some(ask(None, None, None)),
-            // Horizon offers what the instance's build loads.
-            Edition::Horizon => record.as_ref().map(|r| ask(None, None, Some(r.id.clone()))),
-            Edition::Java => record.as_ref().map(|r| {
-                ask(
-                    Some(r.mc.clone()),
-                    kind_uses_loader(&kind).then(|| r.loader.clone()),
-                    None,
-                )
-            }),
-        };
         // Only a new query invalidates the one in flight: with the same filters (another
         // identical instance) the response is still valid.
         let mut ask = None;
@@ -1717,6 +1856,7 @@ impl Content {
         };
         if let Some(x) = self.sheet.borrow_mut().as_mut() {
             x.installing = Some(version.into());
+            x.installing_in = Some(instance.clone());
             x.blocked = false;
         }
         self.actions.install(&InstallRequest {
@@ -2226,6 +2366,10 @@ impl Content {
     fn item(&self, lang: &str, p: &Project, installed: &HashSet<String>) -> ProjectItem {
         let (from, to) = art::icon_colors(&p.id);
         let icon = self.icon(p.icon_url.as_deref(), false);
+        let busy = self.target().is_some_and(|t| {
+            let key = (t.instance_id, p.id.clone());
+            self.busy.borrow().contains(&key)
+        });
         ProjectItem {
             id: p.id.as_str().into(),
             title: p.title.as_str().into(),
@@ -2243,7 +2387,7 @@ impl Content {
             icon_from: from.into(),
             icon_to: to.into(),
             installed: installed.contains(&p.id),
-            busy: self.busy.borrow().contains(&p.id),
+            busy,
             pack: p.kind() == "modpack",
         }
     }
@@ -2251,6 +2395,9 @@ impl Content {
     /// Copies the state to the UI.
     pub fn refresh(&self) {
         let Some(ui) = self.ui() else { return };
+        if self.follow_target() || self.follow_sheet() {
+            return;
+        }
         self.refreshes.set(self.refreshes.get() + 1);
         let lang = self.lang();
         let t = |k: &str| i18n::text(&lang, k);
@@ -2322,25 +2469,36 @@ impl Content {
         st.set_has_more(s.has_more());
 
         // Destino.
-        let record = target
-            .as_ref()
-            .and_then(|t| self.shell.model.borrow().by_id(&t.instance_id).cloned());
+        let record = self.target_record();
         st.set_has_target(record.is_some());
-        if let (Some(r), Some(tg)) = (&record, &target) {
-            st.set_target(instance_badge(r));
-            st.set_target_line(format!("  ·  {}", record_line(&lang, r)).into());
-            st.set_target_world(
-                tg.world
-                    .as_deref()
-                    .map(|w| {
-                        format!(
-                            "  ·  {}",
-                            message(&lang, "contentTargetWorld", &[("world", w)])
-                        )
-                    })
-                    .unwrap_or_default()
-                    .into(),
+        if let Some(r) = &record {
+            let world = target.as_ref().and_then(|tg| tg.world.as_deref());
+            let option = |x: &Record| {
+                let mut o = SelectOption {
+                    lead_image: self.shell.instance_icon(&x.id, 20.0),
+                    ..instance_option(&lang, x)
+                };
+                if let Some(w) = world.filter(|_| x.id == r.id) {
+                    let w = message(&lang, "contentTargetWorld", &[("world", w)]);
+                    o.subtitle = format!("{} · {w}", o.subtitle).into();
+                }
+                o
+            };
+            let mut options = vec![plain_option("", &t("contentNoInstance"))];
+            // Only the ones that take what is being searched.
+            let m = self.shell.model.borrow();
+            options.extend(
+                m.all
+                    .iter()
+                    .filter(|x| record_edition(x) == record_edition(r))
+                    .filter(|x| f.kind != "mod" || loads_mods(x))
+                    .map(option),
             );
+            drop(m);
+            st.set_target_options(ModelRc::from(Rc::new(VecModel::from(options))));
+            st.set_target_id(r.id.as_str().into());
+            st.set_target_name(r.name.as_str().into());
+            st.set_target_mods(loads_mods(r));
         }
         let installed = target
             .as_ref()
@@ -2388,8 +2546,10 @@ impl Content {
         );
         st.set_sheet_pack(pack);
         let m = self.shell.model.borrow();
+        // One that is not in the list is not chosen: the dropdown would be blank.
+        let instance = s.instance.clone().filter(|id| m.by_id(id).is_some());
         let mut opts = vec![];
-        if s.instance.is_none() {
+        if instance.is_none() {
             opts.push(plain_option("", &t("chooseInstance")));
         }
         // Only the instances of the project's edition.
@@ -2397,10 +2557,13 @@ impl Content {
             m.all
                 .iter()
                 .filter(|r| record_edition(r) == s.edition)
-                .map(|r| instance_option(lang, r)),
+                .map(|r| SelectOption {
+                    lead_image: self.shell.instance_icon(&r.id, 20.0),
+                    ..instance_option(lang, r)
+                }),
         );
         st.set_sheet_instance_options(ModelRc::from(Rc::new(VecModel::from(opts))));
-        st.set_sheet_instance(s.instance.clone().unwrap_or_default().into());
+        st.set_sheet_instance(instance.unwrap_or_default().into());
         let used = s
             .instance
             .as_deref()
@@ -2806,6 +2969,26 @@ mod tests {
         assert_eq!(s.load_more(), None);
         // Same filters: it does not search again.
         assert_eq!(s.set_filters(s.filters.clone()), None);
+    }
+
+    /// The page of filters that are gone is not taken, and the next visit asks for the new ones.
+    #[test]
+    fn filtros_nuevos_con_la_pagina_fuera_de_la_vista() {
+        let mut s = Search::default();
+        let old = s.ensure_loaded().unwrap();
+        s.rest(Filters {
+            kind: "shader".into(),
+            ..Default::default()
+        });
+        assert!(!s.loading && !s.started);
+        let page = Page {
+            items: vec![p("viejo")],
+            total: 1,
+        };
+        assert!(!s.page(old, Ok(page)));
+        assert!(s.items.is_empty());
+        assert!(s.ensure_loaded().is_some_and(|g| g > old));
+        assert_eq!(s.filters.kind, "shader");
     }
 
     #[test]
@@ -3215,14 +3398,25 @@ mod tests {
             },
         );
         assert!(error);
-        assert_eq!(text, "Sodium instalado, pero se omitieron 1 dependencia");
+        assert_eq!(
+            text,
+            "Sodium instalado en Survival, pero se omitió 1 dependencia"
+        );
+        let two = Outcome {
+            skipped: 2,
+            ..Default::default()
+        };
+        assert_eq!(
+            install_toast("en", "Sodium", "Survival", &two).0,
+            "Sodium installed in Survival, but 2 dependencies were skipped"
+        );
         let changed = Outcome {
             updated_to: Some("0.6.14".into()),
             ..Default::default()
         };
         assert_eq!(
             install_toast("es", "Sodium", "Survival", &changed),
-            ("Sodium actualizado a 0.6.14".into(), false)
+            ("Sodium actualizado a 0.6.14 en Survival".into(), false)
         );
         assert_eq!(
             message("es", "contentResults", &[("count", "6")]),

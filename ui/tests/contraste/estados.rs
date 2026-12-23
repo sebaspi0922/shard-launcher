@@ -124,6 +124,26 @@ fn se_cierra(c: &Ctx) {
     );
 }
 
+/// Each recent of Inicio in another state: running, crashed and downloading.
+fn recientes_con_todo(c: &Ctx) {
+    c.ctl.set_phase("vanilla-puro", Phase::Running);
+    c.ctl.set_failure(
+        "create-aeronautica",
+        Failure::Crash {
+            code: Some(1),
+            crash_report: None,
+            signal: None,
+        },
+    );
+    c.ctl.set_phase(
+        "skyblock-tecnico",
+        Phase::Downloading {
+            done: 47,
+            total: 100,
+        },
+    );
+}
+
 fn bedrock(c: &Ctx) {
     let st = c.ui.global::<InstanceState>();
     let mut it = st.get_item();
@@ -183,6 +203,7 @@ pub const ESTADOS: &[Estado] = &[
     // Ajustes without its index.
     estrecha("settings_es"),
     estrecha("content_search_es"),
+    estrecha("content_target_es"),
     estrecha("instances_noresults_es"),
     estrecha("skins_es"),
     estrecha("instance_content_es"),
@@ -195,6 +216,16 @@ pub const ESTADOS: &[Estado] = &[
     foto("home_es", "foto clara", Fondo::Claro, 0.45),
     foto("home_es", "foto oscura", Fondo::Oscuro, 0.45),
     foto("home_es", "foto clara sin atenuar", Fondo::Claro, 0.0),
+    // The lists sit on the page itself, without a panel.
+    Estado {
+        poner: recientes_con_todo,
+        ..foto(
+            "home_es",
+            "foto clara, recientes con todo",
+            Fondo::Claro,
+            0.45,
+        )
+    },
     foto("instances_grid_es", "foto clara", Fondo::Claro, 0.45),
     foto("instances_grid_es", "foto oscura", Fondo::Oscuro, 0.45),
     // The names of the columns sit on the page itself.
@@ -205,6 +236,7 @@ pub const ESTADOS: &[Estado] = &[
     foto("settings_es", "foto clara", Fondo::Claro, 0.45),
     foto("settings_es", "foto oscura", Fondo::Oscuro, 0.45),
     foto("content_search_es", "foto clara", Fondo::Claro, 0.45),
+    foto("content_target_es", "foto clara", Fondo::Claro, 0.45),
     foto("skins_es", "foto clara", Fondo::Claro, 0.45),
     Estado {
         poner: |c| c.ui.global::<SkinsState>().set_from_url(true),
@@ -243,7 +275,7 @@ pub const ESTADOS: &[Estado] = &[
     est("home_es", "en marcha", |c| {
         c.ctl.set_phase("survival-amigos", Phase::Running);
         c.ctl.set_phase("create-aeronautica", Phase::Running);
-        // A recent and the instance of a quick server: their small buttons.
+        // A recent and the instance of a server: their small buttons.
         c.ctl.set_phase("vanilla-puro", Phase::Running);
     }),
     est("home_es", "parando", |c| {
@@ -302,9 +334,24 @@ pub const ESTADOS: &[Estado] = &[
         c.ctl.set_phase("vanilla-puro", Phase::Running);
         parando(c, "vanilla-puro");
     }),
+    // With two notices docked the hero is so low that its name is level with the sun, and this
+    // one goes right over it.
+    Estado {
+        ventana: (960.0, 600.0),
+        ..est("notices_both_es", "nombre sobre el sol", |c| {
+            let id = "vanilla-puro";
+            let mut l = shard_ui::fixtures::sample_instances();
+            let r = l.iter_mut().find(|r| r.id == id).unwrap();
+            r.name = "Supervivencia con los amigos".into();
+            c.ctl.set_instances(l);
+            c.ui.global::<HomeState>().invoke_select(id.into());
+        })
+    },
     est("home_es", "sin servidores", |c| c.ctl.set_servers(vec![])),
-    est("home_es", "cuenta sin conexión", |c| {
-        c.ctl.set_account_kind(false)
+    est("home_es", "sin cuenta", |c| c.ctl.set_account(None)),
+    est("home_es", "recientes con todo", recientes_con_todo),
+    est("home_empty_en", "sin servidores", |c| {
+        c.ctl.set_servers(vec![])
     }),
     est("home_es", "elegir instancia", |c| {
         click(&by_id(c.ui, "hero-picker-btn")[0])
@@ -534,6 +581,12 @@ pub const ESTADOS: &[Estado] = &[
             x.installed = i % 2 == 1;
             x.busy = i % 2 == 0;
         }));
+    }),
+    est("content_search_es", "modpacks", |c| {
+        c.ui.global::<ContentState>().set_kind("modpack".into())
+    }),
+    est("content_target_es", "elegir destino", |c| {
+        click(&by_id(c.ui, "target")[0])
     }),
     est("content_search_es", "menú abierto", |c| {
         click(&by_id(c.ui, "filter")[0])

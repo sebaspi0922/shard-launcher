@@ -60,8 +60,12 @@ pub struct StoppedGame {
 enum Partida {
     /// Watched by this process (its `game_id`): it is gone when its watcher removes it.
     Propia(u64),
-    /// Opened by another process: it is gone when its process is.
-    Ajena { game_dir: PathBuf, started_at: i64 },
+    /// Opened by another process: it is gone when its process is. `inicio`: see [`inicio_de`].
+    Ajena {
+        game_dir: PathBuf,
+        started_at: i64,
+        inicio: Option<u64>,
+    },
 }
 
 /// What a `stop_instance` has to do, among all those that stop the same game at once.
@@ -237,8 +241,11 @@ impl Core {
         let viva = match self.last_launch(&id).await? {
             Some(r) if r.running => r
                 .pid
-                .filter(|pid| process_alive(*pid, &game_dir, r.started_at))
-                .map(|pid| (r, pid)),
+                // The start goes first: if the pid changes hands in between, it is not that of the
+                // other process.
+                .map(|pid| (pid, inicio_de(pid)))
+                .filter(|(pid, _)| process_alive(*pid, &game_dir, r.started_at))
+                .map(|(pid, inicio)| (r, pid, inicio)),
             _ => None,
         };
         let nada = || StoppedGame {
@@ -246,12 +253,13 @@ impl Core {
             stopped: false,
             pid: None,
         };
-        let Some((record, pid)) = viva else {
+        let Some((record, pid, inicio)) = viva else {
             return Ok(nada());
         };
         let partida = Partida::Ajena {
             game_dir,
             started_at: record.started_at,
+            inicio,
         };
         let turno = self
             .claim_stop(&id, &partida, pid, record.started_at)
@@ -261,7 +269,11 @@ impl Core {
             Turno::Espera => (true, None),
             Turno::Terminada => return Ok(nada()),
         };
-        if !self.close_game(host, &inst, &partida, pid, asked).await? {
+        // One that obeyed but whose process does not finish ending is not open: its watcher has to
+        // find the mark when it does.
+        if !self.close_game(host, &inst, &partida, pid, asked).await?
+            && !self.game_gone(&partida, pid).await
+        {
             // The signal did not arrive (no permission, or taskkill denied): without the mark, a
             // real close of that game will be reported as a failure.
             self.unmark_stop_requested(&id, pid, record.started_at)
@@ -396,10 +408,12 @@ impl Core {
         }
     }
 
-    /// Waits up to `limit` for the game to be gone. `false` = still there.
+    /// Waits up to `limit` for the game to be gone, also from the system. `false` = still there.
     async fn wait_gone(&self, p: &Partida, pid: u32, limit: Duration) -> bool {
         let fin = tokio::time::Instant::now() + limit;
-        while !self.game_gone(p, pid).await {
+        let acabando =
+            || matches!(p, Partida::Ajena { inicio: Some(i), .. } if sigue_acabando(pid, *i));
+        while !self.game_gone(p, pid).await || acabando() {
             if tokio::time::Instant::now() >= fin {
                 return false;
             }
@@ -414,6 +428,7 @@ impl Core {
             Partida::Ajena {
                 game_dir,
                 started_at,
+                ..
             } => !process_alive(pid, game_dir, *started_at),
         }
     }
@@ -758,8 +773,8 @@ fn sondear(pid: u32, game_dir: &Path) -> Proceso {
     if process.status() == ProcessStatus::Zombie {
         return Proceso::NoExiste;
     }
-    // On Linux and Windows an empty line is that of a zombie, a kernel thread or a
-    // process of another user: never the game.
+    // On Linux and Windows an empty line is that of a zombie, a kernel thread, a process of
+    // another user or one that is ending (`sigue_acabando`): never an open game.
     if cfg!(target_os = "macos") && process.cmd().is_empty() {
         return Proceso::SinArgumentos {
             inicio: process.start_time() as i64,
@@ -769,6 +784,36 @@ fn sondear(pid: u32, game_dir: &Path) -> Proceso {
     Proceso::ConArgumentos {
         juego: process.cmd().iter().any(|arg| arg == needle),
     }
+}
+
+/// State, threads and start of a process, from `/proc/<pid>/stat` (proc(5), fields 3, 20 and
+/// 22). Only Linux has it: `None` elsewhere.
+fn leer_stat(pid: u32) -> Option<(char, u64, u64)> {
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    let stat = String::from_utf8_lossy(&stat);
+    // Field 2 is the name of the program, in parentheses, and may contain anything.
+    let mut campos = stat.rsplit_once(')')?.1.split_whitespace();
+    let estado = campos.next()?.chars().next()?;
+    let hilos = campos.nth(16)?.parse().ok()?;
+    let inicio = campos.nth(1)?.parse().ok()?;
+    Some((estado, hilos, inicio))
+}
+
+/// When the process started, in clock ticks since the system did: with its pid, it tells it
+/// apart from any other. `None` where nobody needs it (see `leer_stat`).
+fn inicio_de(pid: u32) -> Option<u64> {
+    leer_stat(pid).map(|(_, _, inicio)| inicio)
+}
+
+/// `true` if the process that started at `inicio` is still ending. On Linux it loses its
+/// arguments first, so `process_alive` no longer sees the game, and only then are its memory
+/// and its files released, which takes a while with a big one. The main thread may already be
+/// a zombie while the others go on; a zombie with no other thread has ended. Only for waiting
+/// for a game already recognized: it says nothing about which program it is.
+fn sigue_acabando(pid: u32, inicio: u64) -> bool {
+    leer_stat(pid).is_some_and(|(estado, hilos, suyo)| {
+        suyo == inicio && (hilos > 1 || !matches!(estado, 'Z' | 'X'))
+    }) && std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| c.is_empty())
 }
 
 #[cfg(test)]
@@ -828,6 +873,14 @@ pub(crate) mod tests {
     /// Like `juego_vivo`, with the body of its `sh` script, which must say "listo".
     #[cfg(unix)]
     pub(crate) fn juego_con(game_dir: &Path, script: &str) -> Hijo {
+        let mut sh = std::process::Command::new("sh");
+        sh.args(["-c", script]);
+        juego_de(game_dir, sh)
+    }
+
+    /// Opens `programa` as the game: with its `game_dir` last and once it says "listo".
+    #[cfg(unix)]
+    fn juego_de(game_dir: &Path, mut programa: std::process::Command) -> Hijo {
         use std::io::{BufRead, BufReader};
         use std::process::Stdio;
         // It says "ready" and keeps reading its input: no children or pending exec. On macOS,
@@ -836,8 +889,7 @@ pub(crate) mod tests {
         // even after having seen it alive.
         use std::os::unix::process::CommandExt;
         // In its own group, like the real game (`stop_instance` closes the group).
-        let mut child = std::process::Command::new("sh")
-            .args(["-c", script])
+        let mut child = programa
             .arg(game_dir)
             .process_group(0)
             .stdin(Stdio::piped())
@@ -848,14 +900,11 @@ pub(crate) mod tests {
         let hijo = Hijo(child);
         let (avisa, listo) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let mut linea = String::new();
-            let _ = BufReader::new(salida).read_line(&mut linea);
-            let _ = avisa.send(linea);
+            let mut lineas = BufReader::new(salida).lines().map_while(|l| l.ok());
+            let _ = avisa.send(lineas.any(|l| l == "listo"));
         });
-        let linea = listo
-            .recv_timeout(std::time::Duration::from_secs(30))
-            .expect("el juego no arrancó");
-        assert_eq!(linea.trim(), "listo");
+        let listo = listo.recv_timeout(std::time::Duration::from_secs(30));
+        assert_eq!(listo, Ok(true), "el juego no arrancó");
         assert!(
             process_alive(hijo.0.id(), game_dir, now_secs()),
             "el juego listo se ve vivo"
@@ -935,6 +984,135 @@ pub(crate) mod tests {
         assert!(inicio.elapsed() >= SAVE_GRACE, "{:?}", inicio.elapsed());
         assert_eq!(murio_por(&mut hijo), Some(libc::SIGKILL));
         assert!(!core.stop_instance(&id).await.unwrap().stopped);
+    }
+
+    /// Says that this test binary is the game of `juego_por_partes`, and how many
+    /// microseconds it takes to end.
+    #[cfg(target_os = "linux")]
+    const CIERRA_POR_PARTES: &str = "SHARD_TEST_CIERRA_POR_PARTES";
+
+    /// Not a test: the game of `juego_por_partes`, which closes like a JVM. On SIGTERM its main
+    /// thread ends (from then on the system gives no arguments) and another one goes on, until
+    /// the alarm that the main one left ends the process.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn juego_que_cierra_por_partes() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicI64, Ordering};
+        static TARDA: AtomicI64 = AtomicI64::new(0);
+        extern "C" fn acaba_este_hilo(_: libc::c_int) {
+            let cero = libc::timeval {
+                tv_sec: 0,
+                tv_usec: 0,
+            };
+            let alarma = libc::itimerval {
+                it_interval: cero,
+                it_value: libc::timeval {
+                    tv_usec: TARDA.load(Ordering::Relaxed) as libc::suseconds_t,
+                    ..cero
+                },
+            };
+            // SAFETY: two system calls; the second one only ends the thread that gets the
+            // signal: the main one.
+            unsafe {
+                libc::setitimer(libc::ITIMER_REAL, &alarma, std::ptr::null_mut());
+                libc::syscall(libc::SYS_exit, 0);
+            }
+        }
+        let Ok(tarda) = std::env::var(CIERRA_POR_PARTES) else {
+            return;
+        };
+        TARDA.store(tarda.parse().unwrap(), Ordering::Relaxed);
+        let handler: extern "C" fn(libc::c_int) = acaba_este_hilo;
+        // SAFETY: the handler only makes system calls.
+        unsafe { libc::signal(libc::SIGTERM, handler as libc::sighandler_t) };
+        // The main thread is the one that has to get it: this one and the next leave it to it.
+        // A thread that is just starting could take it instead.
+        // SAFETY: `solo` is a set of signals of this function, filled before it is used.
+        unsafe {
+            let mut solo: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut solo);
+            libc::sigaddset(&mut solo, libc::SIGTERM);
+            libc::pthread_sigmask(libc::SIG_BLOCK, &solo, std::ptr::null_mut());
+        }
+        // It also ends if the test that opened it does.
+        let otro = std::thread::spawn(|| std::io::stdin().read(&mut [0]));
+        // In its own line: the test harness may have left one half written.
+        std::io::stdout().write_all(b"\nlisto\n").unwrap();
+        let _ = otro.join();
+    }
+
+    /// Opens a game that, once asked to close, loses its arguments and ends `tarda` µs later
+    /// (0: it stays like that).
+    #[cfg(target_os = "linux")]
+    fn juego_por_partes(game_dir: &Path, tarda: u32) -> Hijo {
+        let mut este = std::process::Command::new(std::env::current_exe().unwrap());
+        este.env(CIERRA_POR_PARTES, tarda.to_string()).args([
+            "--nocapture",
+            "--exact",
+            "sessions::tests::juego_que_cierra_por_partes",
+        ]);
+        juego_de(game_dir, este)
+    }
+
+    /// While a game ends, the system already gives no arguments but its threads, its memory and
+    /// its files are still there: the stop waits until it is gone, without killing it.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn stop_instance_espera_a_que_el_proceso_acabe_del_todo() {
+        use std::os::unix::process::ExitStatusExt;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        // Longer than the wait between two looks, and far from `SAVE_GRACE`.
+        let mut hijo = juego_por_partes(&core.instance_game_dir(&id).unwrap(), 300_000);
+        core.write_launch_record(&id, &abierta(now_secs(), Some(hijo.0.id())))
+            .await
+            .unwrap();
+
+        assert!(core.stop_instance(&id).await.unwrap().stopped);
+        // It ended by itself, before the stop returned.
+        let estado = hijo.0.try_wait().unwrap().expect("sigue sin acabar");
+        assert_eq!(estado.signal(), Some(libc::SIGALRM), "{estado}");
+    }
+
+    /// A game that closed when asked but whose process does not finish ending (stuck in the
+    /// kernel) is no longer open: the stop does not wait forever and its mark stays, so the
+    /// Shard that opened it does not report a crash. With BedrockOnLinux, which is never killed:
+    /// no process of a test outlives a SIGKILL.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn stop_instance_no_olvida_que_pidio_el_cierre() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        // Without BoL to ask: Shard sends the signal.
+        let host = Host {
+            path: None,
+            ..core.bedrock_host()
+        };
+        let id = core
+            .create_bedrock_instance("Roca", EngineId::BedrockOnLinux, None)
+            .await
+            .unwrap()
+            .id;
+        let mut hijo = juego_por_partes(&core.instance_game_dir(&id).unwrap(), 0);
+        let pid = hijo.0.id();
+        core.write_launch_record(&id, &abierta(now_secs(), Some(pid)))
+            .await
+            .unwrap();
+        let inicio = inicio_de(pid).unwrap();
+
+        let parada = core.stop_instance_on(&host, &id).await;
+        assert!(sigue_acabando(pid, inicio));
+        assert!(
+            !sigue_acabando(pid, inicio + 1),
+            "another process with its pid"
+        );
+        assert_eq!(hijo.0.try_wait().unwrap(), None);
+        let registro = core.last_launch(&id).await.unwrap().unwrap();
+        assert!(registro.stop_requested, "{registro:?}");
+        assert!(!registro.running, "{registro:?}");
+        assert!(parada.unwrap().stopped);
     }
 
     /// If another process already asked it to close, it gets no second SIGTERM (Horizon would
@@ -1062,6 +1240,7 @@ pub(crate) mod tests {
         let partida = Partida::Ajena {
             game_dir,
             started_at: now_secs(),
+            inicio: None,
         };
         assert!(core.ask_and_wait(&partida, pid, false, true).await.unwrap());
         assert_eq!(hijo.0.wait().unwrap().code(), Some(7));
