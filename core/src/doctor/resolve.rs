@@ -11,7 +11,10 @@ use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 
-use super::metadata::{JarMeta, ModMeta, Target, check, is_present, read_jar};
+use super::metadata::{
+    JarMeta, ModMeta, Target, check, forge_ignores_toml, is_present, metadata_not_read,
+    read_jar_for,
+};
 use super::{FixAction, ModFile, Severity, list_mods};
 use crate::backup::BackupEntry;
 use crate::content::{
@@ -157,14 +160,32 @@ pub(crate) async fn read_mods_dir(dir: &Path) -> Result<Vec<JarMeta>> {
 /// Reads the metadata of `mods` (already listed) in `dir`, in the same order.
 pub(crate) async fn read_jars(dir: &Path, mods: Vec<ModFile>) -> Result<Vec<JarMeta>> {
     let dir = dir.to_path_buf();
-    blocking(move || Ok(read_jars_sync(&dir, &mods))).await
+    blocking(move || Ok(read_jars_sync(&dir, &mods, false))).await
+}
+
+/// Like [`read_jars`], to judge them in the instance `inst` (see [`read_jar_for`]).
+pub(crate) async fn read_jars_for(
+    inst: &Instance,
+    dir: &Path,
+    mods: Vec<ModFile>,
+) -> Result<Vec<JarMeta>> {
+    let ignores_toml = forge_ignores_toml(&target(inst));
+    let dir = dir.to_path_buf();
+    blocking(move || Ok(read_jars_sync(&dir, &mods, ignores_toml))).await
 }
 
 /// Spreads the jars among a few threads (each thread takes the next one that is
 /// missing, because some jars weigh much more than others) and returns the result in
 /// the order of `mods`.
-fn read_jars_sync(dir: &Path, mods: &[ModFile]) -> Vec<JarMeta> {
-    let read = |m: &ModFile| read_jar(&dir.join(&m.file_name), &m.file_name, m.enabled);
+fn read_jars_sync(dir: &Path, mods: &[ModFile], ignores_toml: bool) -> Vec<JarMeta> {
+    let read = |m: &ModFile| {
+        read_jar_for(
+            &dir.join(&m.file_name),
+            &m.file_name,
+            m.enabled,
+            ignores_toml,
+        )
+    };
     let threads = std::thread::available_parallelism()
         .map_or(1, std::num::NonZero::get)
         .min(MAX_READ_THREADS)
@@ -231,7 +252,7 @@ impl Content {
     }
 
     /// Downloads (or takes from the cache) the file of a version and reads its metadata.
-    async fn candidate_meta(&self, v: &ContentVersion) -> Result<Option<JarMeta>> {
+    async fn candidate_meta(&self, ctx: &Ctx<'_>, v: &ContentVersion) -> Result<Option<JarMeta>> {
         let Some(f) = v.primary_file() else {
             return Ok(None);
         };
@@ -256,7 +277,8 @@ impl Content {
             .await?;
         }
         let name = f.filename.clone();
-        let meta = blocking(move || Ok(read_jar(&dest, &name, true))).await?;
+        let ignores_toml = forge_ignores_toml(&target(ctx.inst));
+        let meta = blocking(move || Ok(read_jar_for(&dest, &name, true, ignores_toml))).await?;
         Ok(Some(meta))
     }
 
@@ -277,7 +299,8 @@ impl Content {
         let inst = self.core.find_instance(instance).await?;
         self.prune_candidates().await;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
-        let jars = read_mods_dir(&game_dir.join("mods")).await?;
+        let mods_dir = game_dir.join("mods");
+        let jars = read_jars_for(&inst, &mods_dir, list_mods(&mods_dir).await?).await?;
         let ctx = Ctx {
             inst: &inst,
             loaders: loader_names(inst.game.loader)
@@ -307,6 +330,7 @@ impl Content {
         // What the installed mods of that id require.
         let rules: Vec<_> = jars
             .iter()
+            .filter(|j| !metadata_not_read(j, &t))
             .flat_map(jar_mods)
             .filter(|m| m.enabled)
             .flat_map(|m| m.depends.iter())
@@ -321,7 +345,7 @@ impl Content {
             };
             let baseline = critical_keys(jars, &t);
             for v in versions.iter().take(MAX_CANDIDATES) {
-                let Some(meta) = self.candidate_meta(v).await? else {
+                let Some(meta) = self.candidate_meta(ctx, v).await? else {
                     continue;
                 };
                 let provided: Vec<(String, String)> = jar_mods(&meta)
@@ -425,7 +449,7 @@ impl Content {
             })
             .take(MAX_CANDIDATES)
         {
-            let Some(meta) = self.candidate_meta(v).await? else {
+            let Some(meta) = self.candidate_meta(ctx, v).await? else {
                 continue;
             };
             let mut all = others.to_vec();
@@ -636,7 +660,8 @@ impl Content {
     async fn dependency_is_active(&self, instance: &str, mod_id: &str) -> Result<bool> {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(instance)?;
-        let jars = read_mods_dir(&game_dir.join("mods")).await?;
+        let mods_dir = game_dir.join("mods");
+        let jars = read_jars_for(&inst, &mods_dir, list_mods(&mods_dir).await?).await?;
         Ok(is_present(&jars, &target(&inst), mod_id))
     }
 }
@@ -656,7 +681,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::doctor::metadata::{read_archive, tests::fabric_jar};
+    use crate::doctor::metadata::{read_archive, read_jar, tests::fabric_jar};
     use crate::instance::LoaderKind;
 
     fn for_mc(file: &str, id: &str, mc: &str) -> JarMeta {

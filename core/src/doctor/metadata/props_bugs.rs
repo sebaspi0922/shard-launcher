@@ -22,6 +22,7 @@ fn jar_of(file: &str, mut m: ModMeta) -> JarMeta {
     JarMeta::Mods {
         mods: vec![m],
         packages: Vec::new(),
+        forge_era: Default::default(),
     }
 }
 

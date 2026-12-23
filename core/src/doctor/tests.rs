@@ -1124,6 +1124,44 @@ async fn diagnostica_una_instancia_vacia() {
     assert!(core.diagnose("no-existe").await.is_err());
 }
 
+/// On Forge 1.12.2, of two jars whose `mods.toml` asks for a newer game, only the one whose
+/// class is for modern Forge is reported.
+#[tokio::test]
+async fn old_forge_looks_at_the_class_and_not_at_mods_toml() {
+    use metadata::tests::{MOD, class_with, jar, toml_for};
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let inst = core
+        .create_instance(NewInstance {
+            name: "Old Forge".into(),
+            game: GameVersion {
+                mc: "1.12.2".into(),
+                loader: LoaderKind::Forge,
+                loader_version: Some("14.23.5.2860".into()),
+                extra: Default::default(),
+            },
+        })
+        .await
+        .unwrap();
+    let mods = core.instance_game_dir(&inst.id).unwrap().join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    for (id, value) in [("universal", "modid"), ("modern", "value")] {
+        let bytes = jar(&[
+            ("META-INF/mods.toml", toml_for(id, "[1.17.1,)").as_bytes()),
+            ("a/Main.class", &class_with(MOD, &[value])),
+        ]);
+        std::fs::write(mods.join(format!("{id}.jar")), bytes).unwrap();
+    }
+    let report = core.diagnose(&inst.id).await.unwrap();
+    let blamed: Vec<_> = report
+        .diagnoses
+        .iter()
+        .filter(|d| d.kind == "dependency_version_mismatch")
+        .map(|d| d.culprit.as_deref())
+        .collect();
+    assert_eq!(blamed, [Some("modern.jar")]);
+}
+
 #[tokio::test]
 async fn diagnostica_y_arregla() {
     let dir = tempfile::tempdir().unwrap();

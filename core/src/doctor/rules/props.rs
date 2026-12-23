@@ -30,6 +30,7 @@ fn meta(file: &str, id: &str) -> JarMeta {
             conflicts: Vec::new(),
         }],
         packages: Vec::new(),
+        forge_era: Default::default(),
     }
 }
 
@@ -190,6 +191,7 @@ fn jar_de_la_biblioteca(prefijo: &str) -> (Vec<ModFile>, Vec<JarMeta>) {
         jars.push(JarMeta::Mods {
             mods,
             packages: vec![paquete.to_owned()],
+            forge_era: Default::default(),
         });
     }
     (files, jars)

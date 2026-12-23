@@ -77,6 +77,7 @@ fn mod_con_plataforma(n: usize, l: LoaderKind, mc_roto: bool, loader_roto: bool)
             conflicts: Vec::new(),
         }],
         packages: Vec::new(),
+        forge_era: Default::default(),
     }
 }
 

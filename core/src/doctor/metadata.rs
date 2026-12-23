@@ -2,6 +2,9 @@
 //! `META-INF/mods.toml` and `META-INF/neoforge.mods.toml` (id, version, depends, breaks,
 //! conflicts and nested jars). With that, [`check`] finds before launch what the loader would
 //! reject: missing mods, duplicates, incompatible versions and mods of another loader.
+//!
+//! Forge before 1.13 does not read `mods.toml` (see [`forge_ignores_toml`]): there it only
+//! counts in jars that [`read_jar_for`] proves to be for a newer Forge.
 
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Seek};
@@ -158,6 +161,19 @@ pub struct ModMeta {
     pub conflicts: Vec<Rule>,
 }
 
+/// Which Forge a jar is for, seen from a Forge that does not read `mods.toml`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForgeEra {
+    /// Nothing proves it.
+    #[default]
+    Unknown,
+    /// It has the `mcmod.info` of Forge before 1.13.
+    Old,
+    /// Its `@Mod` classes are all for Forge 1.13 or later. Only [`read_jar_for`] looks at them.
+    Modern,
+}
+
 /// What is known about a jar: its mods or why it could not be read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -167,6 +183,8 @@ pub enum JarMeta {
         /// Packages of the jar's classes (up to 3 levels: `net.caffeinemc.mods`).
         #[serde(default)]
         packages: Vec<String>,
+        #[serde(default)]
+        forge_era: ForgeEra,
     },
     /// Un zip roto (descarga cortada).
     Corrupt {
@@ -186,6 +204,27 @@ pub fn read_jar(path: &Path, file: &str, enabled: bool) -> JarMeta {
             error: e.to_string(),
         },
     }
+}
+
+/// Like [`read_jar`], to judge the jar in an instance. If its Forge ignores `mods.toml`
+/// ([`forge_ignores_toml`]), it also looks in the classes for proof that the jar is for a newer
+/// Forge; only the jars with a `mods.toml` and no `mcmod.info` pay for that.
+pub fn read_jar_for(path: &Path, file: &str, enabled: bool, ignores_toml: bool) -> JarMeta {
+    let mut meta = read_jar(path, file, enabled);
+    if ignores_toml
+        && enabled
+        && let JarMeta::Mods {
+            mods, forge_era, ..
+        } = &mut meta
+        && *forge_era == ForgeEra::Unknown
+        && mods.iter().any(|m| m.format == MetaFormat::Forge)
+        && let Ok(f) = std::fs::File::open(path)
+        && let Ok(mut zip) = zip::ZipArchive::new(f)
+        && only_modern_forge(&mut zip)
+    {
+        *forge_era = ForgeEra::Modern;
+    }
+    meta
 }
 
 /// Reads the metadata of a jar (for tests, from memory).
@@ -208,6 +247,11 @@ pub fn read_archive<R: Read + Seek>(reader: R, file: &str, enabled: bool) -> Jar
             JarMeta::Mods {
                 mods,
                 packages: class_packages(&zip),
+                forge_era: if zip.index_for_name("mcmod.info").is_some() {
+                    ForgeEra::Old
+                } else {
+                    ForgeEra::Unknown
+                },
             }
         }
         Err(e) => JarMeta::Corrupt {
@@ -232,6 +276,107 @@ fn class_packages<R: Read + Seek>(zip: &zip::ZipArchive<R>) -> Vec<String> {
     out.sort();
     out.dedup();
     out
+}
+
+/// Attributes of `MANIFEST.MF` that only Forge before 1.13 reads: a jar with one may have a part
+/// for it without any `@Mod` class.
+const OLD_FORGE_ATTRIBUTES: [&str; 3] = ["FMLCorePlugin", "TweakClass", "FMLAT"];
+
+/// Are all the `@Mod` classes of the jar (at least one) for Forge 1.13 or later? When in doubt
+/// (something that cannot be read, clues of an old part), no.
+fn only_modern_forge<R: Read + Seek>(zip: &mut zip::ZipArchive<R>) -> bool {
+    if let Some(l) = read_raw(zip, "META-INF/MANIFEST.MF", MAX_ENTRY_BYTES) {
+        let text = String::from_utf8_lossy(&l.bytes);
+        if !(l.cabe && l.completa)
+            || text
+                .lines()
+                .any(|l| OLD_FORGE_ATTRIBUTES.iter().any(|a| l.starts_with(a)))
+        {
+            return false;
+        }
+    }
+    let Ok(names) = zip
+        .file_names()
+        .map(|n| n.map(|n| n.into_owned()))
+        .collect::<std::result::Result<Vec<String>, _>>()
+    else {
+        return false;
+    };
+    let mut left = MAX_NESTED_BYTES;
+    let mut modern = false;
+    for name in names.iter().filter(|n| n.ends_with(".class")) {
+        let Some(l) = read_raw(zip, name, left) else {
+            return false;
+        };
+        if !(l.cabe && l.completa) {
+            return false;
+        }
+        left -= l.bytes.len() as u64;
+        match mod_class(&l.bytes) {
+            None => {}
+            Some(true) => modern = true,
+            Some(false) => return false,
+        }
+    }
+    modern
+}
+
+/// Is the class a mod for Forge 1.13 or later? `None` if it does not name `@Mod`; `false` if it
+/// is for an older one or it cannot be told.
+///
+/// The annotation is the same in both, but up to 1.12 the id goes in `modid` (mandatory) and
+/// since 1.13 it is the only value, `value`. Forge 1.12.2 tells them apart like this too
+/// (`FMLModContainer.sanityCheckModId`).
+fn mod_class(class: &[u8]) -> Option<bool> {
+    let has = |text: &str| memchr::memmem::find(class, text.as_bytes()).is_some();
+    if has("Lcpw/mods/fml/common/Mod;") {
+        return Some(false);
+    }
+    if !has("Lnet/minecraftforge/fml/common/Mod;") {
+        // NeoForge never existed for those versions.
+        return has("Lnet/neoforged/fml/common/Mod;").then_some(true);
+    }
+    // An annotation is: type, number of values and, for each one, its name and a tag (`s`: text).
+    let modern = || {
+        let ty = utf8_index(class, "Lnet/minecraftforge/fml/common/Mod;")?;
+        let value = utf8_index(class, "value")?;
+        let mut bytes = [0, 0, 0, 1, 0, 0, b's'];
+        bytes[..2].copy_from_slice(&ty.to_be_bytes());
+        bytes[4..6].copy_from_slice(&value.to_be_bytes());
+        memchr::memmem::find(class, &bytes)
+    };
+    Some(modern().is_some())
+}
+
+/// Position of a text in the constant pool of a class. `None` if it is not there or the pool is
+/// not understood.
+fn utf8_index(class: &[u8], text: &str) -> Option<u16> {
+    let u16_at = |i: usize| Some(u16::from_be_bytes(class.get(i..i + 2)?.try_into().ok()?));
+    if !class.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE]) {
+        return None;
+    }
+    let count = u16_at(8)?;
+    let (mut index, mut at) = (1u16, 10usize);
+    while index < count {
+        let (size, slots) = match class.get(at)? {
+            1 => {
+                let len = usize::from(u16_at(at + 1)?);
+                if class.get(at + 3..at + 3 + len)? == text.as_bytes() {
+                    return Some(index);
+                }
+                (3 + len, 1)
+            }
+            3 | 4 | 9..=12 | 17 | 18 => (5, 1),
+            // `long` and `double` take two positions.
+            5 | 6 => (9, 2),
+            7 | 8 | 16 | 19 | 20 => (3, 1),
+            15 => (4, 1),
+            _ => return None,
+        };
+        at += size;
+        index = index.checked_add(slots)?;
+    }
+    None
 }
 
 /// What reading an entry gave.
@@ -693,6 +838,31 @@ fn is_before(mc: &str, limit: &str) -> bool {
         .is_some_and(|(a, b)| a < b)
 }
 
+/// Does this instance's Forge ignore `META-INF/mods.toml`? It has read it since its first
+/// version for 1.13 (24.0; the first one for players is 25.0, for 1.13.2). Before, a mod is a
+/// class with `@Mod`, and `mcmod.info` only describes it. Jars for several versions bring both
+/// files, and some old ones a `mods.toml` left over by mistake.
+pub(crate) fn forge_ignores_toml(t: &Target) -> bool {
+    t.loader == LoaderKind::Forge && is_before(t.mc, "1.13")
+}
+
+/// Does the loader take the jar without reading the metadata that is known of it? Then that
+/// metadata does not tell its version, loader or dependencies.
+pub(crate) fn metadata_not_read(jar: &JarMeta, t: &Target) -> bool {
+    let JarMeta::Mods {
+        mods, forge_era, ..
+    } = jar
+    else {
+        return false;
+    };
+    forge_ignores_toml(t)
+        && match forge_era {
+            ForgeEra::Old => true,
+            ForgeEra::Modern => false,
+            ForgeEra::Unknown => mods.iter().any(|m| m.format == MetaFormat::Forge),
+        }
+}
+
 /// Ids that the platform provides, not a mod.
 fn platform_version<'a>(id: &str, t: &Target<'a>) -> Option<Option<&'a str>> {
     let loader_ids: &[&str] = match t.loader {
@@ -808,7 +978,7 @@ struct Counted<'a> {
     /// Files in `loaded` made for another game or loader version.
     off_platform: Vec<&'a str>,
     /// Ids present (with those they provide) and who provides them: what satisfies a dependency. It
-    /// does not include the `off_platform` ones.
+    /// does not include the `off_platform` ones. The jars of [`metadata_not_read`] are only here.
     present: BTreeMap<&'a str, Vec<(&'a str, &'a ModMeta)>>,
 }
 
@@ -823,15 +993,19 @@ fn count_mods<'a>(
 ) -> Counted<'a> {
     let fix_for = |file: &str, id: &str| fix_for_file(identified, file, id);
     // 2. Which mods the loader really loads in each jar.
-    let all: Vec<&ModMeta> = jars
-        .iter()
-        .filter_map(|j| match j {
-            JarMeta::Mods { mods, .. } => Some(mods),
-            JarMeta::Corrupt { .. } => None,
-        })
-        .flatten()
-        .filter(|m| m.enabled)
-        .collect();
+    let (unread, read): (Vec<&JarMeta>, Vec<&JarMeta>) =
+        jars.iter().partition(|j| metadata_not_read(j, t));
+    let enabled = |jars: Vec<&'a JarMeta>| -> Vec<&'a ModMeta> {
+        jars.into_iter()
+            .filter_map(|j| match j {
+                JarMeta::Mods { mods, .. } => Some(mods),
+                JarMeta::Corrupt { .. } => None,
+            })
+            .flatten()
+            .filter(|m| m.enabled)
+            .collect()
+    };
+    let (unread, all) = (enabled(unread), enabled(read));
     let mut by_file: BTreeMap<&str, Vec<&ModMeta>> = BTreeMap::new();
     for m in &all {
         by_file.entry(m.file.as_str()).or_default().push(m);
@@ -939,6 +1113,7 @@ fn count_mods<'a>(
     for m in loaded
         .iter()
         .filter(|m| !off_platform.contains(&m.file.as_str()))
+        .chain(&unread)
     {
         present
             .entry(m.id.as_str())
