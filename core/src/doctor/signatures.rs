@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::fabric_messages;
 use super::version::Version;
 use super::{Category, Diagnosis, DoctorInput, FixAction, ModFile, Severity};
 use crate::instance::LoaderKind;
@@ -40,7 +41,10 @@ pub(crate) struct Ctx<'a> {
 
 impl<'a> Ctx<'a> {
     pub fn new(input: &'a DoctorInput) -> Self {
-        let lower = |t: &Option<String>| strip_colors(&t.as_deref().unwrap_or("").to_lowercase());
+        let lower = |t: &Option<String>| {
+            let text = strip_colors(&t.as_deref().unwrap_or("").to_lowercase());
+            fabric_messages::in_english(&text).into_owned()
+        };
         let primary = format!(
             "{}\n{}",
             lower(&input.crash_text),

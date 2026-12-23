@@ -3,12 +3,13 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use lcore::settings::CloseBehavior;
 use slint::ComponentHandle;
 
 use crate::appearance::Appearance;
-use crate::backend::Backend;
+use crate::backend::{Backend, Saving};
 use crate::{ContentState, MainWindow, ResizeEdge, ShardTray};
 
 /// Window name for the compositor (`app_id` on Wayland, `WM_CLASS` on X11), the AppImage
@@ -241,7 +242,9 @@ impl Shell {
                 && let Some(b) = &self.backend
             {
                 let core = b.core.clone();
+                let saving = Saving::start();
                 b.rt.spawn(async move {
+                    let _saving = saving;
                     if let Err(e) = core.update_settings(|s| s.close_behavior = behavior).await {
                         tracing::warn!(error = %e, "no se pudo guardar close_behavior");
                     }
@@ -411,7 +414,17 @@ fn drag_resize(ui: &MainWindow, edge: ResizeEdge) {
     });
 }
 
+/// How long closing waits for what is being saved: a disk that does not answer must not leave the
+/// window stuck.
+const QUIT_WAIT: Duration = Duration::from_secs(2);
+
+/// Closes the app, once what was just changed is on disk.
 pub fn quit() {
+    crate::settings::with(|s| s.finish());
+    crate::backups::with(|b| b.flush());
+    if !crate::backend::wait_saves(QUIT_WAIT) {
+        tracing::warn!("closing without waiting any longer for the last changes to be saved");
+    }
     if let Err(e) = slint::quit_event_loop() {
         tracing::warn!(error = %e, "no se pudo salir del bucle de eventos");
     }
