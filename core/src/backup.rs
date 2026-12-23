@@ -415,32 +415,12 @@ impl Core {
             instance_dir: self.instance_dir(&instance.id)?,
             game_dir: self.instance_game_dir(&instance.id)?,
             mode,
+            game,
             task_id: next_task_id(),
             events: self.inner.events.clone(),
         };
         let task_id = job.task_id;
-        let report = match blocking(move || job.run(), &zip).await {
-            Ok((mut report, Some(java))) => {
-                // The version and the loader come back with the files: the copy's mods are no good
-                // on another Minecraft. `backup_game` already checked them before extracting.
-                if let Some(g) = &game {
-                    report.notes.push(format!(
-                        "restoring the Minecraft version and loader from the backup: {} {:?}",
-                        g.mc, g.loader
-                    ));
-                }
-                self.update_instance(&instance.id, |i| {
-                    i.java = java;
-                    if let Some(g) = game {
-                        i.game = g;
-                    }
-                })
-                .await
-                .map(|_| report)
-            }
-            Ok((report, None)) => Ok(report),
-            Err(e) => Err(e),
-        };
+        let report = blocking(move || job.run(), &zip).await;
         self.inner.events.emit(Event::TaskFinished {
             task_id,
             ok: report.is_ok(),
@@ -1089,6 +1069,8 @@ struct RestoreJob {
     instance_dir: PathBuf,
     game_dir: PathBuf,
     mode: RestoreMode,
+    /// The version and loader that come back, if they change (see `Core::backup_game`).
+    game: Option<GameVersion>,
     task_id: u64,
     events: EventBus,
 }
@@ -1111,8 +1093,7 @@ impl RestoreJob {
             .block_on(work)
     }
 
-    /// It also returns the Java settings from the backup's `instance.json`, if it carries them.
-    fn run(self) -> Result<(RestoreReport, Option<JavaSettings>)> {
+    fn run(self) -> Result<RestoreReport> {
         let open = || -> Result<zip::ZipArchive<fs::File>> {
             let file = fs::File::open(&self.archive).map_err(|e| Error::io(&self.archive, e))?;
             zip::ZipArchive::new(file).map_err(|e| zip_error(&self.archive, e))
@@ -1233,6 +1214,10 @@ impl RestoreJob {
             ));
         }
 
+        // The doctor's fixes change `java` (memory, JVM arguments): the backup must be able to undo
+        // them.
+        let java = instance_json.map(|b| backup_java(&b));
+
         // What the backup never stores (logs, `*.tmp`, omitted links…) is looked at before the
         // swap, with the same criterion as the backup. If it cannot be seen, it is not restored:
         // a backup could not be made either.
@@ -1278,20 +1263,42 @@ impl RestoreJob {
             }
         };
         let mut content_restored = false;
+        let content_json = self.instance_dir.join("content.json");
+        let previous_content = fs::read(&content_json).ok();
         if let Some(bytes) = content {
-            let dest = self.instance_dir.join("content.json");
             // Only `mods/` comes back: the rest of the records (packs, shaders, datapacks, the
             // modpack) stay as they are now, like their files.
             let bytes = if self.mode == RestoreMode::ModsAndSettings {
-                with_mods_from(&bytes, fs::read(&dest).ok().as_deref())
+                with_mods_from(&bytes, previous_content.as_deref())
             } else {
                 bytes
             };
-            if let Err(e) = write_atomic_std(&dest, &bytes) {
+            if let Err(e) = write_atomic_std(&content_json, &bytes) {
                 rollback();
                 return Err(e);
             }
             content_restored = true;
+        }
+        // The version and the loader come back with the files: the copy's mods are no good on
+        // another Minecraft. They are saved here, and before deleting the previous files, so that
+        // closing Shard does not leave one without the other.
+        if let Some(Ok(java)) = &java {
+            let saved = self.finish(self.core.update_instance(&self.instance_id, |i| {
+                i.java = java.clone();
+                if let Some(g) = &self.game {
+                    i.game = g.clone();
+                }
+            }));
+            if let Err(e) = saved {
+                if content_restored {
+                    let _ = match &previous_content {
+                        Some(bytes) => write_atomic_std(&content_json, bytes),
+                        None => remove_any(&content_json),
+                    };
+                }
+                rollback();
+                return Err(e);
+            }
         }
         if let Some(old) = &old {
             // What the backup never stores is kept. If something does not go back in its place, the
@@ -1309,21 +1316,15 @@ impl RestoreJob {
         }
 
         let instance_settings_kept = layout == BackupLayout::Current && has_instance_json;
-        // The doctor's fixes change `java` (memory, JVM arguments): the backup must be able to undo
-        // them.
-        let java = match instance_json.map(|b| backup_java(&b)) {
-            Some(Ok(java)) => Some(java),
-            Some(Err(e)) => {
-                notes.push(format!(
-                    "could not read the Java settings from the backup: {e}; keeping the current ones"
-                ));
-                None
-            }
-            None => None,
-        };
+        let java_restored = matches!(java, Some(Ok(_)));
+        if let Some(Err(e)) = java {
+            notes.push(format!(
+                "could not read the Java settings from the backup: {e}; keeping the current ones"
+            ));
+        }
         match (layout, self.mode) {
             (BackupLayout::Current, RestoreMode::Full | RestoreMode::ModsAndSettings) => {
-                if java.is_some() {
+                if java_restored {
                     notes.push(
                         "restoring the Java settings from the backup; the rest of the instance settings are kept"
                             .into(),
@@ -1333,7 +1334,7 @@ impl RestoreJob {
                     notes.push("the backup has no content.json: keeping the current one".into());
                 }
                 if self.mode == RestoreMode::ModsAndSettings {
-                    notes.push(settings_only_note(java.is_some()));
+                    notes.push(settings_only_note(java_restored));
                 }
             }
             (BackupLayout::LegacyRoxy, RestoreMode::Full | RestoreMode::ModsAndSettings) => {
@@ -1350,18 +1351,21 @@ impl RestoreJob {
                     .push("only saves/ was restored; the rest of the instance is unchanged".into());
             }
         }
-        Ok((
-            RestoreReport {
-                backup_id: self.backup_id,
-                mode: self.mode,
-                layout,
-                files: extracted.files,
-                content_restored,
-                instance_settings_kept,
-                notes,
-            },
-            java,
-        ))
+        if java_restored && let Some(g) = &self.game {
+            notes.push(format!(
+                "restoring the Minecraft version and loader from the backup: {} {:?}",
+                g.mc, g.loader
+            ));
+        }
+        Ok(RestoreReport {
+            backup_id: self.backup_id,
+            mode: self.mode,
+            layout,
+            files: extracted.files,
+            content_restored,
+            instance_settings_kept,
+            notes,
+        })
     }
 }
 
@@ -2508,6 +2512,59 @@ mod tests {
             let r = restore.await.unwrap();
             assert_eq!(snapshot(&dir), before, "{mode:?}: {r:?}");
             assert!(matches!(r, Err(Error::InstanceRunning(_))), "{r:?}");
+        }
+    }
+
+    /// If the version cannot be saved, the files do not stay with the wrong one: everything goes
+    /// back as it was.
+    #[tokio::test]
+    async fn a_restore_that_cannot_save_the_version_changes_nothing() {
+        for previous_content in [Some(r#"{"files":[]}"#), None] {
+            let tmp = tempfile::tempdir().unwrap();
+            let core = core(tmp.path()).await;
+            let id = instance(&core, "Pruebas").await;
+            let dir = core.instance_dir(&id).unwrap();
+            put(&dir.join("game/mods/m.jar"), "for 1.21");
+            if let Some(content) = previous_content {
+                put(&dir.join("content.json"), content);
+            }
+            let backups = core.paths().backups_dir().join(&id);
+            fs::create_dir_all(&backups).unwrap();
+            write_zip(
+                &backups.join("backup-1700000000.zip"),
+                &[
+                    (
+                        "instance.json",
+                        r#"{"game":{"mc":"1.20.1","loader":"vanilla"}}"#,
+                    ),
+                    ("content.json", r#"{"files":[{"type":"mod"}]}"#),
+                    ("game/mods/m.jar", "for 1.20.1"),
+                ],
+            );
+            let mut before = snapshot(&dir);
+            let (extracted, go_on) = pause_at(&dir);
+            let restore = tokio::spawn({
+                let (core, id) = (core.clone(), id.clone());
+                async move {
+                    core.restore_backup_without_safety_copy(
+                        &id,
+                        "backup-1700000000",
+                        RestoreMode::Full,
+                    )
+                    .await
+                }
+            });
+            tokio::task::spawn_blocking(move || extracted.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            put(&dir.join("instance.json"), "broken");
+            before.insert("instance.json".into(), Some("broken".into()));
+            go_on.send(()).unwrap();
+
+            let r = restore.await.unwrap();
+            assert!(matches!(r, Err(Error::Json { .. })), "{r:?}");
+            assert_eq!(snapshot(&dir), before);
         }
     }
 
