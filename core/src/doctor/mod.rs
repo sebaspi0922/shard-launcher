@@ -317,12 +317,12 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
 fn same_cause(log: &str, meta: &str) -> bool {
     log == meta
         || (meta == "incompatible_mods"
-            && matches!(
-                log,
-                "dependency_version_mismatch"
-                    | "forge_dependency_version_mismatch"
-                    | "incompatible_mod_set_fabric"
-            ))
+            && [
+                "dependency_version_mismatch",
+                "forge_dependency_version_mismatch",
+                "incompatible_mod_set_fabric",
+            ]
+            .contains(&log))
 }
 
 /// `Description:` line from the crash report or first `Caused by:`; if there is no
