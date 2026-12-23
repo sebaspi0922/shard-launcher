@@ -38,7 +38,7 @@ Shard is in beta. If something doesn't work, [tell us](https://github.com/sebasp
 
 Each game you set up is an **instance**, with its own name and its own **Play** button.
 
-**Java.** Pick a Minecraft version and play it plain or with Fabric, Quilt, Forge or NeoForge, the programs that load mods (each mod says which one it needs). Shard downloads the right Java for you, except for 1.16.5 and older on Apple Silicon Macs. You can use a Microsoft account, or an offline one for single player.
+**Java.** Pick a Minecraft version and play it plain or with Fabric, Quilt, Forge or NeoForge, the programs that load mods (each mod says which one it needs). Shard also downloads the Java program the game needs to run. On Apple Silicon Macs, old versions (1.18.2 and earlier) may not start. You can use a Microsoft account, or an offline one for single player.
 
 **Bedrock.** What Shard uses to open the game depends on your system:
 
@@ -48,11 +48,11 @@ Each game you set up is an **instance**, with its own name and its own **Play** 
 | Linux | [BedrockOnLinux](https://github.com/Wyze3306/BedrockOnLinux), which Shard can install |
 | macOS | [Blockintosh](https://blockintosh.multision.dev), which Shard can install |
 
-Shard never sees your Bedrock account: you sign in from the game or from that program's own window. On Linux, the **Sign in to Xbox** button in Shard opens that window. The Doctor and the backups don't cover Bedrock.
+Shard never sees your Bedrock account: you sign in from the game or from that program's own window. On Linux, if the game opened without signing in, the instance shows a **Sign in to Xbox** button that opens that window. The Doctor and the backups don't cover Bedrock.
 
 ## The Doctor
 
-You add a mod, press Play and the game closes. Here is what Shard does then, using a [real crash](https://github.com/barribob/bosses-of-mass-destruction/issues/46) that a player reported with the mod Bosses of Mass Destruction on Minecraft 1.16.5.
+You put a mod in by hand, press Play and the game closes. Here is what Shard does then, using a [real crash](https://github.com/barribob/bosses-of-mass-destruction/issues/46) that a player reported with the mod Bosses of Mass Destruction on Minecraft 1.16.5.
 
 **1. Shard tells you the game crashed.** Press **Diagnose**.
 
@@ -62,11 +62,11 @@ You add a mod, press Play and the game closes. Here is what Shard does then, usi
 
 <p align="center"><img src="docs/screenshots/doctor.webp" alt="The Doctor: “Missing mod dependency”, the line from the log and the fix, “Install fabric-language-kotlin from Modrinth”, with an Apply button" width="640"></p>
 
-**3. Press Apply.** Shard makes a backup and installs the missing mod from Modrinth. Then you play again. In the original report, installing that mod was what fixed it.
+**3. Press Apply**, next to the fix. Shard makes a backup and installs the missing mod from Modrinth. Then you play again. In the original report, installing that mod was what fixed it.
 
-**Apply** fixes that one problem. If there are several, **Review fixes** shows you the whole list before it changes anything. If you don't like the result, press **Undo**: your mods and settings go back to how they were, and your worlds aren't touched.
+**Review fixes** is for when there are several problems: it shows you the whole list before it changes anything. Afterwards you can press **Undo**, and your mods and settings go back to how they were without touching your worlds. After a single **Apply** there is no Undo button, but the backup is in the instance's **Backups** tab.
 
-The diagnosis runs on your computer, with a fixed set of rules and no AI. It doesn't always get it right: out of 62 real crashes collected from GitHub, it found the cause of 51, and in 34 of those it also proposed the right kind of fix ([how we measure it](docs/doctor-bench.md#real-crashes-corpus)). If it can't explain yours, [send it to us](https://github.com/sebaspi0922/shard-launcher/issues) so we can add a rule for it.
+The diagnosis runs on your computer, with a fixed set of rules and no AI. It doesn't always get it right: out of 62 real crashes collected from GitHub, it found the cause of 51, and in 34 of those it also proposed the right kind of fix. We don't look at half of those crashes when we write the rules, and in that half it found the cause of 25 out of 31 ([how we measure it](docs/doctor-bench.md#real-crashes-corpus)). If it can't explain yours, [send it to us](https://github.com/sebaspi0922/shard-launcher/issues) so we can add a rule for it.
 
 ## Mods, modpacks and shaders
 
@@ -90,7 +90,7 @@ shard import prism                          # Prism, PolyMC or MultiMC
 shard import atlauncher /path/to/ATLauncher
 ```
 
-These are copies too, and the ones from Prism keep their memory, Java arguments and playtime.
+These are copies too. They keep the memory and Java arguments you set on each instance, and the ones from Prism also keep their playtime.
 
 The `shard` command comes with every download, but you have to [add it to the PATH or use its full path](docs/releases.md#the-cli). With the AppImage it is `./Shard-….AppImage --cli import prism`. If it doesn't find your launcher, add its folder at the end. With `--dry-run` it only shows what it would copy.
 

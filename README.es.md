@@ -38,7 +38,7 @@ Shard está en beta. Si algo no funciona, [cuéntanoslo](https://github.com/seba
 
 Cada Minecraft que agregas a la lista es una **instancia**, con su nombre y su botón de **Jugar**.
 
-**Java.** Eliges la versión de Minecraft y juegas sin mods o con Fabric, Quilt, Forge o NeoForge, los programas que cargan los mods (cada mod dice cuál necesita). Shard descarga el Java que hace falta, menos para la 1.16.5 y anteriores en los Mac con Apple Silicon. Puedes usar una cuenta de Microsoft, o una offline para jugar solo.
+**Java.** Eliges la versión de Minecraft y juegas sin mods o con Fabric, Quilt, Forge o NeoForge, los programas que cargan los mods (cada mod dice cuál necesita). Shard descarga también el programa Java que el juego necesita para funcionar. En los Mac con Apple Silicon, las versiones antiguas (1.18.2 y anteriores) pueden no abrir. Puedes usar una cuenta de Microsoft, o una offline para jugar solo.
 
 **Bedrock.** Lo que Shard usa para abrir el juego depende de tu sistema:
 
@@ -48,11 +48,11 @@ Cada Minecraft que agregas a la lista es una **instancia**, con su nombre y su b
 | Linux | [BedrockOnLinux](https://github.com/Wyze3306/BedrockOnLinux), que Shard puede instalar |
 | macOS | [Blockintosh](https://blockintosh.multision.dev), que Shard puede instalar |
 
-Shard nunca ve tu cuenta de Bedrock: inicias sesión en el juego o en la ventana de ese programa. En Linux la abres desde Shard, con el botón **Iniciar sesión en Xbox**. El Doctor y las copias de seguridad no cubren Bedrock.
+Shard nunca ve tu cuenta de Bedrock: inicias sesión en el juego o en la ventana de ese programa. En Linux, si el juego se abrió sin sesión, la instancia muestra el botón **Iniciar sesión en Xbox**, que abre esa ventana. El Doctor y las copias de seguridad no cubren Bedrock.
 
 ## El Doctor
 
-Pones un mod, le das a Jugar y el juego se cierra. Esto es lo que hace Shard, con un [caso real](https://github.com/barribob/bosses-of-mass-destruction/issues/46) que alguien reportó con el mod Bosses of Mass Destruction en Minecraft 1.16.5.
+Pones un mod a mano, le das a Jugar y el juego se cierra. Esto es lo que hace Shard, con un [caso real](https://github.com/barribob/bosses-of-mass-destruction/issues/46) que alguien reportó con el mod Bosses of Mass Destruction en Minecraft 1.16.5.
 
 **1. Shard te avisa de que el juego se cerró.** Pulsa **Diagnosticar**.
 
@@ -62,11 +62,11 @@ Pones un mod, le das a Jugar y el juego se cierra. Esto es lo que hace Shard, co
 
 <p align="center"><img src="docs/screenshots/es/doctor.webp" alt="El Doctor: «Falta una dependencia de un mod», la línea del registro y el arreglo, «Instalar fabric-language-kotlin desde Modrinth», con el botón Aplicar" width="640"></p>
 
-**3. Pulsa Aplicar.** Shard hace una copia de seguridad e instala desde Modrinth el mod que falta. Luego vuelves a jugar. En el reporte original, instalar ese mod fue lo que lo arregló.
+**3. Pulsa Aplicar**, al lado del arreglo. Shard hace una copia de seguridad e instala desde Modrinth el mod que falta. Luego vuelves a jugar. En el reporte original, instalar ese mod fue lo que lo arregló.
 
-**Aplicar** arregla ese problema. Si hay varios, **Revisar arreglos** te muestra la lista completa antes de cambiar nada. Si no te gusta el resultado, pulsa **Deshacer**: tus mods y tus ajustes vuelven a como estaban, y los mundos no se tocan.
+**Revisar arreglos** es para cuando hay varios problemas: te muestra la lista completa antes de cambiar nada. Después puedes pulsar **Deshacer**, y tus mods y tus ajustes vuelven a como estaban sin tocar los mundos. Tras un solo **Aplicar** no hay botón de Deshacer, pero la copia está en la pestaña **Copias** de la instancia.
 
-El diagnóstico se hace en tu computadora, con reglas fijas y sin IA. No siempre acierta: de 62 cierres reales sacados de GitHub, encontró la causa de 51, y en 34 de esos 51 también propuso el tipo de arreglo correcto ([cómo lo medimos](docs/doctor-bench.md#real-crashes-corpus), en inglés). Si no sabe explicar el tuyo, [mándanoslo](https://github.com/sebaspi0922/shard-launcher/issues) para que podamos añadir una regla.
+El diagnóstico se hace en tu computadora, con reglas fijas y sin IA. No siempre acierta: de 62 cierres reales sacados de GitHub, encontró la causa de 51, y en 34 de esos 51 también propuso el tipo de arreglo correcto. La mitad de esos cierres no los miramos al escribir las reglas, y en esa mitad encontró la causa de 25 de 31 ([cómo lo medimos](docs/doctor-bench.md#real-crashes-corpus), en inglés). Si no sabe explicar el tuyo, [mándanoslo](https://github.com/sebaspi0922/shard-launcher/issues) para que podamos añadir una regla.
 
 ## Mods, modpacks y shaders
 
@@ -90,7 +90,7 @@ shard import prism                          # Prism, PolyMC o MultiMC
 shard import atlauncher /ruta/a/ATLauncher
 ```
 
-También son copias, y las de Prism conservan la memoria, los argumentos de Java y el tiempo jugado.
+También son copias. Conservan la memoria y los argumentos de Java que le pusiste a cada instancia, y las de Prism también el tiempo jugado.
 
 El comando `shard` viene en todas las descargas, pero tienes que [añadirlo al PATH o usar su ruta completa](docs/releases.md#the-cli) (en inglés). Con el AppImage es `./Shard-….AppImage --cli import prism`. Si no encuentra tu launcher, escribe su carpeta al final. Con `--dry-run` solo muestra lo que copiaría.
 
