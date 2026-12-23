@@ -329,9 +329,11 @@ def certificates(folder: Path, hosts) -> tuple:
         subprocess.run(["openssl", *args], check=True, capture_output=True, cwd=folder)
 
     key = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"]
-    openssl("req", "-x509", *key, "-keyout", "ca.key", "-out", "ca.pem", "-days", "2", "-subj", "/CN=modpack-lab CA")
+    openssl("req", "-x509", *key, "-keyout", "ca.key", "-out", "ca.pem", "-days", "2",
+            "-subj", "/CN=modpack-lab CA", "-addext", "keyUsage=critical,keyCertSign,cRLSign")
     openssl("req", *key, "-keyout", "leaf.key", "-out", "leaf.csr", "-subj", "/CN=modpack-lab")
-    (folder / "leaf.ext").write_text("subjectAltName=" + ",".join(f"DNS:{h}" for h in sorted(hosts)) + "\n")
+    names = ",".join(f"DNS:{h}" for h in sorted(hosts))
+    (folder / "leaf.ext").write_text(f"subjectAltName={names}\nkeyUsage=digitalSignature\nauthorityKeyIdentifier=keyid\n")
     openssl("x509", "-req", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial",
             "-out", "leaf.pem", "-days", "2", "-extfile", "leaf.ext")
     return folder / "ca.pem", folder / "leaf.pem", folder / "leaf.key"
