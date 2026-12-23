@@ -1,0 +1,26 @@
+{
+  "name": "forge-1.20.1-patched-client-missing",
+  "family": "half_install",
+  "story": "The antivirus deletes a file that the Forge installer had just made.",
+  "mc": "1.20.1",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "jei"
+    }
+  ],
+  "shared_files": [
+    {
+      "path": "libraries/net/minecraft/client/1.20.1-*/client-1.20.1-*-srg.jar",
+      "delete": true
+    }
+  ],
+  "truth": {
+    "causes": [
+      "damaged_install"
+    ],
+    "culprits": [],
+    "why": "The renamed game jar (`client-1.20.1-*-srg.jar`) that the Forge installer writes in the libraries is not there. Forge cannot find Minecraft.",
+    "repair": "install Forge again"
+  }
+}

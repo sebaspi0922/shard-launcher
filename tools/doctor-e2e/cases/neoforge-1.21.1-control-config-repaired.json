@@ -1,0 +1,40 @@
+{
+  "name": "neoforge-1.21.1-control-config-repaired",
+  "family": "damaged_data",
+  "story": "The configuration of Create was left full of zeros, but NeoForge notices it, warns in the log and writes it again by itself.",
+  "control": true,
+  "mc": "1.21.1",
+  "loader": "neoforge",
+  "mods": [
+    {
+      "p": "create"
+    },
+    {
+      "p": "sodium"
+    },
+    {
+      "p": "jei"
+    },
+    {
+      "p": "jade"
+    }
+  ],
+  "warm_up": true,
+  "files": [
+    {
+      "path": "config/create-client.toml",
+      "garbage": 2048
+    }
+  ],
+  "set": {
+    "memory-mb": 4096
+  },
+  "truth": {
+    "causes": [
+      "none"
+    ],
+    "culprits": [],
+    "why": "The game opens. `ConfigTracker.loadConfig` answers a parsing error with `Attempting to recreate` and writes a new file: https://github.com/neoforged/FancyModLoader/blob/1.21.1/loader/src/main/java/net/neoforged/fml/config/ConfigTracker.java",
+    "repair": "nothing"
+  }
+}

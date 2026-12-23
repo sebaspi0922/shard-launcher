@@ -68,6 +68,12 @@ jobs:
           sleep 1
           python3 -I tools/doctor-e2e/run.py --shard bin/shard --data "$RUNNER_TEMP/e2e/data" --out out \
             --part "${{ matrix.c.part }}/${{ matrix.c.of }}" ${{ matrix.c.cases }}
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: "out-${{ matrix.c.tag }}-${{ matrix.c.part }}", path: out, retention-days: 10 }
+      - name: Results
+        if: always()
+        shell: bash
+        run: |
+          # The machine that reads them only reaches the log, not the artifact storage.
+          for f in out/*/*.png; do convert "$f" -resize 640x -quality 40 "${f%.png}.jpg" || true; rm -f "$f"; done
+          echo "RESULTS-BEGIN ${{ matrix.c.tag }}-${{ matrix.c.part }}"
+          tar -cJf - out | base64 -w 4000 | sed 's/^/R:/'
+          echo RESULTS-END

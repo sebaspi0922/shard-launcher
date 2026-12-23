@@ -1,0 +1,70 @@
+{
+  "name": "forge-1.20.1-killed-while-loading",
+  "family": "no_report",
+  "story": "The browser and the game fill the memory of the computer and the system closes the game while the mods load.",
+  "mc": "1.20.1",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "create"
+    },
+    {
+      "p": "alexs-mobs"
+    },
+    {
+      "p": "alexs-caves"
+    },
+    {
+      "p": "citadel"
+    },
+    {
+      "p": "biomes-o-plenty"
+    },
+    {
+      "p": "terrablender"
+    },
+    {
+      "p": "glitchcore"
+    },
+    {
+      "p": "farmers-delight"
+    },
+    {
+      "p": "supplementaries"
+    },
+    {
+      "p": "moonlight"
+    },
+    {
+      "p": "yungs-better-dungeons"
+    },
+    {
+      "p": "yungs-api"
+    },
+    {
+      "p": "mowzies-mobs"
+    },
+    {
+      "p": "geckolib"
+    },
+    {
+      "p": "jei"
+    }
+  ],
+  "set": {
+    "memory-mb": 4096
+  },
+  "kill": {
+    "when": "Setting user: |Backend library: LWJGL",
+    "wait": 2,
+    "signal": "SIGKILL"
+  },
+  "truth": {
+    "causes": [
+      "closed_from_outside"
+    ],
+    "culprits": [],
+    "why": "The game received SIGKILL while loading, as the out-of-memory killer sends it. The mods are healthy and there is no crash report.",
+    "repair": "nothing inside the instance is wrong"
+  }
+}

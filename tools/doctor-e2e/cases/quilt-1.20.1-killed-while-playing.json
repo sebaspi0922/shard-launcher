@@ -1,0 +1,27 @@
+{
+  "name": "quilt-1.20.1-killed-while-playing",
+  "family": "no_report",
+  "story": "The system runs out of memory while the player is inside his world and closes the game.",
+  "mc": "1.20.1",
+  "loader": "quilt",
+  "mods": [
+    {
+      "p": "qsl"
+    }
+  ],
+  "world": true,
+  "open_world": "world",
+  "kill": {
+    "when": "joined the game|logged in with entity id",
+    "wait": 10,
+    "signal": "SIGKILL"
+  },
+  "truth": {
+    "causes": [
+      "closed_from_outside"
+    ],
+    "culprits": [],
+    "why": "The game received SIGKILL inside a healthy world. There is no crash report.",
+    "repair": "nothing inside the instance is wrong"
+  }
+}

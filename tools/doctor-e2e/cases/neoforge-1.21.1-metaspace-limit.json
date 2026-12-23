@@ -1,0 +1,36 @@
+{
+  "name": "neoforge-1.21.1-metaspace-limit",
+  "family": "memory",
+  "story": "The player pastes a line of arguments that is meant to save memory and limits the metaspace to 96 MB.",
+  "mc": "1.21.1",
+  "loader": "neoforge",
+  "mods": [
+    {
+      "p": "create"
+    },
+    {
+      "p": "jei"
+    },
+    {
+      "p": "farmers-delight"
+    },
+    {
+      "p": "sodium"
+    },
+    {
+      "p": "ferrite-core"
+    }
+  ],
+  "set": {
+    "memory-mb": 4096,
+    "jvm-args": "-XX:MaxMetaspaceSize=96M"
+  },
+  "truth": {
+    "causes": [
+      "jvm_args"
+    ],
+    "culprits": [],
+    "why": "The classes of Minecraft, NeoForge and these mods do not fit in 96 MB of metaspace. The heap has room, so more memory does not help: the limit is the argument.",
+    "repair": "remove -XX:MaxMetaspaceSize"
+  }
+}

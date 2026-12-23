@@ -1,0 +1,28 @@
+{
+  "name": "neoforge-1.21.1-moonlight-for-fabric-under-supplementaries",
+  "family": "other_loader",
+  "story": "The player gets Supplementaries for NeoForge but the Fabric file of Moonlight Lib.",
+  "mc": "1.21.1",
+  "loader": "neoforge",
+  "mods": [
+    {
+      "p": "supplementaries"
+    },
+    {
+      "p": "moonlight",
+      "loader": "fabric"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "other_loader",
+      "missing_dependency"
+    ],
+    "culprits": [
+      "moonlight",
+      "supplementaries"
+    ],
+    "why": "NeoForge skips the Fabric jar with a warning. Supplementaries declares `moonlight` as required and it is not loaded.",
+    "repair": "replace moonlight with its neoforge file"
+  }
+}

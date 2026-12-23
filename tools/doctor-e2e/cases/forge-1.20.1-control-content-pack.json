@@ -1,0 +1,51 @@
+{
+  "name": "forge-1.20.1-control-content-pack",
+  "family": "mixin",
+  "story": "A healthy pack with popular content mods, whose log is full of warnings about classes and reference maps that are not there.",
+  "control": true,
+  "mc": "1.20.1",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "create"
+    },
+    {
+      "p": "embeddium"
+    },
+    {
+      "p": "modernfix"
+    },
+    {
+      "p": "ferrite-core"
+    },
+    {
+      "p": "jei"
+    },
+    {
+      "p": "jade"
+    },
+    {
+      "p": "quark"
+    },
+    {
+      "p": "zeta"
+    },
+    {
+      "p": "supplementaries"
+    },
+    {
+      "p": "moonlight"
+    }
+  ],
+  "set": {
+    "memory-mb": 4096
+  },
+  "truth": {
+    "causes": [
+      "none"
+    ],
+    "culprits": [],
+    "why": "The game opens. The mods look for optional mods that are not installed and only warn about it.",
+    "repair": "nothing"
+  }
+}

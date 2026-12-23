@@ -1,0 +1,26 @@
+{
+  "name": "fabric-1.21.4-sodium-for-1.21.1",
+  "family": "wrong_version",
+  "story": "The player moves the mods folder to a newer Minecraft and Sodium is still the one for 1.21.1.",
+  "mc": "1.21.4",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "sodium",
+      "mc": "1.21.1"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "wrong_version"
+    ],
+    "culprits": [
+      "sodium"
+    ],
+    "why": "Sodium for 1.21.1 declares `minecraft: [1.21, 1.21.1]` in its fabric.mod.json and the instance is 1.21.4.",
+    "repair": "install the sodium for 1.21.4"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "name": "fabric-1.20.4-mod-built-for-java-21",
+  "family": "java",
+  "story": "The player adds AI-Player, which was built for Java 21, to a version of the game that runs on Java 17.",
+  "mc": "1.20.4",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "ai-player",
+      "v": "1.0.3-alpha-2"
+    },
+    {
+      "p": "carpet"
+    },
+    {
+      "p": "owo-lib"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "java"
+    ],
+    "culprits": [
+      "ai-player"
+    ],
+    "why": "AI-Player 1.0.3-alpha-2 declares `java >= 21` and Minecraft 1.20.4 runs on Java 17. Its page says that it needs Java 21 (https://modrinth.com/mod/ai-player) and players report this same error on r/fabricmc (post 1iqvgby).",
+    "repair": "use Java 21 for this instance, or remove AI-Player"
+  }
+}

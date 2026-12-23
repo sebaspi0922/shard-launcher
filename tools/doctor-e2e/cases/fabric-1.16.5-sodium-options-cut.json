@@ -1,0 +1,33 @@
+{
+  "name": "fabric-1.16.5-sodium-options-cut",
+  "family": "damaged_data",
+  "story": "The disk was full when the player changed the video settings and Sodium could save only half of them.",
+  "mc": "1.16.5",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "sodium",
+      "v": "mc1.16.5-0.2.0"
+    }
+  ],
+  "warm_up": true,
+  "files": [
+    {
+      "path": "config/sodium-options.json",
+      "truncate": 0.5
+    }
+  ],
+  "truth": {
+    "causes": [
+      "damaged_config"
+    ],
+    "culprits": [
+      "sodium"
+    ],
+    "why": "`config/sodium-options.json` is cut in half. Sodium 0.2.0 only catches `IOException` when it reads it, so the `JsonSyntaxException` closes the game (later versions fall back to the defaults). https://github.com/CaffeineMC/sodium/blob/mc1.16.5-0.2.0/src/main/java/me/jellysquid/mods/sodium/client/gui/SodiumGameOptions.java",
+    "repair": "delete or move aside config/sodium-options.json, Sodium writes it again"
+  }
+}
