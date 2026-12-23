@@ -204,7 +204,6 @@ impl Shell {
             }
             // Ctrl+Cmd+F: fullscreen in its own Space. AppKit only gives it to apps with a
             // View menu, and winit's menu has none.
-            use slint::winit_030::winit::event::WindowEvent as Ev;
             match ev {
                 Ev::ModifiersChanged(m) => mods.set(m.state()),
                 Ev::KeyboardInput { event, .. }
