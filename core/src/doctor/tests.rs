@@ -399,6 +399,129 @@ fn fabric_breaks_entre_mods() {
     assert_eq!(param(w, "required_by"), "iris");
 }
 
+/// What Fabric Loader writes when two mods lack another one, a third is for another Minecraft and
+/// a fourth breaks with one that is installed: the sentences of its `Messages*.properties`, with
+/// what the loader puts in them.
+const FABRIC_IN_EACH_LANGUAGE: [(&str, &str); 8] = [
+    (
+        "English",
+        "\t - Mod 'Continuity' (continuity) 3.0.0 requires any version of fabric-api, which is missing!\n\t - Mod 'Iris' (iris) 1.8.8 requires version 0.6.9 or later of sodium, which is missing!\n\t - Mod 'Lithium' (lithium) 0.11.2 requires version 1.20.1 of 'Minecraft' (minecraft), but only the wrong version is present: 1.21.1!\n\t - Mod 'Noisium' (noisium) 2.0 is incompatible with any version of mod 'C2ME' (c2me), yet a conflicting version is present: 0.3!\n",
+    ),
+    (
+        "English until April 2026",
+        "\t - Mod 'Continuity' (continuity) 3.0.0 requires any version of fabric-api, which is missing!\n\t - Mod 'Iris' (iris) 1.8.8 requires version 0.6.9 or later of sodium, which is missing!\n\t - Mod 'Lithium' (lithium) 0.11.2 requires version 1.20.1 of 'Minecraft' (minecraft), but only the wrong version is present: 1.21.1!\n\t - Mod 'Noisium' (noisium) 2.0 is incompatible with any version of mod 'C2ME' (c2me), but a matching version is present: 0.3!\n",
+    ),
+    (
+        "Spanish",
+        "\t - ¡El mod 'Continuity' (continuity) 3.0.0 necesita cualquier versión de fabric-api, que no tienes!\n\t - ¡El mod 'Iris' (iris) 1.8.8 necesita la versión 0.6.9 o posterior de sodium, que no tienes!\n\t - ¡El mod 'Lithium' (lithium) 0.11.2 necesita la versión 1.20.1 de 'Minecraft' (minecraft), pero sólo tienes una versión incorrecta: 1.21.1!\n\t - ¡El mod 'Noisium' (noisium) 2.0 no es compatible con cualquier versión de el mod 'C2ME' (c2me), pero tienes una versión coincidente presente : 0.3!\n",
+    ),
+    (
+        "Japanese",
+        "\t - Mod 'Continuity' (continuity) 3.0.0 は いずれかのバージョン の fabric-api を必要としますが、そのModがありません!\n\t - Mod 'Iris' (iris) 1.8.8 は バージョン 0.6.9 またはそれ以上 の sodium を必要としますが、そのModがありません!\n\t - Mod 'Lithium' (lithium) 0.11.2 は バージョン 1.20.1 の 'Minecraft' (minecraft) を必要としますが、異なるバージョンのModが読み込まれています: 1.21.1!\n\t - Mod 'Noisium' (noisium) 2.0 は いずれかのバージョン の Mod 'C2ME' (c2me) と互換性がないのに、そのModが存在します: 0.3!\n",
+    ),
+    (
+        "Korean",
+        "\t - 모드 'Continuity' (continuity)(3.0.0 버전)은 fabric-api(아무 버전)이 필요하지만, 해당 모드가 빠져 있습니다!\n\t - 모드 'Iris' (iris)(1.8.8 버전)은 sodium(0.6.9 이상의 버전)이 필요하지만, 해당 모드가 빠져 있습니다!\n\t - 모드 'Lithium' (lithium)(0.11.2 버전)은 'Minecraft' (minecraft)(1.20.1 버전)이 필요하지만, 잘못된 버전(1.21.1)이 있습니다!\n\t - 모드 'Noisium' (noisium)(2.0 버전)은 모드 'C2ME' (c2me)(아무 버전)과 호환되지 않는데, 해당 버전(0.3)이 있습니다!\n",
+    ),
+    (
+        "Vietnamese",
+        "\t - Mod 'Continuity' (continuity) 3.0.0 yêu cầu bất kỳ phiên bản trên fabric-api, hiện đang thiếu!\n\t - Mod 'Iris' (iris) 1.8.8 yêu cầu phiên bản 0.6.9 trở lên trên sodium, hiện đang thiếu!\n\t - Mod 'Lithium' (lithium) 0.11.2 yêu cầu phiên bản 1.20.1 của 'Minecraft' (minecraft), nhưng chỉ có phiên bản sai là có mặt: 1.21.1!\n\t - Mod 'Noisium' (noisium) 2.0 không tương thích với bất kỳ phiên bản của mod 'C2ME' (c2me), nhưng  a phiên bản phù hợp là có mặt: 0.3!\n",
+    ),
+    (
+        "Simplified Chinese",
+        "\t - 模组 'Continuity' (continuity) 3.0.0 需要 fabric-api 的 任意版本，但没有安装它！\n\t - 模组 'Iris' (iris) 1.8.8 需要 sodium 的 0.6.9 及以上版本，但没有安装它！\n\t - 模组 'Lithium' (lithium) 0.11.2 需要 'Minecraft' (minecraft) 的 版本 1.20.1，但已经安装了的版本 1.21.1 不对！\n\t - 模组 'Noisium' (noisium) 2.0 与 模组 'C2ME' (c2me) 的 任意版本 不兼容，但已经安装了的版本是 0.3！\n",
+    ),
+    (
+        "Traditional Chinese",
+        "\t - 模組 'Continuity' (continuity) 3.0.0 需要 所有版本 fabric-api，但該版本缺失！\n\t - 模組 'Iris' (iris) 1.8.8 需要 版本 0.6.9 以上（含） sodium，但該版本缺失！\n\t - 模組 'Lithium' (lithium) 0.11.2 需要 版本 1.20.1 'Minecraft' (minecraft)，但只有錯誤的版本可用：1.21.1！\n\t - 模組 'Noisium' (noisium) 2.0 與 所有版本 模組 'C2ME' (c2me) 不相容，但有匹配的版本可用：0.3！\n",
+    ),
+];
+
+#[test]
+fn fabric_says_the_same_in_every_language() {
+    let installed = || {
+        [
+            "continuity-3.0.0+1.21.jar",
+            "iris-fabric-1.8.8+mc1.21.1.jar",
+            "lithium-fabric-0.11.2+mc1.20.1.jar",
+            "noisium-fabric-2.0.jar",
+            "c2me-fabric-0.3.jar",
+        ]
+        .map(m)
+        .to_vec()
+    };
+    for (language, lines) in FABRIC_IN_EACH_LANGUAGE {
+        // The heading is always in English: the loader does not translate the exception.
+        let head = "[00:00:00] [main/ERROR]: Incompatible mods found!\nnet.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!\n";
+        let mut input = log(&format!(
+            "{head}{lines}\tat net.fabricmc.loader.impl.FormattedException.ofLocalized(FormattedException.java:51)\n"
+        ));
+        input.mods = installed();
+        let d = analyze(&input);
+        assert_eq!(
+            kinds(&d),
+            ["missing_dependency", "dependency_version_mismatch"],
+            "{language}"
+        );
+        let missing = get(&d, "missing_dependency");
+        assert_eq!(
+            param(missing, "dependencies"),
+            "fabric-api, sodium",
+            "{language}"
+        );
+        assert_eq!(
+            param(missing, "required_by"),
+            "continuity, iris",
+            "{language}"
+        );
+        assert_eq!(
+            missing.fix,
+            Some(FixAction::InstallDependency {
+                mod_id: "fabric-api".into()
+            }),
+            "{language}"
+        );
+        // The proof is the line that the player sees, in their language.
+        let proof = &missing.evidence.as_ref().unwrap().text;
+        assert!(
+            lines.contains(proof.as_str()) && proof.contains("fabric-api"),
+            "{language}: {proof}"
+        );
+        let wrong = get(&d, "dependency_version_mismatch");
+        assert_eq!(param(wrong, "required_by"), "lithium", "{language}");
+        assert!(param(wrong, "expected").contains("1.20.1"), "{language}");
+        assert_eq!(
+            wrong.fix,
+            Some(FixAction::DisableMod {
+                file_name: "lithium-fabric-0.11.2+mc1.20.1.jar".into()
+            }),
+            "{language}"
+        );
+
+        // The mod that breaks with another, alone.
+        let only = lines.lines().last().unwrap();
+        let mut input = log(&format!("{head}{only}\n"));
+        input.mods = installed();
+        let d = analyze(&input);
+        let breaks = get(&d, "dependency_version_mismatch");
+        assert_eq!(breaks.culprit.as_deref(), Some("noisium"), "{language}");
+        assert_eq!(param(breaks, "required_by"), "c2me", "{language}");
+    }
+}
+
+/// Windows gives the output of the game in its old code page: the accents arrive broken.
+#[test]
+fn fabric_in_spanish_with_the_accents_broken() {
+    for broken in ["\u{fffd}", "?", "Ã³"] {
+        let line = "\t - ¡El mod 'Lithium' (lithium) 0.11.2 necesita la versión 1.20.1 de 'Minecraft' (minecraft), pero sólo tienes una versión incorrecta: 1.21.1!\n"
+            .replace(['¡', 'ó'], broken);
+        let mut input = log(&format!("[main/ERROR]: Incompatible mods found!\n{line}"));
+        input.mods = vec![m("lithium-fabric-0.11.2+mc1.20.1.jar")];
+        let d = analyze(&input);
+        assert_eq!(kinds(&d), ["dependency_version_mismatch"], "{line}");
+    }
+}
+
 #[test]
 fn quilt_mods_duplicados() {
     let mut input = log(
