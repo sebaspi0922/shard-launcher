@@ -9,13 +9,14 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use i_slint_backend_testing::ElementHandle;
 use shard_ui::controller::{Actions, Controller};
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::inst_settings::InstSettings;
 use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Record;
 use shard_ui::prefs::UiPrefs;
-use shard_ui::{Fmt, InstanceState, InstancesState, MainWindow, Route, Tips};
+use shard_ui::{Fmt, InstanceState, InstanceTab, InstancesState, MainWindow, Route, Tips};
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, Model};
 
@@ -75,7 +76,7 @@ fn pills(ui: &MainWindow) -> Vec<String> {
     labels(ui, "edition-pill")
 }
 
-fn pill(ui: &MainWindow, label: &str) -> i_slint_backend_testing::ElementHandle {
+fn pill(ui: &MainWindow, label: &str) -> ElementHandle {
     by_id(ui, "edition-pill")
         .into_iter()
         .find(|e| e.accessible_label().as_deref() == Some(label))
@@ -92,6 +93,133 @@ fn labels(ui: &MainWindow, id: &str) -> Vec<String> {
 
 fn first_card_y(ui: &MainWindow) -> f32 {
     by_id(ui, "card")[0].absolute_position().y
+}
+
+/// Left, top, right and bottom of the only element with that id.
+fn caja(ui: &MainWindow, id: &str) -> [f32; 4] {
+    let e = by_id(ui, id);
+    assert_eq!(e.len(), 1, "{id}");
+    let (p, s) = (e[0].absolute_position(), e[0].size());
+    [p.x, p.y, p.x + s.width, p.y + s.height]
+}
+
+/// Resizes to a physical size, as winit sends it: the UI sets its scale with it.
+fn resize(ui: &MainWindow, w: f32, h: f32) {
+    let sf = ui.window().scale_factor();
+    ui.window().dispatch_event(WindowEvent::Resized {
+        size: slint::LogicalSize::new(w / sf, h / sf),
+    });
+    settle();
+}
+
+/// The header of an instance keeps its places: with another tab, with a very long name, in the
+/// smallest window and in the three editions, whose menus offer what each one can do.
+fn la_cabecera_no_se_mueve(ui: &MainWindow, ctl: &Controller, detail: &InstanceDetail) {
+    ctl.set_instances(mixta());
+    detail.open("create-aeronautica", Some(InstanceTab::Settings));
+    settle();
+    let [_, top, _, bottom] = caja(ui, "header");
+    assert_eq!((top, bottom - top), (44.0, 128.0));
+    let [_, top, _, bottom] = caja(ui, "header-icon");
+    assert_eq!(bottom - top, 56.0);
+    assert!(caja(ui, "back")[3] <= top, "«Instancias» covers the icon");
+    assert_eq!(caja(ui, "tabs")[1], 188.0);
+
+    // The icon is painted after «Instancias»: its focus ring ends above it.
+    teclado::quitar_foco(ui);
+    teclado::tab_hasta(ui, 40, |f| f.id == "back").expect("Tab reaches «Instancias»");
+    let ring = by_id(ui, "back")[0]
+        .query_descendants()
+        .match_inherits("FocusRing")
+        .match_descendants()
+        .find_first()
+        .expect("the ring is shown");
+    let end = ring.absolute_position().y + ring.size().height;
+    assert!(
+        end <= top,
+        "the icon at {top} covers the ring, down to {end}"
+    );
+    teclado::quitar_foco(ui);
+
+    // The chosen tab is bolder, and the others stay where they were.
+    let tabs = || -> Vec<(f32, f32)> {
+        by_id(ui, "tab")
+            .iter()
+            .map(|e| (e.absolute_position().x, e.size().width))
+            .collect()
+    };
+    let before = tabs();
+    assert!(before.len() > 3);
+    detail.select_tab(InstanceTab::Worlds);
+    settle();
+    assert_eq!(tabs(), before);
+
+    // A long name is cut before the buttons, and its tooltip has it whole.
+    let id = "skyblock-tecnico";
+    detail.open(id, Some(InstanceTab::Settings));
+    settle();
+    let word = |ui: &MainWindow| {
+        let [left, _, right, _] = caja(ui, "tag-edition");
+        right - left
+    };
+    let whole = word(ui);
+    let name = ["Servidor de la clase"; 4].join(" ");
+    let mut list = mixta();
+    list.iter_mut().find(|r| r.id == id).unwrap().name = name.clone();
+    ctl.set_instances(list);
+    // 960 × 600 logical, the smallest window.
+    for (w, h) in [(1280.0, 800.0), (768.0, 480.0)] {
+        resize(ui, w, h);
+        let [header, more, play] = ["header", "more", "header-play"].map(|id| caja(ui, id));
+        assert!(
+            (header[2] - play[2] - 25.0).abs() < 1.0,
+            "{w}: Play at {play:?} in {header:?}"
+        );
+        assert!(more[2] <= play[0], "{w}: {more:?} {play:?}");
+        assert!(caja(ui, "txt-name")[2] <= more[0], "{w}: the name");
+        assert!((word(ui) - whole).abs() < 2.0, "{w}: the edition is cut");
+        let [left, top, _, bottom] = caja(ui, "txt-name");
+        ui.window().dispatch_event(WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(left + 20.0, (top + bottom) / 2.0),
+        });
+        settle();
+        let tips = ui.global::<Tips>();
+        assert!(tips.get_shown(), "{w}");
+        assert_eq!(tips.get_text(), name.as_str(), "{w}");
+        assert!(
+            caja(ui, "tooltip")[1] >= caja(ui, "header-line")[3],
+            "{w}: the tooltip covers the line"
+        );
+        ui.window().dispatch_event(WindowEvent::PointerExited);
+        settle();
+    }
+    resize(ui, 1280.0, 800.0);
+
+    // The folder is in the menu and nowhere else. Bedrock has neither versions nor Doctor.
+    ctl.set_instances(mixta());
+    let has = |text: &str| {
+        ElementHandle::find_by_accessible_label(ui, text)
+            .next()
+            .is_some()
+    };
+    for (id, java) in [
+        ("create-aeronautica", true),
+        ("skyblock-tecnico", true),
+        ("survival-amigos", false),
+    ] {
+        detail.open(id, Some(InstanceTab::Settings));
+        settle();
+        assert!(!has("Abrir carpeta"), "{id}: outside the menu");
+        click_y_settle(&by_id(ui, "more")[0]);
+        assert_eq!(by_id(ui, "menu").len(), 1, "{id}");
+        assert!(has("Abrir carpeta") && has("Eliminar instancia"), "{id}");
+        assert_eq!(
+            (has("Cambiar versión"), has("Diagnosticar")),
+            (java, java),
+            "{id}"
+        );
+        ui.global::<InstanceState>().set_menu_open(false);
+    }
 }
 
 #[test]
@@ -299,6 +427,10 @@ fn biblioteca_con_ediciones() {
             "".into()
         )
     );
+    assert_eq!(
+        labels(&ui, "header-line"),
+        ["26.3 · nightly 2026-12-13 · 19 h 45 min · hace 2 meses"]
+    );
     let (edicion, meta, loader_version) = ficha("create-aeronautica", "ficha-java.png");
     assert_eq!(
         (edicion.as_str(), meta.as_str()),
@@ -308,11 +440,15 @@ fn biblioteca_con_ediciones() {
         loader_version, "47.3.0",
         "en Java, la versión del loader sigue"
     );
+    assert_eq!(
+        labels(&ui, "header-line"),
+        ["1.20.1 · Forge 47.3.0 · 41 h · hace 3 días"]
+    );
     // Never played: no «0 min» next to it.
     ficha("quilt-pruebas", "ficha-sin-jugar.png");
     assert_eq!(
         labels(&ui, "header-line"),
-        ["1.21.5 · Quilt · Sin jugar todavía"]
+        ["1.21.5 · Quilt · sin jugar todavía"]
     );
 
     // An unknown Bedrock engine has no version: no loose separator.
@@ -328,7 +464,7 @@ fn biblioteca_con_ediciones() {
     settle();
     assert_eq!(
         labels(&ui, "header-line"),
-        ["1.21.5 · Quilt · Not played yet"]
+        ["1.21.5 · Quilt · not played yet"]
     );
     detail.close();
     ui.set_route(Route::Instances);
@@ -371,5 +507,7 @@ fn biblioteca_con_ediciones() {
         labels(&ui, "recent-line")[2],
         "26.3 · nightly 2026-12-13 · hace 2 meses"
     );
+
+    la_cabecera_no_se_mueve(&ui, &ctl, &detail);
     ui.hide().unwrap();
 }

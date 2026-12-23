@@ -98,13 +98,17 @@ component HeaderIconButton inherits Rectangle {
     ta := TipArea { tip: root.tooltip; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
-// Header (_Header): landscape, veil, "← Instancias", icon, name,
-// data line, folder, menu and Jugar.
+// Header (_Header): landscape, veil, "← Instancias", and one row with the icon, the name over its
+// data line, the menu and Jugar.
 component Header inherits Rectangle {
     property <InstanceItem> item: InstanceState.item;
     property <string> version: InstanceState.loader-version == "" ? root.item.meta
         : root.item.meta + " " + InstanceState.loader-version;
-    height: 168px;
+    // Under a minute played says nothing: it is left out. The last session goes in lower case,
+    // after other data.
+    property <string> data: Fmt.dot(root.version, Fmt.dot(
+        root.item.playtime >= 60 ? Fmt.playtime(root.item.playtime) : "", Fmt.last-session(root.item.last-ago).to-lowercase()));
+    height: 128px;
     border-radius: Theme.radius-panel;
     accessible-id: "header";
     accessible-role: groupbox;
@@ -126,18 +130,21 @@ component Header inherits Rectangle {
             image-fit: fill;
             accessible-role: none;
         }
-        Rectangle { background: @linear-gradient(90deg, #000000B8 0%, #00000062 100%); }  // color-ok: veil tuned to the landscape art; P10 replaces it with scrim
-        // 48 touch area; the 32 pill is visible.
+        // Dark up to 72 %, past the end of the text in the smallest window: the data line keeps
+        // 4.5:1 over snow. From there the landscape comes out.
+        Rectangle { background: @linear-gradient(90deg, Palette.scrim.with-alpha(0.8) 0%, Palette.scrim.with-alpha(0.65) 72%, Palette.scrim.with-alpha(0.2) 100%); }
+        // 48 touch area; under the pointer, a pill of 32. At rest only its words, like the other
+        // links over art.
         back := Rectangle {
             x: 12px;
-            y: 12px;
+            y: 4px;
             height: 48px;
             width: brow.preferred-width;
             Rectangle {
                 y: 8px;
                 height: 32px;
                 border-radius: Theme.radius-control;
-                background: bta.has-hover ? Theme.blend(Palette.text.with-alpha(0.08), Palette.art-button-soft) : Palette.art-button-soft;
+                background: bta.has-hover ? Theme.blend(Palette.text.with-alpha(0.08), Palette.art-button-soft) : transparent;
             }
             accessible-role: button;
             accessible-label: @tr("navInstances");
@@ -150,52 +157,47 @@ component Header inherits Rectangle {
                 Icon { glyph: Icons.arrow-back; size: 18px; color: Palette.text; y: (parent.height - self.height) / 2; }
                 Txt { text: @tr("navInstances"); style: Type.label-large; y: (parent.height - self.height) / 2; }
             }
-            back-ring := FocusRing { activated => { InstanceState.close(); } }
+            back-ring := FocusRing {
+                ring-y: 8px;
+                ring-height: 32px;
+                activated => { InstanceState.close(); }
+            }
             bta := TouchArea { mouse-cursor: pointer; clicked => { back-ring.clicked(); InstanceState.close(); } }
         }
+        // As high as the name (34), 1 and the line (21).
         HorizontalLayout {
+            y: parent.height - self.height - 16px;
+            height: 56px;
             padding-left: 24px;
             padding-right: 24px;
-            padding-top: 24px;
-            padding-bottom: 20px;
-            alignment: stretch;
-            VerticalLayout {
-                alignment: end;
-                InstanceIcon {
-                    // No id, so it keeps its initials: the header is already that landscape.
-                    item: { name: root.item.name, initials: root.item.initials, icon-from: root.item.icon-from, icon-to: root.item.icon-to };
-                    size: 64px;
-                    accessible-id: "header-icon";
-                }
-            }
-            Rectangle { width: 20px; }
-            VerticalLayout {
-                alignment: end;
+            InstanceIcon { item: root.item; size: 56px; accessible-id: "header-icon"; }
+            Rectangle { width: 16px; }
+            // The text gives way: the buttons stay where they are.
+            Rectangle {
                 horizontal-stretch: 1;
-                Txt { text: root.item.name; style: Type.headline-medium; accessible-id: "txt-name"; }
-                Rectangle { height: 8px; }
-                MetaLine {
-                    edition: InstancesState.edition-tag(root.item.edition);
-                    text: Fmt.dot(root.version, Fmt.dot(root.item.playtime >= 60 ? Fmt.playtime(root.item.playtime) : "", Fmt.last-session(root.item.last-ago)));
-                    style: Type.body;
-                    color: Palette.text;
-                    edition-id: "tag-edition";
-                    line-id: "header-line";
+                preferred-width: 0;
+                min-width: 0;
+                TipArea {
+                    tip: Fmt.dot(name.elided ? root.item.name : "", line.elided ? root.data : "");
+                    tip-y: line.y;
+                    tip-height: line.height;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 1px;
+                    name := Txt { text: root.item.name; style: Type.headline; accessible-id: "txt-name"; }
+                    line := MetaLine {
+                        edition: InstancesState.edition-tag(root.item.edition);
+                        text: root.data;
+                        style: Type.body;
+                        edition-id: "tag-edition";
+                        line-id: "header-line";
+                    }
                 }
             }
             Rectangle { width: 16px; }
             VerticalLayout {
-                alignment: end;
-                HeaderIconButton {
-                    icon: Icons.folder-open;
-                    tooltip: @tr("instanceOpenFolder");
-                    accessible-id: "folder";
-                    clicked => { InstanceState.open-folder(); }
-                }
-            }
-            Rectangle { width: 8px; }
-            VerticalLayout {
-                alignment: end;
+                alignment: center;
                 more := HeaderIconButton {
                     icon: Icons.more-horiz;
                     tooltip: @tr("instanceMore");
@@ -209,8 +211,7 @@ component Header inherits Rectangle {
             }
             Rectangle { width: 12px; }
             VerticalLayout {
-                alignment: end;
-                padding-bottom: 2px;
+                alignment: center;
                 PlayButton {
                     medium: true;
                     state: root.item.launch;
@@ -230,14 +231,11 @@ component Header inherits Rectangle {
     }
 }
 
-// A tab (_TabItem): 18 icon + text, 2 px accent stripe below
-// if chosen.
+// A tab (_TabItem): its name, and a 2 px accent stripe below if chosen.
 component TabItem inherits GroupItem {
-    in property <string> icon;
     in property <string> text;
-    // Slint's text width comes out rounded up; half a pixel
-    // less per tab leaves the six where Flutter has them (which does not round).
-    width: row.preferred-width - 0.5px;
+    // Measured at the weight of the chosen one, so that choosing a tab does not move the others.
+    width: widest.preferred-width + 24px;
     height: 44px;
     border-radius: Theme.radius-control;
     accessible-role: tab;
@@ -245,28 +243,27 @@ component TabItem inherits GroupItem {
     accessible-item-selected: root.selected;
     accessible-id: "tab";
     accessible-action-default => { root.clicked(); }
+    // Not a `Txt`, which would say the name of the tab twice.
+    widest := Text {
+        visible: false;
+        text: root.text;
+        font-family: Theme.family;
+        font-size: Type.label.size;
+        font-weight: 600;
+        accessible-role: none;
+    }
     Rectangle {
         border-radius: Theme.radius-control;
         background: ta.has-hover ? Palette.text.with-alpha(0.08) : transparent;
     }
-    row := HorizontalLayout {
-        height: parent.height - 2px;
-        y: 0;
-        padding-left: 12px;
-        padding-right: 16px;
-        spacing: 8px;
-        Icon {
-            glyph: root.icon;
-            size: 18px;
-            color: root.selected ? Palette.accent : Palette.text-muted;
-            y: (parent.height - self.height) / 2;
-        }
-        Txt {
-            text: root.text;
-            style: { size: Type.label-large.size, weight: root.selected ? 600 : 500, line-height: Type.label-large.line-height, letter-spacing: 0, nudge: Type.label-large.nudge };
-            color: root.selected ? Palette.text : Palette.text-muted;
-            y: (parent.height - self.height) / 2;
-        }
+    Txt {
+        x: 12px;
+        y: (parent.height - 2px - self.height) / 2;
+        width: parent.width - 24px;
+        text: root.text;
+        style: { size: Type.label.size, weight: root.selected ? 600 : 500, line-height: Type.label.line-height, letter-spacing: 0, nudge: Type.label.nudge };
+        color: root.selected ? Palette.text : Palette.text-secondary;
+        horizontal-alignment: center;
     }
     if root.selected: Rectangle { y: parent.height - 2px; height: 2px; background: Palette.accent; }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
@@ -286,30 +283,29 @@ component TabBar inherits Rectangle {
         // Bedrock: no worlds, screenshots or backups (the engine keeps those); its content is its own.
         // Friends, only where e4mc can run.
         for t[i] in root.bedrock ? [
-            { tab: InstanceTab.content, icon: Icons.extension, text: @tr("tabContent") },
-            { tab: InstanceTab.logs, icon: Icons.terminal, text: @tr("tabLogs") },
-            { tab: InstanceTab.settings, icon: Icons.tune, text: @tr("tabSettings") },
+            { tab: InstanceTab.content, text: @tr("tabContent") },
+            { tab: InstanceTab.logs, text: @tr("tabLogs") },
+            { tab: InstanceTab.settings, text: @tr("tabSettings") },
         ] : root.friends ? [
-            { tab: InstanceTab.content, icon: Icons.extension, text: @tr("tabContent") },
-            { tab: InstanceTab.worlds, icon: Icons.public, text: @tr("tabWorlds") },
-            { tab: InstanceTab.friends, icon: Icons.group, text: @tr("tabFriends") },
-            { tab: InstanceTab.screenshots, icon: Icons.photo-library, text: @tr("tabScreenshots") },
-            { tab: InstanceTab.backups, icon: Icons.cloud-sync, text: @tr("tabBackups") },
-            { tab: InstanceTab.logs, icon: Icons.terminal, text: @tr("tabLogs") },
-            { tab: InstanceTab.settings, icon: Icons.tune, text: @tr("tabSettings") },
+            { tab: InstanceTab.content, text: @tr("tabContent") },
+            { tab: InstanceTab.worlds, text: @tr("tabWorlds") },
+            { tab: InstanceTab.friends, text: @tr("tabFriends") },
+            { tab: InstanceTab.screenshots, text: @tr("tabScreenshots") },
+            { tab: InstanceTab.backups, text: @tr("tabBackups") },
+            { tab: InstanceTab.logs, text: @tr("tabLogs") },
+            { tab: InstanceTab.settings, text: @tr("tabSettings") },
         ] : [
-            { tab: InstanceTab.content, icon: Icons.extension, text: @tr("tabContent") },
-            { tab: InstanceTab.worlds, icon: Icons.public, text: @tr("tabWorlds") },
-            { tab: InstanceTab.screenshots, icon: Icons.photo-library, text: @tr("tabScreenshots") },
-            { tab: InstanceTab.backups, icon: Icons.cloud-sync, text: @tr("tabBackups") },
-            { tab: InstanceTab.logs, icon: Icons.terminal, text: @tr("tabLogs") },
-            { tab: InstanceTab.settings, icon: Icons.tune, text: @tr("tabSettings") },
+            { tab: InstanceTab.content, text: @tr("tabContent") },
+            { tab: InstanceTab.worlds, text: @tr("tabWorlds") },
+            { tab: InstanceTab.screenshots, text: @tr("tabScreenshots") },
+            { tab: InstanceTab.backups, text: @tr("tabBackups") },
+            { tab: InstanceTab.logs, text: @tr("tabLogs") },
+            { tab: InstanceTab.settings, text: @tr("tabSettings") },
         ]: TabItem {
             position: i;
             total: root.bedrock ? 3 : root.friends ? 7 : 6;
             target <=> root.destination;
             inset: 4px;
-            icon: t.icon;
             text: t.text;
             selected: InstanceState.tab == t.tab;
             clicked => { InstanceState.select-tab(t.tab); }

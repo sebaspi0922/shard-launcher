@@ -798,6 +798,18 @@ pub const ESTADOS: &[Estado] = &[
         c.ctl.set_phase("vanilla-puro", Phase::Running);
         parando(c, "vanilla-puro");
     }),
+    // The text ends nearer the light part of the veil.
+    Estado {
+        ventana: (960.0, 600.0),
+        ..est(
+            "instance_worlds_es",
+            "nieve en la cabecera estrecha, en marcha",
+            |c| {
+                detail(c, "vanilla-puro", InstanceTab::Worlds);
+                c.ctl.set_phase("vanilla-puro", Phase::Running);
+            },
+        )
+    },
     est("instance_worlds_es", "no existe", |c| {
         let st = c.ui.global::<InstanceState>();
         st.set_found(false);
