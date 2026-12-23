@@ -2,7 +2,7 @@
   "@@locale": "es",
   "navHome": "Inicio",
   "navInstances": "Instancias",
-  "navContent": "Contenido",
+  "navContent": "Explorar",
   "navServers": "Servidores",
   "navSkins": "Skins",
   "navSettings": "Ajustes",
@@ -855,8 +855,7 @@
       "name": {}
     }
   },
-  "contentTitle": "Contenido",
-  "contentSubtitle": "Mods, paquetes de recursos, shaders, datapacks y modpacks.",
+  "contentTitle": "Explorar",
   "contentSearchHint": "Buscar {kind}…",
   "@contentSearchHint": {
     "placeholders": {
@@ -877,7 +876,6 @@
   "contentNoResultsWords": "Prueba con otras palabras.",
   "contentNoResultsKind": "Prueba con otro tipo de contenido.",
   "contentResetFilters": "Quitar filtros",
-  "contentEnd": "No hay más resultados",
   "contentInstalled": "Instalado",
   "contentAlreadyInstalled": "Ya está instalado en esta instancia ({version}).",
   "@contentAlreadyInstalled": {
@@ -1005,6 +1003,7 @@
   "cfKeyRemoveTitle": "¿Quitar la clave de CurseForge?",
   "cfKeyRemoveBody": "Dejarás de poder buscar en CurseForge hasta que añadas otra.",
   "modpackImport": "Importar modpack",
+  "modpackImportShort": "Importar",
   "modpackImportTitle": "Importar un modpack",
   "modpackInstallTitle": "Instalar «{name}»",
   "@modpackInstallTitle": {
@@ -1181,8 +1180,8 @@
   "homeQuickServersEmpty": "Añade tus servidores favoritos para entrar con un clic.",
   "settingsIntegrations": "Integraciones",
   "settingsCurseforge": "CurseForge",
-  "settingsCurseforgeDesc": "Añade tu clave de API para que Contenido también busque en CurseForge",
-  "settingsCurseforgeOn": "Clave guardada. Contenido también busca en CurseForge.",
+  "settingsCurseforgeDesc": "Añade tu clave de API para que Explorar también busque en CurseForge",
+  "settingsCurseforgeOn": "Clave guardada. Explorar también busca en CurseForge.",
   "serverPlayersText": "{online} / {max}",
   "@serverPlayersText": {
     "placeholders": {

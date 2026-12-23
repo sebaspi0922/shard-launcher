@@ -582,6 +582,9 @@ pub const ESTADOS: &[Estado] = &[
             x.busy = i % 2 == 0;
         }));
     }),
+    est("content_search_es", "modpacks", |c| {
+        c.ui.global::<ContentState>().set_kind("modpack".into())
+    }),
     est("content_target_es", "elegir destino", |c| {
         click(&by_id(c.ui, "target")[0])
     }),

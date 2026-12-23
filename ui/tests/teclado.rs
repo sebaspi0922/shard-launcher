@@ -145,7 +145,7 @@ fn rail_y_pestanas() {
         assert_eq!(anillos(ui), 1, "anillo en {label}");
     };
     mover(Key::Tab, "Instancias");
-    mover(Key::DownArrow, "Contenido");
+    mover(Key::DownArrow, "Explorar");
     assert_eq!(ui.get_route(), Route::Content);
     mover(Key::DownArrow, "Servidores");
     mover(Key::End, "Ajustes");

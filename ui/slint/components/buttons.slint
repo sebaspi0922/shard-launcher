@@ -123,6 +123,8 @@ export component OutlinedButton inherits Rectangle {
 // alto; en diálogos, 48 (área de toque de Material) con 40 visibles.
 export component TextButton inherits Rectangle {
     in property <string> text;
+    // Accessible name, for a text shortened to fit.
+    in property <string> label: root.text;
     in property <string> icon;
     in property <color> tint: Palette.text-secondary;
     in property <length> pad: 12px;
@@ -133,7 +135,7 @@ export component TextButton inherits Rectangle {
     width: lay.preferred-width;
     property <color> fg: root.enabled ? root.tint : Palette.text-muted;
     accessible-role: button;
-    accessible-label: text;
+    accessible-label: root.label;
     accessible-enabled: enabled;
     accessible-action-default => { clicked(); }
     Rectangle {

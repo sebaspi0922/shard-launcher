@@ -144,7 +144,7 @@ fn anadir_abre_el_buscador_para_la_instancia() {
 fn el_rail_abre_el_buscador_sin_destino() {
     // Without having gone through «Añadir».
     let a = app();
-    click(&by_label(&a.ui, "Content"));
+    click(&by_label(&a.ui, "Explore"));
     assert_eq!(a.ui.get_route(), Route::Content);
     assert_eq!(a.content.target(), None);
     answer(&a);
@@ -166,7 +166,7 @@ fn el_rail_abre_el_buscador_sin_destino() {
     a.rec.take();
     click(&by_label(&a.ui, "Instances"));
     assert!(searches(&a).is_empty());
-    click(&by_label(&a.ui, "Content"));
+    click(&by_label(&a.ui, "Explore"));
     assert_eq!(a.ui.get_route(), Route::Content);
     assert_eq!(a.content.target(), None);
     let f = a.content.filters();
@@ -175,11 +175,11 @@ fn el_rail_abre_el_buscador_sin_destino() {
     answer(&a);
     assert!(by_id(&a.ui, "target").is_empty());
 
-    // Pressing Content in the rail while already in the browser with a destination, too.
+    // Pressing Explore in the rail while already in the browser with a destination, too.
     let a = app();
     anadir(&a);
     answer(&a);
-    click(&by_label(&a.ui, "Content"));
+    click(&by_label(&a.ui, "Explore"));
     assert_eq!(a.content.target(), None);
     assert!(by_id(&a.ui, "target").is_empty());
 }

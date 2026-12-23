@@ -1561,13 +1561,13 @@ fn tooltip_del_rail_tras_la_espera() {
     let a = home_app("es");
     // Narrow rail (icons only): the name is in the tooltip.
     resize_physical(&a.ui, 768.0, 480.0);
-    point_at(&a.ui, &by_label(&a.ui, "Contenido"));
+    point_at(&a.ui, &by_label(&a.ui, "Explorar"));
     i_slint_backend_testing::testing_backend::mock_elapsed_time(100);
     assert!(!a.ui.global::<Tips>().get_shown(), "Material espera 350 ms");
     i_slint_backend_testing::testing_backend::mock_elapsed_time(400);
     slint::platform::update_timers_and_animations();
     assert!(a.ui.global::<Tips>().get_shown());
-    assert_eq!(a.ui.global::<Tips>().get_text(), "Contenido");
+    assert_eq!(a.ui.global::<Tips>().get_text(), "Explorar");
     // The empty gap between Skins and Ajustes.
     a.ui.window().dispatch_event(WindowEvent::PointerMoved {
         position: slint::LogicalPosition::new(30.0, 420.0),
@@ -1586,7 +1586,7 @@ fn el_rail_lleva_nombres_que_caben() {
             "es",
             [
                 "Instancias",
-                "Contenido",
+                "Explorar",
                 "Servidores",
                 "Skins",
                 "Ajustes",
@@ -1597,7 +1597,7 @@ fn el_rail_lleva_nombres_que_caben() {
             "en",
             [
                 "Instances",
-                "Content",
+                "Explore",
                 "Servers",
                 "Skins",
                 "Settings",
@@ -1630,7 +1630,7 @@ fn el_rail_cabe_en_600_de_alto() {
         for name in [
             "Inicio",
             "Instancias",
-            "Contenido",
+            "Explorar",
             "Servidores",
             "Skins",
             "Ajustes",
