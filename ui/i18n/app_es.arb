@@ -1595,20 +1595,22 @@
   "firstRunStepImport": "Importar",
   "firstRunStepAccount": "Cuenta",
   "firstRunStepDone": "Listo",
-  "firstRunRailHint": "Puedes cambiar todo esto luego en Ajustes.",
   "firstRunWelcomeTitle": "Te damos la bienvenida a {app}",
   "@firstRunWelcomeTitle": {
     "placeholders": {
       "app": {}
     }
   },
-  "firstRunWelcomeBody": "Un launcher de Minecraft ligero para tus instancias, mods y servidores. En un par de pasos traemos lo que ya tienes y añadimos tu cuenta.",
+  "firstRunWelcomeBody": "En dos pasos traes lo que ya tienes en otros launchers y añades tu cuenta. Puedes saltarte cualquiera.",
   "firstRunLanguageSystem": "El del sistema",
+  "firstRunLanguageHint": "Puedes cambiarlo luego en Ajustes.",
   "firstRunStart": "Empezar",
   "firstRunImportTitle": "Trae lo que ya tienes",
   "firstRunImportBody": "Primero ves qué se importaría; nada se copia hasta que lo confirmes. Los originales no se tocan.",
+  "firstRunSearching": "Buscando otros launchers…",
+  "firstRunPlanning": "Calculando qué se importaría…",
   "firstRunImportNoneTitle": "No encontramos otros launchers",
-  "firstRunImportNoneBody": "Puedes crear instancias desde cero o importar más tarde.",
+  "firstRunImportNoneBody": "Buscamos el launcher oficial, TLauncher, SKlauncher y Roxy en sus carpetas de siempre. No hace falta nada de eso para empezar.",
   "firstRunRoxy": "Roxy Launcher",
   "firstRunMinecraft": "Launcher oficial (.minecraft)",
   "firstRunTlauncher": "TLauncher (.minecraft)",
@@ -1623,7 +1625,7 @@
       "shared": {}
     }
   },
-  "firstRunMinecraftSummary": "Se crea «{name}» ({version}) con {size}:",
+  "firstRunMinecraftSummary": "Se crea «{name}» ({version}) con {size}.",
   "@firstRunMinecraftSummary": {
     "placeholders": {
       "name": {},
@@ -1631,6 +1633,21 @@
       "size": {}
     }
   },
+  "firstRunIncludes": "Incluye: {list}",
+  "@firstRunIncludes": {
+    "placeholders": {
+      "list": {}
+    }
+  },
+  "firstRunShowAll": "Ver las {n} instancias",
+  "@firstRunShowAll": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "firstRunShowFewer": "Ver menos",
   "firstRunBackups": "{count, plural, =1{1 copia} other{{count} copias}}",
   "@firstRunBackups": {
     "placeholders": {
@@ -1674,23 +1691,21 @@
       "reason": {}
     }
   },
+  "firstRunImportCopies": "Shard copia lo que elegiste. Los originales no se tocan.",
   "firstRunNotNow": "Ahora no",
   "firstRunAccountTitle": "Añade tu cuenta",
-  "firstRunAccountBody": "Con una cuenta de Microsoft juegas en servidores y usas tu skin. Una offline vale para jugar solo.",
-  "firstRunMicrosoftDesc": "Inicia sesión con un código en el navegador.",
+  "firstRunAccountBody": "Elige con cuál vas a jugar. Puedes añadir más cuando quieras.",
+  "firstRunMicrosoftDesc": "Para servidores en línea y tu skin. Entras con un código en el navegador.",
+  "firstRunSignInFailed": "No se pudo iniciar sesión. Usa una cuenta offline y añade la de Microsoft más tarde.",
+  "firstRunUseOffline": "Usar una cuenta offline",
   "firstRunOfflineDesc": "Solo un nombre. Sin skins ni servidores con verificación.",
-  "firstRunAccountsAdded": "Cuentas añadidas",
   "firstRunDoneTitle": "Todo listo",
-  "firstRunDoneBody": "Ya puedes jugar. Esto es lo que hemos preparado:",
-  "firstRunNoInstances": "ninguna todavía",
-  "firstRunAccount": "Cuenta",
-  "firstRunAppearanceHint": "estilo y fondo en Ajustes",
-  "firstRunFinish": "Ir a {app}",
-  "@firstRunFinish": {
-    "placeholders": {
-      "app": {}
-    }
-  },
+  "firstRunDonePlay": "Elige una instancia en Inicio y pulsa Jugar.",
+  "firstRunDoneNeedsAccount": "Para jugar necesitas una cuenta: añádela desde el avatar, abajo a la izquierda. Luego elige una instancia y pulsa Jugar.",
+  "firstRunDoneEmpty": "Crea tu primera instancia para elegir la edición y la versión de Minecraft.",
+  "firstRunDoneNoAccount": "Puedes añadir tu cuenta desde el avatar, abajo a la izquierda.",
+  "firstRunGoHome": "Ir a Inicio",
+  "firstRunCreateInstance": "Crear una instancia",
   "sectionSaves": "Mundos",
   "sectionMods": "Mods",
   "sectionConfig": "Configuración",
@@ -1756,13 +1771,6 @@
       }
     }
   },
-  "firstRunHighlights": "Lo que vas a encontrar",
-  "firstRunFeatureInstances": "Instancias separadas",
-  "firstRunFeatureInstancesBody": "Cada una con su versión, loader, mundos y copias.",
-  "firstRunFeatureContent": "Mods y modpacks",
-  "firstRunFeatureContentBody": "Busca e instala mods desde Modrinth.",
-  "firstRunFeatureDoctor": "Doctor",
-  "firstRunFeatureDoctorBody": "Si el juego se cierra, te dice por qué y lo arregla.",
   "updateAvailableTitle": "Shard {version} disponible",
   "@updateAvailableTitle": {
     "placeholders": {

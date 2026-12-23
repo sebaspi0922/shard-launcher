@@ -29,12 +29,6 @@
 //!   `TextInput`s in instance/settings.slint, instance/logs.slint and accounts.slint today
 //!   are `accessible-role: none` or carry a label, but a regression there would not be seen
 //!   by this property.
-//! - KNOWN: in wizard steps 1 to 5, the check of the already completed steps (`Text` with
-//!   `Icons.check`, U+E668, in `StepItem` of ui/slint/screens/first_run.slint) does not have
-//!   `accessible-role: none` and appears as an element named like the glyph (1, 2, 3, 4 and
-//!   4 in steps 1 to 5, the same in es and en). Fixing it is a production change made in
-//!   another PR; meanwhile, the wizard tolerates exactly that glyph (`CONOCIDO_EN_ASISTENTE`)
-//!   and any other fails. When it is fixed, that constant has to be emptied.
 //!
 //! A single `#[test]` because Slint's test backend starts once per process (hence the whole
 //! file takes about 25-35 s in debug and not the ~5 s of one property: there are four
@@ -559,22 +553,9 @@ fn es_glifo(l: &str) -> bool {
     !l.is_empty() && l.chars().all(|c| ('\u{e000}'..='\u{f8ff}').contains(&c))
 }
 
-/// The glyphs the wizard still leaves as a name (see «CONOCIDO» in the header): the check
-/// of `Icons.check`. Empty it when `accessible-role: none` is set on `StepItem`.
-const CONOCIDO_EN_ASISTENTE: [&str; 1] = ["\u{e668}"];
-
 /// The accessibility tree visible now: no element is named like an icon glyph (private use
 /// area) and every text field has a name.
 fn revisar_arbol(ui: &MainWindow, donde: &str) -> Result<(), TestCaseError> {
-    revisar_arbol_tolerando(ui, donde, &[])
-}
-
-/// Same, but without counting the glyphs of `tolerados` as a failure.
-fn revisar_arbol_tolerando(
-    ui: &MainWindow,
-    donde: &str,
-    tolerados: &[&str],
-) -> Result<(), TestCaseError> {
     let todos = ui.root_element().query_descendants().find_all();
     prop_assert!(
         todos.len() > 20,
@@ -583,10 +564,7 @@ fn revisar_arbol_tolerando(
     );
     for e in todos {
         let l = e.accessible_label();
-        if let Some(l) = l
-            .as_deref()
-            .filter(|l| es_glifo(l) && !tolerados.contains(l))
-        {
+        if let Some(l) = l.as_deref().filter(|l| es_glifo(l)) {
             prop_assert!(
                 false,
                 "{donde}: elemento {:?} ({:?}) con el glifo {:?} por nombre",
@@ -643,8 +621,7 @@ fn arbol_sin_glifos_y_campos_con_nombre() {
 }
 
 /// Steps 0 to 5 of the first-launch wizard, in both languages (0 welcome, 1 import,
-/// 2 account, 3 done; 4 and 5 have no content but the steps column is still painted). With
-/// the known glyph tolerated (see the header).
+/// 2 account, 3 done; 4 and 5 have no content but the steps column is still painted).
 fn asistente_sin_glifos_y_campos_con_nombre() {
     for idioma in ["es", "en"] {
         for paso in 0..=5 {
@@ -653,7 +630,7 @@ fn asistente_sin_glifos_y_campos_con_nombre() {
             settle();
             assert!(a.ui.get_first_run(), "el asistente no se abrió");
             let donde = format!("asistente paso {paso}/{idioma}");
-            if let Err(e) = revisar_arbol_tolerando(&a.ui, &donde, &CONOCIDO_EN_ASISTENTE) {
+            if let Err(e) = revisar_arbol(&a.ui, &donde) {
                 panic!("{e}");
             }
             a.ui.hide().unwrap();

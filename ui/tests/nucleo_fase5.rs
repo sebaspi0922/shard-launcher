@@ -249,7 +249,10 @@ fn fase5_con_el_nucleo_real() {
                 && fr.get_roxy_plan_state() == LoadState::Ready
         });
         let fr = ui.global::<FirstRunState>();
-        assert_eq!(fr.get_minecraft_path(), mc.display().to_string());
+        assert_eq!(
+            fr.get_minecraft_path(),
+            format!("~/{}", mc.strip_prefix(&home).unwrap().display())
+        );
         assert_eq!(fr.get_roxy_count(), 1);
         let check = ElementHandle::find_by_accessible_label(&ui, "Launcher oficial (.minecraft)")
             .find(|e| e.accessible_checked().is_some())
