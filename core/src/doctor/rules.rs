@@ -45,6 +45,8 @@ fn needles(kind: &str) -> &'static [&'static str] {
         "bad_jvm_flag" | "bad_jvm_flag_unknown" | "bad_jvm_flag_no_custom_args" => &[
             "unrecognized vm option",
             "unrecognized option",
+            "heap size:",
+            "improperly specified vm option",
             "could not create the java virtual machine",
         ],
         "mixin_crash_known" | "mixin_crash_unknown" => &[
@@ -181,6 +183,20 @@ fn stem_tokens(file: &str) -> Vec<String> {
         })
         .map(str::to_owned)
         .collect()
+}
+
+/// Is the class from the platform or from a library it ships?
+pub(crate) fn is_platform(class: &str) -> bool {
+    let class = class.to_lowercase();
+    PLATFORM_PREFIXES.iter().any(|p| class.starts_with(p))
+}
+
+/// The id with which a mod is named when only its file is known.
+pub(crate) fn mod_id_of(m: &ModFile) -> String {
+    stem_tokens(&m.file_name)
+        .first()
+        .cloned()
+        .unwrap_or_else(|| m.file_name.clone())
 }
 
 /// The active mod that owns the class (`a/b/C` or `a.b.C`), if there is only one.
@@ -371,7 +387,7 @@ const INJECTED_MAX_DEPTH: usize = 5;
 /// The active file of the mod with that id: by the jar's metadata or, without it, the
 /// only one whose name starts with the id (with two it is not guessed: `sodium` is also
 /// a prefix of `sodium-extra`).
-fn suspected_file<'m>(input: &'m DoctorInput, id: &str) -> Option<&'m ModFile> {
+pub(crate) fn suspected_file<'m>(input: &'m DoctorInput, id: &str) -> Option<&'m ModFile> {
     let enabled = || input.mods.iter().filter(|m| m.enabled);
     let by_meta = input.jars.iter().flatten().find_map(|j| match j {
         JarMeta::Mods { mods, .. } => {
