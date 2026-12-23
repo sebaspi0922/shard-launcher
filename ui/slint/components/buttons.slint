@@ -191,7 +191,7 @@ export component OutlinedIconButton inherits Rectangle {
     ta := TouchArea { mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
-// SegmentedButton de dos iconos (densidad compacta: 32 de alto, en 48).
+// SegmentedButton of two icons: 36 high in 40.
 export component SegmentedIcons inherits Rectangle {
     in property <string> first-icon;
     in property <string> second-icon;
@@ -205,8 +205,8 @@ export component SegmentedIcons inherits Rectangle {
     accessible-role: groupbox;
     height: 40px;
     Rectangle {
-        y: 4px;
-        height: 32px;
+        y: 2px;
+        height: 36px;
         border-radius: Theme.radius-control;
         border-width: Theme.hairline;
         border-color: Palette.border-strong;
@@ -249,9 +249,9 @@ export component SegmentedIcons inherits Rectangle {
     // elegido (fuera del recorte del grupo).
     fr := FocusRing {
         ring-x: root.first ? 0 : root.seg;
-        ring-y: 4px;
+        ring-y: 2px;
         ring-width: root.seg;
-        ring-height: 32px;
+        ring-height: 36px;
         other-key(e) => {
             if e.text == Key.LeftArrow || e.text == Key.RightArrow {
                 root.pick(e.text == Key.LeftArrow);
@@ -319,6 +319,8 @@ export component PlayButton inherits Rectangle {
     property <color> neutral: Theme.blend(Palette.surface3, Palette.background-deep);
     property <color> fg: call ? Palette.on-accent : stopping ? Palette.text-secondary : failed ? Palette.danger : Palette.text;
     property <length> h: large ? 52px : medium ? 44px : 34px;
+    // What the small one lacks to answer in 36 px. Not while it is a Stop: that one asks for aim.
+    property <length> slop: running ? 0px : max(0px, (36px - h) / 2);
     property <length> side: large ? 12px : h * 0.45;
     property <length> icon: large ? 24px : medium ? 20px : 18px;
     height: h;
@@ -392,6 +394,8 @@ export component PlayButton inherits Rectangle {
         activated => { root.press(); }
     }
     ta := TouchArea {
+        y: -root.slop;
+        height: parent.height + 2 * root.slop;
         enabled: root.live;
         mouse-cursor: pointer;
         clicked => { fr.clicked(); root.press(); }

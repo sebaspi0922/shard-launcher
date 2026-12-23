@@ -45,7 +45,7 @@ export component EmptyState inherits VerticalLayout {
     }
 }
 
-// ErrorNote: caja roja con el texto del error y «Detalles» desplegable.
+// ErrorNote: red box with the text of the error, and «Detalles» that opens the technical one.
 export component ErrorNote inherits Rectangle {
     in property <string> message;
     in property <string> detail;
@@ -65,16 +65,17 @@ export component ErrorNote inherits Rectangle {
             Icon { glyph: "\u{f8b6}"; size: 18px; color: Palette.danger; }
             Para { text: root.message; color: Palette.text; horizontal-stretch: 1; }
             if root.detail != "": Rectangle {
-                width: label.preferred-width + 12px;
-                label := Text {
+                width: toggle.width;
+                toggle := TextButton {
+                    // 36 in a line of 21: with `y` it does not make the line taller, it takes the
+                    // room of the padding.
+                    y: (parent.height - self.height) / 2;
+                    pad: 8px;
                     text: root.details-label;
-                    font-family: Theme.family;
-                    font-size: Type.label-medium.size;
-                    font-weight: Type.label-medium.weight;
-                    color: Palette.text-secondary;
-                    font-italic: false;
+                    accessible-expandable: true;
+                    accessible-expanded: root.open;
+                    clicked => { root.open = !root.open; }
                 }
-                TouchArea { mouse-cursor: pointer; clicked => { root.open = !root.open; } }
             }
         }
         if root.open && root.detail != "": Text {

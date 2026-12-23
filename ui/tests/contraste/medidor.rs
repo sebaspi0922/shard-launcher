@@ -402,7 +402,8 @@ pub fn tinta(n: &[Nodo], i: usize, es_senal: impl Fn(Color, bool) -> bool) -> Op
         }
         return solo(Clase::Icono, color);
     }
-    if nodo.padre.is_some_and(|p| n[p].es("FocusRing"))
+    // The accent; the black line inside it is part of its ground.
+    if nodo.es("FocusMark")
         && let Some((_, color)) = &nodo.borde
     {
         return solo(Clase::Foco, color.clone());

@@ -12,6 +12,8 @@ export component GroupItem inherits Rectangle {
     // picker): it is a Tab stop even if not selected.
     in property <bool> button: false;
     in property <length> inset: 0px;
+    // A segment is square: the corners it has on screen are those of its group.
+    in property <length> ring-radius: root.border-radius;
     in-out property <int> target: -1;
     callback clicked;
 
@@ -33,7 +35,7 @@ export component GroupItem inherits Rectangle {
         ring-y: root.inset;
         ring-width: self.width - 2 * root.inset;
         ring-height: self.height - 2 * root.inset;
-        ring-radius: root.border-radius;
+        ring-radius: root.ring-radius;
         activated => { root.clicked(); }
         other-key(e) => {
             if e.modifiers.alt || e.modifiers.control || e.modifiers.meta { return reject; }

@@ -236,6 +236,9 @@ component ServerCardView inherits ListCell {
                 accessible-role: none;
                 Icon { visible: hover.has-hover || handle.pressed; glyph: Icons.drag-indicator; size: 20px; color: Palette.text-muted; }
                 handle := TouchArea {
+                    // Up to the edge of the card: 36 wide.
+                    x: -8px;
+                    width: parent.width + 8px;
                     mouse-cursor: self.pressed ? grabbing : grab;
                     pointer-event(e) => {
                         if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {

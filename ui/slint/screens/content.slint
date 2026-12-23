@@ -417,7 +417,9 @@ component Segments inherits Rectangle {
             position: i;
             total: 2;
             target <=> root.destination;
-            inset: 4px;
+            // The ring clears the edge of the group, which is painted over it.
+            inset: 6px;
+            ring-radius: Theme.radius-control - self.inset;
             selected: o.value == root.selected;
             available: root.enabled;
             clicked => { root.pick(o.value); }

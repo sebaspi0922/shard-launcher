@@ -3,9 +3,9 @@
 // `activated` with Enter or Space (the same as a click) and paints the ring
 // only if the focus arrived by keyboard.
 //
-// The ring (2 px of accent, 2 px outside the visible shape) changes no
-// measurements or layout: it is an overlaid rectangle that only exists while
-// it is visible. The FocusScope does not take focus on press (`focus-on-click: false`:
+// The ring (2 px of accent and, inside, 2 px of black that touch the visible shape)
+// changes no measurements or layout: it is an overlay that only exists while it is
+// visible. The FocusScope does not take focus on press (`focus-on-click: false`:
 // it does not take the press away from the TouchArea); the TouchArea calls `clicked()`,
 // which takes the focus without a ring if another control had it, so that Enter or
 // Space do not later activate that one unseen. From a text field it does not
@@ -19,6 +19,25 @@ import { Palette, Theme } from "../theme.slint";
 // (`changed has-focus`), or the next click on a button would take it away.
 export global FocusRings {
     in-out property <bool> focused;
+}
+
+// The painted mark, 4 px around the shape it surrounds. On a dark page the black line is not
+// noticed; on art it outlines the ring.
+export component FocusMark inherits Rectangle {
+    // Corners of that shape.
+    in property <length> radius: Theme.radius-control;
+    border-radius: root.radius + 4px;
+    border-width: 2px;
+    border-color: Palette.focus-ring;
+    Rectangle {
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        border-radius: root.radius + 2px;
+        border-width: 2px;
+        border-color: Palette.focus-halo;
+    }
 }
 
 export component FocusRing inherits FocusScope {
@@ -70,13 +89,11 @@ export component FocusRing inherits FocusScope {
         self.focus-visible = self.has-focus;
     }
 
-    if root.focus-visible: Rectangle {
+    if root.focus-visible: FocusMark {
         x: root.ring-x - 4px;
         y: root.ring-y - 4px;
         width: root.ring-width + 8px;
         height: root.ring-height + 8px;
-        border-radius: root.ring-radius + 4px;
-        border-width: 2px;
-        border-color: Palette.focus-ring;
+        radius: root.ring-radius;
     }
 }
