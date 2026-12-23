@@ -21,6 +21,7 @@
 
 ## Qué falta todavía
 
+- En Windows, Bedrock y Horizon son experimentales: todavía no los hemos probado jugando en un equipo real.
 - En Windows, Bedrock abre la versión que tengas de la Store: Shard no elige otra. La versión de Android (mcpelauncher) no está en Windows.
 - El servidor propio solo está en el CLI y el MCP, y puede cambiar.
 - La instalación de un modpack todavía no se puede cancelar.
@@ -62,6 +63,7 @@ Los paquetes se compilan en GitHub Actions. Puedes comprobar su integridad con `
 
 ## Not there yet
 
+- On Windows, Bedrock and Horizon are experimental: we haven't played them on a real computer yet.
 - On Windows, Bedrock opens whatever version you have from the Store: Shard doesn't pick another one. The Android version (mcpelauncher) isn't available on Windows.
 - Your own server is only in the CLI and the MCP, and may change.
 - A modpack install can't be cancelled yet.
