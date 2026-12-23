@@ -433,12 +433,13 @@ pub fn fabric_side(path: &Path) -> Option<FabricSide> {
     })
 }
 
-/// Fabric accepts some stray control characters in the JSON: they are removed.
+/// Fabric accepts stray control characters in the JSON, also raw line breaks inside a text: they
+/// become spaces, which between values are the same.
 fn lenient_json(text: &str) -> Option<Value> {
     serde_json::from_str(text).ok().or_else(|| {
         let clean: String = text
             .chars()
-            .map(|c| if c.is_control() && c != '\n' { ' ' } else { c })
+            .map(|c| if c.is_control() { ' ' } else { c })
             .collect();
         serde_json::from_str(&clean).ok()
     })

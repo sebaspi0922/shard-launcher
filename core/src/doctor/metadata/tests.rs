@@ -564,3 +564,30 @@ versionRange="[1.21, 1.21.1)"
         ["dependency_version_mismatch"]
     );
 }
+
+/// Better End (Fabric, Better MC BMC2 v40) has raw line breaks inside its `description`: Fabric
+/// loads it, and here it did not exist and everything that needs it was told it was missing.
+#[test]
+fn a_raw_line_break_inside_a_json_text_does_not_hide_the_mod() {
+    let needs = fabric(
+        "addon.jar",
+        json!({"id": "addon", "version": "1.0.0", "depends": {"betterend": ">=4.0.0"}}),
+    );
+    for line_break in ["\n", "\r\n", "\n\t"] {
+        let text = format!(
+            "{{\n  \"id\": \"betterend\",\n  \"version\": \"4.0.11\",\n  \
+             \"description\": \"The End,{line_break}but better\"\n}}\n"
+        );
+        let end = read(
+            "better-end-4.0.11.jar",
+            jar(&[("fabric.mod.json", text.as_bytes())]),
+        );
+        assert_eq!(mods(&end).len(), 1, "{line_break:?}");
+        assert_eq!(mods(&end)[0].id, "betterend");
+        assert_eq!(mods(&end)[0].version, "4.0.11");
+        assert!(check(&[needs.clone(), end], &MC_26_3, &[]).is_empty());
+    }
+    // What is not JSON is still not read.
+    let broken = read("x.jar", jar(&[("fabric.mod.json", b"{\"id\": \"x\n")]));
+    assert!(mods(&broken).is_empty());
+}
