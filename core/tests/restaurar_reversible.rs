@@ -2,15 +2,16 @@
 //! recoverable copy: after restoring (through the API, or with the doctor's "Undo"),
 //! what was in `game/` is still in some backup of the instance.
 
+mod comun;
+
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
-use std::sync::Arc;
 
+use comun::{abrir_con_instancia, write};
+use lcore::Core;
 use lcore::backup::{BackupRequest, RestoreMode};
-use lcore::instance::{BackupSettings, GameVersion, LoaderKind, NewInstance};
-use lcore::secrets::MemoryStore;
-use lcore::{Core, Options};
+use lcore::instance::BackupSettings;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 
@@ -35,39 +36,12 @@ fn config(cases: u32) -> Config {
     }
 }
 
-async fn abrir(dir: &Path) -> (Core, String) {
-    let core = Core::open(Options {
-        data_dir: Some(dir.to_path_buf()),
-        secrets: Some(Arc::new(MemoryStore::default())),
-        offline: true,
-        ..Options::default()
-    })
-    .await
-    .unwrap();
-    let id = core
-        .create_instance(NewInstance {
-            name: "Pruebas".into(),
-            game: GameVersion {
-                mc: "1.21".into(),
-                loader: LoaderKind::Vanilla,
-                loader_version: None,
-                extra: Default::default(),
-            },
-        })
-        .await
-        .unwrap()
-        .id;
-    (core, id)
-}
-
 /// Leaves `game/` with exactly that tree.
 fn poner(game: &Path, arbol: &Arbol) {
     let _ = std::fs::remove_dir_all(game);
     std::fs::create_dir_all(game).unwrap();
     for (ruta, texto) in arbol {
-        let p = game.join(ruta);
-        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(p, texto).unwrap();
+        write(game.join(ruta), texto);
     }
 }
 
@@ -155,7 +129,7 @@ fn arbol() -> impl Strategy<Value = Arbol> {
 #[tokio::test]
 async fn deshacer_el_doctor_no_pierde_lo_jugado_despues() {
     let tmp = tempfile::tempdir().unwrap();
-    let (core, id) = abrir(tmp.path()).await;
+    let (core, id) = abrir_con_instancia(tmp.path()).await;
     let game = core.instance_game_dir(&id).unwrap();
     let v1: Arbol = [
         ("saves/m/level.dat".to_owned(), "v1".to_owned()),
@@ -190,7 +164,7 @@ async fn deshacer_el_doctor_no_pierde_lo_jugado_despues() {
 #[tokio::test]
 async fn la_copia_previa_solo_se_crea_si_se_restaura() {
     let tmp = tempfile::tempdir().unwrap();
-    let (core, id) = abrir(tmp.path()).await;
+    let (core, id) = abrir_con_instancia(tmp.path()).await;
     let game = core.instance_game_dir(&id).unwrap();
     poner(&game, &[("options.txt".to_owned(), "a".to_owned())].into());
     let backup = core
@@ -260,7 +234,7 @@ fn previa_del(informe: &lcore::backup::RestoreReport) -> String {
 #[tokio::test]
 async fn las_copias_previas_viejas_se_podan_y_las_manuales_no() {
     let tmp = tempfile::tempdir().unwrap();
-    let (core, id) = abrir(tmp.path()).await;
+    let (core, id) = abrir_con_instancia(tmp.path()).await;
     core.update_backup_settings(&id, con_tope(Some(2)))
         .await
         .unwrap();
@@ -309,7 +283,7 @@ async fn las_copias_previas_viejas_se_podan_y_las_manuales_no() {
 /// enters the retention and another automatic one is pruned, not the one being restored.
 async fn restaurar_automatico_mas_viejo(max_count: Option<u32>, hasta: usize) {
     let tmp = tempfile::tempdir().unwrap();
-    let (core, id) = abrir(tmp.path()).await;
+    let (core, id) = abrir_con_instancia(tmp.path()).await;
     core.update_backup_settings(&id, con_tope(max_count))
         .await
         .unwrap();
@@ -361,7 +335,7 @@ async fn restaurar_el_automatico_mas_viejo_con_el_tope_por_defecto() {
 #[tokio::test]
 async fn la_copia_previa_por_separado_tampoco_poda_el_restaurado() {
     let tmp = tempfile::tempdir().unwrap();
-    let (core, id) = abrir(tmp.path()).await;
+    let (core, id) = abrir_con_instancia(tmp.path()).await;
     core.update_backup_settings(&id, con_tope(Some(2)))
         .await
         .unwrap();
@@ -414,7 +388,7 @@ proptest! {
             .unwrap();
         rt.block_on(async {
             let tmp = tempfile::tempdir().unwrap();
-            let (core, id) = abrir(tmp.path()).await;
+            let (core, id) = abrir_con_instancia(tmp.path()).await;
             let game = core.instance_game_dir(&id).unwrap();
             poner(&game, &del_backup);
             let backup = core

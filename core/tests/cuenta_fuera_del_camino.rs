@@ -3,11 +3,14 @@
 //! `last_used` is set when the game opens and, as in main, without an account or
 //! without a valid session nothing is downloaded.
 
+mod comun;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use comun::{sha1_hex, write};
 use lcore::auth::{Account, AccountKind};
 use lcore::events::Event;
 use lcore::instance::{GameVersion, LoaderKind, NewInstance};
@@ -19,7 +22,6 @@ use minecraft_auth::msa::MsaToken;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 use serde_json::json;
-use sha1::Digest;
 use wiremock::matchers::{any, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -44,15 +46,6 @@ impl SecretStore for Llavero {
     fn delete(&self, service: &str, user: &str) -> lcore::Result<()> {
         self.dentro.delete(service, user)
     }
-}
-
-fn sha1_hex(data: &[u8]) -> String {
-    hex::encode(sha1::Sha1::digest(data))
-}
-
-fn write(path: &Path, data: &[u8]) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, data).unwrap();
 }
 
 fn ahora_ms() -> i64 {
@@ -113,7 +106,7 @@ impl Env {
         .unwrap();
         let paths = core.paths();
         let indice = serde_json::to_vec(&json!({ "objects": {} })).unwrap();
-        write(&paths.assets_dir().join("indexes/vacio.json"), &indice);
+        write(paths.assets_dir().join("indexes/vacio.json"), &indice);
         let version = json!({
             "id": "falsa",
             "mainClass": "net.minecraft.client.main.Main",
@@ -128,11 +121,11 @@ impl Env {
             "libraries": []
         });
         write(
-            &paths.versions_dir().join("falsa/falsa.json"),
-            &serde_json::to_vec(&version).unwrap(),
+            paths.versions_dir().join("falsa/falsa.json"),
+            serde_json::to_vec(&version).unwrap(),
         );
         if instalada {
-            write(&paths.versions_dir().join("falsa/falsa.jar"), CLIENTE);
+            write(paths.versions_dir().join("falsa/falsa.jar"), CLIENTE);
         }
         let instancia = core
             .create_instance(NewInstance {
@@ -180,8 +173,8 @@ impl Env {
             extra: Default::default(),
         });
         write(
-            &self.core.paths().accounts_file(),
-            &serde_json::to_vec_pretty(&cuentas).unwrap(),
+            self.core.paths().accounts_file(),
+            serde_json::to_vec_pretty(&cuentas).unwrap(),
         );
     }
 
@@ -580,8 +573,8 @@ async fn sin_sesion_shard_guardada_no_se_descarga_nada() {
         extra: Default::default(),
     });
     write(
-        &env.core.paths().accounts_file(),
-        &serde_json::to_vec(&cuentas).unwrap(),
+        env.core.paths().accounts_file(),
+        serde_json::to_vec(&cuentas).unwrap(),
     );
 
     let err = env

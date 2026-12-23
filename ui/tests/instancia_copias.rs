@@ -7,12 +7,11 @@
 //! A single `#[test]`: Slint's test backend starts once per process.
 
 mod comun;
-use comun::click_y_settle as click;
 use comun::*;
+use comun::{all_by_label as by_label, click_y_settle as click};
 
 use std::rc::Rc;
 
-use i_slint_backend_testing::ElementHandle;
 use lcore::backup::BackupEntry;
 use lcore::instance::BackupSettings;
 use shard_ui::backups::{Backups, Step};
@@ -84,10 +83,6 @@ fn app(lang: &str) -> App {
         b,
         rec,
     }
-}
-
-fn by_label(ui: &MainWindow, label: &str) -> Vec<ElementHandle> {
-    ElementHandle::find_by_accessible_label(ui, label).collect()
 }
 
 fn failure(message: &str) -> Failure {

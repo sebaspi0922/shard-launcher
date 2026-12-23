@@ -125,6 +125,7 @@ impl Core {
         f: impl FnOnce(&mut AccountsFile) -> Result<T>,
     ) -> Result<T> {
         let _guard = self.inner.accounts_lock.lock().await;
+        let _turn = self.save_turn("accounts").await;
         let mut file = self.accounts().await?;
         let out = f(&mut file)?;
         self.save_accounts(file).await?;
@@ -302,6 +303,7 @@ impl Core {
         let json = serde_json::to_string(&login).map_err(|e| Error::json("Shard session", e))?;
 
         let _guard = self.inner.accounts_lock.lock().await;
+        let _turn = self.save_turn("accounts").await;
         let mut file = self.accounts().await?;
         let existing = file.accounts.iter_mut().find(|a| a.id == id);
         let account = if let Some(account) = existing {
@@ -352,6 +354,7 @@ impl Core {
     /// the list so that it can be retried.
     pub async fn remove_account(&self, id: &str) -> Result<Account> {
         let _guard = self.inner.accounts_lock.lock().await;
+        let _turn = self.save_turn("accounts").await;
         let mut file = self.accounts().await?;
         let pos = file
             .accounts
@@ -557,3 +560,5 @@ impl Core {
 
 #[cfg(test)]
 mod props;
+#[cfg(test)]
+mod two_processes;
