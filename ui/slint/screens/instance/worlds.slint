@@ -28,6 +28,7 @@ export struct WorldItem {
     // Segundos desde la última partida; < 0 = nunca.
     last-ago: int,
     size: string,
+    // Version it was saved with, "" if it is the one of the instance.
     version: string,
     // `level.dat` ilegible ("" = bien).
     error: string,
@@ -114,7 +115,7 @@ component WorldIcon inherits Rectangle {
     }
     Rectangle {
         border-radius: root.border-radius;
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: Palette.hairline;
     }
 }
@@ -144,43 +145,50 @@ component IconBtn inherits Rectangle {
     }
 }
 
-// Tarjeta de un mundo (_WorldCard): icono, nombre (y corazón si es
-// hardcore), modo · dificultad, hace cuánto · tamaño.
+// Row of a world (_WorldCard): icon, name, mode · difficulty (· hardcore), last game · size. The
+// chosen one has a fill and the bar of the rail.
 component WorldCard inherits ListCell {
     activate => { root.clicked(); }
     in property <WorldItem> world;
+    // Not `selected`, which is the amber frame of `ListCell`.
+    in property <bool> chosen;
     callback clicked;
     height: 78px;
-    card: true;
-    hovered: ta.has-hover;
+    border-radius: Theme.radius-card;
+    hovered: ta.has-hover || root.chosen;
     accessible-role: button;
     accessible-label: world.name;
-    accessible-item-selected: root.selected;
+    accessible-item-selected: root.chosen;
     accessible-id: "world";
     accessible-action-default => { clicked(); }
+    if root.chosen: Rectangle {
+        x: 0;
+        y: (parent.height - 24px) / 2;
+        width: 3px;
+        height: 24px;
+        border-top-right-radius: 3px;
+        border-bottom-right-radius: 3px;
+        background: Palette.accent;
+    }
     HorizontalLayout {
         padding: 12px;
         spacing: 12px;
         WorldIcon { source: root.world.icon; y: (parent.height - self.height) / 2; accessible-id: "world-icon"; }
         VerticalLayout {
             alignment: center;
-            HorizontalLayout {
-                alignment: start;
-                Txt { text: root.world.name; style: Type.title-small; accessible-id: "txt-world"; }
-                if root.world.hardcore: HorizontalLayout {
-                    Rectangle { width: 8px; }
-                    Icon { glyph: Icons.favorite; filled: true; size: 14px; color: Palette.danger; y: (parent.height - self.height) / 2; }
-                }
-            }
+            Txt { text: root.world.name; style: Type.title-small; accessible-id: "txt-world"; }
             Rectangle { height: 2px; }
             Txt {
                 text: root.world.error != "" ? @tr("worldUnreadable")
-                    : WorldsState.mode-label(root.world.mode) + " · " + WorldsState.difficulty-label(root.world.difficulty);
+                    : Fmt.dot(WorldsState.mode-label(root.world.mode) + " · " + WorldsState.difficulty-label(root.world.difficulty),
+                        root.world.hardcore ? @tr("worldHardcore") : "");
                 style: Type.body-small;
                 color: root.world.error != "" ? Palette.warning : Palette.text-secondary;
+                accessible-id: "txt-world-mode";
             }
             Txt {
-                text: Fmt.relative(root.world.last-ago) + " · " + root.world.size;
+                // Without a readable level.dat nobody knows when it was played.
+                text: Fmt.dot(root.world.error != "" ? "" : Fmt.last-session(root.world.last-ago), root.world.size);
                 style: Type.body-small;
                 color: Palette.text-muted;
             }
@@ -254,7 +262,7 @@ component DangerButton inherits Rectangle {
         y: 2px;
         height: 44px;
         border-radius: Theme.radius-control;
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: root.enabled ? Palette.danger.with-alpha(0.75) : Palette.border;
         background: ta.has-hover && root.enabled ? Palette.danger.with-alpha(0.08) : transparent;
     }
@@ -273,19 +281,17 @@ component DatapackRow inherits Rectangle {
     in property <DatapackItem> pack;
     in property <bool> editable;
     in property <int> revision;
-    // Divider(indent: 16, endIndent: 16) encima (todas menos la primera).
+    // Line above (every row but the first).
     in property <bool> divider;
-    height: row.preferred-height + (divider ? 1px : 0);
+    height: row.preferred-height + (divider ? Theme.hairline : 0);
     accessible-role: list-item;
     accessible-label: pack.name;
     accessible-id: "datapack";
     changed revision => { sw.checked = root.pack.enabled; }
-    if root.divider: Rectangle { x: 16px; y: 0; width: parent.width - 32px; height: 1px; background: Palette.border; }
+    if root.divider: Rectangle { x: 0; y: 0; width: parent.width; height: Theme.hairline; background: Palette.border; }
     row := HorizontalLayout {
-        y: root.divider ? 1px : 0;
+        y: root.divider ? Theme.hairline : 0;
         height: self.preferred-height;
-        padding-left: 16px;
-        padding-right: 8px;
         padding-top: 6px;
         padding-bottom: 6px;
         Icon {
@@ -328,12 +334,10 @@ component DatapackRow inherits Rectangle {
     }
 }
 
-// Lista de datapacks (_Datapacks).
+// List of datapacks (_Datapacks): rows of the panel of the world.
 component Datapacks inherits VerticalLayout {
     in property <bool> editable;
     property <[DatapackItem]> packs: WorldsState.datapacks;
-    // A box inside the panel of the world: without a line it needs a tone of its own.
-    property <color> fill: Palette.card(Theme.card-border ? Palette.surface1 : Palette.surface2);
     HorizontalLayout {
         height: 48px;
         Txt { text: @tr("kindDatapacks") + (root.packs.length > 0 ? " · " + root.packs.length : ""); style: Type.title-medium; horizontal-stretch: 0; y: (parent.height - self.height) / 2; accessible-id: "txt-datapacks"; }
@@ -352,33 +356,17 @@ component Datapacks inherits VerticalLayout {
         height: 36px + 32px;
         Spinner { }
     }
-    if !WorldsState.datapacks-loading && root.packs.length == 0: Rectangle {
-        border-radius: Theme.radius-card;
-        background: root.fill;
-        border-width: Theme.card-edge;
-        border-color: Palette.border;
-        height: empty.preferred-height;
-        empty := VerticalLayout {
-            padding: 17px;
-            Para { text: @tr("datapacksEmpty"); accessible-id: "datapacks-empty"; }
-        }
-    }
-    if root.packs.length > 0: Rectangle {
-        border-radius: Theme.radius-card;
-        background: root.fill;
-        border-width: Theme.card-edge;
-        border-color: Palette.border;
-        height: rows.preferred-height;
-        rows := VerticalLayout {
-            padding: 1px;
-            for p[i] in root.packs: DatapackRow { pack: p; divider: i > 0; editable: root.editable; revision: WorldsState.revision; }
-        }
-    }
+    if !WorldsState.datapacks-loading && root.packs.length == 0: Para { text: @tr("datapacksEmpty"); accessible-id: "datapacks-empty"; }
+    for p[i] in root.packs: DatapackRow { pack: p; divider: i > 0; editable: root.editable; revision: WorldsState.revision; }
 }
 
 // Panel del mundo elegido (_WorldDetail).
 component WorldDetail inherits Rectangle {
     in property <WorldItem> world;
+    // Only what is not already in view: the version if the instance runs another one, and the
+    // folder if it is not the name.
+    property <string> line: Fmt.dot(root.world.version == "" ? "" : @tr("worldSavedWith", root.world.version),
+        root.world.folder == root.world.name ? "" : @tr("worldFolder", root.world.folder));
     property <bool> editable: !WorldsState.running && world.error == "";
     // Panel estrecho: los segmentos de modo y dificultad van bajo su título.
     property <bool> narrow: self.width < 660px;
@@ -399,10 +387,10 @@ component WorldDetail inherits Rectangle {
         cheats.checked = root.world.cheats;
     }
     Flickable {
-        x: 1px;
-        y: 1px;
-        width: parent.width - 2px;
-        height: parent.height - 2px;
+        x: Theme.hairline;
+        y: Theme.hairline;
+        width: parent.width - 2 * Theme.hairline;
+        height: parent.height - 2 * Theme.hairline;
         content-height: body.preferred-height;
         body := VerticalLayout {
             padding: 20px;
@@ -435,11 +423,7 @@ component WorldDetail inherits Rectangle {
                             }
                         }
                     }
-                    // The folder only when it says something the name does not.
-                    MetaLine {
-                        text: Fmt.dot(Fmt.dot(root.world.folder == root.world.name ? "" : root.world.folder, root.world.version), root.world.size);
-                        line-id: "txt-world-line";
-                    }
+                    if root.line != "": MetaLine { text: root.line; line-id: "txt-world-line"; }
                 }
                 VerticalLayout {
                     alignment: center;
@@ -520,7 +504,7 @@ component WorldDetail inherits Rectangle {
             Rectangle {
                 border-radius: Theme.radius-card;
                 background: Palette.danger.with-alpha(0.06);
-                border-width: 1px;
+                border-width: Theme.hairline;
                 border-color: Palette.danger.with-alpha(0.25);
                 height: danger.preferred-height;
                 danger := HorizontalLayout {
@@ -572,14 +556,14 @@ export component WorldsTab inherits Rectangle {
         spacing: 20px;
         Flickable {
             width: root.list-w;
-            content-height: root.items.length * (78px + 8px) - 8px;
+            content-height: root.items.length * (78px + 4px) - 4px;
             for w[i] in root.items: WorldCard {
                 index: i; total: root.items.length;
                 destination <=> root.destination;
-                y: i * (78px + 8px);
+                y: i * (78px + 4px);
                 width: root.list-w;
                 world: w;
-                selected: i == WorldsState.selected;
+                chosen: i == WorldsState.selected;
                 clicked => { WorldsState.select(w.folder); }
             }
         }

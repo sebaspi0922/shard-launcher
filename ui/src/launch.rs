@@ -123,6 +123,9 @@ pub struct Launches {
     /// Downloads that the core reported as unverified (`Event::Notice`), per instance and in
     /// order of arrival, while its launch is being prepared.
     unverified: HashMap<String, Vec<String>>,
+    /// Running instances whose game Shard asked to close and is still there. A mark beside
+    /// the phase, not a phase: Worlds, Backups and the servers stay locked until it is gone.
+    stopping: HashSet<String>,
 }
 
 impl Launches {
@@ -151,6 +154,9 @@ impl Launches {
         // The notice is a detail of the preparation: it does not outlive it.
         if !matches!(s.phase, Phase::Preparing | Phase::Downloading { .. }) {
             self.unverified.remove(id);
+        }
+        if s.phase != Phase::Running {
+            self.stopping.remove(id);
         }
         if s.phase == Phase::Idle {
             self.states.remove(id);
@@ -333,6 +339,26 @@ impl Launches {
         if self.pending.iter().any(|p| p == id) {
             self.closed.insert(game_id, id.to_owned());
         }
+    }
+
+    /// Asks to stop `id`. `false` if it is not running or it was already asked.
+    pub fn begin_stop(&mut self, id: &str) -> bool {
+        self.phase(id) == Phase::Running && self.stopping.insert(id.to_owned())
+    }
+
+    /// The game did not close: it can be asked again.
+    pub fn end_stop(&mut self, id: &str) {
+        self.stopping.remove(id);
+    }
+
+    /// Shard asked its game to close and it is still there.
+    pub fn stopping(&self, id: &str) -> bool {
+        self.stopping.contains(id)
+    }
+
+    /// It is running, but another process opened it: its output does not reach this session.
+    pub fn outside(&self, id: &str) -> bool {
+        self.phase(id) == Phase::Running && self.external.contains(id)
     }
 
     /// Back to idle (when closing the error notice).
@@ -1457,6 +1483,63 @@ mod tests {
         assert_eq!(l.phase("a"), Phase::Idle);
         assert!(!l.sync_external(&[]));
         assert!(l.begin("a"));
+    }
+
+    #[test]
+    fn parar_solo_lo_que_esta_en_marcha_y_una_vez() {
+        let mut l = Launches::default();
+        assert!(!l.begin_stop("a"), "no hay partida");
+        l.begin("a");
+        assert!(!l.begin_stop("a"), "preparando no hay proceso que cerrar");
+        l.launched("a", 1);
+        assert_eq!(l.phase("a"), Phase::Starting);
+        assert!(!l.begin_stop("a"), "iniciando");
+        l.running("a");
+        assert!(!l.stopping("a"));
+        assert!(l.begin_stop("a"));
+        assert!(l.stopping("a") && !l.stopping("b"));
+        assert!(!l.begin_stop("a"), "ya se le pidió");
+        // Still the same phase: what depends on it stays locked.
+        assert_eq!(l.phase("a"), Phase::Running);
+        // It did not close: it can be asked again.
+        l.end_stop("a");
+        assert!(!l.stopping("a"));
+        assert!(l.begin_stop("a"));
+    }
+
+    #[test]
+    fn parando_se_acaba_con_la_partida() {
+        for fin in [Phase::Idle, Phase::Error, Phase::Preparing] {
+            let mut l = Launches::default();
+            l.restore("a", 1);
+            assert!(l.begin_stop("a"));
+            l.force("a", fin, None);
+            l.force("a", Phase::Running, None);
+            assert!(!l.stopping("a"), "{fin:?}: la siguiente partida no hereda");
+        }
+        // Running again (the poll or `resync` repeat it) does not forget it.
+        let mut l = Launches::default();
+        l.restore("a", 1);
+        assert!(l.begin_stop("a"));
+        l.resync(&[("a".into(), 1)]);
+        l.restore("a", 1);
+        assert!(l.stopping("a"));
+        l.on_event(&Event::GameExited {
+            game_id: 1,
+            instance_id: "a".into(),
+            code: None,
+            seconds_played: 1,
+        });
+        assert_eq!(l.phase("a"), Phase::Idle);
+        assert!(!l.stopping("a"));
+        // A game of another process: the poll is what sees it gone.
+        assert!(l.sync_external(&ids(&["b"])));
+        assert!(l.outside("b") && !l.outside("a"));
+        assert!(l.begin_stop("b"));
+        l.sync_external(&ids(&["b"]));
+        assert!(l.stopping("b"));
+        assert!(l.sync_external(&[]));
+        assert!(!l.stopping("b") && !l.outside("b"));
     }
 
     #[test]

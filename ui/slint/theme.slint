@@ -86,8 +86,6 @@ export global Palette {
     // Edge of what can open over a dialog (the dropdown of a field, the tooltip): in Shard both
     // are the same surface 3, and `border` there is 1.2:1.
     out property <color> layer-edge: Theme.card-border ? border : border-strong;
-    // Arrow of the version field in the create-instance dialog.
-    out property <color> dropdown-arrow: #FFFFFFB3;
 
     // Tonos de la marca (HCT del acento a 88/72/56/42).
     in-out property <[color]> brand: [#FFD69E, #EBA214, #B57B00, #875A00];
@@ -128,9 +126,14 @@ export global Theme {
     in-out property <length> radius-card: 10px;
     in-out property <length> radius-panel: 12px;
 
+    // Thickness of an edge or a divider: 1 px, but never less than a physical pixel, which in a
+    // small window is more than 1 px. The window sets it with its scale (`hairline_for`): `phx`
+    // does not exist in a global.
+    in-out property <length> hairline: 1px;
+
     // Whether cards and panels draw their edge. Shard separates them by tone.
     in-out property <bool> card-border: false;
-    out property <length> card-edge: card-border ? 1px : 0px;
+    out property <length> card-edge: card-border ? hairline : 0px;
 
     // Motion.
     out property <duration> fast: 150ms;

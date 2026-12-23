@@ -2,7 +2,7 @@
 // loader of an instance, with an optional prior backup. It uses the
 // selector from create_instance.slint; Rust (change_version.rs) decides.
 
-import { Palette, Type } from "../../theme.slint";
+import { Palette, Theme, Type } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
 import { Txt, Icon, Wrapped } from "../../components/base.slint";
 import { FilledButton, TextButton } from "../../components/buttons.slint";
@@ -64,7 +64,7 @@ component BackupCheck inherits Rectangle {
                 width: 18px;
                 height: 18px;
                 border-radius: 4px;
-                border-width: root.checked ? 0 : 1.5px;
+                border-width: root.checked ? 0 : max(1.5px, Theme.hairline);
                 // On the lighter row under the pointer `border-strong` falls to 2.7:1 in Shard.
                 border-color: !root.enabled ? Palette.border : ta.has-hover ? Palette.text-muted : Palette.border-strong;
                 background: !root.checked ? (root.enabled ? transparent : Palette.surface2) : root.enabled ? Palette.accent : Palette.text-disabled;
@@ -89,7 +89,6 @@ component BackupCheck inherits Rectangle {
 
 component ChangeVersionDialog inherits FormDialog {
     title: @tr("changeVersionTitle", ChangeVersionState.name);
-    icon: Icons.swap-vert;
     panel-width: 720px;
     dismissed => { ChangeVersionState.cancel(); }
     HorizontalLayout {
@@ -111,7 +110,7 @@ component ChangeVersionDialog inherits FormDialog {
     }
     Rectangle { height: 16px; }
     HorizontalLayout {
-        height: 300px;
+        height: 312px;
         VersionPicker {
             width: (parent.width - 20px) * 5 / 9;
             data: ChangeVersionState.picker;

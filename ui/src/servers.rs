@@ -11,9 +11,9 @@ use std::rc::Rc;
 
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-use crate::accounts::Accounts;
+use crate::accounts::{Accounts, active};
 use crate::content::{instance_badge, instance_option, plain_option};
-use crate::controller::{Controller, sync};
+use crate::controller::{Controller, fill, sync};
 use crate::errors::Failure;
 use crate::home::{self, Server, Status};
 use crate::{MainWindow, ServerCard, ServerMenu, ServersState, i18n};
@@ -492,8 +492,18 @@ impl Servers {
         iopts.extend(m.all.iter().map(|r| instance_option(&lang, r)));
         st.set_dialog_instance_options(ModelRc::from(Rc::new(VecModel::from(iopts))));
         st.set_dialog_instance(d.instance.clone().unwrap_or_default().into());
-        let mut aopts = vec![plain_option("", &t("serverAccountActive"))];
-        aopts.extend(self.accounts.accounts().iter().map(|a| {
+        let accounts = self.accounts.accounts();
+        // This option stores no account in the server: the name is the one active now, and the
+        // subtitle says that it follows it.
+        let active = match active(&accounts) {
+            Some(a) => fill(t("serverAccountActive"), &[("name", &a.name)]),
+            None => t("serverAccountActiveNone"),
+        };
+        let mut aopts = vec![crate::SelectOption {
+            subtitle: t("serverAccountActiveDesc").into(),
+            ..plain_option("", &active)
+        }];
+        aopts.extend(accounts.iter().map(|a| {
             crate::SelectOption {
                 value: a.id.as_str().into(),
                 label: a.name.as_str().into(),

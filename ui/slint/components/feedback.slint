@@ -53,7 +53,7 @@ export component ErrorNote inherits Rectangle {
     in-out property <bool> open;
     border-radius: Theme.radius-control;
     background: Palette.tinted(Palette.danger, 0.10);
-    border-width: 1px;
+    border-width: Theme.hairline;
     border-color: Palette.danger.with-alpha(0.35);
     accessible-role: text;
     accessible-label: message;
@@ -96,7 +96,7 @@ export component Snackbar inherits Rectangle {
     height: row.preferred-height;
     border-radius: Theme.radius-card;
     background: Theme.blend(Palette.surface3, Palette.background-deep);
-    border-width: 1px;
+    border-width: Theme.hairline;
     border-color: Palette.border;
     opacity: shown ? 1 : 0;
     animate opacity { duration: Theme.medium; }
@@ -115,13 +115,12 @@ export component Snackbar inherits Rectangle {
 }
 
 // Diálogo de formulario (AppDialog de common.dart): velo, panel centrado de
-// ancho máximo `panel-width`, relleno 24/24/24/20, cabecera con icono de
-// acento y título, 16 hasta el cuerpo. El cuerpo y las acciones van como
+// ancho máximo `panel-width`, relleno 24/24/24/20, cabecera con el
+// título, 16 hasta el cuerpo. El cuerpo y las acciones van como
 // hijos; para las acciones, `DialogActions` (24 por encima, a la derecha).
 // Teclado: el foco queda dentro y Esc cierra si es descartable (ModalScope).
 export component FormDialog inherits Rectangle {
     in property <string> title;
-    in property <string> icon;
     in property <length> panel-width: 440px;
     // `false` = ni el clic en el velo ni Esc cierran (login de Microsoft).
     in property <bool> dismissible: true;
@@ -143,7 +142,7 @@ export component FormDialog inherits Rectangle {
         height: body.preferred-height;
         border-radius: Theme.radius-panel;
         background: Palette.dialog;
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: Palette.border;
         drop-shadow-color: Theme.shadow;
         drop-shadow-blur: Theme.shadow-dialog-blur;
@@ -164,11 +163,8 @@ export component FormDialog inherits Rectangle {
                 padding-right: 24px;
                 padding-top: 24px;
                 padding-bottom: 20px;
-                HorizontalLayout {
-                    spacing: 12px;
-                    if root.icon != "": Icon { glyph: root.icon; size: 22px; color: Palette.text-secondary; y: (parent.height - self.height) / 2; }
-                    Txt { text: root.title; style: Type.title-large; accessible-id: "txt-dialog-title"; horizontal-stretch: 1; }
-                }
+                // Up to three lines: many titles carry a name, and it is what the question is about.
+                Wrapped { text: root.title; style: Type.title-large; color: Palette.text; max-lines: 3; accessible-id: "txt-dialog-title"; }
                 Rectangle { height: 16px; }
                 @children
             }
@@ -250,7 +246,7 @@ export component LaunchFailureNote inherits Rectangle {
     height: lay.preferred-height + 2px;
     border-radius: Theme.radius-card;
     background: Palette.tinted(Palette.danger, 0.14);
-    border-width: 1px;
+    border-width: Theme.hairline;
     border-color: Palette.danger.with-alpha(0.45);
     accessible-role: groupbox;
     accessible-label: failure.title;

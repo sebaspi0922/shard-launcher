@@ -9,7 +9,7 @@ import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Txt, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.slint";
-import { LabeledField } from "../components/inputs.slint";
+import { FieldLabel, LabeledField } from "../components/inputs.slint";
 import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog } from "../components/feedback.slint";
 import { ModalScope } from "../components/modal.slint";
 import { TipArea } from "../components/common.slint";
@@ -193,7 +193,7 @@ component Favicon inherits Rectangle {
     }
     Rectangle {
         border-radius: parent.border-radius;
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: Palette.hairline;
     }
 }
@@ -496,18 +496,18 @@ component MenuRow inherits Rectangle {
 component MenuPanel inherits Rectangle {
     background: Theme.blend(Palette.surface3, Palette.background);
     border-radius: 10px;
-    border-width: 1px;
+    border-width: Theme.hairline;
     border-color: Palette.border;
     drop-shadow-color: Theme.shadow-popup;
     drop-shadow-blur: 16px;
     drop-shadow-offset-y: 6px;
     clip: true;
     accessible-role: list;
-    width: col.preferred-width + 2px;
-    height: col.preferred-height + 2px;
+    width: col.preferred-width + 2 * Theme.hairline;
+    height: col.preferred-height + 2 * Theme.hairline;
     col := VerticalLayout {
-        x: 1px;
-        y: 1px;
+        x: Theme.hairline;
+        y: Theme.hairline;
         padding-top: 4px;
         padding-bottom: 4px;
         @children
@@ -518,7 +518,6 @@ component MenuPanel inherits Rectangle {
 component ServerDialog inherits Rectangle {
     FormDialog {
         title: ServersState.dialog-editing ? @tr("serverEdit") : @tr("serverAdd");
-        icon: Icons.dns;
         panel-width: 480px;
         dismissible: !ServersState.dialog-busy;
         accessible-id: "server-dialog";
@@ -531,7 +530,6 @@ component ServerDialog inherits Rectangle {
         address := LabeledField {
             label: @tr("serverAddress");
             placeholder: "play.example.net:25565";
-            prefix-icon: Icons.language;
             error: ServersState.dialog-error;
             enabled: !ServersState.dialog-busy;
             text <=> ServersState.dialog-address;
@@ -539,7 +537,7 @@ component ServerDialog inherits Rectangle {
             edited => { ServersState.address-edited(); }
             accepted => { ServersState.dialog-save(); }
         }
-        Rectangle { height: 12px; }
+        Rectangle { height: 16px; }
         LabeledField {
             label: @tr("serverName");
             placeholder: @tr("serverNameHint");
@@ -549,24 +547,27 @@ component ServerDialog inherits Rectangle {
             accepted => { ServersState.dialog-save(); }
         }
         Rectangle { height: 16px; }
-        Txt { text: @tr("serverInstance"); style: Type.label-large; }
-        Rectangle { height: 8px; }
+        FieldLabel { text: @tr("serverInstance"); }
+        // The button brings 4 px more: its touch margin.
+        Rectangle { height: 2px; }
         SelectButton {
             options: ServersState.dialog-instance-options;
             value: ServersState.dialog-instance;
             enabled: !ServersState.dialog-busy;
             menu-min-width: 432px;
+            accessible-label: @tr("serverInstance");
             accessible-id: "select";
             changed(v) => { ServersState.dialog-instance-changed(v); }
         }
         Rectangle { height: 12px; }
-        Txt { text: @tr("serverAccount"); style: Type.label-large; }
-        Rectangle { height: 8px; }
+        FieldLabel { text: @tr("serverAccount"); }
+        Rectangle { height: 2px; }
         SelectButton {
             options: ServersState.dialog-account-options;
             value: ServersState.dialog-account;
             enabled: !ServersState.dialog-busy;
             menu-min-width: 432px;
+            accessible-label: @tr("serverAccount");
             accessible-id: "select";
             changed(v) => { ServersState.dialog-account-changed(v); }
         }

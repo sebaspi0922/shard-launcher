@@ -4,6 +4,7 @@
 //! - `--version` → `BedrockOnLinux 3.0.2`.
 //! - `versions --beta` → per edition a header `Nombre  (--mc <id>)` and one line per build
 //!   (`    1.26.71.1     installed`).
+//! - `instances close default` (3.0.0 and later) asks the game to close and waits for it.
 //! - `play` opens the game (its own process); `setup --mc <release|preview> [--version B]`
 //!   installs a build and leaves it selected.
 //! - `play` says on stdout, in English, when Xbox Live is signed out ([`account_line`]);
@@ -12,6 +13,7 @@
 //! Shard never calls `inject`, `betterrtx` or anything from LeviLamina.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -27,6 +29,8 @@ pub const LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/Wyze3306/BedrockOnLinux/releases/latest";
 /// Where Shard leaves the AppImage it installs (inside `bedrock/`).
 pub const APPIMAGE: &str = "engines/bol/BedrockOnLinux.AppImage";
+/// How long `instances close` may take: BoL gives the game 15 s before stopping its prefix.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(40);
 
 /// `BedrockOnLinux 3.0.2` → `3.0.2`.
 pub fn parse_version(out: &str) -> Option<String> {
@@ -439,6 +443,33 @@ pub fn worlds_dir(host: &Host, d: Option<&Detected>) -> Option<PathBuf> {
     let dir = data_dir(host, d)?
         .join("compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock");
     dir.is_dir().then_some(dir)
+}
+
+/// Asks BedrockOnLinux to close the game of its default profile (the one `play` opens): the
+/// window first, then the processes. The game does not save the last seconds of an open world
+/// (seen with a real one): it has to be left first. `false` if it could not
+/// (before 3.0.0 there is no `instances`; or the game is not registered yet).
+///
+/// Never as a Flatpak: `flatpak run` opens another sandbox, which does not see the processes of
+/// the one that plays, so BoL takes its game for a dead one and deletes its record. `flatpak
+/// enter` does not do either: it has none of the environment of `play` and ends with 0 even if
+/// the command fails (flatpak 1.16.1).
+///
+/// Never `--all`: it also closes the profiles that Shard did not open.
+pub(crate) async fn close(d: &Detected) -> bool {
+    if d.via == Via::Flatpak {
+        return false;
+    }
+    let mut cmd = tokio::process::Command::new(&d.path);
+    cmd.args(["instances", "close", "default"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    matches!(
+        tokio::time::timeout(CLOSE_TIMEOUT, cmd.status()).await,
+        Ok(Ok(status)) if status.success()
+    )
 }
 
 #[derive(Debug, Deserialize)]

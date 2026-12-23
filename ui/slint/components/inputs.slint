@@ -1,7 +1,7 @@
 // Text fields with the `inputDecorationTheme` of app_theme.dart.
 
 import { Palette, Theme, Type } from "../theme.slint";
-import { Icon, Txt } from "base.slint";
+import { Icon, Txt, Wrapped } from "base.slint";
 import { FocusRings } from "focus.slint";
 
 // Horizontal scroll of a single-line TextInput inside a clip of width
@@ -36,7 +36,7 @@ export component TextField inherits Rectangle {
     height: 48px;
     border-radius: Theme.radius-control;
     background: Palette.card(Palette.surface1);
-    border-width: input.has-focus ? 1.5px : 1px;
+    border-width: input.has-focus ? max(1.5px, Theme.hairline) : Theme.hairline;
     border-color: input.has-focus ? Palette.accent : Palette.border-strong;
     accessible-role: text-input;
     // No visible label: the screen reader names the field by its
@@ -116,10 +116,14 @@ export component TextField inherits Rectangle {
     }
 }
 
-// TextField with floating label, help text and error (InputDecoration
-// with labelText/helperText/errorText and the theme's OutlineInputBorder): box of
-// 48 with a 1 border (1.5 on focus), the label rises to the border with focus or
-// with text, and below, 4 further down, the help or the error.
+// Name of a field, above it. The field already says it to the screen reader.
+export component FieldLabel inherits Txt {
+    style: Type.caption;
+    color: Palette.text-secondary;
+    accessible-role: none;
+}
+
+// Field with its name above and, below, help or an error.
 export component LabeledField inherits VerticalLayout {
     in-out property <string> text <=> input.text;
     in property <string> label;
@@ -127,14 +131,9 @@ export component LabeledField inherits VerticalLayout {
     in property <string> helper;
     // Not empty = in red in place of the help.
     in property <string> error;
-    in property <string> prefix-icon;
     // Hidden text (password).
     in property <bool> password;
     in property <bool> enabled: true;
-    // Size of the typed text (bodyLarge, like Flutter).
-    in property <length> text-size: Type.body-large.size;
-    // Color of what is behind (label gap over the border).
-    in property <color> backdrop: Palette.dialog;
     out property <bool> has-focus: input.has-focus;
     callback edited(string);
     callback accepted(string);
@@ -147,56 +146,39 @@ export component LabeledField inherits VerticalLayout {
         input.text = v;
         root.edited(v);
     }
-    property <bool> floating: input.has-focus || root.text != "";
     property <color> edge: !root.enabled ? Palette.border : root.error != "" ? Palette.danger : input.has-focus ? Palette.accent : Palette.border-strong;
-    property <length> lead: root.prefix-icon != "" ? 48px : 14px;
+    Rectangle {
+        height: lab.height + 6px;
+        lab := FieldLabel {
+            // With `x` and `y` it is out of the layout: a long name does not widen the form.
+            x: 0;
+            y: 0;
+            width: parent.width;
+            text: root.label;
+        }
+        TouchArea { enabled: root.enabled; clicked => { input.focus(); } }
+    }
     box := Rectangle {
-        // Dense: 47; the leading icon asks for 48 (the prefix's BoxConstraints).
-        height: root.prefix-icon != "" ? 48px : 47px;
+        height: 40px;
         border-radius: Theme.radius-control;
         background: Palette.surface1;
-        border-width: input.has-focus ? 1.5px : 1px;
+        border-width: input.has-focus ? max(1.5px, Theme.hairline) : Theme.hairline;
         border-color: root.edge;
-        if root.prefix-icon != "": Icon {
-            x: (48px - self.width) / 2;
-            glyph: root.prefix-icon;
-            size: 18px;
-            color: Palette.text-muted;
-        }
-        if root.floating && root.label != "": Rectangle {
-            x: 18px - 4px;
-            y: -1px;
-            width: lab.preferred-width + 8px;
-            height: 3px;
-            // Opaque: through glass, the border would run behind the label.
-            background: Theme.blend(root.backdrop, Palette.background);
-        }
-        lab := Txt {
-            x: root.floating ? 18px : root.lead + 4px;
-            // Up top, centred on the border.
-            y: root.floating ? 0.5px - self.height / 2 : (parent.height - self.height) / 2;
-            width: self.preferred-width;
-            text: root.label;
-            style: root.floating ? Type.caption : Type.body;
-            color: !root.enabled ? Palette.text-disabled : root.error != "" ? Palette.danger : root.floating ? Palette.accent : Palette.text-secondary;
-            accessible-role: none;
-        }
-        if root.text == "" && root.floating: Text {
-            x: root.lead + 4px;
-            width: parent.width - self.x - 14px;
+        // 12 px, where the text of a `SelectButton` starts: the values of a dialog line up.
+        if root.text == "": Text {
+            x: 12px;
+            width: parent.width - 24px;
             text: root.placeholder;
             font-family: Theme.family;
-            font-size: Type.body-medium.size;
+            font-size: Type.body.size;
             color: Palette.text-muted;
             vertical-alignment: center;
             overflow: elide;
             accessible-role: none;
         }
-        // The clip goes in here and not in `box`, which would cut the floating
-        // label (it rises above the border).
         Rectangle {
-            x: root.lead + 4px;
-            width: parent.width - self.x - 14px;
+            x: 12px;
+            width: parent.width - 24px;
             height: parent.height;
             clip: true;
             input := TextInput {
@@ -205,7 +187,7 @@ export component LabeledField inherits VerticalLayout {
                 width: max(1px, parent.width - self.text-cursor-width, self.preferred-width);
                 height: parent.height;
                 font-family: Theme.family;
-                font-size: root.text-size;
+                font-size: Type.body.size;
                 color: root.enabled ? Palette.text : Palette.text-disabled;
                 selection-background-color: Palette.selection;
                 selection-foreground-color: Palette.text;
@@ -222,13 +204,11 @@ export component LabeledField inherits VerticalLayout {
         }
     }
     if root.helper != "" || root.error != "": Rectangle { height: 4px; }
-    if root.helper != "" || root.error != "": HorizontalLayout {
-        padding-left: 18px;
-        Txt {
-            text: root.error != "" ? root.error : root.helper;
-            style: Type.body-small;
-            color: root.error != "" ? Palette.danger : Palette.text-secondary;
-        }
+    if root.helper != "" || root.error != "": Wrapped {
+        text: root.error != "" ? root.error : root.helper;
+        style: Type.caption;
+        max-lines: 2;
+        color: root.error != "" ? Palette.danger : Palette.text-secondary;
     }
     public function focus-input() { input.focus(); }
     // Selects all the text (TextSelection of the whole initial value).

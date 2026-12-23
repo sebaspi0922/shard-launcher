@@ -936,6 +936,9 @@ impl crate::controller::Actions for Recorder {
     fn play(&self, id: &str) {
         self.push(format!("play {id}"));
     }
+    fn stop(&self, id: &str) {
+        self.push(format!("stop {id}"));
+    }
     fn join_server(&self, instance_id: &str, address: &str, account: Option<&str>) {
         self.push(format!("join {instance_id} {address} {account:?}"));
     }

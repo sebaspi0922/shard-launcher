@@ -145,7 +145,7 @@ component DiagnosisRow inherits Rectangle {
     accessible-role: groupbox;
     accessible-label: d.title;
     accessible-description: Fmt.dot(DoctorState.severity-name(d.severity), root.unsure ? @tr("doctorPossibleCause") : "");
-    if !root.first: Rectangle { y: 0; height: 1px; background: Palette.border; }
+    if !root.first: Rectangle { y: 0; height: Theme.hairline; background: Palette.border; }
     lay := HorizontalLayout {
         padding-top: root.first ? 0px : 16px;
         // The 48 px target of «Aplicar» already leaves 6 px under its edge.
@@ -223,7 +223,7 @@ component PlanRow inherits Rectangle {
     accessible-role: list-item;
     accessible-label: a.title;
     accessible-id: "plan-item";
-    if !root.first: Rectangle { y: 0; height: 1px; background: Palette.border; }
+    if !root.first: Rectangle { y: 0; height: Theme.hairline; background: Palette.border; }
     lay := HorizontalLayout {
         padding-top: root.first ? 0px : 12px;
         padding-bottom: 12px;
@@ -271,7 +271,6 @@ export component DoctorLayer inherits Rectangle {
         : root.stage == 3 ? @tr("doctorAutoApplying") : root.stage == 2 ? (root.has-plan ? @tr("doctorAutoPlanTitle") : @tr("doctorAutoNothing")) : root.summary;
     if DoctorState.open: FormDialog {
         title: @tr("doctorTitle", DoctorState.instance-name);
-        icon: Icons.stethoscope;
         panel-width: 720px;
         accessible-id: "doctor";
         // The button that was pressed is gone when these end: the focus comes back to the dialog.
@@ -353,7 +352,7 @@ export component DoctorLayer inherits Rectangle {
                     }
                     if root.results && (DoctorState.diagnoses.length > 0 || root.excerpt): VerticalLayout {
                         padding-bottom: 16px;
-                        Rectangle { height: 1px; background: Palette.border; }
+                        Rectangle { height: Theme.hairline; background: Palette.border; }
                     }
                     if !root.plan-view && root.excerpt: VerticalLayout {
                         padding-bottom: 16px;

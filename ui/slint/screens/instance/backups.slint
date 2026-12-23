@@ -6,7 +6,6 @@
 //
 // Rust (`backups::Backups`) rellena `BackupsState` y atiende sus callbacks.
 
-import { GroupItem } from "../../components/group.slint";
 import { Palette, Theme, Type, TextStyle } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
 import { Fmt } from "../../fmt.slint";
@@ -15,11 +14,12 @@ import { ListCell } from "../../components/list.slint";
 import { Txt, Icon, Spinner, InterMetrics } from "../../components/base.slint";
 import { FilledButton, TextButton } from "../../components/buttons.slint";
 import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog } from "../../components/feedback.slint";
-import { Panel, ColorBadge } from "../../components/panels.slint";
-import { TipArea } from "../../components/common.slint";
+import { Panel } from "../../components/panels.slint";
+import { MetaLine, TipArea } from "../../components/common.slint";
 import { MenuPanel, MenuEntry } from "../../components/menu.slint";
 import { ModalScope } from "../../components/modal.slint";
 import { Switch, Slider } from "../../components/controls.slint";
+import { SelectButton, SelectOption } from "../../components/select.slint";
 import { LabeledField } from "../../components/inputs.slint";
 
 // Una copia tal como se ve en la lista.
@@ -155,6 +155,9 @@ component RowIconButton inherits Rectangle {
     in property <bool> filled;
     in property <color> tint: Palette.text-secondary;
     in property <string> tooltip;
+    // `false`: the icon only shows with the pointer or the keyboard focus on it. The button keeps
+    // its place and its Tab stop.
+    in property <bool> shown: true;
     callback clicked;
     width: 48px;
     height: 48px;
@@ -167,14 +170,19 @@ component RowIconButton inherits Rectangle {
         height: 40px;
         border-radius: Theme.radius-control;
         background: ta.has-hover ? root.tint.with-alpha(0.08) : transparent;
-        Icon { glyph: root.icon; filled: root.filled; size: 19px; color: root.tint; }
+        Icon {
+            visible: root.shown || ta.has-hover || fr.focus-visible;
+            glyph: root.icon;
+            filled: root.filled;
+            size: 19px;
+            color: root.tint;
+        }
     }
     ta := TipArea { tip: root.tooltip; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
-// OutlinedButton.icon de la fila (minimumSize 34): icono 18 + texto, 42
-// visibles (12 + 18 + 12) en un área de 48. Deshabilitado con el juego
-// abierto, con el aviso en el globo.
+// Outlined button of the row: text only, 40 visible in an area of 48. Off while the game is
+// open, and its tooltip says why.
 component RestoreButton inherits Rectangle {
     in property <bool> enabled: true;
     in property <string> tooltip;
@@ -185,13 +193,18 @@ component RestoreButton inherits Rectangle {
     accessible-label: @tr("backupRestore");
     accessible-enabled: enabled;
     accessible-action-default => { if enabled { clicked(); } }
-    fr := FocusRing { enabled: root.enabled; activated => { root.clicked(); } }
+    fr := FocusRing {
+        enabled: root.enabled;
+        ring-y: 4px;
+        ring-height: 40px;
+        activated => { root.clicked(); }
+    }
     property <color> fg: enabled ? Palette.text : Palette.text-disabled;
     Rectangle {
-        y: 3px;
-        height: 42px;
+        y: 4px;
+        height: 40px;
         border-radius: Theme.radius-control;
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: root.enabled ? Palette.border-strong : Palette.border;
         background: !root.enabled ? transparent : ta.has-hover ? Palette.surface2 : Palette.surface1;
         animate background { duration: Theme.fast; }
@@ -199,8 +212,6 @@ component RestoreButton inherits Rectangle {
     lay := HorizontalLayout {
         padding-left: 16px;
         padding-right: 16px;
-        spacing: 8px;
-        Icon { glyph: Icons.settings-backup-restore; size: 18px; color: root.fg; y: (parent.height - self.height) / 2; }
         Txt { text: @tr("backupRestore"); style: Type.label-large; color: root.fg; y: (parent.height - self.height) / 2; }
     }
     ta := TipArea {
@@ -210,225 +221,109 @@ component RestoreButton inherits Rectangle {
     }
 }
 
-// Una copia (_BackupRow): icono, título con insignias, fecha · hace cuánto
-// · tamaño, fijar, «Restaurar» y ⋮.
+// A backup (_BackupRow): title and data line, pin, «Restaurar» and ⋮. A click on the row does
+// nothing: restoring always starts at its button, or with Enter on the row, and asks.
 component BackupRow inherits ListCell {
     available: !BackupsState.locked;
     activate => { if !BackupsState.locked { BackupsState.open-restore(root.item); } }
     in property <BackupItem> item;
+    // Without a label the title already says «Copia automática».
+    property <string> facts: Fmt.dot(root.item.automatic && root.item.label != "" ? @tr("backupAutoBadge") : "",
+        root.item.date + " · " + Fmt.relative(root.item.ago) + " · " + root.item.size);
     height: 68px;
     accessible-role: groupbox;
     accessible-label: item.title;
     accessible-id: "backup";
     accessible-enabled: !BackupsState.locked;
     accessible-action-default => { root.activate(); }
-    HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 8px;
-        padding-top: 10px;
-        padding-bottom: 10px;
-        Rectangle {
-            width: 42px;
-            height: 42px;
-            y: (parent.height - self.height) / 2;
-            border-radius: 10px;
-            background: Palette.surface2;
-            border-width: Theme.card-edge;
-            border-color: Palette.border;
-            Icon { glyph: root.item.automatic ? Icons.schedule : Icons.inventory-2; size: 20px; color: Palette.text-secondary; }
-        }
-        Rectangle { width: 16px; }
-        VerticalLayout {
-            horizontal-stretch: 1;
-            alignment: center;
-            HorizontalLayout {
-                alignment: start;
-                Txt { text: root.item.title; style: Type.title-small; y: (parent.height - self.height) / 2; }
-                Rectangle { width: 8px; }
-                if root.item.automatic && root.item.label != "": ColorBadge { text: @tr("backupAutoBadge"); tint: Palette.text-secondary; y: (parent.height - self.height) / 2; }
-                if root.item.pinned: Rectangle { width: 4px; }
-                if root.item.pinned: ColorBadge { text: @tr("backupPinnedBadge"); tint: Palette.warning; y: (parent.height - self.height) / 2; }
+    // The pointer is on the row, also over its buttons. No `clicked` on purpose.
+    hover := TouchArea {
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 8px;
+            padding-top: 10px;
+            padding-bottom: 10px;
+            TipArea {
+                horizontal-stretch: 1;
+                min-width: 0;
+                tip: Fmt.dot(name.elided ? root.item.title : "", line.elided ? root.facts : "");
+                VerticalLayout {
+                    alignment: center;
+                    name := Txt { text: root.item.title; style: Type.label; }
+                    Rectangle { height: 2px; }
+                    line := MetaLine { text: root.facts; color: Palette.text-muted; line-id: "txt-backup-line"; }
+                }
             }
-            Rectangle { height: 2px; }
-            Txt {
-                text: root.item.date + "  ·  " + Fmt.relative(root.item.ago) + "  ·  " + root.item.size;
-                style: Type.body-small;
-                color: Palette.text-muted;
+            RowIconButton {
+                y: (parent.height - self.height) / 2;
+                icon: Icons.push-pin;
+                filled: root.item.pinned;
+                tint: root.item.pinned ? Palette.text : Palette.text-muted;
+                shown: root.item.pinned || hover.has-hover;
+                tooltip: root.item.pinned ? @tr("backupUnpin") : @tr("backupPin");
+                accessible-id: "pin";
+                clicked => { BackupsState.set-pinned(root.item.id, !root.item.pinned); }
             }
-        }
-        RowIconButton {
-            y: (parent.height - self.height) / 2;
-            icon: Icons.push-pin;
-            filled: root.item.pinned;
-            tint: root.item.pinned ? Palette.warning : Palette.text-secondary;
-            tooltip: root.item.pinned ? @tr("backupUnpin") : @tr("backupPin");
-            accessible-id: "pin";
-            clicked => { BackupsState.set-pinned(root.item.id, !root.item.pinned); }
-        }
-        Rectangle { width: 4px; }
-        RestoreButton {
-            y: (parent.height - self.height) / 2;
-            enabled: !BackupsState.locked;
-            tooltip: BackupsState.locked ? @tr("closeGameFirst") : "";
-            accessible-id: "restore";
-            clicked => { BackupsState.open-restore(root.item); }
-        }
-        Rectangle { width: 4px; }
-        more := RowIconButton {
-            y: (parent.height - self.height) / 2;
-            icon: Icons.more-vert;
-            tooltip: @tr("instanceMore");
-            accessible-id: "dots";
-            clicked => {
-                // MenuAnchor con alignmentOffset (-140, 4).
-                BackupsState.menu-item = root.item;
-                BackupsState.menu-x = self.absolute-position.x - 140px;
-                BackupsState.menu-y = self.absolute-position.y + self.height + 4px;
-                BackupsState.menu-open = true;
+            Rectangle { width: 4px; }
+            RestoreButton {
+                y: (parent.height - self.height) / 2;
+                enabled: !BackupsState.locked;
+                tooltip: BackupsState.locked ? @tr("closeGameFirst") : "";
+                accessible-id: "restore";
+                clicked => { BackupsState.open-restore(root.item); }
+            }
+            Rectangle { width: 4px; }
+            more := RowIconButton {
+                y: (parent.height - self.height) / 2;
+                icon: Icons.more-vert;
+                tooltip: @tr("instanceMore");
+                accessible-id: "dots";
+                clicked => {
+                    // MenuAnchor con alignmentOffset (-140, 4).
+                    BackupsState.menu-item = root.item;
+                    BackupsState.menu-x = self.absolute-position.x - 140px;
+                    BackupsState.menu-y = self.absolute-position.y + self.height + 4px;
+                    BackupsState.menu-open = true;
+                }
             }
         }
     }
 }
 
-// Una píldora de PillTabs (media.dart _Pill): 14/8 de relleno más el borde.
-component Pill inherits GroupItem {
-    in property <string> text;
-    width: t.preferred-width + 30px;
-    height: 36px;
-    border-radius: 18px;
-    background: !root.available ? (root.selected ? Palette.surface2 : transparent) : root.selected ? Palette.accent-container : ta.has-hover ? Palette.surface2 : Palette.surface1;
-    border-width: 1px;
-    border-color: !root.available ? Palette.border : root.selected ? Palette.accent.with-alpha(0.75) : Palette.border-strong;
-    animate background { duration: Theme.fast; }
-    accessible-role: button;
-    accessible-label: text;
-    accessible-checkable: true;
-    accessible-checked: root.selected;
-    accessible-enabled: root.available;
-    accessible-action-default => { if root.available { root.clicked(); } }
-    t := Txt {
-        x: 15px;
-        y: (parent.height - self.height) / 2;
-        width: self.preferred-width;
-        text: root.text;
-        style: { size: Type.label-large.size, weight: root.selected ? 600 : 500, line-height: Type.label-large.line-height, letter-spacing: 0, nudge: Type.label-large.nudge };
-        color: !root.available ? Palette.text-disabled : root.selected ? Palette.on-accent-container : Palette.text-secondary;
-    }
-    ta := TouchArea { enabled: root.available; mouse-cursor: pointer; clicked => { root.press(); } }
-}
-
-// PillTabs de las frecuencias: Wrap con 8 entre píldoras y entre filas.
-// Hasta 6 (las 5 de serie y la de la instancia si es otra).
-component IntervalPills inherits Rectangle {
-    property <int> destination: -1;
-    in property <[int]> hours;
-    in property <int> selected;
-    callback picked(int);
-    property <length> gap: 8px;
-    property <length> line: 36px + gap;
-    // ¿Cabe la píldora i en la fila de la anterior?
-    property <bool> fit1: p0.x + p0.width + gap + p1.width <= root.width;
-    property <bool> fit2: p1.x + p1.width + gap + p2.width <= root.width;
-    property <bool> fit3: p2.x + p2.width + gap + p3.width <= root.width;
-    property <bool> fit4: p3.x + p3.width + gap + p4.width <= root.width;
-    property <bool> fit5: p4.x + p4.width + gap + p5.width <= root.width;
-    property <length> bottom: hours.length > 5 ? p5.y : hours.length > 4 ? p4.y : hours.length > 3 ? p3.y
-        : hours.length > 2 ? p2.y : hours.length > 1 ? p1.y : p0.y;
-    height: hours.length == 0 ? 0 : bottom + 36px;
-    accessible-role: groupbox;
-    accessible-label: @tr("backupInterval");
-    p0 := Pill {
-        position: 0;
-        total: root.hours.length;
-        available: BackupsState.auto;
-        target <=> root.destination;
-        x: 0;
-        y: 0;
-        visible: root.hours.length > 0;
-        text: Intervals.label(root.hours[0]);
-        selected: root.hours[0] == root.selected;
-        accessible-id: "interval";
-        clicked => { root.picked(root.hours[0]); }
-    }
-    p1 := Pill {
-        position: 1;
-        total: root.hours.length;
-        available: BackupsState.auto;
-        target <=> root.destination;
-        x: root.fit1 ? p0.x + p0.width + root.gap : 0;
-        y: root.fit1 ? p0.y : p0.y + root.line;
-        visible: root.hours.length > 1;
-        text: Intervals.label(root.hours[1]);
-        selected: root.hours[1] == root.selected;
-        accessible-id: "interval";
-        clicked => { root.picked(root.hours[1]); }
-    }
-    p2 := Pill {
-        position: 2;
-        total: root.hours.length;
-        available: BackupsState.auto;
-        target <=> root.destination;
-        x: root.fit2 ? p1.x + p1.width + root.gap : 0;
-        y: root.fit2 ? p1.y : p1.y + root.line;
-        visible: root.hours.length > 2;
-        text: Intervals.label(root.hours[2]);
-        selected: root.hours[2] == root.selected;
-        accessible-id: "interval";
-        clicked => { root.picked(root.hours[2]); }
-    }
-    p3 := Pill {
-        position: 3;
-        total: root.hours.length;
-        available: BackupsState.auto;
-        target <=> root.destination;
-        x: root.fit3 ? p2.x + p2.width + root.gap : 0;
-        y: root.fit3 ? p2.y : p2.y + root.line;
-        visible: root.hours.length > 3;
-        text: Intervals.label(root.hours[3]);
-        selected: root.hours[3] == root.selected;
-        accessible-id: "interval";
-        clicked => { root.picked(root.hours[3]); }
-    }
-    p4 := Pill {
-        position: 4;
-        total: root.hours.length;
-        available: BackupsState.auto;
-        target <=> root.destination;
-        x: root.fit4 ? p3.x + p3.width + root.gap : 0;
-        y: root.fit4 ? p3.y : p3.y + root.line;
-        visible: root.hours.length > 4;
-        text: Intervals.label(root.hours[4]);
-        selected: root.hours[4] == root.selected;
-        accessible-id: "interval";
-        clicked => { root.picked(root.hours[4]); }
-    }
-    p5 := Pill {
-        position: 5;
-        total: root.hours.length;
-        available: BackupsState.auto;
-        target <=> root.destination;
-        x: root.fit5 ? p4.x + p4.width + root.gap : 0;
-        y: root.fit5 ? p4.y : p4.y + root.line;
-        visible: root.hours.length > 5;
-        text: Intervals.label(root.hours[5]);
-        selected: root.hours[5] == root.selected;
-        accessible-id: "interval";
-        clicked => { root.picked(root.hours[5]); }
-    }
-}
-
-// Panel de copias automáticas (_AutoSettings).
+// Panel of the automatic backups (_AutoSettings).
 component AutoSettings inherits Panel {
     accessible-role: groupbox;
     accessible-label: @tr("backupAutoTitle");
     accessible-id: "auto";
+    // The controls change their own value and lose the binding: when Rust goes back (the save
+    // failed) or another instance comes in, they are told.
+    property <bool> on: BackupsState.auto;
+    property <string> every: BackupsState.interval;
+    property <int> keep: BackupsState.keep;
+    changed on => { toggle.checked = root.on; }
+    changed every => { freq.value = root.every; }
+    changed keep => { count.value = clamp(root.keep, 1, 20); }
+    property <[SelectOption]> usual: [
+        { value: "6", label: Intervals.label(6) },
+        { value: "12", label: Intervals.label(12) },
+        { value: "24", label: Intervals.label(24) },
+        { value: "72", label: Intervals.label(72) },
+        { value: "168", label: Intervals.label(168) },
+    ];
+    // An instance with another interval of its own (Rust puts it sixth): the same five and that one.
+    property <[SelectOption]> with-own: [
+        { value: "6", label: Intervals.label(6) },
+        { value: "12", label: Intervals.label(12) },
+        { value: "24", label: Intervals.label(24) },
+        { value: "72", label: Intervals.label(72) },
+        { value: "168", label: Intervals.label(168) },
+        { value: "" + BackupsState.intervals[5], label: Intervals.label(BackupsState.intervals[5]) },
+    ];
     HorizontalLayout {
         height: 48px;
-        Icon { glyph: Icons.autorenew; size: 18px; color: Palette.text-secondary; y: (parent.height - self.height) / 2; }
-        Rectangle { width: 8px; }
         Txt { text: @tr("backupAutoTitle"); style: Type.title-small; horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
-        Switch {
-            checked: BackupsState.auto;
+        toggle := Switch {
+            checked: root.on;
             label: @tr("backupAutoTitle");
             accessible-id: "auto-switch";
             toggled(v) => { BackupsState.set-auto(v); }
@@ -436,35 +331,41 @@ component AutoSettings inherits Panel {
     }
     Rectangle { height: 4px; }
     Lines { text: @tr("backupAutoDesc"); style: Type.body-small; }
-    // Off: every option in the disabled colours, and it does not answer.
-    Rectangle {
-        height: opts.preferred-height;
-        opts := VerticalLayout {
-            Rectangle { height: 20px; }
-            Txt { text: @tr("backupInterval"); style: Type.label-large; color: BackupsState.auto ? Palette.text : Palette.text-disabled; }
-            Rectangle { height: 8px; }
-            IntervalPills {
-                hours: BackupsState.intervals;
-                selected: BackupsState.interval;
-                picked(h) => { BackupsState.set-interval(h); }
-            }
-            Rectangle { height: 20px; }
-            HorizontalLayout {
-                Txt { text: @tr("backupKeep"); style: Type.label-large; color: BackupsState.auto ? Palette.text : Palette.text-disabled; horizontal-stretch: 1; accessible-id: "txt-keep"; }
-                Txt { text: @tr("backupKeepCount", BackupsState.keep); style: Type.title-small; color: BackupsState.auto ? Palette.accent : Palette.text-disabled; horizontal-stretch: 0; width: self.preferred-width; }
-            }
-            Slider {
-                value: clamp(BackupsState.keep, 1, 20);
-                minimum: 1;
-                maximum: 20;
-                step: 1;
-                label: @tr("backupKeep");
-                enabled: BackupsState.auto;
-                accessible-id: "keep";
-                changed(v) => { BackupsState.set-keep(round(v)); }
-            }
+    Rectangle { height: 12px; }
+    // Off: the dropdown and the slider in the disabled colours, and they do not answer.
+    HorizontalLayout {
+        height: 48px;
+        Txt {
+            text: @tr("backupInterval");
+            style: Type.label;
+            color: BackupsState.auto ? Palette.text : Palette.text-disabled;
+            horizontal-stretch: 1;
+            y: (parent.height - self.height) / 2;
         }
-        if !BackupsState.auto: TouchArea { }
+        freq := SelectButton {
+            options: BackupsState.intervals.length > 5 ? root.with-own : root.usual;
+            value: root.every;
+            enabled: BackupsState.auto;
+            accessible-label: @tr("backupInterval");
+            accessible-value: Intervals.label(BackupsState.interval);
+            accessible-id: "interval";
+            changed(v) => { BackupsState.set-interval(round(v.to-float())); }
+        }
+    }
+    Rectangle { height: 12px; }
+    HorizontalLayout {
+        Txt { text: @tr("backupKeep"); style: Type.label-large; color: BackupsState.auto ? Palette.text : Palette.text-disabled; horizontal-stretch: 1; accessible-id: "txt-keep"; }
+        Txt { text: @tr("backupKeepCount", BackupsState.keep); style: Type.title-small; color: BackupsState.auto ? Palette.text : Palette.text-disabled; horizontal-stretch: 0; width: self.preferred-width; }
+    }
+    count := Slider {
+        value: clamp(root.keep, 1, 20);
+        minimum: 1;
+        maximum: 20;
+        step: 1;
+        label: @tr("backupKeep");
+        enabled: BackupsState.auto;
+        accessible-id: "keep";
+        changed(v) => { BackupsState.set-keep(round(v)); }
     }
     Rectangle { height: 8px; }
     Rectangle {
@@ -515,13 +416,11 @@ export component BackupsTab inherits Rectangle {
                     details-label: @tr("details");
                 }
                 if root.empty && BackupsState.error == "" && BackupsState.loading: Spinner { }
-                if root.empty && BackupsState.error == "" && !BackupsState.loading: Panel {
-                    EmptyState {
-                        icon: Icons.cloud-sync;
-                        title: @tr("backupsEmptyTitle");
-                        body: @tr("backupsEmptyBody");
-                        accessible-id: "empty";
-                    }
+                if root.empty && BackupsState.error == "" && !BackupsState.loading: EmptyState {
+                    icon: Icons.cloud-sync;
+                    title: @tr("backupsEmptyTitle");
+                    body: @tr("backupsEmptyBody");
+                    accessible-id: "empty";
                 }
                 // Panel tan alto como la lista (shrinkWrap), con desplazamiento
                 // si no cabe.
@@ -538,7 +437,7 @@ export component BackupsTab inherits Rectangle {
                             padding-bottom: 4px;
                             for item[i] in BackupsState.items: VerticalLayout {
                                 if i > 0: Rectangle {
-                                    height: 1px;
+                                    height: Theme.hairline;
                                     Rectangle { x: 16px; width: parent.width - 32px; background: Palette.border; }
                                 }
                                 BackupRow {
@@ -553,11 +452,19 @@ export component BackupsTab inherits Rectangle {
             }
         }
         Rectangle { width: 20px; }
-        VerticalLayout {
+        side := Rectangle {
             // 330; en ventanas estrechas cede sitio a la lista (mínimo 280).
             width: min(330px, max(280px, root.width * 0.34));
-            alignment: start;
-            if BackupsState.settings-ready: AutoSettings { }
+            // The page can be shorter than the panel, more so with a notice under it.
+            if BackupsState.settings-ready: Flickable {
+                content-height: opts.preferred-height;
+                opts := AutoSettings {
+                    x: 0;
+                    y: 0;
+                    width: side.width;
+                    height: self.preferred-height;
+                }
+            }
         }
     }
 }
@@ -586,7 +493,7 @@ component CheckTile inherits Rectangle {
         width: 18px;
         height: 18px;
         border-radius: 4px;
-        border-width: root.checked ? 0 : 1.5px;
+        border-width: root.checked ? 0 : max(1.5px, Theme.hairline);
         border-color: root.enabled ? Palette.border-strong : Palette.border;
         background: !root.checked ? (root.enabled ? transparent : Palette.surface2) : root.enabled ? Palette.accent : Palette.text-disabled;
         // Marca de Material: (0,15; 0,45) → (0,4; 0,7) → (0,85; 0,25), trazo 2.
@@ -655,7 +562,7 @@ component ModeOption inherits Rectangle {
     height: lay.preferred-height;
     border-radius: Theme.radius-card;
     background: selected ? Palette.accent-fill(0.5) : Palette.surface1;
-    border-width: selected ? 1.5px : 1px;
+    border-width: selected ? max(1.5px, Theme.hairline) : Theme.hairline;
     border-color: !enabled ? Palette.border : selected ? Palette.accent.with-alpha(0.75) : Palette.border-strong;
     accessible-role: radio-button;
     accessible-label: title;
@@ -688,7 +595,6 @@ component ModeOption inherits Rectangle {
 // «Nueva copia de seguridad» (_CreateBackupDialog).
 component CreateBackupDialog inherits FormDialog {
     title: @tr("backupCreateTitle");
-    icon: Icons.cloud-upload;
     dismissible: false;
     accessible-id: "create-dialog";
     property <bool> busy: BackupsState.create-busy;
@@ -742,7 +648,6 @@ component CreateBackupDialog inherits FormDialog {
 // «Restaurar copia» (RestoreBackupDialog).
 component RestoreBackupDialog inherits FormDialog {
     title: @tr("backupRestoreTitle");
-    icon: Icons.settings-backup-restore;
     panel-width: 520px;
     dismissible: false;
     accessible-id: "restore-dialog";

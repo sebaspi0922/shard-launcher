@@ -22,7 +22,7 @@ use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
 use shard_ui::notices::CrashNotice;
-use shard_ui::{BackupsState, InstanceTab, MainWindow, Route};
+use shard_ui::{BackupsState, InstanceTab, MainWindow, Palette, Route, SelectMenu};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model};
 
@@ -43,6 +43,14 @@ impl App {
 
     fn item(&self, i: usize) -> shard_ui::BackupItem {
         self.st().get_items().row_data(i).expect("copia")
+    }
+
+    /// Texts of the elements with that id.
+    fn labels(&self, id: &str) -> Vec<String> {
+        by_id(&self.ui, id)
+            .iter()
+            .map(|e| e.accessible_label().unwrap_or_default().to_string())
+            .collect()
     }
 }
 
@@ -121,17 +129,28 @@ fn lista_resumen_y_ajustes() {
     assert_eq!(second.title, "Antes de la actualización 1.21.4");
     assert!(second.pinned && !second.automatic);
     assert_eq!(a.item(3).date, "20 sept 2026 18:30");
-    assert!(!by_label(&a.ui, "Fijada").is_empty());
+    assert_eq!(
+        a.labels("pin"),
+        ["Fijar", "Dejar de fijar", "Fijar", "Fijar"]
+    );
+    // An automatic backup only says so when a label took the place of its title.
+    assert_eq!(
+        a.labels("txt-backup-line")[0],
+        "11 oct 2026 15:30 · hace 3 horas · 1,2 GB"
+    );
+    a.b.updated(ID, Ok(entry("backup-4", false, Some("Base"))));
+    settle();
+    assert_eq!(
+        a.labels("txt-backup-line")[0],
+        "Automática · 11 oct 2026 15:30 · hace 3 horas · 1,2 GB"
+    );
+    a.rec.take();
     // Instance settings: daily, keep 5.
     assert!(st.get_settings_ready() && st.get_auto());
     assert_eq!((st.get_interval(), st.get_keep()), (24, 5));
-    assert_eq!(
-        by_id(&a.ui, "interval")
-            .iter()
-            .filter(|e| e.accessible_checked() == Some(true))
-            .count(),
-        1
-    );
+    let interval = by_id(&a.ui, "interval");
+    assert_eq!(interval.len(), 1);
+    assert_eq!(interval[0].accessible_value().unwrap(), "A diario");
 
     // When returning to the tab the list is read again (without emptying it).
     a.detail.select_tab(InstanceTab::Worlds);
@@ -451,15 +470,31 @@ fn ajustes_automaticos() {
         )]
     );
     // When off, the options do not respond.
-    click(&by_id(&a.ui, "interval")[0]);
+    let menu = a.ui.global::<SelectMenu>();
+    let interval = || by_id(&a.ui, "interval").remove(0);
+    assert_eq!(interval().accessible_enabled(), Some(false));
+    click(&interval());
+    assert!(!menu.get_open());
     assert!(a.rec.take().is_empty());
-    // If it fails, a notice is shown and it goes back to what was saved.
+    // If it fails, a notice is shown and it goes back to what was saved, the switch too.
     a.b.settings_saved(ID, Err(failure("Sin permiso")));
+    settle();
     assert!(st.get_auto());
+    assert_eq!(
+        by_id(&a.ui, "auto-switch")[0].accessible_checked(),
+        Some(true)
+    );
     assert_eq!(a.ui.get_toast_message(), "Sin permiso");
 
     // Frequency: every 12 h.
-    click(&by_label(&a.ui, "Cada 12 h")[0]);
+    click(&interval());
+    assert!(menu.get_open());
+    let option = by_id(&a.ui, "select-option")
+        .into_iter()
+        .find(|e| e.accessible_label().is_some_and(|l| l == "Cada 12 h"))
+        .expect("Cada 12 h");
+    click(&option);
+    assert!(!menu.get_open());
     assert_eq!(st.get_interval(), 12);
     assert_eq!(
         a.rec.take(),
@@ -485,6 +520,7 @@ fn ajustes_automaticos() {
     slider.invoke_accessible_increment_action();
     i_slint_backend_testing::testing_backend::mock_elapsed_time(200);
     assert_eq!(st.get_keep(), 7);
+    assert_eq!(slider.accessible_value().unwrap(), "7");
     assert!(a.rec.take().is_empty());
     // An old read of the detail arrives: it does not overwrite the pending change.
     a.detail
@@ -498,18 +534,19 @@ fn ajustes_automaticos() {
         )]
     );
 
-    // A frequency specific to the instance goes last.
+    // A frequency specific to the instance goes last, and is the chosen one.
     let mut d = fixtures::detail::sample_detail(ID).unwrap();
     d.instance.backups.interval_hours = Some(48);
     a.detail.loaded(ID, Ok(d));
     settle();
-    assert_eq!(
-        by_id(&a.ui, "interval")
-            .iter()
-            .filter(|e| e.is_valid() && e.accessible_label().is_some_and(|l| l == "Cada 48 h"))
-            .count(),
-        1
-    );
+    // The slider that was moved to 7 goes back with the number.
+    assert_eq!(st.get_keep(), 5);
+    assert_eq!(by_id(&a.ui, "keep")[0].accessible_value().unwrap(), "5");
+    click(&interval());
+    assert_eq!(menu.get_value(), "48");
+    let options = a.labels("select-option");
+    assert_eq!(options.len(), 6);
+    assert_eq!(options[5], "Cada 48 h");
 }
 
 fn en_ingles() {
@@ -517,12 +554,12 @@ fn en_ingles() {
     assert_eq!(a.item(0).title, "Automatic backup");
     assert_eq!(a.item(0).date, "Oct 11, 2026 15:30");
     assert_eq!(a.st().get_total(), "4.3 GB");
-    assert!(!by_label(&a.ui, "Pinned").is_empty());
+    assert!(!by_label(&a.ui, "Unpin").is_empty());
 }
 
-/// The settings of the copies do not scroll: in the smallest window, with both notices, they run
-/// under them. A click on a notice, between its text and its buttons, does not reach them.
-fn el_aviso_no_deja_pasar_el_clic() {
+/// In the smallest window, with both notices, the settings of the copies are taller than the page:
+/// they scroll, and nothing changes by scrolling over them.
+fn los_ajustes_se_desplazan_en_la_ventana_minima() {
     let a = app("es");
     a.ctl.show_crash(CrashNotice {
         game_id: 2,
@@ -538,26 +575,81 @@ fn el_aviso_no_deja_pasar_el_clic() {
         size: slint::LogicalSize::new(768.0 / sf, 480.0 / sf),
     });
     settle();
-    a.rec.take();
-    let strip = by_id(&a.ui, "update-banner")[0].absolute_position();
-    let button = by_id(&a.ui, "update-install")[0].absolute_position();
-    let position = LogicalPosition::new(button.x - 8.0, strip.y + 8.0);
-    let under = by_id(&a.ui, "interval").into_iter().any(|e| {
-        let (p, s) = (e.absolute_position(), e.size());
-        (p.x..p.x + s.width).contains(&position.x) && (p.y..p.y + s.height).contains(&position.y)
-    });
+    let top = |id: &str| by_id(&a.ui, id)[0].absolute_position();
+    let bottom = |id: &str| top(id).y + by_id(&a.ui, id)[0].size().height;
+    let notices = top("crash-banner").y;
     assert!(
-        under,
-        "nothing runs under {position:?}: this proves nothing"
+        bottom("auto") > notices,
+        "the settings fit: this proves nothing"
     );
-    let button = PointerEventButton::Left;
+    let position = LogicalPosition::new(top("auto").x + 20.0, top("auto").y + 20.0);
     let w = a.ui.window();
     w.dispatch_event(WindowEvent::PointerMoved { position });
-    w.dispatch_event(WindowEvent::PointerPressed { position, button });
-    w.dispatch_event(WindowEvent::PointerReleased { position, button });
+    w.dispatch_event(WindowEvent::PointerScrolled {
+        position,
+        delta_x: 0.0,
+        delta_y: -400.0,
+    });
     settle();
-    assert_eq!(a.st().get_interval(), 24);
+    assert!(bottom("txt-note") < notices);
+    assert_eq!((a.st().get_interval(), a.st().get_keep()), (24, 5));
+}
+
+/// A click on a backup does nothing: restoring starts at its button and always asks. The pin of a
+/// backup that is not pinned shows with the pointer on the row or the keyboard on it.
+fn la_fila_no_restaura_y_el_pin_aparece() {
+    let a = app("es");
+    let st = a.st();
+    let nothing = || !st.get_restore_open() && !st.get_menu_open() && !st.get_delete_open();
+    for id in ["backup", "txt-backup-line"] {
+        click(&by_id(&a.ui, id)[0]);
+        assert!(nothing());
+    }
+    // Its texts take the clicks for their tooltip; the margin leaves them to the row.
+    let row = by_id(&a.ui, "backup")[0].absolute_position();
+    let position = LogicalPosition::new(row.x + 6.0, row.y + 34.0);
+    let button = PointerEventButton::Left;
+    for event in [
+        WindowEvent::PointerMoved { position },
+        WindowEvent::PointerPressed { position, button },
+        WindowEvent::PointerReleased { position, button },
+    ] {
+        a.ui.window().dispatch_event(event);
+    }
+    settle();
+    assert!(nothing(), "a click on the margin of the row");
     assert_eq!(a.rec.take(), [""; 0]);
+
+    let point = |x: f32, y: f32| {
+        a.ui.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(x, y),
+        });
+        settle();
+    };
+    let ground = a.ui.global::<Palette>().get_surface1();
+    let ground = [ground.red(), ground.green(), ground.blue()];
+    // Something is painted in the visible 40 × 40 of that pin.
+    let shows = |i: usize| {
+        let p = by_id(&a.ui, "pin")[i].absolute_position();
+        let (x, y) = (p.x as u32 + 4, p.y as u32 + 4);
+        let buf = a.ui.window().take_snapshot().unwrap();
+        (0..40 * 40).any(|k| {
+            let px = buf.as_slice()[((y + k / 40) * buf.width() + x + k % 40) as usize];
+            [px.r, px.g, px.b] != ground
+        })
+    };
+    let (line, tabs) = (
+        by_id(&a.ui, "txt-backup-line")[0].absolute_position(),
+        by_id(&a.ui, "tab")[0].absolute_position(),
+    );
+    point(tabs.x, tabs.y - 8.0);
+    assert_eq!((shows(0), shows(1)), (false, true), "at rest");
+    point(line.x + 4.0, line.y + 4.0);
+    assert_eq!((shows(0), shows(1)), (true, true), "pointer on the row");
+    point(tabs.x, tabs.y - 8.0);
+    assert!(!shows(0), "after the pointer left");
+    teclado::tab_hasta(&a.ui, 40, |f| f.id == "pin").expect("Tab llega al pin");
+    assert_eq!((shows(0), shows(1)), (true, true), "keyboard on it");
 }
 
 #[test]
@@ -579,5 +671,6 @@ fn pestana_copias() {
     menu_cambiar_etiqueta_y_eliminar();
     ajustes_automaticos();
     en_ingles();
-    el_aviso_no_deja_pasar_el_clic();
+    los_ajustes_se_desplazan_en_la_ventana_minima();
+    la_fila_no_restaura_y_el_pin_aparece();
 }

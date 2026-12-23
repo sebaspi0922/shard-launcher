@@ -296,7 +296,22 @@ fn bedrock_en_crear_y_en_el_detalle() {
     );
     detail.loaded("survival-amigos", Ok(d));
     settings.globals_loaded(fixtures::logs::sample_globals());
-    assert!(ui.global::<InstSettingsState>().get_ready());
+    let form = ui.global::<InstSettingsState>();
+    assert!(form.get_ready());
+    // Its Settings are only the name, and with such a short form the unsaved bar stays at the
+    // bottom of the page.
+    assert_eq!(by_id(&ui, "section").len(), 1);
+    assert_eq!(by_id(&ui, "name-field").len(), 1);
+    for id in ["own-memory", "own-jvm", "width-field"] {
+        assert!(by_id(&ui, id).is_empty(), "{id}");
+    }
+    form.set_name("Isla".into());
+    form.invoke_edited();
+    comun::settle();
+    let bar = &by_id(&ui, "unsaved")[0];
+    assert_eq!(bar.absolute_position().y + bar.size().height, 800.0 - 24.0);
+    form.invoke_discard();
+    assert!(!form.get_dirty());
     assert_eq!(
         ui.global::<InstanceState>().get_bedrock_worlds(),
         worlds.display().to_string()
@@ -509,4 +524,6 @@ fn bedrock_en_crear_y_en_el_detalle() {
     );
     assert!(!ui.get_toast_error());
     ui.hide().unwrap();
+
+    comun::la_partida_se_para(comun::mixta(), "survival-amigos");
 }

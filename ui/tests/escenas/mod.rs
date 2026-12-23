@@ -73,6 +73,12 @@ pub fn detail(c: &Ctx, id: &str, tab: InstanceTab) {
     );
 }
 
+/// Stop was accepted for the game of `id`, which is running.
+pub fn parando(c: &Ctx, id: &str) {
+    c.ctl.ask_stop(id);
+    c.ctl.accept_stop();
+}
+
 /// Fabulously Optimized downloading its files, with its dialog open over Contenido.
 fn modpack_installing(c: &Ctx) {
     c.ctl.set_instances(fixtures::sample_instances());
@@ -226,6 +232,30 @@ pub const SCENES: &[Scene] = &[
         setup: |c| {
             c.ctl.set_instances(fixtures::sample_instances());
             c.ctl.set_phase("create-aeronautica", Phase::Running);
+        },
+    },
+    // The question before stopping a game.
+    Scene {
+        name: "stop_confirm_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            c.ctl.set_instances(fixtures::sample_instances());
+            c.ctl.set_phase("create-aeronautica", Phase::Running);
+            c.ctl.ask_stop("create-aeronautica");
+        },
+    },
+    // The same for BedrockOnLinux, which may not save, and with a name of two lines.
+    Scene {
+        name: "stop_confirm_bedrock_en",
+        lang: "en",
+        language: Some("en"),
+        setup: |c| {
+            let mut l = mixta();
+            l[0].name = "Survival with friends season 3".into();
+            c.ctl.set_instances(l);
+            c.ctl.set_phase("survival-amigos", Phase::Running);
+            c.ctl.ask_stop("survival-amigos");
         },
     },
     Scene {
@@ -640,6 +670,19 @@ pub const SCENES: &[Scene] = &[
             c.console.lines(1, fixtures::logs::sample_log());
         },
     },
+    // Asked to close and still open: the header and the title bar.
+    Scene {
+        name: "instance_stopping_en",
+        lang: "en",
+        language: Some("en"),
+        setup: |c| {
+            detail(c, "survival-amigos", InstanceTab::Logs);
+            c.ctl.set_phase("survival-amigos", Phase::Running);
+            c.console.started(1, "survival-amigos");
+            c.console.lines(1, fixtures::logs::sample_log());
+            parando(c, "survival-amigos");
+        },
+    },
     // F3 settings
     Scene {
         name: "instance_settings_es",
@@ -647,6 +690,24 @@ pub const SCENES: &[Scene] = &[
         language: Some("es"),
         setup: |c| {
             detail(c, "survival-amigos", InstanceTab::Settings);
+            c.inst_settings
+                .globals_loaded(fixtures::logs::sample_globals());
+        },
+    },
+    // The same instance without values of its own: the global ones, inline.
+    Scene {
+        name: "instance_settings_global_en",
+        lang: "en",
+        language: Some("en"),
+        setup: |c| {
+            let id = "survival-amigos";
+            let mut d = fixtures::detail::sample_detail(id).expect("instancia de ejemplo");
+            d.instance.java.memory_mb = None;
+            d.instance.java.jvm_args = None;
+            d.instance.window = Default::default();
+            c.ctl.set_instances(fixtures::sample_instances());
+            c.detail.open(id, Some(InstanceTab::Settings));
+            c.detail.loaded(id, Ok(d));
             c.inst_settings
                 .globals_loaded(fixtures::logs::sample_globals());
         },
@@ -685,6 +746,43 @@ pub const SCENES: &[Scene] = &[
                     Ok(fixtures::versions::sample_loader_versions()),
                 )
             });
+        },
+    },
+    // And of Bedrock: the engine as a row and the version with its name above.
+    Scene {
+        name: "create_instance_bedrock_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            use create_instance::{Engine, EngineInstall};
+            c.ctl.set_instances(fixtures::sample_instances());
+            by_id(c.ui, "new")[0].mock_single_click(PointerEventButton::Left);
+            let st = c.ui.global::<shard_ui::CreateInstanceState>();
+            st.invoke_select_edition("bedrock".into());
+            let engine = |id: &str, name: &str, version: Option<&str>| Engine {
+                id: id.into(),
+                name: name.into(),
+                available: true,
+                installed: version.is_some(),
+                version: version.map(str::to_owned),
+                install: EngineInstall::Page("https://example.invalid".into()),
+                chooses_version: version.is_some(),
+                warning: None,
+                version_warning: None,
+            };
+            create_instance::with(|d| {
+                d.engines_loaded(Ok(vec![
+                    engine("bedrock_on_linux", "BedrockOnLinux", Some("3.0.2")),
+                    engine("mcpelauncher", "mcpelauncher", None),
+                ]));
+                d.loader_versions_loaded(
+                    "bedrock",
+                    "bedrock_on_linux",
+                    Ok(vec!["1.21.130.4".into()]),
+                );
+            });
+            // The recorder only offers Java: with this the title names the edition.
+            st.set_bedrock(true);
         },
     },
     // F3 change version
@@ -946,6 +1044,17 @@ pub const SCENES: &[Scene] = &[
         setup: |c| {
             c.ui.global::<shard_ui::CurseforgeKey>().set_has_key(true);
             settings(c, Some("es"));
+        },
+    },
+    // The dialog of a single field: its name above and its help below.
+    Scene {
+        name: "curseforge_key_en",
+        lang: "en",
+        language: Some("en"),
+        setup: |c| {
+            settings(c, Some("en"));
+            c.ui.global::<shard_ui::CurseforgeKey>()
+                .set_dialog_open(true);
         },
     },
     Scene {

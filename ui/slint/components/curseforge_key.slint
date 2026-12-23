@@ -9,7 +9,6 @@
 //   CurseforgeKey.has-key         there is a stored key
 
 import { Palette, Theme, Type } from "../theme.slint";
-import { Icons } from "../icons.slint";
 import { FilledButton, TextButton } from "buttons.slint";
 import { LabeledField } from "inputs.slint";
 import { FormDialog, DialogActions } from "feedback.slint";
@@ -27,7 +26,6 @@ export global CurseforgeKey {
 export component CurseforgeKeyLayer inherits Rectangle {
     if CurseforgeKey.dialog-open: FormDialog {
         title: @tr("cfKeyTitle");
-        icon: Icons.key;
         accessible-id: "cf-key-dialog";
         dismissed => { CurseforgeKey.dialog-open = false; }
         opened => { field.focus-input(); }

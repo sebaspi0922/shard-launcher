@@ -16,7 +16,7 @@ use tokio::runtime::Handle;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::console;
-use crate::controller::{Actions, Controller};
+use crate::controller::{Actions, Controller, StopFailure};
 use crate::errors;
 use crate::home::{Server, Status};
 use crate::instances::Record;
@@ -572,7 +572,7 @@ impl CoreActions {
             }
             .await;
             match result {
-                Ok(game) => post(move |c| c.launch_done(&id, Ok(game.game_id))),
+                Ok(game) => post(move |c| c.launched(&id, &game)),
                 Err(e) => {
                     tracing::warn!(id, error = %e, "no se pudo lanzar");
                     let failure = Failure::from_error(&e);
@@ -590,6 +590,32 @@ impl Actions for CoreActions {
 
     fn play(&self, id: &str) {
         self.launch(id, LaunchOptions::default());
+    }
+
+    fn stop(&self, id: &str) {
+        let id = id.to_owned();
+        let core = self.0.core.clone();
+        self.0.rt.spawn(async move {
+            let result = if matches!(core.bisect_running(&id).await, Ok(true)) {
+                Err(StopFailure::Bisect)
+            } else {
+                match core.stop_instance(&id).await {
+                    Ok(s) => Ok(s.stopped),
+                    Err(e) => {
+                        tracing::warn!(id, error = %e, "no se pudo cerrar la partida");
+                        Err(StopFailure::StillOpen)
+                    }
+                }
+            };
+            // No event tells that a game of another process ended: without this it would
+            // wait for the next poll.
+            if result == Ok(true)
+                && let Ok(ids) = core.external_running_instances().await
+            {
+                post(move |c| c.sync_external_games(&ids));
+            }
+            post(move |c| c.stop_done(&id, result));
+        });
     }
 
     fn join_server(&self, instance_id: &str, address: &str, account: Option<&str>) {

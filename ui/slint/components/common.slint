@@ -160,7 +160,7 @@ export component TipLayer inherits Rectangle {
         animate opacity { duration: Theme.fast; easing: cubic-bezier(0.215, 0.61, 0.355, 1); }
         border-radius: Theme.radius-control;
         background: Theme.blend(Palette.surface3, Palette.background-deep);
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: Palette.layer-edge;
         accessible-role: AccessibleRole.text;
         accessible-label: Tips.shown ? Tips.text : "";
@@ -187,15 +187,22 @@ export component TonalIconButton inherits Rectangle {
     in property <bool> busy;
     // What it launches is already running: success tint, also while disabled.
     in property <bool> running;
+    // It stops what is running: a square instead of the icon, red under the pointer or the
+    // keyboard focus.
+    in property <bool> stop;
     // No fill at rest and never the accent (the copy and rescan buttons of Settings).
     in property <bool> ghost;
+    // The pointer is here: it takes the hover from the card behind, which has to stay lit.
+    out property <bool> has-hover: ta.has-hover;
     property <bool> lit: enabled && !ghost && (ta.has-hover || fr.focus-visible);
-    property <color> tint: running ? Palette.success
+    property <color> tint: stop && lit ? Palette.danger : running ? Palette.success
         : !enabled ? Palette.text-disabled
         : lit ? Palette.on-accent-container : Palette.text-secondary;
     // In Shard rest is surface 3: these buttons sit on cards that turn surface 2 under the pointer.
     // Disabled keeps the rest fill, so it does not stand out more than an enabled one.
-    property <color> fill: running ? Palette.success.with-alpha(0.15)
+    // The red is stronger than in the other Stop buttons: it replaces a green just as dark.
+    property <color> fill: stop && lit ? Palette.danger.with-alpha(0.25)
+        : running ? Palette.success.with-alpha(0.15)
         : lit ? Palette.accent-container
         : !ghost && !Theme.card-border ? Palette.surface3
         : !ghost || !enabled ? Palette.surface2
@@ -214,7 +221,13 @@ export component TonalIconButton inherits Rectangle {
         background: root.fill;
         animate background { duration: Theme.fast; }
         if root.busy: Spinner { size: 16px; stroke: 2px; tint: Palette.text-secondary; }
-        if !root.busy: Icon {
+        if root.stop && !root.busy: Rectangle {
+            width: 10px;
+            height: 10px;
+            border-radius: 2px;
+            background: root.tint;
+        }
+        if !root.stop && !root.busy: Icon {
             glyph: root.icon;
             filled: root.filled;
             size: root.icon-size;

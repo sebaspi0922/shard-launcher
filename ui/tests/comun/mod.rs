@@ -8,12 +8,14 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use i_slint_backend_testing::{ElementHandle, ElementRoot};
+use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
 use lcore::instance::{GameVersion, LoaderKind};
-use shard_ui::controller::Actions;
-use shard_ui::instances::Record;
+use shard_ui::controller::{Actions, Controller};
+use shard_ui::fixtures::{self, Recorder};
+use shard_ui::instance::InstanceDetail;
+use shard_ui::instances::{Phase, Record};
 use shard_ui::trash::Trashed;
-use shard_ui::{MainWindow, fixtures};
+use shard_ui::{InstanceTab, MainWindow, Route};
 use slint::ComponentHandle;
 use slint::platform::{PointerEventButton, WindowEvent};
 
@@ -25,6 +27,18 @@ impl Actions for NoActions {
     fn play(&self, _: &str) {}
     fn new_instance(&self) {}
     fn show_trash(&self) {}
+}
+
+/// Test backend with the real software renderer, simulated time and no threads.
+pub fn plataforma() {
+    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: true,
+            threading: false,
+            renderer_name: Some("software".into()),
+        },
+    )))
+    .expect("plataforma");
 }
 
 /// Runs the event loop until `cond` holds (10 s at most).
@@ -81,6 +95,63 @@ pub fn by_label(ui: &MainWindow, label: &str) -> ElementHandle {
     ElementHandle::find_by_accessible_label(ui, label)
         .next()
         .unwrap_or_else(|| panic!("no hay «{label}»"))
+}
+
+/// The button with that text in the open dialog.
+pub fn boton_del_dialogo(ui: &MainWindow, texto: &str) -> ElementHandle {
+    by_id(ui, "dialog")
+        .first()
+        .expect("un diálogo abierto")
+        .query_descendants()
+        .match_accessible_role(AccessibleRole::Button)
+        .find_all()
+        .into_iter()
+        .find(|e| e.accessible_label().as_deref() == Some(texto))
+        .unwrap_or_else(|| panic!("no hay botón «{texto}» en el diálogo"))
+}
+
+/// `id` running, from the instances of one edition: its card, its header and the title bar
+/// say Parar, and accepting asks to stop that one.
+pub fn la_partida_se_para(lista: Vec<Record>, id: &str) {
+    let ui = MainWindow::new().unwrap();
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    ui.set_animate_background(false);
+    let rec = Recorder::default();
+    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(rec.clone()));
+    let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
+    let k = lista.iter().position(|r| r.id == id).expect("la instancia");
+    let nombre = lista[k].name.clone();
+    // BedrockOnLinux may close it without saving: the question does not promise otherwise.
+    let aviso = match lista[k].edition.as_str() {
+        "bedrock" => "stopBodyBedrock",
+        _ => "stopBody",
+    };
+    ctl.set_instances(lista);
+    ctl.set_phase(id, Phase::Running);
+    ui.set_route(Route::Instances);
+    ui.show().unwrap();
+    settle();
+    assert_eq!(ui.get_activity().name, nombre);
+    let abre = by_id(&ui, "pill-open")[0].accessible_label().unwrap();
+    assert!(abre.starts_with(&nombre), "{abre}");
+    let texto = |boton: &str, k: usize| by_id(&ui, boton)[k].accessible_label().unwrap();
+    // The sample list is already in the order of the cards.
+    assert_eq!(texto("card-play", k), "Parar");
+    detail.open(id, Some(InstanceTab::Settings));
+    settle();
+    assert_eq!(texto("header-play", 0), "Parar");
+    rec.take();
+    for boton in ["header-play", "pill-stop"] {
+        click_y_settle(&by_id(&ui, boton)[0]);
+        assert!(rec.take().is_empty(), "{boton}: antes pregunta");
+        by_label(&ui, &shard_ui::i18n::text("es", aviso));
+        click_y_settle(&boton_del_dialogo(&ui, "Parar"));
+        assert_eq!(rec.take(), [format!("stop {id}")], "{boton}");
+        assert_eq!(texto(boton, 0), "Parando…");
+        ctl.stop_done(id, Ok(false));
+        settle();
+    }
+    ui.hide().unwrap();
 }
 
 pub fn click(e: &ElementHandle) {

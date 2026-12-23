@@ -1,18 +1,15 @@
-// Ajustes tab of the instance detail (instance_settings_tab.dart):
-// General (name) and Memoria on the left, JVM Argumentos and game Ventana
-// on the right, and the "Hay cambios sin guardar" bar. Rust
-// (`inst_settings::InstSettings`) loads the form, decides whether there are changes
+// Ajustes tab of the instance detail (instance_settings_tab.dart): one column of rows with the
+// name, Java (memory and arguments) and the game window, and the "Hay cambios sin guardar"
+// bar. Rust (`inst_settings::InstSettings`) loads the form, decides whether there are changes
 // and saves; here it is edited (view state) and `edited` is called.
 
 import { Palette, Theme, Type } from "../../theme.slint";
-import { Icons } from "../../icons.slint";
 import { Fmt } from "../../fmt.slint";
-import { Txt, Icon } from "../../components/base.slint";
-import { LabeledField } from "../../components/inputs.slint";
+import { Txt, Wrapped } from "../../components/base.slint";
+import { TextField } from "../../components/inputs.slint";
 import { ErrorNote } from "../../components/feedback.slint";
-import { Panel } from "../../components/panels.slint";
-import { Switch, MemorySlider } from "../../components/controls.slint";
-import { FilledButton, TextButton } from "../../components/buttons.slint";
+import { Switch, MemorySlider, SettingRow, Divider } from "../../components/controls.slint";
+import { FilledButton, OutlinedButton, TextButton } from "../../components/buttons.slint";
 import { FocusRings } from "../../components/focus.slint";
 
 export global InstSettingsState {
@@ -42,37 +39,57 @@ export global InstSettingsState {
     callback discard();
 }
 
-// _GlobalSwitch: "Usar el valor global" and a Switch at 80 % (scaled without
-// changing its 60 × 48 box, like Transform.scale).
-component GlobalSwitch inherits HorizontalLayout {
-    in-out property <bool> checked;
-    callback toggled(bool);
-    spacing: 4px;
-    horizontal-stretch: 0;
+// A block of rows with its title in plain text ("" = none: the first one).
+component Section inherits VerticalLayout {
+    in property <string> title;
     accessible-role: groupbox;
-    accessible-id: "global-switch";
-    Txt { width: self.preferred-width; y: (parent.height - self.height) / 2; text: @tr("isUseGlobal"); style: Type.body-small; color: Palette.text-secondary; }
-    Switch {
-        transform-scale: 0.8;
-        checked <=> root.checked;
-        label: @tr("isUseGlobal");
-        toggled(v) => { root.toggled(v); }
+    accessible-label: title;
+    accessible-id: "section";
+    if root.title != "": VerticalLayout {
+        padding-top: 24px;
+        padding-bottom: 4px;
+        Txt { text: root.title; style: Type.title; }
     }
+    @children
 }
 
-// Header of _Section (inside a Panel): icon, title,
-// optional subtitle and something on the right; the content goes 16 below.
-component SectionHeader inherits HorizontalLayout {
-    in property <string> icon;
+// A value of the instance or the global one: the text says which, the button changes it. One
+// button for both ways, so the focus stays on it. What edits the own value goes below.
+component InheritRow inherits VerticalLayout {
     in property <string> title;
-    in property <string> subtitle;
-    spacing: 8px;
-    Icon { y: (parent.height - self.height) / 2; glyph: root.icon; size: 18px; color: Palette.text-secondary; }
-    VerticalLayout {
-        alignment: center;
-        horizontal-stretch: 1;
-        Txt { text: root.title; style: Type.title-small; }
-        if root.subtitle != "": Txt { text: root.subtitle; style: Type.body-small; color: Palette.text-secondary; }
+    in property <string> description;
+    in property <string> description-id;
+    in property <string> action;
+    in property <string> action-id;
+    callback switched;
+    HorizontalLayout {
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 24px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Txt { text: root.title; style: Type.label; }
+            Rectangle { height: 2px; }
+            // Two lines: the global arguments can be long.
+            Wrapped {
+                text: root.description;
+                style: Type.caption;
+                color: Palette.text-secondary;
+                max-lines: 2;
+                accessible-id: root.description-id;
+            }
+        }
+        OutlinedButton {
+            y: (parent.height - self.height) / 2;
+            horizontal-stretch: 0;
+            visible-height: 36px;
+            text: root.action;
+            // Two buttons say «Personalizar»: the name of the row tells them apart.
+            accessible-label: root.action + ": " + root.title;
+            accessible-id: root.action-id;
+            clicked => { root.switched(); }
+        }
     }
     @children
 }
@@ -82,14 +99,13 @@ component SectionHeader inherits HorizontalLayout {
 component ArgsField inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> hint;
-    in property <bool> enabled: true;
     callback edited();
     property <length> line: 19px;
     property <int> lines: clamp(round(input.preferred-height / (12.5px * 1.32)), 2, 4);
     height: 24px + lines * line;
     border-radius: Theme.radius-control;
-    background: Palette.surface1;
-    border-width: input.has-focus ? 1.5px : 1px;
+    background: Palette.card(Palette.surface1);
+    border-width: input.has-focus ? max(1.5px, Theme.hairline) : Theme.hairline;
     border-color: input.has-focus ? Palette.accent : Palette.border-strong;
     accessible-role: text-input;
     accessible-label: @tr("isJvm");
@@ -124,29 +140,10 @@ component ArgsField inherits Rectangle {
         selection-foreground-color: Palette.text;
         single-line: false;
         wrap: word-wrap;
-        enabled: root.enabled;
         accessible-role: none;
         edited => { root.edited(); }
         changed has-focus => { if self.has-focus { FocusRings.focused = false; } }
     }
-}
-
-// SettingRow: title and description on the left, control on the right,
-// 12 above and below.
-component SettingRow inherits HorizontalLayout {
-    in property <string> title;
-    in property <string> description;
-    padding-top: 12px;
-    padding-bottom: 12px;
-    spacing: 24px;
-    VerticalLayout {
-        alignment: center;
-        horizontal-stretch: 1;
-        Txt { text: root.title; style: Type.title-small; }
-        Rectangle { height: 2px; }
-        Txt { text: root.description; style: Type.body-small; color: Palette.text-secondary; }
-    }
-    @children
 }
 
 export component SettingsTab inherits Rectangle {
@@ -155,145 +152,120 @@ export component SettingsTab inherits Rectangle {
     in property <bool> bedrock;
     // Horizon: no memory or JVM (it is Rust, not Java); the window yes.
     in property <bool> horizon;
-    property <color> field-backdrop: Palette.card(Palette.surface1);
+    // Wider, a control is too far from its name.
+    property <length> column: min(720px, root.width);
     if InstSettingsState.ready: VerticalLayout {
-        fl := Flickable {
+        // The whole width: the wheel also works beside the column.
+        Flickable {
             vertical-stretch: 1;
-            content-height: cols.height;
-            // Two columns; in a narrow window, one below the other
-            // (half-width the descriptions do not fit).
-            cols := Rectangle {
-                property <bool> single: root.width < 1100px;
-                property <length> col-w: single ? root.width : (root.width - 16px) / 2;
-                height: single ? left.height + 16px + right.height : max(left.height, right.height);
-                left := VerticalLayout {
-                    alignment: start;
+            content-height: rows.preferred-height;
+            // Not the layout directly: a Flickable takes the `max-height` of a layout inside it,
+            // and with a short form (Bedrock) the unsaved bar would climb under the last row.
+            Rectangle {
+                height: rows.preferred-height;
+                rows := VerticalLayout {
                     x: 0;
                     y: 0;
-                    width: cols.col-w;
+                    width: root.column;
                     height: self.preferred-height;
-                    spacing: 16px;
-                    Panel {
-                        accessible-role: groupbox;
-                        accessible-id: "section";
-                        SectionHeader { icon: Icons.badge; title: @tr("isGeneral"); }
-                        Rectangle { height: 16px; }
-                        LabeledField {
-                            text <=> InstSettingsState.name;
-                            label: @tr("isName");
-                            backdrop: root.field-backdrop;
-                            accessible-id: "name-field";
-                            edited => { InstSettingsState.edited(); }
-                        }
-                    }
-                    if !root.bedrock && !root.horizon: Panel {
-                        accessible-role: groupbox;
-                        accessible-id: "section";
-                        SectionHeader {
-                            icon: Icons.memory;
-                            title: @tr("isMemory");
-                            subtitle: @tr("isMemoryDesc");
-                            GlobalSwitch {
-                                checked: !InstSettingsState.custom-memory;
-                                toggled(v) => {
-                                    InstSettingsState.custom-memory = !v;
-                                    InstSettingsState.edited();
-                                }
+                    padding-bottom: 8px;
+                    Section {
+                        accessible-label: @tr("isName");
+                        SettingRow {
+                            title: @tr("isName");
+                            control-width: 320px;
+                            TextField {
+                                placeholder: @tr("isName");
+                                text <=> InstSettingsState.name;
+                                accessible-id: "name-field";
+                                edited => { InstSettingsState.edited(); }
                             }
                         }
-                        Rectangle { height: 16px; }
-                        if InstSettingsState.custom-memory: MemorySlider {
-                            value-mb: InstSettingsState.memory-mb;
-                            total-mb: InstSettingsState.total-mb;
-                            label: @tr("isMemory");
-                            accessible-role: groupbox;
-                            accessible-id: "memory";
-                            changed(v) => {
-                                InstSettingsState.memory-mb = v;
+                    }
+                    if !root.bedrock && !root.horizon: Section {
+                        title: @tr("settingsJava");
+                        InheritRow {
+                            title: @tr("isMemory");
+                            description: InstSettingsState.custom-memory ? @tr("isMemoryOwn")
+                                : @tr("isGlobalValue", Fmt.memory(InstSettingsState.global-memory-mb));
+                            description-id: "memory-global";
+                            action: InstSettingsState.custom-memory ? @tr("isUseGlobalValue", Fmt.memory(InstSettingsState.global-memory-mb))
+                                : @tr("isCustomize");
+                            action-id: "own-memory";
+                            switched => {
+                                InstSettingsState.custom-memory = !InstSettingsState.custom-memory;
                                 InstSettingsState.edited();
                             }
+                            if InstSettingsState.custom-memory: HorizontalLayout {
+                                padding-bottom: 12px;
+                                MemorySlider {
+                                    width: 520px;
+                                    value-mb: InstSettingsState.memory-mb;
+                                    total-mb: InstSettingsState.total-mb;
+                                    label: @tr("isMemory");
+                                    accessible-role: groupbox;
+                                    accessible-id: "memory";
+                                    changed(v) => {
+                                        InstSettingsState.memory-mb = v;
+                                        InstSettingsState.edited();
+                                    }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
                         }
-                        if !InstSettingsState.custom-memory: Txt {
-                            text: @tr("isMemoryGlobal", Fmt.memory(InstSettingsState.global-memory-mb));
-                            color: Palette.text-secondary;
-                            accessible-id: "memory-global";
-                        }
-                    }
-                }
-                right := VerticalLayout {
-                    alignment: start;
-                    x: cols.single ? 0 : cols.col-w + 16px;
-                    y: cols.single ? left.height + 16px : 0;
-                    width: cols.col-w;
-                    height: self.preferred-height;
-                    spacing: 16px;
-                    if !root.bedrock && !root.horizon: Panel {
-                        accessible-role: groupbox;
-                        accessible-id: "section";
-                        SectionHeader {
-                            icon: Icons.code;
+                        Divider { }
+                        InheritRow {
                             title: @tr("isJvm");
-                            subtitle: @tr("isJvmDesc");
-                            GlobalSwitch {
-                                checked: !InstSettingsState.custom-jvm;
-                                toggled(v) => {
-                                    InstSettingsState.custom-jvm = !v;
-                                    InstSettingsState.edited();
+                            description: InstSettingsState.custom-jvm ? @tr("isJvmOwn")
+                                : @tr("isGlobalValue", InstSettingsState.global-jvm == "" ? @tr("isJvmNone") : InstSettingsState.global-jvm);
+                            description-id: "jvm-global";
+                            action: InstSettingsState.custom-jvm ? @tr("isUseGlobal") : @tr("isCustomize");
+                            action-id: "own-jvm";
+                            switched => {
+                                InstSettingsState.custom-jvm = !InstSettingsState.custom-jvm;
+                                InstSettingsState.edited();
+                            }
+                            if InstSettingsState.custom-jvm: VerticalLayout {
+                                padding-bottom: 12px;
+                                ArgsField {
+                                    text <=> InstSettingsState.jvm;
+                                    hint: "-XX:+UseG1GC";
+                                    edited => { InstSettingsState.edited(); }
                                 }
                             }
                         }
-                        Rectangle { height: 16px; }
-                        ArgsField {
-                            text <=> InstSettingsState.jvm;
-                            enabled: InstSettingsState.custom-jvm;
-                            hint: InstSettingsState.custom-jvm ? "-XX:+UseG1GC" : InstSettingsState.global-jvm;
-                            edited => { InstSettingsState.edited(); }
-                        }
                     }
-                    if !root.bedrock: Panel {
-                        accessible-role: groupbox;
-                        accessible-id: "section";
-                        SectionHeader { icon: Icons.aspect-ratio; title: @tr("isWindow"); }
-                        Rectangle { height: 16px; }
-                        HorizontalLayout {
-                            LabeledField {
-                                horizontal-stretch: 1;
-                                preferred-width: 0;
+                    if !root.bedrock: Section {
+                        title: @tr("isWindow");
+                        SettingRow {
+                            title: @tr("isResolution");
+                            description: @tr("isResolutionDesc");
+                            control-width: 260px;
+                            TextField {
+                                width: 112px;
+                                placeholder: @tr("isWidth");
                                 text <=> InstSettingsState.width;
-                                label: @tr("isWidth");
-                                backdrop: root.field-backdrop;
                                 accessible-id: "width-field";
                                 edited => { InstSettingsState.edited(); }
                             }
-                            HorizontalLayout {
-                                horizontal-stretch: 0;
-                                padding-left: 8px;
-                                padding-right: 8px;
-                                Txt { width: self.preferred-width; y: (parent.height - self.height) / 2; text: "×"; style: Type.title-medium; color: Palette.text-muted; }
+                            // In its own box: here `parent` is the whole row, not the control's side.
+                            Rectangle {
+                                width: 36px;
+                                Txt { horizontal-alignment: center; text: "×"; style: Type.title; color: Palette.text-muted; }
                             }
-                            LabeledField {
-                                horizontal-stretch: 1;
-                                preferred-width: 0;
+                            TextField {
+                                width: 112px;
+                                placeholder: @tr("isHeight");
                                 text <=> InstSettingsState.height;
-                                label: @tr("isHeight");
-                                backdrop: root.field-backdrop;
                                 accessible-id: "height-field";
                                 edited => { InstSettingsState.edited(); }
                             }
                         }
-                        Rectangle { height: 4px; }
-                        Txt {
-                            text: @tr("isResolutionDesc");
-                            style: Type.body-small;
-                            color: Palette.text-secondary;
-                            accessible-id: "txt-resolution";
-                        }
-                        Rectangle { height: 8px; }
+                        Divider { }
                         SettingRow {
                             title: @tr("isFullscreen");
                             description: @tr("isFullscreenDesc");
                             Switch {
-                                y: (parent.height - self.height) / 2;
                                 checked <=> InstSettingsState.fullscreen;
                                 label: @tr("isFullscreen");
                                 accessible-id: "fullscreen";
@@ -305,6 +277,7 @@ export component SettingsTab inherits Rectangle {
             }
         }
         if InstSettingsState.error != "": VerticalLayout {
+            width: root.column;
             padding-top: 12px;
             ErrorNote {
                 message: InstSettingsState.error;
@@ -314,6 +287,7 @@ export component SettingsTab inherits Rectangle {
             }
         }
         if InstSettingsState.dirty: VerticalLayout {
+            width: root.column;
             padding-top: 12px;
             // Level 2 panel with 16 × 8 padding.
             Rectangle {
@@ -329,9 +303,9 @@ export component SettingsTab inherits Rectangle {
                     padding-top: 9px;
                     padding-bottom: 9px;
                     spacing: 8px;
-                    Icon { y: (parent.height - self.height) / 2; glyph: Icons.edit-note; size: 20px; color: Palette.accent; }
                     Txt { y: (parent.height - self.height) / 2; horizontal-stretch: 1; text: @tr("unsavedChanges"); }
                     TextButton {
+                        y: (parent.height - self.height) / 2;
                         text: @tr("discard");
                         accessible-id: "discard";
                         clicked => { InstSettingsState.discard(); }

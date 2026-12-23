@@ -3,7 +3,7 @@
 //! from the app's previous session or the one from `shard launch --detach`. And it goes back
 //! to idle when that session ends, without any event arriving (they live in another
 //! process). And when it dies, the list picks up the time played and the last session,
-//! which nobody else was going to add in this session.
+//! which nobody else was going to add in this session. And Parar closes it.
 //!
 //! Unix only: it needs a process with the `game_dir` in its command line, and with `sh`
 //! that is trivial. A single `#[test]` (Slint's test backend starts once per process).
@@ -11,7 +11,7 @@
 #![cfg(unix)]
 
 mod comun;
-use comun::{NoActions, wait_hasta};
+use comun::wait_hasta;
 
 use std::io::{BufRead, BufReader};
 use std::process::Stdio;
@@ -21,9 +21,10 @@ use std::time::Duration;
 use lcore::instance::{GameVersion, LoaderKind, NewInstance};
 use lcore::{Core, Options};
 use shard_ui::MainWindow;
-use shard_ui::backend::{self, Backend};
+use shard_ui::backend::{self, Backend, CoreActions};
 use shard_ui::controller::Controller;
 use shard_ui::instances::Phase;
+use slint::ComponentHandle;
 
 /// Runs the event loop until `cond` holds (30 s at most).
 fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
@@ -145,9 +146,14 @@ fn la_ui_refleja_las_partidas_de_otros_procesos() {
             .unwrap()
             .as_secs() as i64
     };
-    let ctl = Controller::new(&ui, "es", Box::new(now), Box::new(NoActions));
-    backend::install(ctl.clone());
     let backend = Backend::new(core.clone(), rt.handle().clone());
+    let ctl = Controller::new(
+        &ui,
+        "es",
+        Box::new(now),
+        Box::new(CoreActions(backend.clone())),
+    );
+    backend::install(ctl.clone());
     backend.load();
     backend.pump_events();
 
@@ -179,4 +185,54 @@ fn la_ui_refleja_las_partidas_de_otros_procesos() {
     drop(juego_b);
     let (f, b2) = (fase.clone(), b.clone());
     wait("B inactiva al cerrarse", move || f(&b2) == Phase::Idle);
+
+    // It is the test game of a bisection (here it is its own owner): Parar does not close it,
+    // and it says who has it.
+    let mut juego_a = abrir_juego_ajeno(&rt, &core, &a, 60);
+    let (f, a2) = (fase.clone(), a.clone());
+    wait("A en juego otra vez", move || f(&a2) == Phase::Running);
+    let foto = core.instance_dir(&a).unwrap().join(".doctor-bisect");
+    std::fs::create_dir_all(&foto).unwrap();
+    std::fs::write(
+        foto.join("state.json"),
+        format!(
+            r#"{{"enabled":[],"created_at":{},"pid":{}}}"#,
+            now() + 60,
+            juego_a.0.id()
+        ),
+    )
+    .unwrap();
+    ctl.ask_stop(&a);
+    ctl.accept_stop();
+    let u = ui.as_weak();
+    wait("el aviso de Doctor", move || u.unwrap().get_toast_shown());
+    assert_eq!(
+        ui.get_toast_message(),
+        shard_ui::i18n::text("es", "stopBisect").replace("{name}", "A")
+    );
+    assert!(!ctl.model.borrow().launches.stopping(&a));
+    assert!(
+        juego_a.0.try_wait().unwrap().is_none(),
+        "la de Doctor sigue"
+    );
+    std::fs::remove_dir_all(&foto).unwrap();
+    ui.set_toast_shown(false);
+
+    // Parar, from the question to the end of the process (`sh` ends with SIGTERM).
+    ctl.ask_stop(&a);
+    assert!(
+        juego_a.0.try_wait().unwrap().is_none(),
+        "preguntar no cierra nada"
+    );
+    ctl.accept_stop();
+    assert!(ctl.model.borrow().launches.stopping(&a));
+    let (f, a2) = (fase.clone(), a.clone());
+    wait("A inactiva tras Parar", move || f(&a2) == Phase::Idle);
+    assert!(
+        juego_a.0.try_wait().unwrap().is_some(),
+        "el proceso terminó"
+    );
+    assert!(!ctl.model.borrow().launches.stopping(&a));
+    assert!(!ctl.launch_failure(&a).present, "no es un fallo");
+    assert!(!ui.get_toast_shown(), "{}", ui.get_toast_message());
 }

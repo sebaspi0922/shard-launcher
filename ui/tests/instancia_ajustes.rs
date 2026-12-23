@@ -17,7 +17,7 @@ use shard_ui::backend::Backend;
 use shard_ui::controller::Controller;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
-use shard_ui::inst_settings::{CoreInstSettings, Fields, InstSettings};
+use shard_ui::inst_settings::{CoreInstSettings, Fields, Globals, InstSettings};
 use shard_ui::instance::{CoreInstance, InstanceDetail};
 use shard_ui::{InstSettingsState, InstanceState, InstanceTab, MainWindow, Route};
 use slint::ComponentHandle;
@@ -53,26 +53,17 @@ fn type_text(ui: &MainWindow, text: &str) {
 /// Click in the field, at the end, erases `erase` characters and types `text`.
 fn edit(ui: &MainWindow, id: &str, erase: usize, text: &str) {
     click(&one(ui, id));
-    key(ui, Key::End, 1);
+    // To the end with the arrow: on macOS Slint gives `End` no use in a text field.
+    key(ui, Key::RightArrow, 80);
     key(ui, Key::Backspace, erase);
     type_text(ui, text);
 }
 
-/// «Usar el valor global» switches (0 = memory, 1 = JVM).
-fn global_switch(ui: &MainWindow, i: usize) -> ElementHandle {
-    let group = &by_id(ui, "global-switch")[i];
-    let (x, y) = (
-        group.absolute_position().x + group.size().width - 30.0,
-        group.absolute_position().y + 24.0,
-    );
-    ElementHandle::find_by_accessible_label(ui, "Usar el valor global")
-        .find(|e| {
-            let p = e.absolute_position();
-            (p.x..p.x + e.size().width).contains(&x)
-                && (p.y..p.y + e.size().height).contains(&y)
-                && e.accessible_checked().is_some()
-        })
-        .expect("interruptor")
+fn label(ui: &MainWindow, id: &str) -> String {
+    one(ui, id)
+        .accessible_label()
+        .unwrap_or_default()
+        .to_string()
 }
 
 #[test]
@@ -92,7 +83,9 @@ fn ajustes_de_la_instancia() {
 
 fn con_acciones_apuntadas() -> MainWindow {
     let ui = MainWindow::new().unwrap();
-    ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    // The whole form in view: the element search does not see what the Flickable leaves out.
+    ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 1100.0));
     let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
     ui.set_animate_background(false);
     ctl.set_instances(fixtures::sample_instances());
@@ -155,24 +148,77 @@ fn con_acciones_apuntadas() -> MainWindow {
     );
     assert_eq!(st.get_memory_mb(), 6144);
 
+    // A slider that was moved follows the form too: when discarding, and when the disk changes.
+    let slider = || one(&ui, "slider");
+    let position = || slider().accessible_value().unwrap().to_string();
+    settle();
+    slider().invoke_accessible_increment_action();
+    settle();
+    assert_eq!((st.get_memory_mb(), position().as_str()), (6656, "6656"));
+    click(&one(&ui, "discard"));
+    settle();
+    assert_eq!((st.get_memory_mb(), position().as_str()), (6144, "6144"));
+    let mut cambiada = fixtures::detail::sample_detail("survival-amigos").unwrap();
+    cambiada.instance.java.memory_mb = Some(8192);
+    detail.loaded("survival-amigos", Ok(cambiada));
+    settle();
+    assert_eq!((st.get_memory_mb(), position().as_str()), (8192, "8192"));
+    detail.loaded(
+        "survival-amigos",
+        Ok(fixtures::detail::sample_detail("survival-amigos").unwrap()),
+    );
+
+    // To the global value and back: the own one was kept, and nothing is left to save.
+    assert_eq!(label(&ui, "memory-global"), "Solo para esta instancia");
+    assert_eq!(
+        label(&ui, "own-memory"),
+        "Usar global (4 GB): RAM máxima para el juego"
+    );
+    click(&one(&ui, "own-memory"));
+    assert!(!st.get_custom_memory() && st.get_dirty());
+    assert_eq!(
+        label(&ui, "own-memory"),
+        "Personalizar: RAM máxima para el juego"
+    );
+    click(&one(&ui, "own-memory"));
+    assert_eq!((st.get_custom_memory(), st.get_memory_mb()), (true, 6144));
+    assert!(!st.get_dirty());
+    click(&one(&ui, "own-jvm"));
+    assert!(!st.get_custom_jvm() && st.get_dirty());
+    click(&one(&ui, "own-jvm"));
+    assert_eq!(
+        one(&ui, "jvm-field").accessible_value().unwrap(),
+        "-XX:+UseG1GC -XX:MaxGCPauseMillis=50"
+    );
+    assert!(st.get_custom_jvm() && !st.get_dirty());
+    assert!(rec.take().is_empty(), "nothing is written until «Guardar»");
+
     // Width: digits only, at most 5.
     edit(&ui, "width-field", 4, "1x28a0");
     assert_eq!(st.get_width(), "1280");
     edit(&ui, "height-field", 3, "1234567");
     assert_eq!(st.get_height(), "12345");
     edit(&ui, "height-field", 5, "900");
-    // Global memory: the text «Global: 4 GB» instead of the slider.
-    click(&global_switch(&ui, 0));
+    // Global memory: the text «Global: 4 GB», without the slider.
+    assert_eq!(by_id(&ui, "memory").len(), 1);
+    click(&one(&ui, "own-memory"));
     assert!(!st.get_custom_memory());
-    assert_eq!(
-        one(&ui, "memory-global").accessible_label().unwrap(),
-        "Global: 4 GB"
-    );
-    // Global JVM and back to own with the empty field: it is filled with the global one.
-    click(&global_switch(&ui, 1));
+    assert_eq!(label(&ui, "memory-global"), "Global: 4 GB");
+    assert!(by_id(&ui, "memory").is_empty());
+    // Global JVM: its arguments are read, not edited, and none has its own text.
+    click(&one(&ui, "own-jvm"));
     assert!(!st.get_custom_jvm());
+    assert_eq!(label(&ui, "jvm-global"), "Global: -XX:+UseG1GC");
+    assert!(by_id(&ui, "jvm-field").is_empty());
+    settings.globals_loaded(Globals {
+        jvm_args: vec![],
+        ..fixtures::logs::sample_globals()
+    });
+    assert_eq!(label(&ui, "jvm-global"), "Global: sin argumentos");
+    settings.globals_loaded(fixtures::logs::sample_globals());
+    // Back to own with the empty field: it is filled with the global one.
     st.set_jvm("".into());
-    click(&global_switch(&ui, 1));
+    click(&one(&ui, "own-jvm"));
     assert_eq!(st.get_jvm(), "-XX:+UseG1GC");
     // Pantalla completa.
     click(&one(&ui, "fullscreen"));
@@ -284,7 +330,9 @@ fn con_el_nucleo_real() {
     let backend = Backend::new(core.clone(), rt.handle().clone());
 
     let ui = MainWindow::new().unwrap();
-    ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    // The whole form in view: the element search does not see what the Flickable leaves out.
+    ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 1100.0));
     let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
     ui.set_animate_background(false);
     shard_ui::backend::install(ctl.clone());
@@ -313,7 +361,7 @@ fn con_el_nucleo_real() {
     });
 
     edit(&ui, "name-field", 0, " II");
-    click(&global_switch(&ui, 0));
+    click(&one(&ui, "own-memory"));
     assert!(st.get_custom_memory());
     edit(&ui, "width-field", 0, "1280");
     edit(&ui, "height-field", 0, "720");

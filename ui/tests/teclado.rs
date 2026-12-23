@@ -38,7 +38,7 @@ use shard_ui::trash::Trash;
 use shard_ui::{
     AccountsState, CapeItem, ChangeVersionState, ContentState, CreateInstanceState, CurseforgeKey,
     DoctorState, InstanceState, InstanceTab, MainWindow, ModpackNotice, Notices, Route, SelectMenu,
-    ServersState, SettingsState, SkinsState, TrashState,
+    ServersState, SettingsState, SkinsState, StopState, TrashState,
 };
 use slint::platform::PointerEventButton;
 use slint::{ComponentHandle, Model};
@@ -202,8 +202,12 @@ fn rail_y_pestanas() {
     backups.listed(id, Ok(fixtures::backups::sample_backups()));
     settle();
     tab_hasta(ui, 60, |f| f.id == "interval").expect("frecuencia de las copias");
-    mover(Key::LeftArrow, "Cada 12 h");
+    teclado::enter(ui);
+    teclado::arriba(ui, &[]);
+    teclado::enter(ui);
     assert_eq!(ui.global::<shard_ui::BackupsState>().get_interval(), 12);
+    assert_eq!(teclado::focused(ui).unwrap().id, "interval");
+    assert_eq!(anillos(ui), 1, "anillo en la frecuencia");
 
     let b = app(Route::Content);
     b.content.shown();
@@ -420,6 +424,38 @@ fn instancias_orden() {
     );
     teclado::shift_tab(&a.ui);
     assert_eq!(nombre_foco(&a.ui), "Jugar");
+
+    // With a game: its three buttons in the title bar, and its card keeps its place.
+    a.ctl
+        .set_phase("create-aeronautica", shard_ui::instances::Phase::Running);
+    teclado::quitar_foco(&a.ui);
+    assert_orden_tab(
+        &a.ui,
+        &[
+            "Instancias",
+            "NadiaK",
+            "Create: Aeronáutica En juego",
+            "Parar",
+            "Registros",
+            "Minimizar",
+            "Maximizar",
+            "Cerrar",
+            "Buscar por nombre, versión o loader",
+            "#view-toggle",
+            "Papelera",
+            "Nueva instancia",
+            "Survival con amigos",
+            "Jugar",
+            "Vanilla puro",
+            "Jugar",
+            "Create: Aeronáutica",
+            "Parar",
+            "Skyblock técnico",
+            "Jugar",
+            "Pruebas de shaders",
+            "Jugar",
+        ],
+    );
 }
 
 /// Detail Registros: the filter and nothing invisible.
@@ -1110,6 +1146,7 @@ fn cerrar_todo(a: &App) {
     }
     ui.global::<ServersState>().set_menu("".into());
     ui.global::<ServersState>().set_confirm_id("".into());
+    ui.global::<StopState>().set_id("".into());
     if a.content.sheet_open() {
         ui.global::<shard_ui::ContentState>().invoke_sheet_close();
     }
@@ -1129,6 +1166,18 @@ fn esc_cierra_dialogos_y_menus() {
         |a| a.ui.set_close_dialog_open(true),
         |a| a.ui.get_close_dialog_open(),
     ));
+    f(esc_cierra(
+        &a,
+        "parar la partida",
+        |a| {
+            a.ctl
+                .set_phase("survival-amigos", shard_ui::instances::Phase::Running);
+            a.ctl.ask_stop("survival-amigos");
+        },
+        |a| a.ui.global::<StopState>().get_id() != "",
+    ));
+    a.ctl
+        .set_phase("survival-amigos", shard_ui::instances::Phase::Idle);
     f(esc_cierra(
         &a,
         "crear instancia",
@@ -1450,6 +1499,94 @@ fn crear_instancia_foco_dentro() {
         Some("Clave de API"),
         "CurseForge"
     );
+}
+
+/// «Nueva instancia» with the keyboard only: the loaders are one stop with arrows, Home and End,
+/// and the next one is the version of the loader, a dropdown like the others.
+fn crear_instancia_con_teclado() {
+    use shard_ui::fixtures::versions::{sample_loader_versions, sample_versions};
+    use slint::platform::Key;
+
+    let a = app(Route::Instances);
+    let ui = &a.ui;
+    a.create.open();
+    a.create.versions_loaded(false, Ok(sample_versions(false)));
+    settle();
+    a.rec.take();
+    let st = ui.global::<CreateInstanceState>();
+    let focus_id = || teclado::focused(ui).map(|f| f.id).unwrap_or_default();
+
+    tab_hasta(ui, 10, |f| f.id == "loader").expect("Tab llega a los loaders");
+    assert_eq!(nombre_foco(ui), "Vanilla");
+    for (key, loader) in [
+        (Key::DownArrow, "fabric"),
+        (Key::End, "neoforge"),
+        (Key::Home, "vanilla"),
+        (Key::DownArrow, "fabric"),
+    ] {
+        teclado::pulsar(ui, &[], key);
+        assert_eq!(st.get_picker().loader, loader);
+        assert_eq!(focus_id(), "loader");
+        assert_eq!(anillos(ui), 1, "anillo en {loader}");
+    }
+    assert_eq!(
+        a.rec.take(),
+        [
+            "loader-versions fabric 1.21.5",
+            "loader-versions neoforge 1.21.5"
+        ],
+        "the versions of each loader are asked for once"
+    );
+
+    a.create
+        .loader_versions_loaded("fabric", "1.21.5", Ok(sample_loader_versions()));
+    settle();
+    teclado::tab(ui);
+    assert_eq!(focus_id(), "loader-version");
+    assert_eq!(nombre_foco(ui), "Versión del loader");
+    teclado::enter(ui);
+    assert!(ui.global::<SelectMenu>().get_open(), "Intro abre el menú");
+    teclado::abajo(ui, &[]);
+    teclado::enter(ui);
+    assert!(!ui.global::<SelectMenu>().get_open());
+    assert!(st.get_open(), "Intro elige y no crea");
+    assert_eq!(
+        st.get_picker().lv_value.as_str(),
+        sample_loader_versions()[0]
+    );
+    assert_eq!(focus_id(), "loader-version", "el foco vuelve al botón");
+    assert_eq!(anillos(ui), 1);
+}
+
+/// Settings of an instance: the button of a value flips it between the own and the global one
+/// and keeps the focus, and what edits the own value is the next stop.
+fn ajustes_de_instancia_con_teclado() {
+    let a = app(Route::Instances);
+    let ui = &a.ui;
+    let settings =
+        shard_ui::inst_settings::InstSettings::new(ui, &a.detail, Box::new(a.rec.clone()));
+    let id = "survival-amigos";
+    a.detail.open(id, Some(InstanceTab::Settings));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    settings.globals_loaded(fixtures::logs::sample_globals());
+    settle();
+    let st = ui.global::<shard_ui::InstSettingsState>();
+    let focus_id = || teclado::focused(ui).map(|f| f.id).unwrap_or_default();
+
+    tab_hasta(ui, 40, |f| f.id == "own-memory").expect("Tab llega a la memoria");
+    for own in [false, true] {
+        teclado::enter(ui);
+        assert_eq!(st.get_custom_memory(), own);
+        assert_eq!(focus_id(), "own-memory", "el foco sigue en el botón");
+        assert_eq!(anillos(ui), 1);
+    }
+    teclado::tab(ui);
+    assert_eq!(focus_id(), "slider");
+    teclado::tab(ui);
+    assert_eq!(focus_id(), "own-jvm");
+    teclado::tab(ui);
+    assert_eq!(focus_id(), "jvm-field");
 }
 
 /// Enter accepts a confirmation that is not a delete one (Restablecer skin); a repeated key
@@ -1907,6 +2044,8 @@ fn recorridos_con_tab() {
     esc_cierra_dialogos_y_menus();
     confirmaciones_encima_de_otra_capa();
     crear_instancia_foco_dentro();
+    crear_instancia_con_teclado();
+    ajustes_de_instancia_con_teclado();
     intro_confirma();
     tarjetas_y_filas();
     papelera_conserva_el_foco();

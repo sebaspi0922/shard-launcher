@@ -15,6 +15,7 @@ import { HomePage, HomeState, ServerItem } from "screens/home.slint";
 import { LaunchFailure } from "components/feedback.slint";
 import { Notices, UpdatePhase, NoticeDock } from "components/banners.slint";
 import { TipLayer, Tips } from "components/common.slint";
+import { StopLayer, StopState } from "components/stop.slint";
 import { SelectMenuLayer, SelectMenu, SelectOption } from "components/select.slint";
 // Phase 3: instance detail and instance dialogs.
 import { InstancePage, InstanceLayer, InstanceState, InstanceTab } from "screens/instance.slint";
@@ -38,8 +39,9 @@ import { FirstRunPage, FirstRunState, RoxyRow } from "screens/first_run.slint";
 import { DoctorLayer, DoctorState, DiagnosisItem } from "screens/doctor.slint";
 import { SettingsPage, SettingsState, StyleCard, JavaItem, JavaInstallItem } from "screens/settings.slint";
 
-export { Palette, Theme, Chrome, Fmt, Route, AccountChip, Activity, InstancesState, InstanceItem, LoadState, LaunchState, LaunchPhase,
-    HomeState, ServerItem, LaunchFailure, Notices, UpdatePhase, Tips }
+export { Palette, Theme, Fmt, Route, AccountChip, Activity, InstancesState, InstanceItem, LoadState, LaunchState, LaunchPhase,
+    HomeState, ServerItem, LaunchFailure, Notices, UpdatePhase, Tips, StopState }
+export { Chrome }
 export { AccountsState, AccountItem, LoginPhase, SkinsState, CapeItem, SkinView }
 export { SelectMenu, SelectOption }
 export { ModpackNotice } from "components/banners.slint";
@@ -143,6 +145,7 @@ export component MainWindow inherits Window {
     // quit = exit; otherwise, background. remember = save the choice.
     callback close-chosen(bool, bool);
     callback activity-clicked(string);
+    callback activity-logs(string);
     callback route-changed(Route);
     // New logical size (UI scale, backgrounds painted in Rust).
     callback resized(length, length);
@@ -223,14 +226,23 @@ export component MainWindow inherits Window {
             y: 0;
             maximized: root.is-maximized;
             activity: root.activity;
+            // While the list loads, or if it failed, Shard does not know. And it is not idle while
+            // it downloads something that shows its own progress.
+            idle-shown: InstancesState.state == LoadState.ready
+                && ContentState.modpack-phase != ModpackPhase.installing
+                && Notices.update-phase != UpdatePhase.installing
+                && !SettingsState.java-installing;
             activity-label: root.activity.phase == LaunchPhase.preparing ? @tr("launchPreparing")
                 : root.activity.phase == LaunchPhase.downloading ? @tr("launchDownloading", root.activity.done, root.activity.total)
-                : root.activity.phase == LaunchPhase.starting ? @tr("launchStarting") : @tr("launchRunning");
+                : root.activity.phase == LaunchPhase.starting ? @tr("launchStarting")
+                : root.activity.stopping ? @tr("launchStopping") : @tr("launchRunning");
             accessible-id: "titlebar";
             minimize => { root.minimize(); }
             toggle-max => { root.toggle-max(); }
             close => { root.close-requested(); }
             activity-clicked => { root.activity-clicked(root.activity.instance-id); }
+            stop-clicked => { StopState.ask(root.activity.instance-id); }
+            logs-clicked => { root.activity-logs(root.activity.instance-id); }
         }
         Rectangle {
             x: (parent.width - self.width) / 2;
@@ -267,6 +279,7 @@ export component MainWindow inherits Window {
     FriendsLayer { }
     ContentLayer { covered: root.close-dialog-open; }
     ServersLayer { }
+    StopLayer { covered: root.close-dialog-open; }
     Snackbar {
         x: (parent.width - self.width) / 2;
         // Above the notices, whose buttons it would cover; they do not show in the first run.

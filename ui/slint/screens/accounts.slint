@@ -215,7 +215,7 @@ export component AccountPanel inherits Rectangle {
             animate x, y, opacity { duration: Theme.motion ? Theme.medium : 0ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
             border-radius: Theme.radius-panel;
             background: Theme.blend(Palette.surface3, Palette.background);
-            border-width: 1px;
+            border-width: Theme.hairline;
             border-color: Palette.border;
             drop-shadow-color: Theme.shadow-lifted;
             drop-shadow-blur: 24px;
@@ -260,7 +260,7 @@ export component AccountPanel inherits Rectangle {
                     }
                 }
                 Rectangle { height: 8px; }
-                Rectangle { height: 1px; background: Palette.border; }
+                Rectangle { height: Theme.hairline; background: Palette.border; }
                 Rectangle { height: 8px; }
                 ActionTile {
                     glyph: Icons.add-circle;
@@ -318,7 +318,6 @@ component DeviceCode inherits Rectangle {
 // Iniciar sesión con Microsoft (MicrosoftLoginDialog).
 export component MicrosoftLoginDialog inherits FormDialog {
     title: @tr("msTitle");
-    icon: Icons.account-circle;
     panel-width: 460px;
     dismissible: false;
     accessible-id: "ms-login";
@@ -420,7 +419,6 @@ export component MicrosoftLoginDialog inherits FormDialog {
 
 export component OfflineAccountDialog inherits FormDialog {
     title: @tr("offlineTitle");
-    icon: Icons.person;
     accessible-role: groupbox;
     accessible-id: "offline";
     property <bool> touched;
@@ -434,7 +432,6 @@ export component OfflineAccountDialog inherits FormDialog {
         label: @tr("offlineNameLabel");
         helper: @tr("offlineNameHint");
         error: root.touched && !root.valid ? @tr("offlineNameInvalid") : "";
-        prefix-icon: Icons.badge;
         accessible-id: "field";
         accepted => { root.submit(); }
     }

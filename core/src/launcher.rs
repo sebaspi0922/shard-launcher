@@ -52,8 +52,8 @@ pub(crate) struct Inner {
     /// so the time of each one is added only once in this process. It is taken before
     /// `games` and `instances_lock`, never after.
     pub sessions_lock: Mutex<()>,
-    /// Games that Shard asked to close (`Core::stop_game`): their death by a signal is
-    /// expected, not a failure.
+    /// Games that Shard asked to close (`Core::stop_instance`, `Core::stop_game`): their death
+    /// by a signal is expected, not a failure.
     pub stopped: std::sync::Mutex<HashSet<u64>>,
     /// Instances with a bisection running in this process.
     pub bisecting: std::sync::Mutex<HashSet<String>>,

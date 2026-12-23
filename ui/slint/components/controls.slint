@@ -40,9 +40,8 @@ export component Switch inherits Rectangle {
         border-radius: root.track-h / 2;
         background: !root.checked ? Palette.surface2 : !root.enabled ? Palette.text-disabled
             : root.quiet ? Palette.text-secondary.with-alpha(0.45) : Palette.accent;
-        // Quiet, the edge is what reaches 3:1; the fill alone does not. Off it is all there is, and
-        // 1 px is lost where the interface shrinks to fit a small window.
-        border-width: root.quiet ? (root.checked ? 1px : 1.5px) : root.checked ? 0px : 2px;
+        // Quiet, the edge is what reaches 3:1; the fill alone does not. Off it is all there is.
+        border-width: root.quiet ? (root.checked ? Theme.hairline : max(1.5px, Theme.hairline)) : root.checked ? 0px : 2px;
         border-color: root.enabled ? Palette.border-strong : Palette.border;
         animate background { duration: Theme.motion ? Theme.fast : 0ms; }
         Rectangle {
@@ -219,7 +218,7 @@ export component SegmentedButton inherits Rectangle {
         y: 4px;
         height: 32px;
         border-radius: Theme.radius-control;
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: root.enabled ? Palette.border-strong : Palette.border;
         clip: true;
         for text[i] in root.options: Rectangle {
@@ -235,7 +234,7 @@ export component SegmentedButton inherits Rectangle {
             accessible-action-default => { root.pick(i); }
             property <color> fg: !root.enabled ? (i == root.selected ? Palette.text-muted : Palette.text-disabled) : i == root.selected ? Palette.on-accent-container : Palette.text-secondary;
             property <TextStyle> text-style: { size: Type.label.size, weight: i == root.selected ? 600 : 500, line-height: Type.label.line-height, letter-spacing: 0, nudge: Type.label.nudge };
-            if i > 0: Rectangle { x: 0; width: 1px; background: Palette.border; }
+            if i > 0: Rectangle { x: 0; width: Theme.hairline; background: Palette.border; }
             if root.icons.length > 0: HorizontalLayout {
                 alignment: center;
                 padding-right: 4px;
@@ -318,9 +317,11 @@ export component MemorySlider inherits VerticalLayout {
     property <int> high: max(low + step, floor(total-mb / step) * step);
     property <int> shown: clamp(value-mb, low, high);
     property <bool> warn: total-mb > 0 && shown > total-mb * 0.75;
+    // The slider changes its own value and loses the binding: when the memory goes back, it is told.
+    changed shown => { slider.value = root.shown; }
     HorizontalLayout {
         spacing: 12px;
-        Slider {
+        slider := Slider {
             minimum: root.low;
             maximum: root.high;
             step: root.step;
@@ -352,7 +353,7 @@ export component MemorySlider inherits VerticalLayout {
 
 // Theme Divider: 1 px in the border color.
 export component Divider inherits Rectangle {
-    height: 1px;
+    height: Theme.hairline;
     background: Palette.border;
 }
 

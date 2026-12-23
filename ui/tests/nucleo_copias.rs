@@ -18,7 +18,7 @@ use shard_ui::backups::{Backups, CoreBackups};
 use shard_ui::controller::Controller;
 use shard_ui::instance::{CoreInstance, InstanceDetail};
 use shard_ui::instances::Record;
-use shard_ui::{BackupsState, InstanceTab, MainWindow, Route};
+use shard_ui::{BackupsState, InstanceTab, MainWindow, Route, SelectMenu};
 use slint::{ComponentHandle, Model};
 
 const ID: &str = "prueba";
@@ -220,6 +220,11 @@ fn copias_con_el_nucleo_real() {
     let (c, r) = (core.clone(), rt.handle().clone());
     wait("automáticas encendidas", move || {
         r.block_on(c.get_instance(ID)).unwrap().backups.auto
+    });
+    click(&by_id(&ui, "interval")[0]);
+    let w = ui.as_weak();
+    wait("menú de la frecuencia", move || {
+        w.unwrap().global::<SelectMenu>().get_open()
     });
     click(&last_label(&ui, "Semanal"));
     let (c, r) = (core.clone(), rt.handle().clone());

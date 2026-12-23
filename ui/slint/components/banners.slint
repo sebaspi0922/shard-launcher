@@ -69,7 +69,7 @@ component NoticeStrip inherits Rectangle {
     accessible-role: groupbox;
     accessible-label: title;
     TouchArea { } // a page taller than its box runs under the strip: its buttons there must not take the click
-    Rectangle { y: 0; height: 1px; background: Palette.border; }
+    Rectangle { y: 0; height: Theme.hairline; background: Palette.border; }
     Rectangle {
         width: min(parent.width, root.content-max);
         Icon { x: 32px; y: (parent.height - self.height) / 2; glyph: root.glyph; size: 18px; color: root.glyph-color; }

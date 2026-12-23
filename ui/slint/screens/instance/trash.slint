@@ -68,7 +68,7 @@ component TrashRow inherits ListCell {
     accessible-label: item.name;
     accessible-description: root.item.meta + ", " + root.expiry;
     accessible-id: "trash-row";
-    if root.index > 0: Rectangle { x: 8px; y: 0; width: parent.width - 16px; height: 1px; background: Palette.border; }
+    if root.index > 0: Rectangle { x: 8px; y: 0; width: parent.width - 16px; height: Theme.hairline; background: Palette.border; }
     // What does not fit is read whole here: deleting cannot be undone.
     TipArea { tip: Fmt.dot(name.elided ? root.item.name : "", line.elided ? root.item.meta : ""); }
     HorizontalLayout {
@@ -167,7 +167,6 @@ component TrashRow inherits ListCell {
 component TrashDialog inherits FormDialog {
     property <int> destination: -1;
     title: @tr("trashTitle");
-    icon: Icons.delete;
     panel-width: 620px;
     covered: TrashState.confirm-open;
     dismissed => { TrashState.close(); }

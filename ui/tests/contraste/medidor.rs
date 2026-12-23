@@ -73,6 +73,7 @@ pub fn sobre(c: Color, f: Rgb) -> Rgb {
 }
 
 /// The window as painted. `detras` is what shows through where the window paints nothing.
+#[derive(Clone)]
 pub struct Foto {
     pub buf: SharedPixelBuffer<Rgba8Pixel>,
     detras: Rgb,
@@ -792,11 +793,21 @@ pub fn medir_borde(
         lados.push(((x + w, y + d), (1.0, 0.0)));
         d += 1.0;
     }
+    // Across the edge it counts whole pixels from where the renderer puts it, the nearest pixel
+    // boundary: with less than one pixel per logical one, a border is a single row of them.
+    let cruza = |lado: f32, n: f32, f: f32| {
+        let (borde, k) = ((lado * escala).round() as i32, (f.abs() * escala) as i32);
+        borde + if (n > 0.0) == (f > 0.0) { k } else { -1 - k }
+    };
     for ((px, py), (nx, ny)) in lados {
         // Positive = outside.
         let lee = |f: f32| {
             let (lx, ly) = (px + nx * f, py + ny * f);
-            let (ix, iy) = ((lx * escala).floor() as i32, (ly * escala).floor() as i32);
+            let (ix, iy) = if nx == 0.0 {
+                ((lx * escala) as i32, cruza(py, ny, f))
+            } else {
+                (cruza(px, nx, f), (ly * escala) as i32)
+            };
             (contiene(nodo.recorte, lx, ly) && ground.dentro(ix, iy) && !tapado(lx, ly))
                 .then(|| ground.en(g, ix, iy))
         };
@@ -829,6 +840,43 @@ pub fn medir_borde(
         tinta,
         fondo,
     })
+}
+
+/// What the software renderer cannot paint at this scale: it cuts the width of a border down to
+/// whole pixels, and a line thinner than one lands on none of them or on one by its position.
+pub fn menos_de_un_pixel(n: &[Nodo], escala: f32) -> Vec<usize> {
+    let ralo = |v: f32| v > 0.0 && v * escala < 1.0;
+    (0..n.len())
+        .filter(|&i| {
+            let ([_, _, w, h], v) = (n[i].caja, n[i].visible());
+            n[i].opacidad > 0.0
+                && v[2].max(v[3]) >= 8.0
+                && (n[i].borde.as_ref().is_some_and(|b| ralo(b.0))
+                    || n[i].fondo.is_some() && ralo(w.min(h)))
+        })
+        .collect()
+}
+
+/// Dividers that are there and not seen: what their neighbour paints later has every pixel of
+/// them once both are rounded. Only the neighbour: under a menu or a dialog that is right.
+pub fn lineas_tapadas(n: &[Nodo], escala: f32) -> Vec<usize> {
+    let px = |[x, y, w, h]: Caja| [x, y, x + w, y + h].map(|v| (v * escala).round());
+    (0..n.len())
+        .filter(|&i| {
+            let (v, [x, y, x2, y2]) = (n[i].visible(), px(n[i].caja));
+            let linea = n[i].fondo.is_some() && v[2].min(v[3]) * escala < 2.0;
+            linea
+                && n[i].opacidad > 0.0
+                && v[2].max(v[3]) >= 8.0
+                && n[i + 1..].iter().any(|b| {
+                    let [bx, by, bx2, by2] = px(b.caja);
+                    b.padre == n[i].padre
+                        && b.macizo()
+                        && b.opacidad >= 1.0
+                        && (bx <= x && by <= y && bx2 >= x2 && by2 >= y2)
+                })
+        })
+        .collect()
 }
 
 /// How much the box changes between two paints of the same window, where it is not `tapado`.

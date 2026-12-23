@@ -177,6 +177,51 @@
   },
   "launchStarting": "Iniciando…",
   "launchRunning": "En juego",
+  "launchStop": "Parar",
+  "launchStopping": "Parando…",
+  "stopTitle": "¿Parar «{name}»?",
+  "@stopTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "stopBody": "Shard le pide al juego que guarde y se cierre. Si no responde, lo cierra a la fuerza y se pierde lo jugado desde el último guardado.",
+  "stopBodyBedrock": "BedrockOnLinux cierra el juego y puede que no guarde lo último que hiciste. Para no perderlo, sal del mundo desde el propio juego antes de pararlo.",
+  "stopFailed": "No se pudo cerrar «{name}». Ciérralo desde el propio juego.",
+  "@stopFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "stopBisect": "Doctor está probando los mods de «{name}». Cancélalo donde lo abriste.",
+  "@stopBisect": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "launchOutside": "«{name}» se abre fuera de Shard: aquí no saldrá en marcha ni se podrá parar.",
+  "@launchOutside": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "activityIdle": "Nada en marcha",
+  "activityMore": "y {n} más",
+  "@activityMore": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
   "launchFailed": "No se pudo iniciar",
   "launchCrashed": "El juego se cerró con un error",
   "launchExitCode": "El juego terminó con el código {code}.",
@@ -420,13 +465,19 @@
   "createLatestRelease": "Última",
   "loaderVanilla": "Vanilla",
   "loaderCustom": "Personalizado",
-  "isGeneral": "General",
   "isName": "Nombre",
-  "isMemory": "Memoria",
-  "isMemoryDesc": "RAM máxima para el juego.",
-  "isUseGlobal": "Usar el valor global",
-  "isMemoryGlobal": "Global: {value}",
-  "@isMemoryGlobal": {
+  "isMemory": "RAM máxima para el juego",
+  "isMemoryOwn": "Solo para esta instancia",
+  "isGlobalValue": "Global: {value}",
+  "@isGlobalValue": {
+    "placeholders": {
+      "value": {}
+    }
+  },
+  "isCustomize": "Personalizar",
+  "isUseGlobal": "Usar los globales",
+  "isUseGlobalValue": "Usar global ({value})",
+  "@isUseGlobalValue": {
     "placeholders": {
       "value": {}
     }
@@ -438,14 +489,15 @@
     }
   },
   "isJvm": "Argumentos de JVM",
-  "isJvmDesc": "Opciones extra de Java, separadas por espacios.",
+  "isJvmOwn": "Solo para esta instancia, separados por espacios",
+  "isJvmNone": "sin argumentos",
   "isWindow": "Ventana del juego",
   "isResolution": "Resolución",
-  "isResolutionDesc": "Vacío = tamaño por defecto del juego.",
+  "isResolutionDesc": "Vacío = tamaño por defecto del juego",
   "isWidth": "Ancho",
   "isHeight": "Alto",
   "isFullscreen": "Pantalla completa",
-  "isFullscreenDesc": "Abrir el juego a pantalla completa.",
+  "isFullscreenDesc": "Abrir el juego a pantalla completa",
   "saved": "Cambios guardados",
   "unsavedChanges": "Hay cambios sin guardar",
   "consoleFilter": "Filtrar líneas",
@@ -454,6 +506,8 @@
   "consoleClear": "Limpiar",
   "consoleEmptyTitle": "Aún no hay registros",
   "consoleEmptyBody": "Lanza la instancia para ver aquí la salida del juego.",
+  "consoleOutsideTitle": "Sin registros de esta partida",
+  "consoleOutsideBody": "El juego se abrió fuera de esta sesión de Shard. Lo que escribe está en la carpeta «logs» de la instancia.",
   "consoleLinesSkipped": "Shard: puede que aquí falten líneas del juego. Llegaron más rápido de lo que la consola podía mostrarlas.",
   "consoleCopied": "{n, plural, one{1 línea copiada} other{{n} líneas copiadas}}",
   "@consoleCopied": {
@@ -651,6 +705,18 @@
   "worldHardcoreDesc": "Una sola vida: al morir, el mundo queda en modo espectador.",
   "worldCheats": "Permitir trucos",
   "worldCheatsDesc": "Habilita los comandos como /gamemode o /tp.",
+  "worldFolder": "Carpeta: {folder}",
+  "@worldFolder": {
+    "placeholders": {
+      "folder": {}
+    }
+  },
+  "worldSavedWith": "Guardado con {version}",
+  "@worldSavedWith": {
+    "placeholders": {
+      "version": {}
+    }
+  },
   "worldDelete": "Borrar el mundo",
   "worldDeleteDesc": "Se borra para siempre, sin pasar por la papelera.",
   "worldDeleteTitle": "¿Borrar «{name}»?",
@@ -714,7 +780,6 @@
   "backupAutomatic": "Copia automática",
   "backupManual": "Copia manual",
   "backupAutoBadge": "Automática",
-  "backupPinnedBadge": "Fijada",
   "backupPin": "Fijar",
   "backupUnpin": "Dejar de fijar",
   "backupRestore": "Restaurar",
@@ -746,7 +811,7 @@
       }
     }
   },
-  "backupKeep": "Copias automáticas que se conservan",
+  "backupKeep": "Cuántas se conservan",
   "backupKeepCount": "{count}",
   "@backupKeepCount": {
     "placeholders": {
@@ -1025,7 +1090,14 @@
   "serverInstance": "Instancia con la que entrar",
   "serverInstanceNone": "Ninguna",
   "serverAccount": "Cuenta",
-  "serverAccountActive": "La cuenta activa",
+  "serverAccountActive": "Cuenta activa ({name})",
+  "@serverAccountActive": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "serverAccountActiveNone": "Cuenta activa",
+  "serverAccountActiveDesc": "La que esté activa al entrar",
   "serverJoin": "Entrar",
   "serverJoinWith": "Entrar con {instance}",
   "@serverJoinWith": {
