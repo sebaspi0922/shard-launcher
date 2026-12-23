@@ -244,6 +244,126 @@ fn quilt_mod_para_otra_version_del_loader() {
     );
 }
 
+/// The loader is too old for a mod: the mod is not blamed and disabling it is not proposed.
+#[test]
+fn loader_antiguo_no_culpa_al_mod() {
+    let cases = [
+        (
+            LoaderKind::Fabric,
+            "0.14.9",
+            "\t - Mod 'Alpha' (alpha) 2.0.0 requires version 0.15.11 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.14.9!\n",
+        ),
+        (
+            LoaderKind::Quilt,
+            "0.18.1",
+            "Alpha requires at least version 0.14.21 or any newer version of fabricloader, but only a different version is present: 0.14.19\n",
+        ),
+        (
+            LoaderKind::Forge,
+            "43.0.8",
+            "\tMod ID: 'forge', Requested by: 'alpha', Expected range: '[43.1.1,)', Actual version: '43.0.8'\n",
+        ),
+        (
+            LoaderKind::Forge,
+            "41.0.1",
+            "\tMod §ealpha§r requires §6forge§r §o41.1.0 or above§r\n§7Currently, §6forge§r§7 is §o41.0.1§r\n",
+        ),
+        (
+            LoaderKind::NeoForge,
+            "21.1.50",
+            "\tMod ID: 'neoforge', Requested by: 'alpha', Expected range: '[21.1.172,)', Actual version: '21.1.50'\n",
+        ),
+    ];
+    for (loader, version, text) in cases {
+        let mut input = crash(text);
+        input.loader = loader;
+        input.loader_version = Some(version.into());
+        input.mods = vec![m("alpha-2.0.0.jar")];
+        let all = analyze(&input);
+        let d = &all[0];
+        assert!(
+            d.kind.ends_with("dependency_version_mismatch"),
+            "{loader:?}: {:?}",
+            kinds(&all)
+        );
+        assert_eq!(d.culprit, None, "{loader:?}");
+        assert_eq!(d.fix, None, "{loader:?}");
+        assert_eq!(param(d, "required_by"), "alpha", "{loader:?}");
+        assert!(d.explanation.contains("newer loader version"), "{loader:?}");
+    }
+}
+
+/// Another line of Forge or NeoForge is for another Minecraft version: there the mod is wrong.
+#[test]
+fn otra_linea_del_loader_culpa_al_mod() {
+    for (loader, version, text) in [
+        (
+            LoaderKind::Forge,
+            "43.0.8",
+            "\tMod ID: 'forge', Requested by: 'alpha', Expected range: '[47.1.0,)', Actual version: '43.0.8'\n",
+        ),
+        (
+            LoaderKind::NeoForge,
+            "21.1.50",
+            "\tMod ID: 'neoforge', Requested by: 'alpha', Expected range: '[21.4.10,)', Actual version: '21.1.50'\n",
+        ),
+        // It asks for a newer loader too, but it is for another game version.
+        (
+            LoaderKind::Forge,
+            "40.1.0",
+            "\tMod ID: 'forge', Requested by: 'alpha', Expected range: '[40.2.0,)', Actual version: '40.1.0'\n\tMod ID: 'minecraft', Requested by: 'alpha', Expected range: '[1.18.3]', Actual version: '1.18.2'\n",
+        ),
+    ] {
+        let mut input = crash(text);
+        input.loader = loader;
+        input.loader_version = Some(version.into());
+        input.mods = vec![m("alpha-2.0.0.jar")];
+        let all = analyze(&input);
+        assert_eq!(all[0].culprit.as_deref(), Some("alpha-2.0.0.jar"), "{text}");
+    }
+}
+
+/// «only supports» is how Forge words an optional dependency at the wrong version.
+#[test]
+fn forge_dependencia_opcional_en_otra_version() {
+    let mut input = crash(
+        "---- Minecraft Crash Report ----\n\tFailure message: Mod alpha only supports beta 10.1.4 or above, and below 11.0.0\n\t\tCurrently, beta is 9.7.2\n",
+    );
+    input.mods = vec![m("alpha-2.0.0.jar"), m("beta-1.18.2-9.7.2.jar")];
+    let all = analyze(&input);
+    let d = get(&all, "forge_dependency_version_mismatch");
+    assert_eq!(d.culprit.as_deref(), Some("beta"));
+    assert_eq!(param(d, "actual"), "9.7.2");
+    assert_eq!(
+        d.fix,
+        Some(FixAction::UpdateMod {
+            mod_id: "beta".into(),
+            file_name: Some("beta-1.18.2-9.7.2.jar".into())
+        })
+    );
+}
+
+/// Forge and NeoForge: a mod declares that it does not work with a version of another one.
+#[test]
+fn forge_mods_que_se_declaran_incompatibles() {
+    for (range, culprit) in [
+        ("below 1.3.3", "beta"),
+        ("1.4.0 or above", "alpha"),
+        ("between 1.2.0 and 1.4.0 (exclusive)", "alpha"),
+    ] {
+        let mut input = crash(&format!(
+            "---- Minecraft Crash Report ----\nModLoadingCrashException: Mod loading has failed\n\tFailure message: Mod alpha is incompatible with beta {range}\n\t\tCurrently, beta is 1.3.2\n"
+        ));
+        input.mods = vec![m("alpha-2.0.0.jar"), m("beta-1.3.2.jar")];
+        let all = analyze(&input);
+        assert_eq!(all[0].kind, "incompatible_mods");
+        assert_eq!(all[0].culprit.as_deref(), Some(culprit), "{range}");
+        assert_eq!(param(&all[0], "mod_file"), "alpha-2.0.0.jar");
+        assert_eq!(param(&all[0], "other_file"), "beta-1.3.2.jar");
+        assert!(!kinds(&all).contains(&"forge_mod_resolution_failed"));
+    }
+}
+
 #[test]
 fn forge_1_20_falta_dependencia() {
     let d = analyze(&crash(
@@ -399,6 +519,42 @@ fn mixin_por_nombre_del_json() {
         get(&d, "mixin_crash_known").culprit.as_deref(),
         Some("BetterFoliage-5.0.2-Fabric.jar")
     );
+}
+
+/// The mod of the line that failed, not the ones in warnings or in the trace frames.
+#[test]
+fn mixin_culpa_al_que_falla() {
+    let frame = "\tat net.minecraft.client.Minecraft.<init>(Minecraft.java:503) ~[client.jar%23255!/:?] {re:mixin,pl:mixin:APP:beta.mixin.json:MixinMinecraft from mod beta}\n";
+    for text in [
+        "[02:42:20] [main/WARN]: Method overwrite conflict for method_1 in beta.mixins.json:ItemMixin from mod beta, previously written by x. Skipping method.\nCaused by: org.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError: An unexpected critical error was encountered\nCaused by: InjectionError: Critical injection failure: Redirector replace in alpha.mixins.json:CactusMixin from mod alpha failed injection check, (0/1) succeeded.\n".to_owned(),
+        format!(
+            "org.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError: An unexpected critical error was encountered\n{frame}Caused by: org.spongepowered.asm.mixin.throwables.MixinApplyError: Mixin [alpha.mixins.json:RendererMixin] from phase [DEFAULT] in config [alpha.mixins.json] FAILED during APPLY\n"
+        ),
+    ] {
+        let mut input = crash(&text);
+        input.mods = vec![m("beta-1.0.jar"), m("alpha-1.0.jar")];
+        let d = analyze(&input);
+        let x = get(&d, "mixin_crash_known");
+        assert_eq!(x.culprit.as_deref(), Some("alpha-1.0.jar"), "{text}");
+        // If the one that failed is not in the list, nobody else is blamed.
+        input.mods = vec![m("beta-1.0.jar")];
+        let d = analyze(&input);
+        assert_eq!(get(&d, "mixin_crash_unknown").fix, None, "{text}");
+    }
+}
+
+/// Forge lists the mods it loaded: one of those is not "for another loader", whatever its
+/// file name says.
+#[test]
+fn mod_que_forge_si_cargo_no_es_de_otro_loader() {
+    let mut input = crash(
+        "---- Minecraft Crash Report ----\nDescription: Mod loading error has occurred\n\nnet.minecraftforge.fml.ModLoadingException: boom in mods.toml\n\n-- System Details --\n\tMod List:\n\t\talpha-fabric-api-1.0+a-long-na|Alpha |alpha |1.0 |DONE |Manifest: NOSIGNATURE\n",
+    );
+    input.loader = LoaderKind::Forge;
+    input.mods = vec![m("alpha-fabric-api-1.0+a-long-name.jar")];
+    assert!(!kinds(&analyze(&input)).contains(&"wrong_loader_mod"));
+    input.mods = vec![m("beta-fabric-1.0.jar")];
+    assert!(kinds(&analyze(&input)).contains(&"wrong_loader_mod"));
 }
 
 #[test]
@@ -1122,6 +1278,44 @@ async fn diagnostica_una_instancia_vacia() {
             .all(|d| d.severity == Severity::Info || d.kind == "memory_exceeds_ram")
     );
     assert!(core.diagnose("no-existe").await.is_err());
+}
+
+/// On Forge 1.12.2, of two jars whose `mods.toml` asks for a newer game, only the one whose
+/// class is for modern Forge is reported.
+#[tokio::test]
+async fn old_forge_looks_at_the_class_and_not_at_mods_toml() {
+    use metadata::tests::{MOD, class_with, jar, toml_for};
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let inst = core
+        .create_instance(NewInstance {
+            name: "Old Forge".into(),
+            game: GameVersion {
+                mc: "1.12.2".into(),
+                loader: LoaderKind::Forge,
+                loader_version: Some("14.23.5.2860".into()),
+                extra: Default::default(),
+            },
+        })
+        .await
+        .unwrap();
+    let mods = core.instance_game_dir(&inst.id).unwrap().join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    for (id, value) in [("universal", "modid"), ("modern", "value")] {
+        let bytes = jar(&[
+            ("META-INF/mods.toml", toml_for(id, "[1.17.1,)").as_bytes()),
+            ("a/Main.class", &class_with(MOD, &[value])),
+        ]);
+        std::fs::write(mods.join(format!("{id}.jar")), bytes).unwrap();
+    }
+    let report = core.diagnose(&inst.id).await.unwrap();
+    let blamed: Vec<_> = report
+        .diagnoses
+        .iter()
+        .filter(|d| d.kind == "dependency_version_mismatch")
+        .map(|d| d.culprit.as_deref())
+        .collect();
+    assert_eq!(blamed, [Some("modern.jar")]);
 }
 
 #[tokio::test]

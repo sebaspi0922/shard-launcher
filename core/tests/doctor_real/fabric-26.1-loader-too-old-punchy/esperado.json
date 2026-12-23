@@ -1,0 +1,16 @@
+{
+  "kind": "dependency_version_mismatch",
+  "tambien": [
+    "loader_outdated"
+  ],
+  "kind_nuevo": false,
+  "culpable": null,
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_loader"
+  },
+  "fuente": "github",
+  "url": "https://github.com/FabricMC/fabric/issues/5362",
+  "nota": "Fabric Loader 0.18.5 is older than what Forge Config API Port (>=0.19.0) and Punchy (>=0.19.1) require. A FabricMC org member replied that Fabric Loader is not Fabric API and linked the guide to update the loader.",
+  "reservado": true
+}

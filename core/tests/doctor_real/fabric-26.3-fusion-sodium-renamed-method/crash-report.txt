@@ -1,0 +1,58 @@
+---- Minecraft Crash Report ----
+// Sorry :(
+
+Time: 2026-11-06 23:32:11
+Description: Render Frame
+
+java.lang.RuntimeException: Exception thrown while executing job
+	at knot//net.caffeinemc.mods.sodium.client.render.chunk.compile.executor.ChunkJobResult.unwrap(ChunkJobResult.java:38)
+	at knot//net.caffeinemc.mods.sodium.client.render.chunk.RenderSectionManager.collectChunkBuildResults(RenderSectionManager.java:695)
+	at knot//net.caffeinemc.mods.sodium.client.render.chunk.RenderSectionManager.processChunkBuilds(RenderSectionManager.java:482)
+	at knot//net.caffeinemc.mods.sodium.client.render.SodiumWorldRenderer.setupTerrain(SodiumWorldRenderer.java:262)
+	at knot//net.minecraft.client.renderer.extract.LevelExtractor.handler$bhh000$sodium$cullTerrain(LevelExtractor.java:3372)
+	at knot//net.minecraft.client.renderer.extract.LevelExtractor.extract(LevelExtractor.java:161)
+	at knot//net.minecraft.client.renderer.GameRenderer.extract(GameRenderer.java:451)
+	at knot//net.minecraft.client.Minecraft.renderFrame(Minecraft.java:1368)
+	at knot//net.minecraft.client.Minecraft.runTick(Minecraft.java:1274)
+	at knot//net.minecraft.client.Minecraft.run(Minecraft.java:967)
+	at knot//net.minecraft.client.main.Main.main(Main.java:292)
+	at net.fabricmc.loader.impl.game.minecraft.MinecraftGameProvider.launch(MinecraftGameProvider.java:517)
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:72)
+	at net.fabricmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:23)
+	at org.prismlauncher.launcher.impl.StandardLauncher.launch(StandardLauncher.java:115)
+	at org.prismlauncher.EntryPoint.listen(EntryPoint.java:129)
+	at org.prismlauncher.EntryPoint.main(EntryPoint.java:70)
+Caused by: java.lang.NoSuchMethodError: 'int net.caffeinemc.mods.sodium.client.render.model.MutableQuadViewImpl.getTintIndex()'
+	at knot//net.caffeinemc.mods.sodium.client.render.chunk.compile.pipeline.BlockRenderer.handler$bgi000$fusion$tintQuad(BlockRenderer.java:595)
+	at knot//net.caffeinemc.mods.sodium.client.render.chunk.compile.pipeline.BlockRenderer.tintQuad(BlockRenderer.java)
+	at knot//net.caffeinemc.mods.sodium.client.render.chunk.compile.pipeline.BlockRenderer.processQuad(BlockRenderer.java:119)
+	at knot//net.caffeinemc.mods.sodium.client.render.model.AbstractBlockRenderContext.renderQuad(AbstractBlockRenderContext.java:177)
+	at knot//net.caffeinemc.mods.sodium.client.render.model.AbstractBlockRenderContext$BlockEmitter.emitDirectly(AbstractBlockRenderContext.java:45)
+	at knot//net.caffeinemc.mods.sodium.client.render.frapi.wrapper.MutableQuadViewWrapper.transformAndEmit(MutableQuadViewWrapper.java:220)
+	at knot//net.caffeinemc.mods.sodium.client.render.frapi.wrapper.MutableQuadViewWrapper.emit(MutableQuadViewWrapper.java:226)
+	at knot//net.fabricmc.fabric.impl.client.renderer.VanillaBlockModelPartEncoder.emitQuads(VanillaBlockModelPartEncoder.java:58)
+	at knot//net.fabricmc.fabric.api.client.renderer.v1.model.FabricBlockStateModelPart.emitQuads(FabricBlockStateModelPart.java:57)
+	at knot//net.minecraft.client.resources.model.SimpleModelWrapper.emitQuads(SimpleModelWrapper.java:609)
+	at knot//net.minecraft.client.renderer.block.dispatch.SingleVariant.emitQuads(SingleVariant.java:560)
+	at knot//net.caffeinemc.mods.sodium.client.render.frapi.FRAPIEmitter.emitModel(FRAPIEmitter.java:19)
+	at knot//net.caffeinemc.mods.sodium.client.render.chunk.compile.pipeline.BlockRenderer.renderModel(BlockRenderer.java:96)
+	at knot//net.caffeinemc.mods.sodium.client.render.chunk.compile.tasks.ChunkBuilderMeshingTask.execute(ChunkBuilderMeshingTask.java:131)
+	at knot//net.caffeinemc.mods.sodium.client.render.chunk.compile.tasks.ChunkBuilderMeshingTask.execute(ChunkBuilderMeshingTask.java:55)
+	at knot//net.caffeinemc.mods.sodium.client.render.chunk.compile.executor.ChunkJobTyped.execute(ChunkJobTyped.java:47)
+	at knot//net.caffeinemc.mods.sodium.client.render.chunk.compile.executor.ChunkBuilder$WorkerRunnable.run(ChunkBuilder.java:192)
+	at java.base/java.lang.Thread.run(Unknown Source)
+
+
+A detailed walkthrough of the error, its code path and all known details is as follows:
+---------------------------------------------------------------------------------------
+
+-- Head --
+Thread: Render thread
+Stacktrace:
+	at knot//net.caffeinemc.mods.sodium.client.render.chunk.compile.executor.ChunkJobResult.unwrap(ChunkJobResult.java:38)
+	at knot//net.caffeinemc.mods.sodium.client.render.chunk.RenderSectionManager.collectChunkBuildResults(RenderSectionManager.java:695)
+	at knot//net.caffeinemc.mods.sodium.client.render.chunk.RenderSectionManager.processChunkBuilds(RenderSectionManager.java:482)
+	at knot//net.caffeinemc.mods.sodium.client.render.SodiumWorldRenderer.setupTerrain(SodiumWorldRenderer.java:262)
+	at knot//net.minecraft.client.renderer.extract.LevelExtractor.handler$bhh000$sodium$cullTerrain(LevelExtractor.java:3372)
+	at knot//net.minecraft.client.renderer.extract.LevelExtractor.extract(LevelExtractor.java:161)
+	at knot//net.minecraft.client.renderer.GameRenderer.extract(GameRenderer.java:451)

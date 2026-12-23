@@ -1,0 +1,17 @@
+{
+  "kind": "dependency_version_mismatch",
+  "tambien": [
+    "incompatible_mod_set_fabric"
+  ],
+  "kind_nuevo": false,
+  "culpable": "sodium",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "disable_mod",
+    "mod": "sodium"
+  },
+  "fuente": "github",
+  "url": "https://github.com/CaffeineMC/sodium/issues/2733",
+  "nota": "Sodium 0.5.11+mc1.20.6 (built for MC 1.20.6) was installed on 1.20.4. A CaffeineMC member replied that Sodium 0.5.8 is the latest version compatible with 1.20.4. Only the first log of the thread is used.",
+  "reservado": false
+}

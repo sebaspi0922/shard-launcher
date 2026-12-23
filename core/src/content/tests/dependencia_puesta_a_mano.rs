@@ -310,3 +310,60 @@ fn un_jar_sin_mods_o_sin_copias_no_omite_nada() {
     assert!(copia_puesta(&[], std::slice::from_ref(&dep), &[]).is_none());
     assert!(copia_puesta(&[dep], &[], &[]).is_none());
 }
+
+/// Kotlin for Forge is a library jar: its mod is among what it provides, and an old copy is
+/// not good for who asks for a newer one.
+#[test]
+fn the_version_of_a_provided_mod_also_decides() {
+    let library = |file: &str, version: &str| ModMeta {
+        format: MetaFormat::Forge,
+        provides: vec![("kotlinforforge".into(), version.into())],
+        ..mod_meta(file, "thedarkcolour.kotlinforforge", version, vec![])
+    };
+    let nuevo = [library("kff-4.12.0-all.jar", "4.12.0")];
+    let presentes = [library("kff-4.9.0-all.jar", "4.9.0")];
+    let pide = |exigencia| {
+        [mod_meta(
+            "m.jar",
+            "m",
+            "1.0",
+            vec![regla("kotlinforforge", exigencia)],
+        )]
+    };
+    assert!(copia_puesta(&nuevo, &presentes, &pide(">=4.0.0")).is_some());
+    assert!(copia_puesta(&nuevo, &presentes, &pide(">=4.10.0")).is_none());
+}
+
+/// An ordinary mod with an old library inside is still good: another jar, or the loader, can
+/// bring the new one, and the copy that is not going to be installed asks for nothing.
+#[test]
+fn an_old_nested_library_does_not_reject_a_good_copy() {
+    let dep = |file: &str, version: &str, nested: &str, depends| ModMeta {
+        provides: vec![("nested".into(), nested.into())],
+        ..mod_meta(file, "dep", version, depends)
+    };
+    let nuevo = [dep(
+        "dep-2.jar",
+        "2.0",
+        "2.0",
+        vec![regla("nested", ">=2.0")],
+    )];
+    let presentes = [dep("mine.jar", "1.0", "1.0", vec![])];
+    let pide = |nested: &str| ModMeta {
+        provides: vec![("nested".into(), nested.into())],
+        ..mod_meta(
+            "m.jar",
+            "m",
+            "1.0",
+            vec![regla("dep", ">=1.0"), regla("nested", ">=2.0")],
+        )
+    };
+    let solo_dep = mod_meta("m.jar", "m", "1.0", vec![regla("dep", ">=1.0")]);
+    let sirve = |m: ModMeta| {
+        let bajados: Vec<ModMeta> = nuevo.iter().cloned().chain([m]).collect();
+        copia_puesta(&nuevo, &presentes, &bajados).is_some()
+    };
+    assert!(sirve(solo_dep));
+    assert!(sirve(pide("2.1")));
+    assert!(sirve(pide("1.5")));
+}

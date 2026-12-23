@@ -1,0 +1,15 @@
+{
+  "kind": "java_version_mismatch",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": "easyauth",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "install_java",
+    "major": 21
+  },
+  "fuente": "github",
+  "url": "https://github.com/NikitaCartes/EasyAuth/issues/267",
+  "nota": "Fabric 1.20.1 server on Java 17 fails: a transformed Minecraft class comes out as class 65. Reporter says EasyAuth 3.3.6 worked on Java 17; the mod owner confirmed EasyAuth 3.4.1+ requires Java 21.",
+  "reservado": false
+}

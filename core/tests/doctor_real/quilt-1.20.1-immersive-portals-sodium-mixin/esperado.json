@@ -1,0 +1,19 @@
+{
+  "kind": "incompatible_mods",
+  "tambien": [
+    "mixin_crash_known"
+  ],
+  "kind_nuevo": false,
+  "culpable": "imm_ptl_core",
+  "tambien_culpable": [
+    "immersive_portals"
+  ],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "imm_ptl_core"
+  },
+  "fuente": "github",
+  "url": "https://github.com/IrisShaders/Iris/issues/2078",
+  "nota": "An Iris team member replied that Immersive Portals must fix this: its imm_ptl_compat mixin MixinSodiumShaderLoader fails its injection check against Sodium 0.5.0's ShaderLoader when shaders are toggled off.",
+  "reservado": false
+}

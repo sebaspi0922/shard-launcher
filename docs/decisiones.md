@@ -76,6 +76,7 @@ Consequences:
 
 - It is the fastest and what the projects themselves support.
 - Risk: it depends on the installer's behavior in each version and OS. If it fails in some combination, we switch to running the processors of `install_profile.json` in the core, like Prism Launcher or Modrinth App.
+- Since 2026-12-23: the installers built between October 2018 and January 2024 (Forge 1.12.2-14.23.5.2851 to 1.20.4, for example 1.20.1-47.2.0) do not have `--installClient`. When the installer rejects the option, `core/src/loader/forge_client.rs` does the work of its "Install client" button: libraries, processors and, last, the version JSON. The others still install with their own option.
 
 ## D7 – Rust/Flutter boundary (2026-10-11)
 

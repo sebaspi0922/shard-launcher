@@ -1,0 +1,15 @@
+{
+  "kind": "corrupted_mod_config",
+  "tambien": [],
+  "kind_nuevo": true,
+  "culpable": "jei",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "delete_instance_file",
+    "relative_path": "saves/<world>/serverconfig/jei-server.toml"
+  },
+  "fuente": "github",
+  "url": "https://github.com/mezz/JustEnoughItems/issues/2788",
+  "nota": "The JEI owner said the per-world jei-server.toml is corrupted and to delete it from saves/<world>/serverconfig; another affected user confirmed deleting it fixed the world load.",
+  "reservado": false
+}

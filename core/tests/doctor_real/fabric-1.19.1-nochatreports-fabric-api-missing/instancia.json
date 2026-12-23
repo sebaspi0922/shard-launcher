@@ -1,0 +1,1 @@
+{"mc": "1.19.1", "loader": "fabric", "loader_version": "0.14.8", "memory_mb": 4096, "total_memory_mb": null, "jvm_args": [], "required_java": 17, "mods": [{"file": "nochatreports-1.19.1-v1.7.1.jar", "id": "nochatreports", "enabled": true}]}

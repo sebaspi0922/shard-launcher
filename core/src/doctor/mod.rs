@@ -9,6 +9,7 @@ pub mod identify;
 pub mod metadata;
 mod resolve;
 mod rules;
+mod server;
 mod signatures;
 pub mod version;
 
@@ -205,13 +206,23 @@ pub struct DoctorReport {
 pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
     let ctx = signatures::Ctx::new(input);
     let mut found = signatures::run_text(&ctx);
+    server::client_code_on_server(input, &mut found);
     rules::mod_compiled_for_newer_java(input, &mut found);
     rules::opengl_hint(input, &mut found);
-    if ctx.crashed && !found.iter().any(|d| d.severity == Severity::Critical) {
+    // «The world failed» does not say why: a mod named by the error is a better answer.
+    let vague = |d: &Diagnosis| d.kind == "world_tick_crash_unknown";
+    if ctx.crashed
+        && !found
+            .iter()
+            .any(|d| d.severity == Severity::Critical && !vague(d))
+    {
         // No clear cause: does the error point to a specific mod?
         if let Some(d) =
             rules::missing_class_of_installed_mod(input).or_else(|| rules::mod_code_crash(input))
         {
+            for v in found.iter_mut().filter(|f| vague(f)) {
+                v.confidence = v.confidence.min(d.confidence.saturating_sub(10));
+            }
             found.push(d);
         }
     }
@@ -281,6 +292,14 @@ pub fn crash_excerpt(input: &DoctorInput) -> Option<String> {
     fn line_with<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
         text.lines().map(str::trim).find(|l| l.starts_with(prefix))
     }
+    // The game's server says it like this, and the error is on the next line.
+    let server_error = |text: &str| {
+        text.lines()
+            .skip_while(|l| !l.contains(signatures::SERVER_EXCEPTION))
+            .nth(1)
+            .map(|l| l.trim().to_owned())
+            .filter(|l| !l.is_empty())
+    };
     let from_text = |text: &str| {
         line_with(text, "Description:")
             .or_else(|| line_with(text, "Caused by:"))
@@ -300,7 +319,10 @@ pub fn crash_excerpt(input: &DoctorInput) -> Option<String> {
                 .collect();
             Some(frame.join(" "))
         })
-        .or_else(|| input.log_tail.as_deref().and_then(from_text))
+        .or_else(|| {
+            let log = input.log_tail.as_deref()?;
+            server_error(log).or_else(|| from_text(log))
+        })
 }
 
 /// The file with the most recent modification date that satisfies `accept`.
@@ -509,7 +531,7 @@ impl Core {
         }
 
         let mods = list_mods(&game_dir.join("mods")).await?;
-        let jars = resolve::read_jars(&game_dir.join("mods"), mods.clone()).await?;
+        let jars = resolve::read_jars_for(&instance, &game_dir.join("mods"), mods.clone()).await?;
         // No network: only what is already in the identification cache.
         let identified = match self.content().identify_files(instance_id, false).await {
             Ok(ident) => ident

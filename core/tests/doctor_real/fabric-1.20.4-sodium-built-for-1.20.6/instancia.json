@@ -1,0 +1,1 @@
+{"mc": "1.20.4", "loader": "fabric", "loader_version": "0.15.3", "memory_mb": 4096, "total_memory_mb": null, "jvm_args": [], "required_java": 17, "mods": [{"file": "sodium-fabric-0.5.11+mc1.20.6.jar", "id": "sodium", "enabled": true}, {"file": "iris-1.7.2+mc1.20.4.jar", "id": "iris", "enabled": true}]}

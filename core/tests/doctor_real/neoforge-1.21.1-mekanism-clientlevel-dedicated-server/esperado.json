@@ -1,0 +1,17 @@
+{
+  "kind": "client_mod_on_server",
+  "tambien": [
+    "mod_code_crash"
+  ],
+  "kind_nuevo": true,
+  "culpable": "mekanism",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "mekanism"
+  },
+  "fuente": "github",
+  "url": "https://github.com/mekanism/Mekanism/issues/8354",
+  "nota": "Mekanism 10.7.11 MekanismRecipeType referenced a client-only helper that loads ClientLevel, crashing dedicated servers. A maintainer labeled it confirmed and fixed it in commit 0c0243b, released in 10.7.12.",
+  "reservado": false
+}

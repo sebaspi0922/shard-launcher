@@ -1,0 +1,17 @@
+{
+  "kind": "incompatible_mods",
+  "tambien": [
+    "mixin_crash_known"
+  ],
+  "kind_nuevo": false,
+  "culpable": "chunkanimator",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "disable_mod",
+    "mod": "chunkanimator"
+  },
+  "fuente": "github",
+  "url": "https://github.com/embeddedt/embeddium/issues/47",
+  "nota": "Embeddium's author closed it as not planned, saying it has to be fixed on Chunk Animator's end (fork needed): Chunk Animator's LevelRendererMixin cannot inject into a LevelRenderer method already merged by Embeddium's MixinWorldRenderer.",
+  "reservado": false
+}

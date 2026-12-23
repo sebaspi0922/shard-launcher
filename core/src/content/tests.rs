@@ -2933,6 +2933,49 @@ async fn doctor_instala_la_dependencia_que_falta_por_su_slug() {
     assert_eq!(plan[0].version_id, "fa-1");
 }
 
+/// On Forge 1.12.2 neither the `mods.toml` of the candidate (for 1.17.1 and later) nor the
+/// version asked for in that of another mod rule out the version that Modrinth gives.
+#[tokio::test]
+async fn doctor_installs_a_universal_jar_on_old_forge() {
+    use crate::doctor::metadata::tests::{jar, toml_for};
+    let env = env().await;
+    let inst = instance(&env, "1.12.2", LoaderKind::Forge).await;
+    let mods = game_dir(&env, &inst).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    // It asks for `somelib [2,)`.
+    let universal = |id: &str| {
+        jar(&[
+            ("mcmod.info", b"[]"),
+            ("META-INF/mods.toml", toml_for(id, "[1.17.1,)").as_bytes()),
+        ])
+    };
+    std::fs::write(mods.join("other.jar"), universal("other")).unwrap();
+    let lib = Cand {
+        id: "sl-1",
+        project: "PLIB",
+        file: "somelib.jar",
+        date: "2026-11-01T00:00:00Z",
+        beta: false,
+        jar: universal("somelib"),
+    };
+    Mock::given(method("GET"))
+        .and(path("/v2/project/somelib/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([lib.json(&env.server)])))
+        .mount(&env.server)
+        .await;
+    mount_file(&env.server, lib.file, &lib.jar).await;
+    let fix = crate::doctor::FixAction::InstallDependency {
+        mod_id: "somelib".into(),
+    };
+    let plan = env
+        .content
+        .resolve_content_fix(&inst.id, &fix)
+        .await
+        .unwrap();
+    assert_eq!(plan.len(), 1);
+    assert_eq!(plan[0].version_id, "sl-1");
+}
+
 /// Instance with a mod that is missing `libx`, and the fix to install it.
 /// With `proyecto`, Modrinth has `libx`; with `version`, `GET /version/{id}` also
 /// works, which the fix requests when applied.
@@ -3950,6 +3993,7 @@ async fn un_arreglo_de_contenido_que_no_se_puede_resolver_no_deja_backup() {
     assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
 }
 
+mod curseforge_opcionales;
 mod dependencia_puesta_a_mano;
 mod disabled_ida_y_vuelta;
 mod doctor_dependencia_desactivada;
@@ -3964,3 +4008,4 @@ mod props;
 mod props_backups;
 mod props_tareas;
 mod quitar_shader_horizon;
+mod tamano_declarado;

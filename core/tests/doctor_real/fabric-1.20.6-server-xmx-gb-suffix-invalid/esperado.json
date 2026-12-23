@@ -1,0 +1,15 @@
+{
+  "kind": "bad_jvm_flag",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": null,
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "remove_jvm_arg",
+    "arg": "-Xmx4GB"
+  },
+  "fuente": "github",
+  "url": "https://github.com/itzg/docker-minecraft-server/issues/2880",
+  "nota": "The image owner identified the cause: the memory value used a 'GB' suffix, producing -Xmx4GB/-Xmx8GB, which the JVM rejects; it must be '4G'. Reporter confirmed dropping the B fixed the Fabric server start.",
+  "reservado": false
+}

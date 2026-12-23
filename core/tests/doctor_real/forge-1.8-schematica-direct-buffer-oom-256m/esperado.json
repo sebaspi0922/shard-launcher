@@ -1,0 +1,16 @@
+{
+  "kind": "out_of_memory",
+  "tambien": [
+    "bad_jvm_flag"
+  ],
+  "kind_nuevo": false,
+  "culpable": null,
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "set_memory"
+  },
+  "fuente": "github",
+  "url": "https://github.com/Lunatrius/Schematica/issues/107",
+  "nota": "The mod owner said to assign at least 512 MiB of RAM; the custom JVM args held a second -Xmx256M that overrode -Xmx1G (heap 243 MB), so Schematica's render setup hit Direct buffer memory OOM. Fix: remove the duplicate -Xmx / raise memory.",
+  "reservado": true
+}

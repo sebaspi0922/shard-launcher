@@ -1,0 +1,1 @@
+{"mc": "1.18.2", "loader": "forge", "loader_version": "40.2.10", "memory_mb": 4096, "total_memory_mb": null, "jvm_args": [], "required_java": 17, "mods": [{"file": "friendsandfoes-forge-mc1.18.2-1.4.4.jar", "id": "friendsandfoes", "enabled": true}]}

@@ -10,6 +10,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
+use super::manage::{DISABLED_SUFFIX, classify};
 use super::types::{ContentKind, Source};
 use super::{Content, ContentFile, ContentIndex, save_index};
 use crate::download::{DownloadTask, Verify, download_all, download_one, sha1_file};
@@ -182,12 +183,20 @@ struct CfFile {
     project_id: u64,
     #[serde(rename = "fileID")]
     file_id: u64,
+    /// `false` if the author had it turned off when exporting the pack.
     #[serde(default = "default_true")]
     required: bool,
 }
 
 fn default_true() -> bool {
     true
+}
+
+/// Loader version without the Minecraft one in front: Forge and NeoForge 1.20.1 are published as
+/// `<mc>-<loader>`, and some packs copy the whole name (`1.20.1-47.1.106` -> `47.1.106`).
+fn loader_part(mc: &str, version: &str) -> String {
+    let part = version.strip_prefix(mc).and_then(|v| v.strip_prefix('-'));
+    part.unwrap_or(version).to_owned()
 }
 
 /// `dependencies` of a `.mrpack` -> Minecraft version and loader.
@@ -216,9 +225,9 @@ fn mrpack_game(deps: &HashMap<String, String>) -> Result<GameVersion> {
     }
     Ok(match found.pop() {
         Some((loader, version)) => GameVersion {
+            loader_version: Some(loader_part(&mc, &version)),
             mc,
             loader,
-            loader_version: Some(version),
             extra: Default::default(),
         },
         None => GameVersion {
@@ -241,6 +250,22 @@ fn parse_cf_loader(id: &str) -> Option<(LoaderKind, String)> {
         _ => return None,
     };
     Some((kind, version.to_owned()))
+}
+
+/// `minecraft` of a CurseForge manifest -> Minecraft version and loader (the primary one).
+fn curseforge_game(minecraft: &CfMinecraft) -> GameVersion {
+    let loader = minecraft
+        .mod_loaders
+        .iter()
+        .find(|l| l.primary)
+        .or_else(|| minecraft.mod_loaders.first())
+        .and_then(|l| parse_cf_loader(&l.id));
+    GameVersion {
+        mc: minecraft.version.clone(),
+        loader: loader.as_ref().map_or(LoaderKind::Vanilla, |(k, _)| *k),
+        loader_version: loader.map(|(_, v)| loader_part(&minecraft.version, &v)),
+        extra: Default::default(),
+    }
 }
 
 /// That the path ends in a name and not in `/` or `.`: `mods/` or `mods/.` pass `safe_join`
@@ -307,6 +332,18 @@ fn read_zip_entry(archive: &Path, name: &str) -> Result<Vec<u8>> {
         return Err(Error::InvalidInput(format!("{name} is too large")));
     }
     Ok(buf)
+}
+
+/// Files that the folder `prefix` of the zip leaves in the game, with `/`.
+fn override_paths(archive: &Path, prefix: &str) -> Result<HashSet<String>> {
+    let file = std::fs::File::open(archive).map_err(|e| Error::io(archive, e))?;
+    let zip = zip::ZipArchive::new(file)
+        .map_err(|e| Error::InvalidInput(format!("{}: {e}", archive.display())))?;
+    Ok(zip
+        .file_names()
+        .filter_map(|n| Some(n.ok()?.replace('\\', "/")))
+        .filter_map(|n| Some(n.strip_prefix(prefix)?.strip_prefix('/')?.to_owned()))
+        .collect())
 }
 
 /// Extracts `prefixes` (in order: later ones overwrite earlier ones) into `dest`. Returns
@@ -874,19 +911,7 @@ impl Content {
         };
         let manifest: CfManifest =
             serde_json::from_slice(&raw).map_err(|e| Error::json("manifest.json", e))?;
-        let loader = manifest
-            .minecraft
-            .mod_loaders
-            .iter()
-            .find(|l| l.primary)
-            .or_else(|| manifest.minecraft.mod_loaders.first())
-            .and_then(|l| parse_cf_loader(&l.id));
-        let game = GameVersion {
-            mc: manifest.minecraft.version.clone(),
-            loader: loader.as_ref().map_or(LoaderKind::Vanilla, |(k, _)| *k),
-            loader_version: loader.map(|(_, v)| v),
-            extra: Default::default(),
-        };
+        let game = curseforge_game(&manifest.minecraft);
         let overrides_dir = manifest
             .overrides
             .clone()
@@ -898,6 +923,14 @@ impl Content {
         // Resolve files and projects before creating the instance.
         let mut warnings = Warnings::default();
         let mut planned: Vec<(String, super::ContentVersion, super::ProjectHit)> = Vec::new();
+        // An optional file that is also in the overrides keeps its name, so that the copy of the
+        // pack replaces it instead of being next to a turned off one.
+        let in_overrides = if manifest.files.iter().any(|f| !f.required) {
+            let (pack, dir) = (pack.clone(), overrides_dir.clone());
+            blocking(move || override_paths(&pack, &dir)).await?
+        } else {
+            HashSet::new()
+        };
         if !manifest.files.is_empty() {
             if !self.core.has_curseforge_key().await? {
                 return Err(Error::CurseForgeKeyMissing);
@@ -960,7 +993,7 @@ impl Content {
                         file.filename
                     )));
                 }
-                let Some(folder) = project.kind.and_then(ContentKind::folder) else {
+                let Some((kind, folder)) = project.kind.and_then(|k| Some((k, k.folder()?))) else {
                     warnings.push(notice::pack_kind_no_folder(&project.title));
                     continue;
                 };
@@ -978,12 +1011,26 @@ impl Content {
                 if file.sha1.is_none() {
                     warnings.push(notice::pack_file_no_hash(&file.filename));
                 }
-                planned.push((
-                    format!("{folder}/{}", file.filename),
-                    version.clone(),
-                    project,
-                ));
+                let mut rel = format!("{folder}/{}", file.filename);
+                // The author had it turned off. Only what the list shows: anything else could not
+                // be turned on again from Shard.
+                if !f.required
+                    && matches!(
+                        classify(kind, &file.filename, false, false),
+                        Some((_, true))
+                    )
+                    && !in_overrides.contains(&rel)
+                {
+                    rel.push_str(DISABLED_SUFFIX);
+                }
+                planned.push((rel, version.clone(), project));
             }
+            // The same file twice in the manifest, once as required: that one counts.
+            let paths: HashSet<String> = planned.iter().map(|(rel, ..)| rel.clone()).collect();
+            planned.retain(|(rel, ..)| {
+                rel.strip_suffix(DISABLED_SUFFIX)
+                    .is_none_or(|on| !paths.contains(on))
+            });
         }
 
         let display_name = name
@@ -1018,7 +1065,8 @@ impl Content {
             self.core.http(),
             tasks,
             concurrency,
-            Verify::Size,
+            // Popular packs declare a wrong size with the right hash.
+            Verify::Hash,
             move |done, total| {
                 events.emit(Event::Progress {
                     task_id,
@@ -1207,6 +1255,12 @@ mod tests {
         assert_eq!(g.loader, LoaderKind::Quilt);
         let g = mrpack_game(&deps(&[("minecraft", "1.8.9")])).unwrap();
         assert_eq!(g.loader, LoaderKind::Vanilla);
+        // Forge and NeoForge 1.20.1 are published as `<mc>-<loader>`, and some packs copy it whole.
+        for key in ["forge", "neoforge"] {
+            let g =
+                mrpack_game(&deps(&[("minecraft", "1.20.1"), (key, "1.20.1-47.1.106")])).unwrap();
+            assert_eq!(g.loader_version.as_deref(), Some("47.1.106"), "{key}");
+        }
         assert!(mrpack_game(&deps(&[("fabric-loader", "1")])).is_err());
         assert!(
             mrpack_game(&deps(&[
@@ -1223,6 +1277,18 @@ mod tests {
         assert_eq!(
             parse_cf_loader("forge-47.2.0"),
             Some((LoaderKind::Forge, "47.2.0".into()))
+        );
+        // How CurseForge writes NeoForge 1.20.1.
+        let g = curseforge_game(&CfMinecraft {
+            version: "1.20.1".into(),
+            mod_loaders: vec![CfLoader {
+                id: "neoforge-1.20.1-47.1.106".into(),
+                primary: true,
+            }],
+        });
+        assert_eq!(
+            (g.loader, g.loader_version.as_deref()),
+            (LoaderKind::NeoForge, Some("47.1.106"))
         );
         assert_eq!(
             parse_cf_loader("fabric-0.15.11"),

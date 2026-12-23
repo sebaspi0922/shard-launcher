@@ -1,0 +1,14 @@
+{
+  "kind": "native_driver_crash",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": null,
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_driver"
+  },
+  "fuente": "github",
+  "url": "https://github.com/MinecraftForge/MinecraftForge/issues/9631",
+  "nota": "atio6axx.dll crash in glfwCreateWindow on Forge's early loading screen (Radeon Vega mobile). Forge contributor said the AMD driver was an old experimental beta and to install the recommended one; reporter confirmed it worked. Labeled Not Us.",
+  "reservado": false
+}

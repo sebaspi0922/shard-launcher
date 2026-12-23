@@ -1,0 +1,1 @@
+{"mc": "1.16.1", "loader": "forge", "loader_version": "32.0.106", "memory_mb": 4096, "total_memory_mb": null, "jvm_args": [], "required_java": 8, "mods": [{"file": "Applied-Energistics-2-Mod-1.16.1.jar", "id": "appliedenergistics2", "enabled": true}]}

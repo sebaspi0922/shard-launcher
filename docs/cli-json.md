@@ -112,7 +112,7 @@ TLS and certificate errors are not retried: repeating does not fix them.
 | 4 | ambiguous | `ambiguous_instance` |
 | 5 | network or download | `network`, `http_status`, `offline`, `hash_mismatch`, `signature_invalid` |
 | 6 | account or credentials | `auth` errors (also `microsoft_required`), `curseforge_key_missing`, `secrets` |
-| 7 | requirement or state | `java_required`, `game_already_running`, `instance_running`, `horizon_incompatible`, `instance_id_case_conflict`, `lan_unsupported`, `consent_required`, `server_running`, `server_not_running` |
+| 7 | requirement or state | `java_required`, `game_already_running`, `instance_running`, `horizon_incompatible`, `instance_id_case_conflict`, `import_running`, `lan_unsupported`, `consent_required`, `server_running`, `server_not_running` |
 
 ### `--offline`
 
@@ -183,10 +183,10 @@ prefix. If the name or the prefix matches several, it is `ambiguous_instance`
 An instance's id is the name of its folder in `instances/`. Creating or
 importing one whose id differs only in letter case from a folder that already
 exists (`survival` and `Survival`) fails with `instance_id_case_conflict` (7):
-on Windows and macOS they would be the same folder. When importing (Prism,
-Roxy or `.minecraft`, also with `--dry-run`) nothing is imported. If two like
-that are already on disk (copied by hand), `instance list` lists them and
-warns in `warnings`.
+on Windows and macOS they would be the same folder. When importing (Prism or
+`.minecraft`, also with `--dry-run`) nothing is imported; from Roxy, only that
+one is left out. If two like that are already on disk (copied by hand),
+`instance list` lists them and warns in `warnings`.
 
 ## Warnings
 
@@ -200,6 +200,12 @@ strings:
 - If the result is a list (`instance list`, `content list`…), the list does
   not change shape and the warnings go to stderr as a line
   `{"warnings": [...]}`.
+
+`import roxy` brings what it can and then fails with the first error if
+something did not come in. With `--json`, the `warnings` of the error say what
+was left out and why, and which instances did come in (`imported: …`).
+Only one import at a time works in a data folder: the second one fails with
+`import_running` (7).
 
 The warnings of importing (`import roxy|dot-minecraft|prism`) and of
 installing a modpack (`modpack install`, also with `--dry-run`) also carry a
@@ -342,6 +348,10 @@ disk. It is the exception to "backup before touching `mods/`": updating and
 the doctor's fixes do make one. To undo, use the opposite command.
 
 ### `modpack install <file|url> [--name N] [--dry-run]`
+
+The files that a CurseForge pack marks with `"required": false` (its author had them
+turned off) are downloaded and installed turned off, as `<file>.disabled`:
+`content enable` turns them on.
 
 With `--dry-run` it reads and validates the pack (and, on CurseForge, resolves
 its files) without creating the instance:
@@ -568,7 +578,9 @@ on its own to blame a mod.
 `META-INF/neoforge.mods.toml`, with their nested jars) and compares it with
 the instance's Minecraft version and loader before launching: missing
 dependencies, versions that do not fit, `breaks`/`incompatible`, duplicates,
-mods for another loader and damaged jars. Two kinds of fix use the network:
+mods for another loader and damaged jars. Forge before 1.13 does not read
+`mods.toml`, so there it only counts in a jar whose `@Mod` classes are all for
+Forge 1.13 or later. Two kinds of fix use the network:
 
 - `{"type": "install_dependency", "mod_id": "fabric-screen-api-v1"}`: looks up
   on Modrinth the project with that id (with aliases: the Fabric API modules

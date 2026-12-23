@@ -1,0 +1,15 @@
+{
+  "kind": "corrupted_archive",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": "litematica",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "disable_mod",
+    "mod": "litematica"
+  },
+  "fuente": "github",
+  "url": "https://github.com/FabricMC/fabric-loader/issues/720",
+  "nota": "A Fabric team member replied that the Litematica jar is corrupted and must be redownloaded; the trace shows 'zip END header not found' opening that jar.",
+  "reservado": true
+}

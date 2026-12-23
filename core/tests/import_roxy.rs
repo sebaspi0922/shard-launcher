@@ -189,8 +189,13 @@ fn build_roxy(root: &Path) {
 async fn env() -> Env {
     let tmp = tempfile::tempdir().unwrap();
     let roxy = tmp.path().join(".roxy");
-    let data = tmp.path().join("data");
     build_roxy(&roxy);
+    env_with(tmp, roxy).await
+}
+
+/// The data folder in `tmp`, for the tree already made in `roxy`.
+async fn env_with(tmp: tempfile::TempDir, roxy: PathBuf) -> Env {
+    let data = tmp.path().join("data");
     let core = Core::open(Options {
         data_dir: Some(data.clone()),
         offline: true,
@@ -755,4 +760,225 @@ async fn origen_inexistente_o_solapado_falla() {
         env.core.import_roxy(&o).await.unwrap_err().kind(),
         "invalid_input"
     );
+}
+
+/// Takes every permission from `path`; `false` if that does not stop this user (root).
+fn shut(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+    fs::read_dir(path).is_err()
+}
+
+fn open(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+async fn ids(env: &Env) -> Vec<String> {
+    let mut ids: Vec<_> = env.core.list_instances().await.unwrap();
+    ids.sort_by(|a, b| a.id.cmp(&b.id));
+    ids.into_iter().map(|i| i.id).collect()
+}
+
+/// A folder that cannot be read, of an instance or of the shared files, leaves out only what it
+/// holds, and it is said. Once it can be read, trying again brings what was missing.
+#[tokio::test]
+async fn una_carpeta_que_no_se_puede_leer_no_deja_fuera_al_resto() {
+    let env = env().await;
+    let world = env
+        .roxy
+        .join("game/accounts/acc-a/instances/principal-1700000000/saves");
+    let libraries = env.roxy.join("game/libraries/org");
+    if !shut(&world) || !shut(&libraries) {
+        return;
+    }
+    let r = env.core.import_roxy(&opts(&env)).await;
+    assert_eq!(ids(&env).await, ["vacia"], "{r:?}");
+    assert!(env.data.join("versions/1.20.1/1.20.1.jar").exists());
+    let r = r.unwrap();
+    assert_eq!(r.imported, ["vacia"]);
+    let why = r.plan.instances[0].skipped_notice.as_ref().unwrap();
+    assert_eq!(why.kind, "unreadable_skipped");
+    assert!(why.message.contains(&world.display().to_string()), "{why}");
+    assert!(
+        r.plan
+            .warnings
+            .iter()
+            .any(|w| w.kind == "unreadable_skipped" && w.message.contains("libraries")),
+        "{:?}",
+        r.plan.warnings
+    );
+
+    open(&world);
+    open(&libraries);
+    env.core.import_roxy(&opts(&env)).await.unwrap();
+    assert_eq!(ids(&env).await, ["principal", "vacia"]);
+}
+
+/// What is left out of an instance that does come in is said: later tries skip it.
+#[tokio::test]
+async fn lo_que_se_queda_fuera_se_avisa() {
+    let env = env().await;
+    let instances = env.roxy.join("game/accounts/acc-a/instances");
+    // Moved to another disk, with a link in its place.
+    let moved = env.roxy.parent().unwrap().join("grande");
+    write(moved.join("instance.json"), "{}");
+    std::os::unix::fs::symlink(&moved, instances.join("grande")).unwrap();
+    let plan = env.core.plan_roxy_import(&opts(&env)).await.unwrap();
+    let path = instances.join("grande").display().to_string();
+    assert!(
+        plan.warnings
+            .iter()
+            .any(|w| w.kind == "symlink_skipped" && w.message.contains(&path)),
+        "{:?}",
+        plan.warnings
+    );
+}
+
+/// An instance comes in with all its backups or it does not: later tries skip it, and a backup that
+/// could not be read once would never come in. Roxy on another disk: on the same one the zips are
+/// linked without being read.
+#[tokio::test]
+async fn sin_una_de_sus_copias_la_instancia_no_se_da_por_importada() {
+    for shut_path in ["backups", "backups/backup-1700000100.zip"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let other = other_disk(tmp.path());
+        let roxy = match &other {
+            Some(other) => other.path().join(".roxy"),
+            None if shut_path == "backups" => tmp.path().join(".roxy"),
+            None => return,
+        };
+        build_roxy(&roxy);
+        let env = env_with(tmp, roxy).await;
+        let path = env
+            .roxy
+            .join("game/accounts/acc-a/instances/principal-1700000000")
+            .join(shut_path);
+        shut(&path);
+        if fs::File::open(&path).is_ok() {
+            return;
+        }
+        let r = env.core.import_roxy(&opts(&env)).await.unwrap();
+        assert_eq!(ids(&env).await, ["vacia"], "{shut_path}");
+        assert_eq!(r.imported, ["vacia"]);
+        assert!(r.failed.is_some(), "{shut_path}");
+        let why = r.plan.instances[0].skipped_reason.as_ref().unwrap();
+        assert!(why.contains(&path.display().to_string()), "{why}");
+
+        open(&path);
+        let r = env.core.import_roxy(&opts(&env)).await.unwrap();
+        assert!(r.failed.is_none(), "{:?}", r.failed);
+        assert_principal_is_in(&env).await;
+    }
+}
+
+/// Two processes that import at once: each instance comes in once.
+#[tokio::test(flavor = "multi_thread")]
+async fn dos_importaciones_a_la_vez_no_traen_nada_dos_veces() {
+    let env = env().await;
+    let other = Core::open(Options {
+        data_dir: Some(env.data.clone()),
+        offline: true,
+        ..Options::default()
+    })
+    .await
+    .unwrap();
+    let opts = opts(&env);
+    let (a, b) = tokio::join!(env.core.import_roxy(&opts), other.import_roxy(&opts));
+    assert_eq!(ids(&env).await, ["principal", "vacia"]);
+    for r in [a, b] {
+        assert!(r.is_ok() || r.is_err_and(|e| e.kind() == "import_running"));
+    }
+}
+
+/// A folder on another disk than `tmp`, if there is one here.
+fn other_disk(tmp: &Path) -> Option<tempfile::TempDir> {
+    let other = tempfile::tempdir_in("/dev/shm").ok()?;
+    let dev = |p: &Path| fs::metadata(p).unwrap().dev();
+    (dev(tmp) != dev(other.path())).then_some(other)
+}
+
+/// Whether the instance `principal` is whole, with its two backups, and nothing is left halfway.
+async fn assert_principal_is_in(env: &Env) {
+    assert_eq!(ids(env).await, ["principal", "vacia"]);
+    let backups = env.data.join("backups");
+    for name in [
+        "backup-1700000100.zip",
+        "backup-1700000200.zip",
+        "backups.json",
+    ] {
+        assert!(backups.join("principal").join(name).is_file(), "{name}");
+    }
+    for dir in [backups, env.data.join("instances")] {
+        for e in fs::read_dir(dir).unwrap() {
+            let name = e.unwrap().file_name().into_string().unwrap();
+            assert!(!name.starts_with('.'), "{name} is left over");
+        }
+    }
+}
+
+/// `instances/` or `backups/` may be a link to another disk, where a folder of the data disk cannot
+/// be moved to.
+#[tokio::test]
+async fn las_copias_llegan_con_una_carpeta_en_otro_disco() {
+    for linked in ["instances", "backups"] {
+        let env = env().await;
+        let Some(other) = other_disk(&env.data) else {
+            return;
+        };
+        let _ = fs::remove_dir(env.data.join(linked));
+        std::os::unix::fs::symlink(other.path(), env.data.join(linked)).unwrap();
+        let r = env.core.import_roxy(&opts(&env)).await.unwrap();
+        assert!(r.failed.is_none(), "{linked}: {:?}", r.failed);
+        assert_principal_is_in(&env).await;
+    }
+}
+
+/// A shared file that cannot be read is left out with a warning, and all the rest comes in. Roxy on
+/// another disk: on the same one they are linked without being read.
+#[tokio::test]
+async fn un_archivo_que_no_se_puede_leer_no_deja_fuera_al_resto() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(other) = other_disk(tmp.path()) else {
+        return;
+    };
+    let roxy = other.path().join(".roxy");
+    build_roxy(&roxy);
+    let env = env_with(tmp, roxy).await;
+    let game = env.roxy.join("game");
+    let shut = [
+        game.join("libraries/net/other/2.0/other-2.0.jar"),
+        game.join("java/25/release"),
+    ];
+    for path in &shut {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read(path).is_ok() {
+            return;
+        }
+    }
+    let r = env.core.import_roxy(&opts(&env)).await.unwrap();
+    assert!(r.failed.is_none(), "{:?}", r.failed);
+    assert_eq!(ids(&env).await, ["principal", "vacia"]);
+    for path in &shut {
+        assert!(
+            r.plan
+                .warnings
+                .iter()
+                .any(|w| w.kind == "unreadable_skipped"
+                    && w.message.contains(&path.display().to_string())),
+            "{}: {:?}",
+            path.display(),
+            r.plan.warnings
+        );
+    }
+    // The ones that come after them.
+    for path in [
+        "libraries/org/lib/1.0/lib-1.0.jar",
+        "assets/objects/ab/abcdef0123",
+        "versions/1.20.1/1.20.1.jar",
+    ] {
+        assert!(env.data.join(path).is_file(), "{path}");
+    }
+    assert_eq!(fs::read_dir(env.data.join("java")).unwrap().count(), 0);
 }

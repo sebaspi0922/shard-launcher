@@ -1,0 +1,15 @@
+{
+  "kind": "forge_dependency_version_mismatch",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": "jei",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "jei"
+  },
+  "fuente": "github",
+  "url": "https://github.com/AppliedEnergistics/Applied-Energistics-2/issues/6733",
+  "nota": "AE2 11.6.2 only supports JEI 10.1.4.263+ but JEI 9.7.2.273 was installed. An AE2 org member acknowledged the required JEI version had been bumped; a contributor pointed to JEI 10.x builds as the fix.",
+  "reservado": false
+}

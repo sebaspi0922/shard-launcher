@@ -1,0 +1,1 @@
+{"mc": "1.21.1", "loader": "neoforge", "loader_version": "21.1.133", "memory_mb": 4096, "total_memory_mb": null, "jvm_args": [], "required_java": 21, "mods": [{"file": "Mekanism-1.21.1-10.7.11.76.jar", "id": "mekanism", "enabled": true}]}

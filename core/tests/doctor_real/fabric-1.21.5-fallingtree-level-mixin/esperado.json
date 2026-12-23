@@ -1,0 +1,15 @@
+{
+  "kind": "mixin_crash_known",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": "fallingtree",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "fallingtree"
+  },
+  "fuente": "github",
+  "url": "https://github.com/FabricMC/fabric/issues/4539",
+  "nota": "Reporter blamed Fabric API; a Fabric API member read the crash and said it comes from the fallingtree mod (its LevelMixin finds no target on 1.21.5). Without it the crash went away and a different one, from another mod, appeared.",
+  "reservado": false
+}

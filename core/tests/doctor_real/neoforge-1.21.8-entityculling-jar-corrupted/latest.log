@@ -1,0 +1,3 @@
+[ne.ne.fm.ModLoader/CORE]: Error during pre-loading phase: File mods\entityculling-neoforge-1.9.5-mc1.21.8.jar is not a jar file
+cpw.mods.niofs.union.UnionFileSystem$UncheckedIOException: Failed to open file system from path D:\Games\Minecraft\PrismLauncher-Portable-10.0.1\instances\1.21.8 CustomPack\minecraft\mods\entityculling-neoforge-1.9.5-mc1.21.8.jar
+Caused by: java.util.zip.ZipException: zip END header not found

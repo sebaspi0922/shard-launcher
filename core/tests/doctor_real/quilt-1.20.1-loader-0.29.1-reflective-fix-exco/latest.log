@@ -1,0 +1,14 @@
+java.lang.StringIndexOutOfBoundsException: Range [16, 13) out of bounds for length 45
+	at jdk.internal.util.Preconditions$1.apply(Preconditions.java:55) ~[?:?]
+	at jdk.internal.util.Preconditions$1.apply(Preconditions.java:52) ~[?:?]
+	at jdk.internal.util.Preconditions$4.apply(Preconditions.java:213) ~[?:?]
+	at jdk.internal.util.Preconditions$4.apply(Preconditions.java:210) ~[?:?]
+	at jdk.internal.util.Preconditions.outOfBounds(Preconditions.java:98) ~[?:?]
+	at jdk.internal.util.Preconditions.outOfBoundsCheckFromToIndex(Preconditions.java:112) ~[?:?]
+	at jdk.internal.util.Preconditions.checkFromToIndex(Preconditions.java:349) ~[?:?]
+	at java.lang.String.checkBoundsBeginEnd(String.java:4865) ~[?:?]
+	at java.lang.String.substring(String.java:2834) ~[?:?]
+	at org.quiltmc.loader.impl.transformer.QuiltReflectiveFixUtil.mapMethodTypeDescriptor(QuiltReflectiveFixUtil.java:563) ~[quilt-loader-0.29.1.jar:?]
+	at org.quiltmc.loader.impl.transformer.QuiltReflectiveFixUtil.fixLookupFindMethod(QuiltReflectiveFixUtil.java:609) ~[quilt-loader-0.29.1.jar:?]
+	at com.unascribed.exco.client.screen.TerminalScreen.<clinit>(TerminalScreen.java:217) ~[exco-1.1.48.i0:0/:?]
+	... 21 more

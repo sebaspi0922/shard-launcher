@@ -1,0 +1,3 @@
+[23:26:36] [main/ERROR]: Missing or unsupported mandatory dependencies:
+	Mod ID: 'flywheel', Requested by: 'ponder', Expected range: '[1.0.0,2.0)', Actual version: '[MISSING]'
+[23:26:37] [main/INFO]: Launching target 'forgeclient' with arguments [--version, 1.21.1-NeoForge, --gameDir, C:\Users\user\Desktop\1211.minecraft, --assetsDir, C:\Users\user\Desktop\1211.minecraft\assets, --uuid, <id>, --username, Player, --assetIndex, 17, --accessToken, <token>, --clientId, <id>, --xuid, <id>, --userType, msa, --versionType, HMCL 3.16.3, --width, 854, --height, 480]

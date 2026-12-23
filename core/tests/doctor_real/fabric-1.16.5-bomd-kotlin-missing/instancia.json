@@ -1,0 +1,1 @@
+{"mc": "1.16.5", "loader": "fabric", "loader_version": null, "memory_mb": 4096, "total_memory_mb": null, "jvm_args": [], "required_java": 8, "mods": [{"file": "bosses_of_mass_destruction-1.2.3-1.16.5.jar", "id": "bosses_of_mass_destruction", "enabled": true}]}

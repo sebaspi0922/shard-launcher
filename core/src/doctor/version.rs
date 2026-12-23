@@ -5,6 +5,10 @@
 
 use std::cmp::Ordering;
 
+use maven::MavenVersion;
+
+mod maven;
+
 /// A split-up version: numbers of the main part, pre-release and nothing else (the
 /// `+build` does not count). `1.2` and `1.2.0` are the same version.
 #[derive(Debug, Clone)]
@@ -145,7 +149,8 @@ fn term_matches(term: &str, v: &Version) -> Option<bool> {
 }
 
 /// Maven range of Forge/NeoForge: `[a,b)`, `(,b]`, `[a,]`, `[a]`, unions separated by
-/// commas. A bare version ("1.0") is only a recommendation and any version accepts it.
+/// commas. A bare version ("1.0") is only a recommendation and any version accepts it. They are
+/// compared as Maven does (see [`maven`]), but only those that [`Version`] understands.
 pub fn maven_matches(range: &str, version: &str) -> Option<bool> {
     let range = range.trim();
     if range.is_empty() || range == "*" {
@@ -154,7 +159,7 @@ pub fn maven_matches(range: &str, version: &str) -> Option<bool> {
     if !range.starts_with(['[', '(']) {
         return Some(true);
     }
-    let v = Version::parse(version)?;
+    let v = maven_version(version)?;
     let mut rest = range;
     let mut any_known = false;
     while !rest.is_empty() {
@@ -172,19 +177,19 @@ pub fn maven_matches(range: &str, version: &str) -> Option<bool> {
         rest = &rest[end + 1..];
         any_known = true;
         let ok = match body.split_once(',') {
-            None => v == Version::parse(body)?,
+            None => v.compare(&maven_version(body)?).is_eq(),
             Some((lo, hi)) => {
                 let lo_ok = if lo.trim().is_empty() {
                     true
                 } else {
-                    let lo = Version::parse(lo)?;
-                    if open == '[' { v >= lo } else { v > lo }
+                    let o = v.compare(&maven_version(lo)?);
+                    if open == '[' { o.is_ge() } else { o.is_gt() }
                 };
                 let hi_ok = if hi.trim().is_empty() {
                     true
                 } else {
-                    let hi = Version::parse(hi)?;
-                    if close == ']' { v <= hi } else { v < hi }
+                    let o = v.compare(&maven_version(hi)?);
+                    if close == ']' { o.is_le() } else { o.is_lt() }
                 };
                 lo_ok && hi_ok
             }
@@ -194,6 +199,27 @@ pub fn maven_matches(range: &str, version: &str) -> Option<bool> {
         }
     }
     any_known.then_some(false)
+}
+
+/// Longest version that is compared as Maven does. No real one gets close, and splitting one of
+/// 1 MiB (the manifest of a hostile jar) for each rule would take minutes.
+const MAX_MAVEN_VERSION: usize = 256;
+
+fn maven_version(s: &str) -> Option<MavenVersion> {
+    if s.len() > MAX_MAVEN_VERSION {
+        return None;
+    }
+    Version::parse(s).map(|_| MavenVersion::parse(s))
+}
+
+/// How Forge and NeoForge compare the versions of two copies of a mod; one that is not
+/// understood is the oldest. Maven's order has cycles (`1-alpha` > `1.sp` > `1` > `1-alpha`):
+/// it is no good for sorting.
+pub fn maven_cmp(a: &str, b: &str) -> Ordering {
+    match (maven_version(a), maven_version(b)) {
+        (Some(a), Some(b)) => a.compare(&b),
+        (a, b) => a.is_some().cmp(&b.is_some()),
+    }
 }
 
 #[cfg(test)]

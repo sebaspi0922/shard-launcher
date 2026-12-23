@@ -1,0 +1,19 @@
+{
+  "kind": "incompatible_mods",
+  "tambien": [
+    "forge_mod_resolution_failed",
+    "forge_dependency_version_mismatch",
+    "missing_dependency"
+  ],
+  "kind_nuevo": false,
+  "culpable": "iceberg",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "iceberg"
+  },
+  "fuente": "github",
+  "url": "https://github.com/CaffeineMC/sodium/issues/4040",
+  "nota": "A Sodium contributor closed it as external: the user must wait for an Iceberg update; Sodium 0.8.15 declares itself incompatible with Iceberg below 1.3.3. The same report also has a missing reeses_sodium_options dependency for sodiumoptionsapi.",
+  "reservado": true
+}
