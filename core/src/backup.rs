@@ -1281,10 +1281,14 @@ impl RestoreJob {
         }
         // The version and the loader come back with the files: the copy's mods are no good on
         // another Minecraft. They are saved here, and before deleting the previous files, so that
-        // closing Shard does not leave one without the other.
-        if let Some(Ok(java)) = &java {
+        // closing Shard does not leave one without the other. The version, also if the Java
+        // settings next to it cannot be read.
+        let java_restored = matches!(java, Some(Ok(_)));
+        if java_restored || self.game.is_some() {
             let saved = self.finish(self.core.update_instance(&self.instance_id, |i| {
-                i.java = java.clone();
+                if let Some(Ok(java)) = &java {
+                    i.java = java.clone();
+                }
                 if let Some(g) = &self.game {
                     i.game = g.clone();
                 }
@@ -1316,7 +1320,6 @@ impl RestoreJob {
         }
 
         let instance_settings_kept = layout == BackupLayout::Current && has_instance_json;
-        let java_restored = matches!(java, Some(Ok(_)));
         if let Some(Err(e)) = java {
             notes.push(format!(
                 "could not read the Java settings from the backup: {e}; keeping the current ones"
@@ -1351,7 +1354,7 @@ impl RestoreJob {
                     .push("only saves/ was restored; the rest of the instance is unchanged".into());
             }
         }
-        if java_restored && let Some(g) = &self.game {
+        if let Some(g) = &self.game {
             notes.push(format!(
                 "restoring the Minecraft version and loader from the backup: {} {:?}",
                 g.mc, g.loader
@@ -2566,6 +2569,44 @@ mod tests {
             assert!(matches!(r, Err(Error::Json { .. })), "{r:?}");
             assert_eq!(snapshot(&dir), before);
         }
+    }
+
+    /// A broken `java` block does not take the version with it: the mods of the backup would stay
+    /// on another Minecraft.
+    #[tokio::test]
+    async fn the_version_comes_back_even_if_the_java_settings_cannot_be_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let java = core
+            .update_instance(&id, |i| i.java.memory_mb = Some(3000))
+            .await
+            .unwrap()
+            .java;
+        let dir = core.paths().backups_dir().join(&id);
+        fs::create_dir_all(&dir).unwrap();
+        write_zip(
+            &dir.join("backup-1700000000.zip"),
+            &[
+                (
+                    "instance.json",
+                    r#"{"game":{"mc":"1.20.1","loader":"vanilla"},"java":"broken"}"#,
+                ),
+                ("game/mods/m.jar", "for 1.20.1"),
+            ],
+        );
+        let report = core
+            .restore_backup_without_safety_copy(&id, "backup-1700000000", RestoreMode::Full)
+            .await
+            .unwrap();
+        let now = core.get_instance(&id).await.unwrap();
+        assert_eq!(now.game.mc, "1.20.1", "{:?}", report.notes);
+        assert_eq!(now.java, java);
+        let notes = report.notes.join("\n");
+        assert!(
+            notes.contains("version and loader from the backup"),
+            "{notes}"
+        );
     }
 
     #[tokio::test]
