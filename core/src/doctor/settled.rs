@@ -13,17 +13,37 @@ use crate::launcher::Core;
 
 /// Fixes applied to the instance (`instances/<id>/doctor-applied.json`).
 pub(crate) const APPLIED_FILE: &str = "doctor-applied.json";
-/// More than this many without playing is not worth remembering.
+/// How many are remembered.
 const MAX_APPLIED: usize = 64;
+
+/// For this long, a fix that did not help is not proposed again.
+const TRIED_SECS: i64 = 24 * 60 * 60;
+const DEPENDENCIES: [&str; 3] = [
+    "missing_dependency",
+    "dependency_version_mismatch",
+    "forge_dependency_version_mismatch",
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Applied {
     at: i64,
     fix: FixAction,
+    /// It could not be applied (there is no version that fits).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    failed: bool,
+}
+
+/// The fixes of the doctor in an instance, seen from its last game.
+#[derive(Debug, Default)]
+pub(crate) struct Fixes {
+    /// Applied since then: it is not known yet if they helped.
+    pub applied: Vec<FixAction>,
+    /// Applied before it, or not possible: the same problem needs another one.
+    pub tried: Vec<FixAction>,
 }
 
 /// Does fixing it with `done` settle what asked for `fix`?
-fn same_fix(done: &FixAction, fix: &FixAction) -> bool {
+pub(crate) fn same_fix(done: &FixAction, fix: &FixAction) -> bool {
     use FixAction::{InstallDependency, SetMemory, UpdateMod};
     match (done, fix) {
         // The amount proposed changes with the one it has, and the file with the version.
@@ -34,13 +54,19 @@ fn same_fix(done: &FixAction, fix: &FixAction) -> bool {
     }
 }
 
+/// Is `file_name` a file of the mod `id`, going by its name?
+pub(crate) fn is_file_of(file_name: &str, id: &str) -> bool {
+    let file = [ModFile {
+        file_name: file_name.to_owned(),
+        enabled: true,
+    }];
+    file_name == id || !signatures::mods_for_id(&file, id).is_empty()
+}
+
 /// Was the cause of `d`, a finding of the log, solved after that game? The dependencies are looked
 /// at one by one in [`dependency`].
 pub(crate) fn finding(d: &Diagnosis, input: &DoctorInput) -> bool {
-    if matches!(
-        d.kind.as_str(),
-        "missing_dependency" | "dependency_version_mismatch" | "forge_dependency_version_mismatch"
-    ) {
+    if DEPENDENCIES.contains(&d.kind.as_str()) {
         return false;
     }
     input.applied.iter().any(|done| {
@@ -51,13 +77,7 @@ pub(crate) fn finding(d: &Diagnosis, input: &DoctorInput) -> bool {
             return false;
         };
         match done {
-            FixAction::DisableMod { file_name } => {
-                let was = [ModFile {
-                    file_name: file_name.clone(),
-                    enabled: true,
-                }];
-                culprit == file_name || !signatures::mods_for_id(&was, culprit).is_empty()
-            }
+            FixAction::DisableMod { file_name } => is_file_of(file_name, culprit),
             FixAction::UpdateMod { mod_id, file_name } => {
                 culprit == mod_id || file_name.as_ref() == Some(culprit)
             }
@@ -77,13 +97,7 @@ pub(crate) fn dependency(
         FixAction::InstallDependency { mod_id } | FixAction::UpdateMod { mod_id, .. } => {
             mod_id == dependency
         }
-        FixAction::DisableMod { file_name } => by.is_some_and(|by| {
-            let was = [ModFile {
-                file_name: file_name.clone(),
-                enabled: true,
-            }];
-            !signatures::mods_for_id(&was, by).is_empty()
-        }),
+        FixAction::DisableMod { file_name } => by.is_some_and(|by| is_file_of(file_name, by)),
         _ => false,
     });
     // If nothing was touched, the loader knows better than the metadata what it lacked.
@@ -119,14 +133,18 @@ impl Core {
         Ok(self.instance_dir(instance_id)?.join(APPLIED_FILE))
     }
 
-    /// The fixes applied since the second `since`.
-    pub(crate) async fn applied_fixes(&self, instance_id: &str, since: i64) -> Vec<FixAction> {
-        self.read_applied(instance_id)
-            .await
-            .into_iter()
-            .filter(|a| a.at >= since)
-            .map(|a| a.fix)
-            .collect()
+    /// The fixes of the instance, with the last game started at `since`.
+    pub(crate) async fn doctor_fixes(&self, instance_id: &str, since: i64) -> Fixes {
+        let recent = now_secs() - TRIED_SECS;
+        let mut out = Fixes::default();
+        for a in self.read_applied(instance_id).await {
+            if !a.failed && a.at >= since {
+                out.applied.push(a.fix);
+            } else if a.at >= recent {
+                out.tried.push(a.fix);
+            }
+        }
+        out
     }
 
     async fn read_applied(&self, instance_id: &str) -> Vec<Applied> {
@@ -142,17 +160,13 @@ impl Core {
         }
     }
 
-    /// Notes down a fix that worked. Failing to do so only means that the doctor repeats itself.
-    pub(crate) async fn note_applied_fix(&self, instance_id: &str, fix: &FixAction) {
-        let since = match self.last_launch(instance_id).await {
-            Ok(Some(last)) => last.started_at,
-            _ => 0,
-        };
+    /// Notes down a fix. Failing to do so only means that the doctor repeats itself.
+    pub(crate) async fn note_fix(&self, instance_id: &str, fix: &FixAction, failed: bool) {
         let mut list = self.read_applied(instance_id).await;
-        list.retain(|a| a.at >= since && !same_fix(&a.fix, fix));
         list.push(Applied {
             at: now_secs(),
             fix: fix.clone(),
+            failed,
         });
         let extra = list.len().saturating_sub(MAX_APPLIED);
         list.drain(..extra);

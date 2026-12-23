@@ -4,7 +4,7 @@
 //! only valid if it adds no new problems with the rest of the mods. If a candidate
 //! clashes with mods that pin its version (`=x.y`), those mods are swapped as a block.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
@@ -18,7 +18,8 @@ use super::metadata::{
 use super::{FixAction, ModFile, Severity, list_mods};
 use crate::backup::BackupEntry;
 use crate::content::{
-    Content, ContentKind, ContentVersion, ReleaseType, Source, UpdateAvailable, types::loader_names,
+    Content, ContentKind, ContentVersion, DependencyKind, ReleaseType, Source, UpdateAvailable,
+    types::loader_names,
 };
 use crate::download::{DownloadTask, download_one};
 use crate::fsutil::blocking;
@@ -74,6 +75,7 @@ fn slugs_for(mod_id: &str) -> Vec<String> {
         "owo" => Some("owo-lib"),
         "yet_another_config_lib_v3" | "yet-another-config-lib" => Some("yacl"),
         "kotlinforforge" => Some("kotlin-for-forge"),
+        "yungsapi" => Some("yungs-api"),
         "puzzleslib" => Some("puzzles-lib"),
         "forgeconfigapiport" => Some("forge-config-api-port"),
         "resourcefullib" => Some("resourceful-lib"),
@@ -324,6 +326,49 @@ impl Content {
         }
     }
 
+    /// The projects that the mods that need `mod_id` declare as required on Modrinth and that are
+    /// not installed.
+    async fn declared_dependencies(
+        &self,
+        ctx: &Ctx<'_>,
+        jars: &[JarMeta],
+        mod_id: &str,
+    ) -> Result<Vec<String>> {
+        let ident = self.identify_files(&ctx.inst.id, true).await?;
+        let mut out: Vec<String> = Vec::new();
+        for jar in jars {
+            let needs = |m: &ModMeta| m.enabled && m.depends.iter().any(|d| d.id == mod_id);
+            if !jar_mods(jar).iter().any(needs) {
+                continue;
+            }
+            let Some(origin) = ident
+                .by_file(jar_file(jar))
+                .and_then(|f| f.origin.as_ref())
+                .filter(|o| o.source == Source::Modrinth)
+            else {
+                continue;
+            };
+            let versions = self.versions_of(ctx, &origin.project_id).await?;
+            let Some(v) = versions.iter().find(|v| v.id == origin.version_id) else {
+                continue;
+            };
+            for project in v
+                .dependencies
+                .iter()
+                .filter(|d| d.kind == DependencyKind::Required)
+                .filter_map(|d| d.project_id.clone())
+            {
+                let installed = ident.files.iter().any(|f| {
+                    f.enabled && f.origin.as_ref().is_some_and(|o| o.project_id == project)
+                });
+                if !installed && !out.contains(&project) {
+                    out.push(project);
+                }
+            }
+        }
+        Ok(out)
+    }
+
     async fn resolve_install(
         &self,
         ctx: &Ctx<'_>,
@@ -340,7 +385,17 @@ impl Content {
             .filter(|r| r.id == mod_id)
             .cloned()
             .collect();
-        for slug in slugs_for(mod_id) {
+        let mut projects: VecDeque<String> = slugs_for(mod_id).into();
+        let mut asked = false;
+        loop {
+            // No project is called like the mod: the ones that ask for it declare theirs.
+            if projects.is_empty() && !asked {
+                asked = true;
+                projects = self.declared_dependencies(ctx, jars, mod_id).await?.into();
+            }
+            let Some(slug) = projects.pop_front() else {
+                break;
+            };
             let versions = match self.versions_of(ctx, &slug).await {
                 Ok(v) => v,
                 Err(Error::HttpStatus { status: 404, .. }) => continue,

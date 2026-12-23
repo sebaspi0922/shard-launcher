@@ -1153,6 +1153,7 @@ fn diagnostico(variante: &str, params: &BTreeMap<String, String>) -> lcore::doct
         culprit,
         params,
         fix: None,
+        alternatives: Vec::new(),
         evidence: None,
     }
 }

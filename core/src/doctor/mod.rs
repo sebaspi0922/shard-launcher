@@ -2,6 +2,7 @@
 //! `analyze` is a pure function over text (tested without disk); `Core::diagnose`
 //! gathers the data and `Core::apply_fix` (in `fixes`) applies the fixes.
 
+mod alternatives;
 pub(crate) mod autofix;
 pub mod bisect;
 mod fixes;
@@ -92,6 +93,9 @@ pub struct Diagnosis {
     pub culprit: Option<String>,
     pub params: BTreeMap<String, String>,
     pub fix: Option<FixAction>,
+    /// What to try, in order, if `fix` is not possible.
+    #[serde(skip)]
+    pub alternatives: Vec<FixAction>,
     /// The line from the crash report or the log that proves it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence: Option<Evidence>,
@@ -117,6 +121,7 @@ impl Diagnosis {
             culprit: None,
             params: BTreeMap::new(),
             fix: None,
+            alternatives: Vec::new(),
             evidence: None,
         }
     }
@@ -171,6 +176,8 @@ pub struct DoctorInput {
     pub shader_pack: Option<String>,
     /// Fixes applied since the last game.
     pub applied: Vec<FixAction>,
+    /// Fixes of the last day that did not help: applied before the last game, or not possible.
+    pub tried: Vec<FixAction>,
     /// Mods were put in, taken out or renamed since the last game.
     pub mods_changed: bool,
 }
@@ -195,6 +202,7 @@ impl Default for DoctorInput {
             shader_packs: Vec::new(),
             shader_pack: None,
             applied: Vec::new(),
+            tried: Vec::new(),
             mods_changed: false,
         }
     }
@@ -276,6 +284,7 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
             .then_with(|| b.confidence.cmp(&a.confidence))
             .then_with(|| a.kind.cmp(&b.kind))
     });
+    alternatives::choose(input, &mut found);
     for d in &mut found {
         rules::attach_evidence(d, input);
     }
@@ -577,12 +586,13 @@ impl Core {
             list_names(&game_dir.join("shaderpacks")).await,
             list_names(&game_dir.join("resourcepacks")).await,
         );
-        let applied = match &last {
-            Some(r) => self.applied_fixes(instance_id, r.started_at).await,
-            None => Vec::new(),
+        let settled::Fixes { applied, tried } = match &last {
+            Some(r) => self.doctor_fixes(instance_id, r.started_at).await,
+            None => settled::Fixes::default(),
         };
         let input = DoctorInput {
             applied,
+            tried,
             mods_changed,
             shader_pack: selected_shader(&game_dir).await,
             shader_packs,

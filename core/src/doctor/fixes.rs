@@ -69,6 +69,14 @@ pub enum FixAction {
 }
 
 impl FixAction {
+    /// Does it look for a version on Modrinth, which there may not be?
+    pub(crate) fn needs_modrinth(&self) -> bool {
+        matches!(
+            self,
+            FixAction::InstallDependency { .. } | FixAction::UpdateMod { .. }
+        )
+    }
+
     /// Short description to show the user before applying the fix.
     pub fn describe(&self) -> String {
         match self {
@@ -223,8 +231,17 @@ impl Core {
             made: backup,
             created: false,
         };
-        let msg = self.apply_fix_inner(&mut pre, instance_id, fix).await?;
-        self.note_applied_fix(instance_id, fix).await;
+        let msg = match self.apply_fix_inner(&mut pre, instance_id, fix).await {
+            Ok(msg) => msg,
+            Err(e) => {
+                // Without a network it can be retried; without a version that fits, it cannot.
+                if fix.needs_modrinth() && matches!(e, Error::InvalidInput(_)) {
+                    self.note_fix(instance_id, fix, true).await;
+                }
+                return Err(e);
+            }
+        };
+        self.note_fix(instance_id, fix, false).await;
         Ok(match (pre.created, pre.made.as_ref()) {
             (true, Some(b)) => format!("{msg} Previous backup: {} (shard backup restore).", b.id),
             _ => msg,
