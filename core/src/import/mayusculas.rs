@@ -97,7 +97,10 @@ async fn roxy() {
             dry_run,
             ..RoxyImportOptions::default()
         };
-        comprobar(&core, core.import_roxy(&opts).await).await;
+        // Only that one is left out: the error comes with the report.
+        let r = core.import_roxy(&opts).await.unwrap();
+        assert!(r.plan.instances[0].skipped_reason.is_some());
+        comprobar(&core, r.failed.map_or(Ok(()), Err)).await;
     }
 }
 

@@ -8,6 +8,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::download::part_path;
 use crate::events::{Event, EventBus, ProgressUnit};
 use crate::instance::{otra_con_mayusculas, slugify};
 use crate::launcher::Core;
@@ -111,7 +112,7 @@ impl Tree {
 }
 
 /// Copies a file keeping the modification date and the permissions (as far as possible).
-pub(crate) fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
+fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
     copy_with(src, dst, |p| fs::File::create(p))
 }
 
@@ -119,6 +120,18 @@ pub(crate) fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
 /// fails with `AlreadyExists` instead of writing through it.
 pub(crate) fn copy_file_new(src: &Path, dst: &Path) -> io::Result<()> {
     copy_with(src, dst, |p| fs::File::create_new(p))
+}
+
+/// Copies `src` to `dst` through a new file next to it. `dst` may be a link to a file of the other
+/// launcher, so it is never opened, and it is never left half written. What one that was cut
+/// leaves is swept with the leftovers of the downloads.
+pub(crate) fn copy_aside(src: &Path, dst: &Path) -> io::Result<()> {
+    let tmp = part_path(dst);
+    let copied = copy_file_new(src, &tmp).and_then(|()| fs::rename(&tmp, dst));
+    if copied.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    copied
 }
 
 fn copy_with(
@@ -190,7 +203,38 @@ pub(crate) fn guard_overlap(source: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Locked by whoever is importing into this data folder.
+const IMPORT_LOCK: &str = ".import.lock";
+
 impl Core {
+    /// Lets one import at a time work in this data folder, among all the processes that use it: two
+    /// at once would bring the same thing twice. It lasts as long as the file is held, and the
+    /// system releases it if the process dies.
+    pub(crate) fn lock_import(&self) -> Result<fs::File> {
+        let path = self.paths().root().join(IMPORT_LOCK);
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|e| Error::io(&path, e))?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => return Err(Error::ImportRunning),
+            // A disk without locks: as it was before there was one.
+            Err(fs::TryLockError::Error(e)) => {
+                tracing::warn!(error = %e, "could not lock the import");
+            }
+        }
+        Ok(file)
+    }
+
+    /// Whether this or another process is importing into this data folder now.
+    pub fn import_running(&self) -> bool {
+        fs::File::open(self.paths().root().join(IMPORT_LOCK))
+            .is_ok_and(|f| matches!(f.try_lock_shared(), Err(fs::TryLockError::WouldBlock)))
+    }
+
     /// Already imported instances of `kind` (`ImportedFrom::kind`): original id at the origin
     /// → id of the instance here. The importers use it to skip what is already imported unless
     /// `force`.
@@ -344,5 +388,49 @@ mod tests {
             .map(|e| e.rel.to_str().unwrap())
             .collect();
         assert_eq!(rels, ["saves", "saves/a", "saves/a/level.dat"]);
+    }
+
+    /// While one import works in a data folder, another one fails, whichever process it is. The
+    /// wizard's brings a `.minecraft` only once.
+    #[tokio::test]
+    async fn una_importacion_a_la_vez() {
+        use crate::import::DotMinecraftImport;
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, data) = (tmp.path().join(".minecraft"), tmp.path().join("data"));
+        fs::create_dir_all(src.join("versions/1.20.1")).unwrap();
+        fs::write(src.join("versions/1.20.1/1.20.1.json"), "{}").unwrap();
+        let open = async || {
+            Core::open(crate::Options {
+                data_dir: Some(data.clone()),
+                offline: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+        };
+        let (a, b) = (open().await, open().await);
+        let mut opts = DotMinecraftImport::new(&src);
+        opts.once = true;
+
+        let lock = a.lock_import().unwrap();
+        assert!(b.import_running());
+        let refused = b.import_dot_minecraft(&opts).await.unwrap_err();
+        assert_eq!(refused.kind(), "import_running");
+        opts.dry_run = true;
+        b.import_dot_minecraft(&opts).await.unwrap();
+        opts.dry_run = false;
+        drop(lock);
+        assert!(!b.import_running());
+
+        assert!(!a.dot_minecraft_in(&src).await.unwrap());
+        let mut brought = Vec::new();
+        for core in [&b, &a] {
+            brought.extend(core.import_dot_minecraft(&opts).await.unwrap().imported);
+        }
+        assert_eq!(brought, ["minecraft-1-20-1"]);
+        assert!(a.dot_minecraft_in(&src).await.unwrap());
+        opts.once = false;
+        let again = a.import_dot_minecraft(&opts).await.unwrap();
+        assert!(again.imported.is_some(), "asked for by hand");
     }
 }

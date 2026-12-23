@@ -1127,7 +1127,12 @@ fn primer_arranque(a: &App) {
     a.first_run.show(0);
     settle();
     assert!(a.ui.get_first_run());
-    assert_eq!(a.rec.take(), ["detect"]);
+    let asked = a.rec.take();
+    assert!(
+        asked[0].contains("\"first_run_done\":false"),
+        "shown, it is pending until it is finished or skipped: {asked:?}"
+    );
+    assert_eq!(asked[1..], ["detect"]);
     let st = a.ui.global::<FirstRunState>();
 
     // Idioma: «English» se guarda y cambia la UI; «Del sistema» = None.
@@ -1192,7 +1197,7 @@ fn primer_arranque(a: &App) {
     settle();
     assert_eq!(st.get_import_phase(), 2);
     assert_eq!(st.get_import_count(), 3);
-    assert_eq!(a.rec.take(), ["reload"]);
+    assert_eq!(a.rec.take()[0], "reload");
     assert!(
         ElementHandle::find_by_accessible_label(&a.ui, "3 instancias importadas")
             .next()
@@ -1410,9 +1415,10 @@ fn saltar_mientras_importa() {
         assert_eq!(done(), Some(!fails));
         assert_eq!(a.ui.get_toast_shown(), fails);
         if fails {
+            // Closing the window may leave Shard in the tray, where it does not come back.
             assert_eq!(
                 a.ui.get_toast_message(),
-                "No se importó todo. No hay espacio. El asistente vuelve al reabrir Shard."
+                "No se importó todo. No hay espacio. Para reintentarlo, sal de Shard y ábrelo de nuevo."
             );
         }
     }
@@ -1451,6 +1457,13 @@ fn importar_lo_que_quedo_sin_marcar() {
     settle();
     assert_eq!((label().as_str(), st.get_import_count()), ("Siguiente", 2));
 
+    let done = |a: &App| a.ctl.appearance.prefs().first_run_done;
+    assert_eq!(
+        done(&a),
+        Some(true),
+        "closed on the next steps, the wizard does not come back"
+    );
+
     // One that failed can be left out, and it still says so.
     let a = app("es");
     let st = a.ui.global::<FirstRunState>();
@@ -1485,6 +1498,7 @@ fn importar_lo_que_quedo_sin_marcar() {
     a.first_run.imported(1, None);
     settle();
     assert_eq!((st.get_roxy_status(), st.get_minecraft_status()), (3, 2));
+    assert_eq!(done(&a), Some(false), "Roxy is still to come");
 
     // It came back: that `.minecraft` is in, and Roxy has nothing new.
     let a = app("es");

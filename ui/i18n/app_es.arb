@@ -123,6 +123,7 @@
   "errIo": "No se pudo leer o escribir en el disco.",
   "errInvalidInput": "Hay un dato que no es válido.",
   "errInstanceIdCase": "Ya hay una carpeta en instances con el mismo nombre salvo por las mayúsculas: en Windows y macOS serían la misma carpeta. Usa otro nombre o cambia el nombre de esa carpeta.",
+  "errImportRunning": "Ya hay otra importación en marcha. Espera a que termine y vuelve a intentarlo.",
   "instancesCaseConflict": "Hay instancias cuyo id solo se diferencia en las mayúsculas ({ids}): en Windows y macOS serían la misma carpeta. Cambia el nombre de una de sus carpetas en instances.",
   "@instancesCaseConflict": {
     "placeholders": {
@@ -1666,7 +1667,7 @@
   },
   "firstRunSourceDone": "Hecho",
   "firstRunSourceFailed": "Falló",
-  "firstRunImportCut": "No se importó todo. {reason} El asistente vuelve al reabrir Shard.",
+  "firstRunImportCut": "No se importó todo. {reason} Para reintentarlo, sal de Shard y ábrelo de nuevo.",
   "@firstRunImportCut": {
     "placeholders": {
       "reason": {}
@@ -1896,6 +1897,18 @@
   "@noticeInvalidNameSkipped": {
     "placeholders": {
       "path": {}
+    }
+  },
+  "noticeUnreadableSkipped": "No se puede leer {path}; no se importa",
+  "@noticeUnreadableSkipped": {
+    "placeholders": {
+      "path": {}
+    }
+  },
+  "noticeImportFailed": "No se pudo importar: {error}",
+  "@noticeImportFailed": {
+    "placeholders": {
+      "error": {}
     }
   },
   "noticeLauncherProfilesUnreadable": "No se pudo leer launcher_profiles.json: {error}",

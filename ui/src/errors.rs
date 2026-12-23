@@ -50,6 +50,7 @@ fn kind_key(kind: &str) -> &'static str {
         "instance_running" => "closeGameFirst",
         "instance_not_found" => "errInstanceNotFound",
         "instance_id_case_conflict" => "errInstanceIdCase",
+        "import_running" => "errImportRunning",
         "account_not_found" => "errAccountNotFound",
         "version_not_found" => "errVersionNotFound",
         "hash_mismatch" => "errHashMismatch",
@@ -173,6 +174,7 @@ mod tests {
             "game_already_running",
             "instance_running",
             "instance_not_found",
+            "import_running",
             "account_not_found",
             "instance_id_case_conflict",
             "version_not_found",
@@ -271,6 +273,7 @@ mod tests {
                 id: "a".into(),
                 existing: "A".into(),
             },
+            Error::ImportRunning,
             Error::AccountNotFound("a".into()),
             Error::CurseForgeKeyMissing,
             Error::UpdateRejected("r".into()),
@@ -313,7 +316,7 @@ mod tests {
             | Error::NoInstanceOfEdition(_)
             | Error::AmbiguousInstance { .. }
             | Error::AccountNotFound(_) => {}
-            Error::InstanceIdCaseConflict { .. } => {}
+            Error::InstanceIdCaseConflict { .. } | Error::ImportRunning => {}
             Error::CurseForgeKeyMissing
             | Error::UpdateRejected(_)
             | Error::InvalidInput(_)

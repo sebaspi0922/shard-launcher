@@ -165,6 +165,7 @@ Root `<data>`: `~/.local/share/<app-id>` (Linux), `%APPDATA%\<app-id>` (Windows)
   accounts.json            accounts: uuid, name, type (msa|offline), cached skin, active account. No tokens
   servers.json             quick servers
   update-installed.json    last version the updater left in the AppImage, with its path and date: it does not go down in version between processes
+  .import.lock             locked while an import from another launcher runs
   cache/http/              JSON responses with cache metadata
   cache/java-probe.json    version of each Java already probed, with the fingerprint of its files
   versions/<id>/<id>.json  version JSON as is (Mojang, loader profiles, installers)

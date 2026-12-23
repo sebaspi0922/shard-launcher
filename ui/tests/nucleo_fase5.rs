@@ -299,11 +299,11 @@ fn fase5_con_el_nucleo_real() {
         wait("7 instancias", move || {
             w.unwrap().global::<shard_ui::InstancesState>().get_total() == 7
         });
-        // Until it is skipped or finished the wizard is pending, and that `.minecraft` is in: if
-        // the app is closed here it comes back and does not offer it again.
+        // With everything in, the wizard does not come back if the app is closed here. One that
+        // was cut before saying so does, and does not offer that `.minecraft` again.
         assert_eq!(
             shard_ui::prefs::load(&data, || unreachable!()).first_run_done,
-            Some(false)
+            Some(true)
         );
         let again = FirstRun::new(
             &ui,

@@ -123,6 +123,7 @@ notices! {
     symlink_outside_skipped(path, target) =>
         "symbolic link outside the instance, skipped: {path} -> {target}";
     invalid_name_skipped(path) => "invalid name, skipped: {path}";
+    unreadable_skipped(path) => "cannot read {path}: not imported";
 
     // --- Import from .minecraft -------------------------------------------
     launcher_profiles_unreadable(error) => "unreadable launcher_profiles.json: {error}";
@@ -150,6 +151,7 @@ notices! {
     icon_copy_failed(id, error) => "{id}: could not copy the icon: {error}";
 
     // --- Reasons why an instance is not imported ---------------------
+    import_failed(error) => "could not be imported: {error}";
     already_imported(id) => "already imported as {id} (use --force)";
     in_roxy_trash() => "in the Roxy trash (use --include-trash)";
     unknown_loader(loader) => "unknown loader: {loader:?}";

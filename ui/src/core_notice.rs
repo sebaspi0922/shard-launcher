@@ -13,6 +13,8 @@ pub fn key(kind: &str) -> Option<&'static str> {
         "broken_symlink_skipped" => "noticeBrokenSymlinkSkipped",
         "symlink_outside_skipped" => "noticeSymlinkOutsideSkipped",
         "invalid_name_skipped" => "noticeInvalidNameSkipped",
+        "unreadable_skipped" => "noticeUnreadableSkipped",
+        "import_failed" => "noticeImportFailed",
         "launcher_profiles_unreadable" => "noticeLauncherProfilesUnreadable",
         "launcher_profiles_invalid" => "noticeLauncherProfilesInvalid",
         "versions_dir_unreadable" => "noticeVersionsDirUnreadable",

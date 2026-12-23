@@ -6,8 +6,6 @@
 //! delivers the results with [`post`].
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
-use std::path::Path;
 use std::rc::Rc;
 
 use lcore::events::Event;
@@ -263,6 +261,9 @@ impl FirstRun {
         ui.global::<FirstRunState>().set_step(step);
         ui.set_first_run(true);
         if !self.started.replace(true) {
+            // From here to the end it is pending, whatever is added on the way: an account would
+            // be enough for the next start to take this for an old install.
+            self.set_done(false);
             self.actions.detect();
         }
         self.refresh();
@@ -355,7 +356,8 @@ impl FirstRun {
         if self.phase.get() == 1 || !(roxy || minecraft) {
             return;
         }
-        // If the app is closed before the end, the wizard comes back: only it imports.
+        // If the app is closed before the end, the wizard comes back: only it imports. Again,
+        // because it may be done with an earlier import.
         self.set_done(false);
         self.phase.set(1);
         // One that failed and is left out now still did.
@@ -408,16 +410,19 @@ impl FirstRun {
         });
         self.actions.reload();
         self.refresh();
-        // It was skipped while this was being copied: it is no longer there to say it.
-        if self.ui.upgrade().is_some_and(|ui| !ui.get_first_run()) {
-            match error {
-                None => self.set_done(true),
-                Some(f) => {
-                    let text = i18n::text(&self.shell.lang(), "firstRunImportCut");
-                    self.shell
-                        .toast(&text.replace("{reason}", &f.message), true);
-                }
+        // With everything in, closing the app on the next steps does not bring the wizard back.
+        // Skipped while this was being copied, only a notice can say how it went.
+        let skipped = self.ui.upgrade().is_some_and(|ui| !ui.get_first_run());
+        match error {
+            None if skipped || self.failed.borrow().is_empty() => self.set_done(true),
+            Some(f) if skipped => {
+                // Another window may have been told that it was done.
+                self.set_done(false);
+                let text = i18n::text(&self.shell.lang(), "firstRunImportCut");
+                self.shell
+                    .toast(&text.replace("{reason}", &f.message), true);
             }
+            _ => {}
         }
     }
 
@@ -565,25 +570,6 @@ fn strings(list: &[String]) -> ModelRc<slint::SharedString> {
     ))
 }
 
-/// Ids of the instances in the library; `None` if it cannot be read.
-async fn library(core: &lcore::Core) -> Option<HashSet<String>> {
-    let list = core.list_instances().await.ok()?;
-    Some(list.into_iter().map(|i| i.id).collect())
-}
-
-/// Whether an instance of the library came from the `.minecraft` at `path`.
-async fn came_in(core: &lcore::Core, path: &Path) -> bool {
-    // As the import saves it.
-    let Ok(path) = tokio::fs::canonicalize(path).await else {
-        return false;
-    };
-    let id = path.display().to_string();
-    let list = core.list_instances().await.unwrap_or_default();
-    list.iter()
-        .filter_map(|i| i.imported_from.as_ref())
-        .any(|f| f.kind == lcore::import::minecraft::IMPORT_KIND && f.original_id == id)
-}
-
 /// The wizard against the core (replaces `api/import.rs`).
 pub struct CoreFirstRun {
     pub backend: crate::backend::Backend,
@@ -607,7 +593,7 @@ impl FirstRunActions for CoreFirstRun {
             .ok()
             .flatten();
             let minecraft_in = match &mc {
-                Some(f) => came_in(&core, &f.path).await,
+                Some(f) => core.dot_minecraft_in(&f.path).await.unwrap_or(false),
                 None => false,
             };
             let s = Sources {
@@ -663,25 +649,24 @@ impl FirstRunActions for CoreFirstRun {
                     dry_run: false,
                     ..Default::default()
                 };
-                let before = library(&core).await;
-                match core.import_roxy(&opts).await {
-                    Ok(r) => count += r.imported.len() as u32,
-                    Err(e) => {
-                        // It goes one by one: the ones before the failure are in, and a second
-                        // try skips them.
-                        if let (Some(before), Some(now)) = (before, library(&core).await) {
-                            count += now.difference(&before).count() as u32;
-                        }
-                        post(|f| f.source_failed());
-                        error = error.or(Some(Failure::new(&lang, &e)));
+                let failed = match core.import_roxy(&opts).await {
+                    Ok(r) => {
+                        count += r.imported.len() as u32;
+                        r.failed
                     }
+                    Err(e) => Some(e),
+                };
+                if let Some(e) = failed {
+                    post(|f| f.source_failed());
+                    error = Some(Failure::new(&lang, &e));
                 }
             }
             if minecraft {
                 post(|f| f.importing("minecraft"));
-                let opts = lcore::import::DotMinecraftImport::new(
+                let mut opts = lcore::import::DotMinecraftImport::new(
                     lcore::import::minecraft::find_source_root(),
                 );
+                opts.once = true;
                 match core.import_dot_minecraft(&opts).await {
                     Ok(r) => count += u32::from(r.imported.is_some()),
                     Err(e) => {

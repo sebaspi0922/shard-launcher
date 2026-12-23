@@ -7,7 +7,8 @@ Goal: move the instances and downloaded content from Roxy to the new launcher wi
 1. **Read-only on `.roxy`.** The importer never writes, moves or deletes anything there. Roxy keeps working as before (if its server comes back) and the migration can be repeated.
 2. **No secrets.** `session.json`, `launcher_account.json` (except its `id` to locate the folder, which already matches the name of `accounts/<id>`, so it is not needed either), Roxy's keyring and `latest_launch.log` are not read. The Microsoft account is added again with the launcher's own login.
 3. **Simulate first.** `--dry-run` shows what would be copied, how much space it takes and the conflicts, without writing anything.
-4. **Idempotent.** If an instance was already imported (`imported_from.original_id` and `folder`), it is skipped unless `--force` is used. One that cannot be copied does not leave out the rest: the import goes on and returns the error at the end, and running it again brings only what is missing. With a full disk it stops.
+4. **Idempotent.** If an instance was already imported (`imported_from.original_id` and `folder`), it is skipped unless `--force` is used. One that cannot be read or copied does not leave out the rest: the import goes on and returns the error at the end, and running it again brings only what is missing. With a full disk it stops. Shared content, backups that cannot be read and folders that are links are left out with a warning.
+5. **One at a time.** An import holds the lock `.import.lock` of the data folder: a second one, from another window or the CLI, fails with `import_running`.
 
 ## 2. Source inventory (measured on 2026-10-11)
 

@@ -105,6 +105,7 @@ fn muestras() -> Vec<Error> {
             id: "a".into(),
             existing: "A".into(),
         },
+        Error::ImportRunning,
         Error::AccountNotFound("a".into()),
         Error::CurseForgeKeyMissing,
         Error::UpdateRejected("r".into()),
@@ -195,7 +196,8 @@ fn sin_variantes_olvidadas(e: &Error, a: &AuthError) {
         | Error::ServerNotFound(_)
         | Error::ConsentRequired(_)
         | Error::ServerRunning(_)
-        | Error::ServerNotRunning(_) => {}
+        | Error::ServerNotRunning(_)
+        | Error::ImportRunning => {}
     }
     match a {
         AuthError::MissingClientId

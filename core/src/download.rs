@@ -258,7 +258,7 @@ fn is_retryable(e: &Error) -> bool {
     }
 }
 
-fn part_path(dest: &Path) -> PathBuf {
+pub(crate) fn part_path(dest: &Path) -> PathBuf {
     // Unique per download: two downloads to the same destination at once do not overwrite
     // each other.
     let mut name = dest.file_name().unwrap_or_default().to_os_string();

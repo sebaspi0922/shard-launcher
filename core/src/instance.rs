@@ -1208,7 +1208,7 @@ fn siguiente_n(base: &str, candidate: &str) -> u32 {
 /// Moves `from` to `to` only if `to` did not exist: it reserves it empty with an exclusive
 /// `create_dir` (`AlreadyExists` if it belongs to someone else) and renames on top. If it
 /// cannot be moved, it removes its reservation.
-pub(crate) fn reservar_y_mover(from: &Path, to: &Path) -> std::io::Result<()> {
+fn reservar_y_mover(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir(to)?;
     // `rename` replaces the own empty folder: on Linux, macOS and Windows 10+ on NTFS.
     let r = std::fs::rename(from, to);

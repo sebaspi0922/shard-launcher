@@ -477,8 +477,14 @@ fn main() {
 
     // First start: decided before painting so Home is not shown for a moment (main.dart).
     let first_run = match &backend {
+        // While another window imports, it is that one's.
         Some(b) if ui_prefs.first_run_done != Some(true) => {
-            shard_ui::first_run::needs_first_run(&ui_prefs, has_instances(b), has_accounts(b))
+            !b.core.import_running()
+                && shard_ui::first_run::needs_first_run(
+                    &ui_prefs,
+                    has_instances(b),
+                    has_accounts(b),
+                )
         }
         _ => false,
     };
