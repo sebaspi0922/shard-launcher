@@ -33,7 +33,28 @@ at the end, and `summary.py` refuses to list its cases one by one.
 
 ## Results
 
-The first full run is in progress.
+Measured on 23 December 2026. *Before* is `main` at `4b2b387`; *after* is the five branches
+`doctor2/exit-code`, `fabric-languages`, `fixes-that-work`, `next-step` and `version-text` together
+(`lab/doctor-new` at `6ba096d`). Both ran the same day on the same kind of machine.
+
+| | Tuning, before | Tuning, after | Final, before | Final, after |
+|---|---:|---:|---:|---:|
+| Right cause | 25/36 (69 %) | 35/36 (97 %) | 19/31 (61 %) | 24/31 (77 %) |
+| The game opens after the fix | 14/34 (41 %) | 29/34 (85 %) | 10/28 (36 %) | 20/28 (71 %) |
+| Silent | 3/36 (8 %) | 0/36 (0 %) | 3/31 (10 %) | 1/31 (3 %) |
+| False blame | 2/38 (5 %) | 0/38 (0 %) | 0/34 (0 %) | 0/34 (0 %) |
+
+- The final half is the figure to quote. The tuning half comes out better because the rules were
+  written looking at it.
+- No case that opened before fails to open after, and every game counted as opened did so after
+  applying a fix, not by just trying again.
+- Of the 83 cases, 11 did not go as designed and are left out, the same ones in both columns: in
+  ten the game opened with the damage in place, so there was nothing to diagnose, and one control of
+  Quilt did not open.
+- In the final half, 4 answers after (6 before) admit not knowing the cause. One says what to try.
+  The other three are games with one mod or none, where there is nothing to halve: left to do.
+- What is still wrong in the final half: one failure with no answer and two with the wrong cause,
+  which do not accuse an innocent mod.
 
 ## What the player finds on the way
 
@@ -79,3 +100,8 @@ an answer without certainty still says what to try.
   evening went well.
 - Most cases take the newest mods on Modrinth on the day they run, so a figure can change with no
   change in the doctor.
+- With 28 to 36 cases per figure, one case is about three points: read them as an order of
+  magnitude.
+- The broken cases of Quilt pin its loader to 0.26.4. Without that, a new instance gets 0.24.0,
+  which the current Quilt libraries refuse, and every case would measure that and not its own
+  failure. The control that did not open is the one that does not pin it.
