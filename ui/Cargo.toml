@@ -61,6 +61,14 @@ open = "5.3"
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 auto-launch = { version = "0.6.0", default-features = false }
 
+# Usable area of the screen, without the taskbar, the Dock or the menu bar (`fit`): winit only
+# gives the whole monitor. Same versions as lcore, slint and winit.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi"] }
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSScreen", "objc2-core-foundation"] }
+
 # Know whether there is a tray host (StatusNotifierWatcher) before hiding the
 # window: Slint does not report if it could not create the icon. Same version as ksni.
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -71,6 +79,10 @@ zbus = { version = "5.19.0", default-features = false, features = ["async-io", "
 i-slint-common = { version = "=1.19.0", features = ["fontconfig-dlopen"] }
 # dlopen to check X11/Wayland before opening the window (libs_linux).
 libc = "0.2.190"
+# The same as above on X11 (`_NET_WORKAREA`) and on Wayland (bounds of the compositor).
+# Same versions as winit.
+x11rb = { version = "0.13.2", default-features = false, features = ["randr"] }
+smithay-client-toolkit = { version = "0.19.2", default-features = false }
 
 [dev-dependencies]
 # Pure CPU benches (`cargo bench -p shard-ui`); no graphics or rayon.
