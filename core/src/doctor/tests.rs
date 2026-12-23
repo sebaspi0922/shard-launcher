@@ -244,6 +244,126 @@ fn quilt_mod_para_otra_version_del_loader() {
     );
 }
 
+/// The loader is too old for a mod: the mod is not blamed and disabling it is not proposed.
+#[test]
+fn loader_antiguo_no_culpa_al_mod() {
+    let cases = [
+        (
+            LoaderKind::Fabric,
+            "0.14.9",
+            "\t - Mod 'Alpha' (alpha) 2.0.0 requires version 0.15.11 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.14.9!\n",
+        ),
+        (
+            LoaderKind::Quilt,
+            "0.18.1",
+            "Alpha requires at least version 0.14.21 or any newer version of fabricloader, but only a different version is present: 0.14.19\n",
+        ),
+        (
+            LoaderKind::Forge,
+            "43.0.8",
+            "\tMod ID: 'forge', Requested by: 'alpha', Expected range: '[43.1.1,)', Actual version: '43.0.8'\n",
+        ),
+        (
+            LoaderKind::Forge,
+            "41.0.1",
+            "\tMod §ealpha§r requires §6forge§r §o41.1.0 or above§r\n§7Currently, §6forge§r§7 is §o41.0.1§r\n",
+        ),
+        (
+            LoaderKind::NeoForge,
+            "21.1.50",
+            "\tMod ID: 'neoforge', Requested by: 'alpha', Expected range: '[21.1.172,)', Actual version: '21.1.50'\n",
+        ),
+    ];
+    for (loader, version, text) in cases {
+        let mut input = crash(text);
+        input.loader = loader;
+        input.loader_version = Some(version.into());
+        input.mods = vec![m("alpha-2.0.0.jar")];
+        let all = analyze(&input);
+        let d = &all[0];
+        assert!(
+            d.kind.ends_with("dependency_version_mismatch"),
+            "{loader:?}: {:?}",
+            kinds(&all)
+        );
+        assert_eq!(d.culprit, None, "{loader:?}");
+        assert_eq!(d.fix, None, "{loader:?}");
+        assert_eq!(param(d, "required_by"), "alpha", "{loader:?}");
+        assert!(d.explanation.contains("newer loader version"), "{loader:?}");
+    }
+}
+
+/// Another line of Forge or NeoForge is for another Minecraft version: there the mod is wrong.
+#[test]
+fn otra_linea_del_loader_culpa_al_mod() {
+    for (loader, version, text) in [
+        (
+            LoaderKind::Forge,
+            "43.0.8",
+            "\tMod ID: 'forge', Requested by: 'alpha', Expected range: '[47.1.0,)', Actual version: '43.0.8'\n",
+        ),
+        (
+            LoaderKind::NeoForge,
+            "21.1.50",
+            "\tMod ID: 'neoforge', Requested by: 'alpha', Expected range: '[21.4.10,)', Actual version: '21.1.50'\n",
+        ),
+        // It asks for a newer loader too, but it is for another game version.
+        (
+            LoaderKind::Forge,
+            "40.1.0",
+            "\tMod ID: 'forge', Requested by: 'alpha', Expected range: '[40.2.0,)', Actual version: '40.1.0'\n\tMod ID: 'minecraft', Requested by: 'alpha', Expected range: '[1.18.3]', Actual version: '1.18.2'\n",
+        ),
+    ] {
+        let mut input = crash(text);
+        input.loader = loader;
+        input.loader_version = Some(version.into());
+        input.mods = vec![m("alpha-2.0.0.jar")];
+        let all = analyze(&input);
+        assert_eq!(all[0].culprit.as_deref(), Some("alpha-2.0.0.jar"), "{text}");
+    }
+}
+
+/// «only supports» is how Forge words an optional dependency at the wrong version.
+#[test]
+fn forge_dependencia_opcional_en_otra_version() {
+    let mut input = crash(
+        "---- Minecraft Crash Report ----\n\tFailure message: Mod alpha only supports beta 10.1.4 or above, and below 11.0.0\n\t\tCurrently, beta is 9.7.2\n",
+    );
+    input.mods = vec![m("alpha-2.0.0.jar"), m("beta-1.18.2-9.7.2.jar")];
+    let all = analyze(&input);
+    let d = get(&all, "forge_dependency_version_mismatch");
+    assert_eq!(d.culprit.as_deref(), Some("beta"));
+    assert_eq!(param(d, "actual"), "9.7.2");
+    assert_eq!(
+        d.fix,
+        Some(FixAction::UpdateMod {
+            mod_id: "beta".into(),
+            file_name: Some("beta-1.18.2-9.7.2.jar".into())
+        })
+    );
+}
+
+/// Forge and NeoForge: a mod declares that it does not work with a version of another one.
+#[test]
+fn forge_mods_que_se_declaran_incompatibles() {
+    for (range, culprit) in [
+        ("below 1.3.3", "beta"),
+        ("1.4.0 or above", "alpha"),
+        ("between 1.2.0 and 1.4.0 (exclusive)", "alpha"),
+    ] {
+        let mut input = crash(&format!(
+            "---- Minecraft Crash Report ----\nModLoadingCrashException: Mod loading has failed\n\tFailure message: Mod alpha is incompatible with beta {range}\n\t\tCurrently, beta is 1.3.2\n"
+        ));
+        input.mods = vec![m("alpha-2.0.0.jar"), m("beta-1.3.2.jar")];
+        let all = analyze(&input);
+        assert_eq!(all[0].kind, "incompatible_mods");
+        assert_eq!(all[0].culprit.as_deref(), Some(culprit), "{range}");
+        assert_eq!(param(&all[0], "mod_file"), "alpha-2.0.0.jar");
+        assert_eq!(param(&all[0], "other_file"), "beta-1.3.2.jar");
+        assert!(!kinds(&all).contains(&"forge_mod_resolution_failed"));
+    }
+}
+
 #[test]
 fn forge_1_20_falta_dependencia() {
     let d = analyze(&crash(
