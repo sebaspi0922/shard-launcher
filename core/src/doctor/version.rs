@@ -201,8 +201,25 @@ pub fn maven_matches(range: &str, version: &str) -> Option<bool> {
     any_known.then_some(false)
 }
 
+/// Longest version that is compared as Maven does. No real one gets close, and splitting one of
+/// 1 MiB (the manifest of a hostile jar) for each rule would take minutes.
+const MAX_MAVEN_VERSION: usize = 256;
+
 fn maven_version(s: &str) -> Option<MavenVersion> {
+    if s.len() > MAX_MAVEN_VERSION {
+        return None;
+    }
     Version::parse(s).map(|_| MavenVersion::parse(s))
+}
+
+/// How Forge and NeoForge compare the versions of two copies of a mod; one that is not
+/// understood is the oldest. Maven's order has cycles (`1-alpha` > `1.sp` > `1` > `1-alpha`):
+/// it is no good for sorting.
+pub fn maven_cmp(a: &str, b: &str) -> Ordering {
+    match (maven_version(a), maven_version(b)) {
+        (Some(a), Some(b)) => a.compare(&b),
+        (a, b) => a.is_some().cmp(&b.is_some()),
+    }
 }
 
 #[cfg(test)]

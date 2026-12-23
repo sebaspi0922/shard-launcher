@@ -58,7 +58,7 @@ impl Item {
 
 /// A version as Maven splits it. Each `-`, and each change between digits and letters, opens a
 /// sublist inside the current one and nothing is added to the outer one again: a list of levels
-/// is enough, and a version of any length is compared without recursion.
+/// is enough.
 #[derive(Debug, Clone)]
 pub(super) struct MavenVersion(Vec<Vec<Item>>);
 
@@ -126,6 +126,7 @@ impl MavenVersion {
             .unwrap_or(Ordering::Equal)
     }
 
+    /// Not a total order, neither in Maven (see [`super::maven_cmp`]).
     pub(super) fn compare(&self, other: &Self) -> Ordering {
         for level in 0.. {
             let (a, b) = (self.0.get(level), other.0.get(level));

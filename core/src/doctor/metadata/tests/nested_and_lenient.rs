@@ -244,3 +244,28 @@ fn a_version_that_starts_with_the_one_of_minecraft_is_not_a_prerelease() {
         );
     }
 }
+
+/// Of two copies, Forge keeps the newest for Maven: with another order, the one that is left
+/// here did not satisfy a range that the game accepts.
+#[test]
+fn of_two_copies_the_newest_for_maven_counts() {
+    for (new, old) in [
+        ("1.20.1-2.0.0", "1.20.1-2.0.0-beta"),
+        ("2.0.0-hotfix", "2.0.0"),
+    ] {
+        let range = format!("[{new},)");
+        let jars = [
+            forge("a.jar", "lib", new, &[]),
+            forge("b.jar", "lib", old, &[]),
+            forge("addon.jar", "addon", "1.0", &[("lib", &range)]),
+        ];
+        let ds = check(&jars, &FORGE_1_20_1, &[]);
+        assert_eq!(kinds(&ds), ["duplicate_mods"], "{new} and {old}");
+        assert_eq!(
+            ds[0].fix,
+            Some(FixAction::DisableMod {
+                file_name: "b.jar".into()
+            })
+        );
+    }
+}

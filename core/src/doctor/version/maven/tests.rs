@@ -1,6 +1,7 @@
 use std::cmp::Ordering::{self, Equal, Greater, Less};
 
 use super::MavenVersion;
+use crate::doctor::version::{maven_cmp, maven_matches};
 
 fn compare(a: &str, b: &str) -> Ordering {
     MavenVersion::parse(a).compare(&MavenVersion::parse(b))
@@ -49,10 +50,19 @@ fn it_orders_like_the_library_of_maven() {
     }
 }
 
-/// Each `-` nests a list in Maven: a huge version from a hostile jar cannot use up the stack.
+/// Maven's order has cycles; [`maven_cmp`] is not for sorting.
 #[test]
-fn a_huge_version_is_compared_without_recursion() {
-    let deep = "1-".repeat(500_000);
-    assert_eq!(compare(&deep, &format!("{deep}1")), Less);
-    assert_eq!(compare(&deep, &deep), Equal);
+fn it_has_cycles_like_the_one_of_maven() {
+    assert_eq!(compare("1-alpha", "1.sp"), Greater);
+    assert_eq!(compare("1.sp", "1"), Greater);
+    assert_eq!(compare("1", "1-alpha"), Greater);
+}
+
+/// The version of a hostile jar can take up 1 MiB: it is not split.
+#[test]
+fn a_huge_version_is_not_understood() {
+    let huge = format!("1-{}", "1a".repeat(500_000));
+    assert_eq!(maven_matches("[0,)", &huge), None);
+    assert_eq!(maven_matches(&format!("[{huge},)"), "1.0"), None);
+    assert_eq!(maven_cmp(&huge, "1.0"), Less);
 }

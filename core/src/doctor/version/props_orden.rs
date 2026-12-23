@@ -47,6 +47,28 @@ fn version() -> impl Strategy<Value = String> {
     })
 }
 
+/// Versions among which Maven's order, which has cycles, is total: without zeros, or digits next
+/// to letters, after the `-`.
+fn maven_version() -> impl Strategy<Value = String> {
+    let ident = prop::sample::select(
+        &[
+            "9",
+            "10",
+            "007",
+            "beta",
+            "rc",
+            "neoforge",
+            "x",
+            "99999999999999999999",
+        ][..],
+    );
+    let pre = prop::option::of(prop::collection::vec(ident, 1..4));
+    ("[0-3](\\.[0-3]){0,3}", pre).prop_map(|(core, pre)| match pre {
+        Some(p) => format!("{core}-{}", p.join(".")),
+        None => core,
+    })
+}
+
 /// Maven's order is another one (see [`maven`]).
 fn maven_order(a: &str, b: &str) -> Ordering {
     MavenVersion::parse(a).compare(&MavenVersion::parse(b))
@@ -71,10 +93,10 @@ fn rango_maven() -> impl Strategy<Value = String> {
     let open = prop::sample::select(&['[', '('][..]);
     let close = prop::sample::select(&[']', ')'][..]);
     prop_oneof![
-        3 => (open, prop::option::of(version()), prop::option::of(version()), close).prop_map(
+        3 => (open, prop::option::of(maven_version()), prop::option::of(maven_version()), close).prop_map(
             |(o, lo, hi, c)| format!("{o}{},{}{c}", lo.unwrap_or_default(), hi.unwrap_or_default())
         ),
-        1 => version().prop_map(|v| format!("[{v}]")),
+        1 => maven_version().prop_map(|v| format!("[{v}]")),
     ]
 }
 
@@ -158,7 +180,7 @@ proptest! {
 
     /// The same for a Maven stretch.
     #[test]
-    fn maven_cumplir_es_un_tramo(range in rango_maven(), v in version(), u in version(), w in version()) {
+    fn maven_cumplir_es_un_tramo(range in rango_maven(), v in maven_version(), u in maven_version(), w in maven_version()) {
         let mut vs = [v, u, w];
         vs.sort_by(|a, b| maven_order(a, b));
         let [v, u, w] = vs;
@@ -187,7 +209,12 @@ proptest! {
                 prop_assert_eq!(fabric_matches(&pred, a_), Some(true), "«{}» con {} y {}", pred, de, a_);
             }
         }
-        let (lo, hi) = if maven_order(&lo, &hi).is_le() { (lo, hi) } else { (hi, lo) };
+    }
+
+    /// The same for the bounds of a Maven range.
+    #[test]
+    fn maven_bounds_are_monotonic(a in maven_version(), v in maven_version(), w in maven_version()) {
+        let (lo, hi) = if maven_order(&v, &w).is_le() { (v, w) } else { (w, v) };
         for (range, sube) in [(format!("[{a},)"), true), (format!("({a},)"), true), (format!("(,{a}]"), false), (format!("(,{a})"), false)] {
             let (de, a_) = if sube { (&lo, &hi) } else { (&hi, &lo) };
             if maven_matches(&range, de) == Some(true) {

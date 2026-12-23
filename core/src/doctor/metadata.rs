@@ -10,7 +10,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::version::{Version, fabric_matches_any, maven_matches};
+use super::version::{Version, fabric_matches_any, maven_cmp, maven_matches};
 use super::{Category, Diagnosis, FixAction, Severity};
 use crate::instance::LoaderKind;
 
@@ -949,6 +949,17 @@ fn count_mods<'a>(
         // Removing the oldest version is proposed; one that is not understood counts as the oldest
         // (and, on a tie, the name decides: total order).
         files.sort_by_cached_key(|m| (Version::parse(&m.version), m.file.as_str()));
+        // Forge and NeoForge keep the newest for Maven, which is not always the last one here.
+        if matches!(t.loader, LoaderKind::Forge | LoaderKind::NeoForge) {
+            let kept = (1..files.len()).fold(0, |best, i| {
+                if maven_cmp(&files[i].version, &files[best].version).is_ge() {
+                    i
+                } else {
+                    best
+                }
+            });
+            files[kept..].rotate_left(1);
+        }
         let names: Vec<&str> = files.iter().map(|m| m.file.as_str()).collect();
         losers.extend(files[..files.len() - 1].iter().map(|m| m.file.clone()));
         let forge = matches!(t.loader, LoaderKind::Forge);
