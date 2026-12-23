@@ -189,6 +189,7 @@ const CLAVE_DE_KIND: [(&str, &str); 42] = [
     ("java_required", "errJavaRequired"),
     ("game_already_running", "errGameAlreadyRunning"),
     ("instance_running", "closeGameFirst"),
+    ("import_running", "errImportRunning"),
     ("instance_not_found", "errInstanceNotFound"),
     ("instance_id_case_conflict", "errInstanceIdCase"),
     ("ambiguous_instance", "errInvalidInput"),
