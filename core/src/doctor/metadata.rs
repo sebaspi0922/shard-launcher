@@ -161,6 +161,15 @@ pub struct ModMeta {
     pub conflicts: Vec<Rule>,
 }
 
+impl ModMeta {
+    /// Whether it stands for a library jar (see [`library_mods`]). Its id is the name of a module
+    /// or of a file, with a dot, and the id of a mod cannot have one. A module without a dot is
+    /// taken for an ordinary mod.
+    pub(crate) fn is_library(&self) -> bool {
+        matches!(self.format, MetaFormat::Forge | MetaFormat::NeoForge) && self.id.contains('.')
+    }
+}
+
 /// What is known about a jar: its mods or why it could not be read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]

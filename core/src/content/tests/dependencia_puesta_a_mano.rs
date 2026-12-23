@@ -316,6 +316,7 @@ fn un_jar_sin_mods_o_sin_copias_no_omite_nada() {
 #[test]
 fn the_version_of_a_provided_mod_also_decides() {
     let library = |file: &str, version: &str| ModMeta {
+        format: MetaFormat::Forge,
         provides: vec![("kotlinforforge".into(), version.into())],
         ..mod_meta(file, "thedarkcolour.kotlinforforge", version, vec![])
     };
@@ -333,8 +334,8 @@ fn the_version_of_a_provided_mod_also_decides() {
     assert!(copia_puesta(&nuevo, &presentes, &pide(">=4.10.0")).is_none());
 }
 
-/// An ordinary mod with an old library inside is still good if someone else brings the new one,
-/// or if only the copy that is not going to be installed asks for it.
+/// An ordinary mod with an old library inside is still good: another jar, or the loader, can
+/// bring the new one, and the copy that is not going to be installed asks for nothing.
 #[test]
 fn an_old_nested_library_does_not_reject_a_good_copy() {
     let dep = |file: &str, version: &str, nested: &str, depends| ModMeta {
@@ -364,5 +365,5 @@ fn an_old_nested_library_does_not_reject_a_good_copy() {
     };
     assert!(sirve(solo_dep));
     assert!(sirve(pide("2.1")));
-    assert!(!sirve(pide("1.5")));
+    assert!(sirve(pide("1.5")));
 }
