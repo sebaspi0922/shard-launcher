@@ -1198,6 +1198,28 @@ fn unique<'a>(items: impl Iterator<Item = &'a str>) -> Vec<String> {
 re!(JAR_NAME, r"[^\s,\[\]()/\\'\x22]+\.jar");
 re!(DUP_ID, r"mod ids?:? (?:\[|')?([a-z0-9_\-]+)");
 
+/// To sort names by the numbers in them, not by their digits.
+fn natural_order(name: &str) -> Vec<(u64, String)> {
+    let lower = name.to_lowercase();
+    let mut out = Vec::new();
+    let mut rest = lower.as_str();
+    while !rest.is_empty() {
+        let text = rest
+            .find(|c: char| c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        let digits = rest[text..]
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len() - text);
+        out.push((0, rest[..text].to_owned()));
+        out.push((
+            rest[text..text + digits].parse().unwrap_or(0),
+            String::new(),
+        ));
+        rest = &rest[text + digits..];
+    }
+    out
+}
+
 fn duplicate_mods(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let key = [
         "found a duplicate mod",
@@ -1209,6 +1231,11 @@ fn duplicate_mods(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         return;
     };
     let w = window(&ctx.all, pos, 100, 1500);
+    // Quilt goes on with its next error, which is about other mods.
+    let w = match w.find("duplicate mandatory mod ids") {
+        Some(at) => &w[..w[at..].find("\n-- ").map_or(w.len(), |end| at + end)],
+        None => w,
+    };
     let id = DUP_ID.captures(w).map(|c| c[1].to_owned());
     let mut files: Vec<&ModFile> = Vec::new();
     for j in JAR_NAME.find_iter(w) {
@@ -1226,7 +1253,8 @@ fn duplicate_mods(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     {
         files = mods_for_id(ctx.mods(), id);
     }
-    files.sort_by_key(|m| m.file_name.to_lowercase());
+    // The oldest first, which is the one to take out: 0.5.8 goes before 0.5.13.
+    files.sort_by_cached_key(|m| natural_order(&m.file_name));
     let mut d = Diagnosis::new(
         "duplicate_mods",
         Category::ModConflict,

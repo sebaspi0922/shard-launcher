@@ -2615,3 +2615,34 @@ fn an_old_loader_is_updated_and_the_mod_stays() {
     input.log_tail = None;
     assert_eq!(kinds(&analyze(&input)), ["loader_too_old"]);
 }
+
+/// Quilt goes on with its next error, about Fabric API: it was taken for a third copy of Sodium,
+/// and it was the one to take out.
+#[test]
+fn a_duplicate_in_quilt_does_not_reach_the_next_error() {
+    let mut input = crash(
+        "---- Quilt Loader: Failed to load ----\nQuilt Loader Version: 0.24.0\n\n-- Error 1 --\n\nDuplicate mandatory mod ids [sodium]\n- <mods>/sodium-fabric-0.5.8+mc1.20.1.jar\n- <mods>/sodium-fabric-0.5.13+mc1.20.1.jar\n\n\n-- Error 2 --\n\nFabric API requires version [0.16.10, ∞) of fabricloader, which is missing!\n\n- <mods>/fabric-api-0.92.13+1.20.1.jar\n",
+    );
+    input.loader = LoaderKind::Quilt;
+    input.loader_version = Some("0.24.0".into());
+    input.mods = files(&[
+        "fabric-api-0.92.13+1.20.1.jar",
+        "sodium-fabric-0.5.13+mc1.20.1.jar",
+        "sodium-fabric-0.5.8+mc1.20.1.jar",
+    ]);
+    let d = analyze(&input);
+    assert_eq!(
+        get(&d, "duplicate_mods").fix,
+        Some(FixAction::DisableMod {
+            file_name: "sodium-fabric-0.5.8+mc1.20.1.jar".into()
+        })
+    );
+    // Fabric API is fine: Quilt is what is old.
+    assert_eq!(
+        get(&d, "loader_too_old").fix,
+        Some(FixAction::UpdateLoader {
+            at_least: "0.24.1".into()
+        })
+    );
+    assert!(!kinds(&d).contains(&"dependency_version_mismatch"));
+}
