@@ -536,6 +536,9 @@ pub async fn installed_id(
             return Ok(None);
         }
     }
+    if is_unfinished(&installer).await {
+        return Ok(None);
+    }
     let jar = installer.clone();
     let info = blocking(move || inspect_installer(&jar)).await?;
     let complete = matches!(missing_generated(core, &info.id).await?, Some(m) if m.is_empty());
@@ -558,10 +561,17 @@ async fn install_from_jar(
         return Ok(info.id);
     }
 
-    if matches!(missing_generated(core, &info.id).await?, Some(m) if m.is_empty()) {
+    if !is_unfinished(installer).await
+        && matches!(missing_generated(core, &info.id).await?, Some(m) if m.is_empty())
+    {
         return Ok(info.id);
     }
+    let mark = unfinished_mark(installer);
+    write_atomic(&mark, b"").await?;
     run_installer(core, src, full, installer, java).await?;
+    tokio::fs::remove_file(&mark)
+        .await
+        .map_err(|e| Error::io(&mark, e))?;
 
     match missing_generated(core, &info.id).await? {
         None => Err(Error::InvalidInput(format!(
@@ -578,6 +588,21 @@ async fn install_from_jar(
         ))),
         Some(_) => Ok(info.id),
     }
+}
+
+/// File next to the installer from before it runs until it ends well. The installer writes the
+/// version JSON first and the patched client, which that JSON does not name, at the end: with
+/// only the JSON, an install that was cut would pass for a complete one.
+fn unfinished_mark(installer: &Path) -> PathBuf {
+    let mut name = installer.as_os_str().to_owned();
+    name.push(".unfinished");
+    name.into()
+}
+
+async fn is_unfinished(installer: &Path) -> bool {
+    tokio::fs::try_exists(unfinished_mark(installer))
+        .await
+        .unwrap_or(false)
 }
 
 fn log_path(core: &Core, src: &Source, full: &str) -> PathBuf {
@@ -1446,6 +1471,91 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    /// The installer writes the version JSON first and the patched client at the end. If it is
+    /// cut in between (no network, closed, out of time), the loader is not installed: the next
+    /// launch runs it again instead of starting a game without its client.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn una_instalacion_a_medias_se_repite() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core_un_intento(dir.path(), false).await;
+        let write = |path: PathBuf, bytes: &[u8]| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        let src = Source::new(Flavor::NeoForge, "1.21.1").unwrap();
+        let installer = core
+            .paths()
+            .installers_dir()
+            .join(src.installer_name("21.1.77"));
+        let id = "neoforge-21.1.77";
+        let version = format!(r#"{{"id":"{id}","inheritsFrom":"1.21.1","libraries":[]}}"#);
+        write(
+            installer.clone(),
+            &zip_bytes(&[("version.json", version.as_bytes())]),
+        );
+        let vanilla = core.paths().versions_dir().join("1.21.1");
+        write(
+            vanilla.join("1.21.1.json"),
+            br#"{"id":"1.21.1","downloads":{"client":{"url":"http://sin-red.invalid/c.jar","size":4}}}"#,
+        );
+        write(vanilla.join("1.21.1.jar"), b"jar!");
+        let manifest = serde_json::json!({
+            "latest": {"release": "1.21.1", "snapshot": "1.21.1"},
+            "versions": [{"id": "1.21.1", "type": "release", "url": "http://sin-red.invalid/v"}],
+        });
+        core.http()
+            .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
+            .await;
+
+        // Fake installer: it fails after its first step until there is a "network".
+        let java = dir.path().join("java");
+        let network = dir.path().join("red");
+        let runs = dir.path().join("veces");
+        write(
+            java.clone(),
+            format!(
+                "#!/bin/sh\necho x >> '{}'\nmkdir -p \"$4/versions/{id}\"\n\
+                 echo '{version}' > \"$4/versions/{id}/{id}.json\"\ntest -e '{}'\n",
+                runs.display(),
+                network.display()
+            )
+            .as_bytes(),
+        );
+        std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let install = async || {
+            for _ in 0..40 {
+                match install_from_jar(&core, &src, "21.1.77", &installer, &java).await {
+                    // ETXTBSY: another test has forked with the file open for writing.
+                    Err(Error::Io { source, .. }) if source.raw_os_error() == Some(26) => {
+                        tokio::time::sleep(Duration::from_millis(25)).await
+                    }
+                    result => return result,
+                }
+            }
+            panic!("java ocupado")
+        };
+        let installed = async || {
+            installed_id(&core, Flavor::NeoForge, "1.21.1", "21.1.77")
+                .await
+                .unwrap()
+        };
+        let count = || std::fs::read_to_string(&runs).unwrap().lines().count();
+
+        install().await.unwrap_err();
+        assert_eq!(installed().await, None);
+        install().await.unwrap_err();
+        assert_eq!(count(), 2);
+
+        write(network, b"");
+        assert_eq!(install().await.unwrap(), id);
+        assert_eq!(installed().await.as_deref(), Some(id));
+        // Finished: it is not run again.
+        assert_eq!(install().await.unwrap(), id);
+        assert_eq!(count(), 3);
     }
 
     /// The official installer downloads Maven libraries on its own, outside the HTTP
