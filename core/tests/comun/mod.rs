@@ -6,6 +6,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use lcore::instance::{GameVersion, LoaderKind, NewInstance};
 use lcore::paths::Paths;
 use lcore::secrets::MemoryStore;
 use lcore::{Core, Options};
@@ -45,6 +46,25 @@ pub async fn abrir_sin_red(dir: &Path) -> Core {
     })
     .await
     .unwrap()
+}
+
+/// Like [`abrir_sin_red`], with an empty vanilla instance: returns its id too.
+pub async fn abrir_con_instancia(dir: &Path) -> (Core, String) {
+    let core = abrir_sin_red(dir).await;
+    let id = core
+        .create_instance(NewInstance {
+            name: "Pruebas".into(),
+            game: GameVersion {
+                mc: "1.21".into(),
+                loader: LoaderKind::Vanilla,
+                loader_version: None,
+                extra: Default::default(),
+            },
+        })
+        .await
+        .unwrap()
+        .id;
+    (core, id)
 }
 
 /// Version `falsa`, not installed: an empty assets index (`vacio`) already on disk and a

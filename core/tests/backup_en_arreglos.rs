@@ -3,12 +3,14 @@
 //! backup comes out per call and, if something fails afterwards, the error carries its
 //! id.
 
+mod comun;
+
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use comun::sha1_hex;
 use serde_json::{Value, json};
-use sha1::{Digest, Sha1};
 
 /// A Fabric jar with only its `fabric.mod.json`.
 fn jar(id: &str, depends: Value) -> Vec<u8> {
@@ -22,7 +24,7 @@ fn jar(id: &str, depends: Value) -> Vec<u8> {
 
 /// Leaves the response of `url` in the HTTP cache (as if it had been downloaded).
 fn seed_http(data: &Path, url: &str, body: &Value) {
-    use sha2::Sha256;
+    use sha2::{Digest, Sha256};
     let entry = json!({
         "url": url, "etag": null, "last_modified": null,
         "fetched_at": 4_000_000_000u64, "body": body.to_string(),
@@ -63,7 +65,7 @@ fn escenario(data: &Path, resuelto: bool) {
         return;
     }
     let libx = jar("libx", json!({}));
-    let sha1 = hex::encode(Sha1::digest(&libx));
+    let sha1 = sha1_hex(&libx);
     let candidates = data.join("cache/doctor-candidates");
     std::fs::create_dir_all(&candidates).unwrap();
     std::fs::write(candidates.join(format!("{sha1}.jar")), &libx).unwrap();

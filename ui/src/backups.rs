@@ -19,7 +19,7 @@ use lcore::backup::{
 use lcore::instance::BackupSettings;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use crate::backend::Backend;
+use crate::backend::{Backend, Saving};
 use crate::errors::Failure;
 use crate::instance::{DetailEvent, InstanceDetail};
 use crate::instances::Phase;
@@ -56,6 +56,39 @@ impl Auto {
             interval_hours: Some(self.interval_hours.max(1)),
             max_count: Some(self.max_count.max(1)),
             extra: Default::default(),
+        }
+    }
+}
+
+/// Settings that were edited here: only those are saved. The CLI, the MCP or another window may
+/// have changed the rest since the tab read them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Edited {
+    pub on: bool,
+    pub interval_hours: bool,
+    pub max_count: bool,
+}
+
+impl Edited {
+    /// These and the ones that differ between `a` and `b`.
+    fn with_diff(self, a: Auto, b: Auto) -> Self {
+        Self {
+            on: self.on || a.on != b.on,
+            interval_hours: self.interval_hours || a.interval_hours != b.interval_hours,
+            max_count: self.max_count || a.max_count != b.max_count,
+        }
+    }
+
+    /// Copies them from `from` to `to`.
+    fn apply(self, from: &BackupSettings, to: &mut BackupSettings) {
+        if self.on {
+            to.auto = from.auto;
+        }
+        if self.interval_hours {
+            to.interval_hours = from.interval_hours;
+        }
+        if self.max_count {
+            to.max_count = from.max_count;
         }
     }
 }
@@ -139,12 +172,17 @@ pub trait BackupActions {
     /// With `safety` (label), first a backup of the current state →
     /// [`Backups::restore_step`] and [`Backups::restored`].
     fn restore(&self, instance: &str, id: &str, worlds_only: bool, safety: Option<String>);
-    /// → [`Backups::settings_saved`].
-    fn save_settings(&self, instance: &str, settings: BackupSettings);
+    /// Saves only what was `edited` → [`Backups::settings_saved`].
+    fn save_settings(&self, instance: &str, settings: BackupSettings, edited: Edited);
 }
 
 thread_local! {
     static BACKUPS: RefCell<Option<Rc<Backups>>> = const { RefCell::new(None) };
+}
+
+/// `f` with the tab's controller, already on the UI thread.
+pub fn with(f: impl FnOnce(&Backups)) {
+    crate::slot::with_slot(&BACKUPS, |x| f(x));
 }
 
 /// Runs `f` on the UI thread with the tab's controller.
@@ -169,8 +207,8 @@ pub struct Backups {
     /// Settings on screen (with the unsaved change, if any) and the last saved ones.
     shown: Cell<Option<Auto>>,
     saved: Cell<Option<Auto>>,
-    /// Cambio esperando a guardarse (instancia, ajustes).
-    pending: RefCell<Option<(String, Auto)>>,
+    /// Change waiting to be saved (instance, settings and which ones were edited).
+    pending: RefCell<Option<(String, Auto, Edited)>>,
     /// Settings saves requested and without a response: only the last response is painted,
     /// so an old one does not undo what was just chosen.
     saving_settings: Cell<u32>,
@@ -620,12 +658,18 @@ impl Backups {
     /// Change in the settings: it shows right away and is saved now or, with `debounce`,
     /// after [`KEEP_DEBOUNCE`] with no further changes.
     fn change(self: &Rc<Self>, f: impl FnOnce(&mut Auto), debounce: bool) {
-        let (Some(id), Some(mut a)) = (self.current(), self.shown.get()) else {
+        let (Some(id), Some(before)) = (self.current(), self.shown.get()) else {
             return;
         };
+        let mut a = before;
         f(&mut a);
         self.shown.set(Some(a));
-        *self.pending.borrow_mut() = Some((id, a));
+        let edited = match self.pending.take() {
+            Some((other, _, edited)) if other == id => edited,
+            _ => Edited::default(),
+        };
+        let edited = edited.with_diff(before, a);
+        *self.pending.borrow_mut() = Some((id, a, edited));
         self.refresh();
         if debounce {
             let weak = Rc::downgrade(self);
@@ -641,13 +685,13 @@ impl Backups {
         }
     }
 
-    /// Saves the pending change, if there is one.
+    /// Saves the pending change, if there is one (also when the app closes).
     pub fn flush(&self) {
-        let Some((id, a)) = self.pending.borrow_mut().take() else {
+        let Some((id, a, edited)) = self.pending.borrow_mut().take() else {
             return;
         };
         self.saving_settings.set(self.saving_settings.get() + 1);
-        self.actions.save_settings(&id, a.to_core());
+        self.actions.save_settings(&id, a.to_core(), edited);
     }
 
     // --- Copia a la UI -------------------------------------------------------
@@ -740,16 +784,21 @@ pub struct CoreBackups {
     backend: Backend,
     /// Backup settings to save: a single worker writes them in the requested order (in
     /// separate tasks, an old one could write last).
-    settings: tokio::sync::mpsc::UnboundedSender<(String, BackupSettings)>,
+    settings: tokio::sync::mpsc::UnboundedSender<SettingsSave>,
 }
+
+type SettingsSave = (String, BackupSettings, Edited, Saving);
 
 impl CoreBackups {
     pub fn new(backend: Backend) -> Self {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, BackupSettings)>();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<SettingsSave>();
         let core = backend.core.clone();
         backend.rt.spawn(async move {
-            while let Some((id, settings)) = rx.recv().await {
-                let r = core.update_backup_settings(&id, settings).await;
+            while let Some((id, settings, edited, _saving)) = rx.recv().await {
+                let r = core
+                    .update_instance(&id, |i| edited.apply(&settings, &mut i.backups))
+                    .await
+                    .map(|i| i.backups);
                 post(move |b| b.settings_saved(&id, r.map_err(|e| fail(b, &e))));
             }
         });
@@ -890,8 +939,9 @@ impl BackupActions for CoreBackups {
         });
     }
 
-    fn save_settings(&self, instance: &str, settings: BackupSettings) {
-        if self.settings.send((instance.to_owned(), settings)).is_err() {
+    fn save_settings(&self, instance: &str, settings: BackupSettings, edited: Edited) {
+        let save = (instance.to_owned(), settings, edited, Saving::start());
+        if self.settings.send(save).is_err() {
             tracing::warn!(instance, "el guardado de ajustes de copias ya no corre");
         }
     }
@@ -921,7 +971,7 @@ impl BackupActions for crate::fixtures::Recorder {
             "backup-restore {instance} {id} {mode} safety={safety:?}"
         ));
     }
-    fn save_settings(&self, instance: &str, s: BackupSettings) {
+    fn save_settings(&self, instance: &str, s: BackupSettings, _: Edited) {
         self.push(format!(
             "backup-settings {instance} auto={} h={:?} max={:?}",
             s.auto, s.interval_hours, s.max_count

@@ -10,6 +10,7 @@ use super::*;
 use crate::net::RetryPolicy;
 use crate::net::servidor::{TOPE_INFINITO, servidor, servidor_esperando};
 use crate::proptest_util::{config, weird_string};
+use crate::testutil::sha1_hex;
 
 fn rt() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
@@ -29,10 +30,6 @@ fn http(dir: &Path, offline: bool) -> Http {
 
 fn cuerpo(n: usize) -> Vec<u8> {
     format!("cuerpo del archivo {n}").into_bytes()
-}
-
-fn sha1_de(data: &[u8]) -> String {
-    hex::encode(Sha1::digest(data))
 }
 
 /// All the files under `dir`, recursively.
@@ -178,7 +175,7 @@ proptest! {
                     DownloadTask {
                         url,
                         dest: dir.path().join(format!("out/c{i}/f{i}.jar")),
-                        sha1: Some(sha1_de(&c)),
+                        sha1: Some(sha1_hex(&c)),
                         size: Some(c.len() as u64),
                     }
                 })
@@ -242,7 +239,7 @@ proptest! {
                 .map(|(i, url)| DownloadTask {
                     url,
                     dest: dir.path().join(format!("out/c{i}/f{i}.jar")),
-                    sha1: Some(sha1_de(&c)),
+                    sha1: Some(sha1_hex(&c)),
                     size: None,
                 })
                 .collect();
@@ -281,7 +278,7 @@ proptest! {
             };
             let http = http(dir.path(), false);
             let sha256 = hex::encode(sha2::Sha256::digest(&c));
-            let sha1 = sha1_de(&c);
+            let sha1 = sha1_hex(&c);
             let fut = async {
                 if con_sha256 {
                     let file = Sha256File { url: &url, sha256: &sha256, size: None };
@@ -361,7 +358,7 @@ proptest! {
                 let task = DownloadTask {
                     url,
                     dest: dest.clone(),
-                    sha1: Some(sha1_de(&datos)),
+                    sha1: Some(sha1_hex(&datos)),
                     size: Some(datos.len() as u64),
                 };
                 download_one(&http, &task).await
@@ -434,7 +431,7 @@ proptest! {
                 let task = DownloadTask {
                     url,
                     dest: dest.clone(),
-                    sha1: hash_anunciado(hash, sha1_de(&datos)),
+                    sha1: hash_anunciado(hash, sha1_hex(&datos)),
                     size,
                 };
                 download_one(&http, &task).await
@@ -637,7 +634,7 @@ proptest! {
                     .map(|i| DownloadTask {
                         url: format!("{}/f{i}", srv.uri()),
                         dest: out.join(format!("c{i}/f{i}.jar")),
-                        sha1: Some(sha1_de(&cuerpo(i))),
+                        sha1: Some(sha1_hex(&cuerpo(i))),
                         size: None,
                     })
                     .collect();
@@ -727,7 +724,7 @@ proptest! {
             let task = DownloadTask {
                 url: format!("http://127.0.0.1:9/f{i}"),
                 dest,
-                sha1: con_sha1.then(|| sha1_de(b"xxxxx")),
+                sha1: con_sha1.then(|| sha1_hex(b"xxxxx")),
                 size: con_tam.then_some(5),
             };
             // Without a known size, a file of another size is valid.
