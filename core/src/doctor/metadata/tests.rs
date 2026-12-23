@@ -639,7 +639,11 @@ fn read_for(file: &str, entries: &[(&str, &[u8])], t: &Target) -> JarMeta {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(file);
     std::fs::write(&path, jar(entries)).unwrap();
-    read_jar_for(&path, file, true, forge_ignores_toml(t))
+    if forge_ignores_toml(t) {
+        read_jar_for_old_forge(&path, file, true)
+    } else {
+        read_jar(&path, file, true)
+    }
 }
 
 /// Real cases on 1.12.2, all of them said to be for another version: `entityculling` (its
@@ -676,7 +680,7 @@ fn old_forge_does_not_judge_a_jar_with_mcmod_info_by_its_mods_toml() {
             entries.push(("fabric.mod.json", fabric.as_bytes()));
             entries.push(("META-INF/neoforge.mods.toml", neo.as_bytes()));
         }
-        let jars = [read(file, jar(&entries))];
+        let jars = [read_for(file, &entries, &FORGE_1_12_2)];
         assert_eq!(kinds(&check(&jars, &FORGE_1_12_2, &[])), [""; 0], "{file}");
         // The id still counts as installed.
         assert!(is_present(&jars, &FORGE_1_12_2, id), "{file}");
@@ -743,9 +747,14 @@ fn old_forge_still_reports_a_mod_that_is_only_for_modern_forge() {
         "Lnet/minecraftforge/fml/common/Mod$EventBusSubscriber;",
         &["modid"],
     );
-    for class in [&modern, &neo] {
+    // A `mcmod.info` left over does not make it an old mod.
+    let info = mcmod("jei", "1.12.2");
+    let info = ("mcmod.info", info.as_bytes());
+    let nothing = ("pack.mcmeta", &b"{}"[..]);
+    for (class, extra) in [(&modern, nothing), (&neo, nothing), (&modern, info)] {
         let entries = [
             toml,
+            extra,
             ("a/Events.class", &other[..]),
             ("a/Main.class", &class[..]),
         ];
@@ -761,13 +770,31 @@ fn old_forge_still_reports_a_mod_that_is_only_for_modern_forge() {
     }
 }
 
-/// `mcversion` is free text: it does not warn of anything. A Fabric mod still does.
+/// `mcversion` is free text: it does not warn of anything. A Fabric mod still does, unless the
+/// jar is also for Forge.
 #[test]
 fn old_forge_other_jars_as_before() {
     let info = mcmod("oldmod", "1.7.10");
+    let fabric = json!({"id": "sodium", "version": "1.0"}).to_string();
     let jars = [
-        read("oldmod.jar", jar(&[("mcmod.info", info.as_bytes())])),
-        fabric("sodium.jar", json!({"id": "sodium", "version": "1.0"})),
+        read_for(
+            "oldmod.jar",
+            &[("mcmod.info", info.as_bytes())],
+            &FORGE_1_12_2,
+        ),
+        read_for(
+            "sodium.jar",
+            &[("fabric.mod.json", fabric.as_bytes())],
+            &FORGE_1_12_2,
+        ),
+        read_for(
+            "both.jar",
+            &[
+                ("mcmod.info", info.as_bytes()),
+                ("fabric.mod.json", fabric.as_bytes()),
+            ],
+            &FORGE_1_12_2,
+        ),
     ];
     let ds = check(&jars, &FORGE_1_12_2, &[]);
     assert_eq!(kinds(&ds), ["wrong_loader_mod"]);
@@ -809,9 +836,39 @@ fn forge_judges_by_mods_toml_since_1_13() {
     for mc in ["1.7.10", "1.8.9", "1.12", "1.12.2"] {
         let t = Target { mc, ..FORGE_1_12_2 };
         assert_eq!(
-            kinds(&check(&[read("u.jar", jar(&entries))], &t, &[])),
+            kinds(&check(&[read_for("u.jar", &entries, &t)], &t, &[])),
             [""; 0],
             "{mc}"
         );
     }
+}
+
+/// Two copies of the same universal jar are still duplicates.
+#[test]
+fn old_forge_still_sees_duplicates() {
+    let (toml, info) = (toml_for("zume", "[1.14,1.20.5)"), mcmod("zume", "1.7.10"));
+    let entries = [
+        ("mcmod.info", info.as_bytes()),
+        ("META-INF/mods.toml", toml.as_bytes()),
+    ];
+    let jars = ["zume-1.jar", "zume-2.jar"].map(|f| read_for(f, &entries, &FORGE_1_12_2));
+    assert_eq!(kinds(&check(&jars, &FORGE_1_12_2, &[])), ["duplicate_mods"]);
+}
+
+/// The classes that are read have a cap, also for what they take up compressed: past it,
+/// nothing is proven.
+#[test]
+fn old_forge_does_not_read_classes_without_end() {
+    let modern = class_with(MOD, &["value"]);
+    let huge = vec![0; 1 << 20];
+    let mut compressed = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    for (name, data) in [("a/Main.class", &modern), ("b/Huge.class", &huge)] {
+        compressed.start_file(name, opts).unwrap();
+        compressed.write_all(data).unwrap();
+    }
+    let mut zip = zip::ZipArchive::new(compressed.finish().unwrap()).unwrap();
+    assert!(only_modern_forge(&mut zip, 2 << 20));
+    assert!(!only_modern_forge(&mut zip, 1 << 20));
+    assert!(!only_modern_forge(&mut zip, modern.len() as u64));
 }

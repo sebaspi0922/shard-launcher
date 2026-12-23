@@ -12,8 +12,8 @@ use std::time::{Duration, SystemTime};
 use serde::Serialize;
 
 use super::metadata::{
-    JarMeta, ModMeta, Target, check, forge_ignores_toml, is_present, metadata_not_read,
-    read_jar_for,
+    JarMeta, ModMeta, Target, check, forge_ignores_toml, is_present, read_jar,
+    read_jar_for_old_forge,
 };
 use super::{FixAction, ModFile, Severity, list_mods};
 use crate::backup::BackupEntry;
@@ -160,32 +160,36 @@ pub(crate) async fn read_mods_dir(dir: &Path) -> Result<Vec<JarMeta>> {
 /// Reads the metadata of `mods` (already listed) in `dir`, in the same order.
 pub(crate) async fn read_jars(dir: &Path, mods: Vec<ModFile>) -> Result<Vec<JarMeta>> {
     let dir = dir.to_path_buf();
-    blocking(move || Ok(read_jars_sync(&dir, &mods, false))).await
+    blocking(move || Ok(read_jars_sync(&dir, &mods, read_jar))).await
 }
 
-/// Like [`read_jars`], to judge them in the instance `inst` (see [`read_jar_for`]).
+/// Like [`read_jars`], but as the loader of `inst` sees them (see [`reader_for`]).
 pub(crate) async fn read_jars_for(
     inst: &Instance,
     dir: &Path,
     mods: Vec<ModFile>,
 ) -> Result<Vec<JarMeta>> {
-    let ignores_toml = forge_ignores_toml(&target(inst));
+    let read = reader_for(inst);
     let dir = dir.to_path_buf();
-    blocking(move || Ok(read_jars_sync(&dir, &mods, ignores_toml))).await
+    blocking(move || Ok(read_jars_sync(&dir, &mods, read))).await
+}
+
+type ReadJar = fn(&Path, &str, bool) -> JarMeta;
+
+/// How to read a jar to judge it in the instance `inst`.
+fn reader_for(inst: &Instance) -> ReadJar {
+    if forge_ignores_toml(&target(inst)) {
+        read_jar_for_old_forge
+    } else {
+        read_jar
+    }
 }
 
 /// Spreads the jars among a few threads (each thread takes the next one that is
 /// missing, because some jars weigh much more than others) and returns the result in
 /// the order of `mods`.
-fn read_jars_sync(dir: &Path, mods: &[ModFile], ignores_toml: bool) -> Vec<JarMeta> {
-    let read = |m: &ModFile| {
-        read_jar_for(
-            &dir.join(&m.file_name),
-            &m.file_name,
-            m.enabled,
-            ignores_toml,
-        )
-    };
+fn read_jars_sync(dir: &Path, mods: &[ModFile], read_jar: ReadJar) -> Vec<JarMeta> {
+    let read = |m: &ModFile| read_jar(&dir.join(&m.file_name), &m.file_name, m.enabled);
     let threads = std::thread::available_parallelism()
         .map_or(1, std::num::NonZero::get)
         .min(MAX_READ_THREADS)
@@ -277,8 +281,8 @@ impl Content {
             .await?;
         }
         let name = f.filename.clone();
-        let ignores_toml = forge_ignores_toml(&target(ctx.inst));
-        let meta = blocking(move || Ok(read_jar_for(&dest, &name, true, ignores_toml))).await?;
+        let read = reader_for(ctx.inst);
+        let meta = blocking(move || Ok(read(&dest, &name, true))).await?;
         Ok(Some(meta))
     }
 
@@ -330,7 +334,6 @@ impl Content {
         // What the installed mods of that id require.
         let rules: Vec<_> = jars
             .iter()
-            .filter(|j| !metadata_not_read(j, &t))
             .flat_map(jar_mods)
             .filter(|m| m.enabled)
             .flat_map(|m| m.depends.iter())
@@ -681,7 +684,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::doctor::metadata::{read_archive, read_jar, tests::fabric_jar};
+    use crate::doctor::metadata::{read_archive, tests::fabric_jar};
     use crate::instance::LoaderKind;
 
     fn for_mc(file: &str, id: &str, mc: &str) -> JarMeta {

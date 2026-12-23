@@ -195,7 +195,7 @@ pub(crate) fn class_owner<'m>(input: &'m DoctorInput, class: &str) -> Option<&'m
         let owners: Vec<&str> = jars
             .iter()
             .filter_map(|j| match j {
-                JarMeta::Mods { mods, packages, .. } => {
+                JarMeta::Mods { mods, packages } => {
                     let file = mods.first().map(|m| m.file.as_str())?;
                     packages
                         .iter()

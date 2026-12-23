@@ -93,7 +93,7 @@ proptest! {
         prop_assert!(parsed.is_some());
         let (m, _) = parsed.unwrap();
         // Checking cannot panic with anything that was read.
-        let jars = vec![JarMeta::Mods { mods: vec![m], packages: Vec::new(), forge_era: Default::default() }];
+        let jars = vec![JarMeta::Mods { mods: vec![m], packages: Vec::new() }];
         let _ = check(&jars, &target(&version), &[]);
     }
 
@@ -109,7 +109,7 @@ proptest! {
     fn mods_toml_con_valores_raros(text in mods_toml(), manifest in weird_string()) {
         for format in [MetaFormat::Forge, MetaFormat::NeoForge] {
             let mods = parse_mods_toml(&text, format, Some(&manifest), &mut Budget::new());
-            let jars = vec![JarMeta::Mods { mods, packages: Vec::new(), forge_era: Default::default() }];
+            let jars = vec![JarMeta::Mods { mods, packages: Vec::new() }];
             let _ = check(&jars, &target("1.20.1"), &[]);
         }
     }

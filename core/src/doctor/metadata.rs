@@ -3,8 +3,7 @@
 //! conflicts and nested jars). With that, [`check`] finds before launch what the loader would
 //! reject: missing mods, duplicates, incompatible versions and mods of another loader.
 //!
-//! Forge before 1.13 does not read `mods.toml` (see [`forge_ignores_toml`]): there it only
-//! counts in jars that [`read_jar_for`] proves to be for a newer Forge.
+//! Forge before 1.13 reads none of those files: for it, see [`read_jar_for_old_forge`].
 
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Seek};
@@ -161,19 +160,6 @@ pub struct ModMeta {
     pub conflicts: Vec<Rule>,
 }
 
-/// Which Forge a jar is for, seen from a Forge that does not read `mods.toml`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ForgeEra {
-    /// Nothing proves it.
-    #[default]
-    Unknown,
-    /// It has the `mcmod.info` of Forge before 1.13.
-    Old,
-    /// Its `@Mod` classes are all for Forge 1.13 or later. Only [`read_jar_for`] looks at them.
-    Modern,
-}
-
 /// What is known about a jar: its mods or why it could not be read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -183,8 +169,6 @@ pub enum JarMeta {
         /// Packages of the jar's classes (up to 3 levels: `net.caffeinemc.mods`).
         #[serde(default)]
         packages: Vec<String>,
-        #[serde(default)]
-        forge_era: ForgeEra,
     },
     /// Un zip roto (descarga cortada).
     Corrupt {
@@ -206,23 +190,34 @@ pub fn read_jar(path: &Path, file: &str, enabled: bool) -> JarMeta {
     }
 }
 
-/// Like [`read_jar`], to judge the jar in an instance. If its Forge ignores `mods.toml`
-/// ([`forge_ignores_toml`]), it also looks in the classes for proof that the jar is for a newer
-/// Forge; only the jars with a `mods.toml` and no `mcmod.info` pay for that.
-pub fn read_jar_for(path: &Path, file: &str, enabled: bool, ignores_toml: bool) -> JarMeta {
+/// Like [`read_jar`], for a Forge that ignores `mods.toml` (see [`forge_ignores_toml`]). If the
+/// jar may be for it, its mods keep the id, but not what those files ask for: jars for several
+/// versions bring both `mcmod.info` and `mods.toml`, and some old ones a `mods.toml` left over.
+/// If its classes say that it is only for a newer Forge, `mods.toml` is right and all stays.
+pub fn read_jar_for_old_forge(path: &Path, file: &str, enabled: bool) -> JarMeta {
     let mut meta = read_jar(path, file, enabled);
-    if ignores_toml
-        && enabled
-        && let JarMeta::Mods {
-            mods, forge_era, ..
-        } = &mut meta
-        && *forge_era == ForgeEra::Unknown
-        && mods.iter().any(|m| m.format == MetaFormat::Forge)
+    // A disabled one is not judged.
+    if enabled
+        && let JarMeta::Mods { mods, .. } = &mut meta
+        && !mods.is_empty()
         && let Ok(f) = std::fs::File::open(path)
         && let Ok(mut zip) = zip::ZipArchive::new(f)
-        && only_modern_forge(&mut zip)
     {
-        *forge_era = ForgeEra::Modern;
+        let toml = mods.iter().any(|m| m.format == MetaFormat::Forge);
+        let may_load = if toml {
+            !only_modern_forge(&mut zip, MAX_NESTED_BYTES)
+        } else {
+            zip.index_for_name("mcmod.info").is_some()
+        };
+        if may_load {
+            mods.retain(|m| !toml || m.format == MetaFormat::Forge);
+            for m in mods {
+                m.format = MetaFormat::Forge;
+                m.depends.clear();
+                m.breaks.clear();
+                m.conflicts.clear();
+            }
+        }
     }
     meta
 }
@@ -247,11 +242,6 @@ pub fn read_archive<R: Read + Seek>(reader: R, file: &str, enabled: bool) -> Jar
             JarMeta::Mods {
                 mods,
                 packages: class_packages(&zip),
-                forge_era: if zip.index_for_name("mcmod.info").is_some() {
-                    ForgeEra::Old
-                } else {
-                    ForgeEra::Unknown
-                },
             }
         }
         Err(e) => JarMeta::Corrupt {
@@ -283,8 +273,10 @@ fn class_packages<R: Read + Seek>(zip: &zip::ZipArchive<R>) -> Vec<String> {
 const OLD_FORGE_ATTRIBUTES: [&str; 3] = ["FMLCorePlugin", "TweakClass", "FMLAT"];
 
 /// Are all the `@Mod` classes of the jar (at least one) for Forge 1.13 or later? When in doubt
-/// (something that cannot be read, clues of an old part), no.
-fn only_modern_forge<R: Read + Seek>(zip: &mut zip::ZipArchive<R>) -> bool {
+/// (something that cannot be read, clues of an old part), no. It reads classes up to `left` bytes,
+/// adding what they take up compressed and decompressed: many entries can point to the same huge
+/// data, or to data that decompresses to nothing.
+fn only_modern_forge<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, mut left: u64) -> bool {
     if let Some(l) = read_raw(zip, "META-INF/MANIFEST.MF", MAX_ENTRY_BYTES) {
         let text = String::from_utf8_lossy(&l.bytes);
         if !(l.cabe && l.completa)
@@ -295,24 +287,26 @@ fn only_modern_forge<R: Read + Seek>(zip: &mut zip::ZipArchive<R>) -> bool {
             return false;
         }
     }
-    let Ok(names) = zip
-        .file_names()
-        .map(|n| n.map(|n| n.into_owned()))
-        .collect::<std::result::Result<Vec<String>, _>>()
-    else {
-        return false;
-    };
-    let mut left = MAX_NESTED_BYTES;
     let mut modern = false;
-    for name in names.iter().filter(|n| n.ends_with(".class")) {
-        let Some(l) = read_raw(zip, name, left) else {
+    for i in 0..zip.len() {
+        let Ok(f) = zip.by_index(i) else {
             return false;
         };
-        if !(l.cabe && l.completa) {
+        if !f.name().is_ok_and(|n| n.ends_with(".class")) {
+            continue;
+        }
+        let Some(rest) = left.checked_sub(f.compressed_size()) else {
+            return false;
+        };
+        let mut class = Vec::new();
+        if f.take(rest + 1).read_to_end(&mut class).is_err() {
             return false;
         }
-        left -= l.bytes.len() as u64;
-        match mod_class(&l.bytes) {
+        let Some(rest) = rest.checked_sub(class.len() as u64) else {
+            return false;
+        };
+        left = rest;
+        match mod_class(&class) {
             None => {}
             Some(true) => modern = true,
             Some(false) => return false,
@@ -838,29 +832,11 @@ fn is_before(mc: &str, limit: &str) -> bool {
         .is_some_and(|(a, b)| a < b)
 }
 
-/// Does this instance's Forge ignore `META-INF/mods.toml`? It has read it since its first
-/// version for 1.13 (24.0; the first one for players is 25.0, for 1.13.2). Before, a mod is a
-/// class with `@Mod`, and `mcmod.info` only describes it. Jars for several versions bring both
-/// files, and some old ones a `mods.toml` left over by mistake.
+/// Does this instance's Forge ignore `META-INF/mods.toml`? It reads it since its first version
+/// for 1.13 (24.0; the first one for players is 25.0, for 1.13.2). Before, a mod is a class with
+/// `@Mod`, and `mcmod.info` only describes it.
 pub(crate) fn forge_ignores_toml(t: &Target) -> bool {
     t.loader == LoaderKind::Forge && is_before(t.mc, "1.13")
-}
-
-/// Does the loader take the jar without reading the metadata that is known of it? Then that
-/// metadata does not tell its version, loader or dependencies.
-pub(crate) fn metadata_not_read(jar: &JarMeta, t: &Target) -> bool {
-    let JarMeta::Mods {
-        mods, forge_era, ..
-    } = jar
-    else {
-        return false;
-    };
-    forge_ignores_toml(t)
-        && match forge_era {
-            ForgeEra::Old => true,
-            ForgeEra::Modern => false,
-            ForgeEra::Unknown => mods.iter().any(|m| m.format == MetaFormat::Forge),
-        }
 }
 
 /// Ids that the platform provides, not a mod.
@@ -978,7 +954,7 @@ struct Counted<'a> {
     /// Files in `loaded` made for another game or loader version.
     off_platform: Vec<&'a str>,
     /// Ids present (with those they provide) and who provides them: what satisfies a dependency. It
-    /// does not include the `off_platform` ones. The jars of [`metadata_not_read`] are only here.
+    /// does not include the `off_platform` ones.
     present: BTreeMap<&'a str, Vec<(&'a str, &'a ModMeta)>>,
 }
 
@@ -993,19 +969,15 @@ fn count_mods<'a>(
 ) -> Counted<'a> {
     let fix_for = |file: &str, id: &str| fix_for_file(identified, file, id);
     // 2. Which mods the loader really loads in each jar.
-    let (unread, read): (Vec<&JarMeta>, Vec<&JarMeta>) =
-        jars.iter().partition(|j| metadata_not_read(j, t));
-    let enabled = |jars: Vec<&'a JarMeta>| -> Vec<&'a ModMeta> {
-        jars.into_iter()
-            .filter_map(|j| match j {
-                JarMeta::Mods { mods, .. } => Some(mods),
-                JarMeta::Corrupt { .. } => None,
-            })
-            .flatten()
-            .filter(|m| m.enabled)
-            .collect()
-    };
-    let (unread, all) = (enabled(unread), enabled(read));
+    let all: Vec<&ModMeta> = jars
+        .iter()
+        .filter_map(|j| match j {
+            JarMeta::Mods { mods, .. } => Some(mods),
+            JarMeta::Corrupt { .. } => None,
+        })
+        .flatten()
+        .filter(|m| m.enabled)
+        .collect();
     let mut by_file: BTreeMap<&str, Vec<&ModMeta>> = BTreeMap::new();
     for m in &all {
         by_file.entry(m.file.as_str()).or_default().push(m);
@@ -1113,7 +1085,6 @@ fn count_mods<'a>(
     for m in loaded
         .iter()
         .filter(|m| !off_platform.contains(&m.file.as_str()))
-        .chain(&unread)
     {
         present
             .entry(m.id.as_str())

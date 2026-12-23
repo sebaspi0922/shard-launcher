@@ -569,8 +569,8 @@ on its own to blame a mod.
 the instance's Minecraft version and loader before launching: missing
 dependencies, versions that do not fit, `breaks`/`incompatible`, duplicates,
 mods for another loader and damaged jars. Forge before 1.13 does not read
-`mods.toml`, so there it only counts in a jar without `mcmod.info` whose `@Mod`
-classes are all for Forge 1.13 or later. Two kinds of fix use the network:
+`mods.toml`, so there it only counts in a jar whose `@Mod` classes are all for
+Forge 1.13 or later. Two kinds of fix use the network:
 
 - `{"type": "install_dependency", "mod_id": "fabric-screen-api-v1"}`: looks up
   on Modrinth the project with that id (with aliases: the Fabric API modules
