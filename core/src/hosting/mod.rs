@@ -23,7 +23,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::fsutil::{now_secs, read_json, write_json};
+use crate::fsutil::{blocking, now_secs, read_json, write_json, write_json_std};
+use crate::instance::{IMPORT_STAGING_LOCK, Staging, reservar_y_mover};
 use crate::launcher::Core;
 use crate::paths::single_segment;
 use crate::{Error, Result};
@@ -145,6 +146,10 @@ impl Core {
             let Ok(id) = entry.file_name().into_string() else {
                 continue;
             };
+            // The trash, and the servers still being made.
+            if id.starts_with('.') {
+                continue;
+            }
             match self.hosted_server(&id).await {
                 Ok(s) => out.push(s),
                 Err(Error::ServerNotFound(_)) => {}
@@ -169,6 +174,14 @@ impl Core {
     /// already taken, `-2`, `-3`… is added (creating the folder reserves the id, also against
     /// another process).
     pub async fn create_hosted_server(&self, new: NewHostedServer) -> Result<HostedServer> {
+        let (staged, server) = self.stage_hosted_server(new).await?;
+        self.place_hosted_server(staged, server).await
+    }
+
+    /// Makes the new server in a hidden folder of `hosting/`, whose name is its id until
+    /// `place_hosted_server`: it can be filled, but it is not listed. If it is cut halfway, a
+    /// later start deletes it.
+    async fn stage_hosted_server(&self, new: NewHostedServer) -> Result<(Staging, HostedServer)> {
         let name = new.name.trim();
         if name.is_empty() {
             return Err(Error::InvalidInput(
@@ -184,27 +197,9 @@ impl Core {
         if let Some(instance) = &new.instance_id {
             self.get_instance(instance).await?;
         }
-        let root = self.paths().hosting_dir();
-        tokio::fs::create_dir_all(&root)
-            .await
-            .map_err(|e| Error::io(&root, e))?;
-        let base = server_slug(name);
-        let mut n = 1;
-        let (id, dir) = loop {
-            let id = if n == 1 {
-                base.clone()
-            } else {
-                with_suffix(&base, n)
-            };
-            let dir = root.join(&id);
-            match tokio::fs::create_dir(&dir).await {
-                Ok(()) => break (id, dir),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
-                Err(e) => return Err(Error::io(&dir, e)),
-            }
-        };
+        let dir = self.staging_dir_in(&self.paths().hosting_dir()).await?;
         let server = HostedServer {
-            id,
+            id: dir.file_name().unwrap().to_string_lossy().into_owned(),
             name: name.to_owned(),
             instance_id: new.instance_id,
             kind: new.kind,
@@ -224,9 +219,9 @@ impl Core {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                tokio::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+                tokio::fs::set_permissions(&*dir, std::fs::Permissions::from_mode(0o700))
                     .await
-                    .map_err(|e| Error::io(&dir, e))?;
+                    .map_err(|e| Error::io(&*dir, e))?;
             }
             let work = dir.join(WORK_DIR);
             tokio::fs::create_dir(&work)
@@ -236,10 +231,46 @@ impl Core {
         }
         .await;
         if let Err(e) = result {
-            let _ = tokio::fs::remove_dir_all(&dir).await;
+            dir.discard().await;
             return Err(e);
         }
-        Ok(server)
+        Ok((dir, server))
+    }
+
+    /// Gives a finished server its id and its folder: from here on it is listed.
+    async fn place_hosted_server(
+        &self,
+        staged: Staging,
+        mut server: HostedServer,
+    ) -> Result<HostedServer> {
+        staged.release();
+        let (from, root) = (staged.to_path_buf(), self.paths().hosting_dir());
+        let placed = blocking(move || {
+            let base = server_slug(&server.name);
+            let mut n = 1;
+            loop {
+                server.id = if n == 1 {
+                    base.clone()
+                } else {
+                    with_suffix(&base, n)
+                };
+                write_json_std(&from.join(SERVER_FILE), &server)?;
+                let dir = root.join(&server.id);
+                match reservar_y_mover(&from, &dir) {
+                    Ok(()) => {
+                        let _ = std::fs::remove_file(dir.join(IMPORT_STAGING_LOCK));
+                        return Ok(server);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+                    Err(e) => return Err(Error::io(&dir, e)),
+                }
+            }
+        })
+        .await;
+        if placed.is_err() {
+            staged.discard().await;
+        }
+        placed
     }
 
     /// Moves the server's folder to `hosting/.trash/<id>__<seconds>`: nothing is
