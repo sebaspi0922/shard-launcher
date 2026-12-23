@@ -116,7 +116,9 @@ impl Core {
     /// The turn to change the game records, in this process and among those that share the data
     /// folder. Before `games` and `instances_lock`, never after. With `Busy` the caller decides
     /// whether to go on without the other processes.
-    async fn sessions_turn(&self) -> (std::result::Result<Option<File>, Busy>, MutexGuard<'_, ()>) {
+    pub(crate) async fn sessions_turn(
+        &self,
+    ) -> (std::result::Result<Option<File>, Busy>, MutexGuard<'_, ()>) {
         let here = self.inner.sessions_lock.lock().await;
         let all = take_turn(self.paths().root(), "sessions", Some(TURN_WAIT)).await;
         if all.is_err() {
@@ -624,6 +626,11 @@ impl Core {
             // The records stay open: the next time closes them.
             return Ok(0);
         }
+        self.reconcile_in_turn(only).await
+    }
+
+    /// `reconcile` for whoever already has the `sessions_turn`.
+    pub(crate) async fn reconcile_in_turn(&self, only: Option<&[String]>) -> Result<usize> {
         // A single jump to the blocking pool to look at all the records; only the open ones
         // (few) go through the slow path below.
         let lectura = match only {
@@ -652,7 +659,7 @@ impl Core {
             if self.get_instance(&id).await.is_err() {
                 continue;
             }
-            // It may have changed since the read above (a launch does not take the lock).
+            // It may have changed since the read above (where there are no turns).
             #[cfg(test)]
             tests::pausa_antes_de_releer(&self.instance_dir(&id)?).await;
             let Some(mut record) = self.last_launch(&id).await? else {

@@ -621,27 +621,28 @@ impl Core {
                 Prepared::Command(instance, cmd, account) => (instance, cmd, account),
                 Prepared::Handoff(instance, h) => return self.launch_handoff(instance, h).await,
             };
-        // Preparing can take minutes (session, downloads, Java): another process or this same one
-        // could have opened the instance in the meantime. It is checked again right before opening
-        // the game, so the window goes from minutes to milliseconds. Between this check and the
-        // `.last_launch.json` below there remains a window between processes (two launches that
-        // arrive here at the same time); closing it completely needs a file lock per instance.
-        if self.is_instance_running(instance_id).await {
-            return Err(Error::InstanceRunning(instance_id.to_owned()));
+        if let Some(setup) = &cmd.setup {
+            // It may download the game: outside the turn, but never under an open game.
+            self.ensure_instance_stopped(&instance.id).await?;
+            run_setup(&cmd.program, setup, &cmd.cwd).await?;
         }
+        // Preparing can take minutes (session, downloads, Java): another process or this same one
+        // could have opened the instance in the meantime. It is checked again with the turn, which
+        // is kept until the `.last_launch.json` below: of two launches that arrive here at the same
+        // time, the second one sees the game of the first. If another Shard hangs with the turn,
+        // the game opens all the same.
+        let turn = self.sessions_turn().await;
+        self.ensure_instance_stopped(&instance.id).await?;
         // A `running` record of an already dead process, whose watcher is still draining the logs,
         // is not overwritten without counting it: the watcher would see it replaced and would add
         // nothing. Only this instance: the others are closed by the app startup and `instance
         // list`, and the UI poll closes those it got to see alive, without making this launch wait.
         // It goes before opening the game: its new `latest.log` would falsify the estimated end.
         if let Err(e) = self
-            .reconcile_instances(std::slice::from_ref(&instance.id))
+            .reconcile_in_turn(Some(std::slice::from_ref(&instance.id)))
             .await
         {
             tracing::warn!(error = %e, "could not close the previous game of the instance");
-        }
-        if let Some(setup) = &cmd.setup {
-            run_setup(&cmd.program, setup, &cmd.cwd).await?;
         }
         tracing::info!(program = %cmd.program.display(), args = ?cmd.masked_args(), "lanzando");
 
@@ -706,6 +707,7 @@ impl Core {
         )
         .await
         .unwrap_or_else(|e| tracing::warn!(error = %e, "could not save the game record"));
+        drop(turn);
         self.inner.events.emit(Event::GameStarted {
             game_id,
             instance_id: instance.id.clone(),
