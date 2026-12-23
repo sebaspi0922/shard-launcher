@@ -1795,11 +1795,12 @@ mod props {
             name_len in 0usize..400,
             motd_len in prop_oneof![0usize..200, 4_090usize..4_100, 5_000usize..400_000],
             motd_char in prop::sample::select(&['a', 'ñ', '€', '😀'][..]),
-            version_len in prop_oneof![0usize..40, 250usize..262, 300usize..50_000],
+            version_len in prop_oneof![0usize..40, 60usize..262, 300usize..50_000],
+            version_char in prop::sample::select(&['v', 'ñ', '€', '😀'][..]),
             fav_len in prop_oneof![0usize..1000, 262_142usize..262_147, 300_000usize..400_000],
         ) {
             let motd: String = std::iter::repeat_n(motd_char, motd_len).collect();
-            let version: String = std::iter::repeat_n('v', version_len).collect();
+            let version: String = std::iter::repeat_n(version_char, version_len).collect();
             let favicon = format!("{FAVICON_PREFIX}{}", "A".repeat(fav_len));
             // Names of up to 1 600 bytes. Only the first 100 entries count: the rest carry a
             // short name so the 200 000-entry JSON does not weigh hundreds of MB.
@@ -1837,8 +1838,11 @@ mod props {
                 prop_assert!(motd.starts_with(&st.motd_plain));
                 prop_assert!(st.motd_plain.len() > 4 * 1024 - 4);
             }
-            if version_len <= 256 {
+            if version.len() <= 256 {
                 prop_assert_eq!(&st.version_name, &version);
+            } else {
+                prop_assert!(version.starts_with(&st.version_name));
+                prop_assert!(st.version_name.len() > 256 - 4);
             }
             prop_assert_eq!(st.favicon_png_base64.is_some(), fav_len > 0 && fav_len <= 256 * 1024);
         }
