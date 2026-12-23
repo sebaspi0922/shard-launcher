@@ -801,9 +801,9 @@ fn inspect_installer(archive: &Path) -> Result<InstallerInfo> {
 }
 
 /// Libraries of the installed profile that the installer generates (`url: None`) and
-/// that are missing on disk. `None` if `versions/<id>/<id>.json` does not exist.
+/// that are missing on disk. `None` if `versions/<id>/<id>.json` does not exist or is damaged.
 async fn missing_generated(core: &Core, id: &str) -> Result<Option<Vec<String>>> {
-    let Some(info) = core.installed_version_json(id).await? else {
+    let Some(info) = core.readable_version_json(id).await? else {
         return Ok(None);
     };
     let platform = Platform::current();
@@ -828,7 +828,7 @@ async fn install_legacy(core: &Core, installer: &Path, id: &str, legacy: &Legacy
     let have_universal = tokio::fs::metadata(&universal)
         .await
         .is_ok_and(|m| m.len() > 0);
-    if have_universal && core.installed_version_json(id).await?.is_some() {
+    if have_universal && core.readable_version_json(id).await?.is_some() {
         return Ok(());
     }
 
@@ -1627,6 +1627,26 @@ mod tests {
             let r = prepare_old(&core).await;
             assert!(r.is_ok(), "{} bytes: {}", damaged.len(), r.unwrap_err());
             assert_eq!(std::fs::read(&installer).unwrap(), jar);
+        }
+    }
+
+    /// The version JSON that the installer left was cut: it is installed again.
+    #[tokio::test]
+    async fn a_cut_profile_is_installed_again() {
+        let server = wiremock::MockServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core_un_intento(dir.path(), false).await;
+        old_installer(&core, &server).await;
+        assert_eq!(prepare_old(&core).await.unwrap(), OLD_ID);
+        let versions = core.paths().versions_dir();
+        let profile = versions.join(OLD_ID).join(format!("{OLD_ID}.json"));
+        let good = std::fs::read(&profile).unwrap();
+
+        for cut in [&b""[..], &good[..good.len() / 2]] {
+            std::fs::write(&profile, cut).unwrap();
+            let r = prepare_old(&core).await;
+            assert!(r.is_ok(), "{} bytes: {}", cut.len(), r.unwrap_err());
+            assert_eq!(std::fs::read(&profile).unwrap(), good);
         }
     }
 
