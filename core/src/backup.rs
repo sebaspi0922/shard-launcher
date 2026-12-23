@@ -8,11 +8,12 @@
 //! files outside are omitted. Zips inherited from Roxy carry the whole instance directory
 //! at the root (without `game/`).
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex as StdMutex;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
@@ -42,6 +43,10 @@ static INDEX_LOCK: Mutex<()> = Mutex::const_new(());
 
 /// How long to wait for another process to finish with a `backups.json`: it only takes a moment.
 const INDEX_WAIT: Duration = Duration::from_secs(10);
+
+/// The turns `restore-<id>` between a safety copy and its restore, which are two calls. The key is
+/// the backups folder of the instance.
+static RESTORING: StdMutex<BTreeMap<PathBuf, fs::File>> = StdMutex::new(BTreeMap::new());
 
 /// Directories and files that do not go into a backup (relative to `game/`).
 const EXCLUDED_TOP_LEVEL: [&str; 2] = ["logs", "crash-reports"];
@@ -183,7 +188,8 @@ impl Core {
     /// [`Core::restore_backup`] makes, for whoever restores with
     /// [`Core::restore_backup_without_safety_copy`] (UI, MCP). It is automatic and unpinned
     /// (it counts toward retention), but pruning never touches `backup_id`, which is exactly
-    /// the one about to be restored.
+    /// the one about to be restored: until that restore ends, no other copy prunes in the
+    /// instance.
     ///
     /// A restore in `mode` that could not start (an unsafe path, worlds only without `saves/`,
     /// a saved version that is no longer valid) fails here, before the copy: a manual copy
@@ -196,20 +202,38 @@ impl Core {
         label: String,
     ) -> Result<BackupEntry> {
         let instance = self.get_instance(instance_id).await?;
+        // Before looking for the zip: someone may be pruning now.
+        let turn = self.restore_turn(&instance.id, INDEX_WAIT).await;
         let zip = self.existing_backup_zip(&instance.id, backup_id).await?;
         let path = zip.clone();
         blocking(move || check_restorable(&path, mode), &zip).await?;
         self.backup_game(&zip, mode, &instance.game).await?;
-        self.create_backup_protegiendo(
-            instance_id,
-            BackupRequest {
-                label: Some(label),
-                pinned: false,
-                automatic: true,
-            },
-            Some(backup_id),
-        )
-        .await
+        let safety = self
+            .create_backup_protegiendo(
+                instance_id,
+                BackupRequest {
+                    label: Some(label),
+                    pinned: false,
+                    automatic: true,
+                },
+                Some(backup_id),
+            )
+            .await?;
+        if let Ok(Some(turn)) = turn {
+            let dir = self.backups_dir_of(&instance.id)?;
+            RESTORING.lock().unwrap().insert(dir, turn);
+        }
+        Ok(safety)
+    }
+
+    /// Whoever has this turn is restoring a backup of the instance, and nobody else prunes.
+    async fn restore_turn(
+        &self,
+        instance_id: &str,
+        wait: Duration,
+    ) -> std::result::Result<Option<fs::File>, Busy> {
+        let name = format!("restore-{instance_id}");
+        take_turn(self.paths().root(), &name, Some(wait)).await
     }
 
     /// Like [`Core::create_backup`]; retention does not prune `protegido`.
@@ -294,7 +318,13 @@ impl Core {
         tokio::fs::rename(&part, &final_path)
             .await
             .map_err(|e| Error::io(&final_path, e))?;
-        if request.automatic {
+        // With a restore under way it is left for the next copy, or this one could delete the
+        // backup being restored. The safety copy already protects it.
+        let turn = match protegido {
+            None if request.automatic => self.restore_turn(&instance.id, Duration::ZERO).await,
+            _ => Ok(None),
+        };
+        if request.automatic && turn.is_ok() {
             let max = instance
                 .backups
                 .max_count
@@ -437,6 +467,10 @@ impl Core {
         mode: RestoreMode,
     ) -> Result<RestoreReport> {
         let instance = self.get_instance(instance_id).await?;
+        let _turn = RESTORING
+            .lock()
+            .unwrap()
+            .remove(&self.backups_dir_of(&instance.id)?);
         self.ensure_instance_stopped(&instance.id).await?;
         let zip = self.existing_backup_zip(&instance.id, backup_id).await?;
         let game = self.backup_game(&zip, mode, &instance.game).await?;
@@ -3210,6 +3244,39 @@ mod tests {
             core.create_backup(&id, auto()).await.unwrap();
         }
         assert_eq!(count().await, (max, max), "(with worlds, all)");
+    }
+
+    /// Between the safety copy and the restore, a scheduled copy that was already under way ends
+    /// and prunes. The backup that the user chose is not the one it deletes.
+    #[tokio::test]
+    async fn another_automatic_copy_does_not_prune_the_backup_being_restored() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let level = core
+            .instance_game_dir(&id)
+            .unwrap()
+            .join("saves/m/level.dat");
+        put(&level, "the good one");
+        let chosen = core.create_backup(&id, auto()).await.unwrap();
+        put(&level, "broken");
+        for _ in 1..DEFAULT_MAX_AUTOMATIC {
+            core.create_backup(&id, auto()).await.unwrap();
+        }
+
+        // What the UI and the MCP do, with the scheduler's copy ending in the middle.
+        core.create_backup_before_restore(&id, &chosen.id, RestoreMode::Full, "antes".into())
+            .await
+            .unwrap();
+        core.create_backup(&id, auto()).await.unwrap();
+        core.restore_backup_without_safety_copy(&id, &chosen.id, RestoreMode::Full)
+            .await
+            .unwrap();
+        assert_eq!(fs::read_to_string(&level).unwrap(), "the good one");
+        // Once restored, it counts for retention like the others.
+        core.create_backup(&id, auto()).await.unwrap();
+        let left = core.list_backups(&id).await.unwrap().len();
+        assert_eq!(left, DEFAULT_MAX_AUTOMATIC as usize);
     }
 
     fn entrada(id: &str, created_at: i64, automatic: bool, pinned: bool) -> BackupEntry {
