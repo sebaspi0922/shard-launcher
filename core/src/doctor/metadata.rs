@@ -5,7 +5,7 @@
 //!
 //! Forge before 1.13 reads none of those files: for it, see [`read_jar_for_old_forge`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read, Seek};
 use std::path::Path;
 
@@ -454,7 +454,18 @@ fn read_text<R: Read + Seek>(
     (lectura.cabe && lectura.completa).then(|| String::from_utf8_lossy(&lectura.bytes).into_owned())
 }
 
-/// An attribute of a `MANIFEST.MF`.
+/// Services of Forge and NeoForge that find mods. Both start a jar of `mods/` with a service of
+/// theirs before looking for mods, and do not look for them in it: what it carries is only loaded
+/// if its own code hands it over, and that is what these are for.
+const LOCATOR_SERVICES: [&str; 5] = [
+    "META-INF/services/net.minecraftforge.forgespi.locating.IModLocator",
+    "META-INF/services/net.minecraftforge.forgespi.locating.IDependencyLocator",
+    "META-INF/services/net.neoforged.neoforgespi.locating.IModLocator",
+    "META-INF/services/net.neoforged.neoforgespi.locating.IDependencyLocator",
+    "META-INF/services/net.neoforged.neoforgespi.locating.IModFileCandidateLocator",
+];
+
+/// An attribute of a `MANIFEST.MF`, already without its line cuts.
 fn attribute<'a>(manifest: &'a str, name: &str) -> Option<&'a str> {
     manifest
         .lines()
@@ -532,7 +543,11 @@ fn mods_in<R: Read + Seek>(
         out.push(m);
         nested_paths.extend(jars);
     }
-    let manifest = read_text(zip, "META-INF/MANIFEST.MF", depth, budget).unwrap_or_default();
+    // A manifest cuts its lines at 72 bytes and goes on in the next one, after a space.
+    let manifest = read_text(zip, "META-INF/MANIFEST.MF", depth, budget)
+        .unwrap_or_default()
+        .replace("\r\n ", "")
+        .replace("\n ", "");
     for (name, format) in [
         ("META-INF/neoforge.mods.toml", MetaFormat::NeoForge),
         ("META-INF/mods.toml", MetaFormat::Forge),
@@ -555,8 +570,17 @@ fn mods_in<R: Read + Seek>(
             }
         }
     }
-    // Forge ignores a jar without mods unless it says what it is; a nested one is a library.
-    let loads = !out.is_empty() || depth > 0 || attribute(&manifest, "FMLModType").is_some();
+    let locates = LOCATOR_SERVICES
+        .iter()
+        .any(|s| zip.index_for_name(s).is_some());
+    // Where Connector 1.x says that its mod is; since 2.0 it uses the list of jarjar.
+    if locates && let Some(p) = attribute(&manifest, "Embedded-Dependencies-Mod") {
+        nested_paths.push(p.to_owned());
+    }
+    // Forge ignores a jar without mods unless it says what it is or it is a service that finds
+    // them; a nested one is a library.
+    let loads =
+        !out.is_empty() || depth > 0 || locates || attribute(&manifest, "FMLModType").is_some();
     if depth < MAX_NESTING && loads {
         let mut nested = Vec::new();
         nested_paths.sort();
@@ -594,7 +618,7 @@ fn mods_in<R: Read + Seek>(
             Some(main) => main.provides.extend(nested.into_iter().flat_map(covered)),
             None => {
                 out = library_mods(file, &manifest, nested, budget);
-                budget.library |= depth == 0;
+                budget.library |= depth == 0 && !out.is_empty();
             }
         }
     }
@@ -855,6 +879,15 @@ fn parse_mods_toml(
         }
         let mut meta = new_meta(format, id, version);
         meta.name = name.map(str::to_owned);
+        // The loader does not know this key: Connector reads it, for the Fabric mods.
+        let provides = m
+            .get("provides")
+            .and_then(|p| p.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p.as_str())
+            .map(|p| (p.to_owned(), version.to_owned()));
+        meta.provides = cobrar_provides(provides, budget);
         for d in deps
             .and_then(|d| d.get(id))
             .and_then(|d| d.as_array())
@@ -942,6 +975,11 @@ fn platform_version<'a>(id: &str, t: &Target<'a>) -> Option<Option<&'a str>> {
         Some(Some(t.mc))
     } else if loader_ids.contains(&id) {
         Some(t.loader_version)
+    } else if matches!(t.loader, LoaderKind::Forge | LoaderKind::NeoForge)
+        && matches!(id, "fabricloader" | "fabric-loader")
+    {
+        // Connector brings it and does not look at the version that a mod asks for.
+        Some(None)
     } else if matches!(
         id,
         "java" | "javafml" | "lowcodefml" | "mixinextras" | "mixin"
@@ -972,9 +1010,35 @@ fn platform_matches(dep: &Rule, have: &str, t: &Target) -> Option<bool> {
     }
 }
 
-/// Does the instance's loader load this format?
-fn format_loads(format: MetaFormat, t: &Target, all: &[&ModMeta], meta: &ModMeta) -> bool {
-    let connector = all.iter().any(|m| m.id == "connector");
+/// Is Sinytra Connector, which makes Forge and NeoForge load Fabric mods, among these mods? Its
+/// id is `connectormod` in 1.x and `connector` in 2.x.
+fn has_connector(all: &[&ModMeta], t: &Target) -> bool {
+    all.iter().any(|m| {
+        matches!(m.format, MetaFormat::Forge | MetaFormat::NeoForge)
+            && format_loads(m.format, t, false, m)
+            && std::iter::once(&m.id)
+                .chain(m.provides.iter().map(|(id, _)| id))
+                .any(|id| id == "connector" || id == "connectormod")
+    })
+}
+
+/// The id with which Connector sees a Fabric mod: Forge does not allow `-`.
+fn connector_id(id: &str) -> String {
+    id.replace('-', "_")
+}
+
+/// The Forge mod that Connector takes for a Fabric one with another name, whatever its version
+/// (its default `globalModAliases`).
+fn connector_alias(id: &str) -> Option<&'static str> {
+    match id {
+        "cloth-config2" => Some("cloth_config"),
+        "player-animator" => Some("playeranimator"),
+        _ => None,
+    }
+}
+
+/// Does the instance's loader load this format? `connector`: whether it has Connector.
+fn format_loads(format: MetaFormat, t: &Target, connector: bool, meta: &ModMeta) -> bool {
     let mc = Version::parse(t.mc);
     let at_least = |v: &str| {
         mc.as_ref()
@@ -993,9 +1057,8 @@ fn format_loads(format: MetaFormat, t: &Target, all: &[&ModMeta], meta: &ModMeta
                     || !meta.depends.iter().any(|d| d.id == "forge")
                     || meta.depends.iter().any(|d| d.id == "neoforge"))
         }
-        (LoaderKind::Forge | LoaderKind::NeoForge, MetaFormat::Fabric | MetaFormat::Quilt) => {
-            connector
-        }
+        // Connector does not read `quilt.mod.json`.
+        (LoaderKind::Forge | LoaderKind::NeoForge, MetaFormat::Fabric) => connector,
         _ => false,
     }
 }
@@ -1070,13 +1133,19 @@ fn count_mods<'a>(
     for m in &all {
         by_file.entry(m.file.as_str()).or_default().push(m);
     }
+    let connector = has_connector(&all, t);
+    let native = |m: &ModMeta| m.format != MetaFormat::Fabric;
     let mut loaded: Vec<&ModMeta> = Vec::new();
     for (file, metas) in &by_file {
-        let ok: Vec<&ModMeta> = metas
+        let mut ok: Vec<&ModMeta> = metas
             .iter()
             .copied()
-            .filter(|m| format_loads(m.format, t, &all, m))
+            .filter(|m| format_loads(m.format, t, connector, m))
             .collect();
+        // Connector leaves alone a jar that the loader already reads.
+        if connector && ok.iter().any(|m| native(m)) {
+            ok.retain(|m| native(m));
+        }
         if ok.is_empty() {
             let m = metas[0];
             out.push(
@@ -1114,6 +1183,17 @@ fn count_mods<'a>(
         loaded.extend(if preferred.is_empty() { ok } else { preferred });
     }
 
+    // Connector also leaves out a Fabric mod that the loader already has in another jar.
+    if connector {
+        let ids: BTreeSet<String> = loaded
+            .iter()
+            .filter(|m| native(m))
+            .flat_map(|m| std::iter::once(&m.id).chain(m.provides.iter().map(|(id, _)| id)))
+            .map(|id| connector_id(id))
+            .collect();
+        loaded.retain(|m| native(m) || !ids.contains(&connector_id(&m.id)));
+    }
+
     // 3. Ids present (with version) and top-level duplicates.
     let mut losers: Vec<String> = Vec::new();
     let mut ids_seen: BTreeMap<&str, Vec<&ModMeta>> = BTreeMap::new();
@@ -1142,7 +1222,8 @@ fn count_mods<'a>(
         }
         let names: Vec<&str> = files.iter().map(|m| m.file.as_str()).collect();
         losers.extend(files[..files.len() - 1].iter().map(|m| m.file.clone()));
-        let forge = matches!(t.loader, LoaderKind::Forge);
+        // Connector keeps one of the copies of a Fabric mod, as Fabric does.
+        let forge = matches!(t.loader, LoaderKind::Forge) && native(files[0]);
         out.push(
             Diagnosis::new(
                 "duplicate_mods",
@@ -1292,7 +1373,18 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
             if off_platform.contains(&m.file.as_str()) {
                 continue;
             }
-            match present.get(dep.id.as_str()) {
+            let mut providers = present.get(dep.id.as_str());
+            // A Fabric mod on Forge: Connector is running it.
+            if providers.is_none()
+                && m.format == MetaFormat::Fabric
+                && matches!(t.loader, LoaderKind::Forge | LoaderKind::NeoForge)
+            {
+                if connector_alias(&dep.id).is_some_and(|id| present.contains_key(id)) {
+                    continue;
+                }
+                providers = present.get(connector_id(&dep.id).as_str());
+            }
+            match providers {
                 None => out.push(
                     Diagnosis::new(
                         "missing_dependency",

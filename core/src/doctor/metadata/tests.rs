@@ -4,6 +4,7 @@ use serde_json::json;
 
 use super::*;
 
+mod connector;
 mod nested_and_lenient;
 
 /// An in-memory jar with those files.
