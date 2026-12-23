@@ -303,10 +303,13 @@ fn slot_for(
         Some("required") => Slot::Depends,
         Some("incompatible") => Slot::Breaks,
         Some("discouraged") => Slot::Conflicts,
+        // If it is there, it breaks with the versions outside its range.
+        Some("optional") => Slot::Breaks,
         Some(_) => Slot::Nowhere,
         // `required` is the default value in NeoForge; in Forge `mandatory` decides.
         None if format == MetaFormat::NeoForge => Slot::Depends,
         None if mandatory == Some("true") => Slot::Depends,
+        None if mandatory == Some("false") => Slot::Breaks,
         None => Slot::Nowhere,
     }
 }

@@ -142,6 +142,29 @@ fn allowed_instance_file(relative_path: &str) -> Result<Vec<String>> {
     }
 }
 
+/// Does this argument of the instance win over a memory of `mb`? Any `-Xmx` does, because it goes
+/// after the one of Shard, and Java does not start if `-Xms` is larger than the maximum.
+fn overrides_memory(arg: &str, mb: u32) -> bool {
+    if arg.starts_with("-Xmx") {
+        return true;
+    }
+    let Some(size) = arg.strip_prefix("-Xms").map(str::to_lowercase) else {
+        return false;
+    };
+    let digits = size.trim_end_matches(['k', 'm', 'g', 't']);
+    let bytes = digits
+        .parse::<u64>()
+        .unwrap_or(0)
+        .saturating_mul(match size.chars().last() {
+            Some('k') => 1 << 10,
+            Some('m') => 1 << 20,
+            Some('g') => 1 << 30,
+            Some('t') => 1 << 40,
+            _ => 1,
+        });
+    bytes > u64::from(mb) << 20
+}
+
 /// The newest loader that is `at_least` that version: a stable one, or a beta if no stable one is.
 /// The list of Quilt does not come in order.
 fn newest_loader<'a>(list: &'a [LoaderVersion], at_least: &str) -> Option<&'a str> {
@@ -309,9 +332,27 @@ impl Core {
                     )));
                 }
                 let mb = *mb;
-                self.update_instance(instance_id, |i| i.java.memory_mb = Some(mb))
-                    .await?;
-                Ok(format!("Memory allocated to this instance: {mb} MB."))
+                let now = match &instance.java.jvm_args {
+                    Some(a) => a.clone(),
+                    None => self.settings().await.default_jvm_args,
+                };
+                let (gone, kept): (Vec<_>, Vec<_>) =
+                    now.into_iter().partition(|a| overrides_memory(a, mb));
+                self.update_instance(instance_id, |i| {
+                    i.java.memory_mb = Some(mb);
+                    if !gone.is_empty() {
+                        i.java.jvm_args = Some(kept);
+                    }
+                })
+                .await?;
+                let mut msg = format!("Memory allocated to this instance: {mb} MB.");
+                if !gone.is_empty() {
+                    msg.push_str(&format!(
+                        " Removed {}, which did not let it.",
+                        gone.join(" ")
+                    ));
+                }
+                Ok(msg)
             }
             FixAction::RemoveJvmArg { arg } => {
                 let mut args = match &instance.java.jvm_args {
@@ -601,6 +642,33 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The memory went down to 7680 MB and `-Xms64G` stayed: Java did not even start.
+    #[tokio::test]
+    async fn less_memory_takes_out_the_arguments_that_ask_for_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core(dir.path()).await;
+        let new = crate::instance::NewInstance {
+            name: "Test".into(),
+            game: crate::instance::GameVersion {
+                mc: "1.21.1".into(),
+                loader: crate::instance::LoaderKind::Vanilla,
+                loader_version: None,
+                extra: Default::default(),
+            },
+        };
+        let id = core.create_instance(new).await.unwrap().id;
+        let args = ["-Xms64G", "-Dx=y", "-Xmx65536M", "-Xms512m"].map(String::from);
+        core.update_instance(&id, |i| i.java.jvm_args = Some(args.into()))
+            .await
+            .unwrap();
+        let fix = FixAction::SetMemory { mb: 7680 };
+        let msg = core.apply_fix(&id, &fix).await.unwrap();
+        assert!(msg.contains("-Xms64G -Xmx65536M"), "{msg}");
+        let java = core.get_instance(&id).await.unwrap().java;
+        assert_eq!(java.memory_mb, Some(7680));
+        assert_eq!(java.jvm_args.unwrap(), ["-Dx=y", "-Xms512m"]);
+    }
 
     #[test]
     fn a_beta_loader_only_if_no_stable_one_is_enough() {

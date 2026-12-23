@@ -134,12 +134,13 @@ impl Core {
         Ok(self.instance_dir(instance_id)?.join(APPLIED_FILE))
     }
 
-    /// The fixes of the instance, with the last game started at `since`.
+    /// The fixes of the instance, with the last game started at `since`. One of that same second
+    /// came before it: to apply one after, the game has to have closed first.
     pub(crate) async fn doctor_fixes(&self, instance_id: &str, since: i64) -> Fixes {
         let recent = now_secs() - TRIED_SECS;
         let mut out = Fixes::default();
         for a in self.read_applied(instance_id).await {
-            if !a.failed && a.at >= since {
+            if !a.failed && a.at > since {
                 out.applied.push(a.fix);
             } else if a.at >= recent {
                 out.tried.push(a.fix);

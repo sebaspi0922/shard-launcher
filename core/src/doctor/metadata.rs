@@ -922,19 +922,50 @@ fn parse_mods_toml(
                 Some("required") => meta.depends.push(rule),
                 Some("incompatible") => meta.breaks.push(rule),
                 Some("discouraged") => meta.conflicts.push(rule),
+                Some("optional") => meta.breaks.extend(outside(rule)),
                 Some(_) => {}
                 // In `neoforge.mods.toml` the default value is `required`.
                 None if format == MetaFormat::NeoForge => meta.depends.push(rule),
-                None => {
-                    if d.get("mandatory").and_then(|v| v.as_bool()) == Some(true) {
-                        meta.depends.push(rule);
-                    }
-                }
+                None => match d.get("mandatory").and_then(|v| v.as_bool()) {
+                    Some(true) => meta.depends.push(rule),
+                    Some(false) => meta.breaks.extend(outside(rule)),
+                    None => {}
+                },
             }
         }
         out.push(meta);
     }
     out
+}
+
+/// An optional dependency can be missing, but Forge does not start if it is there in another version:
+/// the versions outside its range are the ones that `rule` breaks with. `None` if every version is
+/// accepted or it is more than one range.
+fn outside(rule: Rule) -> Option<Rule> {
+    let range = rule.versions.first()?.trim();
+    let body = range.strip_prefix(['[', '('])?.strip_suffix([']', ')'])?;
+    if body.contains(['[', '(', ']', ')']) {
+        return None;
+    }
+    let (lo, hi) = body.split_once(',').unwrap_or((body, body));
+    let (lo, hi) = (lo.trim(), hi.trim());
+    let mut out = Vec::new();
+    if !lo.is_empty() {
+        out.push(format!(
+            "(,{lo}{}",
+            if range.starts_with('[') { ')' } else { ']' }
+        ));
+    }
+    if !hi.is_empty() {
+        out.push(format!(
+            "{}{hi},)",
+            if range.ends_with(']') { '(' } else { '[' }
+        ));
+    }
+    (!out.is_empty()).then(|| Rule {
+        versions: vec![out.join(",")],
+        ..rule
+    })
 }
 
 // --- check ---------------------------------------------------------------------------

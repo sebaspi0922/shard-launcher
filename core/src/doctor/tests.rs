@@ -2645,11 +2645,65 @@ fn a_mod_with_a_top_java_version() {
 #[test]
 fn a_name_with_parentheses_is_not_an_id() {
     let d = analyze(&log(
-        "[main/ERROR]: Incompatible mods found!\n\t - Mod 'LambDynamicLights (Runtime)' (lambdynlights_runtime) 4.8.9+1.21.1 is incompatible with any version of mod 'Sodium Dynamic Lights' (sodiumdynamiclights), yet a conflicting version is present: 1.0.9!\n",
+        "[main/ERROR]: Incompatible mods found!\n\t - Mod 'LambDynamicLights (Runtime)' (lambdynlights_runtime) 4.8.9+1.21.1 is incompatible with version 2 or later of mod 'Sodium Dynamic Lights' (sodiumdynamiclights), yet a conflicting version is present: 2.0.9!\n",
     ));
     let d = get(&d, "dependency_version_mismatch");
     assert_eq!(d.culprit.as_deref(), Some("lambdynlights_runtime"));
     assert_eq!(param(d, "required_by"), "sodiumdynamiclights");
+}
+
+fn jar_with(id: &str, file: &str) -> JarMeta {
+    JarMeta::Mods {
+        mods: vec![metadata::ModMeta {
+            file: file.into(),
+            enabled: true,
+            format: metadata::MetaFormat::Fabric,
+            id: id.into(),
+            version: "1.0.0".into(),
+            name: None,
+            provides: vec![],
+            depends: vec![],
+            breaks: vec![],
+            conflicts: vec![],
+        }],
+        packages: vec![],
+    }
+}
+
+/// No version of them goes together: looking for another one of LambDynamicLights did not help.
+#[test]
+fn two_mods_that_never_go_together() {
+    let mut input = log(
+        "[main/ERROR]: Incompatible mods found!\n\t - Mod 'LambDynamicLights (Runtime)' (lambdynlights_runtime) 4.8.9+1.21.1 is incompatible with any version of mod 'Sodium Dynamic Lights' (sodiumdynamiclights), yet a conflicting version is present: 1.0.9!\n\t - Mod 'Sodium Options API' (sodiumoptionsapi) 1.0.10 requires any version of reeses-sodium-options, which is missing!\n",
+    );
+    let (light, other) = (
+        "lambdynamiclights-4.8.9.jar",
+        "sodiumdynamiclights-1.0.9.jar",
+    );
+    input.mods = files(&[light, other]);
+    let mut outer = jar_with("lambdynlights", light);
+    if let JarMeta::Mods { mods, .. } = &mut outer {
+        mods[0].provides = vec![("lambdynlights_runtime".into(), "4.8.9".into())];
+    }
+    input.jars = Some(vec![outer, jar_with("sodiumdynamiclights", other)]);
+    let d = analyze(&input);
+    assert_eq!(d[0].kind, "incompatible_mods", "{:?}", kinds(&d));
+    assert_eq!(param(&d[0], "mod_file"), light);
+    assert_eq!(param(&d[0], "other_file"), other);
+    assert_eq!(param(&d[0], "actual"), "1.0.9");
+    assert_eq!(
+        d[0].fix,
+        Some(FixAction::DisableMod {
+            file_name: other.into()
+        })
+    );
+    // The one that is missing is said too.
+    get(&d, "missing_dependency");
+
+    // With the other one out, the log still says it.
+    input.mods = files(&[light]);
+    input.jars.as_mut().unwrap().truncate(1);
+    assert!(!kinds(&analyze(&input)).contains(&"incompatible_mods"));
 }
 
 #[test]
@@ -2765,4 +2819,36 @@ fn a_duplicate_in_quilt_does_not_reach_the_next_error() {
         })
     );
     assert!(!kinds(&d).contains(&"dependency_version_mismatch"));
+}
+
+/// Distant Horizons closes the game with a sentence and does not declare what it needs.
+#[test]
+fn a_mod_that_asks_for_another_by_name() {
+    let mut input = crash(
+        "---- Minecraft Crash Report ----\nDescription: loading Distant Horizons. Distant Horizons requires Indium in order to run with Sodium.\n\njava.lang.Exception: Distant Horizons conditional mod Exception\n\tat com.seibel.distanthorizons.common.AbstractModInitializer.logModIncompatibilityErrors(AbstractModInitializer.java:327)\n",
+    );
+    input.mods = files(&["DistantHorizons-3.4.1.jar", "sodium-fabric-0.5.13.jar"]);
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["missing_dependency"]);
+    assert_eq!(param(&d[0], "dependency"), "indium");
+    assert_eq!(param(&d[0], "required_by"), "Distant Horizons");
+    input.mods.push(m("indium-1.0.36.jar"));
+    assert!(!kinds(&analyze(&input)).contains(&"missing_dependency"));
+}
+
+/// Applied and played again within the same second: the game had the fix and it was not enough, but
+/// the doctor said «Fixed: play again».
+#[tokio::test]
+async fn a_fix_from_the_second_the_game_started_was_in_that_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let (id, _) = after_a_game(&core, "").await;
+    let fix = FixAction::SetMemory { mb: 4096 };
+    core.note_fix(&id, &fix, false).await;
+    let now = crate::fsutil::now_secs();
+    let same = core.doctor_fixes(&id, now).await;
+    assert!(same.applied.is_empty(), "{same:?}");
+    assert_eq!(same.tried, std::slice::from_ref(&fix));
+    // A game from before does not have it.
+    assert_eq!(core.doctor_fixes(&id, now - 30).await.applied, [fix]);
 }

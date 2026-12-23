@@ -331,7 +331,9 @@ fn same_cause(log: &str, meta: &str) -> bool {
         || (meta == "incompatible_mods"
             && matches!(
                 log,
-                "dependency_version_mismatch" | "incompatible_mod_set_fabric"
+                "dependency_version_mismatch"
+                    | "forge_dependency_version_mismatch"
+                    | "incompatible_mod_set_fabric"
             ))
 }
 
