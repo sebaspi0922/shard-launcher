@@ -650,9 +650,11 @@ impl Content {
         };
         if let Err(e) = recorded {
             // What another install recorded in the meantime (a shared dependency) is its file now.
+            // An entry from before is not: its file was missing.
             let recorded = load_index(&index_path).await.unwrap_or_default();
             for (path, kind, file) in fresh {
-                if recorded.find(kind.as_str(), &file).is_none() {
+                let entry = recorded.find(kind.as_str(), &file);
+                if entry.is_none() || entry == index.find(kind.as_str(), &file) {
                     let _ = tokio::fs::remove_file(&path).await;
                 }
             }
