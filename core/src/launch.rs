@@ -400,10 +400,7 @@ impl Core {
             .install_version_de(Some(&instance.id), &version_id, verify)
             .await?;
 
-        let game_dir = self.instance_game_dir(&instance.id)?;
-        tokio::fs::create_dir_all(&game_dir)
-            .await
-            .map_err(|e| Error::io(&game_dir, e))?;
+        let game_dir = self.create_game_dir(&instance.id).await?;
         self.map_assets_to_resources_with(&installed.assets, &game_dir, verify)
             .await?;
 
@@ -456,6 +453,20 @@ impl Core {
             },
             Some(account.id),
         ))
+    }
+
+    /// The instance's `game/`, created if missing. Never the folder of the instance: if it was
+    /// deleted while the launch was being prepared, the worlds of the game would be left in one
+    /// that is no longer an instance.
+    async fn create_game_dir(&self, instance_id: &str) -> Result<PathBuf> {
+        let dir = self.instance_game_dir(instance_id)?;
+        match tokio::fs::create_dir(&dir).await {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Err(Error::InstanceNotFound(instance_id.to_owned()))
+            }
+            Err(e) if !dir.is_dir() => Err(Error::io(&dir, e)),
+            _ => Ok(dir),
+        }
     }
 
     /// Bedrock: the engine gives its own process (launched like Java, without account or
@@ -532,10 +543,7 @@ impl Core {
         let build = self
             .horizon_ready_build(&instance, opts.account.as_deref())
             .await?;
-        let game_dir = self.instance_game_dir(&instance.id)?;
-        tokio::fs::create_dir_all(&game_dir)
-            .await
-            .map_err(|e| Error::io(&game_dir, e))?;
+        let game_dir = self.create_game_dir(&instance.id).await?;
         let prepared = self.horizon_prepared_dir(&build.tag)?;
         let server = opts.server.as_deref().map(parse_server).transpose()?;
         let args = api::client_args(&api::ClientArgs {
@@ -627,11 +635,12 @@ impl Core {
             run_setup(&cmd.program, setup, &cmd.cwd).await?;
         }
         // Preparing can take minutes (session, downloads, Java): another process or this same one
-        // could have opened the instance in the meantime. It is checked again with the turn, which
-        // is kept until the `.last_launch.json` below: of two launches that arrive here at the same
-        // time, the second one sees the game of the first. If another Shard hangs with the turn,
-        // the game opens all the same.
+        // could have opened the instance in the meantime, or deleted it. It is checked again with
+        // the turn, which is kept until the `.last_launch.json` below: of two launches that arrive
+        // here at the same time, the second one sees the game of the first. If another Shard hangs
+        // with the turn, the game opens all the same.
         let turn = self.sessions_turn().await;
+        self.get_instance(&instance.id).await?;
         self.ensure_instance_stopped(&instance.id).await?;
         // A `running` record of an already dead process, whose watcher is still draining the logs,
         // is not overwritten without counting it: the watcher would see it replaced and would add
