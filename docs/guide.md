@@ -1,5 +1,7 @@
 # Getting started with Shard
 
+Shard keeps all your Minecraft in one launcher: Java and Bedrock, with mods, modpacks and shaders, and a Doctor for when the game crashes. This guide takes you from the download to your first game.
+
 ## Install
 
 Download the package for your system from [Releases](https://github.com/sebaspi0922/shard-launcher/releases). In the file names, `<v>` is the version.
@@ -14,12 +16,14 @@ Download the package for your system from [Releases](https://github.com/sebaspi0
 
 1. In the setup assistant, pick the language and press **Get started**. If it finds another launcher and you'd rather start from scratch, press **Not now**.
 2. Add an account. For single player, an offline account is enough. For servers that verify accounts, use Microsoft. Press **Next** and then **Go to Shard**.
-3. Open **Instances → New instance**. Type a name, for example `Forest`, and pick the Minecraft version.
+3. Open **Instances → New instance** and choose **Java**. Type a name, for example `Forest`, and pick the Minecraft version.
 4. To start without mods, choose **Vanilla** under **Loader** and press **Create**. On the instance card, press **Play**.
 
-To use **Fabric**, select it under **Loader**, as in this example (the screenshot shows the Spanish UI).
+To use **Fabric**, select it under **Loader**, as in this example.
 
-![New instance with Minecraft 1.21.5 and Fabric](capturas/guia/crear.webp)
+![New Java instance with Minecraft 1.21.5 and Fabric](screenshots/create.webp)
+
+For **Bedrock**, choose that card instead. Shard opens it with another program, which depends on your system: see [Bedrock](bedrock.md).
 
 ## Use the keyboard
 
@@ -28,17 +32,17 @@ To use **Fabric**, select it under **Loader**, as in this example (the screensho
 
 ## Use the Doctor when the game closes
 
-Open the instance and choose **More options (…) → Diagnose**. The Doctor reads the logs, the mods and the settings. Read the proposal before you press **Apply**. In the screenshot, for example, it would disable `sodium-extra`.
+When a Java game crashes, press **Diagnose** in the notice. You can also open the instance and choose **More options (…) → Diagnose**. The Doctor reads the logs, the mods and the settings. Read the proposal before you press **Apply**. In the screenshot, for example, a mod needs `fabric-language-kotlin` and the Doctor would install it.
 
 **Review fixes** prepares a plan. Read the actions. If you decide to apply them, Shard first saves a copy of the instance. **Undo** puts back the mods and settings from that copy. Worlds are not touched. If you changed the Minecraft version or loader after the fix, Undo does nothing: those mods were for the other version.
 
-![Doctor report with diagnoses and proposed fixes](capturas/guia/doctor.webp)
+![Doctor report: a missing dependency, the line from the log and the fix](screenshots/doctor.webp)
 
 ## Try Horizon
 
-Horizon is a Minecraft client written in Rust. It brings its own version of the game. To play you need a Microsoft account that owns Minecraft: Java Edition.
+Horizon is a client for Minecraft: Java Edition written in Rust by [another project](https://github.com/horizon-rust/horizon). It brings its own version of the game. To play you need a Microsoft account that owns Minecraft: Java Edition.
 
-In **New instance**, choose **Horizon** as the loader. Under **Build**, choose an installed build or **Latest**. It supports resource packs and `.hshader` shaders. Java mods don't work with it.
+In **New instance**, choose **Horizon**. Under **Build**, choose an installed build or **Latest**. In **Explore** you'll find the mods, shaders, resource packs and datapacks that work with it. Regular Java mods don't.
 
 ## Use the terminal and MCP
 
