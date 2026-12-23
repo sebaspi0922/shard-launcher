@@ -880,15 +880,23 @@ impl Core {
         f: impl FnOnce(&mut Instance),
     ) -> Result<Instance> {
         let _guard = self.inner.instances_lock.lock().await;
-        let mut instance = self.get_instance(id).await?;
+        let mut _turn = self.save_turn("instances").await;
+        let saved = self.get_instance(id).await?;
+        let mut instance = saved.clone();
         // `get_instance` already returns the folder id (on disks that do not distinguish case
         // `Survival` opens `survival`); `f` does not change it.
         let id_carpeta = instance.id.clone();
-        let before = instance.game.clone();
         f(&mut instance);
         // Only what changes: an already saved instance can still be edited.
-        if instance.game != before {
+        if instance.game != saved.game {
+            // It can ask the network: the other processes do not wait for that.
+            drop(_turn);
             self.validate_game(&instance.game).await?;
+            _turn = self.save_turn("instances").await;
+            let now = self.get_instance(&id_carpeta).await?;
+            if now != saved {
+                instance = with_changes(&saved, &instance, &now)?;
+            }
         }
         instance.id = id_carpeta;
         // A file from a newer version keeps its `schema` (lowering it would make it pass for one of
@@ -1201,6 +1209,21 @@ fn leer_instancias(dir: &Path) -> Result<Vec<Instance>> {
         }
     }
     Ok(out)
+}
+
+/// `now` with the top-level fields that changed from `before` to `after`.
+fn with_changes(before: &Instance, after: &Instance, now: &Instance) -> Result<Instance> {
+    type Fields = serde_json::Map<String, serde_json::Value>;
+    let error = |e| Error::json("instance.json", e);
+    let fields = |i: &Instance| {
+        serde_json::to_value(i)
+            .and_then(serde_json::from_value::<Fields>)
+            .map_err(error)
+    };
+    let (before, after, mut out) = (fields(before)?, fields(after)?, fields(now)?);
+    out.retain(|k, _| after.contains_key(k) || !before.contains_key(k));
+    out.extend(after.into_iter().filter(|(k, v)| before.get(k) != Some(v)));
+    serde_json::from_value(out.into()).map_err(error)
 }
 
 /// Number from which to keep searching for an id after seeing `candidate` (`base` or
@@ -3835,5 +3858,28 @@ mod tests {
                 .join("b.zip")
                 .is_file()
         );
+    }
+
+    /// Two processes that change different fields of the same instance at once (the app and a
+    /// game that ends in the CLI): both changes stay.
+    #[tokio::test]
+    async fn two_processes_changing_one_instance_keep_both_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cli) = (core(dir.path()).await, core(dir.path()).await);
+        let id = nueva(&app, "Survival").await.id;
+        for n in 1..=10 {
+            let (a, b) = tokio::join!(
+                app.update_instance(&id, |i| i.java.memory_mb = Some(n)),
+                cli.record_play_session(&id, 60),
+            );
+            a.unwrap();
+            b.unwrap();
+            let i = app.get_instance(&id).await.unwrap();
+            assert_eq!(
+                (i.java.memory_mb, i.playtime_seconds),
+                (Some(n), 60 * u64::from(n)),
+                "round {n}"
+            );
+        }
     }
 }
