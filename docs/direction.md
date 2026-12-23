@@ -6,45 +6,37 @@ Nothing here has a date, and being on the list doesn't reserve the work or appro
 
 ## Decided, not finished
 
-### Try 0.2.0 on real computers
+Known bugs are not on this page: they are in the [open issues](https://github.com/sebaspi0922/shard-launcher/issues). For something small to start with, see [Ideas for a first change](../CONTRIBUTING.md#ideas-for-a-first-change).
 
-- **Why:** 0.2.0 adds Bedrock and Horizon, which open through other programs. The CI can't check that a real game starts.
-- **Direction:** the stable version waits until both start on Windows, Linux (Bazzite included) and macOS, without risk to anyone's worlds. The most useful help is to try [the latest beta](https://github.com/sebaspi0922/shard-launcher/releases) and report the system, what you did and what happened. See [Bedrock](bedrock.md) and [Horizon](horizon.md).
+### Try the beta on real computers
+
+- **Why:** the CI can't check that a real game opens and plays well. Bedrock and Horizon also depend on other programs.
+- **Direction:** play with [the latest beta](https://github.com/sebaspi0922/shard-launcher/releases), above all Bedrock and Horizon on Windows, and report your system, what you did and what happened. See [Bedrock](bedrock.md) and [Horizon](horizon.md).
 
 ### Never lose a world, a setting or a backup
 
 - **Why:** a full disk, a cut download or two copies of Shard open at once must not cost the player anything.
-- **Direction:** several pull requests are open, from [#627](https://github.com/sebaspi0922/shard-launcher/pull/627) to [#632](https://github.com/sebaspi0922/shard-launcher/pull/632) and [#634](https://github.com/sebaspi0922/shard-launcher/pull/634). Help by reviewing them, or by reporting another way to lose data with the steps to repeat it. A fix comes with a test that fails without it.
+- **Direction:** write a file completely before it replaces the good one, and check what happens if Shard closes halfway. If you find a way to lose data, [report it](https://github.com/sebaspi0922/shard-launcher/issues) with the steps to repeat it. A fix comes with a test that fails without it.
 
 ### Doctor fixes that get the player back into the game
 
 - **Why:** naming the right mod is not enough if the game still doesn't open after the fix.
-- **Direction:** [#620](https://github.com/sebaspi0922/shard-launcher/pull/620) measures whether the game opens afterwards, and [#621](https://github.com/sebaspi0922/shard-launcher/pull/621), [#624](https://github.com/sebaspi0922/shard-launcher/pull/624) and [#625](https://github.com/sebaspi0922/shard-launcher/pull/625) improve the texts, the fixes and the crashes without a report. What helps most is a real crash with a confirmed cause, added as a case to [the bench](doctor-bench.md#real-crashes-corpus). A rule that finds more causes but blames more innocent mods is not accepted.
+- **Direction:** judge a fix by whether the game opens afterwards. What helps most is a real crash with a confirmed cause, added as a case to [the bench](doctor-bench.md#real-crashes-corpus). A rule that finds more causes but blames more innocent mods is not accepted. Look at [what is open about the Doctor](https://github.com/sebaspi0922/shard-launcher/issues?q=is%3Aopen+Doctor+in%3Atitle) first.
 
 ### The system's own window buttons on macOS
 
 - **Why:** with Shard's own buttons, the green button and full screen in its own space don't work.
 - **Direction:** native frame only on macOS; Windows and Linux stay as they are. It is written in [#543](https://github.com/sebaspi0922/shard-launcher/pull/543) and needs someone to look at it on a real Mac.
 
-### Flatpak and Arch packages
+### A `.deb` package for Debian and Ubuntu
 
-- **Why:** both existed for the old interface and left with it in [#376](https://github.com/sebaspi0922/shard-launcher/pull/376). Porting them to today's app is pending.
-- **Direction:** package the current app and its `shard` command, and check updates, the keyring and the import from other launchers inside the sandbox. A Flatpak repository of our own was [ruled out](decisiones.md#d8--signed-updates-from-github-releases-2026-10-12-revised-2026-11-28), so say in the issue where it would be published.
-
-### A signature for the Windows installer
-
-- **Why:** without one, Windows shows a warning when the installer opens.
-- **Direction:** apply to SignPath Foundation, which signs open-source projects for free, once Shard has more users. The builds already come out of CI, which it requires. A signature shows who published the file, but the warning can stay for a while. See [Releases](releases.md#windows-smartscreen).
+- **Why:** people on these systems expect to install, update and remove an app with the system's tools. It is planned for after 0.2.0.
+- **Direction:** it installs the app with its icon and menu entry, and the `shard` command, and declares its dependencies. Removing it leaves the player's data alone. The app's updater must not replace files of a system package: today [it only replaces the AppImage](../core/src/update.rs), but it doesn't know the `.deb` yet, so it needs its own kind there and in the release files. Try it on a clean Debian and a clean Ubuntu.
 
 ### Finish moving the repository to English
 
 - **Why:** anyone should be able to follow the code and the decisions.
 - **Direction:** the comments and design notes still in Spanish go in [one dedicated pull request](../CONTRIBUTING.md#language), without mixing in other changes.
-
-### Known technical debt
-
-- **Why:** these are small internal problems found in reviews. Most don't show in the app.
-- **Direction:** the list is [#435](https://github.com/sebaspi0922/shard-launcher/issues/435). Check first that the point is still true on `main`; several are being fixed now. [Ideas for a first change](../CONTRIBUTING.md#ideas-for-a-first-change) has some to start with.
 
 ## Open: help decide
 
@@ -76,6 +68,10 @@ There is a [list ordered by what a player would notice](ux-todoterreno/horizon-p
 ### Does each Bedrock instance need its own profile on Linux?
 
 Today they share BedrockOnLinux's default profile, with its account and worlds. Separating them means signing in again for each one, so it was [left for later](bedrock.md#linux-bedrockonlinux). A clear case for it would help.
+
+### Should there be Flatpak and Arch packages?
+
+Both existed for the old interface and left with it in [#376](https://github.com/sebaspi0922/shard-launcher/pull/376). Nobody has confirmed that they are coming back. It would help to know who would use them instead of the AppImage, where they would be published and who would keep them up to date. A Flatpak repository of our own was [ruled out](decisiones.md#d8--signed-updates-from-github-releases-2026-10-12-revised-2026-11-28).
 
 ### Should there be a light style?
 
