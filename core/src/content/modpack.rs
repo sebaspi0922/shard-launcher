@@ -190,6 +190,13 @@ fn default_true() -> bool {
     true
 }
 
+/// Loader version without the Minecraft one in front: Forge and NeoForge 1.20.1 are published as
+/// `<mc>-<loader>`, and some packs copy the whole name (`1.20.1-47.1.106` -> `47.1.106`).
+fn loader_part(mc: &str, version: &str) -> String {
+    let part = version.strip_prefix(mc).and_then(|v| v.strip_prefix('-'));
+    part.unwrap_or(version).to_owned()
+}
+
 /// `dependencies` of a `.mrpack` -> Minecraft version and loader.
 fn mrpack_game(deps: &HashMap<String, String>) -> Result<GameVersion> {
     let mc = deps
@@ -216,9 +223,9 @@ fn mrpack_game(deps: &HashMap<String, String>) -> Result<GameVersion> {
     }
     Ok(match found.pop() {
         Some((loader, version)) => GameVersion {
+            loader_version: Some(loader_part(&mc, &version)),
             mc,
             loader,
-            loader_version: Some(version),
             extra: Default::default(),
         },
         None => GameVersion {
@@ -241,6 +248,22 @@ fn parse_cf_loader(id: &str) -> Option<(LoaderKind, String)> {
         _ => return None,
     };
     Some((kind, version.to_owned()))
+}
+
+/// `minecraft` of a CurseForge manifest -> Minecraft version and loader (the primary one).
+fn curseforge_game(minecraft: &CfMinecraft) -> GameVersion {
+    let loader = minecraft
+        .mod_loaders
+        .iter()
+        .find(|l| l.primary)
+        .or_else(|| minecraft.mod_loaders.first())
+        .and_then(|l| parse_cf_loader(&l.id));
+    GameVersion {
+        mc: minecraft.version.clone(),
+        loader: loader.as_ref().map_or(LoaderKind::Vanilla, |(k, _)| *k),
+        loader_version: loader.map(|(_, v)| loader_part(&minecraft.version, &v)),
+        extra: Default::default(),
+    }
 }
 
 /// That the path ends in a name and not in `/` or `.`: `mods/` or `mods/.` pass `safe_join`
@@ -874,19 +897,7 @@ impl Content {
         };
         let manifest: CfManifest =
             serde_json::from_slice(&raw).map_err(|e| Error::json("manifest.json", e))?;
-        let loader = manifest
-            .minecraft
-            .mod_loaders
-            .iter()
-            .find(|l| l.primary)
-            .or_else(|| manifest.minecraft.mod_loaders.first())
-            .and_then(|l| parse_cf_loader(&l.id));
-        let game = GameVersion {
-            mc: manifest.minecraft.version.clone(),
-            loader: loader.as_ref().map_or(LoaderKind::Vanilla, |(k, _)| *k),
-            loader_version: loader.map(|(_, v)| v),
-            extra: Default::default(),
-        };
+        let game = curseforge_game(&manifest.minecraft);
         let overrides_dir = manifest
             .overrides
             .clone()
@@ -1207,6 +1218,12 @@ mod tests {
         assert_eq!(g.loader, LoaderKind::Quilt);
         let g = mrpack_game(&deps(&[("minecraft", "1.8.9")])).unwrap();
         assert_eq!(g.loader, LoaderKind::Vanilla);
+        // Forge and NeoForge 1.20.1 are published as `<mc>-<loader>`, and some packs copy it whole.
+        for key in ["forge", "neoforge"] {
+            let g =
+                mrpack_game(&deps(&[("minecraft", "1.20.1"), (key, "1.20.1-47.1.106")])).unwrap();
+            assert_eq!(g.loader_version.as_deref(), Some("47.1.106"), "{key}");
+        }
         assert!(mrpack_game(&deps(&[("fabric-loader", "1")])).is_err());
         assert!(
             mrpack_game(&deps(&[
@@ -1223,6 +1240,18 @@ mod tests {
         assert_eq!(
             parse_cf_loader("forge-47.2.0"),
             Some((LoaderKind::Forge, "47.2.0".into()))
+        );
+        // How CurseForge writes NeoForge 1.20.1.
+        let g = curseforge_game(&CfMinecraft {
+            version: "1.20.1".into(),
+            mod_loaders: vec![CfLoader {
+                id: "neoforge-1.20.1-47.1.106".into(),
+                primary: true,
+            }],
+        });
+        assert_eq!(
+            (g.loader, g.loader_version.as_deref()),
+            (LoaderKind::NeoForge, Some("47.1.106"))
         );
         assert_eq!(
             parse_cf_loader("fabric-0.15.11"),
