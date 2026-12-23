@@ -763,6 +763,8 @@
   "diagBisectCulpritPairBody": "These mods work separately but prevent startup together ({files}).",
   "diagBisectInconclusiveTitle": "It is one of these mods",
   "diagBisectInconclusiveBody": "They need each other, so they cannot be tried one by one ({files}).",
+  "doctorNextRecent": "Try this: disable the last you added ({last_added}) and play again. If the game opens, that was it.",
+  "doctorNextHalf": "Try this: disable half of your mods and play again. If the game opens, the one that fails is among the ones you disabled. Repeat with that half.",
   "diagIncompatiblePairOptifineSodiumTitle": "OptiFine and Sodium are incompatible",
   "diagIncompatiblePairOptifineSodiumBody": "These mods cannot run together ({mods}). Disable one of them.",
   "diagIncompatiblePairOptifineIrisTitle": "OptiFine and Iris are incompatible",

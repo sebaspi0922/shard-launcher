@@ -7,6 +7,7 @@ pub mod bisect;
 mod fixes;
 pub mod identify;
 pub mod metadata;
+mod next_step;
 mod resolve;
 mod rules;
 mod server;
@@ -168,6 +169,8 @@ pub struct DoctorInput {
     pub shader_packs: Vec<String>,
     /// Shader elegido (`config/iris.properties` u `optionsshaders.txt`).
     pub shader_pack: Option<String>,
+    /// The enabled mods that arrived last, if they are few (see [`next_step`]).
+    pub last_added: Vec<String>,
 }
 
 impl Default for DoctorInput {
@@ -189,6 +192,7 @@ impl Default for DoctorInput {
             resource_packs: Vec::new(),
             shader_packs: Vec::new(),
             shader_pack: None,
+            last_added: Vec::new(),
         }
     }
 }
@@ -259,6 +263,7 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
     for d in &mut found {
         rules::attach_evidence(d, input);
     }
+    next_step::add(input, &mut found);
     // Unique ids: `kind`, `kind-2`, `kind-3`…
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     for d in &mut found {
@@ -554,6 +559,7 @@ impl Core {
             list_names(&game_dir.join("resourcepacks")).await,
         );
         let input = DoctorInput {
+            last_added: next_step::last_added_in(&game_dir.join("mods"), &mods).await,
             shader_pack: selected_shader(&game_dir).await,
             shader_packs,
             resource_packs,

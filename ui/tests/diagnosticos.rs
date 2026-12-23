@@ -272,6 +272,44 @@ fn dependencia_sin_restriccion_de_version() {
     );
 }
 
+/// Without a known cause, the explanation says what to try, in the language of the interface.
+#[test]
+fn an_unknown_cause_comes_with_what_to_try() {
+    use lcore::doctor::{DoctorInput, DoctorReport, ModFile, analyze};
+    use shard_ui::doctor::Report;
+
+    let explain = |last_added: &[&str], lang: &str| {
+        let diagnoses = analyze(&DoctorInput {
+            crash_text: Some("---- Minecraft Crash Report ----\nDescription: Initializing game\n\njava.lang.IllegalStateException: nope\n\tat net.minecraft.class_310.<init>(class_310.java:1)\n".into()),
+            mods: ["sodium.jar", "lithium.jar"]
+                .map(|f| ModFile { file_name: f.into(), enabled: true })
+                .into(),
+            last_added: last_added.iter().map(|f| (*f).to_owned()).collect(),
+            ..DoctorInput::default()
+        });
+        assert_eq!(diagnoses[0].fix, None);
+        let report = DoctorReport {
+            healthy: false,
+            diagnoses,
+            crash_excerpt: None,
+            crash_report_path: None,
+        };
+        Report::localized(&report, lang).diagnoses[0]
+            .explanation
+            .clone()
+    };
+    assert_eq!(
+        explain(&["lithium.jar"], "es"),
+        "El Doctor no reconoce la causa. Prueba esto: desactiva lo último que añadiste (lithium.jar) y vuelve a jugar. Si el juego abre, era eso."
+    );
+    assert_eq!(
+        explain(&["lithium.jar"], "en"),
+        "The doctor does not recognize the cause. Try this: disable the last you added (lithium.jar) and play again. If the game opens, that was it."
+    );
+    assert!(explain(&[], "es").contains("la mitad de tus mods"));
+    assert!(explain(&[], "en").contains("half of your mods"));
+}
+
 #[test]
 fn la_linea_del_log_llega_a_la_interfaz() {
     use lcore::doctor::Evidence;
