@@ -13,13 +13,14 @@ use std::rc::Rc;
 use i_slint_backend_testing::ElementHandle;
 use lcore::events::Event;
 use lcore::launch::GameInfo;
+use shard_ui::content::{Content, ModpackDone};
 use shard_ui::controller::{Controller, StopFailure};
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
 use shard_ui::{
-    ContentState, InstanceState, InstanceTab, MainWindow, ModpackPhase, Notices, Route,
-    SettingsState, StopState, UpdatePhase, i18n,
+    ContentState, InstanceState, InstanceTab, MainWindow, ModpackNotice, ModpackPhase, Notices,
+    Route, SettingsState, StopState, UpdatePhase, i18n,
 };
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition};
@@ -585,6 +586,115 @@ fn la_barra_dice_lo_que_sabe() {
     a.ui.hide().unwrap();
 }
 
+/// «¿Cerrar Shard?» over the question: the keyboard is of the one on top and goes back to the one
+/// below, and a game that ends there does not take it away.
+fn cerrar_shard_encima_de_la_pregunta() {
+    let a = app(Route::Instances);
+    a.ctl.restore_game("survival-amigos", 7);
+    settle();
+    a.pulsar("card-play");
+    a.ui.set_close_dialog_open(true);
+    settle();
+    assert_eq!(by_id(&a.ui, "dialog").len(), 2);
+    esc(&a.ui);
+    settle();
+    assert!(!a.ui.get_close_dialog_open() && a.pregunta(), "una por Esc");
+    // From its start, as when it opened: Cancelar, Parar.
+    tab(&a.ui);
+    assert_eq!(focused(&a.ui).unwrap().nombre(), "Cancelar");
+    esc(&a.ui);
+    settle();
+    assert!(!a.pregunta() && a.rec.take().is_empty());
+
+    a.pulsar("card-play");
+    a.ui.set_close_dialog_open(true);
+    settle();
+    a.ctl.on_event(&Event::GameExited {
+        game_id: 7,
+        instance_id: "survival-amigos".into(),
+        code: Some(0),
+        seconds_played: 60,
+    });
+    settle();
+    assert!(
+        a.ui.get_close_dialog_open(),
+        "la de cerrar no depende de la partida"
+    );
+    assert_eq!(by_id(&a.ui, "dialog").len(), 1, "la pregunta se fue");
+    esc(&a.ui);
+    settle();
+    assert!(!a.pregunta(), "la de cerrar sigue con el teclado");
+    a.ui.hide().unwrap();
+}
+
+/// A modpack installs in the background while a game runs: the title bar has the game, the strip
+/// has the modpack, and neither changes what the other says or asks.
+fn con_un_modpack_en_segundo_plano() {
+    let a = app(Route::Instances);
+    let content = Content::new(&a.ui, a.ctl.clone(), Box::new(a.rec.clone()));
+    content.open_modpack(Some("https://x.net/fo.mrpack".into()), "Fo");
+    settle();
+    let instalar = by_id(&a.ui, "filled").last().unwrap().clone();
+    click_y_settle(&instalar);
+    a.pulsar("modpack-background");
+    a.rec.take();
+    let aviso = a.ui.global::<Notices>();
+    assert_eq!(aviso.get_modpack(), ModpackNotice::Installing);
+    assert!(!a.hay("activity-idle") && !a.hay("pill"), "algo se instala");
+
+    a.poner("survival-amigos", Phase::Running);
+    assert_eq!(
+        a.ui.get_activity().others,
+        0,
+        "el modpack no es una partida"
+    );
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(960.0, 600.0));
+    settle();
+    let [_, _, _, barra] = caja(&by_id(&a.ui, "pill")[0]);
+    let [_, franja, _, fin] = caja(&by_id(&a.ui, "modpack-banner")[0]);
+    let w = a.ui.window();
+    let alto = w.size().to_logical(w.scale_factor()).height;
+    let sitio = [barra, franja, fin].map(f32::round);
+    assert_eq!(sitio, [44.0, alto - 52.0, alto].map(f32::round));
+
+    // Closing Shard warns about the modpack, that it would lose; the question, about the game.
+    let de_cerrar = i18n::text("es", "closeDialogModpack").replace("{name}", "Fo");
+    let dice = |texto: &str| {
+        ElementHandle::find_by_accessible_label(&a.ui, texto)
+            .next()
+            .is_some()
+    };
+    a.pulsar("pill-stop");
+    assert!(dice(&i18n::text("es", "stopBody")) && !dice(&de_cerrar));
+    // Its progress and its end leave the question as it is.
+    content.set_modpack_progress(3, 9);
+    settle();
+    assert!(a.hay("confirm-stop"));
+    a.ui.set_close_dialog_open(true);
+    settle();
+    assert!(dice(&de_cerrar));
+    esc(&a.ui);
+    settle();
+    let done = ModpackDone {
+        instance: fixtures::sample_instances()[1].clone(),
+        files_total: 9,
+        files_downloaded: 9,
+        warnings: vec![],
+    };
+    content.modpack_done(1, Ok(done));
+    settle();
+    assert_eq!(aviso.get_modpack(), ModpackNotice::Ready);
+    assert!(a.hay("confirm-stop") && a.rec.take().is_empty());
+    click_y_settle(&boton_del_dialogo(&a.ui, "Parar"));
+    assert_eq!(a.rec.take(), ["stop survival-amigos"]);
+    assert_eq!(a.boton("pill-stop"), parar("Parando…", false));
+    assert_eq!(aviso.get_modpack(), ModpackNotice::Ready);
+    a.poner("survival-amigos", Phase::Idle);
+    assert!(a.hay("activity-idle") && a.hay("modpack-banner"));
+    a.ui.hide().unwrap();
+}
+
 #[test]
 fn parar_una_partida() {
     comun::plataforma();
@@ -598,4 +708,6 @@ fn parar_una_partida() {
     varias_a_la_vez();
     dos_ediciones_a_la_vez();
     la_barra_dice_lo_que_sabe();
+    cerrar_shard_encima_de_la_pregunta();
+    con_un_modpack_en_segundo_plano();
 }

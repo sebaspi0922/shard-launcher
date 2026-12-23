@@ -652,6 +652,14 @@ pub const ESTADOS: &[Estado] = &[
             }),
         )
     }),
+    // The title bar and the strip at once.
+    est("modpack_background_es", "con una partida en marcha", |c| {
+        c.ctl.set_phase("survival-amigos", Phase::Running)
+    }),
+    est("modpack_background_es", "con una partida parando", |c| {
+        c.ctl.set_phase("survival-amigos", Phase::Running);
+        parando(c, "survival-amigos");
+    }),
     est("modpack_background_es", "cerrar Shard", |c| {
         c.ui.set_close_dialog_open(true)
     }),

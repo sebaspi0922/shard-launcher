@@ -277,7 +277,7 @@ export component MainWindow inherits Window {
     FriendsLayer { }
     ContentLayer { covered: root.close-dialog-open; }
     ServersLayer { }
-    StopLayer { }
+    StopLayer { covered: root.close-dialog-open; }
     Snackbar {
         x: (parent.width - self.width) / 2;
         // Above the notices, whose buttons it would cover; they do not show in the first run.
