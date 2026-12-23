@@ -362,7 +362,7 @@ fn evaluate(caso: &Caso) -> Resultado {
 }
 
 /// `FixAction` variants (the other types in `esperado.json` are proposals).
-const KNOWN_FIXES: [&str; 12] = [
+const KNOWN_FIXES: [&str; 13] = [
     "disable_mod",
     "set_memory",
     "install_java",
@@ -370,6 +370,7 @@ const KNOWN_FIXES: [&str; 12] = [
     "clear_jvm_args",
     "delete_instance_file",
     "reinstall_loader",
+    "update_loader",
     "clear_world_locks",
     "install_dependency",
     "update_mod",

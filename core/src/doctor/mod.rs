@@ -5,6 +5,7 @@
 mod alternatives;
 pub(crate) mod autofix;
 pub mod bisect;
+mod damaged;
 mod fixes;
 pub mod identify;
 pub mod metadata;
@@ -24,6 +25,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 pub use autofix::{ActionResult, FixPlan, PlannedAction, UndoInfo};
 pub use bisect::{BisectOutcome, BisectReport, BisectStep};
+pub use damaged::DamagedConfig;
 pub use fixes::FixAction;
 pub(crate) use fixes::REGENERABLE_FILES;
 pub use identify::{Identification, IdentifiedFile, Origin};
@@ -180,6 +182,10 @@ pub struct DoctorInput {
     pub tried: Vec<FixAction>,
     /// Mods were put in, taken out or renamed since the last game.
     pub mods_changed: bool,
+    /// Files of `config/` that cannot be right: empty, full of zeros or JSON that ends too early.
+    pub damaged_configs: Vec<DamagedConfig>,
+    /// Worlds whose `level.dat` and its copy cannot be read.
+    pub damaged_worlds: Vec<String>,
 }
 
 impl Default for DoctorInput {
@@ -204,6 +210,8 @@ impl Default for DoctorInput {
             applied: Vec::new(),
             tried: Vec::new(),
             mods_changed: false,
+            damaged_configs: Vec::new(),
+            damaged_worlds: Vec::new(),
         }
     }
 }
@@ -230,6 +238,8 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
     let mut settled = ctx.settled.get() || found.len() < before;
     // «The world failed» does not say why: a mod named by the error is a better answer.
     let vague = |d: &Diagnosis| d.kind == "world_tick_crash_unknown";
+    rules::damaged_configs(input, ctx.crashed, &mut found);
+    found.extend(rules::damaged_worlds(input));
     if ctx.crashed
         && !settled
         && input.applied.is_empty()
@@ -238,8 +248,9 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
             .any(|d| d.severity == Severity::Critical && !vague(d))
     {
         // No clear cause: does the error point to a specific mod?
-        if let Some(d) =
-            rules::missing_class_of_installed_mod(input).or_else(|| rules::mod_code_crash(input))
+        if let Some(d) = rules::missing_library(input)
+            .or_else(|| rules::missing_class_of_installed_mod(input))
+            .or_else(|| rules::mod_code_crash(input))
         {
             for v in found.iter_mut().filter(|f| vague(f)) {
                 v.confidence = v.confidence.min(d.confidence.saturating_sub(10));
@@ -594,6 +605,8 @@ impl Core {
             applied,
             tried,
             mods_changed,
+            damaged_configs: damaged::configs(&game_dir).await,
+            damaged_worlds: damaged::worlds(&game_dir).await,
             shader_pack: selected_shader(&game_dir).await,
             shader_packs,
             resource_packs,

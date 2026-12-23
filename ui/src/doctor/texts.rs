@@ -18,6 +18,7 @@ fn variant(d: &Diagnosis) -> &str {
         "java_version_mismatch" if has("mod_file") && has("required") => {
             "java_version_mismatch_mod"
         }
+        "java_version_mismatch" if has("only_for") => "java_version_mismatch_only",
         "java_version_mismatch" if has("class_file_major") => "java_version_mismatch_tool",
         "java_version_mismatch" if has("flag") => "java_version_mismatch_flag",
         "java_version_mismatch" if has("required") => "java_version_mismatch_required",

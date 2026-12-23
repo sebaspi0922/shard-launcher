@@ -8,7 +8,9 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use super::{Category, Diagnosis, DoctorInput, FixAction, JarMeta, ModFile, Severity};
+use super::{
+    Category, DamagedConfig, Diagnosis, DoctorInput, FixAction, JarMeta, ModFile, Severity,
+};
 
 macro_rules! re {
     ($name:ident, $pat:expr) => {
@@ -199,6 +201,30 @@ pub(crate) fn mod_id_of(m: &ModFile) -> String {
         .unwrap_or_else(|| m.file_name.clone())
 }
 
+/// `com.someone.minecraft.library.Class` only says who wrote it: several mods of the same author
+/// start like that, and the one that lacks the class may not be this one.
+fn names_the_mod(class: &str, m: &ModFile) -> bool {
+    let parts: Vec<String> = class
+        .to_lowercase()
+        .split(['/', '.'])
+        .map(str::to_owned)
+        .collect();
+    let (Some(third), Some(fourth)) = (parts.get(2), parts.get(3).filter(|_| parts.len() > 4))
+    else {
+        return true;
+    };
+    if third != "minecraft" && !GENERIC_SEGMENTS.contains(&third.as_str()) {
+        return true;
+    }
+    let file: String = m
+        .file_name
+        .to_lowercase()
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    file.contains(&fourth.replace('_', ""))
+}
+
 /// The active mod that owns the class (`a/b/C` or `a.b.C`), if there is only one.
 pub(crate) fn class_owner<'m>(input: &'m DoctorInput, class: &str) -> Option<&'m ModFile> {
     let class = class.replace('/', ".").to_lowercase();
@@ -316,6 +342,207 @@ re!(
     r"(?i)(?:noclassdeffounderror|classnotfoundexception|nosuchmethoderror|nosuchfielderror):\s*'?(?:[\w$<>\[\]]+\s+)?([a-z][\w$]*(?:[./][\w$]+){2,})"
 );
 
+/// Libraries that many mods use, by the start of their classes: a mod that forgets to declare one
+/// fails with the name of a class, and the loader cannot warn.
+const LIBRARIES: [(&str, &str); 18] = [
+    ("com.yungnickyoung.minecraft.yungsapi.", "yungsapi"),
+    ("me.shedaniel.clothconfig2.", "cloth-config"),
+    ("me.shedaniel.autoconfig.", "cloth-config"),
+    ("dev.architectury.", "architectury"),
+    ("software.bernie.geckolib.", "geckolib"),
+    ("software.bernie.geckolib3.", "geckolib3"),
+    ("net.fabricmc.fabric.api.", "fabric-api"),
+    ("dev.isxander.yacl3.", "yet_another_config_lib_v3"),
+    ("com.teamresourceful.resourcefullib.", "resourcefullib"),
+    ("io.wispforest.owo.", "owo"),
+    ("net.blay09.mods.balm.", "balm"),
+    ("fuzs.puzzleslib.", "puzzleslib"),
+    ("net.mehvahdjukaar.moonlight.", "moonlight"),
+    ("top.theillusivec4.curios.", "curios"),
+    ("dev.emi.trinkets.", "trinkets"),
+    ("vazkii.patchouli.", "patchouli"),
+    ("terrablender.", "terrablender"),
+    ("net.fabricmc.language.kotlin.", "fabric-language-kotlin"),
+];
+
+/// A class of a known library is missing and the library is not installed.
+pub(crate) fn missing_library(input: &DoctorInput) -> Option<Diagnosis> {
+    let installed = |id: &str| {
+        let same = |x: &str| {
+            x.replace('_', "-")
+                .eq_ignore_ascii_case(&id.replace('_', "-"))
+        };
+        input.jars.iter().flatten().any(|j| match j {
+            JarMeta::Mods { mods, .. } => mods
+                .iter()
+                .filter(|m| m.enabled)
+                .any(|m| same(&m.id) || m.provides.iter().any(|(p, _)| same(p))),
+            JarMeta::Corrupt { .. } => false,
+        }) || file_of_id(input, id).is_some()
+    };
+    let crash = input.crash_text.as_deref().unwrap_or("");
+    let log = input.log_tail.as_deref().unwrap_or("");
+    let (text, at) = [crash, log].into_iter().find_map(|text| {
+        // The class is missing for everyone: a class of the game that is not there is another thing.
+        let c = MISSING_CLASS.captures_iter(text).find(|c| {
+            let class = c[1].replace('/', ".");
+            LIBRARIES
+                .iter()
+                .any(|(p, id)| class.starts_with(p) && !installed(id))
+        })?;
+        Some((text, c.get(1)?.range()))
+    })?;
+    let class = text[at.clone()].replace('/', ".");
+    let (_, id) = LIBRARIES.iter().find(|(p, _)| class.starts_with(p))?;
+    let mut d = Diagnosis::new(
+        "missing_dependency",
+        Category::MissingDependency,
+        Severity::Critical,
+        80,
+        "A mod dependency is missing",
+        format!("Required mods are missing: {id}. Install them from Modrinth or CurseForge."),
+    )
+    .culprit(*id)
+    .param("dependency", id)
+    .param("dependencies", id)
+    .fix(FixAction::InstallDependency {
+        mod_id: (*id).into(),
+    });
+    if let Some(by) = trace_owner(input, &text[at.end..]).flatten()
+        && let Some(id) = stem_tokens(&by.file_name).first()
+    {
+        d = d.param("required_by", id);
+    }
+    Some(d)
+}
+
+re!(
+    CONFIG_PATH,
+    r"(?i)config[/\\]((?:[\w .+\-]+[/\\])*[\w .+\-]+\.(?:json5?|toml|properties|cfg|ya?ml|txt))"
+);
+
+// Forge and NeoForge say which file it is and whose.
+re!(
+    FORGE_CONFIG,
+    r"failed loading config file (\S+\.toml) of type \w+ for modid ([a-z0-9_]+)"
+);
+
+/// The words with which the readers of JSON and TOML complain.
+const UNREADABLE: [&str; 8] = [
+    "parsingexception",
+    "jsonsyntaxexception",
+    "jsonparseexception",
+    "malformedjsonexception",
+    "not a json object",
+    "configloadingexception",
+    "malformedinputexception",
+    "eofexception",
+];
+
+/// A file of `config/` that cannot be read closed the game: the mod that reads it is fine.
+pub(crate) fn damaged_configs(input: &DoctorInput, crashed: bool, found: &mut Vec<Diagnosis>) {
+    if !crashed {
+        return;
+    }
+    let text = format!(
+        "{}\n{}",
+        input.crash_text.as_deref().unwrap_or(""),
+        input.log_tail.as_deref().unwrap_or("")
+    )
+    .to_lowercase();
+    if let Some(c) = FORGE_CONFIG.captures(&text) {
+        let on_disk = input
+            .damaged_configs
+            .iter()
+            .find(|d| d.path.to_lowercase().ends_with(&format!("/{}", &c[1])));
+        let path = on_disk.map_or(&c[1], |d| d.path.as_str());
+        let mut d = corrupted_config(95, path).param("mod_id", &c[2]);
+        // The one of a world is not among what «Undo» gives back: it is deleted by hand.
+        if !path.starts_with("config/") {
+            d.fix = None;
+        }
+        found.push(d);
+        return;
+    }
+    let complains = UNREADABLE.iter().any(|w| text.contains(w));
+    let named: Vec<String> = CONFIG_PATH
+        .captures_iter(&text)
+        .map(|c| format!("config/{}", c[1].replace('\\', "/")))
+        .collect();
+    let squeeze = |s: &str| s.replace(['_', '-', ' ', '.'], "");
+    let trace = squeeze(&text);
+    let score = |c: &DamagedConfig| {
+        let path = c.path.to_lowercase();
+        if complains && named.contains(&path) {
+            return 90;
+        }
+        // `config/modmenu.json` or `config/modmenu/client.json`: does the trace go through modmenu?
+        let of_the_trace = path
+            .trim_start_matches("config/")
+            .split(['/', '.'])
+            .take(1)
+            .map(|s| s.trim_end_matches("-client").trim_end_matches("-common"))
+            .any(|s| s.len() >= 4 && trace.contains(&squeeze(s)));
+        match (c.certain, complains && of_the_trace) {
+            (_, true) => 85,
+            (true, false) => 60,
+            (false, false) => 0,
+        }
+    };
+    let Some((confidence, c)) = input
+        .damaged_configs
+        .iter()
+        .filter(|c| c.path.starts_with("config/"))
+        .map(|c| (score(c), c))
+        .filter(|(n, _)| *n > 0)
+        .max_by_key(|(n, _)| *n)
+    else {
+        return;
+    };
+    let known = found.iter().any(|d| d.severity == Severity::Critical);
+    if confidence < 85 && known {
+        return;
+    }
+    found.push(corrupted_config(confidence, &c.path));
+}
+
+fn corrupted_config(confidence: u8, path: &str) -> Diagnosis {
+    Diagnosis::new(
+        "corrupted_config",
+        Category::CorruptedFile,
+        Severity::Critical,
+        confidence,
+        "Damaged configuration file",
+        format!(
+            "{path} is damaged and the game cannot read it. Delete it: the mod writes it again with its default settings."
+        ),
+    )
+    .culprit(path)
+    .param("file", path)
+    .fix(FixAction::DeleteInstanceFile {
+        relative_path: path.to_owned(),
+    })
+}
+
+/// Worlds that will not open. The game may not even write it in the log.
+pub(crate) fn damaged_worlds(input: &DoctorInput) -> Vec<Diagnosis> {
+    let of = |world: &String| {
+        Diagnosis::new(
+            "corrupted_world",
+            Category::WorldCorruption,
+            Severity::Critical,
+            90,
+            "Damaged world",
+            format!(
+                "The world {world} cannot be opened: its level.dat and the copy of it are damaged. Restore a backup of the world. The mods are not to blame."
+            ),
+        )
+        .culprit(world.clone())
+        .param("world", world)
+    };
+    input.damaged_worlds.iter().take(3).map(of).collect()
+}
+
 /// A class (or a method) of an installed mod is missing: that mod is in a different
 /// version than the one the others expect.
 pub(crate) fn missing_class_of_installed_mod(input: &DoctorInput) -> Option<Diagnosis> {
@@ -326,7 +553,7 @@ pub(crate) fn missing_class_of_installed_mod(input: &DoctorInput) -> Option<Diag
     );
     for c in MISSING_CLASS.captures_iter(&text) {
         let class = &c[1];
-        let Some(owner) = class_owner(input, class) else {
+        let Some(owner) = class_owner(input, class).filter(|m| names_the_mod(class, m)) else {
             continue;
         };
         // If another mod injected the code that looks for it, that mod is the one built for

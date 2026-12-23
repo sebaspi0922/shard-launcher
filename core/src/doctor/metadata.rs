@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::version::{Version, fabric_matches_any, maven_cmp, maven_matches};
-use super::{Category, Diagnosis, FixAction, Severity};
+use super::{Category, Diagnosis, FixAction, Severity, signatures};
 use crate::instance::LoaderKind;
 
 /// Maximum depth of jars inside jars.
@@ -1247,7 +1247,13 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
         for dep in &m.depends {
             if let Some(platform) = platform_version(&dep.id, t) {
                 let Some(have) = platform else { continue };
-                if platform_matches(dep, have, t) == Some(false) {
+                let expected = dep.expected();
+                if platform_matches(dep, have, t) == Some(false)
+                    && signatures::loader_is_old(&dep.id, &expected, have)
+                {
+                    let d = signatures::old_loader(95, &dep.id, &mod_name(m), &expected, have);
+                    out.push(d);
+                } else if platform_matches(dep, have, t) == Some(false) {
                     let what = if dep.id == "minecraft" {
                         format!("Minecraft {}", dep.describe())
                     } else {

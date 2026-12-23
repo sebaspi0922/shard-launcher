@@ -1,8 +1,6 @@
 {
   "kind": "forge_dependency_version_mismatch",
-  "tambien": [
-    "loader_outdated"
-  ],
+  "tambien": ["loader_outdated", "loader_too_old"],
   "kind_nuevo": false,
   "culpable": null,
   "tambien_culpable": [],

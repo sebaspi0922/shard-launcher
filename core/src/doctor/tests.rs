@@ -281,15 +281,13 @@ fn loader_antiguo_no_culpa_al_mod() {
         input.mods = vec![m("alpha-2.0.0.jar")];
         let all = analyze(&input);
         let d = &all[0];
-        assert!(
-            d.kind.ends_with("dependency_version_mismatch"),
-            "{loader:?}: {:?}",
-            kinds(&all)
-        );
+        assert!(d.kind == "loader_too_old", "{loader:?}: {:?}", kinds(&all));
         assert_eq!(d.culprit, None, "{loader:?}");
-        assert_eq!(d.fix, None, "{loader:?}");
+        assert!(
+            matches!(d.fix, Some(FixAction::UpdateLoader { .. })),
+            "{loader:?}"
+        );
         assert_eq!(param(d, "required_by"), "alpha", "{loader:?}");
-        assert!(d.explanation.contains("newer loader version"), "{loader:?}");
     }
 }
 
@@ -2437,4 +2435,183 @@ fn the_loader_is_believed_if_nothing_changed() {
     assert_eq!(kinds(&analyze(&input)), ["missing_dependency"]);
     input.mods_changed = true;
     assert_eq!(kinds(&analyze(&input)), ["fixed_since_last_game"]);
+}
+
+fn files(names: &[&str]) -> Vec<ModFile> {
+    names.iter().map(|n| m(n)).collect()
+}
+
+/// The configuration was full of zeros and Mod Menu took the blame (its version went back and
+/// forth without opening the game).
+#[test]
+fn a_damaged_config_is_not_the_fault_of_its_mod() {
+    let mut input = crash(
+        "---- Minecraft Crash Report ----\nDescription: Initializing game\n\njava.lang.RuntimeException: Could not execute entrypoint stage 'client' due to errors, provided by 'modmenu' at 'com.terraformersmc.modmenu.ModMenu'!\nCaused by: java.lang.IllegalStateException: Not a JSON Object: \"\\u0000\\u0000\"\n\tat knot//com.google.gson.JsonElement.getAsJsonObject(JsonElement.java:101)\n\tat knot//com.terraformersmc.modmenu.config.ModMenuConfigManager.load(ModMenuConfigManager.java:44)\n",
+    );
+    input.mods = files(&["modmenu-7.2.2.jar", "sodium-fabric-0.5.13+mc1.20.1.jar"]);
+    assert_eq!(analyze(&input)[0].kind, "mod_code_crash");
+    let damaged = |path: &str, certain| DamagedConfig {
+        path: path.into(),
+        certain,
+    };
+    // One that has nothing to do with it and could be on purpose says nothing.
+    input.damaged_configs = vec![damaged("config/other.json", false)];
+    assert_eq!(analyze(&input)[0].kind, "mod_code_crash");
+    input
+        .damaged_configs
+        .push(damaged("config/modmenu.json", true));
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["corrupted_config"]);
+    assert_eq!(
+        d[0].fix,
+        Some(FixAction::DeleteInstanceFile {
+            relative_path: "config/modmenu.json".into()
+        })
+    );
+    // Without a crash nobody complained about it.
+    input.crash_text = None;
+    assert!(analyze(&input).is_empty());
+}
+
+#[test]
+fn forge_names_the_config_it_cannot_read() {
+    let mut input = log(
+        "Exception in thread \"main\" java.lang.RuntimeException: Failed to load FML config from /home/user/shard/instances/x/game/config/fml.toml\n\tat MC-BOOTSTRAP/fmlloader@1.18.2-40.3.0/net.minecraftforge.fml.loading.FMLConfig.loadFrom(FMLConfig.java:49)\nCaused by: com.electronwill.nightconfig.core.io.ParsingException: Not enough data available\n",
+    );
+    input.damaged_configs = vec![DamagedConfig {
+        path: "config/fml.toml".into(),
+        certain: false,
+    }];
+    let d = analyze(&input);
+    assert_eq!(
+        param(get(&d, "corrupted_config"), "file"),
+        "config/fml.toml"
+    );
+}
+
+/// The settings of a world: the doctor says which file it is, but does not touch the world.
+#[test]
+fn forge_names_the_config_of_a_world() {
+    let mut input = crash(
+        "net.minecraftforge.fml.config.ConfigFileTypeHandler$ConfigLoadingException: Failed loading config file jei-server.toml of type SERVER for modid jei\nCaused by: com.electronwill.nightconfig.core.io.ParsingException: Not enough data available\n",
+    );
+    let d = analyze(&input);
+    assert_eq!(
+        param(get(&d, "corrupted_config"), "file"),
+        "jei-server.toml"
+    );
+    let path = "saves/New World/serverconfig/jei-server.toml";
+    input.damaged_configs = vec![DamagedConfig {
+        path: path.into(),
+        certain: false,
+    }];
+    let d = analyze(&input);
+    let c = get(&d, "corrupted_config");
+    assert_eq!((param(c, "file"), &c.fix), (path, &None));
+}
+
+/// NeoForge only says it with the metadata of the mod: Cobblemon does not go with Java 25.
+#[test]
+fn a_mod_with_a_top_java_version() {
+    let d = analyze(&log(
+        "[20:27:58] [Render thread/FATAL] [ne.ne.fm.ModLoader/CORE]: Failed to validate feature bounds for mods: [Bound[featureName=javaVersion, featureBound=[21,21.999999), modInfo=cobblemon (Cobblemon) @ 1.8.4+1.21.1]]\n",
+    ));
+    let j = get(&d, "java_version_mismatch");
+    assert_eq!(param(j, "only_for"), "cobblemon");
+    assert_eq!(j.fix, Some(FixAction::InstallJava { major: 21 }));
+}
+
+/// The name of the mod has parentheses too: «runtime» was taken for its id.
+#[test]
+fn a_name_with_parentheses_is_not_an_id() {
+    let d = analyze(&log(
+        "[main/ERROR]: Incompatible mods found!\n\t - Mod 'LambDynamicLights (Runtime)' (lambdynlights_runtime) 4.8.9+1.21.1 is incompatible with any version of mod 'Sodium Dynamic Lights' (sodiumdynamiclights), yet a conflicting version is present: 1.0.9!\n",
+    ));
+    let d = get(&d, "dependency_version_mismatch");
+    assert_eq!(d.culprit.as_deref(), Some("lambdynlights_runtime"));
+    assert_eq!(param(d, "required_by"), "sodiumdynamiclights");
+}
+
+#[test]
+fn an_old_card_for_the_shaders_of_a_mod() {
+    let mut input = crash(
+        "---- Minecraft Crash Report ----\nDescription: Unexpected error\n\njava.lang.RuntimeException: Shader compilation failed, see log for details\n\tat me.jellysquid.mods.sodium.client.gl.shader.GlShader.<init>(GlShader.java:41)\n",
+    );
+    input.log_tail = Some("[20:29:07] [Render thread/WARN]: Shader compilation log for sodium:blocks/block_layer_opaque.vsh: 0:1(10): error: GLSL 3.30 is not supported. Supported versions are: 1.10, 1.20\n".into());
+    input.mods = files(&["sodium-fabric-0.5.13+mc1.20.1.jar", "lithium.jar"]);
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["mod_needs_newer_opengl"]);
+    assert_eq!(param(&d[0], "needs"), "3.30");
+}
+
+/// Better Dungeons without YUNG's API, which it does not declare: both start with
+/// `com.yungnickyoung.minecraft`, and the doctor said that Better Dungeons lacked a class of its own.
+#[test]
+fn a_library_that_the_mod_did_not_declare() {
+    let mut input = crash(
+        "---- Minecraft Crash Report ----\nDescription: Initializing game\n\njava.lang.NoClassDefFoundError: com/yungnickyoung/minecraft/yungsapi/api/YungAutoRegister\n\tat com.yungnickyoung.minecraft.betterdungeons.BetterDungeonsCommon.init(BetterDungeonsCommon.java:20)\n",
+    );
+    input.mods = files(&[
+        "YungsBetterDungeons-1.19.2-Fabric-3.2.1.jar",
+        "cloth-config.jar",
+    ]);
+    input.jars = Some(vec![JarMeta::Mods {
+        mods: vec![],
+        packages: vec!["com.yungnickyoung.minecraft".into()],
+    }]);
+    let d = analyze(&input);
+    let missing = get(&d, "missing_dependency");
+    assert_eq!(
+        missing.fix,
+        Some(FixAction::InstallDependency {
+            mod_id: "yungsapi".into()
+        })
+    );
+    // With it installed the class is missing for another reason.
+    input.mods.push(m("YungsApi-1.19.2-Fabric-3.8.10.jar"));
+    assert!(!kinds(&analyze(&input)).contains(&"missing_dependency"));
+}
+
+/// Create asks for a newer NeoForge of the same line: the metadata said to take Create out and
+/// the log, to update the loader.
+#[test]
+fn an_old_loader_is_updated_and_the_mod_stays() {
+    let mut input = log(
+        "Missing or unsupported mandatory dependencies:\n\tMod ID: 'neoforge', Requested by: 'create', Expected range: '[21.1.219,)', Actual version: '21.1.72'\n",
+    );
+    input.loader = LoaderKind::NeoForge;
+    input.mc = Some("1.21.1".into());
+    input.loader_version = Some("21.1.72".into());
+    input.mods = files(&["create-1.21.1-6.0.10.jar"]);
+    let rule = metadata::Rule {
+        id: "neoforge".into(),
+        versions: vec!["[21.1.219,)".into()],
+        maven: true,
+    };
+    input.jars = Some(vec![JarMeta::Mods {
+        mods: vec![metadata::ModMeta {
+            file: "create-1.21.1-6.0.10.jar".into(),
+            enabled: true,
+            format: metadata::MetaFormat::NeoForge,
+            id: "create".into(),
+            version: "6.0.10".into(),
+            name: Some("Create".into()),
+            provides: vec![],
+            depends: vec![rule],
+            breaks: vec![],
+            conflicts: vec![],
+        }],
+        packages: vec![],
+    }]);
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["loader_too_old"]);
+    assert_eq!(
+        d[0].fix,
+        Some(FixAction::UpdateLoader {
+            at_least: "21.1.219".into()
+        })
+    );
+    // Before launching, too.
+    input.log_tail = None;
+    assert_eq!(kinds(&analyze(&input)), ["loader_too_old"]);
 }

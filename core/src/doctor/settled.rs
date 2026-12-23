@@ -18,10 +18,11 @@ const MAX_APPLIED: usize = 64;
 
 /// For this long, a fix that did not help is not proposed again.
 const TRIED_SECS: i64 = 24 * 60 * 60;
-const DEPENDENCIES: [&str; 3] = [
+const DEPENDENCIES: [&str; 4] = [
     "missing_dependency",
     "dependency_version_mismatch",
     "forge_dependency_version_mismatch",
+    "loader_too_old",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -29,6 +29,7 @@ fn fix_text(lang: &str, fix: &FixAction, done: bool) -> String {
         ClearJvmArgs => ("ClearJvmArgs", String::new()),
         DeleteInstanceFile { relative_path } => ("DeleteInstanceFile", relative_path.clone()),
         ReinstallLoader => ("ReinstallLoader", String::new()),
+        UpdateLoader { at_least } => ("UpdateLoader", at_least.clone()),
         ClearWorldLocks => ("ClearWorldLocks", String::new()),
         InstallDependency { mod_id } => ("InstallDependency", mod_id.clone()),
         SelectResourcePack { file } => ("SelectResourcePack", file.clone()),

@@ -4,9 +4,11 @@ use std::path::Component;
 
 use serde::{Deserialize, Serialize};
 
+use super::version::Version;
 use crate::backup::BackupEntry;
 use crate::content::{Content, disabled_path};
 use crate::launcher::Core;
+use crate::loader::LoaderVersion;
 use crate::paths::{safe_join, single_segment};
 use crate::{Error, Result};
 
@@ -44,6 +46,10 @@ pub enum FixAction {
         relative_path: String,
     },
     ReinstallLoader,
+    /// Moves the instance to a newer version of its loader.
+    UpdateLoader {
+        at_least: String,
+    },
     /// Borra `saves/*/session.lock`.
     ClearWorldLocks,
     /// Adds a resource pack from `resourcepacks/` to the active ones in `options.txt`.
@@ -89,6 +95,9 @@ impl FixAction {
                 format!("Delete {relative_path} (regenerated on launch)")
             }
             FixAction::ReinstallLoader => "Reinstall the loader".into(),
+            FixAction::UpdateLoader { at_least } => {
+                format!("Update the loader to {at_least} or later")
+            }
             FixAction::ClearWorldLocks => "Delete the world locks (session.lock)".into(),
             FixAction::InstallDependency { mod_id } => {
                 format!("Install {mod_id} from Modrinth")
@@ -131,6 +140,17 @@ fn allowed_instance_file(relative_path: &str) -> Result<Vec<String>> {
             REGENERABLE_FILES.join(", ")
         )))
     }
+}
+
+/// The newest loader that is `at_least` that version: a stable one, or a beta if no stable one is.
+/// For months Quilt only published betas after 0.24, and its own library asks for 0.25.
+fn newest_loader<'a>(list: &'a [LoaderVersion], at_least: &str) -> Option<&'a str> {
+    let needed = Version::parse(at_least)?;
+    list.iter()
+        .filter_map(|v| Some((v.stable, Version::parse(&v.version)?, v.version.as_str())))
+        .filter(|(_, v, _)| *v >= needed)
+        .max_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)))
+        .map(|(_, _, name)| name)
 }
 
 /// Resolves the symbolic links of the folder that contains `path` and checks that it
@@ -519,6 +539,22 @@ impl Core {
                 pre.created = !hecho && pre.made.is_some();
                 msg
             }
+            FixAction::UpdateLoader { at_least } => {
+                self.ensure_instance_stopped(instance_id).await?;
+                let list = self
+                    .loader_versions(instance.game.loader, &instance.game.mc)
+                    .await?;
+                let Some(to) = newest_loader(&list, at_least).map(str::to_owned) else {
+                    return Err(Error::InvalidInput(format!(
+                        "there is no loader {at_least} or later for Minecraft {}",
+                        instance.game.mc
+                    )));
+                };
+                let new = to.clone();
+                self.update_instance(instance_id, |i| i.game.loader_version = Some(new))
+                    .await?;
+                Ok(format!("The loader of this instance is now {to}."))
+            }
             FixAction::ReinstallLoader => {
                 // Deleting the loader that the game has loaded breaks it while running.
                 self.ensure_instance_stopped(instance_id).await?;
@@ -565,6 +601,24 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_beta_loader_only_if_no_stable_one_is_enough() {
+        let list = [
+            ("0.30.0-beta.7", false),
+            ("0.29.0-beta.1", false),
+            ("0.24.0", true),
+            ("0.26.1", true),
+            ("0.26.0", true),
+        ]
+        .map(|(v, stable)| LoaderVersion {
+            version: v.into(),
+            stable,
+        });
+        assert_eq!(newest_loader(&list, "0.25.0"), Some("0.26.1"));
+        assert_eq!(newest_loader(&list, "0.27.0"), Some("0.30.0-beta.7"));
+        assert_eq!(newest_loader(&list, "0.31.0"), None);
+    }
 
     #[test]
     fn allowed_instance_file_rechaza_componentes_raros() {
