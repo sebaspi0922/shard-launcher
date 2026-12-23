@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use proptest::prelude::*;
 
+use crate::content::{Content, ContentEndpoints};
 use crate::instance::{GameVersion, Instance, LoaderKind, NewInstance};
 use crate::launcher::Core;
 use crate::proptest_util::config;
@@ -680,6 +681,100 @@ async fn sin_lista_en_cache_y_sin_datos_de_la_red_se_crea_como_antes() {
     })
     .await
     .unwrap();
+}
+
+/// Until 1.10 many Forge builds end in the branch in Maven (`1.7.10-10.13.4.1614-1.7.10`), but
+/// packs and other launchers write only the number: it is the same build.
+#[tokio::test]
+async fn un_pack_de_forge_antiguo_sin_la_rama_se_instala() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::forge::{Flavor, install, installed_id};
+    use crate::testutil::{sha1_hex, zip_bytes};
+
+    const FULL: &str = "1.7.10-10.13.4.1614-1.7.10";
+    let universal = format!("forge-{FULL}-universal.jar");
+    let profile = serde_json::json!({
+        "install": {
+            "path": format!("net.minecraftforge:forge:{FULL}"),
+            "filePath": universal,
+            "minecraft": "1.7.10",
+        },
+        "versionInfo": {
+            "id": "1.7.10-Forge10.13.4.1614-1.7.10",
+            "mainClass": "net.minecraft.launchwrapper.Launch",
+            "libraries": [{"name": format!("net.minecraftforge:forge:{FULL}")}],
+        },
+    });
+    let installer = zip_bytes(&[
+        ("install_profile.json", profile.to_string().as_bytes()),
+        (&universal, b"universal"),
+    ]);
+    let server = MockServer::start().await;
+    super::forge::maven_de_prueba(&server.uri());
+    let jar = format!("/net/minecraftforge/forge/{FULL}/forge-{FULL}-installer.jar");
+    for (route, body) in [
+        (
+            "/net/minecraftforge/forge/maven-metadata.xml".to_owned(),
+            lista_de_forge(&[
+                "1.7.10-10.13.4.1558-1.7.10",
+                FULL,
+                "1.8.9-11.15.1.2318-1.8.9",
+            ])
+            .into_bytes(),
+        ),
+        (format!("{jar}.sha1"), sha1_hex(&installer).into_bytes()),
+        (jar, installer),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(route))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+            .mount(&server)
+            .await;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let core = abrir_con_red(dir.path()).await;
+    let pack = |forge: &str| {
+        let index = serde_json::json!({
+            "formatVersion": 1, "game": "minecraft", "name": "viejo", "files": [],
+            "dependencies": {"minecraft": "1.7.10", "forge": forge},
+        });
+        let file = dir.path().join(format!("{forge}.mrpack"));
+        let zip = zip_bytes(&[("modrinth.index.json", index.to_string().as_bytes())]);
+        std::fs::write(&file, zip).unwrap();
+        file.to_str().unwrap().to_owned()
+    };
+    let content = Content::new(core.clone(), ContentEndpoints::default());
+    let done = content
+        .install_modpack(&pack("10.13.4.1614"), None)
+        .await
+        .unwrap();
+    let version = done.instance.game.loader_version.unwrap();
+
+    // An old installer does not run Java.
+    let java = std::path::Path::new("no-java");
+    let id = install(&core, Flavor::Forge, "1.7.10", &version, java)
+        .await
+        .unwrap();
+    assert_eq!(id, "1.7.10-Forge10.13.4.1614-1.7.10");
+    // It is found again without asking the network, with either name.
+    let before = server.received_requests().await.unwrap().len();
+    for name in [version.as_str(), "10.13.4.1614", "10.13.4.1614-1.7.10"] {
+        let found = installed_id(&core, Flavor::Forge, "1.7.10", name).await;
+        assert_eq!(found.unwrap().as_ref(), Some(&id), "{name}");
+    }
+    assert_eq!(server.received_requests().await.unwrap().len(), before);
+
+    // The start of a number is not its name, and neither is a build of another Minecraft.
+    for other in ["10.13.4.161", "10.13.4", "11.15.1.2318"] {
+        let err = content
+            .install_modpack(&pack(other), None)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("is not for Minecraft"), "{err}");
+    }
 }
 
 /// Fabric and Quilt profiles with a foreign `id`: they never overwrite another

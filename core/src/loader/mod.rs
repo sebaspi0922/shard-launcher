@@ -153,7 +153,11 @@ impl Core {
             Some(v) => {
                 // The list goes from newest to oldest: it does not go down to the stable.
                 let list = self.loader_versions(game.loader, &game.mc).await?;
-                let pos = |x: &str| list.iter().position(|l| l.version == x);
+                let pos = |x: &str| {
+                    let exact = list.iter().position(|l| l.version == x);
+                    // A pack can leave the branch out of an old Forge.
+                    exact.or_else(|| list.iter().position(|l| forge::same_build(&l.version, x)))
+                };
                 match (pos(v), pos(&to)) {
                     (Some(actual), Some(nueva)) => nueva < actual,
                     _ => true,
@@ -371,11 +375,13 @@ impl Core {
             && let Some(v) = game.loader_version.as_deref()
         {
             let cacheada = forge::cached_versions(self, forge::Flavor::Forge, &game.mc).await;
-            if !cacheada.as_ref().is_some_and(|l| l.iter().any(|x| x == v))
+            if !cacheada
+                .as_ref()
+                .is_some_and(|l| l.iter().any(|x| forge::same_build(x, v)))
                 && let Some(list) = forge::refreshed_versions(self, forge::Flavor::Forge, &game.mc)
                     .await
                     .or_else(|| cacheada.filter(|_| self.http().is_offline()))
-                && !list.iter().any(|x| x == v)
+                && !list.iter().any(|x| forge::same_build(x, v))
             {
                 return Err(Error::InvalidInput(format!(
                     "Forge {v} is not for Minecraft {}: it is not among its known versions",

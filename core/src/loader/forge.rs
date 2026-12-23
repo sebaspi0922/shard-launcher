@@ -339,6 +339,41 @@ fn pick_default(flavor: Flavor, list: &[String], promos: &Promos) -> String {
         .clone()
 }
 
+/// Whether `published`, a version of the Forge Maven without its Minecraft, is the build
+/// `asked`. Until 1.10 many end in the branch (`10.13.4.1614-1.7.10`, `10.12.2.1161-mc172`), and
+/// packs and other launchers write only the number.
+pub(crate) fn same_build(published: &str, asked: &str) -> bool {
+    published
+        .strip_prefix(asked)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+}
+
+/// Name with which Maven publishes the build `asked` (see `same_build`). It looks at the cached
+/// list, however old it is (a published name does not change), and only asks the network if it is
+/// not there. Without a list, or if nothing matches, `asked` as it is.
+async fn published_name(core: &Core, src: &Source, asked: &str) -> String {
+    if src.flavor != Flavor::Forge {
+        return asked.to_owned();
+    }
+    let find = |list: Vec<String>| {
+        let exact = list.iter().find(|v| *v == asked);
+        exact
+            .or_else(|| list.iter().find(|v| same_build(v, asked)))
+            .cloned()
+    };
+    let cached = tokio::fs::read_to_string(xml_cache_path(core, &src.metadata_url())).await;
+    let known = cached
+        .ok()
+        .and_then(|xml| find(filter_versions(src, &parse_maven_versions(&xml))));
+    let known = match known {
+        Some(name) => Some(name),
+        None => refreshed_versions(core, src.flavor, &src.mc)
+            .await
+            .and_then(find),
+    };
+    known.unwrap_or_else(|| asked.to_owned())
+}
+
 /// Where the `maven-metadata.xml` of `url` is cached.
 fn xml_cache_path(core: &Core, url: &str) -> PathBuf {
     let hash = hex::encode(Sha256::digest(url.as_bytes()));
@@ -460,8 +495,8 @@ pub async fn install(
     java: &Path,
 ) -> Result<String> {
     let src = Source::new(flavor, mc)?;
-    let loader_version = single_segment(loader_version)?;
-    let full = src.full_version(loader_version);
+    let loader_version = published_name(core, &src, single_segment(loader_version)?).await;
+    let full = src.full_version(&loader_version);
     // One install per loader version at a time (#414): two launches with the same loader
     // version would download the installer and run it and its processors at once over the
     // same files. The second waits and finds everything done. This lock comes before the
@@ -479,8 +514,8 @@ pub async fn install(
     install_from_jar(core, &src, &full, &installer, java).await
 }
 
-/// Version id if the loader is already fully installed (without running Java or using
-/// the network).
+/// Version id if the loader is already fully installed, without running Java. It only uses the
+/// network for the list of versions, if the build is neither installed nor in the cached one.
 pub async fn installed_id(
     core: &Core,
     flavor: Flavor,
@@ -488,13 +523,16 @@ pub async fn installed_id(
     loader_version: &str,
 ) -> Result<Option<String>> {
     let src = Source::new(flavor, mc)?;
-    let full = src.full_version(single_segment(loader_version)?);
-    let installer = core
-        .paths()
-        .installers_dir()
-        .join(src.installer_name(&full));
+    let loader_version = single_segment(loader_version)?;
+    let dir = core.paths().installers_dir();
+    let mut installer = dir.join(src.installer_name(&src.full_version(loader_version)));
     if !tokio::fs::try_exists(&installer).await.unwrap_or(false) {
-        return Ok(None);
+        // It may be there with the name that Maven gives it.
+        let name = published_name(core, &src, loader_version).await;
+        installer = dir.join(src.installer_name(&src.full_version(&name)));
+        if name == loader_version || !tokio::fs::try_exists(&installer).await.unwrap_or(false) {
+            return Ok(None);
+        }
     }
     let jar = installer.clone();
     let info = blocking(move || inspect_installer(&jar)).await?;
