@@ -34,7 +34,7 @@ use super::consent::write_eula_txt;
 use super::control::{self, Reply, Request};
 use crate::events::LogStream;
 use crate::fsutil::{now_secs, read_json, write_json};
-use crate::launch::{detach, kill_group, spawn_reader};
+use crate::launch::{ask_to_close, detach, kill_group, spawn_reader};
 use crate::launcher::Core;
 use crate::{Error, Result};
 
@@ -128,8 +128,8 @@ pub struct HostStatus {
     pub ready: bool,
     pub pid: Option<u32>,
     pub started_at: Option<i64>,
-    /// `false` with the server alive: its supervisor died suddenly, so there is no console or
-    /// orderly stop; `stop` kills it.
+    /// `false` with the server alive: its supervisor died suddenly, so there is no console and
+    /// `stop` can only signal it.
     pub supervised: bool,
 }
 
@@ -144,7 +144,7 @@ pub struct Players {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StopOutcome {
     pub server_id: String,
-    /// Killed by force: it did not exit with `stop` within the deadline, or it had no supervisor.
+    /// It did not exit with `stop` within the deadline and was killed, or it had no supervisor.
     pub forced: bool,
     pub exit_code: Option<i32>,
 }
@@ -275,9 +275,10 @@ impl Core {
     }
 
     /// Orderly stop: `stop` through the console and, if after `timeout` the server is still open,
-    /// its process group is killed. Without a supervisor (it died suddenly) the only thing left is
-    /// to kill it, after checking that the pid is still the server's (if it cannot be killed,
-    /// `server_running`). `server_not_running` if it is off.
+    /// its process group is killed. Without a supervisor (it died suddenly) there is no console:
+    /// after checking that the pid is still the server's, it gets SIGTERM and the same deadline
+    /// before being killed (Windows: killed at once). If it cannot be killed, `server_running`.
+    /// `server_not_running` if it is off.
     pub async fn stop_hosted_server(&self, id: &str, timeout: Duration) -> Result<StopOutcome> {
         let server = self.hosted_server(id).await?;
         let dir = self.hosted_server_dir(&server.id)?;
@@ -304,7 +305,18 @@ impl Core {
         let Some(pid) = record.server_pid else {
             return Err(Error::ServerNotRunning(server.id));
         };
-        kill_group(pid);
+        // Nobody holds its console to type `stop`, but on SIGTERM it saves its world and exits. On
+        // Windows nothing asks a program without a window to close: waiting would be for nothing.
+        if cfg!(unix) {
+            ask_to_close(pid);
+            let limit = Instant::now() + timeout;
+            while record.server_alive() && Instant::now() < limit {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+        if record.server_alive() {
+            kill_group(pid);
+        }
         let limit = Instant::now() + Duration::from_secs(5);
         while record.server_alive() {
             if Instant::now() >= limit {
