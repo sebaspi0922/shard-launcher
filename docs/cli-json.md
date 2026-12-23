@@ -349,6 +349,10 @@ the doctor's fixes do make one. To undo, use the opposite command.
 
 ### `modpack install <file|url> [--name N] [--dry-run]`
 
+The files that a CurseForge pack marks with `"required": false` (its author had them
+turned off) are downloaded and installed turned off, as `<file>.disabled`:
+`content enable` turns them on.
+
 With `--dry-run` it reads and validates the pack (and, on CurseForge, resolves
 its files) without creating the instance:
 
