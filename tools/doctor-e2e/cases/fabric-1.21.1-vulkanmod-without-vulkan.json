@@ -1,0 +1,29 @@
+{
+  "name": "fabric-1.21.1-vulkanmod-without-vulkan",
+  "family": "graphics",
+  "story": "The player installs VulkanMod for more frames on a computer whose graphics driver has no Vulkan.",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "vulkanmod"
+    }
+  ],
+  "env": {
+    "VK_ICD_FILENAMES": "/nonexistent/no-vulkan-driver.json",
+    "VK_DRIVER_FILES": "/nonexistent/no-vulkan-driver.json"
+  },
+  "truth": {
+    "causes": [
+      "graphics"
+    ],
+    "culprits": [
+      "vulkanmod"
+    ],
+    "why": "VulkanMod replaces OpenGL with Vulkan and needs a driver with Vulkan 1.2. Here the Vulkan loader finds no driver at all. The wiki of the mod gives that requirement: https://github.com/xCollateral/VulkanMod/wiki",
+    "repair": "remove VulkanMod, or install a graphics driver with Vulkan 1.2"
+  }
+}
