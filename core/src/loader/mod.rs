@@ -3,6 +3,7 @@
 
 pub mod fabric;
 pub mod forge;
+mod forge_client;
 
 #[cfg(test)]
 mod tests;
