@@ -24,7 +24,7 @@ use zip::write::SimpleFileOptions;
 use crate::events::{Event, EventBus, ProgressUnit};
 use crate::fsutil::{mtime_secs, now_secs, read_json, write_json};
 use crate::install::next_task_id;
-use crate::instance::{BackupSettings, GameVersion, JavaSettings};
+use crate::instance::{BackupSettings, GameVersion, Instance, JavaSettings};
 use crate::launcher::Core;
 use crate::paths::{is_plain_relative, single_segment};
 use crate::restos::RestoreMarker;
@@ -1285,17 +1285,20 @@ impl RestoreJob {
         // The version and the loader come back with the files: the copy's mods are no good on
         // another Minecraft. They are saved here, and before deleting the previous files, so that
         // closing Shard does not leave one without the other. The version, also if the Java
-        // settings next to it cannot be read.
+        // settings next to it cannot be read; `backup_game` already checked it.
         let java_restored = matches!(java, Some(Ok(_)));
         if java_restored || self.game.is_some() {
-            let saved = self.finish(self.core.update_instance(&self.instance_id, |i| {
+            let update = |i: &mut Instance| {
                 if let Some(Ok(java)) = &java {
                     i.java = java.clone();
                 }
                 if let Some(g) = &self.game {
                     i.game = g.clone();
                 }
-            }));
+            };
+            let core = &self.core;
+            let saved =
+                self.finish(core.update_instance_checking(&self.instance_id, false, update));
             if let Err(e) = saved {
                 if content_restored {
                     let _ = match &previous_content {
@@ -2574,6 +2577,49 @@ mod tests {
             assert!(matches!(r, Err(Error::Json { .. })), "{r:?}");
             assert_eq!(snapshot(&dir), before);
         }
+    }
+
+    /// The version is checked before touching anything and not again with the files half changed:
+    /// for Forge that can ask the network, and without one it waits up to a minute.
+    #[tokio::test]
+    async fn the_version_is_not_checked_again_with_the_files_already_moved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let dir = core.instance_dir(&id).unwrap();
+        put(&dir.join("game/mods/m.jar"), "for 1.21");
+        let backups = core.paths().backups_dir().join(&id);
+        fs::create_dir_all(&backups).unwrap();
+        write_zip(
+            &backups.join("backup-1700000000.zip"),
+            &[
+                (
+                    "instance.json",
+                    r#"{"game":{"mc":"1.20.1","loader":"forge","loader_version":"47.4.10"}}"#,
+                ),
+                ("game/mods/m.jar", "for 1.20.1"),
+            ],
+        );
+        let (extracted, go_on) = pause_at(&dir);
+        let restore = tokio::spawn({
+            let (core, id) = (core.clone(), id.clone());
+            async move {
+                core.restore_backup_without_safety_copy(&id, "backup-1700000000", RestoreMode::Full)
+                    .await
+            }
+        });
+        tokio::task::spawn_blocking(move || extracted.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        // A second check would read this list, which does not have that version, and reject it.
+        crate::loader::forge::sembrar_cache(&core, &["1.20.1-47.1.0"]).await;
+        go_on.send(()).unwrap();
+
+        restore.await.unwrap().unwrap();
+        let game = core.get_instance(&id).await.unwrap().game;
+        assert_eq!(game.loader_version.as_deref(), Some("47.4.10"));
+        assert_eq!(leer(&dir.join("game/mods/m.jar")), "for 1.20.1");
     }
 
     /// A broken `java` block does not take the version with it: the mods of the backup would stay

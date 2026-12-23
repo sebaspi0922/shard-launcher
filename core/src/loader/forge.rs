@@ -414,7 +414,7 @@ pub(crate) async fn cached_versions(core: &Core, flavor: Flavor, mc: &str) -> Op
 /// For tests: leaves in the cache a Forge `maven-metadata.xml` with these versions
 /// (`<mc>-<loader>`), as if the version picker had already downloaded it.
 #[cfg(test)]
-pub(super) async fn sembrar_cache(core: &Core, versiones: &[&str]) {
+pub(crate) async fn sembrar_cache(core: &Core, versiones: &[&str]) {
     let url = Source::new(Flavor::Forge, "1.21.1")
         .expect("mc válida")
         .metadata_url();

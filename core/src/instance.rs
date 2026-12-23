@@ -879,6 +879,17 @@ impl Core {
         id: &str,
         f: impl FnOnce(&mut Instance),
     ) -> Result<Instance> {
+        self.update_instance_checking(id, true, f).await
+    }
+
+    /// Like [`Core::update_instance`]. Without `check_game`, for whoever already checked the new
+    /// version and cannot wait now: checking one of Forge can ask the network.
+    pub(crate) async fn update_instance_checking(
+        &self,
+        id: &str,
+        check_game: bool,
+        f: impl FnOnce(&mut Instance),
+    ) -> Result<Instance> {
         let _guard = self.inner.instances_lock.lock().await;
         let mut instance = self.get_instance(id).await?;
         // `get_instance` already returns the folder id (on disks that do not distinguish case
@@ -887,7 +898,7 @@ impl Core {
         let before = instance.game.clone();
         f(&mut instance);
         // Only what changes: an already saved instance can still be edited.
-        if instance.game != before {
+        if check_game && instance.game != before {
             self.validate_game(&instance.game).await?;
         }
         instance.id = id_carpeta;
