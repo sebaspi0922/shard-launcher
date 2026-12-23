@@ -97,7 +97,7 @@ cargo test -p shard-ui --lib --test tokens --test propiedades_textos --test tecl
 
 Don't run `cargo fmt` on the whole project: a few files on `main` are not formatted and it would add them to your pull request. Finish with `git status` to see that only your files changed.
 
-Then run the tests of the part you touched: `cargo test -p lcore`, `cargo test -p shard-ui`, or one file with `--test <name>`. If a screen changed, also [compare its image](docs/development.md#screens-and-reference-images). [The exact commands the CI runs](docs/development.md#what-the-ci-runs) are in the development guide.
+Then run the tests of the part you touched: `cargo test -p lcore`, `CONTRASTE_ESCENAS=ninguna cargo test -p shard-ui` (that variable skips the slow contrast test), or one file with `--test <name>`. If a screen changed, also [compare its image](docs/development.md#screens-and-reference-images). [The exact commands the CI runs](docs/development.md#what-the-ci-runs) are in the development guide.
 
 The full set is long. Run what your change touches and let the CI do the rest.
 
