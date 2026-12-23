@@ -204,7 +204,8 @@ pub fn read_jar(path: &Path, file: &str, enabled: bool) -> JarMeta {
 
 /// Like [`read_jar`], for a Forge that ignores `mods.toml` (see [`forge_ignores_toml`]). If the
 /// jar may be for it, its mods keep the id, but not what those files ask for: jars for several
-/// versions bring both `mcmod.info` and `mods.toml`, and some old ones a `mods.toml` left over.
+/// versions bring both `mcmod.info` and `mods.toml`, some old ones a `mods.toml` left over, and
+/// others only name their class for old Forge in the manifest.
 /// If its classes say that it is only for a newer Forge, `mods.toml` is right and all stays.
 pub fn read_jar_for_old_forge(path: &Path, file: &str, enabled: bool) -> JarMeta {
     let mut meta = read_jar(path, file, enabled);
@@ -216,7 +217,9 @@ pub fn read_jar_for_old_forge(path: &Path, file: &str, enabled: bool) -> JarMeta
         && let Ok(mut zip) = zip::ZipArchive::new(f)
     {
         let toml = mods.iter().any(|m| m.format == MetaFormat::Forge);
-        if (toml || zip.index_for_name("mcmod.info").is_some())
+        if (toml
+            || zip.index_for_name("mcmod.info").is_some()
+            || old_forge_attribute(&mut zip) == Some(true))
             && !only_modern_forge(&mut zip, MAX_NESTED_BYTES)
         {
             mods.retain(|m| !toml || m.format == MetaFormat::Forge);
@@ -286,20 +289,25 @@ fn class_packages<R: Read + Seek>(zip: &zip::ZipArchive<R>) -> Vec<String> {
 /// for it without any `@Mod` class.
 const OLD_FORGE_ATTRIBUTES: [&str; 3] = ["FMLCorePlugin", "TweakClass", "FMLAT"];
 
+/// Does the manifest have one of [`OLD_FORGE_ATTRIBUTES`]? `None` if it cannot be read whole.
+fn old_forge_attribute<R: Read + Seek>(zip: &mut zip::ZipArchive<R>) -> Option<bool> {
+    let Some(l) = read_raw(zip, "META-INF/MANIFEST.MF", MAX_ENTRY_BYTES) else {
+        return Some(false);
+    };
+    let text = String::from_utf8_lossy(&l.bytes);
+    (l.cabe && l.completa).then(|| {
+        text.lines()
+            .any(|l| OLD_FORGE_ATTRIBUTES.iter().any(|a| l.starts_with(a)))
+    })
+}
+
 /// Are all the `@Mod` classes of the jar (at least one) for Forge 1.13 or later? When in doubt
 /// (something that cannot be read, clues of an old part), no. It reads classes up to `left` bytes,
 /// adding what they take up compressed and decompressed: many entries can point to the same huge
 /// data, or to data that decompresses to nothing.
 fn only_modern_forge<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, mut left: u64) -> bool {
-    if let Some(l) = read_raw(zip, "META-INF/MANIFEST.MF", MAX_ENTRY_BYTES) {
-        let text = String::from_utf8_lossy(&l.bytes);
-        if !(l.cabe && l.completa)
-            || text
-                .lines()
-                .any(|l| OLD_FORGE_ATTRIBUTES.iter().any(|a| l.starts_with(a)))
-        {
-            return false;
-        }
+    if old_forge_attribute(zip) != Some(false) {
+        return false;
     }
     let mut modern = false;
     for i in 0..zip.len() {
