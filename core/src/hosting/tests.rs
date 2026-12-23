@@ -117,6 +117,28 @@ async fn aceptar_el_eula_anota_quien_cuando_y_que_y_conserva_lo_demas() {
     assert!(!ruta.with_file_name("server").join("eula.txt").exists());
 }
 
+/// Two processes that change different fields of the same server at once (the app and the CLI):
+/// both changes stay.
+#[tokio::test]
+async fn two_processes_changing_one_server_keep_both_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, cli) = (core(dir.path()).await, core(dir.path()).await);
+    let s = app
+        .create_hosted_server(nuevo("Survival", ServerKind::Vanilla))
+        .await
+        .unwrap();
+    for n in 1..=10 {
+        let (a, b) = tokio::join!(
+            app.update_hosted_server(&s.id, |s| s.port = n),
+            cli.update_hosted_server(&s.id, |s| s.memory_mb = u32::from(n)),
+        );
+        a.unwrap();
+        b.unwrap();
+        let s = app.hosted_server(&s.id).await.unwrap();
+        assert_eq!((s.port, s.memory_mb), (n, u32::from(n)), "round {n}");
+    }
+}
+
 #[tokio::test]
 async fn sin_el_eula_no_arranca_ni_toca_nada() {
     let dir = tempfile::tempdir().unwrap();

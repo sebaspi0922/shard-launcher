@@ -6,21 +6,18 @@
 //!
 //! A single `#[test]`: the Slint test backend starts once per process.
 
+mod comun;
+use comun::NoActions;
+
 use std::path::PathBuf;
 
 use lcore::world::ScreenshotInfo;
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::screenshots::{Pixels, Screenshots, THUMB_WIDTH, THUMBS_MAX_BYTES};
 use shard_ui::{InstanceTab, MainWindow, ScreenshotsState};
 use slint::{ComponentHandle, Model};
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn play(&self, _: &str) {}
-}
 
 const ID: &str = "survival-amigos";
 const CAPTURAS: usize = 260;

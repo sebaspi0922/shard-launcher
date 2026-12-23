@@ -312,3 +312,130 @@ fn dependencia_con_versiones_alternativas() {
             .contains("1.20.1 or 1.20.2")
     );
 }
+
+/// Fabric, Quilt and Forge write in English the version that a mod asks for, and the Spanish
+/// explanation said «Se necesita la versión any 0.8.x version».
+#[test]
+fn the_required_version_is_in_the_language_of_the_interface() {
+    use lcore::doctor::{DoctorInput, DoctorReport, analyze};
+    use shard_ui::doctor::Report;
+
+    let explain = |asked: &str, lang: &str| {
+        let log = format!(
+            "[main/ERROR]: Incompatible mods found!\n\t - Mod 'Iris' (iris) 1.8.8 requires {asked} of mod 'Sodium' (sodium), but only the wrong version is present: 0.5.13!\n"
+        );
+        let report = DoctorReport {
+            healthy: false,
+            diagnoses: analyze(&DoctorInput {
+                log_tail: Some(log),
+                ..DoctorInput::default()
+            }),
+            crash_excerpt: None,
+            crash_report_path: None,
+        };
+        Report::localized(&report, lang).diagnoses[0]
+            .explanation
+            .clone()
+    };
+    for (asked, es, en) in [
+        ("any 0.8.x version", "0.8.x", "0.8.x"),
+        ("version 0.6.9", "0.6.9", "0.6.9"),
+        (
+            "version 0.6.9 or later",
+            "0.6.9 o posterior",
+            "0.6.9 or later",
+        ),
+        (
+            "version 0.6.9 or earlier",
+            "0.6.9 o anterior",
+            "0.6.9 or earlier",
+        ),
+        ("any version after 0.6", "posterior a 0.6", "later than 0.6"),
+        (
+            "any version before 0.7",
+            "anterior a 0.7",
+            "earlier than 0.7",
+        ),
+        (
+            "any version between 0.6 (inclusive) and 0.7 (exclusive)",
+            "0.6 o posterior y anterior a 0.7",
+            "0.6 or later and earlier than 0.7",
+        ),
+        (
+            "any 0.6.x version, version 0.7.1 or version 0.8 or later",
+            "0.6.x, 0.7.1 o 0.8 o posterior",
+            "0.6.x, 0.7.1 or 0.8 or later",
+        ),
+        (
+            "at least version 0.6 or any newer version",
+            "0.6 o posterior",
+            "0.6 or later",
+        ),
+        ("version [0.6.0, ∞)", "0.6.0 o posterior", "0.6.0 or later"),
+        (
+            "version (0.6.0, 0.7.0)",
+            "posterior a 0.6.0 y anterior a 0.7.0",
+            "later than 0.6.0 and earlier than 0.7.0",
+        ),
+        // A range, or a sentence that is not known, stays as it is.
+        (">=0.6 <0.7", ">=0.6 <0.7", ">=0.6 <0.7"),
+        (
+            "some other version",
+            "some other version",
+            "some other version",
+        ),
+    ] {
+        assert_eq!(
+            explain(asked, "es"),
+            format!("La instancia tiene sodium 0.5.13. Se necesita la versión {es}.")
+        );
+        assert_eq!(
+            explain(asked, "en"),
+            format!("sodium 0.5.13 is installed. The required version is {en}.")
+        );
+    }
+}
+
+/// Forge and NeoForge, with the colors of their messages too.
+#[test]
+fn the_version_that_forge_asks_for_is_in_the_language_of_the_interface() {
+    use lcore::doctor::{DoctorInput, DoctorReport, analyze};
+    use shard_ui::doctor::Report;
+
+    for (asked, es, en) in [
+        (
+            "0.6.10 or above, and below 1.0.0",
+            "0.6.10 o posterior y anterior a 1.0.0",
+            "0.6.10 or later and earlier than 1.0.0",
+        ),
+        (
+            "§o0.6.10 or above§r",
+            "0.6.10 o posterior",
+            "0.6.10 or later",
+        ),
+        (
+            "between 1.19 and 1.19.2 (inclusive)",
+            "1.19 o posterior y 1.19.2 o anterior",
+            "1.19 or later and 1.19.2 or earlier",
+        ),
+    ] {
+        let mut diagnoses = analyze(&DoctorInput {
+            log_tail: Some(format!(
+                "\tFailure message: Mod jei requires mezz_config {asked}\n\t\tCurrently, mezz_config is not installed\n"
+            )),
+            ..DoctorInput::default()
+        });
+        // Without the list, the text is the one that names the version.
+        diagnoses[0].params.remove("dependencies");
+        let report = DoctorReport {
+            healthy: false,
+            diagnoses,
+            crash_excerpt: None,
+            crash_report_path: None,
+        };
+        for (lang, want) in [("es", es), ("en", en)] {
+            let got = &Report::localized(&report, lang).diagnoses[0].explanation;
+            assert!(got.contains(&format!("mezz_config ({want})")), "{got}");
+        }
+    }
+}

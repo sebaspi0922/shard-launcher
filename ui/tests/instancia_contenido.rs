@@ -6,12 +6,11 @@
 //! A single `#[test]`: the Slint test backend starts once per process.
 
 mod comun;
-use comun::click_y_settle as click;
 use comun::*;
+use comun::{all_by_label as by_label, click_y_settle as click};
 
 use std::rc::Rc;
 
-use i_slint_backend_testing::ElementHandle;
 use shard_ui::controller::Controller;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder, inst_content as fx};
@@ -76,10 +75,6 @@ fn loaded(lang: &str) -> App {
             .all(|s| s.starts_with("content-icon https://cdn.modrinth.com/data/test/"))
     );
     a
-}
-
-fn by_label(ui: &MainWindow, label: &str) -> Vec<ElementHandle> {
-    ElementHandle::find_by_accessible_label(ui, label).collect()
 }
 
 fn key(ui: &MainWindow, text: &str) {
