@@ -1071,7 +1071,7 @@ pub fn sample_report() -> Report {
                 id: "mod_dependency".into(),
                 category: "missing_dependency".into(),
                 severity: "critical".into(),
-                title: "Falta una dependencia de un mod".into(),
+                title: "sodium no es la versión correcta".into(),
                 explanation: "sodium-extra necesita una versión más nueva de Sodium. Actualiza Sodium o desactiva sodium-extra.".into(),
                 confidence: 92,
                 culprit: Some("sodium-extra-0.5.4+mc1.21.4.jar".into()),
@@ -1133,7 +1133,7 @@ pub fn sample_plan(applied: bool) -> crate::doctor::Plan {
     Plan {
         actions: vec![
             PlanAction {
-                title: "Falta una dependencia de un mod".into(),
+                title: "sodium no es la versión correcta".into(),
                 description:
                     "sodium-0.5.11.jar → sodium-fabric-0.6.13+mc1.21.4.jar (mc1.21.4-0.6.13-fabric)"
                         .into(),

@@ -31,9 +31,10 @@ description: Find out why a Minecraft instance in Shard crashed or does not star
   `install_dependency` and `update_mod` change files. Shard backs up the instance first and
   returns that `backup`; `restore_backup` with its id as `backup_id` and `confirm: true` puts
   everything back.
-- `set_memory`, `remove_jvm_arg` and `clear_jvm_args` only change the instance's settings.
+- `set_memory`, `remove_jvm_arg`, `clear_jvm_args` and `update_loader` only change the
+  instance's settings.
 - `clear_world_locks`, `reinstall_loader` and `install_java` make no backup.
 
 Fixes that touch files fail with `instance_running` while the game is open. `install_java`,
-`install_dependency` and `update_mod` need a connection. For only the log, without
+`install_dependency`, `update_mod` and `update_loader` need a connection. For only the log, without
 diagnoses, use `read_logs`.

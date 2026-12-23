@@ -812,6 +812,7 @@ impl Core {
             let propios = [
                 crate::sessions::RECORD_FILE,
                 crate::doctor::autofix::UNDO_FILE,
+                crate::doctor::settled::APPLIED_FILE,
                 crate::doctor::bisect::SNAPSHOT_DIR,
                 TRASH_BACKUPS,
                 IMPORT_STAGING_LOCK,
@@ -3906,6 +3907,7 @@ mod tests {
                     running: false,
                     ended_at: Some(now_secs()),
                     stop_requested: false,
+                    ending: None,
                 };
                 core.write_launch_record(&id, &record).await.unwrap();
             }

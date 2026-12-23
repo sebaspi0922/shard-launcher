@@ -528,6 +528,9 @@ impl Core {
             Ok((report, None)) => Ok(report),
             Err(e) => Err(e),
         };
+        if report.is_ok() && mode != RestoreMode::WorldsOnly {
+            self.forget_applied_fixes(&instance.id).await;
+        }
         self.inner.events.emit(Event::TaskFinished {
             task_id,
             ok: report.is_ok(),

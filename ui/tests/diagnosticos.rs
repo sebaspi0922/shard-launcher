@@ -86,6 +86,11 @@ fn catalogo_del_doctor() {
             ("java_version_mismatch_tool", ""),
             ("java_version_mismatch_flag", "flag"),
             ("java_version_mismatch_mod", "mod_file required"),
+            ("java_version_mismatch_only", "only_for required"),
+            ("loader_too_old", "actual expected loader required_by"),
+            ("corrupted_config", "file"),
+            ("corrupted_world", "world"),
+            ("mod_needs_newer_opengl", "mod_file needs"),
             ("reserve_space_failed", "current"),
             ("out_of_memory", "current"),
             ("out_of_memory_native", ""),
@@ -126,7 +131,7 @@ fn catalogo_del_doctor() {
             ("access_denied_writing", ""),
             ("optifine_incompatibility", ""),
             ("loader_install_broken", ""),
-            ("wrong_loader_mod", "instance_loader"),
+            ("wrong_loader_mod", "instance_loader mod_file"),
             ("memory_exceeds_ram", "current total"),
             ("low_memory_for_mods", "current mods"),
             ("incompatible_mods", "actual mod_file other other_file"),
@@ -200,11 +205,11 @@ fn plan_sin_red_con_el_nucleo_real() {
         assert!(!json.contains("error_code"));
         let plan = Plan::localized(&raw, "en");
         let blocked = plan.actions.iter().find(|a| a.error.is_some()).unwrap();
-        assert_eq!(blocked.title, "Missing mod dependency");
+        assert_eq!(blocked.title, "fabric-api is missing");
         assert!(blocked.description.contains("Install fabric-api"));
         assert_eq!(blocked.error.as_deref(), Some("Offline, and what’s needed isn’t cached."));
         let failed = plan.actions.iter().find(|a| a.result.is_some()).unwrap();
-        assert_eq!(failed.title, "Damaged options file");
+        assert_eq!(failed.title, "The game settings are damaged");
         assert_eq!(failed.result, Some((false, i18n::text("en", "errInvalidInput"))));
     });
 }
@@ -270,6 +275,44 @@ fn dependencia_sin_restriccion_de_version() {
             .explanation
             .contains("base (any version)")
     );
+}
+
+/// Without a known cause, the explanation says what to try, in the language of the interface.
+#[test]
+fn an_unknown_cause_comes_with_what_to_try() {
+    use lcore::doctor::{DoctorInput, DoctorReport, ModFile, analyze};
+    use shard_ui::doctor::Report;
+
+    let explain = |last_added: &[&str], lang: &str| {
+        let diagnoses = analyze(&DoctorInput {
+            crash_text: Some("---- Minecraft Crash Report ----\nDescription: Initializing game\n\njava.lang.IllegalStateException: nope\n\tat net.minecraft.class_310.<init>(class_310.java:1)\n".into()),
+            mods: ["sodium.jar", "lithium.jar"]
+                .map(|f| ModFile { file_name: f.into(), enabled: true })
+                .into(),
+            last_added: last_added.iter().map(|f| (*f).to_owned()).collect(),
+            ..DoctorInput::default()
+        });
+        assert_eq!(diagnoses[0].fix, None);
+        let report = DoctorReport {
+            healthy: false,
+            diagnoses,
+            crash_excerpt: None,
+            crash_report_path: None,
+        };
+        Report::localized(&report, lang).diagnoses[0]
+            .explanation
+            .clone()
+    };
+    assert_eq!(
+        explain(&["lithium.jar"], "es"),
+        "El Doctor no reconoce la causa. Prueba esto: desactiva lo último que añadiste (lithium.jar) y vuelve a jugar. Si el juego abre, era eso."
+    );
+    assert_eq!(
+        explain(&["lithium.jar"], "en"),
+        "The doctor does not recognize the cause. Try this: disable the last you added (lithium.jar) and play again. If the game opens, that was it."
+    );
+    assert!(explain(&[], "es").contains("la mitad de tus mods"));
+    assert!(explain(&[], "en").contains("half of your mods"));
 }
 
 #[test]

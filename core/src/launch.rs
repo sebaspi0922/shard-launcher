@@ -712,6 +712,7 @@ impl Core {
                 running: true,
                 ended_at: None,
                 stop_requested: false,
+                ending: None,
             },
         )
         .await
@@ -795,6 +796,12 @@ impl Core {
                 code
             };
             let seconds = started.elapsed().as_secs();
+            if !asked {
+                let ending = crate::sessions::Ending { code, signal };
+                core.record_ending(&instance_id, pid, started_at, ending)
+                    .await
+                    .unwrap_or_else(|e| tracing::warn!(error = %e, "could not save how it ended"));
+            }
             // The record is closed first: this way another process does not count it as well.
             core.end_watched_session(&instance_id, pid, started_at, seconds)
                 .await;
