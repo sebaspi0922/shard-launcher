@@ -1779,6 +1779,67 @@ async fn limpia_los_bloqueos_de_mundo() {
     assert!(game.join("saves/tres/level.dat").exists());
 }
 
+/// A `java` that says it is that version (the probe only reads its output).
+#[cfg(unix)]
+fn fake_java(dir: &std::path::Path, major: u32) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join(format!("java-{major}/bin/java"));
+    write(
+        &bin,
+        &format!("#!/bin/sh\necho '    java.version = {major}.0.1' >&2\n"),
+    );
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}
+
+/// The game opens with the Java chosen by hand or with the one its Minecraft asks for: having the
+/// right one on the disk does not fix anything if the instance goes on using the other.
+#[cfg(unix)]
+#[tokio::test]
+async fn installing_java_makes_the_instance_use_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let game = fabric();
+    write(
+        &core.paths().versions_dir().join("1.20.4/1.20.4.json"),
+        r#"{"id":"1.20.4","type":"release","mainClass":"x","libraries":[],"javaVersion":{"component":"java-runtime-gamma","majorVersion":17}}"#,
+    );
+    let inst = core
+        .create_instance(NewInstance {
+            name: "Java".into(),
+            game,
+        })
+        .await
+        .unwrap();
+    let (j8, j17, j21) = (
+        fake_java(dir.path(), 8),
+        fake_java(dir.path(), 17),
+        fake_java(dir.path(), 21),
+    );
+    core.update_settings(|s| {
+        s.java_overrides.insert(17, j17.clone());
+        s.java_overrides.insert(21, j21.clone());
+    })
+    .await
+    .unwrap();
+    let path_after = async |major| {
+        core.apply_fix(&inst.id, &FixAction::InstallJava { major })
+            .await
+            .unwrap();
+        core.get_instance(&inst.id).await.unwrap().java.path
+    };
+
+    // An old Java chosen by hand gives way to the one of the game.
+    core.update_instance(&inst.id, |i| i.java.path = Some(j8))
+        .await
+        .unwrap();
+    assert_eq!(path_after(17).await, None);
+    // A mod asks for a newer one than the game: without choosing it, the game opens with 17.
+    assert_eq!(path_after(21).await, Some(j21));
+    // Back to the one of the game.
+    assert_eq!(path_after(17).await, None);
+}
+
 #[tokio::test]
 async fn instalar_java_y_reinstalar_loader() {
     let dir = tempfile::tempdir().unwrap();
