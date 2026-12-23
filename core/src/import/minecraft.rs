@@ -20,12 +20,12 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::common::{
-    MAX_META_BYTES, Progress, Tree, alloc_id, copy_tree, guard_overlap, read_capped,
+    MAX_META_BYTES, Progress, Tree, alloc_id, copy_file, copy_tree, guard_overlap, read_capped,
 };
 use crate::fsutil::{blocking, mtime_secs, now_secs};
 use crate::instance::{
     BackupSettings, GameVersion, INSTANCE_SCHEMA, ImportedFrom, Instance, JavaSettings, LoaderKind,
-    Staging, WindowSettings, slugify,
+    Staging, WindowSettings, reservar_y_mover, slugify,
 };
 use crate::launcher::Core;
 use crate::notice::{self, Warnings};
@@ -740,16 +740,17 @@ impl Core {
         progress: &std::sync::Arc<Progress>,
     ) -> Result<(String, u64)> {
         let base = work.base.clone();
-        let (source, game_dir, data_root) = (
+        let (source, staging, data_root) = (
             plan.source.clone(),
-            staged.join("game"),
+            staged.to_path_buf(),
             self.paths().root().to_path_buf(),
         );
         let prog = progress.clone();
         let copied = blocking(move || -> Result<u64> {
-            let mut copied = copy_tree(&work.content_root, &game_dir, &work.tree, &prog)?;
-            if let Some((_, tree)) = &work.version_dir {
-                copied += copy_tree(&source, &data_root, tree, &prog)?;
+            let mut copied =
+                copy_tree(&work.content_root, &staging.join("game"), &work.tree, &prog)?;
+            if let Some((rel, tree)) = &work.version_dir {
+                copied += copy_version_dir(&source, &staging, &data_root, rel, tree, &prog)?;
             }
             Ok(copied)
         })
@@ -770,6 +771,7 @@ impl Core {
             imported_from: Some(ImportedFrom {
                 kind: IMPORT_KIND.to_owned(),
                 original_id: plan.source.display().to_string(),
+                folder: None,
                 extra: Default::default(),
             }),
             extra: Default::default(),
@@ -779,6 +781,65 @@ impl Core {
             .await?;
         Ok((instance.id, copied))
     }
+}
+
+/// Copies `rel` (`versions/<id>`) from `source` to `data_root`, whole or not at all: the next
+/// import takes a `versions/<id>` that is there for a good one, and a Custom version cannot be
+/// downloaded again. It is copied inside the staging folder, which is swept if this is cut, and
+/// then moved; if `versions/` is on another disk, through a hidden folder next to it.
+fn copy_version_dir(
+    source: &Path,
+    staged: &Path,
+    data_root: &Path,
+    rel: &Path,
+    tree: &Tree,
+    progress: &Progress,
+) -> Result<u64> {
+    let dst = data_root.join(rel);
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
+    }
+    let tmp = staged.join(".version");
+    let copied = copy_tree(source, &tmp, tree, progress)?;
+    let placed = match reservar_y_mover(&tmp.join(rel), &dst) {
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
+            let near = dst.with_file_name(format!(
+                ".{}.importando",
+                dst.file_name().unwrap_or_default().to_string_lossy()
+            ));
+            // What an import that was cut here left.
+            let _ = fs::remove_dir_all(&near);
+            let placed =
+                copy_dir(&tmp.join(rel), &near).and_then(|()| reservar_y_mover(&near, &dst));
+            let _ = fs::remove_dir_all(&near);
+            placed
+        }
+        placed => placed,
+    };
+    match placed {
+        Ok(()) => {}
+        // Another import brought it in the meantime: that one stays.
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(Error::io(&dst, e)),
+    }
+    // What is left of it does not go with the instance.
+    fs::remove_dir_all(&tmp).map_err(|e| Error::io(&tmp, e))?;
+    Ok(copied)
+}
+
+/// Copies a folder that only has files and folders.
+fn copy_dir(src: &Path, dst: &Path) -> io::Result<()> {
+    fs::create_dir(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let to = dst.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &to)?;
+        } else {
+            copy_file(&entry.path(), &to)?;
+        }
+    }
+    Ok(())
 }
 
 fn plan(
@@ -1102,6 +1163,118 @@ mod no_pisa {
     #[tokio::test]
     async fn si_la_copia_falla_no_se_borra_la_instancia_ajena() {
         caso(true).await;
+    }
+
+    /// A Custom version that is cut while it is copied does not stay in `versions/`: the next
+    /// import would take it for a good one, and it cannot be downloaded again.
+    #[tokio::test]
+    async fn una_version_propia_a_medias_no_se_queda() {
+        const ID: &str = "OptiFine_1.20.1_HD_U_I6";
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, data) = (tmp.path().join(".minecraft"), tmp.path().join("data"));
+        let version = src.join("versions").join(ID);
+        escribir(
+            &version.join(format!("{ID}.json")),
+            &format!(r#"{{"id":"{ID}","inheritsFrom":"1.20.1","type":"release"}}"#),
+        );
+        // Copied before the one that fails.
+        escribir(&version.join("0.txt"), "0");
+        let jar = version.join(format!("{ID}.jar"));
+        escribir(&jar, "jar");
+        let core = Core::open(Options {
+            data_dir: Some(data.clone()),
+            secrets: Some(Arc::new(MemoryStore::default())),
+            offline: true,
+            ..Options::default()
+        })
+        .await
+        .unwrap();
+
+        let opts = DotMinecraftImport::new(&src);
+        let (job, paths) = (opts.clone(), core.paths().clone());
+        let (plan, work) = blocking(move || plan(&job, &paths)).await.unwrap();
+        assert!(plan.copies_version_dir);
+        fs::remove_file(&jar).unwrap();
+        let report = DotMinecraftReport {
+            plan,
+            imported: None,
+            copied_files: 0,
+        };
+        assert!(core.run_planned_dot_minecraft(report, work).await.is_err());
+        let (versions, instances) = (data.join("versions"), data.join("instances"));
+        for dir in [&versions, &instances] {
+            let left = fs::read_dir(dir).map_or(0, |d| d.count());
+            assert_eq!(left, 0, "nothing half copied in {dir:?}");
+        }
+
+        // The second try brings it whole.
+        escribir(&jar, "jar");
+        let r = core.import_dot_minecraft(&opts).await.unwrap();
+        assert!(r.plan.copies_version_dir);
+        assert_eq!(r.copied_files, 3);
+        let mut names: Vec<_> = fs::read_dir(versions.join(ID))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        let whole = [
+            "0.txt".to_owned(),
+            format!("{ID}.jar"),
+            format!("{ID}.json"),
+        ];
+        assert_eq!(names, whole);
+        assert_eq!(fs::read_dir(&versions).unwrap().count(), 1);
+        let instance = instances.join(r.imported.unwrap());
+        assert!(!instance.join(".version").exists());
+    }
+
+    /// With `instances/` on another disk than `versions/`, a Custom version comes in too.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn una_version_propia_llega_a_otro_disco() {
+        use std::os::unix::fs::MetadataExt;
+        const ID: &str = "OptiFine_1.20.1_HD_U_I6";
+        let tmp = tempfile::tempdir().unwrap();
+        let Ok(other) = tempfile::tempdir_in("/dev/shm") else {
+            return;
+        };
+        let dev = |p: &Path| fs::metadata(p).unwrap().dev();
+        if dev(tmp.path()) == dev(other.path()) {
+            return;
+        }
+        let (src, data) = (tmp.path().join(".minecraft"), tmp.path().join("data"));
+        let version = src.join("versions").join(ID);
+        escribir(
+            &version.join(format!("{ID}.json")),
+            &format!(r#"{{"id":"{ID}","inheritsFrom":"1.20.1","type":"release"}}"#),
+        );
+        escribir(&version.join("natives/a.so"), "so");
+        fs::create_dir_all(&data).unwrap();
+        std::os::unix::fs::symlink(other.path(), data.join("instances")).unwrap();
+        // What one that was cut here left.
+        escribir(
+            &data.join(format!("versions/.{ID}.importando/old")),
+            "half copied",
+        );
+        let core = Core::open(Options {
+            data_dir: Some(data.clone()),
+            secrets: Some(Arc::new(MemoryStore::default())),
+            offline: true,
+            ..Options::default()
+        })
+        .await
+        .unwrap();
+
+        let r = core
+            .import_dot_minecraft(&DotMinecraftImport::new(&src))
+            .await
+            .unwrap();
+        assert!(r.imported.is_some());
+        let versions = data.join("versions");
+        assert_eq!(fs::read_dir(&versions).unwrap().count(), 1);
+        assert!(versions.join(ID).join(format!("{ID}.json")).is_file());
+        assert!(versions.join(ID).join("natives/a.so").is_file());
+        assert!(!versions.join(ID).join("old").exists());
     }
 
     /// A name that ends in a number continues from its own id: `survival-2024` taken gives

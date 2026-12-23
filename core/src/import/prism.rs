@@ -553,6 +553,7 @@ impl Core {
             imported_from: Some(ImportedFrom {
                 kind: iw.kind.to_owned(),
                 original_id: iw.original_id.clone(),
+                folder: None,
                 extra: Default::default(),
             }),
             extra: Default::default(),

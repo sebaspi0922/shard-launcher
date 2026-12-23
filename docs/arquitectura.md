@@ -200,7 +200,7 @@ Root `<data>`: `~/.local/share/<app-id>` (Linux), `%APPDATA%\<app-id>` (Windows)
   "window": { "width": null, "height": null, "fullscreen": false },
   "backups": { "auto": true, "interval_hours": 72, "max_count": 3 },
   "dev_console": false,
-  "imported_from": { "kind": "roxy", "original_id": "fabulously-optimized-1785816370" }
+  "imported_from": { "kind": "roxy", "original_id": "fabulously-optimized-1785816370", "folder": "<account>/instances/fabulously-optimized-1785816370" }
 }
 ```
 

@@ -1397,7 +1397,7 @@ pub const ESTADOS: &[Estado] = &[
         st.set_import_error(que());
         st.set_import_error_detail(detalle());
         st.set_roxy_status(2);
-        st.set_minecraft_status(2);
+        st.set_minecraft_status(3);
     }),
     // Ajustes.
     est("settings_es", "cargando", |c| {

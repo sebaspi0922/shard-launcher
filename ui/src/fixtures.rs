@@ -1171,7 +1171,7 @@ pub fn sample_sources() -> Sources {
     Sources {
         roxy: Some("/home/user/.local/share/.roxy".into()),
         minecraft: Some("/home/user/.minecraft".into()),
-        minecraft_launcher: Default::default(),
+        ..Default::default()
     }
 }
 

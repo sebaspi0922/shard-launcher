@@ -138,7 +138,8 @@ impl Core {
         Ok(self.scan_roxy(opts).await?.0)
     }
 
-    /// Imports from Roxy. With `dry_run` it only returns the plan.
+    /// Imports from Roxy. With `dry_run` it only returns the plan. An instance that cannot be
+    /// copied does not leave out the ones after it: the first error is returned at the end.
     pub async fn import_roxy(&self, opts: &RoxyImportOptions) -> Result<ImportReport> {
         let (mut plan, work) = self.scan_roxy(opts).await?;
         let mut report = ImportReport {
@@ -163,7 +164,15 @@ impl Core {
     }
 
     async fn scan_roxy(&self, opts: &RoxyImportOptions) -> Result<(ImportPlan, Work)> {
-        let existing = self.imported_ids(IMPORT_KIND).await?;
+        let existing: Vec<Imported> = self
+            .list_instances()
+            .await?
+            .into_iter()
+            .filter_map(|i| {
+                let from = i.imported_from.filter(|f| f.kind == IMPORT_KIND)?;
+                Some(Imported { from, id: i.id })
+            })
+            .collect();
         let opts = opts.clone();
         let paths = self.paths().clone();
         blocking(move || scan(&opts, &paths, &existing)).await
@@ -177,8 +186,17 @@ impl Core {
         report: &mut ImportReport,
         progress: &Arc<Progress>,
     ) -> Result<()> {
+        let mut failed = None;
         for iw in &work.instances {
-            let (id, done) = self.import_one(iw, opts, progress).await?;
+            let (id, done) = match self.import_one(iw, opts, progress).await {
+                Ok(done) => done,
+                // Without room the next ones would only be copied to be thrown away.
+                Err(e) if matches!(e.cause(), Some("disk_full" | "quota")) => return Err(e),
+                Err(e) => {
+                    failed.get_or_insert(e);
+                    continue;
+                }
+            };
             // The id may differ from the planned one if another took it in the meantime.
             if let Some(p) = plan
                 .instances
@@ -201,7 +219,7 @@ impl Core {
             report.linked_files += done.linked;
             plan.warnings.extend(done.warnings);
         }
-        Ok(())
+        failed.map_or(Ok(()), Err)
     }
 
     /// Imports an instance and returns its id. It copies it (with its backups) to a hidden
@@ -263,7 +281,10 @@ impl Core {
             write_json(&backups_dst.join("backups.json"), &index).await?;
         }
 
-        let instance = map_instance(&iw.raw, &iw.original_id, id, &iw.src_dir);
+        let mut instance = map_instance(&iw.raw, &iw.original_id, id, &iw.src_dir);
+        if let Some(from) = &mut instance.imported_from {
+            from.folder = Some(iw.folder.clone());
+        }
         let instance = self
             .place_imported(staged, &iw.new_id, &iw.base, instance)
             .await?;
@@ -443,6 +464,7 @@ fn map_instance(raw: &RoxyInstance, original_id: &str, new_id: &str, src_dir: &P
         imported_from: Some(ImportedFrom {
             kind: IMPORT_KIND.to_owned(),
             original_id: original_id.to_owned(),
+            folder: None,
             extra: Default::default(),
         }),
         extra: Default::default(),
@@ -671,10 +693,42 @@ fn instance_filter(skip_logs: bool) -> impl Fn(&Path, bool) -> bool {
 // Plan
 // ---------------------------------------------------------------------------
 
+/// An instance of the library that came from Roxy.
+struct Imported {
+    from: ImportedFrom,
+    id: String,
+}
+
+/// The instance `folder` (relative to `accounts`) already came in as, if it did. Two folders can
+/// have the same id, when one is a copy made by hand: each one matches what came from it. What
+/// says no folder (from an older Shard), or one that is gone (renamed), matches by its id alone.
+fn already_in<'a>(
+    existing: &'a [Imported],
+    original_id: &str,
+    folder: &str,
+    accounts: &Path,
+) -> Option<&'a str> {
+    let same = || {
+        existing
+            .iter()
+            .filter(|i| i.from.original_id == original_id)
+    };
+    let gone = |i: &&Imported| {
+        let from = i.from.folder.as_ref();
+        from.is_none_or(|f| !accounts.join(f).is_dir())
+    };
+    same()
+        .find(|i| i.from.folder.as_deref() == Some(folder))
+        .or_else(|| same().find(gone))
+        .map(|i| i.id.as_str())
+}
+
 struct InstWork {
     src_dir: PathBuf,
     raw: RoxyInstance,
     original_id: String,
+    /// `src_dir` relative to `accounts/`, with `/`.
+    folder: String,
     new_id: String,
     /// Slug from which `new_id` came (`base` or `base-N`).
     base: String,
@@ -720,7 +774,7 @@ struct Work {
 fn scan(
     opts: &RoxyImportOptions,
     paths: &Paths,
-    existing: &HashMap<String, String>,
+    existing: &[Imported],
 ) -> Result<(ImportPlan, Work)> {
     let root = &opts.source_root;
     let game = root.join("game");
@@ -736,11 +790,14 @@ fn scan(
     let mut work = Work::default();
     let mut reserved = HashSet::new();
 
-    for (_, account) in list_dirs(&game.join("accounts"), &mut plan.warnings)? {
-        for (dir_name, dir) in list_dirs(&account.join("instances"), &mut plan.warnings)? {
+    let accounts = game.join("accounts");
+    for (account, account_dir) in list_dirs(&accounts, &mut plan.warnings)? {
+        for (dir_name, dir) in list_dirs(&account_dir.join("instances"), &mut plan.warnings)? {
             scan_instance(
                 &dir_name,
                 &dir,
+                format!("{account}/instances/{dir_name}"),
+                &accounts,
                 opts,
                 paths,
                 existing,
@@ -791,9 +848,11 @@ fn list_dirs(dir: &Path, warnings: &mut Warnings) -> Result<Vec<(String, PathBuf
 fn scan_instance(
     dir_name: &str,
     dir: &Path,
+    folder: String,
+    accounts: &Path,
     opts: &RoxyImportOptions,
     paths: &Paths,
-    existing: &HashMap<String, String>,
+    existing: &[Imported],
     reserved: &mut HashSet<String>,
     plan: &mut ImportPlan,
     work: &mut Work,
@@ -858,8 +917,10 @@ fn scan_instance(
         Some(notice::in_roxy_trash())
     } else if loader.is_none() {
         Some(notice::unknown_loader(format!("{:?}", raw.loader_type)))
-    } else if let Some(id) = existing.get(&original_id).filter(|_| !opts.force) {
-        planned.new_id = id.clone();
+    } else if let Some(id) =
+        already_in(existing, &original_id, &folder, accounts).filter(|_| !opts.force)
+    {
+        planned.new_id = id.to_owned();
         Some(notice::already_imported(id))
     } else {
         None
@@ -893,6 +954,7 @@ fn scan_instance(
         src_dir: dir.to_path_buf(),
         raw,
         original_id,
+        folder,
         new_id,
         base,
         entries,
@@ -1576,9 +1638,7 @@ mod no_pisa {
             ..RoxyImportOptions::default()
         };
         let (job, paths) = (opts.clone(), core.paths().clone());
-        let (mut plan, work) = blocking(move || scan(&job, &paths, &HashMap::new()))
-            .await
-            .unwrap();
+        let (mut plan, work) = blocking(move || scan(&job, &paths, &[])).await.unwrap();
         assert_eq!(work.instances[0].new_id, "mundo");
         if rompe {
             fs::remove_file(dir.join("mods/a.jar")).unwrap();
@@ -1656,6 +1716,120 @@ mod no_pisa {
             );
         }
         assert_eq!(ids.len(), usize::from(inst.is_some()) + usize::from(!rompe));
+    }
+
+    /// One instance that cannot be read does not leave out the next ones, and trying again brings
+    /// it, also when it shares its id with one that did come in (a copy made by hand).
+    #[tokio::test]
+    async fn una_que_falla_no_deja_fuera_a_las_demas() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (roxy, data) = (tmp.path().join(".roxy"), tmp.path().join("data"));
+        let instances = roxy.join("game/accounts/acc/instances");
+        // `demo-1700000000 copia` is the copy: same `instance.json`.
+        for (dir, id) in [
+            ("demo-1700000000", "demo-1700000000"),
+            ("demo-1700000000 copia", "demo-1700000000"),
+            ("otra-1700000001", "otra-1700000001"),
+        ] {
+            escribir(
+                &instances.join(dir).join("instance.json"),
+                &format!(
+                    r#"{{"id":"{id}","name":"{id}","mcVersion":"1.20.1","loaderType":"vanilla"}}"#
+                ),
+            );
+            escribir(&instances.join(dir).join("options.txt"), dir);
+        }
+        let core = Core::open(Options {
+            data_dir: Some(data),
+            secrets: Some(Arc::new(MemoryStore::default())),
+            offline: true,
+            ..Options::default()
+        })
+        .await
+        .unwrap();
+        let opts = RoxyImportOptions {
+            source_root: roxy,
+            ..RoxyImportOptions::default()
+        };
+        let contents = async || {
+            let mut all = Vec::new();
+            for i in core.list_instances().await.unwrap() {
+                let game = core.instance_game_dir(&i.id).unwrap();
+                all.push(fs::read_to_string(game.join("options.txt")).unwrap());
+            }
+            all.sort();
+            all
+        };
+
+        let (mut plan, work) = core.scan_roxy(&opts).await.unwrap();
+        assert_eq!(work.instances.len(), 3);
+        let broken = instances.join("demo-1700000000 copia/options.txt");
+        fs::remove_file(&broken).unwrap();
+        let progress = Arc::new(Progress::new(core.inner.events.clone(), work.total_units));
+        let mut report = ImportReport {
+            plan: ImportPlan::default(),
+            imported: Vec::new(),
+            linked_files: 0,
+            copied_files: 0,
+        };
+        let r = core
+            .run_roxy_import(&opts, work, &mut plan, &mut report, &progress)
+            .await;
+        assert_eq!(r.unwrap_err().cause(), Some("not_found"));
+        assert_eq!(contents().await, ["demo-1700000000", "otra-1700000001"]);
+
+        escribir(&broken, "demo-1700000000 copia");
+        let r = core.import_roxy(&opts).await.unwrap();
+        assert_eq!(r.imported.len(), 1, "only the one that was missing");
+        let all = [
+            "demo-1700000000",
+            "demo-1700000000 copia",
+            "otra-1700000001",
+        ];
+        assert_eq!(contents().await, all);
+        assert!(core.import_roxy(&opts).await.unwrap().imported.is_empty());
+
+        // Renamed in Roxy: it is still the one that came in.
+        fs::rename(
+            instances.join("otra-1700000001"),
+            instances.join("otra vez"),
+        )
+        .unwrap();
+        assert!(core.import_roxy(&opts).await.unwrap().imported.is_empty());
+    }
+
+    /// What an older Shard imported does not say its folder: its id is enough, as it was then.
+    #[test]
+    fn lo_importado_sin_carpeta_vale_por_su_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let accounts = tmp.path();
+        fs::create_dir_all(accounts.join("a/instances/x")).unwrap();
+        let one = |folder: Option<&str>| {
+            [Imported {
+                from: ImportedFrom {
+                    kind: IMPORT_KIND.into(),
+                    original_id: "x-1".into(),
+                    folder: folder.map(str::to_owned),
+                    extra: Default::default(),
+                },
+                id: "x".into(),
+            }]
+        };
+        let find = |list: &[Imported], id: &str| {
+            already_in(list, id, "b/instances/x", accounts).map(str::to_owned)
+        };
+        assert_eq!(find(&one(None), "x-1").as_deref(), Some("x"));
+        assert_eq!(find(&one(None), "x-2"), None);
+        assert_eq!(
+            find(&one(Some("b/instances/x")), "x-1").as_deref(),
+            Some("x")
+        );
+        // Its folder is still there: this one is a copy.
+        assert_eq!(find(&one(Some("a/instances/x")), "x-1"), None);
+        assert_eq!(
+            find(&one(Some("a/instances/gone")), "x-1").as_deref(),
+            Some("x")
+        );
     }
 
     #[tokio::test]

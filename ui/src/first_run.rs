@@ -6,6 +6,8 @@
 //! delivers the results with [`post`].
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::path::Path;
 use std::rc::Rc;
 
 use lcore::events::Event;
@@ -33,6 +35,9 @@ pub struct Sources {
     pub minecraft: Option<String>,
     /// Whose `.minecraft` it is: the card names it.
     pub minecraft_launcher: lcore::import::minecraft::DotMinecraftLauncher,
+    /// That `.minecraft` is already in the library (the wizard was closed before the end): again
+    /// would be a second instance.
+    pub minecraft_in: bool,
 }
 
 /// Instance of the Roxy plan (`PlannedInstanceView`).
@@ -139,8 +144,8 @@ pub trait FirstRunActions {
     fn plan_roxy(&self);
     /// → [`FirstRun::minecraft_plan`].
     fn plan_minecraft(&self);
-    /// Imports what was chosen, in order → [`FirstRun::importing`] per source and
-    /// [`FirstRun::imported`] at the end.
+    /// Imports what was chosen, in order → [`FirstRun::importing`] per source,
+    /// [`FirstRun::source_failed`] if it could not be, and [`FirstRun::imported`] at the end.
     fn import(&self, roxy: bool, minecraft: bool);
     /// Saves the language (`None` = the system's).
     fn save_language(&self, language: Option<String>);
@@ -174,7 +179,12 @@ pub struct FirstRun {
     /// 0 eligiendo, 1 importando, 2 hecho.
     phase: Cell<i32>,
     /// Source being imported now.
-    current: RefCell<Option<&'static str>>,
+    current: Cell<Option<&'static str>>,
+    /// Sources already imported: trying again leaves them alone, or `.minecraft` would come in
+    /// twice.
+    done: RefCell<Vec<&'static str>>,
+    /// Sources that failed the last time they were tried.
+    failed: RefCell<Vec<&'static str>>,
     started: Cell<bool>,
     rows: Rc<VecModel<RoxyRow>>,
 }
@@ -196,7 +206,9 @@ impl FirstRun {
             roxy: RefCell::default(),
             minecraft: RefCell::default(),
             phase: Cell::new(0),
-            current: RefCell::default(),
+            current: Cell::new(None),
+            done: RefCell::default(),
+            failed: RefCell::default(),
             started: Cell::new(false),
             rows: Rc::new(VecModel::default()),
         });
@@ -269,12 +281,21 @@ impl FirstRun {
         self.refresh();
     }
 
-    /// Skip or «Ir a Shard» ("Go to Shard"): it is marked done and goes to Home.
-    fn finish(&self) {
+    /// Saves whether the wizard is done. Pending, it comes back on the next start. Also if it was
+    /// so already: with a full disk it could not be saved the first time.
+    fn set_done(&self, done: bool) {
         let mut p = self.shell.appearance.prefs();
-        p.first_run_done = Some(true);
+        p.first_run_done = Some(done);
         self.shell.set_prefs(p.clone());
         self.actions.save_prefs(&p);
+    }
+
+    /// Skip or «Ir a Shard» ("Go to Shard"): it is marked done and goes to Home. While something
+    /// is being copied it stays pending, until `imported` says how it went.
+    fn finish(&self) {
+        if self.phase.get() != 1 {
+            self.set_done(true);
+        }
         if let Some(ui) = self.ui.upgrade() {
             ui.set_first_run(false);
             ui.set_route(Route::Home);
@@ -287,6 +308,9 @@ impl FirstRun {
             Ok(s) => {
                 let roxy = s.roxy.is_some();
                 let minecraft = s.minecraft.is_some();
+                if s.minecraft_in && !self.done.borrow().contains(&"minecraft") {
+                    self.done.borrow_mut().push("minecraft");
+                }
                 *self.sources.borrow_mut() = Some(s);
                 if roxy {
                     self.actions.plan_roxy();
@@ -325,12 +349,19 @@ impl FirstRun {
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<FirstRunState>();
         let s = self.sources.borrow().clone().unwrap_or_default();
-        let roxy = st.get_roxy_selected() && s.roxy.is_some();
-        let minecraft = st.get_minecraft_selected() && s.minecraft.is_some();
-        if self.phase.get() != 0 || !(roxy || minecraft) {
+        let left = |source| !self.done.borrow().contains(&source);
+        let roxy = st.get_roxy_selected() && s.roxy.is_some() && left("roxy");
+        let minecraft = st.get_minecraft_selected() && s.minecraft.is_some() && left("minecraft");
+        if self.phase.get() == 1 || !(roxy || minecraft) {
             return;
         }
+        // If the app is closed before the end, the wizard comes back: only it imports.
+        self.set_done(false);
         self.phase.set(1);
+        // One that failed and is left out now still did.
+        self.failed
+            .borrow_mut()
+            .retain(|f| !(roxy && *f == "roxy" || minecraft && *f == "minecraft"));
         st.set_import_done(0);
         st.set_import_total(0);
         st.set_import_error("".into());
@@ -338,9 +369,15 @@ impl FirstRun {
         self.actions.import(roxy, minecraft);
     }
 
-    /// Empieza a importar `source` (`roxy` o `minecraft`).
+    /// The source being imported, if there was one and it did not fail, is in.
+    fn close_current(&self) {
+        self.done.borrow_mut().extend(self.current.take());
+    }
+
+    /// Starts importing `source` (`roxy` or `minecraft`).
     pub fn importing(&self, source: &'static str) {
-        *self.current.borrow_mut() = Some(source);
+        self.close_current();
+        self.current.set(Some(source));
         self.set_state(|st| {
             st.set_import_done(0);
             st.set_import_total(0);
@@ -348,12 +385,19 @@ impl FirstRun {
         self.refresh();
     }
 
+    /// The source being imported could not be.
+    pub fn source_failed(&self) {
+        self.failed.borrow_mut().extend(self.current.take());
+        self.refresh();
+    }
+
     /// Finished: new instances and the first error, if there was one.
     pub fn imported(&self, count: u32, error: Option<Failure>) {
         self.phase.set(2);
-        *self.current.borrow_mut() = None;
+        self.close_current();
         self.set_state(|st| {
-            st.set_import_count(count as i32);
+            // With what an earlier try brought.
+            st.set_import_count(st.get_import_count() + count as i32);
             match &error {
                 Some(f) => {
                     st.set_import_error(f.message.as_str().into());
@@ -364,6 +408,17 @@ impl FirstRun {
         });
         self.actions.reload();
         self.refresh();
+        // It was skipped while this was being copied: it is no longer there to say it.
+        if self.ui.upgrade().is_some_and(|ui| !ui.get_first_run()) {
+            match error {
+                None => self.set_done(true),
+                Some(f) => {
+                    let text = i18n::text(&self.shell.lang(), "firstRunImportCut");
+                    self.shell
+                        .toast(&text.replace("{reason}", &f.message), true);
+                }
+            }
+        }
     }
 
     /// Import progress (stage `import`).
@@ -411,20 +466,19 @@ impl FirstRun {
         });
         let phase = self.phase.get();
         st.set_import_phase(phase);
-        let current = *self.current.borrow();
-        let status = |source: &str, chosen: bool| -> i32 {
-            if phase == 0 || !chosen {
-                0
-            } else if current == Some(source) {
+        let status = |source: &'static str| -> i32 {
+            if self.current.get() == Some(source) {
                 1
-            } else if phase == 2 || current.is_some() {
+            } else if self.done.borrow().contains(&source) {
                 2
+            } else if self.failed.borrow().contains(&source) {
+                3
             } else {
                 0
             }
         };
-        st.set_roxy_status(status("roxy", st.get_roxy_selected()));
-        st.set_minecraft_status(status("minecraft", st.get_minecraft_selected()));
+        st.set_roxy_status(status("roxy"));
+        st.set_minecraft_status(status("minecraft"));
 
         match self.roxy.borrow().as_ref() {
             None => st.set_roxy_plan_state(LoadState::Loading),
@@ -511,6 +565,25 @@ fn strings(list: &[String]) -> ModelRc<slint::SharedString> {
     ))
 }
 
+/// Ids of the instances in the library; `None` if it cannot be read.
+async fn library(core: &lcore::Core) -> Option<HashSet<String>> {
+    let list = core.list_instances().await.ok()?;
+    Some(list.into_iter().map(|i| i.id).collect())
+}
+
+/// Whether an instance of the library came from the `.minecraft` at `path`.
+async fn came_in(core: &lcore::Core, path: &Path) -> bool {
+    // As the import saves it.
+    let Ok(path) = tokio::fs::canonicalize(path).await else {
+        return false;
+    };
+    let id = path.display().to_string();
+    let list = core.list_instances().await.unwrap_or_default();
+    list.iter()
+        .filter_map(|i| i.imported_from.as_ref())
+        .any(|f| f.kind == lcore::import::minecraft::IMPORT_KIND && f.original_id == id)
+}
+
 /// The wizard against the core (replaces `api/import.rs`).
 pub struct CoreFirstRun {
     pub backend: crate::backend::Backend,
@@ -519,6 +592,7 @@ pub struct CoreFirstRun {
 
 impl FirstRunActions for CoreFirstRun {
     fn detect(&self) {
+        let core = self.backend.core.clone();
         self.backend.rt.spawn(async move {
             let roxy = lcore::import::roxy::default_source_root();
             let roxy_ok = tokio::fs::metadata(roxy.join("game").join("accounts"))
@@ -532,7 +606,12 @@ impl FirstRunActions for CoreFirstRun {
             .await
             .ok()
             .flatten();
+            let minecraft_in = match &mc {
+                Some(f) => came_in(&core, &f.path).await,
+                None => false,
+            };
             let s = Sources {
+                minecraft_in,
                 roxy: roxy_ok.then(|| roxy.display().to_string()),
                 minecraft: mc.as_ref().map(|f| f.path.display().to_string()),
                 minecraft_launcher: mc.map(|f| f.launcher).unwrap_or_default(),
@@ -584,9 +663,18 @@ impl FirstRunActions for CoreFirstRun {
                     dry_run: false,
                     ..Default::default()
                 };
+                let before = library(&core).await;
                 match core.import_roxy(&opts).await {
                     Ok(r) => count += r.imported.len() as u32,
-                    Err(e) => error = error.or(Some(Failure::new(&lang, &e))),
+                    Err(e) => {
+                        // It goes one by one: the ones before the failure are in, and a second
+                        // try skips them.
+                        if let (Some(before), Some(now)) = (before, library(&core).await) {
+                            count += now.difference(&before).count() as u32;
+                        }
+                        post(|f| f.source_failed());
+                        error = error.or(Some(Failure::new(&lang, &e)));
+                    }
                 }
             }
             if minecraft {
@@ -596,7 +684,10 @@ impl FirstRunActions for CoreFirstRun {
                 );
                 match core.import_dot_minecraft(&opts).await {
                     Ok(r) => count += u32::from(r.imported.is_some()),
-                    Err(e) => error = error.or(Some(Failure::new(&lang, &e))),
+                    Err(e) => {
+                        post(|f| f.source_failed());
+                        error = error.or(Some(Failure::new(&lang, &e)));
+                    }
                 }
             }
             post(move |f| f.imported(count, error));

@@ -1665,6 +1665,13 @@
     }
   },
   "firstRunSourceDone": "Hecho",
+  "firstRunSourceFailed": "Falló",
+  "firstRunImportCut": "No se importó todo. {reason} El asistente vuelve al reabrir Shard.",
+  "@firstRunImportCut": {
+    "placeholders": {
+      "reason": {}
+    }
+  },
   "firstRunNotNow": "Ahora no",
   "firstRunAccountTitle": "Añade tu cuenta",
   "firstRunAccountBody": "Con una cuenta de Microsoft juegas en servidores y usas tu skin. Una offline vale para jugar solo.",
