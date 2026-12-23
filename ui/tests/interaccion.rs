@@ -663,6 +663,19 @@ fn paisaje_del_detalle_una_vez_por_rafaga() {
     assert_eq!(a.ctl.landscapes_painted(), before + 1);
 }
 
+/// The icon of an instance is a square of its landscape, painted once per size. It is not one of
+/// the landscapes that `landscapes_painted` counts.
+fn icono_con_el_paisaje() {
+    let a = app("es");
+    let before = a.ctl.landscapes_painted();
+    let icon = a.ctl.instance_icon("a", 40.0);
+    assert_eq!((icon.size().width, icon.size().height), (40, 40));
+    let st = a.ui.global::<InstancesState>();
+    assert!(st.invoke_icon_art("a".into(), 40.0) == icon);
+    assert!(a.ctl.instance_icon("b", 40.0) != icon);
+    assert_eq!(a.ctl.landscapes_painted(), before);
+}
+
 fn jugar_con_progreso_hasta_en_juego() {
     let a = home_app("es");
     click(&by_id(&a.ui, "hero-play-btn")[0]);
@@ -1509,6 +1522,7 @@ fn interacciones() {
     inicio_y_cambiar_instancia();
     paisaje_del_hero_una_vez_por_rafaga();
     paisaje_del_detalle_una_vez_por_rafaga();
+    icono_con_el_paisaje();
     jugar_con_progreso_hasta_en_juego();
     iniciando_pasa_a_en_juego_a_los_20_s();
     fallo_al_lanzar_y_cerrar_el_aviso();

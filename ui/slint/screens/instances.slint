@@ -61,36 +61,57 @@ export global InstancesState {
     callback retry;
     // Block landscape of the card (art.dart) for a logical width.
     pure callback art(string, float) -> image;
+    // Square of the instance's landscape, for a logical side.
+    pure callback icon-art(string, float) -> image;
     // Edition word for a data line; "" when it would only repeat what is obvious.
     public pure function edition-tag(edition: string) -> string {
         return show-editions || edition != "java" ? Fmt.edition(edition) : "";
     }
 }
 
-// Icono de la instancia (InstanceIcon): degradado, iniciales y sombra.
+// Icon of an instance: a square of its own landscape, the one of its cover and its hero.
+// Without an id there is no landscape: initials on a gradient.
 export component InstanceIcon inherits Rectangle {
     in property <InstanceItem> item;
     in property <length> size: 48px;
     width: size;
     height: size;
-    border-radius: size * 0.26;
-    background: @linear-gradient(135deg, item.icon-from 0%, item.icon-to 100%);
-    border-width: Theme.hairline;
-    border-color: Palette.hairline-strong;
-    drop-shadow-color: Theme.shadow;
-    drop-shadow-blur: size * 0.3;
-    drop-shadow-offset-y: size * 0.08;
     accessible-role: image;
     accessible-label: item.name;
-    Text {
-        text: root.item.initials;
-        font-family: Theme.family;
-        font-size: max(12px, root.size * 0.36);
-        font-weight: 700;
-        letter-spacing: -0.5px;
-        color: Palette.on-tile;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    if root.item.id == "": Rectangle {
+        border-radius: root.size * 0.26;
+        background: @linear-gradient(135deg, root.item.icon-from 0%, root.item.icon-to 100%);
+        border-width: Theme.hairline;
+        border-color: Palette.hairline-strong;
+        drop-shadow-color: Theme.shadow;
+        drop-shadow-blur: root.size * 0.3;
+        drop-shadow-offset-y: root.size * 0.08;
+        Text {
+            text: root.item.initials;
+            font-family: Theme.family;
+            font-size: max(12px, root.size * 0.36);
+            font-weight: 700;
+            letter-spacing: -0.5px;
+            color: Palette.on-tile;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    if root.item.id != "": Rectangle {
+        border-radius: root.size >= 32px ? Theme.radius-control : 6px;
+        clip: true;
+        Image {
+            width: 100%;
+            height: 100%;
+            source: InstancesState.icon-art(root.item.id, root.size / 1px);
+            image-rendering: pixelated;
+            accessible-role: none;
+        }
+        Rectangle {
+            border-radius: parent.border-radius;
+            border-width: Theme.hairline;
+            border-color: Palette.hairline;
+        }
     }
 }
 
@@ -147,7 +168,8 @@ component InstanceCard inherits ListCell {
         InstanceIcon {
             x: 16px;
             y: 104px - 24px;
-            item: root.item;
+            // No id, so it keeps its initials: the cover is already that landscape.
+            item: { name: root.item.name, initials: root.item.initials, icon-from: root.item.icon-from, icon-to: root.item.icon-to };
             size: 48px;
             accessible-id: "card-icon";
         }

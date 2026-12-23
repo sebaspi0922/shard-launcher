@@ -193,6 +193,18 @@ fn signal_label(signal: i32) -> String {
     }
 }
 
+fn canvas_image(cv: &art::Canvas) -> Image {
+    let mut px = cv.to_bgra();
+    for p in px.as_chunks_mut::<4>().0.iter_mut() {
+        p.swap(0, 2);
+    }
+    Image::from_rgba8(SharedPixelBuffer::clone_from_slice(
+        &px,
+        cv.w as u32,
+        cv.h as u32,
+    ))
+}
+
 impl Controller {
     pub fn new(
         ui: &MainWindow,
@@ -256,6 +268,12 @@ impl Controller {
         st.on_art(move |id, width| {
             weak.upgrade()
                 .map(|c| c.landscape(&id, 12.0, width, 104.0))
+                .unwrap_or_default()
+        });
+        let weak = Rc::downgrade(&ctl);
+        st.on_icon_art(move |id, side| {
+            weak.upgrade()
+                .map(|c| c.instance_icon(&id, side))
                 .unwrap_or_default()
         });
 
@@ -987,16 +1005,29 @@ impl Controller {
             return img;
         }
         self.painted.set(self.painted.get() + 1);
-        let cv = art::landscape(seed, block, w, h, scale);
-        let mut px = cv.to_bgra();
-        for p in px.as_chunks_mut::<4>().0.iter_mut() {
-            p.swap(0, 2);
+        let img = canvas_image(&art::landscape(seed, block, w, h, scale));
+        self.art.borrow_mut().insert(key, img.clone());
+        img
+    }
+
+    /// Square of an instance's landscape, for its icon: a 96 × 96 scene painted at the physical
+    /// size of the icon. In one of 22 × 22 the sun, never smaller than 5 px of radius, would
+    /// fill half of it. It shares the cache of the landscapes, whose block is never 0, and
+    /// `landscapes_painted` does not count it.
+    pub fn instance_icon(&self, id: &str, side: f32) -> Image {
+        const SCENE: f64 = 96.0;
+        let scale = self
+            .ui
+            .upgrade()
+            .map(|u| u.window().scale_factor())
+            .unwrap_or(1.0);
+        let px = (side * scale).round().max(1.0) as u32;
+        let key = (id.to_owned(), 0, px, px);
+        if let Some(img) = self.art.borrow_mut().get(&key) {
+            return img;
         }
-        let img = Image::from_rgba8(SharedPixelBuffer::clone_from_slice(
-            &px,
-            cv.w as u32,
-            cv.h as u32,
-        ));
+        let scene = art::landscape(id, 12.0, SCENE, SCENE, px as f64 / SCENE);
+        let img = canvas_image(&scene);
         self.art.borrow_mut().insert(key, img.clone());
         img
     }

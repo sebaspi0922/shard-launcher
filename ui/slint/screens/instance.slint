@@ -161,7 +161,12 @@ component Header inherits Rectangle {
             alignment: stretch;
             VerticalLayout {
                 alignment: end;
-                InstanceIcon { item: root.item; size: 64px; accessible-id: "header-icon"; }
+                InstanceIcon {
+                    // No id, so it keeps its initials: the header is already that landscape.
+                    item: { name: root.item.name, initials: root.item.initials, icon-from: root.item.icon-from, icon-to: root.item.icon-to };
+                    size: 64px;
+                    accessible-id: "header-icon";
+                }
             }
             Rectangle { width: 20px; }
             VerticalLayout {
