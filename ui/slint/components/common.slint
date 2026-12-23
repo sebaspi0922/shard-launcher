@@ -160,7 +160,7 @@ export component TipLayer inherits Rectangle {
         animate opacity { duration: Theme.fast; easing: cubic-bezier(0.215, 0.61, 0.355, 1); }
         border-radius: Theme.radius-control;
         background: Theme.blend(Palette.surface3, Palette.background-deep);
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: Palette.layer-edge;
         accessible-role: AccessibleRole.text;
         accessible-label: Tips.shown ? Tips.text : "";

@@ -89,7 +89,7 @@ component ArgsField inherits Rectangle {
     height: 24px + lines * line;
     border-radius: Theme.radius-control;
     background: Palette.surface1;
-    border-width: input.has-focus ? 1.5px : 1px;
+    border-width: input.has-focus ? max(1.5px, Theme.hairline) : Theme.hairline;
     border-color: input.has-focus ? Palette.accent : Palette.border-strong;
     accessible-role: text-input;
     accessible-label: @tr("isJvm");

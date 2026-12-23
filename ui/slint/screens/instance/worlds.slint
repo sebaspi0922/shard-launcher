@@ -114,7 +114,7 @@ component WorldIcon inherits Rectangle {
     }
     Rectangle {
         border-radius: root.border-radius;
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: Palette.hairline;
     }
 }
@@ -254,7 +254,7 @@ component DangerButton inherits Rectangle {
         y: 2px;
         height: 44px;
         border-radius: Theme.radius-control;
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: root.enabled ? Palette.danger.with-alpha(0.75) : Palette.border;
         background: ta.has-hover && root.enabled ? Palette.danger.with-alpha(0.08) : transparent;
     }
@@ -275,14 +275,14 @@ component DatapackRow inherits Rectangle {
     in property <int> revision;
     // Divider(indent: 16, endIndent: 16) encima (todas menos la primera).
     in property <bool> divider;
-    height: row.preferred-height + (divider ? 1px : 0);
+    height: row.preferred-height + (divider ? Theme.hairline : 0);
     accessible-role: list-item;
     accessible-label: pack.name;
     accessible-id: "datapack";
     changed revision => { sw.checked = root.pack.enabled; }
-    if root.divider: Rectangle { x: 16px; y: 0; width: parent.width - 32px; height: 1px; background: Palette.border; }
+    if root.divider: Rectangle { x: 16px; y: 0; width: parent.width - 32px; height: Theme.hairline; background: Palette.border; }
     row := HorizontalLayout {
-        y: root.divider ? 1px : 0;
+        y: root.divider ? Theme.hairline : 0;
         height: self.preferred-height;
         padding-left: 16px;
         padding-right: 8px;
@@ -370,7 +370,7 @@ component Datapacks inherits VerticalLayout {
         border-color: Palette.border;
         height: rows.preferred-height;
         rows := VerticalLayout {
-            padding: 1px;
+            padding: Theme.hairline;
             for p[i] in root.packs: DatapackRow { pack: p; divider: i > 0; editable: root.editable; revision: WorldsState.revision; }
         }
     }
@@ -399,10 +399,10 @@ component WorldDetail inherits Rectangle {
         cheats.checked = root.world.cheats;
     }
     Flickable {
-        x: 1px;
-        y: 1px;
-        width: parent.width - 2px;
-        height: parent.height - 2px;
+        x: Theme.hairline;
+        y: Theme.hairline;
+        width: parent.width - 2 * Theme.hairline;
+        height: parent.height - 2 * Theme.hairline;
         content-height: body.preferred-height;
         body := VerticalLayout {
             padding: 20px;
@@ -520,7 +520,7 @@ component WorldDetail inherits Rectangle {
             Rectangle {
                 border-radius: Theme.radius-card;
                 background: Palette.danger.with-alpha(0.06);
-                border-width: 1px;
+                border-width: Theme.hairline;
                 border-color: Palette.danger.with-alpha(0.25);
                 height: danger.preferred-height;
                 danger := HorizontalLayout {

@@ -35,7 +35,7 @@ export component MenuPanel inherits Rectangle {
     height: col.preferred-height + 12px;
     border-radius: Theme.radius-card;
     background: Theme.blend(Palette.surface3, Palette.background);
-    border-width: 1px;
+    border-width: Theme.hairline;
     border-color: Palette.border;
     drop-shadow-color: Theme.shadow-menu;
     drop-shadow-blur: 8px;
@@ -101,5 +101,5 @@ export component MenuEntry inherits Rectangle {
 // Divider(height: 9).
 export component MenuDivider inherits Rectangle {
     height: 9px;
-    Rectangle { y: 4px; height: 1px; background: Palette.border; }
+    Rectangle { y: 4px; height: Theme.hairline; background: Palette.border; }
 }

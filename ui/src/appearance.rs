@@ -30,6 +30,14 @@ pub fn ui_scale_for(w: f32, h: f32, system: f32) -> f32 {
     (w / 1280.0).min(h / 800.0).clamp(floor, 1.5)
 }
 
+/// Thickness of an edge or a divider (`Theme.hairline`), in logical pixels, at the total scale:
+/// 1, but never less than a physical pixel. The software renderer cuts the width of a border
+/// down to whole pixels, and 0.8 is none. The extra ten-thousandth is for that cut: the pixel
+/// comes back from logical units rounded, and a hair under 1 is also none.
+pub fn hairline_for(scale: f32) -> f32 {
+    if scale < 1.0 { 1.0001 / scale } else { 1.0 }
+}
+
 /// Background that applies according to the preferences (what `AppBackdrop` decides).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
@@ -327,6 +335,7 @@ impl Appearance {
         let u = ui_scale_for(sw, sh, base);
         let target = base * u;
         ui.global::<Theme>().set_ui_scale(u);
+        ui.global::<Theme>().set_hairline(hairline_for(target));
         self.applied_scale.set(target);
         if (target - current).abs() > 1e-4 {
             ui.window()

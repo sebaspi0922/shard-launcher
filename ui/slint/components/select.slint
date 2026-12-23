@@ -42,7 +42,7 @@ component Lead inherits Rectangle {
     if root.initials: Rectangle {
         border-radius: root.size * 0.26;
         background: @linear-gradient(135deg, root.option.lead-from 0%, root.option.lead-to 100%);
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: Palette.hairline-strong;
         drop-shadow-color: Theme.shadow;
         drop-shadow-blur: root.size * 0.3;
@@ -69,7 +69,7 @@ component Lead inherits Rectangle {
             source: root.option.lead-image;
             image-rendering: pixelated;
         }
-        Rectangle { border-radius: parent.border-radius; border-width: 1px; border-color: Palette.hairline; }
+        Rectangle { border-radius: parent.border-radius; border-width: Theme.hairline; border-color: Palette.hairline; }
     }
 }
 
@@ -207,7 +207,7 @@ export component SelectButton inherits Rectangle {
         y: 4px;
         height: 40px;
         border-radius: Theme.radius-control;
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: root.enabled ? Palette.border-strong : Palette.border;
         background: !root.enabled ? transparent : Palette.card(ta.has-hover ? Palette.surface2 : Palette.surface1);
         animate background { duration: Theme.fast; }
@@ -337,7 +337,7 @@ export component SelectMenuLayer inherits Rectangle {
             height: want-h;
             border-radius: Theme.radius-card;
             background: Theme.blend(Palette.surface3, Palette.background);
-            border-width: 1px;
+            border-width: Theme.hairline;
             border-color: Palette.layer-edge;
             drop-shadow-color: Theme.shadow;
             drop-shadow-blur: 16px;

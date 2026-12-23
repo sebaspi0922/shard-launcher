@@ -145,7 +145,7 @@ component SmallSwitch inherits Rectangle {
             height: 25.6px;
             border-radius: self.height / 2;
             background: root.checked ? Palette.accent : Palette.surface2;
-            border-width: root.checked ? 0 : 1.6px;
+            border-width: root.checked ? 0 : max(1.6px, Theme.hairline);
             border-color: Palette.border-strong;
             Rectangle {
                 width: root.knob;
@@ -253,10 +253,10 @@ export component VersionPicker inherits VerticalLayout {
             width: self.preferred-width;
         }
         if root.data.rows.length > 0: Flickable {
-            x: 1px;
-            y: 1px;
-            width: parent.width - 2px;
-            height: parent.height - 2px;
+            x: Theme.hairline;
+            y: Theme.hairline;
+            width: parent.width - 2 * Theme.hairline;
+            height: parent.height - 2 * Theme.hairline;
             content-height: root.data.rows.length * 36px + 8px;
             for r[i] in root.data.rows: VersionItem {
                 x: 4px;

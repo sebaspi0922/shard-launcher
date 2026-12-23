@@ -213,7 +213,7 @@ export component BedrockContentTab inherits Rectangle {
             }
             if BedrockContentState.any && BedrockContentState.rows.length > 0: Rectangle {
                 // Like the Java list: fitted to its content and at the top.
-                property <length> list-height: 2px + 8px + BedrockContentState.rows.length * 69px - 1px;
+                property <length> list-height: 2 * Theme.hairline + 8px + BedrockContentState.rows.length * (68px + Theme.hairline) - Theme.hairline;
                 y: 0;
                 height: min(body.height, self.list-height);
                 border-radius: Theme.radius-card;
@@ -223,18 +223,18 @@ export component BedrockContentTab inherits Rectangle {
                 accessible-role: list;
                 accessible-id: "bedrock-list";
                 Flickable {
-                    x: 1px;
-                    y: 1px;
-                    width: parent.width - 2px;
-                    height: parent.height - 2px;
-                    content-height: parent.list-height - 2px;
+                    x: Theme.hairline;
+                    y: Theme.hairline;
+                    width: parent.width - 2 * Theme.hairline;
+                    height: parent.height - 2 * Theme.hairline;
+                    content-height: parent.list-height - 2 * Theme.hairline;
                     VerticalLayout {
                         padding-top: 4px;
                         padding-bottom: 4px;
                         alignment: start;
                         for r[i] in BedrockContentState.rows: VerticalLayout {
                             if i > 0: Rectangle {
-                                height: 1px;
+                                height: Theme.hairline;
                                 Rectangle { x: 16px; width: parent.width - 32px; background: Palette.border; }
                             }
                             Row {
