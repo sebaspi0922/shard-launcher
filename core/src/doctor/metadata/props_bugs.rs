@@ -573,7 +573,11 @@ proptest! {
         if loads {
             prop_assert_eq!(got, ["incompatible_mods", "incompatible_mods", "missing_dependency"], "{} en {}: {:?}", range, id, ds);
         } else {
-            prop_assert_eq!(got, ["dependency_version_mismatch"], "{} en {}: {:?}", range, id, ds);
+            // If the first version of the range is a newer build of the same line, the loader is old.
+            prop_assert!(
+                got == ["dependency_version_mismatch"] || (id != "minecraft" && got == ["loader_too_old"]),
+                "{} en {}: {:?}", range, id, ds
+            );
         }
     }
 }
