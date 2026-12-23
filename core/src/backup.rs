@@ -207,7 +207,7 @@ impl Core {
     ) -> Result<BackupEntry> {
         let instance = self.get_instance(instance_id).await?;
         // Before looking for the zip: someone may be pruning now.
-        let turn = self.restore_turn(&instance.id, INDEX_WAIT).await;
+        let turn = self.restore_turn(&instance.id, COPY_WAIT).await;
         let zip = self.existing_backup_zip(&instance.id, backup_id).await?;
         let path = zip.clone();
         blocking(move || check_restorable(&path, mode), &zip).await?;
@@ -3299,6 +3299,33 @@ mod tests {
         core.create_backup(&id, auto()).await.unwrap();
         let left = core.list_backups(&id).await.unwrap().len();
         assert_eq!(left, DEFAULT_MAX_AUTOMATIC as usize);
+    }
+
+    /// The window and the MCP restore two backups of the same instance at once, and the first one
+    /// takes minutes. The safety copy of the second one does not delete the backup of the first.
+    #[tokio::test(start_paused = true)]
+    async fn a_second_restore_does_not_prune_the_backup_of_the_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let mut old = Vec::new();
+        for _ in 0..DEFAULT_MAX_AUTOMATIC {
+            old.push(core.create_backup(&id, auto()).await.unwrap().id);
+        }
+
+        // The safety copy of the first one deletes old[0], so old[1] is the next to go.
+        core.create_backup_before_restore(&id, &old[1], RestoreMode::Full, "antes".into())
+            .await
+            .unwrap();
+        let second = {
+            let (core, id, last) = (core.clone(), id.clone(), old[4].clone());
+            tokio::spawn(async move { core.restore_backup(&id, &last, RestoreMode::Full).await })
+        };
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        core.restore_backup_without_safety_copy(&id, &old[1], RestoreMode::Full)
+            .await
+            .unwrap();
+        second.await.unwrap().unwrap();
     }
 
     /// A scheduled backup is under way when another one is restored: the zip has one state of the
