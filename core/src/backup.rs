@@ -25,7 +25,7 @@ use crate::events::{Event, EventBus, ProgressUnit};
 use crate::file_lock::{Busy, take_turn};
 use crate::fsutil::{mtime_secs, now_secs, read_json, write_json};
 use crate::install::next_task_id;
-use crate::instance::{BackupSettings, GameVersion, JavaSettings};
+use crate::instance::{BackupSettings, GameVersion, Instance, JavaSettings};
 use crate::launcher::Core;
 use crate::paths::{is_plain_relative, single_segment};
 use crate::{Error, Result};
@@ -221,73 +221,94 @@ impl Core {
     ) -> Result<BackupEntry> {
         let instance = self.get_instance(instance_id).await?;
         self.ensure_instance_stopped(&instance.id).await?;
-        let label = clean_label(request.label);
 
         let dir = self.backups_dir_of(&instance.id)?;
         tokio::fs::create_dir_all(&dir)
             .await
             .map_err(|e| Error::io(&dir, e))?;
         let id = reserve_id(&dir)?;
-        let final_path = dir.join(format!("{id}.zip"));
-        let part_path = dir.join(format!("{id}.zip.part"));
+        let part = dir.join(format!("{id}.zip.part"));
 
         let job = ZipJob {
             instance_dir: self.instance_dir(&instance.id)?,
             game_dir: self.instance_game_dir(&instance.id)?,
-            part: part_path,
-            dest: final_path.clone(),
+            part: part.clone(),
             task_id: next_task_id(),
             events: self.inner.events.clone(),
         };
         let task_id = job.task_id;
-        if let Err(e) = blocking(move || job.run(), &final_path).await {
-            self.inner.events.emit(Event::TaskFinished {
-                task_id,
-                ok: false,
-                message: Some(e.to_string()),
+        let core = self.clone();
+        let protegido = protegido.map(str::to_owned);
+        // The entry goes in the same job as the zip: closing Shard drops whoever waits for the
+        // backup, but not its thread, and a zip without an entry reads as a manual backup.
+        let work = move || {
+            let made = job.build().and_then(|()| {
+                run_to_end(
+                    &dir,
+                    core.publish_backup(&instance, id, request, protegido.as_deref()),
+                )
             });
-            return Err(e);
-        }
-        let size_bytes = tokio::fs::metadata(&final_path)
-            .await
-            .map_err(|e| Error::io(&final_path, e))?
-            .len();
+            if made.is_err() {
+                let _ = fs::remove_file(&job.part);
+            }
+            made
+        };
+        let made = blocking(work, &part).await;
+        self.inner.events.emit(Event::TaskFinished {
+            task_id,
+            ok: made.is_ok(),
+            message: made.as_ref().err().map(|e| e.to_string()),
+        });
+        made
+    }
 
+    /// Writes the entry of a finished `.part`, turns it into the zip and, if it is an automatic
+    /// one, prunes the old ones.
+    async fn publish_backup(
+        &self,
+        instance: &Instance,
+        id: String,
+        request: BackupRequest,
+        protegido: Option<&str>,
+    ) -> Result<BackupEntry> {
+        let dir = self.backups_dir_of(&instance.id)?;
+        let final_path = dir.join(format!("{id}.zip"));
+        let part = dir.join(format!("{id}.zip.part"));
+        let size_bytes = tokio::fs::metadata(&part)
+            .await
+            .map_err(|e| Error::io(&part, e))?
+            .len();
         let entry = BackupEntry {
             id,
             created_at: now_secs(),
             size_bytes,
             pinned: request.pinned,
-            label,
+            label: clean_label(request.label),
             automatic: request.automatic,
         };
-        {
-            let _turn = self.index_turn().await;
-            let mut entries = self.load_entries(&instance.id).await?;
-            // The zip is already on disk, so the listing picks it up as an orphan.
-            entries.retain(|e| e.id != entry.id);
-            entries.push(entry.clone());
-            if request.automatic {
-                let max = instance
-                    .backups
-                    .max_count
-                    .unwrap_or(DEFAULT_MAX_AUTOMATIC)
-                    .max(1);
-                // `now` is taken here, inside the lock: `entry.created_at` was set before waiting
-                // for it and another copy may have come in meanwhile.
-                let now = now_secs().max(entry.created_at);
-                let keep: Vec<&str> = std::iter::once(entry.id.as_str())
-                    .chain(protegido)
-                    .collect();
-                apply_retention(&dir, &mut entries, max as usize, &keep, now).await;
-            }
+        let _turn = self.index_turn().await;
+        let mut entries = self.load_entries(&instance.id).await?;
+        entries.push(entry.clone());
+        // Before the zip: an entry without one does not count, so a cut here leaves no trace.
+        self.save_entries(&instance.id, entries.clone()).await?;
+        tokio::fs::rename(&part, &final_path)
+            .await
+            .map_err(|e| Error::io(&final_path, e))?;
+        if request.automatic {
+            let max = instance
+                .backups
+                .max_count
+                .unwrap_or(DEFAULT_MAX_AUTOMATIC)
+                .max(1);
+            // `now` is taken here, inside the lock: `entry.created_at` was set before waiting
+            // for it and another copy may have come in meanwhile.
+            let now = now_secs().max(entry.created_at);
+            let keep: Vec<&str> = std::iter::once(entry.id.as_str())
+                .chain(protegido)
+                .collect();
+            apply_retention(&dir, &mut entries, max as usize, &keep, now).await;
             self.save_entries(&instance.id, entries).await?;
         }
-        self.inner.events.emit(Event::TaskFinished {
-            task_id,
-            ok: true,
-            message: None,
-        });
         Ok(entry)
     }
 
@@ -812,6 +833,16 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| Error::io(path, io::Error::other(format!("task interrupted: {e}"))))?
 }
 
+/// Runs `work` to its end on a blocking thread, with a runtime of its own: by then the one of the
+/// app may be closing.
+fn run_to_end<T>(dir: &Path, work: impl Future<Output = Result<T>>) -> Result<T> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .map_err(|e| Error::io(dir, e))?
+        .block_on(work)
+}
+
 fn zip_error(path: &Path, e: zip::result::ZipError) -> Error {
     match e {
         zip::result::ZipError::Io(e) => Error::io(path, e),
@@ -852,7 +883,6 @@ struct ZipJob {
     instance_dir: PathBuf,
     game_dir: PathBuf,
     part: PathBuf,
-    dest: PathBuf,
     task_id: u64,
     events: EventBus,
 }
@@ -870,14 +900,7 @@ struct Item {
 }
 
 impl ZipJob {
-    fn run(self) -> Result<()> {
-        let result = self.build();
-        if result.is_err() {
-            let _ = fs::remove_file(&self.part);
-        }
-        result
-    }
-
+    /// Leaves the whole zip in `part`.
     fn build(&self) -> Result<()> {
         let mut items = Vec::new();
         // Metadatos de la instancia.
@@ -942,9 +965,7 @@ impl ZipJob {
         let file = writer
             .into_inner()
             .map_err(|e| Error::io(&self.part, e.into_error()))?;
-        file.sync_all().map_err(|e| Error::io(&self.part, e))?;
-        drop(file);
-        fs::rename(&self.part, &self.dest).map_err(|e| Error::io(&self.dest, e))
+        file.sync_all().map_err(|e| Error::io(&self.part, e))
     }
 }
 
@@ -3077,6 +3098,45 @@ mod tests {
         assert!(!tmp.path().join(format!("backup-{b}.zip")).exists());
         // A folder that does not exist does not leave the loop hanging.
         assert!(unique_epoch(&tmp.path().join("no-existe")) > b);
+    }
+
+    /// Closing Shard drops the backup at any point, but its thread finishes the zip. It has to be
+    /// what it was: as a manual one without a name, nobody recognizes it and retention never
+    /// deletes it.
+    #[test]
+    fn a_backup_that_ends_while_closing_keeps_its_entry() {
+        let runtime = || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+        };
+        let mut wrong = Vec::new();
+        for k in 1..20 {
+            let tmp = tempfile::tempdir().unwrap();
+            let rt = runtime();
+            let id = rt.block_on(async {
+                let core = core(tmp.path()).await;
+                let id = instance(&core, "Pruebas").await;
+                let request = BackupRequest {
+                    label: Some("Before Create".into()),
+                    pinned: true,
+                    automatic: true,
+                };
+                let backup = core.create_backup(&id, request);
+                crate::testutil::hasta_k_consultas(backup, k).await;
+                id
+            });
+            // As on exit: what the blocking pool had in hand finishes.
+            drop(rt);
+            let list = runtime().block_on(async { core(tmp.path()).await.list_backups(&id).await });
+            for b in list.unwrap() {
+                if b.label.as_deref() != Some("Before Create") || !b.pinned || !b.automatic {
+                    wrong.push((k, b));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "dropped at poll k: {wrong:#?}");
     }
 
     fn entrada(id: &str, created_at: i64, automatic: bool, pinned: bool) -> BackupEntry {
