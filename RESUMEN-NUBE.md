@@ -1,8 +1,10 @@
-RED BLOQUEADA (los 7 dominios pedidos): api.modrinth.com, cdn.modrinth.com, piston-meta.mojang.com, libraries.minecraft.net, meta.fabricmc.net, maven.neoforged.net, maven.minecraftforge.net
+RED BLOQUEADA EN ESTA MÁQUINA (arrancó antes del cambio de red; comprobado dos veces el 2026-12-23): api.modrinth.com, cdn.modrinth.com, piston-meta.mojang.com, libraries.minecraft.net, meta.fabricmc.net, maven.neoforged.net y maven.minecraftforge.net responden 403 del proxy
 
 # Laboratorio de modpacks: en curso
 
-El proxy de esta máquina responde 403 a esos dominios (comprobado el 2026-12-23).
-También a piston-data.mojang.com, resources.download.minecraft.net, meta.quiltmc.org,
-maven.fabricmc.net, maven.quiltmc.org y api.adoptium.net.
-No se puede bajar ningún modpack real desde aquí. Sigo con el arnés y con modpacks sintéticos.
+Las descargas reales quedan para otra sesión. Aquí sigo con el arnés, los modpacks
+sintéticos y los arreglos que salen de ellos.
+
+La máquina de las descargas necesita además estos dominios, que también están cerrados aquí:
+piston-data.mojang.com, resources.download.minecraft.net, meta.quiltmc.org, maven.fabricmc.net,
+maven.quiltmc.org, files.minecraftforge.net y api.adoptium.net.
