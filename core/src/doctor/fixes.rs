@@ -143,7 +143,7 @@ fn allowed_instance_file(relative_path: &str) -> Result<Vec<String>> {
 }
 
 /// The newest loader that is `at_least` that version: a stable one, or a beta if no stable one is.
-/// For months Quilt only published betas after 0.24, and its own library asks for 0.25.
+/// The list of Quilt does not come in order.
 fn newest_loader<'a>(list: &'a [LoaderVersion], at_least: &str) -> Option<&'a str> {
     let needed = Version::parse(at_least)?;
     list.iter()
