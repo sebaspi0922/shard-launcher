@@ -34,9 +34,10 @@ Shard does not sign in to Microsoft for Bedrock and keeps no Xbox login: the eng
 
 - `launch_instance` with `instance`, or with `edition` alone to open the most recently played
   instance of that edition.
-- It returns at once with `{game_id, instance_id, pid, started_at}`. No tool watches the game,
-  so ask the user when it has closed. `stop_instance` closes it, with `confirm: true`, only
-  when they ask.
+- It returns at once with `{game_id, instance_id, pid, started_at}`, without waiting for
+  the game to close: ask the user when it has. `stop_instance` closes it, with `confirm: true`,
+  only when they ask. It cannot close a Bedrock game that this server did not open, nor one of
+  the Microsoft Store, Blockintosh or mcpelauncher.
 - If the game crashes, follow the crash-doctor skill.
 
 ## Common errors

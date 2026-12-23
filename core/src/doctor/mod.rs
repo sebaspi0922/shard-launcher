@@ -4,6 +4,7 @@
 
 pub(crate) mod autofix;
 pub mod bisect;
+mod fabric_messages;
 mod fixes;
 pub mod identify;
 pub mod metadata;

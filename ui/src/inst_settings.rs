@@ -13,7 +13,7 @@ use std::rc::Rc;
 use lcore::instance::Instance;
 use slint::ComponentHandle;
 
-use crate::backend::Backend;
+use crate::backend::{Backend, Saving};
 use crate::controller::Controller;
 use crate::errors::Failure;
 use crate::fixtures::Recorder;
@@ -485,7 +485,9 @@ impl InstSettingsActions for CoreInstSettings {
     fn save(&self, id: &str, values: &Values, fields: Fields) {
         let b = self.0.clone();
         let (id, values) = (id.to_owned(), values.clone());
+        let saving = Saving::start();
         self.0.rt.spawn(async move {
+            let _saving = saving;
             let r = b
                 .core
                 .update_instance(&id, |i| values.apply(i, fields))

@@ -89,7 +89,7 @@ enum Event {
     Progress { task_id, owner?, stage, done, total, unit },   // files or bytes; owner = instance, if known
     TaskFinished { task_id, result },
     GameLog { game_id, stream: LogStream, line: String },
-    GameCrashed { game_id, crash_report: Option<PathBuf> },
+    GameCrashed { game_id, instance_id, crash_report: Option<PathBuf>, signal: Option<i32> },  // signal: Unix only
     GameExited { game_id, instance_id, code, seconds_played },
     DoctorAlert { instance_id },
     LanLink { game_id, instance_id, domain } / LanLinkEnded { game_id, instance_id },  // e4mc (lan.rs)

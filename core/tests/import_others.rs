@@ -946,6 +946,39 @@ async fn importa_prism_completo_e_idempotente() {
     assert_eq!(e.core.list_instances().await.unwrap().len(), 5);
 }
 
+/// The most play time that fits comes in as it is, and playing more neither overflows nor starts
+/// again from zero. One that does not fit is not believed.
+#[tokio::test]
+async fn an_extreme_play_time_from_prism_does_not_overflow() {
+    let too_much = format!("{}0", u64::MAX);
+    let e = env(|root| {
+        for (name, time) in [("max", u64::MAX.to_string()), ("more", too_much)] {
+            let dir = root.join("instances").join(name);
+            write(
+                dir.join("instance.cfg"),
+                format!("name={name}\ntotalTimePlayed={time}\n"),
+            );
+            write(
+                dir.join("mmc-pack.json"),
+                pack(&[("net.minecraft", "1.20.1")]),
+            );
+        }
+    })
+    .await;
+    let opts = PrismImport {
+        source: e.src.clone(),
+        ..PrismImport::default()
+    };
+    let report = e.core.import_prism(&opts).await.unwrap();
+    assert_eq!(report.imported, ["max", "more"]);
+    for (id, imported, played) in [("max", u64::MAX, u64::MAX), ("more", 0, 60)] {
+        let inst = e.core.get_instance(id).await.unwrap();
+        assert_eq!(inst.playtime_seconds, imported, "{id}");
+        let inst = e.core.record_play_session(id, 60).await.unwrap();
+        assert_eq!(inst.playtime_seconds, played, "{id}");
+    }
+}
+
 #[tokio::test]
 async fn importa_prism_una_instancia_y_valida_nombres() {
     let e = env(build_prism).await;

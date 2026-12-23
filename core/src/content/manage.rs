@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use super::types::ContentKind;
 use super::{Content, SOURCE_UNKNOWN, horizon, load_index, update_index};
-use crate::fsutil::blocking;
+use crate::fsutil::{blocking, copy_whole};
 use crate::instance::LoaderKind;
 use crate::paths::{safe_join, single_segment};
 use crate::world::{DISABLED_DIR as DATAPACK_DISABLED_DIR, datapack_disabled_paths, datapack_off};
@@ -460,9 +460,8 @@ impl Content {
                 .await
                 .map_err(|e| Error::io(dir, e))?;
         }
-        tokio::fs::copy(source, &dest)
-            .await
-            .map_err(|e| Error::io(source, e))?;
+        let from = source.to_path_buf();
+        blocking(move || copy_whole(&from, &dest).map_err(|e| Error::io(&from, e))).await?;
         let list = self.list(&inst.id).await?;
         Ok(resolve_one(&list, &format!("{}/{name}", kind.as_str()))?.clone())
     }
@@ -505,10 +504,10 @@ impl Content {
                         item.file
                     ))
                 })?;
-            horizon::set_mod(&game_dir, &id, enabled).await?;
+            horizon::set_mod(&self.core, &game_dir, &id, enabled).await?;
             item.enabled = enabled;
             let name = item.file.clone();
-            update_index(&self.index_path(&inst.id)?, |idx| {
+            update_index(self, &inst.id, |idx| {
                 if let Some(e) = idx
                     .files
                     .iter_mut()
@@ -548,7 +547,7 @@ impl Content {
             .map_err(|e| Error::io(&from, e))?;
         item.enabled = enabled;
         let (kind, name) = (item.kind.as_str(), item.file.clone());
-        update_index(&self.index_path(&inst.id)?, |idx| {
+        update_index(self, &inst.id, |idx| {
             if let Some(e) = idx
                 .files
                 .iter_mut()
@@ -630,7 +629,7 @@ impl Content {
         };
         result.map_err(|e| Error::io(&path, e))?;
         let (kind, name) = (item.kind.as_str(), item.file.clone());
-        update_index(&self.index_path(&inst.id)?, |idx| {
+        update_index(self, &inst.id, |idx| {
             idx.remove(kind, &name);
             Ok(())
         })
@@ -640,7 +639,7 @@ impl Content {
         // Last: if it fails, only a line for a mod that is no longer there is left, which Horizon
         // ignores.
         if let Some(id) = mod_id {
-            horizon::set_mod(&game_dir, &id, false).await?;
+            horizon::set_mod(&self.core, &game_dir, &id, false).await?;
         }
         Ok(item)
     }
