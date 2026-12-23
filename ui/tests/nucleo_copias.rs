@@ -236,6 +236,27 @@ fn copias_con_el_nucleo_real() {
             == Some(168)
     });
 
+    // With the tab open the CLI asks to keep 30: only what is changed here is saved, also when a
+    // value goes back to what it was while its first save is on its way.
+    let of_the_cli = BackupSettings {
+        auto: true,
+        interval_hours: Some(168),
+        max_count: Some(30),
+        extra: Default::default(),
+    };
+    rt.block_on(core.update_backup_settings(ID, of_the_cli))
+        .unwrap();
+    let st = ui.global::<BackupsState>();
+    st.invoke_set_interval(6);
+    st.invoke_set_interval(168);
+    st.invoke_set_auto(false);
+    let (c, r) = (core.clone(), rt.handle().clone());
+    wait("automatic backups off", move || {
+        !r.block_on(c.get_instance(ID)).unwrap().backups.auto
+    });
+    let s = rt.block_on(core.get_instance(ID)).unwrap().backups;
+    assert_eq!((s.interval_hours, s.max_count), (Some(168), Some(30)));
+
     // Change label and delete from the ⋮ menu.
     click(&by_id(&ui, "dots")[1]);
     click(&last_label(&ui, "Cambiar etiqueta"));
