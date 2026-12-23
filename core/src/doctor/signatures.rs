@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::version::Version;
 use super::{Category, Diagnosis, DoctorInput, FixAction, ModFile, Severity};
 use crate::instance::LoaderKind;
 
@@ -39,7 +40,7 @@ pub(crate) struct Ctx<'a> {
 
 impl<'a> Ctx<'a> {
     pub fn new(input: &'a DoctorInput) -> Self {
-        let lower = |t: &Option<String>| t.as_deref().unwrap_or("").to_lowercase();
+        let lower = |t: &Option<String>| strip_colors(&t.as_deref().unwrap_or("").to_lowercase());
         let primary = format!(
             "{}\n{}",
             lower(&input.crash_text),
@@ -96,6 +97,14 @@ pub(crate) fn is_crash(input: &DoctorInput) -> bool {
 }
 
 // --- utilidades ---------------------------------------------------------------
+
+re!(COLOR_CODE, r"§[0-9a-fk-or]");
+
+/// Forge writes its messages in the log with Minecraft colour codes («Mod §ejei§r
+/// requires §6forge§r…»).
+fn strip_colors(text: &str) -> String {
+    COLOR_CODE.replace_all(text, "").into_owned()
+}
 
 fn window(text: &str, pos: usize, before: usize, after: usize) -> &str {
     let mut start = pos.saturating_sub(before);
@@ -213,6 +222,7 @@ pub(crate) fn run_text(ctx: &Ctx) -> Vec<Diagnosis> {
     bad_jvm_flag(ctx, &mut out);
     mixin_crash(ctx, &mut out);
     dependencies(ctx, &mut out);
+    forge_incompatible_mods(ctx, &mut out);
     duplicate_mods(ctx, &mut out);
     fallback_mod_loading(ctx, &mut out);
     corrupted_archive(ctx, &mut out);
@@ -607,7 +617,11 @@ re!(
 );
 re!(
     FORGE_FAILURE,
-    r"failure message: mod ([a-z0-9_\-]+) requires ([a-z0-9_\-]+) ([^\n]+)\n\s*currently, [a-z0-9_\-]+ is ([^\n]+)"
+    r"\bmod ([a-z0-9_\-]+) (?:requires|only supports) ([a-z0-9_\-]+) ([^\n]+)\n\s*currently, [a-z0-9_\-]+ is ([^\n]+)"
+);
+re!(
+    FORGE_INCOMPATIBLE,
+    r"\bmod ([a-z0-9_\-]+) is incompatible with ([a-z0-9_\-]+) ([^\n]+)\n\s*currently, [a-z0-9_\-]+ is ([^\n]+)"
 );
 re!(REQUIRES_LINE, r"(?m)^.*\brequires\b.*$");
 re!(
@@ -615,6 +629,8 @@ re!(
     r"(?m)^.*\bis incompatible with\b.*\byet a conflicting version is present\b.*$"
 );
 re!(FIRST_NUMBER, r"(\d+)");
+re!(FIRST_VERSION, r"\d+(?:\.\d+)+(?:-[a-z0-9.]+)?");
+re!(PRESENT_VERSION, r"\bpresent: *v?(\d[^\s!,]*)");
 re!(PAREN_ID, r"\(([a-z0-9_\-]+)\)");
 re!(WORD_ID, r"^(?:mod\s+)?'?([a-z0-9_\-]+)");
 
@@ -624,6 +640,51 @@ struct DepIssue {
     required_by: Option<String>,
     expected: Option<String>,
     actual: Option<String>,
+}
+
+impl DepIssue {
+    /// The mod asks for a newer build of the loader line this instance already uses: the
+    /// loader is what is old and the mod is fine. `false` if it is not known for sure, and
+    /// also if the mod asks for another line of the loader (Forge 47 on a 43), because
+    /// each line is for one Minecraft version and then the mod is the wrong one.
+    fn loader_too_old(&self, input: &DoctorInput) -> bool {
+        let line_len = match (self.dependency.as_str(), input.loader) {
+            ("fabricloader" | "fabric-loader" | "quilt_loader" | "forge", _) => 1,
+            // NeoForge 21.1.x is for 1.21.1 and 21.4.x for 1.21.4.
+            ("neoforge", _) => 2,
+            _ => return false,
+        };
+        let own_loader = matches!(
+            (self.dependency.as_str(), input.loader),
+            ("fabricloader" | "fabric-loader", LoaderKind::Fabric)
+                | ("quilt_loader", LoaderKind::Quilt)
+                | ("forge", LoaderKind::Forge)
+                | ("neoforge", LoaderKind::NeoForge)
+        );
+        let find = |t: &str| FIRST_VERSION.find(t).map(|m| m.as_str().to_owned());
+        let needed = self.expected.as_deref().and_then(find);
+        let actual = self.actual.as_deref().and_then(find).or_else(|| {
+            input
+                .loader_version
+                .as_deref()
+                .filter(|_| own_loader)
+                .and_then(find)
+        });
+        let (Some(needed), Some(actual)) = (needed, actual) else {
+            return false;
+        };
+        let line = |v: &str| {
+            v.split('.')
+                .take(line_len)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        line(&needed) == line(&actual)
+            && matches!(
+                (Version::parse(&needed), Version::parse(&actual)),
+                (Some(n), Some(a)) if n > a
+            )
+    }
 }
 
 fn fabric_dep_issues(text: &str) -> (Vec<DepIssue>, Vec<DepIssue>) {
@@ -666,7 +727,7 @@ fn fabric_dep_issues(text: &str) -> (Vec<DepIssue>, Vec<DepIssue>) {
             dependency,
             required_by,
             expected: Some(after[..of_pos].trim().to_owned()).filter(|s| !s.is_empty()),
-            actual: None,
+            actual: PRESENT_VERSION.captures(after).map(|c| c[1].to_owned()),
         };
         if is_missing {
             missing.push(issue)
@@ -787,12 +848,20 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         .partition(|i| PLATFORM_IDS.contains(&i.dependency.as_str()));
     missing = rest;
     wrong.extend(platform);
+    let is_platform = |i: &DepIssue| PLATFORM_IDS.contains(&i.dependency.as_str());
+    let loader_too_old = |i: &DepIssue| i.loader_too_old(ctx.input);
     // If a mod is for another game version, whatever it is missing does not matter.
     let other_version: Vec<String> = wrong
         .iter()
-        .filter(|i| PLATFORM_IDS.contains(&i.dependency.as_str()))
+        .filter(|i| is_platform(i) && !loader_too_old(i))
         .filter_map(|i| i.required_by.clone())
         .collect();
+    wrong.retain(|i| {
+        !loader_too_old(i)
+            || i.required_by
+                .as_ref()
+                .is_none_or(|by| !other_version.contains(by))
+    });
     missing.retain(|i| {
         i.required_by
             .as_ref()
@@ -804,12 +873,7 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             .as_deref()
             .is_some_and(|by| !mods_for_id(ctx.mods(), by).is_empty())
     };
-    wrong.sort_by_key(|i| {
-        (
-            !PLATFORM_IDS.contains(&i.dependency.as_str()),
-            !resolvable(i),
-        )
-    });
+    wrong.sort_by_key(|i| (!is_platform(i), loader_too_old(i), !resolvable(i)));
     let generic = ctx.has_any(&forge_key) || ctx.has("requires version ") || ctx.has("requires {");
 
     if !missing.is_empty() || (generic && wrong.is_empty() && !java_found) {
@@ -856,7 +920,8 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         } else {
             "dependency_version_mismatch"
         };
-        let platform = PLATFORM_IDS.contains(&first.dependency.as_str());
+        let platform = is_platform(first);
+        let old_loader = loader_too_old(first);
         let requester = first
             .required_by
             .as_deref()
@@ -868,6 +933,12 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             ctx.conf(85, &["requires", "dependencies"]),
             "Wrong dependency version",
             match (platform, &first.required_by) {
+                (true, by) if old_loader => format!(
+                    "{} needs a newer version of '{}' than the one in this instance. Change the instance to a newer loader version; no mod has to be removed.",
+                    by.as_deref()
+                        .map_or("A mod".to_owned(), |by| format!("The mod '{by}'")),
+                    first.dependency
+                ),
                 (true, Some(by)) => format!(
                     "The mod '{by}' is for another version of '{}'. Install the mod version that matches this instance or disable it.",
                     first.dependency
@@ -880,6 +951,8 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         )
         .param("dependency", &first.dependency);
         d = match (platform, &first.required_by) {
+            // The loader is not a mod: nobody to blame and nothing to disable.
+            (true, _) if old_loader => d,
             (true, Some(by)) => {
                 let d = d.culprit(requester.map_or(by.clone(), |m| m.file_name.clone()));
                 match requester {
@@ -909,6 +982,50 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         }
         out.push(d);
     }
+}
+
+/// Forge and NeoForge: «Mod A is incompatible with B below 1.3.3 / Currently, B is 1.3.2». A
+/// declares it. If it rejects the old versions of B, B is the one to update; if not, A.
+fn forge_incompatible_mods(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
+    let Some(c) = FORGE_INCOMPATIBLE.captures(&ctx.all) else {
+        return;
+    };
+    let (declarer, other, range, actual) = (&c[1], &c[2], c[3].trim(), c[4].trim());
+    let to_change = if range.starts_with("below") || range.contains("or below") {
+        other
+    } else {
+        declarer
+    };
+    let file = |id: &str| {
+        mods_for_id(ctx.mods(), id)
+            .first()
+            .map(|m| m.file_name.clone())
+    };
+    let mut d = Diagnosis::new(
+        "incompatible_mods",
+        Category::ModConflict,
+        Severity::Critical,
+        ctx.conf(90, &["is incompatible with"]),
+        "Mods incompatible with each other",
+        format!(
+            "'{declarer}' declares that it does not work with '{other}' {range} and {actual} is installed. Change the version of '{to_change}'."
+        ),
+    )
+    .culprit(to_change)
+    .param("other", other)
+    .param("expected", range)
+    .param("actual", actual)
+    .fix(FixAction::UpdateMod {
+        mod_id: to_change.to_owned(),
+        file_name: file(to_change),
+    });
+    if let Some(f) = file(declarer) {
+        d = d.param("mod_file", f);
+    }
+    if let Some(f) = file(other) {
+        d = d.param("other_file", f);
+    }
+    out.push(d);
 }
 
 fn unique<'a>(items: impl Iterator<Item = &'a str>) -> Vec<String> {
@@ -992,6 +1109,7 @@ fn fallback_mod_loading(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             "forge_dependency_version_mismatch",
             "dependency_version_mismatch",
             "duplicate_mods",
+            "incompatible_mods",
             "mixin_crash_known",
             "mixin_crash_unknown",
         ],
