@@ -837,7 +837,7 @@ fn contenido_horizon(a: &App, out: &Path, lang: &str) {
     assert_eq!(a.content.filters().edition, Edition::Horizon);
     a.rec.take();
 
-    // Ajustes: General y Ventana; ni memoria ni argumentos de la JVM.
+    // Settings: the name and the window; no memory nor JVM arguments.
     a.detail.open(HORIZON, Some(InstanceTab::Settings));
     let mut d = fixtures::detail::sample_detail(HORIZON).unwrap();
     d.instance.game = GameVersion {
@@ -851,6 +851,7 @@ fn contenido_horizon(a: &App, out: &Path, lang: &str) {
     assert_eq!(by_id(&a.ui, "section").len(), 2);
     assert!(by_id(&a.ui, "jvm-field").is_empty());
     assert!(by_id(&a.ui, "memory-global").is_empty() && by_id(&a.ui, "memory").is_empty());
+    assert!(by_id(&a.ui, "own-memory").is_empty() && by_id(&a.ui, "own-jvm").is_empty());
     snap(&a.ui, &out.join(format!("ajustes-horizon-{lang}.png")));
     a.rec.take();
 }

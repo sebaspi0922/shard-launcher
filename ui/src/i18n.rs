@@ -347,9 +347,8 @@ mod tests {
         "accountOffline",
         "logLevelInfo",
         // Words that are the same in both languages.
-        "isGeneral",
         "settingsGeneral",
-        "isMemoryGlobal",
+        "isGlobalValue",
         "diffNormal",
         "modpackFromUrl",
         "skinsFromUrl",

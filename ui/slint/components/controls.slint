@@ -317,9 +317,11 @@ export component MemorySlider inherits VerticalLayout {
     property <int> high: max(low + step, floor(total-mb / step) * step);
     property <int> shown: clamp(value-mb, low, high);
     property <bool> warn: total-mb > 0 && shown > total-mb * 0.75;
+    // The slider changes its own value and loses the binding: when the memory goes back, it is told.
+    changed shown => { slider.value = root.shown; }
     HorizontalLayout {
         spacing: 12px;
-        Slider {
+        slider := Slider {
             minimum: root.low;
             maximum: root.high;
             step: root.step;

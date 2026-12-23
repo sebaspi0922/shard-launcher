@@ -186,6 +186,7 @@ pub const ESTADOS: &[Estado] = &[
     estrecha("instances_noresults_es"),
     estrecha("skins_es"),
     estrecha("instance_content_es"),
+    estrecha("instance_settings_es"),
     estrecha("create_instance_es"),
     estrecha("server_dialog_en"),
     // Custom background: the veil is all that separates the text from the photo.
@@ -929,6 +930,11 @@ pub const ESTADOS: &[Estado] = &[
         st.set_custom_jvm(true);
         st.set_jvm("-XX:+UseZGC -Xss4m".into());
         st.set_dirty(true);
+    }),
+    est("instance_settings_es", "valores globales", |c| {
+        let st = c.ui.global::<InstSettingsState>();
+        st.set_custom_memory(false);
+        st.set_custom_jvm(false);
     }),
     est("instance_settings_es", "guardando", |c| {
         let st = c.ui.global::<InstSettingsState>();
