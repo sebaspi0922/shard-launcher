@@ -187,6 +187,8 @@ pub const ESTADOS: &[Estado] = &[
     estrecha("skins_es"),
     estrecha("instance_content_es"),
     estrecha("instance_settings_es"),
+    estrecha("instance_backups_es"),
+    estrecha("instance_worlds_es"),
     estrecha("create_instance_es"),
     estrecha("server_dialog_en"),
     // Custom background: the veil is all that separates the text from the photo.
@@ -212,6 +214,8 @@ pub const ESTADOS: &[Estado] = &[
     foto("instance_content_es", "foto clara", Fondo::Claro, 0.45),
     foto("instance_logs_es", "foto clara", Fondo::Claro, 0.45),
     foto("instance_settings_es", "foto clara", Fondo::Claro, 0.45),
+    foto("instance_backups_es", "foto clara", Fondo::Claro, 0.45),
+    foto("instance_worlds_es", "foto clara", Fondo::Claro, 0.45),
     foto("home_empty_en", "foto clara", Fondo::Claro, 0.45),
     foto("notices_both_es", "foto clara", Fondo::Claro, 0.45),
     foto("accounts_panel_es", "foto clara", Fondo::Claro, 0.45),
