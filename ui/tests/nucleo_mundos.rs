@@ -157,7 +157,8 @@ fn mundos_y_capturas_con_el_nucleo_real() {
     let w = ui.global::<WorldsState>().get_items().row_data(0).unwrap();
     assert_eq!(
         (w.name.as_str(), w.mode, w.difficulty, w.version.as_str()),
-        ("Mundo A", 0, 2, "1.21.4")
+        // The world and the instance are both 1.21.4: there is no version to say.
+        ("Mundo A", 0, 2, "")
     );
 
     // Modo creativo y trucos: quedan en level.dat.

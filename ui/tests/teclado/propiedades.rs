@@ -1979,14 +1979,14 @@ fn foco_en(ui: &MainWindow, esperado: &ItemRc) -> bool {
 /// The groups that are tested: the view that shows them, the type of their elements and how
 /// many groups of that type (of 2 or more elements) are expected. Across all the views come
 /// out all the `GroupItem`s of the UI: the rail, the detail tabs, the content types, an
-/// instance's content filter, the backup frequencies, the «Contenido» and «Skins» selectors,
+/// instance's content filter, the «Contenido» and «Skins» selectors,
 /// and in Ajustes the styles (`StyleOption`) and the accent of Grafito (`ModeChip` and
 /// `Swatch` are a single group; the background, with its «Elegir imagen…» button, is tested in
 /// `aspecto_con_teclado`, and the loaders of «Nueva instancia» in
 /// `crear_instancia_con_teclado`). The index of Ajustes (`SectionItem`) has its own test,
 /// `indice_de_ajustes`: after choosing in it, Tab goes into the section and Shift+Tab does not
 /// come back. If an expected group does not come out, the property tests nothing.
-const GRUPOS: [(Vista, &str, usize); 11] = [
+const GRUPOS: [(Vista, &str, usize); 10] = [
     (Vista::Inicio, "RailItem", 1),
     (Vista::Contenido, "Pill", 1),
     (Vista::Contenido, "GroupItem", 1),
@@ -1995,7 +1995,6 @@ const GRUPOS: [(Vista, &str, usize); 11] = [
     (Vista::Ajustes, "ModeChip|Swatch", 1),
     (Vista::PestanaContenido, "TabItem", 1),
     (Vista::PestanaContenido, "Pill", 1),
-    (Vista::PestanaCopias, "Pill", 1),
     (Vista::PestanaMundos, "TabItem", 1),
     (Vista::PestanaRegistros, "TabItem", 1),
 ];

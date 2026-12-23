@@ -186,6 +186,9 @@ pub const ESTADOS: &[Estado] = &[
     estrecha("instances_noresults_es"),
     estrecha("skins_es"),
     estrecha("instance_content_es"),
+    estrecha("instance_settings_es"),
+    estrecha("instance_backups_es"),
+    estrecha("instance_worlds_es"),
     estrecha("create_instance_es"),
     estrecha("server_dialog_en"),
     // Custom background: the veil is all that separates the text from the photo.
@@ -211,6 +214,8 @@ pub const ESTADOS: &[Estado] = &[
     foto("instance_content_es", "foto clara", Fondo::Claro, 0.45),
     foto("instance_logs_es", "foto clara", Fondo::Claro, 0.45),
     foto("instance_settings_es", "foto clara", Fondo::Claro, 0.45),
+    foto("instance_backups_es", "foto clara", Fondo::Claro, 0.45),
+    foto("instance_worlds_es", "foto clara", Fondo::Claro, 0.45),
     foto("home_empty_en", "foto clara", Fondo::Claro, 0.45),
     foto("notices_both_es", "foto clara", Fondo::Claro, 0.45),
     foto("accounts_panel_es", "foto clara", Fondo::Claro, 0.45),
@@ -1000,6 +1005,11 @@ pub const ESTADOS: &[Estado] = &[
         st.set_custom_jvm(true);
         st.set_jvm("-XX:+UseZGC -Xss4m".into());
         st.set_dirty(true);
+    }),
+    est("instance_settings_es", "valores globales", |c| {
+        let st = c.ui.global::<InstSettingsState>();
+        st.set_custom_memory(false);
+        st.set_custom_jvm(false);
     }),
     est("instance_settings_es", "guardando", |c| {
         let st = c.ui.global::<InstSettingsState>();

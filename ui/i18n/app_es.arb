@@ -465,13 +465,19 @@
   "createLatestRelease": "Última",
   "loaderVanilla": "Vanilla",
   "loaderCustom": "Personalizado",
-  "isGeneral": "General",
   "isName": "Nombre",
-  "isMemory": "Memoria",
-  "isMemoryDesc": "RAM máxima para el juego.",
-  "isUseGlobal": "Usar el valor global",
-  "isMemoryGlobal": "Global: {value}",
-  "@isMemoryGlobal": {
+  "isMemory": "RAM máxima para el juego",
+  "isMemoryOwn": "Solo para esta instancia",
+  "isGlobalValue": "Global: {value}",
+  "@isGlobalValue": {
+    "placeholders": {
+      "value": {}
+    }
+  },
+  "isCustomize": "Personalizar",
+  "isUseGlobal": "Usar los globales",
+  "isUseGlobalValue": "Usar global ({value})",
+  "@isUseGlobalValue": {
     "placeholders": {
       "value": {}
     }
@@ -483,14 +489,15 @@
     }
   },
   "isJvm": "Argumentos de JVM",
-  "isJvmDesc": "Opciones extra de Java, separadas por espacios.",
+  "isJvmOwn": "Solo para esta instancia, separados por espacios",
+  "isJvmNone": "sin argumentos",
   "isWindow": "Ventana del juego",
   "isResolution": "Resolución",
-  "isResolutionDesc": "Vacío = tamaño por defecto del juego.",
+  "isResolutionDesc": "Vacío = tamaño por defecto del juego",
   "isWidth": "Ancho",
   "isHeight": "Alto",
   "isFullscreen": "Pantalla completa",
-  "isFullscreenDesc": "Abrir el juego a pantalla completa.",
+  "isFullscreenDesc": "Abrir el juego a pantalla completa",
   "saved": "Cambios guardados",
   "unsavedChanges": "Hay cambios sin guardar",
   "consoleFilter": "Filtrar líneas",
@@ -698,6 +705,18 @@
   "worldHardcoreDesc": "Una sola vida: al morir, el mundo queda en modo espectador.",
   "worldCheats": "Permitir trucos",
   "worldCheatsDesc": "Habilita los comandos como /gamemode o /tp.",
+  "worldFolder": "Carpeta: {folder}",
+  "@worldFolder": {
+    "placeholders": {
+      "folder": {}
+    }
+  },
+  "worldSavedWith": "Guardado con {version}",
+  "@worldSavedWith": {
+    "placeholders": {
+      "version": {}
+    }
+  },
   "worldDelete": "Borrar el mundo",
   "worldDeleteDesc": "Se borra para siempre, sin pasar por la papelera.",
   "worldDeleteTitle": "¿Borrar «{name}»?",
@@ -761,7 +780,6 @@
   "backupAutomatic": "Copia automática",
   "backupManual": "Copia manual",
   "backupAutoBadge": "Automática",
-  "backupPinnedBadge": "Fijada",
   "backupPin": "Fijar",
   "backupUnpin": "Dejar de fijar",
   "backupRestore": "Restaurar",
@@ -793,7 +811,7 @@
       }
     }
   },
-  "backupKeep": "Copias automáticas que se conservan",
+  "backupKeep": "Cuántas se conservan",
   "backupKeepCount": "{count}",
   "@backupKeepCount": {
     "placeholders": {

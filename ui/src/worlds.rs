@@ -56,6 +56,14 @@ pub fn last_ago(now: i64, last_played_ms: Option<i64>) -> i32 {
     })
 }
 
+/// Version a world was saved with, if it is not the one the instance runs.
+pub fn other_version(world: Option<&str>, instance: Option<&str>) -> String {
+    world
+        .filter(|v| Some(*v) != instance)
+        .unwrap_or_default()
+        .to_owned()
+}
+
 /// Chosen world: that of `folder` or, if it is no longer there, the first one.
 pub fn selected_index(list: &[WorldInfo], folder: Option<&str>) -> usize {
     folder
@@ -335,11 +343,16 @@ impl Worlds {
     }
 
     fn item(&self, w: &WorldInfo, lang: &str, now: i64) -> WorldItem {
+        let ctl = self.detail.controller();
+        let mc = self
+            .instance
+            .borrow()
+            .as_deref()
+            .and_then(|id| ctl.model.borrow().by_id(id).map(|r| r.mc.clone()));
         let (icon, icon_large) = match self.icon(w.icon.as_deref()) {
             Some(img) => (img.clone(), img),
             None => {
                 // BlockLandscape(seed: folder, block: size / 8) inside the border.
-                let ctl = self.detail.controller();
                 (
                     ctl.landscape(&w.folder, 52.0 / 8.0, 50.0, 50.0),
                     ctl.landscape(&w.folder, 72.0 / 8.0, 70.0, 70.0),
@@ -355,7 +368,7 @@ impl Worlds {
             cheats: w.cheats == Some(true),
             last_ago: last_ago(now, w.last_played_ms),
             size: i18n::format_bytes(lang, w.size_bytes).into(),
-            version: w.version_name.clone().unwrap_or_default().into(),
+            version: other_version(w.version_name.as_deref(), mc.as_deref()).into(),
             error: w
                 .error_notice
                 .as_ref()
@@ -760,6 +773,15 @@ mod tests {
         assert_eq!(last_ago(10_000, None), -1);
         // Reloj atrasado: «ahora», no negativo.
         assert_eq!(last_ago(10, Some(50_000)), 0);
+    }
+
+    #[test]
+    fn la_version_solo_si_es_otra() {
+        assert_eq!(other_version(Some("1.21.1"), Some("1.21.4")), "1.21.1");
+        assert_eq!(other_version(Some("1.21.4"), Some("1.21.4")), "");
+        assert_eq!(other_version(None, Some("1.21.4")), "");
+        // Without the instance there is nothing to compare with: it is said.
+        assert_eq!(other_version(Some("1.21.1"), None), "1.21.1");
     }
 
     #[test]
