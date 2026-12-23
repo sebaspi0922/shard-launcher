@@ -557,17 +557,20 @@ async fn link_or_copy(src: &Path, dst: &Path) -> Result<()> {
             .await
             .map_err(|e| Error::io(parent, e))?;
     }
-    // Under its own name and then a rename: with `dst` gone, another process could link it first,
+    let _ = tokio::fs::remove_file(dst).await;
+    #[cfg(test)]
+    tests::other_process_links(src, dst);
+    // Straight to its name: Windows does not rename a link to a jar that an open game is using.
+    if tokio::fs::hard_link(src, dst).await.is_ok() {
+        return Ok(());
+    }
+    // Copied under its own name and then a rename: another process may have linked `dst` first,
     // and copying over that link would empty `src`, which is the same file.
     let tmp = crate::download::part_path(dst);
     let _guard = BorraAlSoltar(tmp.clone());
-    #[cfg(test)]
-    tests::other_process_links(src, dst);
-    if tokio::fs::hard_link(src, &tmp).await.is_err() {
-        tokio::fs::copy(src, &tmp)
-            .await
-            .map_err(|e| Error::io(&tmp, e))?;
-    }
+    tokio::fs::copy(src, &tmp)
+        .await
+        .map_err(|e| Error::io(&tmp, e))?;
     match tokio::fs::rename(&tmp, dst).await {
         // Windows may refuse to replace the one that another process has just put there.
         Err(e) if sha1_file(src).await? != sha1_file(dst).await.unwrap_or_default() => {
@@ -1325,6 +1328,29 @@ mod tests {
 
         link_or_copy(&src, &dst).await.unwrap();
         assert_eq!(std::fs::read(&src).unwrap(), CLIENTE);
+        assert_eq!(std::fs::read(&dst).unwrap(), CLIENTE);
+        let left = std::fs::read_dir(dst.parent().unwrap()).unwrap().count();
+        assert_eq!(left, 1, "temporary files were left");
+    }
+
+    /// Preparing a loader while the game is open without it: Java opens its jars without letting
+    /// anyone delete or rename them, nor their links.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn the_client_of_an_open_game_is_linked() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("base.jar");
+        let dst = dir.path().join("loader").join("loader.jar");
+        write(&src, CLIENTE);
+        // FILE_SHARE_READ | FILE_SHARE_WRITE, without FILE_SHARE_DELETE.
+        let _game = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .open(&src)
+            .unwrap();
+
+        link_or_copy(&src, &dst).await.unwrap();
         assert_eq!(std::fs::read(&dst).unwrap(), CLIENTE);
         let left = std::fs::read_dir(dst.parent().unwrap()).unwrap().count();
         assert_eq!(left, 1, "temporary files were left");
