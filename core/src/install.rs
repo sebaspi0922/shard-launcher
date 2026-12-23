@@ -11,7 +11,7 @@ use tokio::task::JoinSet;
 
 use crate::download::{DownloadTask, Verify, download_all, is_valid, maven_sha1, sha1_file};
 use crate::events::{Event, NoticeKind, ProgressUnit, TaskGuard};
-use crate::fsutil::{blocking, read_json, write_atomic};
+use crate::fsutil::{BorraAlSoltar, blocking, read_json, write_atomic};
 use crate::launcher::Core;
 use crate::meta::VersionInfo;
 use crate::meta::library::{LibraryKind, ResolvedLibrary};
@@ -510,13 +510,24 @@ async fn link_or_copy(src: &Path, dst: &Path) -> Result<()> {
             .await
             .map_err(|e| Error::io(parent, e))?;
     }
-    let _ = tokio::fs::remove_file(dst).await;
-    if tokio::fs::hard_link(src, dst).await.is_err() {
-        tokio::fs::copy(src, dst)
+    // Under its own name and then a rename: with `dst` gone, another process could link it first,
+    // and copying over that link would empty `src`, which is the same file.
+    let tmp = crate::download::part_path(dst);
+    let _guard = BorraAlSoltar(tmp.clone());
+    #[cfg(test)]
+    tests::other_process_links(src, dst);
+    if tokio::fs::hard_link(src, &tmp).await.is_err() {
+        tokio::fs::copy(src, &tmp)
             .await
-            .map_err(|e| Error::io(dst, e))?;
+            .map_err(|e| Error::io(&tmp, e))?;
     }
-    Ok(())
+    match tokio::fs::rename(&tmp, dst).await {
+        // Windows may refuse to replace the one that another process has just put there.
+        Err(e) if sha1_file(src).await? != sha1_file(dst).await.unwrap_or_default() => {
+            Err(Error::io(dst, e))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Same file on disk (a hard link still in force). Outside Unix it is not known and the
@@ -1119,6 +1130,34 @@ mod tests {
         std::fs::remove_file(&dst).unwrap();
         link_or_copy(&src, &dst).await.unwrap();
         assert_eq!(std::fs::read(&dst).unwrap(), b"bueno");
+    }
+
+    /// Destinations that another process links just before `link_or_copy` puts its own there.
+    static LINKED_BY_ANOTHER: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+    pub(super) fn other_process_links(src: &Path, dst: &Path) {
+        if LINKED_BY_ANOTHER.lock().unwrap().iter().any(|d| d == dst) {
+            let _ = std::fs::remove_file(dst);
+            std::fs::hard_link(src, dst).unwrap();
+        }
+    }
+
+    /// Two processes prepare the same loader at once and the other one links the client first:
+    /// copying over that link would empty the client itself, which is the same file.
+    #[tokio::test]
+    async fn two_processes_do_not_empty_the_client() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("base.jar");
+        let dst = dir.path().join("loader").join("loader.jar");
+        write(&src, CLIENTE);
+        write(&dst, b"old");
+        LINKED_BY_ANOTHER.lock().unwrap().push(dst.clone());
+
+        link_or_copy(&src, &dst).await.unwrap();
+        assert_eq!(std::fs::read(&src).unwrap(), CLIENTE);
+        assert_eq!(std::fs::read(&dst).unwrap(), CLIENTE);
+        let left = std::fs::read_dir(dst.parent().unwrap()).unwrap().count();
+        assert_eq!(left, 1, "temporary files were left");
     }
 
     /// An assets index with odd hashes (short, non-ASCII or with `..`) gives an error, not a
