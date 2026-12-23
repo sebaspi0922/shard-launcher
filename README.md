@@ -8,7 +8,7 @@
 
 </div>
 
-Open Java or Bedrock from the same list, on Windows, Linux and macOS. For Java it also installs mods, modpacks and shaders, and if the game crashes, its **Doctor** looks for what happened, which mod did it and how to fix it. Shard is free and open source; you bring your own copy of Minecraft.
+Open Java or Bedrock from the same list, on Windows, Linux and macOS. For Java it also installs mods, modpacks and shaders, and if the game crashes, its **Doctor** tries to work out what happened, which mod did it and how to fix it. Shard is free and open source. Minecraft isn't included: you need your own copy.
 
 <div align="center">
 
@@ -16,7 +16,7 @@ Open Java or Bedrock from the same list, on Windows, Linux and macOS. For Java i
 
 **English** · [Español](README.es.md)
 
-<img src="docs/screenshots/instances.webp" alt="Shard's library: eight games in one list, six Java and two Bedrock, each with its version" width="860">
+<img src="docs/screenshots/instances.webp" alt="Shard's library: eight games in one list, six Java and two Bedrock" width="860">
 
 </div>
 
@@ -28,7 +28,9 @@ Open Java or Bedrock from the same list, on Windows, Linux and macOS. For Java i
 | **Linux** (x86_64) | The AppImage, `…-linux-x86_64.AppImage` |
 | **macOS** (Intel and Apple Silicon) | The disk image, `…-macos-universal.dmg` |
 
-There is also a portable ZIP for Windows and a `.tar.gz` for Linux. Windows and macOS may warn you the first time you open Shard, because it has no paid signing certificate: [what to do](docs/guide.md#install).
+There is also a portable ZIP for Windows and a `.tar.gz` for Linux.
+
+Windows may say it "protected your PC" the first time. That is because we don't pay for the certificate that signs programs. If you downloaded Shard from this page, press **More info → Run anyway**. macOS shows a similar warning: [what to do there](docs/releases.md#macos-gatekeeper).
 
 Shard is in beta. If something doesn't work, [tell us](https://github.com/sebaspi0922/shard-launcher/issues) and we'll look at it.
 
@@ -36,9 +38,9 @@ Shard is in beta. If something doesn't work, [tell us](https://github.com/sebasp
 
 Each game you set up is an **instance**, with its own name and its own **Play** button.
 
-**Java.** Pick a Minecraft version and play it plain or with Fabric, Quilt, Forge or NeoForge. Shard downloads the Java that version needs. You can use a Microsoft account, or an offline one for single player.
+**Java.** Pick a Minecraft version and play it plain or with Fabric, Quilt, Forge or NeoForge, the programs that load mods (each mod says which one it needs). Shard downloads the right Java for you, except for 1.16.5 and older on Apple Silicon Macs. You can use a Microsoft account, or an offline one for single player.
 
-**Bedrock.** Shard opens the game through another program, which depends on your system:
+**Bedrock.** What Shard uses to open the game depends on your system:
 
 | Your system | Bedrock opens with |
 | --- | --- |
@@ -46,11 +48,11 @@ Each game you set up is an **instance**, with its own name and its own **Play** 
 | Linux | [BedrockOnLinux](https://github.com/Wyze3306/BedrockOnLinux), which Shard can install |
 | macOS | [Blockintosh](https://blockintosh.multision.dev), which Shard can install |
 
-You sign in to Bedrock in the game or in that program, not in Shard. The Doctor and the backups don't cover Bedrock.
+Shard never sees your Bedrock account: you sign in from the game or from that program's own window. On Linux, the **Sign in to Xbox** button in Shard opens that window. The Doctor and the backups don't cover Bedrock.
 
 ## The Doctor
 
-You add a mod, press Play and the game closes. This is what happens in Shard, with a [real crash](https://github.com/barribob/bosses-of-mass-destruction/issues/46) that a player reported: Bosses of Mass Destruction on Minecraft 1.16.5.
+You add a mod, press Play and the game closes. Here is what Shard does then, using a [real crash](https://github.com/barribob/bosses-of-mass-destruction/issues/46) that a player reported with the mod Bosses of Mass Destruction on Minecraft 1.16.5.
 
 **1. Shard tells you the game crashed.** Press **Diagnose**.
 
@@ -62,49 +64,52 @@ You add a mod, press Play and the game closes. This is what happens in Shard, wi
 
 **3. Press Apply.** Shard makes a backup and installs the missing mod from Modrinth. Then you play again. In the original report, installing that mod was what fixed it.
 
-With several problems at once, **Review fixes** shows the whole list before it touches anything, and afterwards you can **Undo** it: your mods and settings go back, and your worlds stay as they are.
+**Apply** fixes that one problem. If there are several, **Review fixes** shows you the whole list before it changes anything. If you don't like the result, press **Undo**: your mods and settings go back to how they were, and your worlds aren't touched.
 
-The diagnosis runs on your computer, with written rules and no AI. It doesn't always get it right: out of 62 real crashes collected from GitHub, it found the cause of 51, and in 34 it also proposed the right kind of fix ([how we measure it](docs/doctor-bench.md#real-crashes-corpus)). If it can't explain yours, [send it to us](https://github.com/sebaspi0922/shard-launcher/issues): that is how it learns new ones.
+The diagnosis runs on your computer, with a fixed set of rules and no AI. It doesn't always get it right: out of 62 real crashes collected from GitHub, it found the cause of 51, and in 34 of those it also proposed the right kind of fix ([how we measure it](docs/doctor-bench.md#real-crashes-corpus)). If it can't explain yours, [send it to us](https://github.com/sebaspi0922/shard-launcher/issues) so we can add a rule for it.
 
 ## Mods, modpacks and shaders
 
-In **Explore** you search Modrinth and install mods, modpacks, resource packs, shaders and datapacks. Shard picks the version that fits your instance and adds the other mods it requires. When there are updates, you install them one by one or all together, and Shard makes a backup first.
+In **Explore** you search Modrinth and install mods, modpacks, resource packs, shaders and datapacks. Shard picks the version that fits your instance and adds the other mods it requires. For modpacks, open Explore without choosing an instance: each one creates its own.
+
+When your Modrinth mods have updates, the instance shows them. You install them one by one or all together, and Shard makes a backup first.
 
 <p align="center"><img src="docs/screenshots/explore.webp" alt="Explore: mods from Modrinth, ready to install in the chosen instance" width="860"></p>
 
-- **CurseForge** works too, for Java and for Bedrock add-ons, but it asks for an API key of your own. You add it once in **Settings › Integrations**.
+- **CurseForge** works too, for Java and for Bedrock add-ons, but you need a personal key (an API key), which you can request for free at [console.curseforge.com](https://console.curseforge.com). You add it once in **Settings › Integrations**. Shard doesn't check CurseForge files for updates.
 - **Shaders on Java** need a mod that loads them, such as Iris. You'll find it in Explore as well.
 
 ## Coming from another launcher
 
 The first time you open it, Shard looks for the official launcher, TLauncher, SKlauncher and Roxy Launcher and offers to bring over your worlds, mods and settings. It copies them: your old launcher stays as it was.
 
-Instances from **Prism Launcher, PolyMC, MultiMC and ATLauncher** are imported from the terminal, with the [`shard` command](docs/releases.md#the-cli) that comes with every download:
+Instances from **Prism Launcher, PolyMC, MultiMC and ATLauncher** can't be imported from the window yet, only from the terminal:
 
 ```sh
-shard import prism        # Prism, PolyMC or MultiMC
-shard import atlauncher
+shard import prism                          # Prism, PolyMC or MultiMC
+shard import atlauncher /path/to/ATLauncher
 ```
 
-Add `--dry-run` to see what it would copy first.
+These are copies too, and the ones from Prism keep their memory, Java arguments and playtime.
+
+The `shard` command comes with every download, but you have to [add it to the PATH or use its full path](docs/releases.md#the-cli). With the AppImage it is `./Shard-….AppImage --cli import prism`. If it doesn't find your launcher, add its folder at the end. With `--dry-run` it only shows what it would copy.
 
 ## Fast and light
 
-Shard is written in Rust and draws its own window, with no web browser inside. The Windows and Linux downloads take less than 50 MB each. The macOS one takes less than 100, because it includes both the Intel and the Apple Silicon versions.
+Shard is written in Rust and has no web browser inside. We measured it on a Linux machine with 4 cores and no graphics card: the window showed up in less than a tenth of a second and Shard used about 55 MB of memory while it waited ([how we measured it](docs/performance.md)). This is the launcher alone; Minecraft needs its usual memory.
+
+The Windows and Linux downloads take less than 50 MB each. The macOS one takes less than 100, because it includes both the Intel and the Apple Silicon versions.
 
 ## Make it yours
 
-Five styles, or your own picture as the background, with as much blur and dimming as you like.
+Shard comes with five styles. You can also use your own picture as the background and choose how much to blur or darken it.
 
-<p align="center">
-<img src="docs/screenshots/style-landscape.webp" alt="Home with the Landscape style" width="49%">
-<img src="docs/screenshots/style-aurora.webp" alt="Home with the Aurora style" width="49%">
-</p>
+<p align="center"><img src="docs/screenshots/styles.webp" alt="Settings: the five styles (Shard, Graphite, Sebaspi, Landscape and Aurora) and the option to use your own picture as the background" width="640"></p>
 
 ## Backups and friends
 
 - **Backups.** Save a whole Java instance and later restore all of it or only its worlds. You can also turn on automatic backups, which run while Shard is open.
-- **Play with friends.** The **Friends** tab of a Java instance sets up [e4mc](https://modrinth.com/mod/e4mc), a free mod. You open your world to LAN, send the link and your friends join, with no ports to open. They need the same Minecraft version and the same mods.
+- **Play with friends.** The **Friends** tab of a Java instance sets up [e4mc](https://modrinth.com/mod/e4mc), a free mod. You open your world to LAN, send your friends the link e4mc gives you and they join, without port forwarding. They don't need e4mc, only the same Minecraft version and, if your instance has other mods that add things to the game, those mods too. The connection goes through e4mc's servers, and anyone with the link can join while the world is open.
 
 ## Horizon
 
@@ -117,7 +122,8 @@ Every download includes `shard`, a command line with JSON output, and an MCP ser
 To build the app you need a recent stable Rust. On Debian or Ubuntu:
 
 ```sh
-sudo apt install build-essential pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev libdbus-1-dev
+sudo apt install build-essential pkg-config libfontconfig1-dev \
+  libxkbcommon-dev libwayland-dev libdbus-1-dev
 cargo run --release -p shard-ui
 ```
 
