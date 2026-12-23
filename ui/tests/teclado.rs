@@ -492,6 +492,36 @@ fn inicio_orden() {
     );
 }
 
+/// The note of a failed launch goes after what was already there. Enter on «Detalles» opens it and
+/// the focus stays on the button.
+fn fallo_en_el_inicio() {
+    let a = app(Route::Home);
+    a.ctl.set_failure(
+        "survival-amigos",
+        shard_ui::launch::Failure::Launch {
+            kind: "java_required".into(),
+            cause: None,
+            message: "hace falta Java 21".into(),
+        },
+    );
+    settle();
+    let round = teclado::recorrer_con_tab(&a.ui, 60);
+    let want = [
+        "Reintentar",
+        "Cambiar instancia",
+        "Detalles",
+        "Cerrar",
+        "Ver todas",
+    ];
+    assert!(round.windows(want.len()).any(|w| w == want), "{round:?}");
+    teclado::quitar_foco(&a.ui);
+    tab_hasta(&a.ui, 60, |f| f.id == "failure-details").expect("Tab llega a «Detalles»");
+    teclado::enter(&a.ui);
+    assert_eq!(by_id(&a.ui, "failure-tech").len(), 1);
+    assert_eq!(nombre_foco(&a.ui), "Ocultar detalles");
+    assert_eq!(anillos(&a.ui), 1);
+}
+
 /// Detail Registros: the filter and nothing invisible.
 fn registros_sin_paradas_invisibles() {
     let a = app(Route::Instances);
@@ -2064,6 +2094,7 @@ fn recorridos_con_tab() {
     instalar_java_con_teclado();
     instancias_orden();
     inicio_orden();
+    fallo_en_el_inicio();
     registros_sin_paradas_invisibles();
     acciones_de_avisos_skins_registros_y_aspecto();
     avisos_con_teclado();

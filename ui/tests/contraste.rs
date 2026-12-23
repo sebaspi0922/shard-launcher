@@ -101,7 +101,6 @@ fn fichas(ui: &MainWindow) -> Vec<(&'static str, Color)> {
         "scrim" get_scrim,
         "scrim-light" get_scrim_light,
         "scrim-sheet" get_scrim_sheet,
-        "scrim-strong" get_scrim_strong,
         "hairline" get_hairline,
         "hairline-strong" get_hairline_strong,
         "on-tile" get_on_tile,
