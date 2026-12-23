@@ -1,0 +1,25 @@
+name: Bug
+description: Something in Shard doesn't work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: A screenshot helps. Check that it shows no tokens or private data.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to see it
+      placeholder: |
+        1. Open an instance
+        2. Press…
+  - type: input
+    id: version
+    attributes:
+      label: Shard version and system
+      placeholder: 0.2.0, Windows 11, installer
+    validations:
+      required: true

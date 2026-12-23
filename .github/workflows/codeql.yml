@@ -1,0 +1,40 @@
+# CodeQL on the Rust code. The results are in Security → Code scanning. It is not a required
+# check, and on a pull request it only runs when this file changes.
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+    paths: ["**.rs", "**/Cargo.toml", Cargo.lock, .github/workflows/codeql.yml]
+  pull_request:
+    paths: [.github/workflows/codeql.yml]
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Several merges in a row: only the last one is analyzed.
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: CodeQL (Rust)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      # Rust has no other build mode: CodeQL reads the source and only runs the build scripts.
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: rust
+          build-mode: none
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:rust
