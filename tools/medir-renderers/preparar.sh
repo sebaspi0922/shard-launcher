@@ -34,12 +34,12 @@ patch(out/'winit/winitwindowadapter.rs', '        let outcome = renderer.render(
         let outcome = renderer.render(self.window());
         if matches!(outcome, Ok(DrawOutcome::Success)) && let Some(start) = start {
             let draw_us = start.elapsed().as_micros();
-            let unix_us = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros();
+            let unix_us = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_micros();
             eprintln!("SHARD_FRAME unix_us={unix_us} draw_us={draw_us}");
         }''')
 old = '        on!(ctl, ui, on_route_changed, |c, r| {\n'
 patch(out/'source/ui/src/controller.rs', old, old + '''            if std::env::var_os("SHARD_TIMING").is_some() {
-                let unix_us = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros();
+                let unix_us = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_micros();
                 eprintln!("SHARD_ROUTE unix_us={unix_us} route={r:?}");
             }
 ''')

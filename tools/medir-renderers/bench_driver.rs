@@ -16,7 +16,7 @@
 //!             typing in the field (Slint keys).
 //!   skins     goes to Skins and drags the viewer 120 steps every 8 ms.
 //!   memoria   fixed usage scenario with `SHARD_MEM` at each point. With
-//!             `SHARD_BENCH_PAGINAS=N` (default 10) it loads up to page N
+//!             `SHARD_BENCH_PAGINAS=N` (default 10, at most 200) it loads up to page N
 //!             of Contenido (with 1 or less, only the first) and with
 //!             `SHARD_BENCH_30S=0` it skips the 30 s of rest before `final`.
 //! The new scripts wait for milestones with the stamps of `shard_ui::timing`, so
@@ -98,7 +98,7 @@ enum Step {
 static INVALIDA: AtomicBool = AtomicBool::new(false);
 
 fn unix_us() -> u128 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros()
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_micros()
 }
 
 fn click(p: (f32, f32)) -> Step {
@@ -222,7 +222,7 @@ fn script_memoria() -> Vec<Step> {
     use Step::*;
     let id = std::env::var("SHARD_BENCH_INSTANCIA").unwrap_or_else(|_| "pesada".into());
     let mem = |n: &str| Mem(n.into());
-    let paginas = std::env::var("SHARD_BENCH_PAGINAS").ok().and_then(|n| n.parse::<u32>().ok()).unwrap_or(10);
+    let paginas = std::env::var("SHARD_BENCH_PAGINAS").ok().and_then(|n| n.parse::<u32>().ok()).unwrap_or(10).min(200);
     let reposo_final = std::env::var("SHARD_BENCH_30S").as_deref() != Ok("0");
     let mut s = vec![Until("ready", 30_000), Wait(10_000), mem("inicio_10s"), click(RAIL_INSTANCIAS), Wait(2000), mem("instancias")];
     s.extend([Mark, click(RAIL_CONTENIDO), UntilBusqueda(30_000), Wait(500), mem("contenido_p1")]);
