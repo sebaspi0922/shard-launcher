@@ -446,7 +446,8 @@ pub fn worlds_dir(host: &Host, d: Option<&Detected>) -> Option<PathBuf> {
 }
 
 /// Asks BedrockOnLinux to close the game of its default profile (the one `play` opens): the
-/// window first, so the world is saved, then the processes. `false` if it could not
+/// window first, then the processes. The game does not save the last seconds of an open world
+/// (seen with a real one): it has to be left first. `false` if it could not
 /// (before 3.0.0 there is no `instances`; or the game is not registered yet).
 ///
 /// Never as a Flatpak: `flatpak run` opens another sandbox, which does not see the processes of

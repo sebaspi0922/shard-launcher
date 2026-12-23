@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 
-use crate::controller::Controller;
+use crate::controller::{Controller, sync};
 use crate::errors::Failure;
 use crate::{AccountChip, AccountItem, AccountsState, LoginPhase, MainWindow, face, i18n, skin};
 
@@ -62,7 +62,7 @@ pub fn mmss(secs: u64) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
 }
 
-/// URL without `http(s)://` (what is shown under the code).
+/// URL without `http(s)://` (the button of the login dialog that opens it).
 pub fn bare_uri(uri: &str) -> &str {
     uri.strip_prefix("https://")
         .or_else(|| uri.strip_prefix("http://"))
@@ -343,8 +343,11 @@ impl Accounts {
                 chip: self.chip(Some(a)),
             })
             .collect();
-        self.items.set_vec(rows);
         let st = ui.global::<AccountsState>();
+        let row = rows.iter().position(|r| r.active);
+        st.set_active_row(row.map_or(-1, |i| i as i32));
+        // In place: the row just chosen with Enter keeps the focus.
+        sync(&self.items, rows);
         st.set_loading(!self.loaded.get());
         let chip = self.chip(act);
         // Rail and Home: the generated face painted at its size (Controller),
@@ -527,11 +530,7 @@ impl Accounts {
                 st.set_user_code(code.user_code.as_str().into());
                 st.set_verification_label(bare_uri(&code.verification_uri).into());
                 st.set_expires_label(mmss(left).into());
-                st.set_login_left(if code.expires_in == 0 {
-                    0.0
-                } else {
-                    left as f32 / code.expires_in as f32
-                });
+                st.set_expires_soon(left < 60);
                 st.set_login_phase(LoginPhase::Code);
             }
         }

@@ -1763,6 +1763,139 @@ async fn mrpack_con_hash_incorrecto_falla_y_limpia() {
     assert!(leftovers.is_empty(), "{leftovers:?}");
 }
 
+/// Names in `instances/`, hidden ones included.
+fn instance_folders(env: &Env) -> Vec<String> {
+    std::fs::read_dir(env.dir.path().join("instances"))
+        .map(|d| {
+            d.map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A two-mod pack whose second file does not arrive until the sender says so.
+async fn held_pack(env: &Env) -> (String, tokio::sync::oneshot::Sender<()>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (uno, dos) = (b"mod uno".as_slice(), b"mod dos".as_slice());
+    mount_file(&env.server, "uno.jar", uno).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let held = format!("http://{}/dos.jar", listener.local_addr().unwrap());
+    let (go, gate) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            request.push(socket.read_u8().await.unwrap());
+        }
+        if gate.await.is_ok() {
+            let head = "HTTP/1.1 200 OK\r\ncontent-length: 7\r\nconnection: close\r\n\r\n";
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(dos).await.unwrap();
+        }
+    });
+    let base = format!("{}/files", env.server.uri());
+    let index = mr_index(vec![
+        mr_file("mods/uno.jar", &format!("{base}/uno.jar"), uno, None),
+        mr_file("mods/dos.jar", &held, dos, None),
+    ]);
+    let zip = build_zip(&[("modrinth.index.json", &index)]);
+    (serve_pack(env, "lento.mrpack", zip).await, go)
+}
+
+async fn first_progress(rx: &mut tokio::sync::broadcast::Receiver<Event>) {
+    while !matches!(rx.recv().await, Ok(Event::Progress { .. })) {}
+}
+
+/// While it downloads, and if the app closes halfway, there is no instance to play or delete:
+/// only the hidden folder that a later start sweeps.
+#[tokio::test]
+async fn a_modpack_is_not_an_instance_until_it_is_complete() {
+    let env = env().await;
+    let (url, _held) = held_pack(&env).await;
+    let mut rx = env.core.subscribe();
+    tokio::select! {
+        r = env.content.install_modpack(&url, None) => panic!("it should still download: {r:?}"),
+        () = async {
+            first_progress(&mut rx).await;
+            let listed = env.core.list_instances().await.unwrap();
+            assert!(listed.is_empty(), "{listed:?}");
+        } => {}
+    }
+    assert!(env.core.list_instances().await.unwrap().is_empty());
+    let left = instance_folders(&env);
+    assert!(
+        left.len() == 1 && left[0].starts_with(".importando-"),
+        "{left:?}"
+    );
+}
+
+/// A computer that slept for days halfway through: another process that opens then sweeps the
+/// cut installs, and this one, still running, goes on with everything it had downloaded.
+#[tokio::test]
+async fn the_sweep_does_not_touch_a_modpack_being_installed() {
+    let env = env().await;
+    let (url, go) = held_pack(&env).await;
+    let mut rx = env.core.subscribe();
+    let (installed, ()) = tokio::join!(env.content.install_modpack(&url, None), async {
+        first_progress(&mut rx).await;
+        let days = 3 * 24 * 3600;
+        env.core
+            .purge_stale_imports(crate::fsutil::now_secs() + days)
+            .await;
+        go.send(()).unwrap();
+    });
+    let installed = installed.unwrap().instance;
+    let mods = game_dir(&env, &installed).join("mods");
+    assert!(mods.join("uno.jar").is_file() && mods.join("dos.jar").is_file());
+    assert_eq!(instance_folders(&env), ["mi-pack"]);
+}
+
+/// An instance created with the same name during the download keeps its id and its folder.
+#[tokio::test]
+async fn a_modpack_does_not_write_into_an_instance_created_meanwhile() {
+    let env = env().await;
+    let (url, go) = held_pack(&env).await;
+    let mut rx = env.core.subscribe();
+    let (installed, other) = tokio::join!(env.content.install_modpack(&url, None), async {
+        first_progress(&mut rx).await;
+        let game = GameVersion {
+            mc: "1.21.1".into(),
+            loader: LoaderKind::Fabric,
+            loader_version: None,
+            extra: Default::default(),
+        };
+        let name = "Mi pack".into();
+        let other = env.core.create_instance(NewInstance { name, game }).await;
+        go.send(()).unwrap();
+        other
+    });
+    let other = other.unwrap();
+    let installed = installed.unwrap().instance;
+    assert_eq!(other.id, "mi-pack");
+    assert_eq!(installed.id, "mi-pack-2");
+    let mods = game_dir(&env, &installed).join("mods");
+    assert!(mods.join("uno.jar").is_file() && mods.join("dos.jar").is_file());
+    assert_eq!(index_of(&env, &installed).await.files.len(), 2);
+    assert!(!game_dir(&env, &other).join("mods").exists());
+    let mut left = instance_folders(&env);
+    left.sort();
+    assert_eq!(left, ["mi-pack", "mi-pack-2"]);
+}
+
+#[tokio::test]
+async fn un_modpack_sin_nombre_se_rechaza_sin_crear_nada() {
+    let env = env().await;
+    let (url, _held) = held_pack(&env).await;
+    let err = env
+        .content
+        .install_modpack(&url, Some("  ".into()))
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input", "{err:?}");
+    let left = instance_folders(&env);
+    assert!(left.is_empty(), "{left:?}");
+}
+
 #[tokio::test]
 async fn mrpack_con_ruta_insegura_se_rechaza_sin_crear_nada() {
     let env = env().await;

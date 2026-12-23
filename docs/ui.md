@@ -47,19 +47,21 @@ A window without system decorations, 1280×800 by default, resizable and with a 
 
 Side rail with an icon and its name under it: «Inicio», «Instancias», «Contenido», «Servidores», «Skins» and «Ajustes». Below 1100 px of logical width it shows only the icons, with the name on hover. At the bottom, the active account (skin head) with its selector.
 
+Notices (unexpected close, modpack, new version) are 52 px strips under the page: they take their own room and cover nothing.
+
 | Screen | Content |
 |---|---|
 | **First launch** | Welcome and language choice. It asks whether to import from Roxy (if `~/.local/share/.roxy` exists), `.minecraft` or Prism, showing the simulation before importing. Then add an account (Microsoft or offline). It can be skipped. |
-| **Cuentas** (avatar panel) | List with the active one marked, «Añadir Microsoft» (dialog with the code in large type, copy, «Abrir navegador», countdown and cancel), «Añadir offline», remove. Clear errors: app not approved, no game, XErr. |
+| **Cuentas** (avatar panel) | List with the active one marked, «Añadir Microsoft» (dialog with the code in large type, «Copiar código y abrir», countdown and cancel), «Añadir offline», remove. Clear errors: app not approved, no game, XErr. |
 | **Inicio** | Large «Jugar» card: last instance, main button with states («Preparando» → «Descargando x/y» → «Iniciando» → «Parar» → «Reintentar») and an instance selector. Row of quick servers (status, players, ping, «Entrar» with its instance). Recent instances. The player's skin rendered locally. |
-| **Instancias** | Grid or list with icon, name, version, loader, play time and last played. Create (name, version with a release/snapshot filter, loader and its version), import, trash. |
-| **Instance detail** | Header (icon, name, version, «Jugar», open folder) and tabs: **Contenido** (mods/resources/shaders with enable, remove, update and identify, plus «Añadir», which opens the filtered search), **Mundos** (list with details, edit, datapacks, delete), **Capturas** (gallery), **Backups** (create, pin, restore in full or worlds only, automatic), **Registros** (console) and **Ajustes** (memory with a slider and a warning based on RAM, JVM, Java, resolution, full screen, developer console, change version). |
-| **Contenido** | Modrinth and CurseForge search (the latter only with a key) by type, version, loader and order. Project page with compatible versions and installation into a chosen instance. Modpacks: install from search, a file or a URL. |
+| **Instancias** | Grid or list with icon, name, version, loader, play time and last played. Create (name, version with a release/snapshot filter, loader and its version), import, trash. Empty, no matches and a failed read each offer their way out. |
+| **Instance detail** | Header (icon, name, version, «Jugar», open folder) and tabs: **Contenido** (mods/resources/shaders with enable, remove, update and identify, and a line that says whether there are updates, plus «Añadir», which opens the filtered search), **Mundos** (list with details, edit, datapacks, delete), **Capturas** (gallery), **Backups** (create, pin, restore in full or worlds only, automatic), **Registros** (console) and **Ajustes** (memory with a slider and a warning based on RAM, JVM, Java, resolution, full screen, developer console, change version). |
+| **Contenido** | Modrinth and CurseForge search (the latter only with a key) by type, version, loader and order. Project page with compatible versions and installation into a chosen instance. Modpacks: install from search, a file or a URL. A modpack installs in the background; the notice under the page shows its progress, and it becomes an instance when it is complete. |
 | **Servidores** | Editable, reorderable list with ping, instance and account per server. Import from `servers.dat`. |
-| **Skins** | 3D view of the current skin, upload PNG or URL (classic or slim), reset and layers. Microsoft accounts only. |
-| **Ajustes** | «General» (language, on close, several games, autostart), «Juego» (default memory and JVM, detected Javas and install), «Apariencia» (background, auto accent or preset, blur, darkening, performance mode), «Descargas» (concurrency), «Integraciones» (CurseForge key, Rich Presence) and «Acerca de». |
+| **Skins** | 3D view of the current skin with its front and back on one neutral stage, upload PNG or URL (classic or slim), reset and capes. Microsoft accounts only. |
+| **Ajustes** | A list of sections on the left, which follows the scroll (the narrowest window hides it): «General» (language, on close, several games, autostart), «Apariencia» (style, background, accent of the style, amber, green or from the image, blur and darkening with Paisaje or an image, performance mode), «Juego» (default memory and JVM), «Java» (detected Javas and install), «Descargas» (concurrency), «Integraciones» (CurseForge key), «Actualizaciones» (search, automatic search, channel) and «Acerca de» (version, data folder). |
 | **Consola** | Panel or separate window: lines colored by level, filter by text and level, follow the end, copy, open the log. When a crash is detected: «Diagnosticar» button. |
-| **Doctor** | Dialog with diagnostics by severity, explanation, culprit and an «Aplicar arreglo» button. |
+| **Doctor** | Dialog with the findings as flat rows (dot, explanation, log line and its «Aplicar») and one primary, «Revisar arreglos». Java and Horizon; Bedrock is not covered. |
 
 System notifications: game closed with an error, modpack download finished and automatic backup failed.
 

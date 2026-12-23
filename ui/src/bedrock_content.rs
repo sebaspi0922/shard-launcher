@@ -114,10 +114,12 @@ pub fn matches(c: &Item, filter: &str) -> bool {
     }
 }
 
-/// Second line of the row: the version and, for a pack, in which worlds it is active (by
-/// name); for a world, how many packs it has.
+/// Second line of the row: its type, the version and, for a pack, in which worlds it is active
+/// (by name); for a world, how many packs it has. Shard does not touch what comes from the
+/// Marketplace, and says so.
 pub fn details(lang: &str, c: &Item, worlds: &[Item]) -> String {
-    let mut parts: Vec<String> = c.version.iter().cloned().collect();
+    let mut parts = vec![i18n::text(lang, kind_key(&c.kind))];
+    parts.extend(c.version.clone());
     if c.kind == "world" {
         parts.push(if c.packs == 0 {
             i18n::text(lang, "bedrockWorldNoPacks")
@@ -144,7 +146,10 @@ pub fn details(lang: &str, c: &Item, worlds: &[Item]) -> String {
             )
         });
     }
-    parts.join("  ·  ")
+    if c.marketplace {
+        parts.push("Marketplace".into());
+    }
+    parts.join(" · ")
 }
 
 /// What was installed on import: the names and how many were skipped.
@@ -198,6 +203,7 @@ pub struct BedrockContent {
     seq: Cell<u64>,
     importing: Cell<bool>,
     rows: Rc<VecModel<BedrockRow>>,
+    filters: Rc<VecModel<PillItem>>,
 }
 
 impl BedrockContent {
@@ -216,10 +222,12 @@ impl BedrockContent {
             seq: Cell::new(0),
             importing: Cell::new(false),
             rows: Rc::new(VecModel::default()),
+            filters: Rc::new(VecModel::default()),
         });
         BEDROCK.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<BedrockContentState>();
         st.set_rows(ModelRc::from(me.rows.clone()));
+        st.set_filters(ModelRc::from(me.filters.clone()));
         on!(me, st, on_select_filter, |c, f| {
             *c.filter.borrow_mut() = f.to_string();
             c.refresh();
@@ -433,10 +441,8 @@ impl BedrockContent {
             .map(|c| BedrockRow {
                 file: c.file.as_str().into(),
                 kind: c.kind.as_str().into(),
-                kind_label: t(kind_key(&c.kind)).into(),
                 name: c.name.as_str().into(),
                 details: details(&lang, c, &worlds).into(),
-                marketplace: c.marketplace,
                 removable: c.removable(),
                 activable: c.activable() && !worlds.is_empty(),
             })
@@ -449,11 +455,11 @@ impl BedrockContent {
             .map(|(f, label)| PillItem {
                 value: (*f).into(),
                 label: label.into(),
-                icon: "".into(),
                 count: items.iter().filter(|c| matches(c, f)).count() as i32,
             })
             .collect();
-        st.set_filters(ModelRc::new(VecModel::from(pills)));
+        // In place: a new model would drop the pill that has the focus.
+        sync(&self.filters, pills);
         st.set_filter(filter.as_str().into());
         st.set_any(!items.is_empty());
         st.set_importing(self.importing.get());
@@ -646,20 +652,27 @@ mod tests {
         let worlds = [mundo.clone()];
         assert_eq!(
             details("es", &pack, &worlds),
-            "1.2.0  ·  Activo en Isla, minecraftWorlds/zzz"
+            "Pack de comportamiento · 1.2.0 · Activo en Isla, minecraftWorlds/zzz"
         );
         pack.worlds.clear();
         assert_eq!(
             details("es", &pack, &worlds),
-            "1.2.0  ·  Sin activar en ningún mundo"
+            "Pack de comportamiento · 1.2.0 · Sin activar en ningún mundo"
         );
         let mut m = mundo;
-        assert_eq!(details("es", &m, &worlds), "Sin packs activos");
+        assert_eq!(details("es", &m, &worlds), "Mundo · Sin packs activos");
         m.packs = 3;
-        assert_eq!(details("en", &m, &worlds), "3 active packs");
-        // Skins are not activated per world: only the version.
+        assert_eq!(details("en", &m, &worlds), "World · 3 active packs");
+        // Skins are not activated per world: only the type and the version.
         let skins = item("skin_pack", "skin_packs/s", "Skins");
-        assert_eq!(details("es", &skins, &worlds), "");
+        assert_eq!(details("es", &skins, &worlds), "Pack de skins");
+        // Nor is what comes from the Marketplace.
+        let mut tienda = item("resource_pack", "resource_packs/x", "X");
+        tienda.marketplace = true;
+        assert_eq!(
+            details("es", &tienda, &worlds),
+            "Pack de recursos · Marketplace"
+        );
     }
 
     #[test]

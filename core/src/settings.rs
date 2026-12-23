@@ -96,7 +96,7 @@ impl Settings {
     }
 
     /// Effective Microsoft client id: environment variable, setting or the compiled-in
-    /// one. The settings screen queries it to know whether there is one.
+    /// one. Obsolete like them: nothing in the app asks for it.
     pub fn effective_msa_client_id(&self) -> Option<String> {
         std::env::var(MSA_CLIENT_ID_ENV)
             .ok()

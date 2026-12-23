@@ -30,6 +30,7 @@ use shard_ui::prefs::UiPrefs;
 use shard_ui::{
     BedrockContentState, ContentState, InstContentState, InstanceTab, MainWindow, Route,
 };
+use slint::platform::WindowEvent;
 use slint::{ComponentHandle, Model};
 
 /// Like the real app: Explore offers Bedrock and Horizon.
@@ -318,7 +319,7 @@ fn explorar_por_chips(a: &App, out: &Path, lang: &str) {
     assert_eq!(a.ctl.content_edition(), "horizon");
     snap(&a.ui, &out.join(format!("explorar-horizon-{lang}.png")));
 
-    // Keyboard: the chips are one Tab stop; the arrow keys change chip and Enter chooses.
+    // Keyboard: the chips are one Tab stop; the arrow keys change chip, more than once.
     teclado::comprobar_acciones(&a.ui, "Explorar Horizon", false);
     let paradas = teclado::recorrer_con_tab(&a.ui, 60);
     let horizon = a
@@ -334,9 +335,12 @@ fn explorar_por_chips(a: &App, out: &Path, lang: &str) {
     }
     teclado::izquierda(&a.ui, &[]);
     teclado::settle();
-    teclado::enter(&a.ui);
-    teclado::settle();
     assert_eq!(a.st().get_edition(), "bedrock");
+    assert_eq!(
+        teclado::focused(&a.ui).map(|f| f.id).as_deref(),
+        Some("edition-pill"),
+        "the pill the arrow reaches keeps the focus"
+    );
     a.contestar();
     a.rec.take();
 }
@@ -566,8 +570,81 @@ fn contenido_bedrock(a: &App, out: &Path, lang: &str) {
         "dos packs y la plantilla: ni Marketplace ni los mundos"
     );
     assert_eq!(by_id(&a.ui, "bedrock-worlds-menu").len(), 2);
+    // The type is a word of the data line, and so is the Marketplace.
+    let detalles: Vec<String> = by_id(&a.ui, "txt-bedrock-details")
+        .iter()
+        .map(|e| e.accessible_label().unwrap().to_string())
+        .collect();
+    let (primero, tercero) = if lang == "es" {
+        (
+            "Pack de comportamiento · 2.4.0 · Activo en Isla con amigos",
+            "Pack de recursos · Marketplace",
+        )
+    } else {
+        (
+            "Behavior pack · 2.4.0 · Active in Isla con amigos",
+            "Resource pack · Marketplace",
+        )
+    };
+    assert_eq!(
+        (detalles[0].as_str(), detalles[2].as_str()),
+        (primero, tercero)
+    );
     snap(&a.ui, &out.join(format!("contenido-bedrock-{lang}.png")));
     teclado::comprobar_acciones(&a.ui, "Contenido de Bedrock", false);
+
+    // A list of worlds that does not fit in the row is whole in the tooltip, on several lines
+    // and inside the window.
+    let mut muchos = fixtures::sample_bedrock_content();
+    muchos[0].worlds = (1..=16)
+        .map(|i| format!("Mundo de los martes {i}"))
+        .collect();
+    a.bedrock.listed_now(BEDROCK, Ok(Listing::Items(muchos)));
+    settle();
+    let datos = &by_id(&a.ui, "txt-bedrock-details")[0];
+    let (p, s) = (datos.absolute_position(), datos.size());
+    a.ui.window().dispatch_event(WindowEvent::PointerMoved {
+        position: slint::LogicalPosition::new(p.x + s.width / 2.0, p.y + s.height / 2.0),
+    });
+    settle();
+    slint::platform::update_timers_and_animations();
+    let globo = &by_id(&a.ui, "tooltip")[0];
+    assert!(
+        globo
+            .accessible_label()
+            .unwrap()
+            .ends_with("Mundo de los martes 16")
+    );
+    let (p, s) = (globo.absolute_position(), globo.size());
+    assert!(
+        p.x >= 8.0 && p.x + s.width <= 1272.0 && s.height > 30.0,
+        "el globo va de {} a {} y mide {} de alto",
+        p.x,
+        p.x + s.width,
+        s.height
+    );
+    snap(
+        &a.ui,
+        &out.join(format!("contenido-bedrock-globo-{lang}.png")),
+    );
+    a.ui.window().dispatch_event(WindowEvent::PointerExited);
+    settle();
+
+    // A filter that leaves nothing says so, instead of a blank tab.
+    let lista = |solo_packs: bool| {
+        let mut l = fixtures::sample_bedrock_content();
+        l.retain(|c| !solo_packs || c.kind.ends_with("_pack"));
+        a.bedrock.listed_now(BEDROCK, Ok(Listing::Items(l)));
+    };
+    lista(true);
+    st.invoke_select_filter("worlds".into());
+    settle();
+    assert_eq!(by_id(&a.ui, "bedrock-no-matches").len(), 1);
+    assert!(by_id(&a.ui, "bedrock-row").is_empty());
+    lista(false);
+    st.invoke_select_filter("all".into());
+    settle();
+    assert!(by_id(&a.ui, "bedrock-no-matches").is_empty());
 
     // Worlds menu: enables the pack in «Creativo».
     click(&by_id(&a.ui, "bedrock-worlds-menu")[0]);
@@ -707,7 +784,41 @@ fn contenido_horizon(a: &App, out: &Path, lang: &str) {
         "un .hmod no se identifica en Modrinth"
     );
     assert_eq!(by_id(&a.ui, "content-row").len(), 3);
+    // Its registry is the usual source here: only the one added by hand says something, and
+    // without asking to identify it.
+    let filas: Vec<_> = ist.get_rows().iter().collect();
+    let (propia, a_mano) = if lang == "es" {
+        ("1.0.0 · 180 KB", "180 KB · Origen desconocido")
+    } else {
+        ("1.0.0 · 180 KB", "180 KB · Unknown source")
+    };
+    assert_eq!(filas[0].details, propia);
+    assert_eq!(filas[2].details, a_mano);
+    assert!(filas.iter().all(|f| !f.unknown));
     snap(&a.ui, &out.join(format!("contenido-horizon-{lang}.png")));
+    // In the smallest window (768 × 480 physical, 960 × 600 logical) «Añadir archivo» is an icon,
+    // and the toolbar still fits.
+    let resize = |w: f32, h: f32| {
+        let sf = a.ui.window().scale_factor();
+        a.ui.window().dispatch_event(WindowEvent::Resized {
+            size: slint::LogicalSize::new(w / sf, h / sf),
+        });
+        settle();
+    };
+    let whole = by_id(&a.ui, "content-add-play")[0].size().width;
+    resize(768.0, 480.0);
+    let width = 768.0 / a.ui.window().scale_factor();
+    assert!((width - 960.0).abs() < 0.5, "logical width {width}");
+    assert_eq!(by_id(&a.ui, "content-add-file").len(), 1);
+    let add = &by_id(&a.ui, "content-add-play")[0];
+    let right = add.absolute_position().x + add.size().width;
+    assert!(right <= width, "«Añadir» ends at {right}");
+    assert!(
+        (add.size().width - whole).abs() < 4.0,
+        "«Añadir» measures {} and {whole} in a wide window",
+        add.size().width
+    );
+    resize(1280.0, 800.0);
     a.rec.take();
     ist.invoke_set_enabled("mod/zoom.hmod".into(), true);
     assert_eq!(

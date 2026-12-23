@@ -25,7 +25,7 @@ use super::common::{
 use crate::fsutil::{blocking, mtime_secs, now_secs};
 use crate::instance::{
     BackupSettings, GameVersion, INSTANCE_SCHEMA, ImportedFrom, Instance, JavaSettings, LoaderKind,
-    WindowSettings, slugify,
+    Staging, WindowSettings, slugify,
 };
 use crate::launcher::Core;
 use crate::notice::{self, Warnings};
@@ -718,8 +718,7 @@ impl Core {
                     .run_dot_minecraft(&report.plan, work, &staged, &progress)
                     .await;
                 if r.is_err() {
-                    // The hidden folder belongs only to this import.
-                    let _ = tokio::fs::remove_dir_all(&staged).await;
+                    staged.discard().await;
                 }
                 r
             }
@@ -737,7 +736,7 @@ impl Core {
         &self,
         plan: &DotMinecraftPlan,
         work: Work,
-        staged: &Path,
+        staged: &Staging,
         progress: &std::sync::Arc<Progress>,
     ) -> Result<(String, u64)> {
         let base = work.base.clone();

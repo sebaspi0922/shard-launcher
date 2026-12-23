@@ -5,22 +5,26 @@
 //! A single `#[test]`: the Slint test backend starts once per process.
 
 mod comun;
-use comun::{by_id, click_y_settle as click, settle, type_text};
+use comun::{by_id, click_y_settle as click, key, settle, type_text};
 
 use std::rc::Rc;
 
 use i_slint_backend_testing::ElementHandle;
+use lcore::settings::CloseBehavior;
 use shard_ui::accounts::Accounts;
 use shard_ui::content::{Content, Filters, ModpackDone, Outcome, Page};
 use shard_ui::controller::Controller;
 use shard_ui::curseforge::Keys;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
+use shard_ui::instance::InstanceDetail;
 use shard_ui::servers::Servers;
+use shard_ui::window::{Shell, quit_from_tray};
 use shard_ui::{
-    ContentState, CurseforgeKey, HomeState, MainWindow, ModpackPhase, Route, ServersState,
+    ContentState, CurseforgeKey, HomeState, MainWindow, ModpackNotice, ModpackPhase, Notices,
+    Route, ServersState, Tips,
 };
-use slint::platform::{PointerEventButton, WindowEvent};
+use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model};
 
 struct App {
@@ -28,6 +32,7 @@ struct App {
     ctl: Rc<Controller>,
     content: Rc<Content>,
     keys: Rc<Keys>,
+    acc: Rc<Accounts>,
     servers: Rc<Servers>,
     rec: Recorder,
 }
@@ -44,7 +49,7 @@ fn app(lang: &str) -> App {
     acc.set_accounts(Ok(fixtures::sample_accounts()));
     let keys = Keys::new(&ui, ctl.clone(), Box::new(rec.clone()));
     let content = Content::new(&ui, ctl.clone(), Box::new(rec.clone()));
-    let servers = Servers::new(&ui, ctl.clone(), acc, Box::new(rec.clone()));
+    let servers = Servers::new(&ui, ctl.clone(), acc.clone(), Box::new(rec.clone()));
     {
         let (c, s) = (content.clone(), servers.clone());
         ctl.on_refresh(move |_| {
@@ -63,6 +68,7 @@ fn app(lang: &str) -> App {
         ctl,
         content,
         keys,
+        acc,
         servers,
         rec,
     }
@@ -70,6 +76,14 @@ fn app(lang: &str) -> App {
 
 fn by_label(ui: &MainWindow, label: &str) -> Vec<ElementHandle> {
     ElementHandle::find_by_accessible_label(ui, label).collect()
+}
+
+/// The accessible labels of the elements with that id.
+fn labels(ui: &MainWindow, id: &str) -> Vec<String> {
+    by_id(ui, id)
+        .iter()
+        .map(|e| e.accessible_label().unwrap().to_string())
+        .collect()
 }
 
 fn toast(ui: &MainWindow) -> String {
@@ -191,6 +205,100 @@ fn busqueda_filtros_y_texto() {
     assert_eq!(by_id(&a.ui, "card").len(), 6);
 }
 
+/// Without results the page offers the way out: the user's version and loader first, then the
+/// text. With a target, "without filters" is its instance's version, never something wider.
+fn sin_resultados_ofrece_salida() {
+    let a = app("es");
+    open_content(&a);
+    a.rec.take();
+    // The search in progress brings nothing.
+    let nothing = || {
+        a.content.page(
+            a.content.search_state().generation(),
+            Ok(Page {
+                items: vec![],
+                total: 0,
+            }),
+        );
+        settle();
+    };
+    let filter = |mc: Option<&str>, loader: Option<&str>| {
+        a.content.set_filters(
+            Filters {
+                mc: mc.map(Into::into),
+                loader: loader.map(Into::into),
+                ..a.content.filters()
+            },
+            false,
+        );
+        nothing();
+        a.rec.take();
+    };
+    let st = a.ui.global::<ContentState>();
+    // Nothing typed and nothing to remove: there is no button.
+    click(&by_label(&a.ui, "Shaders")[0]);
+    nothing();
+    assert_eq!(labels(&a.ui, "empty"), ["Sin resultados"]);
+    assert!(by_id(&a.ui, "empty-action").is_empty());
+    click(&by_label(&a.ui, "Mods")[0]);
+
+    filter(Some("1.8.9"), Some("quilt"));
+    assert!(st.get_has_filters());
+    assert_eq!(labels(&a.ui, "empty-action"), ["Quitar filtros"]);
+    // Nothing was typed: it does not ask for other words.
+    let help = "Quita algún filtro para ampliar la búsqueda.";
+    assert_eq!(by_label(&a.ui, help).len(), 1);
+    let before = a.content.filters();
+    click(&by_id(&a.ui, "empty-action")[0]);
+    assert_eq!(searches(&a.rec).len(), 1);
+    let f = a.content.filters();
+    assert_eq!((f.mc, f.loader), (None, None));
+    assert_eq!((f.kind, f.source), (before.kind, before.source));
+    assert!(!st.get_has_filters());
+
+    // The button leaves the cursor in the search box.
+    nothing();
+    type_text(&a.ui, "zzz");
+    assert_eq!(a.content.filters().text, "zzz");
+    nothing();
+    assert_eq!(labels(&a.ui, "empty"), ["Nada coincide con «zzz»"]);
+    assert_eq!(labels(&a.ui, "empty-action"), ["Borrar búsqueda"]);
+    click(&by_id(&a.ui, "empty-action")[0]);
+    assert_eq!(st.get_text(), "");
+    assert_eq!(a.content.filters().text, "");
+
+    // A loader chosen in its menu: the button shows «Cualquiera» again, and it can be chosen
+    // once more.
+    for _ in 0..2 {
+        click(&by_id(&a.ui, "filter")[1]);
+        let options = by_id(&a.ui, "select-option");
+        let is_fabric = |e: &&ElementHandle| e.accessible_label().as_deref() == Some("Fabric");
+        click(options.iter().find(is_fabric).expect("Fabric"));
+        assert_eq!(a.content.filters().loader.as_deref(), Some("fabric"));
+        nothing();
+        click(&by_id(&a.ui, "empty-action")[0]);
+        assert_eq!(a.content.filters().loader, None);
+        let button = by_id(&a.ui, "filter").remove(1);
+        assert_eq!(button.accessible_value().as_deref(), Some(""));
+    }
+
+    // From an instance.
+    a.content.open_for("survival-amigos", Some("mod"), None);
+    nothing();
+    assert!(!st.get_has_filters());
+    filter(Some("1.20.1"), Some("fabric"));
+    assert_eq!(labels(&a.ui, "empty-action"), ["Quitar filtros"]);
+    click(&by_id(&a.ui, "empty-action")[0]);
+    let f = a.content.filters();
+    assert_eq!(
+        (f.mc.as_deref(), f.loader.as_deref()),
+        (Some("1.21.4"), Some("fabric"))
+    );
+    // «Cualquiera» is wider than the instance's: there is nothing to remove.
+    filter(None, Some("fabric"));
+    assert!(!st.get_has_filters());
+}
+
 fn mas_resultados_al_bajar() {
     let a = app("es");
     open_content(&a);
@@ -243,6 +351,71 @@ fn mas_resultados_al_bajar() {
     assert!(a.ui.global::<ContentState>().get_loading());
     assert!(!a.ui.global::<ContentState>().get_has_error());
     assert_eq!(a.content.search_state().items.len(), 20);
+}
+
+/// In a large window a page can be shorter than the list: there is nothing to scroll, so the
+/// next one is requested without it.
+fn mas_resultados_si_la_pagina_no_llena_la_lista() {
+    let a = app("es");
+    let page = |from: usize| Page {
+        items: (from..from + 20)
+            .map(|i| {
+                let mut p = fixtures::sample_projects()[0].clone();
+                p.id = format!("p{i}");
+                p.icon_url = None;
+                p
+            })
+            .collect(),
+        total: 200,
+    };
+    let size = |w: u32, h: u32| {
+        a.ui.window().set_size(slint::PhysicalSize::new(w, h));
+        settle();
+    };
+    // Almost a whole 4K screen: with the interface at 1.5, seven rows of three.
+    size(3840, 2000);
+    a.ui.set_route(Route::Content);
+    a.ui.invoke_route_changed(Route::Content);
+    settle();
+    a.rec.take();
+    let g = a.content.search_state().generation();
+    a.content.page(g, Ok(page(0)));
+    settle();
+    // Looking for the cards builds the list, as painting does.
+    assert_eq!(by_id(&a.ui, "card").len(), 20);
+    assert_eq!(
+        searches(&a.rec),
+        [format!("search modrinth mod «» 20 g{g}")]
+    );
+    // With the second there is enough to scroll.
+    a.content.page(g, Ok(page(20)));
+    settle();
+    assert_eq!(a.content.search_state().items.len(), 40);
+    assert!(searches(&a.rec).is_empty());
+
+    // Where the page does not fit, only scrolling asks; if the window grows until it fits, the
+    // next one is requested.
+    size(2560, 800);
+    a.content.set_filters(
+        Filters {
+            text: "x".into(),
+            ..a.content.filters()
+        },
+        false,
+    );
+    settle();
+    assert!(by_id(&a.ui, "card").is_empty());
+    a.rec.take();
+    let g = a.content.search_state().generation();
+    a.content.page(g, Ok(page(0)));
+    settle();
+    assert!(!by_id(&a.ui, "card").is_empty());
+    assert!(searches(&a.rec).is_empty());
+    size(3840, 2000);
+    assert_eq!(
+        searches(&a.rec),
+        [format!("search modrinth mod «x» 20 g{g}")]
+    );
 }
 
 fn ficha_e_instalacion() {
@@ -512,19 +685,37 @@ fn destino_desde_una_instancia() {
         .installed_loaded("survival-amigos", fixtures::sample_installed());
     answer(&a);
     assert_eq!(by_id(&a.ui, "target").len(), 1);
-    // Sodium is already there: badge instead of a button.
+    // Sodium is already there: it says so instead of a button.
     let items = a.ui.global::<ContentState>().get_items();
     assert!(items.row_data(0).unwrap().installed);
     assert!(!items.row_data(3).unwrap().installed);
     a.rec.take();
     // With a destination, «Instalar» installs the newest compatible one right away.
     let plays = by_id(&a.ui, "card-play");
+    // Installed or not, a card has the same height and its data line in the same place.
+    let cards = by_id(&a.ui, "card");
+    let metas = by_id(&a.ui, "txt-card-meta");
+    assert!(cards.iter().all(|c| c.size().height == 120.0));
+    let line = |i: usize| metas[i].absolute_position().y - cards[i].absolute_position().y;
+    assert_eq!(line(0), line(3));
+    assert_eq!(plays.len(), cards.len());
+    assert_eq!(plays[0].accessible_label().unwrap(), "Instalado");
+    assert_ne!(
+        plays[0].accessible_role(),
+        Some(i_slint_backend_testing::AccessibleRole::Button)
+    );
+    assert_eq!(plays[3].accessible_label().unwrap(), "Instalar");
+    let width = plays[3].size().width;
     click(&plays[3]);
     assert_eq!(
         a.rec.take(),
         ["install survival-amigos entityculling None None"]
     );
     assert!(!a.content.sheet_open());
+    // While it installs it cannot be pressed, and nothing moves.
+    let busy = &by_id(&a.ui, "card-play")[3];
+    assert_eq!(busy.accessible_enabled(), Some(false));
+    assert_eq!(busy.size().width, width);
     // «Volver a la instancia» and remove the destination.
     click(&by_id(&a.ui, "back-to-instance")[0]);
     assert_eq!(a.rec.take(), ["open-instance survival-amigos"]);
@@ -599,9 +790,17 @@ fn modpacks() {
         a.ui.global::<ContentState>().get_modpack_phase(),
         ModpackPhase::Installing
     );
-    // While installing it does not close.
-    click(&by_id(&a.ui, "cancel").last().unwrap().clone());
+    // While installing the dialog can go and come back; the install does not notice.
+    click(&by_id(&a.ui, "modpack-background")[0]);
+    assert!(!a.ui.global::<ContentState>().get_modpack_open());
+    assert_eq!(
+        a.ui.global::<ContentState>().get_modpack_phase(),
+        ModpackPhase::Installing
+    );
+    assert_eq!(by_id(&a.ui, "modpack-banner").len(), 1);
+    click(&by_id(&a.ui, "modpack-show")[0]);
     assert!(a.ui.global::<ContentState>().get_modpack_open());
+    assert!(by_id(&a.ui, "modpack-banner").is_empty());
     a.content.on_event(&lcore::events::Event::Progress {
         task_id: 1,
         owner: None,
@@ -666,6 +865,300 @@ fn modpacks() {
     );
 }
 
+fn progress(a: &App, done: u64, total: u64) {
+    a.content.on_event(&lcore::events::Event::Progress {
+        task_id: 1,
+        owner: None,
+        stage: "modpack".into(),
+        done,
+        total,
+        unit: lcore::events::ProgressUnit::Files,
+    });
+    settle();
+}
+
+/// The pack installed as the first sample instance, with that many warnings.
+fn installed(warnings: usize) -> Result<ModpackDone, Failure> {
+    Ok(ModpackDone {
+        instance: fixtures::sample_instances()[0].clone(),
+        files_total: 10,
+        files_downloaded: 10,
+        warnings: (1..=warnings)
+            .map(|i| lcore::notice::pack_file_no_hash(format!("{i}.jar")))
+            .collect(),
+    })
+}
+
+/// Content with the page of a project open and, over it, a pack from its page being installed.
+fn installing_over_a_sheet() -> App {
+    let a = app("es");
+    open_content(&a);
+    a.content.open_sheet("sodium");
+    a.content
+        .open_modpack(Some("https://x.net/fo.mrpack".into()), "Fo");
+    settle();
+    a.rec.take();
+    click(&by_id(&a.ui, "filled").last().unwrap().clone());
+    assert_eq!(
+        a.rec.take(),
+        ["modpack https://x.net/fo.mrpack Some(\"Fo\") a1"]
+    );
+    a
+}
+
+/// What the modpack strip says: state, title and line.
+fn modpack_notice(a: &App) -> (ModpackNotice, String, String) {
+    let n = a.ui.global::<Notices>();
+    let shown = n.get_modpack() != ModpackNotice::None;
+    assert_eq!(by_id(&a.ui, "modpack-banner").len(), usize::from(shown));
+    (
+        n.get_modpack(),
+        n.get_modpack_title().into(),
+        n.get_modpack_line().into(),
+    )
+}
+
+fn is_notice(a: &App, state: ModpackNotice, title: &str, line: &str) {
+    assert_eq!(modpack_notice(a), (state, title.into(), line.into()));
+}
+
+fn modpack_en_segundo_plano() {
+    let a = installing_over_a_sheet();
+    let st = a.ui.global::<ContentState>();
+    assert_eq!(st.get_modpack_title(), "Instalando «Fo»");
+    assert_eq!(st.get_modpack_status(), "Preparando la instalación…");
+    assert_eq!(modpack_notice(&a).0, ModpackNotice::None);
+    click(&by_id(&a.ui, "modpack-background")[0]);
+    assert!(!a.content.sheet_open() && !st.get_modpack_open());
+    assert_eq!(a.ui.get_route(), Route::Content);
+    let title = "Instalando «Fo»";
+    is_notice(
+        &a,
+        ModpackNotice::Installing,
+        title,
+        "Preparando la instalación…",
+    );
+    progress(&a, 5, 10);
+    is_notice(
+        &a,
+        ModpackNotice::Installing,
+        title,
+        "Descargando archivos · 5 de 10",
+    );
+    assert_eq!(a.ui.global::<Notices>().get_modpack_progress(), 0.5);
+    progress(&a, 10, 10);
+    is_notice(
+        &a,
+        ModpackNotice::Installing,
+        title,
+        "Terminando la instalación…",
+    );
+    a.content.modpack_done(1, installed(0));
+    settle();
+    is_notice(
+        &a,
+        ModpackNotice::Ready,
+        "Se instaló «Survival con amigos»",
+        "Se descargaron 10 de 10 archivos.",
+    );
+    assert!(!st.get_modpack_open());
+    assert!(
+        by_id(&a.ui, "modpack-show").is_empty(),
+        "no warnings to see"
+    );
+    click(&by_id(&a.ui, "modpack-open")[0]);
+    assert_eq!(a.rec.take(), ["open-instance survival-amigos"]);
+    assert_eq!(modpack_notice(&a).0, ModpackNotice::None);
+}
+
+fn modpack_que_falla_en_segundo_plano() {
+    let a = installing_over_a_sheet();
+    let st = a.ui.global::<ContentState>();
+    click(&by_id(&a.ui, "modpack-background")[0]);
+    let failed = |a: &App| {
+        a.content.modpack_done(1, Err(fail()));
+        settle();
+        is_notice(
+            a,
+            ModpackNotice::Failed,
+            "No se pudo instalar «Fo»",
+            "Sin conexión",
+        );
+    };
+    let retry = |a: &App| {
+        click(&by_id(&a.ui, "modpack-retry")[0]);
+        assert_eq!(
+            a.rec.take(),
+            ["modpack https://x.net/fo.mrpack Some(\"Fo\") a1"]
+        );
+        assert_eq!(modpack_notice(a).0, ModpackNotice::Installing);
+        assert!(!a.ui.global::<ContentState>().get_modpack_open());
+    };
+    failed(&a);
+    retry(&a);
+    failed(&a);
+    // «Detalles»: the form, with its data and the error.
+    click(&by_id(&a.ui, "modpack-show")[0]);
+    assert_eq!(st.get_modpack_phase(), ModpackPhase::Form);
+    assert_eq!(st.get_modpack_name(), "Fo");
+    assert_eq!(by_id(&a.ui, "error").len(), 1);
+    click(&by_id(&a.ui, "cancel").last().unwrap().clone());
+    assert!(!st.get_modpack_open());
+    assert_eq!(modpack_notice(&a).0, ModpackNotice::None);
+
+    let a = installing_over_a_sheet();
+    click(&by_id(&a.ui, "modpack-background")[0]);
+    failed(&a);
+    let banner = &by_id(&a.ui, "modpack-banner")[0];
+    let close = banner
+        .query_descendants()
+        .match_predicate(|e| e.accessible_label().as_deref() == Some("Cerrar"))
+        .find_first()
+        .unwrap();
+    click(&close);
+    assert_eq!(modpack_notice(&a).0, ModpackNotice::None);
+}
+
+fn un_modpack_a_la_vez() {
+    let one = "Solo se instala un modpack a la vez. Cuando termine este, podrás instalar otro.";
+    let a = installing_over_a_sheet();
+    let st = a.ui.global::<ContentState>();
+    assert_ne!(st.get_modpack_hint(), one);
+    click(&by_id(&a.ui, "modpack-background")[0]);
+    click(&by_id(&a.ui, "import")[0]);
+    assert!(st.get_modpack_open());
+    assert_eq!(st.get_modpack_phase(), ModpackPhase::Installing);
+    assert_eq!(st.get_modpack_title(), "Instalando «Fo»");
+    assert_eq!(st.get_modpack_hint(), one);
+    assert!(a.rec.take().is_empty());
+    click(&by_id(&a.ui, "modpack-background")[0]);
+
+    // The same from the page of another project, which stays under the dialog.
+    a.content.open_sheet("iris");
+    a.content
+        .open_modpack(Some("https://x.net/otro.mrpack".into()), "Otro");
+    settle();
+    assert_eq!(st.get_modpack_title(), "Instalando «Fo»");
+    assert_eq!(st.get_modpack_hint(), one);
+    key(&a.ui, Key::Escape.into());
+    settle();
+    assert!(!st.get_modpack_open() && a.content.sheet_open());
+    key(&a.ui, Key::Escape.into());
+    settle();
+    assert!(!a.content.sheet_open(), "Esc goes back to the page");
+    // «Ver progreso» is not asking for another.
+    click(&by_id(&a.ui, "modpack-show")[0]);
+    assert_ne!(st.get_modpack_hint(), one);
+    // The first one is still the one that ends.
+    a.content.modpack_done(1, installed(0));
+    settle();
+    assert_eq!(st.get_modpack_phase(), ModpackPhase::Done);
+}
+
+/// Quitting would cancel the install: with `close_behavior = quit` it asks first.
+fn cerrar_con_un_modpack_instalando() {
+    let a = app("es");
+    let _shell = Shell::new(&a.ui, CloseBehavior::Quit, None);
+    a.content
+        .open_modpack(Some("https://x.net/p.mrpack".into()), "Pack");
+    settle();
+    click(&by_id(&a.ui, "filled").last().unwrap().clone());
+    click(&by_id(&a.ui, "modpack-background")[0]);
+    a.ui.invoke_close_requested();
+    settle();
+    assert!(a.ui.get_close_dialog_open());
+    let warning = "Si sales, se cancela la instalación de «Pack».";
+    assert_eq!(by_label(&a.ui, warning).len(), 1);
+    a.content.modpack_done(1, installed(0));
+    settle();
+    assert_eq!(a.ui.global::<ContentState>().get_modpack_running(), "");
+    assert!(by_label(&a.ui, warning).is_empty());
+}
+
+/// «Salir» in the tray with the window minimized: the question comes where it can be seen.
+fn salir_desde_la_bandeja_con_un_modpack_instalando() {
+    let a = installing_over_a_sheet();
+    let shown = Rc::new(std::cell::Cell::new(false));
+    let seen = shown.clone();
+    let notice: shard_ui::window::Shown =
+        std::cell::RefCell::new(Some(Box::new(move |s| seen.set(s))));
+    a.ui.window().set_minimized(true);
+    quit_from_tray(Some(&a.ui), &notice);
+    settle();
+    assert!(a.ui.get_close_dialog_open());
+    assert!(a.ui.window().is_visible() && !a.ui.window().is_minimized());
+    assert!(shown.get(), "the background moves again");
+}
+
+/// The close dialog over the one of the install: the keyboard is of the one on top, also if the
+/// install ends meanwhile, and goes back to the one below.
+fn el_dialogo_de_cerrar_encima_del_modpack() {
+    let escape = |a: &App| {
+        key(&a.ui, Key::Escape.into());
+        settle();
+    };
+    let a = installing_over_a_sheet();
+    let st = a.ui.global::<ContentState>();
+    a.ui.set_close_dialog_open(true);
+    settle();
+    escape(&a);
+    assert!(!a.ui.get_close_dialog_open() && st.get_modpack_open());
+    escape(&a);
+    assert!(!st.get_modpack_open(), "Esc goes on in the background");
+
+    let a = installing_over_a_sheet();
+    let st = a.ui.global::<ContentState>();
+    a.ui.set_close_dialog_open(true);
+    settle();
+    a.content.modpack_done(1, installed(6));
+    settle();
+    escape(&a);
+    assert!(!a.ui.get_close_dialog_open());
+    assert!(st.get_modpack_open(), "its warnings were not seen yet");
+    assert_eq!(st.get_modpack_phase(), ModpackPhase::Done);
+    escape(&a);
+    assert!(!st.get_modpack_open());
+}
+
+/// «Abrir instancia» does not stay after deleting that instance.
+fn modpack_borrado() {
+    let a = installing_over_a_sheet();
+    let detail = InstanceDetail::new(&a.ui, a.ctl.clone(), Box::new(a.rec.clone()));
+    click(&by_id(&a.ui, "modpack-background")[0]);
+    a.content.modpack_done(1, installed(0));
+    settle();
+    detail.deleted("otra", "Otra", Ok(()));
+    settle();
+    assert_eq!(modpack_notice(&a).0, ModpackNotice::Ready);
+    detail.deleted("survival-amigos", "Survival con amigos", Ok(()));
+    settle();
+    assert_eq!(modpack_notice(&a).0, ModpackNotice::None);
+}
+
+/// The dialog lists four warnings and says how many are left; the strip says how many there are.
+fn avisos_del_modpack() {
+    for (lang, more, line) in [
+        ("es", "• Y 2 avisos más", "Con 6 avisos"),
+        ("en", "• And 2 more warnings", "With 6 warnings"),
+    ] {
+        let a = app(lang);
+        a.content
+            .open_modpack(Some("https://x.net/p.mrpack".into()), "Pack");
+        settle();
+        click(&by_id(&a.ui, "filled").last().unwrap().clone());
+        click(&by_id(&a.ui, "modpack-background")[0]);
+        a.content.modpack_done(1, installed(6));
+        settle();
+        assert_eq!(modpack_notice(&a).2, line);
+        click(&by_id(&a.ui, "modpack-show")[0]);
+        let st = a.ui.global::<ContentState>();
+        assert_eq!(st.get_modpack_phase(), ModpackPhase::Done);
+        let shown = st.get_modpack_warnings();
+        assert_eq!(shown.row_count(), 5);
+        assert_eq!(shown.row_data(4).unwrap(), more);
+    }
+}
+
 /// Servers with list and statuses.
 fn open_servers(a: &App) {
     a.ctl.set_servers(fixtures::sample_servers());
@@ -683,6 +1176,41 @@ fn servidores_lista_y_entrar() {
         a.ui.global::<ServersState>().get_subtitle(),
         "4 servidores · 3 en línea"
     );
+    // The state is said once, on the right; the instance goes next to the address.
+    assert_eq!(
+        labels(&a.ui, "server-status"),
+        [
+            "3 / 20 · 23 ms",
+            "31,8\u{a0}mil / 200\u{a0}mil · 118 ms",
+            "0 / 12 · 64 ms",
+            "No responde"
+        ]
+    );
+    assert_eq!(by_label(&a.ui, "No responde").len(), 1);
+    let instances = labels(&a.ui, "server-instance");
+    assert_eq!(instances[0], "con Survival con amigos");
+    assert_eq!(instances[3], "Sin instancia asignada");
+    // The pointer on the state shows who is playing.
+    let status = &by_id(&a.ui, "server-status")[0];
+    let (p, s) = (status.absolute_position(), status.size());
+    a.ui.window().dispatch_event(WindowEvent::PointerMoved {
+        position: LogicalPosition::new(p.x + s.width / 2.0, p.y + s.height / 2.0),
+    });
+    settle();
+    slint::platform::update_timers_and_animations();
+    let tips = a.ui.global::<Tips>();
+    assert!(tips.get_shown());
+    assert_eq!(tips.get_text(), "NadiaK\nRulo\nMai");
+    // Somebody leaves with the tooltip in view: it still goes away with the pointer.
+    let mut statuses = fixtures::sample_statuses_all();
+    statuses[0].1.sample.retain(|p| p != "Rulo");
+    a.ctl.set_statuses(statuses);
+    settle();
+    a.ui.window().dispatch_event(WindowEvent::PointerMoved {
+        position: LogicalPosition::new(640.0, 60.0),
+    });
+    settle();
+    assert!(!tips.get_shown(), "the tooltip stays without the pointer");
     // «Entrar» launches its instance with the address; the one without an instance does not.
     click(&by_id(&a.ui, "server-play")[0]);
     assert_eq!(
@@ -696,14 +1224,83 @@ fn servidores_lista_y_entrar() {
     assert_eq!(a.rec.take(), ["reload-servers"]);
     assert!(a.ui.global::<ServersState>().get_pinging());
     let items = a.ui.global::<ServersState>().get_items();
-    assert_eq!(items.row_data(0).unwrap().motd, "Consultando…");
+    assert_eq!(items.row_data(0).unwrap().motd, "");
+    assert_eq!(labels(&a.ui, "server-status")[0], "Consultando…");
     a.ctl.set_statuses(fixtures::sample_statuses_all());
     settle();
     assert!(!a.ui.global::<ServersState>().get_pinging());
 }
 
+/// In the smallest window, names and addresses that do not fit are cut and nothing else is: the
+/// states and the buttons stay whole and in their columns.
+fn servidores_estrecho_con_nombres_largos() {
+    let a = app("es");
+    let mut instances = fixtures::sample_instances();
+    for i in &mut instances {
+        i.name = format!("{} con un nombre que no cabe en la fila", i.name);
+    }
+    a.ctl.set_instances(instances);
+    let long = |i: usize| format!("{i}{}", "abcdefghi.".repeat(8));
+    let mut servers = fixtures::sample_servers();
+    let mut statuses = fixtures::sample_statuses_all();
+    for (i, s) in servers.iter_mut().enumerate() {
+        statuses
+            .iter_mut()
+            .filter(|(address, _)| *address == s.address)
+            .for_each(|(address, _)| *address = long(i));
+        s.address = long(i);
+        s.name = long(i);
+    }
+    a.ctl.set_servers(servers);
+    a.ctl.set_statuses(statuses);
+    a.ui.set_route(Route::Servers);
+    // 768 × 480 physical is the minimum, 960 × 600 logical: the UI shrinks.
+    let sf = a.ui.window().scale_factor();
+    a.ui.window().dispatch_event(WindowEvent::Resized {
+        size: slint::LogicalSize::new(768.0 / sf, 480.0 / sf),
+    });
+    settle();
+    let width = 768.0 / a.ui.window().scale_factor();
+    assert!((width - 960.0).abs() < 0.5, "logical width {width}");
+
+    let boxes = |id: &str| {
+        let v: Vec<(f32, f32)> = by_id(&a.ui, id)
+            .iter()
+            .map(|e| {
+                let x = e.absolute_position().x;
+                (x, x + e.size().width)
+            })
+            .collect();
+        assert_eq!(v.len(), 4, "{id}");
+        v
+    };
+    let (status, instance) = (boxes("server-status"), boxes("server-instance"));
+    let (join, more) = (boxes("server-play"), boxes("server-more"));
+    for i in 0..4 {
+        assert!(status[i].1 <= join[i].0, "row {i}: {status:?} {join:?}");
+        assert!(join[i].1 <= more[i].0, "row {i}: {join:?} {more:?}");
+        assert!(more[i].1 <= width, "row {i}: {more:?}");
+        assert!(
+            instance[i].1 - instance[i].0 >= 80.0,
+            "row {i}: {instance:?}"
+        );
+        assert!(instance[i].1 <= status[i].0, "row {i}: {instance:?}");
+        assert_eq!(status[i].0, status[0].0, "row {i}: the states line up");
+        assert_eq!(join[i].0, join[0].0, "row {i}: the buttons line up");
+    }
+}
+
 fn servidores_dialogo() {
     let a = app("es");
+    // Without servers there is a single «Añadir servidor», in the centre.
+    a.ctl.set_servers(vec![]);
+    a.ui.set_route(Route::Servers);
+    settle();
+    assert!(by_id(&a.ui, "add").is_empty());
+    click(&by_id(&a.ui, "empty-action")[0]);
+    assert!(a.servers.dialog_open());
+    a.ui.global::<ServersState>().invoke_dialog_close();
+    settle();
     open_servers(&a);
     click(&by_id(&a.ui, "add")[0]);
     assert!(a.servers.dialog_open());
@@ -711,6 +1308,22 @@ fn servidores_dialogo() {
     assert_eq!(
         a.ui.global::<ServersState>().get_dialog_instance(),
         "survival-amigos"
+    );
+    // The account option names the active one, and says that it follows it.
+    let active = || {
+        let options = a.ui.global::<ServersState>().get_dialog_account_options();
+        let first = options.row_data(0).unwrap();
+        assert_eq!(first.value, "");
+        (first.label.to_string(), first.subtitle.to_string())
+    };
+    let follows = "La que esté activa al entrar";
+    assert_eq!(
+        active(),
+        ("Cuenta activa (NadiaK)".to_owned(), follows.to_owned())
+    );
+    assert_eq!(
+        labels(&a.ui, "select"),
+        ["Instancia con la que entrar", "Cuenta"]
     );
     // Empty or invalid address: error and it is not saved.
     click(&by_id(&a.ui, "filled").last().unwrap().clone());
@@ -765,10 +1378,17 @@ fn servidores_dialogo() {
     assert_eq!(st.get_dialog_instance(), "vanilla-puro");
     st.invoke_dialog_instance_changed("".into());
     click(&by_id(&a.ui, "filled").last().unwrap().clone());
+    // The active account was not chosen: none is saved.
     assert_eq!(
         a.rec.take(),
         ["save-server Some(\"s2\") «Hypixel» mc.hypixel.net None None"]
     );
+    a.servers.saved(Ok(()));
+    // Without accounts there is no name to give.
+    a.acc.set_accounts(Ok(vec![]));
+    a.servers.open_dialog(None);
+    settle();
+    assert_eq!(active(), ("Cuenta activa".to_owned(), follows.to_owned()));
 }
 
 fn servidores_menu_importar_y_orden() {
@@ -891,14 +1511,25 @@ fn contenido_y_servidores() {
     )))
     .unwrap();
     busqueda_filtros_y_texto();
+    sin_resultados_ofrece_salida();
     mas_resultados_al_bajar();
+    mas_resultados_si_la_pagina_no_llena_la_lista();
     ficha_e_instalacion();
     ficha_con_la_instancia_de_inicio_y_respuesta_en_camino();
     destino_desde_una_instancia();
     curseforge_solo_con_clave();
     modpacks();
+    modpack_en_segundo_plano();
+    modpack_que_falla_en_segundo_plano();
+    un_modpack_a_la_vez();
+    cerrar_con_un_modpack_instalando();
+    salir_desde_la_bandeja_con_un_modpack_instalando();
+    el_dialogo_de_cerrar_encima_del_modpack();
+    modpack_borrado();
+    avisos_del_modpack();
     modpack_avisos_en_el_idioma_de_la_interfaz();
     servidores_lista_y_entrar();
+    servidores_estrecho_con_nombres_largos();
     servidores_dialogo();
     servidores_menu_importar_y_orden();
 }

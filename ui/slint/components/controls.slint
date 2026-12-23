@@ -16,10 +16,12 @@ import { Icons } from "../icons.slint";
 export component Switch inherits Rectangle {
     in-out property <bool> checked;
     in property <bool> enabled: true;
+    // In a list, where on is the normal state: smaller and without accent.
+    in property <bool> quiet;
     // Accessible name (the row's title).
     in property <string> label;
     callback toggled(bool);
-    width: 60px;
+    width: root.quiet ? 48px : 60px;
     height: 48px;
     accessible-role: switch;
     accessible-label: label;
@@ -27,24 +29,30 @@ export component Switch inherits Rectangle {
     accessible-checked: checked;
     accessible-enabled: enabled;
     accessible-action-default => { toggle(); }
-    property <length> knob: ta.pressed ? 28px : checked ? 24px : 16px;
+    property <length> track-w: root.quiet ? 40px : 52px;
+    property <length> track-h: root.quiet ? 24px : 32px;
+    property <length> knob: root.quiet ? (ta.pressed ? 20px : checked ? 18px : 14px) : ta.pressed ? 28px : checked ? 24px : 16px;
     Rectangle {
         x: 4px;
-        y: (parent.height - 32px) / 2;
-        width: 52px;
-        height: 32px;
-        border-radius: 16px;
-        background: !root.checked ? Palette.surface2 : root.enabled ? Palette.accent : Palette.text-disabled;
-        border-width: root.checked ? 0 : 2px;
+        y: (parent.height - self.height) / 2;
+        width: root.track-w;
+        height: root.track-h;
+        border-radius: root.track-h / 2;
+        background: !root.checked ? Palette.surface2 : !root.enabled ? Palette.text-disabled
+            : root.quiet ? Palette.text-secondary.with-alpha(0.45) : Palette.accent;
+        // Quiet, the edge is what reaches 3:1; the fill alone does not. Off it is all there is, and
+        // 1 px is lost where the interface shrinks to fit a small window.
+        border-width: root.quiet ? (root.checked ? 1px : 1.5px) : root.checked ? 0px : 2px;
         border-color: root.enabled ? Palette.border-strong : Palette.border;
         animate background { duration: Theme.motion ? Theme.fast : 0ms; }
         Rectangle {
             width: root.knob;
             height: root.knob;
-            x: (root.checked ? parent.width - 16px : 16px) - self.width / 2;
+            x: (root.checked ? parent.width - root.track-h / 2 : root.track-h / 2) - self.width / 2;
             y: (parent.height - self.height) / 2;
             border-radius: self.width / 2;
-            background: root.checked ? (root.enabled ? Palette.on-accent : Palette.background) : root.enabled ? Palette.text-secondary : Palette.text-disabled;
+            background: root.checked ? (!root.enabled ? Palette.background : root.quiet ? Palette.text : Palette.on-accent)
+                : root.enabled ? Palette.text-secondary : Palette.text-disabled;
             animate x, width, height { duration: Theme.motion ? Theme.fast : 0ms; easing: ease-out; }
         }
     }
@@ -53,10 +61,10 @@ export component Switch inherits Rectangle {
     fr := FocusRing {
         enabled: root.enabled;
         ring-x: 4px;
-        ring-y: (root.height - 32px) / 2;
-        ring-width: 52px;
-        ring-height: 32px;
-        ring-radius: 16px;
+        ring-y: (root.height - root.track-h) / 2;
+        ring-width: root.track-w;
+        ring-height: root.track-h;
+        ring-radius: root.track-h / 2;
         activated => { root.toggle(); }
     }
     ta := TouchArea {
@@ -354,6 +362,9 @@ export component Divider inherits Rectangle {
 export component SettingRow inherits HorizontalLayout {
     in property <string> title;
     in property <string> description;
+    in property <color> description-color: Palette.text-secondary;
+    // Lines the description may take; 0 = all it needs.
+    in property <int> description-lines: 0;
     in property <length> control-width: 0;
     padding-top: 12px;
     padding-bottom: 12px;
@@ -365,7 +376,7 @@ export component SettingRow inherits HorizontalLayout {
         // Flutter does not round the title's height (13 × 1.35 = 17.55): 2 px
         // gap minus the 0.45 that Txt adds when rounding.
         if root.description != "": Rectangle { height: 1.55px; }
-        if root.description != "": Wrapped { text: root.description; style: Type.body-small; color: Palette.text-secondary; }
+        if root.description != "": Wrapped { text: root.description; style: Type.body-small; color: root.description-color; max-lines: root.description-lines; }
     }
     HorizontalLayout {
         horizontal-stretch: 0;

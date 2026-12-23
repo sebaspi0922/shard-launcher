@@ -966,7 +966,6 @@ pub fn sample_values(language: Option<&str>) -> Values {
         concurrency: 8,
         check_updates: true,
         update_channel: lcore::update::UpdateChannel::Stable,
-        msa_set: true,
     }
 }
 
@@ -1076,6 +1075,8 @@ pub fn sample_report() -> Report {
                 explanation: "sodium-extra necesita una versión más nueva de Sodium. Actualiza Sodium o desactiva sodium-extra.".into(),
                 confidence: 92,
                 culprit: Some("sodium-extra-0.5.4+mc1.21.4.jar".into()),
+                // The excerpt already says it: it is not repeated.
+                evidence: Some("Mod sodium-extra requires sodium 0.6.0 or later, found 0.5.11".into()),
                 fix: Some(lcore::doctor::FixAction::DisableMod { file_name: "sodium-extra-0.5.4+mc1.21.4.jar".into() }),
             },
             Diagnosis {
@@ -1086,6 +1087,7 @@ pub fn sample_report() -> Report {
                 explanation: "La instancia tiene 87 mods y 2 GB asignados. Con menos de 4 GB es habitual que se quede sin memoria.".into(),
                 confidence: 64,
                 culprit: None,
+                evidence: None,
                 fix: Some(lcore::doctor::FixAction::SetMemory { mb: 4096 }),
             },
             Diagnosis {
@@ -1096,6 +1098,7 @@ pub fn sample_report() -> Report {
                 explanation: "Un session.lock de la última partida sigue ahí. No suele dar problemas, pero puede impedir abrir el mundo.".into(),
                 confidence: 40,
                 culprit: Some("saves/Mundo de verano/session.lock".into()),
+                evidence: None,
                 fix: None,
             },
         ],

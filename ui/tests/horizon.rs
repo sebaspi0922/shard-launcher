@@ -170,7 +170,8 @@ fn horizon_en_crear_y_en_contenido() {
     content.updates_loaded("survival-amigos", Ok(vec![]));
     assert!(ui.global::<InstContentState>().get_horizon());
     snap(&ui, &out.join("2-contenido-horizon.png"));
-    ui.global::<InstContentState>().invoke_select_filter(3);
+    ui.global::<InstContentState>()
+        .invoke_select_filter("shader".into());
     snap(&ui, &out.join("3-shaders-horizon.png"));
     rec.take();
     ui.global::<InstContentState>().invoke_add_file();

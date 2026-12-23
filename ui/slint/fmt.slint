@@ -96,22 +96,6 @@ export global Fmt {
         return mc + " · " + loader(loader-id);
     }
 
-    // Color of the loader dot (loaderColor in format.dart). Only where loaders have to
-    // be told apart side by side (create instance, change version): elsewhere the name says it.
-    public pure function loader-color(id: string) -> color {
-        // color-ok-begin: data hue (loader, content kind or source), not a palette role; P3 of the UI plan removes it
-        if id == "vanilla" { return #6CCB5F; }
-        if id == "fabric" { return #DBC59C; }
-        if id == "quilt" { return #B28CF5; }
-        if id == "forge" { return #8FA6C9; }
-        if id == "neoforge" { return #F0954A; }
-        if id == "labymod" { return #5BB0F0; }
-        if id == "horizon" { return #4FD1C5; }
-        if id == "bedrock" { return #B5C455; }
-        return #A0A0A0;
-        // color-ok-end
-    }
-
     // `instancesCount` (with its "=0" case).
     public pure function instances-count(n: int) -> string {
         if n == 0 {

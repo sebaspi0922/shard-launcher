@@ -629,6 +629,10 @@ impl Actions for CoreActions {
         );
     }
 
+    fn load_instances(&self) {
+        self.0.load();
+    }
+
     fn add_server(&self) {
         crate::servers::post(|s| s.open_dialog(None));
     }

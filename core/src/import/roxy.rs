@@ -23,7 +23,7 @@ pub use crate::content::{ContentFile, ContentIndex};
 use crate::fsutil::{blocking, mtime_secs, now_secs, write_json};
 use crate::instance::{
     BackupSettings, GameVersion, INSTANCE_SCHEMA, ImportedFrom, Instance, JavaSettings, LoaderKind,
-    TRASH_BACKUPS, WindowSettings, slugify,
+    Staging, TRASH_BACKUPS, WindowSettings, slugify,
 };
 use crate::launcher::Core;
 use crate::notice::{self, Notice, Warnings};
@@ -217,7 +217,7 @@ impl Core {
         let staged = self.import_staging_dir().await?;
         let result = self.import_one_inner(iw, opts, progress, &staged).await;
         if result.is_err() {
-            let _ = tokio::fs::remove_dir_all(&staged).await;
+            staged.discard().await;
         }
         result
     }
@@ -227,7 +227,7 @@ impl Core {
         iw: &Arc<InstWork>,
         opts: &RoxyImportOptions,
         progress: &Arc<Progress>,
-        staged: &Path,
+        staged: &Staging,
     ) -> Result<(String, Done)> {
         // The backups go with the instance and `place_imported` moves them to `backups/<id>`.
         let backups_dst = staged.join(TRASH_BACKUPS);

@@ -12,9 +12,8 @@ import { PickerData, VersionPicker, LoaderColumn } from "create_instance.slint";
 export global ChangeVersionState {
     in property <bool> open;
     in property <string> name;
-    // «Ahora: 1.21.4 · Fabric 0.16.10» y su loader.
+    // «Ahora: 1.21.4 · Fabric 0.16.10».
     in property <string> current;
-    in property <string> current-loader;
     // There are changes: the arrow and the new value are shown ("1.21.4 · NeoForge").
     in property <bool> changed;
     in property <string> target;
@@ -90,7 +89,6 @@ component BackupCheck inherits Rectangle {
 
 component ChangeVersionDialog inherits FormDialog {
     title: @tr("changeVersionTitle", ChangeVersionState.name);
-    icon: Icons.swap-vert;
     panel-width: 720px;
     dismissed => { ChangeVersionState.cancel(); }
     HorizontalLayout {
@@ -112,7 +110,7 @@ component ChangeVersionDialog inherits FormDialog {
     }
     Rectangle { height: 16px; }
     HorizontalLayout {
-        height: 300px;
+        height: 312px;
         VersionPicker {
             width: (parent.width - 20px) * 5 / 9;
             data: ChangeVersionState.picker;

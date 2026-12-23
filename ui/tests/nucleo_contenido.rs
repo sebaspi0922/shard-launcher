@@ -87,7 +87,8 @@ fn contenido_con_el_nucleo_real() {
     });
     assert_eq!(names(&ui), ["alfa.jar", "beta.jar", "pack.zip"]);
     let st = ui.global::<InstContentState>();
-    assert_eq!(st.get_counts().iter().collect::<Vec<_>>(), [3, 2, 1, 0]);
+    let counts: Vec<i32> = st.get_filters().iter().map(|p| p.count).collect();
+    assert_eq!(counts, [3, 2, 1, 0]);
     assert_eq!(st.get_unknown_count(), 3);
     assert!(!st.get_rows().row_data(1).unwrap().enabled);
 
