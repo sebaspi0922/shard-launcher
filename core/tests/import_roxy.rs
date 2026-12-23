@@ -540,6 +540,30 @@ async fn importa_instancias_y_contenido() {
     assert!(src.join("instance.json").exists());
 }
 
+/// The most play time that fits comes in as it is, and playing more neither overflows nor starts
+/// again from zero.
+#[tokio::test]
+async fn an_extreme_play_time_from_roxy_does_not_overflow() {
+    let tmp = tempfile::tempdir().unwrap();
+    let roxy = tmp.path().join(".roxy");
+    write(
+        roxy.join("game/accounts/acc/instances/max-1700000000/instance.json"),
+        instance_json(
+            "max-1700000000",
+            "Max",
+            json!({"playtimeSeconds": u64::MAX}),
+        )
+        .to_string(),
+    );
+    let env = env_with(tmp, roxy).await;
+    let report = env.core.import_roxy(&opts(&env)).await.unwrap();
+    assert_eq!(report.imported, ["max"]);
+    let inst = env.core.get_instance("max").await.unwrap();
+    assert_eq!(inst.playtime_seconds, u64::MAX);
+    let inst = env.core.record_play_session("max", 60).await.unwrap();
+    assert_eq!(inst.playtime_seconds, u64::MAX);
+}
+
 /// An absolute link that points inside the instance keeps working in the copy and does not
 /// depend on the source: Roxy can be deleted after importing.
 #[tokio::test]
