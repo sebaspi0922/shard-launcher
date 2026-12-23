@@ -38,6 +38,7 @@ use crate::fsutil::{blocking, write_atomic};
 use crate::horizon::BuildContent;
 use crate::install::next_task_id;
 use crate::instance::{Instance, LoaderKind};
+use crate::launcher::Core;
 use crate::paths::single_segment;
 use crate::{Error, Result};
 
@@ -536,8 +537,9 @@ pub(crate) async fn read_mod_list(game_dir: &Path) -> Result<String> {
 }
 
 /// Turns a mod on or off in `horizon-mods.txt` (turning off is removing its line).
-pub(crate) async fn set_mod(game_dir: &Path, id: &str, on: bool) -> Result<()> {
+pub(crate) async fn set_mod(core: &Core, game_dir: &Path, id: &str, on: bool) -> Result<()> {
     let _guard = MOD_LIST_LOCK.lock().await;
+    let _turn = core.save_turn("content").await;
     let text = read_mod_list(game_dir).await?;
     let new = with_mod(&text, id, on);
     if new == text {
@@ -559,8 +561,9 @@ async fn mod_list_snapshot(game_dir: &Path) -> Result<Option<String>> {
 
 /// Leaves `horizon-mods.txt` as in [`mod_list_snapshot`] (best effort: it is called when
 /// something else already failed).
-async fn restore_mod_list(game_dir: &Path, before: Option<String>) {
+async fn restore_mod_list(core: &Core, game_dir: &Path, before: Option<String>) {
     let _guard = MOD_LIST_LOCK.lock().await;
+    let _turn = core.save_turn("content").await;
     let path = game_dir.join(MOD_LIST);
     let restored = match before {
         Some(text) => write_atomic(&path, text.as_bytes()).await,
@@ -1055,7 +1058,7 @@ impl Content {
                 mods_before = Some(mod_list_snapshot(&game_dir).await?);
             }
             for p in planned.iter().filter(|p| p.kind == ContentKind::Mod) {
-                set_mod(&game_dir, &p.project.id, true).await?;
+                set_mod(&self.core, &game_dir, &p.project.id, true).await?;
             }
             let mut orphans = Vec::new();
             for p in &planned {
@@ -1093,7 +1096,7 @@ impl Content {
                 let _ = tokio::fs::remove_file(path).await;
             }
             if let Some(before) = mods_before {
-                restore_mod_list(&game_dir, before).await;
+                restore_mod_list(&self.core, &game_dir, before).await;
             }
             events.emit(Event::TaskFinished {
                 task_id,

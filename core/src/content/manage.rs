@@ -505,7 +505,7 @@ impl Content {
                         item.file
                     ))
                 })?;
-            horizon::set_mod(&game_dir, &id, enabled).await?;
+            horizon::set_mod(&self.core, &game_dir, &id, enabled).await?;
             item.enabled = enabled;
             let name = item.file.clone();
             update_index(self, &inst.id, |idx| {
@@ -640,7 +640,7 @@ impl Content {
         // Last: if it fails, only a line for a mod that is no longer there is left, which Horizon
         // ignores.
         if let Some(id) = mod_id {
-            horizon::set_mod(&game_dir, &id, false).await?;
+            horizon::set_mod(&self.core, &game_dir, &id, false).await?;
         }
         Ok(item)
     }
