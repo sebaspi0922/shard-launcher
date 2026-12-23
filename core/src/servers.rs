@@ -152,6 +152,7 @@ impl Core {
             account_id: new.account_id.filter(|s| !s.is_empty()),
         };
         let _guard = SERVERS_LOCK.lock().await;
+        let _turn = self.save_turn("servers").await;
         let mut file = self.load_servers().await?;
         file.servers.push(server.clone());
         self.save_servers(&file).await?;
@@ -163,6 +164,7 @@ impl Core {
             split_address(address.trim())?;
         }
         let _guard = SERVERS_LOCK.lock().await;
+        let _turn = self.save_turn("servers").await;
         let mut file = self.load_servers().await?;
         let server = file
             .servers
@@ -194,6 +196,7 @@ impl Core {
     /// Removes a server from the list and returns it.
     pub async fn remove_server(&self, id: &str) -> Result<Server> {
         let _guard = SERVERS_LOCK.lock().await;
+        let _turn = self.save_turn("servers").await;
         let mut file = self.load_servers().await?;
         let pos = file
             .servers
@@ -208,6 +211,7 @@ impl Core {
     /// Moves a server to position `new_index` (clamped to the end of the list).
     pub async fn move_server(&self, id: &str, new_index: usize) -> Result<Vec<Server>> {
         let _guard = SERVERS_LOCK.lock().await;
+        let _turn = self.save_turn("servers").await;
         let mut file = self.load_servers().await?;
         let pos = file
             .servers
@@ -231,6 +235,7 @@ impl Core {
             return Ok(0);
         }
         let _guard = SERVERS_LOCK.lock().await;
+        let _turn = self.save_turn("servers").await;
         let mut file = self.load_servers().await?;
         let mut added = 0;
         for (name, address) in found {
@@ -1531,6 +1536,53 @@ mod tests {
             ip: ip.into(),
             icon: icon.then(|| "iVBORw0KGgo=".into()),
             hidden,
+        }
+    }
+
+    /// While another process (the app and the CLI) adds a server, any change made here waits for
+    /// it: both stay. `SERVERS_LOCK` is of the whole process, so the other one is its turn.
+    #[tokio::test]
+    async fn two_processes_changing_the_list_at_once_keep_both_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = core.add_server(new("A", "a.example.com")).await.unwrap();
+        for (change, expected) in [
+            ("add", &["A", "B", "add"][..]),
+            ("rename", &["rename", "B", "add", "B"]),
+            ("move", &["B", "add", "B", "B", "rename"]),
+            ("remove", &["B", "add", "B", "B", "B"]),
+        ] {
+            let turn = core.save_turn("servers").await;
+            let mut other = core.load_servers().await.unwrap();
+            let here = async {
+                match change {
+                    "add" => drop(core.add_server(new("add", "b.example.com")).await.unwrap()),
+                    "rename" => {
+                        let patch = ServerPatch {
+                            name: Some("rename".into()),
+                            ..ServerPatch::default()
+                        };
+                        core.update_server(&a.id, patch).await.unwrap();
+                    }
+                    "move" => drop(core.move_server(&a.id, 99).await.unwrap()),
+                    _ => drop(core.remove_server(&a.id).await.unwrap()),
+                }
+            };
+            let there = async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                let id = uuid::Uuid::new_v4().to_string();
+                other.servers.push(Server {
+                    id,
+                    name: "B".into(),
+                    ..a.clone()
+                });
+                core.save_servers(&other).await.unwrap();
+                drop(turn);
+            };
+            tokio::join!(here, there);
+            let list = core.list_servers().await.unwrap();
+            let names: Vec<_> = list.iter().map(|s| s.name.as_str()).collect();
+            assert_eq!(names, expected, "{change}");
         }
     }
 

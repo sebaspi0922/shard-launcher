@@ -38,7 +38,7 @@ async fn mods_de_modrinth(env: &Env, inst: &Instance, n: usize) {
             category: None,
         });
     }
-    update_index(&env.content.index_path(&inst.id).unwrap(), |idx| {
+    update_index(&env.content, &inst.id, |idx| {
         for f in files {
             idx.upsert(f);
         }
@@ -255,7 +255,7 @@ async fn mods_y_paquetes(env: &Env, inst: &Instance, mods: usize) {
             category: None,
         });
     }
-    update_index(&env.content.index_path(&inst.id).unwrap(), |idx| {
+    update_index(&env.content, &inst.id, |idx| {
         for f in files {
             idx.upsert(f);
         }
