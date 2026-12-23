@@ -44,6 +44,17 @@ Horizon is a client for Minecraft: Java Edition written in Rust by [another proj
 
 In **New instance**, choose **Horizon**. Under **Build**, choose an installed build or **Latest**. In **Explore** you'll find the mods, shaders, resource packs and datapacks that work with it. Regular Java mods don't.
 
+## Import from Prism, PolyMC, MultiMC or ATLauncher
+
+```sh
+shard import prism                          # Prism, PolyMC or MultiMC
+shard import atlauncher /path/to/ATLauncher
+```
+
+Shard copies your instances: the other launcher stays as it was. They keep the memory and Java arguments you set on each one, and the ones from Prism also keep their playtime.
+
+The `shard` command comes with every download, but you have to [add it to the PATH or use its full path](releases.md#the-cli). With the AppImage it is `./Shard-….AppImage --cli import prism`. If it doesn't find your launcher, add its folder at the end. With `--dry-run` it only shows what it would copy.
+
 ## Use the terminal and MCP
 
 All five packages include `shard`. None of them adds it to the PATH: see [where the executable is](releases.md#the-cli). If you already have it on the PATH, try these commands with an instance named `Forest`.

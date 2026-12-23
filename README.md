@@ -83,16 +83,7 @@ When your Modrinth mods have updates, the instance shows them. You install them 
 
 The first time you open it, Shard looks for the official launcher, TLauncher, SKlauncher and Roxy Launcher and offers to bring over your worlds, mods and settings. It copies them: your old launcher stays as it was.
 
-Instances from **Prism Launcher, PolyMC, MultiMC and ATLauncher** can't be imported from the window yet, only from the terminal:
-
-```sh
-shard import prism                          # Prism, PolyMC or MultiMC
-shard import atlauncher /path/to/ATLauncher
-```
-
-These are copies too. They keep the memory and Java arguments you set on each instance, and the ones from Prism also keep their playtime.
-
-The `shard` command comes with every download, but you have to [add it to the PATH or use its full path](docs/releases.md#the-cli). With the AppImage it is `./Shard-….AppImage --cli import prism`. If it doesn't find your launcher, add its folder at the end. With `--dry-run` it only shows what it would copy.
+Instances from **Prism Launcher, PolyMC, MultiMC and ATLauncher** can't be imported from the window yet: you bring them over [with one command in the terminal](docs/guide.md#import-from-prism-polymc-multimc-or-atlauncher).
 
 ## Fast and light
 

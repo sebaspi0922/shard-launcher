@@ -83,16 +83,7 @@ Cuando tus mods de Modrinth tienen actualizaciones, las ves en la instancia. Las
 
 La primera vez que lo abres, Shard busca el launcher oficial, TLauncher, SKlauncher y Roxy Launcher, y te ofrece traer tus mundos, mods y ajustes. Los copia: tu launcher de antes se queda como estaba.
 
-Las instancias de **Prism Launcher, PolyMC, MultiMC y ATLauncher** todavía no se importan desde la ventana, solo desde la terminal:
-
-```sh
-shard import prism                          # Prism, PolyMC o MultiMC
-shard import atlauncher /ruta/a/ATLauncher
-```
-
-También son copias. Conservan la memoria y los argumentos de Java que le pusiste a cada instancia, y las de Prism también el tiempo jugado.
-
-El comando `shard` viene en todas las descargas, pero tienes que [añadirlo al PATH o usar su ruta completa](docs/releases.md#the-cli) (en inglés). Con el AppImage es `./Shard-….AppImage --cli import prism`. Si no encuentra tu launcher, escribe su carpeta al final. Con `--dry-run` solo muestra lo que copiaría.
+Las instancias de **Prism Launcher, PolyMC, MultiMC y ATLauncher** todavía no se importan desde la ventana: las traes [con un comando en la terminal](docs/guide.md#import-from-prism-polymc-multimc-or-atlauncher) (en inglés).
 
 ## Rápido y ligero
 
