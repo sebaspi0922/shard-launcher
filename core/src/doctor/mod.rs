@@ -6,6 +6,7 @@ mod alternatives;
 pub(crate) mod autofix;
 pub mod bisect;
 mod damaged;
+mod fabric_messages;
 mod fixes;
 pub mod identify;
 pub mod metadata;

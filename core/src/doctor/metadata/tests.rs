@@ -4,6 +4,7 @@ use serde_json::json;
 
 use super::*;
 
+mod connector;
 mod nested_and_lenient;
 
 /// An in-memory jar with those files.
@@ -686,6 +687,38 @@ fn old_forge_does_not_judge_a_jar_with_mcmod_info_by_its_mods_toml() {
         assert_eq!(kinds(&check(&jars, &FORGE_1_12_2, &[])), [""; 0], "{file}");
         // The id still counts as installed.
         assert!(is_present(&jars, &FORGE_1_12_2, id), "{file}");
+    }
+}
+
+/// `CustomSkinLoader_Universal-15.0.1.jar` (ahznb-modpack, 1.12.2): outside it only has
+/// `fabric.mod.json`, and the manifest names the class that old Forge starts.
+#[test]
+fn old_forge_loads_a_fabric_jar_whose_manifest_names_its_coremod() {
+    let meta = json!({"id": "customskinloader-bootstrap", "version": "15.0.1"}).to_string();
+    let meta = ("fabric.mod.json", meta.as_bytes());
+    let coremod = (
+        "META-INF/MANIFEST.MF",
+        &b"Manifest-Version: 1.0\r\nFMLCorePlugin: skin.forge.LoadingPlugin\r\n"[..],
+    );
+    let plain = (
+        "META-INF/MANIFEST.MF",
+        &b"Manifest-Version: 1.0\r\nFabric-Loom-Version: 1.6\r\n"[..],
+    );
+    let t = Target {
+        mc: "1.16.5",
+        loader_version: Some("36.2.39"),
+        ..FORGE_1_12_2
+    };
+    for (entries, t, expected) in [
+        (vec![meta, coremod], &FORGE_1_12_2, &[][..]),
+        // A Fabric mod, with or without a manifest, is still for another loader.
+        (vec![meta, plain], &FORGE_1_12_2, &["wrong_loader_mod"]),
+        (vec![meta], &FORGE_1_12_2, &["wrong_loader_mod"]),
+        // Forge 1.13 or later does not read that attribute.
+        (vec![meta, coremod], &t, &["wrong_loader_mod"]),
+    ] {
+        let jars = [read_for("skin.jar", &entries, t)];
+        assert_eq!(kinds(&check(&jars, t, &[])), expected, "{}", t.mc);
     }
 }
 

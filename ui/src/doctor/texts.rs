@@ -1,5 +1,6 @@
 //! The type is stable, but the same diagnosis can have different explanations depending
 //! on the data the core was able to gather.
+use super::versions;
 use crate::i18n;
 use lcore::doctor::{Diagnosis, PlannedAction};
 
@@ -83,6 +84,7 @@ pub(super) fn diagnosis(lang: &str, d: &Diagnosis) -> (String, String) {
                         .collect::<Vec<_>>()
                         .join(&format!(" {or} "))
                 }
+                ("expected", s) => versions::translate(lang, s).unwrap_or_else(|| s.to_owned()),
                 _ => value.to_owned(),
             })
         })
