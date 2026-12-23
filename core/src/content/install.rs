@@ -312,11 +312,18 @@ async fn check_update(
     };
     let renamed = new_disk != old_disk;
     // The active or disabled copy that really exists clashes (a folder `<n>.disabled/` is
-    // another active datapack, not a copy of `<n>`).
-    if renamed
-        && (tokio::fs::try_exists(&new_active).await.unwrap_or(false)
-            || existing_off(update.kind, &new_active).is_some())
-    {
+    // another active datapack, not a copy of `<n>`). Not if it is this same version, alone and
+    // where it goes: an update that was cut before deleting the old file, to be finished now.
+    let active = tokio::fs::try_exists(&new_active).await.unwrap_or(false);
+    let off = existing_off(update.kind, &new_active);
+    let cut = renamed
+        && active != off.is_some()
+        && off.as_ref().unwrap_or(&new_active) == &new_disk
+        && matches!(
+            check_dest(update.kind, &new_active, new_file.sha1.as_deref()).await,
+            Ok(DestState::Identical { .. })
+        );
+    if renamed && !cut && (active || off.is_some()) {
         return Err(Error::InvalidInput(format!(
             "cannot update: {} already exists",
             new_active.display()
