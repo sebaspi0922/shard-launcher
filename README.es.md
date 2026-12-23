@@ -1,68 +1,79 @@
-[English](README.md) | Español
+<div align="center">
+
+<img src="ui/img/shard-512.png" alt="Shard" width="112">
 
 # Shard
 
-Shard es un launcher de Minecraft de código abierto (GPL-3.0) para Linux, Windows y macOS, con núcleo en Rust y UI nativa en Slint. Web: [shardlauncher.com](https://shardlauncher.com).
+**Un launcher de Minecraft nativo que te dice qué mod rompió tu juego.**
 
-- Cuentas de Microsoft (código de dispositivo) y offline, y un servidor de autenticación propio compatible con Yggdrasil (Drasl, ver `deploy/drasl/`).
-- Instancias con Fabric, Quilt, Forge y NeoForge, Java gestionado, y mods y modpacks de Modrinth y CurseForge.
-- El Doctor diagnostica los crasheos con mods: señala el mod que falla, muestra la línea del log que lo prueba y propone el arreglo, con backup y deshacer. La bisección va en el CLI: `shard doctor <instancia> --bisect`.
-- CLI con salida `--json` y servidor MCP para agentes de IA como Claude Code o Codex: ver [Con agentes de IA](#con-agentes-de-ia).
-- Importa instancias de Prism Launcher, PolyMC, MultiMC, ATLauncher, el `.minecraft` del launcher oficial (también instalados por Flatpak), de TLauncher y de SKlauncher, y Roxy Launcher.
+[Web](https://shardlauncher.com) · [Descargar](#descargar) · [Guía de usuario](docs/guide.md) · [Reportar un error](https://github.com/sebaspi0922/shard-launcher/issues)
 
-La [guía de usuario](docs/guide.md) (en inglés) explica cómo instalar Shard, crear una instancia y usar el Doctor. Las notas de diseño están en `docs/`.
+[![Última versión](https://img.shields.io/github/v/release/sebaspi0922/shard-launcher?style=flat-square&label=versi%C3%B3n&color=F9AE24)](https://github.com/sebaspi0922/shard-launcher/releases/latest)
+[![Licencia: GPL-3.0](https://img.shields.io/github/license/sebaspi0922/shard-launcher?style=flat-square&label=licencia&color=555)](LICENSE)
 
-## Con agentes de IA
+[English](README.md) · **Español**
 
-Shard maneja las tres ediciones (Java, Bedrock y Horizon) con las mismas órdenes. Resumen para agentes, en inglés: [llms.txt](llms.txt).
+<img src="docs/screenshots/es/home.webp" alt="Inicio de Shard: la última instancia jugada, instancias recientes y servidores" width="860">
 
-El CLI `shard` está pensado para que un agente lo use con `--json` (contrato en
-`docs/cli-json.md`). Viene en todos los paquetes junto a la app, pero ninguno lo
-pone en el PATH: en el AppImage es `Shard-<v>-linux-x86_64.AppImage --cli` (o un
-enlace al AppImage llamado `shard`), en Windows
-`%LOCALAPPDATA%\Programs\Shard\shard.exe` y en macOS
-`/Applications/Shard.app/Contents/MacOS/shard`. Detalles en [docs/releases.md](docs/releases.md#the-cli).
+</div>
 
-La skill `skills/shard/SKILL.md` (en inglés, como todo lo que lee el agente) le
-enseña los flujos habituales (por qué crashea, actualizar sin romper, montar un
-modpack), por el CLI y por el MCP:
+## Descargar
 
-```sh
-shard skill install          # en ~/.claude/skills
-shard skill install codex    # en ~/.codex/skills
-shard skill install <ruta>   # en cualquier carpeta de skills
-```
+| Sistema | Paquete |
+| --- | --- |
+| **Windows** (x86_64) | [Instalador o ZIP portable](https://github.com/sebaspi0922/shard-launcher/releases/latest) |
+| **Linux** (x86_64) | [AppImage o `.tar.gz`](https://github.com/sebaspi0922/shard-launcher/releases/latest) |
+| **macOS** (Intel, Apple Silicon) | [DMG universal](https://github.com/sebaspi0922/shard-launcher/releases/latest) |
 
-Para clientes MCP, `shard mcp` es un servidor por stdio con herramientas sobre
-el núcleo (diagnóstico, contenido, actualizaciones, backups) y la skill como
-recurso:
+Windows y macOS avisan la primera vez que abres Shard, porque no tiene un certificado de firma pagado. La [guía](docs/guide.md#install) (en inglés) explica qué hacer, y cada archivo trae una [suma y una firma](docs/releases.md) que puedes comprobar.
 
-```json
-{"mcpServers": {"shard": {"command": "shard", "args": ["mcp"]}}}
-```
+¿Quieres probar lo que viene? Las betas están en [Releases](https://github.com/sebaspi0922/shard-launcher/releases).
 
-Sin `shard` en el PATH, pon la ruta completa en `command` (con el AppImage:
-`"command": "/ruta/a/Shard.AppImage", "args": ["--cli", "mcp"]`).
-El `Dockerfile` de la raíz empaqueta el mismo servidor con el binario de la
-release (`docker build -t shard-mcp .` y `docker run -i --rm -v shard-data:/data shard-mcp`).
+## Qué hace
 
-### Ficha en Glama
+- **Instancias** con Fabric, Quilt, Forge o NeoForge. Shard descarga el Java que necesita cada una.
+- **Mods, modpacks, resource packs y shaders** de Modrinth y CurseForge, sin salir de la app.
+- **El Doctor** encuentra la causa de un crasheo y propone un arreglo que se puede deshacer.
+- **Copias de seguridad** de tus mundos o de la instancia completa.
+- **Importar** desde Prism Launcher, MultiMC, el launcher oficial y otros.
+- **Cuentas** de Microsoft y sin conexión.
+- **Bedrock y Horizon** junto a tus instancias de Java (beta 0.2).
+- **Nativo**: Rust y Slint, sin un navegador por dentro.
 
-[![Shard MCP server](https://glama.ai/mcp/servers/sebaspi0922/shard-launcher/badges/card.svg)](https://glama.ai/mcp/servers/sebaspi0922/shard-launcher)
+### Cuando el juego se cierra
 
-En [Glama](https://glama.ai/mcp/servers/sebaspi0922/shard-launcher) se ven las herramientas del servidor y su puntaje, y se puede probar en línea con el [MCP Inspector](https://glama.ai/mcp/inspector) antes de instalar Shard.
+El Doctor lee los registros, señala el mod que causó el crasheo y muestra la línea que lo prueba. Si aceptas el arreglo, Shard guarda antes una copia.
+
+<p align="center"><img src="docs/screenshots/es/doctor.webp" alt="El Doctor explica un crasheo y propone un arreglo" width="760"></p>
+
+### Todo en un solo lugar
+
+<p align="center">
+<img src="docs/screenshots/es/instances.webp" alt="Instancias" width="49%">
+<img src="docs/screenshots/es/content.webp" alt="Mods de una instancia" width="49%">
+</p>
+
+<p align="center"><sub>Capturas de la beta 0.2, con datos de ejemplo.</sub></p>
+
+## Línea de comandos
+
+Todos los paquetes traen `shard`, una línea de comandos con salida JSON, y un servidor MCP. Ver [Línea de comandos y agentes de IA](docs/ai-agents.md) (en inglés).
 
 ## Compilar
 
+Necesitas un Rust estable reciente. En Debian o Ubuntu, instala antes estos paquetes:
+
 ```sh
-cargo build --release   # la app (shard-ui) y el CLI (shard)
-cargo test
+sudo apt install pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev libdbus-1-dev
+cargo run --release -p shard-ui
 ```
 
 ## Contribuir
 
-Lee [CONTRIBUTING.md](CONTRIBUTING.md) (en inglés) antes de abrir un pull request. Ahí también se explica qué idioma va en cada parte del repo.
+Los errores y las ideas van en [Issues](https://github.com/sebaspi0922/shard-launcher/issues). Lee [CONTRIBUTING.md](CONTRIBUTING.md) antes de abrir un pull request.
 
 ## Licencia
 
-GNU General Public License v3.0 (GPL-3.0). Ver `LICENSE`.
+[GPL-3.0](LICENSE).
+
+Shard no es un producto oficial de Minecraft. No está aprobado por Mojang ni por Microsoft, ni asociado con ellos.
