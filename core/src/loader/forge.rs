@@ -1,7 +1,8 @@
 //! Forge and NeoForge: the official installer is downloaded and run with
-//! `--installClient` on the data directory (D6). Very old installers (with
-//! `versionInfo` in `install_profile.json`) do not need Java: the profile and the
-//! universal jar are placed by hand.
+//! `--installClient` on the data directory (D6). The ones that do not have that option
+//! are installed by `forge_client`. Very old installers (with `versionInfo` in
+//! `install_profile.json`) do not need Java: the profile and the universal jar are
+//! placed by hand.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -16,6 +17,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::LoaderVersion;
+use super::forge_client::ClientInstall;
 use crate::download::{DownloadTask, Verify, download_one, is_valid, maven_sha1, sha1_file};
 use crate::fsutil::{blocking, write_atomic};
 use crate::instance::LoaderKind;
@@ -629,7 +631,7 @@ struct Legacy {
 }
 
 /// Reads an installer entry if it is no more than `limit` bytes uncompressed.
-fn read_zip_entry(
+pub(super) fn read_zip_entry(
     zip: &mut zip::ZipArchive<std::fs::File>,
     name: &str,
     archive: &Path,
@@ -789,7 +791,8 @@ async fn install_legacy(core: &Core, installer: &Path, id: &str, legacy: &Legacy
     Ok(())
 }
 
-/// Ejecuta `java -jar <instalador> --installClient <datos>`.
+/// Ejecuta `java -jar <instalador> --installClient <datos>`. If the installer does not have
+/// that option, `forge_client` does its work.
 async fn run_installer(
     core: &Core,
     src: &Source,
@@ -841,6 +844,7 @@ async fn run_installer(
     let canon = |p: &Path| std::fs::canonicalize(p).map_err(|e| Error::io(p, e));
     let root = canon(paths.root())?;
     let installers = paths.installers_dir();
+    let installer_path = installer;
     let installer = canon(installer)?;
 
     let log = log_path(core, src, full);
@@ -877,13 +881,25 @@ async fn run_installer(
         }
     };
     if !status.success() {
-        let tail = tokio::fs::read_to_string(&log)
-            .await
-            .map(|t| {
-                let lines: Vec<&str> = t.lines().rev().take(5).collect();
-                lines.into_iter().rev().collect::<Vec<_>>().join(" | ")
-            })
-            .unwrap_or_default();
+        let output = tokio::fs::read(&log).await.unwrap_or_default();
+        let output = String::from_utf8_lossy(&output);
+        if without_client_option(&output) {
+            tracing::info!(version = full, "the installer has no --installClient");
+            let absolute = |p: &Path| std::path::absolute(p).map_err(|e| Error::io(p, e));
+            return ClientInstall {
+                core,
+                root: &absolute(paths.root())?,
+                installer: &absolute(installer_path)?,
+                minecraft_jar: &absolute(&client_task.dest)?,
+                java,
+                log: &log,
+                timeout: INSTALL_TIMEOUT,
+            }
+            .run()
+            .await;
+        }
+        let lines: Vec<&str> = output.lines().rev().take(5).collect();
+        let tail = lines.into_iter().rev().collect::<Vec<_>>().join(" | ");
         return Err(Error::InvalidInput(format!(
             "the {} installer failed ({status}): {tail} (log at {})",
             src.flavor.name(),
@@ -891,6 +907,14 @@ async fn run_installer(
         )));
     }
     Ok(())
+}
+
+/// The installers built from the end of 2018 to the start of 2024 only install the client
+/// from their window: the option is unknown to them and they stop before doing anything.
+fn without_client_option(output: &str) -> bool {
+    output
+        .lines()
+        .any(|l| l.contains("UnrecognizedOptionException") && l.contains("installClient"))
 }
 
 /// `fuzz_json_red`: `promotions_slim.json`. The promotions of a Minecraft come from
@@ -970,6 +994,8 @@ mod tests {
     use crate::Options;
     use crate::secrets::MemoryStore;
     use crate::testutil::{core, zip_bytes};
+    #[cfg(unix)]
+    use crate::testutil::{core_un_intento, sha1_hex};
 
     #[test]
     fn xml_de_versiones() {
@@ -1426,6 +1452,154 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, Error::Offline { .. }), "{err:?}");
         assert!(!marker.exists(), "se ejecutó el instalador con offline");
+    }
+
+    /// A Forge 1.20.1-47.2.0 as its installer carries it: a library inside, a generated one
+    /// that only the processors know and data files. `patched` is the SHA-1 the profile asks for.
+    #[cfg(unix)]
+    fn instalador_sin_opcion(core: &Core, patched: &str) -> PathBuf {
+        let profile = serde_json::json!({
+            "spec": 1,
+            "minecraft": "1.20.1",
+            "json": "/version.json",
+            "data": {
+                "BINPATCH": {"client": "/data/client.lzma", "server": "/data/server.lzma"},
+                "PATCHED": {
+                    "client": "[net.minecraftforge:forge:1.20.1-47.2.0:client]",
+                    "server": "[net.minecraftforge:forge:1.20.1-47.2.0:server]",
+                },
+                "PATCHED_SHA": {"client": format!("'{patched}'"), "server": "'no'"},
+            },
+            "processors": [
+                {"sides": ["server"], "jar": "a:no-esta:1", "args": []},
+                {
+                    "jar": "a:parches:1:fatjar",
+                    "classpath": ["a:dependencia:1"],
+                    "args": ["--clean", "{MINECRAFT_JAR}", "--apply", "{BINPATCH}",
+                             "--output", "{PATCHED}"],
+                    "outputs": {"{PATCHED}": "{PATCHED_SHA}"},
+                },
+            ],
+            "libraries": [
+                {"name": "a:parches:1:fatjar", "downloads": {"artifact": {
+                    "path": "a/parches/1/parches-1-fatjar.jar", "url": ""}}},
+                {"name": "a:dependencia:1", "downloads": {"artifact": {
+                    "path": "a/dependencia/1/dependencia-1.jar", "url": ""}}},
+            ],
+        });
+        let tool = zip_bytes(&[("META-INF/MANIFEST.MF", b"Main-Class: a.parches.Consola\r\n")]);
+        let src = Source::new(Flavor::Forge, "1.20.1").unwrap();
+        let jar = core
+            .paths()
+            .installers_dir()
+            .join(src.installer_name("1.20.1-47.2.0"));
+        std::fs::create_dir_all(jar.parent().unwrap()).unwrap();
+        std::fs::write(
+            &jar,
+            zip_bytes(&[
+                (
+                    "install_profile.json",
+                    &serde_json::to_vec(&profile).unwrap(),
+                ),
+                (
+                    "version.json",
+                    br#"{"id":"1.20.1-forge-47.2.0","inheritsFrom":"1.20.1","libraries":[]}"#,
+                ),
+                ("maven/a/parches/1/parches-1-fatjar.jar", &tool),
+                ("maven/a/dependencia/1/dependencia-1.jar", b"dependencia"),
+                ("data/client.lzma", b"parches"),
+            ]),
+        )
+        .unwrap();
+        jar
+    }
+
+    /// Java that answers like those installers and, for a processor, joins the Minecraft jar
+    /// and the patches in the output.
+    #[cfg(unix)]
+    const JAVA_SIN_OPCION: &str = r#"#!/bin/sh
+if [ "$1" = -jar ]; then
+  echo 'Exception in thread "main" joptsimple.UnrecognizedOptionException: installClient is not a recognized option'
+  exit 1
+fi
+case "$1 $2 $3" in "-cp "*parches-1-fatjar.jar:*dependencia-1.jar" a.parches.Consola") ;; *) exit 9 ;; esac
+mkdir -p "$(dirname "$9")"
+cat "$5" "$7" > "$9"
+"#;
+
+    #[cfg(unix)]
+    async fn instala_sin_opcion(core: &Core, dir: &Path, patched: &str) -> Result<String> {
+        use std::os::unix::fs::PermissionsExt;
+        let installer = instalador_sin_opcion(core, patched);
+        let vanilla = core.paths().versions_dir().join("1.20.1");
+        std::fs::create_dir_all(&vanilla).unwrap();
+        std::fs::write(
+            vanilla.join("1.20.1.json"),
+            r#"{"id":"1.20.1","downloads":{"client":{"url":"http://sin-red.invalid/c.jar","size":4}}}"#,
+        )
+        .unwrap();
+        std::fs::write(vanilla.join("1.20.1.jar"), b"jar!").unwrap();
+        let manifest = serde_json::json!({
+            "latest": {"release": "1.20.1", "snapshot": "1.20.1"},
+            "versions": [{"id": "1.20.1", "type": "release", "url": "http://sin-red.invalid/v"}],
+        });
+        core.http()
+            .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
+            .await;
+        let java = dir.join("java");
+        std::fs::write(&java, JAVA_SIN_OPCION).unwrap();
+        std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let src = Source::new(Flavor::Forge, "1.20.1").unwrap();
+        for _ in 0..40 {
+            match install_from_jar(core, &src, "1.20.1-47.2.0", &installer, &java).await {
+                // ETXTBSY: another test has forked with the file open for writing.
+                Err(Error::Io { source, .. }) if source.raw_os_error() == Some(26) => {
+                    tokio::time::sleep(Duration::from_millis(25)).await
+                }
+                result => return result,
+            }
+        }
+        panic!("java ocupado")
+    }
+
+    /// Installers from the end of 2018 to the start of 2024 (Forge 1.12.2 to 1.20.4) have no
+    /// `--installClient`: the client is installed all the same.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn instalador_sin_la_opcion_de_cliente() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_un_intento(dir.path(), false).await;
+        let id = instala_sin_opcion(&core, dir.path(), &sha1_hex(b"jar!parches"))
+            .await
+            .unwrap();
+        assert_eq!(id, "1.20.1-forge-47.2.0");
+        let patched = core
+            .paths()
+            .libraries_dir()
+            .join("net/minecraftforge/forge/1.20.1-47.2.0/forge-1.20.1-47.2.0-client.jar");
+        assert_eq!(std::fs::read(&patched).unwrap(), b"jar!parches");
+        let installed = installed_id(&core, Flavor::Forge, "1.20.1", "47.2.0").await;
+        assert_eq!(installed.unwrap(), Some(id));
+        let left: Vec<_> = std::fs::read_dir(core.paths().installers_dir())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.ends_with(".work"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// A step that leaves a wrong file is an error, and the loader does not stay as installed.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn un_paso_mal_hecho_no_deja_el_loader_instalado() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_un_intento(dir.path(), false).await;
+        let err = instala_sin_opcion(&core, dir.path(), &sha1_hex(b"otro"))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("did not create a valid"), "{err}");
+        let installed = installed_id(&core, Flavor::Forge, "1.20.1", "47.2.0").await;
+        assert_eq!(installed.unwrap(), None);
     }
 
     /// Real install with the system Java (Java 21 in the PATH). It downloads the client,
