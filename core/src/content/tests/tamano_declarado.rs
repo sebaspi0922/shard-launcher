@@ -43,7 +43,6 @@ async fn si_el_hash_coincide_el_tamano_declarado_no_importa() {
         ("uno-mas.jar", REAL + 1),
         ("muy-largo.jar", REAL + 1156),
         ("bien.jar", REAL),
-        ("cero.jar", 0),
     ];
     let mut files = vec![];
     for (i, (nombre, tamano)) in casos.iter().enumerate() {
@@ -56,6 +55,18 @@ async fn si_el_hash_coincide_el_tamano_declarado_no_importa() {
         assert_eq!(std::fs::read(mods.join(nombre)).unwrap(), datos(i as u8));
         assert_eq!(bajadas(&env, nombre).await, 1, "{nombre}");
     }
+}
+
+/// 0 means that the size is not known: it does not limit the file (this one goes over the margin
+/// that a wrong size has).
+#[tokio::test]
+async fn un_tamano_cero_no_limita_el_archivo() {
+    let env = env().await;
+    let grande = vec![7; 3 << 20];
+    let f = declara(&env, "grande.jar", &grande, json!(0)).await;
+    let out = instala(&env, vec![f]).await.unwrap();
+    let dest = game_dir(&env, &out.instance).join("mods/grande.jar");
+    assert_eq!(std::fs::read(dest).unwrap(), grande);
 }
 
 #[tokio::test]
@@ -159,11 +170,22 @@ async fn despues_nadie_lo_da_por_roto_ni_lo_vuelve_a_bajar() {
         e.find("mod", "corto.jar").unwrap().sha1.as_deref(),
         Some(sha1.as_str())
     );
+    // In the test the file does not come from the CDN of Modrinth: without this nobody would
+    // look for its updates.
+    let mut index = index_of(&env, &inst).await;
+    for f in &mut index.files {
+        f.source = "modrinth".into();
+    }
+    let content = env.dir.path().join("instances").join(&inst.id);
+    save_index(&content.join("content.json"), &index)
+        .await
+        .unwrap();
     Mock::given(method("POST"))
         .and(path("/v2/version_files/update"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             &sha1: Ver::new("v1", "p1", "corto.jar", &datos(1)).json(&env.server),
         })))
+        .expect(1)
         .mount(&env.server)
         .await;
     assert!(

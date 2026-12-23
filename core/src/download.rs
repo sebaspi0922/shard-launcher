@@ -253,9 +253,13 @@ const MAX_SIN_TAMANO: u64 = if cfg!(test) { 8 << 20 } else { 4 << 30 };
 fn tope_holgado(size: Option<u64>) -> u64 {
     match size {
         None | Some(0) => MAX_SIN_TAMANO,
-        Some(size) => size.saturating_mul(2).saturating_add(1 << 20),
+        Some(size) => size.saturating_mul(2).saturating_add(MARGEN_DE_LA_PISTA),
     }
 }
+
+/// What a size that is only a hint may fall short by, besides itself. Most mods fit, even with
+/// a made-up size. Smaller in the unit tests, so that they can reach it.
+const MARGEN_DE_LA_PISTA: u64 = if cfg!(test) { 1 << 20 } else { 64 << 20 };
 
 /// The body is larger than the size, or than `tope` without one.
 fn demasiado_grande(url: &str, size: Option<u64>, tope: u64, recibido: u64) -> Error {

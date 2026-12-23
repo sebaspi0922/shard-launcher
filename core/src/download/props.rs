@@ -520,7 +520,10 @@ fn flujo_infinito_se_corta_aunque_el_tamano_sea_una_pista() {
         let Err(Error::HashMismatch { expected, .. }) = &res else {
             panic!("{res:?}");
         };
-        assert_eq!(*expected, format!("at most {} bytes", 2000 + (1 << 20)));
+        assert_eq!(
+            *expected,
+            format!("at most {} bytes", 2000 + MARGEN_DE_LA_PISTA)
+        );
         assert!(servidos <= tope_holgado(Some(1000)) + HOLGURA_SOCKET);
         assert!(!dest.exists());
         assert_eq!(partes(dir.path()), Vec::<PathBuf>::new());
