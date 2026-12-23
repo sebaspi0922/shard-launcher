@@ -30,15 +30,15 @@ Play Java and Bedrock from the same list, on Windows, Linux and macOS. Install m
 
 There is also a portable ZIP for Windows and a `.tar.gz` for Linux.
 
-Windows may say it "protected your PC" the first time. That is because we don't pay for the certificate that signs programs. If you downloaded Shard from this page, press **More info → Run anyway**. macOS shows a similar warning: [what to do there](docs/releases.md#macos-gatekeeper).
-
 Shard is in beta. If something doesn't work, [tell us](https://github.com/sebaspi0922/shard-launcher/issues) and we'll look at it.
+
+**The first time**, Windows may show a warning because Shard doesn't have an official signature yet. If you downloaded it from this page, press **More info → Run anyway**. macOS needs one extra step too: [how to open it on each system](docs/releases.md#opening-shard-for-the-first-time).
 
 ## Java and Bedrock together
 
 Each game you set up is an **instance**, with its own name and its own **Play** button.
 
-**Java.** Pick a Minecraft version and play it plain or with Fabric, Quilt, Forge or NeoForge, the programs that load mods (each mod says which one it needs). Shard also downloads the Java program the game needs to run. On Apple Silicon Macs, old versions (1.18.2 and earlier) may not start. You can use a Microsoft account, or an offline one for single player.
+**Java.** Pick a Minecraft version and play it plain or with Fabric, Quilt, Forge or NeoForge, the programs that load mods (each mod says which one it needs). Shard also downloads the Java program the game needs to run. You can use a Microsoft account, or an offline one for single player. On Apple Silicon Macs, versions 1.18.2 and earlier may not start.
 
 **Bedrock.** What Shard uses to open the game depends on your system:
 
@@ -48,7 +48,7 @@ Each game you set up is an **instance**, with its own name and its own **Play** 
 | Linux | [BedrockOnLinux](https://github.com/Wyze3306/BedrockOnLinux), which Shard can install |
 | macOS | [Blockintosh](https://blockintosh.multision.dev), which Shard can install |
 
-Shard never sees your Bedrock account: you sign in from the game or from that program's own window. On Linux, if the game opened without signing in, the instance shows a **Sign in to Xbox** button that opens that window. The Doctor and the backups don't cover Bedrock.
+Shard never sees your Bedrock account: you sign in from the game or from that program's own window. The Doctor and the backups are only for Java.
 
 ## The Doctor
 
@@ -70,7 +70,7 @@ When your Modrinth mods have updates, the instance shows them. You install them 
 
 <p align="center"><img src="docs/screenshots/explore.webp" alt="Explore: mods from Modrinth, ready to install in the chosen instance" width="860"></p>
 
-- **CurseForge** works too, for Java and for Bedrock add-ons, but you need a personal key (an API key), which you can request for free at [console.curseforge.com](https://console.curseforge.com). You add it once in **Settings › Integrations**. Shard doesn't check CurseForge files for updates.
+- **CurseForge** works too, for Java and for Bedrock add-ons, with a personal key (an API key) that you request for free at [console.curseforge.com](https://console.curseforge.com) and add once in **Settings › Integrations**. Shard doesn't check CurseForge files for updates.
 - **Shaders on Java** need a mod that loads them, such as Iris. You'll find it in Explore as well.
 
 ## Coming from another launcher
@@ -81,7 +81,7 @@ Instances from **Prism Launcher, PolyMC, MultiMC and ATLauncher** can't be impor
 
 ## Fast and light
 
-Shard is written in Rust and has no web browser inside. We measured it on a Linux machine with 4 cores and no graphics card: the window showed up in less than a tenth of a second and Shard used about 55 MB of memory while it waited ([how we measured it](docs/performance.md)). This is the launcher alone; Minecraft needs its usual memory.
+Shard is written in Rust and has no web browser inside. In our test on Linux, the window showed up in less than a tenth of a second and Shard used about 55 MB of memory while idle ([how we measured it](docs/performance.md)). Minecraft uses its own memory on top.
 
 The Windows and Linux downloads take less than 50 MB each. The macOS one takes less than 100, because it includes both the Intel and the Apple Silicon versions.
 

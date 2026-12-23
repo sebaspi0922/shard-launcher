@@ -9,8 +9,8 @@ Download the package for your system from [Releases](https://github.com/sebaspi0
 | System | What to do |
 | --- | --- |
 | Linux x86_64 | Make `Shard-<v>-linux-x86_64.AppImage` executable and open it. You can also extract `Shard-<v>-linux-x86_64.tar.gz` and run `shard-ui`. |
-| Windows x86_64 | Open `Shard-<v>-windows-x86_64-setup.exe`. The installer works without administrator rights. For the portable version, extract `Shard-<v>-windows-x86_64.zip` and open `shard-ui.exe`. If [SmartScreen](releases.md#windows-smartscreen) shows up, check where the file came from before you choose **More info → Run anyway**. |
-| macOS Intel or Apple Silicon | Open `Shard-<v>-macos-universal.dmg` and drag Shard to Applications. If [Gatekeeper](releases.md#macos-gatekeeper) blocks the first start, on macOS 15 or later look for **Open Anyway** in **System Settings → Privacy & Security**. Up to macOS 14, right-click Shard and choose **Open** twice. |
+| Windows x86_64 | Open `Shard-<v>-windows-x86_64-setup.exe`. The installer works without administrator rights. For the portable version, extract `Shard-<v>-windows-x86_64.zip` and open `shard-ui.exe`. The first time, Windows may show a warning because Shard doesn't have an official signature yet. If you got the file from that page, choose **More info → Run anyway** ([details](releases.md#windows-smartscreen)). |
+| macOS Intel or Apple Silicon | Open `Shard-<v>-macos-universal.dmg` and drag Shard to Applications. The first time, on macOS 15 or later, try to open it once and then press **Open Anyway** in **System Settings → Privacy & Security**. Up to macOS 14, right-click Shard and choose **Open** twice ([details](releases.md#macos-gatekeeper)). |
 
 ## Create your first instance
 
@@ -23,7 +23,7 @@ To use **Fabric**, select it under **Loader**, as in this example.
 
 ![New Java instance with Minecraft 1.21.5 and Fabric](screenshots/create.webp)
 
-For **Bedrock**, choose that card instead. Shard opens it with another program, which depends on your system: see [Bedrock](bedrock.md).
+For **Bedrock**, choose that card instead. Shard opens it with another program, which depends on your system: see [Bedrock](bedrock.md). On Linux, if the game opened without signing in, press **Sign in to Xbox** on the instance.
 
 ## Use the keyboard
 
@@ -34,7 +34,7 @@ For **Bedrock**, choose that card instead. Shard opens it with another program, 
 
 When a Java game crashes, press **Diagnose** in the notice. You can also open the instance and choose **More options (…) → Diagnose**. The Doctor reads the logs, the mods and the settings. Read the proposal before you press **Apply**. In the screenshot, for example, a mod needs `fabric-language-kotlin` and the Doctor would install it.
 
-**Review fixes** prepares a plan. Read the actions. If you decide to apply them, Shard first saves a copy of the instance. **Undo** puts back the mods and settings from that copy. Worlds are not touched. If you changed the Minecraft version or loader after the fix, Undo does nothing: those mods were for the other version.
+**Review fixes** prepares a plan. Read the actions. If you decide to apply them, Shard first saves a copy of the instance. **Undo** puts back the mods and settings from that copy. Worlds are not touched. Use it before you change the Minecraft version or loader: after that, those mods are for the other version and Undo leaves everything as it is.
 
 ![Doctor report: a missing dependency, the line from the log and the fix](screenshots/doctor.webp)
 

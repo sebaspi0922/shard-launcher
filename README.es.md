@@ -30,15 +30,15 @@ Juega Java y Bedrock desde la misma lista, en Windows, Linux y macOS. Instala mo
 
 También hay un ZIP portable para Windows y un `.tar.gz` para Linux.
 
-Windows puede decir que «protegió tu PC» la primera vez. Es porque no pagamos el certificado con el que se firman los programas. Si bajaste Shard desde esta página, pulsa **Más información → Ejecutar de todas formas**. macOS muestra un aviso parecido: [qué hacer ahí](docs/releases.md#macos-gatekeeper) (en inglés).
-
 Shard está en beta. Si algo no funciona, [cuéntanoslo](https://github.com/sebaspi0922/shard-launcher/issues) y lo revisamos.
+
+**La primera vez**, Windows puede mostrar un aviso porque Shard aún no tiene firma oficial. Si lo bajaste de esta página, pulsa **Más información → Ejecutar de todas formas**. En macOS también hay que dar un paso: [cómo abrirlo en cada sistema](docs/releases.md#opening-shard-for-the-first-time) (en inglés).
 
 ## Java y Bedrock juntos
 
 Cada Minecraft que agregas a la lista es una **instancia**, con su nombre y su botón de **Jugar**.
 
-**Java.** Eliges la versión de Minecraft y juegas sin mods o con Fabric, Quilt, Forge o NeoForge, los programas que cargan los mods (cada mod dice cuál necesita). Shard descarga también el programa Java que el juego necesita para funcionar. En los Mac con Apple Silicon, las versiones antiguas (1.18.2 y anteriores) pueden no abrir. Puedes usar una cuenta de Microsoft, o una offline para jugar solo.
+**Java.** Eliges la versión de Minecraft y juegas sin mods o con Fabric, Quilt, Forge o NeoForge, los programas que cargan los mods (cada mod dice cuál necesita). Shard descarga también el programa Java que el juego necesita para funcionar. Puedes usar una cuenta de Microsoft, o una offline para jugar solo. En los Mac con Apple Silicon, las versiones 1.18.2 y anteriores pueden no abrir.
 
 **Bedrock.** Lo que Shard usa para abrir el juego depende de tu sistema:
 
@@ -48,7 +48,7 @@ Cada Minecraft que agregas a la lista es una **instancia**, con su nombre y su b
 | Linux | [BedrockOnLinux](https://github.com/Wyze3306/BedrockOnLinux), que Shard puede instalar |
 | macOS | [Blockintosh](https://blockintosh.multision.dev), que Shard puede instalar |
 
-Shard nunca ve tu cuenta de Bedrock: inicias sesión en el juego o en la ventana de ese programa. En Linux, si el juego se abrió sin sesión, la instancia muestra el botón **Iniciar sesión en Xbox**, que abre esa ventana. El Doctor y las copias de seguridad no cubren Bedrock.
+Shard nunca ve tu cuenta de Bedrock: inicias sesión en el juego o en la ventana de ese programa. El Doctor y las copias de seguridad son solo para Java.
 
 ## El Doctor
 
@@ -70,7 +70,7 @@ Cuando tus mods de Modrinth tienen actualizaciones, las ves en la instancia. Las
 
 <p align="center"><img src="docs/screenshots/es/explore.webp" alt="Explorar: mods de Modrinth, listos para instalar en la instancia elegida" width="860"></p>
 
-- **CurseForge** también funciona, para Java y para los add-ons de Bedrock, pero necesitas una clave personal (clave de API), que se pide gratis en [console.curseforge.com](https://console.curseforge.com). La pones una sola vez en **Ajustes › Integraciones**. Shard no busca actualizaciones de los archivos de CurseForge.
+- **CurseForge** también funciona, para Java y para los add-ons de Bedrock, con una clave personal (clave de API) que pides gratis en [console.curseforge.com](https://console.curseforge.com) y pones una sola vez en **Ajustes › Integraciones**. Shard no busca actualizaciones de los archivos de CurseForge.
 - **Los shaders de Java** necesitan un mod que los cargue, como Iris. También está en Explorar.
 
 ## Si vienes de otro launcher
@@ -81,7 +81,7 @@ Las instancias de **Prism Launcher, PolyMC, MultiMC y ATLauncher** todavía no s
 
 ## Rápido y ligero
 
-Shard está hecho en Rust y no lleva un navegador web dentro. Lo medimos en una máquina Linux de 4 núcleos y sin tarjeta gráfica: la ventana apareció en menos de una décima de segundo y Shard usó unos 55 MB de memoria en reposo ([cómo lo medimos](docs/performance.md), en inglés). Eso es solo el launcher; Minecraft usa su memoria de siempre.
+Shard está hecho en Rust y no lleva un navegador web dentro. En nuestra prueba en Linux, la ventana apareció en menos de una décima de segundo y Shard usó unos 55 MB de memoria en reposo ([cómo lo medimos](docs/performance.md), en inglés). Minecraft usa su memoria aparte.
 
 Las descargas de Windows y Linux pesan menos de 50 MB cada una. La de macOS pesa menos de 100, porque incluye la versión de Intel y la de Apple Silicon.
 
