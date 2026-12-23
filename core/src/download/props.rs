@@ -496,6 +496,37 @@ proptest! {
     }
 }
 
+/// A size that is only a hint (`Verify::Hash`) still stops an endless stream, not far above it.
+#[test]
+fn flujo_infinito_se_corta_aunque_el_tamano_sea_una_pista() {
+    for anuncia in [0u64, 1 << 40] {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("a/f.jar");
+        let (res, servidos) = rt().block_on(async {
+            let srv = servidor().await;
+            let task = DownloadTask {
+                url: srv.url(&format!("/infinito/{anuncia}")),
+                dest: dest.clone(),
+                sha1: Some("0".repeat(40)),
+                size: Some(1000),
+            };
+            let http = http(dir.path(), false);
+            let tarea = download_all(&http, vec![task], 1, Verify::Hash, |_, _| {});
+            let res = tokio::time::timeout(LIMITE, tarea)
+                .await
+                .expect("la descarga no terminó");
+            (res, srv.max_servidos())
+        });
+        let Err(Error::HashMismatch { expected, .. }) = &res else {
+            panic!("{res:?}");
+        };
+        assert_eq!(*expected, format!("at most {} bytes", 2000 + (1 << 20)));
+        assert!(servidos <= tope_holgado(Some(1000)) + HOLGURA_SOCKET);
+        assert!(!dest.exists());
+        assert_eq!(partes(dir.path()), Vec::<PathBuf>::new());
+    }
+}
+
 /// Without a known size the same holds, with `MAX_SIN_TAMANO` as the size: an endless
 /// stream (announcing a length or not) fails once it passes the cap, and leaves nothing.
 #[test]

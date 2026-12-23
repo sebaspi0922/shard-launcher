@@ -1018,7 +1018,8 @@ impl Content {
             self.core.http(),
             tasks,
             concurrency,
-            Verify::Size,
+            // Popular packs declare a wrong size with the right hash.
+            Verify::Hash,
             move |done, total| {
                 events.emit(Event::Progress {
                     task_id,

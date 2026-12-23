@@ -36,6 +36,10 @@ pub enum Verify {
     Size,
     /// The SHA-1 of what is on disk is computed. For repairing.
     Full,
+    /// The SHA-1 decides and the size is only a hint; without a SHA-1, like `Size`. For
+    /// modpacks: some declare a wrong size and the right hash. [`download_all`] downloads with
+    /// the same rule.
+    Hash,
 }
 
 /// Checks whether `task.dest` is already valid.
@@ -48,15 +52,21 @@ pub async fn is_valid(task: &DownloadTask, verify: Verify) -> bool {
     }
     if let Some(size) = task.size
         && meta.len() != size
+        && !manda_el_hash(task, verify)
     {
         return false;
     }
     match (verify, &task.sha1) {
-        (Verify::Full, Some(expected)) => sha1_file(&task.dest)
+        (Verify::Full | Verify::Hash, Some(expected)) => sha1_file(&task.dest)
             .await
             .is_ok_and(|h| h.eq_ignore_ascii_case(expected.trim())),
         _ => true,
     }
+}
+
+/// Whether the size of `task` is only a hint, because its SHA-1 already says which file it is.
+fn manda_el_hash(task: &DownloadTask, verify: Verify) -> bool {
+    verify == Verify::Hash && task.sha1.is_some()
 }
 
 pub async fn sha1_file(path: &Path) -> Result<String> {
@@ -95,15 +105,26 @@ pub async fn maven_sha1(http: &Http, url: &str) -> Result<Option<String>> {
         .ok_or_else(|| Error::InvalidInput(format!("{sha_url}: the response is not a SHA-1")))
 }
 
-/// Downloads a file verifying the hash on the fly.
+/// Downloads a file verifying the hash on the fly, and its size if known.
 pub async fn download_one(http: &Http, task: &DownloadTask) -> Result<()> {
+    download_one_with(http, task, Verify::Full).await
+}
+
+/// [`download_one`], where [`Verify::Hash`] accepts another size if the SHA-1 matches.
+async fn download_one_with(http: &Http, task: &DownloadTask, verify: Verify) -> Result<()> {
+    let (size, tope) = if manda_el_hash(task, verify) {
+        (None, tope_holgado(task.size))
+    } else {
+        (task.size, task.size.unwrap_or(MAX_SIN_TAMANO))
+    };
     retrying(http, &task.url, || {
         stream_to_part::<Sha1>(
             http,
             &task.url,
             &task.dest,
             task.sha1.as_deref(),
-            task.size,
+            size,
+            tope,
             |_, _| {},
         )
     })
@@ -142,8 +163,8 @@ where
 
 /// Downloads `url` to a `.part` next to `dest`, checks the hash (`expected`, in
 /// hexadecimal, if known) and then the size, and moves it to `dest`. It stops reading as
-/// soon as the body exceeds the size (or announces a larger one), or `MAX_SIN_TAMANO` if the
-/// size is not known: an endless stream does not fill the disk.
+/// soon as the body exceeds `tope` bytes (or announces more): an endless stream does not fill
+/// the disk.
 /// `progress(escritos, total)` is called every `PROGRESS_STEP` bytes and at the end.
 async fn stream_to_part<D: Digest>(
     http: &Http,
@@ -151,6 +172,7 @@ async fn stream_to_part<D: Digest>(
     dest: &Path,
     expected: Option<&str>,
     size: Option<u64>,
+    tope: u64,
     progress: impl Fn(u64, u64),
 ) -> Result<()> {
     let parent = dest
@@ -166,11 +188,10 @@ async fn stream_to_part<D: Digest>(
 
     let resp = http.send(|c| c.get(url)).await?;
     let mut resp = check_status(resp)?;
-    let tope = size.unwrap_or(MAX_SIN_TAMANO);
     if let Some(anunciado) = resp.content_length()
         && anunciado > tope
     {
-        return Err(demasiado_grande(url, size, anunciado));
+        return Err(demasiado_grande(url, size, tope, anunciado));
     }
     let total = size.or(resp.content_length()).unwrap_or(0);
 
@@ -186,7 +207,7 @@ async fn stream_to_part<D: Digest>(
         while let Some(chunk) = resp.chunk().await? {
             written += chunk.len() as u64;
             if written > tope {
-                return Err(demasiado_grande(url, size, written));
+                return Err(demasiado_grande(url, size, tope, written));
             }
             hasher.update(&chunk);
             out.write_all(&chunk)
@@ -227,13 +248,22 @@ async fn stream_to_part<D: Digest>(
 /// Horizon build); smaller in the unit tests, so that they can reach it.
 const MAX_SIN_TAMANO: u64 = if cfg!(test) { 8 << 20 } else { 4 << 30 };
 
-/// The body is larger than the size, or than `MAX_SIN_TAMANO` without one.
-fn demasiado_grande(url: &str, size: Option<u64>, recibido: u64) -> Error {
+/// The cap when `size` is only a hint: room for a wrong one, without letting a server send
+/// whatever it wants. 0 is how some say that they do not know it.
+fn tope_holgado(size: Option<u64>) -> u64 {
+    match size {
+        None | Some(0) => MAX_SIN_TAMANO,
+        Some(size) => size.saturating_mul(2).saturating_add(1 << 20),
+    }
+}
+
+/// The body is larger than the size, or than `tope` without one.
+fn demasiado_grande(url: &str, size: Option<u64>, tope: u64, recibido: u64) -> Error {
     match size {
         Some(size) => tamano_distinto(url, size, recibido),
         None => Error::HashMismatch {
             url: url.to_owned(),
-            expected: format!("at most {MAX_SIN_TAMANO} bytes"),
+            expected: format!("at most {tope} bytes"),
             actual: format!("{recibido} bytes"),
         },
     }
@@ -290,6 +320,7 @@ pub async fn download_sha256(
             dest,
             Some(file.sha256),
             file.size,
+            file.size.unwrap_or(MAX_SIN_TAMANO),
             &progress,
         )
     })
@@ -306,8 +337,8 @@ fn valido_por_stat(task: &DownloadTask) -> bool {
 /// How many files looked at between notices from a thread for those that were already fine.
 const AVISO_CADA: usize = 64;
 
-/// Removes from `tasks` what [`valido_por_stat`] considers good, keeping the order (with
-/// `Verify::Full` and any known SHA-1, nothing). Up to `concurrency` blocking threads (not
+/// Removes from `tasks` what [`valido_por_stat`] considers good, keeping the order (if any
+/// SHA-1 has to be computed, nothing). Up to `concurrency` blocking threads (not
 /// one task per file) take the next file from the list until it is finished, so the work is
 /// spread on the fly like with the downloads' semaphore: with expensive `stat` calls (cold
 /// disk, antivirus, network), even if only on part of the files, no thread is left with a
@@ -320,11 +351,11 @@ async fn pendientes_por_stat(
     verify: Verify,
     mut al_avanzar: impl FnMut(u64),
 ) -> Result<Vec<DownloadTask>> {
-    // With `Verify::Full`, what has a SHA-1 has to be read (`is_valid` does it) and a `stat`
+    // Except with `Verify::Size`, what has a SHA-1 has to be read (`is_valid` does it) and a `stat`
     // is not enough. If there is anything like that, everything goes as before through
     // `is_valid`: the pass would only delay the start of the hashes, which are what costs (and
     // would give one extra `stat` to each).
-    if verify == Verify::Full && tasks.iter().any(|t| t.sha1.is_some()) {
+    if verify != Verify::Size && tasks.iter().any(|t| t.sha1.is_some()) {
         return Ok(tasks);
     }
     let tasks = Arc::new(tasks);
@@ -463,6 +494,7 @@ fn ordenar_por_clave(_: &mut Vec<DownloadTask>) -> bool {
 
 /// Downloads what is missing from `tasks` with `concurrency` downloads at once, kept within
 /// `Settings::DESCARGAS_SIMULTANEAS` (a huge one would make `Semaphore::new` panic).
+/// With [`Verify::Hash`], what it downloads may also have another size if its SHA-1 matches.
 /// First it looks at the disk with a few threads (not one task per file) and only creates
 /// tasks for what is missing or needs hashing.
 /// `progress(hechas, total)` is called during that pass as files that were already fine are
@@ -502,7 +534,7 @@ pub async fn download_all(
             let downloaded = if is_valid(&task, verify).await {
                 false
             } else {
-                download_one(&http, &task).await?;
+                download_one_with(&http, &task, verify).await?;
                 true
             };
             let n = done.fetch_add(1, Ordering::Relaxed) + 1;
@@ -1005,6 +1037,43 @@ mod tests {
         };
         assert!(!is_valid(&otro_tamano, Verify::Size).await);
         assert!(!is_valid(&otro_tamano, Verify::Full).await);
+    }
+
+    /// With `Verify::Hash` a file with another size and its hash is fine: it is not downloaded
+    /// again each time. The rest of the modes, and a task without a hash, stay strict.
+    #[tokio::test]
+    async fn con_el_hash_correcto_el_tamano_es_solo_una_pista() {
+        for declarado in [3, 7] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes("datos"))
+                .mount(&server)
+                .await;
+            let dir = tempfile::tempdir().unwrap();
+            let http = http_sin_reintentos(dir.path());
+            let mut task = tarea(&server, dir.path().join("a.jar"), Some(b"datos"));
+            task.size = Some(declarado);
+
+            for verify in [Verify::Size, Verify::Full] {
+                let err = download_all(&http, vec![task.clone()], 1, verify, |_, _| {}).await;
+                assert!(matches!(err, Err(Error::HashMismatch { .. })), "{err:?}");
+            }
+            assert!(download_one(&http, &task).await.is_err());
+            for bajados in [1, 0] {
+                let n = download_all(&http, vec![task.clone()], 1, Verify::Hash, |_, _| {})
+                    .await
+                    .unwrap();
+                assert_eq!(n, bajados);
+            }
+            assert!(!is_valid(&task, Verify::Size).await);
+            std::fs::write(&task.dest, b"DATOS").unwrap();
+            assert!(!is_valid(&task, Verify::Hash).await, "another content");
+
+            task.sha1 = None;
+            assert!(!is_valid(&task, Verify::Hash).await);
+            let err = download_all(&http, vec![task], 1, Verify::Hash, |_, _| {}).await;
+            assert!(matches!(err, Err(Error::HashMismatch { .. })), "{err:?}");
+        }
     }
 
     #[tokio::test]
