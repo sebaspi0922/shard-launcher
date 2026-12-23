@@ -2,6 +2,8 @@
 
 Issues are welcome. Use them to report bugs or propose changes.
 
+Don't report a vulnerability in an issue: see [SECURITY.md](SECURITY.md).
+
 Before you send a pull request, open an issue and wait until the project's author accepts the proposal. Link the issue in the pull request.
 
 Shard and contributions to it are distributed under the GPLv3. See [LICENSE](LICENSE).

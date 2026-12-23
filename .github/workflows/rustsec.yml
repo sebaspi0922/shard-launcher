@@ -1,0 +1,30 @@
+# Known vulnerabilities (RustSec) in the dependencies of Cargo.lock: once a week, because new
+# advisories appear without any change here, and when Cargo.lock changes. It fails on a
+# vulnerability; unmaintained or unsound crates are only listed. It is not a required check.
+# To accept one that does not reach Shard: .cargo/audit.toml, with the reason.
+name: RustSec
+
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.lock, .cargo/audit.toml, .github/workflows/rustsec.yml]
+  pull_request:
+    paths: [Cargo.lock, .cargo/audit.toml, .github/workflows/rustsec.yml]
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: cargo-audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - run: cargo audit

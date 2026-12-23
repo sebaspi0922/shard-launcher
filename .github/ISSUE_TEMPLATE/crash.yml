@@ -1,0 +1,37 @@
+name: Crash
+description: Shard closes, or the game doesn't start or crashes
+labels: [bug]
+body:
+  - type: dropdown
+    id: who
+    attributes:
+      label: What crashed?
+      options:
+        - Minecraft
+        - Shard itself
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What were you doing?
+      description: If Minecraft crashed, say also what the Doctor answered (More options → Diagnose) and whether it was right.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Shard version and system
+      placeholder: 0.2.0, Fedora 43, AppImage
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Minecraft version, loader and modpack
+      placeholder: 1.21.1, Fabric, the pack's name if there is one
+  - type: textarea
+    id: log
+    attributes:
+      label: Log or crash report
+      description: Drag the file here. Logs can hold your player name, folder names and server addresses, so read them first.
