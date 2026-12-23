@@ -17,11 +17,12 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard};
 use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
 
 use crate::events::{Event, EventBus, ProgressUnit};
+use crate::file_lock::{Busy, take_turn};
 use crate::fsutil::{mtime_secs, now_secs, read_json, write_json};
 use crate::install::next_task_id;
 use crate::instance::{BackupSettings, GameVersion, JavaSettings};
@@ -35,8 +36,12 @@ pub const DEFAULT_MAX_AUTOMATIC: u32 = 5;
 /// Hours between automatic copies if the instance does not set `interval_hours`.
 pub const DEFAULT_INTERVAL_HOURS: u32 = 24;
 
-/// Serializes the read-modify cycles of all the `backups.json` files.
+/// Serializes the read-modify cycles of all the `backups.json` files in this process (see
+/// `Core::index_turn`).
 static INDEX_LOCK: Mutex<()> = Mutex::const_new(());
+
+/// How long to wait for another process to finish with a `backups.json`: it only takes a moment.
+const INDEX_WAIT: Duration = Duration::from_secs(10);
 
 /// Directories and files that do not go into a backup (relative to `game/`).
 const EXCLUDED_TOP_LEVEL: [&str; 2] = ["logs", "crash-reports"];
@@ -222,8 +227,7 @@ impl Core {
         tokio::fs::create_dir_all(&dir)
             .await
             .map_err(|e| Error::io(&dir, e))?;
-        let epoch = unique_epoch(&dir);
-        let id = format!("backup-{epoch}");
+        let id = reserve_id(&dir)?;
         let final_path = dir.join(format!("{id}.zip"));
         let part_path = dir.join(format!("{id}.zip.part"));
 
@@ -258,7 +262,7 @@ impl Core {
             automatic: request.automatic,
         };
         {
-            let _guard = INDEX_LOCK.lock().await;
+            let _turn = self.index_turn().await;
             let mut entries = self.load_entries(&instance.id).await?;
             // The zip is already on disk, so the listing picks it up as an orphan.
             entries.retain(|e| e.id != entry.id);
@@ -296,7 +300,7 @@ impl Core {
     pub async fn delete_backup(&self, instance_id: &str, backup_id: &str) -> Result<()> {
         let dir = self.backups_dir_of(instance_id)?;
         let zip = backup_zip(&dir, backup_id)?;
-        let _guard = INDEX_LOCK.lock().await;
+        let _turn = self.index_turn().await;
         let mut entries = self.load_entries(instance_id).await?;
         let before = entries.len();
         entries.retain(|e| e.id != backup_id);
@@ -588,6 +592,20 @@ impl Core {
 
     // -- index -----------------------------------------------------------
 
+    /// To read and change a `backups.json` without anyone else doing it at the same time: first
+    /// the tasks of this process and then the other ones.
+    async fn index_turn(&self) -> (Option<fs::File>, MutexGuard<'static, ()>) {
+        let here = INDEX_LOCK.lock().await;
+        let all = match take_turn(self.paths().root(), "backups", Some(INDEX_WAIT)).await {
+            Ok(turn) => turn,
+            Err(Busy) => {
+                tracing::warn!("another Shard does not finish changing the list of backups");
+                None
+            }
+        };
+        (all, here)
+    }
+
     /// `backups.json` combined with what is on disk, from newest to oldest.
     async fn load_entries(&self, instance_id: &str) -> Result<Vec<BackupEntry>> {
         let dir = self.backups_dir_of(instance_id)?;
@@ -668,7 +686,7 @@ impl Core {
         f: impl FnOnce(&mut BackupEntry),
     ) -> Result<BackupEntry> {
         single_segment(backup_id)?;
-        let _guard = INDEX_LOCK.lock().await;
+        let _turn = self.index_turn().await;
         let mut entries = self.load_entries(instance_id).await?;
         let entry = entries
             .iter_mut()
@@ -691,6 +709,23 @@ fn backup_zip(dir: &Path, backup_id: &str) -> Result<PathBuf> {
 
 fn clean_label(label: Option<String>) -> Option<String> {
     label.map(|l| l.trim().to_owned()).filter(|l| !l.is_empty())
+}
+
+/// The id of a new backup. Its `.part` is created here, so that no other process takes the same.
+fn reserve_id(dir: &Path) -> Result<String> {
+    loop {
+        let id = format!("backup-{}", unique_epoch(dir));
+        let part = dir.join(format!("{id}.zip.part"));
+        match fs::File::create_new(&part).map(drop) {
+            // Another process may have just turned its `.part` into the zip.
+            Ok(()) if dir.join(format!("{id}.zip")).exists() => {
+                let _ = fs::remove_file(&part);
+            }
+            Ok(()) => return Ok(id),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(Error::io(&part, e)),
+        }
+    }
 }
 
 /// Free start epoch in `dir`: it never repeats one already given in this process (even if
@@ -2607,6 +2642,34 @@ mod tests {
             .await
             .is_err()
         );
+    }
+
+    /// Another process (the CLI, the MCP) is changing the index: pinning waits for its turn and
+    /// keeps what that process saved.
+    #[tokio::test]
+    async fn pinning_while_another_shard_saves_the_index_keeps_both_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let request = BackupRequest::default;
+        let a = core.create_backup(&id, request()).await.unwrap();
+        let b = core.create_backup(&id, request()).await.unwrap();
+
+        let other = crate::file_lock::take_turn(tmp.path(), "backups", None);
+        let other = other.await.unwrap();
+        let mut entries = core.load_entries(&id).await.unwrap();
+        let pin = {
+            let (core, id, a) = (core.clone(), id.clone(), a.id.clone());
+            tokio::spawn(async move { core.set_backup_pinned(&id, &a, true).await })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        entries.iter_mut().find(|e| e.id == b.id).unwrap().pinned = true;
+        core.save_entries(&id, entries).await.unwrap();
+        drop(other);
+        pin.await.unwrap().unwrap();
+
+        let list = core.list_backups(&id).await.unwrap();
+        assert!(list.iter().all(|e| e.pinned), "a pin was lost: {list:#?}");
     }
 
     #[tokio::test]
