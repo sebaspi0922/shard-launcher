@@ -56,7 +56,7 @@ A mod doctor that actually works. If the game crashes, it reads the log and your
 
 <p align="center"><img src="docs/screenshots/doctor.webp" alt="The Doctor: the problem, the line of the log it relies on and the fix, with an Apply button" width="640"></p>
 
-It can install a missing mod, swap one for the version that fits your game, turn off the one that fails, set up the right Java, reinstall the loader or remove a bad setting. It makes a backup first.
+It can install a missing mod, swap one for the version that fits your game, turn off the one that fails, set up the right Java, reinstall the loader or remove a bad setting. If it has to touch the game files, it makes a backup first.
 
 We tried it on 62 real crashes reported by other players and it found the cause of 51, more than 8 out of 10 ([how we measure it](docs/doctor-bench.md#real-crashes-corpus)). Not all of them have a one-click fix. If it can't explain yours, [send it to us](https://github.com/sebaspi0922/shard-launcher/issues) so it learns to recognize it.
 

@@ -56,7 +56,7 @@ Un doctor de mods que de verdad funciona. Si el juego se cierra con un error, le
 
 <p align="center"><img src="docs/screenshots/es/doctor.webp" alt="El Doctor: el problema, la línea del registro en la que se basa y el arreglo, con el botón Aplicar" width="640"></p>
 
-Puede instalar un mod que falta, cambiar uno por la versión que va con tu juego, desactivar el que falla, poner el Java correcto, reinstalar el loader o quitar un ajuste malo. Antes hace una copia de seguridad.
+Puede instalar un mod que falta, cambiar uno por la versión que va con tu juego, desactivar el que falla, poner el Java correcto, reinstalar el loader o quitar un ajuste malo. Si va a tocar los archivos del juego, antes hace una copia de seguridad.
 
 Lo probamos con 62 cierres reales que reportaron otros jugadores y encontró la causa en 51, más de 8 de cada 10 ([cómo lo medimos](docs/doctor-bench.md#real-crashes-corpus), en inglés). No todos tienen arreglo de un clic. Si no sabe explicar el tuyo, [mándanoslo](https://github.com/sebaspi0922/shard-launcher/issues) para que aprenda a reconocerlo.
 
