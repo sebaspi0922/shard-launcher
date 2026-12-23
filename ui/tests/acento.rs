@@ -19,6 +19,7 @@ use shard_ui::fixtures::Recorder;
 use shard_ui::inst_content::InstContent;
 use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
+use shard_ui::launch::Failure;
 use shard_ui::prefs::UiPrefs;
 use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
@@ -586,6 +587,31 @@ fn the_content_tab_is_quiet() {
     ui.hide().unwrap();
 }
 
+/// On the hero the reason of the failure is next to it: trying again is as amber as playing.
+fn retry_keeps_the_amber() {
+    let (ui, ctl) = app(Route::Home);
+    let accent = ui.global::<Palette>().get_accent();
+    let edge = || {
+        settle();
+        let play = &by_id(&ui, "hero-play-btn")[0];
+        let (p, s) = (play.absolute_position(), play.size());
+        pixel(&snap(&ui), p.x + 6.0, p.y + s.height / 2.0)
+    };
+    assert!(near(edge(), accent), "Jugar");
+    ctl.set_failure(
+        "survival-amigos",
+        Failure::Launch {
+            kind: "java_required".into(),
+            cause: None,
+            message: "hace falta Java 21".into(),
+        },
+    );
+    settle();
+    let label = by_id(&ui, "hero-play-btn")[0].accessible_label();
+    assert_eq!(label.as_deref(), Some("Reintentar"));
+    assert!(near(edge(), accent), "Reintentar");
+}
+
 #[test]
 fn accent_only_for_play_selection_and_focus() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -597,6 +623,7 @@ fn accent_only_for_play_selection_and_focus() {
     )))
     .expect("platform");
     play_and_join_are_neutral_until_pointed_or_focused();
+    retry_keeps_the_amber();
     the_hero_and_the_cards_have_no_loader_dot();
     cards_and_rows_stay_lit_over_their_play_button();
     install_is_quiet_until_pointed_or_focused();

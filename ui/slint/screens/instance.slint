@@ -413,6 +413,7 @@ export component InstancePage inherits Rectangle {
         }
         if InstanceState.item.launch.phase == LaunchPhase.error && InstanceState.failure.present: LaunchFailureNote {
             failure: InstanceState.failure;
+            instance: InstanceState.item.id;
             accessible-id: "failure";
             dismissed => { InstanceState.dismiss-failure(); }
             diagnose => { InstanceState.diagnose(); }
