@@ -19,7 +19,7 @@ use lcore::backup::{
 use lcore::instance::BackupSettings;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use crate::backend::Backend;
+use crate::backend::{Backend, Saving};
 use crate::errors::Failure;
 use crate::instance::{DetailEvent, InstanceDetail};
 use crate::instances::Phase;
@@ -178,6 +178,11 @@ pub trait BackupActions {
 
 thread_local! {
     static BACKUPS: RefCell<Option<Rc<Backups>>> = const { RefCell::new(None) };
+}
+
+/// `f` with the tab's controller, already on the UI thread.
+pub fn with(f: impl FnOnce(&Backups)) {
+    crate::slot::with_slot(&BACKUPS, |x| f(x));
 }
 
 /// Runs `f` on the UI thread with the tab's controller.
@@ -680,7 +685,7 @@ impl Backups {
         }
     }
 
-    /// Saves the pending change, if there is one.
+    /// Saves the pending change, if there is one (also when the app closes).
     pub fn flush(&self) {
         let Some((id, a, edited)) = self.pending.borrow_mut().take() else {
             return;
@@ -779,16 +784,17 @@ pub struct CoreBackups {
     backend: Backend,
     /// Backup settings to save: a single worker writes them in the requested order (in
     /// separate tasks, an old one could write last).
-    settings: tokio::sync::mpsc::UnboundedSender<(String, BackupSettings, Edited)>,
+    settings: tokio::sync::mpsc::UnboundedSender<SettingsSave>,
 }
+
+type SettingsSave = (String, BackupSettings, Edited, Saving);
 
 impl CoreBackups {
     pub fn new(backend: Backend) -> Self {
-        let (tx, mut rx) =
-            tokio::sync::mpsc::unbounded_channel::<(String, BackupSettings, Edited)>();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<SettingsSave>();
         let core = backend.core.clone();
         backend.rt.spawn(async move {
-            while let Some((id, settings, edited)) = rx.recv().await {
+            while let Some((id, settings, edited, _saving)) = rx.recv().await {
                 let r = core
                     .update_instance(&id, |i| edited.apply(&settings, &mut i.backups))
                     .await
@@ -934,7 +940,7 @@ impl BackupActions for CoreBackups {
     }
 
     fn save_settings(&self, instance: &str, settings: BackupSettings, edited: Edited) {
-        let save = (instance.to_owned(), settings, edited);
+        let save = (instance.to_owned(), settings, edited, Saving::start());
         if self.settings.send(save).is_err() {
             tracing::warn!(instance, "el guardado de ajustes de copias ya no corre");
         }

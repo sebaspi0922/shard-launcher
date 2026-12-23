@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use lcore::Core;
@@ -27,6 +27,42 @@ use crate::tanda::Tanda;
 
 /// How many reads of the instance list have started.
 static READS: AtomicU64 = AtomicU64::new(0);
+
+/// Saves of what the person chose that have not finished, and the notice that one did.
+static SAVES: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+fn saves() -> MutexGuard<'static, usize> {
+    SAVES.0.lock().expect("saves")
+}
+
+/// A save in progress, from when it is requested until this is dropped: its task holds it. The
+/// tasks die with the runtime, so closing waits for them ([`wait_saves`]).
+#[must_use]
+pub struct Saving(());
+
+impl Saving {
+    pub fn start() -> Self {
+        *saves() += 1;
+        Self(())
+    }
+}
+
+impl Drop for Saving {
+    fn drop(&mut self) {
+        *saves() -= 1;
+        SAVES.1.notify_all();
+    }
+}
+
+/// Waits until no save is in progress, `limit` at most (a disk that does not answer). Returns
+/// whether they all finished.
+pub fn wait_saves(limit: Duration) -> bool {
+    let (left, _) = SAVES
+        .1
+        .wait_timeout_while(saves(), limit, |n| *n > 0)
+        .expect("saves");
+    *left == 0
+}
 
 /// Number of an instance-list read that starts now (the first is 1). Responses arrive in
 /// any order: the UI keeps the one with the highest number (the one started last), not
@@ -705,5 +741,22 @@ impl Actions for CoreActions {
             };
             ping(&b.core, addresses).await;
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Closing does not hang on a save that never ends, and does not wait more than it takes.
+    #[test]
+    fn closing_waits_for_the_saves_but_not_forever() {
+        let stuck = Saving::start();
+        assert!(!wait_saves(Duration::from_millis(50)));
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            drop(stuck);
+        });
+        assert!(wait_saves(Duration::from_secs(30)));
     }
 }

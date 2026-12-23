@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::backend::Backend;
+use crate::backend::{Backend, Saving};
 use crate::errors::Failure;
 use crate::settings::{self, Fields, Java, SettingsActions, Values};
 
@@ -201,7 +201,9 @@ impl SettingsActions for CoreSettings {
             self.writer.clone(),
             self.pending.clone(),
         );
+        let saving = Saving::start();
         self.backend.rt.spawn(async move {
+            let _saving = saving;
             let _turn = writer.lock().await;
             let Some((seq, v, fields)) = pending.lock().expect("ajustes pendientes").take() else {
                 return;

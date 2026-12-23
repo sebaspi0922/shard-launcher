@@ -575,6 +575,17 @@ impl Settings {
         self.actions.save(&v, fields, seq);
     }
 
+    /// The app closes: what waits for its timer is saved now.
+    pub fn finish(&self) {
+        if self.save_timer.running() {
+            self.flush();
+        }
+        if self.prefs_timer.running() {
+            self.prefs_timer.stop();
+            self.actions.save_prefs(&self.shell.appearance.prefs());
+        }
+    }
+
     /// Fields edited here that the core has not confirmed yet: what was not sent and what is
     /// in flight.
     fn unconfirmed(&self) -> Fields {
