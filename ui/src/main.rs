@@ -614,7 +614,13 @@ impl shard_ui::backups::BackupActions for NoCore {
     fn set_label(&self, _: &str, _: &str, _: Option<String>) {}
     fn delete(&self, _: &str, _: &str) {}
     fn restore(&self, _: &str, _: &str, _: bool, _: Option<String>) {}
-    fn save_settings(&self, _: &str, _: lcore::instance::BackupSettings) {}
+    fn save_settings(
+        &self,
+        _: &str,
+        _: lcore::instance::BackupSettings,
+        _: shard_ui::backups::Edited,
+    ) {
+    }
 }
 
 impl shard_ui::worlds::WorldActions for NoCore {
