@@ -1026,6 +1026,15 @@ pub(crate) mod tests {
         let handler: extern "C" fn(libc::c_int) = acaba_este_hilo;
         // SAFETY: the handler only makes system calls.
         unsafe { libc::signal(libc::SIGTERM, handler as libc::sighandler_t) };
+        // The main thread is the one that has to get it: this one and the next leave it to it.
+        // A thread that is just starting could take it instead.
+        // SAFETY: `solo` is a set of signals of this function, filled before it is used.
+        unsafe {
+            let mut solo: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut solo);
+            libc::sigaddset(&mut solo, libc::SIGTERM);
+            libc::pthread_sigmask(libc::SIG_BLOCK, &solo, std::ptr::null_mut());
+        }
         // It also ends if the test that opened it does.
         let otro = std::thread::spawn(|| std::io::stdin().read(&mut [0]));
         // In its own line: the test harness may have left one half written.
