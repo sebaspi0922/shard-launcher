@@ -1251,6 +1251,7 @@ async fn an_extreme_launch_time_does_not_break_the_analysis() {
             running: false,
             ended_at: None,
             stop_requested: false,
+            ending: None,
         };
         core.write_launch_record(&inst.id, &record).await.unwrap();
         core.diagnose(&inst.id).await.unwrap();
