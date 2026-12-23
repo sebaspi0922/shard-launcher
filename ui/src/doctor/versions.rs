@@ -3,6 +3,11 @@
 //! on those words.
 use crate::i18n;
 
+/// Words with which the loaders say a condition.
+const WORDING: [&str; 7] = [
+    "any", "version", "between", "above", "below", "later", "earlier",
+];
+
 fn say(lang: &str, key: &str, version: &str) -> String {
     i18n::text(lang, &format!("doctorExpected{key}")).replace("{version}", version)
 }
@@ -108,8 +113,8 @@ pub(super) fn translate(lang: &str, text: &str) -> Option<String> {
         return Some(range);
     }
     let words: Vec<&str> = plain.split_whitespace().collect();
-    // A single word has nothing to translate.
-    if words.len() < 2 {
+    // What a mod declares («1.20.1 or 1.20.2») is shown as it is written.
+    if !words.iter().any(|w| WORDING.contains(w)) {
         return None;
     }
     let (mut out, mut rest) = condition(lang, &words)?;
