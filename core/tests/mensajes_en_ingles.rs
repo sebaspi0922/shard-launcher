@@ -260,6 +260,31 @@ const PERMITIDOS: &[(&str, &str, &str)] = &[
         "la más reciente",
         "parte de la etiqueta del backup previo, que se guarda y se ve en la UI",
     ),
+    (
+        "doctor/fabric_messages.rs",
+        "¡{0} {1} necesita {3} de {2}, que no tienes!",
+        "what Fabric Loader writes in Spanish, to recognize it",
+    ),
+    (
+        "doctor/fabric_messages.rs",
+        "¡{0} {1} necesita {3} de {2}, pero sólo tienes{5}: {4}!",
+        "what Fabric Loader writes in Spanish, to recognize it",
+    ),
+    (
+        "doctor/fabric_messages.rs",
+        "¡{0} {1} no es compatible con {3} de {2}, pero tienes{5} : {4}!",
+        "what Fabric Loader writes in Spanish, to recognize it",
+    ),
+    (
+        "doctor/fabric_messages.rs",
+        "{0} {1} yêu cầu {3} của {2}, nhưng chỉ có phiên bản sai{5} có mặt: {4}!",
+        "what Fabric Loader writes in Vietnamese, to recognize it",
+    ),
+    (
+        "doctor/fabric_messages.rs",
+        "{0} {1} không tương thích với {3} của {2}, nhưng{5} phiên bản phù hợp{5} có mặt: {4}!",
+        "what Fabric Loader writes in Vietnamese, to recognize it",
+    ),
 ];
 
 #[derive(Debug, Clone, PartialEq)]
