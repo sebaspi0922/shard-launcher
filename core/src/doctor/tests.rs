@@ -2316,13 +2316,9 @@ async fn after_a_game(core: &crate::Core, log: &str) -> (String, std::path::Path
     let logs = core.instance_dir(&inst.id).unwrap().join("logs");
     std::fs::create_dir_all(&logs).unwrap();
     std::fs::write(logs.join("latest.log"), log).unwrap();
-    let record = crate::sessions::LaunchRecord {
-        started_at: crate::fsutil::now_secs() - 30,
-        pid: None,
-        running: false,
-        ended_at: None,
-        stop_requested: false,
-    };
+    let record = serde_json::json!({
+        "started_at": crate::fsutil::now_secs() - 30, "running": false,
+    });
     crate::fsutil::write_json(
         &core
             .instance_dir(&inst.id)
