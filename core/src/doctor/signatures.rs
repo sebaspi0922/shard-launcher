@@ -77,6 +77,9 @@ impl<'a> Ctx<'a> {
     }
 }
 
+/// What the server (also the one of a single-player world) logs when it stops by an error.
+pub(crate) const SERVER_EXCEPTION: &str = "Encountered an unexpected exception";
+
 /// Was there an abnormal exit? Crash report, `hs_err` or marks in the log.
 pub(crate) fn is_crash(input: &DoctorInput) -> bool {
     if input.crash_text.is_some() || input.hs_err_text.is_some() {
@@ -90,6 +93,7 @@ pub(crate) fn is_crash(input: &DoctorInput) -> bool {
         "error occurred during initialization of vm",
         "could not create the java virtual machine",
         "exception in thread \"main\"",
+        &SERVER_EXCEPTION.to_lowercase(),
     ]
     .iter()
     .any(|m| log.contains(m))
@@ -413,6 +417,11 @@ fn out_of_memory(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
 
 re!(UNRECOGNIZED_VM, r"unrecognized vm option '([^'\n]+)'");
 re!(UNRECOGNIZED_OPT, r"unrecognized option:?\s*([^\s]+)");
+// A known option with a value that Java does not understand (`-Xmx4GB` instead of `-Xmx4G`).
+re!(
+    INVALID_VALUE,
+    r"(?:invalid (?:maximum|initial) heap size: |improperly specified vm option ')([^\s']+)"
+);
 
 fn bad_jvm_flag(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let args = &ctx.input.jvm_args;
@@ -438,8 +447,10 @@ fn bad_jvm_flag(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         out.push(d);
         return;
     }
-    let token = UNRECOGNIZED_VM
-        .captures(&ctx.all)
+    let invalid_value = INVALID_VALUE.captures(&ctx.all);
+    let bad_value = invalid_value.is_some();
+    let token = invalid_value
+        .or_else(|| UNRECOGNIZED_VM.captures(&ctx.all))
         .or_else(|| UNRECOGNIZED_OPT.captures(&ctx.all))
         .map(|c| c[1].trim().to_owned());
     let generic = [
@@ -461,6 +472,8 @@ fn bad_jvm_flag(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let base = if token.is_some() { 85 } else { 45 };
     let needles = [
         "unrecognized",
+        "heap size:",
+        "improperly specified vm option",
         "could not create the java virtual machine",
         "error occurred during initialization of vm",
     ];
@@ -472,7 +485,7 @@ fn bad_jvm_flag(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     });
     // An option that the user did not set was added by the launcher or the loader: if the
     // JVM does not know it, the Java is older than what the game asks for.
-    if let (Some(t), None, true) = (&token, culprit, args.is_empty()) {
+    if let (Some(t), None, true, false) = (&token, culprit, args.is_empty(), bad_value) {
         let mut d = Diagnosis::new(
             "java_version_mismatch",
             Category::Java,
@@ -1364,8 +1377,13 @@ fn simple_signatures(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
 
 fn optifine_incompatibility(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let key = ["nosuchmethoderror", "classcastexception"];
-    // An OptiFine frame in the error trace also points to it.
-    let in_trace = ctx.crashed && ctx.has("at net.optifine.");
+    // An OptiFine frame in the error trace also points to it, except its `Reflector`: with
+    // OptiFine the game calls Forge through it and it is in the trace of others' errors.
+    let in_trace = ctx.crashed
+        && ctx
+            .all
+            .match_indices("at net.optifine.")
+            .any(|(i, m)| !ctx.all[i + m.len()..].starts_with("reflect."));
     if !((ctx.has_any(&key) && ctx.has("optifine")) || in_trace) {
         return;
     }
