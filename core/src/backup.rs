@@ -27,6 +27,7 @@ use crate::install::next_task_id;
 use crate::instance::{BackupSettings, GameVersion, JavaSettings};
 use crate::launcher::Core;
 use crate::paths::{is_plain_relative, single_segment};
+use crate::restos::RestoreMarker;
 use crate::{Error, Result};
 
 pub const BACKUP_SCHEMA: u32 = 1;
@@ -114,7 +115,7 @@ fn same_entry_name(a: &str, b: &str) -> bool {
 }
 
 /// Is the path (relative to `game/`) one of the [`settings_entries`] or inside one?
-fn is_settings_entry(rel: &str) -> bool {
+pub(crate) fn is_settings_entry(rel: &str) -> bool {
     let top = rel.split('/').next().unwrap_or("");
     settings_entries().any(|n| same_entry_name(n, top))
 }
@@ -1124,7 +1125,9 @@ impl RestoreJob {
         }
         drop(zip);
 
-        let epoch = now_secs();
+        // Until this function returns, whoever opens Shard leaves the folders of this epoch alone.
+        let marker = RestoreMarker::new(&self.instance_dir)?;
+        let epoch = marker.epoch();
         let mut notes = Vec::new();
         let mut ticker = Ticker {
             events: self.events.clone(),
@@ -1618,7 +1621,7 @@ pub(crate) fn extraer_para_fuzz(archive: &Path, dest: &Path, strip: &str) {
     let _ = extract_filtered(&mut zip, archive, dest, strip, |_| true, &mut ticker);
 }
 
-fn remove_any(path: &Path) -> Result<()> {
+pub(crate) fn remove_any(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
         Ok(m) if m.is_dir() => fs::remove_dir_all(path).map_err(|e| Error::io(path, e)),
         Ok(_) => fs::remove_file(path).map_err(|e| Error::io(path, e)),
@@ -1772,6 +1775,8 @@ fn swap_in_settings(
             fs::rename(&from, dir.join(&name)).map_err(|e| Error::io(&from, e))?;
             moved.set_aside.push(name);
         }
+        #[cfg(test)]
+        tests::pause(game);
         for name in incoming {
             let to = game.join(&name);
             fs::rename(new.join(&name), &to).map_err(|e| Error::io(&to, e))?;
@@ -2607,6 +2612,87 @@ mod tests {
             notes.contains("version and loader from the backup"),
             "{notes}"
         );
+    }
+
+    /// Copies an instance as a killed Shard would leave it on the disk: nobody holds its files.
+    fn copy_as_left(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for e in fs::read_dir(from).unwrap() {
+            let e = e.unwrap();
+            let dest = to.join(e.file_name());
+            if e.path().is_dir() {
+                copy_as_left(&e.path(), &dest);
+            } else if e.metadata().unwrap().len() == 0 {
+                // Windows does not let a locked file be read.
+                fs::write(&dest, "").unwrap();
+            } else {
+                fs::copy(e.path(), &dest).unwrap();
+            }
+        }
+    }
+
+    /// The doctor's undo, stopped when the current mods are set aside and the restored ones are
+    /// not in yet. If Shard is killed there, opening it again right away brings the mods back. If
+    /// it is still alive, another Shard that opens leaves it alone and the undo ends well.
+    #[tokio::test]
+    async fn an_undo_cut_halfway_is_put_back_and_a_live_one_is_not_touched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let dir = core.instance_dir(&id).unwrap();
+        put(&dir.join("game/saves/m/level.dat"), "world");
+        put(&dir.join("game/mods/m.jar"), "old");
+        put(&dir.join("game/config/m.toml"), "old");
+        let backup = core
+            .create_backup(&id, BackupRequest::default())
+            .await
+            .unwrap();
+        put(&dir.join("game/mods/m.jar"), "current");
+        put(&dir.join("game/config/m.toml"), "current");
+        let before = snapshot(&dir);
+
+        let (set_aside, go_on) = pause_at(&dir.join("game"));
+        let undo = tokio::spawn({
+            let (core, id) = (core.clone(), id.clone());
+            async move {
+                core.restore_backup_without_safety_copy(
+                    &id,
+                    &backup.id,
+                    RestoreMode::ModsAndSettings,
+                )
+                .await
+            }
+        });
+        tokio::task::spawn_blocking(move || set_aside.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!dir.join("game/mods").exists());
+
+        // Killed there and opened again at once.
+        let killed = tempfile::tempdir().unwrap();
+        let killed_dir = killed.path().join("instances").join(&id);
+        copy_as_left(&dir, &killed_dir);
+        crate::testutil::core(killed.path()).await;
+        assert_eq!(snapshot(&killed_dir), before);
+
+        // Alive: another Shard opens.
+        let state = || {
+            let copy = tempfile::tempdir().unwrap();
+            copy_as_left(&dir, copy.path());
+            snapshot(copy.path())
+        };
+        let halfway = state();
+        crate::testutil::core(tmp.path()).await;
+        assert_eq!(state(), halfway);
+        go_on.send(()).unwrap();
+        undo.await.unwrap().unwrap();
+        assert_eq!(leer(&dir.join("game/mods/m.jar")), "old");
+        assert_eq!(leer(&dir.join("game/config/m.toml")), "old");
+        assert_eq!(leer(&dir.join("game/saves/m/level.dat")), "world");
+        for left in ["game.", ".restoring-"] {
+            assert_eq!(nombres(&dir, left), [""; 0]);
+        }
     }
 
     #[tokio::test]
