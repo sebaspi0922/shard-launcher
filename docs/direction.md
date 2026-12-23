@@ -44,7 +44,9 @@ These have no answer yet. A real case, a test or a comparison helps more than co
 
 ### How should Shard help friends play together?
 
-Today the **Friends** tab sets up e4mc for a Java world, and an experimental server for Vanilla and Fabric can be run from the command line. [D10](decisiones.md#d10--playing-with-friends-third-party-services-eula-and-secrets-2026-12-19) covers how those use other people's services. What comes next has not been chosen:
+Today the **Friends** tab sets up e4mc for a Java world, and an experimental server for Vanilla and Fabric can be run from the command line. [D10](decisiones.md#d10--playing-with-friends-third-party-services-eula-and-secrets-2026-12-19) covers how those use other people's services.
+
+A player asked to see which friends are online, invite them, have them receive the invitation and join the world from there. The options below cover different parts of that, and none has been chosen:
 
 | Option | In favor | Against |
 |---|---|---|
