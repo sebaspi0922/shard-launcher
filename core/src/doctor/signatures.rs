@@ -534,6 +534,55 @@ re!(
 re!(MIXIN_JSON_PREFIX, r"([a-z0-9_\-]+)\.mixins?\.json");
 re!(MIXIN_JSON_SUFFIX, r"mixins?\.([a-z0-9_\-]+)\.json");
 
+/// How Mixin words the failure itself: these lines name the mixin that did not apply.
+const MIXIN_FAILURE: [&str; 9] = [
+    "failed during",
+    "failed injection check",
+    "critical injection failure",
+    "attach error for",
+    "mixin apply for mod",
+    "mixinapplyerror",
+    "invalidinjectionexception",
+    "invalidmixinexception",
+    "mixinpreprocessorexception",
+];
+
+/// Mod ids that Mixin names, from most to least reliable; each one also by its first
+/// segment. Only the lines of the failure count, if there are any. A trace frame lists
+/// every mixin of its class and a warning is about another mixin: neither is evidence.
+fn mixin_candidates(text: &str) -> Vec<String> {
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("at ") && !l.contains("/warn]"))
+        .collect();
+    let failure: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|l| MIXIN_FAILURE.iter().any(|f| l.contains(f)))
+        .collect();
+    let ids = |lines: &[&str]| {
+        let mut ids: Vec<String> = Vec::new();
+        for re in [&MIXIN_FROM_MOD, &MIXIN_JSON_PREFIX, &MIXIN_JSON_SUFFIX] {
+            for c in lines.iter().flat_map(|l| re.captures_iter(l)) {
+                let id = c[1].to_owned();
+                let head = id.split(['-', '_', '.']).next().unwrap_or("").to_owned();
+                for t in [id, head] {
+                    if t.len() >= 3 && !GENERIC_IDS.contains(&t.as_str()) && !ids.contains(&t) {
+                        ids.push(t);
+                    }
+                }
+            }
+        }
+        ids
+    };
+    let from_failure = ids(&failure);
+    if from_failure.is_empty() {
+        ids(&lines)
+    } else {
+        from_failure
+    }
+}
+
 fn mixin_crash(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let key = [
         "mixinapplyerror",
@@ -545,19 +594,7 @@ fn mixin_crash(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     if !(ctx.has_any(&key) || (ctx.has("mixin") && ctx.has("failed to apply"))) {
         return;
     }
-    // Candidates for mod id, from most to least reliable; each one also by its first segment.
-    let mut candidates: Vec<String> = Vec::new();
-    for re in [&MIXIN_FROM_MOD, &MIXIN_JSON_PREFIX, &MIXIN_JSON_SUFFIX] {
-        for c in re.captures_iter(&ctx.all) {
-            let id = c[1].to_owned();
-            let head = id.split(['-', '_', '.']).next().unwrap_or("").to_owned();
-            for t in [id, head] {
-                if t.len() >= 3 && !GENERIC_IDS.contains(&t.as_str()) && !candidates.contains(&t) {
-                    candidates.push(t);
-                }
-            }
-        }
-    }
+    let candidates = mixin_candidates(&ctx.all);
     let found = candidates.iter().find_map(|c| {
         let m = mods_for_id(ctx.mods(), c);
         (!m.is_empty()).then_some((c, m))
@@ -1474,8 +1511,22 @@ fn wrong_loader_mod(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         .mods()
         .iter()
         .any(|m| m.enabled && tokens(&stem(&m.file_name)).contains(&"connector"));
+    // The table of loaded mods in Forge's crash report: the loader did accept these.
+    let loaded: Vec<&str> = ctx
+        .primary
+        .lines()
+        .filter(|l| l.contains('|'))
+        .filter_map(|l| l.split('|').next())
+        .map(str::trim)
+        .filter(|l| l.len() >= 8)
+        .collect();
     let mut count = 0;
     for m in ctx.mods().iter().filter(|m| m.enabled) {
+        // Forge cuts long names in that table.
+        let file = m.file_name.to_lowercase();
+        if loaded.iter().any(|l| file.starts_with(l)) {
+            continue;
+        }
         let stem = stem(&m.file_name);
         let t = tokens(&stem);
         let forge = t.iter().any(|x| *x == "forge" || *x == "neoforge");

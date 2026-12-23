@@ -207,11 +207,20 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
     let mut found = signatures::run_text(&ctx);
     rules::mod_compiled_for_newer_java(input, &mut found);
     rules::opengl_hint(input, &mut found);
-    if ctx.crashed && !found.iter().any(|d| d.severity == Severity::Critical) {
+    // «The world failed» does not say why: a mod named by the error is a better answer.
+    let vague = |d: &Diagnosis| d.kind == "world_tick_crash_unknown";
+    if ctx.crashed
+        && !found
+            .iter()
+            .any(|d| d.severity == Severity::Critical && !vague(d))
+    {
         // No clear cause: does the error point to a specific mod?
         if let Some(d) =
             rules::missing_class_of_installed_mod(input).or_else(|| rules::mod_code_crash(input))
         {
+            for v in found.iter_mut().filter(|f| vague(f)) {
+                v.confidence = v.confidence.min(d.confidence.saturating_sub(10));
+            }
             found.push(d);
         }
     }
