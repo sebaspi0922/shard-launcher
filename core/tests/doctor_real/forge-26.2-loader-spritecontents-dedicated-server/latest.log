@@ -1,0 +1,7 @@
+[RuntimeDistCleaner]: Attempted to load class net/minecraft/client/renderer/texture/SpriteContents for invalid dist DEDICATED_SERVER
+java.lang.BootstrapMethodError: java.lang.RuntimeException: Attempted to load class net/minecraft/client/renderer/texture/SpriteContents for invalid dist DEDICATED_SERVER
+        at net.minecraftforge.client.textures.UndersizedSpriteUpscaler$UpscaleMethod.<clinit>(UndersizedSpriteUpscaler.java:144)
+        at net.minecraftforge.common.ForgeConfig$Client.<init>(ForgeConfig.java:130)
+        at net.minecraftforge.common.ForgeConfigSpec$Builder.configure(ForgeConfigSpec.java:639)
+        at net.minecraftforge.common.ForgeConfig.<clinit>(ForgeConfig.java:156)
+        at net.minecraftforge.common.ForgeMod.<init>(ForgeMod.java:392)
