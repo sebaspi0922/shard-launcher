@@ -43,6 +43,7 @@ MEANS = {
     "vanilla_opengl_not_supported": {"graphics"},
     "pixel_format_not_accelerated": {"graphics"},
     "native_driver_crash": {"graphics"},
+    "mod_needs_newer_opengl": {"graphics"},
     "native_crash_no_report": {"graphics"},
     "shader_newer_than_game": {"graphics"},
     "loader_install_broken": {"damaged_install"},
@@ -83,6 +84,8 @@ def judge(case, result, ids):
     row["cause"] = bool(top and means(top["kind"]) & set(truth["causes"]))
     row["silent"] = not case.get("control") and top is None
     row["unsure"] = bool(top and not means(top["kind"]))
+    # It does not know the cause, but says what to try next.
+    row["advice"] = row["unsure"] and bool({"last_added", "halve"} & set(top["params"]))
     # An installed mod that is not to blame is named as the culprit, or a fix would touch it.
     blamed = []
     for d in seen[:1]:
@@ -127,6 +130,7 @@ def table(rows):
     share = lambda k, of: f"{sum(bool(r[k]) for r in of)}/{len(of)}"  # noqa: E731
     return {"cases": len(rows), "right cause": share("cause", broken),
             "the game opens after the fix": share("opens", fixable),
+            "not sure, and says what to try": share("advice", [r for r in broken if r["unsure"]]),
             "silent": share("silent", broken), "false blame": share("false_blame", rows)}
 
 

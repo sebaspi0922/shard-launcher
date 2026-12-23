@@ -6,7 +6,8 @@
   "loader": "neoforge",
   "mods": [
     {
-      "p": "jei"
+      "p": "jei",
+      "with_required": true
     }
   ],
   "shared_files": [

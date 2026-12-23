@@ -35,7 +35,7 @@ it. The truth comes from how the case is built, never from what the doctor says.
 | `family` | one of the families below |
 | `story` | how a player gets there, in one sentence |
 | `mc`, `loader`, `loader_version` | `loader`: `vanilla`, `fabric`, `quilt`, `forge`, `neoforge`. Without a version, the recommended one |
-| `mods` | from Modrinth: `p` (slug), `v` (exact version number), or `mc` / `loader` to take one made for something else. `as`: another file name. `strip_deps`: forget what a Fabric mod declares it needs. `truncate`: a download cut short. `disabled`. Or a made-up jar: `jar` (file name) and `entries` (`{path: text}`) |
+| `mods` | from Modrinth: `p` (slug), `v` (exact version number), or `mc` / `loader` to take one made for something else. `as`: another file name. `strip_deps`: forget what a Fabric mod declares it needs. `truncate`: a download cut short. `disabled`. `with_required`: also what it declares it needs, when the case is about something else. Or a made-up jar: `jar` (file name) and `entries` (`{path: text}`) |
 | `files` | damage inside the game folder: `path` (it can be a glob) and one of `text`, `hex`, `garbage` (number of zero bytes), `truncate` (part that stays, 0 to 1), `replace` (`[from, to]`), `delete` |
 | `shared_files` | the same in Shard's data folder: `versions/<mc>/<mc>.jar`, `libraries/**`, `assets/**`. It happens after the install |
 | `set` | `memory-mb`, `jvm-args`, `java-path` (a number: that Java) |

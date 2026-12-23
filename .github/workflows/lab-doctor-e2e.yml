@@ -18,14 +18,18 @@ jobs:
       - uses: actions/checkout@v4
       - id: p
         run: |
-          # lab-plan.json: {"refs": {"old": "<sha or branch>"}, "parts": 8, "cases": []}
+          # lab-plan.json: {"refs": {"old": {"ref": "<sha>", "parts": 8, "half": "tuning"}, ...}}; `cases`
+          # instead of `half` for some names.
           python3 - >> "$GITHUB_OUTPUT" <<'E'
           import json
-          p = json.load(open("tools/doctor-e2e/lab-plan.json"))
-          refs = [{"tag": t, "ref": r} for t, r in p["refs"].items()]
-          print("refs=" + json.dumps(refs))
-          print("matrix=" + json.dumps([{"tag": r["tag"], "part": i + 1, "of": p["parts"], "cases": " ".join(p["cases"])}
-                                        for r in refs for i in range(p["parts"])]))
+          p = json.load(open("tools/doctor-e2e/lab-plan.json"))["refs"]
+          h = json.load(open("tools/doctor-e2e/halves.json"))
+          print("refs=" + json.dumps([{"tag": t, "ref": r["ref"]} for t, r in p.items()]))
+          m = []
+          for t, r in p.items():
+              names = r.get("cases") or [n for n, half in sorted(h.items()) if r["half"] in ("all", half)]
+              m += [{"tag": t, "part": i + 1, "of": r["parts"], "cases": " ".join(names)} for i in range(r["parts"])]
+          print("matrix=" + json.dumps(m))
           E
   build:
     needs: plan
@@ -66,6 +70,7 @@ jobs:
           sleep 2
           openbox &
           sleep 1
+          bin/shard --json loader versions quilt 1.20.1 | tr -d '\n ' | cut -c1-3000; echo
           python3 -I tools/doctor-e2e/run.py --shard bin/shard --data "$RUNNER_TEMP/e2e/data" --out out \
             --part "${{ matrix.c.part }}/${{ matrix.c.of }}" ${{ matrix.c.cases }}
       - name: Results

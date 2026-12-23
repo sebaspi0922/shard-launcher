@@ -9,7 +9,8 @@
       "p": "create"
     },
     {
-      "p": "jei"
+      "p": "jei",
+      "with_required": true
     },
     {
       "p": "farmers-delight"

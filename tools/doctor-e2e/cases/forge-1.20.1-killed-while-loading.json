@@ -48,7 +48,8 @@
       "p": "geckolib"
     },
     {
-      "p": "jei"
+      "p": "jei",
+      "with_required": true
     }
   ],
   "set": {

@@ -17,7 +17,7 @@
   "files": [
     {
       "path": "config/sodium-options.json",
-      "truncate": 0.5
+      "text": "{\n  \"quality\": {\n    \"cloud_quality\": \"DEFAULT\",\n    \"weather_qual"
     }
   ],
   "truth": {

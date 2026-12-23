@@ -112,6 +112,10 @@ class Lab:
             url, fname = generar.resolve(m, case["mc"], case["loader"])
             dest = mods / (m.get("as") or fname)
             generar.download(url, dest)
+            # What that mod needs and is not what the case is about.
+            for dep in self.required_by(url) if m.get("with_required") else []:
+                dep_url, dep_name = generar.resolve({"p": dep}, case["mc"], case["loader"])
+                generar.download(dep_url, mods / dep_name)
             if m.get("strip_deps"):
                 generar.strip_fabric_deps(dest)
             if m.get("truncate"):
@@ -120,6 +124,7 @@ class Lab:
             if m.get("disabled"):
                 dest.rename(dest.with_name(dest.name + ".disabled"))
         for key, value in case.get("set", {}).items():
+            value = str(value)
             if key == "java-path" and not value.startswith("/"):
                 value = self.java(int(value))
             r = self.shard("instance", "set", name, key, "--", value)
@@ -145,6 +150,42 @@ class Lab:
         for f in case.get("shared_files", []):
             self.damage(f, self.data)
         return name
+
+    @staticmethod
+    def required_by(url):
+        """The projects that a Modrinth version declares as required, from the URL of its file."""
+        version = generar.api("/version/" + url.split("/versions/")[1].split("/")[0])
+        return [d["project_id"] for d in version["dependencies"]
+                if d["dependency_type"] == "required" and d["project_id"]]
+
+    def replay(self, case):
+        """A public report: its text goes where the game would have left it."""
+        dest = self.out / case["name"]
+        shutil.rmtree(dest, ignore_errors=True)
+        dest.mkdir(parents=True)
+        name = "e2e-" + hashlib.sha1(case["name"].encode()).hexdigest()[:10]
+        shutil.rmtree(self.instance_dir(name), ignore_errors=True)
+        args = ["instance", "create", name, "--mc", case["mc"], "--loader", case["loader"]]
+        if case.get("loader_version"):
+            args += ["--loader-version", case["loader_version"]]
+        self.shard_json(*args, timeout=900)
+        inst = self.instance_dir(name)
+        started = int(time.time()) - 60
+        (inst / ".last_launch.json").write_text(json.dumps(
+            {"started_at": started, "pid": 999999, "running": False, "ended_at": started + 30}))
+        places = {"latest.log": inst / "logs" / "latest.log",
+                  "crash-report.txt": inst / "game" / "crash-reports" / "crash-client.txt",
+                  "hs_err.log": inst / "game" / "hs_err_pid999999.log"}
+        for file, text in case["files_text"].items():
+            places[file].parent.mkdir(parents=True, exist_ok=True)
+            places[file].write_text(text)
+        self.collect(case, name, dest)
+        result = {"case": case["name"], "family": case["family"], "control": False, "replay": True,
+                  "first": {"state": "report"}, "as_designed": True, "mods_before": [], "rounds": [],
+                  "opens_after_fix": None, "report": self.shard_json("doctor", name, timeout=300)}
+        (dest / "result.json").write_text(json.dumps(result, indent=1, ensure_ascii=False))
+        shutil.rmtree(inst, ignore_errors=True)
+        return result
 
     def java(self, major):
         self.shard("java", "install", str(major))
@@ -330,6 +371,8 @@ class Lab:
         return sorted(p.name for p in d.iterdir()) if d.is_dir() else []
 
     def run_case(self, case):
+        if case.get("replay"):
+            return self.replay(case)
         dest = self.out / case["name"]
         shutil.rmtree(dest, ignore_errors=True)
         dest.mkdir(parents=True)
@@ -401,8 +444,7 @@ def load_cases(wanted):
     unknown = set(wanted) - {c["name"] for c in cases}
     if unknown:
         sys.exit(f"unknown cases: {', '.join(sorted(unknown))}")
-    # The ones made from public reports have no game to open.
-    return [c for c in cases if (c["name"] in wanted if wanted else not c.get("replay"))]
+    return [c for c in cases if not wanted or c["name"] in wanted]
 
 
 def main():
