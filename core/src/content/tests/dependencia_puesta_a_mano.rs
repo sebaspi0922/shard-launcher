@@ -332,3 +332,37 @@ fn the_version_of_a_provided_mod_also_decides() {
     assert!(copia_puesta(&nuevo, &presentes, &pide(">=4.0.0")).is_some());
     assert!(copia_puesta(&nuevo, &presentes, &pide(">=4.10.0")).is_none());
 }
+
+/// An ordinary mod with an old library inside is still good if someone else brings the new one,
+/// or if only the copy that is not going to be installed asks for it.
+#[test]
+fn an_old_nested_library_does_not_reject_a_good_copy() {
+    let dep = |file: &str, version: &str, nested: &str, depends| ModMeta {
+        provides: vec![("nested".into(), nested.into())],
+        ..mod_meta(file, "dep", version, depends)
+    };
+    let nuevo = [dep(
+        "dep-2.jar",
+        "2.0",
+        "2.0",
+        vec![regla("nested", ">=2.0")],
+    )];
+    let presentes = [dep("mine.jar", "1.0", "1.0", vec![])];
+    let pide = |nested: &str| ModMeta {
+        provides: vec![("nested".into(), nested.into())],
+        ..mod_meta(
+            "m.jar",
+            "m",
+            "1.0",
+            vec![regla("dep", ">=1.0"), regla("nested", ">=2.0")],
+        )
+    };
+    let solo_dep = mod_meta("m.jar", "m", "1.0", vec![regla("dep", ">=1.0")]);
+    let sirve = |m: ModMeta| {
+        let bajados: Vec<ModMeta> = nuevo.iter().cloned().chain([m]).collect();
+        copia_puesta(&nuevo, &presentes, &bajados).is_some()
+    };
+    assert!(sirve(solo_dep));
+    assert!(sirve(pide("2.1")));
+    assert!(!sirve(pide("1.5")));
+}
