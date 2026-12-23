@@ -1,4 +1,4 @@
-// Contenido (content_page.dart, project_sheet.dart, modpack_dialog.dart):
+// Explorar (content_page.dart, project_sheet.dart, modpack_dialog.dart):
 // buscador de Modrinth (y de CurseForge si hay clave guardada) con filtros
 // y scroll infinito, la instancia de destino al entrar desde una, ficha lateral
 // con versiones e instalación, e importación de modpacks con progreso. Rust (`content.rs`) es la fuente
@@ -392,6 +392,8 @@ component ProjectCard inherits ListCell {
 // Modrinth | CurseForge (SegmentedButton compacto, sin marca): segmentos
 // iguales, el elegido con el contenedor del acento.
 component Segments inherits Rectangle {
+    // A filter, not the choice of the page: without amber.
+    in property <bool> quiet;
     property <int> destination: -1;
     in property <[{ value: string, label: string, icon: string }]> options;
     in property <string> selected;
@@ -400,13 +402,13 @@ component Segments inherits Rectangle {
     property <length> pad: 12px;
     property <length> seg: max(m0.preferred-width, m1.preferred-width) + 2 * pad + (options[0].icon != "" ? 24px : 0);
     width: options.length * seg;
-    height: 40px;
+    height: 36px;
     accessible-role: groupbox;
     m0 := Txt { visible: false; style: Type.label; text: root.options[0].label; }
     m1 := Txt { visible: false; style: Type.label; text: root.options[1].label; }
     box := Rectangle {
-        y: 4px;
-        height: 32px;
+        y: 0;
+        height: 36px;
         border-radius: Theme.radius-control;
         border-width: Theme.hairline;
         border-color: Palette.border-strong;
@@ -420,9 +422,11 @@ component Segments inherits Rectangle {
             available: root.enabled;
             clicked => { root.pick(o.value); }
             property <bool> on: self.selected;
+            property <color> ink: !on ? Palette.text-secondary : root.quiet ? Palette.text : Palette.on-accent-container;
             x: i * root.seg;
             width: root.seg;
-            background: on ? Palette.accent-container : seg-ta.has-hover && root.enabled ? Palette.surface2 : Palette.surface1;
+            background: on ? (root.quiet ? Palette.card(Palette.surface3) : Palette.accent-container)
+                : Palette.card(seg-ta.has-hover && root.enabled ? Palette.surface2 : Palette.surface1);
             animate background { duration: Theme.fast; }
             accessible-role: button;
             accessible-label: o.label;
@@ -434,11 +438,11 @@ component Segments inherits Rectangle {
             HorizontalLayout {
                 alignment: center;
                 spacing: 8px;
-                if o.icon != "": Icon { glyph: o.icon; size: 16px; color: on ? Palette.on-accent-container : Palette.text-secondary; y: (parent.height - self.height) / 2; }
+                if o.icon != "": Icon { glyph: o.icon; size: 16px; color: ink; y: (parent.height - self.height) / 2; }
                 Txt {
                     text: o.label;
                     style: { size: Type.label.size, weight: on ? 600 : 500, line-height: Type.label.line-height, letter-spacing: 0, nudge: Type.label.nudge };
-                    color: on ? Palette.on-accent-container : Palette.text-secondary;
+                    color: ink;
                     y: (parent.height - self.height) / 2;
                 }
             }
@@ -479,8 +483,9 @@ export component ContentPage inherits Rectangle {
     property <length> pad: 32px;
     property <length> top: 4px;
     property <length> avail: root.width - 2 * pad;
-    // Cabecera: título y subtítulo, 4 entre ellos.
-    property <length> header-h: title.height + 4px + subtitle.height;
+    // Where Bedrock and Horizon search is one line under the title. In Java the kinds say it.
+    property <bool> noted: ContentState.edition != "java";
+    property <length> header-h: title.height + (noted ? 4px + note.height : 0px);
     // The smallest window: names go before versions.
     property <bool> narrow: root.avail < 1000px;
     // Los chips de edición, sin destino.
@@ -525,41 +530,25 @@ export component ContentPage inherits Rectangle {
         style: Type.headline-medium;
         accessible-id: "txt-title";
     }
-    subtitle := Txt {
+    note := Txt {
+        visible: root.noted;
         x: root.pad;
         y: title.y + title.height + 4px;
         text: ContentState.edition == "bedrock" ? @tr("contentSubtitleBedrock")
-            : ContentState.edition == "horizon" ? @tr("contentSubtitleHorizon")
-            : @tr("contentSubtitle");
+            : ContentState.edition == "horizon" ? @tr("contentSubtitleHorizon") : "";
         color: Palette.text-secondary;
         accessible-id: "txt-subtitle";
     }
-    HorizontalLayout {
+    // Sin clave de CurseForge solo se busca en Modrinth: no hay selector. Bedrock y Horizon
+    // tienen una sola fuente.
+    if CurseforgeKey.has-key && ContentState.edition == "java": Segments {
         x: root.width - root.pad - self.width;
-        y: root.top + root.header-h - 48px;
-        width: self.preferred-width;
-        height: 48px;
-        // Sin clave de CurseForge solo se busca en Modrinth: no hay selector. Bedrock y Horizon
-        // tienen una sola fuente y no tienen modpacks.
-        if CurseforgeKey.has-key && ContentState.edition == "java": HorizontalLayout {
-            VerticalLayout {
-                alignment: end;
-                Segments {
-                    options: [{ value: "modrinth", label: "Modrinth" }, { value: "curseforge", label: "CurseForge" }];
-                    selected: ContentState.source;
-                    accessible-id: "source";
-                    changed(v) => { ContentState.source-changed(v); }
-                }
-            }
-            Rectangle { width: 12px; }
-        }
-        if ContentState.edition == "java": OutlinedButton {
-            text: @tr("modpackImport");
-            icon: Icons.upload-file;
-            visible-height: 42px;
-            accessible-id: "import";
-            clicked => { ContentState.import-modpack(); }
-        }
+        y: title.y + (title.height - self.height) / 2;
+        quiet: true;
+        options: [{ value: "modrinth", label: "Modrinth" }, { value: "curseforge", label: "CurseForge" }];
+        selected: ContentState.source;
+        accessible-id: "source";
+        changed(v) => { ContentState.source-changed(v); }
     }
     if !ContentState.has-target && ContentState.show-editions: PillTabs {
         x: root.pad;
@@ -655,14 +644,15 @@ export component ContentPage inherits Rectangle {
         selected: ContentState.kind;
         changed(v) => { ContentState.kind-changed(v); }
     }
-    if ContentState.started && !ContentState.has-error && !ContentState.needs-key: Txt {
+    // Short where the kinds leave no room for all of it.
+    if ContentState.edition == "java" && ContentState.kind == "modpack": TextButton {
         x: root.width - root.pad - self.width;
-        y: root.pills-y + (36px - self.height) / 2;
-        width: self.preferred-width;
-        text: ContentState.total == 1 ? @tr("contentResults" | "contentResults" % 1) : @tr("contentResults" | "contentResults" % ContentState.total);
-        style: Type.body-small;
-        color: Palette.text-muted;
-        accessible-id: "txt-results";
+        y: root.pills-y;
+        text: root.avail < 880px ? @tr("modpackImportShort") : @tr("modpackImport");
+        label: @tr("modpackImport");
+        icon: Icons.upload-file;
+        accessible-id: "import";
+        clicked => { ContentState.import-modpack(); }
     }
 
     // Cuerpo.
@@ -746,7 +736,7 @@ export component ContentPage inherits Rectangle {
                 open => { ContentState.open(it.id); }
                 install => { ContentState.install(it.id); }
             }
-            // Pie: ruedita, «Reintentar» o «No hay más resultados».
+            // Pie: ruedita, «Reintentar» o, al final, cuántos son.
             Rectangle {
                 y: parent.grid-h + 24px;
                 height: ContentState.loading ? 24px : 17px;
@@ -757,10 +747,10 @@ export component ContentPage inherits Rectangle {
                 }
                 if !ContentState.loading && !ContentState.has-error && !ContentState.has-more: Txt {
                     width: self.preferred-width;
-                    text: @tr("contentEnd");
+                    text: ContentState.total == 1 ? @tr("contentResults" | "contentResults" % 1) : @tr("contentResults" | "contentResults" % ContentState.total);
                     style: Type.body-small;
                     color: Palette.text-muted;
-                    accessible-id: "txt-end";
+                    accessible-id: "txt-results";
                 }
             }
         }

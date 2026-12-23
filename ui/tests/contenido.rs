@@ -122,6 +122,13 @@ fn answer(a: &App) {
     settle();
 }
 
+/// Explore on that kind, with its results.
+fn on_kind(a: &App, kind: &str) {
+    click(&by_label(&a.ui, kind)[0]);
+    answer(a);
+    a.rec.take();
+}
+
 fn searches(rec: &Recorder) -> Vec<String> {
     rec.take()
         .into_iter()
@@ -308,15 +315,19 @@ fn mas_resultados_al_bajar() {
     );
     let g2 = a.content.search_state().generation();
     assert!(g2 > g);
-    let mut items = Vec::new();
-    for i in 0..20 {
-        let mut p = fixtures::sample_projects()[0].clone();
-        p.id = format!("p{i}");
-        p.icon_url = None;
-        items.push(p);
-    }
+    let page = |ids: std::ops::Range<usize>| Page {
+        items: ids
+            .map(|i| {
+                let mut p = fixtures::sample_projects()[0].clone();
+                p.id = format!("p{i}");
+                p.icon_url = None;
+                p
+            })
+            .collect(),
+        total: 30,
+    };
     a.rec.take();
-    a.content.page(g2, Ok(Page { items, total: 30 }));
+    a.content.page(g2, Ok(page(0..20)));
     settle();
     a.ui.global::<ContentState>().invoke_scrolled(100.0);
     assert_eq!(
@@ -345,6 +356,25 @@ fn mas_resultados_al_bajar() {
     assert!(a.ui.global::<ContentState>().get_loading());
     assert!(!a.ui.global::<ContentState>().get_has_error());
     assert_eq!(a.content.search_state().items.len(), 20);
+
+    // How many there are is said at the end of the list, once they are all in it.
+    let bottom = || {
+        let position = LogicalPosition::new(640.0, 600.0);
+        let w = a.ui.window();
+        w.dispatch_event(WindowEvent::PointerMoved { position });
+        w.dispatch_event(WindowEvent::PointerScrolled {
+            position,
+            delta_x: 0.0,
+            delta_y: -9000.0,
+        });
+        settle();
+        by_id(&a.ui, "txt-results").len()
+    };
+    assert_eq!(bottom(), 0, "there is more on its way");
+    a.content.page(g2, Ok(page(20..30)));
+    settle();
+    assert_eq!(bottom(), 1);
+    assert_eq!(labels(&a.ui, "txt-results"), ["30 resultados"]);
 }
 
 /// In a large window a page can be shorter than the list: there is nothing to scroll, so the
@@ -1213,6 +1243,19 @@ fn explorar_en_960() {
         let (back, title) = (span("back-to-instance"), span("txt-title"));
         assert!((back.0 + back.1) / 2.0 + 10.0 < title.0, "{lang}: {back:?}");
         assert!(title.1 <= span("source").0, "{lang}: {title:?}");
+
+        // «Importar» is short here, and is still called by its whole name.
+        elegir_destino(&a, &shard_ui::i18n::text(lang, "contentNoInstance"));
+        click(&by_label(&a.ui, "Modpacks")[0]);
+        let pills = by_id(&a.ui, "kind-pill");
+        assert_eq!(pills.len(), 5);
+        let end = pills[4].absolute_position().x + pills[4].size().width;
+        assert!(end <= span("import").0, "{lang}: {end}");
+        assert!(span("import").1 <= width - 32.0 + 0.5, "{lang}");
+        assert_eq!(
+            labels(&a.ui, "import"),
+            [shard_ui::i18n::text(lang, "modpackImport")]
+        );
     }
 }
 
@@ -1263,7 +1306,8 @@ fn curseforge_solo_con_clave() {
 fn modpacks() {
     let a = app("es");
     open_content(&a);
-    a.rec.take();
+    assert!(by_id(&a.ui, "import").is_empty(), "only with Modpacks");
+    on_kind(&a, "Modpacks");
     click(&by_id(&a.ui, "import")[0]);
     assert!(a.ui.global::<ContentState>().get_modpack_open());
     // Without a file or URL it cannot be installed.
@@ -1517,6 +1561,7 @@ fn un_modpack_a_la_vez() {
     let st = a.ui.global::<ContentState>();
     assert_ne!(st.get_modpack_hint(), one);
     click(&by_id(&a.ui, "modpack-background")[0]);
+    on_kind(&a, "Modpacks");
     click(&by_id(&a.ui, "import")[0]);
     assert!(st.get_modpack_open());
     assert_eq!(st.get_modpack_phase(), ModpackPhase::Installing);
@@ -1524,6 +1569,7 @@ fn un_modpack_a_la_vez() {
     assert_eq!(st.get_modpack_hint(), one);
     assert!(a.rec.take().is_empty());
     click(&by_id(&a.ui, "modpack-background")[0]);
+    on_kind(&a, "Mods");
 
     // The same from the page of another project, which stays under the dialog.
     a.content.open_sheet("iris");
@@ -1962,7 +2008,7 @@ fn modpack_avisos_en_el_idioma_de_la_interfaz() {
     ] {
         let a = app(lang);
         open_content(&a);
-        a.rec.take();
+        on_kind(&a, "Modpacks");
         click(&by_id(&a.ui, "import")[0]);
         a.content.modpack_picked(Some("/tmp/pack.mrpack".into()));
         settle();

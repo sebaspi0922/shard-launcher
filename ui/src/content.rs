@@ -1,4 +1,4 @@
-//! Content (content/*.dart): Modrinth search (and CurseForge if there is a saved key) with
+//! Explore (content/*.dart): Modrinth search (and CurseForge if there is a saved key) with
 //! filters and infinite scroll, project page with its versions, installation into an
 //! instance (the target, when entering from one), modpacks with progress and the CurseForge
 //! API key.

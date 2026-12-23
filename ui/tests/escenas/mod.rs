@@ -869,6 +869,18 @@ pub const SCENES: &[Scene] = &[
         language: Some("es"),
         setup: content_ready,
     },
+    // The only kind with «Importar modpack».
+    Scene {
+        name: "content_modpacks_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            content_ready(c);
+            c.ui.global::<shard_ui::ContentState>()
+                .invoke_kind_changed("modpack".into());
+            answer_search(c);
+        },
+    },
     // Nothing for that version and loader: the empty state offers to remove them.
     Scene {
         name: "content_noresults_es",
