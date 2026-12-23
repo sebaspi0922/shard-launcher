@@ -302,3 +302,97 @@ fn un_marco_de_biblioteca_no_culpa_a_quien_la_trae() {
         assert_eq!(d.params["mod_file"], "toil_and_trouble-1.5.0.jar", "{lib}");
     }
 }
+
+fn crash_with(trace: &str, files: &[&str]) -> DoctorInput {
+    DoctorInput {
+        crash_text: Some(format!(
+            "---- Minecraft Crash Report ----\nDescription: Unexpected error\n\n{trace}\n\n-- System Details --\n"
+        )),
+        mods: mods(files),
+        loader: LoaderKind::Fabric,
+        ..Default::default()
+    }
+}
+
+/// Mixin names what it injects `handler$abc000$mod_id$name`: a Minecraft class fails, but
+/// the code is the mod's.
+#[test]
+fn el_codigo_inyectado_en_minecraft_es_del_mod() {
+    for frame in [
+        "knot//net.minecraft.class_2457.modifyReturnValue$bdb000$toil_and_trouble$tt$connect(class_2457.java:604)",
+        "net.minecraft.world.level.block.DispenserBlock.handler$zcn00a$toil_and_trouble$inject(DispenserBlock.java:546) ~[client.jar%23163!/:?] {re:mixin,pl:mixin:APP:other.mixins.json:X from mod other}",
+        "TRANSFORMER/minecraft@1.21.1/net.minecraft.world.entity.Entity.wrapOperation$chl000$toil_and_trouble$tick(Entity.java:1960)",
+    ] {
+        let d = analyze(&crash_with(
+            &format!(
+                "java.lang.NullPointerException: boom\n\tat knot//net.minecraft.class_1.method_1(class_1.java:1)\n\tat {frame}\n\tat com.example.other.Main.run(Main.java:1)"
+            ),
+            &["other-1.0.jar", "toil_and_trouble-1.5.0.jar"],
+        ));
+        assert_eq!(d[0].kind, "mod_code_crash", "{frame}");
+        assert_eq!(d[0].params["mod_file"], "toil_and_trouble-1.5.0.jar");
+    }
+}
+
+/// A mod that only wraps the game loop is in every trace: it is not blamed.
+#[test]
+fn un_mod_que_envuelve_el_bucle_del_juego_no_es_culpable() {
+    let platform = "\tat net.minecraft.class_1.method_1(class_1.java:1)\n".repeat(8);
+    let d = analyze(&crash_with(
+        &format!(
+            "java.lang.NullPointerException: boom\n{platform}\tat net.minecraft.class_310.handler$cfk000$wrapper$loop(class_310.java:9)"
+        ),
+        &["wrapper-1.0.jar"],
+    ));
+    assert_eq!(d[0].kind, "unknown_crash");
+}
+
+/// The mod of the root cause goes before the ones that only received the error.
+#[test]
+fn la_causa_raiz_manda_sobre_quien_recibe_el_error() {
+    let d = analyze(&crash_with(
+        "java.lang.RuntimeException: Exception thrown while executing job\n\tat knot//com.example.outer.Job.unwrap(Job.java:1)\nCaused by: java.lang.NullPointerException: boom\n\tat knot//com.example.inner.Mesh.build(Mesh.java:2)\n\t... 3 more",
+        &["outer-1.0.jar", "inner-1.0.jar"],
+    ));
+    assert_eq!(d[0].kind, "mod_code_crash");
+    assert_eq!(d[0].params["mod_file"], "inner-1.0.jar");
+}
+
+/// A mod that injects code into another one and does not find a method there: the one that
+/// injects is out of date, not the one that changed its internals.
+#[test]
+fn quien_inyecta_y_no_encuentra_el_metodo_es_el_desfasado() {
+    let error = "java.lang.NoSuchMethodError: 'int com.example.renderer.Quad.getTint()'\n\tat knot//com.example.renderer.Block.";
+    let files = ["renderer-2.0.jar", "addon-1.0.jar"];
+    let d = analyze(&crash_with(
+        &format!("{error}handler$bgi000$addon$tint(Block.java:5)"),
+        &files,
+    ));
+    assert_eq!(d[0].kind, "mod_code_crash");
+    assert_eq!(d[0].params["mod_file"], "addon-1.0.jar");
+    assert_eq!(
+        d[0].fix,
+        Some(FixAction::UpdateMod {
+            mod_id: "addon".into(),
+            file_name: Some("addon-1.0.jar".into())
+        })
+    );
+    // Without that clue, as before.
+    let d = analyze(&crash_with(&format!("{error}tint(Block.java:5)"), &files));
+    assert_eq!(d[0].culprit.as_deref(), Some("renderer"));
+}
+
+/// «Exception ticking world» does not say why: the mod in the trace goes first.
+#[test]
+fn error_del_mundo_dentro_de_un_mod() {
+    let mut input = crash_with(
+        "java.lang.NullPointerException: boom\n\tat net.minecraft.world.Block.handler$zcn000$toil_and_trouble$inject(Block.java:5)",
+        &["toil_and_trouble-1.5.0.jar"],
+    );
+    input.crash_text = input
+        .crash_text
+        .map(|t| t.replace("Unexpected error", "Exception ticking world"));
+    let d = analyze(&input);
+    assert_eq!(d[0].kind, "mod_code_crash");
+    assert_eq!(d[1].kind, "world_tick_crash_unknown");
+}

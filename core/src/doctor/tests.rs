@@ -401,6 +401,42 @@ fn mixin_por_nombre_del_json() {
     );
 }
 
+/// The mod of the line that failed, not the ones in warnings or in the trace frames.
+#[test]
+fn mixin_culpa_al_que_falla() {
+    let frame = "\tat net.minecraft.client.Minecraft.<init>(Minecraft.java:503) ~[client.jar%23255!/:?] {re:mixin,pl:mixin:APP:beta.mixin.json:MixinMinecraft from mod beta}\n";
+    for text in [
+        "[02:42:20] [main/WARN]: Method overwrite conflict for method_1 in beta.mixins.json:ItemMixin from mod beta, previously written by x. Skipping method.\nCaused by: org.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError: An unexpected critical error was encountered\nCaused by: InjectionError: Critical injection failure: Redirector replace in alpha.mixins.json:CactusMixin from mod alpha failed injection check, (0/1) succeeded.\n".to_owned(),
+        format!(
+            "org.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError: An unexpected critical error was encountered\n{frame}Caused by: org.spongepowered.asm.mixin.throwables.MixinApplyError: Mixin [alpha.mixins.json:RendererMixin] from phase [DEFAULT] in config [alpha.mixins.json] FAILED during APPLY\n"
+        ),
+    ] {
+        let mut input = crash(&text);
+        input.mods = vec![m("beta-1.0.jar"), m("alpha-1.0.jar")];
+        let d = analyze(&input);
+        let x = get(&d, "mixin_crash_known");
+        assert_eq!(x.culprit.as_deref(), Some("alpha-1.0.jar"), "{text}");
+        // If the one that failed is not in the list, nobody else is blamed.
+        input.mods = vec![m("beta-1.0.jar")];
+        let d = analyze(&input);
+        assert_eq!(get(&d, "mixin_crash_unknown").fix, None, "{text}");
+    }
+}
+
+/// Forge lists the mods it loaded: one of those is not "for another loader", whatever its
+/// file name says.
+#[test]
+fn mod_que_forge_si_cargo_no_es_de_otro_loader() {
+    let mut input = crash(
+        "---- Minecraft Crash Report ----\nDescription: Mod loading error has occurred\n\nnet.minecraftforge.fml.ModLoadingException: boom in mods.toml\n\n-- System Details --\n\tMod List:\n\t\talpha-fabric-api-1.0+a-long-na|Alpha |alpha |1.0 |DONE |Manifest: NOSIGNATURE\n",
+    );
+    input.loader = LoaderKind::Forge;
+    input.mods = vec![m("alpha-fabric-api-1.0+a-long-name.jar")];
+    assert!(!kinds(&analyze(&input)).contains(&"wrong_loader_mod"));
+    input.mods = vec![m("beta-fabric-1.0.jar")];
+    assert!(kinds(&analyze(&input)).contains(&"wrong_loader_mod"));
+}
+
 #[test]
 fn dependencia_que_falta_en_fabric() {
     let mut input = crash(
