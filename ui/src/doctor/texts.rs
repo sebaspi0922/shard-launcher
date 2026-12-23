@@ -27,10 +27,16 @@ fn variant(d: &Diagnosis) -> &str {
         {
             "bad_jvm_flag_arg"
         }
-        "missing_dependency" if has("dependencies") => "missing_dependency_list",
-        "missing_dependency" if has("required_by") && has("dependency") && has("expected") => {
+        // Only one is missing: who asks for it says more than a list.
+        "missing_dependency"
+            if has("required_by")
+                && has("dependency")
+                && has("expected")
+                && param(d, "dependencies").is_none_or(|s| !s.contains(", ")) =>
+        {
             "missing_dependency_by"
         }
+        "missing_dependency" if has("dependencies") => "missing_dependency_list",
         "dependency_version_mismatch" if has("class") => "dependency_version_mismatch_class",
         "dependency_version_mismatch" if has("expected") && has("actual") => {
             "dependency_version_mismatch_exact"

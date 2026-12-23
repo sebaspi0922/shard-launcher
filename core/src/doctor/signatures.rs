@@ -259,7 +259,7 @@ pub(crate) fn unknown_crash(input: &DoctorInput) -> Diagnosis {
         Severity::Warning,
         30,
         "The game closed unexpectedly",
-        "The cause is not recognised. Check the error excerpt and the crash report.",
+        "The doctor does not recognise the cause.",
     );
     if let Some(e) = excerpt {
         d = d.param("excerpt", e);
@@ -650,7 +650,7 @@ fn mixin_crash(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
                 Severity::Critical,
                 conf.saturating_sub(25),
                 "A mod failed to apply (Mixin)",
-                "There is a Mixin error, but the mod could not be identified. Try disabling the most recently added mods.",
+                "A mod could not apply its changes to the game, and the log does not say which one.",
             );
             if let Some(c) = candidates.first() {
                 d = d.culprit(c.clone());
@@ -1174,7 +1174,7 @@ fn fallback_mod_loading(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             Severity::Critical,
             ctx.conf(55, &["incompatible mod set", "incompatible mods found"]),
             "Incompatible set of mods",
-            "Fabric rejected the combination of mods. Read the loader message: it says which mod is missing or extra.",
+            "Fabric did not accept these mods together. The log says which one is missing or in the way.",
         ));
     } else if ctx.has_any(&[
         "rejected by forge's mod resolution",
@@ -1187,7 +1187,7 @@ fn fallback_mod_loading(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             Severity::Critical,
             ctx.conf(55, &["mod loading", "modloadingexception"]),
             "Forge rejected some mods",
-            "Forge could not load the combination of mods. Check the loader message to see which ones.",
+            "Forge did not accept these mods together. The log says which ones.",
         ));
     }
 }
@@ -1358,7 +1358,7 @@ fn world_tick_crash(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             Severity::Critical,
             ctx.conf(60, &key),
             "Error while ticking the world",
-            "The game failed while ticking the world; it may be caused by a mod or damaged data. Restore a backup of the world if it persists.",
+            "The game failed while the world was running. It can be a mod or a damaged part of the world. Make a copy of the world before trying anything.",
         ),
     };
     out.push(d);
@@ -1375,7 +1375,7 @@ fn verify_error(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         Severity::Critical,
         ctx.conf(80, &key),
         "Invalid mod code",
-        "A mod (or a modification of another) has code the JVM rejects: it is usually a version incompatible with the game or with another mod.",
+        "Java rejected the code of a mod. It is usually a version that does not go with this game or with another mod.",
     );
     if let Some(m) = find_mod_in(ctx.mods(), window(&ctx.all, pos, 600, 1200)) {
         d = d.culprit(m.file_name.clone());
@@ -1634,6 +1634,7 @@ fn wrong_loader_mod(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
                 )
                 .culprit(m.file_name.clone())
                 .param("instance_loader", loader.as_str())
+                .param("mod_file", &m.file_name)
                 .fix(FixAction::DisableMod { file_name: m.file_name.clone() }),
             );
         }
@@ -1698,6 +1699,7 @@ fn wrong_loader_mod(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             )
             .culprit(m.file_name.clone())
             .param("instance_loader", loader.as_str())
+            .param("mod_file", &m.file_name)
             .fix(FixAction::DisableMod { file_name: m.file_name.clone() }),
         );
     }

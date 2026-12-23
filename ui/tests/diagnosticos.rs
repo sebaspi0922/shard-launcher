@@ -126,7 +126,7 @@ fn catalogo_del_doctor() {
             ("access_denied_writing", ""),
             ("optifine_incompatibility", ""),
             ("loader_install_broken", ""),
-            ("wrong_loader_mod", "instance_loader"),
+            ("wrong_loader_mod", "instance_loader mod_file"),
             ("memory_exceeds_ram", "current total"),
             ("low_memory_for_mods", "current mods"),
             ("incompatible_mods", "actual mod_file other other_file"),
@@ -200,11 +200,11 @@ fn plan_sin_red_con_el_nucleo_real() {
         assert!(!json.contains("error_code"));
         let plan = Plan::localized(&raw, "en");
         let blocked = plan.actions.iter().find(|a| a.error.is_some()).unwrap();
-        assert_eq!(blocked.title, "Missing mod dependency");
+        assert_eq!(blocked.title, "fabric-api is missing");
         assert!(blocked.description.contains("Install fabric-api"));
         assert_eq!(blocked.error.as_deref(), Some("Offline, and what’s needed isn’t cached."));
         let failed = plan.actions.iter().find(|a| a.result.is_some()).unwrap();
-        assert_eq!(failed.title, "Damaged options file");
+        assert_eq!(failed.title, "The game settings are damaged");
         assert_eq!(failed.result, Some((false, i18n::text("en", "errInvalidInput"))));
     });
 }
