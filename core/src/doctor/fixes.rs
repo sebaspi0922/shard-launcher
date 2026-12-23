@@ -356,9 +356,27 @@ impl Core {
                 Ok(format!("Deleted {removed} world lock file(s)."))
             }
             FixAction::InstallJava { major } => {
-                let java = self.ensure_java(*major).await?;
+                let java = self
+                    .java_for_game(instance.game.loader, *major, Some(instance_id))
+                    .await?;
+                // Having it is not enough: the game opens with the one chosen by hand or, without
+                // one, with the one its Minecraft asks for, and a mod may need a newer one.
+                let of_the_game = self
+                    .installed_version_json(&instance.game.mc)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map_or(instance.java.path.is_none(), |v| v.java_major() == *major);
+                let path = (!of_the_game).then(|| java.path.clone());
+                let used = if path == instance.java.path {
+                    ""
+                } else {
+                    self.update_instance(instance_id, |i| i.java.path = path)
+                        .await?;
+                    " This instance opens with it from now on."
+                };
                 Ok(format!(
-                    "Java {} ready at {}.",
+                    "Java {} ready at {}.{used}",
                     java.major,
                     java.path.display()
                 ))
