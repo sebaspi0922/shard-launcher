@@ -994,8 +994,6 @@ mod tests {
     use super::*;
     use crate::Options;
     use crate::secrets::MemoryStore;
-    #[cfg(unix)]
-    use crate::testutil::core_un_intento;
     use crate::testutil::{core, zip_bytes};
 
     #[test]
@@ -1411,50 +1409,6 @@ mod tests {
         );
     }
 
-    /// The official installer downloads Maven libraries on its own, outside the HTTP
-    /// client: with `offline` it is never launched, even if the generated libraries are
-    /// missing and everything else is on disk.
-    #[tokio::test]
-    async fn offline_no_ejecuta_el_instalador() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path()).await;
-        let src = Source::new(Flavor::Forge, "1.20.1").unwrap();
-        let full = src.full_version("47.3.0");
-        let installers = core.paths().installers_dir();
-        std::fs::create_dir_all(&installers).unwrap();
-        std::fs::write(
-            installers.join(src.installer_name(&full)),
-            zip_bytes(&[("version.json", br#"{"id":"1.20.1-forge-47.3.0"}"#)]),
-        )
-        .unwrap();
-        // Vanilla Minecraft already installed (JSON and jar).
-        let vanilla = core.paths().versions_dir().join("1.20.1");
-        std::fs::create_dir_all(&vanilla).unwrap();
-        std::fs::write(
-            vanilla.join("1.20.1.json"),
-            r#"{"id":"1.20.1","downloads":{"client":{"url":"https://x/client.jar","sha1":"","size":4}}}"#,
-        )
-        .unwrap();
-        std::fs::write(vanilla.join("1.20.1.jar"), b"jar!").unwrap();
-
-        // Fake Java: if it ever ran, it leaves a marker. It can only be created on Unix; on
-        // Windows the test only checks the error variant.
-        let marker = dir.path().join("java-lanzado");
-        let java = dir.path().join("java");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::write(&java, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
-            std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-
-        let err = install(&core, Flavor::Forge, "1.20.1", "47.3.0", &java)
-            .await
-            .unwrap_err();
-        assert!(matches!(err, Error::Offline { .. }), "{err:?}");
-        assert!(!marker.exists(), "se ejecutó el instalador con offline");
-    }
-
     /// The installer writes the version JSON first and the patched client at the end. If it is
     /// cut in between (no network, closed, out of time), the loader is not installed: the next
     /// launch runs it again instead of starting a game without its client.
@@ -1463,7 +1417,7 @@ mod tests {
     async fn una_instalacion_a_medias_se_repite() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        let core = core_un_intento(dir.path(), false).await;
+        let core = crate::testutil::core_un_intento(dir.path(), false).await;
         let write = |path: PathBuf, bytes: &[u8]| {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, bytes).unwrap();
@@ -1538,6 +1492,50 @@ mod tests {
         // Finished: it is not run again.
         assert_eq!(install().await.unwrap(), id);
         assert_eq!(count(), 3);
+    }
+
+    /// The official installer downloads Maven libraries on its own, outside the HTTP
+    /// client: with `offline` it is never launched, even if the generated libraries are
+    /// missing and everything else is on disk.
+    #[tokio::test]
+    async fn offline_no_ejecuta_el_instalador() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let src = Source::new(Flavor::Forge, "1.20.1").unwrap();
+        let full = src.full_version("47.3.0");
+        let installers = core.paths().installers_dir();
+        std::fs::create_dir_all(&installers).unwrap();
+        std::fs::write(
+            installers.join(src.installer_name(&full)),
+            zip_bytes(&[("version.json", br#"{"id":"1.20.1-forge-47.3.0"}"#)]),
+        )
+        .unwrap();
+        // Vanilla Minecraft already installed (JSON and jar).
+        let vanilla = core.paths().versions_dir().join("1.20.1");
+        std::fs::create_dir_all(&vanilla).unwrap();
+        std::fs::write(
+            vanilla.join("1.20.1.json"),
+            r#"{"id":"1.20.1","downloads":{"client":{"url":"https://x/client.jar","sha1":"","size":4}}}"#,
+        )
+        .unwrap();
+        std::fs::write(vanilla.join("1.20.1.jar"), b"jar!").unwrap();
+
+        // Fake Java: if it ever ran, it leaves a marker. It can only be created on Unix; on
+        // Windows the test only checks the error variant.
+        let marker = dir.path().join("java-lanzado");
+        let java = dir.path().join("java");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&java, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+            std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let err = install(&core, Flavor::Forge, "1.20.1", "47.3.0", &java)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Offline { .. }), "{err:?}");
+        assert!(!marker.exists(), "se ejecutó el instalador con offline");
     }
 
     /// Real install with the system Java (Java 21 in the PATH). It downloads the client,
