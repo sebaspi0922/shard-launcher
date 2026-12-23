@@ -1164,6 +1164,7 @@ fn count_mods<'a>(
                 .culprit((*file).to_owned())
                 .param("mod_id", &m.id)
                 .param("instance_loader", t.loader.as_str())
+                .param("mod_file", file)
                 .fix(fix_for(file, &m.id)),
             );
             continue;

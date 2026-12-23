@@ -29,10 +29,16 @@ fn variant(d: &Diagnosis) -> &str {
         {
             "bad_jvm_flag_arg"
         }
-        "missing_dependency" if has("dependencies") => "missing_dependency_list",
-        "missing_dependency" if has("required_by") && has("dependency") && has("expected") => {
+        // Only one is missing: who asks for it says more than a list.
+        "missing_dependency"
+            if has("required_by")
+                && has("dependency")
+                && has("expected")
+                && param(d, "dependencies").is_none_or(|s| !s.contains(", ")) =>
+        {
             "missing_dependency_by"
         }
+        "missing_dependency" if has("dependencies") => "missing_dependency_list",
         "dependency_version_mismatch" if has("class") => "dependency_version_mismatch_class",
         "dependency_version_mismatch" if has("expected") && has("actual") => {
             "dependency_version_mismatch_exact"
@@ -90,7 +96,19 @@ pub(super) fn diagnosis(lang: &str, d: &Diagnosis) -> (String, String) {
         })
         .unwrap_or_else(|| fallback.to_owned())
     };
-    (tr("Title", &d.title), tr("Body", &d.explanation))
+    let mut body = tr("Body", &d.explanation);
+    // What to try when the cause is not known. The text of the core already has it.
+    if body != d.explanation {
+        let next = match (param(d, "last_added"), param(d, "halve")) {
+            (Some(files), _) => i18n::text(lang, "doctorNextRecent").replace("{last_added}", files),
+            (None, Some(_)) => i18n::text(lang, "doctorNextHalf"),
+            (None, None) => String::new(),
+        };
+        if !next.is_empty() {
+            body = format!("{body} {next}");
+        }
+    }
+    (tr("Title", &d.title), body)
 }
 
 pub(super) fn description(lang: &str, a: &PlannedAction) -> String {
