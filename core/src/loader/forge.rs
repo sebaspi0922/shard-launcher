@@ -1059,9 +1059,9 @@ mod tests {
     use super::*;
     use crate::Options;
     use crate::secrets::MemoryStore;
-    use crate::testutil::{core, zip_bytes};
     #[cfg(unix)]
-    use crate::testutil::{core_un_intento, sha1_hex};
+    use crate::testutil::core_un_intento;
+    use crate::testutil::{core, sha1_hex, zip_bytes};
 
     #[test]
     fn xml_de_versiones() {
@@ -1387,7 +1387,6 @@ mod tests {
     /// installer again over the same files.
     #[tokio::test]
     async fn dos_instalaciones_iguales_a_la_vez_bajan_el_instalador_una_vez() {
-        use sha1::{Digest, Sha1};
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1409,9 +1408,7 @@ mod tests {
             .to_owned();
         Mock::given(method("GET"))
             .and(path(format!("{jar_path}.sha1")))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_string(hex::encode(Sha1::digest(&jar))),
-            )
+            .respond_with(ResponseTemplate::new(200).set_body_string(sha1_hex(&jar)))
             .mount(&server)
             .await;
         Mock::given(method("GET"))
@@ -2069,13 +2066,13 @@ mod instalador_verificado {
     use std::time::Duration;
 
     use proptest::prelude::*;
-    use sha1::{Digest, Sha1};
     use wiremock::matchers::{method, path, path_regex};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
     use crate::net::RetryPolicy;
     use crate::proptest_util::config;
+    use crate::testutil::sha1_hex;
     use crate::{Options, secrets::MemoryStore};
 
     const JAR: &[u8] = b"PK instalador de prueba";
@@ -2157,13 +2154,13 @@ mod instalador_verificado {
                 "/net/minecraftforge/forge/{full}/{}",
                 src.installer_name(&full)
             );
-            let bueno = hex::encode(Sha1::digest(JAR));
+            let bueno = sha1_hex(JAR);
             let (status, body) = match sha1_resp {
                 Sha1Resp::Bueno => (200, bueno.clone()),
                 Sha1Resp::BuenoConNombre => {
                     (200, format!("{bueno}  {}\n", src.installer_name(&full)))
                 }
-                Sha1Resp::Otro => (200, hex::encode(Sha1::digest(b"otro"))),
+                Sha1Resp::Otro => (200, sha1_hex(b"otro")),
                 Sha1Resp::Basura(t) => (200, t.to_owned()),
                 Sha1Resp::Estado(s) => (s, String::new()),
             };
