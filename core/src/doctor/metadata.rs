@@ -1183,14 +1183,16 @@ fn count_mods<'a>(
         loaded.extend(if preferred.is_empty() { ok } else { preferred });
     }
 
-    // Connector also leaves out a Fabric mod that the loader already has in another jar.
+    // Connector also leaves out a Fabric mod that the loader already has in another jar, and
+    // always the original Fabric API: only the one made for Forge works.
     if connector {
-        let ids: BTreeSet<String> = loaded
+        let mut ids: BTreeSet<String> = loaded
             .iter()
             .filter(|m| native(m))
             .flat_map(|m| std::iter::once(&m.id).chain(m.provides.iter().map(|(id, _)| id)))
             .map(|id| connector_id(id))
             .collect();
+        ids.insert("fabric_api".to_owned());
         loaded.retain(|m| native(m) || !ids.contains(&connector_id(&m.id)));
     }
 
@@ -1375,14 +1377,15 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
             }
             let mut providers = present.get(dep.id.as_str());
             // A Fabric mod on Forge: Connector is running it.
-            if providers.is_none()
-                && m.format == MetaFormat::Fabric
+            if m.format == MetaFormat::Fabric
                 && matches!(t.loader, LoaderKind::Forge | LoaderKind::NeoForge)
             {
-                if connector_alias(&dep.id).is_some_and(|id| present.contains_key(id)) {
+                if connector_alias(&dep.id)
+                    .is_some_and(|id| providers.is_some() || present.contains_key(id))
+                {
                     continue;
                 }
-                providers = present.get(connector_id(&dep.id).as_str());
+                providers = providers.or_else(|| present.get(connector_id(&dep.id).as_str()));
             }
             match providers {
                 None => out.push(

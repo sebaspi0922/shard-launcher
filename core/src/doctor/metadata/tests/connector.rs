@@ -216,6 +216,32 @@ fn fabric_dependencies_are_covered_as_connector_covers_them() {
         .filter_map(|d| d.culprit.as_deref())
         .collect();
     assert_eq!(missing, ["fabric", "fabric-api"]);
+
+    // Connector never loads the original Fabric API.
+    let original = fabric(
+        "fabric-api-0.92.2+1.20.1.jar",
+        json!({"id": "fabric-api", "version": "0.92.2+1.20.1", "provides": ["fabric"]}),
+    );
+    let needs = json!({"id": "a", "version": "1", "depends": {"fabric-api": "*"}});
+    let needs = fabric("a.jar", needs);
+    let ds = check(&[on_forge(), original.clone(), needs.clone()], &FORGE, &[]);
+    assert_eq!(kinds(&ds), ["missing_dependency"]);
+    let ds = check(
+        &[on_forge(), original, needs, forgified_fabric_api()],
+        &FORGE,
+        &[],
+    );
+    assert_eq!(kinds(&ds), [""; 0], "{ds:?}");
+
+    // The version of the mods with another name does not count either if a Fabric one has it.
+    let cloth = json!({"id": "cloth-config", "version": "11.0.0", "provides": ["cloth-config2"]});
+    let needs = json!({"id": "a", "version": "1", "depends": {"cloth-config2": ">=99"}});
+    let jars = [
+        on_forge(),
+        fabric("cloth.jar", cloth),
+        fabric("a.jar", needs),
+    ];
+    assert_eq!(kinds(&check(&jars, &FORGE, &[])), [""; 0]);
 }
 
 /// Connector only takes jars with `fabric.mod.json` and without a `mods.toml` for the loader, and
