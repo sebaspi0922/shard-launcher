@@ -3998,6 +3998,8 @@ mod dependencia_puesta_a_mano;
 mod disabled_ida_y_vuelta;
 mod doctor_dependencia_desactivada;
 mod en_paralelo;
+#[cfg(target_os = "linux")]
+mod half_copied;
 mod hash_instalado;
 mod horizon_registro;
 mod indice_huerfano;

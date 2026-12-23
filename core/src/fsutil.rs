@@ -74,6 +74,18 @@ impl Drop for BorraAlSoltar {
     }
 }
 
+/// `fs::copy` that never leaves a half-written `to`: it copies to a `.part` next to it and
+/// renames. To use inside `blocking`.
+pub(crate) fn copy_whole(from: &Path, to: &Path) -> std::io::Result<u64> {
+    // Without the name of `to`: a long one would not fit with the ending. What an app that dies
+    // leaves is swept with the `.part` files of the downloads.
+    let part = crate::download::part_path(&to.with_file_name("copy"));
+    let _guard = BorraAlSoltar(part.clone());
+    let size = std::fs::copy(from, &part)?;
+    std::fs::rename(&part, to)?;
+    Ok(size)
+}
+
 /// Like `write_json`, but on the current thread (to use inside `blocking`).
 pub(crate) fn write_json_std<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let mut bytes =
