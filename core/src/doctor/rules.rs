@@ -365,7 +365,13 @@ const LIBRARIES: [(&str, &str); 18] = [
     ("net.fabricmc.language.kotlin.", "fabric-language-kotlin"),
 ];
 
-/// A class of a known library is missing and the library is not installed.
+// Distant Horizons does not declare it: it closes the game and says so.
+re!(
+    NEEDS_WITH,
+    r"(?i)\b([a-z][a-z ]{2,40}) requires (indium) in order to run with\b"
+);
+
+/// A known library that no mod declared: its class is missing, or the mod asks for it by name.
 pub(crate) fn missing_library(input: &DoctorInput) -> Option<Diagnosis> {
     let installed = |id: &str| {
         let same = |x: &str| {
@@ -382,6 +388,15 @@ pub(crate) fn missing_library(input: &DoctorInput) -> Option<Diagnosis> {
     };
     let crash = input.crash_text.as_deref().unwrap_or("");
     let log = input.log_tail.as_deref().unwrap_or("");
+    if let Some(c) = NEEDS_WITH
+        .captures(crash)
+        .or_else(|| NEEDS_WITH.captures(log))
+    {
+        let id = c[2].to_lowercase();
+        if !installed(&id) {
+            return Some(library(&id).param("required_by", c[1].trim()));
+        }
+    }
     let (text, at) = [crash, log].into_iter().find_map(|text| {
         // The class is missing for everyone: a class of the game that is not there is another thing.
         let c = MISSING_CLASS.captures_iter(text).find(|c| {
@@ -394,7 +409,17 @@ pub(crate) fn missing_library(input: &DoctorInput) -> Option<Diagnosis> {
     })?;
     let class = text[at.clone()].replace('/', ".");
     let (_, id) = LIBRARIES.iter().find(|(p, _)| class.starts_with(p))?;
-    let mut d = Diagnosis::new(
+    let mut d = library(id);
+    if let Some(by) = trace_owner(input, &text[at.end..]).flatten()
+        && let Some(id) = stem_tokens(&by.file_name).first()
+    {
+        d = d.param("required_by", id);
+    }
+    Some(d)
+}
+
+fn library(id: &str) -> Diagnosis {
+    Diagnosis::new(
         "missing_dependency",
         Category::MissingDependency,
         Severity::Critical,
@@ -402,18 +427,10 @@ pub(crate) fn missing_library(input: &DoctorInput) -> Option<Diagnosis> {
         "A mod dependency is missing",
         format!("Required mods are missing: {id}. Install them from Modrinth or CurseForge."),
     )
-    .culprit(*id)
+    .culprit(id)
     .param("dependency", id)
     .param("dependencies", id)
-    .fix(FixAction::InstallDependency {
-        mod_id: (*id).into(),
-    });
-    if let Some(by) = trace_owner(input, &text[at.end..]).flatten()
-        && let Some(id) = stem_tokens(&by.file_name).first()
-    {
-        d = d.param("required_by", id);
-    }
-    Some(d)
+    .fix(FixAction::InstallDependency { mod_id: id.into() })
 }
 
 re!(

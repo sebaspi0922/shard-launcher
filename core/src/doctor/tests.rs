@@ -2696,3 +2696,35 @@ fn a_duplicate_in_quilt_does_not_reach_the_next_error() {
     );
     assert!(!kinds(&d).contains(&"dependency_version_mismatch"));
 }
+
+/// Distant Horizons closes the game with a sentence and does not declare what it needs.
+#[test]
+fn a_mod_that_asks_for_another_by_name() {
+    let mut input = crash(
+        "---- Minecraft Crash Report ----\nDescription: loading Distant Horizons. Distant Horizons requires Indium in order to run with Sodium.\n\njava.lang.Exception: Distant Horizons conditional mod Exception\n\tat com.seibel.distanthorizons.common.AbstractModInitializer.logModIncompatibilityErrors(AbstractModInitializer.java:327)\n",
+    );
+    input.mods = files(&["DistantHorizons-3.4.1.jar", "sodium-fabric-0.5.13.jar"]);
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["missing_dependency"]);
+    assert_eq!(param(&d[0], "dependency"), "indium");
+    assert_eq!(param(&d[0], "required_by"), "Distant Horizons");
+    input.mods.push(m("indium-1.0.36.jar"));
+    assert!(!kinds(&analyze(&input)).contains(&"missing_dependency"));
+}
+
+/// Applied and played again within the same second: the game had the fix and it was not enough, but
+/// the doctor said «Fixed: play again».
+#[tokio::test]
+async fn a_fix_from_the_second_the_game_started_was_in_that_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let (id, _) = after_a_game(&core, "").await;
+    let fix = FixAction::SetMemory { mb: 4096 };
+    core.note_fix(&id, &fix, false).await;
+    let now = crate::fsutil::now_secs();
+    let same = core.doctor_fixes(&id, now).await;
+    assert!(same.applied.is_empty(), "{same:?}");
+    assert_eq!(same.tried, std::slice::from_ref(&fix));
+    // A game from before does not have it.
+    assert_eq!(core.doctor_fixes(&id, now - 30).await.applied, [fix]);
+}
