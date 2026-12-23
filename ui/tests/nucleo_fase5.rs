@@ -280,6 +280,11 @@ fn fase5_con_el_nucleo_real() {
             2,
             "the one Roxy brought before it failed counts"
         );
+        // Another window changes the style in the meantime: the wizard saves only its own mark.
+        let mut other = shard_ui::prefs::load(&data, || unreachable!());
+        assert_eq!(other.first_run_done, Some(false));
+        other.style = shard_ui::theme::Style::Aurora;
+        shard_ui::prefs::save(&data, &other).unwrap();
         // Trying again brings what was missing and forgets none.
         std::fs::remove_file(&blocked).unwrap();
         click(&by_label(&ui, "Reintentar"));
@@ -302,10 +307,9 @@ fn fase5_con_el_nucleo_real() {
         });
         // With everything in, the wizard does not come back if the app is closed here. One that
         // was cut before saying so does, and does not offer that `.minecraft` again.
-        assert_eq!(
-            shard_ui::prefs::load(&data, || unreachable!()).first_run_done,
-            Some(true)
-        );
+        let saved = shard_ui::prefs::load(&data, || unreachable!());
+        assert_eq!(saved.first_run_done, Some(true));
+        assert_eq!(saved.style, shard_ui::theme::Style::Aurora);
         let again = FirstRun::new(
             &ui,
             ctl.clone(),

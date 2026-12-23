@@ -76,7 +76,7 @@ where
 }
 
 /// What remains after cutting: each visible folder in `instances/` is a whole instance with
-/// its id, and each `backups/<id>` belongs to one of them. Hidden ones (`.algo`) cannot
+/// its id, and each visible `backups/<id>` belongs to one of them. Hidden ones (`.algo`) cannot
 /// carry `instance.json`: they do not show in the list or take an id. Returns the ids.
 fn instancias_coherentes(datos: &Path, corte: usize) -> Vec<String> {
     let mut ids = Vec::new();
@@ -106,6 +106,9 @@ fn instancias_coherentes(datos: &Path, corte: usize) -> Vec<String> {
     if let Ok(entradas) = fs::read_dir(datos.join("backups")) {
         for e in entradas {
             let id = e.unwrap().file_name().to_string_lossy().into_owned();
+            if id.starts_with(".importando-") {
+                continue;
+            }
             assert!(
                 ids.contains(&id),
                 "corte {corte}: backups/{id} sin instancia ocupa el id"

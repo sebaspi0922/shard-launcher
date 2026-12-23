@@ -189,8 +189,13 @@ fn build_roxy(root: &Path) {
 async fn env() -> Env {
     let tmp = tempfile::tempdir().unwrap();
     let roxy = tmp.path().join(".roxy");
-    let data = tmp.path().join("data");
     build_roxy(&roxy);
+    env_with(tmp, roxy).await
+}
+
+/// The data folder in `tmp`, for the tree already made in `roxy`.
+async fn env_with(tmp: tempfile::TempDir, roxy: PathBuf) -> Env {
+    let data = tmp.path().join("data");
     let core = Core::open(Options {
         data_dir: Some(data.clone()),
         offline: true,
@@ -856,4 +861,102 @@ async fn dos_importaciones_a_la_vez_no_traen_nada_dos_veces() {
     for r in [a, b] {
         assert!(r.is_ok() || r.is_err_and(|e| e.kind() == "import_running"));
     }
+}
+
+/// A folder on another disk than `tmp`, if there is one here.
+fn other_disk(tmp: &Path) -> Option<tempfile::TempDir> {
+    let other = tempfile::tempdir_in("/dev/shm").ok()?;
+    let dev = |p: &Path| fs::metadata(p).unwrap().dev();
+    (dev(tmp) != dev(other.path())).then_some(other)
+}
+
+/// Whether the instance `principal` is whole, with its two backups, and nothing is left halfway.
+async fn assert_principal_is_in(env: &Env) {
+    assert_eq!(ids(env).await, ["principal", "vacia"]);
+    let backups = env.data.join("backups");
+    for name in [
+        "backup-1700000100.zip",
+        "backup-1700000200.zip",
+        "backups.json",
+    ] {
+        assert!(backups.join("principal").join(name).is_file(), "{name}");
+    }
+    for dir in [backups, env.data.join("instances")] {
+        for e in fs::read_dir(dir).unwrap() {
+            let name = e.unwrap().file_name().into_string().unwrap();
+            assert!(!name.starts_with('.'), "{name} is left over");
+        }
+    }
+}
+
+/// `instances/` or `backups/` may be a link to another disk, where a folder of the data disk cannot
+/// be moved to.
+#[tokio::test]
+async fn las_copias_llegan_con_una_carpeta_en_otro_disco() {
+    for linked in ["instances", "backups"] {
+        let env = env().await;
+        let Some(other) = other_disk(&env.data) else {
+            return;
+        };
+        let _ = fs::remove_dir(env.data.join(linked));
+        std::os::unix::fs::symlink(other.path(), env.data.join(linked)).unwrap();
+        let r = env.core.import_roxy(&opts(&env)).await.unwrap();
+        assert!(r.failed.is_none(), "{linked}: {:?}", r.failed);
+        assert_principal_is_in(&env).await;
+    }
+}
+
+/// A shared file or a backup that cannot be read is left out with a warning, and all the rest comes
+/// in. Roxy on another disk: on the same one they are linked without being read.
+#[tokio::test]
+async fn un_archivo_que_no_se_puede_leer_no_deja_fuera_al_resto() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(other) = other_disk(tmp.path()) else {
+        return;
+    };
+    let roxy = other.path().join(".roxy");
+    build_roxy(&roxy);
+    let env = env_with(tmp, roxy).await;
+    let game = env.roxy.join("game");
+    let shut = [
+        game.join("accounts/acc-a/instances/principal-1700000000/backups/backup-1700000100.zip"),
+        game.join("libraries/net/other/2.0/other-2.0.jar"),
+        game.join("java/25/release"),
+    ];
+    for path in &shut {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read(path).is_ok() {
+            return;
+        }
+    }
+    let r = env.core.import_roxy(&opts(&env)).await.unwrap();
+    assert!(r.failed.is_none(), "{:?}", r.failed);
+    assert_eq!(ids(&env).await, ["principal", "vacia"]);
+    for path in &shut {
+        assert!(
+            r.plan
+                .warnings
+                .iter()
+                .any(|w| w.kind == "unreadable_skipped"
+                    && w.message.contains(&path.display().to_string())),
+            "{}: {:?}",
+            path.display(),
+            r.plan.warnings
+        );
+    }
+    // The ones that come after them.
+    for path in [
+        "libraries/org/lib/1.0/lib-1.0.jar",
+        "assets/objects/ab/abcdef0123",
+        "versions/1.20.1/1.20.1.jar",
+    ] {
+        assert!(env.data.join(path).is_file(), "{path}");
+    }
+    assert_eq!(fs::read_dir(env.data.join("java")).unwrap().count(), 0);
+    let index = fs::read_to_string(env.data.join("backups/principal/backups.json")).unwrap();
+    let index: Value = serde_json::from_str(&index).unwrap();
+    let entries = index["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "only the one that is there: {index}");
+    assert_eq!(entries[0]["id"], "backup-1700000200");
 }

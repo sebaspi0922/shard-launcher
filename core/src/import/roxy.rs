@@ -23,7 +23,7 @@ pub use crate::content::{ContentFile, ContentIndex};
 use crate::fsutil::{blocking, mtime_secs, now_secs, write_json};
 use crate::instance::{
     BackupSettings, GameVersion, INSTANCE_SCHEMA, ImportedFrom, Instance, JavaSettings, LoaderKind,
-    Staging, TRASH_BACKUPS, WindowSettings, slugify,
+    Staging, WindowSettings, slugify,
 };
 use crate::launcher::Core;
 use crate::notice::{self, Notice, Warnings};
@@ -245,16 +245,18 @@ impl Core {
             let paths = self.paths().clone();
             let shared = work.shared;
             let progress = progress.clone();
-            match blocking(move || run_shared(&shared, &paths, &progress)).await {
-                Ok(done) => {
-                    report.copied_files += done.copied;
-                    report.linked_files += done.linked;
-                    plan.warnings.extend(done.warnings);
-                }
-                Err(e) => {
-                    plan.warnings.push(notice::import_failed(&e));
-                    failed.get_or_insert(e);
-                }
+            let (done, result) = blocking(move || {
+                let mut done = Done::default();
+                let result = run_shared(&shared, &paths, &progress, &mut done);
+                Ok((done, result))
+            })
+            .await?;
+            report.copied_files += done.copied;
+            report.linked_files += done.linked;
+            plan.warnings.extend(done.warnings);
+            if let Err(e) = result {
+                plan.warnings.push(notice::import_failed(&e));
+                failed.get_or_insert(e);
             }
         }
         failed.map_or(Ok(()), Err)
@@ -285,8 +287,8 @@ impl Core {
         progress: &Arc<Progress>,
         staged: &Staging,
     ) -> Result<(String, Done)> {
-        // The backups go with the instance and `place_imported` moves them to `backups/<id>`.
-        let backups_dst = staged.join(TRASH_BACKUPS);
+        // `place_imported` moves them to `backups/<id>`.
+        let backups_dst = staged.backups.clone();
         // The warnings carry the planned id: the final one is known when it is placed.
         let id = iw.new_id.as_str();
         let job = iw.clone();
@@ -312,9 +314,15 @@ impl Core {
 
         // Backups: lista convertida.
         if !opts.skip_backups && !iw.backups.is_empty() {
+            let brought = |b: &&BackupFile| backups_dst.join(&b.name).exists();
             let index = BackupIndex {
                 schema: crate::backup::BACKUP_SCHEMA,
-                entries: iw.backups.iter().map(|b| b.entry.clone()).collect(),
+                entries: iw
+                    .backups
+                    .iter()
+                    .filter(brought)
+                    .map(|b| b.entry.clone())
+                    .collect(),
             };
             write_json(&backups_dst.join("backups.json"), &index).await?;
         }
@@ -1451,29 +1459,43 @@ fn copy_instance(
         fs::create_dir_all(backups_dst).map_err(|e| Error::io(backups_dst, e))?;
         for backup in &iw.backups {
             let dst = backups_dst.join(&backup.name);
-            match link_or_copy(&backup.path, &dst, backup.size)
-                .map_err(|e| Error::io(&backup.path, e))?
-            {
-                LinkOutcome::Linked => done.linked += 1,
-                LinkOutcome::Copied => done.copied += 1,
-                LinkOutcome::Skipped => {}
-            }
-            progress.tick(1);
+            bring(&backup.path, &dst, backup.size, progress, &mut done)?;
         }
     }
     Ok(done)
 }
 
-/// Links the shared content and copies the Java versions that are missing.
-fn run_shared(shared: &SharedWork, paths: &Paths, progress: &Progress) -> Result<Done> {
-    let mut done = Done::default();
+/// `link_or_copy` of a file of Roxy, counted in `done`. One that cannot be read is left out with a
+/// warning.
+fn bring(src: &Path, dst: &Path, size: u64, progress: &Progress, done: &mut Done) -> Result<()> {
+    match link_or_copy(src, dst, size).map_err(|e| Error::io(src, e)) {
+        Ok(LinkOutcome::Linked) => done.linked += 1,
+        Ok(LinkOutcome::Copied) => done.copied += 1,
+        Ok(LinkOutcome::Skipped) => {}
+        Err(e) if unreadable(&e, src) => done.warnings.push(not_read(&e)),
+        Err(e) => return Err(e),
+    }
+    progress.tick(1);
+    Ok(())
+}
+
+/// Whether what failed with `e` is reading a file of `src`, and not writing its copy: it is read
+/// again, to nowhere.
+fn unreadable(e: &Error, src: &Path) -> bool {
+    let read = |path| fs::File::open(path).and_then(|mut f| io::copy(&mut f, &mut io::sink()));
+    matches!(e, Error::Io { path, .. } if path.starts_with(src) && read(path).is_err())
+}
+
+/// Links the shared content and copies the Java versions that are missing. What cannot be read is
+/// left out with a warning, because it can be downloaded; if it cannot be written, it stops.
+fn run_shared(
+    shared: &SharedWork,
+    paths: &Paths,
+    progress: &Progress,
+    done: &mut Done,
+) -> Result<()> {
     for job in &shared.links {
-        match link_or_copy(&job.src, &job.dst, job.size).map_err(|e| Error::io(&job.src, e))? {
-            LinkOutcome::Linked => done.linked += 1,
-            LinkOutcome::Copied => done.copied += 1,
-            LinkOutcome::Skipped => {}
-        }
-        progress.tick(1);
+        bring(&job.src, &job.dst, job.size, progress, done)?;
     }
 
     for job in &shared.java {
@@ -1487,10 +1509,22 @@ fn run_shared(shared: &SharedWork, paths: &Paths, progress: &Progress) -> Result
         if tmp.exists() {
             fs::remove_dir_all(&tmp).map_err(|e| Error::io(&tmp, e))?;
         }
-        done.copied += copy_entries(&job.src, &tmp, &job.entries, progress)?;
-        fs::rename(&tmp, &dst).map_err(|e| Error::io(&dst, e))?;
+        let copied = copy_entries(&job.src, &tmp, &job.entries, progress).and_then(|copied| {
+            fs::rename(&tmp, &dst).map_err(|e| Error::io(&dst, e))?;
+            Ok(copied)
+        });
+        match copied {
+            Ok(copied) => done.copied += copied,
+            Err(e) => {
+                let _ = fs::remove_dir_all(&tmp);
+                if !unreadable(&e, &job.src) {
+                    return Err(e);
+                }
+                done.warnings.push(not_read(&e));
+            }
+        }
     }
-    Ok(done)
+    Ok(())
 }
 
 /// `fuzz_json_red`: what Roxy leaves on disk as JSON: `instance.json`, `.backups.json` and
@@ -2268,7 +2302,7 @@ mod enlaces {
             }],
         };
         let progress = Progress::new(EventBus::new(), 1);
-        run_shared(&shared, &paths, &progress).unwrap();
+        run_shared(&shared, &paths, &progress, &mut Done::default()).unwrap();
         let destino = paths.java_dir().join("17");
         for enlace in ["bin/rel", "bin/abs"] {
             assert_eq!(

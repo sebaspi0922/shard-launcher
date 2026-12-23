@@ -1385,6 +1385,62 @@ fn importar_que_falla() {
     );
 }
 
+/// The only instance still to come cannot be read: that is not «nothing new», and once the folder
+/// is fixed it comes in without starting Shard again.
+fn lo_que_no_se_puede_leer_se_puede_reintentar() {
+    use shard_ui::first_run::RoxyPlan;
+    let a = app("es");
+    a.first_run.show(1);
+    a.first_run.sources(Ok(fixtures::sample_sources()));
+    let plan = |unread| {
+        let mut plan = fixtures::sample_roxy_plan();
+        plan.instances
+            .retain(|i| i.skipped.is_some() || i.original_id == "vanilla-puro");
+        if unread {
+            plan.instances[0].skipped = Some(lcore::notice::unreadable_skipped("/r/saves"));
+        }
+        RoxyPlan { unread, ..plan }
+    };
+    a.first_run.roxy_plan(Ok(plan(true)));
+    settle();
+    let nothing_new = || {
+        let text = "Nada nuevo que importar · reutiliza 1,2 GB de librerías y assets";
+        ElementHandle::find_by_accessible_label(&a.ui, text).count() == 1
+    };
+    assert!(!nothing_new());
+    let label = || primary(&a.ui).accessible_label().unwrap_or_default();
+    assert_eq!(label(), "Importar");
+    a.rec.take();
+    click(&primary(&a.ui));
+    assert_eq!(a.rec.take()[1..], ["import roxy=true minecraft=false"]);
+    a.first_run.importing("roxy");
+    a.first_run.roxy_plan(Ok(plan(true)));
+    a.first_run.source_failed();
+    a.first_run.imported(
+        0,
+        Some(Failure {
+            kind: "io".into(),
+            cause: None,
+            message: "No hay permiso".into(),
+            detail: "d".into(),
+        }),
+    );
+    settle();
+    assert_eq!(label(), "Reintentar");
+    click(&primary(&a.ui));
+    a.first_run.importing("roxy");
+    a.first_run.roxy_plan(Ok(plan(false)));
+    a.first_run.imported(1, None);
+    settle();
+    assert_eq!(label(), "Siguiente");
+    let mut all_in = plan(false);
+    all_in.instances.retain(|i| i.skipped.is_some());
+    a.first_run.roxy_plan(Ok(all_in));
+    settle();
+    assert!(nothing_new());
+    assert_eq!(a.ctl.appearance.prefs().first_run_done, Some(true));
+}
+
 /// Skipped while it copies, the wizard is only done once everything is in: if not, a notice says
 /// so and it comes back on the next start.
 fn saltar_mientras_importa() {
@@ -1544,6 +1600,7 @@ fn fase5() {
     avisos_de_importar_en_el_idioma_de_la_interfaz();
     origen_con_su_launcher();
     importar_que_falla();
+    lo_que_no_se_puede_leer_se_puede_reintentar();
     saltar_mientras_importa();
     importar_lo_que_quedo_sin_marcar();
 }

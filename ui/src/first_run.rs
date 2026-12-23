@@ -18,10 +18,16 @@ use crate::prefs::UiPrefs;
 use crate::{FirstRunState, LoadState, MainWindow, Route, RoxyRow, art, core_notice, i18n};
 
 /// Must the wizard be shown? Explicitly pending, or unmarked and with no instances or
-/// accounts (`needsFirstRun`).
-pub fn needs_first_run(prefs: &UiPrefs, has_instances: bool, has_accounts: bool) -> bool {
+/// accounts (`needsFirstRun`). Pending and with an import running, it is the one of another window;
+/// unmarked, no window has shown it and the import is the CLI's.
+pub fn needs_first_run(
+    prefs: &UiPrefs,
+    import_running: bool,
+    has_instances: bool,
+    has_accounts: bool,
+) -> bool {
     match prefs.first_run_done {
-        Some(done) => !done,
+        Some(done) => !done && !import_running,
         None => !has_instances && !has_accounts,
     }
 }
@@ -56,6 +62,8 @@ pub struct RoxyPlan {
     pub instances: Vec<Planned>,
     pub shared_bytes: u64,
     pub warnings: Vec<Notice>,
+    /// Something could not be read or brought, so another try may still bring it.
+    pub unread: bool,
 }
 
 /// Section of the `.minecraft` plan (`SectionView`).
@@ -76,16 +84,26 @@ pub struct MinecraftPlan {
     pub warnings: Vec<Notice>,
 }
 
-impl From<lcore::import::ImportPlan> for RoxyPlan {
-    fn from(p: lcore::import::ImportPlan) -> Self {
-        // Why one cannot come in names a path, and it does not fit in its row.
+impl RoxyPlan {
+    fn new(p: lcore::import::ImportPlan, unread: bool) -> Self {
+        // Why one cannot come in names a path, and it does not fit in its row. With a full disk it
+        // is the same for all.
         let why = p.instances.iter().filter_map(|i| i.skipped_notice.clone());
         let mut warnings: Vec<Notice> = why
-            .filter(|n| matches!(n.kind, "unreadable_skipped" | "import_failed"))
+            .filter(|n| {
+                let kinds = [
+                    "unreadable_skipped",
+                    "instance_json_unreadable",
+                    "import_failed",
+                ];
+                kinds.contains(&n.kind)
+            })
             .collect();
         warnings.extend(p.warnings);
+        warnings.dedup();
         Self {
             warnings,
+            unread,
             instances: p
                 .instances
                 .into_iter()
@@ -153,7 +171,7 @@ pub trait FirstRunActions {
     fn import(&self, roxy: bool, minecraft: bool);
     /// Saves the language (`None` = the system's).
     fn save_language(&self, language: Option<String>);
-    /// Guarda `ui.json` (marca de asistente hecho).
+    /// Saves in `ui.json` whether the wizard is done.
     fn save_prefs(&self, prefs: &UiPrefs);
     /// Reads the instances again (after importing).
     fn reload(&self);
@@ -501,6 +519,7 @@ impl FirstRun {
                 let todo: Vec<&Planned> =
                     p.instances.iter().filter(|i| i.skipped.is_none()).collect();
                 st.set_roxy_count(todo.len() as i32);
+                st.set_roxy_unread(p.unread);
                 st.set_roxy_size(
                     i18n::format_bytes(&lang, todo.iter().map(|i| i.bytes).sum()).into(),
                 );
@@ -576,17 +595,6 @@ fn strings(list: &[String]) -> ModelRc<slint::SharedString> {
     ))
 }
 
-async fn roxy_plan(core: &lcore::Core, lang: &str) -> Result<RoxyPlan, Failure> {
-    let opts = lcore::import::RoxyImportOptions {
-        dry_run: true,
-        ..Default::default()
-    };
-    core.plan_roxy_import(&opts)
-        .await
-        .map(RoxyPlan::from)
-        .map_err(|e| Failure::new(lang, &e))
-}
-
 /// The wizard against the core (replaces `api/import.rs`).
 pub struct CoreFirstRun {
     pub backend: crate::backend::Backend,
@@ -626,7 +634,15 @@ impl FirstRunActions for CoreFirstRun {
     fn plan_roxy(&self) {
         let (core, lang) = (self.backend.core.clone(), self.lang.clone());
         self.backend.rt.spawn(async move {
-            let r = roxy_plan(&core, &lang).await;
+            let opts = lcore::import::RoxyImportOptions {
+                dry_run: true,
+                ..Default::default()
+            };
+            let r = core
+                .import_roxy(&opts)
+                .await
+                .map(|r| RoxyPlan::new(r.plan, r.failed.is_some()))
+                .map_err(|e| Failure::new(&lang, &e));
             post(move |f| f.roxy_plan(r));
         });
     }
@@ -654,10 +670,6 @@ impl FirstRunActions for CoreFirstRun {
             let mut error = None;
             if roxy {
                 post(|f| f.importing("roxy"));
-                // The one on screen may be from before an earlier try, or before the person fixed
-                // what failed.
-                let plan = roxy_plan(&core, &lang).await;
-                post(move |f| f.roxy_plan(plan));
                 let opts = lcore::import::RoxyImportOptions {
                     dry_run: false,
                     ..Default::default()
@@ -665,6 +677,9 @@ impl FirstRunActions for CoreFirstRun {
                 let failed = match core.import_roxy(&opts).await {
                     Ok(r) => {
                         count += r.imported.len() as u32;
+                        // What came in and what was left out, instead of what was foreseen.
+                        let plan = RoxyPlan::new(r.plan, r.failed.is_some());
+                        post(move |f| f.roxy_plan(Ok(plan)));
                         r.failed
                     }
                     Err(e) => Some(e),
@@ -703,7 +718,7 @@ impl FirstRunActions for CoreFirstRun {
 
     fn save_prefs(&self, prefs: &UiPrefs) {
         // On the UI thread, like Settings: no crossed writes.
-        if let Err(e) = crate::prefs::save(self.backend.core.paths().root(), prefs) {
+        if let Err(e) = crate::prefs::save_first_run(self.backend.core.paths().root(), prefs) {
             tracing::warn!(error = %e, "no se pudo guardar ui.json");
         }
     }
@@ -737,10 +752,11 @@ mod tests {
             skipped_reason: Some(n.message.clone()),
             skipped_notice: Some(n),
         });
-        let plan = RoxyPlan::from(lcore::import::ImportPlan {
+        let plan = lcore::import::ImportPlan {
             instances: instances.collect(),
             ..Default::default()
-        });
+        };
+        let plan = RoxyPlan::new(plan, true);
         assert_eq!(
             super::notices("es", &plan.warnings),
             ["No se puede leer /roxy/saves; no se importa"]
@@ -750,18 +766,29 @@ mod tests {
     #[test]
     fn asistente_solo_la_primera_vez() {
         let mut p = UiPrefs::default();
-        assert!(needs_first_run(&p, false, false));
+        assert!(needs_first_run(&p, false, false, false));
         assert!(
-            !needs_first_run(&p, true, false),
+            needs_first_run(&p, true, false, false),
+            "nobody has shown it: the import is the CLI's"
+        );
+        assert!(
+            !needs_first_run(&p, false, true, false),
             "con instancias, sin marca: no"
         );
         assert!(
-            !needs_first_run(&p, false, true),
+            !needs_first_run(&p, false, false, true),
             "con cuentas, sin marca: no"
         );
         p.first_run_done = Some(false);
-        assert!(needs_first_run(&p, true, true), "pendiente a mano: sí");
+        assert!(
+            needs_first_run(&p, false, true, true),
+            "pendiente a mano: sí"
+        );
+        assert!(
+            !needs_first_run(&p, true, true, true),
+            "another window is importing"
+        );
         p.first_run_done = Some(true);
-        assert!(!needs_first_run(&p, false, false));
+        assert!(!needs_first_run(&p, false, false, false));
     }
 }

@@ -10,6 +10,8 @@ use crate::theme::Style;
 /// Maximum size that is read (like the bridge).
 const MAX_BYTES: u64 = 256 * 1024;
 
+const FIRST_RUN_DONE: &str = "first_run_done";
+
 /// Value of `library_edition` that does not filter.
 pub const ALL_EDITIONS: &str = "all";
 
@@ -119,7 +121,7 @@ pub fn parse(json: &str) -> UiPrefs {
         blur: number("blur", d.blur, 0.0, 40.0),
         dim: number("dim", d.dim, 0.0, 0.85),
         performance: j.get("performance").and_then(|b| b.as_bool()) == Some(true),
-        first_run_done: j.get("first_run_done").and_then(|b| b.as_bool()),
+        first_run_done: j.get(FIRST_RUN_DONE).and_then(|b| b.as_bool()),
         // An edition in any case is read in lowercase, the way it is saved.
         library_edition: j
             .get("library_edition")
@@ -173,7 +175,7 @@ impl UiPrefs {
         j.insert("dim".into(), self.dim.into());
         j.insert("performance".into(), self.performance.into());
         if let Some(done) = self.first_run_done {
-            j.insert("first_run_done".into(), done.into());
+            j.insert(FIRST_RUN_DONE.into(), done.into());
         }
         j.insert(
             "library_edition".into(),
@@ -187,9 +189,35 @@ impl UiPrefs {
     }
 }
 
-/// Saves `<datos>/ui.json` (temporary file and rename, like the bridge).
+/// Saves `<datos>/ui.json`. Another window may have finished the first-run wizard after `p` was
+/// read: done stays done.
 pub fn save(root: &Path, p: &UiPrefs) -> std::io::Result<()> {
-    let text = serde_json::to_string_pretty(&p.to_json()).map_err(std::io::Error::other)?;
+    let mut json = p.to_json();
+    if on_disk(root).is_some_and(|j| j[FIRST_RUN_DONE] == true) {
+        json[FIRST_RUN_DONE] = true.into();
+    }
+    write(root, &json)
+}
+
+/// Saves only `first_run_done`: while this window imported, another one may have changed the rest.
+/// Without a file, all of `p`.
+pub fn save_first_run(root: &Path, p: &UiPrefs) -> std::io::Result<()> {
+    let mut json = on_disk(root).unwrap_or_else(|| p.to_json());
+    json[FIRST_RUN_DONE] = p.first_run_done.into();
+    write(root, &json)
+}
+
+/// The object that is in `ui.json` now, if there is a valid one.
+fn on_disk(root: &Path) -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string(root.join("ui.json")).ok()?;
+    serde_json::from_str(&text)
+        .ok()
+        .filter(serde_json::Value::is_object)
+}
+
+/// Temporary file and rename, like the bridge.
+fn write(root: &Path, json: &serde_json::Value) -> std::io::Result<()> {
+    let text = serde_json::to_string_pretty(json).map_err(std::io::Error::other)?;
     let path = root.join("ui.json");
     let tmp = root.join(".ui.json.tmp");
     std::fs::write(&tmp, text)?;
@@ -252,6 +280,35 @@ mod tests {
         assert!(j.get("background_path").is_none() && j.get("first_run_done").is_none());
         assert_eq!(j["style"], "shard");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Two windows share the file: each one keeps what the other saved of what is not its own.
+    #[test]
+    fn dos_ventanas_no_se_pisan_la_marca_ni_el_estilo() {
+        let dir = tempfile::tempdir().unwrap();
+        let on_disk = || load(dir.path(), || unreachable!("the file is there"));
+        let mut importing = UiPrefs {
+            first_run_done: Some(false),
+            ..UiPrefs::default()
+        };
+        save_first_run(dir.path(), &importing).unwrap();
+        assert_eq!(on_disk(), importing, "without a file, everything");
+        let mut other = on_disk();
+        other.style = Style::Aurora;
+        save(dir.path(), &other).unwrap();
+
+        importing.first_run_done = Some(true);
+        save_first_run(dir.path(), &importing).unwrap();
+        assert_eq!(on_disk().style, Style::Aurora);
+        other.library_edition = "java".into();
+        save(dir.path(), &other).unwrap();
+        assert_eq!(on_disk().library_edition, "java");
+        assert_eq!(on_disk().first_run_done, Some(true));
+
+        // Only the wizard opens it again, when it imports something else.
+        importing.first_run_done = Some(false);
+        save_first_run(dir.path(), &importing).unwrap();
+        assert_eq!(on_disk().first_run_done, Some(false));
     }
 
     #[test]

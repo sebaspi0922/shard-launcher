@@ -56,6 +56,8 @@ export global FirstRunState {
     in property <string> roxy-plan-error;
     // Resumen: instancias a importar, su tamaño y lo compartido.
     in property <int> roxy-count;
+    // Something of it could not be read or brought: it can still come in, whatever the count says.
+    in property <bool> roxy-unread;
     in property <string> roxy-size;
     in property <string> roxy-shared;
     in property <[RoxyRow]> roxy-rows;
@@ -90,7 +92,7 @@ export global FirstRunState {
     // Something ticked is still to come (a Roxy with nothing new is not), and something ticked
     // failed.
     out property <bool> chosen: sources-state == LoadState.ready
-        && (failed || take-minecraft || (take-roxy && (roxy-plan-state != LoadState.ready || roxy-count > 0)));
+        && (failed || take-minecraft || (take-roxy && (roxy-plan-state != LoadState.ready || roxy-count > 0 || roxy-unread)));
     out property <bool> failed: (take-roxy && roxy-status == 3) || (take-minecraft && minecraft-status == 3);
 }
 
@@ -460,13 +462,16 @@ component ImportStep inherits VerticalLayout {
                     if FirstRunState.roxy-plan-state == LoadState.loading: Rectangle { height: 2px; background: Palette.progress-track; }
                     if FirstRunState.roxy-plan-state == LoadState.failed: ErrorNote { message: FirstRunState.roxy-plan-error; }
                     if FirstRunState.roxy-plan-state == LoadState.ready: VerticalLayout {
-                        Wrapped {
-                            text: (FirstRunState.roxy-count == 0 ? @tr("firstRunRoxySummary.zero", FirstRunState.roxy-size, FirstRunState.roxy-shared)
-                                : @tr("firstRunRoxySummary" | "firstRunRoxySummary" % FirstRunState.roxy-count, FirstRunState.roxy-size, FirstRunState.roxy-shared));
-                            style: Type.body-small;
-                            color: Palette.text-secondary;
+                        // With nothing to count, the notices below say why.
+                        if FirstRunState.roxy-count > 0 || !FirstRunState.roxy-unread: VerticalLayout {
+                            padding-bottom: 12px;
+                            Wrapped {
+                                text: (FirstRunState.roxy-count == 0 ? @tr("firstRunRoxySummary.zero", FirstRunState.roxy-size, FirstRunState.roxy-shared)
+                                    : @tr("firstRunRoxySummary" | "firstRunRoxySummary" % FirstRunState.roxy-count, FirstRunState.roxy-size, FirstRunState.roxy-shared));
+                                style: Type.body-small;
+                                color: Palette.text-secondary;
+                            }
                         }
-                        Rectangle { height: 12px; }
                         for r in FirstRunState.roxy-rows: VerticalLayout {
                             padding-bottom: 6px;
                             HorizontalLayout {

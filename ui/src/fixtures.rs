@@ -1240,6 +1240,7 @@ pub fn sample_roxy_plan() -> RoxyPlan {
         ],
         shared_bytes: (1.2 * GB).round() as u64,
         warnings: vec![],
+        unread: false,
     }
 }
 
