@@ -3907,6 +3907,7 @@ mod tests {
                     running: false,
                     ended_at: Some(now_secs()),
                     stop_requested: false,
+                    ending: None,
                 };
                 core.write_launch_record(&id, &record).await.unwrap();
             }

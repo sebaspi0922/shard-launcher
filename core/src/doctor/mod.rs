@@ -6,6 +6,7 @@ mod alternatives;
 pub(crate) mod autofix;
 pub mod bisect;
 mod damaged;
+mod ending;
 mod fabric_messages;
 mod fixes;
 pub mod identify;
@@ -37,6 +38,7 @@ pub use rules::Evidence;
 
 use crate::instance::LoaderKind;
 use crate::launcher::Core;
+use crate::sessions::Ending;
 use crate::{Error, Result};
 
 /// How much is read from the end of `latest.log`.
@@ -158,6 +160,8 @@ pub struct DoctorInput {
     pub crash_text: Option<String>,
     pub hs_err_text: Option<String>,
     pub log_tail: Option<String>,
+    /// How the process ended, if the launcher saw it.
+    pub ending: Option<Ending>,
     pub mods: Vec<ModFile>,
     pub loader: LoaderKind,
     /// Memoria efectiva de la instancia.
@@ -195,6 +199,7 @@ impl Default for DoctorInput {
             crash_text: None,
             hs_err_text: None,
             log_tail: None,
+            ending: None,
             mods: Vec::new(),
             loader: LoaderKind::Vanilla,
             memory_mb: 4096,
@@ -259,11 +264,12 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
             found.push(d);
         }
     }
-    if found.is_empty() && ctx.crashed && !input.applied.is_empty() {
+    let closed_badly = ctx.crashed || input.ending.is_some_and(|e| e.is_failure());
+    if found.is_empty() && closed_badly && !input.applied.is_empty() {
         settled = true;
     }
-    if found.is_empty() && ctx.crashed && !settled {
-        found.push(signatures::unknown_crash(input));
+    if found.is_empty() && closed_badly && !settled {
+        found.push(ending::unexplained(input));
     }
     rules::resource_packs(input, &mut found);
     rules::shaders(input, &mut found);
@@ -620,6 +626,7 @@ impl Core {
             crash_text,
             hs_err_text,
             log_tail,
+            ending: last.and_then(|r| r.ending),
             mods,
             loader: instance.game.loader,
             memory_mb: instance.memory_mb(settings.default_memory_mb),

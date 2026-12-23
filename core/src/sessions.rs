@@ -55,6 +55,27 @@ pub struct LaunchRecord {
     /// launched it does not report the signal as a failure, and nobody sends it a second one.
     #[serde(default)]
     pub stop_requested: bool,
+    /// How it ended, if whoever launched it saw it and Shard did not ask it to close. Without a
+    /// crash report it is all the doctor has to know that the game did not close normally.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ending: Option<Ending>,
+}
+
+/// How the process of a game ended.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ending {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<i32>,
+    /// The Unix signal that killed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<i32>,
+}
+
+impl Ending {
+    /// It closed by itself or something killed it, and not because the player left.
+    pub fn is_failure(&self) -> bool {
+        self.signal.is_some() || self.code.is_some_and(|c| c != 0)
+    }
 }
 
 /// What `stop_instance` did.
@@ -130,6 +151,25 @@ impl Core {
             tracing::warn!("another Shard does not finish changing the game records");
         }
         (all, here)
+    }
+
+    /// Saves how a watched game ended, in its own record: another process may have closed it
+    /// already, or launched the instance again.
+    pub(crate) async fn record_ending(
+        &self,
+        instance_id: &str,
+        pid: Option<u32>,
+        started_at: i64,
+        ending: Ending,
+    ) -> Result<()> {
+        let _cierre = self.sessions_turn().await;
+        match self.last_launch(instance_id).await? {
+            Some(mut r) if r.pid == pid && r.started_at == started_at => {
+                r.ending = Some(ending);
+                self.write_launch_record(instance_id, &r).await
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Closes the game that this process was watching and adds its time, only once.
@@ -904,6 +944,7 @@ pub(crate) mod tests {
             running: true,
             ended_at: None,
             stop_requested: false,
+            ending: None,
         }
     }
 
@@ -1593,6 +1634,7 @@ pub(crate) mod tests {
             running: false,
             ended_at: Some(started + 50),
             stop_requested: false,
+            ending: None,
         };
         core.write_launch_record(&cerrada, &terminada)
             .await
@@ -2162,7 +2204,7 @@ pub(crate) mod tests {
                 let core = core(dir.path()).await;
                 let id = nueva_instancia(&core, "X").await;
                 core.update_instance(&id, |i| i.playtime_seconds = antes).await.unwrap();
-                let registro = LaunchRecord { started_at: started, pid: None, running, ended_at: ended, stop_requested: false };
+                let registro = LaunchRecord { started_at: started, pid: None, running, ended_at: ended, stop_requested: false, ending: None };
                 core.write_launch_record(&id, &registro).await.unwrap();
                 if log >= 0 {
                     log_con_mtime(&core, &id, log);
