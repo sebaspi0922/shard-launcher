@@ -95,12 +95,17 @@ fn first_card_y(ui: &MainWindow) -> f32 {
     by_id(ui, "card")[0].absolute_position().y
 }
 
-/// Left, top, right and bottom of the only element with that id.
+/// Left, top, right and bottom.
+fn bordes(e: &ElementHandle) -> [f32; 4] {
+    let (p, s) = (e.absolute_position(), e.size());
+    [p.x, p.y, p.x + s.width, p.y + s.height]
+}
+
+/// Those of the only element with that id.
 fn caja(ui: &MainWindow, id: &str) -> [f32; 4] {
     let e = by_id(ui, id);
     assert_eq!(e.len(), 1, "{id}");
-    let (p, s) = (e[0].absolute_position(), e[0].size());
-    [p.x, p.y, p.x + s.width, p.y + s.height]
+    bordes(&e[0])
 }
 
 /// Resizes to a physical size, as winit sends it: the UI sets its scale with it.
@@ -251,7 +256,7 @@ fn biblioteca_con_ediciones() {
     ctl.set_instances(mixta());
     let st = ui.global::<InstancesState>();
 
-    // 1. All: each card with its badge and its version without the edition.
+    // 1. All: each card with its edition and its version without repeating it.
     assert_eq!(pills(&ui), ["Todas", "Java", "Bedrock", "Horizon"]);
     let items = ui_items(&ui);
     assert_eq!(items.len(), 5);
@@ -274,12 +279,31 @@ fn biblioteca_con_ediciones() {
         meta("Create: Aeronáutica"),
         ("java".into(), "1.20.1 · Forge".into())
     );
-    // The word of the edition is on each card: no colour stands in for it.
+    // The word of the edition starts the line of each card: no colour stands in for it.
     let mut palabras = labels(&ui, "card-edition");
     palabras.sort();
     assert_eq!(palabras, ["Bedrock", "Horizon", "Java", "Java", "Java"]);
     let con_chips = first_card_y(&ui);
     snap(&ui, &out.join("biblioteca-todas.png"));
+    // The line of a Horizon nightly does not fit in a card: its tooltip has the end that is cut.
+    let card = by_id(&ui, "card")
+        .into_iter()
+        .find(|e| e.accessible_label().as_deref() == Some("Skyblock técnico"))
+        .expect("the Horizon card");
+    let [left, _, _, bottom] = bordes(&card);
+    ui.window().dispatch_event(WindowEvent::PointerMoved {
+        position: slint::LogicalPosition::new(left + 20.0, bottom - 20.0),
+    });
+    settle();
+    assert!(ui.global::<Tips>().get_shown());
+    assert_eq!(
+        ui.global::<Tips>().get_text(),
+        "26.3 · nightly 2026-12-13 · hace 2 meses"
+    );
+    // And does not cover it.
+    assert!(caja(&ui, "tooltip")[1] > bottom - 12.0);
+    ui.window().dispatch_event(WindowEvent::PointerExited);
+    settle();
 
     // 2. The pill filters, and it is remembered.
     click_y_settle(&pill(&ui, "Bedrock"));
@@ -377,6 +401,18 @@ fn biblioteca_con_ediciones() {
     assert_eq!(con_chips - sin_chips, 48.0, "la fila ocupa 36 + 12 px");
     snap(&ui, &out.join("biblioteca-solo-java.png"));
     assert!(labels(&ui, "card-edition").is_empty());
+    let [_, top, _, bottom] = by_id(&ui, "card").first().map(bordes).unwrap();
+    assert_eq!(bottom - top, 184.0);
+    assert_eq!(
+        labels(&ui, "card-line"),
+        [
+            "1.21.4 · Fabric · hace 2 horas",
+            "1.21.4 · Vanilla · ayer",
+            "1.20.1 · Forge · hace 3 días",
+            "1.21.1 · NeoForge · hace 2 meses",
+            "1.21.5 · Quilt · sin jugar todavía",
+        ]
+    );
     detail.open("vanilla-puro", None);
     detail.loaded(
         "vanilla-puro",

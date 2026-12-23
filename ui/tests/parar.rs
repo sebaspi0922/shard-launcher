@@ -225,12 +225,12 @@ fn caja(e: &ElementHandle) -> [f32; 4] {
     [p.x, p.y, p.x + s.width, p.y + s.height]
 }
 
-/// A 1080p screen at 125 %, maximised, with two editions: a card has its Parar where the
-/// dialog puts its buttons.
+/// In a wide and low window, with two editions, a card has its Parar where the dialog puts its
+/// buttons (1506 × 720 logical: the UI is at its smallest scale, 0.8).
 fn el_doble_clic_no_contesta_la_pregunta() {
     let a = vacia(Route::Instances);
     a.ui.window()
-        .set_size(slint::LogicalSize::new(1536.0, 816.0));
+        .set_size(slint::LogicalSize::new(1205.0, 576.0));
     let mut l: Vec<_> = (0..10)
         .map(|i| {
             let mut r = fixtures::sample_instances()[0].clone();

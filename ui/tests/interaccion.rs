@@ -697,6 +697,9 @@ fn icono_con_el_paisaje() {
     assert!(st.invoke_icon_art("a".into(), 40.0) == icon);
     assert!(a.ctl.instance_icon("b", 40.0) != icon);
     assert_eq!(a.ctl.landscapes_painted(), before);
+    // A cover is painted at the size it asks for, and not stretched to it.
+    let cover = st.invoke_art("a".into(), 273.0, 120.0);
+    assert_eq!((cover.size().width, cover.size().height), (273, 120));
 }
 
 fn jugar_con_progreso_hasta_en_juego() {

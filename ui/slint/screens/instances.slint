@@ -10,7 +10,7 @@ import { FilledButton, OutlinedButton, TextButton, SegmentedIcons, PlayButton, L
 import { StopState } from "../components/stop.slint";
 import { TextField } from "../components/inputs.slint";
 import { EmptyState, ErrorNote } from "../components/feedback.slint";
-import { TipArea, Tag, MetaLine } from "../components/common.slint";
+import { TipArea, MetaLine } from "../components/common.slint";
 import { PillTabs, PillItem } from "../components/pills.slint";
 
 // An instance ready to paint (Rust prepares it in `state::instances`).
@@ -59,8 +59,8 @@ export global InstancesState {
     callback new-instance;
     callback show-trash;
     callback retry;
-    // Block landscape of the card (art.dart) for a logical width.
-    pure callback art(string, float) -> image;
+    // Block landscape of a cover (art.dart) for a logical width and height.
+    pure callback art(string, float, float) -> image;
     // Square of the instance's landscape, for a logical side.
     pure callback icon-art(string, float) -> image;
     // Edition word for a data line; "" when it would only repeat what is obvious.
@@ -121,7 +121,9 @@ component InstanceCard inherits ListCell {
     in property <InstanceItem> item;
     callback open;
     callback play;
-    height: 232px;
+    // The time played is in the list and in the header of the instance. The last session goes in
+    // lower case, after other data.
+    property <string> data: Fmt.dot(root.item.meta, Fmt.last-session(root.item.last-ago).to-lowercase());
     card: true;
     hovered: ta.has-hover || play-btn.has-hover;
     border-radius: Theme.radius-card + 2px;
@@ -130,17 +132,35 @@ component InstanceCard inherits ListCell {
     accessible-id: "card";
     accessible-label: item.name;
     accessible-action-default => { open(); }
-    ta := TipArea { tip: name.elided ? root.item.name : line.elided ? root.item.meta : ""; mouse-cursor: pointer; clicked => { root.press(); } }
+    ta := TipArea {
+        tip: Fmt.dot(name.elided ? root.item.name : "", line.elided ? root.data : "");
+        // Under the words, not over them.
+        tip-y: inner.y + name.y;
+        tip-height: line.y + line.height - name.y;
+        mouse-cursor: pointer;
+        clicked => { root.press(); }
+    }
     // The cover stays behind the ring without changing the Tab order.
-    Image {
+    cover := Image {
         z: -1;
         x: Theme.card-edge;
         y: Theme.card-edge;
         width: parent.width - 2 * Theme.card-edge;
-        height: 104px;
-        source: InstancesState.art(root.item.id, self.width / 1px);
+        height: 120px;
+        source: InstancesState.art(root.item.id, self.width / 1px, self.height / 1px);
         image-fit: fill;
         accessible-role: none;
+    }
+    // The sky darkens behind the button, which can have the same tone as the cover: even over the
+    // brightest block its edge keeps 3:1. The ground stays as it is.
+    Rectangle {
+        z: -1;
+        x: cover.x;
+        y: cover.y;
+        width: cover.width;
+        height: cover.height;
+        opacity: play-btn.opacity;
+        background: @linear-gradient(180deg, Palette.scrim.with-alpha(0.42) 0%, Palette.scrim.with-alpha(0.42) 42%, Palette.scrim.with-alpha(0) 75%);
     }
     // Inside the edge, like the cover.
     inner := Rectangle {
@@ -148,12 +168,6 @@ component InstanceCard inherits ListCell {
         y: Theme.card-edge;
         width: parent.width - 2 * Theme.card-edge;
         height: parent.height - 2 * Theme.card-edge;
-        if InstancesState.edition-tag(root.item.edition) != "": Tag {
-            x: 12px;
-            y: 12px;
-            text: Fmt.edition(root.item.edition);
-            accessible-id: "card-edition";
-        }
         play-btn := PlayButton {
             x: parent.width - self.width - 12px;
             y: 12px;
@@ -165,36 +179,22 @@ component InstanceCard inherits ListCell {
             clicked => { root.play(); }
             stop => { StopState.ask(root.item.id); }
         }
-        InstanceIcon {
-            x: 16px;
-            y: 104px - 24px;
-            // No id, so it keeps its initials: the cover is already that landscape.
-            item: { name: root.item.name, initials: root.item.initials, icon-from: root.item.icon-from, icon-to: root.item.icon-to };
-            size: 48px;
-            accessible-id: "card-icon";
-        }
         name := Txt {
             x: 16px;
-            y: 104px + 48px - 16px;
+            y: 130px;
             width: parent.width - 32px;
             text: root.item.name;
-            style: Type.title-medium;
+            style: Type.title;
         }
         line := MetaLine {
             x: 16px;
-            y: name.y + name.height + 3px;
+            y: name.y + name.height + 2px;
             width: parent.width - 32px;
             height: 17px;
-            text: root.item.meta;
-        }
-        // Bottom row: it ends 16 px above the end (translate -16).
-        MetaLine {
-            x: 16px;
-            y: parent.height - 16px - self.height;
-            width: parent.width - 32px;
-            height: 17px;
-            text: Fmt.dot(root.item.playtime >= 60 ? Fmt.playtime(root.item.playtime) : "", Fmt.last-session(root.item.last-ago));
-            color: Palette.text-muted;
+            edition: InstancesState.edition-tag(root.item.edition);
+            text: root.data;
+            edition-id: "card-edition";
+            line-id: "card-line";
         }
     }
 }
@@ -298,9 +298,11 @@ export component InstancesPage inherits Rectangle {
     property <length> chips-h: InstancesState.show-editions ? 36px + 12px : 0px;
     property <length> body-y: chips-y + chips-h;
     property <length> avail: root.width - 2 * pad;
-    // SliverGridDelegateWithMaxCrossAxisExtent(300, 232, 16, 16).
+    // Cards of 300 at most, 16 apart.
     property <int> cols: max(1, ceil(avail / (300px + 16px)));
     property <length> card-w: (avail - (cols - 1) * 16px) / cols;
+    // Cover of 120, the name and the data line.
+    property <length> card-h: 184px;
     // List: one column; two when a single row would end up stretched.
     property <int> row-cols: avail >= 1440px ? 2 : 1;
     property <length> row-w: (avail - (row-cols - 1) * 16px) / row-cols;
@@ -442,13 +444,14 @@ export component InstancesPage inherits Rectangle {
         if root.state == LoadState.ready && root.items.length > 0 && InstancesState.grid: Flickable {
             x: root.pad;
             width: root.avail;
-            content-height: ceil(root.items.length / root.cols) * (232px + 16px) - 16px + 32px;
+            content-height: ceil(root.items.length / root.cols) * (root.card-h + 16px) - 16px + 32px;
             for it[i] in root.items: InstanceCard {
                 index: i; total: root.items.length; columns: root.cols;
                 destination <=> root.destination;
                 x: mod(i, root.cols) * (root.card-w + 16px);
-                y: floor(i / root.cols) * (232px + 16px);
+                y: floor(i / root.cols) * (root.card-h + 16px);
                 width: root.card-w;
+                height: root.card-h;
                 item: it;
                 open => { InstancesState.open(it.id); }
                 play => { InstancesState.play(it.id); }

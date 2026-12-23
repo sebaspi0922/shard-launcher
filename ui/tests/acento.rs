@@ -213,8 +213,8 @@ fn the_hero_and_the_cards_have_no_loader_dot() {
     assert_eq!(cards.len(), 5);
     for card in cards {
         let p = card.absolute_position();
-        // The version line, under the cover, the icon and the name.
-        let dots = loader_dots(&ui, p.x + 16.0, p.y + 158.0, 40.0, 20.0);
+        // The data line, under the cover and the name.
+        let dots = loader_dots(&ui, p.x + 16.0, p.y + 154.0, 40.0, 17.0);
         assert!(dots.is_empty(), "{:?}: {dots:?}", card.accessible_label());
     }
     ui.hide().unwrap();
@@ -227,14 +227,14 @@ fn the_hero_and_the_cards_have_no_loader_dot() {
 fn cards_and_rows_stay_lit_over_their_play_button() {
     let (ui, ctl) = app(Route::Instances);
     let c = ui.global::<Palette>();
-    // 6 px inside the left edge, at mid height: clear of the cover, the icon and the dividers.
+    // 6 px inside the left edge, near the bottom: clear of the cover, the icon and the dividers.
     let grounds = |id: &str| {
         let s = snap(&ui);
         by_id(&ui, id)
             .iter()
             .map(|e| {
                 let (p, size) = (e.absolute_position(), e.size());
-                pixel(&s, p.x + 6.0, p.y + size.height / 2.0)
+                pixel(&s, p.x + 6.0, p.y + size.height * 0.8)
             })
             .collect::<Vec<_>>()
     };

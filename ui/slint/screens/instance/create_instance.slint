@@ -463,7 +463,7 @@ component EditionTile inherits ListCell {
         y: Theme.card-edge;
         width: parent.width - 2 * Theme.card-edge;
         height: 104px;
-        source: InstancesState.art(root.info.art, self.width / 1px);
+        source: InstancesState.art(root.info.art, self.width / 1px, self.height / 1px);
         image-fit: fill;
         accessible-role: none;
     }
