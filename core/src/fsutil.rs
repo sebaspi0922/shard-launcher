@@ -51,6 +51,11 @@ pub async fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         tokio::io::AsyncWriteExt::write_all(&mut file, bytes)
             .await
             .map_err(|e| Error::io(&tmp, e))?;
+        // `write_all` returns before the disk has answered, and `sync_all` hides that error (a
+        // full disk): only `flush` gives it, and without it a cut file would replace the good one.
+        tokio::io::AsyncWriteExt::flush(&mut file)
+            .await
+            .map_err(|e| Error::io(&tmp, e))?;
         file.sync_all().await.map_err(|e| Error::io(&tmp, e))?;
         tokio::fs::rename(&tmp, path)
             .await
@@ -340,5 +345,51 @@ mod tests {
             terminadas > 0,
             "ninguna escritura llegó a terminar en 40 sondeos"
         );
+    }
+
+    /// Set in the child process of `a_full_disk_keeps_the_previous_file`: the file to write over.
+    #[cfg(unix)]
+    const FULL_DISK: &str = "SHARD_TEST_FULL_DISK";
+
+    /// With no room for the new content, the write fails and the old file stays whole. The full
+    /// disk is a file size limit, which is for the whole process: it is set in a child one.
+    #[cfg(unix)]
+    #[test]
+    fn a_full_disk_keeps_the_previous_file() {
+        if let Some(path) = std::env::var_os(FULL_DISK).map(PathBuf::from) {
+            let limit = libc::rlimit {
+                rlim_cur: 64,
+                rlim_max: 64,
+            };
+            // SAFETY: this process only runs this test. Without the handler, the system kills
+            // whoever goes over the limit instead of failing the write.
+            unsafe {
+                libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+                assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &limit), 0);
+            }
+            let r = rt().block_on(write_json(&path, &vec!["new"; 100]));
+            let left = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(left, "\"old\"", "the write returned {r:?}");
+            assert!(r.is_err());
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, "\"old\"").unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "fsutil::tests::a_full_disk_keeps_the_previous_file",
+            ])
+            .env(FULL_DISK, &path)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        // "1 passed": with another name the child would run nothing and also succeed.
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "{stdout}"
+        );
+        assert_eq!(nombres(dir.path()), ["settings.json"]);
     }
 }
