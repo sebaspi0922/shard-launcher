@@ -381,7 +381,7 @@ mod tests {
         .unwrap();
         let known = load(dir.path(), || unreachable!("the file is there"));
         let mut p = known.clone();
-        p.blur = 7.0;
+        p.style = Style::Aurora;
         save_changes(dir.path(), &known, &p).unwrap();
         assert_eq!(load(dir.path(), || unreachable!()), p);
     }
