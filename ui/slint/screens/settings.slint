@@ -269,7 +269,16 @@ component BackgroundOption inherits GroupItem {
                 Icon { glyph: Icons.edit; size: 16px; color: Palette.text; }
                 // Its own Tab stop: the card's group only chooses the background.
                 edit-fr := FocusRing { activated => { root.edit(); } }
-                edit-ta := TipArea { tip: @tr("appearanceChangeImage"); mouse-cursor: pointer; clicked => { edit-fr.clicked(); root.edit(); } }
+                edit-ta := TipArea {
+                    // 36 to press, 32 to see.
+                    x: -2px;
+                    y: -2px;
+                    width: 36px;
+                    height: 36px;
+                    tip: @tr("appearanceChangeImage");
+                    mouse-cursor: pointer;
+                    clicked => { edit-fr.clicked(); root.edit(); }
+                }
             }
         }
         HorizontalLayout {

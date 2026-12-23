@@ -75,6 +75,7 @@ System notifications: game closed with an error, modpack download finished and a
 - **Motion:** short transitions (150–250 ms), soft springs in dialogs and respect for "reduce motion".
 - **Scaling:** the UI scales with the window size between 0.8× and 1.5× relative to 1280×800 (Roxy did it with `rem`), in addition to the system scale.
 - **Icons:** Material Symbols or Lucide (open licenses).
+- **Focus and targets:** the keyboard focus is an amber ring with a black line inside, seen over any art. What is pressed answers in at least 36 × 36, except the small «Parar», which keeps its 34.
 
 ## 5. Performance (the reason for the stack change)
 

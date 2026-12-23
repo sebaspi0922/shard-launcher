@@ -52,6 +52,9 @@ export global Palette {
     // Fixed for every style: they sit on art, photos or generated tiles, whose colours
     // do not come from the style, or they mirror a system convention.
     out property <color> on-window-close: #FFFFFF;
+    // Dark line between the focus ring and its control. The accent has at least 9:1 with it in
+    // every style, so whatever is behind, one of the two stands out at 3:1 (WCAG technique C40).
+    out property <color> focus-halo: #000000;
     // Rim of a generated initials tile and of a button over art.
     out property <color> hairline-strong: #FFFFFF29;
     // Initials on a generated tile.
