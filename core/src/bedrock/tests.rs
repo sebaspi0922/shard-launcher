@@ -417,6 +417,121 @@ fn store_mundos_en_appdata() {
 
 const BOL_VERSIONS: &str = include_str!("fixtures/bol-3.0.2-versions.txt");
 
+/// A fake `bedrock-on-linux` 3.0.2 whose `instances close default` ends with `code`. It
+/// records its arguments in `args.log`.
+#[cfg(unix)]
+fn bol_que_cierra(dir: &std::path::Path, code: i32) {
+    fake(
+        dir,
+        bol::EXE,
+        &format!(
+            "echo \"$*\" >> '{}'\ncase \"$*\" in\n  --version) echo 'BedrockOnLinux 3.0.2';;\n  'instances close default') exit {code};;\n  *) exit 9;;\nesac",
+            dir.join("args.log").display()
+        ),
+    );
+}
+
+/// The calls in `args.log`, without those that only detect the engine.
+#[cfg(unix)]
+fn llamadas(dir: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(dir.join("args.log"))
+        .unwrap()
+        .lines()
+        .filter(|l| *l != "--version")
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn bol_cierra_solo_el_juego_de_su_perfil() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, dir.path());
+    bol_que_cierra(dir.path(), 0);
+    let d = bol::detect(&h).await.unwrap();
+    assert!(bol::close(&d).await);
+    assert_eq!(llamadas(dir.path()), ["instances close default"]);
+    // Before 3.0.0 there is no `instances` (argparse ends with 2).
+    bol_que_cierra(dir.path(), 2);
+    assert!(!bol::close(&d).await);
+
+    // Flatpak: another sandbox does not see the game and would delete its record.
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, dir.path());
+    let abierto = dir.path().join("run");
+    fake(
+        dir.path(),
+        "flatpak",
+        &format!(
+            "case \"$*\" in\n  'info {id}') printf 'ID: x\\nVersion: 3.0.2\\n';;\n  *) : > '{}';;\nesac",
+            abierto.display(),
+            id = bol::FLATPAK_ID
+        ),
+    );
+    let d = bol::detect(&h).await.unwrap();
+    assert_eq!(d.via, Via::Flatpak);
+    assert!(!bol::close(&d).await);
+    assert!(!abierto.exists(), "no abre otro sandbox");
+}
+
+/// Stopping a BedrockOnLinux game asks BoL and never kills `play`: while it is there, it is
+/// `instance_running`. Always with the fake `Host`: the real `PATH` could close the game of
+/// whoever runs the tests.
+#[cfg(unix)]
+#[tokio::test]
+async fn parar_bol_nunca_mata_su_proceso() {
+    use crate::sessions::tests::{juego_con, murio_por};
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let h = host(Os::Linux, dir.path());
+    let id = core
+        .create_bedrock_instance("Roca", EngineId::BedrockOnLinux, None)
+        .await
+        .unwrap()
+        .id;
+    let game_dir = core.instance_game_dir(&id).unwrap();
+    // A game watched by this process, with nobody to remove it when it ends.
+    let abrir = async |script: &str| {
+        let play = juego_con(&game_dir, script);
+        core.inner.games.lock().await.insert(
+            7,
+            crate::launch::GameInfo {
+                game_id: 7,
+                instance_id: id.clone(),
+                pid: Some(play.0.id()),
+                started_at: 0,
+            },
+        );
+        play
+    };
+    let parar = async || {
+        let e = core.stop_instance_on(&h, &id).await.unwrap_err();
+        assert_eq!(e.kind(), "instance_running", "{e}");
+        assert_eq!(
+            llamadas(dir.path()).last().unwrap(),
+            "instances close default"
+        );
+    };
+
+    // BoL is closing it: `play` gets no signal (this one would die from the first).
+    let mut play = abrir("echo listo; read _").await;
+    bol_que_cierra(dir.path(), 0);
+    parar().await;
+    assert!(play.0.try_wait().unwrap().is_none(), "sigue abierto");
+    // Shard did ask: when it ends later, it is not a crash.
+    assert!(core.inner.stopped.lock().unwrap().contains(&7));
+
+    // BoL could not: SIGTERM, also on a second try.
+    bol_que_cierra(dir.path(), 2);
+    parar().await;
+    assert_eq!(murio_por(&mut play), Some(libc::SIGTERM));
+
+    // And if it ignores it, it stays alive: never SIGKILL.
+    let mut play = abrir("trap '' TERM; echo listo; read _").await;
+    parar().await;
+    assert!(play.0.try_wait().unwrap().is_none(), "sigue abierto");
+}
+
 #[test]
 fn bol_lee_su_salida() {
     assert_eq!(

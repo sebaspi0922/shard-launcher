@@ -37,6 +37,27 @@ Content tab is the Bedrock one (see [Content](#content)).
   following it. For the UI and the CLI it is a game that starts and ends right away
   (code 0, 0 s); `last_played` is recorded, not play time.
 
+## Stopping the game
+
+- **BedrockOnLinux**: only the Shard process that opened the game can stop it: the app, or the
+  MCP server that launched it. `play` does not carry the instance's folder in its command
+  line, so any other process (`shard instance stop`, another MCP session, the app after a
+  restart) does not see the game and does nothing (`stopped: false`).
+  - Shard runs `bedrock-on-linux instances close default` (3.0.0 and later), which closes the
+    game's window and stops what is left after 15 s. **With a world open, the last things done
+    in it can be lost**: in a test with a real game (Bedrock 26.65), a block placed a few seconds
+    before stopping was gone. After leaving the world first, the block was still there. The app
+    says so before stopping.
+  - It can only ask an X11 window (BoL's default, also under XWayland): with BoL's own gamescope
+    or `BOL_INPUT=wayland` the game does not even get the request.
+  - If BoL cannot do it (an older version, or the game is not open yet), Shard sends SIGTERM to
+    `play`. As a **Flatpak** it is always SIGTERM, because a second `flatpak run` does not see
+    the game: what was not saved is lost, so leave the world first there too.
+  - Shard never kills it: BoL would keep its GPU crash marker and refuse to play after a
+    reboot. If `play` is still there after 45 s, it fails with `instance_running`.
+- **Microsoft Store, Blockintosh, mcpelauncher**: Shard does not follow the game, so it
+  cannot stop it (`stopped: false`).
+
 ## Engines
 
 | | Windows Store | BedrockOnLinux | Blockintosh | mcpelauncher |
