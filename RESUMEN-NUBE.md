@@ -4,7 +4,7 @@
 
 ## Qué quedó
 
-Seis PR en borrador contra `main`, independientes entre sí. Nada fusionado.
+Seis PR contra `main`, independientes entre sí. Yo no fusioné ninguno. #622 y #626 ya se fusionaron desde la cuenta de Sebas el mismo día; los otros cuatro siguen en borrador, y a #624 y #625 les incorporé el `main` nuevo para quitar los choques.
 
 | PR | Qué hace |
 |---|---|
@@ -34,7 +34,7 @@ Cuentan 72 de los 83 casos: en 10 el juego abrió pese al daño y un control de 
 
 > En nuestras pruebas con juegos reales rotos a propósito, el Doctor de Shard logró que el juego volviera a abrir en 7 de cada 10 casos que un launcher puede reparar.
 
-La cifra es 20 de 28 (71 %), de la mitad final, y **solo vale cuando estén fusionados los cinco PR de código**. Con el `main` de hoy es 10 de 28 (36 %). También se puede decir: «y no culpó a ningún mod inocente en esas pruebas» (0 de 34).
+La cifra es 20 de 28 (71 %), de la mitad final, y **solo vale cuando estén fusionados los cinco PR de código**: faltan #621, #624 y #625. Antes de estos cambios era 10 de 28 (36 %). También se puede decir: «y no culpó a ningún mod inocente en esas pruebas» (0 de 34).
 
 No se puede decir «arregla cualquier cierre» ni comparar con otros launchers: a los otros los leí, no los medí.
 
@@ -44,8 +44,8 @@ No se puede decir «arregla cualquier cierre» ni comparar con otros launchers: 
 - **Núcleo, con las cinco ramas de código juntas:** 1663 pruebas pasan y 2 fallan. Esas 2 son de carpetas sin permiso y fallan solo porque mi máquina corre como administrador; en `main` pasa igual. Clippy del núcleo, limpio.
 - **Cada rama por separado:** sus pruebas del núcleo y las cuatro de textos del Doctor en la interfaz, en verde.
 - **Los dos bancos viejos** no empeoran.
-- **Prueba inestable que ya estaba en `main`:** `una_importacion_a_la_vez` fallaba a veces con la máquina cargada, y mis pruebas nuevas lo empeoraban. La arreglé en `fixes-that-work`: 16 de 16. En esas corridas, con cuatro a la vez, otras dos pruebas de `main` fallaron una vez cada una.
-- **CI de GitHub:** los seis PR en verde, en Linux y en Windows. En macOS no corrió: hace falta ponerles la etiqueta `ci:macos`.
+- **Prueba inestable que ya estaba en `main`:** `una_importacion_a_la_vez` fallaba a veces con la máquina cargada, y mis pruebas nuevas lo empeoraban. La arreglé en `fixes-that-work`: 16 de 16. Otras tres pruebas de `main` también tropiezan de vez en cuando si la máquina va sobrecargada; sin esa carga pasan. Si el CI falla por una de ellas, vuelve a lanzarlo.
+- **CI de GitHub:** los seis PR pasaron en verde, en Linux y en Windows. #624 y #625 vuelven a correr porque les incorporé `main`. En macOS no corrió: hace falta ponerles la etiqueta `ci:macos`.
 
 ## Qué falta
 
