@@ -2521,11 +2521,65 @@ fn a_mod_with_a_top_java_version() {
 #[test]
 fn a_name_with_parentheses_is_not_an_id() {
     let d = analyze(&log(
-        "[main/ERROR]: Incompatible mods found!\n\t - Mod 'LambDynamicLights (Runtime)' (lambdynlights_runtime) 4.8.9+1.21.1 is incompatible with any version of mod 'Sodium Dynamic Lights' (sodiumdynamiclights), yet a conflicting version is present: 1.0.9!\n",
+        "[main/ERROR]: Incompatible mods found!\n\t - Mod 'LambDynamicLights (Runtime)' (lambdynlights_runtime) 4.8.9+1.21.1 is incompatible with version 2 or later of mod 'Sodium Dynamic Lights' (sodiumdynamiclights), yet a conflicting version is present: 2.0.9!\n",
     ));
     let d = get(&d, "dependency_version_mismatch");
     assert_eq!(d.culprit.as_deref(), Some("lambdynlights_runtime"));
     assert_eq!(param(d, "required_by"), "sodiumdynamiclights");
+}
+
+fn jar_with(id: &str, file: &str) -> JarMeta {
+    JarMeta::Mods {
+        mods: vec![metadata::ModMeta {
+            file: file.into(),
+            enabled: true,
+            format: metadata::MetaFormat::Fabric,
+            id: id.into(),
+            version: "1.0.0".into(),
+            name: None,
+            provides: vec![],
+            depends: vec![],
+            breaks: vec![],
+            conflicts: vec![],
+        }],
+        packages: vec![],
+    }
+}
+
+/// No version of them goes together: looking for another one of LambDynamicLights did not help.
+#[test]
+fn two_mods_that_never_go_together() {
+    let mut input = log(
+        "[main/ERROR]: Incompatible mods found!\n\t - Mod 'LambDynamicLights (Runtime)' (lambdynlights_runtime) 4.8.9+1.21.1 is incompatible with any version of mod 'Sodium Dynamic Lights' (sodiumdynamiclights), yet a conflicting version is present: 1.0.9!\n\t - Mod 'Sodium Options API' (sodiumoptionsapi) 1.0.10 requires any version of reeses-sodium-options, which is missing!\n",
+    );
+    let (light, other) = (
+        "lambdynamiclights-4.8.9.jar",
+        "sodiumdynamiclights-1.0.9.jar",
+    );
+    input.mods = files(&[light, other]);
+    let mut outer = jar_with("lambdynlights", light);
+    if let JarMeta::Mods { mods, .. } = &mut outer {
+        mods[0].provides = vec![("lambdynlights_runtime".into(), "4.8.9".into())];
+    }
+    input.jars = Some(vec![outer, jar_with("sodiumdynamiclights", other)]);
+    let d = analyze(&input);
+    assert_eq!(d[0].kind, "incompatible_mods", "{:?}", kinds(&d));
+    assert_eq!(param(&d[0], "mod_file"), light);
+    assert_eq!(param(&d[0], "other_file"), other);
+    assert_eq!(param(&d[0], "actual"), "1.0.9");
+    assert_eq!(
+        d[0].fix,
+        Some(FixAction::DisableMod {
+            file_name: other.into()
+        })
+    );
+    // The one that is missing is said too.
+    get(&d, "missing_dependency");
+
+    // With the other one out, the log still says it.
+    input.mods = files(&[light]);
+    input.jars.as_mut().unwrap().truncate(1);
+    assert!(!kinds(&analyze(&input)).contains(&"incompatible_mods"));
 }
 
 #[test]

@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::version::Version;
-use super::{Category, Diagnosis, DoctorInput, FixAction, ModFile, Severity, settled};
+use super::{Category, Diagnosis, DoctorInput, FixAction, JarMeta, ModFile, Severity, settled};
 use crate::instance::LoaderKind;
 
 macro_rules! re {
@@ -231,6 +231,7 @@ pub(crate) fn run_text(ctx: &Ctx) -> Vec<Diagnosis> {
     mixin_crash(ctx, &mut out);
     dependencies(ctx, &mut out);
     forge_incompatible_mods(ctx, &mut out);
+    fabric_incompatible_mods(ctx, &mut out);
     duplicate_mods(ctx, &mut out);
     fallback_mod_loading(ctx, &mut out);
     corrupted_archive(ctx, &mut out);
@@ -706,6 +707,7 @@ re!(
     BREAKS_LINE,
     r"(?m)^.*\bis incompatible with\b.*\byet a conflicting version is present\b.*$"
 );
+const ANY_VERSION: &str = "is incompatible with any version of";
 re!(FIRST_NUMBER, r"(\d+)");
 re!(FIRST_VERSION, r"\d+(?:\.\d+)+(?:-[a-z0-9.]+)?");
 re!(PRESENT_VERSION, r"\bpresent: *v?(\d[^\s!,]*)");
@@ -860,7 +862,9 @@ fn fabric_dep_issues(text: &str) -> (Vec<DepIssue>, Vec<DepIssue>) {
     }
     // «Mod A is incompatible with version X of mod B, yet a conflicting version is
     // present»: A declara `breaks` contra B. Fabric propone cambiar A.
-    for m in BREAKS_LINE.find_iter(text) {
+    // Against any version there is none to change to: see `fabric_incompatible_mods`.
+    let some_version = |m: &regex::Match| !m.as_str().contains(ANY_VERSION);
+    for m in BREAKS_LINE.find_iter(text).filter(some_version) {
         let ids: Vec<String> = PAREN_ID
             .captures_iter(m.as_str())
             .map(|c| c[1].to_owned())
@@ -1183,6 +1187,69 @@ fn forge_incompatible_mods(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         d = d.param("other_file", f);
     }
     out.push(d);
+}
+
+/// Fabric: «Mod A is incompatible with any version of mod B». No version helps, they do the same job:
+/// one of the two has to go, and it is B because A may be inside another mod.
+fn fabric_incompatible_mods(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
+    let file_with = |id: &str| {
+        let jars = ctx.input.jars.iter().flatten();
+        let inside = jars
+            .filter_map(|j| match j {
+                JarMeta::Mods { mods, .. } => Some(mods),
+                JarMeta::Corrupt { .. } => None,
+            })
+            .flatten()
+            .find(|m| {
+                m.enabled
+                    && (m.id.eq_ignore_ascii_case(id)
+                        || m.provides.iter().any(|(p, _)| p.eq_ignore_ascii_case(id)))
+            });
+        inside.map(|m| m.file.clone()).or_else(|| {
+            let files = mods_for_id(ctx.mods(), id);
+            let file = files.iter().find(|m| m.enabled)?;
+            Some(file.file_name.clone())
+        })
+    };
+    for line in BREAKS_LINE.find_iter(&ctx.all) {
+        let line = line.as_str();
+        let ids: Vec<&str> = PAREN_ID
+            .captures_iter(line)
+            .filter_map(|c| c.get(1))
+            .map(|m| m.as_str())
+            .collect();
+        let ([declarer, .., other], true) = (ids.as_slice(), line.contains(ANY_VERSION)) else {
+            continue;
+        };
+        let (file, other_file) = (file_with(declarer), file_with(other));
+        // The log is of the last game: without one of them there is no clash any more.
+        if !ctx.mods().is_empty() && (file.is_none() || other_file.is_none()) {
+            ctx.settled.set(true);
+            continue;
+        }
+        let actual = line
+            .rsplit_once("present: ")
+            .map_or("", |(_, v)| v.trim_end_matches('!'));
+        let mut d = Diagnosis::new(
+            "incompatible_mods",
+            Category::ModConflict,
+            Severity::Critical,
+            ctx.conf(95, &["is incompatible with"]),
+            "Mods incompatible with each other",
+            format!("'{declarer}' does not work with '{other}' in any version. Keep only one of the two."),
+        )
+        .culprit(*declarer)
+        .param("mod_file", file.as_deref().unwrap_or(declarer))
+        .param("other", other)
+        .param("other_file", other_file.as_deref().unwrap_or(other))
+        .param("expected", "*")
+        .param("actual", actual);
+        if let Some(file_name) = other_file {
+            d = d.fix(FixAction::DisableMod { file_name });
+        }
+        out.push(d);
+        return;
+    }
 }
 
 fn unique<'a>(items: impl Iterator<Item = &'a str>) -> Vec<String> {
