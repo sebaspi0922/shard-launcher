@@ -1,0 +1,206 @@
+---- Minecraft Crash Report ----
+// Who set us up the TNT?
+
+Time: 2025-04-23 19:26:10
+Description: Unexpected error
+
+java.lang.NullPointerException: Cannot invoke "net.minecraft.class_9801.method_60822()" because "meshData" is null
+	at net.caffeinemc.mods.sodium.client.render.immediate.CloudRenderer.rebuildGeometry(CloudRenderer.java:280)
+	at net.caffeinemc.mods.sodium.client.render.immediate.CloudRenderer.render(CloudRenderer.java:148)
+	at net.minecraft.class_761.sodium$renderClouds(class_761.java:9095)
+	at net.minecraft.class_761.handler$bkj000$sodium$renderCloudsFabric(class_761.java:9071)
+	at net.minecraft.class_761.method_62205(class_761.java:725)
+	at net.minecraft.class_9909.method_61910(class_9909.java:67)
+	at net.minecraft.class_761.method_22710(class_761.java:551)
+	at net.minecraft.class_757.method_3188(class_757.java:756)
+	at net.minecraft.class_757.method_3192(class_757.java:517)
+	at net.minecraft.class_310.method_1523(class_310.java:1353)
+	at net.minecraft.class_310.method_1514(class_310.java:936)
+	at net.minecraft.client.main.Main.main(Main.java:265)
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:103)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at org.quiltmc.loader.impl.game.minecraft.MinecraftGameProvider.launch(MinecraftGameProvider.java:569)
+	at org.quiltmc.loader.impl.launch.knot.Knot.launch(Knot.java:85)
+	at org.quiltmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:28)
+
+
+A detailed walkthrough of the error, its code path and all known details is as follows:
+---------------------------------------------------------------------------------------
+
+-- Head --
+Thread: Render thread
+Stacktrace:
+	at net.caffeinemc.mods.sodium.client.render.immediate.CloudRenderer.rebuildGeometry(CloudRenderer.java:280)
+	at net.caffeinemc.mods.sodium.client.render.immediate.CloudRenderer.render(CloudRenderer.java:148)
+	at net.minecraft.class_761.sodium$renderClouds(class_761.java:9095)
+	at net.minecraft.class_761.handler$bkj000$sodium$renderCloudsFabric(class_761.java:9071)
+	at net.minecraft.class_761.method_62205(class_761.java:725)
+	at net.minecraft.class_9909.method_61910(class_9909.java:67)
+	at net.minecraft.class_761.method_22710(class_761.java:551)
+	at net.minecraft.class_757.method_3188(class_757.java:756)
+
+
+-- System Details --
+Details:
+	Minecraft Version: 1.21.5
+	Operating System: Windows 10 (amd64) version 10.0
+	Java Version: 21.0.3, Microsoft
+	Java VM Version: OpenJDK 64-Bit Server VM (mixed mode), Microsoft
+	Memory: 438574408 bytes (418 MiB) / 1308622848 bytes (1248 MiB) up to 2147483648 bytes (2048 MiB)
+	Graphics card #0 name: AMD Radeon(TM) Graphics
+	JVM Flags: 9 total; -XX:HeapDumpPath=MojangTricksIntelDriversForPerformance_javaw.exe_minecraft.exe.heapdump -Xss1M -Xmx2G -XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:G1NewSizePercent=20 -XX:G1ReservePercent=20 -XX:MaxGCPauseMillis=50 -XX:G1HeapRegionSize=32M
+	Fabric Mods: 
+		accurateblockplacement: Accurate Block Placement 1.3.4
+		allarrowsinfinityfix: All Arrows Infinity Fix 1.8
+		ambientsounds: AmbientSounds 6.1.8
+		appleskin: AppleSkin 3.0.6+mc1.21.5
+		architectury: Architectury 16.1.4
+		autofish: XPlus Autofish 1.3.5-fabric-mc1.21.5
+		badpackets: Bad Packets 0.8.2
+		balm: Balm 21.5.12
+		kuma_api: KumaAPI 21.5.2
+		better_craftables: Better Craftables 4.0.1
+		betteradvancements: Better Advancements 0.4.6.36
+		betterthanmending: BetterThanMending 2.2.3
+		bowinfinityfix: Bow Infinity Fix 3.1.1
+		c2me: Concurrent Chunk Management Engine 0.3.2+rc.1.0+1.21.5
+		com_ibm_async_asyncutil: asyncutil 0.1.0
+		io_reactivex_rxjava3_rxjava: rxjava 3.1.8
+		net_objecthunter_exp4j: exp4j 0.4.8
+		org_jctools_jctools-core: jctools-core 4.0.5
+		org_reactivestreams_reactive-streams: reactive-streams 1.0.4
+		cloth-config: Cloth Config v17 18.0.145
+		cloth-basic-math: cloth-basic-math 0.6.1
+		clumps: Clumps 23.0.0.1
+		collective: Collective 8.3
+		continuity: Continuity 3.0.1-test.3+1.21.5
+		creativecore: CreativeCore 2.13.2
+		net_neoforged_bus: bus 7.2.0
+		debugify: Debugify 1.21.5+1.0
+		diagonalfences: Diagonal Fences 21.5.0
+		diagonalblocks: Diagonal Blocks 21.5.0
+		dismountentity: Dismount Entity 3.6
+		doubledoors: Double Doors 7.0
+		durabilitytooltip: Durability Tooltip 1.1.5
+		easyanvils: Easy Anvils 21.5.0
+		effecttimerplus: EffectTimerPlus 2.2.7+1.21.3
+		entity_texture_features: Entity Texture Features 6.2.13
+		entityculling: EntityCulling 1.7.4
+		fabric-api: Fabric API 0.121.0+1.21.5
+		org_jetbrains_kotlin_kotlin-reflect: kotlin-reflect 2.1.20
+		org_jetbrains_kotlin_kotlin-stdlib: kotlin-stdlib 2.1.20
+		org_jetbrains_kotlin_kotlin-stdlib-jdk7: kotlin-stdlib-jdk7 2.1.20
+		org_jetbrains_kotlin_kotlin-stdlib-jdk8: kotlin-stdlib-jdk8 2.1.20
+		org_jetbrains_kotlinx_atomicfu-jvm: atomicfu-jvm 0.27.0
+		org_jetbrains_kotlinx_kotlinx-coroutines-core-jvm: kotlinx-coroutines-core-jvm 1.10.1
+		org_jetbrains_kotlinx_kotlinx-coroutines-jdk8: kotlinx-coroutines-jdk8 1.10.1
+		org_jetbrains_kotlinx_kotlinx-datetime-jvm: kotlinx-datetime-jvm 0.6.2
+		org_jetbrains_kotlinx_kotlinx-io-bytestring-jvm: kotlinx-io-bytestring-jvm 0.7.0
+		org_jetbrains_kotlinx_kotlinx-io-core-jvm: kotlinx-io-core-jvm 0.7.0
+		org_jetbrains_kotlinx_kotlinx-serialization-cbor-jvm: kotlinx-serialization-cbor-jvm 1.8.0
+		org_jetbrains_kotlinx_kotlinx-serialization-core-jvm: kotlinx-serialization-core-jvm 1.8.0
+		org_jetbrains_kotlinx_kotlinx-serialization-json-jvm: kotlinx-serialization-json-jvm 1.8.0
+		ferritecore: FerriteCore 8.0.0
+		firstperson: FirstPerson 2.4.9
+		forgeconfigapiport: Forge Config API Port 21.5.1
+		com_electronwill_night-config_core: core 3.8.1
+		com_electronwill_night-config_toml: toml 3.8.1
+		grindenchantments: Grind Enchantments 4.0.1+1.21.5
+		codec-config-api: Codec config API 3.0.2+1.21.4
+		guifollowers: GUI Followers 4.0
+		hardcorerevival: Hardcore Revival 21.5.3
+		horsestatsmod: HorseStatsMod 2.1.0
+		immediatelyfast: ImmediatelyFast 1.9.3+1.21.5
+		net_lenni0451_reflect: Reflect 1.3.4
+		indypets: IndyPets - Independent Pets 1.4.7
+		inventorytotem: Inventory Totem 3.4
+		invmove: InvMove 0.9.0
+		iris: Iris 1.8.11+mc1.21.5
+		io_github_douira_glsl-transformer: glsl-transformer 2.0.1
+		org_anarres_jcpp: jcpp 1.4.14
+		org_antlr_antlr4-runtime: antlr4-runtime 4.13.1
+		itemphysic: ItemPhysic 1.8.7
+		jamlib: JamLib 1.3.5+1.21.5
+		blue_endless_jankson: jankson 1.2.3
+		java: OpenJDK 64-Bit Server VM 21
+		keepmysoiltilled: Keep My Soil Tilled 2.5
+		krypton: Krypton 0.2.9
+		com_velocitypowered_velocity-native: velocity-native 3.4.0-SNAPSHOT
+		lambdynlights: LambDynamicLights 4.2.6+1.21.5
+		lambdynlights_api: LambDynamicLights (API) 4.2.6+1.21.5
+		yumi-commons-collections: Yumi Commons: Collections 1.0.0-alpha.7
+		yumi-commons-core: Yumi Commons: Core 1.0.0-alpha.7
+		yumi-commons-event: Yumi Commons: Event 1.0.0-alpha.7
+		pride: Pride Lib 1.3.0+1.21.5
+		spruceui: SpruceUI 7.0.0+1.21.5
+		leafmealone: Leaf Me Alone 1.0.1
+		lighty: Lighty 3.0.0-beta.8
+		lithium: Lithium 0.16.2+mc1.21.5
+		mcwdoors: Macaw's Doors 1.1.2
+		mcwifipnp: LAN World Plug-n-Play 1.8.5
+		midnightlib: MidnightLib 1.7.1
+		minecraft: Minecraft 1.21.5
+		mobplaques: Mob Plaques 21.5.1
+		modelfix: Model Gap Fix 1.21.5-1.12
+		modmenu: Mod Menu 14.0.0-rc.2
+		placeholder-api: Placeholder API 2.6.0+1.21.5
+		moreculling: More Culling 1.3.0
+		conditional-mixin: conditional mixin 0.6.3
+		mixinsquared: MixinSquared 0.2.0
+		mr_vanilla_refresh: Vanilla Refresh 1.4.27a
+		no-resource-pack-warnings: No Resource Pack Warnings 1.3.0
+		notenoughanimations: NotEnoughAnimations 1.9.3
+		optigui: OptiGUI 2.3.0-beta.7+1.21.5
+		org_apache_commons_commons-text: commons-text 1.12.0
+		org_ini4j_ini4j: ini4j 0.5.4
+		petprotect: petprotect 1.1.1
+		presencefootsteps: Presence Footsteps 1.11.0+1.21.5
+		kirin: Kirin UI 1.20.5+1.21.5
+		puzzle: Puzzle 2.1.0
+		puzzleslib: Puzzles Lib 21.5.6
+		quilt_loader: Quilt Loader 0.29.0-beta.5
+		mixinextras: MixinExtras 0.4.1
+		reacharound: Reacharound 1.3.1
+		reeses-sodium-options: Reese's Sodium Options 1.8.3+mc1.21.4
+		repurposed_structures: Repurposed Structures 7.5.17+1.21.5-fabric
+		rightclickharvest: Right Click Harvest 4.5.3+1.21.5
+		roughlyenoughitems: Roughly Enough Items 19.0.806
+		error_notifier: Error Notifier 1.0.11
+		rrls: Remove Reloading Screen 5.1.5+mc1.21.5-fabric
+		seamless: Seamless 2.3.2
+		securecrops: Secure Crops 2.0.1
+		sit: Sit 29
+		skin_overrides: skin overrides 2.3.2+1.21.5
+		org_apache_httpcomponents_httpmime: httpmime 4.5.14
+		skinlayers3d: 3d-Skin-Layers 1.7.5
+		sodium: Sodium 0.6.13+mc1.21.5
+		sodium-extra: Sodium Extra 0.6.3+mc1.21.5
+		sound_physics_remastered: Sound Physics Remastered 1.21.5-1.4.10
+		spark: spark 1.10.128
+		spyglass_improvements: Spyglass Improvements 1.5.8
+		supermartijn642configlib: SuperMartijn642's Config Lib 1.1.8
+		terrablender: TerraBlender 5.0.0.0
+		terralith: Terralith 2.5.9
+		trade_cycling: Trade Cycling 1.21.5-1.0.17
+		tradingpost: Trading Post 21.5.0
+		trashslot: TrashSlot 21.5.1
+		treeharvester: Tree Harvester 9.1
+		unloadedactivity: Unloaded Activity 0.6.6
+		visualworkbench: Visual Workbench 21.5.0
+		walljump: Wall-Jump TXF 1.21.5-1.3.4-fabric
+		configlibtxf: ConfigLib TXF 10.2.8-fabric
+		keybindfixtxf: Keybind Fix TXF 1.1.1
+		weaponmaster_ydm: YDM's Weapon Master 4.2.7
+		wthit: wthit 15.0.1
+		xaerominimap: Xaero's Minimap 25.2.3
+		xaeroworldmap: Xaero's World Map 1.39.6
+		yet_another_config_lib_v3: YetAnotherConfigLib 3.6.6+1.21.5-fabric
+		com_twelvemonkeys_common_common-image: common-image 3.12.0
+		com_twelvemonkeys_common_common-io: common-io 3.12.0
+		com_twelvemonkeys_common_common-lang: common-lang 3.12.0
+		com_twelvemonkeys_imageio_imageio-core: imageio-core 3.12.0
+		com_twelvemonkeys_imageio_imageio-metadata: imageio-metadata 3.12.0
+		com_twelvemonkeys_imageio_imageio-webp: imageio-webp 3.12.0
+		org_quiltmc_parsers_gson: gson 0.2.1
+		org_quiltmc_parsers_json: json 0.2.1
+	Backend API: NVIDIA GeForce GTX 1660 Ti/PCIe/SSE2 GL version 3.2.0 NVIDIA 560.70, NVIDIA Corporation

@@ -1,0 +1,17 @@
+{
+  "kind": "client_mod_on_server",
+  "tambien": [
+    "mod_code_crash"
+  ],
+  "kind_nuevo": true,
+  "culpable": "compactstorage",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "compactstorage"
+  },
+  "fuente": "github",
+  "url": "https://github.com/witchica/compact-storage/issues/225",
+  "nota": "Compact Storage registered a tooltip event in common init; Balm mapped it to Fabric's client-only ItemTooltipCallback, so the dedicated server fails at startup. The owner fixed it in commit d6400ee (registration moved to client) and closed it.",
+  "reservado": false
+}

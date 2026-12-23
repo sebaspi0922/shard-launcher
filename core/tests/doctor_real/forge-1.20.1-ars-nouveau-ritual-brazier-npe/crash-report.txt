@@ -1,0 +1,50 @@
+---- Minecraft Crash Report ----
+// Daisy, daisy...
+
+Time: 2025-01-05 13:19:41
+Description: Ticking block entity
+
+java.lang.NullPointerException: Cannot invoke "com.hollingsworth.arsnouveau.api.ritual.AbstractRitual.consumesSource()" because "this.ritual" is null
+	at com.hollingsworth.arsnouveau.common.block.tile.RitualBrazierTile.takeSource(RitualBrazierTile.java:175) ~[ars_nouveau-1.20.1-4.12.6-all.jar%23160!/:4.12.6] {re:classloading}
+	at com.hollingsworth.arsnouveau.api.ritual.AbstractRitual.takeSourceNow(AbstractRitual.java:179) ~[ars_nouveau-1.20.1-4.12.6-all.jar%23160!/:4.12.6] {re:classloading}
+	at com.hollingsworth.arsnouveau.common.ritual.DenySpawnRitual.tick(DenySpawnRitual.java:52) ~[ars_nouveau-1.20.1-4.12.6-all.jar%23160!/:4.12.6] {re:classloading}
+	at com.hollingsworth.arsnouveau.api.ritual.AbstractRitual.tryTick(AbstractRitual.java:42) ~[ars_nouveau-1.20.1-4.12.6-all.jar%23160!/:4.12.6] {re:classloading}
+	at com.hollingsworth.arsnouveau.common.block.tile.RitualBrazierTile.tick(RitualBrazierTile.java:165) ~[ars_nouveau-1.20.1-4.12.6-all.jar%23160!/:4.12.6] {re:classloading}
+	at com.hollingsworth.arsnouveau.common.block.ITickable.tick(ITickable.java:20) ~[ars_nouveau-1.20.1-4.12.6-all.jar%23160!/:4.12.6] {re:classloading}
+	at com.hollingsworth.arsnouveau.common.block.ITickableBlock.lambda$getTicker$0(ITickableBlock.java:16) ~[ars_nouveau-1.20.1-4.12.6-all.jar%23160!/:4.12.6] {re:classloading}
+	at net.minecraft.world.level.chunk.LevelChunk$BoundTickingBlockEntity.m_142224_(LevelChunk.java:689) ~[client-1.20.1-20230612.114412-srg.jar%23164!/:?] {re:classloading}
+	at net.minecraft.world.level.chunk.LevelChunk$RebindableTickingBlockEntityWrapper.m_142224_(LevelChunk.java:782) ~[client-1.20.1-20230612.114412-srg.jar%23164!/:?] {re:classloading}
+	at net.minecraft.world.level.Level.m_46463_(Level.java:468) ~[client-1.20.1-20230612.114412-srg.jar%23164!/:?] {re:mixin,pl:accesstransformer:B,re:classloading,pl:accesstransformer:B}
+	at net.minecraft.server.level.ServerLevel.m_8793_(ServerLevel.java:351) ~[client-1.20.1-20230612.114412-srg.jar%23164!/:?] {re:mixin,pl:accesstransformer:B,re:classloading,pl:accesstransformer:B}
+	at net.minecraft.server.MinecraftServer.m_5703_(MinecraftServer.java:893) ~[client-1.20.1-20230612.114412-srg.jar%23164!/:?] {re:classloading,pl:accesstransformer:B}
+	at net.minecraft.server.MinecraftServer.m_5705_(MinecraftServer.java:814) ~[client-1.20.1-20230612.114412-srg.jar%23164!/:?] {re:classloading,pl:accesstransformer:B}
+	at net.minecraft.client.server.IntegratedServer.m_5705_(IntegratedServer.java:89) ~[client-1.20.1-20230612.114412-srg.jar%23164!/:?] {re:classloading,pl:runtimedistcleaner:A}
+	at net.minecraft.server.MinecraftServer.m_130011_(MinecraftServer.java:661) ~[client-1.20.1-20230612.114412-srg.jar%23164!/:?] {re:classloading,pl:accesstransformer:B}
+	at net.minecraft.server.MinecraftServer.m_206580_(MinecraftServer.java:251) ~[client-1.20.1-20230612.114412-srg.jar%23164!/:?] {re:classloading,pl:accesstransformer:B}
+	at java.lang.Thread.run(Thread.java:833) ~[?:?] {}
+
+
+-- Block entity being ticked --
+Details:
+	Name: ars_nouveau:ritual_brazier // com.hollingsworth.arsnouveau.common.block.tile.RitualBrazierTile
+	Block: Block{ars_nouveau:ritual_brazier}[lit=true]
+	Block location: World: (3,-60,-7), Section: (at 3,4,9 in 0,-4,-1; chunk contains blocks 0,-64,-16 to 15,319,-1), Region: (0,-1; contains chunks 0,-32 to 31,-1, blocks 0,-64,-512 to 511,319,-1)
+
+-- System Details --
+Details:
+	Minecraft Version: 1.20.1
+	Operating System: Windows 10 (amd64) version 10.0
+	Java Version: 17.0.6, Eclipse Adoptium
+	Memory: 1220649160 bytes (1164 MiB) / 2667577344 bytes (2544 MiB) up to 8657043456 bytes (8256 MiB)
+	Graphics card #0 name: AMD Radeon(TM) Graphics
+	JVM Flags: 3 total; -XX:HeapDumpPath=MojangTricksIntelDriversForPerformance_javaw.exe_minecraft.exe.heapdump -Xms512m -Xmx8256m
+	FML: 47.3
+	Forge: net.minecraftforge:47.3.0
+	Mod List: 
+		client-1.20.1-20230612.114412-srg.jar             |Minecraft                     |minecraft                     |1.20.1              |DONE      |Manifest: a1:d4:5e:04:4f:d3:d6:e0:7b:37:97:cf:77:b0:de:ad:4a:47:ce:8c:96:49:5f:0a:cf:8c:ae:b2:6d:4b:8a:3f
+		mixinextras-forge-0.2.0-beta.8.jar                |MixinExtras                   |mixinextras                   |0.2.0-beta.8        |DONE      |Manifest: NOSIGNATURE
+		forge-1.20.1-47.3.0-universal.jar                 |Forge                         |forge                         |47.3.0              |DONE      |Manifest: 84:ce:76:e8:45:35:e4:0e:63:86:df:47:59:80:0f:67:6c:c1:5f:6e:5f:4d:b3:54:47:1a:9f:7f:ed:5e:f2:90
+		curios-forge-5.11.0+1.20.1.jar                    |Curios API                    |curios                        |5.11.0+1.20.1       |DONE      |Manifest: NOSIGNATURE
+		geckolib-forge-1.20.1-4.7.jar                     |GeckoLib 4                    |geckolib                      |4.7                 |DONE      |Manifest: NOSIGNATURE
+		ars_nouveau-1.20.1-4.12.6-all.jar                 |Ars Nouveau                   |ars_nouveau                   |4.12.6              |DONE      |Manifest: NOSIGNATURE
+		jei-1.20.1-forge-15.20.0.105.jar                  |Just Enough Items             |jei                           |15.20.0.105         |DONE      |Manifest: NOSIGNATURE

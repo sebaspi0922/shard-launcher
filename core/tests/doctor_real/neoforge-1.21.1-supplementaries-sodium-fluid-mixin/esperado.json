@@ -1,0 +1,17 @@
+{
+  "kind": "mixin_crash_known",
+  "tambien": [
+    "incompatible_mods"
+  ],
+  "kind_nuevo": false,
+  "culpable": "supplementaries",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "supplementaries"
+  },
+  "fuente": "github",
+  "url": "https://github.com/CaffeineMC/sodium/issues/3722",
+  "nota": "Supplementaries' Sodium compat mixin (CompatSodiumFluidRendererMixin) fails injection against Sodium 0.8.12 alphas. A Sodium contributor replied that Supplementaries needs to release an update; issue closed as external and cross-referenced to the Supplementaries tracker.",
+  "reservado": true
+}

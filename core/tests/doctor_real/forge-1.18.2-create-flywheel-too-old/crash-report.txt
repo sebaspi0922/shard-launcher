@@ -1,0 +1,8 @@
+-- MOD create --
+Details:
+	Mod File: /G:/mc/.minecraft/versions/1.18.2-Forge_40.2.10/mods/[机械动力] create-1.18.2-0.5.1.e.jar
+	Failure message: Mod create requires flywheel 0.6.10 or above, and below 0.6.11
+		Currently, flywheel is 0.6.8.a
+	Mod Version: 0.5.1.e
+	Mod Issue URL: https://github.com/Creators-of-Create/Create/issues
+	Exception message: MISSING EXCEPTION MESSAGE

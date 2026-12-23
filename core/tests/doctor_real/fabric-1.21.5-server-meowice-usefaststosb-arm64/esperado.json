@@ -1,0 +1,15 @@
+{
+  "kind": "bad_jvm_flag",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": null,
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "remove_jvm_arg",
+    "arg": "-XX:+UseFastStosb"
+  },
+  "fuente": "github",
+  "url": "https://github.com/itzg/docker-minecraft-server/issues/3495",
+  "nota": "Fabric server failed with Unrecognized VM option 'UseFastStosb' from the Meowice GraalVM flag set on arm64. Image owner and a contributor confirmed the x86-only -XX flags are the cause; fixed by PR #3498 making them conditional.",
+  "reservado": true
+}

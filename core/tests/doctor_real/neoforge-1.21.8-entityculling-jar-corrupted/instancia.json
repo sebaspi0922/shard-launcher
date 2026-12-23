@@ -1,0 +1,1 @@
+{"mc": "1.21.8", "loader": "neoforge", "loader_version": null, "memory_mb": 4096, "total_memory_mb": null, "jvm_args": [], "required_java": 21, "mods": [{"file": "entityculling-neoforge-1.9.5-mc1.21.8.jar", "id": "entityculling", "enabled": true}]}

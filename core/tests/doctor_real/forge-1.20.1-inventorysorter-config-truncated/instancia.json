@@ -1,0 +1,1 @@
+{"mc": "1.20.1", "loader": "forge", "loader_version": "47.2.0", "memory_mb": 4096, "total_memory_mb": null, "jvm_args": [], "required_java": 17, "mods": [{"file": "inventorysorter.jar", "id": "inventorysorter", "enabled": true}]}

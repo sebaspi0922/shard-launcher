@@ -1,0 +1,17 @@
+{
+  "kind": "world_tick_crash_known",
+  "tambien": [
+    "mod_code_crash"
+  ],
+  "kind_nuevo": false,
+  "culpable": "ars_nouveau",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "ars_nouveau"
+  },
+  "fuente": "github",
+  "url": "https://github.com/baileyholl/Ars-Nouveau/issues/2110",
+  "nota": "Ticking entity ars_nouveau:spell_arrow: NPE in Ars Nouveau's own EffectPickup.onResolve (spell caster is null). The mod author replied 'This was fixed in 5.11.3' and closed the issue.",
+  "reservado": true
+}

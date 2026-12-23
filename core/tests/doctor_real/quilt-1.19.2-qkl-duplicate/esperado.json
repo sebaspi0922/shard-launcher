@@ -1,0 +1,15 @@
+{
+  "kind": "duplicate_mods",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": "qkl",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "disable_mod",
+    "mod": "qkl"
+  },
+  "fuente": "github",
+  "url": "https://github.com/object-Object/HexDebug/issues/7",
+  "nota": "Two Quilt Kotlin Libraries jars share id qkl; the HexDebug owner explained the right single file to install and the reporter confirmed removing the extra copy fixed it.",
+  "reservado": false
+}

@@ -1,0 +1,15 @@
+{
+  "kind": "native_driver_crash",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": null,
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "sodium"
+  },
+  "fuente": "github",
+  "url": "https://github.com/CaffeineMC/sodium/issues/2727",
+  "nota": "Sodium maintainer attributed the crash (ig75icd64.dll in glBlitFramebuffer on alt-tab/fullscreen, HD 4600 Haswell) to Intel's broken graphics drivers; gave a compositing workaround and closed it with a commit adding an automatic driver workaround.",
+  "reservado": false
+}

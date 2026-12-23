@@ -1,0 +1,17 @@
+{
+  "kind": "missing_dependency",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": "fabric-api",
+  "tambien_culpable": [
+    "fabric"
+  ],
+  "arreglo": {
+    "type": "install_dependency",
+    "mod": "fabric-api"
+  },
+  "fuente": "github",
+  "url": "https://github.com/Aizistral-Studios/No-Chat-Reports/issues/114",
+  "nota": "Fabric server: No Chat Reports requires 'fabric' (Fabric API's mod id), which is missing. A project member replied that Fabric API must be installed and closed the issue; the reporter thanked them.",
+  "reservado": true
+}

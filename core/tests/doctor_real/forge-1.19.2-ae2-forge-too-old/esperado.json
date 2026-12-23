@@ -1,0 +1,16 @@
+{
+  "kind": "forge_dependency_version_mismatch",
+  "tambien": [
+    "loader_outdated"
+  ],
+  "kind_nuevo": false,
+  "culpable": null,
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_loader"
+  },
+  "fuente": "github",
+  "url": "https://github.com/AppliedEnergistics/Applied-Energistics-2/issues/6774",
+  "nota": "AE2 12.8.4 requires Forge 43.1.24 or above but Forge 43.1.7 was installed. An AE2 org member replied that 43.1.7 is an older build than 43.1.24, so the installed Forge is too old.",
+  "reservado": true
+}

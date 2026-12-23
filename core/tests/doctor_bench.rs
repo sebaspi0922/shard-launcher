@@ -1,9 +1,15 @@
-//! Doctor test bench: runs `doctor::analyze` on each case in
-//! `tests/doctor_corpus/` and compares with its `esperado.json`.
+//! Doctor test bench: runs `doctor::analyze` on each case of a corpus and
+//! compares with its `esperado.json`. There are two corpora:
 //!
-//! - `cargo test -p lcore --test doctor_bench -- --nocapture` prints the table.
-//! - The full report is left in `target/tmp/doctor-bench/{informe.md,informe.json}`.
-//! - Fails if any percentage gets worse compared with `linea-base.json`.
+//! - `tests/doctor_corpus/`: generated cases plus a first set of GitHub issues.
+//! - `tests/doctor_real/`: only real crashes from public GitHub issues whose culprit
+//!   was confirmed by the author or by the fix. Half of it (`reservado`) is the
+//!   final set, which is only measured, never used to tune rules.
+//!
+//! - `cargo test -p lcore --test doctor_bench -- --nocapture` prints the tables.
+//! - The full reports are left in `target/tmp/doctor-bench/` and
+//!   `target/tmp/doctor-bench-real/` (`informe.md`, `informe.json`).
+//! - Fails if any percentage gets worse compared with the corpus' `linea-base.json`.
 //! - `DOCTOR_BENCH_ACTUALIZAR=1` rewrites the baseline with the current numbers.
 //! - Cases with `mods/` (skeleton jars from `generar.py`) also go through
 //!   `metadata::check`.
@@ -91,8 +97,19 @@ struct Caso {
     esperado: Esperado,
 }
 
+/// The first corpus (generated cases and a first set of issues).
+const CORPUS: &str = "doctor_corpus";
+/// Real crashes from public issues, split in halves (tuning and final).
+const CORPUS_REAL: &str = "doctor_real";
+
+fn corpus_dir_of(corpus: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join(corpus)
+}
+
 fn corpus_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/doctor_corpus")
+    corpus_dir_of(CORPUS)
 }
 
 fn read_opt(dir: &Path, name: &str) -> Option<String> {
@@ -153,8 +170,12 @@ fn load(dir: &Path) -> Caso {
 }
 
 fn load_all() -> Vec<Caso> {
-    let mut dirs: Vec<PathBuf> = fs::read_dir(corpus_dir())
-        .expect("tests/doctor_corpus")
+    load_corpus(CORPUS)
+}
+
+fn load_corpus(corpus: &str) -> Vec<Caso> {
+    let mut dirs: Vec<PathBuf> = fs::read_dir(corpus_dir_of(corpus))
+        .unwrap_or_else(|e| panic!("tests/{corpus}: {e}"))
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.is_dir())
         .collect();
@@ -181,25 +202,48 @@ fn culprit_names(d: &Diagnosis) -> Vec<String> {
     v
 }
 
-fn culprit_matches(caso: &Caso, d: &Diagnosis) -> bool {
-    let wanted: Vec<String> = caso
-        .esperado
+/// Whether `name` (an id or a file name given by the diagnosis) points to one of `wanted`.
+fn name_matches(caso: &Caso, name: &str, wanted: &[String]) -> bool {
+    let n = norm(name);
+    let id_of_file = caso
+        .mods
+        .iter()
+        .find(|m| m.file == name || m.file.strip_suffix(".disabled") == Some(name))
+        .and_then(|m| m.id.as_deref())
+        .map(norm);
+    wanted
+        .iter()
+        .any(|w| n == *w || id_of_file.as_deref() == Some(w.as_str()) || n.starts_with(w.as_str()))
+}
+
+fn expected_culprits(caso: &Caso) -> Vec<String> {
+    caso.esperado
         .culpable
         .iter()
         .chain(&caso.esperado.tambien_culpable)
         .map(|s| norm(s))
-        .collect();
+        .collect()
+}
+
+fn culprit_matches(caso: &Caso, d: &Diagnosis) -> bool {
+    let wanted = expected_culprits(caso);
+    culprit_names(d)
+        .iter()
+        .any(|name| name_matches(caso, name, &wanted))
+}
+
+/// The diagnosis blames a mod installed in the instance that is not the culprit.
+/// Naming a mod that is not installed (a missing dependency) or something that is
+/// not a mod (a JVM argument, `options.txt`) does not count.
+fn accuses_innocent(caso: &Caso, d: &Diagnosis) -> bool {
+    let wanted = expected_culprits(caso);
     culprit_names(d).iter().any(|name| {
-        let n = norm(name);
-        let id_of_file = caso
-            .mods
-            .iter()
-            .find(|m| m.file == *name || m.file.strip_suffix(".disabled") == Some(name))
-            .and_then(|m| m.id.as_deref())
-            .map(norm);
-        wanted.iter().any(|w| {
-            n == *w || id_of_file.as_deref() == Some(w.as_str()) || n.starts_with(w.as_str())
-        })
+        let installed = caso.mods.iter().any(|m| {
+            m.file == *name
+                || m.file.strip_suffix(".disabled") == Some(name)
+                || m.id.as_deref().is_some_and(|id| norm(id) == norm(name))
+        });
+        installed && !name_matches(caso, name, &wanted)
     })
 }
 
@@ -232,6 +276,11 @@ struct Resultado {
     arreglo_ok: Option<bool>,
     falso_positivo: bool,
     desconocido: bool,
+    /// The top diagnosis blames an installed mod that is not the culprit.
+    acusa_inocente: bool,
+    /// The case has a culprit and the top diagnosis names none (or there is none):
+    /// the doctor says «I am not sure» instead of pointing to a mod.
+    no_seguro: bool,
     /// Why it failed (empty if the cause was hit).
     grupo: String,
 }
@@ -257,6 +306,9 @@ fn evaluate(caso: &Caso) -> Resultado {
         .culpable
         .as_ref()
         .map(|_| top.is_some_and(|d| culprit_matches(caso, d)));
+    let acusa_inocente = top.is_some_and(|d| accuses_innocent(caso, d));
+    let no_seguro = e.culpable.is_some()
+        && top.is_none_or(|d| d.kind == "unknown_crash" || culprit_names(d).is_empty());
     let arreglo_ok = e
         .arreglo
         .as_ref()
@@ -303,6 +355,8 @@ fn evaluate(caso: &Caso) -> Resultado {
         arreglo_ok,
         falso_positivo,
         desconocido,
+        acusa_inocente,
+        no_seguro,
         grupo,
     }
 }
@@ -334,6 +388,12 @@ struct Metricas {
     arreglo: f64,
     falsos_positivos: f64,
     desconocido: f64,
+    /// Cases where an innocent installed mod is blamed (over all cases).
+    #[serde(default)]
+    acusa_inocente: f64,
+    /// Cases with a culprit where none is named (over the cases with a culprit).
+    #[serde(default)]
+    no_seguro: f64,
 }
 
 fn pct(n: usize, d: usize) -> f64 {
@@ -355,6 +415,8 @@ fn metricas<'a>(rs: impl Iterator<Item = &'a Resultado>) -> Metricas {
         arreglo: pct(count(&|r| r.arreglo_ok == Some(true)), with_fix),
         falsos_positivos: pct(count(&|r| r.falso_positivo), rs.len()),
         desconocido: pct(count(&|r| r.desconocido), rs.len()),
+        acusa_inocente: pct(count(&|r| r.acusa_inocente), rs.len()),
+        no_seguro: pct(count(&|r| r.no_seguro), with_culprit),
     }
 }
 
@@ -365,15 +427,29 @@ struct LineaBase {
     reservados: Metricas,
 }
 
-fn markdown(base: &LineaBase, por_fuente: &BTreeMap<String, Metricas>, rs: &[Resultado]) -> String {
+/// `hide_reserved`: the reserved cases only count in the totals, without their rows, so
+/// that whoever tunes the rules does not see them (`informe.json` does have them).
+fn markdown(
+    base: &LineaBase,
+    por_fuente: &BTreeMap<String, Metricas>,
+    rs: &[Resultado],
+    hide_reserved: bool,
+) -> String {
     let mut s = String::from(
-        "| Conjunto | Casos | Causa (top-1) | Culpable | Arreglo | Falsos positivos | Desconocido |\n\
-         |---|---:|---:|---:|---:|---:|---:|\n",
+        "| Conjunto | Casos | Causa (top-1) | Culpable | Arreglo | Falsos positivos | Desconocido | Acusa inocente | No seguro |\n\
+         |---|---:|---:|---:|---:|---:|---:|---:|---:|\n",
     );
     let mut row = |name: &str, m: &Metricas| {
         s.push_str(&format!(
-            "| {name} | {} | {:.1} % | {:.1} % | {:.1} % | {:.1} % | {:.1} % |\n",
-            m.casos, m.causa_top1, m.culpable, m.arreglo, m.falsos_positivos, m.desconocido
+            "| {name} | {} | {:.1} % | {:.1} % | {:.1} % | {:.1} % | {:.1} % | {:.1} % | {:.1} % |\n",
+            m.casos,
+            m.causa_top1,
+            m.culpable,
+            m.arreglo,
+            m.falsos_positivos,
+            m.desconocido,
+            m.acusa_inocente,
+            m.no_seguro
         ));
     };
     row("Todos", &base.todos);
@@ -388,7 +464,7 @@ fn markdown(base: &LineaBase, por_fuente: &BTreeMap<String, Metricas>, rs: &[Res
         Some(false) => "✗",
         None => "–",
     };
-    for r in rs {
+    for r in rs.iter().filter(|r| !(hide_reserved && r.reservado)) {
         s.push_str(&format!(
             "| {}{} | {} | {} | {} | {} | {} | {} | {} |\n",
             r.caso,
@@ -399,7 +475,11 @@ fn markdown(base: &LineaBase, por_fuente: &BTreeMap<String, Metricas>, rs: &[Res
             mark(Some(r.causa_ok)),
             mark(r.culpable_ok),
             mark(r.arreglo_ok),
-            r.grupo
+            if r.acusa_inocente {
+                format!("acusa a un inocente; {}", r.grupo)
+            } else {
+                r.grupo.clone()
+            }
         ));
     }
     s
@@ -419,6 +499,12 @@ fn worse(now: &Metricas, base: &Metricas) -> Vec<String> {
             base.falsos_positivos,
             false,
         ),
+        (
+            "acusa_inocente",
+            now.acusa_inocente,
+            base.acusa_inocente,
+            false,
+        ),
     ] {
         if (higher_is_better && n + eps < b) || (!higher_is_better && n > b + eps) {
             v.push(format!("{name}: {b:.1} % → {n:.1} %"));
@@ -427,9 +513,8 @@ fn worse(now: &Metricas, base: &Metricas) -> Vec<String> {
     v
 }
 
-#[test]
-fn doctor_bench() {
-    let casos = load_all();
+fn run_bench(corpus: &str, report: &str) {
+    let casos = load_corpus(corpus);
     assert!(!casos.is_empty(), "corpus vacío");
     let rs: Vec<Resultado> = casos.iter().map(evaluate).collect();
     let actual = LineaBase {
@@ -445,8 +530,8 @@ fn doctor_bench() {
         }
     }
 
-    let md = markdown(&actual, &por_fuente, &rs);
-    let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("doctor-bench");
+    let md = markdown(&actual, &por_fuente, &rs, corpus == CORPUS_REAL);
+    let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join(report);
     fs::create_dir_all(&out).unwrap();
     fs::write(out.join("informe.md"), &md).unwrap();
     let json = serde_json::json!({ "metricas": &actual, "por_fuente": &por_fuente, "casos": &rs });
@@ -457,7 +542,7 @@ fn doctor_bench() {
     .unwrap();
     println!("{md}\nInforme: {}", out.display());
 
-    let base_path = corpus_dir().join("linea-base.json");
+    let base_path = corpus_dir_of(corpus).join("linea-base.json");
     if std::env::var_os("DOCTOR_BENCH_ACTUALIZAR").is_some() {
         fs::write(
             &base_path,
@@ -479,9 +564,19 @@ fn doctor_bench() {
     }
     assert!(
         regressions.is_empty(),
-        "el doctor empeoró respecto a linea-base.json:\n{}",
+        "el doctor empeoró respecto a {corpus}/linea-base.json:\n{}",
         regressions.join("\n")
     );
+}
+
+#[test]
+fn doctor_bench() {
+    run_bench(CORPUS, "doctor-bench");
+}
+
+#[test]
+fn doctor_bench_real() {
+    run_bench(CORPUS_REAL, "doctor-bench-real");
 }
 
 /// Cases with `mods/` pass their jars to `analyze`: otherwise the bench does not measure
@@ -535,7 +630,10 @@ fn corpus_sin_datos_personales() {
         .map(|(n, p)| (*n, Regex::new(p).unwrap()))
         .collect();
     let mut hits = Vec::new();
-    for dir in fs::read_dir(corpus_dir()).unwrap().flatten() {
+    let dirs = [CORPUS, CORPUS_REAL]
+        .into_iter()
+        .flat_map(|c| fs::read_dir(corpus_dir_of(c)).unwrap().flatten());
+    for dir in dirs {
         if !dir.path().is_dir() {
             continue;
         }

@@ -1,0 +1,1 @@
+{"mc": "26.1", "loader": "fabric", "loader_version": "0.18.5", "memory_mb": 4096, "total_memory_mb": null, "jvm_args": [], "required_java": 25, "mods": [{"file": "forgeconfigapiport-26.1.4.jar", "id": "forgeconfigapiport", "enabled": true}, {"file": "punchy-26.1.2.jar", "id": "punchy", "enabled": true}]}

@@ -1,0 +1,15 @@
+{
+  "kind": "forge_dependency_version_mismatch",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": "flywheel",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "disable_mod",
+    "mod": "flywheel"
+  },
+  "fuente": "github",
+  "url": "https://github.com/Creators-of-Create/Create/issues/5584",
+  "nota": "Create 0.5.1.e needs Flywheel 0.6.10 but a standalone Flywheel 0.6.8.a was installed. A project contributor linked the official explanation (Create bundles Flywheel); the reporter confirmed removing the old Flywheel jar fixed it.",
+  "reservado": true
+}

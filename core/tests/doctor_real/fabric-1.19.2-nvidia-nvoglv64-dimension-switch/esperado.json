@@ -1,0 +1,14 @@
+{
+  "kind": "native_driver_crash",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": null,
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_driver"
+  },
+  "fuente": "github",
+  "url": "https://github.com/CaffeineMC/sodium/issues/1835",
+  "nota": "hs_err shows EXCEPTION_ACCESS_VIOLATION in nvoglv64.dll when switching dimensions. Sodium team member attributed it to a known NVIDIA driver issue (dup of #1816: driver profile for Minecraft); advised updating drivers or a third-party launcher.",
+  "reservado": false
+}

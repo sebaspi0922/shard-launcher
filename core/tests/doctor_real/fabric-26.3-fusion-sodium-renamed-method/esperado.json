@@ -1,0 +1,18 @@
+{
+  "kind": "incompatible_mods",
+  "tambien": [
+    "mod_code_crash",
+    "mixin_crash_known"
+  ],
+  "kind_nuevo": false,
+  "culpable": "fusion",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "fusion"
+  },
+  "fuente": "github",
+  "url": "https://github.com/CaffeineMC/sodium/issues/3981",
+  "nota": "A Sodium contributor closed it as external: the Sodium methods were renamed and mods like Fusion need an update. Fusion's injected tintQuad handler calls the removed MutableQuadViewImpl.getTintIndex(); reporter confirmed no crash without Fusion.",
+  "reservado": false
+}

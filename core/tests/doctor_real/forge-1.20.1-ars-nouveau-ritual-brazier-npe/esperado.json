@@ -1,0 +1,17 @@
+{
+  "kind": "world_tick_crash_known",
+  "tambien": [
+    "mod_code_crash"
+  ],
+  "kind_nuevo": false,
+  "culpable": "ars_nouveau",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "ars_nouveau"
+  },
+  "fuente": "github",
+  "url": "https://github.com/baileyholl/Ars-Nouveau/issues/1574",
+  "nota": "Ticking block entity ars_nouveau:ritual_brazier: NPE in Ars Nouveau's RitualBrazierTile.takeSource (this.ritual is null) on a minimal install. The mod author closed the issue with commit 'Add missing null guard on brazier'.",
+  "reservado": true
+}

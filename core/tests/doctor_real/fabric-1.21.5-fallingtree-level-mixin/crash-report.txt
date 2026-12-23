@@ -1,0 +1,113 @@
+---- Minecraft Crash Report ----
+// There are four lights!
+
+Time: 2025-03-26 11:15:39
+Description: Bootstrap
+
+java.lang.RuntimeException: Mixin transformation of net.minecraft.class_3218 failed
+	at net.fabricmc.loader.impl.launch.knot.KnotClassDelegate.getPostMixinClassByteArray(KnotClassDelegate.java:427)
+	at net.fabricmc.loader.impl.launch.knot.KnotClassDelegate.tryLoadClass(KnotClassDelegate.java:323)
+	at net.fabricmc.loader.impl.launch.knot.KnotClassDelegate.loadClass(KnotClassDelegate.java:218)
+	at net.fabricmc.loader.impl.launch.knot.KnotClassLoader.loadClass(KnotClassLoader.java:119)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	at knot//net.minecraft.class_2966.method_12851(class_2966.java:55)
+	at knot//net.minecraft.client.main.Main.main(Main.java:139)
+	at net.fabricmc.loader.impl.game.minecraft.MinecraftGameProvider.launch(MinecraftGameProvider.java:480)
+Caused by: org.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError: An unexpected critical error was encountered
+	at org.spongepowered.asm.mixin.transformer.MixinProcessor.applyMixins(MixinProcessor.java:392)
+	at org.spongepowered.asm.mixin.transformer.MixinTransformer.transformClass(MixinTransformer.java:234)
+	at org.spongepowered.asm.mixin.transformer.MixinTransformer.transformClassBytes(MixinTransformer.java:202)
+	at net.fabricmc.loader.impl.launch.knot.KnotClassDelegate.getPostMixinClassByteArray(KnotClassDelegate.java:422)
+Caused by: org.spongepowered.asm.mixin.throwables.MixinApplyError: Mixin [fallingtree.mixins.json:LevelMixin from mod fallingtree] from phase [DEFAULT] in config [fallingtree.mixins.json] FAILED during APPLY
+	at org.spongepowered.asm.mixin.transformer.MixinProcessor.handleMixinError(MixinProcessor.java:638)
+	at org.spongepowered.asm.mixin.transformer.MixinProcessor.handleMixinApplyError(MixinProcessor.java:589)
+	at org.spongepowered.asm.mixin.transformer.MixinProcessor.applyMixins(MixinProcessor.java:379)
+	... 12 more
+Caused by: org.spongepowered.asm.mixin.injection.throwables.InvalidInjectionException: Critical injection failure: @Inject annotation on updateNeighborsAlways could not find any targets matching 'Lnet/minecraft/class_3218;method_61271(Lnet/minecraft/class_2338;Lnet/minecraft/class_2248;)V' in net/minecraft/class_3218. Using refmap fabric.fallingtree.refmap.json [INJECT_PREPARE Applicator Phase -> fallingtree.mixins.json:LevelMixin from mod fallingtree -> Prepare Injections -> handler$znn000$fallingtree$updateNeighborsAlways(Lnet/minecraft/class_2338;Lnet/minecraft/class_2248;Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfo;)V -> Parse -> -> Validate Targets]
+	at org.spongepowered.asm.mixin.injection.selectors.TargetSelectors.validate(TargetSelectors.java:346)
+	at org.spongepowered.asm.mixin.injection.struct.InjectionInfo.readAnnotation(InjectionInfo.java:369)
+	at org.spongepowered.asm.mixin.injection.struct.InjectionInfo.<init>(InjectionInfo.java:340)
+	at org.spongepowered.asm.mixin.injection.struct.InjectionInfo.<init>(InjectionInfo.java:331)
+
+-- System Details --
+Details:
+	Minecraft Version: 1.21.5
+	Operating System: Windows 11 (amd64) version 10.0
+	Java Version: 21.0.3, Microsoft
+	Memory: 845901936 bytes (806 MiB) / 1207959552 bytes (1152 MiB) up to 8589934592 bytes (8192 MiB)
+	JVM Flags: 9 total; -XX:HeapDumpPath=MojangTricksIntelDriversForPerformance_javaw.exe_minecraft.exe.heapdump -Xss1M -Xmx8G -XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:G1NewSizePercent=20 -XX:G1ReservePercent=20 -XX:MaxGCPauseMillis=50 -XX:G1HeapRegionSize=32M
+	Graphics card #0 name: Intel(R) Iris(R) Xe Graphics
+	Graphics card #0 vendor: Intel Corporation
+	Graphics card #0 VRAM (MiB): 2048.00
+	Graphics card #0 deviceId: VideoController1
+	Graphics card #0 versionInfo: 32.0.101.6078
+	Graphics card #1 name: NVIDIA GeForce RTX 3060 Laptop GPU
+	Graphics card #1 vendor: NVIDIA
+	Graphics card #1 VRAM (MiB): 6144.00
+	Graphics card #1 deviceId: VideoController2
+	Graphics card #1 versionInfo: 32.0.15.7270
+	Backend library: LWJGL version 3.3.3-snapshot
+	Backend API: Unknown
+	Fabric Mods: 
+		fabric-api: Fabric API 0.119.5+1.21.5
+		fabric-api-base: Fabric API Base 0.4.62+73a52b4b07
+		fabric-api-lookup-api-v1: Fabric API Lookup API (v1) 1.6.95+86c3a9f107
+		fabric-biome-api-v1: Fabric Biome API (v1) 16.0.7+2dd063df07
+		fabric-block-api-v1: Fabric Block API (v1) 1.0.37+86c3a9f107
+		fabric-block-view-api-v2: Fabric BlockView API (v2) 1.0.26+aa6d566c07
+		fabric-blockrenderlayer-v1: Fabric BlockRenderLayer Registration (v1) 2.0.16+86c3a9f107
+		fabric-client-tags-api-v1: Fabric Client Tags 1.1.37+86c3a9f107
+		fabric-command-api-v1: Fabric Command API (v1) 1.2.70+f71b366f07
+		fabric-command-api-v2: Fabric Command API (v2) 2.2.49+73a52b4b07
+		fabric-commands-v0: Fabric Commands (v0) 0.2.87+df3654b307
+		fabric-content-registries-v0: Fabric Content Registries (v0) 10.0.11+216530c807
+		fabric-convention-tags-v1: Fabric Convention Tags 2.1.27+7f945d5b07
+		fabric-convention-tags-v2: Fabric Convention Tags (v2) 2.14.1+277f99c707
+		fabric-crash-report-info-v1: Fabric Crash Report Info (v1) 0.3.12+86c3a9f107
+		fabric-data-attachment-api-v1: Fabric Data Attachment API (v1) 1.6.6+7b20cbb007
+		fabric-data-generation-api-v1: Fabric Data Generation API (v1) 22.3.1+d94614b807
+		fabric-dimensions-v1: Fabric Dimensions API (v1) 4.0.16+86c3a9f107
+		fabric-entity-events-v1: Fabric Entity Events (v1) 2.0.25+27c1078f07
+		fabric-events-interaction-v0: Fabric Events Interaction (v0) 4.0.13+73a52b4b07
+		fabric-game-rule-api-v1: Fabric Game Rule API (v1) 1.0.70+c327076a07
+		fabric-item-api-v1: Fabric Item API (v1) 11.3.1+eeb42f0207
+		fabric-item-group-api-v1: Fabric Item Group API (v1) 4.2.8+3459fc6107
+		fabric-key-binding-api-v1: Fabric Key Binding API (v1) 1.0.63+ecf51cdc07
+		fabric-keybindings-v0: Fabric Key Bindings (v0) 0.2.61+df3654b307
+		fabric-lifecycle-events-v1: Fabric Lifecycle Events (v1) 2.5.13+5cbce67307
+		fabric-loot-api-v2: Fabric Loot API (v2) 3.0.47+3f89f5a507
+		fabric-loot-api-v3: Fabric Loot API (v3) 1.0.35+86c3a9f107
+		fabric-message-api-v1: Fabric Message API (v1) 6.0.33+86c3a9f107
+		fabric-model-loading-api-v1: Fabric Model Loading API (v1) 5.0.2+55bce67a07
+		fabric-networking-api-v1: Fabric Networking API (v1) 4.4.0+f3ffa98907
+		fabric-object-builder-api-v1: Fabric Object Builder API (v1) 21.0.0+7b20cbb007
+		fabric-particles-v1: Fabric Particles (v1) 4.0.22+86c3a9f107
+		fabric-recipe-api-v1: Fabric Recipe API (v1) 8.1.6+052a85d007
+		fabric-registry-sync-v0: Fabric Registry Sync (v0) 6.1.20+b556383207
+		fabric-renderer-api-v1: Fabric Renderer API (v1) 6.0.0+55bce67a07
+		fabric-renderer-indigo: Fabric Renderer - Indigo 3.0.0+55bce67a07
+		fabric-rendering-data-attachment-v1: Fabric Rendering Data Attachment (v1) 0.3.64+73761d2e07
+		fabric-rendering-fluids-v1: Fabric Rendering Fluids (v1) 3.1.27+86c3a9f107
+		fabric-rendering-v1: Fabric Rendering (v1) 11.1.11+081cc04307
+		fabric-resource-conditions-api-v1: Fabric Resource Conditions API (v1) 5.0.21+73a52b4b07
+		fabric-resource-loader-v0: Fabric Resource Loader (v0) 3.1.6+02ca679607
+		fabric-screen-api-v1: Fabric Screen API (v1) 2.0.46+86c3a9f107
+		fabric-screen-handler-api-v1: Fabric Screen Handler API (v1) 1.3.127+c327076a07
+		fabric-sound-api-v1: Fabric Sound API (v1) 1.0.38+86c3a9f107
+		fabric-tag-api-v1: Fabric Tag API (v1) 1.0.16+ecf51cdc07
+		fabric-transfer-api-v1: Fabric Transfer API (v1) 5.4.23+7b20cbb007
+		fabric-transitive-access-wideners-v1: Fabric Transitive Access Wideners (v1) 6.3.17+f17a180c07
+		fabricloader: Fabric Loader 0.16.10
+		mixinextras: MixinExtras 0.4.1
+		fallingtree: FallingTree 1.21.4.7
+		iris: Iris 1.8.10+mc1.21.5
+		io_github_douira_glsl-transformer: glsl-transformer 2.0.1
+		org_anarres_jcpp: jcpp 1.4.14
+		org_antlr_antlr4-runtime: antlr4-runtime 4.13.1
+		java: OpenJDK 64-Bit Server VM 21
+		journeymap: Journeymap 1.21.4-6.0.0-beta.41
+		ar_com_hjg_pngj: pngj 2.1.0
+		commonnetworking: Common Network 1.0.18-1.21.4
+		journeymap-api-fabric: JourneyMap API 2.0.0-1.21.4-SNAPSHOT
+		minecraft: Minecraft 1.21.5
+		sodium: Sodium 0.6.11+mc1.21.5

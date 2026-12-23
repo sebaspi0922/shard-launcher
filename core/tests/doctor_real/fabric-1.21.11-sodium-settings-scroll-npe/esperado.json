@@ -1,0 +1,15 @@
+{
+  "kind": "mod_code_crash",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": "sodium",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "sodium"
+  },
+  "fuente": "github",
+  "url": "https://github.com/CaffeineMC/sodium/issues/3383",
+  "nota": "NPE in Sodium's own video settings GUI (PageListWidget, this.selected is null) when dragging the scrollbar. A Sodium contributor reproduced it, labeled it a bug and fixed it in PR #3397, which closed the issue.",
+  "reservado": true
+}
