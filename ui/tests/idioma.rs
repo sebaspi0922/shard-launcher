@@ -124,7 +124,6 @@ fn app() -> App {
     );
     let doctor = Doctor::new(&ui, ctl.clone(), Box::new(rec.clone()));
     acc.set_accounts(Ok(fixtures::sample_accounts()));
-    ctl.set_account_kind(true);
     ctl.set_instances(fixtures::sample_instances());
     ctl.set_servers(fixtures::sample_servers());
     ctl.set_statuses(fixtures::sample_statuses_all());

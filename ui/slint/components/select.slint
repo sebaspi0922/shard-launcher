@@ -23,54 +23,27 @@ export struct SelectOption {
     label: string,
     // Second line in the menu (instance version, account type).
     subtitle: string,
-    // Icono de instancia delante (InstanceIcon de 24): iniciales y degradado.
-    lead-initials: string,
-    lead-from: color,
-    lead-to: color,
-    // Or an image in front (account face, 22).
+    // Image in front, 22 px: the landscape of an instance or the face of an account.
     lead-image: image,
 }
 
 // Icon in front of an option.
 component Lead inherits Rectangle {
     in property <SelectOption> option;
-    property <bool> initials: option.lead-initials != "";
-    property <length> size: initials ? 24px : 22px;
-    width: size;
-    height: size;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    clip: true;
     accessible-role: none;
-    if root.initials: Rectangle {
-        border-radius: root.size * 0.26;
-        background: @linear-gradient(135deg, root.option.lead-from 0%, root.option.lead-to 100%);
-        border-width: Theme.hairline;
-        border-color: Palette.hairline-strong;
-        drop-shadow-color: Theme.shadow;
-        drop-shadow-blur: root.size * 0.3;
-        drop-shadow-offset-y: root.size * 0.08;
-        Text {
-            text: root.option.lead-initials;
-            font-family: Theme.family;
-            font-size: max(12px, root.size * 0.36);
-            font-weight: 700;
-            letter-spacing: -0.5px;
-            color: Palette.on-tile;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
+    Image {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        source: root.option.lead-image;
+        image-rendering: pixelated;
     }
-    if !root.initials: Rectangle {
-        border-radius: root.size * 0.24;
-        clip: true;
-        Image {
-            x: 1px;
-            y: 1px;
-            width: parent.width - 2px;
-            height: parent.height - 2px;
-            source: root.option.lead-image;
-            image-rendering: pixelated;
-        }
-        Rectangle { border-radius: parent.border-radius; border-width: Theme.hairline; border-color: Palette.hairline; }
-    }
+    Rectangle { border-radius: parent.border-radius; border-width: Theme.hairline; border-color: Palette.hairline; }
 }
 
 // State of the open menu (one per window).
@@ -217,7 +190,7 @@ export component SelectButton inherits Rectangle {
         padding-right: 12px;
         // Icon of the chosen option and/or the button's (`icon`; they are not used together).
         for o in root.options: HorizontalLayout {
-            if o.value == root.value && (o.lead-initials != "" || o.lead-image.width > 0): HorizontalLayout {
+            if o.value == root.value && o.lead-image.width > 0: HorizontalLayout {
                 Lead { option: o; y: (parent.height - self.height) / 2; }
                 Rectangle { width: 8px; }
             }
@@ -378,7 +351,7 @@ export component SelectMenuLayer inherits Rectangle {
                             padding-top: o.subtitle != "" ? 6px : 0;
                             padding-bottom: o.subtitle != "" ? 6px : 0;
                             spacing: 12px;
-                            if o.lead-initials != "" || o.lead-image.width > 0: Lead { option: o; y: (parent.height - self.height) / 2; }
+                            if o.lead-image.width > 0: Lead { option: o; y: (parent.height - self.height) / 2; }
                             VerticalLayout {
                                 min-width: SelectMenu.min-width;
                                 horizontal-stretch: 1;

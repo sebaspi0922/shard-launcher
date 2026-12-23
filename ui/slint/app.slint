@@ -11,7 +11,7 @@ import { Atmosphere, NavRail, TitleBar, Route, AccountChip, Activity } from "com
 import { InstancesPage, InstancesState, InstanceItem, LoadState } from "screens/instances.slint";
 import { AccountsLayer, AccountsState, AccountItem, LoginPhase } from "screens/accounts.slint";
 import { SkinsPage, SkinsLayer, SkinsState, CapeItem, SkinView } from "screens/skins.slint";
-import { HomePage, HomeState, ServerItem } from "screens/home.slint";
+import { HomePage, HomeState, HeroSun, ServerItem } from "screens/home.slint";
 import { LaunchFailure } from "components/feedback.slint";
 import { Notices, UpdatePhase, NoticeDock } from "components/banners.slint";
 import { TipLayer, Tips } from "components/common.slint";
@@ -40,7 +40,7 @@ import { DoctorLayer, DoctorState, DiagnosisItem } from "screens/doctor.slint";
 import { SettingsPage, SettingsState, StyleCard, JavaItem, JavaInstallItem } from "screens/settings.slint";
 
 export { Palette, Theme, Fmt, Route, AccountChip, Activity, InstancesState, InstanceItem, LoadState, LaunchState, LaunchPhase,
-    HomeState, ServerItem, LaunchFailure, Notices, UpdatePhase, Tips, StopState }
+    HomeState, HeroSun, ServerItem, LaunchFailure, Notices, UpdatePhase, Tips, StopState }
 export { AccountsState, AccountItem, LoginPhase, SkinsState, CapeItem, SkinView }
 export { SelectMenu, SelectOption }
 export { ModpackNotice } from "components/banners.slint";
@@ -155,6 +155,9 @@ export component MainWindow inherits Window {
     // Maximum width of a section: on ultrawide it does not stretch, it is centered.
     property <length> page-max: 1600px;
 
+    // Home already shows the progress of what the title bar names.
+    property <bool> activity-on-hero: root.route == Route.home && HomeState.has-hero && HomeState.hero.id == root.activity.instance-id;
+
     changed width => { root.resized(self.width, self.height); }
     changed height => { root.resized(self.width, self.height); }
 
@@ -230,8 +233,9 @@ export component MainWindow inherits Window {
                 && ContentState.modpack-phase != ModpackPhase.installing
                 && Notices.update-phase != UpdatePhase.installing
                 && !SettingsState.java-installing;
+            show-progress: !root.activity-on-hero;
             activity-label: root.activity.phase == LaunchPhase.preparing ? @tr("launchPreparing")
-                : root.activity.phase == LaunchPhase.downloading ? @tr("launchDownloading", root.activity.done, root.activity.total)
+                : root.activity.phase == LaunchPhase.downloading ? Fmt.downloading(root.activity-on-hero ? -1 : root.activity.progress)
                 : root.activity.phase == LaunchPhase.starting ? @tr("launchStarting")
                 : root.activity.stopping ? @tr("launchStopping") : @tr("launchRunning");
             accessible-id: "titlebar";
@@ -248,7 +252,7 @@ export component MainWindow inherits Window {
             width: min(parent.width, root.page-max);
             height: parent.height - 44px - dock.height;
             // Section change: the new one enters with a 260 ms fade.
-            if root.route == Route.home: PageFade { HomePage { account: root.account; } }
+            if root.route == Route.home: PageFade { HomePage { has-account: root.account.present; } }
             if root.route == Route.instances && InstanceState.id == "": PageFade { InstancesPage { } }
             if root.route == Route.instances && InstanceState.id != "": PageFade { InstancePage { } }
             if root.route == Route.skins: PageFade { SkinsPage { } }

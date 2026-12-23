@@ -920,7 +920,7 @@ pub struct Content {
     versions: Rc<VecModel<SheetVersion>>,
 }
 
-/// Instance icon (initials and gradient) for the UI.
+/// What the UI needs to paint an instance's icon and name.
 pub fn instance_badge(r: &Record) -> InstanceItem {
     let (from, to) = art::icon_colors(&r.id);
     InstanceItem {
@@ -938,16 +938,12 @@ pub fn instance_badge(r: &Record) -> InstanceItem {
     }
 }
 
-/// Option of a dropdown with the instance's icon.
+/// Option of a dropdown for an instance, without its icon (`Controller::instance_icon`).
 pub fn instance_option(lang: &str, r: &Record) -> SelectOption {
-    let (from, to) = art::icon_colors(&r.id);
     SelectOption {
         value: r.id.as_str().into(),
         label: r.name.as_str().into(),
         subtitle: record_line(lang, r).into(),
-        lead_initials: art::initials(&r.name).into(),
-        lead_from: from.into(),
-        lead_to: to.into(),
         ..Default::default()
     }
 }
@@ -2397,7 +2393,10 @@ impl Content {
             m.all
                 .iter()
                 .filter(|r| record_edition(r) == s.edition)
-                .map(|r| instance_option(lang, r)),
+                .map(|r| SelectOption {
+                    lead_image: self.shell.instance_icon(&r.id, 20.0),
+                    ..instance_option(lang, r)
+                }),
         );
         st.set_sheet_instance_options(ModelRc::from(Rc::new(VecModel::from(opts))));
         st.set_sheet_instance(s.instance.clone().unwrap_or_default().into());

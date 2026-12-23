@@ -29,7 +29,7 @@ use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
 use shard_ui::skins::Skins;
 use shard_ui::theme::Style;
-use shard_ui::{AccountsState, Backdrop, InstContentState, InstanceTab, InstancesState};
+use shard_ui::{AccountsState, Backdrop, HomeState, InstContentState, InstanceTab, InstancesState};
 use shard_ui::{MainWindow, Route, Theme};
 use shard_ui::{change_version, create_instance, trash};
 use slint::ComponentHandle;
@@ -136,11 +136,9 @@ pub fn sample_skins(c: &Ctx) {
     }
 }
 
-/// Inicio with the golden sample data (instances, Microsoft account, servers with their
-/// status).
+/// Inicio with the golden sample data (instances and servers with their status).
 pub fn home(c: &Controller, ui: &MainWindow) {
     ui.set_route(Route::Home);
-    c.set_account_kind(true);
     c.set_instances(fixtures::sample_instances());
     c.set_servers(fixtures::sample_servers());
     c.set_statuses(fixtures::sample_statuses());
@@ -437,6 +435,39 @@ pub const SCENES: &[Scene] = &[
             home(c, ui);
             c.set_account(None);
             c.set_instances(vec![]);
+        },
+    },
+    // Without an account the hero has one more line under «Jugar».
+    Scene {
+        name: "home_no_account_en",
+        lang: "en",
+        language: Some("en"),
+        setup: |x| {
+            home(x.ctl, x.ui);
+            x.ctl.set_account(None);
+        },
+    },
+    // A name of 60 characters across the whole hero, over snow, the brightest art there is.
+    Scene {
+        name: "home_long_name_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |x| {
+            let (c, ui) = (x.ctl, x.ui);
+            home(c, ui);
+            let id = "vanilla-puro";
+            let mut l = fixtures::sample_instances();
+            let r = l.iter_mut().find(|r| r.id == id).unwrap();
+            r.name = "Supervivencia con los amigos del instituto, cuarta temporada".into();
+            c.set_instances(l);
+            ui.global::<HomeState>().invoke_select(id.into());
+            c.set_phase(
+                id,
+                Phase::Downloading {
+                    done: 1834,
+                    total: 3920,
+                },
+            );
         },
     },
     Scene {

@@ -203,7 +203,6 @@ export global ContentState {
 component ProjectIcon inherits Rectangle {
     in property <bool> has-icon;
     in property <image> icon;
-    in property <string> id;
     in property <string> title;
     in property <string> initials;
     in property <color> from;
@@ -227,7 +226,7 @@ component ProjectIcon inherits Rectangle {
     }
     if !root.has-icon: InstanceIcon {
         size: root.size;
-        item: { id: root.id, name: root.title, initials: root.initials, icon-from: root.from, icon-to: root.to };
+        item: { name: root.title, initials: root.initials, icon-from: root.from, icon-to: root.to };
     }
 }
 
@@ -300,7 +299,6 @@ component ProjectCard inherits ListCell {
             size: 56px;
             has-icon: root.item.has-icon;
             icon: root.item.icon;
-            id: root.item.id;
             title: root.item.title;
             initials: root.item.initials;
             from: root.item.icon-from;
@@ -890,7 +888,6 @@ component ProjectSheet inherits Rectangle {
                             size: 64px;
                             has-icon: ContentState.sheet-has-icon;
                             icon: ContentState.sheet-icon;
-                            id: root.p.id;
                             title: root.p.title;
                             initials: root.p.initials;
                             from: root.p.icon-from;

@@ -15,6 +15,8 @@ import { InstanceIcon, InstancesState } from "../instances.slint";
 
 export struct TrashItem {
     trash-id: string,
+    // The one it had as an instance: its landscape comes from it.
+    id: string,
     name: string,
     edition: string,
     // Version line without the edition.
@@ -83,7 +85,7 @@ component TrashRow inherits ListCell {
             InstanceIcon {
                 size: 40px;
                 opacity: 0.75;
-                item: { name: root.item.name, initials: root.item.initials, icon-from: root.item.icon-from, icon-to: root.item.icon-to };
+                item: { id: root.item.id, name: root.item.name, initials: root.item.initials, icon-from: root.item.icon-from, icon-to: root.item.icon-to };
             }
         }
         Rectangle { width: 12px; }

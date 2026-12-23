@@ -489,7 +489,10 @@ impl Servers {
             .into(),
         );
         let mut iopts = vec![plain_option("", &t("serverInstanceNone"))];
-        iopts.extend(m.all.iter().map(|r| instance_option(&lang, r)));
+        iopts.extend(m.all.iter().map(|r| crate::SelectOption {
+            lead_image: self.shell.instance_icon(&r.id, 20.0),
+            ..instance_option(&lang, r)
+        }));
         st.set_dialog_instance_options(ModelRc::from(Rc::new(VecModel::from(iopts))));
         st.set_dialog_instance(d.instance.clone().unwrap_or_default().into());
         let accounts = self.accounts.accounts();
@@ -514,7 +517,6 @@ impl Servers {
                 })
                 .into(),
                 lead_image: self.accounts.face(a),
-                ..Default::default()
             }
         }));
         st.set_dialog_account_options(ModelRc::from(Rc::new(VecModel::from(aopts))));

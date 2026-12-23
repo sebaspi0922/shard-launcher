@@ -21,9 +21,9 @@ use crate::launch::{self, Failure};
 use crate::notices::{CrashNotice, Crashes, Update, UpdateStatus, UpdateView};
 use crate::prefs::UiPrefs;
 use crate::{
-    AccountChip, Activity, ContentState, Fmt, HomeState, InstanceItem, InstanceTab, InstancesState,
-    LaunchFailure, LaunchPhase, LaunchState, LoadState, MainWindow, Notices, PillItem, Route,
-    ServerItem, SettingsState, StopState, UpdatePhase, art, errors, face, i18n,
+    AccountChip, Activity, ContentState, Fmt, HeroSun, HomeState, InstanceItem, InstanceTab,
+    InstancesState, LaunchFailure, LaunchPhase, LaunchState, LoadState, MainWindow, Notices,
+    PillItem, Route, ServerItem, SettingsState, StopState, UpdatePhase, art, errors, face, i18n,
 };
 
 /// What the UI asks to do outside itself (core, dialogs). The real app uses the core;
@@ -85,6 +85,8 @@ type Hook = Box<dyn Fn()>;
 
 /// Cap on the stored landscapes: each window size leaves a new one.
 const ART_BYTES: usize = 64 << 20;
+/// Seed of the landscape of Home without instances: amber sky over sand, the colours of the app.
+const NO_INSTANCE_ART: &str = "shard-170";
 /// Cap on server favicons (64×64 = 16 KiB each).
 const FAVICON_BYTES: usize = 8 << 20;
 
@@ -100,7 +102,6 @@ pub struct Controller {
     editions: Rc<VecModel<PillItem>>,
     home_recent: Rc<VecModel<InstanceItem>>,
     home_picker: Rc<VecModel<InstanceItem>>,
-    home_running: Rc<VecModel<InstanceItem>>,
     home_servers: Rc<VecModel<ServerItem>>,
     actions: Box<dyn Actions>,
     toast_timer: slint::Timer,
@@ -153,6 +154,7 @@ fn phase_state(p: Phase) -> LaunchState {
         notice: Default::default(),
         stopping: false,
         outside: false,
+        crashed: false,
     }
 }
 
@@ -193,6 +195,18 @@ fn signal_label(signal: i32) -> String {
     }
 }
 
+fn canvas_image(cv: &art::Canvas) -> Image {
+    let mut px = cv.to_bgra();
+    for p in px.as_chunks_mut::<4>().0.iter_mut() {
+        p.swap(0, 2);
+    }
+    Image::from_rgba8(SharedPixelBuffer::clone_from_slice(
+        &px,
+        cv.w as u32,
+        cv.h as u32,
+    ))
+}
+
 impl Controller {
     pub fn new(
         ui: &MainWindow,
@@ -214,7 +228,6 @@ impl Controller {
             editions: Rc::new(VecModel::default()),
             home_recent: Rc::new(VecModel::default()),
             home_picker: Rc::new(VecModel::default()),
-            home_running: Rc::new(VecModel::default()),
             home_servers: Rc::new(VecModel::default()),
             actions,
             toast_timer: slint::Timer::default(),
@@ -258,11 +271,16 @@ impl Controller {
                 .map(|c| c.landscape(&id, 12.0, width, 104.0))
                 .unwrap_or_default()
         });
+        let weak = Rc::downgrade(&ctl);
+        st.on_icon_art(move |id, side| {
+            weak.upgrade()
+                .map(|c| c.instance_icon(&id, side))
+                .unwrap_or_default()
+        });
 
         let hs = ui.global::<HomeState>();
         hs.set_recent(ModelRc::from(ctl.home_recent.clone()));
         hs.set_picker(ModelRc::from(ctl.home_picker.clone()));
-        hs.set_running(ModelRc::from(ctl.home_running.clone()));
         hs.set_servers(ModelRc::from(ctl.home_servers.clone()));
         on!(ctl, hs, on_select, |c, id| {
             *c.selected.borrow_mut() = Some(id.to_string());
@@ -827,7 +845,7 @@ impl Controller {
     /// Active account of the rail (`None` = no account).
     pub fn set_account(&self, name: Option<&str>) {
         let Some(ui) = self.ui.upgrade() else { return };
-        // Faces painted at the size of each avatar (inside its 1 px border).
+        // The face painted at the size of the avatar (inside its 1 px border).
         let scale = ui.window().scale_factor() as f64;
         ui.set_account(match name {
             Some(n) => AccountChip {
@@ -837,18 +855,6 @@ impl Controller {
             },
             None => AccountChip::default(),
         });
-        ui.global::<HomeState>().set_session_face(
-            name.map(|n| face::painted_face(n, 42.0, scale))
-                .unwrap_or_default(),
-        );
-    }
-
-    /// Type of the active account (Session card on Home).
-    pub fn set_account_kind(&self, microsoft: bool) {
-        if let Some(ui) = self.ui.upgrade() {
-            let hs = ui.global::<HomeState>();
-            hs.set_account_microsoft(microsoft);
-        }
     }
 
     pub fn set_servers(&self, list: Vec<Server>) {
@@ -987,16 +993,29 @@ impl Controller {
             return img;
         }
         self.painted.set(self.painted.get() + 1);
-        let cv = art::landscape(seed, block, w, h, scale);
-        let mut px = cv.to_bgra();
-        for p in px.as_chunks_mut::<4>().0.iter_mut() {
-            p.swap(0, 2);
+        let img = canvas_image(&art::landscape(seed, block, w, h, scale));
+        self.art.borrow_mut().insert(key, img.clone());
+        img
+    }
+
+    /// Square of an instance's landscape, for its icon: a 96 × 96 scene painted at the physical
+    /// size of the icon. In one of 22 × 22 the sun, never smaller than 5 px of radius, would
+    /// fill half of it. It shares the cache of the landscapes, whose block is never 0, and
+    /// `landscapes_painted` does not count it.
+    pub fn instance_icon(&self, id: &str, side: f32) -> Image {
+        const SCENE: f64 = 96.0;
+        let scale = self
+            .ui
+            .upgrade()
+            .map(|u| u.window().scale_factor())
+            .unwrap_or(1.0);
+        let px = (side * scale).round().max(1.0) as u32;
+        let key = (id.to_owned(), 0, px, px);
+        if let Some(img) = self.art.borrow_mut().get(&key) {
+            return img;
         }
-        let img = Image::from_rgba8(SharedPixelBuffer::clone_from_slice(
-            &px,
-            cv.w as u32,
-            cv.h as u32,
-        ));
+        let scene = art::landscape(id, 12.0, SCENE, SCENE, px as f64 / SCENE);
+        let img = canvas_image(&scene);
         self.art.borrow_mut().insert(key, img.clone());
         img
     }
@@ -1009,10 +1028,21 @@ impl Controller {
     fn refresh_hero_art(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let (w, h) = self.hero_size.get();
-        let id = ui.global::<HomeState>().get_hero().id;
-        if w >= 1.0 && h >= 1.0 && !id.is_empty() {
-            ui.global::<HomeState>()
-                .set_hero_art(self.landscape(&id, 18.0, w, h));
+        if w >= 1.0 && h >= 1.0 {
+            let hs = ui.global::<HomeState>();
+            let seed = if hs.get_has_hero() {
+                hs.get_hero().id
+            } else {
+                NO_INSTANCE_ART.into()
+            };
+            let sun = art::sun(&seed, w as f64, h as f64);
+            hs.set_hero_sun(HeroSun {
+                x: sun.x as f32,
+                y: sun.y as f32,
+                half: sun.half as f32,
+                sky: sun.sky.into(),
+            });
+            hs.set_hero_art(self.landscape(&seed, 18.0, w, h));
         }
     }
 
@@ -1038,6 +1068,7 @@ impl Controller {
                 notice: self.launch_notice(m.launches.unverified(&r.id)).into(),
                 stopping: m.launches.stopping(&r.id),
                 outside: m.launches.outside(&r.id),
+                crashed: matches!(m.launches.state(&r.id).failure, Some(Failure::Crash { .. })),
                 ..phase_state(m.phase(&r.id))
             },
         }
@@ -1133,9 +1164,7 @@ impl Controller {
             id: s.id.as_str().into(),
             name: s.name.as_str().into(),
             status: home::status_line(&lang, st).into(),
-            level: home::ping_level(st),
-            online: st.is_some_and(|s| s.online),
-            icon: favicon.unwrap_or_else(|| self.landscape(&s.address, 6.0, 34.0, 34.0)),
+            icon: favicon.unwrap_or_else(|| self.instance_icon(&s.address, 40.0)),
             can_join: instance.is_some() && !ls.busy() && !running,
             busy: ls.busy(),
             running,
@@ -1282,28 +1311,24 @@ impl Controller {
         }
         let selected = self.selected.borrow().clone();
         let hero = home::home_instance(&m.all, selected.as_deref());
-        let hero_changed = hero.map(|r| r.id.as_str()) != Some(hs.get_hero().id.as_str());
+        let shown = hs.get_has_hero().then(|| hs.get_hero().id);
+        let hero_changed = hero.map(|r| r.id.as_str()) != shown.as_deref();
         hs.set_has_hero(hero.is_some());
         if let Some(h) = hero {
             hs.set_hero(self.item(&m, h));
             hs.set_hero_failure(self.failure(m.launches.state(&h.id).failure.as_ref()));
         }
-        let recent: Vec<InstanceItem> = home::recent_cards(&m.all, hero.map(|r| r.id.as_str()))
-            .into_iter()
-            .map(|r| self.item(&m, r))
-            .collect();
+        let live = |r: &Record| !matches!(m.phase(&r.id), Phase::Idle | Phase::Error);
+        let recent: Vec<InstanceItem> =
+            home::recent_cards(&m.all, hero.map(|r| r.id.as_str()), live)
+                .into_iter()
+                .map(|r| self.item(&m, r))
+                .collect();
         sync(&self.home_recent, recent);
         sync(
             &self.home_picker,
             m.all.iter().map(|r| self.item(&m, r)).collect(),
         );
-        let running: Vec<InstanceItem> = m
-            .all
-            .iter()
-            .filter(|r| m.phase(&r.id) == Phase::Running)
-            .map(|r| self.item(&m, r))
-            .collect();
-        sync(&self.home_running, running);
         let servers: Vec<ServerItem> = self
             .servers
             .borrow()
@@ -1332,15 +1357,13 @@ impl Controller {
                     instance_id: r.id.as_str().into(),
                     name: r.name.as_str().into(),
                     phase: s.phase,
-                    done: s.done,
-                    total: s.total,
                     progress: s.progress,
                     stopping: m.launches.stopping(&r.id),
                     others: m
                         .all
                         .iter()
                         .filter(|o| o.id != r.id)
-                        .filter(|o| !matches!(m.phase(&o.id), Phase::Idle | Phase::Error))
+                        .filter(|o| live(o))
                         .count() as i32,
                 }
             }
