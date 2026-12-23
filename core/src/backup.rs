@@ -959,6 +959,12 @@ fn omitted_by_backup(
         tracing::warn!(path = %path.display(), "non-UTF-8 name: left out of the backup");
         return true;
     };
+    // Linux and macOS allow it, but in a zip it reads as a folder separator: the file would come
+    // back on top of another one, or as an unsafe path that stops the whole restore.
+    if name.contains('\\') {
+        tracing::warn!(path = %path.display(), "name with a backslash: left out of the backup");
+        return true;
+    }
     if (top_level && EXCLUDED_TOP_LEVEL.contains(&name)) || name.ends_with(".tmp") {
         return true;
     }
@@ -2379,6 +2385,32 @@ mod tests {
             .collect();
         assert!(lost.is_empty(), "worlds lost: {lost:?}; {:?}", report.notes);
         assert_eq!(nombres(&game, "saves"), ["saves"]);
+    }
+
+    /// On Linux and macOS a name can have a `\` (mods that build paths the Windows way). The
+    /// backup does not take it for a file of that folder, nor for a way out of `game/`: each one
+    /// stays with its own content and the backup can be restored.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_name_with_a_backslash_does_not_spoil_the_backup() {
+        for odd in ["config\\m.cfg", "..\\..\\config\\m.cfg"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let core = core(tmp.path()).await;
+            let id = instance(&core, "Pruebas").await;
+            let game = core.instance_game_dir(&id).unwrap();
+            put(&game.join("config/m.cfg"), "the real one");
+            put(&game.join(odd), "the odd one");
+            put(&game.join("saves/m").join(odd), "the odd one of a world");
+            let before = snapshot(&game);
+            let backup = core
+                .create_backup(&id, BackupRequest::default())
+                .await
+                .unwrap();
+            for mode in [RestoreMode::Full, RestoreMode::WorldsOnly] {
+                core.restore_backup(&id, &backup.id, mode).await.unwrap();
+                assert_eq!(snapshot(&game), before, "{odd} {mode:?}");
+            }
+        }
     }
 
     #[tokio::test]
