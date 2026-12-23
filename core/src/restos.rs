@@ -300,19 +300,21 @@ fn put_back_cut_undo(instance: &Path) {
             continue;
         }
         let old = instance.join(format!("game.old-{epoch}"));
-        let (set_aside, pending) = (names_in(&old), names_in(&new));
+        let (mut set_aside, pending) = (names_in(&old), names_in(&new));
         // Something else in `game.old-` is a whole `game/`.
         let only_settings = set_aside
             .iter()
             .all(|n| n.to_str().is_some_and(is_settings_entry));
-        // If something set aside and not replaced yet is in `game/`, it was made after the cut
+        // Everything is set aside before the first one gets in, so a cut never leaves in `game/`
+        // both something set aside and something pending. If both are there, one was made later
         // (the game was opened): nobody knows which one is good.
-        let made_later = set_aside
-            .iter()
-            .any(|n| pending.iter().any(|p| p.eq_ignore_ascii_case(n)) && game.join(n).exists());
+        let in_game = |n: &std::ffi::OsString| game.join(n).exists();
+        let made_later = set_aside.iter().any(in_game) && pending.iter().any(in_game);
         if !old.exists() || pending.is_empty() || !only_settings || made_later {
             continue;
         }
+        // First the ones already replaced: if this is cut too, the next start can go on.
+        set_aside.sort_by_key(|n| !in_game(n));
         let back = set_aside.iter().try_for_each(|n| {
             let from = old.join(n);
             fs::symlink_metadata(&from).map_err(|e| Error::io(&from, e))?;
@@ -568,6 +570,16 @@ mod tests {
             leer(&inst.join("game.old-1700000000/mods/marca.txt")),
             "my mods"
         );
+
+        // Here only `options.txt` was not in place yet, and there was none before: it is the game
+        // that made it, after the cut.
+        let inst = tmp.path().join("instances/later");
+        carpeta(&inst.join("game/mods"), "added later");
+        escribir(&inst.join("game/options.txt"), "made later");
+        carpeta(&inst.join("game.old-1700000000/mods"), "my mods");
+        escribir(&inst.join("game.new-1700000000/options.txt"), "backup");
+        testutil::core(tmp.path()).await;
+        assert_eq!(leer(&inst.join("game/mods/marca.txt")), "added later");
     }
 
     /// Another window opens while a restore is between its two renames: `game/` is missing, but
