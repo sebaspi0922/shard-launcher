@@ -4,6 +4,8 @@ use serde_json::json;
 
 use super::*;
 
+mod nested_and_lenient;
+
 /// An in-memory jar with those files.
 pub(crate) fn jar(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
