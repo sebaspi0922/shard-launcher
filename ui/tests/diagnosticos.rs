@@ -371,6 +371,12 @@ fn the_required_version_is_in_the_language_of_the_interface() {
             "0.6 o posterior",
             "0.6 or later",
         ),
+        ("version [0.6.0, ∞)", "0.6.0 o posterior", "0.6.0 or later"),
+        (
+            "version (0.6.0, 0.7.0)",
+            "posterior a 0.6.0 y anterior a 0.7.0",
+            "later than 0.6.0 and earlier than 0.7.0",
+        ),
         // A range, or a sentence that is not known, stays as it is.
         (">=0.6 <0.7", ">=0.6 <0.7", ">=0.6 <0.7"),
         (

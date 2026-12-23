@@ -3,11 +3,29 @@
 //! on those words.
 use crate::i18n;
 
+fn say(lang: &str, key: &str, version: &str) -> String {
+    i18n::text(lang, &format!("doctorExpected{key}")).replace("{version}", version)
+}
+
+/// `[0.25.0 , ∞)`, which Quilt puts after the word «version».
+fn quilt(lang: &str, range: &str) -> Option<String> {
+    let (from, to) = range.split_once(" , ")?;
+    let bound = |v: &str, included: bool, keys: [&str; 2]| {
+        (!v.ends_with('∞')).then(|| say(lang, keys[usize::from(included)], v))
+    };
+    let start = from.strip_prefix(['[', '('])?.trim();
+    let end = to.strip_suffix([']', ')'])?.trim();
+    let bounds = [
+        bound(start, from.starts_with('['), ["After", "From"]),
+        bound(end, to.ends_with(']'), ["Before", "UpTo"]),
+    ];
+    let bounds: Vec<String> = bounds.into_iter().flatten().collect();
+    (!bounds.is_empty()).then(|| bounds.join(&format!(" {} ", say(lang, "And", ""))))
+}
+
 /// Takes one condition from the front of `words`.
 fn condition<'a, 'b>(lang: &str, words: &'b [&'a str]) -> Option<(String, &'b [&'a str])> {
-    let say = |key: &str, v: &str| {
-        i18n::text(lang, &format!("doctorExpected{key}")).replace("{version}", v)
-    };
+    let say = |key: &str, v: &str| say(lang, key, v);
     let between = |a: &str, from: bool, b: &str, to: bool| {
         format!(
             "{} {} {}",
@@ -81,6 +99,13 @@ pub(super) fn translate(lang: &str, text: &str) -> Option<String> {
             ',' => plain.push_str(" , "),
             c => plain.push(c),
         }
+    }
+    if let Some(range) = plain
+        .trim()
+        .strip_prefix("version ")
+        .and_then(|r| quilt(lang, r))
+    {
+        return Some(range);
     }
     let words: Vec<&str> = plain.split_whitespace().collect();
     // A single word has nothing to translate.
