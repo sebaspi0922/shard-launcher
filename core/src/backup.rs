@@ -408,6 +408,8 @@ impl Core {
         let zip = self.existing_backup_zip(&instance.id, backup_id).await?;
         let game = self.backup_game(&zip, mode, &instance.game).await?;
         let job = RestoreJob {
+            core: self.clone(),
+            instance_id: instance.id.clone(),
             backup_id: backup_id.to_owned(),
             archive: zip.clone(),
             instance_dir: self.instance_dir(&instance.id)?,
@@ -1080,6 +1082,8 @@ impl Walk<'_> {
 // ---------------------------------------------------------------------------
 
 struct RestoreJob {
+    core: Core,
+    instance_id: String,
     backup_id: String,
     archive: PathBuf,
     instance_dir: PathBuf,
@@ -1096,6 +1100,17 @@ struct Extracted {
 }
 
 impl RestoreJob {
+    /// Runs `work` to its end on this blocking thread, with a runtime of its own: closing Shard
+    /// drops whoever waits for the restore, but not its thread, and by then the app's runtime no
+    /// longer does disk work.
+    fn finish<T>(&self, work: impl Future<Output = Result<T>>) -> Result<T> {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| Error::io(&self.instance_dir, e))?
+            .block_on(work)
+    }
+
     /// It also returns the Java settings from the backup's `instance.json`, if it carries them.
     fn run(self) -> Result<(RestoreReport, Option<JavaSettings>)> {
         let open = || -> Result<zip::ZipArchive<fs::File>> {
@@ -1235,6 +1250,15 @@ impl RestoreJob {
                     .is_ok_and(|rel| is_settings_entry(&path_to_slash(rel)))
             }),
         }
+
+        // Extracting can take minutes: another window, the CLI or a shortcut may have opened the
+        // game meanwhile, and its folder is not moved from under it.
+        #[cfg(test)]
+        tests::pause(&self.instance_dir);
+        self.finish(self.core.ensure_instance_stopped(&self.instance_id))
+            .inspect_err(|_| {
+                let _ = fs::remove_dir_all(&staging);
+            })?;
 
         // Swap: the current one is set aside, the restored one goes in and only then is the old one
         // deleted. In "mods and settings" only the settings entries are swapped.
@@ -1843,6 +1867,36 @@ mod tests {
         );
     }
 
+    /// Folders where [`pause`] stops, each with the way to say that it got there and to wait.
+    type Pauses = Vec<(
+        PathBuf,
+        std::sync::mpsc::Sender<()>,
+        std::sync::mpsc::Receiver<()>,
+    )>;
+    static PAUSES: std::sync::Mutex<Pauses> = std::sync::Mutex::new(Vec::new());
+
+    /// The next [`pause`] of a restore in `dir` stops there. It returns what tells that it
+    /// arrived and what lets it go on (also when dropped).
+    fn pause_at(dir: &Path) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (arrived, wait_arrival) = std::sync::mpsc::channel();
+        let (go_on, wait) = std::sync::mpsc::channel();
+        PAUSES.lock().unwrap().push((dir.to_owned(), arrived, wait));
+        (wait_arrival, go_on)
+    }
+
+    /// Test pause in the blocking part of a restore.
+    pub(super) fn pause(dir: &Path) {
+        let found = {
+            let mut pauses = PAUSES.lock().unwrap();
+            let i = pauses.iter().position(|(d, ..)| d == dir);
+            i.map(|i| pauses.swap_remove(i))
+        };
+        if let Some((_, arrived, wait)) = found {
+            let _ = arrived.send(());
+            let _ = wait.recv();
+        }
+    }
+
     fn write_zip(path: &Path, files: &[(&str, &str)]) {
         let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
         for (name, body) in files {
@@ -2410,6 +2464,50 @@ mod tests {
                 core.restore_backup(&id, &backup.id, mode).await.unwrap();
                 assert_eq!(snapshot(&game), before, "{odd} {mode:?}");
             }
+        }
+    }
+
+    /// Extracting takes minutes with big worlds. If the game opens meanwhile, its folder is not
+    /// swapped nor deleted under it: the restore fails and changes nothing.
+    #[tokio::test]
+    async fn a_game_opened_while_restoring_keeps_its_folder() {
+        for mode in [
+            RestoreMode::Full,
+            RestoreMode::WorldsOnly,
+            RestoreMode::ModsAndSettings,
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let core = core(tmp.path()).await;
+            let id = instance(&core, "Pruebas").await;
+            let dir = core.instance_dir(&id).unwrap();
+            put(&dir.join("game/saves/m/level.dat"), "old");
+            put(&dir.join("game/options.txt"), "old");
+            let backup = core
+                .create_backup(&id, BackupRequest::default())
+                .await
+                .unwrap();
+            put(&dir.join("game/saves/m/level.dat"), "being played");
+            put(&dir.join("game/options.txt"), "being played");
+            let before = snapshot(&dir);
+
+            let (extracted, go_on) = pause_at(&dir);
+            let restore = tokio::spawn({
+                let (core, id) = (core.clone(), id.clone());
+                async move {
+                    core.restore_backup_without_safety_copy(&id, &backup.id, mode)
+                        .await
+                }
+            });
+            tokio::task::spawn_blocking(move || extracted.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            fake_game(&core, "1", &id);
+            go_on.send(()).unwrap();
+
+            let r = restore.await.unwrap();
+            assert_eq!(snapshot(&dir), before, "{mode:?}: {r:?}");
+            assert!(matches!(r, Err(Error::InstanceRunning(_))), "{r:?}");
         }
     }
 
