@@ -77,7 +77,7 @@ A y C quedaron casi empatadas. Elegí la A porque lleva tu frase y la palabra «
 1. **«Los demás launchers casi no se ocupan de esto» no es cierto, y no lo puse.** HMCL, PCL, XMCL y Modrinth App también analizan cierres. XMCL y el launcher oficial también tienen Java y Bedrock. Conviene no decirlo en videos.
 2. **Prism, PolyMC, MultiMC y ATLauncher solo se importan desde la terminal.** El README lo dice. Es lo que más frenó al lector de Prism: un botón en la app ayudaría mucho.
 3. **Mac con Apple Silicon:** según el código, las versiones 1.18.2 y anteriores pueden no abrir, porque Shard solo busca Java para ARM. El README lo avisa. Hay que probarlo en un Mac.
-4. **Bedrock en Windows:** `docs/bedrock.md` dice que no se ha probado en un Windows real. Pruébalo antes de publicar.
+4. **Bedrock en Windows:** `docs/bedrock.md` dice que varias partes no se han comprobado en un Windows real. Pruébalo antes de publicar.
 5. **Logo:** el README usa el morado y la app sale en ámbar. A los lectores les extrañó.
 
 ## Fallos de la app que encontré (no los toqué)
