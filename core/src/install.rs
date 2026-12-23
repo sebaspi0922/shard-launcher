@@ -11,7 +11,7 @@ use tokio::task::JoinSet;
 
 use crate::download::{DownloadTask, Verify, download_all, is_valid, maven_sha1, sha1_file};
 use crate::events::{Event, NoticeKind, ProgressUnit, TaskGuard};
-use crate::fsutil::{BorraAlSoltar, blocking, read_json, write_atomic};
+use crate::fsutil::{BorraAlSoltar, blocking, read_json, sync_tree, write_atomic};
 use crate::launcher::Core;
 use crate::meta::VersionInfo;
 use crate::meta::library::{LibraryKind, ResolvedLibrary};
@@ -217,7 +217,7 @@ impl Core {
         };
 
         let natives_dir = paths.natives_dir().join(&version.id);
-        self.extract_natives(&libs, &natives_dir).await?;
+        self.extract_natives(&libs, &natives_dir, verify).await?;
         let assets = self
             .install_assets(owner, &version, verify, task_id)
             .await?;
@@ -333,8 +333,14 @@ impl Core {
         Ok(current)
     }
 
-    /// Extracts the old natives (LWJGL 2) only once per version.
-    async fn extract_natives(&self, libs: &[ResolvedLibrary], natives_dir: &Path) -> Result<()> {
+    /// Extracts the old natives (LWJGL 2) only once per version, and again with `Verify::Full`
+    /// (repair).
+    async fn extract_natives(
+        &self,
+        libs: &[ResolvedLibrary],
+        natives_dir: &Path,
+        verify: Verify,
+    ) -> Result<()> {
         let natives: Vec<(PathBuf, Vec<String>)> = libs
             .iter()
             .filter_map(|l| match &l.kind {
@@ -355,15 +361,27 @@ impl Core {
             stamp.push('\n');
         }
         let stamp_path = natives_dir.join(".extracted");
-        if tokio::fs::read_to_string(&stamp_path).await.ok().as_deref() == Some(stamp.as_str()) {
+        // The stamp says which jars were extracted, not that the files are still whole.
+        if verify != Verify::Full
+            && tokio::fs::read_to_string(&stamp_path).await.ok().as_deref() == Some(stamp.as_str())
+        {
             return Ok(());
         }
         let dir = natives_dir.to_path_buf();
         blocking(move || {
-            for (jar, exclude) in natives {
-                extract_zip(&jar, &dir, &exclude)?;
-            }
-            Ok(())
+            // Apart first: another game of this version may have loaded the ones that are there.
+            let tmp = crate::download::part_path(&dir);
+            let extracted = (|| {
+                std::fs::create_dir_all(&tmp).map_err(|e| Error::io(&tmp, e))?;
+                for (jar, exclude) in natives {
+                    extract_zip(&jar, &tmp, &exclude)?;
+                }
+                // The stamp is flushed: they have to reach the disk before it.
+                sync_tree(&tmp)?;
+                move_changed(&tmp, &dir)
+            })();
+            let _ = std::fs::remove_dir_all(&tmp);
+            extracted
         })
         .await?;
         write_atomic(&stamp_path, stamp.as_bytes()).await
@@ -602,6 +620,21 @@ async fn refresh_object(
         return Ok(());
     }
     copy_object(objects, &obj.hash, dest).await
+}
+
+/// Moves to `to` the files under `from` that are missing there or have other content.
+fn move_changed(from: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to).map_err(|e| Error::io(to, e))?;
+    for entry in std::fs::read_dir(from).map_err(|e| Error::io(from, e))? {
+        let new = entry.map_err(|e| Error::io(from, e))?.path();
+        let dest = to.join(new.file_name().unwrap_or_default());
+        if new.is_dir() {
+            move_changed(&new, &dest)?;
+        } else if std::fs::read(&dest).ok() != std::fs::read(&new).ok() {
+            std::fs::rename(&new, &dest).map_err(|e| Error::io(&dest, e))?;
+        }
+    }
+    Ok(())
 }
 
 fn dedup(paths: Vec<PathBuf>) -> Vec<PathBuf> {
@@ -1104,6 +1137,60 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(std::fs::read(&so).unwrap(), b"nativo v2");
+    }
+
+    /// A power cut can leave the natives empty and the stamp (which is flushed) in place: every
+    /// launch of an old version dies with a broken `.so`. Repairing has to extract them again.
+    #[tokio::test]
+    async fn repairing_extracts_the_natives_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        preparar_versiones(&core);
+        let natives = core.paths().natives_dir();
+        let so = natives.join("1.0-loader/libnativo.so");
+        core.install_version("1.0-loader", Verify::Size)
+            .await
+            .unwrap();
+        std::fs::write(&so, b"").unwrap();
+
+        core.install_version("1.0-loader", Verify::Full)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&so).unwrap(), b"nativo");
+        let left = std::fs::read_dir(&natives).unwrap().count();
+        assert_eq!(left, 1, "temporary files were left");
+    }
+
+    /// Repairing with another game of the same version open: its natives are loaded, so the good
+    /// ones are not touched and a broken one is replaced by another file, never written over.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn repairing_does_not_write_over_natives_in_use() {
+        use std::io::Read;
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        preparar_versiones(&core);
+        let so = core.paths().natives_dir().join("1.0-loader/libnativo.so");
+        let inode = || std::fs::metadata(&so).unwrap().ino();
+        core.install_version("1.0-loader", Verify::Size)
+            .await
+            .unwrap();
+        let before = inode();
+        core.install_version("1.0-loader", Verify::Full)
+            .await
+            .unwrap();
+        assert_eq!(inode(), before, "a good one was replaced");
+
+        std::fs::write(&so, b"broken").unwrap();
+        let mut in_use = std::fs::File::open(&so).unwrap();
+        core.install_version("1.0-loader", Verify::Full)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&so).unwrap(), b"nativo");
+        let mut seen = Vec::new();
+        in_use.read_to_end(&mut seen).unwrap();
+        assert_eq!(seen, b"broken");
     }
 
     /// An empty library of unknown size cannot be downloaded again without a network, in offline
