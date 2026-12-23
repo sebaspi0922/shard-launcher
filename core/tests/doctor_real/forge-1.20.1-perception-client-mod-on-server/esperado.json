@@ -1,0 +1,15 @@
+{
+  "kind": "client_mod_on_server",
+  "tambien": [],
+  "kind_nuevo": true,
+  "culpable": "perception",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "disable_mod",
+    "mod": "perception"
+  },
+  "fuente": "github",
+  "url": "https://github.com/Creators-of-Create/Create/issues/8509",
+  "nota": "Dedicated server fails with Create blamed for loading client-only PoseStack. A Create org member replied to remove the client-only Perception mod from the server; the reporter thanked them. Same diagnosis given by maintainers in Create #7928 and #9908.",
+  "reservado": false
+}

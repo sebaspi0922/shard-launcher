@@ -1,0 +1,15 @@
+{
+  "kind": "java_version_mismatch",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": "cameraoverhaul",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "cameraoverhaul"
+  },
+  "fuente": "github",
+  "url": "https://github.com/Mirsario/Minecraft-CameraOverhaul/issues/79",
+  "nota": "CameraOverhaul 2.0.0 for 1.16.5 shipped Java 17 bytecode (class 61) on a Java 8 game. The mod owner admitted the wrong target and the closing commit added a JVM downgrade step (fixes #79: wrong Java targets below 1.20.5).",
+  "reservado": true
+}

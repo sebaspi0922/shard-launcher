@@ -1,0 +1,17 @@
+{
+  "kind": "mixin_crash_known",
+  "tambien": [
+    "incompatible_mods"
+  ],
+  "kind_nuevo": false,
+  "culpable": "debugify",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "disable_mod",
+    "mod": "debugify"
+  },
+  "fuente": "github",
+  "url": "https://github.com/CaffeineMC/sodium/issues/1850",
+  "nota": "Debugify's CactusBlockMixin redirect is skipped (@Redirect conflict, already redirected by carpet-fixes) and then fails its injection check. A Sodium maintainer (Member) replied that Debugify is conflicting with another mod and it has nothing to do with Sodium; closed as external.",
+  "reservado": false
+}

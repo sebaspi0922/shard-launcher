@@ -1,0 +1,1 @@
+{"mc": "1.21.11", "loader": "fabric", "loader_version": null, "memory_mb": 4096, "total_memory_mb": null, "jvm_args": [], "required_java": 21, "mods": [{"file": "compactstorage.jar", "id": "compactstorage", "enabled": true}, {"file": "balm.jar", "id": "balm", "enabled": true}, {"file": "fabric-api.jar", "id": "fabric-api", "enabled": true}]}

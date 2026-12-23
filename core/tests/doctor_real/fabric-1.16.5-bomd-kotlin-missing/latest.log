@@ -1,0 +1,12 @@
+ModResolutionException: Mod resolution encountered an incompatible mod set!
+A potential solution has been determined:
+Install fabric-language-kotlin, any version.
+Unmet dependency listing:
+Mod 'Bosses of Mass Destruction (Beta)' (bosses_of_mass_destruction) 1.2.3-1.16.5 requires any version of fabric-language-kotlin, which is missing!
+at net.fabricmc.loader.impl.discovery.ModResolver.findCompatibleSet(ModResolver.java:159)
+at net.fabricmc.loader.impl.discovery.ModResolver.resolve(ModResolver.java:45)
+at net.fabricmc.loader.impl.FabricLoaderImpl.setup(FabricLoaderImpl.java:224)
+at net.fabricmc.loader.impl.FabricLoaderImpl.load(FabricLoaderImpl.java:187)
+at net.fabricmc.loader.impl.launch.knot.Knot.init(Knot.java:142)
+at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:71)
+at net.fabricmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:23)

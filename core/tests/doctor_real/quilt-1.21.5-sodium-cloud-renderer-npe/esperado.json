@@ -1,0 +1,15 @@
+{
+  "kind": "mod_code_crash",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": "sodium",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "sodium"
+  },
+  "fuente": "github",
+  "url": "https://github.com/CaffeineMC/sodium/issues/3122",
+  "nota": "NPE in Sodium's own CloudRenderer.rebuildGeometry, triggered by a resource pack's cloud texture. A Sodium team member stated it is a Sodium bug, not the pack's; later closed as resolved because Sodium dropped its custom cloud renderer.",
+  "reservado": false
+}

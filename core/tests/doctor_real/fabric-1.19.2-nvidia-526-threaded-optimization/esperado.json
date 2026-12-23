@@ -1,0 +1,14 @@
+{
+  "kind": "native_driver_crash",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": null,
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_driver"
+  },
+  "fuente": "github",
+  "url": "https://github.com/CaffeineMC/sodium/issues/1486",
+  "nota": "nvoglv64.dll crash in glDrawElements with NVIDIA 526.47+. A Sodium maintainer said these crashes point almost conclusively to broken NVIDIA drivers. The log comes from another affected user in the same issue; its mod list is unknown.",
+  "reservado": false
+}

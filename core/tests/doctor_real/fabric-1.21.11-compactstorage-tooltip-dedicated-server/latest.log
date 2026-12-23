@@ -1,0 +1,29 @@
+=== PocketMC Server Crash Report ===
+Server: Server (Fabric 1.21.11)
+Time: 2026-10-29 21:55:31
+Category: Startup Failed
+Title: Server Startup Failed
+Summary: Caused by: java.lang.RuntimeException: Cannot load class net.fabricmc.fabric.api.client.item.v1.ItemTooltipCallback in environment type SERVER
+
+--- Diagnostic Log & Trace ---
+at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:72)
+at net.fabricmc.loader.impl.launch.knot.KnotServer.main(KnotServer.java:23)
+at net.fabricmc.loader.impl.launch.server.FabricServerLauncher.main(FabricServerLauncher.java:69)
+at net.fabricmc.installer.ServerLauncher.main(ServerLauncher.java:69)
+Caused by: java.lang.RuntimeException: Cannot load class net.fabricmc.fabric.api.client.item.v1.ItemTooltipCallback in environment type SERVER
+at net.fabricmc.loader.impl.transformer.FabricTransformer.transform(FabricTransformer.java:64)
+at net.fabricmc.loader.impl.launch.knot.KnotClassDelegate.getPreMixinClassByteArray(KnotClassDelegate.java:476)
+at net.fabricmc.loader.impl.launch.knot.KnotClassDelegate.getPostMixinClassByteArray(KnotClassDelegate.java:429)
+at net.fabricmc.loader.impl.launch.knot.KnotClassDelegate.tryLoadClass(KnotClassDelegate.java:337)
+at net.fabricmc.loader.impl.launch.knot.KnotClassDelegate.loadClass(KnotClassDelegate.java:232)
+at net.fabricmc.loader.impl.launch.knot.KnotClassLoader.loadClass(KnotClassLoader.java:119)
+at java.base/java.lang.ClassLoader.loadClass(Unknown Source)
+at knot//net.blay09.mods.balm.fabric.platform.event.internal.FabricBalmEventMappings.lambda$bind$23(FabricBalmEventMappings.java:81)
+at knot//net.blay09.mods.balm.platform.event.internal.EventMapperImpl.register(EventMapperImpl.java:38)
+at knot//net.blay09.mods.balm.platform.event.internal.EventMapperImpl.register(EventMapperImpl.java:29)
+at knot//com.witchica.compactstorage.CompactStorage.initialize(CompactStorage.java:45)
+at knot//net.blay09.mods.balm.fabric.platform.runtime.internal.FabricBalmRuntime.initializeMod(FabricBalmRuntime.java:118)
+at knot//net.blay09.mods.balm.fabric.platform.runtime.internal.FabricBalmRuntime.initializeMod(FabricBalmRuntime.java:58)
+at knot//net.blay09.mods.balm.Balm.initializeMod(Balm.java:53)
+at knot//com.witchica.compactstorage.fabric.FabricCompactStorage.onInitialize(FabricCompactStorage.java:12)
+at net.fabricmc.loader.impl.FabricLoaderImpl.invokeEntrypoints(FabricLoaderImpl.java:414)

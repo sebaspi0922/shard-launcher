@@ -120,6 +120,39 @@ These are causes that today have no `kind` at all.
 - **`client_mod_on_server` (1):** `gh-forge-1.20.1-servidor-con-mods-de-cliente`.
 - **`loader_outdated` (1, R)** and **`loader_unsupported_mc_version` (1):** Quilt Loader old or without support for 26.1.
 
+## Real crashes corpus
+
+`core/tests/doctor_real/` holds only real crashes: 62 public GitHub issues where the author or a maintainer named the cause, or where their fix proves it. The same test measures it apart, with its own `linea-base.json`:
+
+```sh
+cargo test -p lcore --test doctor_bench doctor_bench_real -- --nocapture
+# full report: target/tmp/doctor-bench-real/informe.md and informe.json
+```
+
+| | Fabric | Quilt | Forge | NeoForge | Total |
+|---|---:|---:|---:|---:|---:|
+| Cases | 22 | 5 | 24 | 11 | 62 |
+
+They go from Minecraft 1.8 to 26.x. Each `esperado.json` has the `url` of the issue and a `nota` that says who confirmed the cause (by role, never by name) and why.
+
+- **How a case gets in.** One pass collected 66 cases and a second, independent pass opened every issue again to refute them. Four were dropped because the confirmation was only a guess.
+- **What the logs are.** Excerpts of the text in the issue, not full logs. They were read through a web reader that returns short pieces, so long lines were joined again and tabs, column padding and `<init>` were put back. Clues that point at the wrong mod were kept on purpose. Some issues only quote a few lines.
+- **Labels.** They come from the issue, never from what the doctor says. When a dependency is missing, the culprit is that dependency. When the loader is too old there is no culprit: the mod that asks for a newer one is innocent.
+- **Two halves.** `reservar.py doctor_real 0.5` splits by the hash of the name: 31 cases to tune and 31 that are only measured at the end. The report does not list the rows of the final half, so nobody tunes rules by looking at them.
+
+Two metrics keep apart the two ways of not finding the culprit. In both corpora:
+
+- **Blames an innocent:** the first diagnosis names or proposes to change an installed mod that is not the culprit. This is the worst error, and the test fails if it rises.
+- **Not sure:** the case has a culprit and the first diagnosis names nobody.
+
+### Baseline
+
+| Set | Cases | Cause | Culprit | Fix | False positives | Unknown | Blames an innocent | Not sure |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| All | 62 | 64.5 % | 45.5 % | 38.7 % | 3.2 % | 21.0 % | 14.5 % | 38.6 % |
+| Tuning | 31 | 58.1 % | 41.7 % | 38.7 % | 6.5 % | 22.6 % | 16.1 % | 41.7 % |
+| Final | 31 | 71.0 % | 50.0 % | 38.7 % | 0.0 % | 19.4 % | 12.9 % | 35.0 % |
+
 ## Notes
 
 - In the baseline, Fabric got the cause right in the "mod for another version" cases, but pointed to `minecraft` as the culprit instead of the mod. Fixing that is what raised culprit accuracy the most, from 27.9 % to 58.1 %.

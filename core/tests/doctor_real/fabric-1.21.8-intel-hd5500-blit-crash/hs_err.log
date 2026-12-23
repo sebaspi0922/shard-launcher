@@ -1,0 +1,32 @@
+---------------  T H R E A D  ---------------
+
+Current thread (0x000002ddb1da2360):  JavaThread "Render thread"        [_thread_in_native, id=14024, stack(0x000000dfd2300000,0x000000dfd2400000) (1024K)]
+
+Stack: [0x000000dfd2300000,0x000000dfd2400000],  sp=0x000000dfd23fe4d0,  free space=1017k
+Native frames: (J=compiled Java code, j=interpreted, Vv=VM code, C=native code)
+C  [ig8icd64.dll+0x1b4926]  (no source info available)
+C  [ig8icd64.dll+0x2132ff]  (no source info available)
+C  [ig8icd64.dll+0x1bc55e]  (no source info available)
+C  [ig8icd64.dll+0x21a42]  (no source info available)
+C  [lwjgl_opengl.dll+0xf8fe]  (no source info available)
+C  0x000002ddc840c960  (no source info available)
+
+The last pc belongs to native method entry point (kind = native) (printed below).
+Java frames: (J=compiled Java code, j=interpreted, Vv=VM code)
+j  org.lwjgl.opengl.GL30C.glBlitFramebuffer(IIIIIIIIII)V+0
+j  org.lwjgl.opengl.GL30.glBlitFramebuffer(IIIIIIIIII)V+16
+j  com.mojang.blaze3d.opengl.GlStateManager._glBlitFrameBuffer(IIIIIIIIII)V+19
+j  net.minecraft.class_10874$class_10930.method_68812(IIIIIIIIIIII)V+45
+j  net.minecraft.class_10860.presentTexture(Lcom/mojang/blaze3d/textures/GpuTextureView;)V+186
+j  net.minecraft.class_276.method_1237()V+29
+j  net.minecraft.class_310.method_1523(Z)V+455
+j  net.minecraft.class_310.method_1514()V+102
+j  net.minecraft.client.main.Main.main([Ljava/lang/String;)V+1645
+j  java.lang.invoke.LambdaForm$DMH+0x000002ddde014400.invokeStaticInit(Ljava/lang/Object;Ljava/lang/Object;)V+10 java.base@24
+j  net.fabricmc.loader.impl.game.minecraft.MinecraftGameProvider.launch(Ljava/lang/ClassLoader;)V+74
+j  java.lang.invoke.LambdaForm$MH+0x000002ddde1bcc00.invokeExact_MT(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V+19 java.base@24
+j  net.fabricmc.loader.impl.launch.knot.Knot.launch([Ljava/lang/String;Lnet/fabricmc/api/EnvType;)V+40
+j  net.fabricmc.loader.impl.launch.knot.KnotClient.main([Ljava/lang/String;)V+4
+v  ~StubRoutines::call_stub 0x000002ddc8400fcd
+
+siginfo: EXCEPTION_ACCESS_VIOLATION (0xc0000005), reading address 0x0000000000000010

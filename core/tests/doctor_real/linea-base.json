@@ -1,0 +1,32 @@
+{
+  "todos": {
+    "casos": 62,
+    "causa_top1": 64.5,
+    "culpable": 45.5,
+    "arreglo": 38.7,
+    "falsos_positivos": 3.2,
+    "desconocido": 21.0,
+    "acusa_inocente": 14.5,
+    "no_seguro": 38.6
+  },
+  "ajuste": {
+    "casos": 31,
+    "causa_top1": 58.1,
+    "culpable": 41.7,
+    "arreglo": 38.7,
+    "falsos_positivos": 6.5,
+    "desconocido": 22.6,
+    "acusa_inocente": 16.1,
+    "no_seguro": 41.7
+  },
+  "reservados": {
+    "casos": 31,
+    "causa_top1": 71.0,
+    "culpable": 50.0,
+    "arreglo": 38.7,
+    "falsos_positivos": 0.0,
+    "desconocido": 19.4,
+    "acusa_inocente": 12.9,
+    "no_seguro": 35.0
+  }
+}

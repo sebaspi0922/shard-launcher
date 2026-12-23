@@ -1,0 +1,28 @@
+2026-04-23T23:40:56.033501463Z [init] Running as uid=1000 gid=1000 with /data as 'drwxr-x--- 16 1000 1000 4096 Apr 23 23:28 /data'
+2026-04-23T23:40:56.035720494Z [init] Image info: buildtime=2026-04-16T18:42:06.136Z,version=java25
+2026-04-23T23:40:56.155291893Z [init] FTB modpack ID 125, version ID 100266 is ready to go
+2026-04-23T23:40:56.609889459Z [init] Copying any mods from /mods to /data/mods
+2026-04-23T23:40:56.904907752Z [init] Copying any configs from /config to /data/config
+2026-04-23T23:40:57.205629185Z [init] Enabling whitelist functionality
+2026-04-23T23:40:57.512374409Z [mc-image-helper] 23:40:57.511 INFO  : Created/updated 1 property in /data/server.properties
+2026-04-23T23:40:57.571844945Z [init] Setting initial memory to 1G and max to 1G
+2026-04-23T23:40:57.578237303Z [init] Using Forge supplied run.sh script...
+2026-04-23T23:40:57.657123509Z WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+2026-04-23T23:40:57.657182608Z WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+2026-04-23T23:40:58.070058989Z [23:40:58.068] [main/INFO] [Launcher/MODLAUNCHER]: ModLauncher running: args [--launchTarget, forgeserver, --fml.neoForgeVersion, 21.1.222
+2026-04-23T23:40:58.070109082Z [23:40:58.069] [main/INFO] [Launcher/MODLAUNCHER]: JVM identified as Eclipse Adoptium OpenJDK 64-Bit Server VM 25.0.2+10-LTS
+2026-04-23T23:40:58.070706780Z [23:40:58.070] [main/INFO] [Launcher/MODLAUNCHER]: ModLauncher 11.0.5+main.901c6ea8 starting: java version 25.0.2 by Eclipse Adoptium
+2026-04-23T23:40:58.549672598Z [23:40:58.548] [main/INFO] [mixin/]: SpongePowered MIXIN Subsystem Version=0.8.7
+2026-04-23T23:41:07.544316983Z [23:41:07] [modloading-worker-0/INFO] [KubeJS Startup/]: Loaded 8/8 KubeJS startup scripts in 0.417 s with 0 errors and 0 warnings
+2026-04-23T23:41:07.568909351Z [23:41:07] [modloading-worker-0/INFO] [KubeJS Startup/]: Validated 2679 files in kubejs/data/ in 21ms
+2026-04-23T23:41:07.599961970Z [23:41:07] [modloading-worker-0/INFO] [Tesseract API/MIMixinPlugin/]: Starting MI hook entrypoint loader
+2026-04-23T23:41:07.646172449Z [23:41:07] [modloading-worker-0/INFO] [Tesseract API/MIMixinPlugin/]: Done MI hook entrypoint loader
+2026-04-23T23:41:07.803413225Z [23:41:07] [modloading-worker-0/INFO] [Modern Industrialization/]: Modern Industrialization setup done!
+2026-04-23T23:41:07.804887699Z [23:41:07] [modloading-worker-0/INFO] [Tesseract API/Proxies/]: Starting proxy manager entrypoint loader
+2026-04-23T23:41:07.812690880Z [23:41:07] [modloading-worker-0/INFO] [Tesseract API/Proxies/]: Done proxy manager entrypoint loader
+2026-04-23T23:41:08.037863742Z [modloading-sync-worker/INFO] [AlmostUnified/]: Loading config 'startup.json'.
+2026-04-23T23:41:24.152058514Z [23:41:24] [modloading-sync-worker/ERROR] [ne.ne.fm.ModContainer/LOADING]: Caught exception during event net.neoforged.neoforge.registries.RegisterEvent@7526cdb dispatch for modid biomeswevegone
+2026-04-23T23:41:24.152078290Z java.lang.OutOfMemoryError: Java heap space
+2026-04-23T23:41:27.382105538Z Exception: java.lang.OutOfMemoryError thrown from the UncaughtExceptionHandler in thread "main"
+2026-04-23T23:41:28.816893245Z 2026-04-23T23:41:28.816Z	WARN	mc-server-runner	Minecraft server failed. Inspect logs above for errors that indicate cause. DO NOT report this line as an error.	{"exitCode": 1}
+2026-04-23T23:41:28.816910911Z 2026-04-23T23:41:28.816Z	INFO	mc-server-runner	Done

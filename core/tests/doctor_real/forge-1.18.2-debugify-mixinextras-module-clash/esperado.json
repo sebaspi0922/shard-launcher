@@ -1,0 +1,17 @@
+{
+  "kind": "incompatible_mods",
+  "tambien": [
+    "duplicate_mods"
+  ],
+  "kind_nuevo": false,
+  "culpable": "debugify",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "disable_mod",
+    "mod": "debugify"
+  },
+  "fuente": "github",
+  "url": "https://github.com/embeddedt/ModernFix/issues/233",
+  "nota": "ModernFix's owner said it is Debugify's fault (its jar exports com.llamalad7.mixinextras, clashing with the MixinExtras module); the reporter confirmed a Debugify build with mergeServiceFiles() fixed the ResolutionException.",
+  "reservado": true
+}

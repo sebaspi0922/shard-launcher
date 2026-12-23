@@ -1,0 +1,390 @@
+---- Minecraft Crash Report ----
+// You should try our sister game, Minceraft!
+
+Time: 12/18/21, 2:40 PM
+Description: Initializing game
+
+java.lang.RuntimeException: Could not execute entrypoint stage 'main' due to errors, provided by 'chisel'!
+	at net.fabricmc.loader.impl.entrypoint.EntrypointUtils.lambda$invoke0$0(EntrypointUtils.java:51)
+	at net.fabricmc.loader.impl.util.ExceptionUtil.gatherExceptions(ExceptionUtil.java:33)
+	at net.fabricmc.loader.impl.entrypoint.EntrypointUtils.invoke0(EntrypointUtils.java:49)
+	at net.fabricmc.loader.impl.entrypoint.EntrypointUtils.invoke(EntrypointUtils.java:35)
+	at net.fabricmc.loader.impl.game.minecraft.Hooks.startClient(Hooks.java:52)
+	at net.minecraft.class_310.<init>(class_310.java:457)
+	at net.minecraft.client.main.Main.main(Main.java:179)
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:78)
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:567)
+	at net.fabricmc.loader.impl.game.minecraft.MinecraftGameProvider.launch(MinecraftGameProvider.java:608)
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:77)
+	at net.fabricmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:23)
+Caused by: java.lang.UnsupportedClassVersionError: com/matthewperiut/chisel/Chisel has been compiled by a more recent version of the Java Runtime (class file version 61.0), this version of the Java Runtime only recognizes class file versions up to 60.0
+	at java.base/java.lang.ClassLoader.defineClass1(Native Method)
+	at java.base/java.lang.ClassLoader.defineClass(ClassLoader.java:1010)
+	at java.base/java.security.SecureClassLoader.defineClass(SecureClassLoader.java:150)
+	at net.fabricmc.loader.impl.launch.knot.KnotClassLoader.defineClassFwd(KnotClassLoader.java:218)
+	at net.fabricmc.loader.impl.launch.knot.KnotClassDelegate.tryLoadClass(KnotClassDelegate.java:174)
+	at net.fabricmc.loader.impl.launch.knot.KnotClassLoader.loadClass(KnotClassLoader.java:155)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:519)
+	at java.base/java.lang.Class.forName0(Native Method)
+	at java.base/java.lang.Class.forName(Class.java:466)
+	at net.fabricmc.loader.impl.util.DefaultLanguageAdapter.create(DefaultLanguageAdapter.java:50)
+	at net.fabricmc.loader.impl.entrypoint.EntrypointStorage$NewEntry.getOrCreate(EntrypointStorage.java:117)
+	at net.fabricmc.loader.impl.entrypoint.EntrypointContainerImpl.getEntrypoint(EntrypointContainerImpl.java:53)
+	at net.fabricmc.loader.impl.entrypoint.EntrypointUtils.invoke0(EntrypointUtils.java:47)
+	... 11 more
+
+
+A detailed walkthrough of the error, its code path and all known details is as follows:
+---------------------------------------------------------------------------------------
+
+-- Head --
+Thread: Render thread
+Stacktrace:
+	at net.fabricmc.loader.impl.entrypoint.EntrypointUtils.lambda$invoke0$0(EntrypointUtils.java:51)
+	at net.fabricmc.loader.impl.util.ExceptionUtil.gatherExceptions(ExceptionUtil.java:33)
+	at net.fabricmc.loader.impl.entrypoint.EntrypointUtils.invoke0(EntrypointUtils.java:49)
+	at net.fabricmc.loader.impl.entrypoint.EntrypointUtils.invoke(EntrypointUtils.java:35)
+	at net.fabricmc.loader.impl.game.minecraft.Hooks.startClient(Hooks.java:52)
+	at net.minecraft.class_310.<init>(class_310.java:457)
+
+-- Initialization --
+Details:
+Stacktrace:
+	at net.minecraft.client.main.Main.main(Main.java:179)
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:78)
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:567)
+	at net.fabricmc.loader.impl.game.minecraft.MinecraftGameProvider.launch(MinecraftGameProvider.java:608)
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:77)
+	at net.fabricmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:23)
+
+-- System Details --
+Details:
+	Minecraft Version: 1.17.1
+	Minecraft Version ID: 1.17.1
+	Operating System: Windows 10 (amd64) version 10.0
+	Java Version: 16.0.1, Microsoft
+	Java VM Version: OpenJDK 64-Bit Server VM (mixed mode), Microsoft
+	Memory: 765773440 bytes (730 MiB) / 1488977920 bytes (1420 MiB) up to 6442450944 bytes (6144 MiB)
+	CPUs: 8
+	Processor Vendor: GenuineIntel
+	Processor Name: Intel(R) Core(TM) i7-4720HQ CPU @ 2.60GHz
+	Identifier: Intel64 Family 6 Model 60 Stepping 3
+	Microarchitecture: Haswell (Client)
+	Frequency (GHz): 2.59
+	Number of physical packages: 1
+	Number of physical CPUs: 4
+	Number of logical CPUs: 8
+	Graphics card #0 name: NVIDIA GeForce GTX 980M
+	Graphics card #0 vendor: NVIDIA (0x10de)
+	Graphics card #0 VRAM (MB): 4095.00
+	Graphics card #0 deviceId: 0x13d7
+	Graphics card #0 versionInfo: DriverVersion=23.21.13.8927
+	Graphics card #1 name: Intel(R) HD Graphics 4600
+	Graphics card #1 vendor: Intel Corporation (0x8086)
+	Graphics card #1 VRAM (MB): 1024.00
+	Graphics card #1 deviceId: 0x0416
+	Graphics card #1 versionInfo: DriverVersion=20.19.15.4416
+	Memory slot #0 capacity (MB): 8192.00
+	Memory slot #0 clockSpeed (GHz): 1.33
+	Memory slot #0 type: DDR3
+	Memory slot #1 capacity (MB): 8192.00
+	Memory slot #1 clockSpeed (GHz): 1.33
+	Memory slot #1 type: DDR3
+	Virtual memory max (MB): 19743.13
+	Virtual memory used (MB): 10166.68
+	Swap memory total (MB): 3475.04
+	Swap memory used (MB): 328.51
+	JVM Flags: 4 total; -XX:HeapDumpPath=MojangTricksIntelDriversForPerformance_javaw.exe_minecraft.exe.heapdump -Xss1M -Xmx6144m -Xms256m
+	Fabric Mods: 
+		additionaladditions: Additional Additions 2.2.0
+		adorn: Adorn 2.3.1+1.17.1
+		advanced_runtime_resource_pack: Runtime Resource Pack 0.4.3
+		advancements-enlarger: Advancements Enlarger 0.2.4
+		advdebug: Advancements Debug 2.3.0
+		ae2wtlib: AE2WTLib 9.0.0-beta.8
+		agape_space: Space Dimensions 0.4.2
+		alloy_forgery: Alloy Forgery 2.0.6
+		appleskin: AppleSkin mc1.17.1-2.2.0
+		appletreesrev: Apple Trees Rev. 2.6
+		appliedenergistics2: Applied Energistics 2 9.0.0-beta.2
+		arcanus: Arcanus 1.23
+		architectury: Architectury 2.8.53
+		artofalchemy: Art of Alchemy 1.3.4
+		audiooutput: AudioOutput 0.0.4
+		authme: Auth Me 2.1.0
+		auto_planter: AutoPlanter 17.1-fabric
+		autoconfig1u: Auto Config v1 Updated 3.3.1
+		automated_crafting: Automated Crafting 1.3.24+MC1.17-1.17.1
+		awesomedungeon: Awesome Dungeon 1.1.3
+		awokenworld: Awoken World 2.0.0
+		balm-fabric: Balm 1.9.0+0
+		bannerpp: Banner++ 2.0.4+mc.1.17-rc1
+		barrenisles: Barren Isles 1.0.7
+		bclib: BCLib 0.5.6
+		beaconoverhaul: Beacon Overhaul 1.4.3+1.17
+		betterdungeons: YUNG's Better Dungeons 1.17-1.0.2
+		betterend: Better End 0.12.5
+		bettermineshafts: YUNG's Better Mineshafts 1.17-1.0.1
+		betternether: Better Nether 5.3.14
+		bettersleeping: Better Sleeping 0.4.0
+		betterstrongholds: YUNG's Better Strongholds 1.17-1.1.2
+		bewitchment: Bewitchment 1.17-15
+		bitsandchisels: BitsAndChisels 2.6.0
+		blame: Blame 1.17.1-4.3.2-fabric
+		blockshifter: Blockshifter 1.4.0+fabric-1.17.1
+		blockus: Blockus 2.2.10+1.17.1
+		blue_endless_jankson: jankson 1.2.1
+		botania: Botania 1.17.1-422-FABRIC
+		bountiful: Bountiful 1.0.0
+		breakprogress: Break Progress 1.0.1
+		bsvsb: Better Sodium Video Settings Button 2.0.4
+		buildinggadgets: st'ructure tools 1.0.5
+		builtinservers: Builtin Servers 1.0.1-BETA+1.17
+		campanion: Campanion 2.0.1
+		can-i-mine-this-block: cAn i MiNe thIS bLOCk? 1.1.0
+		cardinal-components: Cardinal Components API 3.1.1
+		carrier: Carrier 1.8.2
+		charm: Charm 3.3.2
+		chisel: Chisel 1.3.2
+		cleanview: CleanView 1.17.1-v1-fabric
+		cloth-api: Cloth API 2.0.54
+		cloth-config2: Cloth Config v5 5.2.47
+		clumps: Clumps 7.0.10
+		collective-fabric: Collective (Fabric) 3.14
+		comforts: Comforts 0.0.7-1.17.1
+		completeconfig: CompleteConfig 1.1.0
+		compostable-rottenflesh: Compostable Rotten Flesh 1.0.0
+		computercraft: CC:Restitched 1.97.3
+		conjuring: Conjuring 1.0.16
+		couplings: Couplings 1.6.0+1.17
+		crookedcrooks: Crooked Crooks 2.0.1+1.17.1
+		crowdin-translate: CrowdinTranslate 1.3+1.17
+		customportalapi: Custom Portal Api 0.0.1-beta46-1.17
+		customspawns: Custom Spawns 0.5.1+1.17
+		danceofgrowth: Twerk / Crop Dusting Mod 1.0
+		dark-enchanting: Dark Enchanting 0.6.0-1.17.1
+		datapackportals: Datapack Portals 1.1.0-1.17
+		diggusmaximus: Diggus Maximus 1.5.1-1.17
+		disable_custom_worlds_advice: Disable Custom Worlds Advice 1.4
+		dispenser_configurator: Dispenser Configurator 1.2-b1+MC1.17-1.17.1
+		dml-refabricated: Deep Mob Learning: Refabricated 0.4.4-beta
+		drippyloadingscreen: Drippy Loading Screen 1.4.1
+		dynamicfps: Dynamic FPS 2.0.6
+		enhanced_quarries: Enhanced Quarries 1.2.0_RC8
+		enhancedblockentities: Enhanced Block Entities 0.5+1.17
+		expandedstorage: Expanded Storage 7.3.3
+		extraalchemy: Extra Alchemy 1.6.1
+		extragenerators: Extra Generators 1.1-BETA+1.17
+		fabric: Fabric API 0.44.0+1.17
+		fabric-copper-golem: Copper Golem 1.0.1+1.17.1
+		fabric-furnaces: Fabric Furnaces 2.0.1-1.17
+		fabric-language-kotlin: Fabric Language Kotlin 1.7.0+kotlin.1.6.0
+		fabric-language-scala: Fabric Language Scala 1.1.0+scala.2.13.6
+		fabric-permissions-api-v0: fabric-permissions-api 0.1-SNAPSHOT
+		fabrication: Fabrication 2.3.0
+		fabricloader: Fabric Loader 0.12.12
+		fake-player-api: Fake Player API 0.2.0
+		fallflyinglib: FallFlyingLib 3.0.0-beta.2
+		farmersdelight: Farmer's Delight 1.17.1-0.1.3
+		fasttransferlib: Fast Transfer Lib 0.5.6
+		ferritecore: FerriteCore 3.1.0
+		fiber: fiber 0.23.0-2
+		forgeconfigapiport: Forge Config API Port 2.0.1
+		full_slabs: FullSlabs 3.2.2
+		gateofbabylon: Gate Of Babylon 1.5.1-1.17.1
+		gearreborn: Gear Reborn 1.17-0.1.10
+		geckolib3: Geckolib 3.0.30
+		glassential: Glassential 1.17-1.2.0
+		go-fish: Go Fish 1.3.1-1.17.1
+		goblintraders: Goblin Traders 1.4.1
+		golemsgalore: Golems Galore 1.0.3-1.17.1
+		goml: Get Off My Lawn 1.4.0-beta
+		grass_pass: Grass Bypass 1.0.0
+		grassseeds-fabric: Grass Seeds (Fabric) 1.6
+		gud_recipe_confidence: Recipe Confidence 1.0.2
+		guild: Guild 0.3.4
+		hardcorequesting: Hardcore Questing Mode 1.17.1-5.8.0
+		hctm-base: HCTM Base 3.6.2
+		hologram-api: Hologram API 0.2.1+1.17.1
+		iknowwhatimdoing: I Know What I'm Doing 4.0.0
+		impersonate: Impersonate 2.3.5
+		improved-stations: Improved Stations 2.0.7
+		incubus_core: Incubus Core 1.6.3
+		indium: Indium 1.0.1+mc1.17.1
+		indrev: Industrial Revolution 1.12.0-BETA
+		inmis: Inmis 2.3.2-1.17.1
+		iris: Iris 1.1.3
+		iron-jetpacks: Iron Jetpacks 0.4.2
+		jankson: Jankson 3.0.1+j1.2.0
+		java: OpenJDK 64-Bit Server VM 16
+		justenoughkeys: Just Enough Keys 0.5.1
+		kambrik: Kambrik 1.1.0
+		kanos_config: Kanos Config 0.1.4+1.14.4-1.17.1
+		kibe: Kibe 1.9.4-BETA+1.17
+		kjsextras: KubeJS Extras 1.4.0
+		konkrete: Konkrete 1.3.0
+		ksyxis: Ksyxis 1.1
+		ktdatataglib: KtDataTagLib 1.5.4
+		kubejs: KubeJS 1701.3.10-build.9999
+		kyrptconfig: Kytpt Config 1.1.10-1.17
+		lambdynlights: LambDynamicLights 2.1.0+1.17
+		lapisreserve: Lapis Reserve 1.0.8
+		lazydfu: LazyDFU 0.1.2
+		libaddict: libaddict 0.3.0
+		libblockattributes: LibBlockAttributes 0.9.0
+		libcd: LibCapableData 3.0.3+1.16.3
+		libgui: LibGui 4.2.2+1.17.1
+		libmultipart: LibMultiPart 0.6.0
+		libnetworkstack: Lib Network Stack 0.5.0
+		libninepatch: LibNinePatch 1.1.0
+		libzoomer: LibZoomer 0.3.0+1.17.1
+		lifts: Lifts 1.4-BETA+1.17
+		lightestlamp: Lightest Lamps 0.9.6
+		lightoverlay: Light Overlay 6.0.1
+		lithium: Lithium 0.7.5
+		locki: Locki 0.5.0
+		magna: Magna 1.5.5-1.17-pre4
+		mambience: MAmbience 3.2.0+1.17.1
+		mcdict: MCDict 2.1.0+1.17.1
+		mcskyblock: MC Skyblock Fabric 1.0.3
+		mechanicaldispensers: MechanicalDispensers 3.6
+		megane: megane 5.6.1
+		minecraft: Minecraft 1.17.1
+		mm: Manningham Mills 2.1
+		mo_glass: Mo Glass 1.6.1-MC1.17.1
+		modern_industrialization: Modern Industrialization 0.7.4
+		modmenu: Mod Menu 2.0.14
+		more_tooltips: MoreTooltips 1.0.2
+		moretags: More Tags 1.2.5
+		morevillagers-fabric: MoreVillagersFabric 2.1.1-SNAPSHOT
+		morevillagesmod: More Villages Mod 1.0.0
+		moss_fix: Moss Fix 1.1.0
+		mostructures: Mo' Structures 1.3.0-pre1-1.17.1
+		mousetweaks: Mouse Tweaks 2.15
+		mtq-fix: MTQ Fix 0.2.2
+		mtr: Minecraft Transit Railway 1.17-3.0.0-beta-8-prerelease-1
+		myron: Myron 1.6.1
+		nametagtweaks-fabric: Name Tag Tweaks (Fabric) 1.7
+		ninjaphenix_container_lib: NinjaPhenix's Container Library 1.2.5
+		no-potion-offset: No Potion Offset ${version}
+		offhandoverhaul: Offhand Overhaul 1.2.0
+		okzoomer: Ok Zoomer 5.0.0-beta.3+1.17.1
+		oldfishfarm: One Block Fish Farm 1.0.0
+		omega-config: OmegaConfig 1.0.8
+		owo: oωo 0.3.2+1.17
+		packet_tweaker: Packet Tweaker 0.2.0+1.17.1
+		patchouli: Patchouli 1.17.1-59-FABRIC
+		pehkui: Pehkui 2.6.0+1.14.4-1.18
+		phosphor: Phosphor 0.8.0
+		placeholder-api: Placeholder API 1.1.2+1.17.1
+		plantinajar: Plant In A Jar 2.2.2
+		platforms: Platforms 1.1.1
+		player-vehicle-desync-fix: Player Vehicle Desync Fix 0.2.2
+		playerabilitylib: Pal 1.4.0
+		pling: Pling 1.5.0
+		polymer: Polymer 0.1.8+1.17.1
+		pride: Pride Lib 1.1.0+1.17
+		pugh_lib: Pugh Lib ${version}
+		puzzleslib: Puzzles Lib 2.0.2
+		qcommon-cfg-core: qcommon-cfg-core 3.3.0
+		qcommon-croco: Croco 2.1.1
+		randombonemealflowers-fabric: Random Bone Meal Flowers (Fabric) 1.7
+		reach-entity-attributes: Reach Entity Attributes 2.1.1
+		reborncore: Reborn Core 5.0.11-beta
+		recast-fabric: Recast (Fabric) 1.5
+		recipecache: recipecache 0.2.1-1.17.1
+		redbits: Red Bits 1.10.1
+		reeses-sodium-options: Reese's Sodium Options 1.2.3
+		replanter: Replanter 1.3
+		repurposed_structures: Repurposed Structures 2.5.7+1.17.1
+		resourceful_tools: Resourceful Tools 1.1.23
+		resourcemelons: Resource Melons 2.1.0
+		rhino: Rhino 1701.1.5-build.71
+		right-click-clear: Right Click Clear 2.0.3
+		ringsofascension: Rings of Ascension 1.0.1
+		roughlyenoughitems: Roughly Enough Items 6.3.355
+		rswires: RSWires 4.11.2
+		rtree-3i-lite-fabric: rtree-3i-lite for Fabric 0.3.0
+		scf: Super Cobblestone Funnels 2.1.0
+		schmucks: Schmucks 1.4.0
+		searchlight: Searchlight 1.1.3
+		seasons: Fabric Seasons 1.3.1-BETA+1.17
+		seedy-behavior: Seedy Behavior 1.0.1
+		server_translations_api: Server Translations API 1.4.8+1.17
+		sgui: sgui 1.0.0-rc5+1.17.1
+		shetiphiancore: ShetiPhianCore 1.1.1
+		simple_pipes: SimplePipeTest 0.6.2
+		simpletech: SimpleTech 0.0.7
+		skyutils: Sky utilities Mod 1.0.5_beta4
+		skyvillages: Sky Villages 1.0.1.1-fabric
+		slight-gui-modifications: 'Slight' GUI Modifications 2.0.2
+		slotlink: slotlink 3.1.8
+		smallernetherportals-fabric: Smaller Nether Portals (Fabric) 1.8
+		smart-recipes: Smart Recipes 0.1.1+1.17
+		smoothboot: Smooth Boot 1.16.5-1.6.0
+		sodium: Sodium 0.3.3+build.8
+		sodium-extra: Sodium Extra 0.3.6
+		someforgepatchesported: Some Forge Patches Ported 1.0.1
+		somnus: Somnus API 0.0.14-1.17.1
+		soundphysics: Sound Physics 2.1.0
+		spark: spark 1.6.3
+		spatialharvesters: Spatial Harvesters 0.11.12c
+		spruceui: SpruceUI 3.3.0+1.17
+		stacc: Stacc 1.2.3
+		starry_sky: Starry Skies 1.3.0-1.17.1
+		statement: Statement 4.1.3+1.14.4-1.17.1
+		steedstopper: Steed Stopper 1.0.1
+		step-height-entity-attribute: Step Height Entity Attribute 1.0.0
+		stoneholm: Stoneholm 1.3
+		stonevaults: Stonevaults 1.1.0
+		storagecabinet: Storage Cabinet 1.4.2
+		structureworld: Structure World 1.1.1-BETA+1.17
+		structurized: Structurized 1.3.0
+		sync: Sync (Fabric) 2.0
+		team_reborn_energy: Energy 2.0.0-beta1
+		techreborn: Tech Reborn 5.0.11-beta
+		terraform-wood-api-v1: Terraform Wood API (v1) 2.0.2
+		terrarianslimes: Terrarian Slimes 1.1-BETA+1.17
+		the_aether: Paradise Lost - The Aether Reborn 1.17.1-1.6.3.1
+		the_bumblezone: The Bumblezone - Fabric 3.4.1+1.17.1
+		things: Things 0.2.7
+		thonkutil: ThonkUtil 1.3
+		timeinabottle: Time in a Bottle 1.6-mc1.17-fabric
+		toms_storage: Tom's Simple Storage Mod 1.1.18
+		tooltipfix: ToolTip Fix 1.0.4-1.17.1
+		totemmod: Wither Totems Mod 0.3.2
+		trade: Trade 1.2.1
+		tradingpost: Trading Post 2.0.0
+		trapexpansion: Trap Expansion 1.3.3
+		trinkets: Trinkets 3.0.4
+		truerooms: True Secret Rooms 1.1.5
+		universal-graves: Universal Graves 1.1.4+1.17.1
+		victus: Victus 0.1.4+1.17.1
+		voxelmap: VoxelMap 1.10.15
+		wands: Building Wands 2.2.8_mc1.17.1
+		waystones: Waystones 2.2.2
+		winged: Winged Mod 1.17.1-3.0.0
+		wireless_redstone: Wireless Redstone 1.0.1
+		wirelessnetworks: Wireless Networks 1.3.1
+		wmitaf: WMITAF 1.2.0
+		workings: Workings 1.0.7
+		wthit: wthit 3.11.2
+		xlpackets: XLPackets 2.1-1.17.1
+		yosbr: YOSBR 0.1.1
+		yungsapi: YUNG's API 1.17-Fabric-19
+		zihlaunchpads: ZIHLaunchpads 1.2.0
+		zombievillagersfromspawner-fabric: Zombie Villagers From Spawner (Fabric) 1.6
+	Launched Version: fabric-loader-0.12.12-1.17.1
+	Backend library: LWJGL version 3.2.2 build 10
+	Backend API: NO CONTEXT
+	Window size: <not initialized>
+	GL Caps: Using framebuffer using OpenGL 3.2
+	GL debug messages: <disabled>
+	Using VBOs: Yes
+	Is Modded: Definitely; Client brand changed to 'fabric'
+	Type: Client (map_client.txt)
+	CPU: <unknown>

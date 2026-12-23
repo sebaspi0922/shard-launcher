@@ -1,0 +1,15 @@
+{
+  "kind": "corrupted_mod_config",
+  "tambien": [],
+  "kind_nuevo": true,
+  "culpable": "inventorysorter",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "delete_instance_file",
+    "relative_path": "inventorysorter-server.toml"
+  },
+  "fuente": "github",
+  "url": "https://github.com/MinecraftForge/MinecraftForge/issues/10183",
+  "nota": "Forge lead maintainer replied 'Delete your config file and let it regenerate': inventorysorter-server.toml fails to parse (NightConfig 'Not enough data available', truncated/empty file).",
+  "reservado": false
+}

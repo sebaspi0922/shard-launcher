@@ -1,0 +1,16 @@
+Incompatible mods found!
+net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!
+A potential solution has been determined, this may resolve your problem:
+- Replace mod 'Fabric Loader' (fabricloader) 0.18.5 with version 0.19.1 or later.
+More details:
+- Mod 'Forge Config API Port' (forgeconfigapiport) 26.1.4 requires version 0.19.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.18.5!
+- Mod 'Punchy' (punchy) 26.1.2 requires version 0.19.1 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.18.5!
+	at net.fabricmc.loader.impl.FormattedException.ofLocalized(FormattedException.java:51)
+	at net.fabricmc.loader.impl.FabricLoaderImpl.load(FabricLoaderImpl.java:202)
+	at net.fabricmc.loader.impl.launch.knot.Knot.init(Knot.java:142)
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:66)
+	at net.fabricmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:23)
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(Unknown Source)
+	at java.base/java.lang.reflect.Method.invoke(Unknown Source)
+	at com.modrinth.theseus.MinecraftLaunch.relaunch(MinecraftLaunch.java:61)
+	at com.modrinth.theseus.MinecraftLaunch.main(MinecraftLaunch.java:28)

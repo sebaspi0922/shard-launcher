@@ -1,0 +1,15 @@
+{
+  "kind": "client_mod_on_server",
+  "tambien": [],
+  "kind_nuevo": true,
+  "culpable": "embeddium",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "embeddium"
+  },
+  "fuente": "github",
+  "url": "https://github.com/embeddedt/embeddium/issues/356",
+  "nota": "Embeddium 0.3.27 loaded client-only Screen during mod construction on a Forge dedicated server (0.3.25 did not). The maintainer committed 'Fix errors when launching on dedicated servers' (6bd2dd1), fixed in 0.3.28. Removing the client-only mod from the server also works.",
+  "reservado": false
+}

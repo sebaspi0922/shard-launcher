@@ -1,0 +1,68 @@
+[06Apr2022 22:01:00.586] [main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: ModLauncher running: args [--username, Player, --version, 1.18.2-forge-40.0.41, --gameDir, C:\Users\user\AppData\Roaming\.minecraft, --assetsDir, C:\Users\user\AppData\Roaming\.minecraft\assets, --assetIndex, 1.18, --uuid, <id>, --accessToken, <token>, --clientId, <id>, --xuid, <id>, --userType, msa, --versionType, release, --launchTarget, forgeclient, --fml.forgeVersion, 40.0.41, --fml.mcVersion, 1.18.2, --fml.forgeGroup, net.minecraftforge, --fml.mcpVersion, 20220404.173914]
+[06Apr2022 22:01:00.590] [main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: ModLauncher 9.1.3+9.1.3+main.9b69c82a starting: java version 17.0.1 by Microsoft
+[06Apr2022 22:01:00.734] [main/INFO] [optifine.OptiFineTransformationService/]: OptiFineTransformationService.onLoad
+[06Apr2022 22:01:00.736] [main/INFO] [optifine.OptiFineTransformationService/]: OptiFine ZIP file URL: union:/C:/Users/user/AppData/Roaming/.minecraft/mods/OptiFine_1.18.2_HD_U_H6.jar%2352!/
+[06Apr2022 22:01:00.744] [main/INFO] [optifine.OptiFineTransformationService/]: OptiFine ZIP file: C:\Users\user\AppData\Roaming\.minecraft\mods\OptiFine_1.18.2_HD_U_H6.jar
+[06Apr2022 22:01:00.800] [main/INFO] [mixin/]: SpongePowered MIXIN Subsystem Version=0.8.5 Source=union:/C:/Users/user/AppData/Roaming/.minecraft/libraries/org/spongepowered/mixin/0.8.5/mixin-0.8.5.jar%2314!/ Service=ModLauncher Env=CLIENT
+[06Apr2022 22:01:02.206] [main/INFO] [mixin/]: Compatibility level set to JAVA_17
+[06Apr2022 22:01:08.244] [Render thread/INFO] [net.minecraft.client.Minecraft/]: Setting user: Player
+[06Apr2022 22:01:08.424] [Render thread/INFO] [net.minecraft.client.Minecraft/]: Backend library: LWJGL version 3.2.2 SNAPSHOT
+[06Apr2022 22:01:09.340] [Render thread/INFO] [net.optifine.Config/]: [OptiFine] OpenGL: AMD Radeon RX 5700 XT, version 3.2.14802 Core Profile Forward-Compatible Context 22.2.1 30.0.14023.7007, ATI Technologies Inc.
+[06Apr2022 22:01:09.736] [modloading-worker-0/INFO] [net.minecraftforge.common.ForgeMod/FORGEMOD]: Forge mod loading, version 40.0.41, for MC 1.18.2 with MCP 20220404.173914
+[06Apr2022 22:01:09.736] [modloading-worker-0/INFO] [net.minecraftforge.common.MinecraftForge/FORGE]: MinecraftForge v40.0.41 Initialized
+[06Apr2022 22:01:11.269] [Worker-Main-41/INFO] [net.optifine.Config/]: [OptiFine] Scaled non power of 2: jei:gui/icons/recipe_transfer, 7 -> 14
+[06Apr2022 22:01:12.302] [Forge Version Check/INFO] [net.minecraftforge.fml.VersionChecker/]: [gravestone] Starting version check at https://maxhenkel.de/update/gravestone.json
+[06Apr2022 22:01:13.017] [Worker-Main-37/INFO] [com.sk89q.worldedit.forge.ForgeWorldEdit/]: WorldEdit for Forge (version 7.2.10+1742f98) is loaded
+[06Apr2022 22:01:13.031] [Worker-Main-46/INFO] [xaero.common.MinimapLogs/]: Loading Xaero's Minimap - Stage 1/2
+[06Apr2022 22:01:13.483] [Forge Version Check/INFO] [net.minecraftforge.fml.VersionChecker/]: [gravestone] Found status: OUTDATED Current: 1.18.2-1.0.1 Target: 1.18.2-1.0.2
+[06Apr2022 22:01:56.438] [Server thread/INFO] [net.minecraft.client.server.IntegratedServer/]: Starting integrated minecraft server version 1.18.2
+[06Apr2022 22:01:56.438] [Server thread/INFO] [net.minecraft.server.MinecraftServer/]: Generating keypair
+[06Apr2022 22:01:56.473] [Server thread/ERROR] [net.minecraft.server.MinecraftServer/]: Encountered an unexpected exception
+net.minecraftforge.fml.config.ConfigFileTypeHandler$ConfigLoadingException: Failed loading config file jei-server.toml of type SERVER for modid jei
+	at net.minecraftforge.fml.config.ConfigFileTypeHandler.lambda$reader$1(ConfigFileTypeHandler.java:61) ~[fmlcore-1.18.2-40.0.41.jar%2360!/:?]
+	at net.minecraftforge.fml.config.ConfigTracker.openConfig(ConfigTracker.java:74) ~[fmlcore-1.18.2-40.0.41.jar%2360!/:?]
+	at net.minecraftforge.fml.config.ConfigTracker.lambda$loadConfigs$1(ConfigTracker.java:64) ~[fmlcore-1.18.2-40.0.41.jar%2360!/:?]
+	at java.lang.Iterable.forEach(Iterable.java:75) ~[?:?]
+	at java.util.Collections$SynchronizedCollection.forEach(Collections.java:2131) ~[?:?]
+	at net.minecraftforge.fml.config.ConfigTracker.loadConfigs(ConfigTracker.java:64) ~[fmlcore-1.18.2-40.0.41.jar%2360!/:?]
+	at jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[?:?]
+	at jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77) ~[?:?]
+	at jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[?:?]
+	at java.lang.reflect.Method.invoke(Method.java:568) ~[?:?]
+	at net.optifine.reflect.Reflector.callBoolean(Reflector.java:705) ~[OptiFine_1.18.2_HD_U_H6.jar%2364!/:?]
+	at net.minecraft.client.server.IntegratedServer.m_7038_(IntegratedServer.java:81) ~[client-1.18.2-20220404.173914-srg.jar%2359!/:?]
+	at net.minecraft.server.MinecraftServer.m_130011_(MinecraftServer.java:661) ~[client-1.18.2-20220404.173914-srg.jar%2359!/:?]
+	at net.minecraft.server.MinecraftServer.m_177918_(MinecraftServer.java:261) ~[client-1.18.2-20220404.173914-srg.jar%2359!/:?]
+	at java.lang.Thread.run(Thread.java:833) [?:?]
+Caused by: com.electronwill.nightconfig.core.io.ParsingException: Not enough data available
+	at com.electronwill.nightconfig.core.io.ParsingException.notEnoughData(ParsingException.java:22) ~[core-3.6.4.jar%237!/:?]
+	at com.electronwill.nightconfig.core.io.ReaderInput.directReadChar(ReaderInput.java:36) ~[core-3.6.4.jar%237!/:?]
+	at com.electronwill.nightconfig.core.io.AbstractInput.readChar(AbstractInput.java:49) ~[core-3.6.4.jar%237!/:?]
+	at com.electronwill.nightconfig.core.io.AbstractInput.readCharsUntil(AbstractInput.java:123) ~[core-3.6.4.jar%237!/:?]
+	at com.electronwill.nightconfig.toml.TableParser.parseKey(TableParser.java:166) ~[toml-3.6.4.jar%238!/:?]
+	at com.electronwill.nightconfig.toml.TableParser.parseDottedKey(TableParser.java:145) ~[toml-3.6.4.jar%238!/:?]
+	at com.electronwill.nightconfig.toml.TableParser.parseNormal(TableParser.java:55) ~[toml-3.6.4.jar%238!/:?]
+	at com.electronwill.nightconfig.toml.TomlParser.parse(TomlParser.java:44) ~[toml-3.6.4.jar%238!/:?]
+	at com.electronwill.nightconfig.toml.TomlParser.parse(TomlParser.java:37) ~[toml-3.6.4.jar%238!/:?]
+	at com.electronwill.nightconfig.core.io.ConfigParser.parse(ConfigParser.java:113) ~[core-3.6.4.jar%237!/:?]
+	at com.electronwill.nightconfig.core.io.ConfigParser.parse(ConfigParser.java:219) ~[core-3.6.4.jar%237!/:?]
+	at com.electronwill.nightconfig.core.io.ConfigParser.parse(ConfigParser.java:202) ~[core-3.6.4.jar%237!/:?]
+	at com.electronwill.nightconfig.core.file.WriteSyncFileConfig.load(WriteSyncFileConfig.java:73) ~[core-3.6.4.jar%237!/:?]
+	at com.electronwill.nightconfig.core.file.AutosaveCommentedFileConfig.load(AutosaveCommentedFileConfig.java:85) ~[core-3.6.4.jar%237!/:?]
+	at net.minecraftforge.fml.config.ConfigFileTypeHandler.lambda$reader$1(ConfigFileTypeHandler.java:57) ~[fmlcore-1.18.2-40.0.41.jar%2360!/:?]
+	... 15 more
+[06Apr2022 22:01:56.536] [Server thread/FATAL] [net.minecraftforge.common.ForgeMod/]: Preparing crash report with UUID 00000000-0000-0000-0000-000000000000
+[06Apr2022 22:01:57.539] [Server thread/FATAL] [net.minecraftforge.common.ForgeMod/]: Preparing crash report with UUID 00000000-0000-0000-0000-000000000000
+[06Apr2022 22:01:57.540] [Server thread/ERROR] [net.minecraft.server.MinecraftServer/]: This crash report has been saved to: C:\Users\user\AppData\Roaming\.minecraft\crash-reports\crash-2022-04-06_22.01.56-server.txt
+[06Apr2022 22:01:57.540] [Server thread/INFO] [net.minecraft.server.MinecraftServer/]: Stopping server
+[06Apr2022 22:01:57.540] [Server thread/INFO] [net.minecraft.server.MinecraftServer/]: Saving players
+[06Apr2022 22:01:57.540] [Server thread/INFO] [net.minecraft.server.MinecraftServer/]: Saving worlds
+[06Apr2022 22:01:57.540] [Server thread/ERROR] [net.minecraft.server.MinecraftServer/]: Exception stopping the server
+java.lang.NullPointerException: Cannot invoke "net.minecraft.server.level.ServerLevel.m_6857_()" because "serverlevel2" is null
+	at net.minecraft.server.MinecraftServer.m_129885_(MinecraftServer.java:544) ~[client-1.18.2-20220404.173914-srg.jar%2359!/:?]
+	at net.minecraft.client.server.IntegratedServer.m_129885_(IntegratedServer.java:424) ~[client-1.18.2-20220404.173914-srg.jar%2359!/:?]
+	at net.minecraft.server.MinecraftServer.m_7041_(MinecraftServer.java:611) ~[client-1.18.2-20220404.173914-srg.jar%2359!/:?]
+	at net.minecraft.client.server.IntegratedServer.m_7041_(IntegratedServer.java:229) ~[client-1.18.2-20220404.173914-srg.jar%2359!/:?]
+	at net.minecraft.server.MinecraftServer.m_130011_(MinecraftServer.java:717) ~[client-1.18.2-20220404.173914-srg.jar%2359!/:?]
+	at net.minecraft.server.MinecraftServer.m_177918_(MinecraftServer.java:261) ~[client-1.18.2-20220404.173914-srg.jar%2359!/:?]
+	at java.lang.Thread.run(Thread.java:833) [?:?]

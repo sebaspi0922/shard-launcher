@@ -1,0 +1,15 @@
+{
+  "kind": "java_version_mismatch",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": "chisel",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "chisel"
+  },
+  "fuente": "github",
+  "url": "https://github.com/matthewperiut/Chisel-Reborn/issues/2",
+  "nota": "Chisel for 1.17.1 shipped Java 17 bytecode (class 61) while the game ran Java 16 (max 60). The mod owner confirmed it was wrongly compiled under Java 17 instead of 16 and released a fixed v1.4.2.",
+  "reservado": false
+}

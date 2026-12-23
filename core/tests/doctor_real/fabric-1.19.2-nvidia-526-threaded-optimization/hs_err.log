@@ -1,0 +1,73 @@
+#
+# A fatal error has been detected by the Java Runtime Environment:
+#
+#  EXCEPTION_ACCESS_VIOLATION (0xc0000005) at pc=0x00007ffe1a5e0c60, pid=8364, tid=1052
+#
+# JRE version: OpenJDK Runtime Environment Microsoft-32931 (17.0.3+7) (build 17.0.3+7-LTS)
+# Java VM: OpenJDK 64-Bit Server VM Microsoft-32931 (17.0.3+7-LTS, mixed mode, tiered, compressed oops, compressed class ptrs, g1 gc, windows-amd64)
+# Problematic frame:
+# C  [nvoglv64.dll+0x1850c60]
+#
+# No core dump will be written. Minidumps are not enabled by default on client versions of Windows
+#
+# If you would like to submit a bug report, please visit:
+#   https://github.com/microsoft/openjdk/issues
+# The crash happened outside the Java Virtual Machine in native code.
+# See problematic frame for where to report the bug.
+#
+
+---------------  S U M M A R Y ------------
+
+Command Line: -XX:HeapDumpPath=MojangTricksIntelDriversForPerformance_javaw.exe_minecraft.exe.heapdump -Dos.name=Windows 10 -Dos.version=10.0 -Xss1M -Djava.library.path=. -Dminecraft.launcher.brand=minecraft-launcher -Dminecraft.launcher.version=2.3.462 -DFabricMcEmu= net.minecraft.client.main.Main  -Xmx5G -XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:G1NewSizePercent=20 -XX:G1ReservePercent=20 -XX:MaxGCPauseMillis=50 -XX:G1HeapRegionSize=32M -Dlog4j.configurationFile=C:\Users\user\AppData\Roaming\.minecraft\assets\log_configs\client-1.12.xml net.fabricmc.loader.impl.launch.knot.KnotClient [redacted] --version fabric-loader-0.14.10-1.19.2 --gameDir C:\Computer\Minecraft\Profiles\1.19.2 --assetsDir C:\Users\user\AppData\Roaming\.minecraft\assets --assetIndex 1.19 [redacted] --versionType release
+
+Host: 11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz, 8 cores, 15G,  Windows 11 , 64 bit Build 22000 (10.0.22000.708)
+Time: Thu Oct 27 17:29:59 2022 UTC elapsed time: 78.573380 seconds (0d 0h 1m 18s)
+
+---------------  T H R E A D  ---------------
+
+Current thread (0x000002c5da5a1ca0):  JavaThread "Render thread" [_thread_in_native, id=1052, stack(0x000000e434f00000,0x000000e435000000)]
+
+Stack: [0x000000e434f00000,0x000000e435000000],  sp=0x000000e434ffe658,  free space=1017k
+Native frames: (J=compiled Java code, j=interpreted, Vv=VM code, C=native code)
+C  [nvoglv64.dll+0x1850c60]
+
+Java frames: (J=compiled Java code, j=interpreted, Vv=VM code)
+J 14974  org.lwjgl.opengl.GL11C.nglDrawElements(IIIJ)V (0 bytes) @ 0x000002c5e63172f6 [0x000002c5e63172a0+0x0000000000000056]
+J 15561 c2 com.mojang.blaze3d.systems.RenderSystem.drawElements(III)V (11 bytes) @ 0x000002c5e632a8e0 [0x000002c5e632a8a0+0x0000000000000040]
+J 21118 c1 net.minecraft.class_276.method_1233(IIZ)V (371 bytes) @ 0x000002c5def11534 [0x000002c5def0eb60+0x00000000000029d4]
+J 21117 c1 net.minecraft.class_276.method_22594(IIZ)V (32 bytes) @ 0x000002c5df7a4a4c [0x000002c5df7a48c0+0x000000000000018c]
+j  net.minecraft.class_761.method_3254()V+50
+j  net.minecraft.class_757.method_3192(FJZ)V+264
+j  net.minecraft.class_310.method_1523(Z)V+452
+j  net.minecraft.class_310.method_1514()V+118
+j  net.minecraft.client.main.Main.method_44604([Ljava/lang/String;Z)V+1471
+j  net.minecraft.client.main.Main.main([Ljava/lang/String;)V+2
+j  java.lang.invoke.LambdaForm$DMH+0x00000008002dc000.invokeStaticInit(Ljava/lang/Object;Ljava/lang/Object;)V+10 java.base@17.0.3
+j  java.lang.invoke.LambdaForm$MH+0x00000008002dc400.invokeExact_MT(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V+19 java.base@17.0.3
+j  net.fabricmc.loader.impl.game.minecraft.MinecraftGameProvider.launch(Ljava/lang/ClassLoader;)V+78
+j  net.fabricmc.loader.impl.launch.knot.Knot.launch([Ljava/lang/String;Lnet/fabricmc/api/EnvType;)V+40
+j  net.fabricmc.loader.impl.launch.knot.KnotClient.main([Ljava/lang/String;)V+4
+v  ~StubRoutines::call_stub
+
+siginfo: EXCEPTION_ACCESS_VIOLATION (0xc0000005), reading address 0x0000000000000000
+
+
+Register to memory mapping:
+
+RIP=0x00007ffe1a5e0c60 nvoglv64.dll
+RAX=0x000002c599e38c38 points into unknown readable memory: 0x00000b4300000001 | 01 00 00 00 43 0b 00 00
+RBX=0x000002c599e38c1c points into unknown readable memory: 06 c0 01 00
+RCX=0x00007ffe1a5e0c60 nvoglv64.dll
+RDX=0x0 is NULL
+RSP=0x000000e434ffe658 is pointing into the stack for thread: 0x000002c5da5a1ca0
+RBP=0x0000000000000038 is an unknown value
+RSI=0x0000000000000006 is an unknown value
+RDI=0x000002c58b406080 points into unknown readable memory: 0x0000000000000000 | 00 00 00 00 00 00 00 00
+R8 =0x000000000000000c is an unknown value
+R9 =0x00007ffe18d90000 nvoglv64.dll
+R10=0x0 is NULL
+R11=0x000002c599e38c38 points into unknown readable memory: 0x00000b4300000001 | 01 00 00 00 43 0b 00 00
+R12=0x0000000000000004 is an unknown value
+R13=0x0000000000001403 is an unknown value
+R14=0x000000000000000c is an unknown value
+R15=0x0 is NULL

@@ -1,0 +1,15 @@
+{
+  "kind": "native_driver_crash",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": null,
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "sodium"
+  },
+  "fuente": "github",
+  "url": "https://github.com/CaffeineMC/sodium/issues/3226",
+  "nota": "Sodium maintainer: 'a bug in the Intel graphics driver' (ig8icd64.dll crash in glBlitFramebuffer while the window is minimized/unfocused, HD 5500). Sodium PR #3338 added a workaround; reporter confirmed it fixed the crash.",
+  "reservado": false
+}

@@ -1,0 +1,15 @@
+{
+  "kind": "java_version_mismatch",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": "tetranomicon",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "tetranomicon"
+  },
+  "fuente": "github",
+  "url": "https://github.com/Syrikal/Tetranomicon/issues/24",
+  "nota": "Tetranomicon 1.5.1 for 1.16.5 was compiled for Java 17 (class 61) while the game runs Java 8; the KubeJS NPE in the crash report is a downstream effect. The mod owner shipped a fixed 1.5.2 and the reporter confirmed it loads.",
+  "reservado": true
+}

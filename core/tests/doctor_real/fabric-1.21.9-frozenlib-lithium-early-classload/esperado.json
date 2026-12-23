@@ -1,0 +1,17 @@
+{
+  "kind": "incompatible_mods",
+  "tambien": [
+    "mixin_crash_known"
+  ],
+  "kind_nuevo": false,
+  "culpable": "frozenlib",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "disable_mod",
+    "mod": "frozenlib"
+  },
+  "fuente": "github",
+  "url": "https://github.com/CaffeineMC/lithium/issues/681",
+  "nota": "Lithium's developer (member) said this is not a Lithium bug: FrozenLib loads classes too early (from its mixin plugin), so Lithium's CompoundTagMixin target is already loaded. Workaround given: mixin.alloc.nbt=false in lithium.properties.",
+  "reservado": true
+}

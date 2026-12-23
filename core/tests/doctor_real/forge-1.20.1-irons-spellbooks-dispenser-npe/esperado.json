@@ -1,0 +1,18 @@
+{
+  "kind": "mod_code_crash",
+  "tambien": [
+    "world_tick_crash_known",
+    "mixin_crash_known"
+  ],
+  "kind_nuevo": false,
+  "culpable": "irons_spellbooks",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "irons_spellbooks"
+  },
+  "fuente": "github",
+  "url": "https://github.com/iron431/irons-spells-n-spellbooks/issues/937",
+  "nota": "NPE in Iron's Spells' own dispenser hook (irons_spellbooks$levelCapture is null) when a dispenser fires. The mod author labeled it a bug, replied 'fixed in latest alpha' and closed it as completed.",
+  "reservado": false
+}
