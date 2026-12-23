@@ -49,13 +49,15 @@ export global FirstRunState {
     in-out property <bool> minecraft-selected;
     // 0 eligiendo, 1 importando, 2 hecho.
     in property <int> import-phase;
-    // Estado de cada origen al importar: 0 nada, 1 importando, 2 hecho.
+    // State of each source: 0 nothing, 1 importing, 2 in, 3 failed.
     in property <int> roxy-status;
     in property <int> minecraft-status;
     in property <LoadState> roxy-plan-state: LoadState.loading;
     in property <string> roxy-plan-error;
     // Resumen: instancias a importar, su tamaño y lo compartido.
     in property <int> roxy-count;
+    // Something of it could not be read or brought: it can still come in, whatever the count says.
+    in property <bool> roxy-unread;
     in property <string> roxy-size;
     in property <string> roxy-shared;
     in property <[RoxyRow]> roxy-rows;
@@ -78,8 +80,20 @@ export global FirstRunState {
     in property <string> import-error-detail;
     callback roxy-toggled(bool);
     callback minecraft-toggled(bool);
+    // Also to try again after an error.
     callback run-import;
 
+    out property <bool> running: import-phase == 1;
+    // A source can be ticked until it is in, except while something is being copied.
+    out property <bool> roxy-open: !running && roxy-status != 2;
+    out property <bool> minecraft-open: !running && minecraft-status != 2;
+    out property <bool> take-roxy: roxy-open && roxy-selected && roxy-path != "";
+    out property <bool> take-minecraft: minecraft-open && minecraft-selected && minecraft-path != "";
+    // Something ticked is still to come (a Roxy with nothing new is not), and something ticked
+    // failed.
+    out property <bool> chosen: sources-state == LoadState.ready
+        && (failed || take-minecraft || (take-roxy && (roxy-plan-state != LoadState.ready || roxy-count > 0 || roxy-unread)));
+    out property <bool> failed: (take-roxy && roxy-status == 3) || (take-minecraft && minecraft-status == 3);
 }
 
 // Paso de la columna izquierda (_StepItem).
@@ -235,7 +249,7 @@ component SourceCard inherits Rectangle {
     in property <string> icon;
     in property <string> title;
     in property <string> path;
-    // 0 nada, 1 importando, 2 hecho.
+    // 0 nothing, 1 importing, 2 in, 3 failed.
     in property <int> status;
     in property <bool> enabled;
     in-out property <bool> selected;
@@ -273,7 +287,11 @@ component SourceCard inherits Rectangle {
                     Txt { text: root.title; style: Type.title-small; color: root.off ? Palette.text-disabled : Palette.text; }
                     Txt { text: root.path; style: Type.mono; family: Theme.family-mono; color: root.off ? Palette.text-disabled : Palette.text-muted; }
                 }
-                if root.status != 0: ColorBadge { text: root.status == 1 ? @tr("firstRunImporting") : @tr("firstRunSourceDone"); tint: Palette.accent; y: (parent.height - self.height) / 2; }
+                if root.status != 0: ColorBadge {
+                    text: root.status == 1 ? @tr("firstRunImporting") : root.status == 2 ? @tr("firstRunSourceDone") : @tr("firstRunSourceFailed");
+                    tint: root.status == 3 ? Palette.danger : Palette.accent;
+                    y: (parent.height - self.height) / 2;
+                }
                 Rectangle {
                     width: 48px;
                     height: 48px;
@@ -407,10 +425,9 @@ component ImportStep inherits VerticalLayout {
     property <bool> has-roxy: FirstRunState.roxy-path != "";
     property <bool> has-minecraft: FirstRunState.minecraft-path != "";
     property <bool> none: FirstRunState.sources-state == LoadState.ready && !has-roxy && !has-minecraft;
-    property <bool> chosen: FirstRunState.sources-state == LoadState.ready
-        && ((FirstRunState.roxy-selected && has-roxy) || (FirstRunState.minecraft-selected && has-minecraft));
-    property <bool> choosing: FirstRunState.import-phase == 0;
-    property <bool> running: FirstRunState.import-phase == 1;
+    property <bool> chosen: FirstRunState.chosen;
+    property <bool> failed: FirstRunState.failed;
+    property <bool> running: FirstRunState.running;
     StepHeader {
         title: @tr("firstRunImportTitle");
         body: @tr("firstRunImportBody");
@@ -438,20 +455,23 @@ component ImportStep inherits VerticalLayout {
                     title: @tr("firstRunRoxy");
                     path: FirstRunState.roxy-path;
                     selected <=> FirstRunState.roxy-selected;
-                    enabled: root.choosing;
+                    enabled: FirstRunState.roxy-open;
                     status: FirstRunState.roxy-status;
                     accessible-id: "source";
                     toggled(v) => { FirstRunState.roxy-toggled(v); }
                     if FirstRunState.roxy-plan-state == LoadState.loading: Rectangle { height: 2px; background: Palette.progress-track; }
                     if FirstRunState.roxy-plan-state == LoadState.failed: ErrorNote { message: FirstRunState.roxy-plan-error; }
                     if FirstRunState.roxy-plan-state == LoadState.ready: VerticalLayout {
-                        Wrapped {
-                            text: (FirstRunState.roxy-count == 0 ? @tr("firstRunRoxySummary.zero", FirstRunState.roxy-size, FirstRunState.roxy-shared)
-                                : @tr("firstRunRoxySummary" | "firstRunRoxySummary" % FirstRunState.roxy-count, FirstRunState.roxy-size, FirstRunState.roxy-shared));
-                            style: Type.body-small;
-                            color: Palette.text-secondary;
+                        // With nothing to count, the notices below say why.
+                        if FirstRunState.roxy-count > 0 || !FirstRunState.roxy-unread: VerticalLayout {
+                            padding-bottom: 12px;
+                            Wrapped {
+                                text: (FirstRunState.roxy-count == 0 ? @tr("firstRunRoxySummary.zero", FirstRunState.roxy-size, FirstRunState.roxy-shared)
+                                    : @tr("firstRunRoxySummary" | "firstRunRoxySummary" % FirstRunState.roxy-count, FirstRunState.roxy-size, FirstRunState.roxy-shared));
+                                style: Type.body-small;
+                                color: Palette.text-secondary;
+                            }
                         }
-                        Rectangle { height: 12px; }
                         for r in FirstRunState.roxy-rows: VerticalLayout {
                             padding-bottom: 6px;
                             HorizontalLayout {
@@ -483,7 +503,7 @@ component ImportStep inherits VerticalLayout {
                         : @tr("firstRunMinecraft");
                     path: FirstRunState.minecraft-path;
                     selected <=> FirstRunState.minecraft-selected;
-                    enabled: root.choosing;
+                    enabled: FirstRunState.minecraft-open;
                     status: FirstRunState.minecraft-status;
                     accessible-id: "source";
                     toggled(v) => { FirstRunState.minecraft-toggled(v); }
@@ -537,14 +557,14 @@ component ImportStep inherits VerticalLayout {
     Rectangle { height: 20px; }
     StepActions {
         back: !root.running;
-        secondary: root.choosing && !root.none ? @tr("firstRunNotNow") : "";
-        primary: root.choosing && root.chosen ? @tr("firstRunImportAction") : @tr("next");
-        primary-icon: root.choosing && root.chosen ? Icons.download : Icons.arrow-forward;
+        secondary: root.failed ? @tr("next") : (FirstRunState.import-phase == 0 && !root.none) || root.chosen ? @tr("firstRunNotNow") : "";
+        primary: root.failed ? @tr("retry") : root.chosen ? @tr("firstRunImportAction") : @tr("next");
+        primary-icon: root.failed ? Icons.refresh : root.chosen ? Icons.download : Icons.arrow-forward;
         primary-enabled: !root.running;
         back-clicked => { FirstRunState.step = 0; }
         secondary-clicked => { FirstRunState.step = 2; }
         primary-clicked => {
-            if root.choosing && root.chosen {
+            if root.chosen {
                 FirstRunState.run-import();
             } else {
                 FirstRunState.step = 2;

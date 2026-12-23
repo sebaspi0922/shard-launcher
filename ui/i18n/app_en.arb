@@ -84,6 +84,7 @@
   "errIo": "Couldn’t read from or write to disk.",
   "errInvalidInput": "Some input is not valid.",
   "errInstanceIdCase": "There’s already a folder in instances with the same name except for letter case: on Windows and macOS they would be the same folder. Use another name or rename that folder.",
+  "errImportRunning": "Another import is already running. Wait for it to finish and try again.",
   "instancesCaseConflict": "Some instance ids differ only in letter case ({ids}): on Windows and macOS they would be the same folder. Rename one of their folders in instances.",
   "errGeneric": "Something went wrong.",
   "errNetCerts": "Couldn’t load the system certificates, so Shard can’t use HTTPS. Install the ca-certificates package and reopen Shard.",
@@ -817,6 +818,8 @@
   "firstRunImportingFiles": "{done} of {total} files",
   "firstRunImported": "{count, plural, =0{No instances imported} =1{1 instance imported} other{{count} instances imported}}",
   "firstRunSourceDone": "Done",
+  "firstRunSourceFailed": "Failed",
+  "firstRunImportCut": "Not everything was imported. {reason} To try again, quit Shard and open it again.",
   "firstRunNotNow": "Not now",
   "firstRunAccountTitle": "Add your account",
   "firstRunAccountBody": "A Microsoft account lets you join servers and use your skin. An offline one is fine for playing alone.",
@@ -1007,6 +1010,18 @@
   "@noticeInvalidNameSkipped": {
     "placeholders": {
       "path": {}
+    }
+  },
+  "noticeUnreadableSkipped": "Cannot read {path}; not imported",
+  "@noticeUnreadableSkipped": {
+    "placeholders": {
+      "path": {}
+    }
+  },
+  "noticeImportFailed": "Could not be imported: {error}",
+  "@noticeImportFailed": {
+    "placeholders": {
+      "error": {}
     }
   },
   "noticeLauncherProfilesUnreadable": "Could not read launcher_profiles.json: {error}",

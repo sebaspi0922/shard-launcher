@@ -72,6 +72,44 @@ fn seed_manifest(data: &Path) {
     std::fs::write(dir.join(format!("{}.json", &hash[..32])), entry.to_string()).unwrap();
 }
 
+/// If one Roxy instance does not come in, the error also says which ones did and what was left out of
+/// them: the next import skips those.
+#[test]
+fn una_importacion_a_medias_dice_lo_que_entro() {
+    let dir = tempfile::tempdir().unwrap();
+    let (data, roxy) = (dir.path().join("data"), dir.path().join("roxy"));
+    let write = |path: std::path::PathBuf, text: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    for id in ["dos-1700000002", "uno-1700000001"] {
+        let from = roxy.join("game/accounts/acc/instances").join(id);
+        write(
+            from.join("instance.json"),
+            &json!({"id": id, "name": id, "mcVersion": "1.21.1", "loaderType": "vanilla"})
+                .to_string(),
+        );
+        write(from.join(".modrinth_sources.json"), "not json");
+    }
+    // The id of the first one is taken by a folder that differs only in case.
+    std::fs::create_dir_all(data.join("instances/DOS")).unwrap();
+    let r = shard(
+        &data,
+        &["import", "roxy", "--source", roxy.to_str().unwrap()],
+    );
+    assert_eq!(r.code, 7, "{}", r.json);
+    assert_eq!(r.json["error"], "instance_id_case_conflict");
+    let warnings = r.json["warnings"].to_string();
+    for said in [
+        "dos-1700000002: could not be imported",
+        "uno: invalid .modrinth_sources.json",
+        "imported: uno",
+    ] {
+        assert!(warnings.contains(said), "{said}: {warnings}");
+    }
+    assert!(data.join("instances/uno/instance.json").is_file());
+}
+
 #[test]
 fn nombres_repetidos_dan_ambigua_y_codigos_por_clase() {
     let dir = tempfile::tempdir().unwrap();

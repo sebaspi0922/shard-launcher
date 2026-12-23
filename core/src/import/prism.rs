@@ -448,6 +448,7 @@ impl Core {
         from: Source,
         opts: &PrismImport,
     ) -> Result<PrismReport> {
+        let _lock = (!opts.dry_run).then(|| self.lock_import()).transpose()?;
         let existing = self.imported_ids(from.kind).await?;
         let (job, paths) = (opts.clone(), self.paths().clone());
         let (mut report, work) = blocking(move || plan(&job, &paths, &existing, from)).await?;
@@ -553,6 +554,7 @@ impl Core {
             imported_from: Some(ImportedFrom {
                 kind: iw.kind.to_owned(),
                 original_id: iw.original_id.clone(),
+                folder: None,
                 extra: Default::default(),
             }),
             extra: Default::default(),

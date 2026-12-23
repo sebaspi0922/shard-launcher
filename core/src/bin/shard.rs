@@ -1290,6 +1290,7 @@ fn exit_code(e: &Error) -> u8 {
         | Error::JavaRequired { .. }
         | Error::HorizonIncompatible(_)
         | Error::InstanceIdCaseConflict { .. }
+        | Error::ImportRunning
         | Error::LanUnsupported { .. }
         | Error::ConsentRequired(_)
         | Error::ServerRunning(_)
@@ -1624,6 +1625,7 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
                     .map(LoaderKind::parse_or_err)
                     .transpose()?,
                 sections,
+                once: false,
                 dry_run,
             };
             let progress = (!out.json && !dry_run).then(|| spawn_progress(core, false));
@@ -1715,8 +1717,19 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
                 task.abort();
                 eprintln!();
             }
-            let report = report?;
-            out.value(&report, || print_import(&report, dry_run));
+            let mut report = report?;
+            let Some(e) = report.failed.take() else {
+                out.value(&report, || print_import(&report, dry_run));
+                return Ok(());
+            };
+            // What did come in, and what was left out of it, is only said now: the next import
+            // skips it.
+            if out.json {
+                warn_import(&report, out);
+            } else {
+                print_import(&report, dry_run);
+            }
+            return Err(e);
         }
     }
     Ok(())
@@ -4326,6 +4339,21 @@ fn print_import(report: &ImportReport, dry_run: bool) {
     }
 }
 
+/// The warnings of an import that failed and what it brought, for the error JSON.
+fn warn_import(report: &ImportReport, out: &Out) {
+    for i in &report.plan.instances {
+        if let Some(reason) = &i.skipped_reason {
+            out.warn(format!("{}: {reason}", i.name));
+        }
+    }
+    for w in &report.plan.warnings {
+        out.warn(w.to_string());
+    }
+    if !report.imported.is_empty() {
+        out.warn(format!("imported: {}", report.imported.join(", ")));
+    }
+}
+
 /// `content updates --apply` failed: if there was already a backup, it leaves it in `out`
 /// (a warning with the command to go back, and `backup` in the error JSON).
 fn anotar_actualizacion_a_medias(out: &Out, instance: &str, backup: Option<BackupEntry>) {
@@ -5143,6 +5171,7 @@ mod tests {
                 query: "q".into(),
                 candidates: vec!["a".into()],
             },
+            Error::ImportRunning,
             Error::AccountNotFound("a".into()),
             Error::CurseForgeKeyMissing,
             Error::UpdateRejected("r".into()),
@@ -5614,6 +5643,7 @@ mod codigos_de_salida {
                 query: "x".into(),
                 candidates: vec!["a".into(), "b".into()],
             },
+            Error::ImportRunning,
             Error::AccountNotFound("x".into()),
             Error::CurseForgeKeyMissing,
             Error::UpdateRejected("x".into()),
@@ -5640,7 +5670,7 @@ mod codigos_de_salida {
     /// Number of `Error` variants. No wildcard: a new variant does not compile until it is
     /// added here, and then `VARIANTES` must be raised and the variant put in `errores()` (or
     /// in the `auth` test).
-    const VARIANTES: usize = 29;
+    const VARIANTES: usize = 30;
 
     fn numero(e: &Error) -> usize {
         match e {
@@ -5673,6 +5703,7 @@ mod codigos_de_salida {
             Error::ConsentRequired(_) => 26,
             Error::ServerRunning(_) => 27,
             Error::ServerNotRunning(_) => 28,
+            Error::ImportRunning => 29,
         }
     }
 

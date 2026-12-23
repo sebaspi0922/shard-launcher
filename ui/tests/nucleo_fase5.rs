@@ -228,16 +228,29 @@ fn fase5_con_el_nucleo_real() {
         let home = dir.path().join("home");
         let mc = shard_minecraft(&home);
         // SAFETY: a single test thread touches the environment, before requesting anything.
-        unsafe { std::env::set_var("HOME", &home) };
+        unsafe {
+            std::env::set_var("HOME", &home);
+            std::env::set_var("XDG_DATA_HOME", home.join(".local/share"));
+        }
         assert_eq!(lcore::import::minecraft::default_source_root(), mc);
+        let roxy = lcore::import::roxy::default_source_root();
+        assert!(roxy.starts_with(&home), "never the real one: {roxy:?}");
+        roxy_with_one_instance(&roxy);
+        // Its instance comes in, and then the shared files fail.
+        let blocked = data.join("versions/roxy-only");
+        std::fs::create_dir_all(blocked.parent().unwrap()).unwrap();
+        std::fs::write(&blocked, b"").unwrap();
         first_run.show(1);
         let w = ui.as_weak();
         wait("orígenes", move || {
-            w.unwrap().global::<FirstRunState>().get_sources_state() == LoadState::Ready
+            let ui = w.unwrap();
+            let fr = ui.global::<FirstRunState>();
+            fr.get_sources_state() == LoadState::Ready
+                && fr.get_roxy_plan_state() == LoadState::Ready
         });
         let fr = ui.global::<FirstRunState>();
         assert_eq!(fr.get_minecraft_path(), mc.display().to_string());
-        assert_eq!(fr.get_roxy_path(), "", "no hay Roxy");
+        assert_eq!(fr.get_roxy_count(), 1);
         let check = ElementHandle::find_by_accessible_label(&ui, "Launcher oficial (.minecraft)")
             .find(|e| e.accessible_checked().is_some())
             .expect("casilla");
@@ -260,16 +273,58 @@ fn fase5_con_el_nucleo_real() {
         wait("importado", move || {
             w.unwrap().global::<FirstRunState>().get_import_phase() == 2
         });
+        assert_ne!(fr.get_import_error(), "");
+        assert_eq!((fr.get_roxy_status(), fr.get_minecraft_status()), (3, 2));
+        assert_eq!(
+            fr.get_import_count(),
+            2,
+            "the one Roxy brought before it failed counts"
+        );
+        // Another window changes the style in the meantime: the wizard saves only its own mark.
+        let mut other = shard_ui::prefs::load(&data, || unreachable!());
+        assert_eq!(other.first_run_done, Some(false));
+        other.style = shard_ui::theme::Style::Aurora;
+        shard_ui::prefs::save(&data, &other).unwrap();
+        // Trying again brings what was missing and forgets none.
+        std::fs::remove_file(&blocked).unwrap();
+        click(&by_label(&ui, "Reintentar"));
+        let w = ui.as_weak();
+        wait("reintentado", move || {
+            w.unwrap().global::<FirstRunState>().get_import_phase() == 2
+        });
         assert_eq!(
             fr.get_import_error(),
             "",
             "{}",
             fr.get_import_error_detail()
         );
-        assert_eq!(fr.get_import_count(), 1);
+        assert_eq!(fr.get_import_count(), 2);
+        assert_eq!(fr.get_roxy_status(), 2);
+        assert_eq!(fr.get_roxy_count(), 0, "its card is up to date");
         let w = ui.as_weak();
-        wait("6 instancias", move || {
-            w.unwrap().global::<shard_ui::InstancesState>().get_total() == 6
+        wait("7 instancias", move || {
+            w.unwrap().global::<shard_ui::InstancesState>().get_total() == 7
+        });
+        // With everything in, the wizard does not come back if the app is closed here. One that
+        // was cut before saying so does, and does not offer that `.minecraft` again.
+        let saved = shard_ui::prefs::load(&data, || unreachable!());
+        assert_eq!(saved.first_run_done, Some(true));
+        assert_eq!(saved.style, shard_ui::theme::Style::Aurora);
+        let again = FirstRun::new(
+            &ui,
+            ctl.clone(),
+            Box::new(CoreFirstRun {
+                backend: backend.clone(),
+                lang: "es".into(),
+            }),
+            None,
+        );
+        fr.set_minecraft_selected(false);
+        again.show(1);
+        assert_eq!(fr.get_minecraft_status(), 0, "not known yet");
+        let w = ui.as_weak();
+        wait("ya está dentro", move || {
+            w.unwrap().global::<FirstRunState>().get_minecraft_status() == 2
         });
         // Skip to the end: ui.json ends up with the wizard done.
         click(&by_label(&ui, "Saltar asistente"));
@@ -280,6 +335,22 @@ fn fase5_con_el_nucleo_real() {
         assert!(!ui.get_first_run());
     }
     drop(first_run);
+}
+
+/// A Roxy with one instance and the client jar of a version.
+#[cfg(unix)]
+fn roxy_with_one_instance(root: &std::path::Path) {
+    let d = root.join("game/accounts/acc/instances/principal-1700000000");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(
+        d.join("instance.json"),
+        r#"{"id":"principal-1700000000","name":"Principal","mcVersion":"1.20.1","loaderType":"vanilla","createdAt":1700000000}"#,
+    )
+    .unwrap();
+    std::fs::write(d.join("options.txt"), b"fov:70\n").unwrap();
+    let v = root.join("game/versions/roxy-only");
+    std::fs::create_dir_all(&v).unwrap();
+    std::fs::write(v.join("roxy-only.jar"), b"jar").unwrap();
 }
 
 /// A minimal `.minecraft`: one installed vanilla version and one world.

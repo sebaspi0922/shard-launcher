@@ -477,9 +477,12 @@ fn main() {
 
     // First start: decided before painting so Home is not shown for a moment (main.dart).
     let first_run = match &backend {
-        Some(b) if ui_prefs.first_run_done != Some(true) => {
-            shard_ui::first_run::needs_first_run(&ui_prefs, has_instances(b), has_accounts(b))
-        }
+        Some(b) if ui_prefs.first_run_done != Some(true) => shard_ui::first_run::needs_first_run(
+            &ui_prefs,
+            b.core.import_running(),
+            has_instances(b),
+            has_accounts(b),
+        ),
         _ => false,
     };
     let _first_run = backend.as_ref().map(|b| {

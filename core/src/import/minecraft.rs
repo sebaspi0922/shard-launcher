@@ -14,13 +14,14 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use super::common::{
-    MAX_META_BYTES, Progress, Tree, alloc_id, copy_tree, guard_overlap, read_capped,
+    Entry, MAX_META_BYTES, Progress, Tree, alloc_id, copy_aside, copy_tree, guard_overlap,
+    read_capped,
 };
 use crate::fsutil::{blocking, mtime_secs, now_secs};
 use crate::instance::{
@@ -625,6 +626,8 @@ pub struct DotMinecraftImport {
     pub loader: Option<LoaderKind>,
     /// What to copy; empty = everything that exists.
     pub sections: Vec<Section>,
+    /// Brings nothing if an instance already came from `source`: the wizard offers it once.
+    pub once: bool,
     /// Only computes the plan.
     pub dry_run: bool,
 }
@@ -637,6 +640,7 @@ impl DotMinecraftImport {
             mc_version: None,
             loader: None,
             sections: Vec::new(),
+            once: false,
             dry_run: false,
         }
     }
@@ -667,7 +671,7 @@ pub struct DotMinecraftPlan {
 #[derive(Debug, Clone, Serialize)]
 pub struct DotMinecraftReport {
     pub plan: DotMinecraftPlan,
-    /// Id of the created instance; `None` in a dry run.
+    /// Id of the created instance; `None` in a dry run, or with `once` if there was one.
     pub imported: Option<String>,
     pub copied_files: u64,
 }
@@ -682,12 +686,24 @@ struct Work {
 }
 
 impl Core {
+    /// Whether an instance came from the `.minecraft` in `source`.
+    pub async fn dot_minecraft_in(&self, source: &Path) -> Result<bool> {
+        // As the import saves it.
+        let id = tokio::fs::canonicalize(source)
+            .await
+            .map_err(|e| Error::io(source, e))?
+            .display()
+            .to_string();
+        Ok(self.imported_ids(IMPORT_KIND).await?.contains_key(&id))
+    }
+
     /// Imports a `.minecraft` as a new instance (copies, does not link). With `dry_run` it only
     /// returns the plan.
     pub async fn import_dot_minecraft(
         &self,
         opts: &DotMinecraftImport,
     ) -> Result<DotMinecraftReport> {
+        let _lock = (!opts.dry_run).then(|| self.lock_import()).transpose()?;
         let paths = self.paths().clone();
         let job = opts.clone();
         let (plan, work) = blocking(move || plan(&job, &paths)).await?;
@@ -696,7 +712,7 @@ impl Core {
             imported: None,
             copied_files: 0,
         };
-        if opts.dry_run {
+        if opts.dry_run || (opts.once && self.dot_minecraft_in(&opts.source).await?) {
             return Ok(report);
         }
         self.run_planned_dot_minecraft(report, work).await
@@ -740,16 +756,17 @@ impl Core {
         progress: &std::sync::Arc<Progress>,
     ) -> Result<(String, u64)> {
         let base = work.base.clone();
-        let (source, game_dir, data_root) = (
+        let (source, staging, data_root) = (
             plan.source.clone(),
-            staged.join("game"),
+            staged.to_path_buf(),
             self.paths().root().to_path_buf(),
         );
         let prog = progress.clone();
         let copied = blocking(move || -> Result<u64> {
-            let mut copied = copy_tree(&work.content_root, &game_dir, &work.tree, &prog)?;
-            if let Some((_, tree)) = &work.version_dir {
-                copied += copy_tree(&source, &data_root, tree, &prog)?;
+            let mut copied =
+                copy_tree(&work.content_root, &staging.join("game"), &work.tree, &prog)?;
+            if let Some((rel, tree)) = &work.version_dir {
+                copied += copy_version_dir(&source, &data_root, rel, tree, &prog)?;
             }
             Ok(copied)
         })
@@ -770,6 +787,7 @@ impl Core {
             imported_from: Some(ImportedFrom {
                 kind: IMPORT_KIND.to_owned(),
                 original_id: plan.source.display().to_string(),
+                folder: None,
                 extra: Default::default(),
             }),
             extra: Default::default(),
@@ -779,6 +797,78 @@ impl Core {
             .await?;
         Ok((instance.id, copied))
     }
+}
+
+/// Copies the files of `versions/<id>` (`rel`) in `tree` from `source` to `data_root`, each one
+/// whole or not at all. If it fails, a folder that was not there does not stay; if it is cut,
+/// [`missing_version`] tells the next import what is left.
+fn copy_version_dir(
+    source: &Path,
+    data_root: &Path,
+    rel: &Path,
+    tree: &Tree,
+    progress: &Progress,
+) -> Result<u64> {
+    let dir = data_root.join(rel);
+    let versions = dir.parent().unwrap_or(data_root);
+    fs::create_dir_all(versions).map_err(|e| Error::io(versions, e))?;
+    let new = fs::create_dir(&dir).is_ok();
+    let copy = |entry: &Entry| {
+        let (src, dst) = (source.join(&entry.rel), data_root.join(&entry.rel));
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
+        }
+        copy_aside(&src, &dst).map_err(|e| Error::io(&src, e))?;
+        progress.tick(1);
+        Ok(())
+    };
+    let copied = tree.entries.iter().try_for_each(copy);
+    if copied.is_err() && new {
+        let _ = fs::remove_dir_all(&dir);
+    }
+    copied.map(|()| tree.files)
+}
+
+/// What `data_root` lacks of the Custom version `rel` (`versions/<id>`) of `source`. It cannot be
+/// downloaded, and one that was cut while it was copied may be there: with files missing, or the
+/// last one with only its beginning. Any other difference is someone's own and stays. The JSON goes
+/// last: without it, it is not an installed version.
+fn missing_version(
+    source: &Path,
+    data_root: &Path,
+    rel: &Path,
+    warnings: &mut Warnings,
+) -> io::Result<Tree> {
+    let mut whole = Tree::default();
+    whole.add_path(source, rel, warnings)?;
+    let mut missing = Tree::default();
+    for entry in whole.entries.into_iter().filter(|e| !e.is_dir) {
+        let src = source.join(&entry.rel);
+        let size = fs::metadata(&src)?.len();
+        if is_cut(&src, size, &data_root.join(&entry.rel))? {
+            missing.push_file(entry.rel, size);
+        }
+    }
+    let mut json = rel
+        .join(rel.file_name().unwrap_or_default())
+        .into_os_string();
+    json.push(".json");
+    missing.entries.sort_by_key(|e| e.rel == Path::new(&json));
+    Ok(missing)
+}
+
+/// Whether `dst` is not there or has only the beginning of `src`, which takes up `size`.
+fn is_cut(src: &Path, size: u64, dst: &Path) -> io::Result<bool> {
+    match fs::metadata(dst) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),
+        Err(e) => return Err(e),
+        Ok(m) if !m.is_file() || m.len() >= size => return Ok(false),
+        Ok(_) => {}
+    }
+    let there = fs::read(dst)?;
+    let mut start = vec![0; there.len()];
+    fs::File::open(src)?.read_exact(&mut start)?;
+    Ok(there == start)
 }
 
 fn plan(
@@ -848,20 +938,18 @@ fn plan(
         }
     }
 
-    // A Custom version (OptiFine, hand-made profiles…) exists only here: its folder is
-    // copied to the app's `versions/` if it is not there yet.
+    // A Custom version (OptiFine, hand-made profiles…) exists only here: what the app's
+    // `versions/` lacks of its folder is copied there.
     let mut version_dir = None;
     if game.loader == LoaderKind::Custom
         && let Some(id) = game.loader_version.as_deref()
         && single_segment(id).is_ok()
         && info.versions.iter().any(|v| v.id == id)
-        && !paths.versions_dir().join(id).exists()
     {
         let rel = PathBuf::from("versions").join(id);
-        let mut t = Tree::default();
-        t.add_path(&source, &rel, &mut warnings)
+        let t = missing_version(&source, paths.root(), &rel, &mut warnings)
             .map_err(|e| Error::io(source.join(&rel), e))?;
-        version_dir = Some((rel, t));
+        version_dir = (t.files > 0).then_some((rel, t));
     }
 
     let name = opts
@@ -1102,6 +1190,151 @@ mod no_pisa {
     #[tokio::test]
     async fn si_la_copia_falla_no_se_borra_la_instancia_ajena() {
         caso(true).await;
+    }
+
+    /// A Custom version that is cut while it is copied does not stay in `versions/`: the next
+    /// import would take it for a good one, and it cannot be downloaded again.
+    #[tokio::test]
+    async fn una_version_propia_a_medias_no_se_queda() {
+        const ID: &str = "OptiFine_1.20.1_HD_U_I6";
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, data) = (tmp.path().join(".minecraft"), tmp.path().join("data"));
+        let version = src.join("versions").join(ID);
+        escribir(
+            &version.join(format!("{ID}.json")),
+            &format!(r#"{{"id":"{ID}","inheritsFrom":"1.20.1","type":"release"}}"#),
+        );
+        // Copied before the one that fails.
+        escribir(&version.join("0.txt"), "0");
+        let jar = version.join(format!("{ID}.jar"));
+        escribir(&jar, "jar");
+        let core = Core::open(Options {
+            data_dir: Some(data.clone()),
+            secrets: Some(Arc::new(MemoryStore::default())),
+            offline: true,
+            ..Options::default()
+        })
+        .await
+        .unwrap();
+
+        let opts = DotMinecraftImport::new(&src);
+        let (job, paths) = (opts.clone(), core.paths().clone());
+        let (plan, work) = blocking(move || plan(&job, &paths)).await.unwrap();
+        assert!(plan.copies_version_dir);
+        fs::remove_file(&jar).unwrap();
+        let report = DotMinecraftReport {
+            plan,
+            imported: None,
+            copied_files: 0,
+        };
+        assert!(core.run_planned_dot_minecraft(report, work).await.is_err());
+        let (versions, instances) = (data.join("versions"), data.join("instances"));
+        for dir in [&versions, &instances] {
+            let left = fs::read_dir(dir).map_or(0, |d| d.count());
+            assert_eq!(left, 0, "nothing half copied in {dir:?}");
+        }
+
+        // The second try brings it whole.
+        escribir(&jar, "jar");
+        let r = core.import_dot_minecraft(&opts).await.unwrap();
+        assert!(r.plan.copies_version_dir);
+        assert_eq!(r.copied_files, 3);
+        let mut names: Vec<_> = fs::read_dir(versions.join(ID))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        let whole = [
+            "0.txt".to_owned(),
+            format!("{ID}.jar"),
+            format!("{ID}.json"),
+        ];
+        assert_eq!(names, whole);
+        assert_eq!(fs::read_dir(&versions).unwrap().count(), 1);
+        let instance = instances.join(r.imported.unwrap());
+        assert!(!instance.join(".version").exists());
+    }
+
+    /// An older Shard copied a Custom version straight into `versions/`, and one that was cut there
+    /// stayed. Importing again finishes it, and leaves alone a file that is another one.
+    #[tokio::test]
+    async fn una_version_propia_que_quedo_a_medias_se_completa() {
+        const ID: &str = "OptiFine_1.20.1_HD_U_I6";
+        let json = format!(r#"{{"id":"{ID}","inheritsFrom":"1.20.1","type":"release"}}"#);
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, data) = (tmp.path().join(".minecraft"), tmp.path().join("data"));
+        let (from, to) = (
+            src.join("versions").join(ID),
+            data.join("versions").join(ID),
+        );
+        escribir(&from.join(format!("{ID}.json")), &json);
+        escribir(&from.join(format!("{ID}.jar")), "the whole jar");
+        escribir(&from.join("notes.txt"), "theirs, longer");
+        escribir(&to.join(format!("{ID}.jar")), "the who");
+        escribir(&to.join("notes.txt"), "mine");
+        let core = Core::open(Options {
+            data_dir: Some(data),
+            secrets: Some(Arc::new(MemoryStore::default())),
+            offline: true,
+            ..Options::default()
+        })
+        .await
+        .unwrap();
+        let read = |name: &str| fs::read_to_string(to.join(name)).unwrap();
+        for copies in [true, false] {
+            let r = core
+                .import_dot_minecraft(&DotMinecraftImport::new(&src))
+                .await
+                .unwrap();
+            assert_eq!(r.plan.copies_version_dir, copies);
+            assert_eq!(read(&format!("{ID}.json")), json);
+            assert_eq!(read(&format!("{ID}.jar")), "the whole jar");
+            assert_eq!(read("notes.txt"), "mine");
+            assert_eq!(fs::read_dir(&to).unwrap().count(), 3);
+        }
+    }
+
+    /// With `instances/` on another disk than `versions/`, a Custom version comes in too.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn una_version_propia_llega_a_otro_disco() {
+        use std::os::unix::fs::MetadataExt;
+        const ID: &str = "OptiFine_1.20.1_HD_U_I6";
+        let tmp = tempfile::tempdir().unwrap();
+        let Ok(other) = tempfile::tempdir_in("/dev/shm") else {
+            return;
+        };
+        let dev = |p: &Path| fs::metadata(p).unwrap().dev();
+        if dev(tmp.path()) == dev(other.path()) {
+            return;
+        }
+        let (src, data) = (tmp.path().join(".minecraft"), tmp.path().join("data"));
+        let version = src.join("versions").join(ID);
+        escribir(
+            &version.join(format!("{ID}.json")),
+            &format!(r#"{{"id":"{ID}","inheritsFrom":"1.20.1","type":"release"}}"#),
+        );
+        escribir(&version.join("natives/a.so"), "so");
+        fs::create_dir_all(&data).unwrap();
+        std::os::unix::fs::symlink(other.path(), data.join("instances")).unwrap();
+        let core = Core::open(Options {
+            data_dir: Some(data.clone()),
+            secrets: Some(Arc::new(MemoryStore::default())),
+            offline: true,
+            ..Options::default()
+        })
+        .await
+        .unwrap();
+
+        let r = core
+            .import_dot_minecraft(&DotMinecraftImport::new(&src))
+            .await
+            .unwrap();
+        assert!(r.imported.is_some());
+        let versions = data.join("versions");
+        assert_eq!(fs::read_dir(&versions).unwrap().count(), 1);
+        assert!(versions.join(ID).join(format!("{ID}.json")).is_file());
+        assert!(versions.join(ID).join("natives/a.so").is_file());
     }
 
     /// A name that ends in a number continues from its own id: `survival-2024` taken gives
