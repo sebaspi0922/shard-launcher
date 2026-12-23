@@ -195,6 +195,9 @@ thread_local! {
     static FITTED: RefCell<Option<Fitted>> = const { RefCell::new(None) };
     /// The window is in the tray.
     static HIDDEN: Cell<bool> = const { Cell::new(false) };
+    /// X11: the last scale the window was told of. winit keeps the one before it until the
+    /// window manager says where the window is.
+    pub(crate) static TOLD: Cell<Option<f64>> = const { Cell::new(None) };
 }
 
 /// [`Fitted::changed`] with the monitors there are now.
@@ -311,7 +314,85 @@ fn show_window(ui: &MainWindow) {
 fn slint_scale(w: &Window) -> f64 {
     let forced = std::env::var("SLINT_SCALE_FACTOR").ok();
     let forced = forced.and_then(|v| v.parse().ok()).filter(|f| *f > 0.0);
-    forced.unwrap_or(w.scale_factor())
+    forced.unwrap_or(scale(w))
+}
+
+/// The scale that the size of the window is at.
+fn scale(w: &Window) -> f64 {
+    TOLD.get().unwrap_or(w.scale_factor())
+}
+
+/// X11: the scale of every monitor, `now`, if the window has not been told of it. Until the
+/// window manager places it, winit only tells it of the changes in its monitor, and that one may
+/// be gone. With different scales it depends on where it is placed: winit tells it then.
+fn missed(told: f64, now: &[f64]) -> Option<f64> {
+    let one = *now.first()?;
+    (one != told && now.iter().all(|s| *s == one)).then_some(one)
+}
+
+/// Tells the window of the scale it [`missed`]. Its size is still the one at the old scale: it
+/// returns how much it has to grow.
+fn catch_up(window: &slint::Window) -> Option<f64> {
+    let (old, new) = window.with_winit_window(|w| {
+        if !on_x11(w) {
+            return None;
+        }
+        let now: Vec<f64> = w.available_monitors().map(|m| m.scale_factor()).collect();
+        let old = scale(w);
+        Some((old, missed(old, &now)?))
+    })??;
+    crate::window::scale_changed(window, new);
+    Some(new / old)
+}
+
+/// The user goes to a window that can be seen: its monitor may be gone too, and the window
+/// manager may have left it where it was.
+pub fn focused(window: &slint::Window) {
+    if let Some(growth) = catch_up(window) {
+        window.with_winit_window(|w| {
+            let size = grown(w.inner_size(), growth);
+            rescaled(w);
+            let _ = w.request_inner_size(size);
+        });
+    }
+}
+
+/// `size` after its scale has grown by `growth`.
+pub fn grown(size: PhysicalSize<u32>, growth: f64) -> PhysicalSize<u32> {
+    let size = size.cast::<f64>();
+    PhysicalSize::new(size.width * growth, size.height * growth).cast()
+}
+
+/// Sets the [`minimum`] of a window of `size` on a monitor at scale `dpi`.
+fn set_minimum(w: &Window, size: PhysicalSize<i32>, dpi: f64) {
+    let min = minimum(size, slint_scale(w), dpi);
+    if on_x11(w) {
+        // In logical pixels winit would count it at the scale it has for the window.
+        w.set_min_inner_size(Some(min.to_physical::<i32>(dpi)));
+    } else {
+        w.set_min_inner_size(Some(min));
+    }
+}
+
+/// X11: the minimum follows a new system scale, but it is never bigger than the monitor: a
+/// maximized window would not fit in it.
+pub fn rescaled(w: &Window) {
+    let dpi = scale(w);
+    FITTED.with_borrow(|last| {
+        if let Some(last) = last {
+            let got = last.got.to_physical::<i32>(dpi);
+            let room = usable_areas(w).first().map_or(got, |a| (a.w, a.h).into());
+            let size = (got.width.min(room.width), got.height.min(room.height));
+            set_minimum(w, size.into(), dpi);
+        }
+    });
+}
+
+/// Whether the window is one of X11.
+pub fn on_x11(w: &Window) -> bool {
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    w.window_handle()
+        .is_ok_and(|h| matches!(h.as_raw(), RawWindowHandle::Xlib(_)))
 }
 
 /// The size Slint gives to a window that is shown as it is created, and only to that one.
@@ -322,10 +403,18 @@ fn preferred(w: &Window) -> PhysicalSize<i32> {
 /// Takes the window to where it goes and notes it. `changed` is `None` for a window that has just
 /// been made, which has to be whole, and the one of [`Fitted::back`] for one that comes back.
 fn fit_window(ui: &MainWindow, changed: Option<bool>) {
+    let growth = changed.and_then(|_| catch_up(ui.window()));
+    let changed = changed.map(|c| c || growth.is_some());
     let fitted = ui.window().with_winit_window(|w| {
         let areas = usable_areas(w);
-        let (now, frame) = place(w, &areas)?;
-        let dpi = w.scale_factor();
+        let (real, frame) = place(w, &areas)?;
+        let px = |v: i32| (f64::from(v) * growth.unwrap_or(1.0)).round() as i32;
+        let now = Rect {
+            w: px(real.w),
+            h: px(real.h),
+            ..real
+        };
+        let dpi = scale(w);
         let (asked, new) = if let Some(changed) = changed {
             FITTED.with_borrow_mut(|last| {
                 let last = last.as_mut()?;
@@ -342,7 +431,7 @@ fn fit_window(ui: &MainWindow, changed: Option<bool>) {
             return None;
         }
         let got = PhysicalSize::new(new.w - frame.width, new.h - frame.height);
-        w.set_min_inner_size(Some(minimum(got, slint_scale(w), dpi)));
+        set_minimum(w, got, dpi);
         let chosen = FITTED.take().is_some_and(|last| last.chosen);
         FITTED.set(Some(Fitted {
             monitors: Some(Monitors::now(w)),
@@ -354,7 +443,7 @@ fn fit_window(ui: &MainWindow, changed: Option<bool>) {
         // On Linux the place is not Shard's to choose. On macOS a window that changes its height
         // keeps the bottom side where it was, so it is placed then too.
         let moves = !cfg!(target_os = "linux") && new != now;
-        let resized = (new.w, new.h) != (now.w, now.h);
+        let resized = (new.w, new.h) != (real.w, real.h);
         Some((resized.then_some(got), moves.then_some(new)))
     });
     let Some(Some((size, at))) = fitted else {
@@ -825,6 +914,15 @@ mod tests {
             rect(1920, 60, 1024, 636),
         ] {
             assert_eq!(back(win), win);
+        }
+    }
+
+    #[test]
+    fn a_scale_is_missed_only_if_every_monitor_has_it() {
+        assert_eq!(missed(1.0, &[2.0]), Some(2.0));
+        assert_eq!(missed(1.25, &[1.0, 1.0]), Some(1.0));
+        for now in [&[1.0][..], &[2.0, 1.0], &[]] {
+            assert_eq!(missed(1.0, now), None, "{now:?}");
         }
     }
 

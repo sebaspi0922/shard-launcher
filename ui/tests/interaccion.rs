@@ -20,7 +20,7 @@ use shard_ui::launch::Failure;
 use shard_ui::notices::{CrashNotice, UpdateView};
 use shard_ui::prefs::UiPrefs;
 use shard_ui::theme::Style;
-use shard_ui::window::Shell;
+use shard_ui::window::{Shell, scale_changed};
 use shard_ui::{
     AccountsState, Backdrop, BackdropKind, ContentState, Fmt, HeroSun, HomeState, InstanceState,
     InstancesState, LaunchPhase, LoadState, MainWindow, ModpackNotice, Notices, Palette, Route,
@@ -1909,6 +1909,28 @@ fn cabe_en_1366x768_con_escala_alta() {
     resize_physical(&a.ui, 1280.0, 800.0);
 }
 
+/// The desktop scale changes with the window open (X11): a frame painted before the new size
+/// arrives fits in the window and is at its final scale, and the same scale announced again
+/// changes nothing.
+fn la_escala_cambia_con_la_ventana_abierta() {
+    let a = home_app("es");
+    let window = a.ui.window();
+    window.set_size(slint::PhysicalSize::new(1120, 640));
+    settle();
+    for system in [1.25, 1.0, 2.0] {
+        for notice in ["primera", "repetida"] {
+            scale_changed(window, system);
+            let sf = window.scale_factor();
+            assert!((sf - 0.8).abs() < 1e-4, "a {system}, {notice}: total {sf}");
+            // Panics if the window does not fit in its own buffer.
+            window.take_snapshot().unwrap();
+            settle();
+        }
+    }
+    window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 1.0 });
+    resize_physical(&a.ui, 1280.0, 800.0);
+}
+
 /// Bottom edge of an element, in logical pixels.
 fn bottom(e: &ElementHandle) -> f32 {
     e.absolute_position().y + e.size().height
@@ -2047,5 +2069,6 @@ fn interacciones() {
     el_globo_del_avatar_sale_al_venir_de_ajustes();
     estilos_y_escala_de_ui();
     cabe_en_1366x768_con_escala_alta();
+    la_escala_cambia_con_la_ventana_abierta();
     se_adapta_al_ancho_de_la_ventana();
 }
