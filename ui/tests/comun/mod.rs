@@ -90,6 +90,11 @@ pub fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
         .find_all()
 }
 
+/// The elements with that accessible label, in order of appearance.
+pub fn all_by_label(ui: &MainWindow, label: &str) -> Vec<ElementHandle> {
+    ElementHandle::find_by_accessible_label(ui, label).collect()
+}
+
 /// The first element with that accessible label.
 pub fn by_label(ui: &MainWindow, label: &str) -> ElementHandle {
     ElementHandle::find_by_accessible_label(ui, label)

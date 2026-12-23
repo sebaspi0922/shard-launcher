@@ -803,6 +803,7 @@ impl Core {
     /// worlds live in the engine's folder, which both share.
     pub async fn duplicate_instance(&self, id: &str, name: Option<&str>) -> Result<Instance> {
         let original = self.get_instance(id).await?;
+        let last_game = self.last_game_opened(&original.id).await;
         self.ensure_instance_stopped(&original.id).await?;
         let name = match name.map(str::trim) {
             Some("") => return Err(Error::InvalidInput("the name cannot be empty".into())),
@@ -847,6 +848,17 @@ impl Core {
             Ok(())
         })
         .await;
+        #[cfg(test)]
+        crate::sessions::tests::pausa(&self.instance_dir(&original.id)?).await;
+        // Copying takes a while: a game that opened meanwhile, even if it already ended, may have
+        // been saving the worlds.
+        let copiada = match copiada {
+            Ok(()) if self.last_game_opened(&original.id).await != last_game => {
+                Err(Error::InstanceRunning(original.id.clone()))
+            }
+            Ok(()) => self.ensure_instance_stopped(&original.id).await,
+            e => e,
+        };
         let copia = Instance {
             name,
             created_at: now_secs(),
@@ -866,6 +878,13 @@ impl Core {
             staged.discard().await;
         }
         colocada
+    }
+
+    /// Which game was the last one to open, by its record (`None`: there is none or it cannot be
+    /// read).
+    async fn last_game_opened(&self, id: &str) -> Option<(i64, Option<u32>)> {
+        let record = self.last_launch(id).await.ok()??;
+        Some((record.started_at, record.pid))
     }
 
     pub async fn save_instance(&self, instance: &Instance) -> Result<()> {
@@ -889,15 +908,23 @@ impl Core {
         f: impl FnOnce(&mut Instance),
     ) -> Result<Instance> {
         let _guard = self.inner.instances_lock.lock().await;
-        let mut instance = self.get_instance(id).await?;
+        let mut _turn = self.save_turn("instances").await;
+        let saved = self.get_instance(id).await?;
+        let mut instance = saved.clone();
         // `get_instance` already returns the folder id (on disks that do not distinguish case
         // `Survival` opens `survival`); `f` does not change it.
         let id_carpeta = instance.id.clone();
-        let before = instance.game.clone();
         f(&mut instance);
         // Only what changes: an already saved instance can still be edited.
-        if instance.game != before {
+        if instance.game != saved.game {
+            // It can ask the network: the other processes do not wait for that.
+            drop(_turn);
             self.validate_game(&instance.game).await?;
+            _turn = self.save_turn("instances").await;
+            let now = self.get_instance(&id_carpeta).await?;
+            if now != saved {
+                instance = with_changes(&saved, &instance, &now)?;
+            }
         }
         instance.id = id_carpeta;
         // A file from a newer version keeps its `schema` (lowering it would make it pass for one of
@@ -941,6 +968,9 @@ impl Core {
     /// Sends the instance to the trash.
     /// Its backups go with it (`trash/<trash_id>/.backups`).
     pub async fn delete_instance(&self, id: &str) -> Result<TrashedInstance> {
+        // A save halfway would create the folder again after the move, with only `instance.json`.
+        let _guard = self.inner.instances_lock.lock().await;
+        let _turn = self.save_turn("instances").await;
         let instance = self.get_instance(id).await?;
         // From here on, the real folder id: `id` may come with other case (Windows, macOS) and
         // would not match the one of the watched game.
@@ -1210,6 +1240,21 @@ fn leer_instancias(dir: &Path) -> Result<Vec<Instance>> {
         }
     }
     Ok(out)
+}
+
+/// `now` with the top-level fields that changed from `before` to `after`.
+fn with_changes(before: &Instance, after: &Instance, now: &Instance) -> Result<Instance> {
+    type Fields = serde_json::Map<String, serde_json::Value>;
+    let error = |e| Error::json("instance.json", e);
+    let fields = |i: &Instance| {
+        serde_json::to_value(i)
+            .and_then(serde_json::from_value::<Fields>)
+            .map_err(error)
+    };
+    let (before, after, mut out) = (fields(before)?, fields(after)?, fields(now)?);
+    out.retain(|k, _| after.contains_key(k) || !before.contains_key(k));
+    out.extend(after.into_iter().filter(|(k, v)| before.get(k) != Some(v)));
+    serde_json::from_value(out.into()).map_err(error)
 }
 
 /// Number from which to keep searching for an id after seeing `candidate` (`base` or
@@ -3844,5 +3889,92 @@ mod tests {
                 .join("b.zip")
                 .is_file()
         );
+    }
+
+    /// If the game opens while its instance is being copied, the copy is not given as good: its
+    /// worlds could be half saved. Not even if the game has already ended.
+    #[tokio::test]
+    async fn duplicating_fails_if_the_game_opens_meanwhile() {
+        for still_open in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = core(dir.path()).await;
+            let id = nueva(&core, "Survival").await.id;
+            let (copied, go_on) =
+                crate::sessions::tests::pause_at(&core.instance_dir(&id).unwrap());
+            let copying = tokio::spawn({
+                let (core, id) = (core.clone(), id.clone());
+                async move { core.duplicate_instance(&id, None).await }
+            });
+            copied.await.unwrap();
+            if still_open {
+                partida_en_marcha(&core, &id);
+            } else {
+                let record = crate::sessions::LaunchRecord {
+                    started_at: now_secs(),
+                    pid: None,
+                    running: false,
+                    ended_at: Some(now_secs()),
+                    stop_requested: false,
+                };
+                core.write_launch_record(&id, &record).await.unwrap();
+            }
+            go_on.send(()).unwrap();
+            let copy = copying.await.unwrap().map(|i| i.id);
+            assert!(
+                matches!(copy, Err(Error::InstanceRunning(_))),
+                "still_open={still_open}: {copy:?}"
+            );
+            // Nothing is left of the copy.
+            let left = std::fs::read_dir(core.paths().instances_dir()).unwrap();
+            assert_eq!(left.count(), 1);
+        }
+    }
+
+    /// Two processes that change different fields of the same instance at once (the app and a
+    /// game that ends in the CLI): both changes stay.
+    #[tokio::test]
+    async fn two_processes_changing_one_instance_keep_both_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cli) = (core(dir.path()).await, core(dir.path()).await);
+        let id = nueva(&app, "Survival").await.id;
+        for n in 1..=10 {
+            let (a, b) = tokio::join!(
+                app.update_instance(&id, |i| i.java.memory_mb = Some(n)),
+                cli.record_play_session(&id, 60),
+            );
+            a.unwrap();
+            b.unwrap();
+            let i = app.get_instance(&id).await.unwrap();
+            assert_eq!(
+                (i.java.memory_mb, i.playtime_seconds),
+                (Some(n), 60 * u64::from(n)),
+                "round {n}"
+            );
+        }
+    }
+
+    /// A delete that starts while a setting is being saved, here or in another process, does not
+    /// leave in its place an instance with the `instance.json` and nothing else.
+    #[tokio::test]
+    async fn deleting_during_a_save_leaves_no_ghost() {
+        for here in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = core(dir.path()).await;
+            let id = nueva(&core, "Survival").await.id;
+            let (lock, turn) = if here {
+                (Some(core.inner.instances_lock.lock().await), None)
+            } else {
+                (None, core.save_turn("instances").await)
+            };
+            let read = core.get_instance(&id).await.unwrap();
+            let save = async {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                core.save_instance(&read).await.unwrap();
+                drop((lock, turn));
+            };
+            let (deleted, ()) = tokio::join!(core.delete_instance(&id), save);
+            deleted.unwrap();
+            assert!(carpetas(&core).is_empty(), "saving here: {here}");
+        }
     }
 }

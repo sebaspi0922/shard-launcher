@@ -7,11 +7,12 @@
 
 mod comun;
 use comun::teclado::{enter, focused, quitar_foco, tab};
-use comun::{NoActions, by_id, click_y_settle as click, settle, type_text};
+use comun::{
+    NoActions, all_by_label as by_label, by_id, click_y_settle as click, settle, type_text,
+};
 
 use std::rc::Rc;
 
-use i_slint_backend_testing::ElementHandle;
 use i_slint_core::window::WindowInner;
 use shard_ui::accounts::{Account, Accounts, Login};
 use shard_ui::controller::Controller;
@@ -62,10 +63,6 @@ fn app(lang: &str) -> App {
         rec,
         clock,
     }
-}
-
-fn by_label(ui: &MainWindow, label: &str) -> Vec<ElementHandle> {
-    ElementHandle::find_by_accessible_label(ui, label).collect()
 }
 
 /// Pixels of the main viewer (without the rest of the screen).

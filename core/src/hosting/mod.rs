@@ -304,13 +304,14 @@ impl Core {
         })
     }
 
-    /// Lee, cambia y reescribe un `server.json` (un cambio a la vez en este proceso).
+    /// Reads, changes and rewrites a `server.json` (one change at a time, also between processes).
     async fn update_hosted_server(
         &self,
         id: &str,
         change: impl FnOnce(&mut HostedServer),
     ) -> Result<HostedServer> {
         let _guard = self.inner.hosting_lock.lock().await;
+        let _turn = self.save_turn("hosting").await;
         let mut server = self.hosted_server(id).await?;
         change(&mut server);
         write_json(&self.hosted_server_dir(id)?.join(SERVER_FILE), &server).await?;

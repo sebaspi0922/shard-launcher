@@ -30,10 +30,7 @@ fn documentos(stdout: &str) -> Vec<Value> {
 /// code: the document acts as the specification.
 fn errores_por_codigo() -> Vec<(i32, Vec<String>)> {
     let doc = include_str!("../../docs/cli-json.md");
-    let tabla = doc
-        .split("## Exit codes")
-        .nth(1)
-        .expect("tabla de códigos");
+    let tabla = doc.split("## Exit codes").nth(1).expect("tabla de códigos");
     tabla
         .lines()
         .filter_map(|l| {

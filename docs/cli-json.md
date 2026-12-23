@@ -123,6 +123,9 @@ caller asked not to use it). What does not need it keeps working. When what is
 not done is running a program and not a request (`horizon-prepare
 --prepare`), `message` names that program instead of a URL.
 
+It covers Shard, not the game it launches: Minecraft, its mods, `--server` and
+authlib-injector can still open connections.
+
 With Microsoft accounts, the network errors of the login and of the token
 refresh (SISU) used to come out as `network` and now come out as `offline`;
 calls to the Minecraft services are no longer made with `--offline`. The exit
