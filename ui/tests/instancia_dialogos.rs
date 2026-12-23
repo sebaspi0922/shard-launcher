@@ -23,9 +23,9 @@ use shard_ui::instance::InstanceDetail;
 use shard_ui::trash::Trash;
 use shard_ui::{
     ChangeVersionState, CreateInstanceState, InstanceState, InstanceTab, MainWindow, Route,
-    SelectMenu, TrashState,
+    SelectMenu, Tips, TrashState,
 };
-use slint::platform::Key;
+use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, Model};
 
 struct App {
@@ -192,6 +192,48 @@ fn crear_elige_version_loader_y_nombre() {
     assert_eq!(toast(&a.ui), "Instancia «Mi mundo» creada");
     assert_eq!(a.detail.id().as_deref(), Some("mi-mundo"));
     assert_eq!(a.rec.take(), ["load-instance mi-mundo"]);
+}
+
+/// Another Minecraft version goes back to the latest of its loader, and the button says so even
+/// after one was chosen in it.
+fn la_version_del_loader_vuelve_a_la_mas_reciente() {
+    let a = app("es");
+    let st = a.ui.global::<CreateInstanceState>();
+    a.ctl.new_instance();
+    a.create.versions_loaded(false, Ok(sample_versions(false)));
+    st.invoke_select_loader("fabric".into());
+    for mc in ["1.21.5", "1.21.4"] {
+        st.invoke_select_version(mc.into());
+        a.create
+            .loader_versions_loaded("fabric", mc, Ok(sample_loader_versions()));
+    }
+    settle();
+    let shows = |label: &'static str| {
+        by_id(&a.ui, "loader-version")[0]
+            .query_descendants()
+            .match_accessible_label(label)
+            .find_first()
+            .is_some()
+    };
+    assert!(shows("La más reciente"));
+    click(&by_id(&a.ui, "loader-version")[0]);
+    click(&by_label(&a.ui, "0.16.12"));
+    assert_eq!(st.get_picker().lv_value, "0.16.12");
+    assert!(shows("0.16.12"));
+
+    st.invoke_select_version("1.21.5".into());
+    settle();
+    assert_eq!(st.get_picker().lv_state, 2, "its list was already there");
+    assert_eq!(st.get_picker().lv_value, "");
+    assert!(shows("La más reciente") && !shows("0.16.12"));
+
+    // «Snapshots» also ends up in another Minecraft version, by itself.
+    st.invoke_select_version("1.21.4".into());
+    st.invoke_select_loader_version("0.16.12".into());
+    st.invoke_snapshots(true);
+    a.create.versions_loaded(true, Ok(sample_versions(true)));
+    let new = a.create.pending().unwrap();
+    assert_eq!((new.mc.as_str(), new.loader_version), ("1.21.5", None));
 }
 
 fn crear_valida_el_nombre_snapshots_y_cancelar() {
@@ -370,6 +412,17 @@ fn cambiar_version_con_y_sin_copia() {
     assert_eq!(st.get_picker().selected, "1.21.4");
     assert_eq!(st.get_picker().lv_label, "0.16.10");
 
+    // The version it already has, and the arrows down to another loader and back: no change.
+    st.invoke_select_version("1.21.4".into());
+    assert!(!st.get_changed(), "{}", st.get_picker().lv_label);
+    st.invoke_select_loader("quilt".into());
+    assert!(st.get_changed());
+    st.invoke_select_loader("fabric".into());
+    settle();
+    assert!(!st.get_changed() && !st.get_can_apply());
+    assert_eq!(st.get_picker().lv_label, "0.16.10");
+    a.rec.take();
+
     // NeoForge: there is a change and it shows where to.
     click(&by_label(&a.ui, "NeoForge"));
     assert!(st.get_changed() && st.get_can_apply());
@@ -528,7 +581,7 @@ fn papelera_recuperar_borrar_y_vaciar() {
     let left: Vec<i32> = st.get_items().iter().map(|i| i.days_left).collect();
     assert_eq!(left, [28, 11]);
     assert!(
-        ElementHandle::find_by_accessible_label(&a.ui, "28 days left")
+        ElementHandle::find_by_accessible_label(&a.ui, "deleted in 28 days")
             .next()
             .is_some()
     );
@@ -619,6 +672,104 @@ fn papelera_recuperar_borrar_y_vaciar() {
     let _ = &a.ctl;
 }
 
+/// The trash says of each edition the same as the other lists, and the confirmation does not
+/// promise to delete the worlds of Bedrock, which are not in the trash.
+fn papelera_de_las_tres_ediciones() {
+    let a = app("es");
+    a.ctl.set_instances(mixta());
+    let st = a.ui.global::<TrashState>();
+    a.trash.open();
+    let list = papelera_mixta();
+    a.trash.listed(Ok(list.clone()));
+    settle();
+    for label in [
+        "se borra en 27 días",
+        "se borra en 2 días",
+        "se borra al volver a abrir Shard",
+    ] {
+        assert!(hay(&a.ui, label), "no está «{label}»");
+    }
+    let rows: Vec<_> = st
+        .get_items()
+        .iter()
+        .map(|i| (i.edition.to_string(), i.meta.to_string()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("java", "1.20.1 · Forge"),
+            ("horizon", "26.3 · nightly 2026-12-13"),
+            ("bedrock", "BedrockOnLinux"),
+        ]
+        .map(|(e, m)| (e.to_owned(), m.to_owned()))
+    );
+
+    let java = "Se borran sus mundos, mods y copias de seguridad. No se puede deshacer.";
+    let bedrock = "Los mundos y packs de Bedrock no se tocan: están en la carpeta del juego.";
+    let only_bedrock = format!("No se puede deshacer. {bedrock}");
+    let mixed = format!("{java} {bedrock}");
+    let confirms = |row: Option<usize>, kind: i32, body: &str| {
+        match row {
+            Some(i) => st.invoke_ask_purge(list[i].trash_id.as_str().into()),
+            None => st.invoke_ask_empty(),
+        }
+        settle();
+        assert_eq!(st.get_confirm_bedrock(), kind, "{row:?}");
+        assert!(hay(&a.ui, body), "{row:?}: no dice «{body}»");
+        st.invoke_cancel_confirm();
+        settle();
+    };
+    confirms(Some(2), 2, &only_bedrock);
+    confirms(Some(1), 0, java);
+    confirms(None, 1, &mixed);
+
+    // A name that does not fit pushes nothing out of its place. All of them are overdue: the
+    // longest date.
+    let mut long = list;
+    let (name, overdue) = ("Expedición".repeat(12), long[2].deleted_at);
+    for t in &mut long {
+        t.instance.name = name.clone();
+        t.deleted_at = overdue;
+    }
+    a.trash.listed(Ok(long));
+    settle();
+    let edges = |id: &str| -> Vec<(f32, f32)> {
+        by_id(&a.ui, id)
+            .iter()
+            .map(|e| {
+                let x = e.absolute_position().x;
+                (x, x + e.size().width)
+            })
+            .collect()
+    };
+    let dialog = edges("dialog")[0];
+    let (left, purge, restore) = (
+        edges("trash-left"),
+        edges("trash-purge"),
+        edges("trash-restore"),
+    );
+    assert_eq!((left.len(), purge.len(), restore.len()), (3, 3, 3));
+    for i in 0..3 {
+        assert!(left[i].1 <= purge[i].0, "fila {i}: {left:?} {purge:?}");
+        assert!(restore[i].1 <= dialog.1, "fila {i}: {restore:?}");
+    }
+
+    // The tooltip has all that is cut: of the Horizon one, its nightly too.
+    for (i, tip) in [
+        (0, name.clone()),
+        (1, format!("{name} · 26.3 · nightly 2026-12-13")),
+    ] {
+        let p = by_id(&a.ui, "trash-left")[i].absolute_position();
+        a.ui.window().dispatch_event(WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(p.x, p.y),
+        });
+        settle();
+        let tips = a.ui.global::<Tips>();
+        assert!(tips.get_shown());
+        assert_eq!(tips.get_text(), tip.as_str(), "fila {i}");
+    }
+}
+
 #[test]
 fn dialogos_de_instancias() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -630,10 +781,12 @@ fn dialogos_de_instancias() {
     )))
     .unwrap();
     crear_elige_version_loader_y_nombre();
+    la_version_del_loader_vuelve_a_la_mas_reciente();
     crear_valida_el_nombre_snapshots_y_cancelar();
     crear_descarta_respuestas_de_un_dialogo_cerrado();
     cambiar_version_avisa_solo_si_aplica();
     cambiar_version_con_y_sin_copia();
     actualizar_loader_desde_el_menu();
     papelera_recuperar_borrar_y_vaciar();
+    papelera_de_las_tres_ediciones();
 }

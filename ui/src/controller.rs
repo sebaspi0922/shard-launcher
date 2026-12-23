@@ -21,7 +21,7 @@ use crate::launch::{self, Failure};
 use crate::notices::{CrashNotice, Crashes, Update, UpdateStatus, UpdateView};
 use crate::prefs::UiPrefs;
 use crate::{
-    AccountChip, Activity, Fmt, HomeState, InstanceItem, InstanceTab, InstancesState,
+    AccountChip, Activity, ContentState, Fmt, HomeState, InstanceItem, InstanceTab, InstancesState,
     LaunchFailure, LaunchPhase, LaunchState, LoadState, MainWindow, Notices, PillItem, Route,
     ServerItem, SettingsState, UpdatePhase, art, errors, face, i18n,
 };
@@ -38,6 +38,8 @@ pub trait Actions {
     fn new_instance(&self) {}
     /// Trash (if there are no dialog hooks).
     fn show_trash(&self) {}
+    /// Reads the instances again («Reintentar», "Retry").
+    fn load_instances(&self) {}
     /// Launch going straight into a server, with its account if it has one.
     fn join_server(&self, instance_id: &str, _address: &str, _account: Option<&str>) {
         self.play(instance_id)
@@ -84,6 +86,7 @@ pub struct Controller {
     /// Landscapes already painted by (seed, block, physical width, physical height).
     art: RefCell<Capped<(String, u32, u32, u32)>>,
     items: Rc<VecModel<InstanceItem>>,
+    editions: Rc<VecModel<PillItem>>,
     home_recent: Rc<VecModel<InstanceItem>>,
     home_picker: Rc<VecModel<InstanceItem>>,
     home_running: Rc<VecModel<InstanceItem>>,
@@ -156,7 +159,7 @@ pub fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
 
 /// `{nombre}` → value in an ARB text.
 /// The file a URL points to (the last part of the path, without query or anchor).
-fn nombre_de_url(url: &str) -> &str {
+pub(crate) fn nombre_de_url(url: &str) -> &str {
     let ruta = url.split(['?', '#']).next().unwrap_or(url);
     ruta.rsplit('/')
         .next()
@@ -195,6 +198,7 @@ impl Controller {
             now,
             art: RefCell::new(Capped::new(ART_BYTES)),
             items: Rc::new(VecModel::default()),
+            editions: Rc::new(VecModel::default()),
             home_recent: Rc::new(VecModel::default()),
             home_picker: Rc::new(VecModel::default()),
             home_running: Rc::new(VecModel::default()),
@@ -222,6 +226,7 @@ impl Controller {
         ui.global::<Fmt>().set_decimal(i18n::decimal(lang).into());
         let st = ui.global::<InstancesState>();
         st.set_items(ModelRc::from(ctl.items.clone()));
+        st.set_edition_items(ModelRc::from(ctl.editions.clone()));
         on!(ctl, st, on_search, |c, q| {
             c.model.borrow_mut().query = q.to_string();
             c.refresh();
@@ -233,6 +238,7 @@ impl Controller {
         on!(ctl, st, on_play, |c, id| c.play(&id));
         on!(ctl, st, on_new_instance, |c| c.new_instance());
         on!(ctl, st, on_show_trash, |c| c.show_trash());
+        on!(ctl, st, on_retry, |c| c.retry_instances());
         let weak = Rc::downgrade(&ctl);
         st.on_art(move |id, width| {
             weak.upgrade()
@@ -293,6 +299,16 @@ impl Controller {
             }
         });
         on!(ctl, nt, on_update_restart, |c| {
+            // Restarting quits the app, and with it the modpack being installed.
+            let running =
+                c.ui.upgrade()
+                    .map(|u| u.global::<ContentState>().get_modpack_running())
+                    .unwrap_or_default();
+            if !running.is_empty() {
+                let msg = i18n::text(&c.lang(), "modpackRestartLater");
+                c.toast(&fill(msg, &[("name", &running)]), true);
+                return;
+            }
             let path = c.update.borrow().path.clone();
             if let Some(p) = path {
                 c.actions.restart_update(&p);
@@ -636,6 +652,13 @@ impl Controller {
     pub fn set_failed(&self, message: String, detail: String) {
         self.model.borrow_mut().load = Load::Failed { message, detail };
         self.refresh();
+    }
+
+    /// «Reintentar» ("Retry") after a failed read of the list.
+    pub fn retry_instances(&self) {
+        self.model.borrow_mut().load = Load::Loading;
+        self.refresh();
+        self.actions.load_instances();
     }
 
     /// Like `set_failed`, for the failure of read number `seq`.
@@ -1072,7 +1095,8 @@ impl Controller {
         let u = self.update.borrow();
         nt.set_update_shown(u.visible());
         if let Some(info) = &u.info {
-            nt.set_update_version(info.version.as_str().into());
+            let (version, current) = info.labels();
+            nt.set_update_version(version.into());
             nt.set_update_can_install(info.can_install);
             nt.set_update_has_notes(info.notes_url.is_some());
             nt.set_update_phase(match u.status {
@@ -1086,30 +1110,27 @@ impl Controller {
                 (UpdateStatus::Ready, _) => t("updateReady"),
                 (UpdateStatus::Failed, Some((msg, _))) => format!("{}: {msg}", t("updateFailed")),
                 _ if !info.can_install => t("updateManualHint"),
-                _ => info.notes.clone().unwrap_or_else(|| {
-                    fill(t("updateAvailableBody"), &[("current", &info.current)])
-                }),
+                _ => info
+                    .notes
+                    .clone()
+                    .unwrap_or_else(|| fill(t("updateAvailableBody"), &[("current", current)])),
             };
+            // The notes may have several lines and the strip has one.
+            let line: Vec<_> = status.split_whitespace().collect();
+            nt.set_update_line(line.join(" ").into());
             nt.set_update_status(status.into());
         }
         nt.set_update_progress(self.update_progress.get());
-        // Fila de Ajustes › Acerca de (_UpdateRow).
-        let version = if crate::backend::PACKAGE_VERSION.is_empty() {
-            env!("CARGO_PKG_VERSION")
-        } else {
-            crate::backend::PACKAGE_VERSION
-        };
+        // The row of a new version in Ajustes › Actualizaciones.
         let ss = ui.global::<SettingsState>();
         ss.set_update_details(u.info.is_some() && u.status != UpdateStatus::Checking);
         ss.set_update_checking(u.status == UpdateStatus::Checking);
         ss.set_update_description(
             match (&u.status, &u.error) {
                 (UpdateStatus::Checking, _) => t("settingsUpdatesChecking"),
-                (UpdateStatus::UpToDate, _) => {
-                    fill(t("settingsUpdatesUpToDate"), &[("version", version)])
-                }
+                (UpdateStatus::UpToDate, _) => t("settingsUpdatesUpToDate"),
                 (UpdateStatus::Failed, Some((msg, _))) => format!("{}: {msg}", t("updateFailed")),
-                _ => fill(t("settingsUpdatesCurrent"), &[("version", version)]),
+                _ => String::new(),
             }
             .into(),
         );
@@ -1153,13 +1174,13 @@ impl Controller {
             .map(|(value, label, count)| PillItem {
                 value: value.into(),
                 label: label.into(),
-                icon: "".into(),
                 count: count as i32,
             })
             .collect();
         st.set_show_editions(m.shows_editions());
         st.set_edition(m.edition_filter().map_or("all", Edition::as_str).into());
-        st.set_edition_items(ModelRc::new(VecModel::from(pills)));
+        // In place: a new model would drop the pill that has the focus.
+        sync(&self.editions, pills);
         let state = match &m.load {
             Load::Loading => LoadState::Loading,
             Load::Ready => LoadState::Ready,

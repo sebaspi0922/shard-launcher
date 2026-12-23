@@ -346,7 +346,6 @@ mod tests {
         "releaseBeta",
         "accountOffline",
         "logLevelInfo",
-        "appearanceAccentAuto",
         // Words that are the same in both languages.
         "isGeneral",
         "settingsGeneral",
@@ -706,6 +705,7 @@ mod tests {
     const SLINT_EN_DURO_OK: &[&str] = &[
         // Brands and proper names.
         "Shard",
+        "Shard ", // before its version
         "Horizon",
         "Modrinth",
         "CurseForge",

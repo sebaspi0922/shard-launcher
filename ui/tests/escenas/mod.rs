@@ -4,20 +4,21 @@
 
 #![allow(dead_code)]
 
-use crate::comun::{NoActions, by_id, by_label, mixta};
+use crate::comun::{NoActions, by_id, by_label, juego_de, mixta, papelera_mixta};
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use shard_ui::accounts::Accounts;
 use shard_ui::backups::Backups; // F3 copias
+use shard_ui::bedrock_content::{BedrockContent, Listing};
 use shard_ui::console::Console;
-use shard_ui::content::Content;
+use shard_ui::content::{Content, Filters, Page};
 use shard_ui::controller::Controller;
 use shard_ui::doctor::Doctor;
 use shard_ui::first_run::FirstRun;
 use shard_ui::fixtures;
-use shard_ui::inst_content::InstContent;
+use shard_ui::inst_content::{InstContent, Item};
 use shard_ui::inst_settings::InstSettings;
 use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
@@ -28,7 +29,8 @@ use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
 use shard_ui::skins::Skins;
 use shard_ui::theme::Style;
-use shard_ui::{AccountsState, Backdrop, InstanceTab, InstancesState, MainWindow, Route, Theme};
+use shard_ui::{AccountsState, Backdrop, InstContentState, InstanceTab, InstancesState};
+use shard_ui::{MainWindow, Route, Theme};
 use shard_ui::{change_version, create_instance, trash};
 use slint::ComponentHandle;
 use slint::platform::{PointerEventButton, WindowEvent};
@@ -43,6 +45,7 @@ pub struct Ctx<'a> {
     pub detail: &'a InstanceDetail,
     // F3 content
     pub inst_content: &'a InstContent,
+    pub bedrock: &'a BedrockContent,
     pub console: &'a Console,
     pub inst_settings: &'a InstSettings,
     // F3 backups
@@ -68,6 +71,40 @@ pub fn detail(c: &Ctx, id: &str, tab: InstanceTab) {
         id,
         Ok(fixtures::detail::sample_detail(id).expect("instancia de ejemplo")),
     );
+}
+
+/// Fabulously Optimized downloading its files, with its dialog open over Contenido.
+fn modpack_installing(c: &Ctx) {
+    c.ctl.set_instances(fixtures::sample_instances());
+    content_ready(c);
+    c.content.open_modpack(
+        Some("https://cdn.modrinth.com/data/fo/pack.mrpack".into()),
+        "Fabulously Optimized",
+    );
+    by_id(c.ui, "filled")[0].mock_single_click(PointerEventButton::Left);
+    c.content.set_modpack_progress(87, 212);
+}
+
+/// `survival-amigos` turned into a Bedrock instance of BedrockOnLinux, in the list; returns its
+/// detail, to open it on a tab.
+pub fn bedrock_instance(c: &Ctx) -> shard_ui::instance::Detail {
+    let mut d = fixtures::detail::sample_detail("survival-amigos").unwrap();
+    d.instance.game = lcore::instance::GameVersion {
+        mc: "latest".into(),
+        loader: lcore::instance::LoaderKind::Bedrock,
+        loader_version: Some("bedrock_on_linux".into()),
+        extra: Default::default(),
+    };
+    let mut list = fixtures::sample_instances();
+    let r = list.iter_mut().find(|r| r.id == "survival-amigos").unwrap();
+    *r = shard_ui::instances::Record::from(d.instance.clone());
+    c.ctl.set_instances(list);
+    let worlds = PathBuf::from(
+        "/home/ana/.local/share/bedrock-on-linux/profiles/shard-survival-amigos/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock",
+    );
+    d.game_dir = worlds.clone();
+    d.bedrock_worlds = Some(worlds);
+    d
 }
 
 /// A scene: language and what to do after loading the sample data.
@@ -225,6 +262,17 @@ pub const SCENES: &[Scene] = &[
             type_into(c.ui, "search", "zzz");
         },
     },
+    Scene {
+        name: "instances_error_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            c.ctl.set_failed(
+                "No se pudieron leer las instancias".into(),
+                "io: permission denied".into(),
+            )
+        },
+    },
     // Mixed library: the edition word on the covers, the rows and the hero (a Bedrock one).
     Scene {
         name: "instances_mixed_es",
@@ -286,6 +334,20 @@ pub const SCENES: &[Scene] = &[
         setup: |c| {
             c.ui.set_route(Route::Skins);
             sample_skins(c);
+        },
+    },
+    // A PNG chosen and not applied yet: the stage says so.
+    Scene {
+        name: "skins_preview_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            c.ui.set_route(Route::Skins);
+            sample_skins(c);
+            let path = "/home/ana/mi-skin.png";
+            c.skins.file_picked(Some(path.into()));
+            c.skins
+                .local_loaded(path, Some(shard_ui::skin::sample_skin()));
         },
     },
     Scene {
@@ -418,6 +480,24 @@ pub const SCENES: &[Scene] = &[
             c.update_checked(Some(fixtures::sample_update()), false);
         },
     },
+    // Both notices at once: the crash on top.
+    Scene {
+        name: "notices_both_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |x| {
+            let (c, ui) = (x.ctl, x.ui);
+            home(c, ui);
+            c.show_crash(CrashNotice {
+                game_id: 2,
+                instance_id: "create-aeronautica".into(),
+                code: Some(1),
+                crash_report: None,
+                signal: None,
+            });
+            c.update_checked(Some(fixtures::sample_update()), false);
+        },
+    },
     // Fase 3: instance detail. Each tab or dialog adds its scenes below its marker (so the
     // branches do not collide).
     // F3 menu
@@ -445,6 +525,56 @@ pub const SCENES: &[Scene] = &[
         setup: |c| {
             detail(c, "survival-amigos", InstanceTab::Content);
             fixtures::inst_content::deliver(c.inst_content, "survival-amigos");
+        },
+    },
+    // The same tab of a Bedrock instance: its own rows.
+    Scene {
+        name: "instance_bedrock_content_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            let d = bedrock_instance(c);
+            c.detail.open("survival-amigos", Some(InstanceTab::Content));
+            c.detail.loaded("survival-amigos", Ok(d));
+            c.bedrock.listed_now(
+                "survival-amigos",
+                Ok(Listing::Items(fixtures::sample_bedrock_content())),
+            );
+        },
+    },
+    // And of a Horizon one, with the Shaders filter: the file button and the hint.
+    Scene {
+        name: "instance_horizon_content_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            let id = "skyblock-tecnico";
+            let mut d = fixtures::detail::sample_detail(id).expect("instancia de ejemplo");
+            d.instance.game = juego_de(id).expect("instancia de Horizon");
+            c.ctl.set_instances(mixta());
+            c.detail.open(id, Some(InstanceTab::Content));
+            c.detail.loaded(id, Ok(d));
+            let item = |kind: &str, file: &str, name: &str, version: &str, enabled| Item {
+                kind: kind.into(),
+                file: file.into(),
+                enabled,
+                source: "horizon".into(),
+                project_name: Some(name.into()),
+                version_number: Some(version.into()),
+                size: 180 * 1024,
+                is_dir: false,
+            };
+            c.inst_content.listed(
+                id,
+                Ok(vec![
+                    item("mod", "minimap.hmod", "Minimap", "1.0.0", true),
+                    item("shader", "lumina-1.1.0.hshader", "Lumina", "1.1.0", false),
+                    item("shader", "aurora-2.0.0.hshader", "Aurora", "2.0.0", true),
+                ]),
+            );
+            c.inst_content.updates_loaded(id, Ok(vec![]));
+            c.ui.global::<InstContentState>()
+                .invoke_select_filter("shader".into());
         },
     },
     // F3 worlds
@@ -527,22 +657,7 @@ pub const SCENES: &[Scene] = &[
         lang: "es",
         language: Some("es"),
         setup: |c| {
-            let mut d = fixtures::detail::sample_detail("survival-amigos").unwrap();
-            d.instance.game = lcore::instance::GameVersion {
-                mc: "latest".into(),
-                loader: lcore::instance::LoaderKind::Bedrock,
-                loader_version: Some("bedrock_on_linux".into()),
-                extra: Default::default(),
-            };
-            let mut list = fixtures::sample_instances();
-            let r = list.iter_mut().find(|r| r.id == "survival-amigos").unwrap();
-            *r = shard_ui::instances::Record::from(d.instance.clone());
-            c.ctl.set_instances(list);
-            let worlds = PathBuf::from(
-                "/home/ana/.local/share/bedrock-on-linux/profiles/shard-survival-amigos/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock",
-            );
-            d.game_dir = worlds.clone();
-            d.bedrock_worlds = Some(worlds);
+            let mut d = bedrock_instance(c);
             d.xbox_signed_out = true;
             c.detail
                 .open("survival-amigos", Some(InstanceTab::Settings));
@@ -570,6 +685,43 @@ pub const SCENES: &[Scene] = &[
                     Ok(fixtures::versions::sample_loader_versions()),
                 )
             });
+        },
+    },
+    // And of Bedrock: the engine as a row and the version with its name above.
+    Scene {
+        name: "create_instance_bedrock_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            use create_instance::{Engine, EngineInstall};
+            c.ctl.set_instances(fixtures::sample_instances());
+            by_id(c.ui, "new")[0].mock_single_click(PointerEventButton::Left);
+            let st = c.ui.global::<shard_ui::CreateInstanceState>();
+            st.invoke_select_edition("bedrock".into());
+            let engine = |id: &str, name: &str, version: Option<&str>| Engine {
+                id: id.into(),
+                name: name.into(),
+                available: true,
+                installed: version.is_some(),
+                version: version.map(str::to_owned),
+                install: EngineInstall::Page("https://example.invalid".into()),
+                chooses_version: version.is_some(),
+                warning: None,
+                version_warning: None,
+            };
+            create_instance::with(|d| {
+                d.engines_loaded(Ok(vec![
+                    engine("bedrock_on_linux", "BedrockOnLinux", Some("3.0.2")),
+                    engine("mcpelauncher", "mcpelauncher", None),
+                ]));
+                d.loader_versions_loaded(
+                    "bedrock",
+                    "bedrock_on_linux",
+                    Ok(vec!["1.21.130.4".into()]),
+                );
+            });
+            // The recorder only offers Java: with this the title names the edition.
+            st.set_bedrock(true);
         },
     },
     // F3 change version
@@ -607,6 +759,17 @@ pub const SCENES: &[Scene] = &[
             trash::with(|t| t.listed(Ok(fixtures::trash::sample_trash())));
         },
     },
+    // One of each edition: with weeks, days and nothing left.
+    Scene {
+        name: "trash_mixed_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            c.ctl.set_instances(mixta());
+            by_id(c.ui, "trash")[0].mock_single_click(PointerEventButton::Left);
+            trash::with(|t| t.listed(Ok(papelera_mixta())));
+        },
+    },
     // Fase 4: contenido y servidores.
     Scene {
         name: "content_search_es",
@@ -614,11 +777,51 @@ pub const SCENES: &[Scene] = &[
         language: Some("es"),
         setup: content_ready,
     },
+    // Nothing for that version and loader: the empty state offers to remove them.
+    Scene {
+        name: "content_noresults_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            with_key(c);
+            c.ui.set_route(Route::Content);
+            c.content.shown();
+            c.content.set_filters(
+                Filters {
+                    mc: Some("1.21.4".into()),
+                    loader: Some("fabric".into()),
+                    ..c.content.filters()
+                },
+                false,
+            );
+            let nothing = Page {
+                items: vec![],
+                total: 0,
+            };
+            c.content
+                .page(c.content.search_state().generation(), Ok(nothing));
+        },
+    },
     Scene {
         name: "content_target_es",
         lang: "es",
         language: Some("es"),
         setup: content_target,
+    },
+    // Explorar in Bedrock (CurseForge), with the second project installing.
+    Scene {
+        name: "content_target_bedrock_en",
+        lang: "en",
+        language: Some("en"),
+        setup: |c| {
+            // Before the target: it takes its edition from the instance.
+            bedrock_instance(c);
+            with_key(c);
+            c.content.open_for("survival-amigos", Some("addon"), None);
+            c.content.shown();
+            answer_search(c);
+            by_id(c.ui, "card-play")[1].mock_single_click(PointerEventButton::Left);
+        },
     },
     Scene {
         name: "project_sheet_es",
@@ -641,15 +844,19 @@ pub const SCENES: &[Scene] = &[
         name: "modpack_installing_es",
         lang: "es",
         language: Some("es"),
+        setup: modpack_installing,
+    },
+    // The same with its dialog closed: the strip under the page.
+    Scene {
+        name: "modpack_background_es",
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
-            c.ctl.set_instances(fixtures::sample_instances());
-            content_ready(c);
-            c.content.open_modpack(
-                Some("https://cdn.modrinth.com/data/fo/pack.mrpack".into()),
-                "Fabulously Optimized",
-            );
-            by_id(c.ui, "filled")[0].mock_single_click(PointerEventButton::Left);
-            c.content.set_modpack_progress(87, 212);
+            modpack_installing(c);
+            by_id(c.ui, "modpack-background")[0].mock_single_click(PointerEventButton::Left);
+            // The button is gone: without this the card that was under it shows as hovered.
+            c.ui.window()
+                .dispatch_event(slint::platform::WindowEvent::PointerExited);
         },
     },
     Scene {
@@ -728,6 +935,18 @@ pub const SCENES: &[Scene] = &[
         },
     },
     Scene {
+        name: "doctor_plan_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            c.ctl.set_instances(fixtures::sample_instances());
+            c.doctor.open("survival-amigos");
+            c.doctor.report(1, Ok(fixtures::sample_report()));
+            c.ui.global::<shard_ui::DoctorState>().invoke_auto_fix();
+            c.doctor.planned(2, Ok(fixtures::sample_plan(false)));
+        },
+    },
+    Scene {
         name: "settings_es",
         lang: "es",
         language: Some("es"),
@@ -738,6 +957,18 @@ pub const SCENES: &[Scene] = &[
         lang: "es",
         language: Some("es"),
         setup: |c| settings(c, Some("es")),
+    },
+    // The sliders of the background and the accent row, which Shard does not have.
+    Scene {
+        name: "settings_appearance_landscape_en",
+        lang: "en",
+        language: Some("en"),
+        setup: |c| {
+            settings(c, Some("en"));
+            c.ui.global::<shard_ui::SettingsState>()
+                .invoke_style_changed(3);
+            c.settings.scroll_to(c.scroll);
+        },
     },
     Scene {
         name: "settings_java_es",
@@ -752,6 +983,17 @@ pub const SCENES: &[Scene] = &[
         setup: |c| {
             c.ui.global::<shard_ui::CurseforgeKey>().set_has_key(true);
             settings(c, Some("es"));
+        },
+    },
+    // The dialog of a single field: its name above and its help below.
+    Scene {
+        name: "curseforge_key_en",
+        lang: "en",
+        language: Some("en"),
+        setup: |c| {
+            settings(c, Some("en"));
+            c.ui.global::<shard_ui::CurseforgeKey>()
+                .set_dialog_open(true);
         },
     },
     Scene {
@@ -798,6 +1040,7 @@ pub struct Montada {
     pub skins: Rc<Skins>,
     pub detail: Rc<InstanceDetail>,
     pub inst_content: Rc<InstContent>,
+    pub bedrock: Rc<BedrockContent>,
     pub console: Rc<Console>,
     pub inst_settings: Rc<InstSettings>,
     pub backups: Rc<Backups>,
@@ -829,6 +1072,7 @@ impl Montada {
             console: &self.console,
             inst_settings: &self.inst_settings,
             inst_content: &self.inst_content,
+            bedrock: &self.bedrock,
             settings: &self.settings,
             doctor: &self.doctor,
             first_run: &self.first_run,
@@ -898,6 +1142,7 @@ pub fn montar(scene: &Scene, refs: &Path, viewport: Option<(u32, u32, f32)>) -> 
     let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
     // F3 content
     let inst_content = InstContent::new(&ui, &detail, Box::new(rec.clone()));
+    let bedrock = BedrockContent::new(&ui, &detail, Box::new(rec.clone()));
     let console = Console::new(&ui, &detail);
     let inst_settings = InstSettings::new(&ui, &detail, Box::new(rec.clone()));
     // F3 backups
@@ -943,6 +1188,7 @@ pub fn montar(scene: &Scene, refs: &Path, viewport: Option<(u32, u32, f32)>) -> 
         skins,
         detail,
         inst_content,
+        bedrock,
         console,
         inst_settings,
         backups,

@@ -13,7 +13,7 @@ import { AccountsLayer, AccountsState, AccountItem, LoginPhase } from "screens/a
 import { SkinsPage, SkinsLayer, SkinsState, CapeItem, SkinView } from "screens/skins.slint";
 import { HomePage, HomeState, ServerItem } from "screens/home.slint";
 import { LaunchFailure } from "components/feedback.slint";
-import { Notices, UpdatePhase, UpdateBanner, CrashBanner } from "components/banners.slint";
+import { Notices, UpdatePhase, NoticeDock } from "components/banners.slint";
 import { TipLayer, Tips } from "components/common.slint";
 import { SelectMenuLayer, SelectMenu, SelectOption } from "components/select.slint";
 // Phase 3: instance detail and instance dialogs.
@@ -42,6 +42,7 @@ export { Palette, Theme, Fmt, Route, AccountChip, Activity, InstancesState, Inst
     HomeState, ServerItem, LaunchFailure, Notices, UpdatePhase, Tips }
 export { AccountsState, AccountItem, LoginPhase, SkinsState, CapeItem, SkinView }
 export { SelectMenu, SelectOption }
+export { ModpackNotice } from "components/banners.slint";
 export { PillItem } from "components/pills.slint";
 export { InstanceState, InstanceTab }
 export { InstContentState, ContentRow }
@@ -234,7 +235,7 @@ export component MainWindow inherits Window {
             x: (parent.width - self.width) / 2;
             y: 44px;
             width: min(parent.width, root.page-max);
-            height: parent.height - 44px;
+            height: parent.height - 44px - dock.height;
             // Section change: the new one enters with a 260 ms fade.
             if root.route == Route.home: PageFade { HomePage { account: root.account; } }
             if root.route == Route.instances && InstanceState.id == "": PageFade { InstancesPage { } }
@@ -244,17 +245,11 @@ export component MainWindow inherits Window {
             if root.route == Route.servers: PageFade { ServersPage { } }
             if root.route == Route.settings: PageFade { SettingsPage { } }
         }
-    }
-    // New version and unexpected close notices (bottom right).
-    VerticalLayout {
-        x: parent.width - 400px - 24px;
-        y: parent.height - self.preferred-height - 24px;
-        width: 400px;
-        height: self.preferred-height;
-        // Flutter leaves the gap even if the notice below is hidden.
-        spacing: 12px;
-        UpdateBanner { accessible-id: "update-banner"; }
-        CrashBanner { accessible-id: "crash-banner"; }
+        dock := NoticeDock {
+            y: parent.height - self.height;
+            width: parent.width;
+            content-max: root.page-max;
+        }
     }
     AccountsLayer { }
     DoctorLayer { }
@@ -269,11 +264,12 @@ export component MainWindow inherits Window {
     WorldsLayer { }
     ScreenshotsLayer { }
     FriendsLayer { }
-    ContentLayer { }
+    ContentLayer { covered: root.close-dialog-open; }
     ServersLayer { }
     Snackbar {
         x: (parent.width - self.width) / 2;
-        y: parent.height - self.height - 24px;
+        // Above the notices, whose buttons it would cover; they do not show in the first run.
+        y: parent.height - self.height - 24px - (root.first-run ? 0px : dock.height);
         message: root.toast-message;
         error: root.toast-error;
         shown: root.toast-shown;
@@ -286,6 +282,7 @@ export component MainWindow inherits Window {
         VerticalLayout {
             spacing: 12px;
             Para { text: @tr("closeDialogBody"); }
+            if ContentState.modpack-running != "": Para { text: @tr("closeDialogModpack", ContentState.modpack-running); color: Palette.text; }
             remember := Checkbox { text: @tr("closeDialogRemember"); }
         }
         DialogActions {
@@ -300,7 +297,15 @@ export component MainWindow inherits Window {
                     root.close-chosen(false, remember.checked);
                 }
             }
-            FilledButton {
+            // With a modpack installing, quitting loses it: it is not the one that stands out.
+            if ContentState.modpack-running == "": FilledButton {
+                text: @tr("closeDialogQuit");
+                clicked => {
+                    root.close-dialog-open = false;
+                    root.close-chosen(true, remember.checked);
+                }
+            }
+            if ContentState.modpack-running != "": OutlinedButton {
                 text: @tr("closeDialogQuit");
                 clicked => {
                     root.close-dialog-open = false;

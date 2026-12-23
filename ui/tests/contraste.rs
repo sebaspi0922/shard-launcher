@@ -106,14 +106,12 @@ fn fichas(ui: &MainWindow) -> Vec<(&'static str, Color)> {
         "art-button-soft" get_art_button_soft,
         "art-button-rim" get_art_button_rim,
         "art-chip" get_art_chip,
-        "inset" get_inset,
         "inset-soft" get_inset_soft,
         "window-close" get_window_close,
         "on-window-close" get_on_window_close,
         "selection" get_selection,
         "hover" get_hover,
         "disabled-fill" get_disabled_fill,
-        "dropdown-arrow" get_dropdown_arrow,
     ];
     // The surfaces the screens blend by hand: cards, dialogs, menus, notices.
     let t = ui.global::<Theme>();
@@ -509,6 +507,8 @@ fn bordes(n: &[Nodo]) -> Vec<usize> {
         let es_su_forma = match rol {
             "Checkbox" => n[i].caja[2] <= 28.0 && n[i].caja[3] <= 28.0,
             "Switch" => true,
+            // A field also has its name above its box and its help or an error below.
+            "TextInput" => area(i) >= area(c) * 0.3,
             _ => area(i) >= area(c) * 0.5,
         };
         if !es_su_forma {

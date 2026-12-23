@@ -12,6 +12,7 @@ use i_slint_backend_testing::{ElementHandle, ElementRoot};
 use lcore::instance::{GameVersion, LoaderKind};
 use shard_ui::controller::Actions;
 use shard_ui::instances::Record;
+use shard_ui::trash::Trashed;
 use shard_ui::{MainWindow, fixtures};
 use slint::ComponentHandle;
 use slint::platform::{PointerEventButton, WindowEvent};
@@ -165,4 +166,24 @@ pub fn mixta() -> Vec<Record> {
             None => r,
         })
         .collect()
+}
+
+/// Trash with one instance of each edition, taken from [`mixta`], most recent first: Java with
+/// 27 days left, Horizon with 2 and Bedrock with none.
+pub fn papelera_mixta() -> Vec<Trashed> {
+    let library = mixta();
+    [
+        ("create-aeronautica", 3),
+        ("skyblock-tecnico", 28),
+        ("survival-amigos", 30),
+    ]
+    .map(|(id, days)| {
+        let deleted_at = fixtures::NOW - days * 86_400;
+        Trashed {
+            trash_id: format!("{id}~{deleted_at}"),
+            instance: library.iter().find(|r| r.id == id).unwrap().clone(),
+            deleted_at,
+        }
+    })
+    .into()
 }

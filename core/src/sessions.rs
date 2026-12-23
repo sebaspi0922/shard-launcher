@@ -174,7 +174,8 @@ impl Core {
     /// Closes the running game of the instance, whether this process or another launched
     /// it (`launch --detach`, another CLI, the app). It asks the game to close, so it saves
     /// the world, and only kills its process group if it is still there after `SAVE_GRACE`:
-    /// it can take a minute. BedrockOnLinux closes its own game and is never killed. The
+    /// it can take a minute. BedrockOnLinux closes its own game, which may
+    /// not save the last seconds of an open world, and is never killed. The
     /// game is marked as closed by Shard, so its watcher does not report it as a failure.
     ///
     /// It only closes a process that is the game of that instance (it carries its

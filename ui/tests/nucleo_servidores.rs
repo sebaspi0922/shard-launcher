@@ -39,7 +39,13 @@ fn names(ui: &MainWindow) -> Vec<String> {
 
 /// Opens the add dialog, types the address and presses Enter.
 fn add(ui: &MainWindow, address: &str) {
-    click_id(ui, "add", 0);
+    // Without servers only the empty state offers it.
+    let button = if by_id(ui, "add").is_empty() {
+        "empty-action"
+    } else {
+        "add"
+    };
+    click_id(ui, button, 0);
     let w = ui.as_weak();
     wait("diálogo", move || {
         w.unwrap().global::<ServersState>().get_dialog_open()

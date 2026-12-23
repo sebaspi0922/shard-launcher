@@ -516,7 +516,7 @@ fn buscador_sigue_al_cursor() {
     );
 }
 
-/// Field with a label (offline account name): 14 px margin.
+/// Field with a label (offline account name): 12 px margin.
 fn campo_con_etiqueta_sigue_al_cursor() {
     let a = app("en", true);
     click_label(&a.ui, "NadiaK");
@@ -543,7 +543,7 @@ fn campo_con_etiqueta_sigue_al_cursor() {
                 &a.ui,
                 &campo,
                 &input,
-                |_| 14.0,
+                |_| 12.0,
                 &texto,
                 &pasos,
                 "campo con etiqueta",

@@ -11,12 +11,14 @@ mod propiedades;
 
 use std::rc::Rc;
 
-use comun::teclado::{self, Foco, assert_orden_tab, assert_tab_sin_paradas_invisibles, settle};
+use comun::teclado::{
+    self, assert_orden_tab, assert_tab_sin_paradas_invisibles, settle, tab_hasta,
+};
 use comun::{by_id, click_y_settle as click};
 use i_slint_backend_testing::ElementHandle;
 use i_slint_core::items::FocusScope;
 use i_slint_core::window::WindowInner;
-use shard_ui::accounts::Accounts;
+use shard_ui::accounts::{Account, Accounts};
 use shard_ui::change_version::{ChangeVersion, Current};
 use shard_ui::console::Console;
 use shard_ui::content::Content;
@@ -24,16 +26,19 @@ use shard_ui::controller::Controller;
 use shard_ui::create_instance::CreateInstance;
 use shard_ui::curseforge::Keys;
 use shard_ui::doctor::Doctor;
+use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
+use shard_ui::notices::CrashNotice;
+use shard_ui::prefs::{AccentMode, UiPrefs};
 use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
 use shard_ui::theme::Style;
 use shard_ui::trash::Trash;
 use shard_ui::{
-    AccountsState, ChangeVersionState, ContentState, CreateInstanceState, CurseforgeKey,
-    DoctorState, InstanceState, InstanceTab, MainWindow, Notices, Route, SelectMenu, ServersState,
-    SettingsState, SkinsState, TrashState,
+    AccountsState, CapeItem, ChangeVersionState, ContentState, CreateInstanceState, CurseforgeKey,
+    DoctorState, InstanceState, InstanceTab, MainWindow, ModpackNotice, Notices, Route, SelectMenu,
+    ServersState, SettingsState, SkinsState, TrashState,
 };
 use slint::platform::PointerEventButton;
 use slint::{ComponentHandle, Model};
@@ -41,6 +46,7 @@ use slint::{ComponentHandle, Model};
 struct App {
     ui: MainWindow,
     ctl: Rc<Controller>,
+    acc: Rc<Accounts>,
     servers: Rc<Servers>,
     settings: Rc<Settings>,
     detail: Rc<InstanceDetail>,
@@ -63,7 +69,7 @@ fn app(route: Route) -> App {
     ctl.set_instances(fixtures::sample_instances());
     let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec.clone()), Box::new(|| 0));
     acc.set_accounts(Ok(fixtures::sample_accounts()));
-    let servers = Servers::new(&ui, ctl.clone(), acc, Box::new(rec.clone()));
+    let servers = Servers::new(&ui, ctl.clone(), acc.clone(), Box::new(rec.clone()));
     let keys = Keys::new(&ui, ctl.clone(), Box::new(rec.clone()));
     let content = Content::new(&ui, ctl.clone(), Box::new(rec.clone()));
     // As in main.rs: Servidores and Contenido follow the controller.
@@ -111,6 +117,7 @@ fn app(route: Route) -> App {
     App {
         ui,
         ctl,
+        acc,
         servers,
         settings,
         detail,
@@ -179,7 +186,10 @@ fn rail_y_pestanas() {
     mover(Key::RightArrow, "Mods");
     mover(Key::RightArrow, "Paquetes de recursos");
     mover(Key::End, "Shaders");
-    assert_eq!(ui.global::<shard_ui::InstContentState>().get_filter(), 3);
+    assert_eq!(
+        ui.global::<shard_ui::InstContentState>().get_filter(),
+        "shader"
+    );
     mover(Key::Home, "Todo");
     click(&by_id(ui, "tab")[1]);
     assert_eq!(ui.global::<InstanceState>().get_tab(), InstanceTab::Worlds);
@@ -252,6 +262,9 @@ fn ajustes_cargados() {
     assert_eq!(teclado::focused(&a.ui), None, "Ajustes: foco al arrancar");
     assert_tab_sin_paradas_invisibles(&a.ui, "Ajustes");
     teclado::quitar_foco(&a.ui);
+    // The round left the page further down, and the stop of the index is the section in view.
+    a.settings.scroll_to(0.0);
+    settle();
     assert_orden_tab(
         &a.ui,
         &[
@@ -260,6 +273,8 @@ fn ajustes_cargados() {
             "Minimizar",
             "Maximizar",
             "Cerrar",
+            // The index: one stop, the current section.
+            "General",
             "Idioma",
             "Al cerrar la ventana",
             "Permitir varias partidas",
@@ -287,6 +302,77 @@ fn ajustes_cargados() {
             "Copiar",
         ],
     );
+}
+
+/// The index of Ajustes is one Tab stop, the current section. Arrows, Home and End choose, and
+/// Tab then goes into the chosen section. Without choosing, Tab goes on to the first group.
+fn indice_de_ajustes() {
+    use slint::platform::Key;
+
+    let nuevo = || {
+        let a = app(Route::Settings);
+        cargar_ajustes(&a);
+        a
+    };
+    // The section where Tab enters the index.
+    let entrar = |a: &App| {
+        let f = tab_hasta(&a.ui, 20, |f| f.id == "index-item").expect("Tab reaches the index");
+        assert_eq!(f.rol, "Tab");
+        assert_eq!(anillos(&a.ui), 1, "ring on {}", f.etiqueta);
+        f.etiqueta
+    };
+    // Scrolls to a group, as the wheel would: nothing is chosen in the index. A group has a
+    // position only while it is in view.
+    let bajar_a = |a: &App, name: &str| {
+        let mut y = 0.0;
+        let group = loop {
+            let mut groups = by_id(&a.ui, "group").into_iter();
+            if let Some(g) = groups.find(|e| e.accessible_label().as_deref() == Some(name)) {
+                break g;
+            }
+            y += 300.0;
+            assert!(y < 3000.0, "there is no group {name}");
+            a.settings.scroll_to(y);
+            settle();
+        };
+        // 20 px under the title bar (44 px).
+        a.settings.scroll_to(y + group.absolute_position().y - 64.0);
+        settle();
+    };
+
+    let a = nuevo();
+    assert_eq!(entrar(&a), "General");
+    teclado::pulsar(&a.ui, &[], Key::End);
+    assert_eq!(nombre_foco(&a.ui), "Acerca de");
+    assert_eq!(anillos(&a.ui), 1);
+    teclado::tab(&a.ui);
+    assert_eq!(nombre_foco(&a.ui), "Copiar");
+
+    let b = nuevo();
+    entrar(&b);
+    for _ in 0..3 {
+        teclado::abajo(&b.ui, &[]);
+    }
+    assert_eq!(nombre_foco(&b.ui), "Java");
+    teclado::tab(&b.ui);
+    assert_eq!(nombre_foco(&b.ui), "Volver a buscar");
+    assert_eq!(anillos(&b.ui), 1);
+    teclado::shift_tab(&b.ui);
+    assert_eq!(nombre_foco(&b.ui), "-XX:+UseG1GC");
+
+    let c = nuevo();
+    bajar_a(&c, "Descargas");
+    assert_eq!(entrar(&c), "Descargas");
+    teclado::tab(&c.ui);
+    assert_eq!(nombre_foco(&c.ui), "Idioma");
+
+    // The wheel moves the mark with the focus still on «General»: the arrows go on from the mark.
+    let d = nuevo();
+    assert_eq!(entrar(&d), "General");
+    bajar_a(&d, "Java");
+    teclado::abajo(&d.ui, &[]);
+    assert_eq!(nombre_foco(&d.ui), "Descargas");
+    assert_eq!(anillos(&d.ui), 1);
 }
 
 /// The «Java N» buttons of Ajustes are Tab stops, with a ring, and Enter requests
@@ -390,9 +476,143 @@ fn acciones_de_avisos_skins_registros_y_aspecto() {
     tab_hasta(&b.ui, 60, |f| f.id == "pick").expect("Tab llega a «Elegir un PNG…»");
     teclado::enter(&b.ui);
     assert!(elegido.get(), "Intro en «Elegir un PNG…» abre el selector");
+
+    // With a file chosen, its ✕ is the next stop; it goes away and leaves the focus on the box.
+    let ui = b.ui.as_weak();
+    st.on_clear_file(move || {
+        let ui = ui.unwrap();
+        ui.global::<SkinsState>().set_file_name("".into());
+    });
+    st.set_file_name("x.png".into());
+    settle();
+    tab_hasta(&b.ui, 60, |f| f.id == "clear-file").expect("Tab llega a quitar el archivo");
+    assert_eq!(anillos(&b.ui), 1);
+    teclado::enter(&b.ui);
+    assert_eq!(st.get_file_name(), "", "Intro quita el archivo");
+    assert_eq!(teclado::focused(&b.ui).unwrap().id, "pick");
+
+    // While the skin is being applied the box cannot take the focus: a click on it or on its ✕
+    // leaves the focus where it was.
+    st.set_file_name("x.png".into());
+    st.set_can_apply(true);
+    settle();
+    tab_hasta(&b.ui, 60, |f| f.id == "apply").expect("Tab llega a «Aplicar skin»");
+    st.set_busy(true);
+    settle();
+    for id in ["pick", "clear-file"] {
+        click(&by_id(&b.ui, id)[0]);
+        settle();
+        let now = teclado::focused(&b.ui);
+        assert!(
+            now.as_ref().is_some_and(|f| f.id == "apply"),
+            "{id}: {now:?}"
+        );
+    }
+    assert_eq!(st.get_file_name(), "");
+    st.set_busy(false);
+    st.set_can_apply(false);
+    settle();
+
+    // Every cape is a stop, and Enter puts it on.
+    let cape = |id: &str, label: &str, selected| CapeItem {
+        id: id.into(),
+        label: label.into(),
+        selected,
+        ..Default::default()
+    };
+    let capes = vec![cape("", "Sin capa", true), cape("c1", "Pionera", false)];
+    st.set_capes(slint::ModelRc::new(slint::VecModel::from(capes)));
+    st.set_capes_count(1);
+    let asked = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = asked.clone();
+    st.on_cape(move |id| log.borrow_mut().push(id.to_string()));
+    settle();
+    for name in ["Sin capa", "Pionera"] {
+        tab_hasta(&b.ui, 60, |f| f.id == "cape" && f.etiqueta == name)
+            .unwrap_or_else(|| panic!("Tab no llega a «{name}»"));
+        assert_eq!(anillos(&b.ui), 1, "anillo en «{name}»");
+        teclado::enter(&b.ui);
+    }
+    assert_eq!(*asked.borrow(), ["c1"], "la puesta no se vuelve a pedir");
+
     tab_hasta(&b.ui, 60, |f| f.id == "chip").expect("Tab llega a la cuenta");
     teclado::enter(&b.ui);
     assert!(b.ui.global::<AccountsState>().get_panel_open());
+}
+
+/// The strips of the notices come after the page. A closed one is gone, and Tab goes on from a
+/// valid stop; in the first run, with the page hidden, they are not stops.
+fn avisos_con_teclado() {
+    let a = app(Route::Home);
+    let ui = &a.ui;
+    a.ctl.show_crash(CrashNotice {
+        game_id: 2,
+        instance_id: "create-aeronautica".into(),
+        code: Some(1),
+        crash_report: None,
+        signal: None,
+    });
+    a.ctl.update_checked(Some(fixtures::sample_update()), false);
+    settle();
+    let round = teclado::recorrer_con_tab(ui, 80);
+    assert!(round.len() < 80, "Tab does not come back: {round:?}");
+    assert!(
+        round.ends_with(
+            &[
+                "Diagnosticar",
+                "Ver registros",
+                "Cerrar",
+                "Actualizar",
+                "Novedades",
+                "Cerrar"
+            ]
+            .map(String::from)
+        ),
+        "{round:?}"
+    );
+
+    // The modpack goes where the new version was, after the crash.
+    teclado::quitar_foco(ui);
+    let notices = ui.global::<Notices>();
+    notices.set_modpack(ModpackNotice::Failed);
+    settle();
+    let round = teclado::recorrer_con_tab(ui, 80);
+    assert!(
+        round.ends_with(
+            &[
+                "Diagnosticar",
+                "Ver registros",
+                "Cerrar",
+                "Reintentar",
+                "Detalles",
+                "Cerrar"
+            ]
+            .map(String::from)
+        ),
+        "{round:?}"
+    );
+    notices.set_modpack(ModpackNotice::None);
+
+    teclado::quitar_foco(ui);
+    ui.set_first_run(true);
+    settle();
+    let wizard = teclado::recorrer_con_tab(ui, 80);
+    assert!(!wizard.contains(&"Actualizar".into()), "{wizard:?}");
+    teclado::quitar_foco(ui);
+    ui.set_first_run(false);
+    settle();
+    let back = teclado::recorrer_con_tab(ui, 80);
+    assert!(back.contains(&"Actualizar".into()), "{back:?}");
+
+    tab_hasta(ui, 80, |f| f.id == "crash-logs").expect("Tab llega a «Ver registros»");
+    teclado::tab(ui);
+    assert_eq!(nombre_foco(ui), "Cerrar");
+    teclado::enter(ui);
+    assert!(by_id(ui, "crash-banner").is_empty());
+    assert_eq!(by_id(ui, "update-banner").len(), 1);
+    teclado::tab(ui);
+    let stop = teclado::focused(ui).expect("Tab goes on after closing a notice");
+    assert!(stop.es_valido(), "{stop}");
 }
 
 /// Ajustes appearance without a background image: the "from the style" background is its
@@ -425,7 +645,7 @@ fn aspecto_con_teclado() {
     teclado::derecha(&a.ui, &[]);
     assert_eq!(
         nombre_foco(&a.ui),
-        "Color de acento",
+        "Acento ámbar",
         "la flecha pasa del modo a la primera muestra"
     );
     teclado::enter(&a.ui);
@@ -437,6 +657,31 @@ fn aspecto_con_teclado() {
         "Intro elige la muestra"
     );
     assert_eq!(anillos(&a.ui), 1);
+
+    // An accent that is no longer on offer is the stop of its group. The arrows choose at once,
+    // and coming back with them finds it where it was.
+    let b = app(Route::Settings);
+    b.ctl.set_prefs(UiPrefs {
+        style: Style::Graphite,
+        accent: AccentMode::Preset,
+        accent_preset: 0xFF9B7BFF,
+        ..UiPrefs::default()
+    });
+    b.settings.open();
+    cargar_ajustes(&b);
+    tab_hasta(&b.ui, 60, |f| f.etiqueta == "Acento guardado").expect("Tab reaches the accent");
+    assert_eq!(anillos(&b.ui), 1);
+    teclado::derecha(&b.ui, &[]);
+    assert_eq!(nombre_foco(&b.ui), "Del estilo");
+    assert_eq!(anillos(&b.ui), 1);
+    teclado::izquierda(&b.ui, &[]);
+    assert_eq!(nombre_foco(&b.ui), "Acento guardado");
+    assert_eq!(anillos(&b.ui), 1);
+    let p = b.ctl.appearance.prefs();
+    assert_eq!(
+        (p.accent, p.accent_preset),
+        (AccentMode::Preset, 0xFF9B7BFF)
+    );
 }
 
 /// With an image saved, its pencil («Cambiar imagen») is a Tab stop after the card and
@@ -516,17 +761,6 @@ fn amigos_con_teclado() {
     teclado::enter(ui);
     settle();
     assert_eq!(a.rec.take(), ["copy tierra-roja.sa.e4mc.link"]);
-}
-
-/// Presses Tab until the focus meets `pred` (or `max` times).
-fn tab_hasta(ui: &MainWindow, max: usize, pred: impl Fn(&Foco) -> bool) -> Option<Foco> {
-    for _ in 0..max {
-        teclado::tab(ui);
-        if let Some(f) = teclado::focused(ui).filter(|f| pred(f)) {
-            return Some(f);
-        }
-    }
-    None
 }
 
 fn nombre_foco(ui: &MainWindow) -> String {
@@ -1218,6 +1452,63 @@ fn crear_instancia_foco_dentro() {
     );
 }
 
+/// «Nueva instancia» with the keyboard only: the loaders are one stop with arrows, Home and End,
+/// and the next one is the version of the loader, a dropdown like the others.
+fn crear_instancia_con_teclado() {
+    use shard_ui::fixtures::versions::{sample_loader_versions, sample_versions};
+    use slint::platform::Key;
+
+    let a = app(Route::Instances);
+    let ui = &a.ui;
+    a.create.open();
+    a.create.versions_loaded(false, Ok(sample_versions(false)));
+    settle();
+    a.rec.take();
+    let st = ui.global::<CreateInstanceState>();
+    let focus_id = || teclado::focused(ui).map(|f| f.id).unwrap_or_default();
+
+    tab_hasta(ui, 10, |f| f.id == "loader").expect("Tab llega a los loaders");
+    assert_eq!(nombre_foco(ui), "Vanilla");
+    for (key, loader) in [
+        (Key::DownArrow, "fabric"),
+        (Key::End, "neoforge"),
+        (Key::Home, "vanilla"),
+        (Key::DownArrow, "fabric"),
+    ] {
+        teclado::pulsar(ui, &[], key);
+        assert_eq!(st.get_picker().loader, loader);
+        assert_eq!(focus_id(), "loader");
+        assert_eq!(anillos(ui), 1, "anillo en {loader}");
+    }
+    assert_eq!(
+        a.rec.take(),
+        [
+            "loader-versions fabric 1.21.5",
+            "loader-versions neoforge 1.21.5"
+        ],
+        "the versions of each loader are asked for once"
+    );
+
+    a.create
+        .loader_versions_loaded("fabric", "1.21.5", Ok(sample_loader_versions()));
+    settle();
+    teclado::tab(ui);
+    assert_eq!(focus_id(), "loader-version");
+    assert_eq!(nombre_foco(ui), "Versión del loader");
+    teclado::enter(ui);
+    assert!(ui.global::<SelectMenu>().get_open(), "Intro abre el menú");
+    teclado::abajo(ui, &[]);
+    teclado::enter(ui);
+    assert!(!ui.global::<SelectMenu>().get_open());
+    assert!(st.get_open(), "Intro elige y no crea");
+    assert_eq!(
+        st.get_picker().lv_value.as_str(),
+        sample_loader_versions()[0]
+    );
+    assert_eq!(focus_id(), "loader-version", "el foco vuelve al botón");
+    assert_eq!(anillos(ui), 1);
+}
+
 /// Enter accepts a confirmation that is not a delete one (Restablecer skin); a repeated key
 /// (Enter that stayed pressed when it opened) does not. In the delete ones (`danger`, e.g.
 /// remove server) Enter does nothing.
@@ -1257,8 +1548,8 @@ fn intro_confirma() {
 }
 
 /// The Contenido tab of a Bedrock instance with the keyboard: Tab reaches everything with
-/// its ring, Space imports, Enter opens the worlds menu (↓ and Enter activate the pack in a
-/// world) and the «Quitar» confirmation; Esc closes both.
+/// its ring, the arrows change the filter, Space imports, Enter opens the worlds menu (↓ and
+/// Enter activate the pack in a world) and the «Quitar» confirmation; Esc closes both.
 fn contenido_bedrock_con_teclado() {
     use lcore::instance::{GameVersion, LoaderKind};
     use shard_ui::BedrockContentState;
@@ -1295,6 +1586,27 @@ fn contenido_bedrock_con_teclado() {
     teclado::comprobar_acciones(&a.ui, "Contenido de Bedrock", false);
     let st = a.ui.global::<BedrockContentState>();
     a.rec.take();
+
+    // The arrows change the filter and the pill they reach keeps the focus.
+    teclado::quitar_foco(&a.ui);
+    tab_hasta(&a.ui, 40, |f| f.id == "bedrock-filter").expect("Tab llega al filtro");
+    for filtro in ["packs", "worlds"] {
+        teclado::derecha(&a.ui, &[]);
+        assert_eq!(st.get_filter(), filtro);
+        assert_eq!(
+            teclado::focused(&a.ui).map(|f| f.id).as_deref(),
+            Some("bedrock-filter")
+        );
+        assert_eq!(anillos(&a.ui), 1, "anillo en {filtro}");
+    }
+    // Rust can change it too, and the pills follow.
+    st.invoke_select_filter("all".into());
+    settle();
+    let elegidas: Vec<_> = by_id(&a.ui, "bedrock-filter")
+        .iter()
+        .map(|p| p.accessible_checked())
+        .collect();
+    assert_eq!(elegidas, [Some(true), Some(false), Some(false)]);
 
     teclado::quitar_foco(&a.ui);
     tab_hasta(&a.ui, 40, |f| f.nombre() == "Importar archivo").expect("Tab llega a Importar");
@@ -1430,6 +1742,14 @@ fn tarjetas_y_filas() {
     entrar(&c.ui, "card", Key::RightArrow);
     teclado::enter(&c.ui);
     assert!(c.ui.global::<ContentState>().get_sheet_open());
+    c.ui.global::<ContentState>().invoke_sheet_close();
+    settle();
+    // From the card, Tab goes to its «Instalar»: without a target it opens the sheet.
+    entrar(&c.ui, "card", Key::RightArrow);
+    teclado::tab(&c.ui);
+    assert_eq!(teclado::focused(&c.ui).unwrap().id, "card-play");
+    teclado::enter(&c.ui);
+    assert!(c.ui.global::<ContentState>().get_sheet_open());
 
     let id = "survival-amigos";
     let d = app(Route::Instances);
@@ -1484,6 +1804,134 @@ fn tarjetas_y_filas() {
     assert!(!s.ui.global::<ServersState>().get_menu().is_empty());
 }
 
+fn fallo() -> Failure {
+    Failure {
+        kind: "io".into(),
+        cause: None,
+        message: "Sin espacio".into(),
+        detail: "io: x".into(),
+    }
+}
+
+/// Recovering repaints the rows. The button that was pressed keeps the focus, so that Tab and
+/// Esc still work if it fails.
+fn papelera_conserva_el_foco() {
+    let a = app(Route::Instances);
+    a.trash.open();
+    a.trash.listed(Ok(fixtures::trash::sample_trash()));
+    settle();
+    tab_hasta(&a.ui, 20, |f| f.id == "outlined").expect("Tab llega a «Recuperar»");
+    teclado::enter(&a.ui);
+    let asked = a.rec.take();
+    assert!(asked.iter().any(|r| r.starts_with("restore ")), "{asked:?}");
+    a.trash.restored(Err(fallo()));
+    settle();
+    let f = teclado::focused(&a.ui).expect("el foco sigue en la papelera");
+    assert_eq!(f.id, "outlined");
+    assert_eq!(anillos(&a.ui), 1);
+    teclado::esc(&a.ui);
+    assert!(!a.trash.is_open(), "Esc cierra la papelera");
+}
+
+/// The accounts panel and the Microsoft sign-in, without a mouse: every control is a stop, and
+/// the focus survives a list that is read again and a dialog that changes its buttons.
+fn cuentas_con_teclado() {
+    let a = app(Route::Instances);
+    let ui = &a.ui;
+    let st = ui.global::<AccountsState>();
+    st.set_panel_open(true);
+    settle();
+    teclado::comprobar_acciones(ui, "Cuentas", true);
+
+    // Enter chooses an account and stays on it.
+    tab_hasta(ui, 20, |f| f.etiqueta == "Pruebas_01").expect("Tab llega a «Pruebas_01»");
+    assert_eq!(anillos(ui), 1);
+    teclado::enter(ui);
+    assert_eq!(a.rec.take(), ["activate a2"]);
+    let mut list = fixtures::sample_accounts();
+    list[0].active = false;
+    list[1].active = true;
+    a.acc.set_accounts(Ok(list.clone()));
+    settle();
+    assert_eq!(nombre_foco(ui), "Pruebas_01", "tras leer la lista otra vez");
+    a.rec.take();
+
+    // «Quitar» of the same row asks first, and Esc closes only the question.
+    teclado::tab(ui);
+    assert_eq!(nombre_foco(ui), "Quitar");
+    teclado::enter(ui);
+    assert_eq!(st.get_remove_id(), "a2");
+    teclado::esc(ui);
+    assert_eq!(st.get_remove_id(), "");
+    assert!(st.get_panel_open());
+
+    // A click on an account that cannot be chosen does not move the focus: the next Enter
+    // would press something that nobody sees.
+    list.push(Account {
+        id: "antigua".into(),
+        name: "Antigua".into(),
+        microsoft: false,
+        unavailable: true,
+        skin_url: None,
+        active: false,
+    });
+    a.acc.set_accounts(Ok(list));
+    settle();
+    tab_hasta(ui, 20, |f| f.id == "action").expect("Tab llega a las acciones");
+    let before = teclado::focused(ui);
+    click(&by_id(ui, "account")[2]);
+    assert_eq!(teclado::focused(ui), before);
+
+    // Twelve accounts in the smallest window: the list follows the focus.
+    ui.window().set_size(slint::LogicalSize::new(960.0, 600.0));
+    let many = (1..=12)
+        .map(|i| Account {
+            id: format!("c{i}"),
+            name: format!("Cuenta_{i:02}"),
+            microsoft: false,
+            unavailable: false,
+            skin_url: None,
+            active: i == 1,
+        })
+        .collect();
+    a.acc.set_accounts(Ok(many));
+    st.set_panel_open(false);
+    settle();
+    st.set_panel_open(true);
+    settle();
+    tab_hasta(ui, 40, |f| f.etiqueta == "Cuenta_12").expect("Tab llega a la última cuenta");
+    let span = |e: &ElementHandle| {
+        let y = e.absolute_position().y;
+        (y, y + e.size().height)
+    };
+    let panel = span(&by_id(ui, "panel")[0]);
+    let last = span(by_id(ui, "account").last().unwrap());
+    let action = span(&by_id(ui, "action")[0]);
+    assert!(panel.0 >= 0.0, "el panel cabe en la ventana: {panel:?}");
+    assert!(
+        last.0 > panel.0 && last.1 <= action.0,
+        "la última cuenta está a la vista: {last:?} en {panel:?}, acciones {action:?}"
+    );
+    st.set_panel_open(false);
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    settle();
+
+    // The buttons of the code go away with it: the focus goes back to the dialog.
+    st.invoke_add_microsoft();
+    a.acc.login_code(1, fixtures::sample_device_code());
+    settle();
+    tab_hasta(ui, 20, |f| f.id == "filled").expect("Tab llega a «Copiar código y abrir»");
+    a.acc.login_failed(1, fallo());
+    settle();
+    assert!(teclado::focused(ui).is_some(), "nada tiene el foco");
+    let mut stops = teclado::recorrer_con_tab(ui, 10);
+    stops.sort();
+    assert_eq!(
+        stops,
+        ["Cancelar", "Iniciar sesión con Microsoft", "Reintentar"]
+    );
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -1498,10 +1946,12 @@ fn recorridos_con_tab() {
     sin_paradas_invisibles();
     servidores_con_lista();
     ajustes_cargados();
+    indice_de_ajustes();
     instalar_java_con_teclado();
     instancias_orden();
     registros_sin_paradas_invisibles();
     acciones_de_avisos_skins_registros_y_aspecto();
+    avisos_con_teclado();
     aspecto_con_teclado();
     lapiz_de_la_imagen_con_teclado();
     amigos_con_teclado();
@@ -1514,8 +1964,11 @@ fn recorridos_con_tab() {
     esc_cierra_dialogos_y_menus();
     confirmaciones_encima_de_otra_capa();
     crear_instancia_foco_dentro();
+    crear_instancia_con_teclado();
     intro_confirma();
     tarjetas_y_filas();
+    papelera_conserva_el_foco();
+    cuentas_con_teclado();
     contenido_bedrock_con_teclado();
     propiedades::todas();
 }

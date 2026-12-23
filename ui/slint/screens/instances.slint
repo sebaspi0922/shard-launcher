@@ -6,7 +6,7 @@ import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Fmt } from "../fmt.slint";
 import { Txt, Spinner } from "../components/base.slint";
-import { FilledButton, OutlinedIconButton, SegmentedIcons, PlayButton, LaunchState, LaunchPhase } from "../components/buttons.slint";
+import { FilledButton, OutlinedButton, TextButton, SegmentedIcons, PlayButton, LaunchState, LaunchPhase } from "../components/buttons.slint";
 import { TextField } from "../components/inputs.slint";
 import { EmptyState, ErrorNote } from "../components/feedback.slint";
 import { TipArea, Tag, MetaLine } from "../components/common.slint";
@@ -57,6 +57,7 @@ export global InstancesState {
     callback play(string);
     callback new-instance;
     callback show-trash;
+    callback retry;
     // Block landscape of the card (art.dart) for a logical width.
     pure callback art(string, float) -> image;
     // Edition word for a data line; "" when it would only repeat what is obvious.
@@ -256,6 +257,12 @@ export component InstancesPage inherits Rectangle {
     property <LoadState> state: InstancesState.state;
     property <[InstanceItem]> items: InstancesState.items;
     property <int> total: InstancesState.total;
+    property <bool> vacant: root.state == LoadState.ready && root.total == 0;
+    // There is something to search and to lay out (or it is on its way).
+    property <bool> searchable: root.state != LoadState.failed && !root.vacant;
+    property <bool> filtered: root.items.length < root.total;
+    // Goes up to send the focus to the search box: the button that asked for it goes away.
+    property <int> search-asked;
 
     // Header: title and count, 4 apart, aligned at the bottom with the 48 controls.
     property <length> header-h: title.height + 4px + count.height;
@@ -290,7 +297,9 @@ export component InstancesPage inherits Rectangle {
     count := Txt {
         x: root.pad;
         y: title.y + title.height + 4px;
-        text: Fmt.instances-count(root.total);
+        text: root.filtered ? @tr("instancesCountFiltered", root.items.length, root.total) : Fmt.instances-count(root.total);
+        // Unknown until the list is read; its height keeps the header still.
+        visible: root.state == LoadState.ready;
         style: Type.body-medium;
         color: Palette.text-secondary;
         accessible-id: "txt-count";
@@ -301,9 +310,9 @@ export component InstancesPage inherits Rectangle {
         width: self.preferred-width;
         height: 48px;
         spacing: 12px;
-        search := TextField {
+        if root.searchable: TextField {
             // 320 for the whole hint; a narrow window takes it from here, not from the title.
-            width: min(320px, root.avail - 520px);
+            width: min(320px, root.avail - 568px);
             placeholder: @tr("instancesSearch");
             prefix-icon: Icons.search;
             clearable: true;
@@ -311,26 +320,30 @@ export component InstancesPage inherits Rectangle {
             text <=> InstancesState.query;
             accessible-id: "search";
             edited(q) => { InstancesState.search(q); }
+            property <int> asked: root.search-asked;
+            changed asked => { self.focus(); }
         }
-        VerticalLayout {
-          alignment: end;
-          SegmentedIcons {
-            first-icon: Icons.grid-view;
-            second-icon: Icons.view-agenda;
-            first-label: @tr("viewGrid");
-            second-label: @tr("viewList");
-            first <=> InstancesState.grid;
-            accessible-id: "view-toggle";
-            changed(v) => { InstancesState.grid-changed(v); }
-          }
+        if root.searchable: VerticalLayout {
+            alignment: center;
+            SegmentedIcons {
+                first-icon: Icons.grid-view;
+                second-icon: Icons.view-agenda;
+                first-label: @tr("viewGrid");
+                second-label: @tr("viewList");
+                first <=> InstancesState.grid;
+                accessible-id: "view-toggle";
+                changed(v) => { InstancesState.grid-changed(v); }
+            }
         }
-        OutlinedIconButton {
-            icon: Icons.delete;
-            tooltip: @tr("trashTitle");
+        // Always here: whoever deletes their only instance gets it back from the trash.
+        TextButton {
+            text: @tr("trashTitle");
+            height: 48px;
             accessible-id: "trash";
             clicked => { InstancesState.show-trash(); }
         }
-        VerticalLayout {
+        // Without instances, the empty state offers it.
+        if !root.vacant: VerticalLayout {
             alignment: end;
             FilledButton {
                 text: @tr("instancesNew");
@@ -347,7 +360,7 @@ export component InstancesPage inherits Rectangle {
         height: 36px;
         pill-id: "edition-pill";
         items: InstancesState.edition-items;
-        selected <=> InstancesState.edition;
+        selected: InstancesState.edition;
         changed(v) => { InstancesState.edition-changed(v); }
     }
 
@@ -360,16 +373,21 @@ export component InstancesPage inherits Rectangle {
             alignment: center;
             VerticalLayout {
                 alignment: center;
+                width: min(560px, root.avail);
+                spacing: 16px;
                 ErrorNote {
-                    width: min(560px, root.avail);
                     message: InstancesState.error-message;
                     detail: InstancesState.error-detail;
                     details-label: @tr("details");
                     accessible-id: "error";
                 }
+                HorizontalLayout {
+                    alignment: center;
+                    OutlinedButton { text: @tr("retry"); icon: Icons.refresh; accessible-id: "retry"; clicked => { InstancesState.retry(); } }
+                }
             }
         }
-        if root.state == LoadState.ready && root.total == 0: EmptyState {
+        if root.vacant: EmptyState {
             x: root.pad;
             width: root.avail;
             icon: Icons.deployed-code;
@@ -380,16 +398,21 @@ export component InstancesPage inherits Rectangle {
             accessible-id: "empty";
             act => { InstancesState.new-instance(); }
         }
-        if root.state == LoadState.ready && root.total > 0 && root.items.length == 0: Text {
+        if root.state == LoadState.ready && root.total > 0 && root.items.length == 0: EmptyState {
             x: root.pad;
             width: root.avail;
-            text: @tr("instancesNoResults", InstancesState.query);
-            font-family: Theme.family;
-            font-size: Type.body-large.size;
-            color: Palette.text-secondary;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+            quiet: true;
+            icon: Icons.search-off;
+            title: InstancesState.edition == "all" ? @tr("instancesNoResults", InstancesState.query)
+                : @tr("instancesNoResultsIn", Fmt.edition(InstancesState.edition), InstancesState.query);
+            action: @tr("clearSearch");
             accessible-id: "no-results";
+            // Only the text: the edition chip keeps its place.
+            act => {
+                InstancesState.query = "";
+                InstancesState.search("");
+                root.search-asked += 1;
+            }
         }
         if root.state == LoadState.ready && root.items.length > 0 && InstancesState.grid: Flickable {
             x: root.pad;

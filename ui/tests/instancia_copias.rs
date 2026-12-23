@@ -21,9 +21,10 @@ use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
+use shard_ui::notices::CrashNotice;
 use shard_ui::{BackupsState, InstanceTab, MainWindow, Route};
-use slint::platform::{Key, PointerEventButton};
-use slint::{ComponentHandle, Model};
+use slint::platform::{Key, PointerEventButton, WindowEvent};
+use slint::{ComponentHandle, LogicalPosition, Model};
 
 const ID: &str = "survival-amigos";
 
@@ -519,6 +520,46 @@ fn en_ingles() {
     assert!(!by_label(&a.ui, "Pinned").is_empty());
 }
 
+/// The settings of the copies do not scroll: in the smallest window, with both notices, they run
+/// under them. A click on a notice, between its text and its buttons, does not reach them.
+fn el_aviso_no_deja_pasar_el_clic() {
+    let a = app("es");
+    a.ctl.show_crash(CrashNotice {
+        game_id: 2,
+        instance_id: "create-aeronautica".into(),
+        code: Some(1),
+        crash_report: None,
+        signal: None,
+    });
+    a.ctl.update_checked(Some(fixtures::sample_update()), false);
+    // 960 × 600 logical.
+    let sf = a.ui.window().scale_factor();
+    a.ui.window().dispatch_event(WindowEvent::Resized {
+        size: slint::LogicalSize::new(768.0 / sf, 480.0 / sf),
+    });
+    settle();
+    a.rec.take();
+    let strip = by_id(&a.ui, "update-banner")[0].absolute_position();
+    let button = by_id(&a.ui, "update-install")[0].absolute_position();
+    let position = LogicalPosition::new(button.x - 8.0, strip.y + 8.0);
+    let under = by_id(&a.ui, "interval").into_iter().any(|e| {
+        let (p, s) = (e.absolute_position(), e.size());
+        (p.x..p.x + s.width).contains(&position.x) && (p.y..p.y + s.height).contains(&position.y)
+    });
+    assert!(
+        under,
+        "nothing runs under {position:?}: this proves nothing"
+    );
+    let button = PointerEventButton::Left;
+    let w = a.ui.window();
+    w.dispatch_event(WindowEvent::PointerMoved { position });
+    w.dispatch_event(WindowEvent::PointerPressed { position, button });
+    w.dispatch_event(WindowEvent::PointerReleased { position, button });
+    settle();
+    assert_eq!(a.st().get_interval(), 24);
+    assert_eq!(a.rec.take(), [""; 0]);
+}
+
 #[test]
 fn pestana_copias() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -538,4 +579,5 @@ fn pestana_copias() {
     menu_cambiar_etiqueta_y_eliminar();
     ajustes_automaticos();
     en_ingles();
+    el_aviso_no_deja_pasar_el_clic();
 }

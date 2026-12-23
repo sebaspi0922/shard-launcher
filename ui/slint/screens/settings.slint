@@ -1,7 +1,7 @@
 // Settings (settings/settings_page.dart, appearance_group.dart,
-// java_group.dart): general, appearance, game, Java, downloads,
-// integrations and about. Rust (`settings.rs`) fills in `SettingsState` and
-// saves each change.
+// java_group.dart): an index on the left and, on the right, general, appearance, game,
+// Java, downloads, integrations, updates and about. Rust (`settings.rs`) fills in
+// `SettingsState` and saves each change.
 
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
@@ -13,7 +13,7 @@ import { ErrorNote, ConfirmDialog } from "../components/feedback.slint";
 import { TonalIconButton, TipArea } from "../components/common.slint";
 import { BrandMark, Atmosphere } from "../components/shell.slint";
 import { Switch, Slider, SegmentedButton, ValueBox, MemorySlider, SettingRow, Divider } from "../components/controls.slint";
-import { UpdateDetails } from "../components/banners.slint";
+import { UpdateProgress, Notices, UpdatePhase } from "../components/banners.slint";
 import { CurseforgeKey } from "../components/curseforge_key.slint";
 import { FocusRing } from "../components/focus.slint";
 import { GroupItem } from "../components/group.slint";
@@ -79,6 +79,7 @@ export global SettingsState {
     in property <image> image-thumb;
     // 0 from the style, 1 automatic (from the image), 2 preset.
     in property <int> accent-mode;
+    // The colours on offer and, after them, the one of the person if it is no longer on offer.
     in property <[color]> presets;
     in property <int> preset: -1;
     // The style keeps its own accent (Shard): no accent row.
@@ -86,6 +87,7 @@ export global SettingsState {
     // 0..1 of the maximum (40 blur, 0.85 darkening).
     in property <float> blur;
     in property <float> dim;
+    // The background can be blurred and darkened: Paisaje or an image.
     in property <bool> tunable;
     in-out property <bool> performance;
     callback style-changed(int);
@@ -121,9 +123,8 @@ export global SettingsState {
     in property <int> concurrency: 8;
     callback concurrency-changed(int);
 
-    // Acerca de.
-    in property <string> core-version;
-    // Updates row without a new version: text and "Buscando...".
+    // Actualizaciones. `update-details` = there is a new version (`Notices`); without it, the
+    // row says `update-description` (searching, up to date, or nothing).
     in property <bool> update-details;
     in property <string> update-description;
     in property <bool> update-checking;
@@ -133,9 +134,11 @@ export global SettingsState {
     // 0 = stable, 1 = beta.
     in property <int> update-channel;
     callback update-channel-changed(int);
+
+    // Acerca de.
+    in property <string> app-version;
     in property <string> data-dir;
     callback copy-data-dir;
-    in property <bool> msa-configured;
 }
 
 // SettingsGroup: a small title above a panel with 20 × 8 padding.
@@ -144,7 +147,11 @@ component SettingsGroup inherits VerticalLayout {
     accessible-role: groupbox;
     accessible-label: title;
     Txt { text: root.title; style: Type.caption; color: Palette.text-secondary; }
-    Rectangle { height: 8px; }
+    // `start` is where the index leaves the focus: the next Tab reaches the first control of the group.
+    Rectangle {
+        height: 8px;
+        start := FocusScope { focus-on-click: false; focus-on-tab-navigation: false; }
+    }
     Rectangle {
         border-radius: Theme.radius-card;
         background: Palette.card(Palette.surface1);
@@ -160,9 +167,10 @@ component SettingsGroup inherits VerticalLayout {
             @children
         }
     }
+    public function enter() { start.focus(); }
 }
 
-// Style or background card (_BackgroundOption): 92 high thumbnail
+// Style or background card (_BackgroundOption): 82 high thumbnail (8:5, like its drawing)
 // with border (2 and accent if chosen) and the name below. Each row of
 // cards is an option group: a single Tab stop (the chosen one) and
 // arrows.
@@ -173,7 +181,7 @@ component BackgroundOption inherits GroupItem {
     in property <bool> is-style: true;
     in property <image> photo;
     in property <bool> has-photo;
-    // Pencil button to change the image.
+    // Pencil button, over the picture, to change the image.
     in property <bool> editable;
     callback edit;
     // All the same width (Expanded).
@@ -191,7 +199,7 @@ component BackgroundOption inherits GroupItem {
     lay := VerticalLayout {
         spacing: 8px;
         Rectangle {
-            height: 92px;
+            height: 82px;
             border-radius: Theme.radius-card;
             border-width: root.selected ? 2px : 1px;
             border-color: root.selected ? Palette.accent : Palette.border-strong;
@@ -246,6 +254,23 @@ component BackgroundOption inherits GroupItem {
                     Icon { glyph: Icons.add-photo-alternate; size: 28px; color: Palette.text-muted; }
                 }
             }
+            if root.editable: Rectangle {
+                x: parent.width - 41px;
+                y: 9px;
+                width: 32px;
+                height: 32px;
+                border-radius: Theme.radius-control;
+                border-width: 1px;
+                border-color: Palette.art-button-rim;
+                background: edit-ta.has-hover ? Theme.blend(Palette.hover, Palette.art-button) : Palette.art-button;
+                accessible-role: button;
+                accessible-label: @tr("appearanceChangeImage");
+                accessible-action-default => { root.edit(); }
+                Icon { glyph: Icons.edit; size: 16px; color: Palette.text; }
+                // Its own Tab stop: the card's group only chooses the background.
+                edit-fr := FocusRing { activated => { root.edit(); } }
+                edit-ta := TipArea { tip: @tr("appearanceChangeImage"); mouse-cursor: pointer; clicked => { edit-fr.clicked(); root.edit(); } }
+            }
         }
         HorizontalLayout {
             spacing: 6px;
@@ -255,27 +280,6 @@ component BackgroundOption inherits GroupItem {
                 style: Type.label-large;
                 color: root.selected ? Palette.text : Palette.text-secondary;
                 horizontal-stretch: 1;
-            }
-            if root.editable: Rectangle {
-                width: 32px;
-                height: 18px;
-                accessible-role: button;
-                accessible-label: @tr("appearanceChangeImage");
-                accessible-action-default => { root.edit(); }
-                // Its own Tab stop: the card's group only chooses the background.
-                edit-fr := FocusRing {
-                    ring-y: (parent.height - 32px) / 2;
-                    ring-height: 32px;
-                    activated => { root.edit(); }
-                }
-                Rectangle {
-                    width: 32px;
-                    height: 32px;
-                    border-radius: Theme.radius-control;
-                    background: edit-ta.has-hover ? Palette.surface2 : transparent;
-                    Icon { glyph: Icons.edit; size: 16px; }
-                }
-                edit-ta := TipArea { tip: @tr("appearanceChangeImage"); mouse-cursor: pointer; clicked => { edit-fr.clicked(); root.edit(); } }
             }
         }
     }
@@ -289,7 +293,7 @@ component ModeChip inherits GroupItem {
     in property <string> icon;
     in property <string> label;
     width: row.preferred-width;
-    height: row.preferred-height;
+    height: 36px;
     border-radius: self.height / 2;
     background: root.selected ? Palette.accent-container : ta.has-hover ? Palette.surface2 : Palette.surface1;
     border-width: 1px;
@@ -303,51 +307,52 @@ component ModeChip inherits GroupItem {
     row := HorizontalLayout {
         padding-left: 13px;
         padding-right: 13px;
-        padding-top: 6px;
-        padding-bottom: 6px;
         spacing: 6px;
-        Icon { glyph: root.icon; size: 15px; color: root.selected ? Palette.accent : Palette.text-muted; y: (parent.height - self.height) / 2; }
-        Txt { text: root.label; style: Type.label-large; color: root.selected ? Palette.on-accent-container : Palette.text-secondary; }
+        Icon { glyph: root.icon; size: 16px; color: root.selected ? Palette.accent : Palette.text-muted; y: (parent.height - self.height) / 2; }
+        Txt { text: root.label; style: Type.label-large; color: root.selected ? Palette.on-accent-container : Palette.text-secondary; y: (parent.height - self.height) / 2; }
     }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
 }
 
-// Accent color swatch (_Swatch): 26 with 6 in front.
+// Accent color swatch (_Swatch): a circle of 32 in 40, and all of the 40 takes the click.
 component Swatch inherits GroupItem {
     in property <color> swatch;
-    width: 32px;
-    height: 26px;
-    lead: 6px;
-    border-radius: 13px;
+    // Name of the color.
+    in property <string> label;
+    width: 40px;
+    height: 40px;
+    inset: 4px;
+    border-radius: 16px;
     accessible-role: button;
     accessible-checkable: true;
     accessible-checked: root.selected;
-    accessible-label: @tr("appearanceAccent");
+    accessible-label: label;
     accessible-action-default => { root.clicked(); }
     Rectangle {
-        x: 6px;
-        width: 26px;
-        height: 26px;
-        border-radius: 13px;
+        x: 4px;
+        y: 4px;
+        width: 32px;
+        height: 32px;
+        border-radius: 16px;
         background: root.swatch;
         border-width: root.selected ? 2px : 1px;
         border-color: root.selected ? Palette.text : #00000040;  // color-ok: rim on the swatch's own colour, not on a surface
         if root.selected: Text {
             text: Icons.check;
             font-family: "ShardIconsFill";
-            font-size: 14px;
+            font-size: 16px;
             color: #101010;  // color-ok: check on the swatch's own colour, not on a surface
             horizontal-alignment: center;
             vertical-alignment: center;
         }
-        TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
     }
+    TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
 }
 
 // Slider with the percentage on the right (_PercentSlider).
 component PercentSlider inherits HorizontalLayout {
     in property <float> value;
-    in property <bool> enabled;
+    in property <bool> enabled: true;
     in property <string> label;
     callback changed(float);
     Slider {
@@ -440,8 +445,36 @@ component InstallButton inherits Rectangle {
     ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
-export component SettingsPage inherits Rectangle {
-    property <bool> confirm-cf;
+// A name in the index: one Tab stop for the whole list, and the arrows move it.
+component SectionItem inherits GroupItem {
+    in property <string> label;
+    height: 36px;
+    vertical: true;
+    border-radius: Theme.radius-control;
+    background: root.selected ? Palette.card(Palette.surface2) : ta.has-hover ? Palette.hover : transparent;
+    accessible-role: tab;
+    accessible-label: label;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+    accessible-id: "index-item";
+    Txt {
+        x: 12px;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - 24px;
+        text: root.label;
+        style: Type.label;
+        color: root.selected ? Palette.text : Palette.text-secondary;
+        // The item already carries the name.
+        accessible-role: none;
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
+}
+
+// The groups and, where it fits, their index on the left.
+component SettingsBody inherits Rectangle {
+    in property <bool> indexed;
+    callback remove-key;
     // Arrow target in each Aspecto option group.
     property <int> style-target: -1;
     property <int> background-target: -1;
@@ -450,6 +483,589 @@ export component SettingsPage inherits Rectangle {
     // there is an image) and one swatch per color.
     property <int> accent-swatches: SettingsState.uses-image ? 2 : 1;
     property <int> accent-total: root.accent-swatches + SettingsState.presets.length;
+
+    // The index, in the order of the groups.
+    property <[string]> names: [
+        @tr("settingsGeneral"), @tr("settingsAppearance"), @tr("settingsGame"), @tr("settingsJava"),
+        @tr("settingsDownloads"), @tr("settingsIntegrations"), @tr("settingsUpdates"), @tr("settingsAbout")
+    ];
+    property <[length]> tops: [general.y, appearance.y, game.y, java.y, downloads.y, integrations.y, updates.y, about.y];
+    // How far the page scrolls.
+    property <length> span: max(0px, flick.content-height - flick.height);
+    property <int> section-target: -1;
+    // The last section picked in the index, and where that left the page. The last groups cannot
+    // reach the top, so the scroll alone does not tell which one it was: the pick counts until the
+    // page is scrolled, while its title is in view. A notice docked below or a taller row change
+    // how far the page goes: it stays put, or at the new end if that is now closer.
+    property <int> picked: -1;
+    property <length> landed;
+    property <bool> kept: root.picked >= 0
+        && (abs(SettingsState.scroll - root.landed) < 1px || abs(SettingsState.scroll - root.goal(root.picked)) < 1px)
+        && root.tops[root.picked] + SettingsState.scroll < flick.height;
+    // By scroll: the last group whose title is near the top, or Acerca de at the very end.
+    property <length> line: 100px - SettingsState.scroll;
+    property <int> seen: root.span > 0px && SettingsState.scroll <= 0.5px - root.span ? 7
+        : (root.tops[1] <= root.line ? 1 : 0) + (root.tops[2] <= root.line ? 1 : 0)
+        + (root.tops[3] <= root.line ? 1 : 0) + (root.tops[4] <= root.line ? 1 : 0)
+        + (root.tops[5] <= root.line ? 1 : 0) + (root.tops[6] <= root.line ? 1 : 0)
+        + (root.tops[7] <= root.line ? 1 : 0);
+    property <int> current: root.kept ? root.picked : root.seen;
+    // 20 px over the title is the gap between groups: nothing of the previous panel shows at the top.
+    pure function goal(i: int) -> length {
+        return i == 0 ? 0px : 0px - max(0px, min(root.tops[i] - 20px, root.span));
+    }
+    function pick(i: int) {
+        root.picked = i;
+        root.landed = root.goal(i);
+        SettingsState.scroll = root.landed;
+    }
+    function enter(i: int) {
+        if i == 0 { general.enter(); }
+        else if i == 1 { appearance.enter(); }
+        else if i == 2 { game.enter(); }
+        else if i == 3 { java.enter(); }
+        else if i == 4 { downloads.enter(); }
+        else if i == 5 { integrations.enter(); }
+        else if i == 6 { updates.enter(); }
+        else { about.enter(); }
+    }
+
+    // The wheel over the index and the title scrolls the page.
+    if root.indexed: TouchArea {
+        x: 0;
+        width: 264px;
+        scroll-event(e) => {
+            SettingsState.scroll = clamp(SettingsState.scroll + e.delta-y, 0px - root.span, 0px);
+            accept
+        }
+    }
+    if root.indexed: FocusScope {
+        x: 32px;
+        y: 54px;
+        width: 200px;
+        height: list.preferred-height;
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        accessible-role: tab-list;
+        key-pressed(e) => {
+            if e.modifiers.control || e.modifiers.alt || e.modifiers.meta { return reject; }
+            // After choosing here, Tab goes into that section instead of to the first group.
+            if e.text == Key.Tab && !e.modifiers.shift {
+                if root.kept { root.enter(root.picked); }
+                return reject;
+            }
+            // The wheel can move the mark while the focus stays on another name. That one is no
+            // longer the selected item, so its ring rejects the arrows: go on from the mark.
+            if e.text == Key.DownArrow {
+                root.section-target = mod(root.current + 1, root.names.length);
+            } else if e.text == Key.UpArrow {
+                root.section-target = mod(root.current + root.names.length - 1, root.names.length);
+            } else if e.text == Key.Home {
+                root.section-target = 0;
+            } else if e.text == Key.End {
+                root.section-target = root.names.length - 1;
+            } else {
+                return reject;
+            }
+            accept
+        }
+        list := VerticalLayout {
+            spacing: 4px;
+            for name[i] in root.names: SectionItem {
+                position: i;
+                total: root.names.length;
+                target <=> root.section-target;
+                label: name;
+                selected: root.current == i;
+                clicked => { root.pick(i); }
+            }
+        }
+    }
+    flick := Flickable {
+        x: root.indexed ? 264px : 32px;
+        width: root.width - self.x;
+        height: root.height;
+        content-width: self.width;
+        content-height: groups.preferred-height;
+        content-y <=> SettingsState.scroll;
+        groups := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: min(720px, flick.width - 32px);
+            height: self.preferred-height;
+            // With the index, the first panel starts level with it.
+            padding-top: root.indexed ? 29px : 4px;
+            padding-bottom: 32px;
+            if !root.indexed: VerticalLayout {
+                Txt { text: @tr("settingsTitle"); style: Type.headline; accessible-id: "txt-title"; }
+                Rectangle { height: 24px; }
+            }
+            general := SettingsGroup {
+                title: @tr("settingsGeneral");
+                accessible-id: "group";
+                SettingRow {
+                    title: @tr("settingsLanguage");
+                    description: @tr("settingsLanguageDesc");
+                    SegmentedButton {
+                        options: [@tr("languageSystem"), "Español", "English"];
+                        selected: SettingsState.language;
+                        label: @tr("settingsLanguage");
+                        accessible-id: "seg";
+                        changed(i) => { SettingsState.language-changed(i); }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: @tr("settingsClose");
+                    description: @tr("settingsCloseDesc");
+                    SegmentedButton {
+                        options: [@tr("closeAsk"), @tr("closeTray"), @tr("closeQuit")];
+                        selected: SettingsState.close-behavior;
+                        label: @tr("settingsClose");
+                        accessible-id: "seg";
+                        changed(i) => { SettingsState.close-changed(i); }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: @tr("settingsMultiple");
+                    description: @tr("settingsMultipleDesc");
+                    Switch {
+                        checked <=> SettingsState.multiple-games;
+                        label: @tr("settingsMultiple");
+                        accessible-id: "switch";
+                        toggled(v) => { SettingsState.multiple-changed(v); }
+                    }
+                }
+                if SettingsState.autostart-supported: Divider { }
+                if SettingsState.autostart-supported: SettingRow {
+                    title: @tr("settingsAutostart");
+                    description: @tr("settingsAutostartDesc", "Shard");
+                    Switch {
+                        checked <=> SettingsState.autostart;
+                        label: @tr("settingsAutostart");
+                        accessible-id: "switch";
+                        toggled(v) => { SettingsState.autostart-changed(v); }
+                    }
+                }
+            }
+            Rectangle { height: 20px; }
+
+            appearance := SettingsGroup {
+                title: @tr("settingsAppearance");
+                accessible-id: "group";
+                VerticalLayout {
+                    padding-top: 12px;
+                    padding-bottom: 12px;
+                    Txt { text: @tr("appearanceStyle"); style: Type.title-small; }
+                    Rectangle { height: 2px; }
+                    Wrapped { text: @tr("appearanceStyleDesc"); style: Type.body-small; }
+                    Rectangle { height: 12px; }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        for s[i] in SettingsState.styles: StyleOption {
+                            position: i;
+                            total: SettingsState.styles.length;
+                            target <=> root.style-target;
+                            horizontal-stretch: 1;
+                            label: s.name;
+                            card: s;
+                            selected: SettingsState.style == i;
+                            accessible-id: "option";
+                            clicked => { SettingsState.style-changed(i); }
+                        }
+                    }
+                }
+                Divider { }
+                VerticalLayout {
+                    padding-top: 12px;
+                    padding-bottom: 12px;
+                    Txt { text: @tr("appearanceBackground"); style: Type.title-small; }
+                    Rectangle { height: 2px; }
+                    Wrapped { text: @tr("appearanceBackgroundDesc"); style: Type.body-small; }
+                    Rectangle { height: 12px; }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        BackgroundOption {
+                            position: 0;
+                            total: SettingsState.has-image ? 2 : 1;
+                            target <=> root.background-target;
+                            horizontal-stretch: 1;
+                            label: @tr("appearanceBackgroundStyle");
+                            card: SettingsState.styles[SettingsState.style];
+                            selected: !SettingsState.uses-image;
+                            accessible-id: "option";
+                            clicked => { SettingsState.background-style(); }
+                        }
+                        BackgroundOption {
+                            position: 1;
+                            total: SettingsState.has-image ? 2 : 1;
+                            // Without an image it is a button that opens the picker.
+                            button: !SettingsState.has-image;
+                            target <=> root.background-target;
+                            horizontal-stretch: 1;
+                            label: SettingsState.has-image ? @tr("appearanceImage") : @tr("appearancePickImage");
+                            is-style: false;
+                            has-photo: SettingsState.has-image;
+                            photo: SettingsState.image-thumb;
+                            editable: SettingsState.has-image;
+                            selected: SettingsState.uses-image;
+                            accessible-id: "option";
+                            clicked => {
+                                if SettingsState.has-image {
+                                    SettingsState.background-image();
+                                } else {
+                                    SettingsState.pick-image();
+                                }
+                            }
+                            edit => { SettingsState.pick-image(); }
+                        }
+                        // Same card width as the five styles.
+                        Rectangle { horizontal-stretch: 1; min-width: 0; preferred-width: 0; }
+                        Rectangle { horizontal-stretch: 1; min-width: 0; preferred-width: 0; }
+                        Rectangle { horizontal-stretch: 1; min-width: 0; preferred-width: 0; }
+                    }
+                }
+                if !SettingsState.accent-fixed: VerticalLayout {
+                    Divider { }
+                    SettingRow {
+                        title: @tr("appearanceAccent");
+                        description: @tr("appearanceAccentDesc");
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: end;
+                            ModeChip {
+                                position: 0;
+                                total: root.accent-total;
+                                target <=> root.accent-target;
+                                y: (parent.height - self.height) / 2;
+                                icon: Icons.style;
+                                label: @tr("appearanceAccentStyle");
+                                // Automatic mode without an image falls back to the style's.
+                                selected: SettingsState.accent-mode == 0 || (SettingsState.accent-mode == 1 && !SettingsState.uses-image);
+                                clicked => { SettingsState.accent-style(); }
+                            }
+                            if SettingsState.uses-image: ModeChip {
+                                position: 1;
+                                total: root.accent-total;
+                                target <=> root.accent-target;
+                                y: (parent.height - self.height) / 2;
+                                icon: Icons.auto-awesome;
+                                label: @tr("appearanceAccentAuto");
+                                selected: SettingsState.accent-mode == 1;
+                                clicked => { SettingsState.accent-auto(); }
+                            }
+                            HorizontalLayout {
+                                spacing: 0;
+                                for c[i] in SettingsState.presets: Swatch {
+                                    position: root.accent-swatches + i;
+                                    total: root.accent-total;
+                                    target <=> root.accent-target;
+                                    y: (parent.height - self.height) / 2;
+                                    swatch: c;
+                                    // In the order of `ACCENT_PRESETS` (settings.rs).
+                                    label: i == 0 ? @tr("appearanceAccentAmber") : i == 1 ? @tr("appearanceAccentGreen") : @tr("appearanceAccentSaved");
+                                    selected: SettingsState.accent-mode == 2 && SettingsState.preset == i;
+                                    accessible-id: "swatch";
+                                    clicked => { SettingsState.accent-preset(i); }
+                                }
+                            }
+                        }
+                    }
+                }
+                // What they change exists only with Paisaje or an image. In performance mode the blur
+                // stays, off: hiding it would move the switch just pressed.
+                if SettingsState.tunable: VerticalLayout {
+                    Divider { }
+                    SettingRow {
+                        title: @tr("appearanceBlur");
+                        description: @tr("appearanceBlurDesc");
+                        control-width: 320px;
+                        PercentSlider {
+                            value: SettingsState.blur;
+                            enabled: !SettingsState.performance;
+                            label: @tr("appearanceBlur");
+                            changed(v) => { SettingsState.blur-changed(v); }
+                        }
+                    }
+                    Divider { }
+                    SettingRow {
+                        title: @tr("appearanceDim");
+                        description: @tr("appearanceDimDesc");
+                        control-width: 320px;
+                        PercentSlider {
+                            value: SettingsState.dim;
+                            label: @tr("appearanceDim");
+                            changed(v) => { SettingsState.dim-changed(v); }
+                        }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: @tr("appearancePerformance");
+                    description: @tr("appearancePerformanceDesc");
+                    Switch {
+                        checked <=> SettingsState.performance;
+                        label: @tr("appearancePerformance");
+                        accessible-id: "switch";
+                        toggled(v) => { SettingsState.performance-changed(v); }
+                    }
+                }
+            }
+            Rectangle { height: 20px; }
+
+            game := SettingsGroup {
+                title: @tr("settingsGame");
+                accessible-id: "group";
+                SettingRow {
+                    title: @tr("settingsMemory");
+                    description: @tr("settingsMemoryDesc", Fmt.memory(SettingsState.total-mb));
+                    control-width: 320px;
+                    MemorySlider {
+                        value-mb: SettingsState.memory-mb;
+                        total-mb: SettingsState.total-mb;
+                        label: @tr("settingsMemory");
+                        changed(v) => { SettingsState.memory-changed(v); }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: @tr("settingsJvm");
+                    description: @tr("settingsJvmDesc");
+                    control-width: 320px;
+                    TextField {
+                        height: 44px;
+                        text <=> SettingsState.jvm-args;
+                        placeholder: "-XX:+UseG1GC";
+                        font-family: Theme.family-mono;
+                        font-size: 12.5px;
+                        accessible-id: "field";
+                        edited(t) => { SettingsState.jvm-changed(t); }
+                    }
+                }
+            }
+            Rectangle { height: 20px; }
+
+            java := SettingsGroup {
+                title: @tr("settingsJava");
+                accessible-id: "group";
+                HorizontalLayout {
+                    padding-top: 12px;
+                    padding-bottom: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Txt { text: @tr("javaDetected"); style: Type.title-small; }
+                        Rectangle { height: 2px; }
+                        Wrapped { text: @tr("javaDetectedDesc"); style: Type.caption; }
+                    }
+                    TonalIconButton {
+                        icon: Icons.refresh;
+                        tooltip: @tr("javaRescan");
+                        ghost: true;
+                        enabled: SettingsState.java-state != LoadState.loading;
+                        clicked => { SettingsState.java-rescan(); }
+                    }
+                }
+                if SettingsState.java-state == LoadState.failed: VerticalLayout {
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    ErrorNote {
+                        message: SettingsState.java-error;
+                        detail: SettingsState.java-error-detail;
+                        details-label: @tr("details");
+                    }
+                }
+                if SettingsState.java-state == LoadState.ready && SettingsState.javas.length == 0: VerticalLayout {
+                    padding-top: 12px;
+                    padding-bottom: 12px;
+                    Wrapped { text: @tr("javaNone"); style: Type.body-small; }
+                }
+                if SettingsState.java-state == LoadState.ready: VerticalLayout {
+                    for j in SettingsState.javas: JavaRow { java: j; accessible-id: "java"; }
+                }
+                if SettingsState.java-state == LoadState.loading: VerticalLayout {
+                    padding-top: 16px;
+                    padding-bottom: 16px;
+                    Rectangle { height: 2px; background: Palette.surface2; }
+                }
+                Divider { }
+                SettingRow {
+                    title: @tr("javaInstall");
+                    description: SettingsState.install-description;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        for it in SettingsState.installs: InstallButton {
+                            item: it;
+                            enabled: !SettingsState.java-installing;
+                            accessible-id: "install";
+                            clicked => { SettingsState.java-install(it.major); }
+                        }
+                    }
+                }
+            }
+            Rectangle { height: 20px; }
+
+            downloads := SettingsGroup {
+                title: @tr("settingsDownloads");
+                accessible-id: "group";
+                SettingRow {
+                    title: @tr("settingsConcurrency");
+                    description: @tr("settingsConcurrencyDesc");
+                    control-width: 320px;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Slider {
+                            minimum: 1;
+                            maximum: 32;
+                            step: 1;
+                            value: clamp(SettingsState.concurrency, 1, 32);
+                            label: @tr("settingsConcurrency");
+                            changed(v) => { SettingsState.concurrency-changed(round(v)); }
+                        }
+                        ValueBox { y: (parent.height - self.height) / 2; text: SettingsState.concurrency; }
+                    }
+                }
+            }
+            Rectangle { height: 20px; }
+
+            integrations := SettingsGroup {
+                title: @tr("settingsIntegrations");
+                accessible-id: "group";
+                SettingRow {
+                    title: @tr("settingsCurseforge");
+                    description: CurseforgeKey.has-key ? @tr("settingsCurseforgeOn") : @tr("settingsCurseforgeDesc");
+                    HorizontalLayout {
+                        if CurseforgeKey.has-key: TextButton {
+                            height: 48px;
+                            text: @tr("remove");
+                            clicked => { root.remove-key(); }
+                        }
+                        OutlinedButton {
+                            text: CurseforgeKey.has-key ? @tr("cfKeyChange") : @tr("cfKeyAdd");
+                            icon: Icons.key;
+                            clicked => { CurseforgeKey.open-dialog(); }
+                        }
+                    }
+                }
+            }
+            Rectangle { height: 20px; }
+
+            updates := SettingsGroup {
+                title: @tr("settingsUpdates");
+                accessible-id: "group";
+                if SettingsState.update-details: SettingRow {
+                    title: @tr("updateAvailableTitle", Notices.update-version);
+                    description: Notices.update-status;
+                    description-lines: 3;
+                    description-color: Notices.update-phase == UpdatePhase.failed ? Palette.danger : Palette.text-secondary;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        if Notices.update-phase == UpdatePhase.installing: Rectangle {
+                            width: 160px;
+                            height: 48px;
+                            UpdateProgress { y: 22px; }
+                        }
+                        if Notices.update-phase != UpdatePhase.installing && Notices.update-has-notes: TextButton {
+                            height: 48px;
+                            text: @tr("updateNotes");
+                            clicked => { Notices.update-notes(); }
+                        }
+                        if Notices.update-phase == UpdatePhase.ready: OutlinedButton {
+                            text: @tr("updateRestart");
+                            icon: Icons.restart-alt;
+                            clicked => { Notices.update-restart(); }
+                        }
+                        if (Notices.update-phase == UpdatePhase.available || Notices.update-phase == UpdatePhase.failed) && Notices.update-can-install: OutlinedButton {
+                            text: @tr("updateInstall");
+                            icon: Icons.download;
+                            clicked => { Notices.update-install(); }
+                        }
+                        if (Notices.update-phase == UpdatePhase.available || Notices.update-phase == UpdatePhase.failed) && !Notices.update-can-install: OutlinedButton {
+                            text: @tr("updateDownload");
+                            icon: Icons.open-in-new;
+                            clicked => { Notices.update-download(); }
+                        }
+                    }
+                }
+                if !SettingsState.update-details: SettingRow {
+                    title: @tr("settingsUpdatesNew");
+                    description: SettingsState.update-description;
+                    OutlinedButton {
+                        text: @tr("settingsUpdatesCheck");
+                        icon: SettingsState.update-checking ? "" : Icons.refresh;
+                        clicked => { if !SettingsState.update-checking { SettingsState.check-updates(); } }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: @tr("settingsUpdatesAuto");
+                    description: @tr("settingsUpdatesAutoDesc");
+                    Switch {
+                        checked <=> SettingsState.auto-updates;
+                        label: @tr("settingsUpdatesAuto");
+                        accessible-id: "switch";
+                        toggled(v) => { SettingsState.auto-updates-changed(v); }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: @tr("settingsUpdateChannel");
+                    description: @tr("settingsUpdateChannelDesc");
+                    SegmentedButton {
+                        options: [@tr("updateChannelStable"), @tr("updateChannelBeta")];
+                        selected: SettingsState.update-channel;
+                        label: @tr("settingsUpdateChannel");
+                        accessible-id: "seg";
+                        changed(i) => { SettingsState.update-channel-changed(i); }
+                    }
+                }
+            }
+            Rectangle { height: 20px; }
+
+            about := SettingsGroup {
+                title: @tr("settingsAbout");
+                accessible-id: "group";
+                HorizontalLayout {
+                    padding-top: 12px;
+                    padding-bottom: 12px;
+                    spacing: 16px;
+                    BrandMark { size: 40px; y: (parent.height - self.height) / 2; }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Txt { text: "Shard " + SettingsState.app-version; style: Type.title; }
+                        Txt { text: @tr("settingsAboutCredits"); style: Type.caption; color: Palette.text-secondary; }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: @tr("settingsDataDir");
+                    description: SettingsState.data-dir;
+                    TonalIconButton {
+                        icon: Icons.content-copy;
+                        tooltip: @tr("copy");
+                        ghost: true;
+                        clicked => { SettingsState.copy-data-dir(); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component SettingsPage inherits Rectangle {
+    property <bool> confirm-cf;
+    // Narrower than this the groups would lose room to the index.
+    property <bool> indexed: root.width >= 960px;
+    if root.indexed || SettingsState.state != LoadState.ready: Txt {
+        x: 32px;
+        y: 4px;
+        width: self.preferred-width;
+        text: @tr("settingsTitle");
+        style: Type.headline;
+        accessible-id: "txt-title";
+    }
     if SettingsState.state == LoadState.loading: Spinner { }
     if SettingsState.state == LoadState.failed: ErrorNote {
         width: min(560px, parent.width - 64px);
@@ -458,454 +1074,9 @@ export component SettingsPage inherits Rectangle {
         detail: SettingsState.error-detail;
         details-label: @tr("details");
     }
-    if SettingsState.state == LoadState.ready: Flickable {
-        content-height: page.preferred-height;
-        content-y <=> SettingsState.scroll;
-        page := VerticalLayout {
-            padding-left: 32px;
-            padding-right: 32px;
-            padding-top: 4px;
-            padding-bottom: 32px;
-            HorizontalLayout {
-                alignment: center;
-                VerticalLayout {
-                    width: min(860px, root.width - 64px);
-                    Txt { text: @tr("settingsTitle"); style: Type.headline-medium; accessible-id: "txt-title"; }
-                    Rectangle { height: 24px; }
-
-                    SettingsGroup {
-                        title: @tr("settingsGeneral");
-                        accessible-id: "group";
-                        SettingRow {
-                            title: @tr("settingsLanguage");
-                            description: @tr("settingsLanguageDesc");
-                            SegmentedButton {
-                                options: [@tr("languageSystem"), "Español", "English"];
-                                selected: SettingsState.language;
-                                label: @tr("settingsLanguage");
-                                accessible-id: "seg";
-                                changed(i) => { SettingsState.language-changed(i); }
-                            }
-                        }
-                        Divider { }
-                        SettingRow {
-                            title: @tr("settingsClose");
-                            description: @tr("settingsCloseDesc");
-                            SegmentedButton {
-                                options: [@tr("closeAsk"), @tr("closeTray"), @tr("closeQuit")];
-                                selected: SettingsState.close-behavior;
-                                label: @tr("settingsClose");
-                                accessible-id: "seg";
-                                changed(i) => { SettingsState.close-changed(i); }
-                            }
-                        }
-                        Divider { }
-                        SettingRow {
-                            title: @tr("settingsMultiple");
-                            description: @tr("settingsMultipleDesc");
-                            Switch {
-                                checked <=> SettingsState.multiple-games;
-                                label: @tr("settingsMultiple");
-                                accessible-id: "switch";
-                                toggled(v) => { SettingsState.multiple-changed(v); }
-                            }
-                        }
-                        if SettingsState.autostart-supported: Divider { }
-                        if SettingsState.autostart-supported: SettingRow {
-                            title: @tr("settingsAutostart");
-                            description: @tr("settingsAutostartDesc", "Shard");
-                            Switch {
-                                checked <=> SettingsState.autostart;
-                                label: @tr("settingsAutostart");
-                                accessible-id: "switch";
-                                toggled(v) => { SettingsState.autostart-changed(v); }
-                            }
-                        }
-                    }
-                    Rectangle { height: 20px; }
-
-                    SettingsGroup {
-                        title: @tr("settingsAppearance");
-                        accessible-id: "group";
-                        VerticalLayout {
-                            padding-top: 12px;
-                            padding-bottom: 12px;
-                            Txt { text: @tr("appearanceStyle"); style: Type.title-small; }
-                            Rectangle { height: 2px; }
-                            Wrapped { text: @tr("appearanceStyleDesc"); style: Type.body-small; }
-                            Rectangle { height: 12px; }
-                            HorizontalLayout {
-                                spacing: 12px;
-                                for s[i] in SettingsState.styles: StyleOption {
-                                    position: i;
-                                    total: SettingsState.styles.length;
-                                    target <=> root.style-target;
-                                    horizontal-stretch: 1;
-                                    label: s.name;
-                                    card: s;
-                                    selected: SettingsState.style == i;
-                                    accessible-id: "option";
-                                    clicked => { SettingsState.style-changed(i); }
-                                }
-                            }
-                        }
-                        Divider { }
-                        VerticalLayout {
-                            padding-top: 12px;
-                            padding-bottom: 12px;
-                            Txt { text: @tr("appearanceBackground"); style: Type.title-small; }
-                            Rectangle { height: 2px; }
-                            Wrapped { text: @tr("appearanceBackgroundDesc"); style: Type.body-small; }
-                            Rectangle { height: 12px; }
-                            HorizontalLayout {
-                                spacing: 12px;
-                                BackgroundOption {
-                                    position: 0;
-                                    total: SettingsState.has-image ? 2 : 1;
-                                    target <=> root.background-target;
-                                    horizontal-stretch: 1;
-                                    label: @tr("appearanceBackgroundStyle");
-                                    card: SettingsState.styles[SettingsState.style];
-                                    selected: !SettingsState.uses-image;
-                                    accessible-id: "option";
-                                    clicked => { SettingsState.background-style(); }
-                                }
-                                BackgroundOption {
-                                    position: 1;
-                                    total: SettingsState.has-image ? 2 : 1;
-                                    // Without an image it is a button that opens the picker.
-                                    button: !SettingsState.has-image;
-                                    target <=> root.background-target;
-                                    horizontal-stretch: 1;
-                                    label: SettingsState.has-image ? @tr("appearanceImage") : @tr("appearancePickImage");
-                                    is-style: false;
-                                    has-photo: SettingsState.has-image;
-                                    photo: SettingsState.image-thumb;
-                                    editable: SettingsState.has-image;
-                                    selected: SettingsState.uses-image;
-                                    accessible-id: "option";
-                                    clicked => {
-                                        if SettingsState.has-image {
-                                            SettingsState.background-image();
-                                        } else {
-                                            SettingsState.pick-image();
-                                        }
-                                    }
-                                    edit => { SettingsState.pick-image(); }
-                                }
-                                // Same card width as the five styles.
-                                Rectangle { horizontal-stretch: 1; min-width: 0; preferred-width: 0; }
-                                Rectangle { horizontal-stretch: 1; min-width: 0; preferred-width: 0; }
-                                Rectangle { horizontal-stretch: 1; min-width: 0; preferred-width: 0; }
-                            }
-                        }
-                        if !SettingsState.accent-fixed: VerticalLayout {
-                            Divider { }
-                            SettingRow {
-                                title: @tr("appearanceAccent");
-                                description: SettingsState.accent-mode == 0 ? @tr("appearanceAccentStyleDesc")
-                                    : SettingsState.accent-mode == 1 ? @tr("appearanceAccentAutoDesc") : @tr("appearanceAccentDesc");
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    alignment: end;
-                                    ModeChip {
-                                        position: 0;
-                                        total: root.accent-total;
-                                        target <=> root.accent-target;
-                                        y: (parent.height - self.height) / 2;
-                                        icon: Icons.style;
-                                        label: @tr("appearanceAccentStyle");
-                                        // Automatic mode without an image falls back to the style's.
-                                        selected: SettingsState.accent-mode == 0 || (SettingsState.accent-mode == 1 && !SettingsState.uses-image);
-                                        clicked => { SettingsState.accent-style(); }
-                                    }
-                                    if SettingsState.uses-image: ModeChip {
-                                        position: 1;
-                                        total: root.accent-total;
-                                        target <=> root.accent-target;
-                                        y: (parent.height - self.height) / 2;
-                                        icon: Icons.auto-awesome;
-                                        label: @tr("appearanceAccentAuto");
-                                        selected: SettingsState.accent-mode == 1;
-                                        clicked => { SettingsState.accent-auto(); }
-                                    }
-                                    Rectangle { width: 4px; }
-                                    HorizontalLayout {
-                                        spacing: 8px;
-                                        for c[i] in SettingsState.presets: Swatch {
-                                            position: root.accent-swatches + i;
-                                            total: root.accent-total;
-                                            target <=> root.accent-target;
-                                            y: (parent.height - self.height) / 2;
-                                            swatch: c;
-                                            selected: SettingsState.accent-mode == 2 && SettingsState.preset == i;
-                                            accessible-id: "swatch";
-                                            clicked => { SettingsState.accent-preset(i); }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Divider { }
-                        SettingRow {
-                            title: @tr("appearanceBlur");
-                            description: @tr("appearanceBlurDesc");
-                            control-width: 320px;
-                            PercentSlider {
-                                value: SettingsState.blur;
-                                enabled: SettingsState.tunable && !SettingsState.performance;
-                                label: @tr("appearanceBlur");
-                                changed(v) => { SettingsState.blur-changed(v); }
-                            }
-                        }
-                        Divider { }
-                        SettingRow {
-                            title: @tr("appearanceDim");
-                            description: @tr("appearanceDimDesc");
-                            control-width: 320px;
-                            PercentSlider {
-                                value: SettingsState.dim;
-                                enabled: SettingsState.tunable;
-                                label: @tr("appearanceDim");
-                                changed(v) => { SettingsState.dim-changed(v); }
-                            }
-                        }
-                        Divider { }
-                        SettingRow {
-                            title: @tr("appearancePerformance");
-                            description: @tr("appearancePerformanceDesc");
-                            Switch {
-                                checked <=> SettingsState.performance;
-                                label: @tr("appearancePerformance");
-                                accessible-id: "switch";
-                                toggled(v) => { SettingsState.performance-changed(v); }
-                            }
-                        }
-                    }
-                    Rectangle { height: 20px; }
-
-                    SettingsGroup {
-                        title: @tr("settingsGame");
-                        accessible-id: "group";
-                        SettingRow {
-                            title: @tr("settingsMemory");
-                            description: @tr("settingsMemoryDesc", Fmt.memory(SettingsState.total-mb));
-                            control-width: 400px;
-                            MemorySlider {
-                                value-mb: SettingsState.memory-mb;
-                                total-mb: SettingsState.total-mb;
-                                label: @tr("settingsMemory");
-                                changed(v) => { SettingsState.memory-changed(v); }
-                            }
-                        }
-                        Divider { }
-                        SettingRow {
-                            title: @tr("settingsJvm");
-                            description: @tr("settingsJvmDesc");
-                            control-width: 400px;
-                            TextField {
-                                height: 44px;
-                                text <=> SettingsState.jvm-args;
-                                placeholder: "-XX:+UseG1GC";
-                                font-family: Theme.family-mono;
-                                font-size: 12.5px;
-                                accessible-id: "field";
-                                edited(t) => { SettingsState.jvm-changed(t); }
-                            }
-                        }
-                    }
-                    Rectangle { height: 20px; }
-
-                    SettingsGroup {
-                        title: @tr("settingsJava");
-                        accessible-id: "group";
-                        HorizontalLayout {
-                            padding-top: 12px;
-                            padding-bottom: 8px;
-                            VerticalLayout {
-                                alignment: center;
-                                horizontal-stretch: 1;
-                                Txt { text: @tr("javaDetected"); style: Type.title-small; }
-                                Rectangle { height: 2px; }
-                                Wrapped { text: @tr("javaDetectedDesc"); style: Type.caption; }
-                            }
-                            TonalIconButton {
-                                icon: Icons.refresh;
-                                tooltip: @tr("javaRescan");
-                                ghost: true;
-                                enabled: SettingsState.java-state != LoadState.loading;
-                                clicked => { SettingsState.java-rescan(); }
-                            }
-                        }
-                        if SettingsState.java-state == LoadState.failed: VerticalLayout {
-                            padding-top: 8px;
-                            padding-bottom: 8px;
-                            ErrorNote {
-                                message: SettingsState.java-error;
-                                detail: SettingsState.java-error-detail;
-                                details-label: @tr("details");
-                            }
-                        }
-                        if SettingsState.java-state == LoadState.ready && SettingsState.javas.length == 0: VerticalLayout {
-                            padding-top: 12px;
-                            padding-bottom: 12px;
-                            Wrapped { text: @tr("javaNone"); style: Type.body-small; }
-                        }
-                        if SettingsState.java-state == LoadState.ready: VerticalLayout {
-                            for j in SettingsState.javas: JavaRow { java: j; accessible-id: "java"; }
-                        }
-                        if SettingsState.java-state == LoadState.loading: VerticalLayout {
-                            padding-top: 16px;
-                            padding-bottom: 16px;
-                            Rectangle { height: 2px; background: Palette.surface2; }
-                        }
-                        Divider { }
-                        SettingRow {
-                            title: @tr("javaInstall");
-                            description: SettingsState.install-description;
-                            HorizontalLayout {
-                                spacing: 8px;
-                                for it in SettingsState.installs: InstallButton {
-                                    item: it;
-                                    enabled: !SettingsState.java-installing;
-                                    accessible-id: "install";
-                                    clicked => { SettingsState.java-install(it.major); }
-                                }
-                            }
-                        }
-                    }
-                    Rectangle { height: 20px; }
-
-                    SettingsGroup {
-                        title: @tr("settingsDownloads");
-                        accessible-id: "group";
-                        SettingRow {
-                            title: @tr("settingsConcurrency");
-                            description: @tr("settingsConcurrencyDesc");
-                            control-width: 400px;
-                            HorizontalLayout {
-                                spacing: 12px;
-                                Slider {
-                                    minimum: 1;
-                                    maximum: 32;
-                                    step: 1;
-                                    value: clamp(SettingsState.concurrency, 1, 32);
-                                    label: @tr("settingsConcurrency");
-                                    changed(v) => { SettingsState.concurrency-changed(round(v)); }
-                                }
-                                ValueBox { y: (parent.height - self.height) / 2; text: SettingsState.concurrency; }
-                            }
-                        }
-                    }
-                    Rectangle { height: 20px; }
-
-                    SettingsGroup {
-                        title: @tr("settingsIntegrations");
-                        accessible-id: "group";
-                        SettingRow {
-                            title: @tr("settingsCurseforge");
-                            description: @tr("settingsCurseforgeDesc");
-                            HorizontalLayout {
-                                spacing: 12px;
-                                Txt {
-                                    width: self.preferred-width;
-                                    y: (parent.height - self.height) / 2;
-                                    text: CurseforgeKey.has-key ? @tr("cfKeySet") : @tr("cfKeyNotSet");
-                                    style: Type.caption;
-                                    color: Palette.text-secondary;
-                                }
-                                HorizontalLayout {
-                                    if CurseforgeKey.has-key: TextButton {
-                                        height: 48px;
-                                        text: @tr("remove");
-                                        clicked => { root.confirm-cf = true; }
-                                    }
-                                    OutlinedButton {
-                                        text: CurseforgeKey.has-key ? @tr("cfKeyChange") : @tr("cfKeyAdd");
-                                        icon: Icons.key;
-                                        clicked => { CurseforgeKey.open-dialog(); }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Rectangle { height: 20px; }
-
-                    SettingsGroup {
-                        title: @tr("settingsAbout");
-                        accessible-id: "group";
-                        HorizontalLayout {
-                            padding-top: 12px;
-                            padding-bottom: 12px;
-                            spacing: 16px;
-                            BrandMark { size: 40px; y: (parent.height - self.height) / 2; }
-                            VerticalLayout {
-                                alignment: center;
-                                horizontal-stretch: 1;
-                                Txt { text: "Shard"; style: Type.title-large; }
-                                Txt { text: @tr("settingsAboutBody", SettingsState.core-version) + " " + @tr("settingsAboutCredits"); style: Type.body-small; color: Palette.text-secondary; }
-                            }
-                        }
-                        Divider { }
-                        if SettingsState.update-details: UpdateDetails { pad-v: 12px; }
-                        if !SettingsState.update-details: SettingRow {
-                            title: @tr("settingsUpdates");
-                            description: SettingsState.update-description;
-                            OutlinedButton {
-                                text: @tr("settingsUpdatesCheck");
-                                icon: SettingsState.update-checking ? "" : Icons.refresh;
-                                clicked => { if !SettingsState.update-checking { SettingsState.check-updates(); } }
-                            }
-                        }
-                        Divider { }
-                        SettingRow {
-                            title: @tr("settingsUpdatesAuto");
-                            description: @tr("settingsUpdatesAutoDesc");
-                            Switch {
-                                checked <=> SettingsState.auto-updates;
-                                label: @tr("settingsUpdatesAuto");
-                                accessible-id: "switch";
-                                toggled(v) => { SettingsState.auto-updates-changed(v); }
-                            }
-                        }
-                        Divider { }
-                        SettingRow {
-                            title: @tr("settingsUpdateChannel");
-                            description: @tr("settingsUpdateChannelDesc");
-                            SegmentedButton {
-                                options: [@tr("updateChannelStable"), @tr("updateChannelBeta")];
-                                selected: SettingsState.update-channel;
-                                label: @tr("settingsUpdateChannel");
-                                accessible-id: "seg";
-                                changed(i) => { SettingsState.update-channel-changed(i); }
-                            }
-                        }
-                        Divider { }
-                        SettingRow {
-                            title: @tr("settingsDataDir");
-                            description: SettingsState.data-dir;
-                            TonalIconButton {
-                                icon: Icons.content-copy;
-                                tooltip: @tr("copy");
-                                ghost: true;
-                                clicked => { SettingsState.copy-data-dir(); }
-                            }
-                        }
-                        Divider { }
-                        SettingRow {
-                            title: @tr("settingsMsa");
-                            Txt {
-                                width: self.preferred-width;
-                                y: (parent.height - self.height) / 2;
-                                text: SettingsState.msa-configured ? @tr("msaConfigured") : @tr("msaNotConfigured");
-                                style: Type.caption;
-                                color: SettingsState.msa-configured ? Palette.text-secondary : Palette.warning;
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    if SettingsState.state == LoadState.ready: SettingsBody {
+        indexed: root.indexed;
+        remove-key => { root.confirm-cf = true; }
     }
     if root.confirm-cf: ConfirmDialog {
         title: @tr("cfKeyRemoveTitle");

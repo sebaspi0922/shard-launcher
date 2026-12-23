@@ -1750,7 +1750,8 @@ impl Shard {
                        not saved, so it needs `confirm: true`. The call can take 65 s (almost \
                        two minutes with BedrockOnLinux); if the client times out or cancels, \
                        Shard still goes on with the stop. A BedrockOnLinux game is never \
-                       forced, but as a Flatpak it closes without saving, and only the Shard \
+                       forced, but the last things done in an open world can be lost: ask the \
+                       user to leave the world first. Only the Shard \
                        process that opened it can stop it: this server, if launch_instance \
                        did. Returns {instance_id, stopped, pid}; `stopped` is false, with \
                        nothing done, if Shard sees no running game (or cannot see it: Bedrock \

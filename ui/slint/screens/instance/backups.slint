@@ -688,7 +688,6 @@ component ModeOption inherits Rectangle {
 // «Nueva copia de seguridad» (_CreateBackupDialog).
 component CreateBackupDialog inherits FormDialog {
     title: @tr("backupCreateTitle");
-    icon: Icons.cloud-upload;
     dismissible: false;
     accessible-id: "create-dialog";
     property <bool> busy: BackupsState.create-busy;
@@ -742,7 +741,6 @@ component CreateBackupDialog inherits FormDialog {
 // «Restaurar copia» (RestoreBackupDialog).
 component RestoreBackupDialog inherits FormDialog {
     title: @tr("backupRestoreTitle");
-    icon: Icons.settings-backup-restore;
     panel-width: 520px;
     dismissible: false;
     accessible-id: "restore-dialog";

@@ -2,12 +2,12 @@
 
 import { Palette, Theme, Type } from "../theme.slint";
 import { Txt, Para, Wrapped, Icon } from "base.slint";
-import { FilledButton, TextButton } from "buttons.slint";
+import { FilledButton, OutlinedButton, TextButton } from "buttons.slint";
 import { TipArea } from "common.slint";
 import { FocusRing } from "focus.slint";
 import { ModalScope } from "modal.slint";
 
-// EmptyState (common.dart): icono en caja de acento, título, texto y acción.
+// Nothing to show: a quiet icon, a title, one line and, if there is one, the way out.
 export component EmptyState inherits VerticalLayout {
     in property <string> icon;
     in property <string> title;
@@ -15,6 +15,8 @@ export component EmptyState inherits VerticalLayout {
     in property <string> action;
     in property <string> action-icon;
     in property <length> action-icon-size: 20px;
+    // Outlined instead of amber: it is not the main action of the screen.
+    in property <bool> quiet;
     callback act;
     alignment: center;
     accessible-role: groupbox;
@@ -26,27 +28,18 @@ export component EmptyState inherits VerticalLayout {
             spacing: 0;
             HorizontalLayout {
                 alignment: center;
-                Rectangle {
-                    width: 64px;
-                    height: 64px;
-                    border-radius: Theme.radius-panel;
-                    // withValues(alpha: 0.6) reemplaza el alfa (no lo multiplica).
-                    background: Palette.accent-fill(0.6);
-                    border-width: 1px;
-                    border-color: Palette.accent.with-alpha(0.25);
-                    Icon { glyph: root.icon; size: 30px; color: Palette.accent; }
-                }
+                Icon { glyph: root.icon; size: 32px; color: Palette.text-muted; }
             }
-            Rectangle { height: 20px; }
-            Wrapped { text: root.title; style: Type.title-large; color: Palette.text; horizontal-alignment: center; spaced: true; }
-            Rectangle { height: 8px; }
-            Wrapped { text: root.body; horizontal-alignment: center; spaced: true; }
-            if root.action != "": VerticalLayout {
-                Rectangle { height: 20px; }
-                HorizontalLayout {
-                    alignment: center;
-                    FilledButton { text: root.action; icon: root.action-icon; icon-size: root.action-icon-size; accessible-id: "empty-action"; clicked => { root.act(); } }
-                }
+            Rectangle { height: 16px; }
+            // Three lines at most: it can carry what the user typed.
+            Wrapped { text: root.title; style: Type.title-large; color: Palette.text; horizontal-alignment: center; spaced: true; max-lines: 3; }
+            if root.body != "": Rectangle { height: 8px; }
+            if root.body != "": Wrapped { text: root.body; horizontal-alignment: center; spaced: true; }
+            if root.action != "": HorizontalLayout {
+                alignment: center;
+                padding-top: 20px;
+                if !root.quiet: FilledButton { text: root.action; icon: root.action-icon; icon-size: root.action-icon-size; accessible-id: "empty-action"; clicked => { root.act(); } }
+                if root.quiet: OutlinedButton { text: root.action; icon: root.action-icon; accessible-id: "empty-action"; clicked => { root.act(); } }
             }
         }
     }
@@ -122,13 +115,12 @@ export component Snackbar inherits Rectangle {
 }
 
 // Diálogo de formulario (AppDialog de common.dart): velo, panel centrado de
-// ancho máximo `panel-width`, relleno 24/24/24/20, cabecera con icono de
-// acento y título, 16 hasta el cuerpo. El cuerpo y las acciones van como
+// ancho máximo `panel-width`, relleno 24/24/24/20, cabecera con el
+// título, 16 hasta el cuerpo. El cuerpo y las acciones van como
 // hijos; para las acciones, `DialogActions` (24 por encima, a la derecha).
 // Teclado: el foco queda dentro y Esc cierra si es descartable (ModalScope).
 export component FormDialog inherits Rectangle {
     in property <string> title;
-    in property <string> icon;
     in property <length> panel-width: 440px;
     // `false` = ni el clic en el velo ni Esc cierran (login de Microsoft).
     in property <bool> dismissible: true;
@@ -140,6 +132,8 @@ export component FormDialog inherits Rectangle {
     callback enter;
     // Al abrir, ya con el foco dentro: aquí se enfoca el primer campo.
     callback opened;
+    // For when the button with the focus goes away: without it Esc and Tab are lost.
+    public function take-focus() { scope.focus(); }
     background: Palette.scrim;
     accessible-role: none;
     TouchArea { clicked => { if root.dismissible { root.dismissed(); } } }
@@ -157,7 +151,7 @@ export component FormDialog inherits Rectangle {
         accessible-label: root.title;
         accessible-id: "dialog";
         TouchArea { }
-        ModalScope {
+        scope := ModalScope {
             dismissible: root.dismissible;
             enter-accepts: root.enter-accepts;
             covered: root.covered;
@@ -169,11 +163,7 @@ export component FormDialog inherits Rectangle {
                 padding-right: 24px;
                 padding-top: 24px;
                 padding-bottom: 20px;
-                HorizontalLayout {
-                    spacing: 12px;
-                    if root.icon != "": Icon { glyph: root.icon; size: 22px; color: Palette.text-secondary; y: (parent.height - self.height) / 2; }
-                    Txt { text: root.title; style: Type.title-large; accessible-id: "txt-dialog-title"; horizontal-stretch: 1; }
-                }
+                Txt { text: root.title; style: Type.title-large; accessible-id: "txt-dialog-title"; }
                 Rectangle { height: 16px; }
                 @children
             }

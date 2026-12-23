@@ -52,7 +52,29 @@ pub struct Diagnosis {
     pub explanation: String,
     pub confidence: u8,
     pub culprit: Option<String>,
+    /// Log line that proves it.
+    pub evidence: Option<String>,
     pub fix: Option<FixAction>,
+}
+
+/// What proves the finding: the file or mod to blame, unless the row already names it, and its
+/// log line, unless the excerpt already has it. Empty if both are on screen.
+fn detail(d: &Diagnosis, fix: &str, excerpt: &str) -> String {
+    let in_excerpt = |e: &str| excerpt.contains(e) || (!excerpt.is_empty() && e.contains(excerpt));
+    let evidence = d
+        .evidence
+        .as_deref()
+        .filter(|e| !e.is_empty() && !in_excerpt(e))
+        .unwrap_or_default();
+    let row = [evidence, &d.title, &d.explanation, fix].map(str::to_lowercase);
+    let culprit = d.culprit.as_deref().unwrap_or_default();
+    if row.iter().any(|t| t.contains(&culprit.to_lowercase())) {
+        evidence.to_owned()
+    } else if evidence.is_empty() {
+        culprit.to_owned()
+    } else {
+        format!("{culprit} · {evidence}")
+    }
 }
 
 /// `DoctorReportView`.
@@ -187,6 +209,7 @@ impl Report {
                         explanation,
                         confidence: d.confidence,
                         culprit: d.culprit.clone(),
+                        evidence: d.evidence.as_ref().map(|e| e.text.clone()),
                         fix: d.fix.clone(),
                     }
                 })
@@ -243,6 +266,9 @@ pub struct Doctor {
     applying: RefCell<Option<(String, String)>>,
     items: Rc<VecModel<DiagnosisItem>>,
     auto: Cell<Auto>,
+    /// The analysis that follows an applied plan is on its way: the findings on screen are the
+    /// old ones, so nothing else starts from them.
+    rechecking: Cell<bool>,
     plan: RefCell<Option<Plan>>,
     plan_items: Rc<VecModel<PlanItem>>,
 }
@@ -263,6 +289,7 @@ impl Doctor {
             applying: RefCell::default(),
             items: Rc::new(VecModel::default()),
             auto: Cell::new(Auto::Idle),
+            rechecking: Cell::new(false),
             plan: RefCell::default(),
             plan_items: Rc::new(VecModel::default()),
         });
@@ -330,19 +357,34 @@ impl Doctor {
 
     /// Opens Doctor for an instance (`showDoctor`).
     pub fn open(&self, instance_id: &str) {
-        let name = self
+        // Bedrock keeps its logs and packs elsewhere, and no signature is for them.
+        let (name, bedrock) = self
             .shell
             .model
             .borrow()
             .by_id(instance_id)
-            .map(|r| r.name.clone())
-            .unwrap_or_else(|| instance_id.to_owned());
+            .map(|r| {
+                (
+                    r.name.clone(),
+                    r.loader == lcore::instance::LoaderKind::Bedrock.as_str(),
+                )
+            })
+            .unwrap_or_else(|| (instance_id.to_owned(), false));
         *self.instance.borrow_mut() = Some(instance_id.to_owned());
         self.reset_auto();
         if let Some(ui) = self.ui.upgrade() {
             let st = ui.global::<DoctorState>();
             st.set_instance_name(name.into());
+            st.set_unsupported(bedrock);
             st.set_open(true);
+        }
+        if bedrock {
+            // A late answer of another instance must not land here.
+            self.seq.set(self.seq.get() + 1);
+            self.rechecking.set(false);
+            *self.report.borrow_mut() = None;
+            self.refresh(None);
+            return;
         }
         self.analyze();
     }
@@ -360,10 +402,15 @@ impl Doctor {
         let seq = self.seq.get() + 1;
         self.seq.set(seq);
         // `seq` discards the «Identificar y arreglar» ("Identify and fix") response that was in
-        // flight: without this, the screen would stay waiting for it (#148).
-        if matches!(self.auto.get(), Auto::Planning | Auto::Applying) {
+        // flight: without this, the screen would stay waiting for it (#148). A plan not applied
+        // was made from the findings that go away now.
+        if matches!(
+            self.auto.get(),
+            Auto::Planning | Auto::Ready | Auto::Applying
+        ) {
             self.reset_auto();
         }
+        self.rechecking.set(false);
         *self.report.borrow_mut() = None;
         self.refresh(None);
         self.actions.diagnose(&id, seq);
@@ -374,6 +421,7 @@ impl Doctor {
         if seq != self.seq.get() {
             return;
         }
+        self.rechecking.set(false);
         match r {
             Ok(rep) => {
                 *self.report.borrow_mut() = Some(rep);
@@ -391,7 +439,8 @@ impl Doctor {
     /// Requests the plan (or applying it). It shares `seq` with the analysis: if it is
     /// analyzed again or the instance changes, the old result does not overwrite.
     fn start_auto(&self, apply: bool) {
-        if self.applying.borrow().is_some() || self.auto.get().busy() {
+        // A new `seq` during `rechecking` would discard the analysis that is on its way.
+        if self.applying.borrow().is_some() || self.auto.get().busy() || self.rechecking.get() {
             return;
         }
         let Some(id) = self.instance.borrow().clone() else {
@@ -427,6 +476,7 @@ impl Doctor {
                     if let Some(id) = self.instance.borrow().clone() {
                         let seq = self.seq.get() + 1;
                         self.seq.set(seq);
+                        self.rechecking.set(true);
                         self.actions.diagnose(&id, seq);
                     }
                 }
@@ -535,13 +585,25 @@ impl Doctor {
         st.set_notes(count("info"));
         st.set_crash_excerpt(r.crash_excerpt.clone().unwrap_or_default().into());
         st.set_has_report(r.crash_report_path.is_some());
-        st.set_applying(applying.is_some() || self.auto.get().busy());
+        st.set_applying(applying.is_some() || self.auto.get().busy() || self.rechecking.get());
+        st.set_rechecking(self.rechecking.get());
+        st.set_undoing(self.auto.get() == Auto::Undoing);
+        st.set_can_fix(
+            r.diagnoses
+                .iter()
+                .any(|d| d.fix.is_some() && d.severity != "info"),
+        );
         st.set_can_undo(r.can_undo);
         st.set_auto_stage(self.auto.get().stage());
         let plan = self.plan.borrow();
         let empty_plan = Plan::default();
         let p = plan.as_ref().unwrap_or(&empty_plan);
         st.set_plan_offline(p.offline);
+        st.set_play_again(
+            p.actions
+                .iter()
+                .any(|a| matches!(a.result, Some((true, _)))),
+        );
         st.set_plan_runnable(p.actions.iter().filter(|a| a.error.is_none()).count() as i32);
         let plan_items: Vec<PlanItem> = p
             .actions
@@ -562,10 +624,14 @@ impl Doctor {
             .collect();
         crate::controller::sync(&self.plan_items, plan_items);
         let lang = self.shell.lang();
-        let items: Vec<DiagnosisItem> = r
-            .diagnoses
-            .iter()
-            .map(|d| DiagnosisItem {
+        let excerpt = r.crash_excerpt.as_deref().unwrap_or_default();
+        let item = |d: &Diagnosis| {
+            let fix = d
+                .fix
+                .as_ref()
+                .map(|f| fix_text(&lang, f, false))
+                .unwrap_or_default();
+            DiagnosisItem {
                 id: d.id.as_str().into(),
                 category: d.category.as_str().into(),
                 severity: match d.severity.as_str() {
@@ -576,18 +642,14 @@ impl Doctor {
                 title: d.title.as_str().into(),
                 explanation: d.explanation.as_str().into(),
                 confidence: d.confidence as i32,
-                culprit: d.culprit.clone().unwrap_or_default().into(),
-                fix: d
-                    .fix
-                    .as_ref()
-                    .map(|f| fix_text(&lang, f, false))
-                    .unwrap_or_default()
-                    .into(),
+                detail: detail(d, &fix, excerpt).into(),
+                fix: fix.into(),
                 applying: applying.as_ref().is_some_and(|(i, a)| {
                     self.instance.borrow().as_deref() == Some(i.as_str()) && *a == d.id
                 }),
-            })
-            .collect();
+            }
+        };
+        let items: Vec<DiagnosisItem> = r.diagnoses.iter().map(item).collect();
         crate::controller::sync(&self.items, items);
     }
 }
@@ -701,6 +763,45 @@ impl DoctorActions for CoreDoctor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detalle_sin_repetir_lo_que_ya_se_ve() {
+        let d = |evidence: Option<&str>, culprit: Option<&str>| Diagnosis {
+            id: "x".into(),
+            category: "mod_conflict".into(),
+            severity: "critical".into(),
+            title: String::new(),
+            explanation: "Falla otro.jar".into(),
+            confidence: 90,
+            culprit: culprit.map(Into::into),
+            evidence: evidence.map(Into::into),
+            fix: None,
+        };
+        let excerpt = "Description: boom\nMod a requires b";
+        // A line that does not name the culprit goes after it: «java.lang.VerifyError: …» says
+        // that a mod is broken, not which one.
+        let both = d(Some("Error loading a"), Some("a.jar"));
+        assert_eq!(detail(&both, "", excerpt), "a.jar · Error loading a");
+        assert_eq!(detail(&both, "", ""), "a.jar · Error loading a");
+        // The line, the title or the fix already names it, in any case.
+        let named = d(Some("Error loading A.jar"), Some("a.jar"));
+        assert_eq!(detail(&named, "", excerpt), "Error loading A.jar");
+        assert_eq!(detail(&both, "Desactivar a.jar", ""), "Error loading a");
+        let title = Diagnosis {
+            title: "Falla a.jar".into(),
+            ..both
+        };
+        assert_eq!(detail(&title, "", ""), "Error loading a");
+        // The excerpt already says it, or the line holds the whole excerpt.
+        let repeated = d(Some("Mod a requires b"), Some("a.jar"));
+        assert_eq!(detail(&repeated, "", excerpt), "a.jar");
+        assert_eq!(detail(&repeated, "", "a requires b"), "a.jar");
+        // The culprit is in the fix or in the explanation.
+        assert_eq!(detail(&repeated, "Desactivar a.jar", excerpt), "");
+        assert_eq!(detail(&d(None, Some("otro.jar")), "", excerpt), "");
+        assert_eq!(detail(&d(Some(""), None), "", excerpt), "");
+        assert_eq!(detail(&d(None, None), "", ""), "");
+    }
 
     #[test]
     fn categorias_con_los_nombres_del_bridge() {

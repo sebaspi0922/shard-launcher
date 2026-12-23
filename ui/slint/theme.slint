@@ -70,8 +70,7 @@ export global Palette {
     out property <color> art-button-rim: #FFFFFFB3;
     // A `Tag` over art.
     out property <color> art-chip: #000000A6;
-    // Sunken wells inside a card (crash excerpt, culprit chip, first-run steps).
-    out property <color> inset: #0000004D;
+    // Sunken well inside a card (first-run steps).
     out property <color> inset-soft: #0000002E;
     // Lighter veils than `scrim`: the account panel and the side sheet; a stronger one
     // under the launch-failure banner.
@@ -87,8 +86,6 @@ export global Palette {
     // Edge of what can open over a dialog (the dropdown of a field, the tooltip): in Shard both
     // are the same surface 3, and `border` there is 1.2:1.
     out property <color> layer-edge: Theme.card-border ? border : border-strong;
-    // Arrow of the version field in the create-instance dialog.
-    out property <color> dropdown-arrow: #FFFFFFB3;
 
     // Tonos de la marca (HCT del acento a 88/72/56/42).
     in-out property <[color]> brand: [#FFD69E, #EBA214, #B57B00, #875A00];
@@ -141,11 +138,10 @@ export global Theme {
 
     // Elevaciones: sombras de las tarjetas, diálogos y menús.
     out property <color> shadow: #00000059;
-    // Shadows by elevation: dropdown menu, popup panel, floating banner, a lifted
-    // card (dragged) or the account panel.
+    // Shadows by elevation: dropdown menu, popup panel, a lifted card (dragged) or the
+    // account panel.
     out property <color> shadow-menu: #00000040;
     out property <color> shadow-popup: #00000066;
-    out property <color> shadow-banner: #00000073;
     out property <color> shadow-lifted: #00000080;
     out property <length> shadow-dialog-blur: 32px;
     out property <length> shadow-dialog-y: 12px;

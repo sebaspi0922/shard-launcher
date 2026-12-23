@@ -9,7 +9,7 @@ use slint::ComponentHandle;
 
 use crate::appearance::Appearance;
 use crate::backend::Backend;
-use crate::{MainWindow, ResizeEdge, ShardTray};
+use crate::{ContentState, MainWindow, ResizeEdge, ShardTray};
 
 /// Window name for the compositor (`app_id` on Wayland, `WM_CLASS` on X11), the AppImage
 /// `.desktop`, the autostart `Icon=` and the macOS `CFBundleIdentifier`: all must be this.
@@ -56,7 +56,7 @@ pub fn apply_window_event(
 }
 
 /// Notice when hiding in the tray (`false`) and when coming back (`true`).
-type Shown = RefCell<Option<Box<dyn Fn(bool)>>>;
+pub type Shown = RefCell<Option<Box<dyn Fn(bool)>>>;
 
 pub struct Shell {
     ui: slint::Weak<MainWindow>,
@@ -156,11 +156,12 @@ impl Shell {
 
     fn request_close(&self) {
         match self.close.get() {
-            CloseBehavior::Quit => quit(),
+            CloseBehavior::Quit if !self.ui.upgrade().is_some_and(|u| installing(&u)) => quit(),
             CloseBehavior::Tray => self.to_background(),
-            CloseBehavior::Ask => {
+            // Quitting would cancel the modpack being installed: it asks first.
+            CloseBehavior::Ask | CloseBehavior::Quit => {
                 if let Some(u) = self.ui.upgrade() {
-                    u.set_close_dialog_open(true);
+                    ask_to_close(&u, &self.shown);
                 }
             }
         }
@@ -228,13 +229,13 @@ impl Shell {
         let weak = self.ui.clone();
         let shown = self.shown.clone();
         tray.on_open(move || {
-            if let Some(u) = weak.upgrade()
-                && u.show().is_ok()
-            {
-                notify(&shown, true);
+            if let Some(u) = weak.upgrade() {
+                bring_to_front(&u, &shown);
             }
         });
-        tray.on_quit(quit);
+        let weak = self.ui.clone();
+        let shown = self.shown.clone();
+        tray.on_quit(move || quit_from_tray(weak.upgrade().as_ref(), &shown));
         tray.on_play_last(|| {
             crate::backend::with_controller(|c| {
                 let first = c.model.borrow().all.first().map(|r| r.id.clone());
@@ -252,6 +253,52 @@ impl Shell {
             t.set_last_instance(name.into());
         }
     }
+}
+
+/// A modpack is being installed: quitting cancels it.
+fn installing(ui: &MainWindow) -> bool {
+    !ui.global::<ContentState>().get_modpack_running().is_empty()
+}
+
+/// «Salir» in the tray menu. While a modpack installs it asks first, like closing the window.
+pub fn quit_from_tray(ui: Option<&MainWindow>, shown: &Shown) {
+    match ui {
+        Some(u) if installing(u) => ask_to_close(u, shown),
+        _ => quit(),
+    }
+}
+
+/// The close dialog, where it can be seen: from the tray or the taskbar the window can be
+/// hidden, minimized or behind the game.
+fn ask_to_close(ui: &MainWindow, shown: &Shown) {
+    ui.set_close_dialog_open(true);
+    bring_to_front(ui, shown);
+}
+
+/// Shows the window over the others, whether it was hidden, minimized or covered.
+fn bring_to_front(ui: &MainWindow, shown: &Shown) {
+    use slint::winit_030::WinitWindowAccessor;
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    // On Wayland an app can neither restore nor raise its window, but a new one comes to the
+    // front: hiding and showing it makes it again, as when it comes back from the tray.
+    let stuck = ui.window().with_winit_window(|w| {
+        let wayland = w
+            .window_handle()
+            .is_ok_and(|h| matches!(h.as_raw(), RawWindowHandle::Wayland(_)));
+        wayland && !w.has_focus()
+    });
+    if stuck == Some(true)
+        && let Err(e) = ui.hide()
+    {
+        tracing::warn!(error = %e, "could not hide the window");
+    }
+    if let Err(e) = ui.show() {
+        tracing::warn!(error = %e, "could not show the window");
+        return;
+    }
+    ui.window().set_minimized(false);
+    ui.window().with_winit_window(|w| w.focus_window());
+    notify(shown, true);
 }
 
 fn notify(shown: &Shown, visible: bool) {

@@ -11,9 +11,9 @@ use std::rc::Rc;
 
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-use crate::accounts::Accounts;
+use crate::accounts::{Accounts, active};
 use crate::content::{instance_badge, instance_option, plain_option};
-use crate::controller::{Controller, sync};
+use crate::controller::{Controller, fill, sync};
 use crate::errors::Failure;
 use crate::home::{self, Server, Status};
 use crate::{MainWindow, ServerCard, ServerMenu, ServersState, i18n};
@@ -372,13 +372,6 @@ impl Servers {
     fn card(&self, lang: &str, s: &Server, st: Option<&Status>) -> ServerCard {
         let t = |k: &str| i18n::text(lang, k);
         let m = self.shell.model.borrow();
-        let online = st.is_some_and(|s| s.online);
-        let motd = match st {
-            None if self.pinging.get() => t("serverPinging"),
-            None => String::new(),
-            Some(s) if s.online => s.motd.clone(),
-            Some(_) => t("serverUnreachable"),
-        };
         let instance = s.instance_id.as_deref().and_then(|id| m.by_id(id));
         let ls = instance
             .map(|r| m.launches.state(&r.id))
@@ -391,23 +384,25 @@ impl Servers {
             id: s.id.as_str().into(),
             name: s.name.as_str().into(),
             address: s.address.as_str().into(),
-            motd: motd.into(),
+            motd: st
+                .filter(|s| s.online)
+                .map(|s| s.motd.clone())
+                .unwrap_or_default()
+                .into(),
             known: st.is_some(),
-            online,
+            online: st.is_some_and(|s| s.online),
             version: st
                 .filter(|s| s.online)
                 .map(|s| s.version_name.clone())
                 .unwrap_or_default()
                 .into(),
-            players: home::players(lang, st).into(),
-            sample: st.map(|s| s.sample.join("\n")).unwrap_or_default().into(),
-            level: home::ping_level(st),
-            ping: if online {
-                t("serverPing").replace("{ms}", &st.map(|s| s.latency_ms).unwrap_or(0).to_string())
+            status: if st.is_none() && self.pinging.get() {
+                t("serverPinging")
             } else {
-                "—".into()
+                home::status_line(lang, st)
             }
             .into(),
+            sample: st.map(|s| s.sample.join("\n")).unwrap_or_default().into(),
             icon: favicon
                 .unwrap_or_else(|| self.shell.landscape(&s.address, 56.0 / 6.0, 56.0, 56.0)),
             has_instance: instance.is_some(),
@@ -497,8 +492,18 @@ impl Servers {
         iopts.extend(m.all.iter().map(|r| instance_option(&lang, r)));
         st.set_dialog_instance_options(ModelRc::from(Rc::new(VecModel::from(iopts))));
         st.set_dialog_instance(d.instance.clone().unwrap_or_default().into());
-        let mut aopts = vec![plain_option("", &t("serverAccountActive"))];
-        aopts.extend(self.accounts.accounts().iter().map(|a| {
+        let accounts = self.accounts.accounts();
+        // This option stores no account in the server: the name is the one active now, and the
+        // subtitle says that it follows it.
+        let active = match active(&accounts) {
+            Some(a) => fill(t("serverAccountActive"), &[("name", &a.name)]),
+            None => t("serverAccountActiveNone"),
+        };
+        let mut aopts = vec![crate::SelectOption {
+            subtitle: t("serverAccountActiveDesc").into(),
+            ..plain_option("", &active)
+        }];
+        aopts.extend(accounts.iter().map(|a| {
             crate::SelectOption {
                 value: a.id.as_str().into(),
                 label: a.name.as_str().into(),

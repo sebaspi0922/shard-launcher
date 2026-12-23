@@ -8,7 +8,7 @@
 //! proceso.
 
 mod comun;
-use comun::by_id;
+use comun::{by_id, teclado};
 
 use std::rc::Rc;
 
@@ -20,10 +20,11 @@ use shard_ui::doctor::Doctor;
 use shard_ui::errors::Failure;
 use shard_ui::first_run::FirstRun;
 use shard_ui::fixtures::{self, Recorder};
+use shard_ui::prefs::{AccentMode, UiPrefs};
 use shard_ui::settings::Settings;
 use shard_ui::theme::Style;
 use shard_ui::{
-    AccountsState, DoctorState, FirstRunState, LoadState, MainWindow, Route, SettingsState,
+    AccountsState, DoctorState, FirstRunState, LoadState, MainWindow, Notices, Route, SettingsState,
 };
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
@@ -168,6 +169,172 @@ fn scroll(a: &App, y: f32) {
     settle();
 }
 
+/// A section in the index of Ajustes.
+fn indice(a: &App, section: &str) -> ElementHandle {
+    by_id(&a.ui, "index-item")
+        .into_iter()
+        .find(|e| e.accessible_label().as_deref() == Some(section))
+        .unwrap_or_else(|| panic!("{section} is not in the index"))
+}
+
+/// Resize as winit sends it: physical size converted with the window's current scale (the
+/// test backend would use scale 1).
+fn resize_physical(ui: &MainWindow, w: f32, h: f32) {
+    let sf = ui.window().scale_factor();
+    ui.window().dispatch_event(WindowEvent::Resized {
+        size: slint::LogicalSize::new(w / sf, h / sf),
+    });
+    settle();
+}
+
+/// The index of Ajustes: a name per group, and a click takes the page to it. The wheel over it
+/// scrolls the page. The narrowest window has no room for it.
+fn indice_de_ajustes(a: &App) {
+    open_settings(a);
+    let ui = &a.ui;
+    let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+    let title = by_id(ui, "txt-title");
+    assert_eq!(title.len(), 1);
+    let p = title[0].absolute_position();
+    assert!(near(p.x, 108.0) && near(p.y, 48.0), "title at {p:?}");
+
+    let names: Vec<String> = by_id(ui, "index-item")
+        .iter()
+        .map(|e| e.accessible_label().unwrap().to_string())
+        .collect();
+    assert_eq!(names.len(), 8);
+    let marked = || -> Vec<String> {
+        by_id(ui, "index-item")
+            .iter()
+            .filter(|e| e.accessible_item_selected() == Some(true))
+            .map(|e| e.accessible_label().unwrap().to_string())
+            .collect()
+    };
+    for name in &names {
+        click(&indice(a, name));
+        assert_eq!(marked(), [name.as_str()]);
+        let group = by_id(ui, "group")
+            .into_iter()
+            .find(|e| e.accessible_label().as_deref() == Some(name.as_str()))
+            .unwrap_or_else(|| panic!("there is no group {name}"));
+        let top = group.absolute_position().y;
+        assert!((44.0..800.0).contains(&top), "{name} starts at {top}");
+    }
+
+    // The search finds a version: its strip takes room from the page and its row grows. The mark
+    // stays on the picked section, which is still in view, and also when the strip goes.
+    for name in &names[5..] {
+        click(&indice(a, name));
+        a.ctl.update_checking();
+        a.ctl.update_checked(Some(fixtures::sample_update()), true);
+        settle();
+        assert!(by_id(ui, "update-banner")[0].size().height > 1.0);
+        assert_eq!(marked(), [name.as_str()], "with the strip");
+        ui.global::<Notices>().invoke_update_dismiss();
+        settle();
+        assert_eq!(marked(), [name.as_str()], "without the strip");
+    }
+    // Forty Javas push it out of view: the mark says what is in view.
+    let javas = fixtures::sample_javas().into_iter().cycle().take(40);
+    a.settings.java_listed(Ok(javas.collect()));
+    settle();
+    assert_eq!(marked(), ["Java"]);
+
+    scroll(a, 0.0);
+    ui.window().dispatch_event(WindowEvent::PointerScrolled {
+        position: slint::LogicalPosition::new(150.0, 300.0),
+        delta_x: 0.0,
+        delta_y: -200.0,
+    });
+    settle();
+    let y = ui.global::<SettingsState>().get_scroll();
+    assert!(near(y, -200.0), "the wheel over the index leaves it at {y}");
+
+    scroll(a, 0.0);
+    // 1200 × 750 logical: the index fits and the groups keep their width.
+    resize_physical(ui, 960.0, 600.0);
+    assert_eq!(by_id(ui, "index-item").len(), 8);
+    let panel = &by_id(ui, "panel")[0];
+    let (x, w) = (panel.absolute_position().x, panel.size().width);
+    assert!(near(w, 720.0) && x + w < 1200.0, "panel at {x}, {w} wide");
+    // 960 × 600 logical, the minimum.
+    resize_physical(ui, 768.0, 480.0);
+    assert!(by_id(ui, "index-item").is_empty());
+    assert_eq!(by_id(ui, "txt-title").len(), 1);
+    let panel = &by_id(ui, "panel")[0];
+    let (x, w) = (panel.absolute_position().x, panel.size().width);
+    assert!(near(w, 720.0) && near(x, 92.0), "panel at {x}, {w} wide");
+}
+
+/// An accent chosen when it was on offer is still the accent now that it is not: opening Ajustes
+/// changes nothing, and its own swatch brings it back after trying another one.
+fn acento_guardado(a: &App) {
+    let saved = UiPrefs {
+        style: Style::Graphite,
+        accent: AccentMode::Preset,
+        accent_preset: 0xFF9B7BFF,
+        ..UiPrefs::default()
+    };
+    a.ctl.set_prefs(saved.clone());
+    open_settings(a);
+    scroll(a, 300.0);
+    let swatches = || -> Vec<(String, bool)> {
+        by_id(&a.ui, "swatch")
+            .iter()
+            .map(|e| {
+                (
+                    e.accessible_label().unwrap().to_string(),
+                    e.accessible_checked() == Some(true),
+                )
+            })
+            .collect()
+    };
+    let swatch = |name: &str, chosen| (name.to_owned(), chosen);
+    assert_eq!(
+        swatches(),
+        [
+            swatch("Acento ámbar", false),
+            swatch("Acento verde", false),
+            swatch("Acento guardado", true),
+        ]
+    );
+    assert_eq!(a.ctl.appearance.prefs(), saved);
+
+    click(&by_id(&a.ui, "swatch")[2]);
+    assert_eq!(a.ctl.appearance.prefs(), saved, "it was already chosen");
+    click(&by_id(&a.ui, "swatch")[1]);
+    assert_eq!(a.ctl.appearance.prefs().accent_preset, 0xFF4CC38A);
+    assert_eq!(
+        swatches(),
+        [
+            swatch("Acento ámbar", false),
+            swatch("Acento verde", true),
+            swatch("Acento guardado", false),
+        ]
+    );
+    click(&by_id(&a.ui, "swatch")[2]);
+    assert_eq!(a.ctl.appearance.prefs(), saved, "back to the saved one");
+}
+
+/// The saved color is within reach also with the accent of the style, in ui.json from before.
+fn acento_guardado_sin_usar(a: &App) {
+    a.ctl.set_prefs(UiPrefs {
+        style: Style::Graphite,
+        accent_preset: 0xFF9B7BFF,
+        ..UiPrefs::default()
+    });
+    open_settings(a);
+    scroll(a, 300.0);
+    assert_eq!(by_id(&a.ui, "swatch").len(), 3);
+    assert_eq!(a.ctl.appearance.prefs().accent, AccentMode::Style);
+    click(&by_label(&a.ui, "Acento guardado"));
+    let p = a.ctl.appearance.prefs();
+    assert_eq!(
+        (p.accent, p.accent_preset),
+        (AccentMode::Preset, 0xFF9B7BFF)
+    );
+}
+
 /// El último guardado de ajustes apuntado.
 fn last_save(rec: &Recorder) -> String {
     rec.take()
@@ -263,17 +430,23 @@ fn ajustes(a: &App) {
     assert_eq!(a.ctl.appearance.prefs().style, Style::Landscape);
     assert!(st.get_tunable(), "con paisaje se puede desenfocar");
     let swatches = by_id(&a.ui, "swatch");
-    assert_eq!(swatches.len(), 8);
+    assert_eq!(swatches.len(), 2);
     click(&swatches[1]);
     let saved = a.rec.take();
     assert!(
         saved
             .iter()
             .any(|x| x.contains("\"accent\":\"preset\"")
-                && x.contains(&format!("{}", 0xFF4FA8FFu32))),
+                && x.contains(&format!("{}", 0xFF4CC38Au32))),
         "{saved:?}"
     );
     assert_eq!(st.get_preset(), 1);
+    let slider = |label: &str| {
+        by_id(&a.ui, "slider")
+            .iter()
+            .any(|e| e.accessible_label().as_deref() == Some(label))
+    };
+    assert!(slider("Desenfoque") && slider("Oscurecido"));
     // Back to the default style for the rest (its card: "Shard" also names the brand mark).
     click(&by_id(&a.ui, "option")[0]);
     assert_eq!(a.ctl.appearance.prefs().style, Style::Shard);
@@ -283,9 +456,10 @@ fn ajustes(a: &App) {
     );
     a.rec.take();
 
-    // Desenfoque con el teclado: el cambio se ve ya y se guarda tras 400 ms.
-    let sliders = by_id(&a.ui, "slider");
-    assert!(!sliders.is_empty());
+    assert!(
+        !slider("Desenfoque") && !slider("Oscurecido"),
+        "Shard has no background to blur or darken"
+    );
     // «Elegir imagen…» pide el selector.
     click(&by_label(&a.ui, "Elegir imagen…"));
     assert_eq!(a.rec.take(), ["pick-background"]);
@@ -314,7 +488,7 @@ fn ajustes(a: &App) {
     );
 
     // Java: instalar 17 → progreso → instalada (aviso y nueva lista).
-    scroll(a, 1300.0);
+    click(&indice(a, "Java"));
     let installs = by_id(&a.ui, "install");
     assert_eq!(installs.len(), 4);
     click(&installs[1]);
@@ -381,7 +555,7 @@ fn ajustes(a: &App) {
 
     // Integraciones (diálogo de la clave de F4): quitar pide confirmación.
     a.keys.state(true);
-    scroll(a, 1684.0);
+    click(&indice(a, "Integraciones"));
     click(&by_label(&a.ui, "Quitar"));
     assert!(a.rec.take().is_empty(), "sin confirmar no se borra");
     let quitar: Vec<_> = ElementHandle::find_by_accessible_label(&a.ui, "Quitar").collect();
@@ -393,7 +567,7 @@ fn ajustes(a: &App) {
         .set_dialog_open(false);
     settle();
 
-    // Acerca de: copiar la carpeta de datos y buscar versión nueva.
+    // Copies the data folder and looks for a new version.
     click(&by_label(&a.ui, "Copiar"));
     assert_eq!(a.rec.take(), [format!("copy {}", fixtures::DATA_DIR)]);
     assert_eq!(a.ui.get_toast_message(), "Copiado");
@@ -403,10 +577,7 @@ fn ajustes(a: &App) {
     assert!(st.get_update_checking());
     assert_eq!(st.get_update_description(), "Buscando…");
     a.ctl.update_checked(None, true);
-    assert_eq!(
-        st.get_update_description(),
-        format!("Tienes la última versión ({}).", env!("CARGO_PKG_VERSION"))
-    );
+    assert_eq!(st.get_update_description(), "Tienes la última versión");
     // Con la actualización instalada («Listo») «Buscar» no consulta ni cambia el estado.
     a.ctl.update_installed(Ok("/x/Shard.AppImage".into()));
     let listo = st.get_update_description();
@@ -484,13 +655,23 @@ fn doctor(a: &App) {
         (1, 1, 1)
     );
     assert_eq!(st.get_diagnoses().row_count(), 3);
-    assert!(
-        by_id(&a.ui, "diag").len() >= 2,
-        "las que caben sin desplazar"
+    assert_eq!(by_id(&a.ui, "diag").len(), 3);
+    assert_eq!(status(a), "2 problemas y 1 nota");
+    assert_eq!(
+        by_id(&a.ui, "possible-cause").len(),
+        1,
+        "the 64 % warning, not the 40 % note"
     );
+    let details = by_id(&a.ui, "diag-detail");
+    assert_eq!(details.len(), 1, "nothing already on screen is repeated");
+    assert_eq!(
+        details[0].accessible_label().as_deref(),
+        Some("saves/Mundo de verano/session.lock")
+    );
+    assert_eq!(by_id(&a.ui, "auto-fix").len(), 1, "one primary");
 
     // Abrir el crash report.
-    click(&by_label(&a.ui, "Abrir crash report"));
+    click(&by_label(&a.ui, "Ver informe completo"));
     let asked = a.rec.take();
     assert!(
         asked[0].starts_with("open-path /home/user/.local/share/shard/instances/survival-amigos"),
@@ -610,6 +791,14 @@ fn last_seq(asked: &[String]) -> u64 {
         .unwrap_or_else(|| panic!("sin seq: {last}"))
 }
 
+/// The fixed line over the list of the Doctor.
+fn status(a: &App) -> String {
+    by_id(&a.ui, "txt-doctor-status")[0]
+        .accessible_label()
+        .unwrap_or_default()
+        .into()
+}
+
 fn identificar_y_arreglar(a: &App) {
     let st = a.ui.global::<DoctorState>();
     a.doctor.open("survival-amigos");
@@ -648,6 +837,11 @@ fn identificar_y_arreglar(a: &App) {
         by_id(&a.ui, "auto-fix").is_empty(),
         "el botón se oculta mientras hay plan"
     );
+    // The plan takes the place of the findings, with its own two buttons.
+    assert_eq!(by_id(&a.ui, "plan-item").len(), 3);
+    for id in ["diag", "cancel", "close"] {
+        assert!(by_id(&a.ui, id).is_empty(), "{id} with the plan open");
+    }
 
     // Cancelar vuelve atrás sin pedir nada.
     click(&by_id(&a.ui, "auto-cancel")[0]);
@@ -678,8 +872,44 @@ fn identificar_y_arreglar(a: &App) {
         "{asked:?}"
     );
     assert!(st.get_plan().row_data(0).unwrap().ok);
+    // Until the new analysis arrives the findings are the old ones: starting from them would
+    // throw that analysis away.
+    assert!(st.get_applying());
+    assert_eq!(
+        status(a),
+        "Revisando el último cierre, los registros y los mods…"
+    );
+    st.invoke_auto_fix();
+    assert!(a.rec.take().is_empty());
     let mut r = fixtures::sample_report();
     r.can_undo = true;
+    a.doctor.report(last_seq(&asked), Ok(r.clone()));
+    settle();
+    assert!(!st.get_applying());
+    assert!(!by_id(&a.ui, "diag").is_empty(), "the findings are back");
+    assert_eq!(status(a), "2 problemas y 1 nota");
+    // The log is still the one of the crash: fixing again what it says is not the next step.
+    assert!(by_id(&a.ui, "auto-fix").is_empty(), "no primary");
+    by_label(
+        &a.ui,
+        "Juega de nuevo para comprobar los arreglos. Lo de abajo puede ser de la última partida.",
+    );
+
+    // With nothing left to fix, the results and «Deshacer» are still there.
+    click(&by_label(&a.ui, "Volver a analizar"));
+    let asked = a.rec.take();
+    let empty = shard_ui::doctor::Report {
+        can_undo: true,
+        ..Default::default()
+    };
+    a.doctor.report(last_seq(&asked), Ok(empty));
+    settle();
+    assert_eq!(status(a), "No vemos ningún problema");
+    assert_eq!(by_id(&a.ui, "plan-item").len(), 3);
+    assert_eq!(by_id(&a.ui, "auto-undo").len(), 1);
+    assert!(by_id(&a.ui, "auto-fix").is_empty(), "nothing to propose");
+    click(&by_label(&a.ui, "Volver a analizar"));
+    let asked = a.rec.take();
     a.doctor.report(last_seq(&asked), Ok(r));
     settle();
     assert_eq!(
@@ -691,6 +921,7 @@ fn identificar_y_arreglar(a: &App) {
     // Deshacer.
     click(&by_id(&a.ui, "auto-undo")[0]);
     assert_eq!(a.rec.take(), ["undo survival-amigos"]);
+    assert_eq!(status(a), "Deshaciendo…");
     // «Volver a analizar» con el deshacer en vuelo no lo suelta: cuando llega
     // el informe no reaparecen «Deshacer» ni «Identificar y arreglar».
     click(&by_label(&a.ui, "Volver a analizar"));
@@ -724,6 +955,172 @@ fn identificar_y_arreglar(a: &App) {
             .find(|e| e.accessible_label().as_deref() == Some("Cerrar"))
             .unwrap(),
     );
+}
+
+/// A plan with nothing that can be applied: the single fixes are still there, and after one of
+/// them the dialog is as when it opens. If every action failed, it can be tried again.
+fn planes_que_no_arreglan(a: &App) {
+    let st = a.ui.global::<DoctorState>();
+    let shown = |id: &str| by_id(&a.ui, id).len();
+    a.doctor.open("survival-amigos");
+    let seq = last_seq(&a.rec.take());
+    a.doctor.report(seq, Ok(fixtures::sample_report()));
+    settle();
+    click(&by_id(&a.ui, "auto-fix")[0]);
+    let seq = last_seq(&a.rec.take());
+    a.doctor.planned(seq, Ok(Default::default()));
+    settle();
+    assert_eq!(
+        status(a),
+        "No hay nada que se pueda arreglar automáticamente."
+    );
+    click(&by_id(&a.ui, "apply-fix")[0]);
+    assert_eq!(a.rec.take(), ["fix survival-amigos mod_dependency"]);
+    a.doctor.fixed("survival-amigos", Ok(String::new()));
+    settle();
+    assert_eq!((shown("cancel"), shown("close")), (1, 1), "while analyzing");
+    let seq = last_seq(&a.rec.take());
+    a.doctor.report(seq, Ok(fixtures::sample_report()));
+    settle();
+    assert_eq!(st.get_auto_stage(), 0);
+    assert_eq!(status(a), "2 problemas y 1 nota");
+
+    click(&by_id(&a.ui, "auto-fix")[0]);
+    let seq = last_seq(&a.rec.take());
+    a.doctor.planned(seq, Ok(fixtures::sample_plan(false)));
+    settle();
+    click(&by_id(&a.ui, "auto-apply")[0]);
+    let seq = last_seq(&a.rec.take());
+    let mut failed = fixtures::sample_plan(true);
+    for action in &mut failed.actions {
+        action.result = action.result.take().map(|(_, m)| (false, m));
+    }
+    a.doctor.planned(seq, Ok(failed));
+    let seq = last_seq(&a.rec.take());
+    a.doctor.report(seq, Ok(fixtures::sample_report()));
+    settle();
+    assert_eq!(st.get_auto_stage(), 4);
+    assert_eq!(shown("auto-fix"), 1, "nothing was fixed: try again");
+    assert_eq!(shown("play-again"), 0);
+    click(&by_id(&a.ui, "close")[0]);
+}
+
+/// With the keyboard, the focus never stays on a button that is gone: Esc keeps closing.
+fn doctor_con_teclado(a: &App) {
+    let st = a.ui.global::<DoctorState>();
+    let focus = || teclado::focused(&a.ui).map(|f| f.id).unwrap_or_default();
+    let open_on = |id: &str| {
+        a.doctor.open("survival-amigos");
+        let seq = last_seq(&a.rec.take());
+        a.doctor.report(seq, Ok(fixtures::sample_report()));
+        settle();
+        for _ in 0..12 {
+            teclado::tab(&a.ui);
+            if focus() == id {
+                return;
+            }
+        }
+        panic!("Tab does not reach {id}");
+    };
+
+    open_on("auto-fix");
+    teclado::enter(&a.ui);
+    let seq = last_seq(&a.rec.take());
+    a.doctor.planned(seq, Ok(fixtures::sample_plan(false)));
+    settle();
+    assert_eq!(focus(), "auto-apply", "the same button, now with the plan");
+    teclado::shift_tab(&a.ui);
+    assert_eq!(focus(), "auto-cancel");
+    teclado::enter(&a.ui);
+    settle();
+    assert_eq!(st.get_auto_stage(), 0);
+    teclado::esc(&a.ui);
+    assert!(!st.get_open(), "Esc after cancelling the plan");
+
+    // The button that had the focus goes away with the plan: with nothing to apply, all of
+    // them; with something, all but the primary.
+    let nothing = shard_ui::doctor::Plan::default();
+    for (id, plan) in [
+        ("auto-fix", &nothing),
+        ("close", &nothing),
+        ("close", &fixtures::sample_plan(false)),
+        ("cancel", &fixtures::sample_plan(false)),
+        ("open-report", &fixtures::sample_plan(false)),
+    ] {
+        for back in [false, true] {
+            open_on("auto-fix");
+            let seq = {
+                teclado::enter(&a.ui);
+                last_seq(&a.rec.take())
+            };
+            for _ in 0..12 {
+                if focus() == id {
+                    break;
+                }
+                teclado::tab(&a.ui);
+            }
+            assert_eq!(focus(), id);
+            a.doctor.planned(seq, Ok(plan.clone()));
+            settle();
+            assert_eq!(st.get_auto_stage(), 2);
+            if back {
+                for _ in 0..12 {
+                    if focus() == "auto-cancel" {
+                        break;
+                    }
+                    teclado::tab(&a.ui);
+                }
+                assert_eq!(focus(), "auto-cancel", "Tab stays in the dialog ({id})");
+                teclado::enter(&a.ui);
+                settle();
+                assert_eq!(st.get_auto_stage(), 0);
+            }
+            teclado::esc(&a.ui);
+            assert!(!st.get_open(), "Esc with the focus on {id}, back: {back}");
+        }
+    }
+
+    // The row of the fix is gone as soon as the new analysis starts.
+    open_on("apply-fix");
+    teclado::enter(&a.ui);
+    assert_eq!(a.rec.take(), ["fix survival-amigos mod_dependency"]);
+    settle();
+    a.doctor.fixed("survival-amigos", Ok(String::new()));
+    settle();
+    assert_eq!(st.get_state(), LoadState::Loading);
+    teclado::esc(&a.ui);
+    assert!(!st.get_open(), "Esc before the new report arrives");
+    a.rec.take();
+}
+
+/// Doctor reads nothing of Bedrock: it says so instead of «No vemos ningún problema».
+fn doctor_en_bedrock(a: &App) {
+    a.ctl.set_instances(comun::mixta());
+    let st = a.ui.global::<DoctorState>();
+    a.doctor.open("create-aeronautica");
+    let seq = last_seq(&a.rec.take());
+    a.doctor.open("survival-amigos");
+    assert!(a.rec.take().is_empty(), "nothing to analyze");
+    a.doctor.report(seq, Ok(fixtures::sample_report()));
+    settle();
+    assert_eq!(st.get_diagnoses().row_count(), 0, "the report of the other");
+    by_label(&a.ui, "Doctor no revisa Bedrock");
+    let shown = |id: &str| by_id(&a.ui, id).len();
+    assert_eq!(shown("close"), 1);
+    for id in ["cancel", "undo", "auto-undo", "auto-cancel", "auto-fix"] {
+        assert_eq!(shown(id), 0, "{id} in the footer");
+    }
+    click(&by_id(&a.ui, "close")[0]);
+
+    // The next one, Java or Horizon, is analyzed as always.
+    for id in ["create-aeronautica", "skyblock-tecnico"] {
+        a.doctor.open(id);
+        assert!(!st.get_unsupported(), "{id}");
+        assert!(a.rec.take()[0].starts_with(&format!("diagnose {id} ")));
+    }
+    st.set_open(false);
+    st.invoke_closed();
+    a.ctl.set_instances(fixtures::sample_instances());
 }
 
 fn primer_arranque(a: &App) {
@@ -936,10 +1333,17 @@ fn fase5() {
         },
     )))
     .expect("plataforma");
+    // Before `a`: the newest app is the one `doctor::with` and the like reach.
+    indice_de_ajustes(&app("es"));
+    acento_guardado(&app("es"));
+    acento_guardado_sin_usar(&app("es"));
     let a = app("es");
     ajustes(&a);
     doctor(&a);
     identificar_y_arreglar(&a);
+    planes_que_no_arreglan(&a);
+    doctor_con_teclado(&a);
+    doctor_en_bedrock(&a);
     primer_arranque(&a);
     avisos_de_importar_en_el_idioma_de_la_interfaz();
     origen_con_su_launcher();

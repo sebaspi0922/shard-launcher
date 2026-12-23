@@ -6,18 +6,20 @@
 //! A single `#[test]`: the Slint test backend starts once per process.
 
 mod comun;
+use comun::teclado::{enter, focused, quitar_foco, tab};
 use comun::{NoActions, by_id, click_y_settle as click, settle, type_text};
 
 use std::rc::Rc;
 
 use i_slint_backend_testing::ElementHandle;
-use shard_ui::accounts::{Accounts, Login};
+use i_slint_core::window::WindowInner;
+use shard_ui::accounts::{Account, Accounts, Login};
 use shard_ui::controller::Controller;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::skins::{Apply, Skins};
 use shard_ui::{AccountsState, LoginPhase, MainWindow, Route, SkinsState};
-use slint::platform::{PointerEventButton, WindowEvent};
+use slint::platform::{Clipboard, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
 
 struct App {
@@ -73,7 +75,7 @@ fn stage_pixels(ui: &MainWindow) -> Vec<u8> {
     let (p, sz) = (e.absolute_position(), e.size());
     let w = snap.width() as usize;
     let mut out = Vec::new();
-    // Without the model label (above) or the help (below).
+    // Without the preview label (above) or the help (below).
     for y in (p.y + 60.0) as usize..(p.y + sz.height - 40.0) as usize {
         let row =
             &snap.as_bytes()[(y * w + p.x as usize) * 4..(y * w + (p.x + sz.width) as usize) * 4];
@@ -84,6 +86,13 @@ fn stage_pixels(ui: &MainWindow) -> Vec<u8> {
 
 fn toast(ui: &MainWindow) -> String {
     ui.get_toast_message().to_string()
+}
+
+fn clipboard(ui: &MainWindow) -> Option<String> {
+    WindowInner::from_pub(ui.window())
+        .context()
+        .platform()
+        .clipboard_text(Clipboard::DefaultClipboard)
 }
 
 fn panel_cambia_de_cuenta_y_quita_con_confirmacion() {
@@ -129,6 +138,41 @@ fn panel_cambia_de_cuenta_y_quita_con_confirmacion() {
         detail: "y".into(),
     }));
     assert!(a.ui.get_toast_error());
+}
+
+/// A list that does not fit opens with the active account in sight, the only one with a mark, and
+/// ends or starts at half a row, so that it shows there is more.
+fn una_lista_larga_se_ve_cortada_y_con_la_activa() {
+    let a = app("es");
+    let st = a.ui.global::<AccountsState>();
+    // Which one is active and how many rows down the list it shows.
+    for (active, down) in [(0, 0.0), (8, 8.0), (9, 8.0), (10, 8.5)] {
+        let many = (0..11).map(|i| Account {
+            id: format!("c{i}"),
+            name: format!("Cuenta_{i:02}"),
+            microsoft: false,
+            unavailable: false,
+            skin_url: None,
+            active: i == active,
+        });
+        st.set_panel_open(false);
+        a.acc.set_accounts(Ok(many.collect()));
+        settle();
+        st.set_panel_open(true);
+        settle();
+        let title = &by_id(&a.ui, "txt-panel-title")[0];
+        let top = title.absolute_position().y + title.size().height + 12.0;
+        // The gap over the actions: 8 + 1 + 8.
+        let bottom = by_id(&a.ui, "action")[0].absolute_position().y - 17.0;
+        assert_eq!((bottom - top) / 58.0, 9.5, "activa {active}");
+        // The rows out of sight are not among the elements.
+        let name = format!("Cuenta_{active:02}");
+        let row = by_id(&a.ui, "account")
+            .into_iter()
+            .find(|e| e.accessible_label().as_deref() == Some(name.as_str()))
+            .expect("the active account is in sight");
+        assert_eq!((row.absolute_position().y - top) / 58.0, down, "{name}");
+    }
 }
 
 fn alta_offline_valida_el_nombre() {
@@ -234,15 +278,34 @@ fn login_de_microsoft_con_codigo_y_caducidad() {
     assert_eq!(st.get_verification_label(), "www.microsoft.com/link");
     assert_eq!(st.get_expires_label(), "15:00");
 
-    click(&by_label(&a.ui, "Abrir navegador")[0]);
-    assert_eq!(a.rec.take(), ["open https://www.microsoft.com/link"]);
+    // The address opens the page and copies nothing.
+    let open = "open https://www.microsoft.com/link";
+    click(&by_label(&a.ui, "www.microsoft.com/link")[0]);
+    assert_eq!(a.rec.take(), [open]);
+    assert_eq!((toast(&a.ui).as_str(), clipboard(&a.ui)), ("", None));
+    // One press copies the code and opens the page.
+    click(&by_label(&a.ui, "Copiar código y abrir")[0]);
+    assert_eq!(a.rec.take(), [open]);
+    assert_eq!(clipboard(&a.ui).as_deref(), Some("K7QF-M2XP"));
+    assert_eq!(toast(&a.ui), "Copiado");
+    a.ui.set_toast_message("".into());
     click(&by_label(&a.ui, "Copiar código")[0]);
+    assert!(a.rec.take().is_empty(), "solo copia");
     assert_eq!(toast(&a.ui), "Copiado");
 
-    // Time passes: the countdown goes down and at 0 it expires.
-    a.clock.set(61_000);
-    i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
-    assert_eq!(st.get_expires_label(), "13:59");
+    // Time passes: the countdown goes down, warns in the last minute and at 0 it expires.
+    for (secs, label, soon) in [
+        (61, "13:59", false),
+        (840, "1:00", false),
+        (841, "0:59", true),
+    ] {
+        a.clock.set(secs * 1000);
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
+        assert_eq!(
+            (st.get_expires_label().as_str(), st.get_expires_soon()),
+            (label, soon)
+        );
+    }
     a.clock.set(900_000);
     i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
     assert_eq!(st.get_login_phase(), LoginPhase::Expired);
@@ -322,7 +385,9 @@ fn skins_cambiar_modelo_capa_y_restablecer() {
     assert!(st.get_has_texture());
     assert!(st.get_slim());
     assert!(!st.get_can_apply());
-    assert_eq!(by_id(&a.ui, "stage").len(), 3);
+    // One surface, with the two still sides on it.
+    assert_eq!(by_id(&a.ui, "stage").len(), 1);
+    assert_eq!(by_id(&a.ui, "skin-side").len(), 2);
 
     // Switching to «Clásica» repaints the viewer with 4-wide arms and allows applying.
     let before = stage_pixels(&a.ui);
@@ -408,6 +473,27 @@ fn skins_cambiar_modelo_capa_y_restablecer() {
     assert_eq!(a.rec.take(), ["cape a1 -"]);
     a.skins
         .cape_done("a1", a.skins.cape_turn(), Ok(fixtures::sample_profile()));
+    settle();
+
+    // With the keyboard: the focus stays on the cape while it is applied and afterwards.
+    let on_it = || focused(&a.ui).is_some_and(|f| f.id == "cape" && f.etiqueta == "Aniversario");
+    let reached = (0..60).any(|_| {
+        tab(&a.ui);
+        on_it()
+    });
+    assert!(reached, "Tab no llega a la capa");
+    enter(&a.ui);
+    assert_eq!(a.rec.take(), ["cape a1 c2"]);
+    // Neither does a click on another one, which has to wait, take it away.
+    click(&by_label(&a.ui, "Sin capa")[0]);
+    assert!(a.rec.take().is_empty(), "una a la vez");
+    assert!(on_it(), "el foco se fue a {:?}", focused(&a.ui));
+    let mut p = fixtures::sample_profile();
+    p.capes[0].active = false;
+    p.capes[1].active = true;
+    a.skins.cape_done("a1", a.skins.cape_turn(), Ok(p));
+    settle();
+    assert!(on_it(), "el foco se fue a {:?}", focused(&a.ui));
 
     // Reset asks for confirmation.
     click(&by_id(&a.ui, "reset")[0]);
@@ -567,17 +653,69 @@ fn skins_sin_cuenta_y_offline() {
     settle();
     let st = a.ui.global::<SkinsState>();
     assert!(!st.get_has_account());
-    click(&by_label(&a.ui, "Add account")[0]);
-    assert!(a.ui.global::<AccountsState>().get_panel_open());
-    a.ui.global::<AccountsState>().set_panel_open(false);
+    let acc = a.ui.global::<AccountsState>();
+    let press = |label: &str| {
+        let button = by_id(&a.ui, "empty-action").remove(0);
+        assert_eq!(button.accessible_label().as_deref(), Some(label));
+        click(&button);
+    };
+    a.rec.take();
+    // Straight to the Microsoft login: the panel also offers offline accounts, which have no
+    // skins.
+    press("Add Microsoft account");
+    assert_eq!(a.rec.take(), ["login 1"]);
+    assert!(acc.get_login_open() && !acc.get_panel_open());
+    acc.invoke_login_cancel();
 
     a.acc.set_accounts(Ok(fixtures::offline_accounts()));
     settle();
     assert!(st.get_has_account() && !st.get_microsoft());
     a.rec.take();
-    click(&by_id(&a.ui, "empty-action")[0]);
-    assert!(a.ui.global::<AccountsState>().get_login_open());
-    assert_eq!(a.rec.take(), ["login 1"]);
+    press("Add Microsoft account");
+    assert!(acc.get_login_open());
+    // The cancelled attempt was the second one.
+    assert_eq!(a.rec.take(), ["login 3"]);
+    acc.invoke_login_cancel();
+
+    // With a Microsoft account in the list it is enough to switch.
+    let mut list = fixtures::sample_accounts();
+    list[0].active = false;
+    list[1].active = true;
+    a.acc.set_accounts(Ok(list));
+    settle();
+    assert!(!st.get_microsoft());
+    a.rec.take();
+    press("Switch account");
+    assert!(acc.get_panel_open() && !acc.get_login_open());
+    assert!(a.rec.take().is_empty());
+}
+
+/// The light behind the skin is grey: a coloured one would change how its colours are seen.
+fn el_escenario_es_neutro() {
+    let a = app("es");
+    a.ui.set_route(Route::Skins);
+    a.skins
+        .set_profile("a1", a.skins.profile_seq(), Ok(fixtures::sample_profile()));
+    a.skins.texture_loaded(
+        fixtures::SKIN_URL,
+        Some(fixtures::sample_texture(fixtures::SKIN_URL)),
+    );
+    settle();
+    let stage = by_id(&a.ui, "stage").remove(0);
+    let (p, size) = (stage.absolute_position(), stage.size());
+    let snap = a.ui.window().take_snapshot().unwrap();
+    let pixel = |x: f32, y: f32| {
+        let i = (p.y + y) as usize * snap.width() as usize + (p.x + x) as usize;
+        let c = snap.as_slice()[i];
+        [c.r, c.g, c.b]
+    };
+    // A corner, and the space over the head.
+    let (far, near) = (pixel(10.0, size.height - 10.0), pixel(240.0, 12.0));
+    for c in [far, near] {
+        let spread = c.iter().max().unwrap() - c.iter().min().unwrap();
+        assert!(spread <= 12, "the stage is tinted: {c:?}");
+    }
+    assert!(near[0] > far[0], "no light: {near:?} and {far:?}");
 }
 
 fn cuenta_antigua_visible_sin_activacion() {
@@ -608,21 +746,37 @@ fn cuenta_antigua_visible_sin_activacion() {
     assert_eq!(st.get_remove_id(), "antigua");
 }
 
-// The labeled field (LabeledField) also scrolls to the cursor: with a name that does not
-// fit, the end is seen, and when going back to the start it returns to its place.
+// The labeled field (LabeledField) has its name above, still, and a click on it goes to the
+// field. It also scrolls to the cursor: with a name that does not fit, the end is seen, and
+// when going back to the start it returns to its place.
 fn campo_con_etiqueta_se_desplaza_hasta_el_cursor() {
     let a = app("en");
     click(&by_label(&a.ui, "NadiaK")[0]);
     click(&by_label(&a.ui, "Add offline account")[0]);
     let field = by_id(&a.ui, "field").into_iter().next().unwrap();
-    let input = field
-        .query_descendants()
-        .match_id("LabeledField::input")
-        .find_first()
-        .unwrap();
+    let part = |id: &str| {
+        field
+            .query_descendants()
+            .match_id(format!("LabeledField::{id}"))
+            .find_first()
+            .unwrap()
+    };
+    let (input, label, frame) = (part("input"), part("lab"), part("box"));
+    let label_end = || label.absolute_position().y + label.size().height;
+    let empty = label_end();
+    assert!(empty <= frame.absolute_position().y, "the name is above");
+    quitar_foco(&a.ui);
+    assert_eq!(focused(&a.ui), None);
+    click(&label);
+    type_text(&a.ui, "a");
+    assert_eq!(field.accessible_value().as_deref(), Some("a"));
+    assert_eq!(label_end(), empty, "the name does not move");
+    field.set_accessible_value("");
+    settle();
+
     let x0 = input.absolute_position().x;
-    // Right edge of the text area (14 margin on the right).
-    let right = field.absolute_position().x + field.size().width - 14.0;
+    // Right edge of the text area (12 margin on the right).
+    let right = field.absolute_position().x + field.size().width - 12.0;
     let name = "nombre_demasiado_largo_".repeat(4);
     type_text(&a.ui, &name);
     assert!(
@@ -660,6 +814,7 @@ fn cuentas_y_skins() {
     )))
     .unwrap();
     panel_cambia_de_cuenta_y_quita_con_confirmacion();
+    una_lista_larga_se_ve_cortada_y_con_la_activa();
     cuenta_antigua_visible_sin_activacion();
     alta_offline_valida_el_nombre();
     campo_con_etiqueta_se_desplaza_hasta_el_cursor();
@@ -667,4 +822,5 @@ fn cuentas_y_skins() {
     skins_cambiar_modelo_capa_y_restablecer();
     skins_resultados_viejos_y_reintentos();
     skins_sin_cuenta_y_offline();
+    el_escenario_es_neutro();
 }

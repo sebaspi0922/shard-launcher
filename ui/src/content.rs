@@ -24,13 +24,14 @@ use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecM
 
 use lcore::instance::Edition;
 
-use crate::controller::{Controller, sync};
+use crate::controller::{Controller, nombre_de_url, sync};
 use crate::create_instance::version_line;
 use crate::errors::Failure;
+use crate::inst_content::plural;
 use crate::instances::Record;
 use crate::{
-    ContentState, InstanceItem, InstanceTab, LaunchState, MainWindow, ModpackPhase, PillItem,
-    ProjectItem, Route, SelectOption, SheetVersion, art, i18n,
+    ContentState, InstanceItem, InstanceTab, LaunchState, MainWindow, ModpackNotice, ModpackPhase,
+    Notices, PillItem, ProjectItem, Route, SelectOption, SheetVersion, art, i18n,
 };
 
 // --- Pure logic ---------------------------------------------------------
@@ -50,6 +51,8 @@ pub const SORTS: [&str; 5] = ["relevance", "downloads", "follows", "newest", "up
 pub const FILTER_LOADERS: [&str; 4] = ["fabric", "quilt", "forge", "neoforge"];
 /// Results per page.
 pub const PAGE: u32 = 20;
+/// Warnings of an installed modpack listed in its dialog; the rest are counted.
+const WARNINGS_SHOWN: usize = 4;
 /// Wait after typing before searching.
 pub const DEBOUNCE: Duration = Duration::from_millis(350);
 /// The next page is requested when fewer than this many px remain below.
@@ -72,6 +75,20 @@ pub fn edition_kinds(edition: Edition) -> &'static [&'static str] {
 /// Edition of an instance in the list.
 pub fn record_edition(r: &Record) -> Edition {
     Edition::parse(&r.edition).unwrap_or(Edition::Java)
+}
+
+/// What fits in `r`: its version and loader in Java, the instance itself in Horizon.
+fn for_instance(f: &mut Filters, r: &Record) {
+    match record_edition(r) {
+        Edition::Java => {
+            f.mc = Some(r.mc.clone());
+            f.loader = FILTER_LOADERS
+                .contains(&r.loader.as_str())
+                .then(|| r.loader.clone());
+        }
+        Edition::Horizon => f.instance = Some(r.id.clone()),
+        Edition::Bedrock => {}
+    }
 }
 
 /// Version line of an instance: «1.21.4 · Fabric» in Java; in Bedrock and Horizon, the
@@ -515,31 +532,54 @@ pub fn version_meta(lang: &str, v: &Version, shown: (bool, bool)) -> String {
     parts.join("  ·  ")
 }
 
-/// Data line of the project page: «Mod · Modrinth · 98,4 M descargas · 1,09 M seguidores»,
-/// without the counts that are 0 (CurseForge gives no followers).
-fn project_facts(lang: &str, p: &Project) -> String {
-    let count = |key: &str, n: u64| {
+/// Name of where a project comes from (`modrinth`, `curseforge` or `horizon`).
+pub fn source_name(lang: &str, id: &str) -> String {
+    match id {
+        "curseforge" => "CurseForge".into(),
+        "horizon" => i18n::text(lang, "editionHorizon"),
+        _ => "Modrinth".into(),
+    }
+}
+
+/// Downloads and followers of a project, without the ones that are 0. Followers only from
+/// Modrinth: CurseForge gives its thumbs up there and Horizon the stars of the repository.
+fn project_counts(lang: &str, p: &Project) -> Vec<String> {
+    let follows = if p.source == "modrinth" { p.follows } else { 0 };
+    [
+        ("contentDownloads", p.downloads),
+        ("contentFollows", follows),
+    ]
+    .into_iter()
+    .filter(|(_, n)| *n > 0)
+    .map(|(key, n)| {
         let args = [
             ("count", &*n.to_string()),
             ("short", &*crate::home::compact(lang, n)),
         ];
-        (n > 0).then(|| message(lang, key, &args))
-    };
-    let source = match p.source.as_str() {
-        "curseforge" => "CurseForge".into(),
-        "horizon" => i18n::text(lang, "editionHorizon"),
-        _ => "Modrinth".into(),
-    };
-    [
-        Some(i18n::text(lang, kind_singular_key(p.kind()))),
-        Some(source),
-        count("contentDownloads", p.downloads),
-        count("contentFollows", p.follows),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" · ")
+        message(lang, key, &args)
+    })
+    .collect()
+}
+
+/// Data line of the project page: «Mod · Modrinth · 98,4 M descargas · 1,09 M seguidores».
+fn project_facts(lang: &str, p: &Project) -> String {
+    let mut parts = vec![
+        i18n::text(lang, kind_singular_key(p.kind())),
+        source_name(lang, &p.source),
+    ];
+    parts.extend(project_counts(lang, p));
+    parts.join(" · ")
+}
+
+/// Data line of a card: «98,4 M descargas · 1,09 M seguidores · optimización, utilidad», with
+/// two categories at most.
+fn card_meta(lang: &str, p: &Project) -> String {
+    let mut parts = project_counts(lang, p);
+    let categories = &p.categories[..p.categories.len().min(2)];
+    if !categories.is_empty() {
+        parts.push(categories.join(", "));
+    }
+    parts.join(" · ")
 }
 
 /// ICU message from the ARB with arguments and, if there is one, a plural (`=0`, `=1`,
@@ -766,7 +806,27 @@ struct Sheet {
     blocked: bool,
 }
 
-/// Modpack dialog.
+/// Name to show while a modpack installs: the one typed, the project's or the file's.
+fn pack_label(name: &str, title: &str, source: &str) -> String {
+    for known in [name.trim(), title] {
+        if !known.is_empty() {
+            return known.to_owned();
+        }
+    }
+    // `?` and `#` are valid in the name of a file on disk.
+    let file = if source.starts_with("http://") || source.starts_with("https://") {
+        nombre_de_url(source)
+    } else {
+        source.rsplit(['/', '\\']).next().unwrap_or(source)
+    };
+    let stem = file
+        .strip_suffix(".mrpack")
+        .or_else(|| file.strip_suffix(".zip"))
+        .unwrap_or(file);
+    if stem.is_empty() { source } else { stem }.to_owned()
+}
+
+/// Modpack install: `open` is the dialog, `busy` the work; they are independent.
 #[derive(Debug, Clone, Default)]
 struct Modpack {
     open: bool,
@@ -780,19 +840,25 @@ struct Modpack {
     error: Option<Failure>,
     done: Option<ModpackDone>,
     attempt: u64,
+    /// Name shown while it installs.
+    label: String,
+    /// The project page is under the dialog and goes with it the first time it closes.
+    over_sheet: bool,
+    /// Another one was asked for while this one installs.
+    refused: bool,
 }
 
 /// Icons kept at most; those of the visible page and project page are never dropped.
 ///
 /// Memory in the worst case: for each icon the card and the project page versions, already
 /// scaled, are always kept, whatever the source. With the cap full that is
-/// 200 x (64² + 64²) x 4 x scale² bytes: 6.3 MiB at scale 1, 25 MiB at scale 2 and about
-/// 56 MiB at scale 3 (Windows at 300 %). Scaling the project page one only for the open
+/// 200 x (56² + 64²) x 4 x scale² bytes: 5.5 MiB at scale 1, 22 MiB at scale 2 and about
+/// 50 MiB at scale 3 (Windows at 300 %). Scaling the project page one only for the open
 /// page's icon would reduce it, but it forces re-reading the icon when opening it
 /// (flicker); it stays as a product decision.
 pub const ICONS_CAP: usize = 200;
 /// Logical side of a card's icon and of the project page's.
-pub const CARD_ICON: f32 = 64.0;
+pub const CARD_ICON: f32 = 56.0;
 pub const SHEET_ICON: f32 = 64.0;
 
 /// Icon already scaled to the size at which it is painted (the original is not kept).
@@ -850,6 +916,7 @@ pub struct Content {
     modpack_progress: Cell<Option<(u64, u64)>>,
     debounce: slint::Timer,
     items: Rc<VecModel<ProjectItem>>,
+    edition_items: Rc<VecModel<PillItem>>,
     versions: Rc<VecModel<SheetVersion>>,
 }
 
@@ -1026,11 +1093,13 @@ impl Content {
             modpack_progress: Cell::new(None),
             debounce: slint::Timer::default(),
             items: Rc::new(VecModel::default()),
+            edition_items: Rc::new(VecModel::default()),
             versions: Rc::new(VecModel::default()),
         });
         CONTENT.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<ContentState>();
         st.set_items(ModelRc::from(me.items.clone()));
+        st.set_edition_items(ModelRc::from(me.edition_items.clone()));
         st.set_sheet_versions(ModelRc::from(me.versions.clone()));
         on!(me, st, on_shown, |c| c.shown());
         on!(me, st, on_edition_changed, |c, v| c.choose_edition(&v));
@@ -1051,6 +1120,8 @@ impl Content {
             .update_filters(|f| f.sort = v.to_string(), false));
         on!(me, st, on_text_edited, |c, v| c
             .update_filters(|f| f.text = v.to_string(), true));
+        on!(me, st, on_reset_filters, |c| c
+            .set_filters(c.unfiltered(), false));
         on!(me, st, on_retry, |c| c.retry());
         on!(me, st, on_retry_more, |c| c.retry_more());
         on!(me, st, on_scrolled, |c, after| {
@@ -1077,6 +1148,12 @@ impl Content {
         on!(me, st, on_modpack_close, |c| c.modpack_close());
         on!(me, st, on_modpack_open_instance, |c| c
             .modpack_open_instance());
+        on!(me, st, on_modpack_background, |c| c.modpack_background());
+        let nt = ui.global::<Notices>();
+        on!(me, nt, on_modpack_show, |c| c.modpack_show());
+        on!(me, nt, on_modpack_open, |c| c.modpack_open_instance());
+        on!(me, nt, on_modpack_retry, |c| c.modpack_retry());
+        on!(me, nt, on_modpack_dismiss, |c| c.modpack_close());
         me.refresh();
         me
     }
@@ -1183,6 +1260,29 @@ impl Content {
         self.search.borrow().filters.clone()
     }
 
+    /// The filters without a version or loader of the user's: with a target, its instance's.
+    /// What is on «Cualquiera» ("Any") stays there: it already is the widest.
+    fn unfiltered(&self) -> Filters {
+        let now = self.filters();
+        let mut f = Filters {
+            mc: None,
+            loader: None,
+            ..now.clone()
+        };
+        let id = self.target.borrow().as_ref().map(|t| t.instance_id.clone());
+        let record = id.and_then(|id| self.shell.model.borrow().by_id(&id).cloned());
+        if let Some(r) = &record {
+            for_instance(&mut f, r);
+        }
+        if now.mc.is_none() {
+            f.mc = None;
+        }
+        if now.loader.is_none() {
+            f.loader = None;
+        }
+        f
+    }
+
     /// Edition chip (without a target): browses that edition and remembers it.
     pub fn choose_edition(&self, edition: &str) {
         let Some(e) = Edition::parse(edition) else {
@@ -1262,16 +1362,7 @@ impl Content {
             if edition != f.edition {
                 f = f.in_edition(edition);
             }
-            match edition {
-                Edition::Java => {
-                    f.mc = Some(r.mc.clone());
-                    f.loader = FILTER_LOADERS
-                        .contains(&r.loader.as_str())
-                        .then(|| r.loader.clone());
-                }
-                Edition::Horizon => f.instance = Some(r.id.clone()),
-                Edition::Bedrock => {}
-            }
+            for_instance(&mut f, r);
         }
         if let Some(k) = kind.filter(|k| edition_kinds(f.edition).contains(k)) {
             f.kind = k.into();
@@ -1675,11 +1766,22 @@ impl Content {
         self.open_modpack_sha1(fixed, None, name);
     }
 
-    /// Like [`Self::open_modpack`], with the SHA-1 that the API gives for the file.
+    /// Like [`Self::open_modpack`], with the SHA-1 that the API gives for the file. They install
+    /// one at a time: with one running, its dialog opens and says so.
     pub fn open_modpack_sha1(&self, fixed: Option<String>, fixed_sha1: Option<String>, name: &str) {
+        if self.modpack.borrow().busy {
+            {
+                let mut m = self.modpack.borrow_mut();
+                m.open = true;
+                m.refused = true;
+            }
+            self.refresh();
+            return;
+        }
         let attempt = self.modpack.borrow().attempt + 1;
         *self.modpack.borrow_mut() = Modpack {
             open: true,
+            over_sheet: fixed.is_some(),
             fixed,
             fixed_sha1,
             title_name: name.into(),
@@ -1730,6 +1832,8 @@ impl Content {
         let attempt = {
             let mut m = self.modpack.borrow_mut();
             m.busy = true;
+            m.refused = false;
+            m.label = pack_label(name, &m.title_name, &source);
             m.error = None;
             m.attempt
         };
@@ -1747,7 +1851,7 @@ impl Content {
     pub fn modpack_done(&self, attempt: u64, result: Result<ModpackDone, Failure>) {
         {
             let mut m = self.modpack.borrow_mut();
-            if m.attempt != attempt || !m.open {
+            if m.attempt != attempt || !m.busy {
                 return;
             }
             m.busy = false;
@@ -1759,20 +1863,58 @@ impl Content {
         self.refresh();
     }
 
+    /// Closes the dialog or its notice and forgets the result.
     fn modpack_close(&self) {
-        let fixed = {
+        {
             let mut m = self.modpack.borrow_mut();
             if m.busy {
                 return;
             }
+            m.done = None;
+            m.error = None;
+        }
+        self.modpack_background();
+    }
+
+    /// Closes the dialog; what is being installed goes on and its notice shows it.
+    fn modpack_background(&self) {
+        let over_sheet = {
+            let mut m = self.modpack.borrow_mut();
             m.open = false;
-            m.fixed.is_some()
+            std::mem::take(&mut m.over_sheet)
         };
-        // When the modpack's one closes, the project page closes too.
-        if fixed {
+        if over_sheet {
             self.drop_sheet();
         }
         self.refresh();
+    }
+
+    /// The dialog again, from its notice.
+    fn modpack_show(&self) {
+        {
+            let mut m = self.modpack.borrow_mut();
+            m.open = true;
+            m.refused = false;
+        }
+        self.refresh();
+    }
+
+    /// Installs the same one again, without opening the dialog.
+    fn modpack_retry(&self) {
+        let Some(ui) = self.ui() else { return };
+        let st = ui.global::<ContentState>();
+        self.modpack_install(&st.get_modpack_url(), &st.get_modpack_name());
+    }
+
+    /// An instance was deleted: a notice that offers to open it has nothing left to say.
+    pub(crate) fn instance_deleted(&self, id: &str) {
+        let shown = {
+            let m = self.modpack.borrow();
+            !m.open && m.done.as_ref().is_some_and(|d| d.instance.id == id)
+        };
+        if shown {
+            self.modpack_close();
+        }
     }
 
     fn modpack_open_instance(&self) {
@@ -1782,6 +1924,8 @@ impl Content {
             .done
             .as_ref()
             .map(|d| d.instance.id.clone());
+        // Opened again over the page of another project, that page would cover the instance.
+        self.drop_sheet();
         self.modpack_close();
         if let Some(id) = id {
             self.shell.open_instance(&id, None);
@@ -1796,15 +1940,17 @@ impl Content {
             && stage == "modpack"
             && self.modpack.borrow().busy
         {
-            self.modpack_progress.set(Some((*done, *total)));
-            self.refresh();
+            self.set_modpack_progress(*done, *total);
         }
     }
 
-    /// Sets the progress (scenes; `tasksProvider.debugSet`).
+    /// Sets the progress. Only the modpack changes: in the background this runs with every batch
+    /// of events, maybe with a game open.
     pub fn set_modpack_progress(&self, done: u64, total: u64) {
         self.modpack_progress.set(Some((done, total)));
-        self.refresh();
+        if let Some(ui) = self.ui() {
+            self.refresh_modpack(&ui, &self.lang());
+        }
     }
 
     // --- Clave de CurseForge ---
@@ -2090,10 +2236,7 @@ impl Content {
                 .unwrap_or_default()
                 .into(),
             description: p.description.as_str().into(),
-            downloads: crate::home::compact(lang, p.downloads).into(),
-            follows: crate::home::compact(lang, p.follows).into(),
-            cat1: p.categories.first().cloned().unwrap_or_default().into(),
-            cat2: p.categories.get(1).cloned().unwrap_or_default().into(),
+            meta: card_meta(lang, p).into(),
             has_icon: icon.is_some(),
             icon: icon.unwrap_or_default(),
             initials: art::initials(&p.title).into(),
@@ -2117,17 +2260,16 @@ impl Content {
         let target = self.target.borrow().clone();
         st.set_edition(f.edition.as_str().into());
         st.set_show_editions(self.editions && target.is_none());
-        st.set_edition_items(ModelRc::from(Rc::new(VecModel::from(
-            Edition::ALL
-                .iter()
-                .map(|e| PillItem {
-                    value: e.as_str().into(),
-                    label: crate::create_instance::edition_name(&lang, e.as_str()).into(),
-                    icon: "".into(),
-                    count: -1,
-                })
-                .collect::<Vec<_>>(),
-        ))));
+        let pills: Vec<PillItem> = Edition::ALL
+            .iter()
+            .map(|e| PillItem {
+                value: e.as_str().into(),
+                label: crate::create_instance::edition_name(&lang, e.as_str()).into(),
+                count: -1,
+            })
+            .collect();
+        // In place: a new model would drop the pill that has the focus.
+        sync(&self.edition_items, pills);
         st.set_needs_key(f.edition == Edition::Bedrock && self.has_key.get() != Some(true));
         st.set_uses_mc(f.edition == Edition::Java);
         st.set_source(f.source.as_str().into());
@@ -2136,6 +2278,8 @@ impl Content {
         st.set_loader(f.loader.clone().unwrap_or_default().into());
         st.set_sort(f.sort.as_str().into());
         st.set_uses_loader(f.edition == Edition::Java && kind_uses_loader(&f.kind));
+        let plain = self.unfiltered();
+        st.set_has_filters(f.mc != plain.mc || f.query_loader() != plain.query_loader());
         st.set_search_hint(
             message(
                 &lang,
@@ -2409,12 +2553,13 @@ impl Content {
         let st = ui.global::<ContentState>();
         let m = self.modpack.borrow();
         st.set_modpack_open(m.open);
-        if !m.open {
-            return;
-        }
+        st.set_modpack_running(if m.busy { m.label.as_str() } else { "" }.into());
         st.set_modpack_fixed(m.fixed.is_some());
+        let installing = || message(lang, "modpackInstallingTitle", &[("name", &m.label)]);
         st.set_modpack_title(
-            if m.fixed.is_some() {
+            if m.busy {
+                installing()
+            } else if m.fixed.is_some() {
                 message(lang, "modpackInstallTitle", &[("name", &m.title_name)])
             } else {
                 i18n::text(lang, "modpackImportTitle")
@@ -2429,14 +2574,40 @@ impl Content {
         } else {
             ModpackPhase::Form
         });
+        let done_body = |d: &ModpackDone| {
+            message(
+                lang,
+                "modpackDoneBody",
+                &[
+                    ("done", &d.files_downloaded.to_string()),
+                    ("total", &d.files_total.to_string()),
+                ],
+            )
+        };
         let (done, total) = self.modpack_progress.get().unwrap_or((0, 0));
-        st.set_modpack_done_count(done.min(i32::MAX as u64) as i32);
-        st.set_modpack_total(total.min(i32::MAX as u64) as i32);
-        st.set_modpack_progress(if total > 0 {
+        let progress = if total > 0 {
             (done as f32 / total as f32).min(1.0)
         } else {
             -1.0
-        });
+        };
+        // With every file down, the overrides and placing the instance are left.
+        let status = match (done, total) {
+            (_, 0) => i18n::text(lang, "modpackPreparing"),
+            (done, total) if done < total => message(
+                lang,
+                "modpackInstalling",
+                &[("done", &done.to_string()), ("total", &total.to_string())],
+            ),
+            _ => i18n::text(lang, "modpackFinishing"),
+        };
+        st.set_modpack_progress(progress);
+        st.set_modpack_status(status.as_str().into());
+        let hint = if m.refused {
+            "modpackOneAtATime"
+        } else {
+            "modpackInstallingHint"
+        };
+        st.set_modpack_hint(i18n::text(lang, hint).into());
         st.set_modpack_has_error(m.error.is_some());
         if let Some(e) = &m.error {
             st.set_modpack_error_message(e.message.as_str().into());
@@ -2447,25 +2618,44 @@ impl Content {
             st.set_modpack_instance_line(
                 version_line(lang, &d.instance.mc, &d.instance.loader).into(),
             );
-            st.set_modpack_done_body(
-                message(
-                    lang,
-                    "modpackDoneBody",
-                    &[
-                        ("done", &d.files_downloaded.to_string()),
-                        ("total", &d.files_total.to_string()),
-                    ],
-                )
-                .into(),
-            );
-            let warnings: Vec<slint::SharedString> = d
+            st.set_modpack_done_body(done_body(d).into());
+            let mut warnings: Vec<slint::SharedString> = d
                 .warnings
                 .iter()
-                .take(4)
+                .take(WARNINGS_SHOWN)
                 .map(|w| format!("• {}", crate::core_notice::text(lang, w)).into())
                 .collect();
+            if let more @ 1.. = d.warnings.len().saturating_sub(WARNINGS_SHOWN) {
+                warnings.push(format!("• {}", plural(lang, "modpackMoreWarnings", more)).into());
+            }
             st.set_modpack_warnings(ModelRc::from(Rc::new(VecModel::from(warnings))));
         }
+
+        // The notice, only with the dialog closed.
+        let nt = ui.global::<Notices>();
+        let warned = m.done.as_ref().map_or(0, |d| d.warnings.len());
+        let (state, title, line) = if m.open {
+            (ModpackNotice::None, String::new(), String::new())
+        } else if m.busy {
+            (ModpackNotice::Installing, installing(), status)
+        } else if let Some(d) = &m.done {
+            let title = message(lang, "modpackReady", &[("name", &d.instance.name)]);
+            let line = match warned {
+                0 => done_body(d),
+                n => plural(lang, "modpackWarnings", n),
+            };
+            (ModpackNotice::Ready, title, line)
+        } else if let Some(e) = &m.error {
+            let title = message(lang, "modpackFailed", &[("name", &m.label)]);
+            (ModpackNotice::Failed, title, e.message.clone())
+        } else {
+            (ModpackNotice::None, String::new(), String::new())
+        };
+        nt.set_modpack_title(title.into());
+        nt.set_modpack_line(line.into());
+        nt.set_modpack_progress(progress);
+        nt.set_modpack_has_warnings(warned > 0);
+        nt.set_modpack(state);
     }
 }
 
@@ -2523,6 +2713,21 @@ mod tests {
             instance_option("es", &rec("raro")).subtitle.as_str(),
             version_line("es", "1.21.4", "raro")
         );
+    }
+
+    #[test]
+    fn a_modpack_shows_its_typed_name_its_title_or_its_file() {
+        for (name, title, source, want) in [
+            (" Mío ", "Fo", "/tmp/a.mrpack", "Mío"),
+            ("  ", "Fo", "/tmp/a.mrpack", "Fo"),
+            ("", "", "/tmp/a b.mrpack", "a b"),
+            ("", "", "C:\\x\\Pack.zip", "Pack"),
+            ("", "", "https://x.net/p.mrpack?t=1", "p"),
+            ("", "", "/tmp/¿Qué? #2.zip", "¿Qué? #2"),
+            ("", "", "/tmp/.zip", "/tmp/.zip"),
+        ] {
+            assert_eq!(pack_label(name, title, source), want, "{source}");
+        }
     }
 
     #[test]
@@ -2950,6 +3155,29 @@ mod tests {
         let mut mixed = list.clone();
         mixed[1].mc_versions.push("1.21.5".into());
         assert_eq!(shown(&mixed, "1.21.4", "fabric"), (true, false));
+    }
+
+    #[test]
+    fn datos_de_una_tarjeta() {
+        let p = |source: &str, downloads, follows, categories: &[&str]| Project {
+            source: source.into(),
+            downloads,
+            follows,
+            categories: categories.iter().map(|c| (*c).to_owned()).collect(),
+            ..crate::fixtures::sample_projects().remove(0)
+        };
+        let three = ["optimización", "utilidad", "biblioteca"];
+        assert_eq!(
+            card_meta("es", &p("modrinth", 98_400_000, 1_090_000, &three)),
+            "98,4\u{a0}M descargas · 1,09\u{a0}M seguidores · optimización, utilidad"
+        );
+        // What those two give in the same field are thumbs up and stars.
+        for source in ["curseforge", "horizon"] {
+            let p = p(source, 2_400_000, 900, &["addon"]);
+            assert_eq!(card_meta("en", &p), "2.4M downloads · addon");
+            assert!(!project_facts("en", &p).contains("follower"), "{source}");
+        }
+        assert_eq!(card_meta("es", &p("modrinth", 0, 0, &[])), "");
     }
 
     #[test]

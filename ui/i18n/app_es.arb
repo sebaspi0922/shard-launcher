@@ -17,6 +17,12 @@
     }
   },
   "closeDialogBody": "Puedes dejarlo en segundo plano o salir del todo. Las partidas abiertas no se cierran.",
+  "closeDialogModpack": "Si sales, se cancela la instalación de «{name}».",
+  "@closeDialogModpack": {
+    "placeholders": {
+      "name": {}
+    }
+  },
   "closeDialogMinimize": "Dejar en segundo plano",
   "closeDialogQuit": "Salir",
   "closeDialogRemember": "Recordar mi elección",
@@ -76,9 +82,9 @@
   "add": "Añadir",
   "msTitle": "Iniciar sesión con Microsoft",
   "msRequesting": "Pidiendo un código a Microsoft…",
-  "msStep": "Abre la página de Microsoft e introduce este código:",
-  "msOpenBrowser": "Abrir navegador",
+  "msStep": "Abre esta página e introduce el código:",
   "msCopyCode": "Copiar código",
+  "msCopyOpen": "Copiar código y abrir",
   "msWaiting": "Esperando confirmación…",
   "msExpiresIn": "Caduca en {time}",
   "@msExpiresIn": {
@@ -293,6 +299,17 @@
       }
     }
   },
+  "instancesCountFiltered": "{shown} de {total}",
+  "@instancesCountFiltered": {
+    "placeholders": {
+      "shown": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
   "instancesSearch": "Buscar por nombre, versión o loader",
   "instancesNew": "Nueva instancia",
   "instancesEmptyTitle": "Aún no tienes instancias",
@@ -303,6 +320,14 @@
       "q": {}
     }
   },
+  "instancesNoResultsIn": "Nada de {edition} coincide con «{q}»",
+  "@instancesNoResultsIn": {
+    "placeholders": {
+      "edition": {},
+      "q": {}
+    }
+  },
+  "clearSearch": "Borrar búsqueda",
   "viewGrid": "Cuadrícula",
   "viewList": "Lista",
   "libraryEditionAll": "Todas",
@@ -454,15 +479,15 @@
   "settingsTitle": "Ajustes",
   "settingsGeneral": "General",
   "settingsLanguage": "Idioma",
-  "settingsLanguageDesc": "Idioma de la interfaz.",
+  "settingsLanguageDesc": "Idioma de la interfaz",
   "languageSystem": "Del sistema",
   "settingsClose": "Al cerrar la ventana",
-  "settingsCloseDesc": "Qué hacer al pulsar el botón de cerrar.",
+  "settingsCloseDesc": "Qué hacer al pulsar el botón de cerrar",
   "closeAsk": "Preguntar",
   "closeTray": "Segundo plano",
   "closeQuit": "Salir",
   "settingsMultiple": "Permitir varias partidas",
-  "settingsMultipleDesc": "Abrir más de una instancia a la vez.",
+  "settingsMultipleDesc": "Abrir más de una instancia a la vez",
   "settingsGame": "Juego",
   "settingsMemory": "Memoria por defecto",
   "settingsMemoryDesc": "Para las instancias sin un valor propio. Este equipo tiene {total}.",
@@ -472,22 +497,13 @@
     }
   },
   "settingsJvm": "Argumentos de JVM por defecto",
-  "settingsJvmDesc": "Separados por espacios.",
+  "settingsJvmDesc": "Separados por espacios",
   "settingsDownloads": "Descargas",
   "settingsConcurrency": "Descargas simultáneas",
-  "settingsConcurrencyDesc": "Con buena conexión, más es más rápido.",
+  "settingsConcurrencyDesc": "Con buena conexión, más es más rápido",
   "settingsAbout": "Acerca de",
-  "settingsAboutBody": "Launcher de Minecraft rápido y de código abierto. Núcleo {version}.",
-  "settingsAboutCredits": "Interfaz con Slint.",
-  "@settingsAboutBody": {
-    "placeholders": {
-      "version": {}
-    }
-  },
+  "settingsAboutCredits": "Interfaz con Slint",
   "settingsDataDir": "Carpeta de datos",
-  "settingsMsa": "Inicio de sesión de Microsoft",
-  "msaConfigured": "Disponible",
-  "msaNotConfigured": "Sin configurar",
   "settingsSaveFailed": "No se pudieron guardar los ajustes",
   "memoryGb": "{value} GB",
   "@memoryGb": {
@@ -505,7 +521,7 @@
   "filterAny": "Cualquiera",
   "filterVersion": "Versión",
   "filterLoader": "Loader",
-  "sourceUnknown": "Desconocido",
+  "sourceUnknown": "Origen desconocido",
   "byAuthor": "de {author}",
   "@byAuthor": {
     "placeholders": {
@@ -527,13 +543,18 @@
   "contentAdd": "Añadir",
   "contentBrowse": "Explorar contenido",
   "contentCheckUpdates": "Buscar actualizaciones",
+  "contentCheckingUpdates": "Buscando actualizaciones…",
+  "contentNoUpdates": "Sin actualizaciones",
+  "contentNoUpdatesModrinth": "Sin actualizaciones en Modrinth",
+  "contentNotChecked": "No se buscan actualizaciones de estos archivos",
+  "contentUpdatesFailed": "No se pudieron buscar actualizaciones",
   "contentFilterHint": "Filtrar…",
   "contentEnable": "Activar",
   "contentDisable": "Desactivar",
   "contentDisabled": "Desactivado",
   "contentEmptyTitle": "Sin contenido todavía",
   "contentEmptyBody": "Añade mods, paquetes de recursos o shaders desde Modrinth.",
-  "contentNoMatches": "Nada coincide con el filtro.",
+  "contentNoMatches": "Nada coincide con el filtro",
   "contentIdentify": "Identificar",
   "contentUpdateAll": "Actualizar todo",
   "contentUpdatesAvailable": "{count, plural, =1{1 actualización disponible} other{{count} actualizaciones disponibles}}",
@@ -778,6 +799,10 @@
   },
   "contentNoResultsTitle": "Sin resultados",
   "contentNoResultsBody": "Prueba con otras palabras o quita algún filtro.",
+  "contentNoResultsFilters": "Quita algún filtro para ampliar la búsqueda.",
+  "contentNoResultsWords": "Prueba con otras palabras.",
+  "contentNoResultsKind": "Prueba con otro tipo de contenido.",
+  "contentResetFilters": "Quitar filtros",
   "contentEnd": "No hay más resultados",
   "contentInstalled": "Instalado",
   "contentAlreadyInstalled": "Ya está instalado en esta instancia ({version}).",
@@ -870,8 +895,6 @@
   "cfKeyLabel": "Clave de API",
   "cfKeyHelper": "Se guarda en el llavero del sistema y no se vuelve a mostrar.",
   "cfKeySaved": "Clave guardada",
-  "cfKeySet": "Configurada",
-  "cfKeyNotSet": "Sin configurar",
   "cfKeyRemoveTitle": "¿Quitar la clave de CurseForge?",
   "cfKeyRemoveBody": "Dejarás de poder buscar en CurseForge hasta que añadas otra.",
   "modpackImport": "Importar modpack",
@@ -890,8 +913,64 @@
   "modpackName": "Nombre de la instancia",
   "modpackNameHint": "El del modpack",
   "modpackInstall": "Instalar modpack",
-  "modpackInstalling": "Descargando los archivos del modpack…",
-  "modpackInstallingHint": "Puede tardar unos minutos. Si algo falla, la instancia a medias se borra.",
+  "modpackInstallingTitle": "Instalando «{name}»",
+  "@modpackInstallingTitle": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "modpackPreparing": "Preparando la instalación…",
+  "modpackInstalling": "Descargando archivos · {done} de {total}",
+  "@modpackInstalling": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "modpackFinishing": "Terminando la instalación…",
+  "modpackInstallingHint": "Puede tardar unos minutos. Si falla, no queda nada a medias.",
+  "modpackOneAtATime": "Solo se instala un modpack a la vez. Cuando termine este, podrás instalar otro.",
+  "modpackBackground": "Seguir en segundo plano",
+  "modpackSeeProgress": "Ver progreso",
+  "modpackReady": "Se instaló «{name}»",
+  "@modpackReady": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "modpackWarnings": "{count, plural, =1{Con 1 aviso} other{Con {count} avisos}}",
+  "@modpackWarnings": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "modpackSeeWarnings": "Ver avisos",
+  "modpackMoreWarnings": "{count, plural, =1{Y 1 aviso más} other{Y {count} avisos más}}",
+  "@modpackMoreWarnings": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "modpackFailed": "No se pudo instalar «{name}»",
+  "@modpackFailed": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "modpackRestartLater": "«{name}» se está instalando. Reinicia cuando termine.",
+  "@modpackRestartLater": {
+    "placeholders": {
+      "name": {}
+    }
+  },
   "modpackDoneTitle": "Modpack instalado",
   "modpackDoneBody": "Se descargaron {done} de {total} archivos.",
   "@modpackDoneBody": {
@@ -946,10 +1025,23 @@
   "serverInstance": "Instancia con la que entrar",
   "serverInstanceNone": "Ninguna",
   "serverAccount": "Cuenta",
-  "serverAccountActive": "La cuenta activa",
+  "serverAccountActive": "Cuenta activa ({name})",
+  "@serverAccountActive": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "serverAccountActiveNone": "Cuenta activa",
+  "serverAccountActiveDesc": "La que esté activa al entrar",
   "serverJoin": "Entrar",
   "serverJoinWith": "Entrar con {instance}",
   "@serverJoinWith": {
+    "placeholders": {
+      "instance": {}
+    }
+  },
+  "serverWith": "con {instance}",
+  "@serverWith": {
     "placeholders": {
       "instance": {}
     }
@@ -961,7 +1053,6 @@
     }
   },
   "serverNoInstance": "Sin instancia asignada",
-  "serverOffline": "Sin conexión",
   "serverUnreachable": "No responde",
   "serverPinging": "Consultando…",
   "serverPing": "{ms} ms",
@@ -983,7 +1074,8 @@
   "homeQuickServersEmpty": "Añade tus servidores favoritos para entrar con un clic.",
   "settingsIntegrations": "Integraciones",
   "settingsCurseforge": "CurseForge",
-  "settingsCurseforgeDesc": "Con tu clave de API personal, Contenido también busca en CurseForge.",
+  "settingsCurseforgeDesc": "Añade tu clave de API para que Contenido también busque en CurseForge",
+  "settingsCurseforgeOn": "Clave guardada. Contenido también busca en CurseForge.",
   "serverPlayersText": "{online} / {max}",
   "@serverPlayersText": {
     "placeholders": {
@@ -994,33 +1086,34 @@
   "homeSeeAllServers": "Ver todos",
   "settingsAppearance": "Apariencia",
   "appearanceBackground": "Fondo",
-  "appearanceBackgroundDesc": "Detrás de toda la app: el del estilo o una imagen tuya (se copia a la carpeta de datos).",
+  "appearanceBackgroundDesc": "El del estilo o una imagen tuya, que se copia a la carpeta de datos",
   "appearanceAurora": "Aurora",
   "appearanceLandscape": "Paisaje",
-  "appearanceImage": "Imagen propia",
+  "appearanceImage": "Tu imagen",
   "appearancePickImage": "Elegir imagen…",
   "appearanceChangeImage": "Cambiar imagen",
   "appearanceImages": "Imágenes",
   "appearanceStyle": "Estilo",
-  "appearanceStyleDesc": "Colores y fondo de la app.",
+  "appearanceStyleDesc": "Colores y fondo de la app",
   "styleShard": "Shard",
   "styleGraphite": "Grafito",
-  "styleSebaspi": "sebaspi",
+  "styleSebaspi": "Sebaspi",
   "appearanceBackgroundStyle": "El del estilo",
   "appearanceAccentStyle": "Del estilo",
-  "appearanceAccentStyleDesc": "El color propio del estilo.",
   "appearanceAccent": "Color de acento",
-  "appearanceAccentDesc": "Botones, selección y detalles.",
-  "appearanceAccentAuto": "Auto",
-  "appearanceAccentAutoDesc": "Automático: se toma de tu imagen de fondo.",
+  "appearanceAccentDesc": "Botones, selección y detalles",
+  "appearanceAccentAuto": "De la imagen",
+  "appearanceAccentAmber": "Acento ámbar",
+  "appearanceAccentGreen": "Acento verde",
+  "appearanceAccentSaved": "Acento guardado",
   "appearanceBlur": "Desenfoque",
-  "appearanceBlurDesc": "Del paisaje o de tu imagen.",
+  "appearanceBlurDesc": "Del paisaje o de tu imagen",
   "appearanceDim": "Oscurecido",
-  "appearanceDimDesc": "Para que el texto se lea bien sobre el fondo.",
+  "appearanceDimDesc": "Para que el texto se lea bien sobre el fondo",
   "appearancePerformance": "Modo rendimiento",
   "appearancePerformanceDesc": "Sin desenfoque ni animaciones de fondo, y cambio de página instantáneo. Útil en equipos modestos.",
   "settingsAutostart": "Abrir al iniciar sesión",
-  "settingsAutostartDesc": "{app} arranca con el sistema, oculto en la bandeja.",
+  "settingsAutostartDesc": "{app} arranca con el sistema, oculto en la bandeja",
   "@settingsAutostartDesc": {
     "placeholders": {
       "app": {}
@@ -1028,11 +1121,11 @@
   },
   "settingsJava": "Java",
   "javaDetected": "Javas detectadas",
-  "javaDetectedDesc": "Para cada versión se usa la adecuada; si falta, se instala sola al jugar.",
+  "javaDetectedDesc": "Para cada versión se usa la adecuada; si falta, se instala sola al jugar",
   "javaRescan": "Volver a buscar",
   "javaNone": "No se encontró ninguna Java. Se instalará la necesaria al jugar.",
   "javaInstall": "Instalar Java",
-  "javaInstallDesc": "Descarga un JRE de Eclipse Adoptium a la carpeta de datos.",
+  "javaInstallDesc": "Descarga un JRE de Eclipse Adoptium a la carpeta de datos",
   "javaInstalling": "Instalando Java {major}…",
   "@javaInstalling": {
     "placeholders": {
@@ -1146,14 +1239,10 @@
     }
   },
   "trashPurgeBody": "Se borran sus mundos, mods y copias de seguridad. No se puede deshacer.",
+  "trashPurgeBodyBedrock": "No se puede deshacer. Los mundos y packs de Bedrock no se tocan: están en la carpeta del juego.",
+  "trashPurgeBodyMixed": "Se borran sus mundos, mods y copias de seguridad. No se puede deshacer. Los mundos y packs de Bedrock no se tocan: están en la carpeta del juego.",
   "trashEmptyAll": "Vaciar papelera",
-  "trashDeletedAgo": "eliminada {when}",
-  "@trashDeletedAgo": {
-    "placeholders": {
-      "when": {}
-    }
-  },
-  "trashDaysLeft": "{days, plural, =0{se borra hoy} =1{queda 1 día} other{quedan {days} días}}",
+  "trashDaysLeft": "{days, plural, =0{se borra al volver a abrir Shard} =1{se borra en 1 día} other{se borra en {days} días}}",
   "@trashDaysLeft": {
     "placeholders": {
       "days": {
@@ -1168,25 +1257,9 @@
       "name": {}
     }
   },
-  "doctorAnalyzing": "Revisando el crash report, los registros y los mods…",
+  "doctorAnalyzing": "Revisando el último cierre, los registros y los mods…",
   "doctorHealthyTitle": "No vemos ningún problema",
   "doctorHealthyBody": "La última partida no dejó errores conocidos. Si el juego sigue fallando, revisa los registros.",
-  "doctorCritical": "{count, plural, =1{1 grave} other{{count} graves}}",
-  "@doctorCritical": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "doctorWarnings": "{count, plural, =1{1 aviso} other{{count} avisos}}",
-  "@doctorWarnings": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "doctorInfo": "{count, plural, =1{1 nota} other{{count} notas}}",
   "@doctorInfo": {
     "placeholders": {
@@ -1195,20 +1268,39 @@
       }
     }
   },
-  "doctorCrashExcerpt": "Resumen del cierre",
-  "doctorOpenReport": "Abrir crash report",
-  "doctorConfidence": "Confianza {value} %",
-  "@doctorConfidence": {
+  "doctorProblems": "{count, plural, =1{1 problema} other{{count} problemas}}",
+  "@doctorProblems": {
     "placeholders": {
-      "value": {
+      "count": {
         "type": "int"
       }
     }
   },
-  "doctorCulprit": "Culpable",
-  "doctorApplyFix": "Aplicar arreglo",
+  "doctorSummary": "{problems} y {notes}",
+  "@doctorSummary": {
+    "placeholders": {
+      "problems": {},
+      "notes": {}
+    }
+  },
+  "doctorPossibleCause": "Causa posible",
+  "doctorFixLine": "Arreglo: {fix}",
+  "@doctorFixLine": {
+    "placeholders": {
+      "fix": {}
+    }
+  },
+  "doctorSeverityCritical": "Grave",
+  "doctorSeverityWarning": "Aviso",
+  "doctorSeverityNote": "Nota",
+  "doctorUndoing": "Deshaciendo…",
+  "doctorUnsupportedTitle": "Doctor no revisa Bedrock",
+  "doctorUnsupportedBody": "Solo lee los registros y los mods de Java. Si el juego se cerró, mira la pestaña Registros de la instancia.",
+  "doctorCrashExcerpt": "Último error",
+  "doctorOpenReport": "Ver informe completo",
+  "doctorApplyFix": "Aplicar",
   "fixDisableMod": "Desactivar el mod {value}",
-  "fixDisableModDone": "Mod {value} desactivado. Para reactivarlo, quita «.disabled».",
+  "fixDisableModDone": "Se desactivó {value}. Puedes activarlo de nuevo en la pestaña Contenido de la instancia.",
   "fixSetMemory": "Asignar {value} MB de memoria",
   "fixSetMemoryDone": "Se asignaron {value} MB a esta instancia.",
   "fixInstallJava": "Instalar Java {value}",
@@ -1219,7 +1311,7 @@
   "fixClearJvmArgsDone": "Se vaciaron los argumentos JVM personalizados.",
   "fixDeleteInstanceFile": "Borrar {value} (se regenera al iniciar)",
   "fixDeleteInstanceFileDone": "Se borró {value}. El juego lo regenerará al iniciar.",
-  "fixReinstallLoader": "Reinstalar el loader",
+  "fixReinstallLoader": "Reinstalar el loader la próxima vez que juegues",
   "fixReinstallLoaderDone": "Se comprobará el loader al iniciar y se instalará si falta.",
   "fixClearWorldLocks": "Borrar los bloqueos de mundo (session.lock)",
   "fixClearWorldLocksDone": "Se borraron los bloqueos de mundo.",
@@ -1236,7 +1328,7 @@
   "diagBisectFailsWithoutModsTitle": "Falla también sin mods",
   "diagBisectFailsWithoutModsBody": "El juego no llega al menú ni con todos los mods desactivados: el problema es de Java, del driver gráfico o del entorno, no de un mod.",
   "diagUnknownCrashTitle": "El juego se cerró de forma inesperada",
-  "diagUnknownCrashBody": "No se reconoce la causa. Revisa el resumen del cierre y el crash report.",
+  "diagUnknownCrashBody": "No se reconoce la causa. Revisa el último error y el informe completo.",
   "diagJavaVersionMismatchTitle": "Versión de Java incompatible",
   "diagJavaVersionMismatchBody": "El juego o un mod necesita una versión más reciente de Java.",
   "diagJavaVersionMismatchRequiredTitle": "Versión de Java incompatible",
@@ -1356,14 +1448,15 @@
   "doctorPlanInstall": "Instalar {file} ({version})",
   "doctorExpectedAny": "cualquier versión",
   "doctorExpectedOr": "o",
-  "doctorAutoFix": "Identificar y arreglar",
+  "doctorAutoFix": "Revisar arreglos",
   "doctorAutoPlanTitle": "Acciones propuestas",
-  "doctorAutoDoneTitle": "Arreglos aplicados",
+  "doctorAutoDoneTitle": "Resultado de los arreglos",
+  "doctorPlayAgain": "Juega de nuevo para comprobar los arreglos. Lo de abajo puede ser de la última partida.",
   "doctorAutoPlanning": "Identificando el contenido y buscando arreglos…",
   "doctorAutoApplying": "Aplicando…",
   "doctorAutoNothing": "No hay nada que se pueda arreglar automáticamente.",
   "doctorAutoOffline": "Sin conexión: solo se identificó lo que ya estaba en la caché.",
-  "doctorAutoBackupNote": "Antes de aplicar se hace una copia de seguridad de la instancia; «Deshacer» devuelve los mods y los ajustes, pero no toca los mundos.",
+  "doctorAutoBackupNote": "Antes de aplicar se guarda una copia. «Deshacer» devuelve los mods y los ajustes; los mundos no se tocan.",
   "doctorAutoApply": "{n, plural, =1{Aplicar 1 arreglo} other{Aplicar {n} arreglos}}",
   "@doctorAutoApply": {
     "placeholders": {
@@ -1493,11 +1586,11 @@
   "sectionServers": "Servidores",
   "skinsTitle": "Skins",
   "skinsSubtitle": "Tu skin y tus capas, tal y como te ven los demás",
-  "skinsNoAccountTitle": "Sin cuenta",
-  "skinsNoAccountBody": "Añade una cuenta de Microsoft para ver y cambiar tu skin.",
-  "skinsAddAccount": "Añadir cuenta",
+  "skinsNoAccountTitle": "Aquí van tu skin y tus capas",
+  "skinsNoAccountBody": "Las skins son de las cuentas de Microsoft. Añade la tuya para ver tu skin y cambiarla.",
+  "skinsSwitchAccount": "Cambiar de cuenta",
   "skinsOfflineTitle": "Las skins son de las cuentas de Microsoft",
-  "skinsOfflineBody": "«{name}» es una cuenta offline: el juego le pone una skin por defecto y no se puede cambiar desde aquí. Añade una cuenta de Microsoft para elegir tu skin y tus capas.",
+  "skinsOfflineBody": "«{name}» es una cuenta offline: el juego le pone una skin por defecto.",
   "@skinsOfflineBody": {
     "placeholders": {
       "name": {}
@@ -1510,8 +1603,8 @@
   "skinsResetBody": "Tu cuenta volverá a la skin por defecto. La actual no se guarda: si la quieres, ten a mano el PNG.",
   "skinsReset": "Restablecer",
   "skinsResetDone": "Skin restablecida",
-  "skinsTextureMissing": "No se pudo cargar la textura",
-  "skinsPreview": "Vista previa",
+  "skinsTextureMissing": "No se pudo cargar tu skin",
+  "skinsPreview": "Vista previa, sin aplicar",
   "skinsSlim": "Delgada",
   "skinsClassic": "Clásica",
   "skinsSlimDesc": "Brazos de 3 píxeles",
@@ -1525,19 +1618,11 @@
   "skinsPickPng": "Elegir un PNG…",
   "skinsPngHint": "64×64 o 64×32 píxeles. Se ve aquí antes de aplicarla.",
   "skinsUrl": "URL de la imagen",
-  "skinsUrlHint": "Un enlace directo a un PNG público.",
+  "skinsUrlHint": "Enlace directo a un PNG. Se ve aquí al aplicarla.",
   "skinsModel": "Modelo",
   "skinsApply": "Aplicar skin",
   "skinsCapes": "Capas",
-  "skinsCapesCount": "{count, plural, =0{ninguna} =1{1 capa} other{{count} capas}}",
-  "@skinsCapesCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "skinsNoCapes": "Esta cuenta no tiene capas.",
+  "skinsNoCapes": "Esta cuenta no tiene capas. Mojang las da en algunos eventos y promociones.",
   "skinsNoCape": "Sin capa",
   "skinsCape": "Capa",
   "crashBannerCode": "código {code}",
@@ -1582,20 +1667,10 @@
   "updateReady": "Lista. Reinicia Shard para usar la nueva versión.",
   "updateRestart": "Reiniciar",
   "updateFailed": "No se pudo actualizar",
-  "updateManualHint": "Este paquete se actualiza a mano: descarga el nuevo e instálalo.",
+  "updateManualHint": "Descárgala e instálala a mano.",
   "settingsUpdates": "Actualizaciones",
-  "settingsUpdatesCurrent": "Versión {version}.",
-  "@settingsUpdatesCurrent": {
-    "placeholders": {
-      "version": {}
-    }
-  },
-  "settingsUpdatesUpToDate": "Tienes la última versión ({version}).",
-  "@settingsUpdatesUpToDate": {
-    "placeholders": {
-      "version": {}
-    }
-  },
+  "settingsUpdatesNew": "Nuevas versiones",
+  "settingsUpdatesUpToDate": "Tienes la última versión",
   "settingsUpdatesChecking": "Buscando…",
   "settingsUpdatesCheck": "Buscar",
   "settingsUpdatesAuto": "Buscar actualizaciones automáticamente",
