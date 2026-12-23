@@ -5,7 +5,7 @@
 //! a new window.
 
 mod comun;
-use comun::{by_id, click_y_settle as click, mixta, settle, teclado, type_text};
+use comun::{by_id, by_label, click_y_settle as click, mixta, settle, teclado, type_text};
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -91,12 +91,6 @@ fn app(lang: &str) -> App {
     ui.show().unwrap();
     settle();
     App { ui, ctl, log }
-}
-
-fn by_label(ui: &MainWindow, label: &str) -> ElementHandle {
-    ElementHandle::find_by_accessible_label(ui, label)
-        .next()
-        .unwrap_or_else(|| panic!("no hay elemento «{label}»"))
 }
 
 fn visible_names(ui: &MainWindow) -> Vec<String> {
