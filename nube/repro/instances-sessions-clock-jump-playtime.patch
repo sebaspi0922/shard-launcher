@@ -1,0 +1,25 @@
+diff --git a/core/src/sessions.rs b/core/src/sessions.rs
+index 5e17b41..8341660 100644
+--- a/core/src/sessions.rs
++++ b/core/src/sessions.rs
+@@ -2789,4 +2789,20 @@ pub(crate) mod tests {
+             drop(hijo);
+         }
+     }
++
++    /// A game opened with the clock at 1970 (no battery, before the network sets it) does not add
++    /// half a century of play time.
++    #[tokio::test]
++    async fn a_clock_that_jumps_during_the_game_does_not_add_years() {
++        let dir = tempfile::tempdir().unwrap();
++        let core = core(dir.path()).await;
++        let id = nueva_instancia(&core, "X").await;
++        core.write_launch_record(&id, &abierta(30, Some(NO_EXISTE)))
++            .await
++            .unwrap();
++        log_con_mtime(&core, &id, now_secs());
++        assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
++        let jugado = core.get_instance(&id).await.unwrap().playtime_seconds;
++        assert!(jugado < 365 * 24 * 3600, "{jugado} s");
++    }
+ }

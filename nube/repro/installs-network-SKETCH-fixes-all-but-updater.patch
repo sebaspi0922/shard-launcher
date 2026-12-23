@@ -1,0 +1,786 @@
+diff --git a/core/src/download.rs b/core/src/download.rs
+index 2d7eaa4..2962517 100644
+--- a/core/src/download.rs
++++ b/core/src/download.rs
+@@ -47,7 +47,7 @@ pub async fn is_valid(task: &DownloadTask, verify: Verify) -> bool {
+     let Ok(meta) = tokio::fs::metadata(&task.dest).await else {
+         return false;
+     };
+-    if !meta.is_file() {
++    if !meta.is_file() || (task.size.is_none() && meta.len() == 0) {
+         return false;
+     }
+     if let Some(size) = task.size
+@@ -335,7 +335,7 @@ pub async fn download_sha256(
+ /// exists, is a file and, if known, the size matches.
+ fn valido_por_stat(task: &DownloadTask) -> bool {
+     std::fs::metadata(&task.dest)
+-        .is_ok_and(|meta| meta.is_file() && task.size.is_none_or(|size| meta.len() == size))
++        .is_ok_and(|meta| meta.is_file() && task.size.map_or(meta.len() > 0, |size| meta.len() == size))
+ }
+ 
+ /// How many files looked at between notices from a thread for those that were already fine.
+diff --git a/core/src/install.rs b/core/src/install.rs
+index 6f409e7..bf16354 100644
+--- a/core/src/install.rs
++++ b/core/src/install.rs
+@@ -199,7 +199,7 @@ impl Core {
+         };
+ 
+         let natives_dir = paths.natives_dir().join(&version.id);
+-        self.extract_natives(&libs, &natives_dir).await?;
++        self.extract_natives(&libs, &natives_dir, verify).await?;
+         let assets = self
+             .install_assets(owner, &version, verify, task_id)
+             .await?;
+@@ -316,7 +316,12 @@ impl Core {
+     }
+ 
+     /// Extracts the old natives (LWJGL 2) only once per version.
+-    async fn extract_natives(&self, libs: &[ResolvedLibrary], natives_dir: &Path) -> Result<()> {
++    async fn extract_natives(
++        &self,
++        libs: &[ResolvedLibrary],
++        natives_dir: &Path,
++        verify: Verify,
++    ) -> Result<()> {
+         let natives: Vec<(PathBuf, Vec<String>)> = libs
+             .iter()
+             .filter_map(|l| match &l.kind {
+@@ -337,7 +342,8 @@ impl Core {
+             stamp.push('\n');
+         }
+         let stamp_path = natives_dir.join(".extracted");
+-        if tokio::fs::read_to_string(&stamp_path).await.ok().as_deref() == Some(stamp.as_str()) {
++        if verify == Verify::Size
++            && tokio::fs::read_to_string(&stamp_path).await.ok().as_deref() == Some(stamp.as_str()) {
+             return Ok(());
+         }
+         let dir = natives_dir.to_path_buf();
+@@ -365,7 +371,7 @@ impl Core {
+             .ok_or_else(|| Error::InvalidInput(format!("{} has no asset index", version.id)))?;
+         let index_path = root.join("indexes").join(format!("{}.json", index_ref.id));
+         let concurrency = self.settings().await.max_concurrent_downloads;
+-        download_all(
++        let bajado = download_all(
+             self.http(),
+             vec![DownloadTask {
+                 url: index_ref.url.clone(),
+@@ -377,7 +383,16 @@ impl Core {
+             Verify::Full,
+             |_, _| {},
+         )
+-        .await?;
++        .await;
++        match bajado {
++            Ok(_) => {}
++            Err(e @ (Error::Offline { .. } | Error::Network(_)))
++                if matches!(read_json::<AssetIndex>(&index_path).await, Ok(Some(_))) =>
++            {
++                tracing::warn!(error = %e, index = %index_ref.id, "using the asset index on disk");
++            }
++            Err(e) => return Err(e),
++        }
+         let index: AssetIndex = read_json(&index_path)
+             .await?
+             .ok_or_else(|| Error::InvalidInput("asset index missing".into()))?;
+@@ -510,13 +525,18 @@ async fn link_or_copy(src: &Path, dst: &Path) -> Result<()> {
+             .await
+             .map_err(|e| Error::io(parent, e))?;
+     }
+-    let _ = tokio::fs::remove_file(dst).await;
+-    if tokio::fs::hard_link(src, dst).await.is_err() {
+-        tokio::fs::copy(src, dst)
++    // Under a name of its own and then a rename: with `dst` deleted first, another process could
++    // link it in between and the copy would empty `src` through that link.
++    let tmp = crate::download::part_path(dst);
++    let _guard = crate::fsutil::BorraAlSoltar(tmp.clone());
++    if tokio::fs::hard_link(src, &tmp).await.is_err() {
++        tokio::fs::copy(src, &tmp)
+             .await
+-            .map_err(|e| Error::io(dst, e))?;
++            .map_err(|e| Error::io(&tmp, e))?;
+     }
+-    Ok(())
++    tokio::fs::rename(&tmp, dst)
++        .await
++        .map_err(|e| Error::io(dst, e))
+ }
+ 
+ /// Same file on disk (a hard link still in force). Outside Unix it is not known and the
+@@ -1044,6 +1064,27 @@ mod tests {
+         );
+     }
+ 
++    /// Several versions share an assets index (1.20 and 1.20.1 use `5`) and Mojang republishes
++    /// it. Playing one of them online refreshes the index for both, and the other, whose JSON
++    /// still names the previous SHA-1, has to keep starting without a network.
++    #[tokio::test]
++    async fn offline_works_with_an_assets_index_that_another_version_refreshed() {
++        let dir = tempfile::tempdir().unwrap();
++        let core = core(dir.path()).await;
++        preparar_versiones(&core);
++        core.install_version("1.0-loader", Verify::Size)
++            .await
++            .unwrap();
++
++        let index = core.paths().assets_dir().join("indexes/legacy.json");
++        let mut nuevo = std::fs::read(&index).unwrap();
++        nuevo.push(b'\n');
++        write(&index, &nuevo);
++
++        let r = core.install_version("1.0-loader", Verify::Size).await;
++        assert!(r.is_ok(), "{:?}", r.unwrap_err());
++    }
++
+     #[tokio::test]
+     async fn natives_se_extraen_una_sola_vez_por_sello() {
+         let dir = tempfile::tempdir().unwrap();
+@@ -1077,6 +1118,25 @@ mod tests {
+         assert_eq!(std::fs::read(&so).unwrap(), b"nativo v2");
+     }
+ 
++    /// A power cut can leave the natives empty and the stamp (which is flushed) in place: every
++    /// launch of an old version dies with a broken `.so`. Repairing has to extract them again.
++    #[tokio::test]
++    async fn repairing_extracts_the_natives_again() {
++        let dir = tempfile::tempdir().unwrap();
++        let core = core(dir.path()).await;
++        preparar_versiones(&core);
++        let so = core.paths().natives_dir().join("1.0-loader/libnativo.so");
++        core.install_version("1.0-loader", Verify::Size)
++            .await
++            .unwrap();
++        std::fs::write(&so, b"").unwrap();
++
++        core.install_version("1.0-loader", Verify::Full)
++            .await
++            .unwrap();
++        assert_eq!(std::fs::read(&so).unwrap(), b"nativo");
++    }
++
+     #[tokio::test]
+     async fn falta_libreria_generada_por_el_instalador() {
+         let dir = tempfile::tempdir().unwrap();
+@@ -1121,6 +1181,35 @@ mod tests {
+         assert_eq!(std::fs::read(&dst).unwrap(), b"bueno");
+     }
+ 
++    /// Two Shard processes prepare the same loader at once: both delete the old jar, one links it
++    /// and the other, whose link finds it there, copies the client onto itself. The copy empties
++    /// the file that both names share.
++    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
++    async fn two_processes_do_not_empty_the_client() {
++        let dir = tempfile::tempdir().unwrap();
++        for n in 0..3000 {
++            let src = dir.path().join(format!("{n}/base.jar"));
++            let dst = dir.path().join(format!("{n}/loader.jar"));
++            write(&src, CLIENTE);
++            write(&dst, b"viejo");
++            let barrera = Arc::new(tokio::sync::Barrier::new(2));
++            let otro = |_: u8| {
++                let (src, dst, barrera) = (src.clone(), dst.clone(), barrera.clone());
++                tokio::spawn(async move {
++                    barrera.wait().await;
++                    link_or_copy(&src, &dst).await
++                })
++            };
++            let (a, b) = (otro(0), otro(1));
++            let (a, b) = (a.await.unwrap(), b.await.unwrap());
++            assert_eq!(
++                (std::fs::read(&src).unwrap().len(), a.is_ok(), b.is_ok()),
++                (CLIENTE.len(), true, true),
++                "round {n}: size of the client, results {a:?} {b:?}"
++            );
++        }
++    }
++
+     /// An assets index with odd hashes (short, non-ASCII or with `..`) gives an error, not a
+     /// panic or reads outside `objects/`.
+     #[tokio::test]
+diff --git a/core/src/install/props_maven.rs b/core/src/install/props_maven.rs
+index f5f4f5a..72d3d2b 100644
+--- a/core/src/install/props_maven.rs
++++ b/core/src/install/props_maven.rs
+@@ -55,6 +55,8 @@ enum Previo {
+     Bueno,
+     /// Same size, other content.
+     Corrupto,
++    /// What a power cut leaves: the name is there, without its content.
++    Vacio,
+ }
+ 
+ fn previo() -> impl Strategy<Value = Previo> {
+@@ -171,6 +173,7 @@ fn intenta_con_eventos(
+             Previo::Ninguno => {}
+             Previo::Bueno => write(&dest, LIB),
+             Previo::Corrupto => write(&dest, CORRUPTA),
++            Previo::Vacio => write(&dest, b""),
+         }
+         let mut rx = core.subscribe();
+         let res = core.install_version("q", verify).await;
+@@ -269,6 +272,15 @@ fn reparar_cambia_la_libreria_corrupta() {
+     assert_eq!(std::fs::read(&dest).unwrap(), LIB);
+ }
+ 
++/// The profile does not say the size of its libraries, but an empty jar is never good: the next
++/// launch downloads it again instead of starting the game without it.
++#[test]
++fn an_empty_library_is_downloaded_again() {
++    let (res, dest, _dir) = intenta(Sha1Resp::Bueno, true, Previo::Vacio, Verify::Size);
++    res.unwrap();
++    assert_eq!(std::fs::read(&dest).unwrap(), LIB);
++}
++
+ proptest! {
+     #![proptest_config(config(24))]
+ 
+diff --git a/core/src/java.rs b/core/src/java.rs
+index bff252c..ccd35bc 100644
+--- a/core/src/java.rs
++++ b/core/src/java.rs
+@@ -527,6 +527,16 @@ impl Core {
+         if self.http().is_offline() {
+             return found.ok_or(Error::JavaRequired { major });
+         }
++        let _java = self
++            .inner
++            .candados_instalacion
++            .tomar(&format!("java:{major}"))
++            .await;
++        if let Some(java) = self.find_java_with(major, search).await?
++            && java.major == major
++        {
++            return Ok(java);
++        }
+         let installed = self
+             .install_java_de(owner, api_base, major, next_task_id())
+             .await;
+@@ -1706,6 +1716,61 @@ mod tests {
+         assert!(progresos > 0, "sin progreso");
+     }
+ 
++    /// Two instances launched at once (or the app and the CLI) that need the same missing Java:
++    /// one download, and both get a Java that works.
++    #[cfg(unix)]
++    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
++    async fn two_launches_that_need_the_same_java_both_get_it() {
++        let server = MockServer::start().await;
++        let bytes = fake_jre_tar_gz("21.0.5");
++        Mock::given(method("GET"))
++            .and(path("/v3/assets/latest/21/hotspot"))
++            .respond_with(ResponseTemplate::new(200).set_body_string(asset_json(
++                &format!("{}/files/jre.tar.gz", server.uri()),
++                "OpenJDK21U-jre_x64_linux_hotspot_21.0.5_11.tar.gz",
++                &bytes,
++            )))
++            .mount(&server)
++            .await;
++        Mock::given(method("GET"))
++            .and(path("/files/jre.tar.gz"))
++            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
++            .mount(&server)
++            .await;
++        let mut fallos = Vec::new();
++        for ronda in 0..60 {
++            let dir = tempfile::tempdir().unwrap();
++            let core = core(dir.path()).await;
++            let search = SystemSearch::default();
++            let uri = server.uri();
++            let lanzar = |quien: &'static str| {
++                let (core, search, uri) = (core.clone(), search.clone(), uri.clone());
++                tokio::spawn(async move {
++                    core.java_for_game_with(LoaderKind::Fabric, 21, Some(quien), &search, &uri)
++                        .await
++                })
++            };
++            let (a, b) = (lanzar("survival"), lanzar("skyblock"));
++            for r in [a.await.unwrap(), b.await.unwrap()] {
++                match r {
++                    Ok(_) => {}
++                    // ETXTBSY: another thread forked while the file was being written.
++                    Err(Error::Io { source, .. }) if source.raw_os_error() == Some(26) => {}
++                    Err(e) => fallos.push(format!("{ronda}: {e}")),
++                }
++            }
++        }
++        let bajadas = server
++            .received_requests()
++            .await
++            .unwrap()
++            .iter()
++            .filter(|r| r.url.path() == "/files/jre.tar.gz")
++            .count();
++        assert!(fallos.is_empty(), "{} failed: {fallos:#?}", fallos.len());
++        assert_eq!(bajadas, 60);
++    }
++
+     #[cfg(unix)]
+     #[tokio::test]
+     async fn instala_desde_un_servidor_simulado() {
+diff --git a/core/src/loader/forge.rs b/core/src/loader/forge.rs
+index 2d30c58..b12a372 100644
+--- a/core/src/loader/forge.rs
++++ b/core/src/loader/forge.rs
+@@ -455,6 +455,9 @@ async fn fetch_text_cached(core: &Core, url: &str) -> Result<String> {
+ async fn descargar_y_guardar(core: &Core, url: &str, path: &Path) -> Result<String> {
+     let resp = core.http().send(|c| c.get(url)).await?;
+     let body = crate::net::leer_texto(check_status(resp)?).await?;
++    if parse_maven_versions(&body).is_empty() {
++        return Err(Error::InvalidInput(format!("{url}: the response is not a list of versions")));
++    }
+     if let Err(e) = write_atomic(path, body.as_bytes()).await {
+         tracing::warn!(%url, error = %e, "could not save to the cache");
+     }
+@@ -540,7 +543,13 @@ pub async fn installed_id(
+         return Ok(None);
+     }
+     let jar = installer.clone();
+-    let info = blocking(move || inspect_installer(&jar)).await?;
++    let info = match blocking(move || inspect_installer(&jar)).await {
++        Ok(info) => info,
++        Err(e) => {
++            tracing::warn!(error = %e, "damaged installer; it counts as not installed");
++            return Ok(None);
++        }
++    };
+     let complete = matches!(missing_generated(core, &info.id).await?, Some(m) if m.is_empty());
+     Ok(complete.then_some(info.id))
+ }
+@@ -569,9 +578,12 @@ async fn install_from_jar(
+     let mark = unfinished_mark(installer);
+     write_atomic(&mark, b"").await?;
+     run_installer(core, src, full, installer, java).await?;
+-    tokio::fs::remove_file(&mark)
+-        .await
+-        .map_err(|e| Error::io(&mark, e))?;
++    match tokio::fs::remove_file(&mark).await {
++        Ok(()) => {}
++        // Another process installed the same one and finished first.
++        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
++        Err(e) => return Err(Error::io(&mark, e)),
++    }
+ 
+     match missing_generated(core, &info.id).await? {
+         None => Err(Error::InvalidInput(format!(
+@@ -1558,6 +1570,170 @@ mod tests {
+         assert_eq!(count(), 3);
+     }
+ 
++    /// The installer jar is not flushed when it is downloaded: a power cut can leave it empty with
++    /// the loader already installed. It is downloaded again, instead of failing on every launch
++    /// until someone deletes the file by hand.
++    #[tokio::test]
++    async fn a_damaged_installer_is_downloaded_again() {
++        use sha1::{Digest, Sha1};
++        use wiremock::matchers::{method, path};
++        use wiremock::{Mock, MockServer, ResponseTemplate};
++
++        let server = MockServer::start().await;
++        maven_de_prueba(&server.uri());
++        let (mc, version) = ("1.7.10", "10.13.4.1614-1.7.10");
++        let id = "1.7.10-Forge10.13.4.1614-1.7.10";
++        let src = Source::new(Flavor::Forge, mc).unwrap();
++        let full = src.full_version(version);
++        let jar = zip_bytes(&[
++            ("install_profile.json", LEGACY_PROFILE.as_bytes()),
++            (
++                "forge-1.7.10-10.13.4.1614-1.7.10-universal.jar",
++                b"contenido del universal",
++            ),
++        ]);
++        let url = src.installer_url(&full);
++        let ruta = url.strip_prefix(&server.uri()).unwrap();
++        for (ruta, cuerpo) in [
++            (
++                format!("{ruta}.sha1"),
++                hex::encode(Sha1::digest(&jar)).into_bytes(),
++            ),
++            (ruta.to_owned(), jar.clone()),
++        ] {
++            Mock::given(method("GET"))
++                .and(path(ruta))
++                .respond_with(ResponseTemplate::new(200).set_body_bytes(cuerpo))
++                .mount(&server)
++                .await;
++        }
++        let dir = tempfile::tempdir().unwrap();
++        let core = crate::testutil::core_un_intento(dir.path(), false).await;
++        let java = Path::new("/no/existe/java");
++        // What `prepare_loader` does: is it installed? If not, install it.
++        let preparar = async || match installed_id(&core, Flavor::Forge, mc, version).await? {
++            Some(id) => Ok(id),
++            None => install(&core, Flavor::Forge, mc, version, java).await,
++        };
++        assert_eq!(preparar().await.unwrap(), id);
++
++        let installer = core
++            .paths()
++            .installers_dir()
++            .join(src.installer_name(&full));
++        for danado in [&b""[..], &jar[..jar.len() / 2]] {
++            std::fs::write(&installer, danado).unwrap();
++            let r = preparar().await;
++            assert_eq!(r.as_deref().ok(), Some(id), "{} bytes: {r:?}", danado.len());
++            assert_eq!(std::fs::read(&installer).unwrap(), jar);
++        }
++    }
++
++    /// Two Shard processes (the app and the CLI) launch the same new NeoForge at once: both run
++    /// the installer and both delete the "unfinished" mark. The one that arrives second does not
++    /// find it, and that is not a failure.
++    #[cfg(unix)]
++    #[tokio::test]
++    async fn two_processes_installing_the_same_loader_both_finish() {
++        use std::os::unix::fs::PermissionsExt;
++        let dir = tempfile::tempdir().unwrap();
++        let core = crate::testutil::core_un_intento(dir.path(), false).await;
++        let otro = crate::testutil::core_un_intento(dir.path(), false).await;
++        let write = |path: PathBuf, bytes: &[u8]| {
++            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
++            std::fs::write(path, bytes).unwrap();
++        };
++        let src = Source::new(Flavor::NeoForge, "1.21.1").unwrap();
++        let installer = core
++            .paths()
++            .installers_dir()
++            .join(src.installer_name("21.1.77"));
++        let id = "neoforge-21.1.77";
++        let version = format!(r#"{{"id":"{id}","inheritsFrom":"1.21.1","libraries":[]}}"#);
++        write(
++            installer.clone(),
++            &zip_bytes(&[("version.json", version.as_bytes())]),
++        );
++        let vanilla = core.paths().versions_dir().join("1.21.1");
++        write(
++            vanilla.join("1.21.1.json"),
++            br#"{"id":"1.21.1","downloads":{"client":{"url":"http://sin-red.invalid/c.jar","size":4}}}"#,
++        );
++        write(vanilla.join("1.21.1.jar"), b"jar!");
++        let manifest = serde_json::json!({
++            "latest": {"release": "1.21.1", "snapshot": "1.21.1"},
++            "versions": [{"id": "1.21.1", "type": "release", "url": "http://sin-red.invalid/v"}],
++        });
++        core.http()
++            .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
++            .await;
++        // Fake installer: it writes the version after a while.
++        let java = dir.path().join("java");
++        write(
++            java.clone(),
++            format!(
++                "#!/bin/sh\nsleep 0.3\nmkdir -p \"$4/versions/{id}\"\n\
++                 echo '{version}' > \"$4/versions/{id}/{id}.json\"\n"
++            )
++            .as_bytes(),
++        );
++        std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
++        // ETXTBSY: wait until no other test has the script open for writing.
++        while std::process::Command::new(&java)
++            .args(["", "", "", dir.path().join("prueba").to_str().unwrap()])
++            .status()
++            .is_err()
++        {
++            tokio::time::sleep(Duration::from_millis(25)).await;
++        }
++
++        let (a, b) = tokio::join!(
++            install_from_jar(&core, &src, "21.1.77", &installer, &java),
++            install_from_jar(&otro, &src, "21.1.77", &installer, &java),
++        );
++        assert_eq!(
++            (a.as_deref().ok(), b.as_deref().ok()),
++            (Some(id), Some(id)),
++            "{a:?} {b:?}"
++        );
++    }
++
++    /// A Maven that answers 200 with a web page (maintenance) does not replace the good list
++    /// that was in the cache, nor hides it.
++    #[tokio::test]
++    async fn a_web_page_does_not_replace_the_cached_list() {
++        use wiremock::matchers::{method, path};
++        use wiremock::{Mock, MockServer, ResponseTemplate};
++
++        let server = MockServer::start().await;
++        maven_de_prueba(&server.uri());
++        let src = Source::new(Flavor::Forge, "1.20.1").unwrap();
++        let url = src.metadata_url();
++        Mock::given(method("GET"))
++            .and(path(url.strip_prefix(&server.uri()).unwrap()))
++            .respond_with(ResponseTemplate::new(200).set_body_string("<html>mantenimiento</html>"))
++            .mount(&server)
++            .await;
++        let dir = tempfile::tempdir().unwrap();
++        let core = crate::testutil::core_un_intento(dir.path(), false).await;
++        let copia = xml_cache_path(&core, &url);
++        let lista = "<version>1.20.1-47.2.0</version>";
++        write_atomic(&copia, lista.as_bytes()).await.unwrap();
++        std::fs::File::options()
++            .write(true)
++            .open(&copia)
++            .unwrap()
++            .set_modified(std::time::SystemTime::now() - LIST_TTL * 2)
++            .unwrap();
++
++        let xml = fetch_text_cached(&core, &url).await.unwrap();
++        assert_eq!(
++            filter_versions(&src, &parse_maven_versions(&xml)),
++            ["47.2.0"]
++        );
++        assert_eq!(std::fs::read_to_string(&copia).unwrap(), lista);
++    }
++
+     /// The official installer downloads Maven libraries on its own, outside the HTTP
+     /// client: with `offline` it is never launched, even if the generated libraries are
+     /// missing and everything else is on disk.
+diff --git a/core/src/loader/tests.rs b/core/src/loader/tests.rs
+index 37c6ad8..436f23b 100644
+--- a/core/src/loader/tests.rs
++++ b/core/src/loader/tests.rs
+@@ -1126,6 +1126,29 @@ mod loader_fijo {
+         assert!(core.list_backups(&vanilla.id).await.unwrap().is_empty());
+     }
+ 
++    /// A cut loader profile is downloaded again, like a missing one.
++    #[tokio::test]
++    async fn a_cut_loader_profile_is_downloaded_again() {
++        let server = MockServer::start().await;
++        base_de_prueba(&format!("{}/v2", server.uri()));
++        manifiesto(&server, Flavor::Fabric, &["0.16.10"]).await;
++        let dir = tempfile::tempdir().unwrap();
++        let core = abrir_con_red(dir.path()).await;
++        vanilla_falsa(&core).await;
++        let id = crear(&core, "Cortada", juego(MC, LoaderKind::Fabric, "0.16.10")).await;
++        let version = lanzar(&core, &id).await;
++        let perfil = core
++            .paths()
++            .versions_dir()
++            .join(format!("{version}/{version}.json"));
++        let bueno = std::fs::read(&perfil).unwrap();
++        std::fs::write(&perfil, &bueno[..bueno.len() / 2]).unwrap();
++
++        let r = core.prepare_launch(&id, &LaunchOptions::default()).await;
++        assert!(r.is_ok(), "{}", r.err().unwrap());
++        assert_eq!(std::fs::read(&perfil).unwrap(), bueno);
++    }
++
+     #[tokio::test]
+     async fn un_instance_json_viejo_sin_el_campo_se_fija_en_el_proximo_lanzamiento() {
+         let server = MockServer::start().await;
+diff --git a/core/src/meta/mod.rs b/core/src/meta/mod.rs
+index d53c548..ae380d8 100644
+--- a/core/src/meta/mod.rs
++++ b/core/src/meta/mod.rs
+@@ -75,7 +75,14 @@ impl Core {
+ 
+     /// Reads `versions/<id>/<id>.json` if it exists.
+     pub async fn installed_version_json(&self, id: &str) -> Result<Option<VersionInfo>> {
+-        crate::fsutil::read_json(&self.version_json_path(id)?).await
++        match crate::fsutil::read_json(&self.version_json_path(id)?).await {
++            // Damaged: like a missing one, if it can be downloaded again.
++            Err(e @ Error::Json { .. }) if !self.http().is_offline() => {
++                tracing::warn!(error = %e, "damaged version JSON; it counts as missing");
++                Ok(None)
++            }
++            r => r,
++        }
+     }
+ 
+     /// Saves a version JSON (loader profile, installer...).
+diff --git a/core/src/meta/props_descarga.rs b/core/src/meta/props_descarga.rs
+index 213df14..5234abc 100644
+--- a/core/src/meta/props_descarga.rs
++++ b/core/src/meta/props_descarga.rs
+@@ -215,3 +215,36 @@ async fn caso(offline: bool, hay_local: bool, sha1: Sha1, servidor: Servidor) {
+         }
+     }
+ }
++
++/// A cut version JSON (a damaged disk, a copy from another launcher that did not finish) is like
++/// a missing one: with a network it is downloaded again, instead of failing on every launch.
++#[tokio::test]
++async fn a_cut_version_json_is_downloaded_again() {
++    let dir = tempfile::tempdir().unwrap();
++    let core = core_un_intento(dir.path(), false).await;
++    let bueno = json_bytes("bueno");
++    let server = MockServer::start().await;
++    Mock::given(method("GET"))
++        .and(path(format!("/{ID}.json")))
++        .respond_with(ResponseTemplate::new(200).set_body_bytes(bueno.clone()))
++        .mount(&server)
++        .await;
++    let manifiesto = json!({
++        "latest": {"release": ID, "snapshot": ID},
++        "versions": [{
++            "id": ID, "type": "release", "url": format!("{}/{ID}.json", server.uri()),
++            "sha1": sha1_hex(&bueno),
++        }],
++    });
++    core.http()
++        .seed_cache(MANIFEST_URL, &manifiesto.to_string())
++        .await;
++    core.save_version_json(&bueno).await.unwrap();
++    let local = core.version_json_path(ID).unwrap();
++    for cortado in [&b""[..], &bueno[..bueno.len() / 2]] {
++        std::fs::write(&local, cortado).unwrap();
++        let r = core.resolve_version(ID).await;
++        assert!(r.is_ok(), "{} bytes: {}", cortado.len(), r.unwrap_err());
++        assert_eq!(std::fs::read(&local).unwrap(), bueno);
++    }
++}
+diff --git a/core/src/update.rs b/core/src/update.rs
+index 5ea6e0a..98ed57d 100644
+--- a/core/src/update.rs
++++ b/core/src/update.rs
+@@ -646,6 +646,13 @@ impl Core {
+             tests::pausa_antes_de_verificar(&tmp).await;
+             blocking(move || verify_file(&file, &key, &signature)).await?;
+             make_executable(&tmp)?;
++            // Another process may have installed a higher one during the download.
++            let minima = self.version_minima(&info.package, new.clone(), new.clone()).await;
++            if minima > new {
++                return Err(Error::UpdateRejected(format!(
++                    "version {new} is not newer than the installed one ({minima})"
++                )));
++            }
+             std::fs::rename(&tmp, &destino).map_err(|e| Error::io(&destino, e))?;
+             borrar_tmp.desarmar();
+             self.anotar_instalada(&destino, &new);
+@@ -1882,6 +1889,136 @@ mod tests {
+         );
+     }
+ 
++    // The same with two processes (the app and `shard update --install`), each with its own
++    // `Core`: the one that began before with the lower version cannot finish last and leave it.
++    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
++    #[tokio::test]
++    async fn two_processes_at_once_do_not_downgrade() {
++        let server = MockServer::start().await;
++        for (ruta, espera) in [("/rapida.AppImage", 0), ("/lenta.AppImage", 500)] {
++            Mock::given(method("GET"))
++                .and(url_path(ruta))
++                .respond_with(
++                    ResponseTemplate::new(200)
++                        .set_body_bytes(fixture("payload.AppImage"))
++                        .set_delay(std::time::Duration::from_millis(espera)),
++                )
++                .mount(&server)
++                .await;
++        }
++        let tmp = tempfile::tempdir().unwrap();
++        let (uno, otro) = (core(tmp.path()).await, core(tmp.path()).await);
++        let app = tmp.path().join("Shard.AppImage");
++        std::fs::write(&app, "versión vieja").unwrap();
++        let mut sube = appimage_info(
++            app.clone(),
++            format!("{}/rapida.AppImage", server.uri()),
++            "payload.minisig",
++        );
++        sube.current = "0.1.0".into();
++        let mut baja = appimage_info(
++            app.clone(),
++            format!("{}/lenta.AppImage", server.uri()),
++            "payload-0.1.9.minisig",
++        );
++        baja.version = "0.1.9".into();
++        baja.current = "0.1.0".into();
++
++        let key = test_key();
++        let (a, b) = tokio::join!(
++            uno.install_update_with_key(&sube, &key, propia()),
++            otro.install_update_with_key(&baja, &key, propia()),
++        );
++        a.unwrap();
++        assert!(
++            matches!(b, Err(Error::UpdateRejected(_))),
++            "0.1.9 went over 0.2.0: {b:?}"
++        );
++        let tercero = core(tmp.path()).await;
++        assert_eq!(
++            tercero.version_guardada(&app).await,
++            Version::parse("0.2.0")
++        );
++        assert_eq!(restos(tmp.path()), Vec::<String>::new());
++    }
++
++    // Two processes that update to the same version at once: whatever the order, the AppImage
++    // ends up whole and executable, and neither fails because the other took its temporary file.
++    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
++    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
++    async fn two_processes_do_not_share_the_temporary_file() {
++        use std::os::unix::fs::PermissionsExt;
++        let server = MockServer::start().await;
++        Mock::given(method("GET"))
++            .and(url_path("/Shard.AppImage"))
++            .respond_with(ResponseTemplate::new(200).set_body_bytes(fixture("payload.AppImage")))
++            .mount(&server)
++            .await;
++        let mut malos = Vec::new();
++        for ronda in 0..150 {
++            let tmp = tempfile::tempdir().unwrap();
++            let app = tmp.path().join("Shard.AppImage");
++            std::fs::write(&app, "versión vieja").unwrap();
++            let info = appimage_info(
++                app.clone(),
++                format!("{}/Shard.AppImage", server.uri()),
++                "payload.minisig",
++            );
++            let mut tareas = Vec::new();
++            for _ in 0..2 {
++                let (core, info) = (core(tmp.path()).await, info.clone());
++                tareas.push(tokio::spawn(async move {
++                    core.install_update_with_key(&info, &test_key(), propia())
++                        .await
++                }));
++            }
++            for t in tareas {
++                match t.await.unwrap() {
++                    Ok(_) | Err(Error::UpdateRejected(_)) => {}
++                    Err(e) => malos
++                        .push(format!("{ronda}: {e}").replace(tmp.path().to_str().unwrap(), "")),
++                }
++            }
++            let modo = std::fs::metadata(&app).unwrap().permissions().mode() & 0o777;
++            if modo != 0o755 {
++                malos.push(format!("{ronda}: the AppImage is left with mode {modo:o}"));
++            }
++        }
++        assert!(malos.is_empty(), "{} bad: {malos:#?}", malos.len());
++    }
++
++    // Two AppImages (stable and beta, say) with the same data folder: updating one does not make
++    // the other forget what was installed in it.
++    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
++    #[tokio::test]
++    async fn updating_another_appimage_does_not_forget_the_first() {
++        let server = MockServer::start().await;
++        Mock::given(method("GET"))
++            .and(url_path("/Shard.AppImage"))
++            .respond_with(ResponseTemplate::new(200).set_body_bytes(fixture("payload.AppImage")))
++            .mount(&server)
++            .await;
++        let tmp = tempfile::tempdir().unwrap();
++        let primera = tmp.path().join("Shard.AppImage");
++        for app in [&primera, &tmp.path().join("Shard2.AppImage")] {
++            std::fs::write(app, "versión vieja").unwrap();
++            let info = appimage_info(
++                app.clone(),
++                format!("{}/Shard.AppImage", server.uri()),
++                "payload.minisig",
++            );
++            core(tmp.path())
++                .await
++                .install_update_with_key(&info, &test_key(), propia())
++                .await
++                .unwrap();
++        }
++        assert_eq!(
++            core(tmp.path()).await.version_guardada(&primera).await,
++            Version::parse("0.2.0")
++        );
++    }
++
+     // `check_update` does not offer what does not exceed what is installed either.
+     #[tokio::test]
+     async fn la_consulta_no_ofrece_lo_que_no_supera_lo_instalado() {

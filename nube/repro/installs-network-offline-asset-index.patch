@@ -1,0 +1,32 @@
+diff --git a/core/src/install.rs b/core/src/install.rs
+index 6f409e7..bbd2a86 100644
+--- a/core/src/install.rs
++++ b/core/src/install.rs
+@@ -1044,6 +1044,27 @@ mod tests {
+         );
+     }
+ 
++    /// Several versions share an assets index (1.20 and 1.20.1 use `5`) and Mojang republishes
++    /// it. Playing one of them online refreshes the index for both, and the other, whose JSON
++    /// still names the previous SHA-1, has to keep starting without a network.
++    #[tokio::test]
++    async fn offline_works_with_an_assets_index_that_another_version_refreshed() {
++        let dir = tempfile::tempdir().unwrap();
++        let core = core(dir.path()).await;
++        preparar_versiones(&core);
++        core.install_version("1.0-loader", Verify::Size)
++            .await
++            .unwrap();
++
++        let index = core.paths().assets_dir().join("indexes/legacy.json");
++        let mut nuevo = std::fs::read(&index).unwrap();
++        nuevo.push(b'\n');
++        write(&index, &nuevo);
++
++        let r = core.install_version("1.0-loader", Verify::Size).await;
++        assert!(r.is_ok(), "{:?}", r.unwrap_err());
++    }
++
+     #[tokio::test]
+     async fn natives_se_extraen_una_sola_vez_por_sello() {
+         let dir = tempfile::tempdir().unwrap();

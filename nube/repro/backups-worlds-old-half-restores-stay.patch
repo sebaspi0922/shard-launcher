@@ -1,0 +1,38 @@
+diff --git a/core/src/restos.rs b/core/src/restos.rs
+index 0b32c06..cdd3551 100644
+--- a/core/src/restos.rs
++++ b/core/src/restos.rs
+@@ -312,6 +312,33 @@ mod tests {
+         assert_eq!(leer(&game.join("options.txt")), "o");
+     }
+ 
++    /// What a restore killed while extracting leaves: a whole second copy of the game (or of the
++    /// worlds, which then goes into every backup), and that of a Java being installed. Nobody
++    /// uses them again: they are swept like the `.part`, once they are old.
++    #[tokio::test]
++    async fn old_half_extracted_folders_are_swept() {
++        let tmp = tempfile::tempdir().unwrap();
++        let r = tmp.path();
++        let inst = r.join("instances/mi");
++        carpeta(&inst.join("game/saves/m"), "mundo");
++        let restos = [
++            inst.join("game.new-1700000000"),
++            inst.join("game/saves.new-1700000000"),
++        ];
++        for p in &restos {
++            carpeta(p, "a medias");
++        }
++        // Recent: another window may be restoring now.
++        let ahora = inst.join(format!("game.new-{}", crate::fsutil::now_secs()));
++        carpeta(&ahora, "en marcha");
++        testutil::core(r).await;
++        assert!(ahora.exists());
++        assert_eq!(leer(&inst.join("game/saves/m/marca.txt")), "mundo");
++        for p in &restos {
++            assert!(!p.exists(), "still there: {}", p.display());
++        }
++    }
++
+     #[tokio::test]
+     async fn sin_instancias_ni_carpetas_abrir_no_crea_nada() {
+         let tmp = tempfile::tempdir().unwrap();

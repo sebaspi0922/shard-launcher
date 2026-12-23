@@ -1,0 +1,66 @@
+diff --git a/core/src/java.rs b/core/src/java.rs
+index bff252c..bd9eadd 100644
+--- a/core/src/java.rs
++++ b/core/src/java.rs
+@@ -1706,6 +1706,61 @@ mod tests {
+         assert!(progresos > 0, "sin progreso");
+     }
+ 
++    /// Two instances launched at once (or the app and the CLI) that need the same missing Java:
++    /// one download, and both get a Java that works.
++    #[cfg(unix)]
++    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
++    async fn two_launches_that_need_the_same_java_both_get_it() {
++        let server = MockServer::start().await;
++        let bytes = fake_jre_tar_gz("21.0.5");
++        Mock::given(method("GET"))
++            .and(path("/v3/assets/latest/21/hotspot"))
++            .respond_with(ResponseTemplate::new(200).set_body_string(asset_json(
++                &format!("{}/files/jre.tar.gz", server.uri()),
++                "OpenJDK21U-jre_x64_linux_hotspot_21.0.5_11.tar.gz",
++                &bytes,
++            )))
++            .mount(&server)
++            .await;
++        Mock::given(method("GET"))
++            .and(path("/files/jre.tar.gz"))
++            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
++            .mount(&server)
++            .await;
++        let mut fallos = Vec::new();
++        for ronda in 0..60 {
++            let dir = tempfile::tempdir().unwrap();
++            let core = core(dir.path()).await;
++            let search = SystemSearch::default();
++            let uri = server.uri();
++            let lanzar = |quien: &'static str| {
++                let (core, search, uri) = (core.clone(), search.clone(), uri.clone());
++                tokio::spawn(async move {
++                    core.java_for_game_with(LoaderKind::Fabric, 21, Some(quien), &search, &uri)
++                        .await
++                })
++            };
++            let (a, b) = (lanzar("survival"), lanzar("skyblock"));
++            for r in [a.await.unwrap(), b.await.unwrap()] {
++                match r {
++                    Ok(_) => {}
++                    // ETXTBSY: another thread forked while the file was being written.
++                    Err(Error::Io { source, .. }) if source.raw_os_error() == Some(26) => {}
++                    Err(e) => fallos.push(format!("{ronda}: {e}")),
++                }
++            }
++        }
++        let bajadas = server
++            .received_requests()
++            .await
++            .unwrap()
++            .iter()
++            .filter(|r| r.url.path() == "/files/jre.tar.gz")
++            .count();
++        assert!(fallos.is_empty(), "{} failed: {fallos:#?}", fallos.len());
++        assert_eq!(bajadas, 60);
++    }
++
+     #[cfg(unix)]
+     #[tokio::test]
+     async fn instala_desde_un_servidor_simulado() {

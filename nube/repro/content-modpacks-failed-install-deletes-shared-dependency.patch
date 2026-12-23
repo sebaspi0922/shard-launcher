@@ -1,0 +1,68 @@
+diff --git a/core/src/content/tests.rs b/core/src/content/tests.rs
+index 1e5b075..fb7a27b 100644
+--- a/core/src/content/tests.rs
++++ b/core/src/content/tests.rs
+@@ -3958,6 +3958,7 @@ mod en_paralelo;
+ mod hash_instalado;
+ mod horizon_registro;
+ mod indice_huerfano;
++mod instalar_a_la_vez;
+ mod lista_grande;
+ mod no_bajar_canal;
+ mod origen;
+diff --git a/core/src/content/tests/instalar_a_la_vez.rs b/core/src/content/tests/instalar_a_la_vez.rs
+new file mode 100644
+index 0000000..8d4adea
+--- /dev/null
++++ b/core/src/content/tests/instalar_a_la_vez.rs
+@@ -0,0 +1,50 @@
++//! Two installs into the same instance at the same time (two cards of the UI, or the app and
++//! the CLI): what one of them leaves recorded is not deleted by the other when it fails.
++
++use super::*;
++
++/// `X` and `Y` need `LIB`. While `Y` is still downloading, with `LIB` already on disk, `X` is
++/// installed whole. Then the file of `Y` cannot be downloaded.
++#[tokio::test]
++async fn a_failed_install_keeps_the_dependency_that_another_install_recorded() {
++    let env = env().await;
++    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
++    let mods = game_dir(&env, &inst).join("mods");
++    mount_simple(&env.server, "LIB", "mod", "lib.jar", b"lib").await;
++    for (id, file) in [("X", "x.jar"), ("Y", "y.jar")] {
++        mount_project(&env.server, id, "mod").await;
++        let vid = format!("v-{id}");
++        let mut v = Ver::new(&vid, id, file, id.as_bytes());
++        v.deps = vec![("LIB", "required")];
++        mount_versions(&env.server, id, vec![v.json(&env.server)]).await;
++    }
++    mount_file(&env.server, "x.jar", b"X").await;
++    Mock::given(method("GET"))
++        .and(path("/files/y.jar"))
++        .respond_with(ResponseTemplate::new(404).set_delay(Duration::from_secs(2)))
++        .mount(&env.server)
++        .await;
++
++    let (y, x) = tokio::join!(
++        env.content
++            .install(&inst.id, Source::Modrinth, "Y", None, None),
++        async {
++            while !mods.join("lib.jar").is_file() {
++                tokio::time::sleep(Duration::from_millis(5)).await;
++            }
++            env.content
++                .install(&inst.id, Source::Modrinth, "X", None, None)
++                .await
++        }
++    );
++    assert!(y.is_err(), "the file of Y gives a 404");
++    assert_eq!(x.unwrap().installed.len(), 2, "X and its dependency");
++
++    assert!(index_of(&env, &inst).await.find("mod", "lib.jar").is_some());
++    assert!(!mods.join("y.jar").exists());
++    assert!(mods.join("x.jar").is_file());
++    assert!(
++        mods.join("lib.jar").is_file(),
++        "the failed install of Y deleted the dependency that X installed"
++    );
++}

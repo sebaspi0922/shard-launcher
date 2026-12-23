@@ -1,0 +1,55 @@
+diff --git a/core/src/backup.rs b/core/src/backup.rs
+index 5120275..7456cc5 100644
+--- a/core/src/backup.rs
++++ b/core/src/backup.rs
+@@ -3016,6 +3016,50 @@ mod tests {
+         assert!(unique_epoch(&tmp.path().join("no-existe")) > b);
+     }
+ 
++    /// On Linux and macOS a name can have a `\` (mods that build paths the Windows way). The
++    /// backup does not mix it up with the file of the folder: each one comes back with its own.
++    #[cfg(unix)]
++    #[tokio::test]
++    async fn a_name_with_a_backslash_does_not_replace_another_file() {
++        let tmp = tempfile::tempdir().unwrap();
++        let core = core(tmp.path()).await;
++        let id = instance(&core, "Pruebas").await;
++        let game = core.instance_game_dir(&id).unwrap();
++        put(&game.join("config/m.cfg"), "the real one");
++        put(&game.join("config\\m.cfg"), "the odd one");
++        let before = snapshot(&game);
++        let backup = core
++            .create_backup(&id, BackupRequest::default())
++            .await
++            .unwrap();
++        core.restore_backup(&id, &backup.id, RestoreMode::Full)
++            .await
++            .unwrap();
++        assert_eq!(snapshot(&game), before);
++    }
++
++    /// Same, with a name that the restore takes for a way out of the folder.
++    #[cfg(unix)]
++    #[tokio::test]
++    async fn a_name_with_a_backslash_does_not_make_the_backup_useless() {
++        let tmp = tempfile::tempdir().unwrap();
++        let core = core(tmp.path()).await;
++        let id = instance(&core, "Pruebas").await;
++        let game = core.instance_game_dir(&id).unwrap();
++        put(&game.join("saves/m/level.dat"), "hours of play");
++        put(&game.join("..\\..\\config\\m.cfg"), "x");
++        let backup = core
++            .create_backup(&id, BackupRequest::default())
++            .await
++            .unwrap();
++        fs::remove_dir_all(game.join("saves")).unwrap();
++        let r = core
++            .restore_backup(&id, &backup.id, RestoreMode::Full)
++            .await;
++        assert!(r.is_ok(), "{r:?}");
++        assert!(game.join("saves/m/level.dat").exists());
++    }
++
+     fn entrada(id: &str, created_at: i64, automatic: bool, pinned: bool) -> BackupEntry {
+         BackupEntry {
+             id: id.into(),

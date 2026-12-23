@@ -1,0 +1,97 @@
+diff --git a/core/src/content/tests.rs b/core/src/content/tests.rs
+index 1e5b075..7e565cc 100644
+--- a/core/src/content/tests.rs
++++ b/core/src/content/tests.rs
+@@ -3954,6 +3954,7 @@ mod curseforge_opcionales;
+ mod dependencia_puesta_a_mano;
+ mod disabled_ida_y_vuelta;
+ mod doctor_dependencia_desactivada;
++mod dos_procesos;
+ mod en_paralelo;
+ mod hash_instalado;
+ mod horizon_registro;
+diff --git a/core/src/content/tests/dos_procesos.rs b/core/src/content/tests/dos_procesos.rs
+new file mode 100644
+index 0000000..e79ae56
+--- /dev/null
++++ b/core/src/content/tests/dos_procesos.rs
+@@ -0,0 +1,79 @@
++//! `content.json` with two Shard processes at once (the app and the CLI or the MCP server):
++//! what each one records stays.
++
++use std::process::{Command, Stdio};
++
++use super::*;
++
++/// Environment variable with `<content.json>` and `<name>`, separated by a newline: this same
++/// binary, launched by the test, acts as the other Shard.
++const OTHER: &str = "SHARD_TEST_CONTENT_JSON";
++const FILES: usize = 40;
++
++fn entry(file: String) -> ContentFile {
++    ContentFile {
++        kind: "mod".into(),
++        file,
++        enabled: true,
++        source: "modrinth".into(),
++        project_id: Some("P".into()),
++        project_name: None,
++        version_id: None,
++        version_number: None,
++        sha1: None,
++        url: None,
++        category: None,
++    }
++}
++
++/// It is not a test: it is the process that `two_processes_...` launches. By itself it does
++/// nothing.
++#[tokio::test]
++async fn other_process_that_records_content() {
++    let Ok(args) = std::env::var(OTHER) else {
++        return;
++    };
++    let (index, name) = args.split_once('\n').unwrap();
++    let index = Path::new(index);
++    while !index.with_file_name("go").exists() {
++        std::thread::sleep(Duration::from_millis(1));
++    }
++    for i in 0..FILES {
++        update_index(index, |idx| {
++            idx.upsert(entry(format!("{name}-{i}.jar")));
++            Ok(())
++        })
++        .await
++        .unwrap();
++    }
++}
++
++#[test]
++fn two_processes_recording_content_at_once_lose_nothing() {
++    let dir = tempfile::tempdir().unwrap();
++    let index = dir.path().join("content.json");
++    let mut others: Vec<_> = ["a", "b", "c"]
++        .iter()
++        .map(|name| {
++            Command::new(std::env::current_exe().unwrap())
++                .env(OTHER, format!("{}\n{name}", index.display()))
++                .args([
++                    "--exact",
++                    "content::tests::dos_procesos::other_process_that_records_content",
++                ])
++                .stdout(Stdio::null())
++                .spawn()
++                .unwrap()
++        })
++        .collect();
++    std::fs::write(dir.path().join("go"), "").unwrap();
++    for o in &mut others {
++        assert!(o.wait().unwrap().success());
++    }
++    let index: ContentIndex = serde_json::from_slice(&std::fs::read(&index).unwrap()).unwrap();
++    assert_eq!(
++        index.files.len(),
++        others.len() * FILES,
++        "records of content.json lost between processes"
++    );
++}

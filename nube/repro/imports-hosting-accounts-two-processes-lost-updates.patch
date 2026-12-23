@@ -1,0 +1,116 @@
+diff --git a/core/tests/two_shards_at_once.rs b/core/tests/two_shards_at_once.rs
+new file mode 100644
+index 0000000..3ffd30f
+--- /dev/null
++++ b/core/tests/two_shards_at_once.rs
+@@ -0,0 +1,110 @@
++//! Several Shard processes that save at the same time in the same data folder (the app, the CLI
++//! and an agent that runs commands in parallel): what each one said it saved is there.
++
++use std::path::Path;
++use std::process::{Command, Stdio};
++
++use serde_json::Value;
++
++/// Runs each command in its own process, all at once. Every one has to end well: a change that is
++/// refused is not lost.
++fn all_at_once(data: &Path, commands: &[Vec<String>]) {
++    let children: Vec<_> = commands
++        .iter()
++        .map(|args| {
++            Command::new(env!("CARGO_BIN_EXE_shard"))
++                .arg("--data-dir")
++                .arg(data)
++                .args(["--offline", "--json"])
++                .args(args)
++                .env_remove("SHARD_DATA_DIR")
++                .env("RUST_LOG", "off")
++                .stdout(Stdio::piped())
++                .stderr(Stdio::piped())
++                .spawn()
++                .unwrap()
++        })
++        .collect();
++    for (child, args) in children.into_iter().zip(commands) {
++        let out = child.wait_with_output().unwrap();
++        let said = String::from_utf8_lossy(&out.stdout);
++        assert!(out.status.success(), "{args:?}: {said}");
++    }
++}
++
++fn read(data: &Path, file: &str) -> Value {
++    serde_json::from_slice(&std::fs::read(data.join(file)).unwrap()).unwrap()
++}
++
++fn names(list: &Value) -> Vec<String> {
++    let mut names: Vec<String> = list
++        .as_array()
++        .unwrap()
++        .iter()
++        .map(|x| x["name"].as_str().unwrap().to_owned())
++        .collect();
++    names.sort();
++    names
++}
++
++fn args(list: &[&str]) -> Vec<String> {
++    list.iter().map(|s| (*s).to_owned()).collect()
++}
++
++const ROUNDS: usize = 5;
++const PROCESSES: usize = 8;
++
++#[test]
++fn accounts_added_at_once_are_all_kept() {
++    for round in 0..ROUNDS {
++        let dir = tempfile::tempdir().unwrap();
++        let expected: Vec<String> = (0..PROCESSES).map(|i| format!("Player{i}")).collect();
++        let commands: Vec<_> = expected
++            .iter()
++            .map(|n| args(&["account", "add-offline", n]))
++            .collect();
++        all_at_once(dir.path(), &commands);
++        let file = read(dir.path(), "accounts.json");
++        assert_eq!(names(&file["accounts"]), expected, "round {round}");
++    }
++}
++
++#[test]
++fn servers_added_at_once_are_all_kept() {
++    for round in 0..ROUNDS {
++        let dir = tempfile::tempdir().unwrap();
++        let expected: Vec<String> = (0..PROCESSES).map(|i| format!("Server{i}")).collect();
++        let commands: Vec<_> = expected
++            .iter()
++            .map(|n| args(&["servers", "add", "play.example.com", "--name", n]))
++            .collect();
++        all_at_once(dir.path(), &commands);
++        let file = read(dir.path(), "servers.json");
++        assert_eq!(names(&file["servers"]), expected, "round {round}");
++    }
++}
++
++#[test]
++fn settings_changed_at_once_are_all_kept() {
++    for round in 0..ROUNDS {
++        let dir = tempfile::tempdir().unwrap();
++        let commands = [
++            args(&["settings", "set", "language", "en"]),
++            args(&["settings", "set", "default-memory-mb", "8192"]),
++            args(&["settings", "set", "max-concurrent-downloads", "3"]),
++            args(&["settings", "set", "allow-multiple-games", "true"]),
++            args(&["settings", "set", "check-updates", "false"]),
++        ];
++        all_at_once(dir.path(), &commands);
++        let file = read(dir.path(), "settings.json");
++        let seen = serde_json::json!([
++            file["language"],
++            file["default_memory_mb"],
++            file["max_concurrent_downloads"],
++            file["allow_multiple_games"],
++            file["check_updates"],
++        ]);
++        let expected = serde_json::json!(["en", 8192, 3, true, false]);
++        assert_eq!(seen, expected, "round {round}");
++    }
++}

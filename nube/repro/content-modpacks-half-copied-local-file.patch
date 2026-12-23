@@ -1,0 +1,62 @@
+diff --git a/core/src/content/tests.rs b/core/src/content/tests.rs
+index 1e5b075..4779e71 100644
+--- a/core/src/content/tests.rs
++++ b/core/src/content/tests.rs
+@@ -3950,6 +3950,8 @@ async fn un_arreglo_de_contenido_que_no_se_puede_resolver_no_deja_backup() {
+     assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+ }
+ 
++#[cfg(target_os = "linux")]
++mod copia_a_medias;
+ mod curseforge_opcionales;
+ mod dependencia_puesta_a_mano;
+ mod disabled_ida_y_vuelta;
+diff --git a/core/src/content/tests/copia_a_medias.rs b/core/src/content/tests/copia_a_medias.rs
+new file mode 100644
+index 0000000..5bae623
+--- /dev/null
++++ b/core/src/content/tests/copia_a_medias.rs
+@@ -0,0 +1,43 @@
++//! Adding a local file (a resource pack, a datapack) whose copy fails halfway (full disk, a USB
++//! drive that is removed) leaves nothing with its name.
++
++use super::*;
++
++/// A regular file that opens and fails when read, like one on a disk that breaks: address 0 of
++/// the process's own memory.
++fn unreadable(dir: &Path, name: &str) -> PathBuf {
++    let p = dir.join(name);
++    std::os::unix::fs::symlink("/proc/self/mem", &p).unwrap();
++    p
++}
++
++#[tokio::test]
++async fn a_pack_whose_copy_fails_leaves_nothing_and_can_be_added_again() {
++    let env = env().await;
++    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
++    let fuera = tempfile::tempdir().unwrap();
++    let source = unreadable(fuera.path(), "pack.zip");
++
++    assert!(env.content.add_file(&inst.id, &source, None).await.is_err());
++    std::fs::remove_file(&source).unwrap();
++    std::fs::write(&source, b"pack").unwrap();
++    let again = env.content.add_file(&inst.id, &source, None).await;
++    assert!(again.is_ok(), "the failed copy got in the way: {again:?}");
++}
++
++#[tokio::test]
++async fn a_datapack_whose_copy_fails_leaves_nothing_and_can_be_added_again() {
++    let env = env().await;
++    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
++    let mundo = game_dir(&env, &inst).join("saves/m");
++    std::fs::create_dir_all(&mundo).unwrap();
++    std::fs::write(mundo.join("level.dat"), b"").unwrap();
++    let fuera = tempfile::tempdir().unwrap();
++    let source = unreadable(fuera.path(), "pack.zip");
++
++    assert!(env.core.add_datapack(&inst.id, "m", &source).await.is_err());
++    std::fs::remove_file(&source).unwrap();
++    std::fs::write(&source, b"pack").unwrap();
++    let again = env.core.add_datapack(&inst.id, "m", &source).await;
++    assert!(again.is_ok(), "the failed copy got in the way: {again:?}");
++}

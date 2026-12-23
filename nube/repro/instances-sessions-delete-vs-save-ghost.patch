@@ -1,0 +1,44 @@
+diff --git a/core/src/instance.rs b/core/src/instance.rs
+index e2df299..bd77718 100644
+--- a/core/src/instance.rs
++++ b/core/src/instance.rs
+@@ -3836,4 +3836,39 @@ mod tests {
+                 .is_file()
+         );
+     }
++
++    /// Saving a setting of an instance while it is being deleted does not leave a second one in
++    /// its place, with the `instance.json` and nothing else.
++    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++    async fn saving_a_setting_during_a_delete_leaves_no_ghost() {
++        let dir = tempfile::tempdir().unwrap();
++        let core = core(dir.path()).await;
++        let mut ghosts = 0;
++        for n in 0..600u64 {
++            let id = nueva(&core, "Survival").await.id;
++            let deleting = tokio::spawn({
++                let (core, id) = (core.clone(), id.clone());
++                async move { core.delete_instance(&id).await.unwrap() }
++            });
++            // The save starts at any moment of the delete.
++            let wait = std::time::Duration::from_micros(n % 600);
++            blocking(move || {
++                std::thread::sleep(wait);
++                Ok(())
++            })
++            .await
++            .unwrap();
++            let _ = core
++                .update_instance(&id, |i| i.java.memory_mb = Some(4096))
++                .await;
++            let deleted = deleting.await.unwrap();
++            let ghost = core.instance_dir(&id).unwrap();
++            if ghost.exists() {
++                ghosts += 1;
++                std::fs::remove_dir_all(ghost).unwrap();
++            }
++            core.purge_instance(&deleted.trash_id).await.unwrap();
++        }
++        assert_eq!(ghosts, 0, "of 600 deletes");
++    }
+ }

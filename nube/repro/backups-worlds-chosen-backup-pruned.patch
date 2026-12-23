@@ -1,0 +1,41 @@
+diff --git a/core/src/backup.rs b/core/src/backup.rs
+index 5120275..bf5f47b 100644
+--- a/core/src/backup.rs
++++ b/core/src/backup.rs
+@@ -3016,6 +3016,36 @@ mod tests {
+         assert!(unique_epoch(&tmp.path().join("no-existe")) > b);
+     }
+ 
++    /// Between the safety copy and the restore, a scheduled copy that was already under way
++    /// ends and prunes. The backup the user chose is not the one it deletes.
++    #[tokio::test]
++    async fn another_automatic_copy_does_not_prune_the_backup_being_restored() {
++        let tmp = tempfile::tempdir().unwrap();
++        let core = core(tmp.path()).await;
++        let id = instance(&core, "Pruebas").await;
++        let game = core.instance_game_dir(&id).unwrap();
++        put(&game.join("saves/m/level.dat"), "the good one");
++        let chosen = core.create_backup(&id, auto()).await.unwrap();
++        for i in 1..DEFAULT_MAX_AUTOMATIC {
++            put(&game.join("saves/m/level.dat"), &format!("broken {i}"));
++            core.create_backup(&id, auto()).await.unwrap();
++        }
++
++        // What the UI and the MCP do, with the scheduler's copy ending in the middle.
++        core.create_backup_before_restore(&id, &chosen.id, RestoreMode::Full, "antes".into())
++            .await
++            .unwrap();
++        core.create_backup(&id, auto()).await.unwrap();
++        let r = core
++            .restore_backup_without_safety_copy(&id, &chosen.id, RestoreMode::Full)
++            .await;
++        assert!(r.is_ok(), "{r:?}");
++        assert_eq!(
++            fs::read_to_string(game.join("saves/m/level.dat")).unwrap(),
++            "the good one"
++        );
++    }
++
+     fn entrada(id: &str, created_at: i64, automatic: bool, pinned: bool) -> BackupEntry {
+         BackupEntry {
+             id: id.into(),

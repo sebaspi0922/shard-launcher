@@ -1,0 +1,47 @@
+diff --git a/core/src/loader/forge.rs b/core/src/loader/forge.rs
+index 2d30c58..2252c24 100644
+--- a/core/src/loader/forge.rs
++++ b/core/src/loader/forge.rs
+@@ -1558,6 +1558,42 @@ mod tests {
+         assert_eq!(count(), 3);
+     }
+ 
++    /// A Maven that answers 200 with a web page (maintenance) does not replace the good list
++    /// that was in the cache, nor hides it.
++    #[tokio::test]
++    async fn a_web_page_does_not_replace_the_cached_list() {
++        use wiremock::matchers::{method, path};
++        use wiremock::{Mock, MockServer, ResponseTemplate};
++
++        let server = MockServer::start().await;
++        maven_de_prueba(&server.uri());
++        let src = Source::new(Flavor::Forge, "1.20.1").unwrap();
++        let url = src.metadata_url();
++        Mock::given(method("GET"))
++            .and(path(url.strip_prefix(&server.uri()).unwrap()))
++            .respond_with(ResponseTemplate::new(200).set_body_string("<html>mantenimiento</html>"))
++            .mount(&server)
++            .await;
++        let dir = tempfile::tempdir().unwrap();
++        let core = crate::testutil::core_un_intento(dir.path(), false).await;
++        let copia = xml_cache_path(&core, &url);
++        let lista = "<version>1.20.1-47.2.0</version>";
++        write_atomic(&copia, lista.as_bytes()).await.unwrap();
++        std::fs::File::options()
++            .write(true)
++            .open(&copia)
++            .unwrap()
++            .set_modified(std::time::SystemTime::now() - LIST_TTL * 2)
++            .unwrap();
++
++        let xml = fetch_text_cached(&core, &url).await.unwrap();
++        assert_eq!(
++            filter_versions(&src, &parse_maven_versions(&xml)),
++            ["47.2.0"]
++        );
++        assert_eq!(std::fs::read_to_string(&copia).unwrap(), lista);
++    }
++
+     /// The official installer downloads Maven libraries on its own, outside the HTTP
+     /// client: with `offline` it is never launched, even if the generated libraries are
+     /// missing and everything else is on disk.

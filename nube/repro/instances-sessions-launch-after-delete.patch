@@ -1,0 +1,79 @@
+diff --git a/core/tests/lanzar_preparando.rs b/core/tests/lanzar_preparando.rs
+index 6a0927b..e2410d8 100644
+--- a/core/tests/lanzar_preparando.rs
++++ b/core/tests/lanzar_preparando.rs
+@@ -184,3 +184,74 @@ async fn otro_proceso_abre_la_instancia_mientras_se_prepara() {
+         "el registro de la primera partida sigue intacto"
+     );
+ }
++
++/// The instance goes to the trash while it is being prepared (downloads): the launch gives up. If
++/// it opened the game, its new worlds would end up in a folder that is no longer an instance.
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn an_instance_deleted_while_it_is_prepared_is_not_opened() {
++    let dir = tempfile::tempdir().unwrap();
++    let server = MockServer::start().await;
++    let (dar_paso, senal) = mpsc::channel();
++    let (llegada, descarga_empezada) = mpsc::channel();
++    Mock::given(method("GET"))
++        .and(path("/cliente.jar"))
++        .respond_with(JarTrasLaSenal {
++            senal: Mutex::new(senal),
++            llegada,
++        })
++        .mount(&server)
++        .await;
++    let core = comun::abrir(dir.path()).await;
++    escribir_version_falsa(core.paths(), &server.uri(), CLIENTE, None);
++    core.add_offline_account("Alex").await.unwrap();
++    let id = core
++        .create_instance(NewInstance {
++            name: "X".into(),
++            game: GameVersion {
++                mc: "falsa".into(),
++                loader: LoaderKind::Vanilla,
++                loader_version: None,
++                extra: Default::default(),
++            },
++        })
++        .await
++        .unwrap()
++        .id;
++    // The game saves a world as soon as it opens.
++    let java = dir.path().join("java.sh");
++    comun::write(&java, "#!/bin/sh\nmkdir -p saves/New\n");
++    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
++    std::fs::set_permissions(&java, mode).unwrap();
++    core.update_instance(&id, |i| i.java.path = Some(java))
++        .await
++        .unwrap();
++
++    let lanzamiento = {
++        let (core, id) = (core.clone(), id.clone());
++        tokio::spawn(async move { core.launch(&id, LaunchOptions::default()).await })
++    };
++    let esperar = Instant::now() + Duration::from_secs(30);
++    while descarga_empezada.try_recv().is_err() {
++        assert!(Instant::now() < esperar, "la descarga no empezó");
++        tokio::time::sleep(Duration::from_millis(10)).await;
++    }
++    let deleted = core.delete_instance(&id).await;
++    dar_paso.send(()).unwrap();
++    let launched = tokio::time::timeout(Duration::from_secs(30), lanzamiento)
++        .await
++        .unwrap()
++        .unwrap();
++    while !core.running_games().await.is_empty() {
++        tokio::time::sleep(Duration::from_millis(10)).await;
++    }
++    let listed = core.list_instances().await.unwrap().len();
++    let folder = core.instance_dir(&id).unwrap();
++    // Either the delete was refused and the game opened in its instance, or the other way round.
++    assert_eq!(
++        (listed == 1, folder.join("game/saves/New").exists()),
++        (deleted.is_err(), launched.is_ok() && deleted.is_err()),
++        "{} is not an instance and has {:?}",
++        folder.display(),
++        std::fs::read_dir(&folder).map(|d| d.map(|e| e.unwrap().file_name()).collect::<Vec<_>>())
++    );
++}

@@ -1,0 +1,36 @@
+diff --git a/core/src/sessions.rs b/core/src/sessions.rs
+index 5e17b41..510c455 100644
+--- a/core/src/sessions.rs
++++ b/core/src/sessions.rs
+@@ -2789,4 +2789,31 @@ pub(crate) mod tests {
+             drop(hijo);
+         }
+     }
++
++    /// The same data folder through another path (a link, `/home` that is `/var/home`): the game
++    /// that the other process opened is still open.
++    #[cfg(unix)]
++    #[tokio::test]
++    async fn a_game_opened_through_another_path_of_the_folder_is_running() {
++        let dir = tempfile::tempdir().unwrap();
++        let (real, link) = (dir.path().join("real"), dir.path().join("link"));
++        std::fs::create_dir(&real).unwrap();
++        std::os::unix::fs::symlink(&real, &link).unwrap();
++        let a = core(&real).await;
++        let b = otro_proceso(&link).await;
++        let id = nueva_instancia(&a, "X").await;
++        let hijo = juego_vivo(&a.instance_game_dir(&id).unwrap());
++        let registro = abierta(now_secs(), Some(hijo.0.id()));
++        a.write_launch_record(&id, &registro).await.unwrap();
++        assert!(a.is_instance_running(&id).await);
++
++        let cerradas = b.reconcile_sessions().await.unwrap();
++        assert_eq!(
++            (cerradas, b.is_instance_running(&id).await),
++            (0, true),
++            "{:?}",
++            a.last_launch(&id).await.unwrap()
++        );
++        assert!(a.is_instance_running(&id).await);
++    }
+ }

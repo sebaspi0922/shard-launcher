@@ -1,0 +1,45 @@
+diff --git a/core/src/backup.rs b/core/src/backup.rs
+index 5120275..3138ad8 100644
+--- a/core/src/backup.rs
++++ b/core/src/backup.rs
+@@ -3016,6 +3016,40 @@ mod tests {
+         assert!(unique_epoch(&tmp.path().join("no-existe")) > b);
+     }
+ 
++    /// Closing the app while an automatic backup is being made drops it, but the zip gets
++    /// finished. It is still an automatic one: as a manual one it would never be pruned.
++    #[test]
++    fn dropping_an_automatic_backup_does_not_leave_a_manual_one() {
++        let mut manual = Vec::new();
++        for k in 1..40 {
++            let tmp = tempfile::tempdir().unwrap();
++            let rt = tokio::runtime::Builder::new_current_thread()
++                .enable_all()
++                .build()
++                .unwrap();
++            let id = rt.block_on(async {
++                let core = core(tmp.path()).await;
++                let id = instance(&core, "Pruebas").await;
++                let game = core.instance_game_dir(&id).unwrap();
++                put(&game.join("saves/m/level.dat"), "x");
++                let _ =
++                    crate::testutil::hasta_k_consultas(core.create_backup(&id, auto()), k).await;
++                id
++            });
++            rt.shutdown_timeout(Duration::from_secs(10));
++            let rt = tokio::runtime::Builder::new_current_thread()
++                .enable_all()
++                .build()
++                .unwrap();
++            let list =
++                rt.block_on(async { core(tmp.path()).await.list_backups(&id).await.unwrap() });
++            if list.iter().any(|b| !b.automatic) {
++                manual.push(k);
++            }
++        }
++        assert!(manual.is_empty(), "manual when dropped at polls {manual:?}");
++    }
++
+     fn entrada(id: &str, created_at: i64, automatic: bool, pinned: bool) -> BackupEntry {
+         BackupEntry {
+             id: id.into(),

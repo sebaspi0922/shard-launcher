@@ -1,0 +1,71 @@
+diff --git a/ui/tests/ui_json_dos_ventanas.rs b/ui/tests/ui_json_dos_ventanas.rs
+new file mode 100644
+index 0000000..a7431c3
+--- /dev/null
++++ b/ui/tests/ui_json_dos_ventanas.rs
+@@ -0,0 +1,65 @@
++//! Two windows open on the same folder share `ui.json`: saving in one does not undo what was
++//! changed in the other after this one read the file.
++
++use std::path::Path;
++use std::sync::Arc;
++
++use lcore::{Core, Options};
++use shard_ui::backend::Backend;
++use shard_ui::prefs::{self, UiPrefs};
++use shard_ui::settings_backend::copy_background;
++use shard_ui::theme::Style;
++
++/// A window: its core on `dir` and the preferences it read when it opened.
++async fn ventana(dir: &Path) -> (Backend, UiPrefs) {
++    let core = Core::open(Options {
++        data_dir: Some(dir.to_path_buf()),
++        offline: true,
++        secrets: Some(Arc::new(lcore::secrets::MemoryStore::default())),
++        ..Default::default()
++    })
++    .await
++    .unwrap();
++    let backend = Backend::new(core, tokio::runtime::Handle::current());
++    (backend, en_disco(dir))
++}
++
++fn en_disco(dir: &Path) -> UiPrefs {
++    prefs::load(dir, || false)
++}
++
++/// A folder with the photo `playa.png` as background; returns the source photo too.
++fn con_foto(dir: &Path) -> std::path::PathBuf {
++    let foto = dir.join("playa.png");
++    std::fs::write(&foto, b"playa").unwrap();
++    let copia = copy_background(&foto, &dir.join("backgrounds")).unwrap();
++    let p = UiPrefs {
++        background_image: true,
++        background_path: Some(copia),
++        ..UiPrefs::default()
++    };
++    prefs::save(dir, &p).unwrap();
++    foto
++}
++
++/// Each window saves only what was changed in it.
++#[tokio::test]
++async fn una_ventana_no_deshace_lo_que_cambio_la_otra() {
++    let dir = tempfile::tempdir().unwrap();
++    let foto = con_foto(dir.path());
++    let (a, mut en_a) = ventana(dir.path()).await;
++    let (b, mut en_b) = ventana(dir.path()).await;
++
++    let nueva = copy_background(&foto, &dir.path().join("backgrounds")).unwrap();
++    en_a.style = Style::Aurora;
++    en_a.background_path = Some(nueva.clone());
++    a.save_ui_prefs(&en_a);
++    // In the other one, which opened before, only the filter of the library.
++    en_b.library_edition = "java".into();
++    b.save_ui_prefs(&en_b);
++
++    let final_ = en_disco(dir.path());
++    assert_eq!(final_.library_edition, "java");
++    assert_eq!(final_.style, Style::Aurora, "the style went back");
++    assert_eq!(final_.background_path, Some(nueva), "the photo went back");
++}

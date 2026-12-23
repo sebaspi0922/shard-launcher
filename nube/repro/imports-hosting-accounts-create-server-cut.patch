@@ -1,0 +1,53 @@
+diff --git a/core/src/hosting/java/tests.rs b/core/src/hosting/java/tests.rs
+index a0a4d29..1b683e2 100644
+--- a/core/src/hosting/java/tests.rs
++++ b/core/src/hosting/java/tests.rs
+@@ -449,3 +449,48 @@ async fn the_server_game_follows_the_instance_loader() {
+         .unwrap_err();
+     assert_eq!(e.kind(), "invalid_input", "{e}");
+ }
++
++/// A creation that is cut (the terminal is closed, the app quits) while it is still making the
++/// server leaves the whole server or none: one listed without the world that was asked for would
++/// make an empty one on its first start.
++#[test]
++fn a_cut_creation_leaves_no_server_without_its_world() {
++    use crate::testutil::{core, hasta_k_consultas, instance};
++    let mut finished = false;
++    for k in 1..60 {
++        let dir = tempfile::tempdir().unwrap();
++        let rt = tokio::runtime::Builder::new_current_thread()
++            .enable_all()
++            .build()
++            .unwrap();
++        let core = rt.block_on(core(dir.path()));
++        finished = rt.block_on(async {
++            let id = instance(&core, "Survival").await;
++            let world = core.instance_game_dir(&id).unwrap().join("saves/Casa");
++            std::fs::create_dir_all(&world).unwrap();
++            std::fs::write(world.join("level.dat"), b"level").unwrap();
++            let plan = core
++                .plan_server(&id, ServerGame::Same, Some("Casa"), None)
++                .await
++                .unwrap();
++            hasta_k_consultas(core.create_server(plan), k)
++                .await
++                .is_some()
++        });
++        // What was already on its way to the disk ends.
++        rt.shutdown_timeout(std::time::Duration::from_secs(10));
++        let rt = tokio::runtime::Runtime::new().unwrap();
++        for server in rt.block_on(core.hosted_servers()).unwrap() {
++            let world = work(&core, &server).join("world/level.dat");
++            assert!(
++                world.is_file(),
++                "cut at poll {k}: {} is listed without its world",
++                server.id
++            );
++        }
++        if finished {
++            break;
++        }
++    }
++    assert!(finished);
++}

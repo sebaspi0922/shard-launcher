@@ -1,0 +1,205 @@
+diff --git a/ui/tests/cerrar_guarda.rs b/ui/tests/cerrar_guarda.rs
+new file mode 100644
+index 0000000..2c8ab1a
+--- /dev/null
++++ b/ui/tests/cerrar_guarda.rs
+@@ -0,0 +1,199 @@
++//! Closing Shard does not lose what was just changed. Settings waits half a second before saving
++//! sliders and texts, and every save is a task of the runtime: closing the window at once has to
++//! write what is pending before the process ends.
++//!
++//! Each case mounts the window as `main` does, changes something, closes it with «Salir» and
++//! drops everything in the same order. A single `#[test]`: the Slint test backend starts once
++//! per process.
++
++mod comun;
++
++use std::sync::Arc;
++use std::sync::atomic::{AtomicUsize, Ordering};
++use std::time::Duration;
++
++use comun::{NoActions, wait};
++use lcore::settings::CloseBehavior;
++use lcore::{Core, Options};
++use shard_ui::backend::Backend;
++use shard_ui::backups::{Backups, CoreBackups};
++use shard_ui::controller::Controller;
++use shard_ui::fixtures;
++use shard_ui::instance::{CoreInstance, InstanceDetail};
++use shard_ui::settings::Settings;
++use shard_ui::settings_backend::CoreSettings;
++use shard_ui::window::Shell;
++use shard_ui::{BackupsState, InstanceTab, LoadState, MainWindow, SettingsState, prefs};
++use slint::ComponentHandle;
++
++const WORKERS: usize = 2;
++
++async fn abrir(dir: &std::path::Path) -> Core {
++    Core::open(Options {
++        data_dir: Some(dir.to_path_buf()),
++        offline: true,
++        secrets: Some(Arc::new(lcore::secrets::MemoryStore::default())),
++        ..Default::default()
++    })
++    .await
++    .unwrap()
++}
++
++/// Opens Shard with Settings loaded, does `cambio` (which ends closing the window) and lets it
++/// quit like `main`. With `ocupado`, the runtime has other work when the window closes. Returns
++/// what a new start reads.
++fn sesion(
++    cierre: CloseBehavior,
++    ocupado: bool,
++    cambio: impl FnOnce(&MainWindow) + 'static,
++) -> (lcore::settings::Settings, prefs::UiPrefs) {
++    let dir = tempfile::tempdir().unwrap();
++    let rt = tokio::runtime::Builder::new_multi_thread()
++        .worker_threads(WORKERS)
++        .enable_all()
++        .build()
++        .unwrap();
++    let core = rt.block_on(abrir(dir.path()));
++    rt.block_on(core.update_settings(|s| s.close_behavior = cierre))
++        .unwrap();
++    let backend = Backend::new(core.clone(), rt.handle().clone());
++    let ui = MainWindow::new().unwrap();
++    let ctl = Controller::new(&ui, "es", Box::new(|| 0), Box::new(NoActions));
++    ui.set_animate_background(false);
++    let shell = Shell::new(&ui, cierre, Some(backend.clone()));
++    let settings = Settings::new(
++        &ui,
++        ctl.clone(),
++        Box::new(CoreSettings::new(backend.clone(), "es")),
++        16384,
++        "",
++        "0.1.0",
++    );
++    settings.open();
++    let w = ui.as_weak();
++    wait("ajustes", move || {
++        w.unwrap().global::<SettingsState>().get_state() == LoadState::Ready
++    });
++    if ocupado {
++        let empezadas = Arc::new(AtomicUsize::new(0));
++        for _ in 0..WORKERS {
++            let n = empezadas.clone();
++            rt.spawn(async move {
++                n.fetch_add(1, Ordering::SeqCst);
++                std::thread::sleep(Duration::from_millis(300));
++            });
++        }
++        while empezadas.load(Ordering::SeqCst) < WORKERS {
++            std::thread::sleep(Duration::from_millis(1));
++        }
++    }
++    let w = ui.as_weak();
++    slint::Timer::single_shot(Duration::ZERO, move || cambio(&w.unwrap()));
++    slint::run_event_loop_until_quit().unwrap();
++    // The end of `main`: the window and, last, the runtime.
++    drop(shell);
++    drop((settings, ctl));
++    drop(ui);
++    drop((backend, core));
++    drop(rt);
++
++    let rt = tokio::runtime::Runtime::new().unwrap();
++    let ajustes = rt.block_on(async { abrir(dir.path()).await.settings().await });
++    (ajustes, prefs::load(dir.path(), || false))
++}
++
++/// How many automatic backups to keep, changed in the Copias tab right before closing: what a
++/// new start reads.
++fn copias_guardadas() -> Option<u32> {
++    const ID: &str = "survival-amigos";
++    let dir = tempfile::tempdir().unwrap();
++    let rt = tokio::runtime::Builder::new_multi_thread()
++        .worker_threads(WORKERS)
++        .enable_all()
++        .build()
++        .unwrap();
++    let core = rt.block_on(abrir(dir.path()));
++    rt.block_on(fixtures::seed(&core)).unwrap();
++    let backend = Backend::new(core.clone(), rt.handle().clone());
++    let ui = MainWindow::new().unwrap();
++    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
++    ui.set_animate_background(false);
++    shard_ui::backend::install(ctl.clone());
++    let shell = Shell::new(&ui, CloseBehavior::Quit, Some(backend.clone()));
++    let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(CoreInstance(backend.clone())));
++    let copias = Backups::new(
++        &ui,
++        detail.clone(),
++        Box::new(CoreBackups::new(backend.clone())),
++    );
++    backend.load();
++    let c = ctl.clone();
++    wait("instancias", move || c.instance_item(ID).is_some());
++    detail.open(ID, Some(InstanceTab::Backups));
++    let w = ui.as_weak();
++    wait("ajustes de copias", move || {
++        w.unwrap().global::<BackupsState>().get_settings_ready()
++    });
++    let w = ui.as_weak();
++    slint::Timer::single_shot(Duration::ZERO, move || {
++        let ui = w.unwrap();
++        ui.global::<BackupsState>().invoke_set_keep(15);
++        ui.invoke_close_requested();
++    });
++    slint::run_event_loop_until_quit().unwrap();
++    drop(shell);
++    drop((copias, detail, ctl));
++    drop(ui);
++    drop((backend, core));
++    drop(rt);
++
++    let rt = tokio::runtime::Runtime::new().unwrap();
++    rt.block_on(async { abrir(dir.path()).await.get_instance(ID).await })
++        .unwrap()
++        .backups
++        .max_count
++}
++
++#[test]
++fn cerrar_no_pierde_lo_ultimo_que_se_cambio() {
++    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
++        i_slint_backend_testing::TestingBackendOptions {
++            mock_time: false,
++            threading: true,
++            renderer_name: Some("software".into()),
++        },
++    )))
++    .unwrap();
++    let mut perdidos = Vec::new();
++
++    let (ajustes, _) = sesion(CloseBehavior::Quit, false, |ui| {
++        ui.global::<SettingsState>().invoke_memory_changed(8192);
++        ui.invoke_close_requested();
++    });
++    if ajustes.default_memory_mb != 8192 {
++        perdidos.push(format!("memory: {} MB", ajustes.default_memory_mb));
++    }
++
++    let (_, ui_json) = sesion(CloseBehavior::Quit, false, |ui| {
++        ui.global::<SettingsState>().invoke_blur_changed(0.5);
++        ui.invoke_close_requested();
++    });
++    if ui_json.blur != 20.0 {
++        perdidos.push(format!("blur: {}", ui_json.blur));
++    }
++
++    // «Salir» with «Recordar»: the save is a task that the runtime has not started yet.
++    let (ajustes, _) = sesion(CloseBehavior::Ask, true, |ui| {
++        ui.invoke_close_chosen(true, true);
++    });
++    if ajustes.close_behavior != CloseBehavior::Quit {
++        perdidos.push(format!("remembered «Salir»: {:?}", ajustes.close_behavior));
++    }
++
++    let max = copias_guardadas();
++    if max != Some(15) {
++        perdidos.push(format!("automatic backups to keep: {max:?}"));
++    }
++
++    assert!(perdidos.is_empty(), "lost on closing: {perdidos:#?}");
++}

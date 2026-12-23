@@ -1,0 +1,80 @@
+diff --git a/core/src/loader/forge.rs b/core/src/loader/forge.rs
+index 2d30c58..9207097 100644
+--- a/core/src/loader/forge.rs
++++ b/core/src/loader/forge.rs
+@@ -1558,6 +1558,75 @@ mod tests {
+         assert_eq!(count(), 3);
+     }
+ 
++    /// Two Shard processes (the app and the CLI) launch the same new NeoForge at once: both run
++    /// the installer and both delete the "unfinished" mark. The one that arrives second does not
++    /// find it, and that is not a failure.
++    #[cfg(unix)]
++    #[tokio::test]
++    async fn two_processes_installing_the_same_loader_both_finish() {
++        use std::os::unix::fs::PermissionsExt;
++        let dir = tempfile::tempdir().unwrap();
++        let core = crate::testutil::core_un_intento(dir.path(), false).await;
++        let otro = crate::testutil::core_un_intento(dir.path(), false).await;
++        let write = |path: PathBuf, bytes: &[u8]| {
++            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
++            std::fs::write(path, bytes).unwrap();
++        };
++        let src = Source::new(Flavor::NeoForge, "1.21.1").unwrap();
++        let installer = core
++            .paths()
++            .installers_dir()
++            .join(src.installer_name("21.1.77"));
++        let id = "neoforge-21.1.77";
++        let version = format!(r#"{{"id":"{id}","inheritsFrom":"1.21.1","libraries":[]}}"#);
++        write(
++            installer.clone(),
++            &zip_bytes(&[("version.json", version.as_bytes())]),
++        );
++        let vanilla = core.paths().versions_dir().join("1.21.1");
++        write(
++            vanilla.join("1.21.1.json"),
++            br#"{"id":"1.21.1","downloads":{"client":{"url":"http://sin-red.invalid/c.jar","size":4}}}"#,
++        );
++        write(vanilla.join("1.21.1.jar"), b"jar!");
++        let manifest = serde_json::json!({
++            "latest": {"release": "1.21.1", "snapshot": "1.21.1"},
++            "versions": [{"id": "1.21.1", "type": "release", "url": "http://sin-red.invalid/v"}],
++        });
++        core.http()
++            .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
++            .await;
++        // Fake installer: it writes the version after a while.
++        let java = dir.path().join("java");
++        write(
++            java.clone(),
++            format!(
++                "#!/bin/sh\nsleep 0.3\nmkdir -p \"$4/versions/{id}\"\n\
++                 echo '{version}' > \"$4/versions/{id}/{id}.json\"\n"
++            )
++            .as_bytes(),
++        );
++        std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
++        // ETXTBSY: wait until no other test has the script open for writing.
++        while std::process::Command::new(&java)
++            .args(["", "", "", dir.path().join("prueba").to_str().unwrap()])
++            .status()
++            .is_err()
++        {
++            tokio::time::sleep(Duration::from_millis(25)).await;
++        }
++
++        let (a, b) = tokio::join!(
++            install_from_jar(&core, &src, "21.1.77", &installer, &java),
++            install_from_jar(&otro, &src, "21.1.77", &installer, &java),
++        );
++        assert_eq!(
++            (a.as_deref().ok(), b.as_deref().ok()),
++            (Some(id), Some(id)),
++            "{a:?} {b:?}"
++        );
++    }
++
+     /// The official installer downloads Maven libraries on its own, outside the HTTP
+     /// client: with `offline` it is never launched, even if the generated libraries are
+     /// missing and everything else is on disk.

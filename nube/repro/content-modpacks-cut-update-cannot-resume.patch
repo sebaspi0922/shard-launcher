@@ -1,0 +1,58 @@
+diff --git a/core/src/content/tests.rs b/core/src/content/tests.rs
+index 1e5b075..fcb5ad6 100644
+--- a/core/src/content/tests.rs
++++ b/core/src/content/tests.rs
+@@ -3950,6 +3950,7 @@ async fn un_arreglo_de_contenido_que_no_se_puede_resolver_no_deja_backup() {
+     assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+ }
+ 
++mod actualizar_cortado;
+ mod curseforge_opcionales;
+ mod dependencia_puesta_a_mano;
+ mod disabled_ida_y_vuelta;
+diff --git a/core/src/content/tests/actualizar_cortado.rs b/core/src/content/tests/actualizar_cortado.rs
+new file mode 100644
+index 0000000..7429f76
+--- /dev/null
++++ b/core/src/content/tests/actualizar_cortado.rs
+@@ -0,0 +1,40 @@
++//! An update cut (the app closes, the computer turns off) between placing the new jar and
++//! deleting the old one: updating again finishes it.
++
++use super::*;
++
++/// Drops `fut` as soon as `cortar` is true between two of its polls. `None` if it was dropped.
++async fn until<F: std::future::Future>(fut: F, cortar: impl Fn() -> bool) -> Option<F::Output> {
++    let mut fut = Box::pin(fut);
++    std::future::poll_fn(move |cx| {
++        if cortar() {
++            return std::task::Poll::Ready(None);
++        }
++        fut.as_mut().poll(cx).map(Some)
++    })
++    .await
++}
++
++#[tokio::test]
++async fn an_update_cut_before_deleting_the_old_jar_can_be_finished() {
++    let env = env().await;
++    let inst = instancia_con_dos_actualizaciones(&env).await;
++    let mods = game_dir(&env, &inst).join("mods");
++    let (viejo, nuevo) = (mods.join("a-1.jar"), mods.join("a-2.jar"));
++
++    let cut = until(env.content.update(&inst.id, "a-1.jar"), || nuevo.exists()).await;
++    assert!(cut.is_none(), "it was not cut");
++    // Both copies of the mod are in `mods/`: the game does not start («Duplicate mod»).
++    assert!(viejo.is_file() && nuevo.is_file());
++
++    let done = env.content.update(&inst.id, "a-1.jar").await;
++    assert!(
++        done.as_ref().is_ok_and(Option::is_some),
++        "the update cannot be finished: {done:?}"
++    );
++    assert!(nuevo.is_file() && !viejo.exists());
++    let index = index_of(&env, &inst).await;
++    assert!(index.find("mod", "a-1.jar").is_none());
++    let e = index.find("mod", "a-2.jar").expect("recorded");
++    assert_eq!(e.version_number.as_deref(), Some("2.0.0"));
++}

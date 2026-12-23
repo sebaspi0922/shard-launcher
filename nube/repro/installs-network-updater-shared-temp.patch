@@ -1,0 +1,56 @@
+diff --git a/core/src/update.rs b/core/src/update.rs
+index 5ea6e0a..e43ff4c 100644
+--- a/core/src/update.rs
++++ b/core/src/update.rs
+@@ -1882,6 +1882,51 @@ mod tests {
+         );
+     }
+ 
++    // Two processes that update to the same version at once: whatever the order, the AppImage
++    // ends up whole and executable, and neither fails because the other took its temporary file.
++    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
++    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
++    async fn two_processes_do_not_share_the_temporary_file() {
++        use std::os::unix::fs::PermissionsExt;
++        let server = MockServer::start().await;
++        Mock::given(method("GET"))
++            .and(url_path("/Shard.AppImage"))
++            .respond_with(ResponseTemplate::new(200).set_body_bytes(fixture("payload.AppImage")))
++            .mount(&server)
++            .await;
++        let mut malos = Vec::new();
++        for ronda in 0..150 {
++            let tmp = tempfile::tempdir().unwrap();
++            let app = tmp.path().join("Shard.AppImage");
++            std::fs::write(&app, "versión vieja").unwrap();
++            let info = appimage_info(
++                app.clone(),
++                format!("{}/Shard.AppImage", server.uri()),
++                "payload.minisig",
++            );
++            let mut tareas = Vec::new();
++            for _ in 0..2 {
++                let (core, info) = (core(tmp.path()).await, info.clone());
++                tareas.push(tokio::spawn(async move {
++                    core.install_update_with_key(&info, &test_key(), propia())
++                        .await
++                }));
++            }
++            for t in tareas {
++                match t.await.unwrap() {
++                    Ok(_) | Err(Error::UpdateRejected(_)) => {}
++                    Err(e) => malos
++                        .push(format!("{ronda}: {e}").replace(tmp.path().to_str().unwrap(), "")),
++                }
++            }
++            let modo = std::fs::metadata(&app).unwrap().permissions().mode() & 0o777;
++            if modo != 0o755 {
++                malos.push(format!("{ronda}: the AppImage is left with mode {modo:o}"));
++            }
++        }
++        assert!(malos.is_empty(), "{} bad: {malos:#?}", malos.len());
++    }
++
+     // `check_update` does not offer what does not exceed what is installed either.
+     #[tokio::test]
+     async fn la_consulta_no_ofrece_lo_que_no_supera_lo_instalado() {

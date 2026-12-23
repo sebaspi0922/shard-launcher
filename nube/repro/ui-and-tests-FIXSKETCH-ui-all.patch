@@ -1,0 +1,360 @@
+diff --git a/ui/src/backend.rs b/ui/src/backend.rs
+index f7ca74b..64f8f2d 100644
+--- a/ui/src/backend.rs
++++ b/ui/src/backend.rs
+@@ -120,13 +120,17 @@ pub struct Backend {
+     pub rt: Handle,
+     /// Last new version found (the one `install_update` installs).
+     pending_update: Arc<Mutex<Option<UpdateInfo>>>,
++    /// `ui.json` as this window last read or wrote it.
++    known_prefs: Arc<Mutex<crate::prefs::UiPrefs>>,
+ }
+ 
+ impl Backend {
+     pub fn new(core: Core, rt: Handle) -> Self {
++        let known = crate::prefs::load(core.paths().root(), || false);
+         Self {
+             core,
+             rt,
++            known_prefs: Arc::new(Mutex::new(known)),
+             pending_update: Arc::default(),
+         }
+     }
+@@ -134,8 +138,10 @@ impl Backend {
+     /// Saves `ui.json`. It is done on the UI thread: it is a small file and this way the
+     /// writes do not overlap or arrive out of order.
+     pub fn save_ui_prefs(&self, prefs: &crate::prefs::UiPrefs) {
+-        if let Err(e) = crate::prefs::save(self.core.paths().root(), prefs) {
+-            tracing::warn!(error = %e, "no se pudo guardar ui.json");
++        let mut known = self.known_prefs.lock().expect("ui.json");
++        match crate::prefs::save_changes(self.core.paths().root(), &known, prefs) {
++            Ok(()) => *known = prefs.clone(),
++            Err(e) => tracing::warn!(error = %e, "no se pudo guardar ui.json"),
+         }
+     }
+ 
+diff --git a/ui/src/backups.rs b/ui/src/backups.rs
+index 84af4b5..b6c9bec 100644
+--- a/ui/src/backups.rs
++++ b/ui/src/backups.rs
+@@ -10,7 +10,9 @@
+ //! `fixtures::Recorder` in the tests), which delivers the results with [`post`].
+ 
+ use std::cell::{Cell, RefCell};
++use std::collections::VecDeque;
+ use std::rc::Rc;
++use std::sync::{Arc, Mutex};
+ use std::time::Duration;
+ 
+ use lcore::backup::{
+@@ -140,13 +142,20 @@ pub trait BackupActions {
+     /// [`Backups::restore_step`] and [`Backups::restored`].
+     fn restore(&self, instance: &str, id: &str, worlds_only: bool, safety: Option<String>);
+     /// → [`Backups::settings_saved`].
+-    fn save_settings(&self, instance: &str, settings: BackupSettings);
++    fn save_settings(&self, instance: &str, settings: BackupSettings, known: BackupSettings);
++    /// Waits for the settings already requested: the app is about to close.
++    fn finish(&self) {}
+ }
+ 
+ thread_local! {
+     static BACKUPS: RefCell<Option<Rc<Backups>>> = const { RefCell::new(None) };
+ }
+ 
++/// `f` with the Copias controller, already on the UI thread.
++pub fn with(f: impl FnOnce(&Backups)) {
++    crate::slot::with_slot(&BACKUPS, |x| f(x));
++}
++
+ /// Runs `f` on the UI thread with the tab's controller.
+ pub fn post(f: impl FnOnce(&Backups) + Send + 'static) {
+     crate::slot::post_to(&BACKUPS, move |x| f(x));
+@@ -647,7 +656,15 @@ impl Backups {
+             return;
+         };
+         self.saving_settings.set(self.saving_settings.get() + 1);
+-        self.actions.save_settings(&id, a.to_core());
++        let known = self.saved.get().map(Auto::to_core).unwrap_or_default();
++        self.actions.save_settings(&id, a.to_core(), known);
++    }
++
++    /// The app closes: what waited for its timer is written now, before the process ends.
++    pub fn finish(&self) {
++        self.save_timer.stop();
++        self.flush();
++        self.actions.finish();
+     }
+ 
+     // --- Copia a la UI -------------------------------------------------------
+@@ -738,24 +755,47 @@ impl Backups {
+ /// [`BackupActions`] against the core.
+ pub struct CoreBackups {
+     backend: Backend,
+-    /// Backup settings to save: a single worker writes them in the requested order (in
+-    /// separate tasks, an old one could write last).
+-    settings: tokio::sync::mpsc::UnboundedSender<(String, BackupSettings)>,
++    /// Backup settings to save, with what was known of them: one at a time and in the requested
++    /// order.
++    settings: Arc<Queue>,
++}
++
++type Queue = (
++    tokio::sync::Mutex<()>,
++    Mutex<VecDeque<(String, BackupSettings, BackupSettings)>>,
++);
++
++/// Writes the first of the queue: only what differs from what the tab knew, someone else may have
++/// changed the rest.
++async fn save_next(core: &lcore::Core, queue: &Queue) -> bool {
++    let _turn = queue.0.lock().await;
++    let next = queue.1.lock().expect("ajustes de copias").pop_front();
++    let Some((id, s, known)) = next else {
++        return false;
++    };
++    let r = core
++        .update_instance(&id, |i| {
++            if s.auto != known.auto {
++                i.backups.auto = s.auto;
++            }
++            if s.interval_hours != known.interval_hours {
++                i.backups.interval_hours = s.interval_hours;
++            }
++            if s.max_count != known.max_count {
++                i.backups.max_count = s.max_count;
++            }
++        })
++        .await
++        .map(|i| i.backups);
++    post(move |b| b.settings_saved(&id, r.map_err(|e| fail(b, &e))));
++    true
+ }
+ 
+ impl CoreBackups {
+     pub fn new(backend: Backend) -> Self {
+-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, BackupSettings)>();
+-        let core = backend.core.clone();
+-        backend.rt.spawn(async move {
+-            while let Some((id, settings)) = rx.recv().await {
+-                let r = core.update_backup_settings(&id, settings).await;
+-                post(move |b| b.settings_saved(&id, r.map_err(|e| fail(b, &e))));
+-            }
+-        });
+         Self {
+             backend,
+-            settings: tx,
++            settings: Arc::default(),
+         }
+     }
+ 
+@@ -890,10 +930,24 @@ impl BackupActions for CoreBackups {
+         });
+     }
+ 
+-    fn save_settings(&self, instance: &str, settings: BackupSettings) {
+-        if self.settings.send((instance.to_owned(), settings)).is_err() {
+-            tracing::warn!(instance, "el guardado de ajustes de copias ya no corre");
+-        }
++    fn save_settings(&self, instance: &str, settings: BackupSettings, known: BackupSettings) {
++        let next = (instance.to_owned(), settings, known);
++        self.settings
++            .1
++            .lock()
++            .expect("ajustes de copias")
++            .push_back(next);
++        let (core, queue) = (self.backend.core.clone(), self.settings.clone());
++        self.backend
++            .rt
++            .spawn(async move { save_next(&core, &queue).await });
++    }
++
++    fn finish(&self) {
++        let core = &self.backend.core;
++        self.backend
++            .rt
++            .block_on(async { while save_next(core, &self.settings).await {} });
+     }
+ }
+ 
+@@ -921,7 +975,7 @@ impl BackupActions for crate::fixtures::Recorder {
+             "backup-restore {instance} {id} {mode} safety={safety:?}"
+         ));
+     }
+-    fn save_settings(&self, instance: &str, s: BackupSettings) {
++    fn save_settings(&self, instance: &str, s: BackupSettings, _: BackupSettings) {
+         self.push(format!(
+             "backup-settings {instance} auto={} h={:?} max={:?}",
+             s.auto, s.interval_hours, s.max_count
+diff --git a/ui/src/main.rs b/ui/src/main.rs
+index 32a8698..2cd43cf 100644
+--- a/ui/src/main.rs
++++ b/ui/src/main.rs
+@@ -614,7 +614,13 @@ impl shard_ui::backups::BackupActions for NoCore {
+     fn set_label(&self, _: &str, _: &str, _: Option<String>) {}
+     fn delete(&self, _: &str, _: &str) {}
+     fn restore(&self, _: &str, _: &str, _: bool, _: Option<String>) {}
+-    fn save_settings(&self, _: &str, _: lcore::instance::BackupSettings) {}
++    fn save_settings(
++        &self,
++        _: &str,
++        _: lcore::instance::BackupSettings,
++        _: lcore::instance::BackupSettings,
++    ) {
++    }
+ }
+ 
+ impl shard_ui::worlds::WorldActions for NoCore {
+diff --git a/ui/src/prefs.rs b/ui/src/prefs.rs
+index 2a99898..7db8115 100644
+--- a/ui/src/prefs.rs
++++ b/ui/src/prefs.rs
+@@ -189,6 +189,26 @@ impl UiPrefs {
+     }
+ }
+ 
++/// The copy of the background photo that `ui.json` names now.
++pub(crate) fn saved_background(root: &Path) -> Option<PathBuf> {
++    Some(on_disk(root)?["background_path"].as_str()?.into())
++}
++
++/// Saves only what differs from `known`, what this window last read or wrote: another window may
++/// have changed the rest. Without a file, everything.
++pub fn save_changes(root: &Path, known: &UiPrefs, p: &UiPrefs) -> std::io::Result<()> {
++    let (known, new) = (known.to_json(), p.to_json());
++    let mut json = on_disk(root).unwrap_or_else(|| new.clone());
++    for (k, v) in new.as_object().into_iter().flatten() {
++        // Only the wizard takes its mark away (`save_first_run`).
++        let undone = k == FIRST_RUN_DONE && json[k] == true;
++        if !undone && (json.get(k).is_none() || known.get(k) != Some(v)) {
++            json[k] = v.clone();
++        }
++    }
++    write(root, &json)
++}
++
+ /// Saves `<datos>/ui.json`. Another window may have finished the first-run wizard after `p` was
+ /// read: done stays done.
+ pub fn save(root: &Path, p: &UiPrefs) -> std::io::Result<()> {
+diff --git a/ui/src/settings.rs b/ui/src/settings.rs
+index 9c9e074..f570c94 100644
+--- a/ui/src/settings.rs
++++ b/ui/src/settings.rs
+@@ -227,6 +227,8 @@ pub trait SettingsActions {
+     /// Saves into the core only `fields` (those edited here; the rest keeps whatever is on
+     /// disk) → [`Settings::saved`] with the same `seq`.
+     fn save(&self, values: &Values, fields: Fields, seq: u64);
++    /// Waits for the saves already requested: the app is about to close.
++    fn finish(&self) {}
+     /// → [`Settings::java_listed`].
+     fn list_java(&self);
+     /// → [`Settings::java_installed`]. The progress events of this install carry `task_id`
+@@ -575,6 +577,18 @@ impl Settings {
+         self.actions.save(&v, fields, seq);
+     }
+ 
++    /// The app closes: what waited for its timer is written now, before the process ends.
++    pub fn finish(&self) {
++        if self.save_timer.running() {
++            self.flush();
++        }
++        if self.prefs_timer.running() {
++            self.prefs_timer.stop();
++            self.actions.save_prefs(&self.shell.appearance.prefs());
++        }
++        self.actions.finish();
++    }
++
+     /// Fields edited here that the core has not confirmed yet: what was not sent and what is
+     /// in flight.
+     fn unconfirmed(&self) -> Fields {
+diff --git a/ui/src/settings_backend.rs b/ui/src/settings_backend.rs
+index cec866c..6847f2a 100644
+--- a/ui/src/settings_backend.rs
++++ b/ui/src/settings_backend.rs
+@@ -80,10 +80,15 @@ pub fn copy_background(src: &Path, dir: &Path) -> lcore::Result<PathBuf> {
+     std::io::copy(&mut from, &mut to).map_err(io(&tmp))?;
+     drop(to);
+     fs::rename(&tmp, &dest).map_err(io(&dest))?;
+-    // Only the current background is kept.
++    // The one `ui.json` names stays until it names another: closed here, it is still the background.
++    // The rest of the copies go; any other file is not Shard's.
++    let in_use = dir.parent().and_then(crate::prefs::saved_background);
+     if let Ok(entries) = fs::read_dir(dir) {
+         for p in entries.flatten().map(|e| e.path()) {
+-            if p != dest && p.is_file() {
++            let own = p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
++                n.starts_with("fondo-") || (n.starts_with(".fondo-") && n.ends_with(".tmp"))
++            });
++            if own && p != dest && Some(&p) != in_use.as_ref() && p.is_file() {
+                 let _ = fs::remove_file(&p);
+             }
+         }
+@@ -197,6 +202,23 @@ impl SettingsActions for CoreSettings {
+         });
+     }
+ 
++    fn finish(&self) {
++        // Whoever has the turn finishes; what nobody has taken yet is written here.
++        self.backend.rt.block_on(async {
++            let _turn = self.writer.lock().await;
++            let next = self.pending.lock().expect("ajustes pendientes").take();
++            if let Some((_, v, fields)) = next
++                && let Err(e) = self
++                    .backend
++                    .core
++                    .update_settings(|s| v.apply(s, fields))
++                    .await
++            {
++                tracing::warn!(error = %e, "could not save the settings on closing");
++            }
++        });
++    }
++
+     fn list_java(&self) {
+         let (core, lang) = (self.backend.core.clone(), self.lang.clone());
+         self.backend.rt.spawn(async move {
+diff --git a/ui/src/window.rs b/ui/src/window.rs
+index 98684a9..394ce82 100644
+--- a/ui/src/window.rs
++++ b/ui/src/window.rs
+@@ -241,11 +241,17 @@ impl Shell {
+                 && let Some(b) = &self.backend
+             {
+                 let core = b.core.clone();
+-                b.rt.spawn(async move {
++                let save = async move {
+                     if let Err(e) = core.update_settings(|s| s.close_behavior = behavior).await {
+                         tracing::warn!(error = %e, "no se pudo guardar close_behavior");
+                     }
+-                });
++                };
++                // On quitting there is no runtime left to do it later.
++                if quit_app {
++                    b.rt.block_on(save);
++                } else {
++                    b.rt.spawn(save);
++                }
+             }
+         }
+         if quit_app {
+@@ -412,6 +418,8 @@ fn drag_resize(ui: &MainWindow, edge: ResizeEdge) {
+ }
+ 
+ pub fn quit() {
++    crate::settings::with(|s| s.finish());
++    crate::backups::with(|b| b.finish());
+     if let Err(e) = slint::quit_event_loop() {
+         tracing::warn!(error = %e, "no se pudo salir del bucle de eventos");
+     }
+diff --git a/ui/tests/prop_asincronas/copias.rs b/ui/tests/prop_asincronas/copias.rs
+index 11b00f1..448fca7 100644
+--- a/ui/tests/prop_asincronas/copias.rs
++++ b/ui/tests/prop_asincronas/copias.rs
+@@ -50,7 +50,7 @@ impl BackupActions for Rec {
+         });
+     }
+     fn restore(&self, _: &str, _: &str, _: bool, _: Option<String>) {}
+-    fn save_settings(&self, _: &str, _: BackupSettings) {}
++    fn save_settings(&self, _: &str, _: BackupSettings, _: BackupSettings) {}
+ }
+ 
+ #[derive(Debug, Clone)]

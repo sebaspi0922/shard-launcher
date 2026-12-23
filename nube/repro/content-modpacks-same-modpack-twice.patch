@@ -1,0 +1,63 @@
+diff --git a/core/src/content/tests.rs b/core/src/content/tests.rs
+index 1e5b075..ce639bc 100644
+--- a/core/src/content/tests.rs
++++ b/core/src/content/tests.rs
+@@ -3959,6 +3959,7 @@ mod hash_instalado;
+ mod horizon_registro;
+ mod indice_huerfano;
+ mod lista_grande;
++mod mismo_pack_a_la_vez;
+ mod no_bajar_canal;
+ mod origen;
+ mod props;
+diff --git a/core/src/content/tests/mismo_pack_a_la_vez.rs b/core/src/content/tests/mismo_pack_a_la_vez.rs
+new file mode 100644
+index 0000000..a69d25d
+--- /dev/null
++++ b/core/src/content/tests/mismo_pack_a_la_vez.rs
+@@ -0,0 +1,45 @@
++//! The same modpack URL installed twice at once (an MCP client that gives up waiting and asks
++//! again, or the app and the CLI): one that ends does not take the downloaded pack from the
++//! other.
++
++use super::*;
++
++#[tokio::test]
++async fn an_install_that_ends_does_not_break_another_of_the_same_url() {
++    let env = env().await;
++    let base = format!("{}/files", env.server.uri());
++    // The first install gets its file late; the second, at once.
++    for (delay, times) in [(1500, 1), (0, 9)] {
++        Mock::given(method("GET"))
++            .and(path("/files/uno.jar"))
++            .respond_with(
++                ResponseTemplate::new(200)
++                    .set_body_bytes(b"uno")
++                    .set_delay(Duration::from_millis(delay)),
++            )
++            .up_to_n_times(times)
++            .mount(&env.server)
++            .await;
++    }
++    let url = format!("{base}/uno.jar");
++    let index = mr_index(vec![mr_file("mods/uno.jar", &url, b"uno", None)]);
++    let pack = build_zip(&[
++        ("modrinth.index.json", &index),
++        ("overrides/options.txt", b"fov:70"),
++    ]);
++    let url = serve_pack(&env, "p.mrpack", pack).await;
++
++    let (first, second) = tokio::join!(env.content.install_modpack(&url, None), async {
++        let asked = || async {
++            let requests = env.server.received_requests().await.unwrap();
++            requests.iter().any(|r| r.url.path() == "/files/uno.jar")
++        };
++        while !asked().await {
++            tokio::time::sleep(Duration::from_millis(5)).await;
++        }
++        env.content.install_modpack(&url, None).await
++    });
++    second.unwrap();
++    assert!(first.is_ok(), "the first install broke: {first:?}");
++    assert_eq!(env.core.list_instances().await.unwrap().len(), 2);
++}

@@ -1,0 +1,176 @@
+diff --git a/core/src/backup.rs b/core/src/backup.rs
+index 5120275..f8de0df 100644
+--- a/core/src/backup.rs
++++ b/core/src/backup.rs
+@@ -236,49 +236,64 @@ impl Core {
+             events: self.inner.events.clone(),
+         };
+         let task_id = job.task_id;
+-        if let Err(e) = blocking(move || job.run(), &final_path).await {
+-            self.inner.events.emit(Event::TaskFinished {
+-                task_id,
+-                ok: false,
+-                message: Some(e.to_string()),
+-            });
+-            return Err(e);
+-        }
+-        let size_bytes = tokio::fs::metadata(&final_path)
+-            .await
+-            .map_err(|e| Error::io(&final_path, e))?
+-            .len();
+-
+-        let entry = BackupEntry {
+-            id,
+-            created_at: now_secs(),
+-            size_bytes,
+-            pinned: request.pinned,
+-            label,
+-            automatic: request.automatic,
++        let (core, protegido, path) = (
++            self.clone(),
++            protegido.map(str::to_owned),
++            final_path.clone(),
++        );
++        let work = move || {
++            job.run()?;
++            let register = async {
++                let size_bytes = tokio::fs::metadata(&path)
++                    .await
++                    .map_err(|e| Error::io(&path, e))?
++                    .len();
++
++                let entry = BackupEntry {
++                    id,
++                    created_at: now_secs(),
++                    size_bytes,
++                    pinned: request.pinned,
++                    label,
++                    automatic: request.automatic,
++                };
++                {
++                    let _guard = INDEX_LOCK.lock().await;
++                    let mut entries = core.load_entries(&instance.id).await?;
++                    // The zip is already on disk, so the listing picks it up as an orphan.
++                    entries.retain(|e| e.id != entry.id);
++                    entries.push(entry.clone());
++                    if request.automatic {
++                        let max = instance
++                            .backups
++                            .max_count
++                            .unwrap_or(DEFAULT_MAX_AUTOMATIC)
++                            .max(1);
++                        // `now` is taken here, inside the lock: `entry.created_at` was set before waiting
++                        // for it and another copy may have come in meanwhile.
++                        let now = now_secs().max(entry.created_at);
++                        let keep: Vec<&str> = std::iter::once(entry.id.as_str())
++                            .chain(protegido.as_deref())
++                            .collect();
++                        apply_retention(&dir, &mut entries, max as usize, &keep, now).await;
++                    }
++                    core.save_entries(&instance.id, entries).await?;
++                }
++                Ok(entry)
++            };
++            finish(register, &path)
+         };
+-        {
+-            let _guard = INDEX_LOCK.lock().await;
+-            let mut entries = self.load_entries(&instance.id).await?;
+-            // The zip is already on disk, so the listing picks it up as an orphan.
+-            entries.retain(|e| e.id != entry.id);
+-            entries.push(entry.clone());
+-            if request.automatic {
+-                let max = instance
+-                    .backups
+-                    .max_count
+-                    .unwrap_or(DEFAULT_MAX_AUTOMATIC)
+-                    .max(1);
+-                // `now` is taken here, inside the lock: `entry.created_at` was set before waiting
+-                // for it and another copy may have come in meanwhile.
+-                let now = now_secs().max(entry.created_at);
+-                let keep: Vec<&str> = std::iter::once(entry.id.as_str())
+-                    .chain(protegido)
+-                    .collect();
+-                apply_retention(&dir, &mut entries, max as usize, &keep, now).await;
++        let entry = match blocking(work, &final_path).await {
++            Ok(entry) => entry,
++            Err(e) => {
++                self.inner.events.emit(Event::TaskFinished {
++                    task_id,
++                    ok: false,
++                    message: Some(e.to_string()),
++                });
++                return Err(e);
+             }
+-            self.save_entries(&instance.id, entries).await?;
+-        }
++        };
+         self.inner.events.emit(Event::TaskFinished {
+             task_id,
+             ok: true,
+@@ -417,28 +432,27 @@ impl Core {
+             events: self.inner.events.clone(),
+         };
+         let task_id = job.task_id;
+-        let report = match blocking(move || job.run(), &zip).await {
+-            Ok((mut report, Some(java))) => {
+-                // The version and the loader come back with the files: the copy's mods are no good
+-                // on another Minecraft. `backup_game` already checked them before extracting.
+-                if let Some(g) = &game {
+-                    report.notes.push(format!(
+-                        "restoring the Minecraft version and loader from the backup: {} {:?}",
+-                        g.mc, g.loader
+-                    ));
+-                }
+-                self.update_instance(&instance.id, |i| {
+-                    i.java = java;
+-                    if let Some(g) = game {
+-                        i.game = g;
+-                    }
+-                })
+-                .await
+-                .map(|_| report)
++        let (core, archive) = (self.clone(), zip.clone());
++        let work = move || {
++            let (mut report, java) = job.run()?;
++            let Some(java) = java else { return Ok(report) };
++            // The version and the loader come back with the files: the copy's mods are no good
++            // on another Minecraft. `backup_game` already checked them before extracting.
++            if let Some(g) = &game {
++                report.notes.push(format!(
++                    "restoring the Minecraft version and loader from the backup: {} {:?}",
++                    g.mc, g.loader
++                ));
+             }
+-            Ok((report, None)) => Ok(report),
+-            Err(e) => Err(e),
++            let change = core.update_instance(&instance.id, |i| {
++                i.java = java;
++                if let Some(g) = game {
++                    i.game = g;
++                }
++            });
++            finish(change, &archive).map(|_| report)
+         };
++        let report = blocking(work, &zip).await;
+         self.inner.events.emit(Event::TaskFinished {
+             task_id,
+             ok: report.is_ok(),
+@@ -777,6 +791,17 @@ async fn blocking<T: Send + 'static>(
+         .map_err(|e| Error::io(path, io::Error::other(format!("task interrupted: {e}"))))?
+ }
+ 
++/// Runs what is left of an operation on its blocking thread, with a runtime of its own: closing the
++/// app drops the future of the operation and waits only for that thread, so what goes with the
++/// files that were just moved has to be written there too.
++fn finish<T>(rest: impl Future<Output = Result<T>>, path: &Path) -> Result<T> {
++    tokio::runtime::Builder::new_current_thread()
++        .enable_all()
++        .build()
++        .map_err(|e| Error::io(path, e))?
++        .block_on(rest)
++}
++
+ fn zip_error(path: &Path, e: zip::result::ZipError) -> Error {
+     match e {
+         zip::result::ZipError::Io(e) => Error::io(path, e),

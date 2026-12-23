@@ -1,0 +1,64 @@
+diff --git a/core/src/update.rs b/core/src/update.rs
+index 5ea6e0a..945b6f7 100644
+--- a/core/src/update.rs
++++ b/core/src/update.rs
+@@ -1882,6 +1882,59 @@ mod tests {
+         );
+     }
+ 
++    // The same with two processes (the app and `shard update --install`), each with its own
++    // `Core`: the one that began before with the lower version cannot finish last and leave it.
++    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
++    #[tokio::test]
++    async fn two_processes_at_once_do_not_downgrade() {
++        let server = MockServer::start().await;
++        for (ruta, espera) in [("/rapida.AppImage", 0), ("/lenta.AppImage", 500)] {
++            Mock::given(method("GET"))
++                .and(url_path(ruta))
++                .respond_with(
++                    ResponseTemplate::new(200)
++                        .set_body_bytes(fixture("payload.AppImage"))
++                        .set_delay(std::time::Duration::from_millis(espera)),
++                )
++                .mount(&server)
++                .await;
++        }
++        let tmp = tempfile::tempdir().unwrap();
++        let (uno, otro) = (core(tmp.path()).await, core(tmp.path()).await);
++        let app = tmp.path().join("Shard.AppImage");
++        std::fs::write(&app, "versión vieja").unwrap();
++        let mut sube = appimage_info(
++            app.clone(),
++            format!("{}/rapida.AppImage", server.uri()),
++            "payload.minisig",
++        );
++        sube.current = "0.1.0".into();
++        let mut baja = appimage_info(
++            app.clone(),
++            format!("{}/lenta.AppImage", server.uri()),
++            "payload-0.1.9.minisig",
++        );
++        baja.version = "0.1.9".into();
++        baja.current = "0.1.0".into();
++
++        let key = test_key();
++        let (a, b) = tokio::join!(
++            uno.install_update_with_key(&sube, &key, propia()),
++            otro.install_update_with_key(&baja, &key, propia()),
++        );
++        a.unwrap();
++        assert!(
++            matches!(b, Err(Error::UpdateRejected(_))),
++            "0.1.9 went over 0.2.0: {b:?}"
++        );
++        let tercero = core(tmp.path()).await;
++        assert_eq!(
++            tercero.version_guardada(&app).await,
++            Version::parse("0.2.0")
++        );
++        assert_eq!(restos(tmp.path()), Vec::<String>::new());
++    }
++
+     // `check_update` does not offer what does not exceed what is installed either.
+     #[tokio::test]
+     async fn la_consulta_no_ofrece_lo_que_no_supera_lo_instalado() {

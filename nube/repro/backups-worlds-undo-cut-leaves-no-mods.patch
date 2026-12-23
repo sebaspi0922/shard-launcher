@@ -1,0 +1,34 @@
+diff --git a/core/src/restos.rs b/core/src/restos.rs
+index 0b32c06..09ee067 100644
+--- a/core/src/restos.rs
++++ b/core/src/restos.rs
+@@ -312,6 +312,29 @@ mod tests {
+         assert_eq!(leer(&game.join("options.txt")), "o");
+     }
+ 
++    /// "Mods and settings" (the doctor's undo) sets aside only `mods/`, `config/`… in
++    /// `game.old-N`. Cut before the restored ones get in, `game/` is there but without its mods:
++    /// they go back too. `game.new-N` still being there says that the swap did not end.
++    #[tokio::test]
++    async fn los_mods_apartados_vuelven_si_se_corto_deshacer() {
++        let tmp = tempfile::tempdir().unwrap();
++        let inst = tmp.path().join("instances/mi");
++        carpeta(&inst.join("game/saves/m"), "mundo");
++        carpeta(&inst.join("game.old-1700000000/mods"), "mis mods");
++        carpeta(&inst.join("game.old-1700000000/config"), "mi config");
++        carpeta(&inst.join("game.new-1700000000/mods"), "de la copia");
++        testutil::core(tmp.path()).await;
++        assert_eq!(leer(&inst.join("game/saves/m/marca.txt")), "mundo");
++        for (sub, texto) in [("mods", "mis mods"), ("config", "mi config")] {
++            let marca = inst.join("game").join(sub).join("marca.txt");
++            assert_eq!(
++                fs::read_to_string(&marca).ok().as_deref(),
++                Some(texto),
++                "{sub}"
++            );
++        }
++    }
++
+     #[tokio::test]
+     async fn sin_instancias_ni_carpetas_abrir_no_crea_nada() {
+         let tmp = tempfile::tempdir().unwrap();

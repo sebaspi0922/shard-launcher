@@ -1,0 +1,45 @@
+diff --git a/core/src/backup.rs b/core/src/backup.rs
+index 5120275..4d9bb97 100644
+--- a/core/src/backup.rs
++++ b/core/src/backup.rs
+@@ -3016,6 +3016,40 @@ mod tests {
+         assert!(unique_epoch(&tmp.path().join("no-existe")) > b);
+     }
+ 
++    /// `saves` linked to another disk that is not there now (unplugged, dead): the automatic
++    /// copies made meanwhile have no worlds, and must not push out the last ones that do.
++    #[cfg(unix)]
++    #[tokio::test]
++    async fn copies_without_the_worlds_disk_do_not_prune_those_with_worlds() {
++        let tmp = tempfile::tempdir().unwrap();
++        let core = core(&tmp.path().join("datos")).await;
++        let id = instance(&core, "Pruebas").await;
++        let game = core.instance_game_dir(&id).unwrap();
++        let disk = tmp.path().join("usb");
++        put(&disk.join("saves/m/level.dat"), "hours of play");
++        fs::create_dir_all(&game).unwrap();
++        let _ = fs::remove_dir_all(game.join("saves"));
++        std::os::unix::fs::symlink(disk.join("saves"), game.join("saves")).unwrap();
++        core.create_backup(&id, auto()).await.unwrap();
++        fs::remove_dir_all(&disk).unwrap();
++        for _ in 0..DEFAULT_MAX_AUTOMATIC {
++            let _ = core.create_backup(&id, auto()).await;
++        }
++        let dir = core.paths().backups_dir().join(&id);
++        let with_worlds = core
++            .list_backups(&id)
++            .await
++            .unwrap()
++            .iter()
++            .filter(|b| {
++                zip_names(&dir.join(format!("{}.zip", b.id)))
++                    .iter()
++                    .any(|n| n == "game/saves/m/level.dat")
++            })
++            .count();
++        assert_eq!(with_worlds, 1, "no backup has the world any more");
++    }
++
+     fn entrada(id: &str, created_at: i64, automatic: bool, pinned: bool) -> BackupEntry {
+         BackupEntry {
+             id: id.into(),

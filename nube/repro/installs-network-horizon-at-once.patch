@@ -1,0 +1,43 @@
+diff --git a/core/src/horizon/tests.rs b/core/src/horizon/tests.rs
+index 31cc80c..0310a8a 100644
+--- a/core/src/horizon/tests.rs
++++ b/core/src/horizon/tests.rs
+@@ -254,6 +254,38 @@ async fn descarga_y_registra(archive: &str) {
+     assert!(again.already_installed);
+ }
+ 
++/// Two Shard processes (the app and the CLI) install the same build at once: both end up with it,
++/// instead of one failing because the other took its download or its folder.
++#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
++async fn two_processes_installing_the_same_build_both_get_it() {
++    let server = release_server(ARCHIVE, &fake_archive(ARCHIVE), None).await;
++    let mut failures = Vec::new();
++    for round in 0..40 {
++        let dir = tempfile::tempdir().unwrap();
++        let mut tasks = Vec::new();
++        for _ in 0..2 {
++            let core = core(dir.path(), false).await;
++            point_to(&core, &server).await;
++            tasks.push(tokio::spawn(async move {
++                let (_, public) = test_key();
++                core.install_horizon_build_with("latest", false, Some(ARCHIVE), &[&public])
++                    .await
++            }));
++        }
++        for t in tasks {
++            if let Err(e) = t.await.unwrap() {
++                let e = e.to_string().replace(dir.path().to_str().unwrap(), "");
++                failures.push(format!("{round}: {e}"));
++            }
++        }
++    }
++    assert!(
++        failures.is_empty(),
++        "{} failed: {failures:#?}",
++        failures.len()
++    );
++}
++
+ #[tokio::test]
+ async fn sin_la_firma_de_horizon_no_se_instala() {
+     let dir = tempfile::tempdir().unwrap();

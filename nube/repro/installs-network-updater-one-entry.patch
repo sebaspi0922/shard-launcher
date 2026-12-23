@@ -1,0 +1,43 @@
+diff --git a/core/src/update.rs b/core/src/update.rs
+index 5ea6e0a..c28cf7f 100644
+--- a/core/src/update.rs
++++ b/core/src/update.rs
+@@ -1882,6 +1882,38 @@ mod tests {
+         );
+     }
+ 
++    // Two AppImages (stable and beta, say) with the same data folder: updating one does not make
++    // the other forget what was installed in it.
++    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
++    #[tokio::test]
++    async fn updating_another_appimage_does_not_forget_the_first() {
++        let server = MockServer::start().await;
++        Mock::given(method("GET"))
++            .and(url_path("/Shard.AppImage"))
++            .respond_with(ResponseTemplate::new(200).set_body_bytes(fixture("payload.AppImage")))
++            .mount(&server)
++            .await;
++        let tmp = tempfile::tempdir().unwrap();
++        let primera = tmp.path().join("Shard.AppImage");
++        for app in [&primera, &tmp.path().join("Shard2.AppImage")] {
++            std::fs::write(app, "versión vieja").unwrap();
++            let info = appimage_info(
++                app.clone(),
++                format!("{}/Shard.AppImage", server.uri()),
++                "payload.minisig",
++            );
++            core(tmp.path())
++                .await
++                .install_update_with_key(&info, &test_key(), propia())
++                .await
++                .unwrap();
++        }
++        assert_eq!(
++            core(tmp.path()).await.version_guardada(&primera).await,
++            Version::parse("0.2.0")
++        );
++    }
++
+     // `check_update` does not offer what does not exceed what is installed either.
+     #[tokio::test]
+     async fn la_consulta_no_ofrece_lo_que_no_supera_lo_instalado() {

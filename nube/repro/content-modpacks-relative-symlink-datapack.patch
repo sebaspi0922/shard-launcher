@@ -1,0 +1,68 @@
+diff --git a/core/src/content/tests.rs b/core/src/content/tests.rs
+index 1e5b075..075ad25 100644
+--- a/core/src/content/tests.rs
++++ b/core/src/content/tests.rs
+@@ -3955,6 +3955,8 @@ mod dependencia_puesta_a_mano;
+ mod disabled_ida_y_vuelta;
+ mod doctor_dependencia_desactivada;
+ mod en_paralelo;
++#[cfg(unix)]
++mod enlace_relativo;
+ mod hash_instalado;
+ mod horizon_registro;
+ mod indice_huerfano;
+diff --git a/core/src/content/tests/enlace_relativo.rs b/core/src/content/tests/enlace_relativo.rs
+new file mode 100644
+index 0000000..cc08756
+--- /dev/null
++++ b/core/src/content/tests/enlace_relativo.rs
+@@ -0,0 +1,49 @@
++//! A datapack that is a relative symbolic link (one pack shared by several worlds) goes on
++//! pointing to its file when it is disabled and enabled again.
++
++use super::*;
++
++/// A world `m` with `datapacks/p.zip`, a link to `saves/p.zip`.
++async fn with_link() -> (Env, Instance, PathBuf) {
++    let env = env().await;
++    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
++    let saves = game_dir(&env, &inst).join("saves");
++    let packs = saves.join("m/datapacks");
++    std::fs::create_dir_all(&packs).unwrap();
++    std::fs::write(saves.join("m/level.dat"), b"").unwrap();
++    std::fs::write(saves.join("p.zip"), b"pack").unwrap();
++    std::os::unix::fs::symlink("../../p.zip", packs.join("p.zip")).unwrap();
++    (env, inst, packs)
++}
++
++#[tokio::test]
++async fn disabling_a_linked_datapack_in_content_does_not_break_it() {
++    let (env, inst, packs) = with_link().await;
++    env.content
++        .set_enabled(&inst.id, "m/p.zip", false)
++        .await
++        .unwrap();
++    let list = env.content.list(&inst.id).await.unwrap();
++    assert_eq!(list.len(), 1, "the disabled datapack is no longer listed");
++    env.content
++        .set_enabled(&inst.id, "m/p.zip", true)
++        .await
++        .unwrap();
++    assert_eq!(std::fs::read(packs.join("p.zip")).unwrap(), b"pack");
++}
++
++#[tokio::test]
++async fn disabling_a_linked_datapack_in_worlds_does_not_break_it() {
++    let (env, inst, packs) = with_link().await;
++    env.core
++        .set_datapack_enabled(&inst.id, "m", "p.zip", false)
++        .await
++        .unwrap();
++    let list = env.core.list_datapacks(&inst.id, "m").await.unwrap();
++    assert_eq!(list.len(), 1, "the disabled datapack is no longer listed");
++    env.core
++        .set_datapack_enabled(&inst.id, "m", "p.zip", true)
++        .await
++        .unwrap();
++    assert_eq!(std::fs::read(packs.join("p.zip")).unwrap(), b"pack");
++}

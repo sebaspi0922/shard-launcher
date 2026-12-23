@@ -1,0 +1,109 @@
+diff --git a/core/tests/cerrar_al_copiar.rs b/core/tests/cerrar_al_copiar.rs
+new file mode 100644
+index 0000000..34aade9
+--- /dev/null
++++ b/core/tests/cerrar_al_copiar.rs
+@@ -0,0 +1,103 @@
++//! Shard is closed while a backup is running. The files are moved on a blocking
++//! thread, which the shutdown of the runtime lets finish; the rest of the operation (the
++//! entry in `backups.json`) is dropped with its future. What stays on
++//! disk has to agree with itself.
++
++mod comun;
++
++use std::future::Future;
++use std::path::Path;
++
++use lcore::Core;
++use lcore::backup::BackupRequest;
++use lcore::events::Event;
++use lcore::instance::{GameVersion, LoaderKind, NewInstance};
++
++/// Files in `game/`: more than one progress notice, so the first one arrives half way.
++const ARCHIVOS: usize = 100;
++
++fn runtime() -> tokio::runtime::Runtime {
++    tokio::runtime::Builder::new_current_thread()
++        .enable_all()
++        .build()
++        .unwrap()
++}
++
++/// Runs `trabajo` until its first progress notice of `stage` and drops it there, as closing the
++/// app does.
++async fn cortar<T: std::fmt::Debug>(core: &Core, stage: &str, trabajo: impl Future<Output = T>) {
++    let mut rx = core.subscribe();
++    let progreso = async {
++        loop {
++            if let Ok(Event::Progress { stage: s, .. }) = rx.recv().await
++                && s == stage
++            {
++                break;
++            }
++        }
++    };
++    tokio::select! {
++        biased;
++        () = progreso => {}
++        r = trabajo => panic!("it was not cut: {r:?}"),
++    }
++}
++
++async fn instancia(dir: &Path) -> (Core, String) {
++    let core = comun::abrir_sin_red(dir).await;
++    let id = core
++        .create_instance(NewInstance {
++            name: "Pruebas".into(),
++            game: GameVersion {
++                mc: "1.20.1".into(),
++                loader: LoaderKind::Vanilla,
++                loader_version: None,
++                extra: Default::default(),
++            },
++        })
++        .await
++        .unwrap()
++        .id;
++    poner(&core, &id, "1.20.1");
++    (core, id)
++}
++
++fn poner(core: &Core, id: &str, texto: &str) {
++    let game = core.instance_game_dir(id).unwrap();
++    for i in 0..ARCHIVOS {
++        comun::write(game.join(format!("saves/m/region/r.{i}.mca")), texto);
++    }
++}
++
++/// The backup stays whole, so it has to stay with the name it was given and pinned.
++#[test]
++fn cerrar_al_crear_una_copia_no_pierde_su_etiqueta_ni_que_esta_fijada() {
++    let tmp = tempfile::tempdir().unwrap();
++    let rt = runtime();
++    let id = rt.block_on(async {
++        let (core, id) = instancia(tmp.path()).await;
++        let crear = core.create_backup(
++            &id,
++            BackupRequest {
++                label: Some("Antes de Create".into()),
++                pinned: true,
++                automatic: false,
++            },
++        );
++        cortar(&core, "backup", crear).await;
++        id
++    });
++    drop(rt);
++
++    runtime().block_on(async {
++        let core = comun::abrir_sin_red(tmp.path()).await;
++        let copias = core.list_backups(&id).await.unwrap();
++        // Not making it is fine too: half a backup is not.
++        for c in copias {
++            assert_eq!(
++                (c.label.as_deref(), c.pinned),
++                (Some("Antes de Create"), true)
++            );
++        }
++    });
++}

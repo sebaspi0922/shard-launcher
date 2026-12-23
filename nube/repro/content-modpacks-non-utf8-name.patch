@@ -1,0 +1,70 @@
+diff --git a/core/src/content/tests.rs b/core/src/content/tests.rs
+index 1e5b075..ec01e0a 100644
+--- a/core/src/content/tests.rs
++++ b/core/src/content/tests.rs
+@@ -3960,6 +3960,8 @@ mod horizon_registro;
+ mod indice_huerfano;
+ mod lista_grande;
+ mod no_bajar_canal;
++#[cfg(target_os = "linux")]
++mod nombres_no_utf8;
+ mod origen;
+ mod props;
+ mod props_backups;
+diff --git a/core/src/content/tests/nombres_no_utf8.rs b/core/src/content/tests/nombres_no_utf8.rs
+new file mode 100644
+index 0000000..84f780f
+--- /dev/null
++++ b/core/src/content/tests/nombres_no_utf8.rs
+@@ -0,0 +1,51 @@
++//! A jar whose name is not UTF-8 (unpacked from an old zip, copied from another system).
++
++use std::os::unix::ffi::OsStrExt;
++
++use super::*;
++
++async fn with_odd_name(env: &Env) -> (Instance, PathBuf) {
++    let inst = instance(env, "1.21.1", LoaderKind::Fabric).await;
++    let mods = game_dir(env, &inst).join("mods");
++    std::fs::create_dir_all(&mods).unwrap();
++    // «café.jar» in Latin-1.
++    std::fs::write(
++        mods.join(std::ffi::OsStr::from_bytes(b"caf\xe9.jar")),
++        b"raro",
++    )
++    .unwrap();
++    (inst, mods)
++}
++
++#[tokio::test]
++async fn identify_goes_on_with_the_other_files() {
++    let env = env().await;
++    let (inst, mods) = with_odd_name(&env).await;
++    std::fs::write(mods.join("bueno.jar"), b"bueno").unwrap();
++    let v = Ver::new("v", "P", "bueno.jar", b"bueno");
++    Mock::given(method("POST"))
++        .and(path("/v2/version_files"))
++        .respond_with(
++            ResponseTemplate::new(200)
++                .set_body_json(json!({ sha1_hex(b"bueno"): v.json(&env.server) })),
++        )
++        .mount(&env.server)
++        .await;
++    Mock::given(method("GET"))
++        .and(path("/v2/projects"))
++        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
++        .mount(&env.server)
++        .await;
++    let r = env.content.identify(&inst.id).await;
++    assert!(r.is_ok(), "one odd name stops all: {r:?}");
++    assert_eq!(r.unwrap().identified.len(), 1);
++}
++
++#[tokio::test]
++async fn it_can_be_disabled_and_removed() {
++    let env = env().await;
++    let (inst, _) = with_odd_name(&env).await;
++    let name = env.content.list(&inst.id).await.unwrap()[0].file.clone();
++    let off = env.content.set_enabled(&inst.id, &name, false).await;
++    assert!(off.is_ok(), "listed but it cannot be disabled: {off:?}");
++}

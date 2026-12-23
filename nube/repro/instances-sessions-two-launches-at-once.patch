@@ -1,0 +1,102 @@
+diff --git a/core/tests/dos_lanzamientos_a_la_vez.rs b/core/tests/dos_lanzamientos_a_la_vez.rs
+new file mode 100644
+index 0000000..1030f71
+--- /dev/null
++++ b/core/tests/dos_lanzamientos_a_la_vez.rs
+@@ -0,0 +1,96 @@
++//! Two launches of the same instance that arrive at once (the app and the CLI): only one opens
++//! the game. Two on the same `game/` folder overwrite each other's settings and logs.
++//!
++//! Unix only: the "game" is an `sh` script.
++#![cfg(unix)]
++
++mod comun;
++
++use std::os::unix::fs::PermissionsExt;
++use std::path::Path;
++use std::time::Duration;
++
++use comun::{abrir_sin_red, escribir_version_falsa, write};
++use lcore::Core;
++use lcore::instance::{GameVersion, LoaderKind, NewInstance};
++use lcore::launch::LaunchOptions;
++
++const RONDAS: usize = 40;
++const CLIENTE: &[u8] = b"cliente";
++
++/// An instance whose "Java" stays open until its folder has `cerrar`.
++async fn preparar(core: &Core, dir: &Path) -> String {
++    escribir_version_falsa(
++        core.paths(),
++        "http://invalido.test",
++        CLIENTE,
++        Some("--gameDir ${game_directory}"),
++    );
++    // Already installed: nothing to download.
++    write(core.paths().versions_dir().join("falsa/falsa.jar"), CLIENTE);
++    core.add_offline_account("Alex").await.unwrap();
++    let java = dir.join("java.sh");
++    write(
++        &java,
++        "#!/bin/sh\nn=0\nwhile [ ! -e cerrar ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done\n",
++    );
++    std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
++    let id = core
++        .create_instance(NewInstance {
++            name: "X".into(),
++            game: GameVersion {
++                mc: "falsa".into(),
++                loader: LoaderKind::Vanilla,
++                loader_version: None,
++                extra: Default::default(),
++            },
++        })
++        .await
++        .unwrap()
++        .id;
++    core.update_instance(&id, |i| i.java.path = Some(java))
++        .await
++        .unwrap();
++    id
++}
++
++/// Launches from both at once, a few times, and returns how many games opened in each round.
++async fn rondas(a: &Core, b: &Core, id: &str) -> Vec<usize> {
++    let cerrar = a.instance_game_dir(id).unwrap().join("cerrar");
++    let mut abiertas = Vec::new();
++    for _ in 0..RONDAS {
++        let (x, y) = tokio::join!(
++            a.launch(id, LaunchOptions::default()),
++            b.launch(id, LaunchOptions::default()),
++        );
++        for e in [&x, &y].into_iter().filter_map(|r| r.as_ref().err()) {
++            assert_eq!(e.kind(), "instance_running");
++        }
++        abiertas.push([&x, &y].iter().filter(|r| r.is_ok()).count());
++        write(&cerrar, "");
++        while !(a.running_games().await.is_empty() && b.running_games().await.is_empty()) {
++            tokio::time::sleep(Duration::from_millis(20)).await;
++        }
++        std::fs::remove_file(&cerrar).unwrap();
++    }
++    abiertas
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn two_processes_launching_at_once_open_one_game() {
++    let dir = tempfile::tempdir().unwrap();
++    let (a, b) = (
++        abrir_sin_red(dir.path()).await,
++        abrir_sin_red(dir.path()).await,
++    );
++    let id = preparar(&a, dir.path()).await;
++    assert_eq!(rondas(&a, &b, &id).await, [1; RONDAS]);
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn one_process_launching_twice_at_once_opens_one_game() {
++    let dir = tempfile::tempdir().unwrap();
++    let a = abrir_sin_red(dir.path()).await;
++    let id = preparar(&a, dir.path()).await;
++    assert_eq!(rondas(&a, &a.clone(), &id).await, [1; RONDAS]);
++}

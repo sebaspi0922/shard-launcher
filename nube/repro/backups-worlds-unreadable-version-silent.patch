@@ -1,0 +1,39 @@
+diff --git a/core/src/backup.rs b/core/src/backup.rs
+index 5120275..b9c1007 100644
+--- a/core/src/backup.rs
++++ b/core/src/backup.rs
+@@ -3016,6 +3016,34 @@ mod tests {
+         assert!(unique_epoch(&tmp.path().join("no-existe")) > b);
+     }
+ 
++    /// The mods of the backup never come back without the version they are for, and without a
++    /// word: an unknown loader (from a newer Shard) or a broken `java` block.
++    #[tokio::test]
++    async fn a_version_that_cannot_be_read_is_not_skipped_in_silence() {
++        for json in [
++            r#"{"game":{"mc":"1.20.1","loader":"futureloader"},"java":{}}"#,
++            r#"{"game":{"mc":"1.20.1","loader":"vanilla"},"java":"roto"}"#,
++        ] {
++            let tmp = tempfile::tempdir().unwrap();
++            let core = core(tmp.path()).await;
++            let id = instance(&core, "Pruebas").await;
++            let game = core.instance_game_dir(&id).unwrap();
++            put(&game.join("mods/m.jar"), "for 1.21");
++            let dir = core.paths().backups_dir().join(&id);
++            fs::create_dir_all(&dir).unwrap();
++            write_zip(
++                &dir.join("backup-1700000000.zip"),
++                &[("instance.json", json), ("game/mods/m.jar", "for 1.20.1")],
++            );
++            let r = core
++                .restore_backup_without_safety_copy(&id, "backup-1700000000", RestoreMode::Full)
++                .await;
++            let mc = core.get_instance(&id).await.unwrap().game.mc;
++            let mods = fs::read_to_string(game.join("mods/m.jar")).unwrap();
++            assert_eq!(mods, format!("for {mc}"), "{json}: {r:?}");
++        }
++    }
++
+     fn entrada(id: &str, created_at: i64, automatic: bool, pinned: bool) -> BackupEntry {
+         BackupEntry {
+             id: id.into(),

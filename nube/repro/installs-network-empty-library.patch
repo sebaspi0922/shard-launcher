@@ -1,0 +1,37 @@
+diff --git a/core/src/install/props_maven.rs b/core/src/install/props_maven.rs
+index f5f4f5a..72d3d2b 100644
+--- a/core/src/install/props_maven.rs
++++ b/core/src/install/props_maven.rs
+@@ -55,6 +55,8 @@ enum Previo {
+     Bueno,
+     /// Same size, other content.
+     Corrupto,
++    /// What a power cut leaves: the name is there, without its content.
++    Vacio,
+ }
+ 
+ fn previo() -> impl Strategy<Value = Previo> {
+@@ -171,6 +173,7 @@ fn intenta_con_eventos(
+             Previo::Ninguno => {}
+             Previo::Bueno => write(&dest, LIB),
+             Previo::Corrupto => write(&dest, CORRUPTA),
++            Previo::Vacio => write(&dest, b""),
+         }
+         let mut rx = core.subscribe();
+         let res = core.install_version("q", verify).await;
+@@ -269,6 +272,15 @@ fn reparar_cambia_la_libreria_corrupta() {
+     assert_eq!(std::fs::read(&dest).unwrap(), LIB);
+ }
+ 
++/// The profile does not say the size of its libraries, but an empty jar is never good: the next
++/// launch downloads it again instead of starting the game without it.
++#[test]
++fn an_empty_library_is_downloaded_again() {
++    let (res, dest, _dir) = intenta(Sha1Resp::Bueno, true, Previo::Vacio, Verify::Size);
++    res.unwrap();
++    assert_eq!(std::fs::read(&dest).unwrap(), LIB);
++}
++
+ proptest! {
+     #![proptest_config(config(24))]
+ 

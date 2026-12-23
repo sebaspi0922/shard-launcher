@@ -1,0 +1,110 @@
+diff --git a/core/tests/servidor_propio.rs b/core/tests/servidor_propio.rs
+index 70e9018..2832930 100644
+--- a/core/tests/servidor_propio.rs
++++ b/core/tests/servidor_propio.rs
+@@ -20,6 +20,9 @@ use lcore::hosting::{
+ /// Argument that turns this binary into a fake server: `obediente` exits on `stop`; `terco`
+ /// ignores it.
+ const SERVIDOR_FALSO: &str = "--shard-servidor-falso";
++/// Fake server that, like a real one (its JVM shutdown hook), saves the world on SIGTERM.
++#[cfg(unix)]
++const SAVES_ON_SIGTERM: &str = "saves-on-sigterm";
+ /// Any process that stays open (the "recycled pid").
+ const DORMIR: &str = "--shard-dormir";
+ /// As the server program: the supervisor never starts it. It writes its pid to
+@@ -28,13 +31,14 @@ const SLOW_SUPERVISOR: &str = "--shard-slow-supervisor";
+ /// Nobody is left alive forever if a test fails halfway.
+ const VIDA_MAXIMA: Duration = Duration::from_secs(120);
+ 
+-const PRUEBAS: [&str; 6] = [
++const PRUEBAS: [&str; 7] = [
+     "prende_contesta_list_y_se_apaga_con_stop",
+     "el_que_ignora_stop_se_cierra_al_vencer_el_plazo",
+     "tras_reiniciar_el_launcher_lo_encuentra_y_lo_apaga",
+     "un_pid_reciclado_no_es_el_servidor",
+     "starts_with_a_long_data_folder",
+     "a_start_that_times_out_leaves_nothing_running",
++    "a_server_without_supervisor_saves_before_closing",
+ ];
+ 
+ fn main() {
+@@ -64,6 +68,9 @@ fn main() {
+             "un_pid_reciclado_no_es_el_servidor" => rt.block_on(pid_reciclado()),
+             "starts_with_a_long_data_folder" => rt.block_on(long_data_folder()),
+             "a_start_that_times_out_leaves_nothing_running" => rt.block_on(start_times_out()),
++            "a_server_without_supervisor_saves_before_closing" => {
++                rt.block_on(orphan_saves_before_closing());
++            }
+             otra => unreachable!("{otra}"),
+         }
+         println!("test {prueba} ... ok ({:?})", ini.elapsed());
+@@ -79,6 +86,10 @@ fn runtime() -> tokio::runtime::Runtime {
+ 
+ /// What a Minecraft server does through the console, in miniature.
+ fn servidor_falso(modo: &str) {
++    #[cfg(unix)]
++    if modo == SAVES_ON_SIGTERM {
++        return saves_on_sigterm();
++    }
+     let terco = modo == "terco";
+     let mut out = std::io::stdout();
+     writeln!(
+@@ -510,3 +521,58 @@ async fn start_times_out() {
+         std::thread::sleep(Duration::from_millis(50));
+     }
+ }
++
++/// The server of `orphan_saves_before_closing`: says it is ready and waits for SIGTERM, on which
++/// it takes a moment to save.
++#[cfg(unix)]
++fn saves_on_sigterm() {
++    use std::sync::atomic::{AtomicBool, Ordering};
++    static ASKED: AtomicBool = AtomicBool::new(false);
++    extern "C" fn asked(_: libc::c_int) {
++        ASKED.store(true, Ordering::SeqCst);
++    }
++    let handler = asked as extern "C" fn(libc::c_int);
++    // SAFETY: the handler only touches an atomic.
++    unsafe { libc::signal(libc::SIGTERM, handler as libc::sighandler_t) };
++    println!("[Server thread/INFO]: Done (0.042s)! For help, type \"help\"");
++    let limit = Instant::now() + VIDA_MAXIMA;
++    while !ASKED.load(Ordering::SeqCst) && Instant::now() < limit {
++        std::thread::sleep(Duration::from_millis(20));
++    }
++    std::thread::sleep(Duration::from_millis(300));
++    std::fs::write("world-saved", "").unwrap();
++}
++
++/// A server whose supervisor died (killed for lack of memory, for example) has no console to type
++/// `stop` in, but it still saves its world if it is asked to close: killing it at once loses what
++/// was built since the last autosave.
++async fn orphan_saves_before_closing() {
++    #[cfg(unix)]
++    {
++        let datos = tempfile::tempdir().unwrap();
++        let core = comun::abrir_sin_red(datos.path()).await;
++        let id = servidor_aceptado(&core).await;
++        core.start_hosted_server(&id, lanzamiento(SAVES_ON_SIGTERM))
++            .await
++            .unwrap();
++        let pid = esperar_listo(&core, &id).await.pid.unwrap();
++        let carpeta = core.hosted_server_dir(&id).unwrap();
++        let supervisor = registro(&carpeta).supervisor_pid;
++        assert!(supervisor > 1);
++        // SAFETY: it is the supervisor that this test started.
++        unsafe { libc::kill(supervisor as libc::pid_t, libc::SIGKILL) };
++        let limite = Instant::now() + Duration::from_secs(10);
++        while core.hosted_server_status(&id).await.unwrap().supervised {
++            assert!(Instant::now() < limite, "the supervisor is still running");
++            tokio::time::sleep(Duration::from_millis(50)).await;
++        }
++        core.stop_hosted_server(&id, Duration::from_secs(20))
++            .await
++            .unwrap();
++        assert!(!vivo(pid));
++        assert!(
++            carpeta.join("server/world-saved").is_file(),
++            "the server was killed without letting it save"
++        );
++    }
++}

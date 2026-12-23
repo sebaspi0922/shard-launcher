@@ -1,0 +1,45 @@
+diff --git a/core/src/instance.rs b/core/src/instance.rs
+index e2df299..beeb7bb 100644
+--- a/core/src/instance.rs
++++ b/core/src/instance.rs
+@@ -3836,4 +3836,40 @@ mod tests {
+                 .is_file()
+         );
+     }
++
++    /// If the game opens while its instance is being copied, the copy is not given as good: its
++    /// worlds would be half saved.
++    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++    async fn duplicating_fails_if_the_game_opens_meanwhile() {
++        let dir = tempfile::tempdir().unwrap();
++        let core = core(dir.path()).await;
++        let id = nueva(&core, "Survival").await.id;
++        let region = core.instance_game_dir(&id).unwrap().join("saves/w/region");
++        std::fs::create_dir_all(&region).unwrap();
++        for n in 0..3000 {
++            std::fs::write(region.join(format!("r.{n}.mca")), [1u8; 4096]).unwrap();
++        }
++        let copying = tokio::spawn({
++            let (core, id) = (core.clone(), id.clone());
++            async move { core.duplicate_instance(&id, None).await }
++        });
++        // Until the copy has begun to write.
++        while !std::fs::read_dir(core.paths().instances_dir())
++            .unwrap()
++            .flatten()
++            .filter(|e| e.file_name() != id.as_str())
++            .any(|e| e.path().join("game/saves/w/region").is_dir())
++        {
++            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
++        }
++        assert!(!copying.is_finished());
++        partida_en_marcha(&core, &id);
++        std::fs::write(region.join("r.2999.mca"), [2u8; 4096]).unwrap();
++        let copied = copying.await.unwrap();
++        assert!(
++            matches!(copied, Err(Error::InstanceRunning(_))),
++            "{:?}",
++            copied.map(|i| i.id)
++        );
++    }
+ }

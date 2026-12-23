@@ -1,0 +1,56 @@
+diff --git a/core/tests/import_others.rs b/core/tests/import_others.rs
+index da41583..22662b0 100644
+--- a/core/tests/import_others.rs
++++ b/core/tests/import_others.rs
+@@ -1138,3 +1138,51 @@ async fn importa_atlauncher() {
+                 .is_some_and(|r| r.contains("already imported")))
+     );
+ }
++
++/// Instances that the import leaves out are said: one that is a link to another disk and one whose
++/// folder has a name that is not UTF-8. Otherwise whoever deletes the other launcher afterwards
++/// loses their worlds.
++#[cfg(unix)]
++#[tokio::test]
++async fn what_is_left_out_of_prism_and_atlauncher_is_said() {
++    use std::os::unix::ffi::OsStrExt;
++    let odd = std::ffi::OsStr::from_bytes(b"caf\xe9");
++    // macOS does not take names that are not UTF-8.
++    let odd = cfg!(target_os = "linux").then_some(odd);
++    let e = env(|root| {
++        let disk = root.parent().unwrap().join("other-disk");
++        for launcher in ["prism", "atlauncher"] {
++            let list = root.join(launcher).join("instances");
++            let mut dirs = vec![list.join("one"), disk.join(launcher)];
++            dirs.extend(odd.map(|n| list.join(n)));
++            for dir in &dirs {
++                write(dir.join("instance.cfg"), "name=Some\n");
++                write(
++                    dir.join("mmc-pack.json"),
++                    r#"{"components":[{"uid":"net.minecraft","version":"1.20.1"}]}"#,
++                );
++                write(dir.join("instance.json"), r#"{"id":"1.20.1"}"#);
++                write(dir.join(".minecraft/saves/w/level.dat"), "w");
++            }
++            std::os::unix::fs::symlink(disk.join(launcher), list.join("linked")).unwrap();
++        }
++    })
++    .await;
++    let opts = |launcher: &str| PrismImport {
++        source: e.src.join(launcher),
++        ..PrismImport::default()
++    };
++    let reports = [
++        e.core.import_prism(&opts("prism")).await.unwrap(),
++        e.core.import_atlauncher(&opts("atlauncher")).await.unwrap(),
++    ];
++    for report in reports {
++        assert_eq!(report.imported.len(), 1, "{report:?}");
++        let said = report.warnings.messages().collect::<Vec<_>>().join("\n");
++        assert!(
++            said.contains("linked"),
++            "the linked one is not said: {said:?}"
++        );
++        assert!(odd.is_none() || said.contains("caf"), "{said:?}");
++    }
++}

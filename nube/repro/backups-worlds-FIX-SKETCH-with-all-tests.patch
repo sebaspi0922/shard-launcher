@@ -1,0 +1,829 @@
+diff --git a/core/src/backup.rs b/core/src/backup.rs
+index 5120275..4a072a5 100644
+--- a/core/src/backup.rs
++++ b/core/src/backup.rs
+@@ -114,7 +114,7 @@ fn same_entry_name(a: &str, b: &str) -> bool {
+ }
+ 
+ /// Is the path (relative to `game/`) one of the [`settings_entries`] or inside one?
+-fn is_settings_entry(rel: &str) -> bool {
++pub(crate) fn is_settings_entry(rel: &str) -> bool {
+     let top = rel.split('/').next().unwrap_or("");
+     settings_entries().any(|n| same_entry_name(n, top))
+ }
+@@ -222,10 +222,20 @@ impl Core {
+         tokio::fs::create_dir_all(&dir)
+             .await
+             .map_err(|e| Error::io(&dir, e))?;
+-        let epoch = unique_epoch(&dir);
+-        let id = format!("backup-{epoch}");
+-        let final_path = dir.join(format!("{id}.zip"));
+-        let part_path = dir.join(format!("{id}.zip.part"));
++        let (id, final_path, part_path) = loop {
++            let id = format!("backup-{}", unique_epoch(&dir));
++            let zip = dir.join(format!("{id}.zip"));
++            let part = dir.join(format!("{id}.zip.part"));
++            // Reserved for this process: another one could have picked the same second.
++            match fs::File::create_new(&part) {
++                Ok(_) if !zip.exists() => break (id, zip, part),
++                Ok(_) => {
++                    let _ = fs::remove_file(&part);
++                }
++                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
++                Err(e) => return Err(Error::io(&part, e)),
++            }
++        };
+ 
+         let job = ZipJob {
+             instance_dir: self.instance_dir(&instance.id)?,
+@@ -249,6 +259,7 @@ impl Core {
+             .map_err(|e| Error::io(&final_path, e))?
+             .len();
+ 
++        let game_dir = self.instance_game_dir(&instance.id)?;
+         let entry = BackupEntry {
+             id,
+             created_at: now_secs(),
+@@ -259,6 +270,7 @@ impl Core {
+         };
+         {
+             let _guard = INDEX_LOCK.lock().await;
++            let _file = lock_index(&dir).await?;
+             let mut entries = self.load_entries(&instance.id).await?;
+             // The zip is already on disk, so the listing picks it up as an orphan.
+             entries.retain(|e| e.id != entry.id);
+@@ -275,7 +287,11 @@ impl Core {
+                 let keep: Vec<&str> = std::iter::once(entry.id.as_str())
+                     .chain(protegido)
+                     .collect();
+-                apply_retention(&dir, &mut entries, max as usize, &keep, now).await;
++                if missing_disk(&game_dir) {
++                    tracing::warn!(instance = %instance.id, "the worlds' disk is not there: no old copy is pruned");
++                } else {
++                    apply_retention(&dir, &mut entries, max as usize, &keep, now).await;
++                }
+             }
+             self.save_entries(&instance.id, entries).await?;
+         }
+@@ -297,6 +313,7 @@ impl Core {
+         let dir = self.backups_dir_of(instance_id)?;
+         let zip = backup_zip(&dir, backup_id)?;
+         let _guard = INDEX_LOCK.lock().await;
++        let _file = lock_index(&self.backups_dir_of(instance_id)?).await?;
+         let mut entries = self.load_entries(instance_id).await?;
+         let before = entries.len();
+         entries.retain(|e| e.id != backup_id);
+@@ -669,6 +686,7 @@ impl Core {
+     ) -> Result<BackupEntry> {
+         single_segment(backup_id)?;
+         let _guard = INDEX_LOCK.lock().await;
++        let _file = lock_index(&self.backups_dir_of(instance_id)?).await?;
+         let mut entries = self.load_entries(instance_id).await?;
+         let entry = entries
+             .iter_mut()
+@@ -681,6 +699,33 @@ impl Core {
+     }
+ }
+ 
++/// `game/` or `saves/` is a link that leads nowhere now (an unplugged disk): the copy just made
++/// has no worlds, so it cannot replace the ones that do.
++fn missing_disk(game_dir: &Path) -> bool {
++    [game_dir.to_path_buf(), game_dir.join("saves")]
++        .iter()
++        .any(|p| p.is_symlink() && !p.exists())
++}
++
++/// Between processes, what `INDEX_LOCK` is inside this one.
++async fn lock_index(dir: &Path) -> Result<Option<fs::File>> {
++    let path = dir.join(".lock");
++    let copy = path.clone();
++    blocking(
++        move || {
++            let file = match fs::File::create(&path) {
++                Ok(f) => f,
++                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
++                Err(e) => return Err(Error::io(&path, e)),
++            };
++            file.lock().map_err(|e| Error::io(&path, e))?;
++            Ok(Some(file))
++        },
++        &copy,
++    )
++    .await
++}
++
+ fn no_backup(id: &str) -> Error {
+     Error::InvalidInput(format!("backup {id} does not exist"))
+ }
+@@ -959,6 +1004,11 @@ fn omitted_by_backup(
+         tracing::warn!(path = %path.display(), "non-UTF-8 name: left out of the backup");
+         return true;
+     };
++    // In a zip `\\` separates folders: the name would come back as another file, or not at all.
++    if cfg!(not(windows)) && name.contains('\\') {
++        tracing::warn!(path = %path.display(), "name with a backslash: left out of the backup");
++        return true;
++    }
+     if (top_level && EXCLUDED_TOP_LEVEL.contains(&name)) || name.ends_with(".tmp") {
+         return true;
+     }
+@@ -1221,7 +1271,14 @@ impl RestoreJob {
+                     let _ = fs::remove_dir_all(&staging);
+                 })?
+             }
+-            RestoreMode::WorldsOnly => Vec::new(),
++            // Of `saves/`: the worlds the backup leaves out are in no copy.
++            RestoreMode::WorldsOnly => collect_game_items(&self.game_dir, &mut Vec::new())
++                .inspect_err(|_| {
++                    let _ = fs::remove_dir_all(&staging);
++                })?
++                .into_iter()
++                .filter(|p| p != &target && p.starts_with(&target))
++                .collect(),
+         };
+         // In "mods and settings" only what is omitted inside what gets replaced matters: the
+         // rest of `game/` does not move.
+@@ -1273,7 +1330,7 @@ impl RestoreJob {
+         if let Some(old) = &old {
+             // What the backup never stores is kept. If something does not go back in its place, the
+             // previous copy stays so as not to lose it.
+-            let failed = bring_back_omitted(old, &target, &self.game_dir, &omitted);
++            let failed = bring_back_omitted(old, &target, &target, &omitted);
+             if !failed.is_empty() {
+                 notes.extend(failed);
+                 notes.push(format!("the previous copy is kept at {}", old.display()));
+@@ -3016,6 +3073,383 @@ mod tests {
+         assert!(unique_epoch(&tmp.path().join("no-existe")) > b);
+     }
+ 
++    /// A worlds-only restore replaces `saves/`, but what the backup never stores (here a world
++    /// whose folder ends in `.tmp` and, on Linux, one with a non-UTF-8 name) is in no copy, not
++    /// even in the safety one: it has to stay, as in a full restore.
++    #[tokio::test]
++    async fn a_worlds_only_restore_keeps_what_the_backup_leaves_out() {
++        let tmp = tempfile::tempdir().unwrap();
++        let core = core(tmp.path()).await;
++        let id = instance(&core, "Pruebas").await;
++        let saves = core.instance_game_dir(&id).unwrap().join("saves");
++        put(&saves.join("normal/level.dat"), "v1");
++        let mut left_out = vec![saves.join("prueba.tmp")];
++        #[cfg(target_os = "linux")]
++        {
++            use std::os::unix::ffi::OsStrExt;
++            left_out.push(saves.join(OsStr::from_bytes(b"Caba\xf1a")));
++        }
++        for world in &left_out {
++            put(&world.join("level.dat"), "hours of play");
++        }
++        let backup = core
++            .create_backup(&id, BackupRequest::default())
++            .await
++            .unwrap();
++        put(&saves.join("normal/level.dat"), "v2");
++
++        let report = core
++            .restore_backup(&id, &backup.id, RestoreMode::WorldsOnly)
++            .await
++            .unwrap();
++        assert_eq!(
++            fs::read_to_string(saves.join("normal/level.dat")).unwrap(),
++            "v1"
++        );
++        let lost: Vec<_> = left_out
++            .iter()
++            .filter(|w| !w.join("level.dat").exists())
++            .collect();
++        assert!(lost.is_empty(), "worlds lost: {lost:?}; {:?}", report.notes);
++    }
++
++    /// A restore takes minutes with big worlds. If the game opens meanwhile (another window,
++    /// the CLI, a shortcut), its `game/` is not swapped nor deleted under it: the restore fails
++    /// with `InstanceRunning` and changes nothing.
++    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++    async fn a_game_opened_while_restoring_keeps_its_folder() {
++        let tmp = tempfile::tempdir().unwrap();
++        let core = core(tmp.path()).await;
++        let id = instance(&core, "Pruebas").await;
++        let game = core.instance_game_dir(&id).unwrap();
++        put(&game.join("saves/m/level.dat"), "old");
++        for i in 0..3000 {
++            put(&game.join(format!("config/{i}.toml")), "x");
++        }
++        let backup = core
++            .create_backup(&id, BackupRequest::default())
++            .await
++            .unwrap();
++        put(&game.join("saves/m/level.dat"), "being played");
++
++        let mut events = core.subscribe();
++        let restore = {
++            let (core, id) = (core.clone(), id.clone());
++            tokio::spawn(async move {
++                core.restore_backup_without_safety_copy(&id, &backup.id, RestoreMode::Full)
++                    .await
++            })
++        };
++        // The first files are extracted: the game opens now.
++        loop {
++            if let Event::Progress { stage, .. } = events.recv().await.unwrap()
++                && stage == "restore"
++            {
++                break;
++            }
++        }
++        fake_game(&core, "1", &id);
++
++        let r = restore.await.unwrap();
++        assert_eq!(
++            fs::read_to_string(game.join("saves/m/level.dat")).unwrap(),
++            "being played",
++            "{r:?}"
++        );
++        assert!(matches!(r, Err(Error::InstanceRunning(_))), "{r:?}");
++    }
++
++    /// Closing the app drops the restore at any point, but its thread finishes the files. The
++    /// version and the Java settings have to go with them: the mods and worlds of 1.20.1 on an
++    /// instance that still says 1.21 would open the worlds in the wrong Minecraft.
++    #[test]
++    fn dropping_a_restore_never_splits_the_files_from_the_version() {
++        let mut split = Vec::new();
++        for k in 1..40 {
++            let tmp = tempfile::tempdir().unwrap();
++            let rt = tokio::runtime::Builder::new_current_thread()
++                .enable_all()
++                .build()
++                .unwrap();
++            let (game, id) = rt.block_on(async {
++                let core = core(tmp.path()).await;
++                let id = instance(&core, "Pruebas").await;
++                let game = core.instance_game_dir(&id).unwrap();
++                put(&game.join("mods/m.jar"), "for 1.21");
++                let dir = core.paths().backups_dir().join(&id);
++                fs::create_dir_all(&dir).unwrap();
++                write_zip(
++                    &dir.join("backup-1700000000.zip"),
++                    &[
++                        (
++                            "instance.json",
++                            r#"{"game":{"mc":"1.20.1","loader":"vanilla"}}"#,
++                        ),
++                        ("game/mods/m.jar", "for 1.20.1"),
++                    ],
++                );
++                let _ = crate::testutil::hasta_k_consultas(
++                    core.restore_backup_without_safety_copy(
++                        &id,
++                        "backup-1700000000",
++                        RestoreMode::Full,
++                    ),
++                    k,
++                )
++                .await;
++                (game, id)
++            });
++            // As on exit: what the blocking pool had in hand finishes.
++            rt.shutdown_timeout(Duration::from_secs(10));
++
++            let rt = tokio::runtime::Builder::new_current_thread()
++                .enable_all()
++                .build()
++                .unwrap();
++            let mc = rt.block_on(async {
++                core(tmp.path())
++                    .await
++                    .get_instance(&id)
++                    .await
++                    .unwrap()
++                    .game
++                    .mc
++            });
++            let mods = fs::read_to_string(game.join("mods/m.jar")).unwrap();
++            if mods != format!("for {mc}") {
++                split.push(format!("dropped at poll {k}: Minecraft {mc}, mods {mods}"));
++            }
++        }
++        assert!(split.is_empty(), "{split:#?}");
++    }
++
++    /// Closing the app while an automatic backup is being made drops it, but the zip gets
++    /// finished. It is still an automatic one: as a manual one it would never be pruned.
++    #[test]
++    fn dropping_an_automatic_backup_does_not_leave_a_manual_one() {
++        let mut manual = Vec::new();
++        for k in 1..40 {
++            let tmp = tempfile::tempdir().unwrap();
++            let rt = tokio::runtime::Builder::new_current_thread()
++                .enable_all()
++                .build()
++                .unwrap();
++            let id = rt.block_on(async {
++                let core = core(tmp.path()).await;
++                let id = instance(&core, "Pruebas").await;
++                let game = core.instance_game_dir(&id).unwrap();
++                put(&game.join("saves/m/level.dat"), "x");
++                let _ =
++                    crate::testutil::hasta_k_consultas(core.create_backup(&id, auto()), k).await;
++                id
++            });
++            rt.shutdown_timeout(Duration::from_secs(10));
++            let rt = tokio::runtime::Builder::new_current_thread()
++                .enable_all()
++                .build()
++                .unwrap();
++            let list =
++                rt.block_on(async { core(tmp.path()).await.list_backups(&id).await.unwrap() });
++            if list.iter().any(|b| !b.automatic) {
++                manual.push(k);
++            }
++        }
++        assert!(manual.is_empty(), "manual when dropped at polls {manual:?}");
++    }
++
++    /// Between the safety copy and the restore, a scheduled copy that was already under way
++    /// ends and prunes. The backup the user chose is not the one it deletes.
++    #[tokio::test]
++    async fn another_automatic_copy_does_not_prune_the_backup_being_restored() {
++        let tmp = tempfile::tempdir().unwrap();
++        let core = core(tmp.path()).await;
++        let id = instance(&core, "Pruebas").await;
++        let game = core.instance_game_dir(&id).unwrap();
++        put(&game.join("saves/m/level.dat"), "the good one");
++        let chosen = core.create_backup(&id, auto()).await.unwrap();
++        for i in 1..DEFAULT_MAX_AUTOMATIC {
++            put(&game.join("saves/m/level.dat"), &format!("broken {i}"));
++            core.create_backup(&id, auto()).await.unwrap();
++        }
++
++        // What the UI and the MCP do, with the scheduler's copy ending in the middle.
++        core.create_backup_before_restore(&id, &chosen.id, RestoreMode::Full, "antes".into())
++            .await
++            .unwrap();
++        core.create_backup(&id, auto()).await.unwrap();
++        let r = core
++            .restore_backup_without_safety_copy(&id, &chosen.id, RestoreMode::Full)
++            .await;
++        assert!(r.is_ok(), "{r:?}");
++        assert_eq!(
++            fs::read_to_string(game.join("saves/m/level.dat")).unwrap(),
++            "the good one"
++        );
++    }
++
++    /// `saves` linked to another disk that is not there now (unplugged, dead): the automatic
++    /// copies made meanwhile have no worlds, and must not push out the last ones that do.
++    #[cfg(unix)]
++    #[tokio::test]
++    async fn copies_without_the_worlds_disk_do_not_prune_those_with_worlds() {
++        let tmp = tempfile::tempdir().unwrap();
++        let core = core(&tmp.path().join("datos")).await;
++        let id = instance(&core, "Pruebas").await;
++        let game = core.instance_game_dir(&id).unwrap();
++        let disk = tmp.path().join("usb");
++        put(&disk.join("saves/m/level.dat"), "hours of play");
++        fs::create_dir_all(&game).unwrap();
++        let _ = fs::remove_dir_all(game.join("saves"));
++        std::os::unix::fs::symlink(disk.join("saves"), game.join("saves")).unwrap();
++        core.create_backup(&id, auto()).await.unwrap();
++        fs::remove_dir_all(&disk).unwrap();
++        for _ in 0..DEFAULT_MAX_AUTOMATIC {
++            let _ = core.create_backup(&id, auto()).await;
++        }
++        let dir = core.paths().backups_dir().join(&id);
++        let with_worlds = core
++            .list_backups(&id)
++            .await
++            .unwrap()
++            .iter()
++            .filter(|b| {
++                zip_names(&dir.join(format!("{}.zip", b.id)))
++                    .iter()
++                    .any(|n| n == "game/saves/m/level.dat")
++            })
++            .count();
++        assert_eq!(with_worlds, 1, "no backup has the world any more");
++    }
++
++    /// On Linux and macOS a name can have a `\` (mods that build paths the Windows way). The
++    /// backup does not mix it up with the file of the folder: each one comes back with its own.
++    #[cfg(unix)]
++    #[tokio::test]
++    async fn a_name_with_a_backslash_does_not_replace_another_file() {
++        let tmp = tempfile::tempdir().unwrap();
++        let core = core(tmp.path()).await;
++        let id = instance(&core, "Pruebas").await;
++        let game = core.instance_game_dir(&id).unwrap();
++        put(&game.join("config/m.cfg"), "the real one");
++        put(&game.join("config\\m.cfg"), "the odd one");
++        let before = snapshot(&game);
++        let backup = core
++            .create_backup(&id, BackupRequest::default())
++            .await
++            .unwrap();
++        core.restore_backup(&id, &backup.id, RestoreMode::Full)
++            .await
++            .unwrap();
++        assert_eq!(snapshot(&game), before);
++    }
++
++    /// Same, with a name that the restore takes for a way out of the folder.
++    #[cfg(unix)]
++    #[tokio::test]
++    async fn a_name_with_a_backslash_does_not_make_the_backup_useless() {
++        let tmp = tempfile::tempdir().unwrap();
++        let core = core(tmp.path()).await;
++        let id = instance(&core, "Pruebas").await;
++        let game = core.instance_game_dir(&id).unwrap();
++        put(&game.join("saves/m/level.dat"), "hours of play");
++        put(&game.join("..\\..\\config\\m.cfg"), "x");
++        let backup = core
++            .create_backup(&id, BackupRequest::default())
++            .await
++            .unwrap();
++        fs::remove_dir_all(game.join("saves")).unwrap();
++        let r = core
++            .restore_backup(&id, &backup.id, RestoreMode::Full)
++            .await;
++        assert!(r.is_ok(), "{r:?}");
++        assert!(game.join("saves/m/level.dat").exists());
++    }
++
++    /// The mods of the backup never come back without the version they are for, and without a
++    /// word: an unknown loader (from a newer Shard) or a broken `java` block.
++    #[tokio::test]
++    async fn a_version_that_cannot_be_read_is_not_skipped_in_silence() {
++        for json in [
++            r#"{"game":{"mc":"1.20.1","loader":"futureloader"},"java":{}}"#,
++            r#"{"game":{"mc":"1.20.1","loader":"vanilla"},"java":"roto"}"#,
++        ] {
++            let tmp = tempfile::tempdir().unwrap();
++            let core = core(tmp.path()).await;
++            let id = instance(&core, "Pruebas").await;
++            let game = core.instance_game_dir(&id).unwrap();
++            put(&game.join("mods/m.jar"), "for 1.21");
++            let dir = core.paths().backups_dir().join(&id);
++            fs::create_dir_all(&dir).unwrap();
++            write_zip(
++                &dir.join("backup-1700000000.zip"),
++                &[("instance.json", json), ("game/mods/m.jar", "for 1.20.1")],
++            );
++            let r = core
++                .restore_backup_without_safety_copy(&id, "backup-1700000000", RestoreMode::Full)
++                .await;
++            let mc = core.get_instance(&id).await.unwrap().game.mc;
++            let mods = fs::read_to_string(game.join("mods/m.jar")).unwrap();
++            assert_eq!(mods, format!("for {mc}"), "{json}: {r:?}");
++        }
++    }
++
++    /// A scheduled backup under way while another one is restored: the zip has one state of the
++    /// instance or the other, never half of each (a world made of two is a broken world).
++    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++    async fn a_backup_made_during_a_restore_does_not_mix_two_states() {
++        let tmp = tempfile::tempdir().unwrap();
++        let core = core(tmp.path()).await;
++        let id = instance(&core, "Pruebas").await;
++        let game = core.instance_game_dir(&id).unwrap();
++        for f in ["a.mca", "z.mca"] {
++            put(&game.join("saves/m/region").join(f), "one");
++        }
++        let one = core
++            .create_backup(&id, BackupRequest::default())
++            .await
++            .unwrap();
++        for f in ["a.mca", "z.mca"] {
++            put(&game.join("saves/m/region").join(f), "two");
++        }
++        for i in 0..4000 {
++            put(&game.join(format!("saves/m/region/r.{i}.mca")), "two");
++        }
++        let mut events = core.subscribe();
++        let copy = {
++            let (core, id) = (core.clone(), id.clone());
++            tokio::spawn(async move { core.create_backup(&id, auto()).await })
++        };
++        loop {
++            if let Event::Progress { stage, .. } = events.recv().await.unwrap()
++                && stage == "backup"
++            {
++                break;
++            }
++        }
++        let _ = core
++            .restore_backup_without_safety_copy(&id, &one.id, RestoreMode::Full)
++            .await;
++        let copy = copy.await.unwrap();
++        if let Ok(copy) = copy {
++            let zip = core
++                .paths()
++                .backups_dir()
++                .join(&id)
++                .join(format!("{}.zip", copy.id));
++            let mut zip = zip::ZipArchive::new(fs::File::open(zip).unwrap()).unwrap();
++            let files = zip.len();
++            let mut read = |f: &str| {
++                let mut s = String::new();
++                zip.by_name(&format!("game/saves/m/region/{f}"))
++                    .unwrap()
++                    .read_to_string(&mut s)
++                    .unwrap();
++                s
++            };
++            assert_eq!(read("a.mca"), read("z.mca"), "{files} entries of 4000");
++        }
++    }
++
+     fn entrada(id: &str, created_at: i64, automatic: bool, pinned: bool) -> BackupEntry {
+         BackupEntry {
+             id: id.into(),
+diff --git a/core/src/restos.rs b/core/src/restos.rs
+index 0b32c06..ce6bf27 100644
+--- a/core/src/restos.rs
++++ b/core/src/restos.rs
+@@ -53,6 +53,7 @@ fn barrer(paths: &Paths) {
+         }
+         let game = instancia.join("game");
+         devolver_apartada(&instancia, "game");
++        devolver_ajustes(&instancia);
+         devolver_apartada(&game, "saves");
+         for carpeta in CONTENIDO {
+             barrer_part(&game.join(carpeta), false);
+@@ -160,6 +161,40 @@ fn devolver_apartada(carpeta: &Path, nombre: &str) {
+     }
+ }
+ 
++/// A cut "mods and settings" restore: `game/`, `game.new-E` and `game.old-E` are all there
++/// (`swap_in_settings` deletes `game.new-E` when it ends). What was set aside goes back.
++fn devolver_ajustes(instancia: &Path) {
++    let game = instancia.join("game");
++    for viejo in read_dir_dirs(instancia) {
++        let nombre = viejo.file_name().unwrap_or_default().to_string_lossy().into_owned();
++        let Some(epoca) = nombre.strip_prefix("game.old-") else {
++            continue;
++        };
++        let nuevo = instancia.join(format!("game.new-{}", epoca.split('-').next().unwrap_or("")));
++        let nombres: Vec<_> = fs::read_dir(&viejo).into_iter().flatten().flatten().collect();
++        // A whole `game/` set aside is not one of these.
++        if !game.is_dir()
++            || !nuevo.is_dir()
++            || !nombres
++                .iter()
++                .all(|e| crate::backup::is_settings_entry(&e.file_name().to_string_lossy()))
++        {
++            continue;
++        }
++        for e in nombres {
++            let destino = game.join(e.file_name());
++            let _ = if destino.is_dir() {
++                fs::remove_dir_all(&destino)
++            } else {
++                fs::remove_file(&destino)
++            };
++            let _ = fs::rename(e.path(), &destino);
++        }
++        let _ = fs::remove_dir(&viejo);
++        let _ = fs::remove_dir_all(&nuevo);
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use std::collections::BTreeMap;
+@@ -312,6 +347,56 @@ mod tests {
+         assert_eq!(leer(&game.join("options.txt")), "o");
+     }
+ 
++    /// "Mods and settings" (the doctor's undo) sets aside only `mods/`, `config/`… in
++    /// `game.old-N`. Cut before the restored ones get in, `game/` is there but without its mods:
++    /// they go back too. `game.new-N` still being there says that the swap did not end.
++    #[tokio::test]
++    async fn los_mods_apartados_vuelven_si_se_corto_deshacer() {
++        let tmp = tempfile::tempdir().unwrap();
++        let inst = tmp.path().join("instances/mi");
++        carpeta(&inst.join("game/saves/m"), "mundo");
++        carpeta(&inst.join("game.old-1700000000/mods"), "mis mods");
++        carpeta(&inst.join("game.old-1700000000/config"), "mi config");
++        carpeta(&inst.join("game.new-1700000000/mods"), "de la copia");
++        testutil::core(tmp.path()).await;
++        assert_eq!(leer(&inst.join("game/saves/m/marca.txt")), "mundo");
++        for (sub, texto) in [("mods", "mis mods"), ("config", "mi config")] {
++            let marca = inst.join("game").join(sub).join("marca.txt");
++            assert_eq!(
++                fs::read_to_string(&marca).ok().as_deref(),
++                Some(texto),
++                "{sub}"
++            );
++        }
++    }
++
++    /// What a restore killed while extracting leaves: a whole second copy of the game (or of the
++    /// worlds, which then goes into every backup), and that of a Java being installed. Nobody
++    /// uses them again: they are swept like the `.part`, once they are old.
++    #[tokio::test]
++    async fn old_half_extracted_folders_are_swept() {
++        let tmp = tempfile::tempdir().unwrap();
++        let r = tmp.path();
++        let inst = r.join("instances/mi");
++        carpeta(&inst.join("game/saves/m"), "mundo");
++        let restos = [
++            inst.join("game.new-1700000000"),
++            inst.join("game/saves.new-1700000000"),
++        ];
++        for p in &restos {
++            carpeta(p, "a medias");
++        }
++        // Recent: another window may be restoring now.
++        let ahora = inst.join(format!("game.new-{}", crate::fsutil::now_secs()));
++        carpeta(&ahora, "en marcha");
++        testutil::core(r).await;
++        assert!(ahora.exists());
++        assert_eq!(leer(&inst.join("game/saves/m/marca.txt")), "mundo");
++        for p in &restos {
++            assert!(!p.exists(), "still there: {}", p.display());
++        }
++    }
++
+     #[tokio::test]
+     async fn sin_instancias_ni_carpetas_abrir_no_crea_nada() {
+         let tmp = tempfile::tempdir().unwrap();
+diff --git a/core/src/world.rs b/core/src/world.rs
+index 166017d..39fa3f9 100644
+--- a/core/src/world.rs
++++ b/core/src/world.rs
+@@ -384,7 +384,12 @@ impl Core {
+             }
+             fs::create_dir_all(&packs).map_err(|e| Error::io(&packs, e))?;
+             let to = packs.join(&name);
+-            let size_bytes = fs::copy(&source, &to).map_err(|e| Error::io(&to, e))?;
++            let part = packs.join(format!("{name}.{:08x}.part", fastrand::u32(..)));
++            let copied = fs::copy(&source, &part).and_then(|n| fs::rename(&part, &to).map(|()| n));
++            let size_bytes = copied.map_err(|e| {
++                let _ = fs::remove_file(&part);
++                Error::io(&to, e)
++            })?;
+             Ok(DatapackInfo {
+                 name,
+                 is_dir: false,
+@@ -1350,6 +1355,25 @@ mod tests {
+         assert!(core.list_datapacks(&id, "nada").await.is_err());
+     }
+ 
++    /// A copy that fails halfway (full disk, a USB stick pulled out) leaves no half datapack:
++    /// the game would load it, and adding it again would say it already exists.
++    /// `/proc/self/mem` is a file that opens and cannot be read.
++    #[cfg(target_os = "linux")]
++    #[tokio::test]
++    async fn a_datapack_cut_halfway_is_not_left_behind() {
++        let tmp = tempfile::tempdir().unwrap();
++        let core = crate::testutil::core(tmp.path()).await;
++        let id = crate::testutil::instance(&core, "Pruebas").await;
++        let world = core.instance_game_dir(&id).unwrap().join("saves/m");
++        fs::create_dir_all(&world).unwrap();
++        let source = tmp.path().join("pack.zip");
++        std::os::unix::fs::symlink("/proc/self/mem", &source).unwrap();
++        let r = core.add_datapack(&id, "m", &source).await;
++        assert!(r.is_err(), "{r:?}");
++        let left = core.list_datapacks(&id, "m").await.unwrap();
++        assert!(left.is_empty(), "{left:?}");
++    }
++
+     #[tokio::test]
+     async fn datapacks_anadir_zip() {
+         let tmp = tempfile::tempdir().unwrap();
+diff --git a/core/tests/backups_dos_procesos.rs b/core/tests/backups_dos_procesos.rs
+new file mode 100644
+index 0000000..9528586
+--- /dev/null
++++ b/core/tests/backups_dos_procesos.rs
+@@ -0,0 +1,131 @@
++//! Two Shard processes (the app with its scheduler, the CLI, the MCP) on the same backups:
++//! neither one's zip nor its entry in `backups.json` is lost.
++
++use std::path::Path;
++use std::process::{Command, Stdio};
++
++use serde_json::Value;
++
++const PROCESSES: usize = 8;
++
++fn shard(data: &Path, args: &[&str]) -> Command {
++    let mut cmd = Command::new(env!("CARGO_BIN_EXE_shard"));
++    cmd.arg("--data-dir")
++        .arg(data)
++        .args(["--offline", "--json"])
++        .args(args)
++        .env_remove("SHARD_DATA_DIR")
++        .env("RUST_LOG", "off")
++        .stdin(Stdio::null())
++        .stdout(Stdio::piped())
++        .stderr(Stdio::piped());
++    cmd
++}
++
++fn run(data: &Path, args: &[&str]) -> Value {
++    let out = shard(data, args).output().expect("shard starts");
++    let text = String::from_utf8_lossy(&out.stdout).into_owned();
++    assert!(out.status.success(), "{args:?}: {text}");
++    serde_json::from_str(&text).expect("JSON")
++}
++
++/// Runs them all at once and returns what each one answered.
++fn at_once(data: &Path, orders: &[Vec<String>]) -> Vec<(bool, Value)> {
++    let children: Vec<_> = orders
++        .iter()
++        .map(|o| {
++            let args: Vec<&str> = o.iter().map(String::as_str).collect();
++            shard(data, &args).spawn().expect("shard starts")
++        })
++        .collect();
++    children
++        .into_iter()
++        .map(|c| {
++            let out = c.wait_with_output().unwrap();
++            (
++                out.status.success(),
++                serde_json::from_slice(&out.stdout).unwrap_or(Value::Null),
++            )
++        })
++        .collect()
++}
++
++fn instance(data: &Path) -> String {
++    let i = run(data, &["instance", "create", "Prueba", "--mc", "1.21.1"]);
++    let id = i["id"].as_str().unwrap().to_owned();
++    let world = data.join("instances").join(&id).join("game/saves/m");
++    std::fs::create_dir_all(world.join("region")).unwrap();
++    std::fs::write(world.join("level.dat"), "x").unwrap();
++    for i in 0..300 {
++        std::fs::write(world.join(format!("region/r.{i}.mca")), vec![i as u8; 4096]).unwrap();
++    }
++    id
++}
++
++#[test]
++fn copies_made_at_once_are_all_whole_and_all_listed() {
++    let tmp = tempfile::tempdir().unwrap();
++    let data = tmp.path();
++    let id = instance(data);
++    let orders: Vec<Vec<String>> = (0..PROCESSES)
++        .map(|n| {
++            ["backup", "create", &id, "--label", &format!("copy {n}")]
++                .map(str::to_owned)
++                .to_vec()
++        })
++        .collect();
++    let made = at_once(data, &orders);
++    let failed: Vec<_> = made.iter().filter(|(ok, _)| !ok).map(|(_, v)| v).collect();
++    assert!(failed.is_empty(), "{failed:#?}");
++
++    let list = run(data, &["backup", "list", &id]);
++    let mut labels: Vec<&str> = list
++        .as_array()
++        .unwrap()
++        .iter()
++        .filter_map(|b| b["label"].as_str())
++        .collect();
++    labels.sort();
++    let want: Vec<String> = (0..PROCESSES).map(|n| format!("copy {n}")).collect();
++    assert_eq!(labels, want, "{list:#}");
++    for b in list.as_array().unwrap() {
++        let zip = data
++            .join("backups")
++            .join(&id)
++            .join(format!("{}.zip", b["id"].as_str().unwrap()));
++        let mut zip = zip::ZipArchive::new(std::fs::File::open(&zip).unwrap()).expect("whole zip");
++        for i in 0..zip.len() {
++            std::io::copy(&mut zip.by_index(i).unwrap(), &mut std::io::sink()).expect("good CRC");
++        }
++    }
++}
++
++#[test]
++fn pinning_from_several_processes_loses_no_pin() {
++    let tmp = tempfile::tempdir().unwrap();
++    let data = tmp.path();
++    let id = instance(data);
++    let ids: Vec<String> = (0..PROCESSES)
++        .map(|_| {
++            run(data, &["backup", "create", &id])["id"]
++                .as_str()
++                .unwrap()
++                .to_owned()
++        })
++        .collect();
++    let orders: Vec<Vec<String>> = ids
++        .iter()
++        .map(|b| ["backup", "pin", &id, b].map(str::to_owned).to_vec())
++        .collect();
++    let done = at_once(data, &orders);
++    assert!(done.iter().all(|(ok, _)| *ok), "{done:?}");
++    let list = run(data, &["backup", "list", &id]);
++    let pinned = list
++        .as_array()
++        .unwrap()
++        .iter()
++        .filter(|b| b["pinned"] == true)
++        .count();
++    // An unpinned automatic one gets pruned: the user pinned it so that it would not.
++    assert_eq!(pinned, PROCESSES, "pins lost: {list:#}");
++}

@@ -1,0 +1,57 @@
+diff --git a/ui/tests/fondos_de_la_persona.rs b/ui/tests/fondos_de_la_persona.rs
+new file mode 100644
+index 0000000..a3bf162
+--- /dev/null
++++ b/ui/tests/fondos_de_la_persona.rs
+@@ -0,0 +1,51 @@
++//! `backgrounds/` when choosing a photo: what Shard deletes from there and when.
++
++use std::path::Path;
++
++use shard_ui::prefs::{self, UiPrefs};
++use shard_ui::settings_backend::copy_background;
++
++fn en_disco(dir: &Path) -> UiPrefs {
++    prefs::load(dir, || false)
++}
++
++/// A folder with the photo `playa.png` as background; returns the source photo too.
++fn con_foto(dir: &Path) -> std::path::PathBuf {
++    let foto = dir.join("playa.png");
++    std::fs::write(&foto, b"playa").unwrap();
++    let copia = copy_background(&foto, &dir.join("backgrounds")).unwrap();
++    let p = UiPrefs {
++        background_image: true,
++        background_path: Some(copia),
++        ..UiPrefs::default()
++    };
++    prefs::save(dir, &p).unwrap();
++    foto
++}
++
++/// Closed right after copying the photo, before its path reaches `ui.json`: the background that
++/// `ui.json` names is still there.
++#[test]
++fn cortado_al_cambiar_de_foto_queda_la_anterior() {
++    let dir = tempfile::tempdir().unwrap();
++    let foto = con_foto(dir.path());
++    copy_background(&foto, &dir.path().join("backgrounds")).unwrap();
++
++    let fondo = en_disco(dir.path()).background_path.unwrap();
++    assert!(fondo.exists(), "{} is gone", fondo.display());
++}
++
++/// Only the copies that Shard made are its own to delete.
++#[test]
++fn elegir_un_fondo_no_borra_las_fotos_de_la_persona() {
++    let dir = tempfile::tempdir().unwrap();
++    let fondos = dir.path().join("backgrounds");
++    std::fs::create_dir(&fondos).unwrap();
++    for f in ["boda.jpg", "viaje.png"] {
++        std::fs::write(fondos.join(f), f).unwrap();
++    }
++    copy_background(&fondos.join("boda.jpg"), &fondos).unwrap();
++
++    let quedan = ["boda.jpg", "viaje.png"].map(|f| fondos.join(f).exists());
++    assert_eq!(quedan, [true, true], "deleted with no copy left");
++}

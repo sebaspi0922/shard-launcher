@@ -1,0 +1,101 @@
+diff --git a/ui/tests/ajustes_copias_externos.rs b/ui/tests/ajustes_copias_externos.rs
+new file mode 100644
+index 0000000..43acc33
+--- /dev/null
++++ b/ui/tests/ajustes_copias_externos.rs
+@@ -0,0 +1,95 @@
++//! Changing one of the automatic backup settings in the Copias tab does not undo what someone
++//! else changed in the others with the tab open (`shard backup auto`, the MCP, another window).
++//! With a lower count back, the next automatic backup would delete the copies that were asked
++//! to be kept.
++//!
++//! A single `#[test]`: the Slint test backend starts once per process.
++
++mod comun;
++
++use std::sync::Arc;
++
++use comun::{NoActions, wait};
++use lcore::instance::BackupSettings;
++use lcore::{Core, Options};
++use shard_ui::backend::Backend;
++use shard_ui::backups::{Backups, CoreBackups};
++use shard_ui::controller::Controller;
++use shard_ui::fixtures;
++use shard_ui::instance::{CoreInstance, InstanceDetail};
++use shard_ui::{BackupsState, InstanceTab, MainWindow, Route};
++use slint::ComponentHandle;
++
++const ID: &str = "survival-amigos";
++
++#[test]
++fn cambiar_la_frecuencia_no_deshace_cuantas_guardar() {
++    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
++        i_slint_backend_testing::TestingBackendOptions {
++            mock_time: false,
++            threading: true,
++            renderer_name: Some("software".into()),
++        },
++    )))
++    .unwrap();
++    let dir = tempfile::tempdir().unwrap();
++    let rt = tokio::runtime::Builder::new_multi_thread()
++        .worker_threads(2)
++        .enable_all()
++        .build()
++        .unwrap();
++    let core = rt
++        .block_on(Core::open(Options {
++            data_dir: Some(dir.path().to_path_buf()),
++            offline: true,
++            secrets: Some(Arc::new(lcore::secrets::MemoryStore::default())),
++            ..Default::default()
++        }))
++        .unwrap();
++    rt.block_on(fixtures::seed(&core)).unwrap();
++    let copias = |max| BackupSettings {
++        auto: true,
++        interval_hours: Some(24),
++        max_count: Some(max),
++        extra: Default::default(),
++    };
++    rt.block_on(core.update_backup_settings(ID, copias(5)))
++        .unwrap();
++    let backend = Backend::new(core.clone(), rt.handle().clone());
++
++    let ui = MainWindow::new().unwrap();
++    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
++    ui.set_animate_background(false);
++    shard_ui::backend::install(ctl.clone());
++    let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(CoreInstance(backend.clone())));
++    let _backups = Backups::new(
++        &ui,
++        detail.clone(),
++        Box::new(CoreBackups::new(backend.clone())),
++    );
++    ui.set_route(Route::Instances);
++    backend.load();
++    let c = ctl.clone();
++    wait("instancias", move || c.instance_item(ID).is_some());
++    detail.open(ID, Some(InstanceTab::Backups));
++    let w = ui.as_weak();
++    wait("ajustes de copias", move || {
++        w.unwrap().global::<BackupsState>().get_settings_ready()
++    });
++
++    // The CLI asks to keep 30, and here only the frequency changes.
++    rt.block_on(core.update_backup_settings(ID, copias(30)))
++        .unwrap();
++    ui.global::<BackupsState>().invoke_set_interval(6);
++    let (c, h) = (core.clone(), rt.handle().clone());
++    wait("frecuencia", move || {
++        h.block_on(c.get_instance(ID))
++            .unwrap()
++            .backups
++            .interval_hours
++            == Some(6)
++    });
++
++    let s = rt.block_on(core.get_instance(ID)).unwrap().backups;
++    assert_eq!(s.max_count, Some(30), "the count that the CLI set is gone");
++}

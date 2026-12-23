@@ -1,0 +1,31 @@
+diff --git a/core/src/launcher.rs b/core/src/launcher.rs
+index 0ec2c0a..42f1fff 100644
+--- a/core/src/launcher.rs
++++ b/core/src/launcher.rs
+@@ -529,4 +529,26 @@ mod tests {
+         assert!(core.list_instances().await.unwrap().is_empty());
+         assert!(!core.http().client_built());
+     }
++
++    /// Two processes that save different settings at the same time (the app and `shard config
++    /// set`): both changes stay.
++    #[tokio::test]
++    async fn two_processes_saving_at_once_keep_both_settings() {
++        let dir = tempfile::tempdir().unwrap();
++        let (app, cli) = (abrir(dir.path()).await, abrir(dir.path()).await);
++        for n in 0..20u32 {
++            let (a, b) = tokio::join!(
++                app.update_settings(|s| s.default_memory_mb = 4096 + n),
++                cli.update_settings(|s| s.max_concurrent_downloads = 1 + n as usize),
++            );
++            a.unwrap();
++            b.unwrap();
++            let disk = en_disco(dir.path());
++            assert_eq!(
++                (disk.default_memory_mb, disk.max_concurrent_downloads),
++                (4096 + n, 1 + n as usize),
++                "round {n}"
++            );
++        }
++    }
+ }

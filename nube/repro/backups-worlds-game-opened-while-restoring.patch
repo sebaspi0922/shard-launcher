@@ -1,0 +1,57 @@
+diff --git a/core/src/backup.rs b/core/src/backup.rs
+index 5120275..81726f5 100644
+--- a/core/src/backup.rs
++++ b/core/src/backup.rs
+@@ -3016,6 +3016,52 @@ mod tests {
+         assert!(unique_epoch(&tmp.path().join("no-existe")) > b);
+     }
+ 
++    /// A restore takes minutes with big worlds. If the game opens meanwhile (another window,
++    /// the CLI, a shortcut), its `game/` is not swapped nor deleted under it: the restore fails
++    /// with `InstanceRunning` and changes nothing.
++    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++    async fn a_game_opened_while_restoring_keeps_its_folder() {
++        let tmp = tempfile::tempdir().unwrap();
++        let core = core(tmp.path()).await;
++        let id = instance(&core, "Pruebas").await;
++        let game = core.instance_game_dir(&id).unwrap();
++        put(&game.join("saves/m/level.dat"), "old");
++        for i in 0..3000 {
++            put(&game.join(format!("config/{i}.toml")), "x");
++        }
++        let backup = core
++            .create_backup(&id, BackupRequest::default())
++            .await
++            .unwrap();
++        put(&game.join("saves/m/level.dat"), "being played");
++
++        let mut events = core.subscribe();
++        let restore = {
++            let (core, id) = (core.clone(), id.clone());
++            tokio::spawn(async move {
++                core.restore_backup_without_safety_copy(&id, &backup.id, RestoreMode::Full)
++                    .await
++            })
++        };
++        // The first files are extracted: the game opens now.
++        loop {
++            if let Event::Progress { stage, .. } = events.recv().await.unwrap()
++                && stage == "restore"
++            {
++                break;
++            }
++        }
++        fake_game(&core, "1", &id);
++
++        let r = restore.await.unwrap();
++        assert_eq!(
++            fs::read_to_string(game.join("saves/m/level.dat")).unwrap(),
++            "being played",
++            "{r:?}"
++        );
++        assert!(matches!(r, Err(Error::InstanceRunning(_))), "{r:?}");
++    }
++
+     fn entrada(id: &str, created_at: i64, automatic: bool, pinned: bool) -> BackupEntry {
+         BackupEntry {
+             id: id.into(),

@@ -1,0 +1,38 @@
+diff --git a/core/tests/import_others.rs b/core/tests/import_others.rs
+index da41583..889fca5 100644
+--- a/core/tests/import_others.rs
++++ b/core/tests/import_others.rs
+@@ -1138,3 +1138,33 @@ async fn importa_atlauncher() {
+                 .is_some_and(|r| r.contains("already imported")))
+     );
+ }
++
++/// The official launcher's usual profile (`latest-release`) is the last one played: its worlds come
++/// in, not those of an older profile with its own folder.
++#[tokio::test]
++async fn the_latest_release_profile_brings_its_own_worlds() {
++    let e = env(|root| {
++        version_json(root, "1.21.4", None);
++        version_json(root, "1.16.5", None);
++        write(root.join("saves/Main/level.dat"), b"main");
++        let modded = root.parent().unwrap().join("modded");
++        write(modded.join("saves/Old/level.dat"), b"old");
++        let profiles = json!({"profiles": {
++            "a": {"type": "latest-release", "lastVersionId": "latest-release",
++                  "lastUsed": "2026-01-01T00:00:00.000Z"},
++            "b": {"name": "Modded", "type": "custom", "lastVersionId": "1.16.5",
++                  "gameDir": modded, "lastUsed": "2022-01-01T00:00:00.000Z"},
++        }});
++        write(root.join("launcher_profiles.json"), profiles.to_string());
++    })
++    .await;
++    let report = e
++        .core
++        .import_dot_minecraft(&DotMinecraftImport::new(&e.src))
++        .await
++        .unwrap();
++    let id = report.imported.unwrap();
++    let saves = e.core.instance_game_dir(&id).unwrap().join("saves");
++    assert_eq!(report.plan.game_dir, None);
++    assert!(saves.join("Main/level.dat").is_file(), "{:?}", tree(&saves));
++}

@@ -1,0 +1,111 @@
+diff --git a/core/src/accounts.rs b/core/src/accounts.rs
+index 3846080..fd6568d 100644
+--- a/core/src/accounts.rs
++++ b/core/src/accounts.rs
+@@ -557,3 +557,5 @@ impl Core {
+ 
+ #[cfg(test)]
+ mod props;
++#[cfg(test)]
++mod windows_limit;
+diff --git a/core/src/accounts/windows_limit.rs b/core/src/accounts/windows_limit.rs
+new file mode 100644
+index 0000000..22a2258
+--- /dev/null
++++ b/core/src/accounts/windows_limit.rs
+@@ -0,0 +1,95 @@
++//! The Windows Credential Manager takes at most 2560 bytes per secret (`CRED_MAX_CREDENTIAL_BLOB_SIZE`)
++//! and the keyring saves the text in UTF-16: 1280 characters. A Microsoft session is several times
++//! longer, and it has to be saved, read and deleted anyway.
++
++use std::sync::Arc;
++
++use minecraft_auth::java::JavaAuthManager;
++use minecraft_auth::msa::MsaToken;
++
++use super::*;
++use crate::Options;
++use crate::secrets::{MemoryStore, SecretStore};
++
++/// `CRED_MAX_CREDENTIAL_BLOB_SIZE` of Windows.
++const MAX_BLOB: usize = 5 * 512;
++
++/// The keyring of Windows: like the one in memory, but it refuses what the real one refuses.
++#[derive(Debug, Default)]
++struct CredentialManager(MemoryStore);
++
++impl SecretStore for CredentialManager {
++    fn get(&self, service: &str, user: &str) -> Result<Option<String>> {
++        self.0.get(service, user)
++    }
++
++    fn set(&self, service: &str, user: &str, secret: &str) -> Result<()> {
++        if secret.encode_utf16().count() * 2 > MAX_BLOB {
++            return Err(Error::Secrets(format!(
++                "Attribute 'password encoded as UTF-16' is longer than platform limit of {MAX_BLOB} chars"
++            )));
++        }
++        self.0.set(service, user, secret)
++    }
++
++    fn delete(&self, service: &str, user: &str) -> Result<()> {
++        self.0.delete(service, user)
++    }
++}
++
++/// A whole session, with every token shorter than the real ones (they go from 400 to 2000
++/// characters).
++async fn session() -> JavaAuthManager {
++    let later = (now_secs() + 3600) * 1000;
++    let token = |c: &str| c.repeat(400);
++    let mut json = JavaAuthManager::builder(reqwest::Client::new())
++        .login_msa_token(MsaToken {
++            expire_time_ms: later,
++            access_token: token("a"),
++            refresh_token: Some(token("r")),
++        })
++        .to_json()
++        .await
++        .unwrap();
++    json["xbl_device_token"] =
++        serde_json::json!({"expire_time_ms": later, "token": token("d"), "device_id": "D"});
++    json["xbl_sisu"] = serde_json::json!({
++        "user_token": {"expire_time_ms": later, "token": token("u"), "user_hash": "1"},
++        "title_token": {"expire_time_ms": later, "token": token("t"), "title_id": "2"},
++        "xsts_token": {"expire_time_ms": later, "token": token("x"), "user_hash": "1"},
++    });
++    json["minecraft_token"] = serde_json::json!({"expire_time_ms": later, "token_type": "Bearer", "access_token": token("m")});
++    msa::from_saved_json(reqwest::Client::new(), &json.to_string()).unwrap()
++}
++
++#[tokio::test]
++async fn a_microsoft_session_fits_in_the_windows_keyring() {
++    let dir = tempfile::tempdir().unwrap();
++    let store = Arc::new(CredentialManager::default());
++    let core = Core::open(Options {
++        data_dir: Some(dir.path().to_owned()),
++        secrets: Some(store.clone()),
++        ..Options::default()
++    })
++    .await
++    .unwrap();
++    let id = "0123456789abcdef0123456789abcdef";
++    let manager = session().await;
++    core.store_sisu_session(id, &manager).await.unwrap();
++
++    let account = core
++        .upsert_msa_account(&Profile {
++            id: id.into(),
++            name: "Steve".into(),
++            skins: Vec::new(),
++            capes: Vec::new(),
++        })
++        .await
++        .unwrap();
++    let (_, raw) = core.load_sisu_manager(&account).await.unwrap();
++    assert_eq!(raw, msa::to_saved_json(&manager).await.unwrap());
++
++    // Removing the account leaves nothing of it in the keyring.
++    core.remove_account(id).await.unwrap();
++    assert_eq!(format!("{:?}", store.0), "MemoryStore { items: 0 }");
++}

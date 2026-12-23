@@ -1,0 +1,40 @@
+diff --git a/core/src/install.rs b/core/src/install.rs
+index 6f409e7..72e2f22 100644
+--- a/core/src/install.rs
++++ b/core/src/install.rs
+@@ -1121,6 +1121,35 @@ mod tests {
+         assert_eq!(std::fs::read(&dst).unwrap(), b"bueno");
+     }
+ 
++    /// Two Shard processes prepare the same loader at once: both delete the old jar, one links it
++    /// and the other, whose link finds it there, copies the client onto itself. The copy empties
++    /// the file that both names share.
++    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
++    async fn two_processes_do_not_empty_the_client() {
++        let dir = tempfile::tempdir().unwrap();
++        for n in 0..3000 {
++            let src = dir.path().join(format!("{n}/base.jar"));
++            let dst = dir.path().join(format!("{n}/loader.jar"));
++            write(&src, CLIENTE);
++            write(&dst, b"viejo");
++            let barrera = Arc::new(tokio::sync::Barrier::new(2));
++            let otro = |_: u8| {
++                let (src, dst, barrera) = (src.clone(), dst.clone(), barrera.clone());
++                tokio::spawn(async move {
++                    barrera.wait().await;
++                    link_or_copy(&src, &dst).await
++                })
++            };
++            let (a, b) = (otro(0), otro(1));
++            let (a, b) = (a.await.unwrap(), b.await.unwrap());
++            assert_eq!(
++                (std::fs::read(&src).unwrap().len(), a.is_ok(), b.is_ok()),
++                (CLIENTE.len(), true, true),
++                "round {n}: size of the client, results {a:?} {b:?}"
++            );
++        }
++    }
++
+     /// An assets index with odd hashes (short, non-ASCII or with `..`) gives an error, not a
+     /// panic or reads outside `objects/`.
+     #[tokio::test]

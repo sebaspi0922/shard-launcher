@@ -1,0 +1,30 @@
+diff --git a/core/src/instance.rs b/core/src/instance.rs
+index e2df299..02979b8 100644
+--- a/core/src/instance.rs
++++ b/core/src/instance.rs
+@@ -3836,4 +3836,25 @@ mod tests {
+                 .is_file()
+         );
+     }
++
++    /// `instances/` may be a link to another disk (see `Staging::backups`): deleting still works.
++    #[cfg(target_os = "linux")]
++    #[tokio::test]
++    async fn deleting_works_with_the_instances_on_another_disk() {
++        use std::os::unix::fs::MetadataExt;
++        let dir = tempfile::tempdir().unwrap();
++        let Ok(other) = tempfile::tempdir_in("/dev/shm") else {
++            return;
++        };
++        let device = |p: &std::path::Path| std::fs::metadata(p).unwrap().dev();
++        if device(dir.path()) == device(other.path()) {
++            return;
++        }
++        std::os::unix::fs::symlink(other.path(), dir.path().join("instances")).unwrap();
++        let core = core(dir.path()).await;
++        let id = nueva(&core, "Survival").await.id;
++        let deleted = core.delete_instance(&id).await;
++        assert!(deleted.is_ok(), "{deleted:?}");
++        assert_eq!(core.list_trash().await.unwrap().len(), 1);
++    }
+ }

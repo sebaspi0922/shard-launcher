@@ -1,0 +1,34 @@
+diff --git a/core/src/servers.rs b/core/src/servers.rs
+index 95d5953..6e47ab8 100644
+--- a/core/src/servers.rs
++++ b/core/src/servers.rs
+@@ -1412,6 +1412,29 @@ mod tests {
+         }
+     }
+ 
++    /// Like `accounts.json` and `settings.json`: what a newer Shard wrote in `servers.json` is
++    /// still there after this one saves, and the `schema` is not lowered.
++    #[tokio::test]
++    async fn saving_keeps_what_a_newer_shard_wrote() {
++        let dir = tempfile::tempdir().unwrap();
++        let core = core(dir.path()).await;
++        let newer = json!({
++            "schema": 2,
++            "groups": [{"id": "g1", "name": "Friends"}],
++            "servers": [
++                {"id": "a", "name": "A", "address": "a.example.com",
++                 "instance_id": null, "account_id": null, "group": "g1"},
++            ],
++        });
++        std::fs::write(core.servers_file(), newer.to_string()).unwrap();
++        core.add_server(new("B", "b.example.com")).await.unwrap();
++        let saved: Value =
++            serde_json::from_slice(&std::fs::read(core.servers_file()).unwrap()).unwrap();
++        assert_eq!(saved["schema"], 2);
++        assert_eq!(saved["groups"], newer["groups"]);
++        assert_eq!(saved["servers"][0], newer["servers"][0]);
++    }
++
+     #[tokio::test]
+     async fn crud_de_servidores() {
+         let dir = tempfile::tempdir().unwrap();

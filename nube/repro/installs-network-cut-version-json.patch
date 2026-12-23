@@ -1,0 +1,75 @@
+diff --git a/core/src/loader/tests.rs b/core/src/loader/tests.rs
+index 37c6ad8..436f23b 100644
+--- a/core/src/loader/tests.rs
++++ b/core/src/loader/tests.rs
+@@ -1126,6 +1126,29 @@ mod loader_fijo {
+         assert!(core.list_backups(&vanilla.id).await.unwrap().is_empty());
+     }
+ 
++    /// A cut loader profile is downloaded again, like a missing one.
++    #[tokio::test]
++    async fn a_cut_loader_profile_is_downloaded_again() {
++        let server = MockServer::start().await;
++        base_de_prueba(&format!("{}/v2", server.uri()));
++        manifiesto(&server, Flavor::Fabric, &["0.16.10"]).await;
++        let dir = tempfile::tempdir().unwrap();
++        let core = abrir_con_red(dir.path()).await;
++        vanilla_falsa(&core).await;
++        let id = crear(&core, "Cortada", juego(MC, LoaderKind::Fabric, "0.16.10")).await;
++        let version = lanzar(&core, &id).await;
++        let perfil = core
++            .paths()
++            .versions_dir()
++            .join(format!("{version}/{version}.json"));
++        let bueno = std::fs::read(&perfil).unwrap();
++        std::fs::write(&perfil, &bueno[..bueno.len() / 2]).unwrap();
++
++        let r = core.prepare_launch(&id, &LaunchOptions::default()).await;
++        assert!(r.is_ok(), "{}", r.err().unwrap());
++        assert_eq!(std::fs::read(&perfil).unwrap(), bueno);
++    }
++
+     #[tokio::test]
+     async fn un_instance_json_viejo_sin_el_campo_se_fija_en_el_proximo_lanzamiento() {
+         let server = MockServer::start().await;
+diff --git a/core/src/meta/props_descarga.rs b/core/src/meta/props_descarga.rs
+index 213df14..5234abc 100644
+--- a/core/src/meta/props_descarga.rs
++++ b/core/src/meta/props_descarga.rs
+@@ -215,3 +215,36 @@ async fn caso(offline: bool, hay_local: bool, sha1: Sha1, servidor: Servidor) {
+         }
+     }
+ }
++
++/// A cut version JSON (a damaged disk, a copy from another launcher that did not finish) is like
++/// a missing one: with a network it is downloaded again, instead of failing on every launch.
++#[tokio::test]
++async fn a_cut_version_json_is_downloaded_again() {
++    let dir = tempfile::tempdir().unwrap();
++    let core = core_un_intento(dir.path(), false).await;
++    let bueno = json_bytes("bueno");
++    let server = MockServer::start().await;
++    Mock::given(method("GET"))
++        .and(path(format!("/{ID}.json")))
++        .respond_with(ResponseTemplate::new(200).set_body_bytes(bueno.clone()))
++        .mount(&server)
++        .await;
++    let manifiesto = json!({
++        "latest": {"release": ID, "snapshot": ID},
++        "versions": [{
++            "id": ID, "type": "release", "url": format!("{}/{ID}.json", server.uri()),
++            "sha1": sha1_hex(&bueno),
++        }],
++    });
++    core.http()
++        .seed_cache(MANIFEST_URL, &manifiesto.to_string())
++        .await;
++    core.save_version_json(&bueno).await.unwrap();
++    let local = core.version_json_path(ID).unwrap();
++    for cortado in [&b""[..], &bueno[..bueno.len() / 2]] {
++        std::fs::write(&local, cortado).unwrap();
++        let r = core.resolve_version(ID).await;
++        assert!(r.is_ok(), "{} bytes: {}", cortado.len(), r.unwrap_err());
++        assert_eq!(std::fs::read(&local).unwrap(), bueno);
++    }
++}

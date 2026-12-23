@@ -1,0 +1,68 @@
+diff --git a/core/src/backup.rs b/core/src/backup.rs
+index 5120275..13e432a 100644
+--- a/core/src/backup.rs
++++ b/core/src/backup.rs
+@@ -3016,6 +3016,63 @@ mod tests {
+         assert!(unique_epoch(&tmp.path().join("no-existe")) > b);
+     }
+ 
++    /// A scheduled backup under way while another one is restored: the zip has one state of the
++    /// instance or the other, never half of each (a world made of two is a broken world).
++    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++    async fn a_backup_made_during_a_restore_does_not_mix_two_states() {
++        let tmp = tempfile::tempdir().unwrap();
++        let core = core(tmp.path()).await;
++        let id = instance(&core, "Pruebas").await;
++        let game = core.instance_game_dir(&id).unwrap();
++        for f in ["a.mca", "z.mca"] {
++            put(&game.join("saves/m/region").join(f), "one");
++        }
++        let one = core
++            .create_backup(&id, BackupRequest::default())
++            .await
++            .unwrap();
++        for f in ["a.mca", "z.mca"] {
++            put(&game.join("saves/m/region").join(f), "two");
++        }
++        for i in 0..4000 {
++            put(&game.join(format!("saves/m/region/r.{i}.mca")), "two");
++        }
++        let mut events = core.subscribe();
++        let copy = {
++            let (core, id) = (core.clone(), id.clone());
++            tokio::spawn(async move { core.create_backup(&id, auto()).await })
++        };
++        loop {
++            if let Event::Progress { stage, .. } = events.recv().await.unwrap()
++                && stage == "backup"
++            {
++                break;
++            }
++        }
++        let _ = core
++            .restore_backup_without_safety_copy(&id, &one.id, RestoreMode::Full)
++            .await;
++        let copy = copy.await.unwrap();
++        if let Ok(copy) = copy {
++            let zip = core
++                .paths()
++                .backups_dir()
++                .join(&id)
++                .join(format!("{}.zip", copy.id));
++            let mut zip = zip::ZipArchive::new(fs::File::open(zip).unwrap()).unwrap();
++            let files = zip.len();
++            let mut read = |f: &str| {
++                let mut s = String::new();
++                zip.by_name(&format!("game/saves/m/region/{f}"))
++                    .unwrap()
++                    .read_to_string(&mut s)
++                    .unwrap();
++                s
++            };
++            assert_eq!(read("a.mca"), read("z.mca"), "{files} entries of 4000");
++        }
++    }
++
+     fn entrada(id: &str, created_at: i64, automatic: bool, pinned: bool) -> BackupEntry {
+         BackupEntry {
+             id: id.into(),

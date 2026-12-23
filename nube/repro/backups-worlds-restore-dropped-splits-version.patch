@@ -1,0 +1,75 @@
+diff --git a/core/src/backup.rs b/core/src/backup.rs
+index 5120275..3cdfa5f 100644
+--- a/core/src/backup.rs
++++ b/core/src/backup.rs
+@@ -3016,6 +3016,70 @@ mod tests {
+         assert!(unique_epoch(&tmp.path().join("no-existe")) > b);
+     }
+ 
++    /// Closing the app drops the restore at any point, but its thread finishes the files. The
++    /// version and the Java settings have to go with them: the mods and worlds of 1.20.1 on an
++    /// instance that still says 1.21 would open the worlds in the wrong Minecraft.
++    #[test]
++    fn dropping_a_restore_never_splits_the_files_from_the_version() {
++        let mut split = Vec::new();
++        for k in 1..40 {
++            let tmp = tempfile::tempdir().unwrap();
++            let rt = tokio::runtime::Builder::new_current_thread()
++                .enable_all()
++                .build()
++                .unwrap();
++            let (game, id) = rt.block_on(async {
++                let core = core(tmp.path()).await;
++                let id = instance(&core, "Pruebas").await;
++                let game = core.instance_game_dir(&id).unwrap();
++                put(&game.join("mods/m.jar"), "for 1.21");
++                let dir = core.paths().backups_dir().join(&id);
++                fs::create_dir_all(&dir).unwrap();
++                write_zip(
++                    &dir.join("backup-1700000000.zip"),
++                    &[
++                        (
++                            "instance.json",
++                            r#"{"game":{"mc":"1.20.1","loader":"vanilla"}}"#,
++                        ),
++                        ("game/mods/m.jar", "for 1.20.1"),
++                    ],
++                );
++                let _ = crate::testutil::hasta_k_consultas(
++                    core.restore_backup_without_safety_copy(
++                        &id,
++                        "backup-1700000000",
++                        RestoreMode::Full,
++                    ),
++                    k,
++                )
++                .await;
++                (game, id)
++            });
++            // As on exit: what the blocking pool had in hand finishes.
++            rt.shutdown_timeout(Duration::from_secs(10));
++
++            let rt = tokio::runtime::Builder::new_current_thread()
++                .enable_all()
++                .build()
++                .unwrap();
++            let mc = rt.block_on(async {
++                core(tmp.path())
++                    .await
++                    .get_instance(&id)
++                    .await
++                    .unwrap()
++                    .game
++                    .mc
++            });
++            let mods = fs::read_to_string(game.join("mods/m.jar")).unwrap();
++            if mods != format!("for {mc}") {
++                split.push(format!("dropped at poll {k}: Minecraft {mc}, mods {mods}"));
++            }
++        }
++        assert!(split.is_empty(), "{split:#?}");
++    }
++
+     fn entrada(id: &str, created_at: i64, automatic: bool, pinned: bool) -> BackupEntry {
+         BackupEntry {
+             id: id.into(),

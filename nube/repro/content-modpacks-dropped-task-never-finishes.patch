@@ -1,0 +1,190 @@
+diff --git a/core/src/content/tests.rs b/core/src/content/tests.rs
+index 1e5b075..5d36a50 100644
+--- a/core/src/content/tests.rs
++++ b/core/src/content/tests.rs
+@@ -3950,6 +3950,7 @@ async fn un_arreglo_de_contenido_que_no_se_puede_resolver_no_deja_backup() {
+     assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+ }
+ 
++mod cancelar_tareas;
+ mod curseforge_opcionales;
+ mod dependencia_puesta_a_mano;
+ mod disabled_ida_y_vuelta;
+diff --git a/core/src/content/tests/cancelar_tareas.rs b/core/src/content/tests/cancelar_tareas.rs
+new file mode 100644
+index 0000000..ba67a55
+--- /dev/null
++++ b/core/src/content/tests/cancelar_tareas.rs
+@@ -0,0 +1,149 @@
++//! Bus contract when an operation is dropped halfway (see `TaskGuard`): every `task_id` with
++//! `Progress` ends with exactly one `TaskFinished`.
++
++use super::*;
++use crate::backup::{BackupRequest, RestoreMode};
++use crate::testutil::{tareas_bien_cerradas, vaciar};
++
++/// Drops `op` at its first `Progress` and checks that its task closes.
++async fn dropped_at_first_progress<T>(core: &Core, op: impl std::future::Future<Output = T>) {
++    let mut rx = core.subscribe();
++    let mut watch = core.subscribe();
++    let mut events = Vec::new();
++    tokio::select! {
++        _ = op => panic!("it was not cut"),
++        () = async { while !matches!(watch.recv().await, Ok(Event::Progress { .. })) {} } => {}
++    }
++    // What was already in a blocking thread goes on: wait for its close.
++    for _ in 0..100 {
++        events.extend(vaciar(&mut rx));
++        if events
++            .iter()
++            .any(|e| matches!(e, Event::TaskFinished { .. }))
++        {
++            break;
++        }
++        tokio::time::sleep(Duration::from_millis(10)).await;
++    }
++    let ok = events
++        .iter()
++        .any(|e| matches!(e, Event::TaskFinished { ok: true, .. }));
++    let tasks = tareas_bien_cerradas(&events, ok).unwrap();
++    assert_eq!(tasks.len(), 1);
++}
++
++#[tokio::test]
++async fn installing_content() {
++    let env = env().await;
++    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
++    mount_simple(&env.server, "LIB", "mod", "lib.jar", b"lib").await;
++    mount_project(&env.server, "X", "mod").await;
++    let mut v = Ver::new("v-X", "X", "x.jar", b"x");
++    v.deps = vec![("LIB", "required")];
++    mount_versions(&env.server, "X", vec![v.json(&env.server)]).await;
++    Mock::given(method("GET"))
++        .and(path("/files/x.jar"))
++        .respond_with(
++            ResponseTemplate::new(200)
++                .set_body_bytes(b"x")
++                .set_delay(Duration::from_secs(30)),
++        )
++        .mount(&env.server)
++        .await;
++    dropped_at_first_progress(
++        &env.core,
++        env.content
++            .install(&inst.id, Source::Modrinth, "X", None, None),
++    )
++    .await;
++}
++
++/// Enough files so that the zip is still being written at the first `Progress` (one every 32).
++async fn big_instance(env: &Env) -> Instance {
++    let inst = instance(env, "1.21.1", LoaderKind::Fabric).await;
++    let config = game_dir(env, &inst).join("config");
++    std::fs::create_dir_all(&config).unwrap();
++    for i in 0..600 {
++        std::fs::write(config.join(format!("{i}.txt")), vec![b'x'; 4096]).unwrap();
++    }
++    inst
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn making_a_backup() {
++    let env = env().await;
++    let inst = big_instance(&env).await;
++    dropped_at_first_progress(
++        &env.core,
++        env.core.create_backup(&inst.id, BackupRequest::default()),
++    )
++    .await;
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn restoring_a_backup() {
++    let env = env().await;
++    let inst = big_instance(&env).await;
++    let b = env
++        .core
++        .create_backup(&inst.id, BackupRequest::default())
++        .await
++        .unwrap();
++    dropped_at_first_progress(
++        &env.core,
++        env.core
++            .restore_backup_without_safety_copy(&inst.id, &b.id, RestoreMode::Full),
++    )
++    .await;
++}
++
++#[tokio::test]
++async fn installing_java() {
++    let env = env().await;
++    let data = vec![0u8; 1 << 20];
++    let sha = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(b"otro"));
++    Mock::given(method("GET"))
++        .and(path("/v3/assets/latest/21/hotspot"))
++        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
++            "binary": {"package": {
++                "link": format!("{}/files/jre.tar.gz", env.server.uri()),
++                "name": "jre.tar.gz", "checksum": sha, "size": data.len(),
++            }},
++            "release_name": "jdk-21",
++        }])))
++        .mount(&env.server)
++        .await;
++    mount_file(&env.server, "jre.tar.gz", &data).await;
++    let id = crate::install::next_task_id();
++    dropped_at_first_progress(
++        &env.core,
++        env.core.install_java_from(&env.server.uri(), 21, id),
++    )
++    .await;
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn importing_from_prism() {
++    let env = env().await;
++    let source = tempfile::tempdir().unwrap();
++    for name in ["uno", "dos"] {
++        let d = source.path().join("instances").join(name);
++        let config = d.join(".minecraft/config");
++        std::fs::create_dir_all(&config).unwrap();
++        std::fs::write(d.join("instance.cfg"), format!("name={name}\n")).unwrap();
++        std::fs::write(
++            d.join("mmc-pack.json"),
++            json!({"components": [{"uid": "net.minecraft", "version": "1.20.1"}], "formatVersion": 1})
++                .to_string(),
++        )
++        .unwrap();
++        for i in 0..300 {
++            std::fs::write(config.join(format!("{i}.txt")), "x").unwrap();
++        }
++    }
++    let opts = crate::import::PrismImport {
++        source: source.path().to_path_buf(),
++        ..Default::default()
++    };
++    dropped_at_first_progress(&env.core, env.core.import_prism(&opts)).await;
++}
+diff --git a/core/src/content/tests/horizon_registro.rs b/core/src/content/tests/horizon_registro.rs
+index a72c291..c5f1722 100644
+--- a/core/src/content/tests/horizon_registro.rs
++++ b/core/src/content/tests/horizon_registro.rs
+@@ -864,3 +864,18 @@ fn horizon_mods_txt_se_edita_sin_tocar_lo_ajeno() {
+         "a"
+     ));
+ }
++
++/// Dropped at its first `Progress`, the task of an install from the registry also closes.
++#[tokio::test]
++async fn a_dropped_install_from_the_registry_closes_its_task() {
++    let r = registro().await;
++    let mut rx = r.env.core.subscribe();
++    let mut watch = r.env.core.subscribe();
++    tokio::select! {
++        biased;
++        () = async { while !matches!(watch.recv().await, Ok(Event::Progress { .. })) {} } => {}
++        _ = r.install(&["lights"]) => panic!("it was not cut"),
++    }
++    let events = crate::testutil::vaciar(&mut rx);
++    crate::testutil::tareas_bien_cerradas(&events, false).unwrap();
++}

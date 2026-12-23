@@ -1,0 +1,64 @@
+diff --git a/core/src/sessions.rs b/core/src/sessions.rs
+index 5e17b41..3d3138e 100644
+--- a/core/src/sessions.rs
++++ b/core/src/sessions.rs
+@@ -2789,4 +2789,59 @@ pub(crate) mod tests {
+             drop(hijo);
+         }
+     }
++
++    /// While `b` closes the record of a game that ended, `a` closes it too and opens another game:
++    /// `b` does not write the old record over the new one nor adds the old time again.
++    #[cfg(unix)]
++    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++    async fn closing_an_old_game_does_not_overwrite_the_new_one_of_another_process() {
++        let dir = tempfile::tempdir().unwrap();
++        let a = core(dir.path()).await;
++        let b = otro_proceso(dir.path()).await;
++        let id = nueva_instancia(&a, "X").await;
++        let started = now_secs() - 600;
++        a.write_launch_record(&id, &abierta(started, Some(NO_EXISTE)))
++            .await
++            .unwrap();
++        log_con_mtime(&a, &id, started + 100);
++        let (llego, llego_rx) = tokio::sync::oneshot::channel();
++        let (sigue_tx, sigue) = tokio::sync::oneshot::channel();
++        PAUSAS
++            .lock()
++            .unwrap()
++            .push((b.instance_dir(&id).unwrap(), Pausa { llego, sigue }));
++        let reconcilia = tokio::spawn({
++            let b = b.clone();
++            async move { b.reconcile_sessions().await.unwrap() }
++        });
++        llego_rx.await.unwrap();
++
++        // What a launch does in `a`: it closes the old record and writes that of its game.
++        let game_dir = a.instance_game_dir(&id).unwrap();
++        let hijo = juego_vivo(&game_dir);
++        let nueva = abierta(now_secs(), Some(hijo.0.id()));
++        let lanza = async {
++            a.reconcile_instances(std::slice::from_ref(&id))
++                .await
++                .unwrap();
++            a.write_launch_record(&id, &nueva).await.unwrap();
++        };
++        tokio::pin!(lanza);
++        // If `b` holds the instance, `a` waits until it lets go.
++        let acabo = tokio::time::timeout(std::time::Duration::from_millis(500), &mut lanza)
++            .await
++            .is_ok();
++        sigue_tx.send(()).unwrap();
++        reconcilia.await.unwrap();
++        if !acabo {
++            lanza.await;
++        }
++
++        let jugado = a.get_instance(&id).await.unwrap().playtime_seconds;
++        let registro = a.last_launch(&id).await.unwrap().unwrap();
++        assert_eq!(
++            (registro, b.is_instance_running(&id).await, jugado),
++            (nueva.clone(), true, 100)
++        );
++    }
+ }

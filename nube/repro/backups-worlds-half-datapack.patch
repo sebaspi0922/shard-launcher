@@ -1,0 +1,30 @@
+diff --git a/core/src/world.rs b/core/src/world.rs
+index 166017d..d23c221 100644
+--- a/core/src/world.rs
++++ b/core/src/world.rs
+@@ -1350,6 +1350,25 @@ mod tests {
+         assert!(core.list_datapacks(&id, "nada").await.is_err());
+     }
+ 
++    /// A copy that fails halfway (full disk, a USB stick pulled out) leaves no half datapack:
++    /// the game would load it, and adding it again would say it already exists.
++    /// `/proc/self/mem` is a file that opens and cannot be read.
++    #[cfg(target_os = "linux")]
++    #[tokio::test]
++    async fn a_datapack_cut_halfway_is_not_left_behind() {
++        let tmp = tempfile::tempdir().unwrap();
++        let core = crate::testutil::core(tmp.path()).await;
++        let id = crate::testutil::instance(&core, "Pruebas").await;
++        let world = core.instance_game_dir(&id).unwrap().join("saves/m");
++        fs::create_dir_all(&world).unwrap();
++        let source = tmp.path().join("pack.zip");
++        std::os::unix::fs::symlink("/proc/self/mem", &source).unwrap();
++        let r = core.add_datapack(&id, "m", &source).await;
++        assert!(r.is_err(), "{r:?}");
++        let left = core.list_datapacks(&id, "m").await.unwrap();
++        assert!(left.is_empty(), "{left:?}");
++    }
++
+     #[tokio::test]
+     async fn datapacks_anadir_zip() {
+         let tmp = tempfile::tempdir().unwrap();

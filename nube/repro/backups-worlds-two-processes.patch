@@ -1,0 +1,137 @@
+diff --git a/core/tests/backups_dos_procesos.rs b/core/tests/backups_dos_procesos.rs
+new file mode 100644
+index 0000000..9528586
+--- /dev/null
++++ b/core/tests/backups_dos_procesos.rs
+@@ -0,0 +1,131 @@
++//! Two Shard processes (the app with its scheduler, the CLI, the MCP) on the same backups:
++//! neither one's zip nor its entry in `backups.json` is lost.
++
++use std::path::Path;
++use std::process::{Command, Stdio};
++
++use serde_json::Value;
++
++const PROCESSES: usize = 8;
++
++fn shard(data: &Path, args: &[&str]) -> Command {
++    let mut cmd = Command::new(env!("CARGO_BIN_EXE_shard"));
++    cmd.arg("--data-dir")
++        .arg(data)
++        .args(["--offline", "--json"])
++        .args(args)
++        .env_remove("SHARD_DATA_DIR")
++        .env("RUST_LOG", "off")
++        .stdin(Stdio::null())
++        .stdout(Stdio::piped())
++        .stderr(Stdio::piped());
++    cmd
++}
++
++fn run(data: &Path, args: &[&str]) -> Value {
++    let out = shard(data, args).output().expect("shard starts");
++    let text = String::from_utf8_lossy(&out.stdout).into_owned();
++    assert!(out.status.success(), "{args:?}: {text}");
++    serde_json::from_str(&text).expect("JSON")
++}
++
++/// Runs them all at once and returns what each one answered.
++fn at_once(data: &Path, orders: &[Vec<String>]) -> Vec<(bool, Value)> {
++    let children: Vec<_> = orders
++        .iter()
++        .map(|o| {
++            let args: Vec<&str> = o.iter().map(String::as_str).collect();
++            shard(data, &args).spawn().expect("shard starts")
++        })
++        .collect();
++    children
++        .into_iter()
++        .map(|c| {
++            let out = c.wait_with_output().unwrap();
++            (
++                out.status.success(),
++                serde_json::from_slice(&out.stdout).unwrap_or(Value::Null),
++            )
++        })
++        .collect()
++}
++
++fn instance(data: &Path) -> String {
++    let i = run(data, &["instance", "create", "Prueba", "--mc", "1.21.1"]);
++    let id = i["id"].as_str().unwrap().to_owned();
++    let world = data.join("instances").join(&id).join("game/saves/m");
++    std::fs::create_dir_all(world.join("region")).unwrap();
++    std::fs::write(world.join("level.dat"), "x").unwrap();
++    for i in 0..300 {
++        std::fs::write(world.join(format!("region/r.{i}.mca")), vec![i as u8; 4096]).unwrap();
++    }
++    id
++}
++
++#[test]
++fn copies_made_at_once_are_all_whole_and_all_listed() {
++    let tmp = tempfile::tempdir().unwrap();
++    let data = tmp.path();
++    let id = instance(data);
++    let orders: Vec<Vec<String>> = (0..PROCESSES)
++        .map(|n| {
++            ["backup", "create", &id, "--label", &format!("copy {n}")]
++                .map(str::to_owned)
++                .to_vec()
++        })
++        .collect();
++    let made = at_once(data, &orders);
++    let failed: Vec<_> = made.iter().filter(|(ok, _)| !ok).map(|(_, v)| v).collect();
++    assert!(failed.is_empty(), "{failed:#?}");
++
++    let list = run(data, &["backup", "list", &id]);
++    let mut labels: Vec<&str> = list
++        .as_array()
++        .unwrap()
++        .iter()
++        .filter_map(|b| b["label"].as_str())
++        .collect();
++    labels.sort();
++    let want: Vec<String> = (0..PROCESSES).map(|n| format!("copy {n}")).collect();
++    assert_eq!(labels, want, "{list:#}");
++    for b in list.as_array().unwrap() {
++        let zip = data
++            .join("backups")
++            .join(&id)
++            .join(format!("{}.zip", b["id"].as_str().unwrap()));
++        let mut zip = zip::ZipArchive::new(std::fs::File::open(&zip).unwrap()).expect("whole zip");
++        for i in 0..zip.len() {
++            std::io::copy(&mut zip.by_index(i).unwrap(), &mut std::io::sink()).expect("good CRC");
++        }
++    }
++}
++
++#[test]
++fn pinning_from_several_processes_loses_no_pin() {
++    let tmp = tempfile::tempdir().unwrap();
++    let data = tmp.path();
++    let id = instance(data);
++    let ids: Vec<String> = (0..PROCESSES)
++        .map(|_| {
++            run(data, &["backup", "create", &id])["id"]
++                .as_str()
++                .unwrap()
++                .to_owned()
++        })
++        .collect();
++    let orders: Vec<Vec<String>> = ids
++        .iter()
++        .map(|b| ["backup", "pin", &id, b].map(str::to_owned).to_vec())
++        .collect();
++    let done = at_once(data, &orders);
++    assert!(done.iter().all(|(ok, _)| *ok), "{done:?}");
++    let list = run(data, &["backup", "list", &id]);
++    let pinned = list
++        .as_array()
++        .unwrap()
++        .iter()
++        .filter(|b| b["pinned"] == true)
++        .count();
++    // An unpinned automatic one gets pruned: the user pinned it so that it would not.
++    assert_eq!(pinned, PROCESSES, "pins lost: {list:#}");
++}

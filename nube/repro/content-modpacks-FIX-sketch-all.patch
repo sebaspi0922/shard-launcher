@@ -1,0 +1,280 @@
+diff --git a/core/src/content/horizon.rs b/core/src/content/horizon.rs
+index 5481a31..bb021ab 100644
+--- a/core/src/content/horizon.rs
++++ b/core/src/content/horizon.rs
+@@ -33,7 +33,7 @@ use super::types::{
+ };
+ use super::{Content, ContentFile, load_index, update_index};
+ use crate::download::{Sha256File, download_sha256};
+-use crate::events::{Event, ProgressUnit};
++use crate::events::{Event, ProgressUnit, TaskGuard};
+ use crate::fsutil::{blocking, write_atomic};
+ use crate::horizon::BuildContent;
+ use crate::install::next_task_id;
+@@ -1024,6 +1024,7 @@ impl Content {
+ 
+         let task_id = next_task_id();
+         let events = self.core.inner.events.clone();
++        let task = TaskGuard::new(&events, task_id);
+         let total = planned.iter().filter(|p| !p.present).count() as u64;
+         let mut fresh: Vec<PathBuf> = Vec::new();
+         // What was in `horizon-mods.txt` before turning on the new mods.
+@@ -1095,18 +1096,11 @@ impl Content {
+             if let Some(before) = mods_before {
+                 restore_mod_list(&game_dir, before).await;
+             }
+-            events.emit(Event::TaskFinished {
+-                task_id,
+-                ok: false,
+-                message: Some(e.to_string()),
+-            });
+-            return Err(e);
++            let r = Err(e);
++            task.finish(&r);
++            return r;
+         }
+-        events.emit(Event::TaskFinished {
+-            task_id,
+-            ok: true,
+-            message: None,
+-        });
++        task.finish(&Ok(()));
+         Ok(result(false, &planned, skipped, warnings))
+     }
+ 
+diff --git a/core/src/content/install.rs b/core/src/content/install.rs
+index eaa4138..1ed3560 100644
+--- a/core/src/content/install.rs
++++ b/core/src/content/install.rs
+@@ -21,7 +21,7 @@ use crate::backup::{BackupEntry, BackupRequest};
+ use crate::doctor::metadata::{JarMeta, ModMeta};
+ use crate::doctor::{ModFile, list_mods, read_jars};
+ use crate::download::{DownloadTask, Verify, download_all, download_one, sha1_file};
+-use crate::events::{Event, ProgressUnit};
++use crate::events::{Event, ProgressUnit, TaskGuard};
+ use crate::install::next_task_id;
+ use crate::instance::Instance;
+ use crate::paths::single_segment;
+@@ -313,9 +313,14 @@ async fn check_update(
+     let renamed = new_disk != old_disk;
+     // The active or disabled copy that really exists clashes (a folder `<n>.disabled/` is
+     // another active datapack, not a copy of `<n>`).
++    // Unless it is this same version, whole: an update that was cut before deleting the old file.
+     if renamed
+         && (tokio::fs::try_exists(&new_active).await.unwrap_or(false)
+             || existing_off(update.kind, &new_active).is_some())
++        && !matches!(
++            check_dest(update.kind, &new_active, new_file.sha1.as_deref()).await,
++            Ok(DestState::Identical { disabled }) if disabled != update.enabled
++        )
+     {
+         return Err(Error::InvalidInput(format!(
+             "cannot update: {} already exists",
+@@ -563,9 +568,15 @@ impl Content {
+         if dry_run {
+             return Ok(outcome(inst.id, true, plan));
+         }
+-        let fresh: Vec<PathBuf> = tasks.iter().map(|t| t.dest.clone()).collect();
++        let fresh: Vec<(PathBuf, ContentKind, String)> = plan
++            .planned
++            .iter()
++            .filter(|p| matches!(p.state, DestState::Free))
++            .map(|p| (p.dest.clone(), p.kind, p.entry_file.clone()))
++            .collect();
+ 
+         let task_id = next_task_id();
++        let task = TaskGuard::new(&self.core.inner.events, task_id);
+         let events = self.core.inner.events.clone();
+         let concurrency = self.core.settings().await.max_concurrent_downloads;
+         let result = download_all(
+@@ -627,21 +638,18 @@ impl Content {
+             Err(e) => Err(e),
+         };
+         if let Err(e) = recorded {
+-            for path in fresh {
+-                let _ = tokio::fs::remove_file(&path).await;
++            // What another install recorded in the meantime (a shared dependency) is its file now.
++            let now = load_index(&index_path).await.unwrap_or_default();
++            for (path, kind, file) in fresh {
++                if now.find(kind.as_str(), &file).is_none() {
++                    let _ = tokio::fs::remove_file(&path).await;
++                }
+             }
+-            self.core.inner.events.emit(Event::TaskFinished {
+-                task_id,
+-                ok: false,
+-                message: Some(e.to_string()),
+-            });
+-            return Err(e);
++            let r = Err(e);
++            task.finish(&r);
++            return r;
+         }
+-        self.core.inner.events.emit(Event::TaskFinished {
+-            task_id,
+-            ok: true,
+-            message: None,
+-        });
++        task.finish(&Ok(()));
+ 
+         Ok(outcome(inst.id, false, plan))
+     }
+@@ -1254,11 +1262,25 @@ impl Content {
+             .collect();
+         // This hash is stored in `content.json`: it is always read from disk, so that an error in
+         // the hash cache is never persisted.
+-        let hashes = self
+-            .core
+-            .sha1_de_contenido(&game_dir, &archivos, true)
+-            .await?;
+-        let targets: Vec<(InstalledContent, String)> = archivos.into_iter().zip(hashes).collect();
++        let mut report = IdentifyReport::default();
++        let mut targets: Vec<(InstalledContent, String)> = Vec::new();
++        let mut rutas = Vec::new();
++        for i in &archivos {
++            rutas.push(disk_path(&game_dir, i.kind, &i.file, i.enabled)?);
++        }
++        for (item, hash) in archivos
++            .into_iter()
++            .zip(self.core.sha1_fresco(&rutas).await)
++        {
++            match hash {
++                Ok(h) => targets.push((item, h)),
++                // One file that cannot be read does not stop the others.
++                Err(e) => {
++                    tracing::warn!(error = %e, "not identified");
++                    report.unmatched.push(item.file);
++                }
++            }
++        }
+         let hashes: Vec<String> = targets.iter().map(|(_, h)| h.clone()).collect();
+         let versions = self.modrinth.versions_by_hashes(&hashes).await?;
+         let mut project_ids: Vec<String> =
+@@ -1273,7 +1295,6 @@ impl Content {
+             .map(|p| (p.id.clone(), p))
+             .collect();
+ 
+-        let mut report = IdentifyReport::default();
+         let mut entries = Vec::new();
+         for (item, hash) in targets {
+             let Some(version) = versions.get(&hash) else {
+diff --git a/core/src/content/manage.rs b/core/src/content/manage.rs
+index b2f067b..75514ac 100644
+--- a/core/src/content/manage.rs
++++ b/core/src/content/manage.rs
+@@ -8,7 +8,7 @@ use serde::Serialize;
+ 
+ use super::types::ContentKind;
+ use super::{Content, SOURCE_UNKNOWN, horizon, load_index, update_index};
+-use crate::fsutil::blocking;
++use crate::fsutil::{blocking, copy_whole};
+ use crate::instance::LoaderKind;
+ use crate::paths::{safe_join, single_segment};
+ use crate::world::{DISABLED_DIR as DATAPACK_DISABLED_DIR, datapack_disabled_paths, datapack_off};
+@@ -460,9 +460,8 @@ impl Content {
+                 .await
+                 .map_err(|e| Error::io(dir, e))?;
+         }
+-        tokio::fs::copy(source, &dest)
+-            .await
+-            .map_err(|e| Error::io(source, e))?;
++        let from = source.to_path_buf();
++        blocking(move || copy_whole(&from, &dest)).await?;
+         let list = self.list(&inst.id).await?;
+         Ok(resolve_one(&list, &format!("{}/{name}", kind.as_str()))?.clone())
+     }
+diff --git a/core/src/content/mod.rs b/core/src/content/mod.rs
+index 38709cd..27289e1 100644
+--- a/core/src/content/mod.rs
++++ b/core/src/content/mod.rs
+@@ -139,6 +139,23 @@ pub async fn save_index(path: &Path, index: &ContentIndex) -> Result<()> {
+ /// Serializes the read-modify cycles of any `content.json`.
+ static INDEX_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+ 
++/// Waits until no other process is changing this `content.json`. The system releases it if the
++/// process dies. A disk without locks works as before there was one.
++async fn lock_index(path: &Path) -> Result<Option<std::fs::File>> {
++    let lock = path.with_file_name(".content.lock");
++    crate::fsutil::blocking(move || {
++        let r = std::fs::OpenOptions::new()
++            .write(true)
++            .create(true)
++            .truncate(false)
++            .open(&lock)
++            .and_then(|f| f.lock().map(|()| f));
++        Ok(r.inspect_err(|e| tracing::warn!(error = %e, "could not lock content.json"))
++            .ok())
++    })
++    .await
++}
++
+ /// Reads, modifies and saves `content.json` atomically with respect to other operations of
+ /// this process.
+ pub(crate) async fn update_index<T>(
+@@ -146,6 +163,7 @@ pub(crate) async fn update_index<T>(
+     f: impl FnOnce(&mut ContentIndex) -> Result<T>,
+ ) -> Result<T> {
+     let _guard = INDEX_LOCK.lock().await;
++    let _file = lock_index(path).await?;
+     let mut index = load_index(path).await?;
+     let out = f(&mut index)?;
+     save_index(path, &index).await?;
+diff --git a/core/src/fsutil.rs b/core/src/fsutil.rs
+index 97bd15c..278e01b 100644
+--- a/core/src/fsutil.rs
++++ b/core/src/fsutil.rs
+@@ -69,6 +69,16 @@ impl Drop for BorraAlSoltar {
+     }
+ }
+ 
++/// Copies `from` to `to` (which does not exist) on the current thread, through a temporary file
++/// next to it: a copy that fails or is cut leaves nothing with the final name.
++pub(crate) fn copy_whole(from: &Path, to: &Path) -> Result<u64> {
++    let tmp = crate::download::part_path(to);
++    let _guard = BorraAlSoltar(tmp.clone());
++    let n = std::fs::copy(from, &tmp).map_err(|e| Error::io(from, e))?;
++    std::fs::rename(&tmp, to).map_err(|e| Error::io(to, e))?;
++    Ok(n)
++}
++
+ /// Like `write_json`, but on the current thread (to use inside `blocking`).
+ pub(crate) fn write_json_std<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+     let mut bytes =
+diff --git a/core/src/java.rs b/core/src/java.rs
+index bff252c..6206e46 100644
+--- a/core/src/java.rs
++++ b/core/src/java.rs
+@@ -591,6 +591,7 @@ impl Core {
+             });
+         };
+ 
++        let task = crate::events::TaskGuard::new(&self.inner.events, task_id);
+         let result = async {
+             download_sha256(
+                 http,
+@@ -640,11 +641,7 @@ impl Core {
+ 
+         let _ = tokio::fs::remove_file(&archive).await;
+         let _ = tokio::fs::remove_dir_all(&extract).await;
+-        self.inner.events.emit(Event::TaskFinished {
+-            task_id,
+-            ok: result.is_ok(),
+-            message: result.as_ref().err().map(ToString::to_string),
+-        });
++        task.finish(&result);
+         result
+     }
+ }
+diff --git a/core/src/world.rs b/core/src/world.rs
+index 166017d..bed1093 100644
+--- a/core/src/world.rs
++++ b/core/src/world.rs
+@@ -384,7 +384,7 @@ impl Core {
+             }
+             fs::create_dir_all(&packs).map_err(|e| Error::io(&packs, e))?;
+             let to = packs.join(&name);
+-            let size_bytes = fs::copy(&source, &to).map_err(|e| Error::io(&to, e))?;
++            let size_bytes = crate::fsutil::copy_whole(&source, &to)?;
+             Ok(DatapackInfo {
+                 name,
+                 is_dir: false,

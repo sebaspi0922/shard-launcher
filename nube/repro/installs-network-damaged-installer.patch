@@ -1,0 +1,70 @@
+diff --git a/core/src/loader/forge.rs b/core/src/loader/forge.rs
+index 2d30c58..b97f79e 100644
+--- a/core/src/loader/forge.rs
++++ b/core/src/loader/forge.rs
+@@ -1558,6 +1558,65 @@ mod tests {
+         assert_eq!(count(), 3);
+     }
+ 
++    /// The installer jar is not flushed when it is downloaded: a power cut can leave it empty with
++    /// the loader already installed. It is downloaded again, instead of failing on every launch
++    /// until someone deletes the file by hand.
++    #[tokio::test]
++    async fn a_damaged_installer_is_downloaded_again() {
++        use sha1::{Digest, Sha1};
++        use wiremock::matchers::{method, path};
++        use wiremock::{Mock, MockServer, ResponseTemplate};
++
++        let server = MockServer::start().await;
++        maven_de_prueba(&server.uri());
++        let (mc, version) = ("1.7.10", "10.13.4.1614-1.7.10");
++        let id = "1.7.10-Forge10.13.4.1614-1.7.10";
++        let src = Source::new(Flavor::Forge, mc).unwrap();
++        let full = src.full_version(version);
++        let jar = zip_bytes(&[
++            ("install_profile.json", LEGACY_PROFILE.as_bytes()),
++            (
++                "forge-1.7.10-10.13.4.1614-1.7.10-universal.jar",
++                b"contenido del universal",
++            ),
++        ]);
++        let url = src.installer_url(&full);
++        let ruta = url.strip_prefix(&server.uri()).unwrap();
++        for (ruta, cuerpo) in [
++            (
++                format!("{ruta}.sha1"),
++                hex::encode(Sha1::digest(&jar)).into_bytes(),
++            ),
++            (ruta.to_owned(), jar.clone()),
++        ] {
++            Mock::given(method("GET"))
++                .and(path(ruta))
++                .respond_with(ResponseTemplate::new(200).set_body_bytes(cuerpo))
++                .mount(&server)
++                .await;
++        }
++        let dir = tempfile::tempdir().unwrap();
++        let core = crate::testutil::core_un_intento(dir.path(), false).await;
++        let java = Path::new("/no/existe/java");
++        // What `prepare_loader` does: is it installed? If not, install it.
++        let preparar = async || match installed_id(&core, Flavor::Forge, mc, version).await? {
++            Some(id) => Ok(id),
++            None => install(&core, Flavor::Forge, mc, version, java).await,
++        };
++        assert_eq!(preparar().await.unwrap(), id);
++
++        let installer = core
++            .paths()
++            .installers_dir()
++            .join(src.installer_name(&full));
++        for danado in [&b""[..], &jar[..jar.len() / 2]] {
++            std::fs::write(&installer, danado).unwrap();
++            let r = preparar().await;
++            assert_eq!(r.as_deref().ok(), Some(id), "{} bytes: {r:?}", danado.len());
++            assert_eq!(std::fs::read(&installer).unwrap(), jar);
++        }
++    }
++
+     /// The official installer downloads Maven libraries on its own, outside the HTTP
+     /// client: with `offline` it is never launched, even if the generated libraries are
+     /// missing and everything else is on disk.

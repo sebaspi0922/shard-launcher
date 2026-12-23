@@ -1,0 +1,32 @@
+diff --git a/core/src/instance.rs b/core/src/instance.rs
+index e2df299..4824ea9 100644
+--- a/core/src/instance.rs
++++ b/core/src/instance.rs
+@@ -3836,4 +3836,27 @@ mod tests {
+                 .is_file()
+         );
+     }
++
++    /// Two processes that change different fields of the same instance at the same time (the app
++    /// and `shard instance set`): both changes stay.
++    #[tokio::test]
++    async fn two_processes_changing_one_instance_keep_both_changes() {
++        let dir = tempfile::tempdir().unwrap();
++        let (app, cli) = (core(dir.path()).await, core(dir.path()).await);
++        let id = nueva(&app, "Survival").await.id;
++        for n in 1..20u32 {
++            let (a, b) = tokio::join!(
++                app.update_instance(&id, |i| i.java.memory_mb = Some(n)),
++                cli.record_play_session(&id, 60),
++            );
++            a.unwrap();
++            b.unwrap();
++            let i = app.get_instance(&id).await.unwrap();
++            assert_eq!(
++                (i.java.memory_mb, i.playtime_seconds),
++                (Some(n), 60 * u64::from(n)),
++                "round {n}"
++            );
++        }
++    }
+ }
