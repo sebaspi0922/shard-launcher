@@ -1221,27 +1221,15 @@ fn reservar_y_mover(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir(to)?;
     // `rename` replaces the own empty folder: on Linux, macOS and Windows 10+ on NTFS.
     let r = std::fs::rename(from, to);
-    // FAT, exFAT or an old Windows do not overwrite a folder, and an antivirus or the indexer
-    // with a freshly copied file open make the `rename` fail for a moment: the reservation is
-    // removed and it is tried again, with a few short waits. If in that gap another one
-    // reserves it, the `rename` collides and it moves on to the next id.
+    // FAT, exFAT or an old Windows do not overwrite a folder: the reservation is removed and it is
+    // tried again. If in that gap another one reserves it, the `rename` collides and it moves on to
+    // the next id.
     #[cfg(windows)]
     if r.as_ref()
         .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
     {
         std::fs::remove_dir(to)?;
-        let mut r = std::fs::rename(from, to);
-        for ms in [50, 100, 200, 400, 800] {
-            let denegado = r
-                .as_ref()
-                .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
-            if !denegado || to.exists() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(ms));
-            r = std::fs::rename(from, to);
-        }
-        return r.map_err(|e| {
+        return rename_waiting(from, to).map_err(|e| {
             if to.exists() && from.exists() {
                 std::io::ErrorKind::AlreadyExists.into()
             } else {
@@ -1253,6 +1241,22 @@ fn reservar_y_mover(from: &Path, to: &Path) -> std::io::Result<()> {
         let _ = std::fs::remove_dir(to);
     }
     r
+}
+
+/// Renames the folder `from` to `to`, which does not exist. On Windows, an antivirus or the indexer
+/// with a freshly copied file open make it fail for a moment: it is tried again, with a few short
+/// waits.
+fn rename_waiting(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    for ms in [50, 100, 200, 400, 800] {
+        match std::fs::rename(from, to) {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && !to.exists() => {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+            }
+            r => return r,
+        }
+    }
+    std::fs::rename(from, to)
 }
 
 /// Creates the instance in `dir` if it was free (`false` if it belongs to someone else). If
@@ -1289,7 +1293,7 @@ fn colocar_backups(de: &Path, backups: &Path) -> Result<()> {
         if let Some(padre) = backups.parent() {
             std::fs::create_dir_all(padre).map_err(|e| Error::io(padre, e))?;
         }
-        std::fs::rename(de, backups).map_err(|e| Error::io(de, e))?;
+        rename_waiting(de, backups).map_err(|e| Error::io(de, e))?;
     }
     Ok(())
 }
@@ -2032,6 +2036,26 @@ mod tests {
         core.purge_stale_imports(now_secs() + 3 * day).await;
         assert!(!left.exists(), "an interrupted one stays for ever");
         assert!(!backups.exists(), "its backups stay for ever");
+    }
+
+    /// An antivirus or the indexer has a freshly copied backup open: it is waited for, as with the
+    /// files of the instance, instead of throwing away all that was copied.
+    #[cfg(windows)]
+    #[test]
+    fn las_copias_esperan_a_quien_las_tiene_abiertas() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (from, to) = (tmp.path().join("from"), tmp.path().join("backups/a"));
+        std::fs::create_dir(&from).unwrap();
+        std::fs::write(from.join("backup-1.zip"), "zip").unwrap();
+        let held = std::fs::File::open(from.join("backup-1.zip")).unwrap();
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(held);
+        });
+        colocar_backups(&from, &to).unwrap();
+        holder.join().unwrap();
+        assert!(to.join("backup-1.zip").is_file());
+        assert!(!from.exists());
     }
 
     /// While it is being placed the hidden folder already has its `instance.json`: it is not

@@ -14,6 +14,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::controller::Controller;
 use crate::errors::Failure;
+use crate::inst_content::plural;
 use crate::prefs::UiPrefs;
 use crate::{FirstRunState, LoadState, MainWindow, Route, RoxyRow, art, core_notice, i18n};
 
@@ -582,9 +583,17 @@ impl FirstRun {
     }
 }
 
-/// The core's notices in the UI's language.
+/// How many notices of a source its card shows.
+const MAX_NOTICES: usize = 20;
+
+/// The core's notices in the UI's language: the first ones, and how many more there are.
 fn notices(lang: &str, list: &[Notice]) -> Vec<String> {
-    list.iter().map(|n| core_notice::text(lang, n)).collect()
+    let shown = list.iter().take(MAX_NOTICES);
+    let mut out: Vec<String> = shown.map(|n| core_notice::text(lang, n)).collect();
+    if let more @ 1.. = list.len().saturating_sub(MAX_NOTICES) {
+        out.push(plural(lang, "modpackMoreWarnings", more));
+    }
+    out
 }
 
 fn strings(list: &[String]) -> ModelRc<slint::SharedString> {
@@ -760,6 +769,22 @@ mod tests {
         assert_eq!(
             super::notices("es", &plan.warnings),
             ["No se puede leer /roxy/saves; no se importa"]
+        );
+    }
+
+    /// A list of thousands is taller than what the software renderer can draw, and it panics.
+    #[test]
+    fn miles_de_avisos_se_resumen() {
+        let list: Vec<_> = (0..3000).map(lcore::notice::unreadable_skipped).collect();
+        let shown = super::notices("es", &list);
+        assert_eq!(shown.len(), MAX_NOTICES + 1);
+        assert_eq!(
+            shown[MAX_NOTICES],
+            format!("Y {} avisos más", 3000 - MAX_NOTICES)
+        );
+        assert_eq!(
+            super::notices("es", &list[..MAX_NOTICES]).len(),
+            MAX_NOTICES
         );
     }
 

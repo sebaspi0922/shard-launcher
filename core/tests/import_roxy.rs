@@ -824,23 +824,51 @@ async fn lo_que_se_queda_fuera_se_avisa() {
     let moved = env.roxy.parent().unwrap().join("grande");
     write(moved.join("instance.json"), "{}");
     std::os::unix::fs::symlink(&moved, instances.join("grande")).unwrap();
-    let backups = instances.join("principal-1700000000/backups");
-    if !shut(&backups) {
-        return;
-    }
     let plan = env.core.plan_roxy_import(&opts(&env)).await.unwrap();
-    open(&backups);
-    for (kind, path) in [
-        ("symlink_skipped", instances.join("grande")),
-        ("unreadable_skipped", backups),
-    ] {
-        assert!(
-            plan.warnings
-                .iter()
-                .any(|w| w.kind == kind && w.message.contains(&path.display().to_string())),
-            "{kind}: {:?}",
-            plan.warnings
-        );
+    let path = instances.join("grande").display().to_string();
+    assert!(
+        plan.warnings
+            .iter()
+            .any(|w| w.kind == "symlink_skipped" && w.message.contains(&path)),
+        "{:?}",
+        plan.warnings
+    );
+}
+
+/// An instance comes in with all its backups or it does not: later tries skip it, and a backup that
+/// could not be read once would never come in. Roxy on another disk: on the same one the zips are
+/// linked without being read.
+#[tokio::test]
+async fn sin_una_de_sus_copias_la_instancia_no_se_da_por_importada() {
+    for shut_path in ["backups", "backups/backup-1700000100.zip"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let other = other_disk(tmp.path());
+        let roxy = match &other {
+            Some(other) => other.path().join(".roxy"),
+            None if shut_path == "backups" => tmp.path().join(".roxy"),
+            None => return,
+        };
+        build_roxy(&roxy);
+        let env = env_with(tmp, roxy).await;
+        let path = env
+            .roxy
+            .join("game/accounts/acc-a/instances/principal-1700000000")
+            .join(shut_path);
+        shut(&path);
+        if fs::File::open(&path).is_ok() {
+            return;
+        }
+        let r = env.core.import_roxy(&opts(&env)).await.unwrap();
+        assert_eq!(ids(&env).await, ["vacia"], "{shut_path}");
+        assert_eq!(r.imported, ["vacia"]);
+        assert!(r.failed.is_some(), "{shut_path}");
+        let why = r.plan.instances[0].skipped_reason.as_ref().unwrap();
+        assert!(why.contains(&path.display().to_string()), "{why}");
+
+        open(&path);
+        let r = env.core.import_roxy(&opts(&env)).await.unwrap();
+        assert!(r.failed.is_none(), "{:?}", r.failed);
+        assert_principal_is_in(&env).await;
     }
 }
 
@@ -906,8 +934,8 @@ async fn las_copias_llegan_con_una_carpeta_en_otro_disco() {
     }
 }
 
-/// A shared file or a backup that cannot be read is left out with a warning, and all the rest comes
-/// in. Roxy on another disk: on the same one they are linked without being read.
+/// A shared file that cannot be read is left out with a warning, and all the rest comes in. Roxy on
+/// another disk: on the same one they are linked without being read.
 #[tokio::test]
 async fn un_archivo_que_no_se_puede_leer_no_deja_fuera_al_resto() {
     use std::os::unix::fs::PermissionsExt;
@@ -920,7 +948,6 @@ async fn un_archivo_que_no_se_puede_leer_no_deja_fuera_al_resto() {
     let env = env_with(tmp, roxy).await;
     let game = env.roxy.join("game");
     let shut = [
-        game.join("accounts/acc-a/instances/principal-1700000000/backups/backup-1700000100.zip"),
         game.join("libraries/net/other/2.0/other-2.0.jar"),
         game.join("java/25/release"),
     ];
@@ -954,9 +981,4 @@ async fn un_archivo_que_no_se_puede_leer_no_deja_fuera_al_resto() {
         assert!(env.data.join(path).is_file(), "{path}");
     }
     assert_eq!(fs::read_dir(env.data.join("java")).unwrap().count(), 0);
-    let index = fs::read_to_string(env.data.join("backups/principal/backups.json")).unwrap();
-    let index: Value = serde_json::from_str(&index).unwrap();
-    let entries = index["entries"].as_array().unwrap();
-    assert_eq!(entries.len(), 1, "only the one that is there: {index}");
-    assert_eq!(entries[0]["id"], "backup-1700000200");
 }

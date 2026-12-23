@@ -37,6 +37,9 @@ pub const IMPORT_KIND: &str = "roxy";
 const LAUNCH_LOG: &str = "latest_launch.log";
 /// Maximum size of an accepted icon.
 const MAX_ICON_BYTES: u64 = 16 * 1024 * 1024;
+/// How many shared files that cannot be read are left out one by one. With more, it is Roxy's disk
+/// that fails or is gone.
+const MAX_UNREADABLE: usize = 10;
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -312,17 +315,17 @@ impl Core {
             Err(e) => return Err(Error::io(&sources, e)),
         }
 
+        // With Roxy's disk gone, all that was not found would pass for what was never there.
+        let json = iw.src_dir.join("instance.json");
+        tokio::fs::metadata(&json)
+            .await
+            .map_err(|e| Error::io(&json, e))?;
+
         // Backups: lista convertida.
         if !opts.skip_backups && !iw.backups.is_empty() {
-            let brought = |b: &&BackupFile| backups_dst.join(&b.name).exists();
             let index = BackupIndex {
                 schema: crate::backup::BACKUP_SCHEMA,
-                entries: iw
-                    .backups
-                    .iter()
-                    .filter(brought)
-                    .map(|b| b.entry.clone())
-                    .collect(),
+                entries: iw.backups.iter().map(|b| b.entry.clone()).collect(),
             };
             write_json(&backups_dst.join("backups.json"), &index).await?;
         }
@@ -1005,9 +1008,16 @@ fn scan_instance(
 
     let base = slugify(strip_epoch(&original_id));
     let filter = instance_filter(opts.skip_logs);
-    let read = walk_tree(dir, &filter, Links::KeepInside, &mut plan.warnings)
-        .and_then(|entries| Ok((entries, alloc_id(paths, &base, reserved)?)));
-    let (entries, new_id) = match read {
+    let mut read = || {
+        let entries = walk_tree(dir, &filter, Links::KeepInside, &mut plan.warnings)?;
+        let backups = if opts.skip_backups {
+            Vec::new()
+        } else {
+            scan_backups(dir, &mut plan.warnings)?
+        };
+        Ok((entries, backups, alloc_id(paths, &base, reserved)?))
+    };
+    let (entries, backups, new_id) = match read() {
         Ok(read) => read,
         Err(e) => {
             planned.skip(not_read(&e));
@@ -1017,11 +1027,6 @@ fn scan_instance(
         }
     };
     let (files, bytes) = stats(&entries);
-    let backups = if opts.skip_backups {
-        Vec::new()
-    } else {
-        scan_backups(dir, &mut plan.warnings)
-    };
     let icon_src = resolve_icon(dir, raw.icon_path.as_deref());
 
     planned.new_id = new_id.clone();
@@ -1043,17 +1048,14 @@ fn scan_instance(
 }
 
 /// `backups/backup-*.zip` + `.backups.json`. Zips without an entry are described from the
-/// file; entries without a zip are discarded.
-fn scan_backups(dir: &Path, warnings: &mut Warnings) -> Vec<BackupFile> {
+/// file; entries without a zip are discarded. If one cannot be looked at it fails: the instance
+/// would come in without it, and later tries skip it.
+fn scan_backups(dir: &Path, warnings: &mut Warnings) -> Result<Vec<BackupFile>> {
     let bdir = dir.join("backups");
     let entries = match fs::read_dir(&bdir).and_then(|rd| rd.collect::<io::Result<Vec<_>>>()) {
         Ok(entries) => entries,
-        Err(e) => {
-            if e.kind() != io::ErrorKind::NotFound {
-                warnings.push(notice::unreadable_skipped(bdir.display()));
-            }
-            return Vec::new();
-        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(Error::io(bdir, e)),
     };
     let mut index: HashMap<String, RoxyBackup> = HashMap::new();
     match fs::read(bdir.join(".backups.json")) {
@@ -1079,13 +1081,7 @@ fn scan_backups(dir: &Path, warnings: &mut Warnings) -> Vec<BackupFile> {
             continue;
         };
         let path = entry.path();
-        let meta = match fs::symlink_metadata(&path) {
-            Ok(meta) => meta,
-            Err(_) => {
-                warnings.push(notice::unreadable_skipped(path.display()));
-                continue;
-            }
-        };
+        let meta = fs::symlink_metadata(&path).map_err(|e| Error::io(&path, e))?;
         if !meta.is_file() {
             continue;
         }
@@ -1123,7 +1119,7 @@ fn scan_backups(dir: &Path, warnings: &mut Warnings) -> Vec<BackupFile> {
         });
     }
     out.sort_by(|a, b| (a.entry.created_at, &a.name).cmp(&(b.entry.created_at, &b.name)));
-    out
+    Ok(out)
 }
 
 /// Instance icon, only if it is a regular file inside it.
@@ -1459,23 +1455,20 @@ fn copy_instance(
         fs::create_dir_all(backups_dst).map_err(|e| Error::io(backups_dst, e))?;
         for backup in &iw.backups {
             let dst = backups_dst.join(&backup.name);
-            bring(&backup.path, &dst, backup.size, progress, &mut done)?;
+            bring(&backup.path, &dst, backup.size, &mut done)?;
+            progress.tick(1);
         }
     }
     Ok(done)
 }
 
-/// `link_or_copy` of a file of Roxy, counted in `done`. One that cannot be read is left out with a
-/// warning.
-fn bring(src: &Path, dst: &Path, size: u64, progress: &Progress, done: &mut Done) -> Result<()> {
-    match link_or_copy(src, dst, size).map_err(|e| Error::io(src, e)) {
-        Ok(LinkOutcome::Linked) => done.linked += 1,
-        Ok(LinkOutcome::Copied) => done.copied += 1,
-        Ok(LinkOutcome::Skipped) => {}
-        Err(e) if unreadable(&e, src) => done.warnings.push(not_read(&e)),
-        Err(e) => return Err(e),
+/// `link_or_copy` of a file of Roxy, counted in `done`.
+fn bring(src: &Path, dst: &Path, size: u64, done: &mut Done) -> Result<()> {
+    match link_or_copy(src, dst, size).map_err(|e| Error::io(src, e))? {
+        LinkOutcome::Linked => done.linked += 1,
+        LinkOutcome::Copied => done.copied += 1,
+        LinkOutcome::Skipped => {}
     }
-    progress.tick(1);
     Ok(())
 }
 
@@ -1487,15 +1480,24 @@ fn unreadable(e: &Error, src: &Path) -> bool {
 }
 
 /// Links the shared content and copies the Java versions that are missing. What cannot be read is
-/// left out with a warning, because it can be downloaded; if it cannot be written, it stops.
+/// left out with a warning, because it can be downloaded; if it is too much (`MAX_UNREADABLE`) or
+/// it cannot be written, it stops.
 fn run_shared(
     shared: &SharedWork,
     paths: &Paths,
     progress: &Progress,
     done: &mut Done,
 ) -> Result<()> {
+    let mut left_out = 0;
     for job in &shared.links {
-        bring(&job.src, &job.dst, job.size, progress, done)?;
+        match bring(&job.src, &job.dst, job.size, done) {
+            Err(e) if left_out < MAX_UNREADABLE && unreadable(&e, &job.src) => {
+                left_out += 1;
+                done.warnings.push(not_read(&e));
+            }
+            result => result?,
+        }
+        progress.tick(1);
     }
 
     for job in &shared.java {
@@ -1576,6 +1578,57 @@ pub(crate) fn para_fuzz(bytes: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Roxy's disk goes away once it was looked at. What an instance has besides its files is not
+    /// taken for what it never had, and the shared files stop instead of failing one by one.
+    #[tokio::test]
+    async fn con_el_disco_de_roxy_ido_no_entra_nada_ni_se_dice_de_cada_archivo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join(".roxy");
+        let instance = root.join("game/accounts/a/instances/demo-1700000000");
+        let libraries = root.join("game/libraries");
+        fs::create_dir_all(&instance).unwrap();
+        fs::create_dir_all(&libraries).unwrap();
+        let json = r#"{"id":"demo-1700000000","mcVersion":"1.20.1","loaderType":"vanilla"}"#;
+        fs::write(instance.join("instance.json"), json).unwrap();
+        fs::write(instance.join(".modrinth_sources.json"), "{}").unwrap();
+        for i in 0..200 {
+            fs::write(libraries.join(format!("{i}.jar")), "jar").unwrap();
+        }
+        let core = Core::open(crate::Options {
+            data_dir: Some(tmp.path().join("data")),
+            offline: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let opts = RoxyImportOptions {
+            source_root: root.clone(),
+            ..Default::default()
+        };
+        let (mut plan, work) = core.scan_roxy(&opts).await.unwrap();
+        assert_eq!((work.instances.len(), work.shared.links.len()), (1, 200));
+        fs::rename(&root, tmp.path().join("gone")).unwrap();
+
+        let mut report = ImportReport {
+            plan: ImportPlan::default(),
+            imported: Vec::new(),
+            linked_files: 0,
+            copied_files: 0,
+            failed: None,
+        };
+        let progress = Arc::new(Progress::new(core.inner.events.clone(), work.total_units));
+        let result = core
+            .run_roxy_import(&opts, work, &mut plan, &mut report, &progress)
+            .await;
+        assert!(result.is_err());
+        assert!(report.imported.is_empty(), "{:?}", report.imported);
+        assert!(core.list_instances().await.unwrap().is_empty());
+        assert!(plan.instances[0].skipped_notice.is_some());
+        let kinds: Vec<_> = plan.warnings.iter().map(|w| w.kind).collect();
+        assert_eq!(kinds.len(), MAX_UNREADABLE + 1);
+        assert_eq!(kinds.last(), Some(&"import_failed"));
+    }
 
     #[test]
     fn lo_importado_pasa_check_game() {
