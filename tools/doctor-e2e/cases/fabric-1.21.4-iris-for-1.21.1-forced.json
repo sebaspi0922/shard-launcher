@@ -1,0 +1,31 @@
+{
+  "name": "fabric-1.21.4-iris-for-1.21.1-forced",
+  "family": "mixin",
+  "story": "The player tells the loader to ignore what Iris asks for, because the message about the version is annoying.",
+  "mc": "1.21.4",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "sodium",
+      "v": "mc1.21.4-0.6.13-fabric"
+    },
+    {
+      "p": "iris",
+      "v": "1.8.8+1.21.1-fabric",
+      "strip_deps": true
+    }
+  ],
+  "truth": {
+    "causes": [
+      "wrong_version"
+    ],
+    "culprits": [
+      "iris"
+    ],
+    "why": "Iris 1.8.8 for 1.21.1 injects into `LevelRenderer.renderLevel` where it draws each entity, and in 1.21.4 that call lives in `renderEntities`. The injection is required. The Iris branches for 1.21.1 and 1.21.4 differ exactly there: https://github.com/IrisShaders/Iris/blob/1.21.4/common/src/main/java/net/irisshaders/batchedentityrendering/mixin/MixinLevelRenderer.java",
+    "repair": "use iris for 1.21.4 or remove it"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "name": "fabric-1.21.1-appleskin-for-1.20.1",
+  "family": "mixin",
+  "story": "The player copies AppleSkin from a 1.20.1 pack, and the loader accepts it.",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "appleskin",
+      "v": "2.5.1+mc1.20"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "wrong_version"
+    ],
+    "culprits": [
+      "appleskin"
+    ],
+    "why": "AppleSkin for 1.20.1 does not declare a Minecraft version, so nothing stops it. Its `ItemStackMixin` asks for `getTooltip(PlayerEntity, TooltipContext)`, and since 1.20.5 that method takes other arguments. The author had to change it for the later branches: https://github.com/squeek502/AppleSkin/blob/1.20.1-fabric/java/squeek/appleskin/mixin/ItemStackMixin.java against https://github.com/squeek502/AppleSkin/blob/1.21-fabric/java/squeek/appleskin/mixin/ItemStackMixin.java",
+    "repair": "use appleskin for 1.21.1 or remove it"
+  }
+}

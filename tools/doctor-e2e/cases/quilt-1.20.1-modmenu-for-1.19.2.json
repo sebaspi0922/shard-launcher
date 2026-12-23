@@ -1,0 +1,26 @@
+{
+  "name": "quilt-1.20.1-modmenu-for-1.19.2",
+  "family": "mixin",
+  "story": "The player updates a Quilt instance from 1.19.2 to 1.20.1 and keeps the old Mod Menu.",
+  "mc": "1.20.1",
+  "loader": "quilt",
+  "mods": [
+    {
+      "p": "qsl"
+    },
+    {
+      "p": "modmenu",
+      "v": "4.2.0-beta.2"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "wrong_version"
+    ],
+    "culprits": [
+      "modmenu"
+    ],
+    "why": "Mod Menu 4.2.0 accepts any Minecraft from 1.19.1 on, but its `MixinTitleScreen` looks for a call to `drawStringWithShadow(MatrixStack, ...)`, and 1.20 draws text with `DrawContext`. The mixin is required, so the title screen cannot be loaded: https://github.com/TerraformersMC/ModMenu/blob/v4.2.0-beta.2/src/main/java/com/terraformersmc/modmenu/mixin/MixinTitleScreen.java",
+    "repair": "use mod menu 7 for 1.20.1 or remove it"
+  }
+}
