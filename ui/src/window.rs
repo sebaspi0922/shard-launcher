@@ -56,6 +56,56 @@ pub fn apply_window_event(
     }
 }
 
+/// X11: takes over the change of the system scale, which winit 0.30 and Slint 1.19 turn into a
+/// panic or into a window that grows on its own (see [`scale_changed`]). `false`: not for here.
+fn x11_scale(window: &slint::Window, ev: &slint::winit_030::winit::event::WindowEvent) -> bool {
+    use slint::winit_030::WinitWindowAccessor;
+    use slint::winit_030::winit::event::WindowEvent as Ev;
+    let Ev::ScaleFactorChanged {
+        scale_factor,
+        inner_size_writer,
+    } = ev
+    else {
+        return false;
+    };
+    let size = window.with_winit_window(|w| crate::fit::on_x11(w).then(|| w.inner_size()));
+    let Some(Some(size)) = size else { return false };
+    let told = crate::fit::TOLD.get();
+    scale_changed(window, *scale_factor);
+    if let Some(told) = told {
+        // winit does not write down the new scale of an open window: it announces it again the
+        // next time the window moves, and counts the next one from the old one.
+        let size = crate::fit::grown(size, scale_factor / told);
+        // It only fails if winit no longer waits for an answer.
+        let _ = inner_size_writer.clone().request_inner_size(size);
+    }
+    // winit sets the minimum from the change, as if it always came from 100 %.
+    window.with_winit_window(crate::fit::rescaled);
+    true
+}
+
+/// Moves Slint to a new system scale, if it is not the last one it was told of.
+///
+/// Slint by itself keeps the logical size until the new physical one arrives, and a frame
+/// painted in between does not fit in its buffer: the software renderer panics. Here the size
+/// that stays is the physical one, as in `Appearance::rescale`.
+pub fn scale_changed(window: &slint::Window, scale: f64) {
+    use slint::platform::WindowEvent;
+    if crate::fit::TOLD.replace(Some(scale)) == Some(scale) {
+        return;
+    }
+    // With this variable Slint does not follow the system.
+    if std::env::var_os("SLINT_SCALE_FACTOR").is_none() {
+        let scale_factor = scale as f32;
+        let size = window.size().to_logical(scale_factor);
+        window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor });
+        window.dispatch_event(WindowEvent::Resized { size });
+        // `Appearance::rescale` moves it on to the total scale before the next frame. One at this
+        // scale stays under it in a maximized window, where no resize repaints everything.
+        slint::platform::update_timers_and_animations();
+    }
+}
+
 /// Notice when hiding in the tray (`false`) and when coming back (`true`).
 pub type Shown = RefCell<Option<Box<dyn Fn(bool)>>>;
 
@@ -128,8 +178,10 @@ impl Shell {
     }
 
     /// The animated background stays still with the window hidden in the tray, without focus
-    /// (minimized, behind the game) or covered.
+    /// (minimized, behind the game) or covered. A window has a single hook for the winit
+    /// events, so this one also deals with [`x11_scale`].
     pub fn pause_background(&self, appearance: &Rc<Appearance>) {
+        use slint::winit_030::winit::event::WindowEvent as Ev;
         use slint::winit_030::{EventResult, WinitWindowAccessor};
         let a = Rc::downgrade(appearance);
         self.on_shown(move |shown| {
@@ -141,6 +193,12 @@ impl Shell {
         let a = Rc::downgrade(appearance);
         let mods = Cell::new(ModifiersState::empty());
         ui.window().on_winit_window_event(move |w, ev| {
+            if x11_scale(w, ev) {
+                return EventResult::PreventDefault;
+            }
+            if matches!(ev, Ev::Focused(true)) {
+                crate::fit::focused(w);
+            }
             if let Some(a) = a.upgrade() {
                 apply_window_event(&a, ev, || w.with_winit_window(|w| w.has_focus()));
             }
@@ -229,7 +287,7 @@ impl Shell {
             return;
         }
         self.ensure_tray();
-        if let Err(e) = u.hide() {
+        if let Err(e) = crate::fit::hide(&u) {
             tracing::warn!(error = %e, "no se pudo ocultar la ventana");
             return;
         }
@@ -317,7 +375,6 @@ fn bring_to_front(ui: &MainWindow, shown: &Shown) {
         tracing::warn!(error = %e, "could not show the window");
         return;
     }
-    ui.window().set_minimized(false);
     ui.window().with_winit_window(|w| w.focus_window());
     notify(shown, true);
 }

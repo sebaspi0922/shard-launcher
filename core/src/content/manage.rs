@@ -14,7 +14,7 @@ use crate::paths::{safe_join, single_segment};
 use crate::world::{DISABLED_DIR as DATAPACK_DISABLED_DIR, datapack_disabled_paths, datapack_off};
 use crate::{Error, Result};
 
-const DISABLED_SUFFIX: &str = ".disabled";
+pub(super) const DISABLED_SUFFIX: &str = ".disabled";
 
 /// Un archivo de contenido de la instancia, mezcla de disco y `content.json`.
 #[derive(Debug, Clone, PartialEq, Serialize)]

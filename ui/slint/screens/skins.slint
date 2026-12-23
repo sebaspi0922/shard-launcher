@@ -218,12 +218,12 @@ component TwoWay inherits Rectangle {
     in property <int> chosen;
     callback picked(int);
     property <int> destination: -1;
-    // 32 visible in 40, like SegmentedIcons.
+    // 36 visible in 40, like SegmentedIcons.
     height: 40px;
     accessible-role: groupbox;
     box := Rectangle {
-        y: 4px;
-        height: 32px;
+        y: 2px;
+        height: 36px;
         border-radius: Theme.radius-control;
         border-width: Theme.hairline;
         border-color: Palette.border-strong;
@@ -232,7 +232,9 @@ component TwoWay inherits Rectangle {
             position: i;
             total: 2;
             target <=> root.destination;
-            inset: 4px;
+            // The ring clears the edge of the group, which is painted over it.
+            inset: 6px;
+            ring-radius: Theme.radius-control - self.inset;
             selected: root.chosen == i;
             available: true;
             clicked => { root.picked(i); }

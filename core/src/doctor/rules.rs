@@ -45,6 +45,8 @@ fn needles(kind: &str) -> &'static [&'static str] {
         "bad_jvm_flag" | "bad_jvm_flag_unknown" | "bad_jvm_flag_no_custom_args" => &[
             "unrecognized vm option",
             "unrecognized option",
+            "heap size:",
+            "improperly specified vm option",
             "could not create the java virtual machine",
         ],
         "mixin_crash_known" | "mixin_crash_unknown" => &[
@@ -183,6 +185,20 @@ fn stem_tokens(file: &str) -> Vec<String> {
         .collect()
 }
 
+/// Is the class from the platform or from a library it ships?
+pub(crate) fn is_platform(class: &str) -> bool {
+    let class = class.to_lowercase();
+    PLATFORM_PREFIXES.iter().any(|p| class.starts_with(p))
+}
+
+/// The id with which a mod is named when only its file is known.
+pub(crate) fn mod_id_of(m: &ModFile) -> String {
+    stem_tokens(&m.file_name)
+        .first()
+        .cloned()
+        .unwrap_or_else(|| m.file_name.clone())
+}
+
 /// The active mod that owns the class (`a/b/C` or `a.b.C`), if there is only one.
 pub(crate) fn class_owner<'m>(input: &'m DoctorInput, class: &str) -> Option<&'m ModFile> {
     let class = class.replace('/', ".").to_lowercase();
@@ -313,6 +329,19 @@ pub(crate) fn missing_class_of_installed_mod(input: &DoctorInput) -> Option<Diag
         let Some(owner) = class_owner(input, class) else {
             continue;
         };
+        // If another mod injected the code that looks for it, that mod is the one built for
+        // another version, not the one it reaches into (`mod_code_crash` names it).
+        let end = c.get(0).map_or(0, |m| m.end());
+        let injected_by_other = text[end..]
+            .lines()
+            .skip(1)
+            .find(|l| l.trim_start().starts_with("at "))
+            .and_then(|l| INJECTED.captures(l))
+            .and_then(|c| file_of_id(input, &c[1]))
+            .is_some_and(|m| m.file_name != owner.file_name);
+        if injected_by_other {
+            return None;
+        }
         let id = stem_tokens(&owner.file_name)
             .first()
             .cloned()
@@ -343,12 +372,22 @@ pub(crate) fn missing_class_of_installed_mod(input: &DoctorInput) -> Option<Diag
 
 re!(SUSPECTED, r"(?im)^\s*suspected mods?:\s*(.+)$");
 re!(PAREN, r"\(([a-z0-9_\-]+)\)");
-re!(FRAME, r"(?m)^\s*at ([\w$.]+)\.[\w$<>]+\(");
+// With or without the class loader in front (`knot//`, `TRANSFORMER/mod@1.0/`).
+re!(FRAME, r"^\s*at (?:[^\s(]*/)?([\w$.]+)\.[\w$<>\-]+\(");
+// Mixin names the methods it adds to a class `handler$abc000$mod_id$name`.
+re!(
+    INJECTED,
+    r"^\s*at [^\s(]*\.\w+\$[a-z]{3}[0-9a-f]{3}\$([\w\-]+)\$[^\s(]*\("
+);
+
+/// Farther from the error than this, an injected method is usually just on the way (mods
+/// that wrap the game loop are in every trace).
+const INJECTED_MAX_DEPTH: usize = 5;
 
 /// The active file of the mod with that id: by the jar's metadata or, without it, the
 /// only one whose name starts with the id (with two it is not guessed: `sodium` is also
 /// a prefix of `sodium-extra`).
-fn suspected_file<'m>(input: &'m DoctorInput, id: &str) -> Option<&'m ModFile> {
+pub(crate) fn suspected_file<'m>(input: &'m DoctorInput, id: &str) -> Option<&'m ModFile> {
     let enabled = || input.mods.iter().filter(|m| m.enabled);
     let by_meta = input.jars.iter().flatten().find_map(|j| match j {
         JarMeta::Mods { mods, .. } => {
@@ -374,8 +413,35 @@ fn suspected_file<'m>(input: &'m DoctorInput, id: &str) -> Option<&'m ModFile> {
     matches.next().is_none().then_some(first)
 }
 
+/// The active file of the mod with that id, by its name; `None` if it is not clear.
+fn file_of_id<'m>(input: &'m DoctorInput, id: &str) -> Option<&'m ModFile> {
+    let id = id.to_lowercase();
+    suspected_file(input, &id)
+        .or_else(|| class_owner(input, &format!("{}.Mixin", id.replace(['_', '-'], ""))))
+}
+
+/// The mod whose code is closest to the error in a trace: the owner of the first frame
+/// that is not from the platform, or the mod that injected that frame into another class.
+/// `None` if there is no such frame; `Some(None)` if there is but the mod is not known.
+fn trace_owner<'m>(input: &'m DoctorInput, trace: &str) -> Option<Option<&'m ModFile>> {
+    let frames = trace.lines().filter_map(|l| Some((l, FRAME.captures(l)?)));
+    for (depth, (line, frame)) in frames.enumerate() {
+        if depth < INJECTED_MAX_DEPTH
+            && let Some(c) = INJECTED.captures(line)
+        {
+            return Some(file_of_id(input, &c[1]));
+        }
+        let class = frame[1].to_lowercase();
+        if !PLATFORM_PREFIXES.iter().any(|p| class.starts_with(p)) {
+            return Some(class_owner(input, &class));
+        }
+    }
+    None
+}
+
 /// The crash happened in a mod's code: the one the crash report names
-/// ("Suspected Mods") or the owner of the first frame that is not from the platform.
+/// ("Suspected Mods") or the one closest to the error in the trace, starting with the
+/// root cause (the last "Caused by").
 pub(crate) fn mod_code_crash(input: &DoctorInput) -> Option<Diagnosis> {
     let crash = input.crash_text.as_deref()?;
     let mut culprit: Option<&ModFile> = None;
@@ -396,14 +462,16 @@ pub(crate) fn mod_code_crash(input: &DoctorInput) -> Option<Diagnosis> {
         }
     }
     if culprit.is_none() {
-        culprit = FRAME
-            .captures_iter(crash)
-            .map(|c| c[1].to_owned())
-            .find(|f| {
-                let f = f.to_lowercase();
-                !PLATFORM_PREFIXES.iter().any(|p| f.starts_with(p))
-            })
-            .and_then(|f| class_owner(input, &f));
+        // The sections after the trace («-- Head --») repeat its frames.
+        let (trace, sections) = crash.split_once("\n-- ").unwrap_or((crash, ""));
+        culprit = trace
+            .split("\nCaused by:")
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .chain([sections])
+            .find_map(|t| trace_owner(input, t))
+            .flatten();
     }
     let m = culprit?;
     let id = stem_tokens(&m.file_name)

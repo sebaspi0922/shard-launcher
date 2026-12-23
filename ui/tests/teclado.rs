@@ -15,7 +15,8 @@ use comun::teclado::{
     self, assert_orden_tab, assert_tab_sin_paradas_invisibles, settle, tab_hasta,
 };
 use comun::{by_id, click_y_settle as click};
-use i_slint_backend_testing::ElementHandle;
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use i_slint_core::item_tree::ItemRc;
 use i_slint_core::items::FocusScope;
 use i_slint_core::window::WindowInner;
 use shard_ui::accounts::{Account, Accounts};
@@ -308,6 +309,24 @@ fn ajustes_cargados() {
     );
 }
 
+/// The thumb of a slider wears the ring only when the focus came with Tab.
+fn deslizador_con_anillo() {
+    let a = app(Route::Settings);
+    cargar_ajustes(&a);
+    let label = "Memoria por defecto";
+    let f = tab_hasta(&a.ui, 60, |f| f.etiqueta == label).expect("Tab llega al deslizador");
+    assert_eq!(f.rol, "Slider");
+    assert_eq!(marcas(&a.ui), 1, "tras Tab");
+    teclado::derecha(&a.ui, &[]);
+    assert_eq!(marcas(&a.ui), 1, "tras una flecha");
+    let slider = ElementHandle::find_by_accessible_label(&a.ui, label)
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Slider))
+        .expect("el deslizador");
+    click(&slider);
+    assert_eq!(nombre_foco(&a.ui), label);
+    assert_eq!(marcas(&a.ui), 0, "tras un clic");
+}
+
 /// The index of Ajustes is one Tab stop, the current section. Arrows, Home and End choose, and
 /// Tab then goes into the chosen section. Without choosing, Tab goes on to the first group.
 fn indice_de_ajustes() {
@@ -490,6 +509,36 @@ fn inicio_orden() {
             "Entrar con Create: Aeronáutica",
         ],
     );
+}
+
+/// The note of a failed launch goes after what was already there. Enter on «Detalles» opens it and
+/// the focus stays on the button.
+fn fallo_en_el_inicio() {
+    let a = app(Route::Home);
+    a.ctl.set_failure(
+        "survival-amigos",
+        shard_ui::launch::Failure::Launch {
+            kind: "java_required".into(),
+            cause: None,
+            message: "hace falta Java 21".into(),
+        },
+    );
+    settle();
+    let round = teclado::recorrer_con_tab(&a.ui, 60);
+    let want = [
+        "Reintentar",
+        "Cambiar instancia",
+        "Detalles",
+        "Cerrar",
+        "Ver todas",
+    ];
+    assert!(round.windows(want.len()).any(|w| w == want), "{round:?}");
+    teclado::quitar_foco(&a.ui);
+    tab_hasta(&a.ui, 60, |f| f.id == "failure-details").expect("Tab llega a «Detalles»");
+    teclado::enter(&a.ui);
+    assert_eq!(by_id(&a.ui, "failure-tech").len(), 1);
+    assert_eq!(nombre_foco(&a.ui), "Ocultar detalles");
+    assert_eq!(anillos(&a.ui), 1);
 }
 
 /// Detail Registros: the filter and nothing invisible.
@@ -855,6 +904,25 @@ fn anillos(ui: &MainWindow) -> usize {
                 .is_some_and(|t| t.iter().any(|(t, _)| t == "FocusRing"))
             && item.first_child().is_some(),
     )
+}
+
+/// Focus marks painted in the whole window, also the one of a slider, which has no `FocusRing`.
+fn marcas(ui: &MainWindow) -> usize {
+    fn cuenta(item: ItemRc) -> usize {
+        let suya = item
+            .element_type_names_and_ids(0)
+            .is_some_and(|t| t.iter().any(|(t, _)| t == "FocusMark"));
+        let mut total = usize::from(suya);
+        let mut hijo = item.first_child();
+        while let Some(h) = hijo {
+            hijo = h.next_sibling();
+            total += cuenta(h);
+        }
+        total
+    }
+    cuenta(ItemRc::new_root(
+        WindowInner::from_pub(ui.window()).component(),
+    ))
 }
 
 fn cargar_ajustes(a: &App) {
@@ -2042,7 +2110,12 @@ fn cuentas_con_teclado() {
     stops.sort();
     assert_eq!(
         stops,
-        ["Cancelar", "Iniciar sesión con Microsoft", "Reintentar"]
+        [
+            "Cancelar",
+            "Detalles",
+            "Iniciar sesión con Microsoft",
+            "Reintentar"
+        ]
     );
 }
 
@@ -2060,10 +2133,12 @@ fn recorridos_con_tab() {
     sin_paradas_invisibles();
     servidores_con_lista();
     ajustes_cargados();
+    deslizador_con_anillo();
     indice_de_ajustes();
     instalar_java_con_teclado();
     instancias_orden();
     inicio_orden();
+    fallo_en_el_inicio();
     registros_sin_paradas_invisibles();
     acciones_de_avisos_skins_registros_y_aspecto();
     avisos_con_teclado();

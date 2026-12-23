@@ -1,0 +1,15 @@
+{
+  "kind": "missing_dependency",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": "fabric-language-kotlin",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "install_dependency",
+    "mod": "fabric-language-kotlin"
+  },
+  "fuente": "github",
+  "url": "https://github.com/barribob/bosses-of-mass-destruction/issues/46",
+  "nota": "Bosses of Mass Destruction requires fabric-language-kotlin, which was missing. The mod owner pointed to the loader's suggested fix (install fabric-language-kotlin) and the reporter confirmed it worked.",
+  "reservado": true
+}

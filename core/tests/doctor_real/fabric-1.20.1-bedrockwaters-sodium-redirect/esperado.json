@@ -1,0 +1,17 @@
+{
+  "kind": "mixin_crash_known",
+  "tambien": [
+    "incompatible_mods"
+  ],
+  "kind_nuevo": false,
+  "culpable": "bedrockwaters",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "disable_mod",
+    "mod": "bedrockwaters"
+  },
+  "fuente": "github",
+  "url": "https://github.com/CaffeineMC/sodium/issues/2544",
+  "nota": "BedrockWaters' Sodium mixin (Redirector redirectGetWaterColor in MixinBiomeColorCache) fails injection; the later NPE crash is a consequence. A Sodium contributor said it is caused by BedrockWaters and a Sodium maintainer (Member) confirmed it is a BedrockWaters bug mixing into Sodium.",
+  "reservado": true
+}

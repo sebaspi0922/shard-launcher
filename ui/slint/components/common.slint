@@ -36,14 +36,15 @@ export component MetaLine inherits HorizontalLayout {
     in property <string> edition-id;
     in property <string> line-id;
     out property <bool> elided: line.elided;
-    spacing: 4px;
-    if root.edition != "": Txt { width: self.preferred-width; text: root.edition; style: root.style; color: root.color; accessible-id: root.edition-id; }
-    if root.edition != "" && root.text != "": Rectangle {
-        width: 2px;
-        height: 2px;
-        y: (parent.height - self.height) / 2;
-        border-radius: 1px;
-        background: root.color;
+    // A space of Inter: the edition and its dot read as the start of the same line.
+    spacing: round(root.style.size * 0.27 / 1px) * 1px;
+    if root.edition != "": Txt {
+        width: self.preferred-width;
+        text: root.text == "" ? root.edition : root.edition + " ·";
+        style: root.style;
+        color: root.color;
+        accessible-label: root.edition;
+        accessible-id: root.edition-id;
     }
     line := Txt { horizontal-stretch: 1; text: root.text; style: root.style; color: root.color; accessible-id: root.line-id; }
 }
@@ -119,13 +120,16 @@ export global Tips {
 export component TipArea inherits TouchArea {
     in property <string> tip;
     in property <TipSide> side: TipSide.below;
+    // What the tooltip goes under: the whole area, or only the text in it that was cut.
+    in property <length> tip-y: 0px;
+    in property <length> tip-height: self.height;
     // What it asked to show: `tip` can change with the pointer still here.
     property <string> asked;
     changed has-hover => {
         if self.has-hover {
             root.asked = root.tip;
         }
-        Tips.hover(self.has-hover, root.asked, root.side, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+        Tips.hover(self.has-hover, root.asked, root.side, self.absolute-position.x, self.absolute-position.y + root.tip-y, self.width, root.tip-height);
     }
     pointer-event(e) => {
         if e.kind == PointerEventKind.down {

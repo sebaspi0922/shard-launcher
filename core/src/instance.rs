@@ -13,9 +13,9 @@ use crate::{Error, Result};
 pub const INSTANCE_SCHEMA: u32 = 1;
 pub const TRASH_RETENTION_SECS: i64 = 30 * 24 * 3600;
 const TRASH_SEPARATOR: &str = "__";
-/// Folder, inside the instance in the trash (or prepared by an import), with its backups.
-pub(crate) const TRASH_BACKUPS: &str = ".backups";
-/// Prefix of the `instances/` folders where an import or a modpack is prepared.
+/// Folder, inside the instance in the trash, with its backups.
+const TRASH_BACKUPS: &str = ".backups";
+/// Prefix of the folders of `instances/` (and `backups/`) where an import or a modpack is prepared.
 const IMPORT_STAGING: &str = ".importando-";
 /// After this, that folder belongs to an import or a modpack that was interrupted.
 const IMPORT_STAGING_MAX_SECS: i64 = 24 * 3600;
@@ -184,6 +184,10 @@ pub struct ImportedFrom {
     /// `roxy`, `dot-minecraft`, `prism`…
     pub kind: String,
     pub original_id: String,
+    /// Folder it came from, where the id is not enough: Roxy's, relative to its `accounts/`. In
+    /// Roxy two instances share the id if one is a copy made by hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     /// Fields that this version does not know (written by a newer Shard); they are kept as they
     /// are, like `Instance::extra`.
     #[serde(flatten)]
@@ -357,11 +361,15 @@ pub(crate) fn otra_con_mayusculas(instances: &Path, id: &str) -> Result<Option<S
 /// system releases it if the process dies.
 pub(crate) struct Staging {
     dir: PathBuf,
+    /// Where the backups it brings are gathered, a folder of the same name in `backups/` that is
+    /// only created if it brings any. `instances/` may be a link to another disk, and a folder
+    /// cannot be moved from one to the other.
+    pub(crate) backups: PathBuf,
     lock: std::sync::Mutex<Option<std::fs::File>>,
 }
 
 impl Staging {
-    fn new(dir: PathBuf) -> Result<Self> {
+    fn new(dir: PathBuf, backups: PathBuf) -> Result<Self> {
         let path = dir.join(IMPORT_STAGING_LOCK);
         let file = std::fs::File::create(&path).map_err(|e| Error::io(&path, e))?;
         // On a disk without locks the sweep cannot take it either, and leaves the folder.
@@ -370,6 +378,7 @@ impl Staging {
         }
         Ok(Self {
             dir,
+            backups,
             lock: std::sync::Mutex::new(Some(file)),
         })
     }
@@ -385,9 +394,10 @@ impl Staging {
         }
     }
 
-    /// Deletes the folder, which is only its owner's.
+    /// Deletes the folder and its backups, which are only its owner's.
     pub(crate) async fn discard(self) {
         self.release();
+        let _ = tokio::fs::remove_dir_all(&self.backups).await;
         let _ = tokio::fs::remove_dir_all(&self.dir).await;
     }
 }
@@ -637,16 +647,16 @@ impl Core {
         loop {
             let n = SIGUIENTE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let nombre = format!("{IMPORT_STAGING}{}-{}-{n}", now_secs(), std::process::id());
-            let dir = instances.join(nombre);
+            let dir = instances.join(&nombre);
             match tokio::fs::create_dir(&dir).await {
-                Ok(()) => return Staging::new(dir),
+                Ok(()) => return Staging::new(dir, self.paths().backups_dir().join(nombre)),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(Error::io(&dir, e)),
             }
         }
     }
 
-    /// Places `staged` (an import or a modpack, from `import_staging_dir`, with its `.backups` if
+    /// Places `staged` (an import or a modpack, from `import_staging_dir`, with its backups if
     /// any) as the instance `planned`, the id the plan foresaw. If between the plan and now
     /// another took it (its folder or `backups/<id>`), it uses the next free one: nothing is ever
     /// written into someone else's folder.
@@ -679,8 +689,8 @@ impl Core {
         loop {
             let (de, a) = (staged.to_path_buf(), self.instance_dir(&instance.id)?);
             let backups = self.paths().backups_dir().join(&instance.id);
-            let nueva = instance.clone();
-            // Writing `instance.json`, reserving (exclusive `create_dir`), moving and extracting
+            let (nueva, trae) = (instance.clone(), staged.backups.clone());
+            // Writing `instance.json`, reserving (exclusive `create_dir`), moving and placing
             // the backups all go on the same thread: if the future is dropped halfway, the thread
             // finishes anyway and no folder without an instance is left taking up the id. The
             // `instance.json` goes first, so that not even a power cut leaves the files under the
@@ -698,7 +708,7 @@ impl Core {
                     return Ok(Err(e));
                 }
                 let _ = std::fs::remove_file(a.join(IMPORT_STAGING_LOCK));
-                let r = sacar_backups(&a, &backups);
+                let r = colocar_backups(&trae, &backups);
                 if r.is_err() {
                     // This import or modpack reserved the folder: everything inside is its own.
                     let _ = std::fs::remove_dir_all(&a);
@@ -720,18 +730,21 @@ impl Core {
     /// a day at `ahora`: by the name they belong to one of them and by the lock none is still
     /// running, neither here nor in another process.
     pub(crate) async fn purge_stale_imports(&self, ahora: i64) {
-        let instances = self.paths().instances_dir();
+        let (instances, backups) = (self.paths().instances_dir(), self.paths().backups_dir());
         let _ = blocking(move || {
-            let Ok(entradas) = std::fs::read_dir(&instances) else {
-                return Ok(());
-            };
-            for e in entradas.flatten() {
+            let entradas = |dir| std::fs::read_dir(dir).into_iter().flatten().flatten();
+            // The lock is in `instances/`: backups are left over once that folder is gone.
+            for e in entradas(&instances).chain(entradas(&backups)) {
                 let nombre = e.file_name().to_string_lossy().into_owned();
                 let creada = nombre
                     .strip_prefix(IMPORT_STAGING)
                     .and_then(|resto| resto.split('-').next())
                     .and_then(|t| t.parse::<i64>().ok());
                 let es_carpeta = e.file_type().is_ok_and(|t| t.is_dir());
+                let owner = instances.join(&nombre);
+                if e.path() != owner && owner.exists() {
+                    continue;
+                }
                 if es_carpeta && creada.is_some_and(|t| is_stale_staging(&e.path(), t, ahora)) {
                     let _ = std::fs::remove_dir_all(e.path());
                 }
@@ -1208,27 +1221,15 @@ fn reservar_y_mover(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir(to)?;
     // `rename` replaces the own empty folder: on Linux, macOS and Windows 10+ on NTFS.
     let r = std::fs::rename(from, to);
-    // FAT, exFAT or an old Windows do not overwrite a folder, and an antivirus or the indexer
-    // with a freshly copied file open make the `rename` fail for a moment: the reservation is
-    // removed and it is tried again, with a few short waits. If in that gap another one
-    // reserves it, the `rename` collides and it moves on to the next id.
+    // FAT, exFAT or an old Windows do not overwrite a folder: the reservation is removed and it is
+    // tried again. If in that gap another one reserves it, the `rename` collides and it moves on to
+    // the next id.
     #[cfg(windows)]
     if r.as_ref()
         .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
     {
         std::fs::remove_dir(to)?;
-        let mut r = std::fs::rename(from, to);
-        for ms in [50, 100, 200, 400, 800] {
-            let denegado = r
-                .as_ref()
-                .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
-            if !denegado || to.exists() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(ms));
-            r = std::fs::rename(from, to);
-        }
-        return r.map_err(|e| {
+        return rename_waiting(from, to).map_err(|e| {
             if to.exists() && from.exists() {
                 std::io::ErrorKind::AlreadyExists.into()
             } else {
@@ -1240,6 +1241,22 @@ fn reservar_y_mover(from: &Path, to: &Path) -> std::io::Result<()> {
         let _ = std::fs::remove_dir(to);
     }
     r
+}
+
+/// Renames the folder `from` to `to`, which does not exist. On Windows, an antivirus or the indexer
+/// with a freshly copied file open make it fail for a moment: it is tried again, with a few short
+/// waits.
+fn rename_waiting(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    for ms in [50, 100, 200, 400, 800] {
+        match std::fs::rename(from, to) {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && !to.exists() => {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+            }
+            r => return r,
+        }
+    }
+    std::fs::rename(from, to)
 }
 
 /// Creates the instance in `dir` if it was free (`false` if it belongs to someone else). If
@@ -1266,18 +1283,17 @@ fn crear_en(dir: &Path, instance: &Instance) -> Result<bool> {
 /// `backups`. The id first: it is what the following actions use.
 fn colocar_recuperada(dir: &Path, instance: &Instance, backups: &Path) -> Result<()> {
     write_json_std(&dir.join("instance.json"), instance)?;
-    sacar_backups(dir, backups)
+    colocar_backups(&dir.join(TRASH_BACKUPS), backups)
 }
 
-/// Moves the backups that the instance just moved to `dir` brings (from the trash or the import)
-/// to `backups`.
-fn sacar_backups(dir: &Path, backups: &Path) -> Result<()> {
-    let dentro = dir.join(TRASH_BACKUPS);
-    if dentro.exists() {
+/// Moves the backups `de` that an instance brings (from the trash or the import), if any, to
+/// `backups`.
+fn colocar_backups(de: &Path, backups: &Path) -> Result<()> {
+    if de.exists() {
         if let Some(padre) = backups.parent() {
             std::fs::create_dir_all(padre).map_err(|e| Error::io(padre, e))?;
         }
-        std::fs::rename(&dentro, backups).map_err(|e| Error::io(&dentro, e))?;
+        rename_waiting(de, backups).map_err(|e| Error::io(de, e))?;
     }
     Ok(())
 }
@@ -2000,8 +2016,10 @@ mod tests {
         let day = IMPORT_STAGING_MAX_SECS;
         let staged = core.import_staging_dir().await.unwrap();
         std::fs::create_dir(staged.join("game")).unwrap();
+        std::fs::create_dir_all(&staged.backups).unwrap();
         core.purge_stale_imports(now_secs() + 3 * day).await;
         assert!(staged.join("game").is_dir(), "swept while in use");
+        assert!(staged.backups.is_dir(), "its backups swept while in use");
 
         // Its lock file is old by now, as after that sleep.
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * day as u64);
@@ -2011,12 +2029,33 @@ mod tests {
         staged.release();
         assert!(!is_stale_staging(&staged, now_secs() - 3 * day, now_secs()));
 
-        let left = staged.to_path_buf();
+        let (left, backups) = (staged.to_path_buf(), staged.backups.clone());
         drop(staged);
         core.purge_stale_imports(now_secs() + day / 2).await;
         assert!(left.is_dir(), "swept before a day");
         core.purge_stale_imports(now_secs() + 3 * day).await;
         assert!(!left.exists(), "an interrupted one stays for ever");
+        assert!(!backups.exists(), "its backups stay for ever");
+    }
+
+    /// An antivirus or the indexer has a freshly copied backup open: it is waited for, as with the
+    /// files of the instance, instead of throwing away all that was copied.
+    #[cfg(windows)]
+    #[test]
+    fn las_copias_esperan_a_quien_las_tiene_abiertas() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (from, to) = (tmp.path().join("from"), tmp.path().join("backups/a"));
+        std::fs::create_dir(&from).unwrap();
+        std::fs::write(from.join("backup-1.zip"), "zip").unwrap();
+        let held = std::fs::File::open(from.join("backup-1.zip")).unwrap();
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(held);
+        });
+        colocar_backups(&from, &to).unwrap();
+        holder.join().unwrap();
+        assert!(to.join("backup-1.zip").is_file());
+        assert!(!from.exists());
     }
 
     /// While it is being placed the hidden folder already has its `instance.json`: it is not

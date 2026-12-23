@@ -1,0 +1,1 @@
+{"mc": "1.20.4", "loader": "neoforge", "loader_version": null, "memory_mb": 4096, "total_memory_mb": null, "jvm_args": [], "required_java": 17, "mods": [{"file": "skin-restorer-2.0.0+1.20.3.jar", "id": "skinrestorer", "enabled": true}]}

@@ -1,0 +1,1 @@
+{"mc": "1.8.9", "loader": "forge", "loader_version": "11.15.1.2318", "memory_mb": 4096, "total_memory_mb": null, "jvm_args": ["-DLWJGL_DISABLE_XRANDR=true", "-Xms512m", "-Xmx4096m", "-Duser.language=en"], "required_java": 8, "mods": [{"file": "viaforge-mc189-4.3.2.jar", "id": "viaforge", "enabled": true}]}

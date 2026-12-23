@@ -1,0 +1,15 @@
+{
+  "kind": "missing_dependency",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": "collective",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "install_dependency",
+    "mod": "collective"
+  },
+  "fuente": "github",
+  "url": "https://github.com/Serilum/.issue-tracker/issues/1869",
+  "nota": "Forge ModSorter reports collective [MISSING] requested by realisticbees (the only enabled mod); the mixin ClassMetadataNotFoundException for Collective classes follows from it. The mod author (repo member) told this reporter to install Collective.",
+  "reservado": false
+}

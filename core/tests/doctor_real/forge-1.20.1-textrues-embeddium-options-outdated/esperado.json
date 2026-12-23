@@ -1,0 +1,17 @@
+{
+  "kind": "incompatible_mods",
+  "tambien": [
+    "mod_code_crash"
+  ],
+  "kind_nuevo": false,
+  "culpable": "textrues_embeddium_options",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "textrues_embeddium_options"
+  },
+  "fuente": "github",
+  "url": "https://github.com/embeddedt/embeddium/issues/184",
+  "nota": "Embeddium's author replied that TexTrue's Embeddium Options needs an update for newer Embeddium (0.3.0) and it cannot be fixed on Embeddium's side; the NoSuchFieldError hideDonationButton is thrown inside the add-on's options screen.",
+  "reservado": true
+}

@@ -1,0 +1,15 @@
+{
+  "kind": "mixin_crash_known",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": "iris",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "iris"
+  },
+  "fuente": "github",
+  "url": "https://github.com/IrisShaders/Iris/issues/2479",
+  "nota": "Crash report blames variantsandventures, but latest.log shows Iris 1.8.0-beta.4's MixinHumanoidArmorLayer failing injection. An Iris contributor replied 'update Iris'; reporter confirmed the crash was gone after updating. A Sodium maintainer flagged the same line in sodium#2775.",
+  "reservado": true
+}

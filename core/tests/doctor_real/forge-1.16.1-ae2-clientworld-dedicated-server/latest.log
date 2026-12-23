@@ -1,0 +1,38 @@
+[04Aug2020 11:33:17.630] [main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: ModLauncher running: args [--gameDir, ., --launchTarget, fmlserver, --fml.forgeVersion, 32.0.106, --fml.mcpVersion, 20200625.160719, --fml.mcVersion, 1.16.1, --fml.forgeGroup, net.minecraftforge]
+[04Aug2020 11:33:18.762] [main/INFO] [cpw.mods.modlauncher.LaunchServiceHandler/MODLAUNCHER]: Launching target 'fmlserver' with arguments [--gameDir, .]
+[04Aug2020 11:33:24.642] [modloading-worker-9/INFO] [net.minecraftforge.common.ForgeMod/FORGEMOD]: Forge mod loading, version 32.0.106, for MC 1.16.1 with MCP 20200625.160719
+[04Aug2020 11:33:24.643] [modloading-worker-9/INFO] [net.minecraftforge.common.MinecraftForge/FORGE]: MinecraftForge v32.0.106 Initialized
+[04Aug2020 11:33:26.216] [modloading-worker-11/ERROR] [net.minecraft.util.Util/]: No data fixer registered for appliedenergistics2:tiny_tnt_primed
+[04Aug2020 11:33:26.844] [modloading-worker-11/FATAL] [net.minecraftforge.fml.loading.RuntimeDistCleaner/DISTXFORM]: Attempted to load class net/minecraft/client/world/ClientWorld for invalid dist DEDICATED_SERVER
+[04Aug2020 11:33:26.845] [modloading-worker-11/ERROR] [net.minecraftforge.fml.javafmlmod.FMLModContainer/LOADING]: Failed to create mod instance. ModID: appliedenergistics2, class appeng.core.AppEng
+java.lang.ExceptionInInitializerError: null
+	at appeng.core.FacadeItemGroup.<init>(FacadeItemGroup.java:43) ~[?:8.0.0-alpha.1]
+	at appeng.core.AppEng.<init>(AppEng.java:123) ~[?:8.0.0-alpha.1]
+	at sun.reflect.NativeConstructorAccessorImpl.newInstance0(Native Method) ~[?:1.8.0_261]
+	at sun.reflect.NativeConstructorAccessorImpl.newInstance(Unknown Source) ~[?:1.8.0_261]
+	at sun.reflect.DelegatingConstructorAccessorImpl.newInstance(Unknown Source) ~[?:1.8.0_261]
+	at java.lang.reflect.Constructor.newInstance(Unknown Source) ~[?:1.8.0_261]
+	at java.lang.Class.newInstance(Unknown Source) ~[?:1.8.0_261]
+	at net.minecraftforge.fml.javafmlmod.FMLModContainer.constructMod(FMLModContainer.java:136) ~[?:32.0]
+	at net.minecraftforge.fml.javafmlmod.FMLModContainer$ErroringConsumer.accept(FMLModContainer.java:190) ~[?:32.0]
+	at net.minecraftforge.fml.ModContainer.transitionState(ModContainer.java:113) ~[?:?]
+	at net.minecraftforge.fml.ModList.lambda$null$11(ModList.java:135) ~[?:?]
+	at java.util.stream.ForEachOps$ForEachOp$OfRef.accept(Unknown Source) [?:1.8.0_261]
+	at java.util.ArrayList$ArrayListSpliterator.forEachRemaining(Unknown Source) [?:1.8.0_261]
+	at java.util.stream.AbstractPipeline.copyInto(Unknown Source) [?:1.8.0_261]
+Caused by: java.lang.RuntimeException: Attempted to load class net/minecraft/client/world/ClientWorld for invalid dist DEDICATED_SERVER
+	at net.minecraftforge.fml.loading.RuntimeDistCleaner.processClassWithFlags(RuntimeDistCleaner.java:71) ~[TestServer.jar:32.0]
+	at cpw.mods.modlauncher.LaunchPluginHandler.offerClassNodeToPlugins(LaunchPluginHandler.java:82) ~[modlauncher-6.1.1.jar:?]
+	at cpw.mods.modlauncher.ClassTransformer.transform(ClassTransformer.java:118) ~[modlauncher-6.1.1.jar:?]
+	at cpw.mods.modlauncher.TransformingClassLoader$DelegatedClassLoader.findClass(TransformingClassLoader.java:247) ~[modlauncher-6.1.1.jar:?]
+	at cpw.mods.modlauncher.TransformingClassLoader.loadClass(TransformingClassLoader.java:134) ~[modlauncher-6.1.1.jar:?]
+	at cpw.mods.modlauncher.TransformingClassLoader.loadClass(TransformingClassLoader.java:96) ~[modlauncher-6.1.1.jar:?]
+	at java.lang.ClassLoader.loadClass(Unknown Source) ~[?:1.8.0_261]
+	at appeng.block.AEBaseBlockItemChargeable.<init>(AEBaseBlockItemChargeable.java:49) ~[?:8.0.0-alpha.1]
+	at appeng.bootstrap.BlockDefinitionBuilder.constructItemFromBlock(BlockDefinitionBuilder.java:203) ~[?:8.0.0-alpha.1]
+	at appeng.bootstrap.BlockDefinitionBuilder.build(BlockDefinitionBuilder.java:147) ~[?:8.0.0-alpha.1]
+	at appeng.core.api.definitions.ApiBlocks.<init>(ApiBlocks.java:478) ~[?:8.0.0-alpha.1]
+	at appeng.core.ApiDefinitions.<init>(ApiDefinitions.java:41) ~[?:8.0.0-alpha.1]
+	at appeng.core.Api.<init>(Api.java:72) ~[?:8.0.0-alpha.1]
+	at appeng.core.Api.<clinit>(Api.java:42) ~[?:8.0.0-alpha.1]
+	... 20 more

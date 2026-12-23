@@ -45,7 +45,7 @@ export component EmptyState inherits VerticalLayout {
     }
 }
 
-// ErrorNote: caja roja con el texto del error y «Detalles» desplegable.
+// ErrorNote: red box with the text of the error, and «Detalles» that opens the technical one.
 export component ErrorNote inherits Rectangle {
     in property <string> message;
     in property <string> detail;
@@ -65,16 +65,17 @@ export component ErrorNote inherits Rectangle {
             Icon { glyph: "\u{f8b6}"; size: 18px; color: Palette.danger; }
             Para { text: root.message; color: Palette.text; horizontal-stretch: 1; }
             if root.detail != "": Rectangle {
-                width: label.preferred-width + 12px;
-                label := Text {
+                width: toggle.width;
+                toggle := TextButton {
+                    // 36 in a line of 21: with `y` it does not make the line taller, it takes the
+                    // room of the padding.
+                    y: (parent.height - self.height) / 2;
+                    pad: 8px;
                     text: root.details-label;
-                    font-family: Theme.family;
-                    font-size: Type.label-medium.size;
-                    font-weight: Type.label-medium.weight;
-                    color: Palette.text-secondary;
-                    font-italic: false;
+                    accessible-expandable: true;
+                    accessible-expanded: root.open;
+                    clicked => { root.open = !root.open; }
                 }
-                TouchArea { mouse-cursor: pointer; clicked => { root.open = !root.open; } }
             }
         }
         if root.open && root.detail != "": Text {
@@ -225,74 +226,114 @@ export component CloseButton inherits Rectangle {
     ta := TipArea { tip: @tr("close"); mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
-// Último fallo de lanzamiento o de partida de una instancia
-// (launch_feedback.dart LaunchFailureNote).
+// The last failure of an instance: the game could not start, or it closed on its own.
 export struct LaunchFailure {
     present: bool,
     title: string,
-    // Texto del error o código de salida e informe (puede tener «\n»).
+    // Text of the error, or the exit code and signal (it can have "\n").
     detail: string,
-    // `kind: mensaje` del núcleo, en monoespaciada.
+    // `kind: message` of the core, or the path of the crash report. Only shown when asked for.
     tech: string,
-    // El juego se cerró mal: ofrece Diagnosticar y Ver registros.
+    // The game did open and closed on its own: there are logs to see.
     crashed: bool,
+    // Doctor covers it: a crash of a Java or Horizon instance.
+    can-diagnose: bool,
 }
 
+// What went wrong and what can be done about it. The technical text waits behind «Detalles».
 export component LaunchFailureNote inherits Rectangle {
     in property <LaunchFailure> failure;
+    // Whose failure it is: another one can fail with the same error, and its details start closed.
+    in property <string> instance;
+    // On the hero: a dark plate without an edge. On a page: a card.
+    in property <bool> over-art;
     callback dismissed;
     callback diagnose;
     callback show-logs;
-    height: lay.preferred-height + 2px;
+    property <bool> open;
+    property <bool> actions: failure.crashed || failure.tech != "";
+    changed failure => { root.open = false; }
+    changed instance => { root.open = false; }
+    height: lay.preferred-height;
     border-radius: Theme.radius-card;
-    background: Palette.tinted(Palette.danger, 0.14);
-    border-width: Theme.hairline;
-    border-color: Palette.danger.with-alpha(0.45);
+    background: over-art ? Palette.art-button : Palette.card(Palette.surface1);
+    border-width: over-art ? 0px : Theme.card-edge;
+    border-color: Palette.border;
     accessible-role: groupbox;
     accessible-label: failure.title;
     lay := HorizontalLayout {
-        x: 1px;
-        y: 1px;
-        width: parent.width - 2px;
         padding-left: 16px;
         padding-top: 12px;
-        padding-right: 8px;
-        padding-bottom: 12px;
-        spacing: 0;
+        padding-right: 4px;
+        padding-bottom: root.actions ? 8px : 12px;
+        spacing: 12px;
         VerticalLayout {
             alignment: start;
-            padding-top: 1px;
-            Icon { glyph: "\u{f8b6}"; size: 20px; color: Palette.danger; }
+            Icon { glyph: "\u{f8b6}"; size: 18px; color: Palette.danger; }
         }
-        Rectangle { width: 12px; }
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: start;
-            Txt { text: root.failure.title; style: Type.title-small; }
+            Txt { text: root.failure.title; style: Type.label; }
             if root.failure.detail != "": VerticalLayout {
-                Rectangle { height: 2px; }
-                Wrapped { text: root.failure.detail; style: Type.body-small; }
+                padding-top: 2px;
+                Wrapped { text: root.failure.detail; style: Type.body; color: Palette.text; max-lines: 3; spaced: true; }
             }
-            if root.failure.tech != "": VerticalLayout {
-                Rectangle { height: 4px; }
+            if root.open && root.failure.tech != "": VerticalLayout {
+                padding-top: 4px;
                 Wrapped {
                     text: root.failure.tech;
                     font-family: Theme.family-mono;
                     natural: 1.32;
                     style: Type.mono;
-                    color: Palette.text-muted;
-                    max-lines: 2;
+                    color: Palette.text-secondary;
+                    spaced: true;
+                    // The sky of the hero has less room than a page.
+                    max-lines: root.over-art ? 4 : 8;
+                    accessible-id: "failure-tech";
                 }
             }
-            if root.failure.crashed: HorizontalLayout {
-                alignment: start;
-                padding-top: 8px;
-                spacing: 4px;
-                TextButton { text: @tr("doctorDiagnose"); icon: "\u{f805}"; icon-size: 16px; pad: 8px; tint: Palette.text; clicked => { root.diagnose(); } }
-                TextButton { text: @tr("launchSeeLogs"); icon: "\u{eb8e}"; icon-size: 16px; pad: 8px; tint: Palette.text; clicked => { root.show-logs(); } }
+            if root.actions: VerticalLayout {
+                padding-top: 4px;
+                Rectangle {
+                    height: 36px;
+                    HorizontalLayout {
+                        // The padding of the first button: its text lines up with the title.
+                        x: -8px;
+                        height: 36px;
+                        alignment: start;
+                        spacing: 4px;
+                        if root.failure.can-diagnose: TextButton {
+                            text: @tr("doctorDiagnose");
+                            pad: 8px;
+                            tint: Palette.text;
+                            accessible-id: "failure-diagnose";
+                            clicked => { root.diagnose(); }
+                        }
+                        if root.failure.crashed: TextButton {
+                            text: @tr("launchSeeLogs");
+                            pad: 8px;
+                            tint: Palette.text;
+                            accessible-id: "failure-logs";
+                            clicked => { root.show-logs(); }
+                        }
+                        if root.failure.tech != "": TextButton {
+                            text: root.open ? @tr("detailsHide") : @tr("details");
+                            pad: 8px;
+                            tint: Palette.text;
+                            accessible-id: "failure-details";
+                            accessible-expandable: true;
+                            accessible-expanded: root.open;
+                            clicked => { root.open = !root.open; }
+                        }
+                    }
+                }
             }
         }
-        CloseButton { clicked => { root.dismissed(); } }
+        Rectangle {
+            width: 40px;
+            // In the corner, level with the title.
+            CloseButton { y: -10px; clicked => { root.dismissed(); } }
+        }
     }
 }
-

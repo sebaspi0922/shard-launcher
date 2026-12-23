@@ -1,0 +1,1 @@
+{"mc": "1.20.6", "loader": "fabric", "loader_version": "0.15.11", "memory_mb": 4096, "total_memory_mb": 23981, "jvm_args": ["-Xms4GB", "-Xmx4GB"], "required_java": 21, "mods": []}

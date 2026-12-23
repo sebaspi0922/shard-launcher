@@ -320,7 +320,12 @@ component WindowButton inherits Rectangle {
         ring-height: root.height - 8px;
         activated => { root.clicked(); }
     }
-    ta := TouchArea { clicked => { fr.clicked(); root.clicked(); } }
+    // The whole height of the title bar, up to the edge of the window.
+    ta := TouchArea {
+        y: -7px;
+        height: parent.height + 14px;
+        clicked => { fr.clicked(); root.clicked(); }
+    }
 }
 
 // One button of the activity chip: it takes the height of the title bar, and its fill under

@@ -1,0 +1,15 @@
+{
+  "kind": "missing_dependency",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": "architectury",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "install_dependency",
+    "mod": "architectury"
+  },
+  "fuente": "github",
+  "url": "https://github.com/Faboslav/friends-and-foes/issues/135",
+  "nota": "Forge exits with code 1: architectury [MISSING], required by friendsandfoes. The mod owner asked whether Architectury API was installed and linked it; the reporter admitted it was missing, and the owner then marked it as a required dependency on CurseForge.",
+  "reservado": false
+}

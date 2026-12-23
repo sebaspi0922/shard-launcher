@@ -22,3 +22,4 @@ CLAUDE.md
 
 # The doctor corpus logs are test data.
 !core/tests/doctor_corpus/**/*.log
+!core/tests/doctor_real/**/*.log

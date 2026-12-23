@@ -6,7 +6,7 @@
 import { Palette, Theme, Type, TextStyle } from "../theme.slint";
 import { Fmt } from "../fmt.slint";
 import { Txt, Wrapped, Icon } from "base.slint";
-import { FocusRing } from "focus.slint";
+import { FocusRing, FocusMark } from "focus.slint";
 import { Icons } from "../icons.slint";
 
 // Material 3 Switch (switchTheme): 52 × 32 track in a 60 × 48 area
@@ -111,6 +111,8 @@ export component Slider inherits Rectangle {
     property <length> span: max(1px, root.width - 2 * inset);
     property <float> fraction: maximum > minimum ? clamp((value - minimum) / (maximum - minimum), 0, 1) : 0;
     property <length> thumb-x: inset + fraction * span;
+    // The focus came with Tab: the thumb wears the ring.
+    property <bool> ring;
     // Halo on hover, drag or focus (overlayColor, radius 24), under the track so as not to dull it.
     if root.enabled && (ta.has-hover || ta.pressed || fs.has-focus): Rectangle {
         x: root.thumb-x - 24px;
@@ -151,6 +153,7 @@ export component Slider inherits Rectangle {
         pointer-event(e) => {
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                 fs.focus();
+                root.ring = false;
                 root.at(self.mouse-x);
             }
         }
@@ -162,6 +165,13 @@ export component Slider inherits Rectangle {
         enabled: root.enabled;
         // It is over `ta`: taking the focus itself, it would keep the first press.
         focus-on-click: false;
+        // Like `FocusRing`, which cannot be used here: it takes the Enter that accepts a dialog.
+        focus-gained(reason) => {
+            if reason != FocusReason.window-activation { root.ring = reason == FocusReason.tab-navigation; }
+        }
+        focus-lost(reason) => {
+            if reason != FocusReason.window-activation { root.ring = false; }
+        }
         key-pressed(e) => {
             if e.text == Key.LeftArrow || e.text == Key.DownArrow {
                 root.set(root.value - root.nudge);
@@ -173,6 +183,13 @@ export component Slider inherits Rectangle {
             }
             reject
         }
+    }
+    if root.ring && fs.has-focus: FocusMark {
+        x: root.thumb-x - 14px;
+        y: (parent.height - 28px) / 2;
+        width: 28px;
+        height: 28px;
+        radius: 10px;
     }
     function at(x: length) {
         set(minimum + clamp((x - inset) / span, 0, 1) * (maximum - minimum));
@@ -187,7 +204,7 @@ export component Slider inherits Rectangle {
     }
 }
 
-// Text SegmentedButton (segmentedButtonTheme, compact density): 32 high in 40,
+// Text SegmentedButton (segmentedButtonTheme): 36 high in 40,
 // all segments the width of the widest, without a selected icon. Up to 5 options.
 // `icons` (optional, one per option) puts a 16 icon before the text
 // (ButtonSegment.icon); `enabled: false` = null onSelectionChanged (Material
@@ -217,8 +234,8 @@ export component SegmentedButton inherits Rectangle {
     m3 := Txt { visible: false; style: Type.label; text: root.options[3]; }
     m4 := Txt { visible: false; style: Type.label; text: root.options[4]; }
     Rectangle {
-        y: 4px;
-        height: 32px;
+        y: 2px;
+        height: 36px;
         border-radius: Theme.radius-control;
         border-width: Theme.hairline;
         border-color: root.enabled ? Palette.border-strong : Palette.border;
@@ -259,11 +276,14 @@ export component SegmentedButton inherits Rectangle {
     // A single Tab stop; ←/→ change segment. The ring surrounds the
     // selected one (outside the group's clip).
     fr := FocusRing {
+        // As high as the ring: the page scrolls to show what has the focus, no more.
+        y: -2px;
+        height: parent.height + 4px;
         enabled: root.enabled;
         ring-x: max(0, root.selected) * root.seg;
         ring-y: 4px;
         ring-width: root.seg;
-        ring-height: 32px;
+        ring-height: 36px;
         other-key(e) => {
             if e.text == Key.LeftArrow && root.selected > 0 {
                 root.pick(root.selected - 1);

@@ -1127,7 +1127,12 @@ fn primer_arranque(a: &App) {
     a.first_run.show(0);
     settle();
     assert!(a.ui.get_first_run());
-    assert_eq!(a.rec.take(), ["detect"]);
+    let asked = a.rec.take();
+    assert!(
+        asked[0].contains("\"first_run_done\":false"),
+        "shown, it is pending until it is finished or skipped: {asked:?}"
+    );
+    assert_eq!(asked[1..], ["detect"]);
     let st = a.ui.global::<FirstRunState>();
 
     // Idioma: «English» se guarda y cambia la UI; «Del sistema» = None.
@@ -1168,7 +1173,12 @@ fn primer_arranque(a: &App) {
 
     // Importar: progreso por origen y resultado.
     click(&primary(&a.ui));
-    assert_eq!(a.rec.take(), ["import roxy=true minecraft=true"]);
+    let asked = a.rec.take();
+    assert_eq!(asked[1..], ["import roxy=true minecraft=true"]);
+    assert!(
+        asked[0].starts_with("prefs ") && asked[0].contains("\"first_run_done\":false"),
+        "closed before the end, the wizard comes back: {asked:?}"
+    );
     assert_eq!(st.get_import_phase(), 1);
     a.first_run.importing("roxy");
     assert_eq!(st.get_roxy_status(), 1);
@@ -1187,7 +1197,7 @@ fn primer_arranque(a: &App) {
     settle();
     assert_eq!(st.get_import_phase(), 2);
     assert_eq!(st.get_import_count(), 3);
-    assert_eq!(a.rec.take(), ["reload"]);
+    assert_eq!(a.rec.take()[0], "reload");
     assert!(
         ElementHandle::find_by_accessible_label(&a.ui, "3 instancias importadas")
             .next()
@@ -1323,6 +1333,248 @@ fn origen_con_su_launcher() {
     }
 }
 
+/// A source that could not be imported does not say it was, and trying again asks only for that
+/// one: a second import of `.minecraft` would be a second instance.
+fn importar_que_falla() {
+    let a = app("es");
+    let st = a.ui.global::<FirstRunState>();
+    a.first_run.show(1);
+    a.first_run.sources(Ok(fixtures::sample_sources()));
+    st.set_minecraft_selected(true);
+    st.invoke_minecraft_toggled(true);
+    settle();
+    a.rec.take();
+    let status = || (st.get_roxy_status(), st.get_minecraft_status());
+
+    click(&primary(&a.ui));
+    assert_eq!(a.rec.take()[1..], ["import roxy=true minecraft=true"]);
+    a.first_run.importing("roxy");
+    assert_eq!(status(), (1, 0), "one after the other");
+    a.first_run.importing("minecraft");
+    a.first_run.source_failed();
+    a.first_run.imported(
+        2,
+        Some(Failure {
+            kind: "io".into(),
+            cause: None,
+            message: "No hay espacio".into(),
+            detail: "d".into(),
+        }),
+    );
+    settle();
+    assert_eq!(status(), (2, 3), "the one that failed says so");
+    assert_eq!(a.rec.take(), ["reload"], "what did come in is listed");
+
+    // Trying again is the main action, and going on without it is next to it.
+    by_label(&a.ui, "Siguiente");
+    assert_eq!(
+        primary(&a.ui).accessible_label().as_deref(),
+        Some("Reintentar")
+    );
+    click(&primary(&a.ui));
+    assert_eq!(a.rec.take()[1..], ["import roxy=false minecraft=true"]);
+    a.first_run.importing("minecraft");
+    a.first_run.imported(1, None);
+    settle();
+    assert_eq!(status(), (2, 2));
+    by_label(&a.ui, "3 instancias importadas");
+    assert!(
+        ElementHandle::find_by_accessible_label(&a.ui, "Reintentar")
+            .next()
+            .is_none()
+    );
+}
+
+/// The only instance still to come cannot be read: that is not «nothing new», and once the folder
+/// is fixed it comes in without starting Shard again.
+fn lo_que_no_se_puede_leer_se_puede_reintentar() {
+    use shard_ui::first_run::RoxyPlan;
+    let a = app("es");
+    a.first_run.show(1);
+    a.first_run.sources(Ok(fixtures::sample_sources()));
+    let plan = |unread| {
+        let mut plan = fixtures::sample_roxy_plan();
+        plan.instances
+            .retain(|i| i.skipped.is_some() || i.original_id == "vanilla-puro");
+        if unread {
+            plan.instances[0].skipped = Some(lcore::notice::unreadable_skipped("/r/saves"));
+        }
+        RoxyPlan { unread, ..plan }
+    };
+    a.first_run.roxy_plan(Ok(plan(true)));
+    settle();
+    let nothing_new = || {
+        let text = "Nada nuevo que importar · reutiliza 1,2 GB de librerías y assets";
+        ElementHandle::find_by_accessible_label(&a.ui, text).count() == 1
+    };
+    assert!(!nothing_new());
+    let label = || primary(&a.ui).accessible_label().unwrap_or_default();
+    assert_eq!(label(), "Importar");
+    a.rec.take();
+    click(&primary(&a.ui));
+    assert_eq!(a.rec.take()[1..], ["import roxy=true minecraft=false"]);
+    a.first_run.importing("roxy");
+    a.first_run.roxy_plan(Ok(plan(true)));
+    a.first_run.source_failed();
+    a.first_run.imported(
+        0,
+        Some(Failure {
+            kind: "io".into(),
+            cause: None,
+            message: "No hay permiso".into(),
+            detail: "d".into(),
+        }),
+    );
+    settle();
+    assert_eq!(label(), "Reintentar");
+    click(&primary(&a.ui));
+    a.first_run.importing("roxy");
+    a.first_run.roxy_plan(Ok(plan(false)));
+    a.first_run.imported(1, None);
+    settle();
+    assert_eq!(label(), "Siguiente");
+    let mut all_in = plan(false);
+    all_in.instances.retain(|i| i.skipped.is_some());
+    a.first_run.roxy_plan(Ok(all_in));
+    settle();
+    assert!(nothing_new());
+    assert_eq!(a.ctl.appearance.prefs().first_run_done, Some(true));
+}
+
+/// Skipped while it copies, the wizard is only done once everything is in: if not, a notice says
+/// so and it comes back on the next start.
+fn saltar_mientras_importa() {
+    for fails in [true, false] {
+        let a = app("es");
+        a.first_run.show(1);
+        a.first_run.sources(Ok(fixtures::sample_sources()));
+        settle();
+        click(&primary(&a.ui));
+        a.first_run.importing("roxy");
+        click(&by_label(&a.ui, "Saltar asistente"));
+        assert!(!a.ui.get_first_run());
+        let done = || a.ctl.appearance.prefs().first_run_done;
+        assert_eq!(done(), Some(false), "still copying");
+        if fails {
+            a.first_run.source_failed();
+        }
+        a.first_run.imported(
+            1,
+            fails.then(|| Failure {
+                kind: "io".into(),
+                cause: None,
+                message: "No hay espacio.".into(),
+                detail: "d".into(),
+            }),
+        );
+        settle();
+        assert_eq!(done(), Some(!fails));
+        assert_eq!(a.ui.get_toast_shown(), fails);
+        if fails {
+            // Closing the window may leave Shard in the tray, where it does not come back.
+            assert_eq!(
+                a.ui.get_toast_message(),
+                "No se importó todo. No hay espacio. Para reintentarlo, sal de Shard y ábrelo de nuevo."
+            );
+        }
+    }
+}
+
+/// What was left unticked can still come in after the first import, and `.minecraft` only once,
+/// also if the wizard was closed and comes back.
+fn importar_lo_que_quedo_sin_marcar() {
+    let checkbox = |a: &App| {
+        ElementHandle::find_by_accessible_label(&a.ui, "Launcher oficial (.minecraft)")
+            .find(|e| e.accessible_checked().is_some())
+            .expect("casilla de .minecraft")
+    };
+    let a = app("es");
+    let st = a.ui.global::<FirstRunState>();
+    a.first_run.show(1);
+    a.first_run.sources(Ok(fixtures::sample_sources()));
+    settle();
+    click(&primary(&a.ui));
+    a.first_run.importing("roxy");
+    settle();
+    click(&checkbox(&a));
+    assert!(!st.get_minecraft_selected(), "not while it copies");
+    a.first_run.imported(1, None);
+    settle();
+    let label = || primary(&a.ui).accessible_label().unwrap_or_default();
+    assert_eq!(label(), "Siguiente");
+    a.rec.take();
+    click(&checkbox(&a));
+    assert_eq!(a.rec.take(), ["plan-minecraft"]);
+    assert_eq!(label(), "Importar");
+    click(&primary(&a.ui));
+    assert_eq!(a.rec.take()[1..], ["import roxy=false minecraft=true"]);
+    a.first_run.importing("minecraft");
+    a.first_run.imported(1, None);
+    settle();
+    assert_eq!((label().as_str(), st.get_import_count()), ("Siguiente", 2));
+
+    let done = |a: &App| a.ctl.appearance.prefs().first_run_done;
+    assert_eq!(
+        done(&a),
+        Some(true),
+        "closed on the next steps, the wizard does not come back"
+    );
+
+    // One that failed can be left out, and it still says so.
+    let a = app("es");
+    let st = a.ui.global::<FirstRunState>();
+    a.first_run.show(1);
+    a.first_run.sources(Ok(fixtures::sample_sources()));
+    settle();
+    click(&primary(&a.ui));
+    a.first_run.importing("roxy");
+    a.first_run.source_failed();
+    a.first_run.imported(
+        0,
+        Some(Failure {
+            kind: "io".into(),
+            cause: None,
+            message: "No hay permiso".into(),
+            detail: "d".into(),
+        }),
+    );
+    settle();
+    click(
+        &ElementHandle::find_by_accessible_label(&a.ui, "Roxy Launcher")
+            .find(|e| e.accessible_checked().is_some())
+            .expect("casilla de Roxy"),
+    );
+    assert!(!st.get_roxy_selected());
+    by_label(&a.ui, "No hay permiso");
+    click(&checkbox(&a));
+    a.rec.take();
+    click(&primary(&a.ui));
+    assert_eq!(a.rec.take()[1..], ["import roxy=false minecraft=true"]);
+    a.first_run.importing("minecraft");
+    a.first_run.imported(1, None);
+    settle();
+    assert_eq!((st.get_roxy_status(), st.get_minecraft_status()), (3, 2));
+    assert_eq!(done(&a), Some(false), "Roxy is still to come");
+
+    // It came back: that `.minecraft` is in, and Roxy has nothing new.
+    let a = app("es");
+    let st = a.ui.global::<FirstRunState>();
+    a.first_run.show(1);
+    a.first_run.sources(Ok(shard_ui::first_run::Sources {
+        minecraft_in: true,
+        ..fixtures::sample_sources()
+    }));
+    a.first_run.roxy_plan(Ok(Default::default()));
+    settle();
+    assert_eq!(st.get_minecraft_status(), 2);
+    click(&checkbox(&a));
+    assert!(!st.get_minecraft_selected());
+    assert_eq!(
+        primary(&a.ui).accessible_label().as_deref(),
+        Some("Siguiente")
+    );
+}
+
 #[test]
 fn fase5() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -1347,4 +1599,8 @@ fn fase5() {
     primer_arranque(&a);
     avisos_de_importar_en_el_idioma_de_la_interfaz();
     origen_con_su_launcher();
+    importar_que_falla();
+    lo_que_no_se_puede_leer_se_puede_reintentar();
+    saltar_mientras_importa();
+    importar_lo_que_quedo_sin_marcar();
 }

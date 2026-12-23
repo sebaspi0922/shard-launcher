@@ -5,7 +5,9 @@
     "culpable": 69.8,
     "arreglo": 70.0,
     "falsos_positivos": 0.0,
-    "desconocido": 8.6
+    "desconocido": 8.6,
+    "acusa_inocente": 8.6,
+    "no_seguro": 18.6
   },
   "ajuste": {
     "casos": 56,
@@ -13,7 +15,9 @@
     "culpable": 68.6,
     "arreglo": 71.7,
     "falsos_positivos": 0.0,
-    "desconocido": 5.4
+    "desconocido": 5.4,
+    "acusa_inocente": 10.7,
+    "no_seguro": 17.1
   },
   "reservados": {
     "casos": 14,
@@ -21,6 +25,8 @@
     "culpable": 75.0,
     "arreglo": 64.3,
     "falsos_positivos": 0.0,
-    "desconocido": 21.4
+    "desconocido": 21.4,
+    "acusa_inocente": 0.0,
+    "no_seguro": 25.0
   }
 }

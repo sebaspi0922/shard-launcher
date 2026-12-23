@@ -21,9 +21,9 @@ use shard_ui::launch::Failure;
 use shard_ui::notices::{CrashNotice, UpdateView};
 use shard_ui::prefs::UiPrefs;
 use shard_ui::theme::Style;
-use shard_ui::window::Shell;
+use shard_ui::window::{Shell, scale_changed};
 use shard_ui::{
-    AccountsState, Backdrop, BackdropKind, ContentState, Fmt, HomeState, InstanceState,
+    AccountsState, Backdrop, BackdropKind, ContentState, Fmt, HeroSun, HomeState, InstanceState,
     InstancesState, LaunchPhase, LoadState, MainWindow, ModpackNotice, Notices, Palette, Route,
     StopState, Theme, Tips, UpdatePhase, fixtures,
 };
@@ -698,6 +698,9 @@ fn icono_con_el_paisaje() {
     assert!(st.invoke_icon_art("a".into(), 40.0) == icon);
     assert!(a.ctl.instance_icon("b", 40.0) != icon);
     assert_eq!(a.ctl.landscapes_painted(), before);
+    // A cover is painted at the size it asks for, and not stretched to it.
+    let cover = st.invoke_art("a".into(), 273.0, 120.0);
+    assert_eq!((cover.size().width, cover.size().height), (273, 120));
 }
 
 fn jugar_con_progreso_hasta_en_juego() {
@@ -845,6 +848,171 @@ fn fallo_al_lanzar_y_cerrar_el_aviso() {
         "No se encontró el servidor. Comprueba que tienes conexión a internet."
     );
     assert_eq!(f.tech, "network/dns: dns error");
+}
+
+/// Where the hero and what is always in it are: position and size.
+fn sitio_del_hero(ui: &MainWindow) -> [[f32; 4]; 4] {
+    ["hero", "txt-hero-name", "hero-play-btn", "hero-picker-btn"].map(|id| {
+        let e = &by_id(ui, id)[0];
+        let (p, s) = (e.absolute_position(), e.size());
+        [p.x, p.y, s.width, s.height]
+    })
+}
+
+/// A failed launch leaves its note over the sky: nothing that was in the hero moves, not even with
+/// the technical text, which only shows when asked for.
+fn el_fallo_no_mueve_el_hero() {
+    for (w, h) in [(1280.0, 800.0), (960.0, 600.0)] {
+        let a = home_app("es");
+        resize_physical(&a.ui, w, h);
+        let at_rest = sitio_del_hero(&a.ui);
+        let still = |when: &str| {
+            assert_eq!(sitio_del_hero(&a.ui), at_rest, "{w} × {h}, {when}");
+        };
+        a.ctl.set_failure(
+            "survival-amigos",
+            Failure::Launch {
+                kind: "java_required".into(),
+                cause: None,
+                message: "hace falta Java 21".into(),
+            },
+        );
+        settle();
+        still("with the note");
+        let note = &by_id(&a.ui, "hero-failure")[0];
+        let name = &by_id(&a.ui, "txt-hero-name")[0];
+        assert!(
+            bottom(note) <= name.absolute_position().y,
+            "{w} × {h}: over the name"
+        );
+        assert!(by_id(&a.ui, "failure-tech").is_empty());
+        // The game never opened: there is nothing for the Doctor to read, nor logs.
+        assert!(by_id(&a.ui, "failure-diagnose").is_empty());
+        assert!(by_id(&a.ui, "failure-logs").is_empty());
+        assert_eq!(labels(&a.ui, "failure-details"), ["Detalles"]);
+        click(&by_id(&a.ui, "failure-details")[0]);
+        assert_eq!(
+            labels(&a.ui, "failure-tech"),
+            ["java_required: hace falta Java 21"]
+        );
+        assert_eq!(labels(&a.ui, "failure-details"), ["Ocultar detalles"]);
+        still("with its details");
+        click(&inside(&by_id(&a.ui, "hero-failure")[0], "Cerrar"));
+        assert!(by_id(&a.ui, "hero-failure").is_empty());
+        still("closed");
+    }
+}
+
+/// The same place for the unverified download, which shows while it launches.
+fn el_aviso_de_descarga_no_mueve_el_hero() {
+    let a = home_app("es");
+    let at_rest = sitio_del_hero(&a.ui);
+    let hs = a.ui.global::<HomeState>();
+    let mut h = hs.get_hero();
+    h.launch.notice = "No se pudo verificar lib-1.jar: Maven no publica su SHA-1.".into();
+    hs.set_hero(h);
+    settle();
+    assert_eq!(by_id(&a.ui, "hero-notice").len(), 1);
+    assert_eq!(sitio_del_hero(&a.ui), at_rest);
+}
+
+/// Another instance that failed with the very same error starts with its details closed.
+fn el_mismo_fallo_en_otra_instancia_llega_cerrado() {
+    let a = home_app("es");
+    let hs = a.ui.global::<HomeState>();
+    for id in ["survival-amigos", "vanilla-puro"] {
+        a.ctl.set_failure(
+            id,
+            Failure::Launch {
+                kind: "java_required".into(),
+                cause: None,
+                message: "hace falta Java 21".into(),
+            },
+        );
+    }
+    settle();
+    let first = hs.get_hero_failure();
+    click(&by_id(&a.ui, "failure-details")[0]);
+    assert_eq!(by_id(&a.ui, "failure-tech").len(), 1);
+    hs.invoke_select("vanilla-puro".into());
+    settle();
+    assert_eq!(hs.get_hero().id, "vanilla-puro");
+    assert_eq!(hs.get_hero_failure(), first);
+    assert!(by_id(&a.ui, "failure-tech").is_empty());
+    assert_eq!(labels(&a.ui, "failure-details"), ["Detalles"]);
+}
+
+/// In a low hero the sun can be under the note, which would cut it: it fades, as it does under the
+/// name.
+fn el_sol_se_apaga_bajo_el_aviso() {
+    let a = home_app("es");
+    let hs = a.ui.global::<HomeState>();
+    // The note starts 32 px from the corner; the fade reaches above it.
+    hs.set_hero_sun(HeroSun {
+        x: 300.0,
+        y: 60.0,
+        half: 40.0,
+        sky: slint::Color::from_rgb_u8(255, 0, 255),
+    });
+    let blue_above = || {
+        settle();
+        let p = by_id(&a.ui, "hero")[0].absolute_position();
+        let shot = a.ui.window().take_snapshot().unwrap();
+        let (x, y) = ((p.x + 300.0) as usize, (p.y + 20.0) as usize);
+        shot.as_slice()[y * shot.width() as usize + x].b
+    };
+    let clear = blue_above();
+    let mut h = hs.get_hero();
+    h.launch.notice = "No se pudo verificar lib-1.jar: Maven no publica su SHA-1.".into();
+    hs.set_hero(h);
+    let faded = blue_above();
+    assert!(faded > clear.saturating_add(40), "{clear} → {faded}");
+}
+
+/// After a crash the note and the strip offer the Doctor only where it can read something: not in
+/// Bedrock. The path of the report is one of the details.
+fn cierre_segun_la_edicion() {
+    for (id, edition, doctor) in [
+        ("survival-amigos", "bedrock", 0),
+        ("skyblock-tecnico", "horizon", 1),
+        ("create-aeronautica", "java", 1),
+    ] {
+        let a = home_app("es");
+        a.ctl.set_instances(mixta());
+        a.ui.global::<HomeState>().invoke_select(id.into());
+        settle();
+        assert_eq!(a.ui.global::<HomeState>().get_hero().edition, edition);
+        a.ctl.on_event(&Event::GameCrashed {
+            game_id: 21,
+            instance_id: id.into(),
+            crash_report: Some("/x/crash.txt".into()),
+            signal: None,
+        });
+        a.ctl.on_event(&Event::GameExited {
+            game_id: 21,
+            instance_id: id.into(),
+            code: Some(1),
+            seconds_played: 5,
+        });
+        settle();
+        let count = |what: &str| by_id(&a.ui, what).len();
+        assert_eq!(count("hero-failure"), 1, "{edition}");
+        assert_eq!(count("failure-diagnose"), doctor, "{edition}");
+        assert_eq!(count("failure-logs"), 1, "{edition}");
+        assert_eq!(count("failure-details"), 1, "{edition}");
+        assert_eq!(count("crash-diagnose"), doctor, "{edition}, the strip");
+        assert_eq!(count("crash-logs"), 1, "{edition}, the strip");
+        let f = a.ui.global::<HomeState>().get_hero_failure();
+        assert_eq!(f.detail, "El juego terminó con el código 1.", "{edition}");
+        assert!(f.tech.contains("/x/crash.txt"), "{edition}: {}", f.tech);
+        assert_eq!(
+            a.ctl.launch_failure(id).can_diagnose,
+            doctor == 1,
+            "{edition}, on its page"
+        );
+        click(&by_id(&a.ui, "failure-logs")[0]);
+        assert_eq!(a.log.0.borrow().last().unwrap(), &format!("logs {id}"));
+    }
 }
 
 fn aviso_de_cierre_inesperado() {
@@ -1749,6 +1917,28 @@ fn cabe_en_1366x768_con_escala_alta() {
     resize_physical(&a.ui, 1280.0, 800.0);
 }
 
+/// The desktop scale changes with the window open (X11): a frame painted before the new size
+/// arrives fits in the window and is at its final scale, and the same scale announced again
+/// changes nothing.
+fn la_escala_cambia_con_la_ventana_abierta() {
+    let a = home_app("es");
+    let window = a.ui.window();
+    window.set_size(slint::PhysicalSize::new(1120, 640));
+    settle();
+    for system in [1.25, 1.0, 2.0] {
+        for notice in ["primera", "repetida"] {
+            scale_changed(window, system);
+            let sf = window.scale_factor();
+            assert!((sf - 0.8).abs() < 1e-4, "a {system}, {notice}: total {sf}");
+            // Panics if the window does not fit in its own buffer.
+            window.take_snapshot().unwrap();
+            settle();
+        }
+    }
+    window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 1.0 });
+    resize_physical(&a.ui, 1280.0, 800.0);
+}
+
 /// Bottom edge of an element, in logical pixels.
 fn bottom(e: &ElementHandle) -> f32 {
     e.absolute_position().y + e.size().height
@@ -1860,6 +2050,11 @@ fn interacciones() {
     jugar_con_progreso_hasta_en_juego();
     iniciando_pasa_a_en_juego_a_los_20_s();
     fallo_al_lanzar_y_cerrar_el_aviso();
+    el_fallo_no_mueve_el_hero();
+    el_aviso_de_descarga_no_mueve_el_hero();
+    el_mismo_fallo_en_otra_instancia_llega_cerrado();
+    el_sol_se_apaga_bajo_el_aviso();
+    cierre_segun_la_edicion();
     aviso_de_cierre_inesperado();
     cierre_por_senal();
     aviso_de_version_nueva();
@@ -1882,5 +2077,6 @@ fn interacciones() {
     el_globo_del_avatar_sale_al_venir_de_ajustes();
     estilos_y_escala_de_ui();
     cabe_en_1366x768_con_escala_alta();
+    la_escala_cambia_con_la_ventana_abierta();
     se_adapta_al_ancho_de_la_ventana();
 }

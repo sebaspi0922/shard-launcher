@@ -301,7 +301,7 @@ pub const SCENES: &[Scene] = &[
             )
         },
     },
-    // Mixed library: the edition word on the covers, the rows and the hero (a Bedrock one).
+    // Mixed library: the edition word on the cards, the rows and the hero (a Bedrock one).
     Scene {
         name: "instances_mixed_es",
         lang: "es",
@@ -651,6 +651,28 @@ pub const SCENES: &[Scene] = &[
                 "survival-amigos",
                 "Mundo de verano",
                 Ok(fixtures::worlds::sample_datapacks()),
+            );
+        },
+    },
+    // The game closed on its own: its note between the header and the tabs.
+    Scene {
+        name: "instance_crash_en",
+        lang: "en",
+        language: Some("en"),
+        setup: |c| {
+            let id = "survival-amigos";
+            detail(c, id, InstanceTab::Worlds);
+            c.worlds.listed(id, Ok(fixtures::worlds::sample_worlds()));
+            c.ctl.set_failure(
+                id,
+                Failure::Crash {
+                    code: Some(1),
+                    crash_report: Some(
+                        "/home/ana/.local/share/shard/instances/survival-amigos/crash-reports/crash-2026-12-21_20.17.00-client.txt"
+                            .into(),
+                    ),
+                    signal: None,
+                },
             );
         },
     },

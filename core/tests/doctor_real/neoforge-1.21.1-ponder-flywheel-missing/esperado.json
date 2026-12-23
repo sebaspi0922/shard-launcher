@@ -1,0 +1,15 @@
+{
+  "kind": "missing_dependency",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": "flywheel",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "install_dependency",
+    "mod": "flywheel"
+  },
+  "fuente": "github",
+  "url": "https://github.com/Aupoex/CasualSwing/issues/4",
+  "nota": "NeoForge reports flywheel [MISSING], required by ponder (pulled in by CasualSwing 1.0.1). The mod owner fixed it by bundling flywheel in CasualSwing 1.0.2; installing flywheel or updating CasualSwing resolves it.",
+  "reservado": true
+}

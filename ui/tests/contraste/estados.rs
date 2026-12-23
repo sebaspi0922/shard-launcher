@@ -2,7 +2,7 @@
 //! open menus of each screen, and the custom backgrounds. Each one starts from a scene and
 //! changes the state globals, as the controllers would.
 
-use crate::comun::{by_id, click};
+use crate::comun::{by_id, click, settle};
 use crate::escenas::{Ctx, detail, parando, type_into};
 
 use shard_ui::accounts::{Account, DeviceCode};
@@ -114,8 +114,12 @@ fn falla_el_inicio(c: &Ctx, kind: &str) {
 }
 
 fn se_cierra(c: &Ctx) {
+    se_cierra_en(c, "survival-amigos");
+}
+
+fn se_cierra_en(c: &Ctx, id: &str) {
     c.ctl.set_failure(
-        "survival-amigos",
+        id,
         Failure::Crash {
             code: Some(1),
             crash_report: Some("crash-2026-12-21_20.17.00-client.txt".into()),
@@ -199,6 +203,7 @@ pub const ESTADOS: &[Estado] = &[
     // The rail with only its icons, and its tooltip.
     estrecha("home_es"),
     estrecha("instances_grid_es"),
+    estrecha("instances_mixed_es"),
     estrecha("notices_both_es"),
     // Ajustes without its index.
     estrecha("settings_es"),
@@ -301,8 +306,8 @@ pub const ESTADOS: &[Estado] = &[
         st.set_hero(h);
     }),
     est("home_es", "el juego se cerró", se_cierra),
-    // The brightest art there is under the data line of the hero: with a long one, that leaves
-    // the veil of the left side, and with the failure note, that pushes it up.
+    // The brightest art there is under the data line of the hero, with a long one that leaves the
+    // veil of the left side, and behind the failure note and its technical text.
     est("home_es", "nieve en el héroe", |c| {
         let st = c.ui.global::<HomeState>();
         st.invoke_select("vanilla-puro".into());
@@ -323,6 +328,17 @@ pub const ESTADOS: &[Estado] = &[
             },
         );
     }),
+    est(
+        "home_es",
+        "nieve en el héroe, un fallo y sus detalles",
+        |c| {
+            c.ui.global::<HomeState>()
+                .invoke_select("vanilla-puro".into());
+            se_cierra_en(c, "vanilla-puro");
+            settle();
+            click(&by_id(c.ui, "failure-details")[0]);
+        },
+    ),
     est("home_es", "nieve en el héroe, en marcha", |c| {
         c.ui.global::<HomeState>()
             .invoke_select("vanilla-puro".into());
@@ -798,12 +814,29 @@ pub const ESTADOS: &[Estado] = &[
         c.ctl.set_phase("vanilla-puro", Phase::Running);
         parando(c, "vanilla-puro");
     }),
+    // The text ends nearer the light part of the veil.
+    Estado {
+        ventana: (960.0, 600.0),
+        ..est(
+            "instance_worlds_es",
+            "nieve en la cabecera estrecha, en marcha",
+            |c| {
+                detail(c, "vanilla-puro", InstanceTab::Worlds);
+                c.ctl.set_phase("vanilla-puro", Phase::Running);
+            },
+        )
+    },
     est("instance_worlds_es", "no existe", |c| {
         let st = c.ui.global::<InstanceState>();
         st.set_found(false);
         st.set_loading(false);
     }),
     est("instance_worlds_es", "el juego se cerró", se_cierra),
+    est("instance_worlds_es", "el juego se cerró, detalles", |c| {
+        se_cierra(c);
+        settle();
+        click(&by_id(c.ui, "failure-details")[0]);
+    }),
     est("instance_worlds_es", "el lanzamiento falló", |c| {
         c.ctl.set_failure(
             "survival-amigos",
@@ -1384,7 +1417,7 @@ pub const ESTADOS: &[Estado] = &[
         st.set_import_error(que());
         st.set_import_error_detail(detalle());
         st.set_roxy_status(2);
-        st.set_minecraft_status(2);
+        st.set_minecraft_status(3);
     }),
     // Ajustes.
     est("settings_es", "cargando", |c| {

@@ -1,0 +1,15 @@
+{
+  "kind": "java_version_mismatch",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": null,
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "install_java",
+    "major": 8
+  },
+  "fuente": "github",
+  "url": "https://github.com/PrismLauncher/PrismLauncher/issues/5120",
+  "nota": "Forge 1.8.9 (LaunchWrapper) was started on Java 25 after the launcher's compatibility check was bypassed; LaunchWrapper casts the app class loader to URLClassLoader, which fails on Java 9+. A Prism maintainer replied that Java 8 must be selected for the instance.",
+  "reservado": true
+}

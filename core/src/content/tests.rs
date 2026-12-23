@@ -3950,6 +3950,7 @@ async fn un_arreglo_de_contenido_que_no_se_puede_resolver_no_deja_backup() {
     assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
 }
 
+mod curseforge_opcionales;
 mod dependencia_puesta_a_mano;
 mod disabled_ida_y_vuelta;
 mod doctor_dependencia_desactivada;

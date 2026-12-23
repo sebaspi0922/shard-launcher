@@ -35,6 +35,8 @@ export global Notices {
     // "Create: Aeronáutica · código 1" ("code 1").
     in property <string> crash-line;
     in property <bool> crash-has-instance;
+    // Doctor does not cover it.
+    in property <bool> crash-bedrock;
     callback crash-dismiss;
     callback crash-diagnose;
     callback crash-logs;
@@ -137,7 +139,7 @@ export component NoticeDock inherits Rectangle {
         line: Notices.crash-line;
         accessible-id: "crash-banner";
         dismissed => { Notices.crash-dismiss(); }
-        OutlinedButton {
+        if !Notices.crash-bedrock: OutlinedButton {
             text: @tr("doctorDiagnose");
             visible-height: 36px;
             enabled: Notices.crash-has-instance;

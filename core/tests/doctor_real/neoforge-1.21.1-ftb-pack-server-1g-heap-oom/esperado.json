@@ -1,0 +1,16 @@
+{
+  "kind": "out_of_memory",
+  "tambien": [
+    "low_memory_for_mods"
+  ],
+  "kind_nuevo": false,
+  "culpable": null,
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "set_memory"
+  },
+  "fuente": "github",
+  "url": "https://github.com/itzg/docker-minecraft-server/issues/4029",
+  "nota": "FTB modpack server (NeoForge 1.21.1, ~400 mods) started with the image default 1G heap and died with Java heap space during mod loading. The image owner replied the log shows it ran out of memory and pointed to the memory-limit setting.",
+  "reservado": true
+}

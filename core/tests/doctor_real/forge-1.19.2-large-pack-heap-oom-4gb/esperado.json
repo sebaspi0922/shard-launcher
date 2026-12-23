@@ -1,0 +1,16 @@
+{
+  "kind": "out_of_memory",
+  "tambien": [
+    "low_memory_for_mods"
+  ],
+  "kind_nuevo": false,
+  "culpable": null,
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "set_memory"
+  },
+  "fuente": "github",
+  "url": "https://github.com/Creators-of-Create/Create/issues/6478",
+  "nota": "A Create team member replied that the fix is to allocate more RAM: a ~290-mod Forge pack hit Java heap space OOM during model baking with -Xmx4096m. No mod is at fault.",
+  "reservado": true
+}

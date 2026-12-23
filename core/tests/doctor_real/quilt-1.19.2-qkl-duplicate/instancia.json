@@ -1,0 +1,1 @@
+{"mc": "1.19.2", "loader": "quilt", "loader_version": "0.26.0", "memory_mb": 4096, "total_memory_mb": null, "jvm_args": [], "required_java": 17, "mods": [{"file": "quilt-kotlin-libraries-4.0.0+kt.1.9.23+flk.1.10.19.jar", "id": "qkl", "enabled": true}, {"file": "quilt-kotlin-libraries-1.0.2+kt.1.8.0+flk.1.9.0.jar", "id": "qkl", "enabled": true}]}

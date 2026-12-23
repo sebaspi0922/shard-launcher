@@ -1,0 +1,17 @@
+{
+  "kind": "client_mod_on_server",
+  "tambien": [
+    "mod_code_crash"
+  ],
+  "kind_nuevo": true,
+  "culpable": "appliedenergistics2",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "appliedenergistics2"
+  },
+  "fuente": "github",
+  "url": "https://github.com/AppliedEnergistics/Applied-Energistics-2/issues/4554",
+  "nota": "AE2 8.0.0-alpha.1 referenced client-only ClientWorld during mod construction on a dedicated server. A contributor closed it as duplicate of #4531, fixed by merged maintainer PR #4533 'Fixes sidedness issues that cropped up with 1.16'.",
+  "reservado": false
+}

@@ -123,13 +123,14 @@ fn copias() -> impl Strategy<Value = BackupSettings> {
 }
 
 fn importada() -> impl Strategy<Value = Option<ImportedFrom>> {
-    opcion(
-        (texto(), texto(), extras()).prop_map(|(kind, original_id, extra)| ImportedFrom {
+    opcion((texto(), texto(), opcion(texto()), extras()).prop_map(
+        |(kind, original_id, folder, extra)| ImportedFrom {
             kind,
             original_id,
+            folder,
             extra,
-        }),
-    )
+        },
+    ))
 }
 
 /// Instance with all fields random, across their whole range.

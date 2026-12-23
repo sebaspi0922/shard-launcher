@@ -93,6 +93,10 @@ pub enum Error {
         existing: String,
     },
 
+    /// Only one import at a time in a data folder.
+    #[error("another import is running in this data folder: wait for it to finish and try again")]
+    ImportRunning,
+
     #[error("account {0} does not exist")]
     AccountNotFound(String),
 
@@ -161,6 +165,7 @@ impl Error {
             Error::InstanceNotFound(_) | Error::NoInstanceOfEdition(_) => "instance_not_found",
             Error::AmbiguousInstance { .. } => "ambiguous_instance",
             Error::InstanceIdCaseConflict { .. } => "instance_id_case_conflict",
+            Error::ImportRunning => "import_running",
             Error::AccountNotFound(_) => "account_not_found",
             Error::CurseForgeKeyMissing => "curseforge_key_missing",
             Error::UpdateRejected(_) => "update_rejected",

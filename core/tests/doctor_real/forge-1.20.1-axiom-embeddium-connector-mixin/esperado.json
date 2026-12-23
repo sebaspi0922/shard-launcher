@@ -1,0 +1,17 @@
+{
+  "kind": "mixin_crash_known",
+  "tambien": [
+    "incompatible_mods"
+  ],
+  "kind_nuevo": false,
+  "culpable": "axiom",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "disable_mod",
+    "mod": "axiom"
+  },
+  "fuente": "github",
+  "url": "https://github.com/embeddedt/embeddium/issues/311",
+  "nota": "Axiom (Fabric mod via Sinytra Connector) compat mixin MixinSodiumRegionChunkRenderer fails injection on Embeddium 0.3.20. The Embeddium maintainer closed it as not planned, pointing to #306 where he attributes it to Axiom's mixin capturing locals by ordinal.",
+  "reservado": true
+}

@@ -1,0 +1,15 @@
+{
+  "kind": "java_version_mismatch",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": "skinrestorer",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "install_java",
+    "major": 21
+  },
+  "fuente": "github",
+  "url": "https://github.com/Suiranoil/SkinRestorer/issues/25",
+  "nota": "NeoForge 1.20.4 server on Java 17 fails to load SkinRestorer 2.0.0 (class 65). The mod owner confirmed 2.0.0 is compiled for Java 21 and the server must run Java 21+, although 1.20.4 itself only needs Java 17.",
+  "reservado": false
+}

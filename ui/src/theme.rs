@@ -710,6 +710,23 @@ mod tests {
         }
     }
 
+    /// The focus ring and the black line inside it: 9:1 between them, so on any art one of the two
+    /// has 3:1 with what is behind.
+    #[test]
+    fn el_anillo_se_ve_sobre_todo() {
+        let hues = (0..12).map(|i| Some(rotate_hue(0xFFFF0000, 30.0 * i as f64)));
+        for accent in accents().chain(hues) {
+            for style in Style::ALL {
+                let ring = Colors::for_style(style, accent).accent.accent;
+                let ratio = contrast(ring, BLACK);
+                assert!(
+                    ratio >= 9.0,
+                    "{style:?} with {accent:08X?}: {ring:08X} is {ratio:.2}:1"
+                );
+            }
+        }
+    }
+
     #[test]
     fn girar_tono() {
         assert_eq!(rotate_hue(0xFFFF0000, 120.0), 0xFF00FF00);

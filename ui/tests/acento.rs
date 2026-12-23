@@ -19,6 +19,7 @@ use shard_ui::fixtures::Recorder;
 use shard_ui::inst_content::InstContent;
 use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
+use shard_ui::launch::Failure;
 use shard_ui::prefs::UiPrefs;
 use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
@@ -213,8 +214,8 @@ fn the_hero_and_the_cards_have_no_loader_dot() {
     assert_eq!(cards.len(), 5);
     for card in cards {
         let p = card.absolute_position();
-        // The version line, under the cover, the icon and the name.
-        let dots = loader_dots(&ui, p.x + 16.0, p.y + 158.0, 40.0, 20.0);
+        // The data line, under the cover and the name.
+        let dots = loader_dots(&ui, p.x + 16.0, p.y + 154.0, 40.0, 17.0);
         assert!(dots.is_empty(), "{:?}: {dots:?}", card.accessible_label());
     }
     ui.hide().unwrap();
@@ -227,14 +228,14 @@ fn the_hero_and_the_cards_have_no_loader_dot() {
 fn cards_and_rows_stay_lit_over_their_play_button() {
     let (ui, ctl) = app(Route::Instances);
     let c = ui.global::<Palette>();
-    // 6 px inside the left edge, at mid height: clear of the cover, the icon and the dividers.
+    // 6 px inside the left edge, near the bottom: clear of the cover, the icon and the dividers.
     let grounds = |id: &str| {
         let s = snap(&ui);
         by_id(&ui, id)
             .iter()
             .map(|e| {
                 let (p, size) = (e.absolute_position(), e.size());
-                pixel(&s, p.x + 6.0, p.y + size.height / 2.0)
+                pixel(&s, p.x + 6.0, p.y + size.height * 0.8)
             })
             .collect::<Vec<_>>()
     };
@@ -586,6 +587,31 @@ fn the_content_tab_is_quiet() {
     ui.hide().unwrap();
 }
 
+/// On the hero the reason of the failure is next to it: trying again is as amber as playing.
+fn retry_keeps_the_amber() {
+    let (ui, ctl) = app(Route::Home);
+    let accent = ui.global::<Palette>().get_accent();
+    let edge = || {
+        settle();
+        let play = &by_id(&ui, "hero-play-btn")[0];
+        let (p, s) = (play.absolute_position(), play.size());
+        pixel(&snap(&ui), p.x + 6.0, p.y + s.height / 2.0)
+    };
+    assert!(near(edge(), accent), "Jugar");
+    ctl.set_failure(
+        "survival-amigos",
+        Failure::Launch {
+            kind: "java_required".into(),
+            cause: None,
+            message: "hace falta Java 21".into(),
+        },
+    );
+    settle();
+    let label = by_id(&ui, "hero-play-btn")[0].accessible_label();
+    assert_eq!(label.as_deref(), Some("Reintentar"));
+    assert!(near(edge(), accent), "Reintentar");
+}
+
 #[test]
 fn accent_only_for_play_selection_and_focus() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -597,6 +623,7 @@ fn accent_only_for_play_selection_and_focus() {
     )))
     .expect("platform");
     play_and_join_are_neutral_until_pointed_or_focused();
+    retry_keeps_the_amber();
     the_hero_and_the_cards_have_no_loader_dot();
     cards_and_rows_stay_lit_over_their_play_button();
     install_is_quiet_until_pointed_or_focused();

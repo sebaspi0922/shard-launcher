@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::version::Version;
 use super::{Category, Diagnosis, DoctorInput, FixAction, ModFile, Severity};
 use crate::instance::LoaderKind;
 
@@ -39,7 +40,7 @@ pub(crate) struct Ctx<'a> {
 
 impl<'a> Ctx<'a> {
     pub fn new(input: &'a DoctorInput) -> Self {
-        let lower = |t: &Option<String>| t.as_deref().unwrap_or("").to_lowercase();
+        let lower = |t: &Option<String>| strip_colors(&t.as_deref().unwrap_or("").to_lowercase());
         let primary = format!(
             "{}\n{}",
             lower(&input.crash_text),
@@ -77,6 +78,9 @@ impl<'a> Ctx<'a> {
     }
 }
 
+/// What the server (also the one of a single-player world) logs when it stops by an error.
+pub(crate) const SERVER_EXCEPTION: &str = "Encountered an unexpected exception";
+
 /// Was there an abnormal exit? Crash report, `hs_err` or marks in the log.
 pub(crate) fn is_crash(input: &DoctorInput) -> bool {
     if input.crash_text.is_some() || input.hs_err_text.is_some() {
@@ -90,12 +94,21 @@ pub(crate) fn is_crash(input: &DoctorInput) -> bool {
         "error occurred during initialization of vm",
         "could not create the java virtual machine",
         "exception in thread \"main\"",
+        &SERVER_EXCEPTION.to_lowercase(),
     ]
     .iter()
     .any(|m| log.contains(m))
 }
 
 // --- utilidades ---------------------------------------------------------------
+
+re!(COLOR_CODE, r"§[0-9a-fk-or]");
+
+/// Forge writes its messages in the log with Minecraft colour codes («Mod §ejei§r
+/// requires §6forge§r…»).
+fn strip_colors(text: &str) -> String {
+    COLOR_CODE.replace_all(text, "").into_owned()
+}
 
 fn window(text: &str, pos: usize, before: usize, after: usize) -> &str {
     let mut start = pos.saturating_sub(before);
@@ -213,6 +226,7 @@ pub(crate) fn run_text(ctx: &Ctx) -> Vec<Diagnosis> {
     bad_jvm_flag(ctx, &mut out);
     mixin_crash(ctx, &mut out);
     dependencies(ctx, &mut out);
+    forge_incompatible_mods(ctx, &mut out);
     duplicate_mods(ctx, &mut out);
     fallback_mod_loading(ctx, &mut out);
     corrupted_archive(ctx, &mut out);
@@ -413,6 +427,11 @@ fn out_of_memory(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
 
 re!(UNRECOGNIZED_VM, r"unrecognized vm option '([^'\n]+)'");
 re!(UNRECOGNIZED_OPT, r"unrecognized option:?\s*([^\s]+)");
+// A known option with a value that Java does not understand (`-Xmx4GB` instead of `-Xmx4G`).
+re!(
+    INVALID_VALUE,
+    r"(?:invalid (?:maximum|initial) heap size: |improperly specified vm option ')([^\s']+)"
+);
 
 fn bad_jvm_flag(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let args = &ctx.input.jvm_args;
@@ -438,8 +457,10 @@ fn bad_jvm_flag(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         out.push(d);
         return;
     }
-    let token = UNRECOGNIZED_VM
-        .captures(&ctx.all)
+    let invalid_value = INVALID_VALUE.captures(&ctx.all);
+    let bad_value = invalid_value.is_some();
+    let token = invalid_value
+        .or_else(|| UNRECOGNIZED_VM.captures(&ctx.all))
         .or_else(|| UNRECOGNIZED_OPT.captures(&ctx.all))
         .map(|c| c[1].trim().to_owned());
     let generic = [
@@ -461,6 +482,8 @@ fn bad_jvm_flag(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let base = if token.is_some() { 85 } else { 45 };
     let needles = [
         "unrecognized",
+        "heap size:",
+        "improperly specified vm option",
         "could not create the java virtual machine",
         "error occurred during initialization of vm",
     ];
@@ -472,7 +495,7 @@ fn bad_jvm_flag(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     });
     // An option that the user did not set was added by the launcher or the loader: if the
     // JVM does not know it, the Java is older than what the game asks for.
-    if let (Some(t), None, true) = (&token, culprit, args.is_empty()) {
+    if let (Some(t), None, true, false) = (&token, culprit, args.is_empty(), bad_value) {
         let mut d = Diagnosis::new(
             "java_version_mismatch",
             Category::Java,
@@ -534,6 +557,55 @@ re!(
 re!(MIXIN_JSON_PREFIX, r"([a-z0-9_\-]+)\.mixins?\.json");
 re!(MIXIN_JSON_SUFFIX, r"mixins?\.([a-z0-9_\-]+)\.json");
 
+/// How Mixin words the failure itself: these lines name the mixin that did not apply.
+const MIXIN_FAILURE: [&str; 9] = [
+    "failed during",
+    "failed injection check",
+    "critical injection failure",
+    "attach error for",
+    "mixin apply for mod",
+    "mixinapplyerror",
+    "invalidinjectionexception",
+    "invalidmixinexception",
+    "mixinpreprocessorexception",
+];
+
+/// Mod ids that Mixin names, from most to least reliable; each one also by its first
+/// segment. Only the lines of the failure count, if there are any. A trace frame lists
+/// every mixin of its class and a warning is about another mixin: neither is evidence.
+fn mixin_candidates(text: &str) -> Vec<String> {
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("at ") && !l.contains("/warn]"))
+        .collect();
+    let failure: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|l| MIXIN_FAILURE.iter().any(|f| l.contains(f)))
+        .collect();
+    let ids = |lines: &[&str]| {
+        let mut ids: Vec<String> = Vec::new();
+        for re in [&MIXIN_FROM_MOD, &MIXIN_JSON_PREFIX, &MIXIN_JSON_SUFFIX] {
+            for c in lines.iter().flat_map(|l| re.captures_iter(l)) {
+                let id = c[1].to_owned();
+                let head = id.split(['-', '_', '.']).next().unwrap_or("").to_owned();
+                for t in [id, head] {
+                    if t.len() >= 3 && !GENERIC_IDS.contains(&t.as_str()) && !ids.contains(&t) {
+                        ids.push(t);
+                    }
+                }
+            }
+        }
+        ids
+    };
+    let from_failure = ids(&failure);
+    if from_failure.is_empty() {
+        ids(&lines)
+    } else {
+        from_failure
+    }
+}
+
 fn mixin_crash(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let key = [
         "mixinapplyerror",
@@ -545,19 +617,7 @@ fn mixin_crash(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     if !(ctx.has_any(&key) || (ctx.has("mixin") && ctx.has("failed to apply"))) {
         return;
     }
-    // Candidates for mod id, from most to least reliable; each one also by its first segment.
-    let mut candidates: Vec<String> = Vec::new();
-    for re in [&MIXIN_FROM_MOD, &MIXIN_JSON_PREFIX, &MIXIN_JSON_SUFFIX] {
-        for c in re.captures_iter(&ctx.all) {
-            let id = c[1].to_owned();
-            let head = id.split(['-', '_', '.']).next().unwrap_or("").to_owned();
-            for t in [id, head] {
-                if t.len() >= 3 && !GENERIC_IDS.contains(&t.as_str()) && !candidates.contains(&t) {
-                    candidates.push(t);
-                }
-            }
-        }
-    }
+    let candidates = mixin_candidates(&ctx.all);
     let found = candidates.iter().find_map(|c| {
         let m = mods_for_id(ctx.mods(), c);
         (!m.is_empty()).then_some((c, m))
@@ -607,7 +667,11 @@ re!(
 );
 re!(
     FORGE_FAILURE,
-    r"failure message: mod ([a-z0-9_\-]+) requires ([a-z0-9_\-]+) ([^\n]+)\n\s*currently, [a-z0-9_\-]+ is ([^\n]+)"
+    r"\bmod ([a-z0-9_\-]+) (?:requires|only supports) ([a-z0-9_\-]+) ([^\n]+)\n\s*currently, [a-z0-9_\-]+ is ([^\n]+)"
+);
+re!(
+    FORGE_INCOMPATIBLE,
+    r"\bmod ([a-z0-9_\-]+) is incompatible with ([a-z0-9_\-]+) ([^\n]+)\n\s*currently, [a-z0-9_\-]+ is ([^\n]+)"
 );
 re!(REQUIRES_LINE, r"(?m)^.*\brequires\b.*$");
 re!(
@@ -615,6 +679,8 @@ re!(
     r"(?m)^.*\bis incompatible with\b.*\byet a conflicting version is present\b.*$"
 );
 re!(FIRST_NUMBER, r"(\d+)");
+re!(FIRST_VERSION, r"\d+(?:\.\d+)+(?:-[a-z0-9.]+)?");
+re!(PRESENT_VERSION, r"\bpresent: *v?(\d[^\s!,]*)");
 re!(PAREN_ID, r"\(([a-z0-9_\-]+)\)");
 re!(WORD_ID, r"^(?:mod\s+)?'?([a-z0-9_\-]+)");
 
@@ -624,6 +690,51 @@ struct DepIssue {
     required_by: Option<String>,
     expected: Option<String>,
     actual: Option<String>,
+}
+
+impl DepIssue {
+    /// The mod asks for a newer build of the loader line this instance already uses: the
+    /// loader is what is old and the mod is fine. `false` if it is not known for sure, and
+    /// also if the mod asks for another line of the loader (Forge 47 on a 43), because
+    /// each line is for one Minecraft version and then the mod is the wrong one.
+    fn loader_too_old(&self, input: &DoctorInput) -> bool {
+        let line_len = match (self.dependency.as_str(), input.loader) {
+            ("fabricloader" | "fabric-loader" | "quilt_loader" | "forge", _) => 1,
+            // NeoForge 21.1.x is for 1.21.1 and 21.4.x for 1.21.4.
+            ("neoforge", _) => 2,
+            _ => return false,
+        };
+        let own_loader = matches!(
+            (self.dependency.as_str(), input.loader),
+            ("fabricloader" | "fabric-loader", LoaderKind::Fabric)
+                | ("quilt_loader", LoaderKind::Quilt)
+                | ("forge", LoaderKind::Forge)
+                | ("neoforge", LoaderKind::NeoForge)
+        );
+        let find = |t: &str| FIRST_VERSION.find(t).map(|m| m.as_str().to_owned());
+        let needed = self.expected.as_deref().and_then(find);
+        let actual = self.actual.as_deref().and_then(find).or_else(|| {
+            input
+                .loader_version
+                .as_deref()
+                .filter(|_| own_loader)
+                .and_then(find)
+        });
+        let (Some(needed), Some(actual)) = (needed, actual) else {
+            return false;
+        };
+        let line = |v: &str| {
+            v.split('.')
+                .take(line_len)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        line(&needed) == line(&actual)
+            && matches!(
+                (Version::parse(&needed), Version::parse(&actual)),
+                (Some(n), Some(a)) if n > a
+            )
+    }
 }
 
 fn fabric_dep_issues(text: &str) -> (Vec<DepIssue>, Vec<DepIssue>) {
@@ -666,7 +777,7 @@ fn fabric_dep_issues(text: &str) -> (Vec<DepIssue>, Vec<DepIssue>) {
             dependency,
             required_by,
             expected: Some(after[..of_pos].trim().to_owned()).filter(|s| !s.is_empty()),
-            actual: None,
+            actual: PRESENT_VERSION.captures(after).map(|c| c[1].to_owned()),
         };
         if is_missing {
             missing.push(issue)
@@ -787,12 +898,20 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         .partition(|i| PLATFORM_IDS.contains(&i.dependency.as_str()));
     missing = rest;
     wrong.extend(platform);
+    let is_platform = |i: &DepIssue| PLATFORM_IDS.contains(&i.dependency.as_str());
+    let loader_too_old = |i: &DepIssue| i.loader_too_old(ctx.input);
     // If a mod is for another game version, whatever it is missing does not matter.
     let other_version: Vec<String> = wrong
         .iter()
-        .filter(|i| PLATFORM_IDS.contains(&i.dependency.as_str()))
+        .filter(|i| is_platform(i) && !loader_too_old(i))
         .filter_map(|i| i.required_by.clone())
         .collect();
+    wrong.retain(|i| {
+        !loader_too_old(i)
+            || i.required_by
+                .as_ref()
+                .is_none_or(|by| !other_version.contains(by))
+    });
     missing.retain(|i| {
         i.required_by
             .as_ref()
@@ -804,12 +923,7 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             .as_deref()
             .is_some_and(|by| !mods_for_id(ctx.mods(), by).is_empty())
     };
-    wrong.sort_by_key(|i| {
-        (
-            !PLATFORM_IDS.contains(&i.dependency.as_str()),
-            !resolvable(i),
-        )
-    });
+    wrong.sort_by_key(|i| (!is_platform(i), loader_too_old(i), !resolvable(i)));
     let generic = ctx.has_any(&forge_key) || ctx.has("requires version ") || ctx.has("requires {");
 
     if !missing.is_empty() || (generic && wrong.is_empty() && !java_found) {
@@ -856,7 +970,8 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         } else {
             "dependency_version_mismatch"
         };
-        let platform = PLATFORM_IDS.contains(&first.dependency.as_str());
+        let platform = is_platform(first);
+        let old_loader = loader_too_old(first);
         let requester = first
             .required_by
             .as_deref()
@@ -868,6 +983,12 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             ctx.conf(85, &["requires", "dependencies"]),
             "Wrong dependency version",
             match (platform, &first.required_by) {
+                (true, by) if old_loader => format!(
+                    "{} needs a newer version of '{}' than the one in this instance. Change the instance to a newer loader version; no mod has to be removed.",
+                    by.as_deref()
+                        .map_or("A mod".to_owned(), |by| format!("The mod '{by}'")),
+                    first.dependency
+                ),
                 (true, Some(by)) => format!(
                     "The mod '{by}' is for another version of '{}'. Install the mod version that matches this instance or disable it.",
                     first.dependency
@@ -880,6 +1001,8 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         )
         .param("dependency", &first.dependency);
         d = match (platform, &first.required_by) {
+            // The loader is not a mod: nobody to blame and nothing to disable.
+            (true, _) if old_loader => d,
             (true, Some(by)) => {
                 let d = d.culprit(requester.map_or(by.clone(), |m| m.file_name.clone()));
                 match requester {
@@ -909,6 +1032,50 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         }
         out.push(d);
     }
+}
+
+/// Forge and NeoForge: «Mod A is incompatible with B below 1.3.3 / Currently, B is 1.3.2». A
+/// declares it. If it rejects the old versions of B, B is the one to update; if not, A.
+fn forge_incompatible_mods(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
+    let Some(c) = FORGE_INCOMPATIBLE.captures(&ctx.all) else {
+        return;
+    };
+    let (declarer, other, range, actual) = (&c[1], &c[2], c[3].trim(), c[4].trim());
+    let to_change = if range.starts_with("below") || range.contains("or below") {
+        other
+    } else {
+        declarer
+    };
+    let file = |id: &str| {
+        mods_for_id(ctx.mods(), id)
+            .first()
+            .map(|m| m.file_name.clone())
+    };
+    let mut d = Diagnosis::new(
+        "incompatible_mods",
+        Category::ModConflict,
+        Severity::Critical,
+        ctx.conf(90, &["is incompatible with"]),
+        "Mods incompatible with each other",
+        format!(
+            "'{declarer}' declares that it does not work with '{other}' {range} and {actual} is installed. Change the version of '{to_change}'."
+        ),
+    )
+    .culprit(to_change)
+    .param("other", other)
+    .param("expected", range)
+    .param("actual", actual)
+    .fix(FixAction::UpdateMod {
+        mod_id: to_change.to_owned(),
+        file_name: file(to_change),
+    });
+    if let Some(f) = file(declarer) {
+        d = d.param("mod_file", f);
+    }
+    if let Some(f) = file(other) {
+        d = d.param("other_file", f);
+    }
+    out.push(d);
 }
 
 fn unique<'a>(items: impl Iterator<Item = &'a str>) -> Vec<String> {
@@ -992,6 +1159,7 @@ fn fallback_mod_loading(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             "forge_dependency_version_mismatch",
             "dependency_version_mismatch",
             "duplicate_mods",
+            "incompatible_mods",
             "mixin_crash_known",
             "mixin_crash_unknown",
         ],
@@ -1364,8 +1532,13 @@ fn simple_signatures(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
 
 fn optifine_incompatibility(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let key = ["nosuchmethoderror", "classcastexception"];
-    // An OptiFine frame in the error trace also points to it.
-    let in_trace = ctx.crashed && ctx.has("at net.optifine.");
+    // An OptiFine frame in the error trace also points to it, except its `Reflector`: with
+    // OptiFine the game calls Forge through it and it is in the trace of others' errors.
+    let in_trace = ctx.crashed
+        && ctx
+            .all
+            .match_indices("at net.optifine.")
+            .any(|(i, m)| !ctx.all[i + m.len()..].starts_with("reflect."));
     if !((ctx.has_any(&key) && ctx.has("optifine")) || in_trace) {
         return;
     }
@@ -1474,8 +1647,22 @@ fn wrong_loader_mod(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         .mods()
         .iter()
         .any(|m| m.enabled && tokens(&stem(&m.file_name)).contains(&"connector"));
+    // The table of loaded mods in Forge's crash report: the loader did accept these.
+    let loaded: Vec<&str> = ctx
+        .primary
+        .lines()
+        .filter(|l| l.contains('|'))
+        .filter_map(|l| l.split('|').next())
+        .map(str::trim)
+        .filter(|l| l.len() >= 8)
+        .collect();
     let mut count = 0;
     for m in ctx.mods().iter().filter(|m| m.enabled) {
+        // Forge cuts long names in that table.
+        let file = m.file_name.to_lowercase();
+        if loaded.iter().any(|l| file.starts_with(l)) {
+            continue;
+        }
         let stem = stem(&m.file_name);
         let t = tokens(&stem);
         let forge = t.iter().any(|x| *x == "forge" || *x == "neoforge");

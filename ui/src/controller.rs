@@ -266,9 +266,9 @@ impl Controller {
         on!(ctl, st, on_show_trash, |c| c.show_trash());
         on!(ctl, st, on_retry, |c| c.retry_instances());
         let weak = Rc::downgrade(&ctl);
-        st.on_art(move |id, width| {
+        st.on_art(move |id, width, height| {
             weak.upgrade()
-                .map(|c| c.landscape(&id, 12.0, width, 104.0))
+                .map(|c| c.landscape(&id, 12.0, width, height))
                 .unwrap_or_default()
         });
         let weak = Rc::downgrade(&ctl);
@@ -473,7 +473,8 @@ impl Controller {
     /// Last launch failure of `id` (note under the header).
     pub fn launch_failure(&self, id: &str) -> LaunchFailure {
         let m = self.model.borrow();
-        self.failure(m.launches.state(id).failure.as_ref())
+        let edition = m.by_id(id).map_or("", |r| r.edition.as_str());
+        self.failure(m.launches.state(id).failure.as_ref(), edition)
     }
 
     fn navigate(&self, r: Route) {
@@ -1090,7 +1091,7 @@ impl Controller {
         }
     }
 
-    fn failure(&self, f: Option<&Failure>) -> LaunchFailure {
+    fn failure(&self, f: Option<&Failure>, edition: &str) -> LaunchFailure {
         let lang = self.lang();
         let t = |k| i18n::text(&lang, k);
         match f {
@@ -1110,6 +1111,7 @@ impl Controller {
                 }
                 .into(),
                 crashed: false,
+                can_diagnose: false,
             },
             Some(Failure::Crash {
                 code,
@@ -1123,15 +1125,16 @@ impl Controller {
                 if let Some(s) = signal {
                     lines.push(fill(t("launchSignal"), &[("signal", &signal_label(*s))]));
                 }
-                if let Some(p) = crash_report {
-                    lines.push(fill(t("launchCrashReport"), &[("path", p)]));
-                }
+                let report = crash_report
+                    .as_ref()
+                    .map(|p| fill(t("launchCrashReport"), &[("path", p)]));
                 LaunchFailure {
                     present: true,
                     title: t("launchCrashed").into(),
                     detail: lines.join("\n").into(),
-                    tech: "".into(),
+                    tech: report.unwrap_or_default().into(),
                     crashed: true,
+                    can_diagnose: edition != Edition::Bedrock.as_str(),
                 }
             }
         }
@@ -1261,6 +1264,10 @@ impl Controller {
             }
             nt.set_crash_line(parts.join(" · ").into());
             nt.set_crash_has_instance(name.is_some());
+            nt.set_crash_bedrock(
+                m.by_id(&n.instance_id)
+                    .is_some_and(|r| r.edition == Edition::Bedrock.as_str()),
+            );
         }
     }
 
@@ -1316,7 +1323,7 @@ impl Controller {
         hs.set_has_hero(hero.is_some());
         if let Some(h) = hero {
             hs.set_hero(self.item(&m, h));
-            hs.set_hero_failure(self.failure(m.launches.state(&h.id).failure.as_ref()));
+            hs.set_hero_failure(self.failure(m.launches.state(&h.id).failure.as_ref(), &h.edition));
         }
         let live = |r: &Record| !matches!(m.phase(&r.id), Phase::Idle | Phase::Error);
         let recent: Vec<InstanceItem> =

@@ -1,0 +1,14 @@
+{
+  "kind": "native_driver_crash",
+  "tambien": [],
+  "kind_nuevo": false,
+  "culpable": null,
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_driver"
+  },
+  "fuente": "github",
+  "url": "https://github.com/neoforged/NeoForge/issues/1521",
+  "nota": "Crash in atio6axx.dll inside glfwCreateWindow at startup. NeoForge team member said it points to a graphics driver issue, not NeoForge, and later identified it as a known problem with AMD Adrenalin-packaged drivers (fix: clean driver reinstall).",
+  "reservado": true
+}

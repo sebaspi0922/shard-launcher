@@ -101,7 +101,6 @@ fn fichas(ui: &MainWindow) -> Vec<(&'static str, Color)> {
         "scrim" get_scrim,
         "scrim-light" get_scrim_light,
         "scrim-sheet" get_scrim_sheet,
-        "scrim-strong" get_scrim_strong,
         "hairline" get_hairline,
         "hairline-strong" get_hairline_strong,
         "on-tile" get_on_tile,
@@ -330,7 +329,9 @@ impl Fuentes {
         }
         cadena
             .iter()
-            .filter(|n| !["Txt", "Para", "Wrapped", "Icon", "FocusRing"].contains(&n.as_str()))
+            .filter(|n| {
+                !["Txt", "Para", "Wrapped", "Icon", "FocusRing", "FocusMark"].contains(&n.as_str())
+            })
             .find_map(|n| {
                 de(n)
                     .first()
@@ -486,7 +487,8 @@ fn bordes(n: &[Nodo]) -> Vec<usize> {
         if v[2] < 8.0 || v[3] < 8.0 {
             continue;
         }
-        if linaje(n, i).take(2).any(|k| n[k].es("FocusRing")) {
+        // The ring and its black line, or they would pass for the edge of what has none.
+        if linaje(n, i).take(2).any(|k| n[k].es("FocusMark")) {
             continue;
         }
         // The group of segments is one shape.
@@ -1462,7 +1464,8 @@ fn medir_caso(
             }
             let clave = if foto { "sobre una foto " } else { "" };
             pasar_el_puntero(&mut par, &a, &b, &l, clave, vistas, fu, out);
-            // The focus ring stands out from its own control: a photo behind changes nothing.
+            // The black line of the focus ring is what it stands out from over a photo:
+            // `foco_y_objetivos.rs`.
             if foto {
                 continue;
             }

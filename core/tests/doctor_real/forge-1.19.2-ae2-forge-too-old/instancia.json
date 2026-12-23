@@ -1,0 +1,1 @@
+{"mc": "1.19.2", "loader": "forge", "loader_version": "43.1.7", "memory_mb": 7072, "total_memory_mb": 32768, "jvm_args": ["-XX:HeapDumpPath=MojangTricksIntelDriversForPerformance_javaw.exe_minecraft.exe.heapdump", "-Xss1M", "-Xmx7072m", "-Xms256m"], "required_java": 17, "mods": [{"file": "appliedenergistics2-forge-12.8.4.jar", "id": "ae2", "enabled": true}]}

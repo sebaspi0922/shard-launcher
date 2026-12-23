@@ -14,14 +14,21 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::controller::Controller;
 use crate::errors::Failure;
+use crate::inst_content::plural;
 use crate::prefs::UiPrefs;
 use crate::{FirstRunState, LoadState, MainWindow, Route, RoxyRow, art, core_notice, i18n};
 
 /// Must the wizard be shown? Explicitly pending, or unmarked and with no instances or
-/// accounts (`needsFirstRun`).
-pub fn needs_first_run(prefs: &UiPrefs, has_instances: bool, has_accounts: bool) -> bool {
+/// accounts (`needsFirstRun`). Pending and with an import running, it is the one of another window;
+/// unmarked, no window has shown it and the import is the CLI's.
+pub fn needs_first_run(
+    prefs: &UiPrefs,
+    import_running: bool,
+    has_instances: bool,
+    has_accounts: bool,
+) -> bool {
     match prefs.first_run_done {
-        Some(done) => !done,
+        Some(done) => !done && !import_running,
         None => !has_instances && !has_accounts,
     }
 }
@@ -33,6 +40,9 @@ pub struct Sources {
     pub minecraft: Option<String>,
     /// Whose `.minecraft` it is: the card names it.
     pub minecraft_launcher: lcore::import::minecraft::DotMinecraftLauncher,
+    /// That `.minecraft` is already in the library (the wizard was closed before the end): again
+    /// would be a second instance.
+    pub minecraft_in: bool,
 }
 
 /// Instance of the Roxy plan (`PlannedInstanceView`).
@@ -53,6 +63,8 @@ pub struct RoxyPlan {
     pub instances: Vec<Planned>,
     pub shared_bytes: u64,
     pub warnings: Vec<Notice>,
+    /// Something could not be read or brought, so another try may still bring it.
+    pub unread: bool,
 }
 
 /// Section of the `.minecraft` plan (`SectionView`).
@@ -73,9 +85,26 @@ pub struct MinecraftPlan {
     pub warnings: Vec<Notice>,
 }
 
-impl From<lcore::import::ImportPlan> for RoxyPlan {
-    fn from(p: lcore::import::ImportPlan) -> Self {
+impl RoxyPlan {
+    fn new(p: lcore::import::ImportPlan, unread: bool) -> Self {
+        // Why one cannot come in names a path, and it does not fit in its row. With a full disk it
+        // is the same for all.
+        let why = p.instances.iter().filter_map(|i| i.skipped_notice.clone());
+        let mut warnings: Vec<Notice> = why
+            .filter(|n| {
+                let kinds = [
+                    "unreadable_skipped",
+                    "instance_json_unreadable",
+                    "import_failed",
+                ];
+                kinds.contains(&n.kind)
+            })
+            .collect();
+        warnings.extend(p.warnings);
+        warnings.dedup();
         Self {
+            warnings,
+            unread,
             instances: p
                 .instances
                 .into_iter()
@@ -90,7 +119,6 @@ impl From<lcore::import::ImportPlan> for RoxyPlan {
                 })
                 .collect(),
             shared_bytes: p.shared.libraries_bytes + p.shared.assets_bytes,
-            warnings: p.warnings.into_iter().collect(),
         }
     }
 }
@@ -139,12 +167,12 @@ pub trait FirstRunActions {
     fn plan_roxy(&self);
     /// → [`FirstRun::minecraft_plan`].
     fn plan_minecraft(&self);
-    /// Imports what was chosen, in order → [`FirstRun::importing`] per source and
-    /// [`FirstRun::imported`] at the end.
+    /// Imports what was chosen, in order → [`FirstRun::importing`] per source,
+    /// [`FirstRun::source_failed`] if it could not be, and [`FirstRun::imported`] at the end.
     fn import(&self, roxy: bool, minecraft: bool);
     /// Saves the language (`None` = the system's).
     fn save_language(&self, language: Option<String>);
-    /// Guarda `ui.json` (marca de asistente hecho).
+    /// Saves in `ui.json` whether the wizard is done.
     fn save_prefs(&self, prefs: &UiPrefs);
     /// Reads the instances again (after importing).
     fn reload(&self);
@@ -174,7 +202,12 @@ pub struct FirstRun {
     /// 0 eligiendo, 1 importando, 2 hecho.
     phase: Cell<i32>,
     /// Source being imported now.
-    current: RefCell<Option<&'static str>>,
+    current: Cell<Option<&'static str>>,
+    /// Sources already imported: trying again leaves them alone, or `.minecraft` would come in
+    /// twice.
+    done: RefCell<Vec<&'static str>>,
+    /// Sources that failed the last time they were tried.
+    failed: RefCell<Vec<&'static str>>,
     started: Cell<bool>,
     rows: Rc<VecModel<RoxyRow>>,
 }
@@ -196,7 +229,9 @@ impl FirstRun {
             roxy: RefCell::default(),
             minecraft: RefCell::default(),
             phase: Cell::new(0),
-            current: RefCell::default(),
+            current: Cell::new(None),
+            done: RefCell::default(),
+            failed: RefCell::default(),
             started: Cell::new(false),
             rows: Rc::new(VecModel::default()),
         });
@@ -251,6 +286,9 @@ impl FirstRun {
         ui.global::<FirstRunState>().set_step(step);
         ui.set_first_run(true);
         if !self.started.replace(true) {
+            // From here to the end it is pending, whatever is added on the way: an account would
+            // be enough for the next start to take this for an old install.
+            self.set_done(false);
             self.actions.detect();
         }
         self.refresh();
@@ -269,12 +307,21 @@ impl FirstRun {
         self.refresh();
     }
 
-    /// Skip or «Ir a Shard» ("Go to Shard"): it is marked done and goes to Home.
-    fn finish(&self) {
+    /// Saves whether the wizard is done. Pending, it comes back on the next start. Also if it was
+    /// so already: with a full disk it could not be saved the first time.
+    fn set_done(&self, done: bool) {
         let mut p = self.shell.appearance.prefs();
-        p.first_run_done = Some(true);
+        p.first_run_done = Some(done);
         self.shell.set_prefs(p.clone());
         self.actions.save_prefs(&p);
+    }
+
+    /// Skip or «Ir a Shard» ("Go to Shard"): it is marked done and goes to Home. While something
+    /// is being copied it stays pending, until `imported` says how it went.
+    fn finish(&self) {
+        if self.phase.get() != 1 {
+            self.set_done(true);
+        }
         if let Some(ui) = self.ui.upgrade() {
             ui.set_first_run(false);
             ui.set_route(Route::Home);
@@ -287,6 +334,9 @@ impl FirstRun {
             Ok(s) => {
                 let roxy = s.roxy.is_some();
                 let minecraft = s.minecraft.is_some();
+                if s.minecraft_in && !self.done.borrow().contains(&"minecraft") {
+                    self.done.borrow_mut().push("minecraft");
+                }
                 *self.sources.borrow_mut() = Some(s);
                 if roxy {
                     self.actions.plan_roxy();
@@ -325,12 +375,20 @@ impl FirstRun {
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<FirstRunState>();
         let s = self.sources.borrow().clone().unwrap_or_default();
-        let roxy = st.get_roxy_selected() && s.roxy.is_some();
-        let minecraft = st.get_minecraft_selected() && s.minecraft.is_some();
-        if self.phase.get() != 0 || !(roxy || minecraft) {
+        let left = |source| !self.done.borrow().contains(&source);
+        let roxy = st.get_roxy_selected() && s.roxy.is_some() && left("roxy");
+        let minecraft = st.get_minecraft_selected() && s.minecraft.is_some() && left("minecraft");
+        if self.phase.get() == 1 || !(roxy || minecraft) {
             return;
         }
+        // If the app is closed before the end, the wizard comes back: only it imports. Again,
+        // because it may be done with an earlier import.
+        self.set_done(false);
         self.phase.set(1);
+        // One that failed and is left out now still did.
+        self.failed
+            .borrow_mut()
+            .retain(|f| !(roxy && *f == "roxy" || minecraft && *f == "minecraft"));
         st.set_import_done(0);
         st.set_import_total(0);
         st.set_import_error("".into());
@@ -338,9 +396,15 @@ impl FirstRun {
         self.actions.import(roxy, minecraft);
     }
 
-    /// Empieza a importar `source` (`roxy` o `minecraft`).
+    /// The source being imported, if there was one and it did not fail, is in.
+    fn close_current(&self) {
+        self.done.borrow_mut().extend(self.current.take());
+    }
+
+    /// Starts importing `source` (`roxy` or `minecraft`).
     pub fn importing(&self, source: &'static str) {
-        *self.current.borrow_mut() = Some(source);
+        self.close_current();
+        self.current.set(Some(source));
         self.set_state(|st| {
             st.set_import_done(0);
             st.set_import_total(0);
@@ -348,12 +412,19 @@ impl FirstRun {
         self.refresh();
     }
 
+    /// The source being imported could not be.
+    pub fn source_failed(&self) {
+        self.failed.borrow_mut().extend(self.current.take());
+        self.refresh();
+    }
+
     /// Finished: new instances and the first error, if there was one.
     pub fn imported(&self, count: u32, error: Option<Failure>) {
         self.phase.set(2);
-        *self.current.borrow_mut() = None;
+        self.close_current();
         self.set_state(|st| {
-            st.set_import_count(count as i32);
+            // With what an earlier try brought.
+            st.set_import_count(st.get_import_count() + count as i32);
             match &error {
                 Some(f) => {
                     st.set_import_error(f.message.as_str().into());
@@ -364,6 +435,20 @@ impl FirstRun {
         });
         self.actions.reload();
         self.refresh();
+        // With everything in, closing the app on the next steps does not bring the wizard back.
+        // Skipped while this was being copied, only a notice can say how it went.
+        let skipped = self.ui.upgrade().is_some_and(|ui| !ui.get_first_run());
+        match error {
+            None if skipped || self.failed.borrow().is_empty() => self.set_done(true),
+            Some(f) if skipped => {
+                // Another window may have been told that it was done.
+                self.set_done(false);
+                let text = i18n::text(&self.shell.lang(), "firstRunImportCut");
+                self.shell
+                    .toast(&text.replace("{reason}", &f.message), true);
+            }
+            _ => {}
+        }
     }
 
     /// Import progress (stage `import`).
@@ -411,20 +496,19 @@ impl FirstRun {
         });
         let phase = self.phase.get();
         st.set_import_phase(phase);
-        let current = *self.current.borrow();
-        let status = |source: &str, chosen: bool| -> i32 {
-            if phase == 0 || !chosen {
-                0
-            } else if current == Some(source) {
+        let status = |source: &'static str| -> i32 {
+            if self.current.get() == Some(source) {
                 1
-            } else if phase == 2 || current.is_some() {
+            } else if self.done.borrow().contains(&source) {
                 2
+            } else if self.failed.borrow().contains(&source) {
+                3
             } else {
                 0
             }
         };
-        st.set_roxy_status(status("roxy", st.get_roxy_selected()));
-        st.set_minecraft_status(status("minecraft", st.get_minecraft_selected()));
+        st.set_roxy_status(status("roxy"));
+        st.set_minecraft_status(status("minecraft"));
 
         match self.roxy.borrow().as_ref() {
             None => st.set_roxy_plan_state(LoadState::Loading),
@@ -436,6 +520,7 @@ impl FirstRun {
                 let todo: Vec<&Planned> =
                     p.instances.iter().filter(|i| i.skipped.is_none()).collect();
                 st.set_roxy_count(todo.len() as i32);
+                st.set_roxy_unread(p.unread);
                 st.set_roxy_size(
                     i18n::format_bytes(&lang, todo.iter().map(|i| i.bytes).sum()).into(),
                 );
@@ -498,9 +583,17 @@ impl FirstRun {
     }
 }
 
-/// The core's notices in the UI's language.
+/// How many notices of a source its card shows.
+const MAX_NOTICES: usize = 20;
+
+/// The core's notices in the UI's language: the first ones, and how many more there are.
 fn notices(lang: &str, list: &[Notice]) -> Vec<String> {
-    list.iter().map(|n| core_notice::text(lang, n)).collect()
+    let shown = list.iter().take(MAX_NOTICES);
+    let mut out: Vec<String> = shown.map(|n| core_notice::text(lang, n)).collect();
+    if let more @ 1.. = list.len().saturating_sub(MAX_NOTICES) {
+        out.push(plural(lang, "modpackMoreWarnings", more));
+    }
+    out
 }
 
 fn strings(list: &[String]) -> ModelRc<slint::SharedString> {
@@ -519,6 +612,7 @@ pub struct CoreFirstRun {
 
 impl FirstRunActions for CoreFirstRun {
     fn detect(&self) {
+        let core = self.backend.core.clone();
         self.backend.rt.spawn(async move {
             let roxy = lcore::import::roxy::default_source_root();
             let roxy_ok = tokio::fs::metadata(roxy.join("game").join("accounts"))
@@ -532,7 +626,12 @@ impl FirstRunActions for CoreFirstRun {
             .await
             .ok()
             .flatten();
+            let minecraft_in = match &mc {
+                Some(f) => core.dot_minecraft_in(&f.path).await.unwrap_or(false),
+                None => false,
+            };
             let s = Sources {
+                minecraft_in,
                 roxy: roxy_ok.then(|| roxy.display().to_string()),
                 minecraft: mc.as_ref().map(|f| f.path.display().to_string()),
                 minecraft_launcher: mc.map(|f| f.launcher).unwrap_or_default(),
@@ -549,9 +648,9 @@ impl FirstRunActions for CoreFirstRun {
                 ..Default::default()
             };
             let r = core
-                .plan_roxy_import(&opts)
+                .import_roxy(&opts)
                 .await
-                .map(RoxyPlan::from)
+                .map(|r| RoxyPlan::new(r.plan, r.failed.is_some()))
                 .map_err(|e| Failure::new(&lang, &e));
             post(move |f| f.roxy_plan(r));
         });
@@ -584,19 +683,33 @@ impl FirstRunActions for CoreFirstRun {
                     dry_run: false,
                     ..Default::default()
                 };
-                match core.import_roxy(&opts).await {
-                    Ok(r) => count += r.imported.len() as u32,
-                    Err(e) => error = error.or(Some(Failure::new(&lang, &e))),
+                let failed = match core.import_roxy(&opts).await {
+                    Ok(r) => {
+                        count += r.imported.len() as u32;
+                        // What came in and what was left out, instead of what was foreseen.
+                        let plan = RoxyPlan::new(r.plan, r.failed.is_some());
+                        post(move |f| f.roxy_plan(Ok(plan)));
+                        r.failed
+                    }
+                    Err(e) => Some(e),
+                };
+                if let Some(e) = failed {
+                    post(|f| f.source_failed());
+                    error = Some(Failure::new(&lang, &e));
                 }
             }
             if minecraft {
                 post(|f| f.importing("minecraft"));
-                let opts = lcore::import::DotMinecraftImport::new(
+                let mut opts = lcore::import::DotMinecraftImport::new(
                     lcore::import::minecraft::find_source_root(),
                 );
+                opts.once = true;
                 match core.import_dot_minecraft(&opts).await {
                     Ok(r) => count += u32::from(r.imported.is_some()),
-                    Err(e) => error = error.or(Some(Failure::new(&lang, &e))),
+                    Err(e) => {
+                        post(|f| f.source_failed());
+                        error = error.or(Some(Failure::new(&lang, &e)));
+                    }
                 }
             }
             post(move |f| f.imported(count, error));
@@ -614,7 +727,7 @@ impl FirstRunActions for CoreFirstRun {
 
     fn save_prefs(&self, prefs: &UiPrefs) {
         // On the UI thread, like Settings: no crossed writes.
-        if let Err(e) = crate::prefs::save(self.backend.core.paths().root(), prefs) {
+        if let Err(e) = crate::prefs::save_first_run(self.backend.core.paths().root(), prefs) {
             tracing::warn!(error = %e, "no se pudo guardar ui.json");
         }
     }
@@ -628,21 +741,79 @@ impl FirstRunActions for CoreFirstRun {
 mod tests {
     use super::*;
 
+    /// The row of an instance is too narrow for the path that cannot be read.
+    #[test]
+    fn lo_que_no_se_puede_leer_se_dice_entero() {
+        let notices = [
+            lcore::notice::unreadable_skipped("/roxy/saves"),
+            lcore::notice::already_imported("demo"),
+        ];
+        let instances = notices.into_iter().map(|n| lcore::import::PlannedInstance {
+            source_dir: Default::default(),
+            original_id: String::new(),
+            name: String::new(),
+            new_id: String::new(),
+            mc: String::new(),
+            loader: String::new(),
+            files: 0,
+            bytes: 0,
+            backups: 0,
+            skipped_reason: Some(n.message.clone()),
+            skipped_notice: Some(n),
+        });
+        let plan = lcore::import::ImportPlan {
+            instances: instances.collect(),
+            ..Default::default()
+        };
+        let plan = RoxyPlan::new(plan, true);
+        assert_eq!(
+            super::notices("es", &plan.warnings),
+            ["No se puede leer /roxy/saves; no se importa"]
+        );
+    }
+
+    /// A list of thousands is taller than what the software renderer can draw, and it panics.
+    #[test]
+    fn miles_de_avisos_se_resumen() {
+        let list: Vec<_> = (0..3000).map(lcore::notice::unreadable_skipped).collect();
+        let shown = super::notices("es", &list);
+        assert_eq!(shown.len(), MAX_NOTICES + 1);
+        assert_eq!(
+            shown[MAX_NOTICES],
+            format!("Y {} avisos más", 3000 - MAX_NOTICES)
+        );
+        assert_eq!(
+            super::notices("es", &list[..MAX_NOTICES]).len(),
+            MAX_NOTICES
+        );
+    }
+
     #[test]
     fn asistente_solo_la_primera_vez() {
         let mut p = UiPrefs::default();
-        assert!(needs_first_run(&p, false, false));
+        assert!(needs_first_run(&p, false, false, false));
         assert!(
-            !needs_first_run(&p, true, false),
+            needs_first_run(&p, true, false, false),
+            "nobody has shown it: the import is the CLI's"
+        );
+        assert!(
+            !needs_first_run(&p, false, true, false),
             "con instancias, sin marca: no"
         );
         assert!(
-            !needs_first_run(&p, false, true),
+            !needs_first_run(&p, false, false, true),
             "con cuentas, sin marca: no"
         );
         p.first_run_done = Some(false);
-        assert!(needs_first_run(&p, true, true), "pendiente a mano: sí");
+        assert!(
+            needs_first_run(&p, false, true, true),
+            "pendiente a mano: sí"
+        );
+        assert!(
+            !needs_first_run(&p, true, true, true),
+            "another window is importing"
+        );
         p.first_run_done = Some(true);
-        assert!(!needs_first_run(&p, false, false));
+        assert!(!needs_first_run(&p, false, false, false));
     }
 }

@@ -1,0 +1,17 @@
+{
+  "kind": "mod_code_crash",
+  "tambien": [
+    "world_tick_crash_known"
+  ],
+  "kind_nuevo": false,
+  "culpable": "supplementaries",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "supplementaries"
+  },
+  "fuente": "github",
+  "url": "https://github.com/MehVahdJukaar/Supplementaries/issues/2126",
+  "nota": "ConcurrentModificationException thrown in Supplementaries' own PulleyStructureResolver when a pulley retracts a slime block. The mod author replied it should be fixed in the latest version; the reporter confirmed updating fixed it.",
+  "reservado": true
+}

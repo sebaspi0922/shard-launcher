@@ -1,0 +1,17 @@
+{
+  "kind": "mod_code_crash",
+  "tambien": [
+    "mixin_crash_known"
+  ],
+  "kind_nuevo": false,
+  "culpable": "supplementaries",
+  "tambien_culpable": [],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "supplementaries"
+  },
+  "fuente": "github",
+  "url": "https://github.com/MehVahdJukaar/Supplementaries/issues/2228",
+  "nota": "Placing redstone dust next to a Grouper crashes in Supplementaries' own redstone-wire hook (connectToRelayer reads a facing property the grouper lacks). The mod author closed the issue with a commit titled 'fixed a crash with grouper fixes'.",
+  "reservado": false
+}

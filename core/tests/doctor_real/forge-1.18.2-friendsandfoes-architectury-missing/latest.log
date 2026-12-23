@@ -1,0 +1,20 @@
+[12:50:59] [main/INFO]: ModLauncher running: args [--username, Player, --version, forge-40.2.10, --gameDir, /Users/user/Documents/curseforge/minecraft/Instances/Infinite Sky, --assetsDir, /Users/user/Documents/curseforge/minecraft/Install/assets, --assetIndex, 1.18, --uuid, <id>, --accessToken, <token>, --clientId, <id>, --xuid, <id>, --userType, msa, --versionType, release, --width, 1024, --height, 768, --launchTarget, forgeclient, --fml.forgeVersion, 40.2.10, --fml.mcVersion, 1.18.2, --fml.forgeGroup, net.minecraftforge, --fml.mcpVersion, 20220404.173914]
+[12:50:59] [main/INFO]: ModLauncher 9.1.3+9.1.3+main.9b69c82a starting: java version 17.0.1 by Microsoft
+[12:50:59] [main/INFO]: SpongePowered MIXIN Subsystem Version=0.8.5 Source=union:/Users/user/Documents/curseforge/minecraft/Install/libraries/org/spongepowered/mixin/0.8.5/mixin-0.8.5.jar%2314!/ Service=ModLauncher Env=CLIENT
+[12:50:59] [main/INFO]: Found mod file friendsandfoes-forge-mc1.18.2-1.4.4.jar of type MOD with provider {mods folder locator at /Users/user/Documents/curseforge/minecraft/Instances/Infinite Sky/mods}
+[12:50:59] [main/WARN]: Mod file /Users/user/Documents/curseforge/minecraft/Install/libraries/net/minecraftforge/fmlcore/1.18.2-40.2.10/fmlcore-1.18.2-40.2.10.jar is missing mods.toml file
+[12:50:59] [main/WARN]: Mod file /Users/user/Documents/curseforge/minecraft/Install/libraries/net/minecraftforge/javafmllanguage/1.18.2-40.2.10/javafmllanguage-1.18.2-40.2.10.jar is missing mods.toml file
+[12:50:59] [main/WARN]: Mod file /Users/user/Documents/curseforge/minecraft/Install/libraries/net/minecraftforge/lowcodelanguage/1.18.2-40.2.10/lowcodelanguage-1.18.2-40.2.10.jar is missing mods.toml file
+[12:50:59] [main/WARN]: Mod file /Users/user/Documents/curseforge/minecraft/Install/libraries/net/minecraftforge/mclanguage/1.18.2-40.2.10/mclanguage-1.18.2-40.2.10.jar is missing mods.toml file
+[12:50:59] [main/INFO]: Found mod file fmlcore-1.18.2-40.2.10.jar of type LIBRARY with provider net.minecraftforge.fml.loading.moddiscovery.MinecraftLocator@669d2b1b
+[12:50:59] [main/INFO]: Found mod file javafmllanguage-1.18.2-40.2.10.jar of type LANGPROVIDER with provider net.minecraftforge.fml.loading.moddiscovery.MinecraftLocator@669d2b1b
+[12:50:59] [main/INFO]: Found mod file lowcodelanguage-1.18.2-40.2.10.jar of type LANGPROVIDER with provider net.minecraftforge.fml.loading.moddiscovery.MinecraftLocator@669d2b1b
+[12:50:59] [main/INFO]: Found mod file mclanguage-1.18.2-40.2.10.jar of type LANGPROVIDER with provider net.minecraftforge.fml.loading.moddiscovery.MinecraftLocator@669d2b1b
+[12:50:59] [main/INFO]: Found mod file client-1.18.2-20220404.173914-srg.jar of type MOD with provider net.minecraftforge.fml.loading.moddiscovery.MinecraftLocator@669d2b1b
+[12:50:59] [main/INFO]: Found mod file forge-1.18.2-40.2.10-universal.jar of type MOD with provider net.minecraftforge.fml.loading.moddiscovery.MinecraftLocator@669d2b1b
+[12:51:00] [main/INFO]: No dependencies to load found. Skipping!
+[12:51:00] [main/ERROR]: Missing or unsupported mandatory dependencies:
+	Mod ID: 'architectury', Requested by: 'friendsandfoes', Expected range: '[4.4.60,)', Actual version: '[MISSING]'
+[12:51:01] [main/INFO]: Compatibility level set to JAVA_17
+[12:51:01] [main/INFO]: Launching target 'forgeclient' with arguments [--version, forge-40.2.10, --gameDir, /Users/user/Documents/curseforge/minecraft/Instances/Infinite Sky, --assetsDir, /Users/user/Documents/curseforge/minecraft/Install/assets, --uuid, <id>, --username, Player, --assetIndex, 1.18, --accessToken, <token>, --clientId, <id>, --xuid, <id>, --userType, msa, --versionType, release, --width, 1024, --height, 768]
+[12:51:03] [pool-3-thread-1/WARN]: Error loading class: dev/architectury/registry/registries/RegistrySupplier (java.lang.ClassNotFoundException: dev.architectury.registry.registries.RegistrySupplier)

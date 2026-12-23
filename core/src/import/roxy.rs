@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::common::{Progress, alloc_id, copy_file, copy_file_new, guard_overlap, split_jvm_args};
+use super::common::{Progress, alloc_id, copy_aside, copy_file_new, guard_overlap, split_jvm_args};
 
 // Format of `backups/<id>/backups.json`: it now lives in the backups module.
 pub use crate::backup::{BackupEntry, BackupIndex};
@@ -23,7 +23,7 @@ pub use crate::content::{ContentFile, ContentIndex};
 use crate::fsutil::{blocking, mtime_secs, now_secs, write_json};
 use crate::instance::{
     BackupSettings, GameVersion, INSTANCE_SCHEMA, ImportedFrom, Instance, JavaSettings, LoaderKind,
-    Staging, TRASH_BACKUPS, WindowSettings, slugify,
+    Staging, WindowSettings, slugify,
 };
 use crate::launcher::Core;
 use crate::notice::{self, Notice, Warnings};
@@ -37,6 +37,9 @@ pub const IMPORT_KIND: &str = "roxy";
 const LAUNCH_LOG: &str = "latest_launch.log";
 /// Maximum size of an accepted icon.
 const MAX_ICON_BYTES: u64 = 16 * 1024 * 1024;
+/// How many shared files that cannot be read are left out one by one. With more, it is Roxy's disk
+/// that fails or is gone.
+const MAX_UNREADABLE: usize = 10;
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -110,6 +113,14 @@ pub struct PlannedInstance {
     pub skipped_notice: Option<Notice>,
 }
 
+impl PlannedInstance {
+    /// It is not imported, because of `why`.
+    fn skip(&mut self, why: Notice) {
+        self.skipped_reason = Some(why.message.clone());
+        self.skipped_notice = Some(why);
+    }
+}
+
 /// Shared content that is missing at the destination (what is already there, with the same
 /// size, is not counted).
 #[derive(Debug, Clone, Default, Serialize)]
@@ -123,13 +134,17 @@ pub struct SharedPlan {
     pub java_majors: Vec<u32>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Serialize)]
 pub struct ImportReport {
     pub plan: ImportPlan,
     /// New ids of the imported instances.
     pub imported: Vec<String>,
     pub linked_files: u64,
     pub copied_files: u64,
+    /// The first error, if something did not come in; the rest did. Each instance that did not says
+    /// why in the plan.
+    #[serde(skip)]
+    pub failed: Option<Error>,
 }
 
 impl Core {
@@ -138,17 +153,21 @@ impl Core {
         Ok(self.scan_roxy(opts).await?.0)
     }
 
-    /// Imports from Roxy. With `dry_run` it only returns the plan.
+    /// Imports from Roxy. With `dry_run` it only returns the plan. What cannot be read or copied
+    /// does not leave out the rest: see `ImportReport::failed`.
     pub async fn import_roxy(&self, opts: &RoxyImportOptions) -> Result<ImportReport> {
+        let _lock = (!opts.dry_run).then(|| self.lock_import()).transpose()?;
         let (mut plan, work) = self.scan_roxy(opts).await?;
         let mut report = ImportReport {
             plan: ImportPlan::default(),
             imported: Vec::new(),
             linked_files: 0,
             copied_files: 0,
+            failed: None,
         };
         if opts.dry_run {
             report.plan = plan;
+            report.failed = work.failed;
             return Ok(report);
         }
 
@@ -159,11 +178,20 @@ impl Core {
             .await;
         progress.finish(&result);
         report.plan = plan;
-        result.map(|()| report)
+        report.failed = result.err();
+        Ok(report)
     }
 
     async fn scan_roxy(&self, opts: &RoxyImportOptions) -> Result<(ImportPlan, Work)> {
-        let existing = self.imported_ids(IMPORT_KIND).await?;
+        let existing: Vec<Imported> = self
+            .list_instances()
+            .await?
+            .into_iter()
+            .filter_map(|i| {
+                let from = i.imported_from.filter(|f| f.kind == IMPORT_KIND)?;
+                Some(Imported { from, id: i.id })
+            })
+            .collect();
         let opts = opts.clone();
         let paths = self.paths().clone();
         blocking(move || scan(&opts, &paths, &existing)).await
@@ -177,31 +205,64 @@ impl Core {
         report: &mut ImportReport,
         progress: &Arc<Progress>,
     ) -> Result<()> {
+        let mut failed = work.failed;
+        // Without room the next ones would only be copied to be thrown away.
+        let mut no_room = None;
         for iw in &work.instances {
-            let (id, done) = self.import_one(iw, opts, progress).await?;
-            // The id may differ from the planned one if another took it in the meantime.
-            if let Some(p) = plan
+            let result = match &no_room {
+                Some(why) => Err(Notice::clone(why)),
+                None => self.import_one(iw, opts, progress).await.map_err(|e| {
+                    let why = notice::import_failed(&e);
+                    if matches!(e.cause(), Some("disk_full" | "quota")) {
+                        no_room = Some(why.clone());
+                        failed = Some(e);
+                    } else {
+                        failed.get_or_insert(e);
+                    }
+                    why
+                }),
+            };
+            let planned = plan
                 .instances
                 .iter_mut()
-                .find(|p| p.skipped_reason.is_none() && p.source_dir == iw.src_dir)
-            {
-                p.new_id.clone_from(&id);
+                .find(|p| p.source_dir == iw.src_dir);
+            match result {
+                Ok((id, done)) => {
+                    // The id may differ from the planned one if another took it in the meantime.
+                    if let Some(p) = planned {
+                        p.new_id.clone_from(&id);
+                    }
+                    report.imported.push(id);
+                    report.copied_files += done.copied;
+                    report.linked_files += done.linked;
+                    plan.warnings.extend(done.warnings);
+                }
+                Err(why) => {
+                    if let Some(p) = planned {
+                        p.skip(why);
+                    }
+                }
             }
-            report.imported.push(id);
-            report.copied_files += done.copied;
-            report.linked_files += done.linked;
-            plan.warnings.extend(done.warnings);
         }
-        if opts.link_shared {
+        if opts.link_shared && no_room.is_none() {
             let paths = self.paths().clone();
             let shared = work.shared;
             let progress = progress.clone();
-            let done = blocking(move || run_shared(&shared, &paths, &progress)).await?;
+            let (done, result) = blocking(move || {
+                let mut done = Done::default();
+                let result = run_shared(&shared, &paths, &progress, &mut done);
+                Ok((done, result))
+            })
+            .await?;
             report.copied_files += done.copied;
             report.linked_files += done.linked;
             plan.warnings.extend(done.warnings);
+            if let Err(e) = result {
+                plan.warnings.push(notice::import_failed(&e));
+                failed.get_or_insert(e);
+            }
         }
-        Ok(())
+        failed.map_or(Ok(()), Err)
     }
 
     /// Imports an instance and returns its id. It copies it (with its backups) to a hidden
@@ -229,8 +290,8 @@ impl Core {
         progress: &Arc<Progress>,
         staged: &Staging,
     ) -> Result<(String, Done)> {
-        // The backups go with the instance and `place_imported` moves them to `backups/<id>`.
-        let backups_dst = staged.join(TRASH_BACKUPS);
+        // `place_imported` moves them to `backups/<id>`.
+        let backups_dst = staged.backups.clone();
         // The warnings carry the planned id: the final one is known when it is placed.
         let id = iw.new_id.as_str();
         let job = iw.clone();
@@ -254,6 +315,12 @@ impl Core {
             Err(e) => return Err(Error::io(&sources, e)),
         }
 
+        // With Roxy's disk gone, all that was not found would pass for what was never there.
+        let json = iw.src_dir.join("instance.json");
+        tokio::fs::metadata(&json)
+            .await
+            .map_err(|e| Error::io(&json, e))?;
+
         // Backups: lista convertida.
         if !opts.skip_backups && !iw.backups.is_empty() {
             let index = BackupIndex {
@@ -263,7 +330,10 @@ impl Core {
             write_json(&backups_dst.join("backups.json"), &index).await?;
         }
 
-        let instance = map_instance(&iw.raw, &iw.original_id, id, &iw.src_dir);
+        let mut instance = map_instance(&iw.raw, &iw.original_id, id, &iw.src_dir);
+        if let Some(from) = &mut instance.imported_from {
+            from.folder = Some(iw.folder.clone());
+        }
         let instance = self
             .place_imported(staged, &iw.new_id, &iw.base, instance)
             .await?;
@@ -443,6 +513,7 @@ fn map_instance(raw: &RoxyInstance, original_id: &str, new_id: &str, src_dir: &P
         imported_from: Some(ImportedFrom {
             kind: IMPORT_KIND.to_owned(),
             original_id: original_id.to_owned(),
+            folder: None,
             extra: Default::default(),
         }),
         extra: Default::default(),
@@ -501,8 +572,8 @@ fn walk_tree(
     include: &dyn Fn(&Path, bool) -> bool,
     links: Links,
     warnings: &mut Warnings,
-) -> io::Result<Vec<Entry>> {
-    let canon_root = fs::canonicalize(root)?;
+) -> Result<Vec<Entry>> {
+    let canon_root = fs::canonicalize(root).map_err(|e| Error::io(root, e))?;
     let mut out = Vec::new();
     walk_dir(
         root,
@@ -524,11 +595,11 @@ fn walk_dir(
     links: Links,
     warnings: &mut Warnings,
     out: &mut Vec<Entry>,
-) -> io::Result<()> {
+) -> Result<()> {
     let dir = root.join(rel_dir);
-    let mut names: Vec<_> = fs::read_dir(&dir)?
-        .map(|e| e.map(|e| e.file_name()))
-        .collect::<io::Result<_>>()?;
+    let mut names: Vec<_> = fs::read_dir(&dir)
+        .and_then(|rd| rd.map(|e| e.map(|e| e.file_name())).collect())
+        .map_err(|e| Error::io(&dir, e))?;
     names.sort();
     for name in names {
         let Some(name_str) = name.to_str().filter(|n| single_segment(n).is_ok()) else {
@@ -540,7 +611,7 @@ fn walk_dir(
         let meta = match fs::symlink_metadata(&path) {
             Ok(m) => m,
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e),
+            Err(e) => return Err(Error::io(&path, e)),
         };
         let ft = meta.file_type();
         if !include(&rel, ft.is_dir()) {
@@ -548,7 +619,8 @@ fn walk_dir(
         }
         if ft.is_symlink() {
             if links == Links::KeepInside {
-                symlink_entry(&path, &rel, canon_root, include, warnings, out)?;
+                symlink_entry(&path, &rel, canon_root, include, warnings, out)
+                    .map_err(|e| Error::io(&path, e))?;
             }
         } else if ft.is_dir() {
             out.push(Entry {
@@ -671,10 +743,56 @@ fn instance_filter(skip_logs: bool) -> impl Fn(&Path, bool) -> bool {
 // Plan
 // ---------------------------------------------------------------------------
 
+/// An instance of the library that came from Roxy.
+struct Imported {
+    from: ImportedFrom,
+    id: String,
+}
+
+/// The instance `folder` (relative to `accounts`) already came in as, if it did. Two folders can
+/// have the same id, when one is a copy made by hand: each one matches what came from it. What
+/// says no folder (from an older Shard), or one that is gone (moved or renamed), matches by its id
+/// alone.
+fn already_in<'a>(
+    existing: &'a [Imported],
+    original_id: &str,
+    folder: &str,
+    accounts: &Path,
+) -> Option<&'a str> {
+    let same = || {
+        existing
+            .iter()
+            .filter(|i| i.from.original_id == original_id)
+    };
+    let real = |folder: &str| fs::canonicalize(accounts.join(folder)).ok();
+    let gone = |i: &&Imported| {
+        i.from.folder.as_deref().is_none_or(|old| {
+            let json = accounts.join(old).join("instance.json");
+            // Without its `instance.json`, only a leftover is there. Renamed only in case, a disk
+            // that ignores it still finds it by the old name.
+            !json.try_exists().unwrap_or(true) || real(old) == real(folder)
+        })
+    };
+    same()
+        .find(|i| i.from.folder.as_deref() == Some(folder))
+        .or_else(|| same().find(gone))
+        .map(|i| i.id.as_str())
+}
+
+/// Why what gave `e` while it was read is not imported.
+fn not_read(e: &Error) -> Notice {
+    match e {
+        Error::Io { path, .. } => notice::unreadable_skipped(path.display()),
+        _ => notice::import_failed(e),
+    }
+}
+
 struct InstWork {
     src_dir: PathBuf,
     raw: RoxyInstance,
     original_id: String,
+    /// `src_dir` relative to `accounts/`, with `/`.
+    folder: String,
     new_id: String,
     /// Slug from which `new_id` came (`base` or `base-N`).
     base: String,
@@ -715,12 +833,14 @@ struct Work {
     shared: SharedWork,
     /// Files that are going to be created (for the progress).
     total_units: u64,
+    /// The first error of what could not be read.
+    failed: Option<Error>,
 }
 
 fn scan(
     opts: &RoxyImportOptions,
     paths: &Paths,
-    existing: &HashMap<String, String>,
+    existing: &[Imported],
 ) -> Result<(ImportPlan, Work)> {
     let root = &opts.source_root;
     let game = root.join("game");
@@ -736,22 +856,31 @@ fn scan(
     let mut work = Work::default();
     let mut reserved = HashSet::new();
 
-    for (_, account) in list_dirs(&game.join("accounts"), &mut plan.warnings)? {
-        for (dir_name, dir) in list_dirs(&account.join("instances"), &mut plan.warnings)? {
+    let accounts = game.join("accounts");
+    for (account, account_dir) in list_dirs(&accounts, &mut plan.warnings)? {
+        let dirs = list_dirs(&account_dir.join("instances"), &mut plan.warnings);
+        let dirs = dirs.unwrap_or_else(|e| {
+            plan.warnings.push(not_read(&e));
+            work.failed.get_or_insert(e);
+            Vec::new()
+        });
+        for (dir_name, dir) in dirs {
             scan_instance(
                 &dir_name,
                 &dir,
+                format!("{account}/instances/{dir_name}"),
+                &accounts,
                 opts,
                 paths,
                 existing,
                 &mut reserved,
                 &mut plan,
                 &mut work,
-            )?;
+            );
         }
     }
     if opts.link_shared {
-        scan_shared(&game, paths, &mut plan, &mut work)?;
+        scan_shared(&game, paths, &mut plan, &mut work);
     }
 
     work.total_units += work
@@ -762,8 +891,8 @@ fn scan(
     Ok((plan, work))
 }
 
-/// Real subdirectories (not links) with a valid name, sorted. If `dir` does not exist,
-/// empty list.
+/// Real subdirectories with a valid name, sorted; one that is a link is skipped with a warning. If
+/// `dir` does not exist, empty list.
 fn list_dirs(dir: &Path, warnings: &mut Warnings) -> Result<Vec<(String, PathBuf)>> {
     let rd = match fs::read_dir(dir) {
         Ok(rd) => rd,
@@ -778,9 +907,11 @@ fn list_dirs(dir: &Path, warnings: &mut Warnings) -> Result<Vec<(String, PathBuf
             warnings.push(notice::invalid_name_skipped(entry.path().display()));
             continue;
         };
-        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-        if is_dir {
+        let ft = entry.file_type().map_err(|e| Error::io(entry.path(), e))?;
+        if ft.is_dir() {
             out.push((name.to_owned(), entry.path()));
+        } else if ft.is_symlink() && entry.path().is_dir() {
+            warnings.push(notice::symlink_skipped(entry.path().display()));
         }
     }
     out.sort();
@@ -791,13 +922,15 @@ fn list_dirs(dir: &Path, warnings: &mut Warnings) -> Result<Vec<(String, PathBuf
 fn scan_instance(
     dir_name: &str,
     dir: &Path,
+    folder: String,
+    accounts: &Path,
     opts: &RoxyImportOptions,
     paths: &Paths,
-    existing: &HashMap<String, String>,
+    existing: &[Imported],
     reserved: &mut HashSet<String>,
     plan: &mut ImportPlan,
     work: &mut Work,
-) -> Result<()> {
+) {
     let json_path = dir.join("instance.json");
     let skipped = |name: &str, reason: Notice| PlannedInstance {
         source_dir: dir.to_path_buf(),
@@ -816,12 +949,13 @@ fn scan_instance(
         Ok(b) => b,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             plan.warnings.push(notice::roxy_no_instance_json(dir_name));
-            return Ok(());
+            return;
         }
         Err(e) => {
             plan.instances
-                .push(skipped(dir_name, notice::instance_json_unreadable(e)));
-            return Ok(());
+                .push(skipped(dir_name, notice::instance_json_unreadable(&e)));
+            work.failed.get_or_insert(Error::io(json_path, e));
+            return;
         }
     };
     let raw: RoxyInstance = match serde_json::from_slice(&bytes) {
@@ -829,7 +963,7 @@ fn scan_instance(
         Err(e) => {
             plan.instances
                 .push(skipped(dir_name, notice::instance_json_invalid(e)));
-            return Ok(());
+            return;
         }
     };
     let original_id = if raw.id.trim().is_empty() {
@@ -858,30 +992,41 @@ fn scan_instance(
         Some(notice::in_roxy_trash())
     } else if loader.is_none() {
         Some(notice::unknown_loader(format!("{:?}", raw.loader_type)))
-    } else if let Some(id) = existing.get(&original_id).filter(|_| !opts.force) {
-        planned.new_id = id.clone();
+    } else if let Some(id) =
+        already_in(existing, &original_id, &folder, accounts).filter(|_| !opts.force)
+    {
+        planned.new_id = id.to_owned();
         Some(notice::already_imported(id))
     } else {
         None
     };
     if let Some(why) = skip {
-        planned.skipped_reason = Some(why.message.clone());
-        planned.skipped_notice = Some(why);
+        planned.skip(why);
         plan.instances.push(planned);
-        return Ok(());
+        return;
     }
 
     let base = slugify(strip_epoch(&original_id));
-    let new_id = alloc_id(paths, &base, reserved)?;
     let filter = instance_filter(opts.skip_logs);
-    let entries = walk_tree(dir, &filter, Links::KeepInside, &mut plan.warnings)
-        .map_err(|e| Error::io(dir, e))?;
-    let (files, bytes) = stats(&entries);
-    let backups = if opts.skip_backups {
-        Vec::new()
-    } else {
-        scan_backups(dir, &mut plan.warnings)
+    let mut read = || {
+        let entries = walk_tree(dir, &filter, Links::KeepInside, &mut plan.warnings)?;
+        let backups = if opts.skip_backups {
+            Vec::new()
+        } else {
+            scan_backups(dir, &mut plan.warnings)?
+        };
+        Ok((entries, backups, alloc_id(paths, &base, reserved)?))
     };
+    let (entries, backups, new_id) = match read() {
+        Ok(read) => read,
+        Err(e) => {
+            planned.skip(not_read(&e));
+            plan.instances.push(planned);
+            work.failed.get_or_insert(e);
+            return;
+        }
+    };
+    let (files, bytes) = stats(&entries);
     let icon_src = resolve_icon(dir, raw.icon_path.as_deref());
 
     planned.new_id = new_id.clone();
@@ -893,21 +1038,24 @@ fn scan_instance(
         src_dir: dir.to_path_buf(),
         raw,
         original_id,
+        folder,
         new_id,
         base,
         entries,
         backups,
         icon_src,
     }));
-    Ok(())
 }
 
 /// `backups/backup-*.zip` + `.backups.json`. Zips without an entry are described from the
-/// file; entries without a zip are discarded.
-fn scan_backups(dir: &Path, warnings: &mut Warnings) -> Vec<BackupFile> {
+/// file; entries without a zip are discarded. If one cannot be looked at it fails: the instance
+/// would come in without it, and later tries skip it.
+fn scan_backups(dir: &Path, warnings: &mut Warnings) -> Result<Vec<BackupFile>> {
     let bdir = dir.join("backups");
-    let Ok(rd) = fs::read_dir(&bdir) else {
-        return Vec::new();
+    let entries = match fs::read_dir(&bdir).and_then(|rd| rd.collect::<io::Result<Vec<_>>>()) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(Error::io(bdir, e)),
     };
     let mut index: HashMap<String, RoxyBackup> = HashMap::new();
     match fs::read(bdir.join(".backups.json")) {
@@ -920,7 +1068,7 @@ fn scan_backups(dir: &Path, warnings: &mut Warnings) -> Vec<BackupFile> {
     }
 
     let mut out = Vec::new();
-    for entry in rd.flatten() {
+    for entry in entries {
         let name = entry.file_name();
         let Some(name) = name.to_str().filter(|n| single_segment(n).is_ok()) else {
             continue;
@@ -933,9 +1081,7 @@ fn scan_backups(dir: &Path, warnings: &mut Warnings) -> Vec<BackupFile> {
             continue;
         };
         let path = entry.path();
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
+        let meta = fs::symlink_metadata(&path).map_err(|e| Error::io(&path, e))?;
         if !meta.is_file() {
             continue;
         }
@@ -973,7 +1119,7 @@ fn scan_backups(dir: &Path, warnings: &mut Warnings) -> Vec<BackupFile> {
         });
     }
     out.sort_by(|a, b| (a.entry.created_at, &a.name).cmp(&(b.entry.created_at, &b.name)));
-    out
+    Ok(out)
 }
 
 /// Instance icon, only if it is a regular file inside it.
@@ -998,41 +1144,44 @@ fn resolve_icon(dir: &Path, icon: Option<&str>) -> Option<PathBuf> {
     .then_some(canon)
 }
 
-fn scan_shared(game: &Path, paths: &Paths, plan: &mut ImportPlan, work: &mut Work) -> Result<()> {
+/// The shared files that are missing. A folder that cannot be read is left out with a warning: what
+/// it holds can be downloaded.
+fn scan_shared(game: &Path, paths: &Paths, plan: &mut ImportPlan, work: &mut Work) {
     let all = |_: &Path, _: bool| true;
-    let mut add_tree =
-        |src: PathBuf, dst: PathBuf, warnings: &mut Warnings| -> Result<(u64, u64)> {
-            let mut files = 0;
-            let mut bytes = 0;
-            if !src.is_dir() {
-                return Ok((0, 0));
+    let mut add_tree = |src: PathBuf, dst: PathBuf, warnings: &mut Warnings| -> (u64, u64) {
+        let mut files = 0;
+        let mut bytes = 0;
+        if !src.is_dir() {
+            return (0, 0);
+        }
+        let entries = walk_tree(&src, &all, Links::Skip, warnings).unwrap_or_else(|e| {
+            warnings.push(not_read(&e));
+            Vec::new()
+        });
+        for e in entries {
+            if !matches!(e.kind, Kind::File) {
+                continue;
             }
-            let entries =
-                walk_tree(&src, &all, Links::Skip, warnings).map_err(|e| Error::io(&src, e))?;
-            for e in entries {
-                if !matches!(e.kind, Kind::File) {
-                    continue;
-                }
-                let target = dst.join(&e.rel);
-                if fs::metadata(&target).is_ok_and(|m| m.is_file() && m.len() == e.size) {
-                    continue;
-                }
-                files += 1;
-                bytes += e.size;
-                work.shared.links.push(LinkJob {
-                    src: src.join(&e.rel),
-                    dst: target,
-                    size: e.size,
-                });
+            let target = dst.join(&e.rel);
+            if fs::metadata(&target).is_ok_and(|m| m.is_file() && m.len() == e.size) {
+                continue;
             }
-            Ok((files, bytes))
-        };
+            files += 1;
+            bytes += e.size;
+            work.shared.links.push(LinkJob {
+                src: src.join(&e.rel),
+                dst: target,
+                size: e.size,
+            });
+        }
+        (files, bytes)
+    };
 
     let (f, b) = add_tree(
         game.join("libraries"),
         paths.libraries_dir(),
         &mut plan.warnings,
-    )?;
+    );
     plan.shared.libraries_files = f;
     plan.shared.libraries_bytes = b;
 
@@ -1041,13 +1190,20 @@ fn scan_shared(game: &Path, paths: &Paths, plan: &mut ImportPlan, work: &mut Wor
             game.join("assets").join(sub),
             paths.assets_dir().join(sub),
             &mut plan.warnings,
-        )?;
+        );
         plan.shared.assets_files += f;
         plan.shared.assets_bytes += b;
     }
 
+    let dirs = |name: &str, warnings: &mut Warnings| {
+        list_dirs(&game.join(name), warnings).unwrap_or_else(|e| {
+            warnings.push(not_read(&e));
+            Vec::new()
+        })
+    };
+
     // Version jars: `versions/<id>/<id>.jar` (Roxy does not keep the JSON).
-    for (id, dir) in list_dirs(&game.join("versions"), &mut plan.warnings)? {
+    for (id, dir) in dirs("versions", &mut plan.warnings) {
         let jar = dir.join(format!("{id}.jar"));
         let Ok(meta) = fs::symlink_metadata(&jar) else {
             continue;
@@ -1068,15 +1224,20 @@ fn scan_shared(game: &Path, paths: &Paths, plan: &mut ImportPlan, work: &mut Wor
     }
 
     // Java: only the versions that do not exist at the destination.
-    for (name, dir) in list_dirs(&game.join("java"), &mut plan.warnings)? {
+    for (name, dir) in dirs("java", &mut plan.warnings) {
         let Ok(major) = name.parse::<u32>() else {
             continue;
         };
         if paths.java_dir().join(&name).exists() {
             continue;
         }
-        let entries = walk_tree(&dir, &all, Links::KeepInside, &mut plan.warnings)
-            .map_err(|e| Error::io(&dir, e))?;
+        let entries = match walk_tree(&dir, &all, Links::KeepInside, &mut plan.warnings) {
+            Ok(entries) => entries,
+            Err(e) => {
+                plan.warnings.push(not_read(&e));
+                continue;
+            }
+        };
         plan.shared.java_majors.push(major);
         work.shared.java.push(JavaJob {
             major,
@@ -1093,7 +1254,6 @@ fn scan_shared(game: &Path, paths: &Paths, plan: &mut ImportPlan, work: &mut Wor
             .iter()
             .map(|j| stats(&j.entries).0)
             .sum::<u64>();
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -1127,8 +1287,10 @@ fn link_or_copy(src: &Path, dst: &Path, size: u64) -> io::Result<LinkOutcome> {
     }
     match fs::hard_link(src, dst) {
         Ok(()) => Ok(LinkOutcome::Linked),
+        // Another one just brought it.
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(LinkOutcome::Skipped),
         Err(_) => {
-            copy_file(src, dst)?;
+            copy_aside(src, dst)?;
             Ok(LinkOutcome::Copied)
         }
     }
@@ -1274,8 +1436,7 @@ fn copy_instance(
     // Verification: what was copied must match what was planned. Differences are warned
     // about (Roxy may be writing), they do not abort.
     let mut ignored = Warnings::default();
-    let copied = walk_tree(&game_dir, &|_, _| true, Links::KeepInside, &mut ignored)
-        .map_err(|e| Error::io(&game_dir, e))?;
+    let copied = walk_tree(&game_dir, &|_, _| true, Links::KeepInside, &mut ignored)?;
     if stats(&copied) != stats(&iw.entries) {
         let (pf, pb) = stats(&iw.entries);
         let (cf, cb) = stats(&copied);
@@ -1294,27 +1455,47 @@ fn copy_instance(
         fs::create_dir_all(backups_dst).map_err(|e| Error::io(backups_dst, e))?;
         for backup in &iw.backups {
             let dst = backups_dst.join(&backup.name);
-            match link_or_copy(&backup.path, &dst, backup.size)
-                .map_err(|e| Error::io(&backup.path, e))?
-            {
-                LinkOutcome::Linked => done.linked += 1,
-                LinkOutcome::Copied => done.copied += 1,
-                LinkOutcome::Skipped => {}
-            }
+            bring(&backup.path, &dst, backup.size, &mut done)?;
             progress.tick(1);
         }
     }
     Ok(done)
 }
 
-/// Links the shared content and copies the Java versions that are missing.
-fn run_shared(shared: &SharedWork, paths: &Paths, progress: &Progress) -> Result<Done> {
-    let mut done = Done::default();
+/// `link_or_copy` of a file of Roxy, counted in `done`.
+fn bring(src: &Path, dst: &Path, size: u64, done: &mut Done) -> Result<()> {
+    match link_or_copy(src, dst, size).map_err(|e| Error::io(src, e))? {
+        LinkOutcome::Linked => done.linked += 1,
+        LinkOutcome::Copied => done.copied += 1,
+        LinkOutcome::Skipped => {}
+    }
+    Ok(())
+}
+
+/// Whether what failed with `e` is reading a file of `src`, and not writing its copy: it is read
+/// again, to nowhere.
+fn unreadable(e: &Error, src: &Path) -> bool {
+    let read = |path| fs::File::open(path).and_then(|mut f| io::copy(&mut f, &mut io::sink()));
+    matches!(e, Error::Io { path, .. } if path.starts_with(src) && read(path).is_err())
+}
+
+/// Links the shared content and copies the Java versions that are missing. What cannot be read is
+/// left out with a warning, because it can be downloaded; if it is too much (`MAX_UNREADABLE`) or
+/// it cannot be written, it stops.
+fn run_shared(
+    shared: &SharedWork,
+    paths: &Paths,
+    progress: &Progress,
+    done: &mut Done,
+) -> Result<()> {
+    let mut left_out = 0;
     for job in &shared.links {
-        match link_or_copy(&job.src, &job.dst, job.size).map_err(|e| Error::io(&job.src, e))? {
-            LinkOutcome::Linked => done.linked += 1,
-            LinkOutcome::Copied => done.copied += 1,
-            LinkOutcome::Skipped => {}
+        match bring(&job.src, &job.dst, job.size, done) {
+            Err(e) if left_out < MAX_UNREADABLE && unreadable(&e, &job.src) => {
+                left_out += 1;
+                done.warnings.push(not_read(&e));
+            }
+            result => result?,
         }
         progress.tick(1);
     }
@@ -1330,10 +1511,22 @@ fn run_shared(shared: &SharedWork, paths: &Paths, progress: &Progress) -> Result
         if tmp.exists() {
             fs::remove_dir_all(&tmp).map_err(|e| Error::io(&tmp, e))?;
         }
-        done.copied += copy_entries(&job.src, &tmp, &job.entries, progress)?;
-        fs::rename(&tmp, &dst).map_err(|e| Error::io(&dst, e))?;
+        let copied = copy_entries(&job.src, &tmp, &job.entries, progress).and_then(|copied| {
+            fs::rename(&tmp, &dst).map_err(|e| Error::io(&dst, e))?;
+            Ok(copied)
+        });
+        match copied {
+            Ok(copied) => done.copied += copied,
+            Err(e) => {
+                let _ = fs::remove_dir_all(&tmp);
+                if !unreadable(&e, &job.src) {
+                    return Err(e);
+                }
+                done.warnings.push(not_read(&e));
+            }
+        }
     }
-    Ok(done)
+    Ok(())
 }
 
 /// `fuzz_json_red`: what Roxy leaves on disk as JSON: `instance.json`, `.backups.json` and
@@ -1385,6 +1578,57 @@ pub(crate) fn para_fuzz(bytes: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Roxy's disk goes away once it was looked at. What an instance has besides its files is not
+    /// taken for what it never had, and the shared files stop instead of failing one by one.
+    #[tokio::test]
+    async fn con_el_disco_de_roxy_ido_no_entra_nada_ni_se_dice_de_cada_archivo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join(".roxy");
+        let instance = root.join("game/accounts/a/instances/demo-1700000000");
+        let libraries = root.join("game/libraries");
+        fs::create_dir_all(&instance).unwrap();
+        fs::create_dir_all(&libraries).unwrap();
+        let json = r#"{"id":"demo-1700000000","mcVersion":"1.20.1","loaderType":"vanilla"}"#;
+        fs::write(instance.join("instance.json"), json).unwrap();
+        fs::write(instance.join(".modrinth_sources.json"), "{}").unwrap();
+        for i in 0..200 {
+            fs::write(libraries.join(format!("{i}.jar")), "jar").unwrap();
+        }
+        let core = Core::open(crate::Options {
+            data_dir: Some(tmp.path().join("data")),
+            offline: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let opts = RoxyImportOptions {
+            source_root: root.clone(),
+            ..Default::default()
+        };
+        let (mut plan, work) = core.scan_roxy(&opts).await.unwrap();
+        assert_eq!((work.instances.len(), work.shared.links.len()), (1, 200));
+        fs::rename(&root, tmp.path().join("gone")).unwrap();
+
+        let mut report = ImportReport {
+            plan: ImportPlan::default(),
+            imported: Vec::new(),
+            linked_files: 0,
+            copied_files: 0,
+            failed: None,
+        };
+        let progress = Arc::new(Progress::new(core.inner.events.clone(), work.total_units));
+        let result = core
+            .run_roxy_import(&opts, work, &mut plan, &mut report, &progress)
+            .await;
+        assert!(result.is_err());
+        assert!(report.imported.is_empty(), "{:?}", report.imported);
+        assert!(core.list_instances().await.unwrap().is_empty());
+        assert!(plan.instances[0].skipped_notice.is_some());
+        let kinds: Vec<_> = plan.warnings.iter().map(|w| w.kind).collect();
+        assert_eq!(kinds.len(), MAX_UNREADABLE + 1);
+        assert_eq!(kinds.last(), Some(&"import_failed"));
+    }
 
     #[test]
     fn lo_importado_pasa_check_game() {
@@ -1576,9 +1820,7 @@ mod no_pisa {
             ..RoxyImportOptions::default()
         };
         let (job, paths) = (opts.clone(), core.paths().clone());
-        let (mut plan, work) = blocking(move || scan(&job, &paths, &HashMap::new()))
-            .await
-            .unwrap();
+        let (mut plan, work) = blocking(move || scan(&job, &paths, &[])).await.unwrap();
         assert_eq!(work.instances[0].new_id, "mundo");
         if rompe {
             fs::remove_file(dir.join("mods/a.jar")).unwrap();
@@ -1615,6 +1857,7 @@ mod no_pisa {
             imported: Vec::new(),
             linked_files: 0,
             copied_files: 0,
+            failed: None,
         };
         let r = core
             .run_roxy_import(&opts, work, &mut plan, &mut report, &progress)
@@ -1656,6 +1899,135 @@ mod no_pisa {
             );
         }
         assert_eq!(ids.len(), usize::from(inst.is_some()) + usize::from(!rompe));
+    }
+
+    /// One instance that cannot be read does not leave out the next ones, and trying again brings
+    /// it, also when it shares its id with one that did come in (a copy made by hand).
+    #[tokio::test]
+    async fn una_que_falla_no_deja_fuera_a_las_demas() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (roxy, data) = (tmp.path().join(".roxy"), tmp.path().join("data"));
+        let instances = roxy.join("game/accounts/acc/instances");
+        // `demo-1700000000 copia` is the copy: same `instance.json`.
+        for (dir, id) in [
+            ("demo-1700000000", "demo-1700000000"),
+            ("demo-1700000000 copia", "demo-1700000000"),
+            ("otra-1700000001", "otra-1700000001"),
+        ] {
+            escribir(
+                &instances.join(dir).join("instance.json"),
+                &format!(
+                    r#"{{"id":"{id}","name":"{id}","mcVersion":"1.20.1","loaderType":"vanilla"}}"#
+                ),
+            );
+            escribir(&instances.join(dir).join("options.txt"), dir);
+        }
+        let core = Core::open(Options {
+            data_dir: Some(data),
+            secrets: Some(Arc::new(MemoryStore::default())),
+            offline: true,
+            ..Options::default()
+        })
+        .await
+        .unwrap();
+        let opts = RoxyImportOptions {
+            source_root: roxy,
+            ..RoxyImportOptions::default()
+        };
+        let contents = async || {
+            let mut all = Vec::new();
+            for i in core.list_instances().await.unwrap() {
+                let game = core.instance_game_dir(&i.id).unwrap();
+                all.push(fs::read_to_string(game.join("options.txt")).unwrap());
+            }
+            all.sort();
+            all
+        };
+
+        let (mut plan, work) = core.scan_roxy(&opts).await.unwrap();
+        assert_eq!(work.instances.len(), 3);
+        let broken = instances.join("demo-1700000000 copia/options.txt");
+        fs::remove_file(&broken).unwrap();
+        let progress = Arc::new(Progress::new(core.inner.events.clone(), work.total_units));
+        let mut report = ImportReport {
+            plan: ImportPlan::default(),
+            imported: Vec::new(),
+            linked_files: 0,
+            copied_files: 0,
+            failed: None,
+        };
+        let r = core
+            .run_roxy_import(&opts, work, &mut plan, &mut report, &progress)
+            .await;
+        assert_eq!(r.unwrap_err().cause(), Some("not_found"));
+        assert_eq!(contents().await, ["demo-1700000000", "otra-1700000001"]);
+
+        escribir(&broken, "demo-1700000000 copia");
+        let r = core.import_roxy(&opts).await.unwrap();
+        assert_eq!(r.imported.len(), 1, "only the one that was missing");
+        let all = [
+            "demo-1700000000",
+            "demo-1700000000 copia",
+            "otra-1700000001",
+        ];
+        assert_eq!(contents().await, all);
+        assert!(core.import_roxy(&opts).await.unwrap().imported.is_empty());
+
+        // Renamed in Roxy: it is still the one that came in.
+        fs::rename(
+            instances.join("otra-1700000001"),
+            instances.join("otra vez"),
+        )
+        .unwrap();
+        assert!(core.import_roxy(&opts).await.unwrap().imported.is_empty());
+    }
+
+    /// What an older Shard imported does not say its folder: its id is enough, as it was then.
+    #[test]
+    fn lo_importado_sin_carpeta_vale_por_su_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let accounts = tmp.path();
+        escribir(&accounts.join("a/instances/x/instance.json"), "{}");
+        fs::create_dir_all(accounts.join("a/instances/empty")).unwrap();
+        let one = |folder: Option<&str>| {
+            [Imported {
+                from: ImportedFrom {
+                    kind: IMPORT_KIND.into(),
+                    original_id: "x-1".into(),
+                    folder: folder.map(str::to_owned),
+                    extra: Default::default(),
+                },
+                id: "x".into(),
+            }]
+        };
+        let find = |list: &[Imported], id: &str| {
+            already_in(list, id, "b/instances/x", accounts).map(str::to_owned)
+        };
+        assert_eq!(find(&one(None), "x-1").as_deref(), Some("x"));
+        assert_eq!(find(&one(None), "x-2"), None);
+        assert_eq!(
+            find(&one(Some("b/instances/x")), "x-1").as_deref(),
+            Some("x")
+        );
+        // Its folder is still there: this one is a copy.
+        assert_eq!(find(&one(Some("a/instances/x")), "x-1"), None);
+        assert_eq!(
+            find(&one(Some("a/instances/gone")), "x-1").as_deref(),
+            Some("x")
+        );
+        // Moved, and the old folder stayed behind empty.
+        assert_eq!(
+            find(&one(Some("a/instances/empty")), "x-1").as_deref(),
+            Some("x")
+        );
+        // Renamed only in case: on Windows and macOS the old name still opens it.
+        escribir(&accounts.join("b/instances/x/instance.json"), "{}");
+        if accounts.join("B/instances/X").exists() {
+            assert_eq!(
+                find(&one(Some("b/instances/X")), "x-1").as_deref(),
+                Some("x")
+            );
+        }
     }
 
     #[tokio::test]
@@ -1983,7 +2355,7 @@ mod enlaces {
             }],
         };
         let progress = Progress::new(EventBus::new(), 1);
-        run_shared(&shared, &paths, &progress).unwrap();
+        run_shared(&shared, &paths, &progress, &mut Done::default()).unwrap();
         let destino = paths.java_dir().join("17");
         for enlace in ["bin/rel", "bin/abs"] {
             assert_eq!(
@@ -2216,6 +2588,29 @@ mod choques {
             .collect();
         v.sort();
         v
+    }
+
+    /// Another process links the same file in the meantime: the copy must not go through that
+    /// link, which is the original.
+    #[test]
+    fn dos_a_la_vez_no_vacian_el_original() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("original");
+        fs::write(&src, b"original").unwrap();
+        for i in 0..2000 {
+            let dst = tmp.path().join(format!("{i}"));
+            let start = std::sync::Barrier::new(2);
+            std::thread::scope(|s| {
+                for _ in 0..2 {
+                    s.spawn(|| {
+                        start.wait();
+                        link_or_copy(&src, &dst, 8).unwrap();
+                    });
+                }
+            });
+            assert_eq!(fs::read(&src).unwrap(), b"original", "round {i}");
+            assert_eq!(fs::read(&dst).unwrap(), b"original", "round {i}");
+        }
     }
 
     #[test]

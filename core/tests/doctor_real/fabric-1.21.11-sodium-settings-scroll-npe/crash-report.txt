@@ -1,0 +1,37 @@
+---- Minecraft Crash Report ----
+// Quite honestly, I wouldn't worry myself about that.
+
+Time: 2025-12-09 23:13:20
+Description: mouseDragged event handler
+
+java.lang.NullPointerException: Cannot invoke "net.caffeinemc.mods.sodium.client.gui.widgets.PageListWidget$EntryWidget.setSelected(boolean)" because "this.selected" is null
+	at knot//net.caffeinemc.mods.sodium.client.gui.widgets.PageListWidget.switchSelectedWidget(PageListWidget.java:105)
+	at knot//net.caffeinemc.mods.sodium.client.gui.widgets.PageListWidget.switchSelected(PageListWidget.java:121)
+	at knot//net.caffeinemc.mods.sodium.client.gui.VideoSettingsScreen.onSectionFocused(VideoSettingsScreen.java:197)
+	at knot//net.caffeinemc.mods.sodium.client.gui.widgets.OptionListWidget.updateSectionFocus(OptionListWidget.java:232)
+	at knot//net.caffeinemc.mods.sodium.client.gui.widgets.ScrollbarWidget.setScrollAndNotify(ScrollbarWidget.java:77)
+	at knot//net.caffeinemc.mods.sodium.client.gui.widgets.ScrollbarWidget.scrollTo(ScrollbarWidget.java:64)
+	at knot//net.caffeinemc.mods.sodium.client.gui.widgets.ScrollbarWidget.scroll(ScrollbarWidget.java:60)
+	at knot//net.caffeinemc.mods.sodium.client.gui.widgets.ScrollbarWidget.method_25403(ScrollbarWidget.java:164)
+	at knot//net.minecraft.class_4069.method_25403(class_4069.java:71)
+	at knot//net.minecraft.class_4069.method_25403(class_4069.java:71)
+	at knot//net.minecraft.class_312.method_55793(class_312.java:317)
+	at knot//net.minecraft.class_310.method_1523(class_310.java:1374)
+	at knot//net.minecraft.class_310.method_1514(class_310.java:966)
+	at knot//net.minecraft.client.main.Main.main(Main.java:250)
+	at net.fabricmc.loader.impl.game.minecraft.MinecraftGameProvider.launch(MinecraftGameProvider.java:514)
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:72)
+	at net.fabricmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:23)
+
+
+-- System Details --
+Details:
+	Minecraft Version: 1.21.11
+	Operating System: Mac OS X (aarch64) version 15.2
+	Java Version: 21.0.7, Microsoft
+	Memory: 443491400 bytes (422 MiB) / 1241513984 bytes (1184 MiB) up to 2147483648 bytes (2048 MiB)
+	Graphics card #0 name: Apple M3 Pro
+	JVM Flags: 7 total; -Xmx2G -XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:G1NewSizePercent=20 -XX:G1ReservePercent=20 -XX:MaxGCPauseMillis=50 -XX:G1HeapRegionSize=32M
+	Launched Version: fabric-loader-0.18.2-1.21.11
+	Backend API: Apple M3 Pro GL version 4.1 Metal - 89.3, Apple
+	Loaded Shaderpack: ComplementaryReimagined_r5.6.1 + EuphoriaPatches_1.7.8
