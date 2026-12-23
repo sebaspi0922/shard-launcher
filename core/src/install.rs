@@ -401,7 +401,7 @@ impl Core {
             .ok_or_else(|| Error::InvalidInput(format!("{} has no asset index", version.id)))?;
         let index_path = root.join("indexes").join(format!("{}.json", index_ref.id));
         let concurrency = self.settings().await.max_concurrent_downloads;
-        download_all(
+        let downloaded = download_all(
             self.http(),
             vec![DownloadTask {
                 url: index_ref.url.clone(),
@@ -413,7 +413,18 @@ impl Core {
             Verify::Full,
             |_, _| {},
         )
-        .await?;
+        .await;
+        match downloaded {
+            // Without a network, the one that another version refreshed is better than nothing.
+            Err(e @ (Error::Offline { .. } | Error::Network(_)))
+                if matches!(read_json::<AssetIndex>(&index_path).await, Ok(Some(_))) =>
+            {
+                tracing::warn!(error = %e, index = %index_ref.id, "using the asset index on disk");
+            }
+            r => {
+                r?;
+            }
+        }
         let index: AssetIndex = read_json(&index_path)
             .await?
             .ok_or_else(|| Error::InvalidInput("asset index missing".into()))?;
@@ -1104,6 +1115,27 @@ mod tests {
             std::fs::read(game.join("resources/sound/a.ogg")).unwrap(),
             SONIDO
         );
+    }
+
+    /// Several versions share an assets index (1.20 and 1.20.1 use `5`) and Mojang republishes
+    /// it. Playing one of them online refreshes the index for both, and the other, whose JSON
+    /// still names the previous SHA-1, has to keep starting without a network.
+    #[tokio::test]
+    async fn offline_works_with_an_assets_index_that_another_version_refreshed() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        preparar_versiones(&core);
+        core.install_version("1.0-loader", Verify::Size)
+            .await
+            .unwrap();
+
+        let index = core.paths().assets_dir().join("indexes/legacy.json");
+        let mut nuevo = std::fs::read(&index).unwrap();
+        nuevo.push(b'\n');
+        write(&index, &nuevo);
+
+        let r = core.install_version("1.0-loader", Verify::Size).await;
+        assert!(r.is_ok(), "{:?}", r.unwrap_err());
     }
 
     #[tokio::test]
