@@ -22,9 +22,9 @@ use shard_ui::prefs::UiPrefs;
 use shard_ui::theme::Style;
 use shard_ui::window::Shell;
 use shard_ui::{
-    AccountsState, Backdrop, BackdropKind, ContentState, HomeState, InstanceState, InstancesState,
-    LaunchPhase, LoadState, MainWindow, ModpackNotice, Notices, Palette, Route, StopState, Theme,
-    Tips, UpdatePhase, fixtures,
+    AccountsState, Backdrop, BackdropKind, ContentState, Fmt, HomeState, InstanceState,
+    InstancesState, LaunchPhase, LoadState, MainWindow, ModpackNotice, Notices, Palette, Route,
+    StopState, Theme, Tips, UpdatePhase, fixtures,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
@@ -346,7 +346,7 @@ fn cambiar_a_lista_y_jugar() {
     let play = &by_id(&a.ui, "row-play")[0];
     assert_eq!(
         play.accessible_label().as_deref(),
-        Some("Descargando 1834/3920")
+        Some("Descargando · 47 %")
     );
     assert_eq!(right(play), edge);
     let played = &by_id(&a.ui, "row-played")[0];
@@ -593,6 +593,10 @@ fn inicio_y_cambiar_instancia() {
     // The large card is the last play; the recent ones are the next three.
     assert_eq!(hero_id(&a.ui), "survival-amigos");
     assert_eq!(
+        labels(&a.ui, "hero-meta"),
+        ["1.21.4 · Fabric · 86 h jugadas · última partida hace 2 horas"]
+    );
+    assert_eq!(
         labels(&a.ui, "recent-line"),
         [
             "1.21.4 · Vanilla · ayer",
@@ -614,6 +618,10 @@ fn inicio_y_cambiar_instancia() {
     assert_eq!(items.len(), 5);
     click(&items[3]);
     assert_eq!(hero_id(&a.ui), "skyblock-tecnico");
+    assert_eq!(
+        labels(&a.ui, "hero-meta"),
+        ["1.21.1 · NeoForge · 19 h jugadas · última partida hace 2 meses"]
+    );
     let recent: Vec<String> = by_id(&a.ui, "recent")
         .iter()
         .map(|e| e.accessible_label().unwrap().to_string())
@@ -622,6 +630,19 @@ fn inicio_y_cambiar_instancia() {
         recent,
         ["Survival con amigos", "Vanilla puro", "Create: Aeronáutica"]
     );
+    a.ui.global::<HomeState>()
+        .invoke_select("quilt-pruebas".into());
+    settle();
+    assert_eq!(
+        labels(&a.ui, "hero-meta"),
+        ["1.21.5 · Quilt · Sin jugar todavía"]
+    );
+    let fmt = a.ui.global::<Fmt>();
+    assert_eq!(fmt.invoke_played(59), "");
+    assert_eq!(fmt.invoke_played(120), "2 min jugados");
+    assert_eq!(fmt.invoke_played(3600), "1 h jugada");
+    // In the middle of a line it does not start with a capital.
+    assert_eq!(fmt.invoke_last_played(5), "última partida ahora mismo");
     // «Ver todas» lleva a Instancias.
     click(&by_label(&a.ui, "Ver todas"));
     assert_eq!(a.ui.get_route(), Route::Instances);
@@ -680,7 +701,17 @@ fn icono_con_el_paisaje() {
 
 fn jugar_con_progreso_hasta_en_juego() {
     let a = home_app("es");
+    // «Jugar» is always as wide, and nothing next to it moves.
+    let row = || {
+        settle();
+        let play = &by_id(&a.ui, "hero-play-btn")[0];
+        let picker = &by_id(&a.ui, "hero-picker-btn")[0];
+        (play.size().width, picker.absolute_position().x)
+    };
+    let at_rest = row();
+    assert_eq!(at_rest.0, 240.0);
     click(&by_id(&a.ui, "hero-play-btn")[0]);
+    assert_eq!(row(), at_rest, "preparing");
     assert_eq!(*a.log.0.borrow(), ["play survival-amigos"]);
     assert_eq!(hero_phase(&a.ui), LaunchPhase::Preparing);
     // Second click: it is already launching, it is not requested again.
@@ -701,13 +732,18 @@ fn jugar_con_progreso_hasta_en_juego() {
         (hero.launch.phase, hero.launch.done, hero.launch.total),
         (LaunchPhase::Downloading, 1834, 3920)
     );
+    assert_eq!(labels(&a.ui, "hero-play-btn"), ["Descargando · 47 %"]);
+    assert_eq!(row(), at_rest, "downloading");
+    // Next to the hero the title bar does not repeat how much; from another screen it says it.
+    assert_eq!(labels(&a.ui, "pill"), ["Survival con amigos Descargando…"]);
+    a.ui.set_route(Route::Instances);
+    settle();
     assert_eq!(
-        by_id(&a.ui, "hero-play-btn")[0]
-            .accessible_label()
-            .as_deref(),
-        Some("Descargando 1834/3920")
+        labels(&a.ui, "pill"),
+        ["Survival con amigos Descargando · 47 %"]
     );
-    assert_eq!(by_id(&a.ui, "pill").len(), 1);
+    a.ui.set_route(Route::Home);
+    settle();
     a.ctl.on_event(&Event::TaskFinished {
         task_id: 7,
         ok: true,
@@ -728,6 +764,12 @@ fn jugar_con_progreso_hasta_en_juego() {
     assert_eq!(
         (act.instance_id.as_str(), act.phase),
         ("survival-amigos", LaunchPhase::Running)
+    );
+    assert_eq!(row(), at_rest, "running");
+    // While it is open the line does not talk of the game before.
+    assert_eq!(
+        labels(&a.ui, "hero-meta"),
+        ["1.21.4 · Fabric · 86 h jugadas · En juego"]
     );
     // Normal exit: back to «Jugar» and no notice.
     a.ctl.on_event(&Event::GameExited {
@@ -990,6 +1032,84 @@ fn los_avisos_ocupan_su_sitio() {
             assert!(play <= top, "{at}: «Jugar» ends at {play}, strips at {top}");
             near(bottom(&by_id(&a.ui, "toast")[0]), top - 24.0, "the toast");
         }
+    }
+}
+
+/// Home with the crash and another notice docked, at 960 × 600 and in the smallest window: the
+/// button to press is always in view, and with an account and a game that opens nothing scrolls.
+fn inicio_cabe_con_dos_avisos() {
+    // Physical: 1200 × 750 and 960 × 600 logical.
+    for (w, h) in [(960.0, 600.0), (768.0, 480.0)] {
+        let a = home_app("es");
+        a.ctl.show_crash(CrashNotice {
+            game_id: 2,
+            instance_id: "quilt-pruebas".into(),
+            code: Some(1),
+            crash_report: None,
+            signal: None,
+        });
+        a.ctl.update_checked(Some(fixtures::sample_update()), false);
+        resize_physical(&a.ui, w, h);
+        let top = by_id(&a.ui, "crash-banner")[0].absolute_position().y;
+        let seen = |id: &str, count: usize, when: &str| {
+            settle();
+            let all = by_id(&a.ui, id);
+            assert_eq!(all.len(), count, "{w} × {h}, {when}: {id}");
+            for e in &all {
+                let (y, end) = (e.absolute_position().y, bottom(e));
+                assert!(
+                    y >= 44.0 && end <= top + 0.5,
+                    "{w} × {h}, {when}: {id} from {y} to {end}, the notices at {top}"
+                );
+            }
+        };
+        let id = "survival-amigos";
+        for phase in [
+            Phase::Idle,
+            Phase::Preparing,
+            Phase::Downloading { done: 1, total: 2 },
+            Phase::Starting,
+            Phase::Running,
+        ] {
+            let when = format!("{phase:?}");
+            a.ctl.set_phase(id, phase);
+            seen("hero-play-btn", 1, &when);
+            seen("recent", 3, &when);
+            seen("server-row", 3, &when);
+        }
+        a.ctl.set_phase("vanilla-puro", Phase::Running);
+        a.ctl.set_phase("create-aeronautica", Phase::Running);
+        seen("mini-play", 3, "three games");
+
+        a.ctl.set_failure(
+            id,
+            Failure::Launch {
+                kind: "java_required".into(),
+                cause: None,
+                message: "hace falta Java 21".into(),
+            },
+        );
+        seen("hero-play-btn", 1, "failed");
+        seen("hero-failure", 1, "failed");
+        a.ctl.set_phase(id, Phase::Idle);
+
+        a.ctl.set_account(None);
+        seen("hero-add-account", 1, "without an account");
+        a.ctl.set_account(Some(fixtures::ACTIVE_ACCOUNT));
+
+        a.ctl.set_servers(vec![]);
+        seen("recent", 3, "without servers");
+        seen("servers", 1, "without servers");
+        a.ctl.set_servers(fixtures::sample_servers());
+
+        let n = a.ui.global::<Notices>();
+        n.set_modpack(ModpackNotice::Installing);
+        n.set_modpack_title("Instalando «Fabulously Optimized»".into());
+        assert_eq!(by_id(&a.ui, "modpack-banner").len(), 1);
+        seen("hero-play-btn", 1, "a modpack");
+
+        a.ctl.set_instances(vec![]);
+        seen("empty-action", 1, "without instances");
     }
 }
 
@@ -1259,12 +1379,24 @@ fn jugar_bedrock_y_horizon_desde_inicio() {
         let row = by_id(&a.ui, "recent-list")[0].clone();
         inside(&row, edition);
     }
-    for (row, id) in [(0, "survival-amigos"), (2, "skyblock-tecnico")] {
+    for (row, id, line) in [
+        (
+            0,
+            "survival-amigos",
+            "BedrockOnLinux · 86 h jugadas · última partida hace 2 horas",
+        ),
+        (
+            2,
+            "skyblock-tecnico",
+            "26.3 · nightly 2026-12-13 · 19 h jugadas · última partida hace 2 meses",
+        ),
+    ] {
         click(&by_id(&a.ui, "mini-play")[row]);
         assert_eq!(a.log.0.borrow().last().unwrap(), &format!("play {id}"));
         a.ctl.set_phase(id, Phase::Idle);
         hs.invoke_select(id.into());
         settle();
+        assert_eq!(labels(&a.ui, "hero-meta"), [line]);
         click(&by_id(&a.ui, "hero-play-btn")[0]);
         assert_eq!(a.log.0.borrow().last().unwrap(), &format!("play {id}"));
         a.ctl.set_phase(id, Phase::Idle);
@@ -1293,6 +1425,18 @@ fn las_recientes_dicen_que_hacen() {
         by_id(&a.ui, "mini-play")[0].accessible_enabled(),
         Some(false)
     );
+    a.ctl.set_phase(
+        id,
+        Phase::Downloading {
+            done: 1834,
+            total: 3920,
+        },
+    );
+    shows("Descargando · 47 %", "Descargando · 47 %");
+    // Without a known total there is no number to give.
+    a.ctl
+        .set_phase(id, Phase::Downloading { done: 7, total: 0 });
+    shows("Descargando…", "Descargando…");
     a.ctl.set_phase(id, Phase::Running);
     shows("En juego", "Parar");
     a.ctl.ask_stop(id);
@@ -1712,6 +1856,7 @@ fn interacciones() {
     cierre_por_senal();
     aviso_de_version_nueva();
     los_avisos_ocupan_su_sitio();
+    inicio_cabe_con_dos_avisos();
     la_franja_del_modpack();
     los_globos_no_tapan_su_aviso();
     entrar_a_un_servidor();

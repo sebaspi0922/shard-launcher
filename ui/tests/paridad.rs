@@ -74,7 +74,6 @@ fn boxes(ui: &MainWindow, wanted: &[String]) -> BTreeMap<String, [f32; 4]> {
         "txt-hero-name",
         "txt-recent",
         "hero",
-        "hero-icon",
         "hero-play-btn",
         "hero-picker-btn",
         "hero-failure",

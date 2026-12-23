@@ -21,9 +21,9 @@ use crate::launch::{self, Failure};
 use crate::notices::{CrashNotice, Crashes, Update, UpdateStatus, UpdateView};
 use crate::prefs::UiPrefs;
 use crate::{
-    AccountChip, Activity, ContentState, Fmt, HomeState, InstanceItem, InstanceTab, InstancesState,
-    LaunchFailure, LaunchPhase, LaunchState, LoadState, MainWindow, Notices, PillItem, Route,
-    ServerItem, SettingsState, StopState, UpdatePhase, art, errors, face, i18n,
+    AccountChip, Activity, ContentState, Fmt, HeroSun, HomeState, InstanceItem, InstanceTab,
+    InstancesState, LaunchFailure, LaunchPhase, LaunchState, LoadState, MainWindow, Notices,
+    PillItem, Route, ServerItem, SettingsState, StopState, UpdatePhase, art, errors, face, i18n,
 };
 
 /// What the UI asks to do outside itself (core, dialogs). The real app uses the core;
@@ -1035,6 +1035,13 @@ impl Controller {
             } else {
                 NO_INSTANCE_ART.into()
             };
+            let sun = art::sun(&seed, w as f64, h as f64);
+            hs.set_hero_sun(HeroSun {
+                x: sun.x as f32,
+                y: sun.y as f32,
+                half: sun.half as f32,
+                sky: sun.sky.into(),
+            });
             hs.set_hero_art(self.landscape(&seed, 18.0, w, h));
         }
     }
@@ -1350,8 +1357,6 @@ impl Controller {
                     instance_id: r.id.as_str().into(),
                     name: r.name.as_str().into(),
                     phase: s.phase,
-                    done: s.done,
-                    total: s.total,
                     progress: s.progress,
                     stopping: m.launches.stopping(&r.id),
                     others: m

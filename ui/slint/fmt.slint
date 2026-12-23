@@ -66,6 +66,27 @@ export global Fmt {
         return a == "" ? b : b == "" ? a : a + " · " + b;
     }
 
+    // Time played for the hero, where nothing names it: "86 h jugadas"; "" when it is nothing.
+    public pure function played(seconds: int) -> string {
+        let h = floor(seconds / 3600);
+        let m = floor(mod(seconds, 3600) / 60);
+        if h > 0 {
+            return @tr("playedHours" | "playedHours" % h);
+        }
+        if m > 0 {
+            return @tr("playedMinutes" | "playedMinutes" % m);
+        }
+        return "";
+    }
+
+    // Last session for the hero: "última partida hace 2 horas".
+    public pure function last-played(ago: int) -> string {
+        if ago < 0 {
+            return @tr("homeNeverPlayed");
+        }
+        return ago < 60 ? @tr("homeLastPlayedNow") : @tr("homeLastPlayed", relative(ago));
+    }
+
     // Last session without its own label: "hace 2 horas" or "Sin jugar todavía".
     public pure function last-session(ago: int) -> string {
         return ago < 0 ? @tr("homeNeverPlayed") : relative(ago);
@@ -104,10 +125,16 @@ export global Fmt {
         return @tr("instancesCount" | "instancesCount" % n);
     }
 
+    // How much is downloaded (< 0 = not known). In percent: the core counts files in some
+    // downloads and bytes in others.
+    public pure function downloading(progress: float) -> string {
+        return progress >= 0 ? @tr("launchDownloadingPercent", round(progress * 100)) : @tr("launchDownloadingShort");
+    }
+
     // Text of the play button according to the phase: what pressing it does.
     public pure function launch-label(s: LaunchState) -> string {
         if s.phase == LaunchPhase.preparing { return @tr("launchPreparing"); }
-        if s.phase == LaunchPhase.downloading { return @tr("launchDownloading", s.done, s.total); }
+        if s.phase == LaunchPhase.downloading { return downloading(s.progress); }
         if s.phase == LaunchPhase.starting { return @tr("launchStarting"); }
         if s.phase == LaunchPhase.running { return s.stopping ? @tr("launchStopping") : @tr("launchStop"); }
         if s.phase == LaunchPhase.error { return @tr("retry"); }

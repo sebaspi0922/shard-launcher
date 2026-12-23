@@ -332,6 +332,19 @@ pub const ESTADOS: &[Estado] = &[
         c.ctl.set_phase("vanilla-puro", Phase::Running);
         parando(c, "vanilla-puro");
     }),
+    // With two notices docked the hero is so low that its name is level with the sun, and this
+    // one goes right over it.
+    Estado {
+        ventana: (960.0, 600.0),
+        ..est("notices_both_es", "nombre sobre el sol", |c| {
+            let id = "vanilla-puro";
+            let mut l = shard_ui::fixtures::sample_instances();
+            let r = l.iter_mut().find(|r| r.id == id).unwrap();
+            r.name = "Supervivencia con los amigos".into();
+            c.ctl.set_instances(l);
+            c.ui.global::<HomeState>().invoke_select(id.into());
+        })
+    },
     est("home_es", "sin servidores", |c| c.ctl.set_servers(vec![])),
     est("home_es", "sin cuenta", |c| c.ctl.set_account(None)),
     est("home_es", "recientes con todo", recientes_con_todo),

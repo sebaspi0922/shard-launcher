@@ -29,6 +29,9 @@ export struct ServerItem {
     tooltip: string,
 }
 
+// The sun of the hero's landscape: its centre, half its side and the colour of the sky behind it.
+export struct HeroSun { x: length, y: length, half: length, sky: color }
+
 export global HomeState {
     in property <LoadState> state: LoadState.loading;
     in property <string> error-message;
@@ -38,6 +41,7 @@ export global HomeState {
     in property <InstanceItem> hero;
     in property <LaunchFailure> hero-failure;
     in property <image> hero-art;
+    in property <HeroSun> hero-sun;
     // Las tres siguientes y todas (para «Cambiar instancia»).
     in property <[InstanceItem]> recent;
     in property <[InstanceItem]> picker;
@@ -224,9 +228,12 @@ component PickerMenu inherits Rectangle {
 component HeroFrame inherits Rectangle {
     // From the edges to the text.
     in property <length> pad: 32px;
-    // How far up the bottom veil goes: it follows the text, so the sky stays clear and a tall
-    // failure note is still covered.
-    in property <length> veil: 256px;
+    // Height of the text. The bottom veil follows it, so the sky stays clear and a tall failure
+    // note is still covered.
+    in property <length> text-h;
+    // The text goes over the sun of the landscape, which fades into the sky.
+    in property <bool> over-sun;
+    property <HeroSun> sun: HomeState.hero-sun;
     border-radius: Theme.radius-panel;
     background: Palette.background-deep;
     clip: true;
@@ -241,10 +248,19 @@ component HeroFrame inherits Rectangle {
         image-fit: fill;
         accessible-role: none;
     }
+    // Even over the square of the sun, whose corners are at 28 % of the radius, and gone inside its
+    // halo, so that no ring is left.
+    if root.over-sun: Rectangle {
+        x: root.sun.x - self.width / 2;
+        y: root.sun.y - self.height / 2;
+        width: root.sun.half * 7.2;
+        height: self.width;
+        background: @radial-gradient(circle, root.sun.sky.with-alpha(0.8) 0%, root.sun.sky.with-alpha(0.8) 30%, root.sun.sky.with-alpha(0) 70%);
+    }
     Rectangle { background: @linear-gradient(90deg, Palette.scrim.with-alpha(0.6) 0%, Palette.scrim.with-alpha(0) 75%); }
     Rectangle {
         y: parent.height - self.height;
-        height: min(parent.height, root.veil);
+        height: min(parent.height, root.text-h + 120px);
         background: @linear-gradient(180deg, Palette.scrim.with-alpha(0) 0%, Palette.scrim.with-alpha(0.7) 100%);
     }
     @children
@@ -262,130 +278,132 @@ component HeroCard inherits HeroFrame {
     property <int> picker-target: -1;
     property <InstanceItem> item: HomeState.hero;
     property <bool> failed: item.launch.phase == LaunchPhase.error && HomeState.hero-failure.present;
-    // Header and bottom block without touching: 40 + 16.
-    out property <length> needed: 2 * root.pad + 40px + 16px + bottom.preferred-height;
-    veil: bottom.height + 120px;
+    out property <length> needed: 2 * root.pad + bottom.preferred-height;
+    text-h: bottom.height;
+    // In a low hero a long line reaches it.
+    over-sun: meets-sun(name.preferred-width, bottom.y, name.height)
+        || meets-sun(data.preferred-width, bottom.y + data.y, data.height);
+    // A line of text that wide, from the left edge of the text, goes over the sun.
+    pure function meets-sun(w: length, top: length, h: length) -> bool {
+        let sun = HomeState.hero-sun;
+        return root.pad + w > sun.x - sun.half && top < sun.y + sun.half && top + h > sun.y - sun.half;
+    }
     accessible-id: "hero";
     accessible-label: item.name;
-    Rectangle {
+    // Width of the name in display (hidden).
+    full-name := Txt { visible: false; text: root.item.name; style: Type.display; }
+    bottom := VerticalLayout {
         x: root.pad;
-        y: root.pad;
+        y: parent.height - self.height - root.pad;
         width: parent.width - 2 * root.pad;
-        height: parent.height - 2 * root.pad;
-        // Width of the name in display (hidden).
-        full-name := Txt { visible: false; text: root.item.name; style: Type.display; }
-        HorizontalLayout {
-            y: 0;
-            height: 40px;
-            spacing: 12px;
-            alignment: start;
-            InstanceIcon { item: root.item; size: 40px; accessible-id: "hero-icon"; }
-            Txt {
-                y: (parent.height - self.height) / 2;
-                text: @tr("homeContinue");
-                style: Type.caption;
-                color: Palette.text-muted;
+        height: self.preferred-height;
+        // A name that does not fit in display goes down to headline before it is cut; then the
+        // tooltip has it whole.
+        Rectangle {
+            height: name.height;
+            name := Txt {
+                width: 100%;
+                text: root.item.name;
+                style: full-name.preferred-width > root.width - 2 * root.pad ? Type.headline : Type.display;
+                accessible-id: "txt-hero-name";
             }
+            TipArea { tip: name.elided ? root.item.name : ""; }
         }
-        bottom := VerticalLayout {
-            y: parent.height - self.height;
-            height: self.preferred-height;
-            alignment: end;
-            // A name that does not fit in display goes down to headline before it is cut.
-            Txt { text: root.item.name; style: full-name.preferred-width > parent.width ? Type.headline : Type.display; accessible-id: "txt-hero-name"; }
-            Rectangle { height: 8px; }
-            MetaLine {
-                edition: InstancesState.edition-tag(root.item.edition);
-                text: Fmt.dot(root.item.meta, Fmt.dot(root.item.playtime >= 60 ? Fmt.playtime(root.item.playtime) : "", Fmt.last-session(root.item.last-ago)));
-                style: Type.body;
-                color: Palette.text;
-                line-id: "hero-meta";
+        Rectangle { height: 8px; }
+        data := MetaLine {
+            edition: InstancesState.edition-tag(root.item.edition);
+            // The last game is the one before while this one is open.
+            text: Fmt.dot(root.item.meta, Fmt.dot(Fmt.played(root.item.playtime),
+                root.item.launch.phase == LaunchPhase.running ? @tr("launchRunning") : Fmt.last-played(root.item.last-ago)));
+            style: Type.body;
+            color: Palette.text;
+            line-id: "hero-meta";
+        }
+        Rectangle { height: 24px; }
+        HorizontalLayout {
+            height: 52px;
+            alignment: start;
+            spacing: 12px;
+            PlayButton {
+                large: true;
+                state: root.item.launch;
+                label: Fmt.launch-label(root.item.launch);
+                accessible-id: "hero-play-btn";
+                clicked => { HomeState.play(root.item.id); }
+                stop => { StopState.ask(root.item.id); }
             }
-            Rectangle { height: 24px; }
-            HorizontalLayout {
-                alignment: start;
-                spacing: 12px;
-                PlayButton {
-                    large: true;
-                    state: root.item.launch;
-                    label: Fmt.launch-label(root.item.launch);
-                    accessible-id: "hero-play-btn";
-                    clicked => { HomeState.play(root.item.id); }
-                    stop => { StopState.ask(root.item.id); }
+            picker-btn := Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 44px;
+                width: prow.preferred-width;
+                border-radius: Theme.radius-control;
+                background: pta.has-hover ? Palette.hover : transparent;
+                animate background { duration: Theme.fast; }
+                accessible-role: button;
+                accessible-label: @tr("homeChangeInstance");
+                accessible-id: "hero-picker-btn";
+                accessible-action-default => { menu.show(); }
+                prow := HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 8px;
+                    Icon { glyph: Icons.swap-horiz; size: 20px; color: Palette.text; y: (parent.height - self.height) / 2; }
+                    Txt { text: @tr("homeChangeInstance"); style: Type.label; y: (parent.height - self.height) / 2; }
                 }
-                picker-btn := Rectangle {
-                    height: 56px;
-                    width: prow.preferred-width;
-                    border-radius: 14px;
-                    background: pta.has-hover ? Theme.blend(Palette.hover, Palette.art-button) : Palette.art-button;
-                    border-width: Theme.hairline;
-                    border-color: Palette.art-button-rim;
-                    accessible-role: button;
-                    accessible-label: @tr("homeChangeInstance");
-                    accessible-id: "hero-picker-btn";
-                    accessible-action-default => { menu.show(); }
-                    prow := HorizontalLayout {
-                        padding-left: 20px;
-                        padding-right: 20px;
-                        spacing: 8px;
-                        Icon { glyph: Icons.swap-horiz; size: 20px; color: Palette.text; y: (parent.height - self.height) / 2; }
-                        Txt { text: @tr("homeChangeInstance"); style: Type.label-large; y: (parent.height - self.height) / 2; }
-                    }
-                    picker-ring := FocusRing {
-                        activated => { menu.show(); root.picker-target = 0; }
-                    }
-                    pta := TouchArea { mouse-cursor: pointer; clicked => { picker-ring.clicked(); menu.show(); } }
-                    menu := PopupWindow {
+                picker-ring := FocusRing {
+                    activated => { menu.show(); root.picker-target = 0; }
+                }
+                pta := TouchArea { mouse-cursor: pointer; clicked => { picker-ring.clicked(); menu.show(); } }
+                menu := PopupWindow {
+                    x: 0;
+                    y: parent.height + 6px;
+                    width: picker.width;
+                    height: picker.height;
+                    close-policy: close-on-click-outside;
+                    picker := PickerMenu {
+                        destination <=> root.picker-target;
                         x: 0;
-                        y: parent.height + 6px;
-                        width: picker.width;
-                        height: picker.height;
-                        close-policy: close-on-click-outside;
-                        picker := PickerMenu {
-                            destination <=> root.picker-target;
-                            x: 0;
-                            y: 0;
-                            current: root.item.id;
-                            picked(id) => {
-                                menu.close();
-                                HomeState.select(id);
-                            }
+                        y: 0;
+                        current: root.item.id;
+                        picked(id) => {
+                            menu.close();
+                            HomeState.select(id);
                         }
                     }
                 }
             }
-            // BedrockOnLinux and the other Bedrock engines do not use the accounts of Shard.
-            if !root.has-account && !AccountsState.loading && root.item.edition != "bedrock": VerticalLayout {
-                Rectangle { height: 8px; }
-                HorizontalLayout {
-                    height: 36px;
-                    alignment: start;
-                    spacing: 4px;
-                    Txt { text: @tr("accountNoneHint"); y: (parent.height - self.height) / 2; }
-                    TextButton {
-                        text: @tr("homeAddAccount");
-                        tint: Palette.text;
-                        accessible-id: "hero-add-account";
-                        clicked => { AccountsState.panel-open = true; }
-                    }
+        }
+        // BedrockOnLinux and the other Bedrock engines do not use the accounts of Shard.
+        if !root.has-account && !AccountsState.loading && root.item.edition != "bedrock": VerticalLayout {
+            Rectangle { height: 8px; }
+            HorizontalLayout {
+                height: 36px;
+                alignment: start;
+                spacing: 4px;
+                Txt { text: @tr("accountNoneHint"); y: (parent.height - self.height) / 2; }
+                TextButton {
+                    text: @tr("homeAddAccount");
+                    tint: Palette.text;
+                    accessible-id: "hero-add-account";
+                    clicked => { AccountsState.panel-open = true; }
                 }
             }
-            if root.item.launch.notice != "": VerticalLayout {
-                Rectangle { height: 12px; }
-                Wrapped { text: root.item.launch.notice; style: Type.body-small; accessible-id: "hero-notice"; }
-            }
-            if root.failed: VerticalLayout {
-                Rectangle { height: 16px; }
-                HorizontalLayout {
-                    alignment: start;
-                    LaunchFailureNote {
-                        width: min(520px, root.width - 2 * root.pad);
-                        failure: HomeState.hero-failure;
-                        accessible-id: "hero-failure";
-                        dismissed => { HomeState.dismiss-failure(root.item.id); }
-                        diagnose => { HomeState.diagnose(root.item.id); }
-                        show-logs => { HomeState.show-logs(root.item.id); }
-                    }
+        }
+        if root.item.launch.notice != "": VerticalLayout {
+            Rectangle { height: 12px; }
+            Wrapped { text: root.item.launch.notice; style: Type.caption; color: Palette.text; accessible-id: "hero-notice"; }
+        }
+        if root.failed: VerticalLayout {
+            Rectangle { height: 16px; }
+            HorizontalLayout {
+                alignment: start;
+                LaunchFailureNote {
+                    width: min(520px, root.width - 2 * root.pad);
+                    failure: HomeState.hero-failure;
+                    accessible-id: "hero-failure";
+                    dismissed => { HomeState.dismiss-failure(root.item.id); }
+                    diagnose => { HomeState.diagnose(root.item.id); }
+                    show-logs => { HomeState.show-logs(root.item.id); }
                 }
             }
         }
@@ -395,7 +413,7 @@ component HeroCard inherits HeroFrame {
 // Without instances the same frame invites to create the first one, over a landscape of amber sky.
 component EmptyHero inherits HeroFrame {
     out property <length> needed: 2 * root.pad + bottom.preferred-height;
-    veil: bottom.height + 120px;
+    text-h: bottom.height;
     accessible-id: "no-instances";
     accessible-label: @tr("homeNoInstancesTitle");
     bottom := VerticalLayout {

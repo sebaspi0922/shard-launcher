@@ -142,8 +142,30 @@
   "errIoPermission": "Shard no tiene permiso para leer o escribir un archivo o una carpeta. Revisa sus permisos.",
   "errIoReadOnly": "El disco es de solo lectura. Elige otra carpeta o móntalo con permiso de escritura.",
   "errIoNotFound": "No se encontró el archivo o la carpeta.",
-  "homeContinue": "Continuar",
   "homeNeverPlayed": "Sin jugar todavía",
+  "homeLastPlayed": "última partida {ago}",
+  "@homeLastPlayed": {
+    "placeholders": {
+      "ago": {}
+    }
+  },
+  "homeLastPlayedNow": "última partida ahora mismo",
+  "playedHours": "{n, plural, one{1 h jugada} other{{n} h jugadas}}",
+  "@playedHours": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "playedMinutes": "{n, plural, one{1 min jugado} other{{n} min jugados}}",
+  "@playedMinutes": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
   "homeChangeInstance": "Cambiar instancia",
   "homeRecent": "Recientes",
   "homeSeeAll": "Ver todas",
@@ -153,13 +175,11 @@
   "homeAddAccount": "Añadir cuenta",
   "play": "Jugar",
   "launchPreparing": "Preparando…",
-  "launchDownloading": "Descargando {done}/{total}",
-  "@launchDownloading": {
+  "launchDownloadingShort": "Descargando…",
+  "launchDownloadingPercent": "Descargando · {percent} %",
+  "@launchDownloadingPercent": {
     "placeholders": {
-      "done": {
-        "type": "int"
-      },
-      "total": {
+      "percent": {
         "type": "int"
       }
     }

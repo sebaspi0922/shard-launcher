@@ -247,6 +247,42 @@ impl Canvas {
     }
 }
 
+/// The sun of a landscape: its centre and half its side, from the two first draws of `rnd`.
+fn place_sun(rnd: &mut DartRandom, w: f64, h: f64) -> (f64, f64, f64) {
+    (
+        w * (0.6 + rnd.next_double() * 0.28),
+        h * (0.2 + rnd.next_double() * 0.12),
+        (w.min(h) * 0.045).clamp(5.0, 18.0),
+    )
+}
+
+/// The sky of a landscape: its colour at the top and at the bottom.
+fn sky(hash: u32) -> (Rgba, Rgba) {
+    let hue = (hash % 360) as f64;
+    (tone(hue, 36.0, 18.0), tone(hue + 25.0, 44.0, 46.0))
+}
+
+/// The sun of a landscape, in logical px, and the colour of the sky at its height.
+pub struct Sun {
+    pub x: f64,
+    pub y: f64,
+    pub half: f64,
+    pub sky: Rgba,
+}
+
+/// Where [`landscape`] paints the sun of `seed` at that logical size.
+pub fn sun(seed: &str, w: f64, h: f64) -> Sun {
+    let hash = stable_hash(seed);
+    let (x, y, half) = place_sun(&mut DartRandom::new(hash as i64), w, h);
+    let (top, bottom) = sky(hash);
+    Sun {
+        x,
+        y,
+        half,
+        sky: top.lerp(bottom, y / h),
+    }
+}
+
 /// Block landscape (`_LandscapePainter.paint`). `scale` = physical pixels per logical
 /// pixel.
 pub fn landscape(seed: &str, block: f64, w: f64, h: f64, scale: f64) -> Canvas {
@@ -258,17 +294,13 @@ pub fn landscape(seed: &str, block: f64, w: f64, h: f64, scale: f64) -> Canvas {
     let mut cv = Canvas::new(pw, ph);
     let s = scale;
 
-    let sky_top = tone(sky_hue, 36.0, 18.0);
-    let sky_bottom = tone(sky_hue + 25.0, 44.0, 46.0);
+    let (sky_top, sky_bottom) = sky(hash);
     cv.rect(0.0, 0.0, pw as f64, ph as f64, |_, y| {
         sky_top.lerp(sky_bottom, y / ph as f64)
     });
 
-    let sun = (
-        w * (0.6 + rnd.next_double() * 0.28),
-        h * (0.2 + rnd.next_double() * 0.12),
-    );
-    let r = (w.min(h) * 0.045).clamp(5.0, 18.0);
+    let sun = place_sun(&mut rnd, w, h);
+    let r = sun.2;
     let halo = tone(sky_hue + 40.0, 40.0, 85.0);
     let (hx, hy, hr) = (sun.0 * s, sun.1 * s, r * 5.0 * s);
     cv.rect(hx - hr, hy - hr, hx + hr, hy + hr, |x, y| {
@@ -378,6 +410,27 @@ mod tests {
         let mut r = DartRandom::new(stable_hash("survival-amigos") as i64);
         assert_eq!(r.next_double(), 0.4945766371811895);
         assert_eq!((r.next_int(5), r.next_int(3)), (1, 0));
+    }
+
+    /// The brightest pixel of a landscape is in the square where `sun` says.
+    #[test]
+    fn sun_is_where_it_is_painted() {
+        for (seed, w, h) in [
+            ("survival-amigos", 1140.0, 492.0),
+            ("vanilla-puro", 836.0, 204.0),
+        ] {
+            let cv = landscape(seed, 18.0, w, h, 1.0);
+            let light = |i: usize| cv.px[i][0] + cv.px[i][1] + cv.px[i][2];
+            let i = (0..cv.px.len())
+                .max_by(|&a, &b| light(a).total_cmp(&light(b)))
+                .unwrap();
+            let (x, y) = ((i % cv.w) as f64 + 0.5, (i / cv.w) as f64 + 0.5);
+            let sun = sun(seed, w, h);
+            assert!(
+                (x - sun.x).abs() <= sun.half && (y - sun.y).abs() <= sun.half,
+                "{seed}: {x}, {y}"
+            );
+        }
     }
 
     #[test]
