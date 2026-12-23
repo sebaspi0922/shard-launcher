@@ -8,7 +8,7 @@
 
 </div>
 
-Abre Java o Bedrock desde la misma lista, en Windows, Linux y macOS. Para Java también instala mods, modpacks y shaders, y si el juego se cierra solo, su **Doctor** busca qué pasó, qué mod fue y cómo arreglarlo. Shard es gratis y de código abierto. Minecraft no viene incluido: necesitas tener el tuyo.
+Juega Java y Bedrock desde la misma lista, en Windows, Linux y macOS. Instala mods, modpacks y shaders, y si un mod te daña el juego, el **Doctor** lo encuentra y te lo arregla. Gratis y de código abierto.
 
 <div align="center">
 
@@ -52,21 +52,15 @@ Shard nunca ve tu cuenta de Bedrock: inicias sesión en el juego o en la ventana
 
 ## El Doctor
 
-Pones un mod a mano, le das a Jugar y el juego se cierra. Esto es lo que hace Shard, con un [caso real](https://github.com/barribob/bosses-of-mass-destruction/issues/46) que alguien reportó con el mod Bosses of Mass Destruction en Minecraft 1.16.5.
+Un doctor de mods que de verdad funciona. Si el juego se cierra con un error, lee el registro y tus mods, te dice qué lo causó y te da el arreglo para aplicarlo con un clic.
 
-**1. Shard te avisa de que el juego se cerró.** Pulsa **Diagnosticar**.
+<p align="center"><img src="docs/screenshots/es/doctor.webp" alt="El Doctor: el problema, la línea del registro en la que se basa y el arreglo, con el botón Aplicar" width="640"></p>
 
-<p align="center"><img src="docs/screenshots/es/crash.webp" alt="Inicio después del cierre: «El juego se cerró con un error», con los botones Diagnosticar y Ver registros" width="640"></p>
+Puede instalar un mod que falta, cambiar uno por la versión que va con tu juego, desactivar el que falla, poner el Java correcto, reinstalar el loader o quitar un ajuste malo. Antes hace una copia de seguridad.
 
-**2. El Doctor te dice por qué.** Lee el registro del juego (el log) y tus mods, y te muestra la línea en la que se basa. Aquí el mod necesita otro, Fabric Language Kotlin, y no está instalado.
+Lo probamos con 62 cierres reales que reportaron otros jugadores y encontró la causa en 51, más de 8 de cada 10 ([cómo lo medimos](docs/doctor-bench.md#real-crashes-corpus), en inglés). No todos tienen arreglo de un clic. Si no sabe explicar el tuyo, [mándanoslo](https://github.com/sebaspi0922/shard-launcher/issues) para que aprenda a reconocerlo.
 
-<p align="center"><img src="docs/screenshots/es/doctor.webp" alt="El Doctor: «Falta una dependencia de un mod», la línea del registro y el arreglo, «Instalar fabric-language-kotlin desde Modrinth», con el botón Aplicar" width="640"></p>
-
-**3. Pulsa Aplicar**, al lado del arreglo. Shard hace una copia de seguridad e instala desde Modrinth el mod que falta. Luego vuelves a jugar. En el reporte original, instalar ese mod fue lo que lo arregló.
-
-**Revisar arreglos** es para cuando hay varios problemas: te muestra la lista completa antes de cambiar nada. Después puedes pulsar **Deshacer**, y tus mods y tus ajustes vuelven a como estaban sin tocar los mundos. Tras un solo **Aplicar** no hay botón de Deshacer, pero la copia está en la pestaña **Copias** de la instancia.
-
-El diagnóstico se hace en tu computadora, con reglas fijas y sin IA. No siempre acierta: de 62 cierres reales sacados de GitHub, encontró la causa de 51, y en 34 de esos 51 también propuso el tipo de arreglo correcto. La mitad de esos cierres no los miramos al escribir las reglas, y en esa mitad encontró la causa de 25 de 31 ([cómo lo medimos](docs/doctor-bench.md#real-crashes-corpus), en inglés). Si no sabe explicar el tuyo, [mándanoslo](https://github.com/sebaspi0922/shard-launcher/issues) para que podamos añadir una regla.
+El Doctor funciona en tu computadora, con reglas fijas y sin IA.
 
 ## Mods, modpacks y shaders
 

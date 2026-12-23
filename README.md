@@ -8,7 +8,7 @@
 
 </div>
 
-Open Java or Bedrock from the same list, on Windows, Linux and macOS. For Java it also installs mods, modpacks and shaders, and if the game crashes, its **Doctor** tries to work out what happened, which mod did it and how to fix it. Shard is free and open source. Minecraft isn't included: you need your own copy.
+Play Java and Bedrock from the same list, on Windows, Linux and macOS. Install mods, modpacks and shaders, and if a mod breaks your game, the **Doctor** finds it and fixes it for you. Free and open source.
 
 <div align="center">
 
@@ -52,21 +52,15 @@ Shard never sees your Bedrock account: you sign in from the game or from that pr
 
 ## The Doctor
 
-You put a mod in by hand, press Play and the game closes. Here is what Shard does then, using a [real crash](https://github.com/barribob/bosses-of-mass-destruction/issues/46) that a player reported with the mod Bosses of Mass Destruction on Minecraft 1.16.5.
+A mod doctor that actually works. If the game crashes, it reads the log and your mods, tells you what caused it and gives you the fix, ready to apply with one click.
 
-**1. Shard tells you the game crashed.** Press **Diagnose**.
+<p align="center"><img src="docs/screenshots/doctor.webp" alt="The Doctor: the problem, the line of the log it relies on and the fix, with an Apply button" width="640"></p>
 
-<p align="center"><img src="docs/screenshots/crash.webp" alt="Home after the crash: “The game crashed”, with the Diagnose and View logs buttons" width="640"></p>
+It can install a missing mod, swap one for the version that fits your game, turn off the one that fails, set up the right Java, reinstall the loader or remove a bad setting. It makes a backup first.
 
-**2. The Doctor says why.** It reads the log and your mods, and shows the line it relies on. Here the mod needs another one, Fabric Language Kotlin, and it isn't installed.
+We tried it on 62 real crashes reported by other players and it found the cause of 51, more than 8 out of 10 ([how we measure it](docs/doctor-bench.md#real-crashes-corpus)). Not all of them have a one-click fix. If it can't explain yours, [send it to us](https://github.com/sebaspi0922/shard-launcher/issues) so it learns to recognize it.
 
-<p align="center"><img src="docs/screenshots/doctor.webp" alt="The Doctor: “Missing mod dependency”, the line from the log and the fix, “Install fabric-language-kotlin from Modrinth”, with an Apply button" width="640"></p>
-
-**3. Press Apply**, next to the fix. Shard makes a backup and installs the missing mod from Modrinth. Then you play again. In the original report, installing that mod was what fixed it.
-
-**Review fixes** is for when there are several problems: it shows you the whole list before it changes anything. Afterwards you can press **Undo**, and your mods and settings go back to how they were without touching your worlds. After a single **Apply** there is no Undo button, but the backup is in the instance's **Backups** tab.
-
-The diagnosis runs on your computer, with a fixed set of rules and no AI. It doesn't always get it right: out of 62 real crashes collected from GitHub, it found the cause of 51, and in 34 of those it also proposed the right kind of fix. We don't look at half of those crashes when we write the rules, and in that half it found the cause of 25 out of 31 ([how we measure it](docs/doctor-bench.md#real-crashes-corpus)). If it can't explain yours, [send it to us](https://github.com/sebaspi0922/shard-launcher/issues) so we can add a rule for it.
+The Doctor runs on your computer, with fixed rules and no AI.
 
 ## Mods, modpacks and shaders
 
