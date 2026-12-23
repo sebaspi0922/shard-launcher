@@ -854,6 +854,12 @@ async fn install_legacy(core: &Core, installer: &Path, id: &str, legacy: &Legacy
     Ok(())
 }
 
+/// An absolute path that Java can open. On Windows `canonicalize` gives `\\?\C:\…`, and `java -jar`
+/// does not find a jar at such a path before Java 25.
+fn absolute(p: &Path) -> Result<PathBuf> {
+    std::path::absolute(p).map_err(|e| Error::io(p, e))
+}
+
 /// Ejecuta `java -jar <instalador> --installClient <datos>`. If the installer does not have
 /// that option, `forge_client` does its work.
 async fn run_installer(
@@ -904,11 +910,9 @@ async fn run_installer(
     }
 
     // Absolute paths: the installer runs with a different working directory.
-    let canon = |p: &Path| std::fs::canonicalize(p).map_err(|e| Error::io(p, e));
-    let root = canon(paths.root())?;
+    let root = absolute(paths.root())?;
     let installers = paths.installers_dir();
-    let installer_path = installer;
-    let installer = canon(installer)?;
+    let installer = absolute(installer)?;
 
     let log = log_path(core, src, full);
     let out = std::fs::File::create(&log).map_err(|e| Error::io(&log, e))?;
@@ -948,11 +952,10 @@ async fn run_installer(
         let output = String::from_utf8_lossy(&output);
         if without_client_option(&output) {
             tracing::info!(version = full, "the installer has no --installClient");
-            let absolute = |p: &Path| std::path::absolute(p).map_err(|e| Error::io(p, e));
             return ClientInstall {
                 core,
-                root: &absolute(paths.root())?,
-                installer: &absolute(installer_path)?,
+                root: &root,
+                installer: &installer,
                 minecraft_jar: &absolute(&client_task.dest)?,
                 java,
                 log: &log,
@@ -1748,6 +1751,15 @@ cat "$5" "$7" > "$9"
         assert!(err.to_string().contains("did not create a valid"), "{err}");
         let installed = installed_id(&core, Flavor::Forge, "1.20.1", "47.2.0").await;
         assert_eq!(installed.unwrap(), None);
+    }
+
+    /// `java -jar` before Java 25 cannot open a path that starts with `\\?\`.
+    #[test]
+    fn the_installer_gets_paths_that_java_can_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = absolute(&dir.path().join("installer.jar")).unwrap();
+        assert!(path.is_absolute());
+        assert!(!path.to_string_lossy().starts_with(r"\\?\"), "{path:?}");
     }
 
     /// Real install with the system Java (Java 21 in the PATH). It downloads the client,
