@@ -1,10 +1,10 @@
 //! Properties of the UI scale (`ui_scale_for`): whatever the system scale, the minimum
 //! window (960 × 600 logical) fits in 1366 × 768 physical pixels, and the scale grows or
-//! stays the same with size.
+//! stays the same with size. And of the thickness of an edge (`hairline_for`) at that scale.
 
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
-use shard_ui::appearance::ui_scale_for;
+use shard_ui::appearance::{hairline_for, ui_scale_for};
 
 fn config(cases: u32) -> Config {
     Config {
@@ -60,5 +60,18 @@ proptest! {
         prop_assert!(ui_scale_for(w + dw, h + dh, s) >= ui_scale_for(w, h, s));
         let (bajo, alto) = if s <= s2 { (s, s2) } else { (s2, s) };
         prop_assert!(ui_scale_for(w, h, bajo) >= ui_scale_for(w, h, alto));
+    }
+
+    /// An edge is one logical pixel, exactly, from a total scale of 1 up. Below, it is one
+    /// physical pixel once the renderer has cut it to whole ones.
+    #[test]
+    fn una_linea_fina_no_baja_de_un_pixel(s in sistema(), w in 1.0f32..2000.0, h in 1.0f32..1250.0) {
+        let total = s * ui_scale_for(w, h, s);
+        let linea = hairline_for(total);
+        if total < 1.0 {
+            prop_assert_eq!((linea * total) as i16, 1, "{} a {}", linea, total);
+        } else {
+            prop_assert_eq!(linea, 1.0);
+        }
     }
 }

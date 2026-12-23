@@ -50,7 +50,7 @@ export component Atmosphere inherits Rectangle {
         height: s.size * 1px;
         border-radius: s.radius < 0 ? s.size * 0.5px : s.radius * 1px;
         background: s.outline ? transparent : s.c;
-        border-width: s.outline ? 1px : 0;
+        border-width: s.outline ? Theme.hairline : 0;
         border-color: s.c;
     }
 }
@@ -126,7 +126,7 @@ export component PlayerAvatar inherits Rectangle {
     if !account.present: Icon { glyph: Icons.person; size: root.size * 0.55; color: Palette.text-muted; }
     Rectangle {
         border-radius: root.border-radius;
-        border-width: 1px;
+        border-width: Theme.hairline;
         border-color: Palette.hairline;
     }
 }
@@ -236,7 +236,7 @@ export component NavRail inherits Rectangle {
         padding-bottom: 16px;
         RailItem { position: 5; target <=> root.destination; labelled: root.labelled; glyph: Icons.settings; label: @tr("navSettings"); selected: route == Route.settings; clicked => { navigate(Route.settings); } }
         Rectangle { height: 8px; }
-        Rectangle { height: 1px; Rectangle { width: 36px; background: Palette.border; } }
+        Rectangle { height: Theme.hairline; Rectangle { width: 36px; background: Palette.border; } }
         Rectangle { height: 12px; }
         Rectangle {
             height: 52px;
@@ -392,7 +392,7 @@ component ChipButton inherits ChipPart {
 
 component ChipDivider inherits Rectangle {
     y: (44px - self.height) / 2;
-    width: 1px;
+    width: Theme.hairline;
     height: 16px;
     background: Palette.border;
 }
@@ -452,7 +452,7 @@ export component TitleBar inherits Rectangle {
             height: 32px;
             border-radius: Theme.radius-control;
             background: Palette.card(Palette.surface2);
-            border-width: 1px;
+            border-width: Theme.hairline;
             border-color: Palette.border-strong;
             clip: true;
             if root.activity.progress >= 0: Rectangle {

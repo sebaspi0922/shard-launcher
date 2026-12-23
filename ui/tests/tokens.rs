@@ -7,6 +7,9 @@
 //! `// color-ok-begin: <reason>` and `// color-ok-end`.
 //!
 //! Text is never smaller than 12 px, in `theme.slint` or anywhere else.
+//!
+//! An edge or a divider of 1 px is `Theme.hairline`: in a small window a bare `1px` is less than
+//! one physical pixel, and the software renderer paints nothing.
 
 use std::path::{Path, PathBuf};
 
@@ -168,6 +171,47 @@ fn small_text(code: &str) -> Vec<String> {
     found
 }
 
+/// What is one physical pixel at 0.8, the smallest scale of the app (`ui_scale_for`).
+const MIN_LINE_PX: f32 = 1.25;
+
+/// For a border, more: a screen set below 100 % takes the total lower, and there 1.5 px is also
+/// less than a pixel.
+const MIN_BORDER_PX: f32 = 2.0;
+
+/// Borders and lines in a line of code (already without strings and comments) that a small
+/// window would lose: a `border-width`, `width` or `height` that is, or can be, a literal
+/// under 1.25 px (a border, under 2 px). Inside a sum or a `max(…)` it is not a thickness.
+fn thin_lines(code: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    for key in ["width:", "height:"] {
+        for (i, _) in code.match_indices(key) {
+            let prefix = &code[code[..i].rfind(|c| !ident(c)).map_or(0, |p| p + 1)..i];
+            if !matches!(prefix, "" | "border-") {
+                continue;
+            }
+            let min = if prefix.is_empty() {
+                MIN_LINE_PX
+            } else {
+                MIN_BORDER_PX
+            };
+            let rest = &code[i + key.len()..];
+            let value = rest[..rest.find([';', '}']).unwrap_or(rest.len())].trim();
+            // Each branch of `a ? 1px : (b ? 2px : 1px)`.
+            let thin = value.split(['?', ':']).any(|b| {
+                b.trim_matches([' ', '(', ')'])
+                    .strip_suffix("px")
+                    .and_then(|n| n.parse::<f32>().ok())
+                    .is_some_and(|n| n > 0.0 && n < min)
+            });
+            if thin {
+                found.push(value.to_owned());
+            }
+        }
+    }
+    found
+}
+
 /// Each `.slint` file with its path from `ui/slint`.
 fn sources() -> Vec<(String, String)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("slint");
@@ -238,14 +282,19 @@ const FLOATING: [(&str, usize); 6] = [
     ("screens/servers.slint", 1),
 ];
 
-/// Lines with a `border-width: 1px;` whose next line is `border-color: Palette.border;`. The
-/// edge of a control is `border-strong`, and is not here.
+/// Lines with a `border-width: Theme.hairline;` whose next line is
+/// `border-color: Palette.border;`. The edge of a control is `border-strong`, and is not here.
 fn fixed_edges(text: &str) -> Vec<usize> {
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
     lines
         .windows(2)
         .enumerate()
-        .filter(|(_, w)| **w == ["border-width: 1px;", "border-color: Palette.border;"])
+        .filter(|(_, w)| {
+            **w == [
+                "border-width: Theme.hairline;",
+                "border-color: Palette.border;",
+            ]
+        })
         .map(|(n, _)| n + 1)
         .collect()
 }
@@ -304,5 +353,43 @@ fn the_size_check_sees_text_and_skips_icons() {
         ("font-size: root.size;", &[]),
     ] {
         assert_eq!(small_text(line), expected, "{line}");
+    }
+}
+
+#[test]
+fn thin_edges_and_dividers_come_from_the_theme() {
+    let mut found = Vec::new();
+    for (rel, text) in sources() {
+        let mut in_block = false;
+        for (n, line) in text.lines().enumerate() {
+            let thin = thin_lines(&code(line, &mut in_block));
+            found.extend(thin.into_iter().map(|v| format!("{rel}:{}: {v}", n + 1)));
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "lines that vanish in a small window: use `Theme.hairline` (or `max(…, Theme.hairline)` \
+         for one a little thicker than 1 px):\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn the_line_check_sees_edges_and_skips_sizes() {
+    for (line, expected) in [
+        ("border-width: 1px;", &["1px"][..]),
+        (
+            "border-width: on ? 0 : (hot ? 1.5px : 1.2px);",
+            &["on ? 0 : (hot ? 1.5px : 1.2px)"],
+        ),
+        ("Rectangle { y: 0; height: 1px; }", &["1px"]),
+        ("Rectangle { x: 0; width: 1px }", &["1px"]),
+        ("border-width: Theme.hairline; height: 1.55px;", &[]),
+        ("border-width: on ? 0 : 1.5px;", &["on ? 0 : 1.5px"]),
+        ("border-width: on ? 2px : max(1.5px, Theme.hairline);", &[]),
+        ("width: parent.width - 1px; stroke-width: 1px;", &[]),
+        ("width: max(1px, root.width); border-width: 0px;", &[]),
+    ] {
+        assert_eq!(thin_lines(line), expected, "{line}");
     }
 }

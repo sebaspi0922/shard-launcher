@@ -167,7 +167,7 @@ component ServerRow inherits HorizontalLayout {
             }
             Rectangle {
                 border-radius: parent.border-radius;
-                border-width: 1px;
+                border-width: Theme.hairline;
                 border-color: Palette.hairline;
             }
         }
@@ -372,19 +372,19 @@ component PickerMenu inherits Rectangle {
     callback picked(string);
     property <length> row-h: 38px;
     width: 300px;
-    height: min(col.preferred-height, 5 * row-h + 12px) + 2px;
+    height: min(col.preferred-height, 5 * row-h + 12px) + 2 * Theme.hairline;
     border-radius: Theme.radius-card;
     background: Theme.blend(Palette.surface3, Palette.background);
-    border-width: 1px;
+    border-width: Theme.hairline;
     border-color: Palette.border;
     drop-shadow-color: Theme.shadow;
     drop-shadow-blur: 16px;
     drop-shadow-offset-y: 6px;
     Flickable {
-        x: 1px;
-        y: 1px;
-        width: parent.width - 2px;
-        height: parent.height - 2px;
+        x: Theme.hairline;
+        y: Theme.hairline;
+        width: parent.width - 2 * Theme.hairline;
+        height: parent.height - 2 * Theme.hairline;
         content-height: col.preferred-height;
         col := VerticalLayout {
             padding: 6px;
@@ -513,7 +513,7 @@ component HeroCard inherits Rectangle {
                         width: prow.preferred-width;
                         border-radius: 14px;
                         background: pta.has-hover ? Theme.blend(Palette.hover, Palette.art-button) : Palette.art-button;
-                        border-width: 1px;
+                        border-width: Theme.hairline;
                         border-color: Palette.art-button-rim;
                         accessible-role: button;
                         accessible-label: @tr("homeChangeInstance");

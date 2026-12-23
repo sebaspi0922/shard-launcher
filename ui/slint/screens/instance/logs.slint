@@ -112,7 +112,7 @@ component LevelChip inherits Rectangle {
     height: 30px;
     border-radius: self.height / 2;
     background: selected ? Palette.surface2 : transparent;
-    border-width: 1px;
+    border-width: Theme.hairline;
     border-color: Palette.border-strong;
     animate background, border-color { duration: Theme.motion ? Theme.fast : 0ms; }
     accessible-role: checkbox;
@@ -135,7 +135,7 @@ component LevelChip inherits Rectangle {
             height: 7px;
             border-radius: 3.5px;
             background: root.selected ? root.tint : transparent;
-            border-width: 1.2px;
+            border-width: max(1.2px, Theme.hairline);
             border-color: root.tint;
         }
         Txt {

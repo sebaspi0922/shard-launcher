@@ -9,6 +9,9 @@
 //! The app has no light mode: the five styles
 //! of `Style::ALL` are dark, which `los_cinco_estilos_son_oscuros` checks.
 //!
+//! All that is measured at three pixels per logical one. The edges are measured again at 0.8,
+//! where the app paints a small window: there a border of 1 px is less than a pixel.
+//!
 //! How it measures is in `contraste/medidor.rs`, and `el_medidor_acierta` proves it with
 //! known pairs.
 //!
@@ -525,6 +528,7 @@ struct Fila {
     estilo: &'static str,
     pantalla: String,
     estado: String,
+    escala: f32,
     clase: Clase,
     que: String,
     cuerpo: f32,
@@ -543,10 +547,11 @@ impl Fila {
     }
 
     /// What identifies a failure from one run to another: without the screen, so that one
-    /// cause is one line.
+    /// cause is one line. With its scale in a small window: what is known there is not known at
+    /// full size.
     fn clave(&self) -> String {
         format!(
-            "{} | {} | {} | {}{}",
+            "{} | {} | {} | {}{}{}",
             self.estilo,
             self.clase.nombre(),
             self.cadena[..self.cadena.len().min(3)].join(" < "),
@@ -555,6 +560,11 @@ impl Fila {
                 " | 3:1"
             } else {
                 ""
+            },
+            if self.escala < 1.0 {
+                format!(" | a {:.2}", self.escala)
+            } else {
+                String::new()
             },
         )
     }
@@ -631,6 +641,7 @@ fn medir(
                 estilo: l.estilo,
                 pantalla: l.pantalla.to_owned(),
                 estado: l.estado.clone(),
+                escala: par.escala,
                 clase,
                 que,
                 cuerpo,
@@ -1099,6 +1110,7 @@ fn se_nota_el_puntero(
             estilo: l.estilo,
             pantalla: l.pantalla.to_owned(),
             estado: l.estado.clone(),
+            escala,
             clase: Clase::Puntero,
             que: cadena.first().cloned().unwrap_or_default(),
             cuerpo: 0.0,
@@ -1380,6 +1392,29 @@ fn poner_estilo(m: &Montada, c: &Caso, estilo: Style, v: &mut Vestidor) {
     }
 }
 
+/// The styles a screen is measured in.
+fn estilos(c: &Caso) -> Vec<Style> {
+    let pedidos = pedidos("CONTRASTE_ESTILOS");
+    let propio = estilo_propio(c.escena.name);
+    Style::ALL
+        .into_iter()
+        .filter(|e| propio.is_none_or(|p| p == *e))
+        .filter(|e| {
+            pedidos
+                .as_ref()
+                .is_none_or(|v| v.iter().any(|x| x == e.name()))
+        })
+        .collect()
+}
+
+/// The capture for the web has no background: the page of the site is behind.
+fn detras(ui: &MainWindow, estilo: Style) -> Option<medidor::Rgb> {
+    let c = Colors::for_style(estilo, None).background;
+    ui.global::<Backdrop>()
+        .get_hidden()
+        .then_some([(c >> 16) as u8, (c >> 8) as u8, c as u8])
+}
+
 /// Measures one screen in every style.
 fn medir_caso(
     c: &Caso,
@@ -1389,7 +1424,6 @@ fn medir_caso(
     fu: &Fuentes,
     out: &mut Cuenta,
 ) {
-    let estilos = pedidos("CONTRASTE_ESTILOS");
     let propio = estilo_propio(c.escena.name);
     let (a, b) = (monta(c, refs, escala()), monta(c, refs, escala()));
     let mut par = Par::new(a.ui.clone_strong(), b.ui.clone_strong());
@@ -1398,26 +1432,14 @@ fn medir_caso(
         pantalla: c.escena.name,
         estado: c.estado.map_or("reposo", |e| e.estado).to_owned(),
     };
-    let estilos: Vec<Style> = Style::ALL
-        .into_iter()
-        .filter(|e| propio.is_none_or(|p| p == *e))
-        .filter(|e| {
-            estilos
-                .as_ref()
-                .is_none_or(|v| v.iter().any(|x| x == e.name()))
-        })
-        .collect();
+    let estilos = estilos(c);
     for &estilo in &estilos {
         if propio.is_none() {
             for m in [&a, &b] {
                 poner_estilo(m, c, estilo, v);
             }
         }
-        // The capture for the web has no background: the page of the site is behind.
-        if a.ui.global::<Backdrop>().get_hidden() {
-            let c = Colors::for_style(estilo, None).background;
-            par.detras = [(c >> 16) as u8, (c >> 8) as u8, c as u8];
-        }
+        par.detras = detras(&a.ui, estilo).unwrap_or(par.detras);
         los_dos(&a, &b, asentar);
         let t = tomar_y_medir(&mut par, |_, _| true, &lugar(estilo), |_| None, fu, out);
         let textos = t.tintas.iter().filter(|(_, t, _)| t.clase == Clase::Texto);
@@ -1537,6 +1559,11 @@ fn tanda(k: usize) {
         std::fs::write(d.join(format!("conocidos-{k}.txt")), v.join("\n") + "\n").unwrap();
         return;
     }
+    sin_fallos(&out);
+}
+
+/// Every failure is in `conocidos.txt`.
+fn sin_fallos(out: &Cuenta) {
     let conocidos: HashSet<&str> = CONOCIDOS
         .lines()
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
@@ -1568,6 +1595,112 @@ macro_rules! tandas {
 tandas! {
     contraste_0 0, contraste_1 1, contraste_2 2, contraste_3 3, contraste_4 4,
     contraste_5 5, contraste_6 6, contraste_7 7, contraste_8 8, contraste_9 9,
+}
+
+/// The smallest scale of the app, in a window of 960 × 600 or less (`ui_scale_for`).
+const ESCALA_MENOR: f32 = 0.8;
+
+/// Measures the edges of a screen in every style, painted at `escala` as the app would. Every
+/// border and divider, also the faint ones that no ratio is asked of, needs a pixel to be on,
+/// and in a small window one that its neighbour does not cover.
+fn medir_bordes(
+    c: &Caso,
+    refs: &Path,
+    escala: f32,
+    v: &mut Vestidor,
+    fu: &Fuentes,
+    out: &mut Cuenta,
+    ralos: &mut BTreeSet<String>,
+) {
+    let m = monta(c, refs, escala);
+    let mut par = Par::new(m.ui.clone_strong(), m.ui.clone_strong());
+    // Whole pixels do not give every scale exactly.
+    let real = par.escala;
+    assert!(
+        (real - escala).abs() < 0.01,
+        "se pinta a {real}, no a {escala}"
+    );
+    for estilo in estilos(c) {
+        if estilo_propio(c.escena.name).is_none() {
+            poner_estilo(&m, c, estilo, v);
+        }
+        par.detras = detras(&m.ui, estilo).unwrap_or(par.detras);
+        asentar(&m.ui);
+        let vista = Foto::de(&m.ui, par.detras);
+        let t = Toma {
+            nodos: medidor::arbol(&m.ui),
+            tintas: Vec::new(),
+            ground: vista.clone(),
+            vista,
+        };
+        let l = Lugar {
+            estilo: estilo.name(),
+            pantalla: c.escena.name,
+            estado: format!("{} a {escala}", c.estado.map_or("reposo", |e| e.estado)),
+        };
+        medir(&par, &t, &l, None, fu, out);
+        let mut perdidos = medidor::menos_de_un_pixel(&t.nodos, real);
+        // From 1 up the divider of the grid/list toggle has always been under its neighbour.
+        if real < 1.0 {
+            perdidos.extend(medidor::lineas_tapadas(&t.nodos, real));
+        }
+        ralos.extend(
+            perdidos
+                .into_iter()
+                .map(|i| format!("{escala}: {}", cadena(&t.nodos, i).join(" < "))),
+        );
+    }
+    m.ui.hide().unwrap();
+}
+
+/// The owner's rule in a small window: every edge of a control is seen, 3:1 on what is painted.
+#[test]
+fn los_bordes_se_ven_en_una_ventana_pequena() {
+    iniciar_plataforma();
+    let refs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/paridad/ref");
+    let escenas = pedidos("CONTRASTE_ESCENAS");
+    let fu = Fuentes::leer();
+    let (mut out, mut ralos) = (Cuenta::default(), BTreeSet::new());
+    let mut v = Vestidor::new(ESCALA_MENOR);
+    for c in &casos() {
+        if escenas
+            .as_ref()
+            .is_none_or(|e| e.iter().any(|x| x == c.escena.name))
+        {
+            medir_bordes(c, &refs, ESCALA_MENOR, &mut v, &fu, &mut out, &mut ralos);
+        }
+    }
+    println!("medidos {}, por debajo {}", out.medidos, out.filas.len());
+    // A meter that finds no edges proves nothing.
+    assert!(escenas.is_some() || out.medidos > 2000, "{}", out.medidos);
+    println!("sin un píxel a la vista:\n{ralos:#?}");
+    sin_fallos(&out);
+    assert!(ralos.is_empty(), "bordes o líneas que no se ven");
+}
+
+/// The scales between the usual ones: a window a little small, screens at 125 %, 150 % and
+/// 175 %, and the smallest window on a screen at 80 %. What changes from one to another is the rounding, not the colours.
+#[test]
+fn los_bordes_se_ven_con_escalas_partidas() {
+    iniciar_plataforma();
+    let refs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/paridad/ref");
+    let fu = Fuentes::leer();
+    let (mut out, mut ralos) = (Cuenta::default(), BTreeSet::new());
+    for escala in [0.64, 0.87, 0.93, 0.99, 1.0, 1.25, 1.5, 1.75] {
+        let mut v = Vestidor::new(escala);
+        for c in casos().iter().filter(|c| {
+            c.estado.is_none()
+                && ["create_instance_es", "server_dialog_en", "settings_es"]
+                    .contains(&c.escena.name)
+        }) {
+            medir_bordes(c, &refs, escala, &mut v, &fu, &mut out, &mut ralos);
+        }
+    }
+    println!("medidos {}, por debajo {}", out.medidos, out.filas.len());
+    assert!(out.medidos > 300, "{}", out.medidos);
+    println!("sin un píxel a la vista:\n{ralos:#?}");
+    sin_fallos(&out);
+    assert!(ralos.is_empty(), "bordes o líneas que no se ven");
 }
 
 /// Copying the look from a model window gives the same pixels as choosing the style.
@@ -1657,6 +1790,7 @@ mod muestra {
             in property <float> opacidad: 1;
             in property <bool> degradado;
             in property <bool> tapada;
+            in property <length> grosor: 1px;
             width: 300px;
             height: 120px;
             background: fondo;
@@ -1681,7 +1815,7 @@ mod muestra {
                 width: 200px;
                 height: 40px;
                 border-radius: 8px;
-                border-width: 1px;
+                border-width: root.grosor;
                 border-color: root.tinta;
                 accessible-role: text-input;
             }
@@ -1705,14 +1839,18 @@ fn mezcla(capa: medidor::Rgb, sobre: medidor::Rgb, a: f64) -> medidor::Rgb {
 
 /// Text and edge as measured with that sample.
 fn leer(poner: impl Fn(&muestra::Muestra)) -> (Option<Medida>, Option<Medida>) {
+    leer_a(escala(), poner)
+}
+
+fn leer_a(escala: f32, poner: impl Fn(&muestra::Muestra)) -> (Option<Medida>, Option<Medida>) {
     let nueva = || {
         let m = muestra::Muestra::new().unwrap();
         m.window().dispatch_event(WindowEvent::ScaleFactorChanged {
-            scale_factor: escala(),
+            scale_factor: escala,
         });
         m.window().set_size(slint::PhysicalSize::new(
-            (300.0 * escala()) as u32,
-            (120.0 * escala()) as u32,
+            (300.0 * escala) as u32,
+            (120.0 * escala) as u32,
         ));
         poner(&m);
         m.show().unwrap();
@@ -1785,6 +1923,19 @@ fn el_medidor_acierta() {
             let que = format!("{:08X} sobre {:08X} a {cuerpo} px/{peso}", t, f);
             cerca(&que, texto.expect(&que).ratio, es, 0.001);
             cerca(&format!("borde {que}"), borde.expect(&que).ratio, es, 0.001);
+        }
+    }
+    // Fewer pixels than logical ones: a border of one pixel reads what it is, wherever it
+    // falls, and one of less, which the renderer leaves out, does not pass for one.
+    for escala in [0.8, 0.87, 1.25, 1.75] {
+        for (grosor, es) in [(1.01 / escala, 4.54), (0.9 / escala, 1.0)] {
+            let (_, borde) = leer_a(escala, |m| {
+                m.set_tinta(argb(0xFF767676));
+                m.set_fondo(argb(0xFFFFFFFF));
+                m.set_grosor(grosor);
+            });
+            let que = format!("borde de {grosor} px a {escala}");
+            cerca(&que, borde.expect(&que).ratio, es, 0.01);
         }
     }
     // Same colour as the background: it is found, and reads 1:1.
