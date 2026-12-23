@@ -295,6 +295,7 @@ fn fase5_con_el_nucleo_real() {
         );
         assert_eq!(fr.get_import_count(), 2);
         assert_eq!(fr.get_roxy_status(), 2);
+        assert_eq!(fr.get_roxy_count(), 0, "its card is up to date");
         let w = ui.as_weak();
         wait("7 instancias", move || {
             w.unwrap().global::<shard_ui::InstancesState>().get_total() == 7

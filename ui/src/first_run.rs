@@ -78,7 +78,14 @@ pub struct MinecraftPlan {
 
 impl From<lcore::import::ImportPlan> for RoxyPlan {
     fn from(p: lcore::import::ImportPlan) -> Self {
+        // Why one cannot come in names a path, and it does not fit in its row.
+        let why = p.instances.iter().filter_map(|i| i.skipped_notice.clone());
+        let mut warnings: Vec<Notice> = why
+            .filter(|n| matches!(n.kind, "unreadable_skipped" | "import_failed"))
+            .collect();
+        warnings.extend(p.warnings);
         Self {
+            warnings,
             instances: p
                 .instances
                 .into_iter()
@@ -93,7 +100,6 @@ impl From<lcore::import::ImportPlan> for RoxyPlan {
                 })
                 .collect(),
             shared_bytes: p.shared.libraries_bytes + p.shared.assets_bytes,
-            warnings: p.warnings.into_iter().collect(),
         }
     }
 }
@@ -570,6 +576,17 @@ fn strings(list: &[String]) -> ModelRc<slint::SharedString> {
     ))
 }
 
+async fn roxy_plan(core: &lcore::Core, lang: &str) -> Result<RoxyPlan, Failure> {
+    let opts = lcore::import::RoxyImportOptions {
+        dry_run: true,
+        ..Default::default()
+    };
+    core.plan_roxy_import(&opts)
+        .await
+        .map(RoxyPlan::from)
+        .map_err(|e| Failure::new(lang, &e))
+}
+
 /// The wizard against the core (replaces `api/import.rs`).
 pub struct CoreFirstRun {
     pub backend: crate::backend::Backend,
@@ -609,15 +626,7 @@ impl FirstRunActions for CoreFirstRun {
     fn plan_roxy(&self) {
         let (core, lang) = (self.backend.core.clone(), self.lang.clone());
         self.backend.rt.spawn(async move {
-            let opts = lcore::import::RoxyImportOptions {
-                dry_run: true,
-                ..Default::default()
-            };
-            let r = core
-                .plan_roxy_import(&opts)
-                .await
-                .map(RoxyPlan::from)
-                .map_err(|e| Failure::new(&lang, &e));
+            let r = roxy_plan(&core, &lang).await;
             post(move |f| f.roxy_plan(r));
         });
     }
@@ -645,6 +654,10 @@ impl FirstRunActions for CoreFirstRun {
             let mut error = None;
             if roxy {
                 post(|f| f.importing("roxy"));
+                // The one on screen may be from before an earlier try, or before the person fixed
+                // what failed.
+                let plan = roxy_plan(&core, &lang).await;
+                post(move |f| f.roxy_plan(plan));
                 let opts = lcore::import::RoxyImportOptions {
                     dry_run: false,
                     ..Default::default()
@@ -703,6 +716,36 @@ impl FirstRunActions for CoreFirstRun {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The row of an instance is too narrow for the path that cannot be read.
+    #[test]
+    fn lo_que_no_se_puede_leer_se_dice_entero() {
+        let notices = [
+            lcore::notice::unreadable_skipped("/roxy/saves"),
+            lcore::notice::already_imported("demo"),
+        ];
+        let instances = notices.into_iter().map(|n| lcore::import::PlannedInstance {
+            source_dir: Default::default(),
+            original_id: String::new(),
+            name: String::new(),
+            new_id: String::new(),
+            mc: String::new(),
+            loader: String::new(),
+            files: 0,
+            bytes: 0,
+            backups: 0,
+            skipped_reason: Some(n.message.clone()),
+            skipped_notice: Some(n),
+        });
+        let plan = RoxyPlan::from(lcore::import::ImportPlan {
+            instances: instances.collect(),
+            ..Default::default()
+        });
+        assert_eq!(
+            super::notices("es", &plan.warnings),
+            ["No se puede leer /roxy/saves; no se importa"]
+        );
+    }
 
     #[test]
     fn asistente_solo_la_primera_vez() {
