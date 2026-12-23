@@ -441,7 +441,13 @@ impl Content {
             }
             // Do only mods that ask for another version of this one fail? They are swapped as a
             // block.
-            let ids: Vec<String> = jar_mods(&meta).iter().map(|m| m.id.clone()).collect();
+            let ids: Vec<&str> = jar_mods(&meta)
+                .iter()
+                .flat_map(|m| {
+                    std::iter::once(m.id.as_str())
+                        .chain(m.provides.iter().map(|(id, _)| id.as_str()))
+                })
+                .collect();
             let dependents: Vec<String> = check(&all, &t, &[])
                 .into_iter()
                 .filter(|d| d.severity == Severity::Critical)
@@ -449,7 +455,7 @@ impl Content {
                     d.kind == "dependency_version_mismatch"
                         && d.params
                             .get("dependency")
-                            .is_some_and(|dep| ids.contains(dep))
+                            .is_some_and(|dep| ids.contains(&dep.as_str()))
                 })
                 .filter_map(|d| d.params.get("required_by").cloned())
                 .collect();
