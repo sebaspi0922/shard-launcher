@@ -266,9 +266,9 @@ impl Controller {
         on!(ctl, st, on_show_trash, |c| c.show_trash());
         on!(ctl, st, on_retry, |c| c.retry_instances());
         let weak = Rc::downgrade(&ctl);
-        st.on_art(move |id, width| {
+        st.on_art(move |id, width, height| {
             weak.upgrade()
-                .map(|c| c.landscape(&id, 12.0, width, 104.0))
+                .map(|c| c.landscape(&id, 12.0, width, height))
                 .unwrap_or_default()
         });
         let weak = Rc::downgrade(&ctl);

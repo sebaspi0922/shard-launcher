@@ -301,7 +301,7 @@ pub const SCENES: &[Scene] = &[
             )
         },
     },
-    // Mixed library: the edition word on the covers, the rows and the hero (a Bedrock one).
+    // Mixed library: the edition word on the cards, the rows and the hero (a Bedrock one).
     Scene {
         name: "instances_mixed_es",
         lang: "es",

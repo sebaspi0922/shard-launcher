@@ -199,6 +199,7 @@ pub const ESTADOS: &[Estado] = &[
     // The rail with only its icons, and its tooltip.
     estrecha("home_es"),
     estrecha("instances_grid_es"),
+    estrecha("instances_mixed_es"),
     estrecha("notices_both_es"),
     // Ajustes without its index.
     estrecha("settings_es"),
