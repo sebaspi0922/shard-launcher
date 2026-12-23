@@ -1,6 +1,6 @@
 //! «Añadir» of an instance's Content tab opens the Content browser for that instance and
-//! the type that was being viewed (with the destination notice); what is installed from
-//! there goes to that instance. The browser opened from the rail still has no destination.
+//! the type that was being viewed (with it in «Instalar en»); what is installed from there
+//! goes to that instance. The browser opened from the rail still has no destination.
 //!
 //! A single `#[test]`: the Slint test backend starts once per process.
 
@@ -124,8 +124,8 @@ fn anadir_abre_el_buscador_para_la_instancia() {
     anadir(&a);
     assert_eq!(a.content.filters().kind, "shader");
 
-    // «Volver a la instancia» goes back to the instance detail, on the Content tab (with the
-    // real `opener`), and removes the destination.
+    // The arrow goes back to the instance detail, on the Content tab (with the real `opener`),
+    // and removes the destination.
     let a = app();
     anadir(&a);
     answer(&a);
@@ -150,15 +150,28 @@ fn el_rail_abre_el_buscador_sin_destino() {
     answer(&a);
     assert!(by_id(&a.ui, "target").is_empty());
 
-    // After «Añadir», leaving and returning through the rail removes the destination.
+    // After «Añadir», leaving and returning through the rail removes the destination, with its
+    // version and loader. Nothing is searched while the page is out of view.
     let a = app();
     anadir(&a);
     answer(&a);
     assert_eq!(by_id(&a.ui, "target").len(), 1);
+    let searches = |a: &App| -> Vec<String> {
+        a.rec
+            .take()
+            .into_iter()
+            .filter(|x| x.starts_with("search "))
+            .collect()
+    };
+    a.rec.take();
     click(&by_label(&a.ui, "Instances"));
+    assert!(searches(&a).is_empty());
     click(&by_label(&a.ui, "Content"));
     assert_eq!(a.ui.get_route(), Route::Content);
     assert_eq!(a.content.target(), None);
+    let f = a.content.filters();
+    assert_eq!((f.mc, f.loader), (None, None));
+    assert_eq!(searches(&a).len(), 1);
     answer(&a);
     assert!(by_id(&a.ui, "target").is_empty());
 

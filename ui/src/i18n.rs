@@ -832,12 +832,22 @@ mod tests {
     /// of a struct literal?)`.
     fn slint_bindings(toks: &[(usize, Tok)]) -> Vec<(usize, &str, usize, bool)> {
         use Tok::*;
-        // Stack of openings: `{` of a struct literal if it comes after `[`, `(` or `,`.
+        // Stack of openings: `{` of a struct literal if it comes after `[`, `(` or `,`, or if it
+        // is the value of a declared property (`property <T> x: { field: …`).
         let (mut stack, mut in_struct) = (Vec::new(), vec![false; toks.len()]);
         for i in 0..toks.len() {
             in_struct[i] = stack.last() == Some(&true);
             match &toks[i].1 {
-                Punct('{') => stack.push(i > 0 && matches!(toks[i - 1].1, Punct('[' | '(' | ','))),
+                Punct('{') => stack.push(
+                    i > 0 && matches!(toks[i - 1].1, Punct('[' | '(' | ','))
+                        || i > 2
+                            && matches!(
+                                (&toks[i - 3].1, &toks[i - 2].1, &toks[i - 1].1),
+                                (Punct('>'), Ident(_), Punct(':'))
+                            )
+                            && matches!(toks.get(i + 1), Some((_, Ident(_))))
+                            && matches!(toks.get(i + 2), Some((_, Punct(':')))),
+                ),
                 Punct('[' | '(') => stack.push(false),
                 Punct('}' | ']' | ')') => drop(stack.pop()),
                 _ => {}
@@ -979,6 +989,8 @@ mod tests {
             E { kind: "mod"; items: [{ id: "mod", label: @tr("k") }]; }
             F { items: [{ id: "shader", label: @tr("k") }]; }
             if n > 0: G { kind: c ? primary : "pill"; }
+            H { property <Item> one: { value: "mod", label: "Mods" }; }
+            I { property <string> value: "Loader"; in property <string> two: { return "x"; } }
         "#;
         let props = slint_tr_props(src);
         let got: Vec<_> = slint_hardcoded(src, &props)
@@ -991,7 +1003,9 @@ mod tests {
                 "3:primary:Empezar",
                 "3:eyebrow:Bienvenida",
                 "5:value:Versión",
-                "5:label:Modrinth"
+                "5:label:Modrinth",
+                "9:label:Mods",
+                "10:value:Loader"
             ]
         );
     }

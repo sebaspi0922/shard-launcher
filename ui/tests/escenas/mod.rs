@@ -188,8 +188,8 @@ pub fn answer_search(c: &Ctx) {
     }
 }
 
-/// `/content?instance=survival-amigos&kind=mod`: as in Flutter, the target is configured
-/// before the instances arrive (filters without a version).
+/// `/content?instance=survival-amigos&kind=mod`: the target is set before the list, and the
+/// filters arrive with it.
 pub fn content_target(c: &Ctx) {
     with_key(c);
     c.content.open_for("survival-amigos", Some("mod"), None);
@@ -913,6 +913,25 @@ pub const SCENES: &[Scene] = &[
             c.content.shown();
             answer_search(c);
             by_id(c.ui, "card-play")[1].mock_single_click(PointerEventButton::Left);
+        },
+    },
+    // The longest target: its build gives way and its name is read.
+    Scene {
+        name: "content_target_horizon_en",
+        lang: "en",
+        language: Some("en"),
+        setup: |c| {
+            with_key(c);
+            let mut list = mixta();
+            let r = list
+                .iter_mut()
+                .find(|r| r.id == "skyblock-tecnico")
+                .unwrap();
+            r.name = "Skyblock técnico con islas, comercio y misiones".into();
+            c.ctl.set_instances(list);
+            c.content.open_for("skyblock-tecnico", Some("mod"), None);
+            c.content.shown();
+            answer_search(c);
         },
     },
     Scene {

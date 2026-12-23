@@ -139,6 +139,10 @@ export component SelectButton inherits Rectangle {
     in property <string> icon;
     // Text before the value ("Versión  Cualquiera").
     in property <string> prefix;
+    // Text of the chosen option for a screen reader, when `value` is an id.
+    in property <string> value-name;
+    // Also shows the second line of the chosen option.
+    in property <bool> detail;
     in property <bool> enabled: true;
     // Minimum width of the menu rows (Flutter: button width − 60, or 100).
     in property <length> menu-min-width: 100px;
@@ -171,7 +175,8 @@ export component SelectButton inherits Rectangle {
     horizontal-stretch: 0;
     accessible-role: combobox;
     accessible-label: prefix;
-    accessible-value: root.value == "" && root.placeholder != "" ? root.placeholder : root.value;
+    accessible-value: root.value == "" && root.placeholder != "" ? root.placeholder
+        : root.value-name != "" ? root.value-name : root.value;
     accessible-enabled: enabled;
     accessible-expandable: true;
     accessible-expanded: expanded;
@@ -188,13 +193,6 @@ export component SelectButton inherits Rectangle {
     lay := HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
-        // Icon of the chosen option and/or the button's (`icon`; they are not used together).
-        for o in root.options: HorizontalLayout {
-            if o.value == root.value && o.lead-image.width > 0: HorizontalLayout {
-                Lead { option: o; y: (parent.height - self.height) / 2; }
-                Rectangle { width: 8px; }
-            }
-        }
         if root.icon != "": HorizontalLayout {
             Icon { glyph: root.icon; size: 18px; color: Palette.text-secondary; y: (parent.height - self.height) / 2; }
             Rectangle { width: 8px; }
@@ -207,9 +205,18 @@ export component SelectButton inherits Rectangle {
                 style: { size: Type.label-large.size, weight: 500, line-height: Type.label-large.line-height, letter-spacing: 0, nudge: Type.label-large.nudge };
                 color: Palette.text-muted;
                 y: (parent.height - self.height) / 2;
+                // Without room, the value is what gets cut.
+                min-width: self.preferred-width;
             }
             // The two spaces of "Versión  " (Flutter measures them a bit less).
             Rectangle { width: 6px; }
+        }
+        // Icon of the chosen option: next to its name (`icon`, the button's, is not used with it).
+        for o in root.options: HorizontalLayout {
+            if o.value == root.value && o.lead-image.width > 0: HorizontalLayout {
+                Lead { option: o; y: (parent.height - self.height) / 2; }
+                Rectangle { width: 8px; }
+            }
         }
         // Value: only the chosen option has text.
         HorizontalLayout {
@@ -217,10 +224,23 @@ export component SelectButton inherits Rectangle {
             for o in root.options: HorizontalLayout {
                 horizontal-stretch: o.value == root.value ? 1 : 0;
                 if o.value == root.value: HorizontalLayout {
+                    spacing: 8px;
                     Txt {
+                        horizontal-stretch: root.detail ? 0 : 1;
                         text: o.label;
                         style: Type.label-large;
                         color: root.enabled ? Palette.text : Palette.text-muted;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    if root.detail && o.subtitle != "": Txt {
+                        // Without room it gives way before the name (the stretch is also what
+                        // shrinks), and it goes when only a few letters are left.
+                        horizontal-stretch: 1;
+                        max-width: min(self.preferred-width, 180px);
+                        visible: self.width >= 40px;
+                        text: o.subtitle;
+                        style: { size: Type.label.size, weight: 400, line-height: Type.label.line-height, letter-spacing: 0, nudge: Type.label.nudge };
+                        color: root.enabled ? Palette.text-secondary : Palette.text-disabled;
                         y: (parent.height - self.height) / 2;
                     }
                 }
@@ -274,6 +294,7 @@ export component SelectButton inherits Rectangle {
 export component SelectMenuLayer inherits Rectangle {
     property <length> row-h: 38px;
     property <length> pad: 6px;
+    property <length> max-w: 480px;
     if SelectMenu.open: Rectangle {
         TouchArea { clicked => { SelectMenu.close(); } }
         FocusScope {
@@ -306,7 +327,7 @@ export component SelectMenuLayer inherits Rectangle {
             y: SelectMenu.ay + SelectMenu.ah + 4px + self.height <= root.height - 8px
                 ? SelectMenu.ay + SelectMenu.ah + 4px
                 : max(8px, SelectMenu.ay - 4px - self.height);
-            width: min(480px, max(SelectMenu.aw, list.preferred-width + 2 * root.pad + 2px));
+            width: min(root.max-w, max(SelectMenu.aw, list.preferred-width + 2 * root.pad + 2px));
             height: want-h;
             border-radius: Theme.radius-card;
             background: Theme.blend(Palette.surface3, Palette.background);
@@ -353,7 +374,10 @@ export component SelectMenuLayer inherits Rectangle {
                             spacing: 12px;
                             if o.lead-image.width > 0: Lead { option: o; y: (parent.height - self.height) / 2; }
                             VerticalLayout {
-                                min-width: SelectMenu.min-width;
+                                // Next to a wide button the row must still fit: 54 are its margins, its gaps
+                                // and the ✓, and 34 the icon.
+                                min-width: min(SelectMenu.min-width, root.max-w - 2 * root.pad - 2px - 54px
+                                    - (o.lead-image.width > 0 ? 34px : 0px));
                                 horizontal-stretch: 1;
                                 alignment: center;
                                 Txt { text: o.label; style: Type.body-medium; }
