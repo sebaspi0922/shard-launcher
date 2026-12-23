@@ -303,9 +303,17 @@ impl Core {
             // `now` is taken here, inside the lock: `entry.created_at` was set before waiting
             // for it and another copy may have come in meanwhile.
             let now = now_secs().max(entry.created_at);
-            let keep: Vec<&str> = std::iter::once(entry.id.as_str())
-                .chain(protegido)
-                .collect();
+            let mut keep = vec![entry.id.clone()];
+            keep.extend(protegido.map(str::to_owned));
+            // This copy has no worlds, so it does not replace the ones that do.
+            if worlds_disk_is_away(&self.instance_game_dir(&instance.id)?) {
+                tracing::warn!(instance = %instance.id, "the disk of the worlds is not there: the backups that have them are kept");
+                let with_worlds = entries
+                    .iter()
+                    .filter(|e| e.automatic && has_worlds(&dir.join(format!("{}.zip", e.id))));
+                keep.extend(with_worlds.map(|e| e.id.clone()));
+            }
+            let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
             apply_retention(&dir, &mut entries, max as usize, &keep, now).await;
             self.save_entries(&instance.id, entries).await?;
         }
@@ -774,11 +782,37 @@ fn es_futura(created_at: i64, now: i64) -> bool {
     created_at > now.saturating_add(TOLERANCIA_FUTURO_SECS)
 }
 
+/// `game/` or `saves/` is a link to another disk that is not there now (unplugged, dead).
+fn worlds_disk_is_away(game_dir: &Path) -> bool {
+    [game_dir.to_owned(), game_dir.join("saves")]
+        .iter()
+        .any(|p| p.is_symlink() && !p.exists())
+}
+
+/// Whether the zip of a backup has any world. One that cannot be read may have them.
+fn has_worlds(path: &Path) -> bool {
+    let archive = fs::File::open(path)
+        .ok()
+        .and_then(|f| zip::ZipArchive::new(io::BufReader::new(f)).ok());
+    archive.is_none_or(|zip| {
+        zip.file_names().any(|n| {
+            // Those of Roxy do not have `game/`.
+            n.is_ok_and(|n| {
+                n.strip_prefix("game/")
+                    .unwrap_or(&n)
+                    .strip_prefix("saves/")
+                    .is_some_and(|world| !world.is_empty())
+            })
+        })
+    })
+}
+
 /// Leaves at most `max` unpinned automatic ones (the newest). Manual and pinned ones are
 /// never touched, nor are those in `keep` (the copy just made and, if there is one, the
-/// backup about to be restored). A future date (see `es_futura`) counts as the oldest: this
-/// way it does not make the one just made look old or take up one of the `max` slots
-/// forever. A zip it cannot delete stays in `entries`, so the next copy tries again.
+/// backup about to be restored, and those with worlds while their disk is not there). A
+/// future date (see `es_futura`) counts as the oldest: this way it does not make the one
+/// just made look old or take up one of the `max` slots forever. A zip it cannot delete stays
+/// in `entries`, so the next copy tries again.
 async fn apply_retention(
     dir: &Path,
     entries: &mut Vec<BackupEntry>,
@@ -3137,6 +3171,45 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "dropped at poll k: {wrong:#?}");
+    }
+
+    /// `saves` linked to another disk that is not there now (unplugged, dead): the automatic
+    /// copies made meanwhile have no worlds, and must not push out the last ones that do.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn copies_without_the_worlds_disk_do_not_push_out_those_with_worlds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(&tmp.path().join("datos")).await;
+        let id = instance(&core, "Pruebas").await;
+        let game = core.instance_game_dir(&id).unwrap();
+        let (disk, away) = (tmp.path().join("usb"), tmp.path().join("away"));
+        put(&disk.join("saves/m/level.dat"), "hours of play");
+        fs::create_dir_all(&game).unwrap();
+        let _ = fs::remove_dir_all(game.join("saves"));
+        std::os::unix::fs::symlink(disk.join("saves"), game.join("saves")).unwrap();
+        let dir = core.paths().backups_dir().join(&id);
+        let count = async || {
+            let list = core.list_backups(&id).await.unwrap();
+            let zips = list.iter().map(|b| dir.join(format!("{}.zip", b.id)));
+            let with = zips.filter(|z| zip_names(z).iter().any(|n| n.ends_with("level.dat")));
+            (with.count(), list.len())
+        };
+        let max = DEFAULT_MAX_AUTOMATIC as usize;
+        for _ in 0..max {
+            core.create_backup(&id, auto()).await.unwrap();
+        }
+        fs::rename(&disk, &away).unwrap();
+        for _ in 0..max {
+            core.create_backup(&id, auto()).await.unwrap();
+        }
+        // Those without worlds replace each other: they do not pile up either.
+        assert_eq!(count().await, (max, max + 1), "(with worlds, all)");
+        // The disk comes back: retention is the usual one.
+        fs::rename(&away, &disk).unwrap();
+        for _ in 0..max {
+            core.create_backup(&id, auto()).await.unwrap();
+        }
+        assert_eq!(count().await, (max, max), "(with worlds, all)");
     }
 
     fn entrada(id: &str, created_at: i64, automatic: bool, pinned: bool) -> BackupEntry {
