@@ -308,6 +308,7 @@ async fn jugar_no_restaura_bajo_el_juego_de_prueba_vivo() {
         running: true,
         ended_at: None,
         stop_requested: false,
+        ending: None,
     };
     core.write_launch_record(&id, &registro).await.unwrap();
     assert!(

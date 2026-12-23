@@ -96,15 +96,36 @@ impl Content {
             if same_target || actions.iter().any(|a| &a.fix == fix) {
                 continue;
             }
-            let (changes, error) = match fix {
-                FixAction::InstallDependency { .. } | FixAction::UpdateMod { .. } => {
-                    match self.resolve_content_fix(&inst.id, fix).await {
-                        Ok(c) => (c, None),
-                        Err(e) => (Vec::new(), Some(e)),
+            // If there is no version that fits, the next way out; without a network, none is tried.
+            let mut chosen = (fix.clone(), Vec::new(), None);
+            for (i, fix) in std::iter::once(fix).chain(&d.alternatives).enumerate() {
+                let result = if fix.needs_modrinth() {
+                    self.resolve_content_fix(&inst.id, fix).await
+                } else {
+                    Ok(Vec::new())
+                };
+                match result {
+                    Ok(changes) => {
+                        chosen = (fix.clone(), changes, None);
+                        break;
+                    }
+                    Err(e) => {
+                        let no_version = matches!(e, Error::InvalidInput(_));
+                        if i == 0 {
+                            chosen.2 = Some(e);
+                        }
+                        if !no_version {
+                            break;
+                        }
                     }
                 }
-                _ => (Vec::new(), None),
-            };
+            }
+            let (fix, changes, error) = chosen;
+            let same_target = target_file(&fix)
+                .is_some_and(|f| actions.iter().any(|a| target_file(&a.fix) == Some(f)));
+            if same_target || actions.iter().any(|a| a.fix == fix) {
+                continue;
+            }
             let description = if changes.is_empty() {
                 fix.describe()
             } else {
@@ -118,7 +139,7 @@ impl Content {
                 diagnosis_id: d.id.clone(),
                 kind: d.kind.clone(),
                 title: d.title.clone(),
-                fix: fix.clone(),
+                fix,
                 description,
                 changes,
                 error_code: error.as_ref().map(|e| (e.kind(), e.cause())),
