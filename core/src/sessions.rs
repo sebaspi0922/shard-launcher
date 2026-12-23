@@ -4,6 +4,7 @@
 //! core seeing it (launcher closed during the game or `--detach`) and letting Doctor
 //! look only at the crash reports of the last game.
 
+use std::ffi::OsString;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -808,10 +809,26 @@ fn sondear(pid: u32, game_dir: &Path) -> Proceso {
             inicio: process.start_time() as i64,
         };
     }
-    let needle = game_dir.as_os_str();
     Proceso::ConArgumentos {
-        juego: process.cmd().iter().any(|arg| arg == needle),
+        juego: has_game_dir(process.cmd(), game_dir),
     }
+}
+
+/// `true` if an argument is `game_dir`, also when the Shard that opened the game reaches the data
+/// folder through another path (a link, `/home` that is `/var/home`).
+fn has_game_dir(args: &[OsString], game_dir: &Path) -> bool {
+    if args.iter().any(|arg| arg == game_dir.as_os_str()) {
+        return true;
+    }
+    // Only what can be that folder: the arguments of any program get here, if it reuses the pid.
+    let mut others = args
+        .iter()
+        .map(Path::new)
+        .filter(|arg| arg.is_absolute() && arg.file_name() == game_dir.file_name())
+        .peekable();
+    others.peek().is_some()
+        && std::fs::canonicalize(game_dir)
+            .is_ok_and(|real| others.any(|arg| std::fs::canonicalize(arg).is_ok_and(|a| a == real)))
 }
 
 /// State, threads and start of a process, from `/proc/<pid>/stat` (proc(5), fields 3, 20 and
@@ -2901,5 +2918,32 @@ pub(crate) mod tests {
         core.end_watched_session(&id, Some(NO_EXISTE), started, 90)
             .await;
         assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 90);
+    }
+
+    /// The same data folder through another path (a link, `/home` that is `/var/home`): the game
+    /// that the other process opened is still open.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_game_opened_through_another_path_of_the_folder_is_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let (real, link) = (dir.path().join("real"), dir.path().join("link"));
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let a = core(&real).await;
+        let b = otro_proceso(&link).await;
+        let id = nueva_instancia(&a, "X").await;
+        let game = juego_vivo(&a.instance_game_dir(&id).unwrap());
+        let record = abierta(now_secs(), Some(game.0.id()));
+        a.write_launch_record(&id, &record).await.unwrap();
+        assert!(a.is_instance_running(&id).await);
+
+        let closed = b.reconcile_sessions().await.unwrap();
+        assert_eq!(
+            (closed, b.is_instance_running(&id).await),
+            (0, true),
+            "{:?}",
+            a.last_launch(&id).await.unwrap()
+        );
+        assert!(a.is_instance_running(&id).await);
     }
 }
