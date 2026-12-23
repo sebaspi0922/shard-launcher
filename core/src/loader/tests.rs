@@ -1162,6 +1162,29 @@ mod loader_fijo {
         assert!(core.list_backups(&vanilla.id).await.unwrap().is_empty());
     }
 
+    /// A cut loader profile is downloaded again, like a missing one.
+    #[tokio::test]
+    async fn a_cut_loader_profile_is_downloaded_again() {
+        let server = MockServer::start().await;
+        base_de_prueba(&format!("{}/v2", server.uri()));
+        manifiesto(&server, Flavor::Fabric, &["0.16.10"]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = abrir_con_red(dir.path()).await;
+        vanilla_falsa(&core).await;
+        let id = crear(&core, "Cut", juego(MC, LoaderKind::Fabric, "0.16.10")).await;
+        let version = lanzar(&core, &id).await;
+        let profile = core
+            .paths()
+            .versions_dir()
+            .join(format!("{version}/{version}.json"));
+        let good = std::fs::read(&profile).unwrap();
+        std::fs::write(&profile, &good[..good.len() / 2]).unwrap();
+
+        let r = core.prepare_launch(&id, &LaunchOptions::default()).await;
+        assert!(r.is_ok(), "{}", r.err().unwrap());
+        assert_eq!(std::fs::read(&profile).unwrap(), good);
+    }
+
     #[tokio::test]
     async fn un_instance_json_viejo_sin_el_campo_se_fija_en_el_proximo_lanzamiento() {
         let server = MockServer::start().await;

@@ -32,7 +32,7 @@ pub struct DownloadTask {
 /// How an existing file is judged to be valid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verify {
-    /// It exists and, if known, the size matches. Fast: for every startup.
+    /// It exists and the size matches or, if not known, it is not empty. Fast: for every startup.
     Size,
     /// The SHA-1 of what is on disk is computed. For repairing.
     Full,
@@ -60,7 +60,7 @@ pub async fn is_valid(task: &DownloadTask, verify: Verify) -> bool {
         (Verify::Full | Verify::Hash, Some(expected)) => sha1_file(&task.dest)
             .await
             .is_ok_and(|h| h.eq_ignore_ascii_case(expected.trim())),
-        _ => true,
+        _ => task.size.is_some() || meta.len() > 0,
     }
 }
 
@@ -332,10 +332,11 @@ pub async fn download_sha256(
 }
 
 /// Whether `task.dest` is considered valid just by looking at the disk (one `stat`): it
-/// exists, is a file and, if known, the size matches.
+/// exists, is a file and the size matches or, if not known, it is not empty.
 fn valido_por_stat(task: &DownloadTask) -> bool {
-    std::fs::metadata(&task.dest)
-        .is_ok_and(|meta| meta.is_file() && task.size.is_none_or(|size| meta.len() == size))
+    std::fs::metadata(&task.dest).is_ok_and(|meta| {
+        meta.is_file() && task.size.map_or(meta.len() > 0, |size| meta.len() == size)
+    })
 }
 
 /// How many files looked at between notices from a thread for those that were already fine.
