@@ -158,7 +158,25 @@ impl Core {
             sha1: client.sha1.clone(),
             size: client.size,
         }];
-        let mut lib_tasks = self.library_downloads(&libs)?;
+        // An empty library is what a power cut leaves. The ones without a size used to pass for
+        // good, so without a network, where they cannot be replaced, the game starts as always.
+        let (mut empty, mut lib_tasks): (Vec<_>, Vec<_>) =
+            self.library_downloads(&libs)?.into_iter().partition(|t| {
+                t.size.is_none() && std::fs::metadata(&t.dest).is_ok_and(|m| m.len() == 0)
+            });
+        let replaced = async {
+            self.fill_maven_sha1(&mut empty, verify, task_id).await?;
+            download_all(self.http(), empty, concurrency, verify, |_, _| {}).await
+        }
+        .await;
+        match replaced {
+            Err(e @ (Error::Offline { .. } | Error::Network(_))) => {
+                tracing::warn!(error = %e, "an empty library could not be downloaded again");
+            }
+            r => {
+                r?;
+            }
+        }
 
         self.fill_maven_sha1(&mut lib_tasks, verify, task_id)
             .await?;
@@ -1086,6 +1104,39 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(std::fs::read(&so).unwrap(), b"nativo v2");
+    }
+
+    /// An empty library of unknown size cannot be downloaded again without a network, in offline
+    /// mode or not: the game may do without it, so it starts as always.
+    #[tokio::test]
+    async fn an_empty_library_does_not_stop_a_launch_without_a_network() {
+        for offline in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = crate::testutil::core_un_intento(dir.path(), offline).await;
+            // Nobody listens there, and Mojang knows none of these versions.
+            let url = "http://127.0.0.1:1/";
+            let manifest = r#"{"latest":{"release":"x","snapshot":"x"},"versions":[]}"#;
+            core.http()
+                .seed_cache(crate::meta::MANIFEST_URL, manifest)
+                .await;
+            preparar_versiones(&core);
+            let profile = json!({
+                "id": "1.0-quilt",
+                "inheritsFrom": "1.0-base",
+                "libraries": [{ "name": "org.q:lib:1", "url": url }],
+            });
+            core.save_version_json(&serde_json::to_vec(&profile).unwrap())
+                .await
+                .unwrap();
+            let lib = core.paths().libraries_dir().join("org/q/lib/1/lib-1.jar");
+            write(&lib, b"");
+
+            let installed = core.install_version("1.0-quilt", Verify::Size).await;
+            assert!(
+                installed.is_ok_and(|i| i.classpath.contains(&lib)),
+                "offline {offline}"
+            );
+        }
     }
 
     #[tokio::test]
