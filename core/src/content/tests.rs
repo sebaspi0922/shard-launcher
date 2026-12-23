@@ -3954,7 +3954,6 @@ mod curseforge_opcionales;
 mod dependencia_puesta_a_mano;
 mod disabled_ida_y_vuelta;
 mod doctor_dependencia_desactivada;
-mod doctor_library_jar;
 mod en_paralelo;
 mod hash_instalado;
 mod horizon_registro;
