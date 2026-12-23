@@ -1,0 +1,45 @@
+# Temporary: only lives in the branch lab/old-forge. It is never merged.
+name: Lab old Forge
+on:
+  push:
+    branches: [lab/old-forge]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libdbus-1-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with: { tool: nextest }
+      - run: cargo nextest run -p lcore --locked --profile ci
+  packs:
+    name: packs (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: before, ref: "6e41020e1907c3ad234d589a59c7f26fa7ecdbef" }
+          - { name: after, ref: "" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - if: matrix.ref != ''
+        run: git checkout -q ${{ matrix.ref }}
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libdbus-1-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build -p lcore --example pack_probe --locked
+      - name: Packs
+        run: |
+          mkdir -p "$RUNNER_TEMP/lab"
+          python3 tools/modpack-lab/lab.py run --probe target/debug/examples/pack_probe --out out --jobs 2 --connections 12 --max-disk-gb 12 --max-download-gb 12 --work "$RUNNER_TEMP/lab" --only parasites-reloaded legacy-minecraft optimizationn modpack-better-pvp ahznb-modpack winter-zombies 1.8-pvp-pack
+      - if: always()
+        run: cat out/report.md
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "packs-${{ matrix.name }}", path: out, retention-days: 7 }
