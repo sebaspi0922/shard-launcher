@@ -2166,11 +2166,10 @@ const ALTO_DE_LISTAS: f32 = 1800.0;
 /// is clicked with the mouse (`clic`: only those with a `TouchArea` on the cell; the other
 /// rows only have their buttons). Across all of them come out the `ListCell`s of the UI with
 /// data: Inicio (recent and servers), Instancias (cards and rows), Contenido, Servidores,
-/// the Papelera and the worlds, backups and content of an instance. The "running" list of
-/// Inicio is missing (a single cell with the sample data). The hero's instance selector (a
-/// popup window) has its own property, `selector_del_heroe`.
+/// the Papelera and the worlds, backups and content of an instance. The hero's instance
+/// selector (a popup window) has its own property, `selector_del_heroe`.
 const LISTAS: [(Vista, &str, bool, bool); 10] = [
-    (Vista::Inicio, "RecentCard", true, true),
+    (Vista::Inicio, "RecentRow", true, true),
     (Vista::Inicio, "ListCell", false, false),
     (Vista::Instancias, "InstanceCard", true, true),
     (Vista::InstanciasFilas, "InstanceRow", true, true),
@@ -2270,8 +2269,8 @@ fn recorrer_lista(
         .max(1);
     let mut modelo = inicio % total;
     enfocar(ui, &rings[modelo]);
-    // In a single row (Inicio's recent ones), Up and Down have nowhere to go: what they do
-    // there is not part of what is tested.
+    // In a single row, Up and Down have nowhere to go: what they do there is not part of what
+    // is tested.
     let una_fila = columnas == total;
     for t in secuencia {
         if una_fila && matches!(t, Arriba | Abajo) {

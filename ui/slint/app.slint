@@ -248,7 +248,7 @@ export component MainWindow inherits Window {
             width: min(parent.width, root.page-max);
             height: parent.height - 44px - dock.height;
             // Section change: the new one enters with a 260 ms fade.
-            if root.route == Route.home: PageFade { HomePage { account: root.account; } }
+            if root.route == Route.home: PageFade { HomePage { has-account: root.account.present; } }
             if root.route == Route.instances && InstanceState.id == "": PageFade { InstancesPage { } }
             if root.route == Route.instances && InstanceState.id != "": PageFade { InstancePage { } }
             if root.route == Route.skins: PageFade { SkinsPage { } }

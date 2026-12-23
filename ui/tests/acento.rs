@@ -1,6 +1,6 @@
 //! The accent says three things: this is the action, this is chosen, the focus is here. The
-//! small play and join buttons of Home and «Entrar» in Servidores are neutral until the pointer or the keyboard is on
-//! them, no dot repeats the loader the line next to it already names, and in the content of an
+//! small play and join buttons of Home and «Entrar» in Servidores are neutral until the pointer
+//! or the keyboard is on them, no dot repeats the loader the line next to it already names, and in the content of an
 //! instance only the chosen filter wears it. Real pixels of the software renderer.
 //!
 //! A single `#[test]`: the Slint test backend starts once per process.
@@ -24,7 +24,7 @@ use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
 use shard_ui::theme::Style;
 use shard_ui::{
-    AccountsState, InstContentState, InstanceTab, MainWindow, Palette, Route, fixtures,
+    AccountsState, InstContentState, InstanceTab, MainWindow, Palette, Route, Tips, fixtures,
 };
 use slint::platform::WindowEvent;
 use slint::{Color, ComponentHandle, LogicalPosition, Rgba8Pixel, SharedPixelBuffer};
@@ -82,8 +82,11 @@ fn over(fg: Color, alpha: f32, bg: Color) -> Color {
     )
 }
 
-/// Fill of each button with that id: 5 px inside its visible 40 × 40, left of the icon.
+/// Fill of each button with that id: 5 px inside its visible 40 × 40, left of the icon. Without
+/// the tooltip, which can fall on the button of the next row.
 fn fills(ui: &MainWindow, id: &str) -> Vec<[u8; 3]> {
+    ui.global::<Tips>().invoke_hide();
+    settle();
     let s = snap(ui);
     by_id(ui, id)
         .iter()
@@ -108,8 +111,9 @@ fn center(e: &ElementHandle) -> LogicalPosition {
 fn play_and_join_are_neutral_until_pointed_or_focused() {
     let (ui, ctl) = app(Route::Home);
     let c = ui.global::<Palette>();
-    let (rest, lit) = (c.get_surface3(), c.get_accent_container());
-    let running = over(c.get_success(), 0.15, c.get_surface1());
+    // At rest they are only an icon on the page.
+    let (rest, lit) = (c.get_background(), c.get_accent());
+    let running = over(c.get_success(), 0.15, rest);
     let nowhere = LogicalPosition::new(640.0, 60.0);
     for id in ["mini-play", "server-join"] {
         let all_at_rest = |when: &str| {
@@ -125,7 +129,6 @@ fn play_and_join_are_neutral_until_pointed_or_focused() {
             assert_eq!((n, quiet), (1, 2), "{id} {when}: {f:02X?}");
         };
         all_at_rest("at rest");
-        // The last one, so that its tooltip covers no other.
         point(&ui, center(by_id(&ui, id).last().unwrap()));
         one_lit("under the pointer");
         point(&ui, nowhere);
@@ -150,7 +153,7 @@ fn play_and_join_are_neutral_until_pointed_or_focused() {
         assert_eq!(n, 1, "{id} while its instance runs: {f:02X?}");
         assert!(!f.iter().any(|&p| near(p, lit)), "{id}: {f:02X?}");
     }
-    // It stops the game: red under the pointer, on a card that stays lit, never the accent.
+    // It stops the game: red under the pointer, on a row that stays lit, never the accent.
     let red = over(c.get_danger(), 0.25, c.get_surface2());
     let stop = by_id(&ui, "mini-play")
         .into_iter()
@@ -163,8 +166,7 @@ fn play_and_join_are_neutral_until_pointed_or_focused() {
     assert!(!f.iter().any(|&p| near(p, lit)), "mini-play: {f:02X?}");
     point(&ui, nowhere);
 
-    // The first server loses its instance: its button is disabled and no brighter than an
-    // enabled one.
+    // The first server loses its instance: its button is disabled and has no fill either.
     let mut servers = fixtures::sample_servers();
     servers[0].instance_id = None;
     ctl.set_servers(servers);
@@ -261,9 +263,14 @@ fn cards_and_rows_stay_lit_over_their_play_button() {
         ctl.set_phase(id, Phase::Idle);
         settle();
         point(&ui, away);
+        // A recent is a flat row on the page.
+        let rest = match cell {
+            "recent" => c.get_background(),
+            _ => c.get_surface1(),
+        };
         let g = grounds(cell);
         assert_eq!(g.len(), count, "{cell}");
-        assert!(g.iter().all(|&p| near(p, c.get_surface1())), "{g:02X?}");
+        assert!(g.iter().all(|&p| near(p, rest)), "{cell}: {g:02X?}");
         for label in ["Jugar", "Parar", "Parando…"] {
             match label {
                 "Parar" => ctl.set_phase(id, Phase::Running),
@@ -279,13 +286,10 @@ fn cards_and_rows_stay_lit_over_their_play_button() {
             point(&ui, center(button));
             let g = grounds(cell);
             assert!(near(g[0], c.get_surface2()), "{cell}, {label}: {g:02X?}");
-            assert!(
-                near(g[1], c.get_surface1()),
-                "{cell} next, {label}: {g:02X?}"
-            );
+            assert!(near(g[1], rest), "{cell} next, {label}: {g:02X?}");
         }
-        // Pressed and gone: while it prepares, a recent has a spinner instead of its button, and
-        // neither that nor the button that comes back lights the card without the pointer.
+        // Pressed and gone: neither the busy button nor the one that comes back lights the card
+        // without the pointer.
         ctl.set_phase(id, Phase::Preparing);
         settle();
         point(&ui, away);
@@ -294,7 +298,7 @@ fn cards_and_rows_stay_lit_over_their_play_button() {
             settle();
             let g = grounds(cell);
             let when = format!("{cell}, gone, {phase:?}");
-            assert!(near(g[0], c.get_surface1()), "{when}: {g:02X?}");
+            assert!(near(g[0], rest), "{when}: {g:02X?}");
         }
     }
 

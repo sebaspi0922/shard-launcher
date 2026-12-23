@@ -73,7 +73,7 @@
     }
   },
   "accountNone": "Sin cuenta",
-  "accountNoneHint": "Añade una cuenta para jugar",
+  "accountNoneHint": "Para jugar necesitas una cuenta",
   "offlineTitle": "Cuenta offline",
   "offlineBody": "Para jugar sin conexión o en servidores que no verifican cuentas. No permite cambiar la skin.",
   "offlineNameLabel": "Nombre de jugador",
@@ -142,14 +142,6 @@
   "errIoPermission": "Shard no tiene permiso para leer o escribir un archivo o una carpeta. Revisa sus permisos.",
   "errIoReadOnly": "El disco es de solo lectura. Elige otra carpeta o móntalo con permiso de escritura.",
   "errIoNotFound": "No se encontró el archivo o la carpeta.",
-  "homeGreeting": "Hola, {name}",
-  "@homeGreeting": {
-    "placeholders": {
-      "name": {}
-    }
-  },
-  "homeGreetingAnon": "Te damos la bienvenida",
-  "homeSubtitle": "¿A qué jugamos hoy?",
   "homeContinue": "Continuar",
   "homeNeverPlayed": "Sin jugar todavía",
   "homeChangeInstance": "Cambiar instancia",
@@ -157,11 +149,8 @@
   "homeSeeAll": "Ver todas",
   "homeNoInstancesTitle": "Crea tu primera instancia",
   "homeNoInstancesBody": "Una instancia es una carpeta de juego con su versión, sus mods y sus mundos, separada de las demás.",
-  "homeSession": "Sesión",
-  "homeChangeAccount": "Cambiar",
-  "homeQuickServers": "Servidores rápidos",
-  "homeRunningNow": "En marcha",
-  "homeNothingRunning": "Ninguna partida abierta",
+  "homeServersNeedInstance": "Crea una instancia para entrar",
+  "homeAddAccount": "Añadir cuenta",
   "play": "Jugar",
   "launchPreparing": "Preparando…",
   "launchDownloading": "Descargando {done}/{total}",

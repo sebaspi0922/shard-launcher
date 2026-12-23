@@ -124,6 +124,26 @@ fn se_cierra(c: &Ctx) {
     );
 }
 
+/// Each recent of Inicio in another state: running, crashed and downloading.
+fn recientes_con_todo(c: &Ctx) {
+    c.ctl.set_phase("vanilla-puro", Phase::Running);
+    c.ctl.set_failure(
+        "create-aeronautica",
+        Failure::Crash {
+            code: Some(1),
+            crash_report: None,
+            signal: None,
+        },
+    );
+    c.ctl.set_phase(
+        "skyblock-tecnico",
+        Phase::Downloading {
+            done: 47,
+            total: 100,
+        },
+    );
+}
+
 fn bedrock(c: &Ctx) {
     let st = c.ui.global::<InstanceState>();
     let mut it = st.get_item();
@@ -195,6 +215,16 @@ pub const ESTADOS: &[Estado] = &[
     foto("home_es", "foto clara", Fondo::Claro, 0.45),
     foto("home_es", "foto oscura", Fondo::Oscuro, 0.45),
     foto("home_es", "foto clara sin atenuar", Fondo::Claro, 0.0),
+    // The lists sit on the page itself, without a panel.
+    Estado {
+        poner: recientes_con_todo,
+        ..foto(
+            "home_es",
+            "foto clara, recientes con todo",
+            Fondo::Claro,
+            0.45,
+        )
+    },
     foto("instances_grid_es", "foto clara", Fondo::Claro, 0.45),
     foto("instances_grid_es", "foto oscura", Fondo::Oscuro, 0.45),
     // The names of the columns sit on the page itself.
@@ -243,7 +273,7 @@ pub const ESTADOS: &[Estado] = &[
     est("home_es", "en marcha", |c| {
         c.ctl.set_phase("survival-amigos", Phase::Running);
         c.ctl.set_phase("create-aeronautica", Phase::Running);
-        // A recent and the instance of a quick server: their small buttons.
+        // A recent and the instance of a server: their small buttons.
         c.ctl.set_phase("vanilla-puro", Phase::Running);
     }),
     est("home_es", "parando", |c| {
@@ -303,8 +333,10 @@ pub const ESTADOS: &[Estado] = &[
         parando(c, "vanilla-puro");
     }),
     est("home_es", "sin servidores", |c| c.ctl.set_servers(vec![])),
-    est("home_es", "cuenta sin conexión", |c| {
-        c.ctl.set_account_kind(false)
+    est("home_es", "sin cuenta", |c| c.ctl.set_account(None)),
+    est("home_es", "recientes con todo", recientes_con_todo),
+    est("home_empty_en", "sin servidores", |c| {
+        c.ctl.set_servers(vec![])
     }),
     est("home_es", "elegir instancia", |c| {
         click(&by_id(c.ui, "hero-picker-btn")[0])

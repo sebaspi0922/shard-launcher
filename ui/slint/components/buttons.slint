@@ -281,6 +281,8 @@ export struct LaunchState {
     stopping: bool,
     // It runs, but this session did not open it: its output does not reach Shard.
     outside: bool,
+    // The `error` is of a game that did open and closed on its own.
+    crashed: bool,
 }
 
 // Botón «Jugar» (play_button.dart). Pequeño (34 de alto, mínimo 96),

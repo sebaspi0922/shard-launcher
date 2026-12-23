@@ -23,8 +23,8 @@ use shard_ui::theme::Style;
 use shard_ui::window::Shell;
 use shard_ui::{
     AccountsState, Backdrop, BackdropKind, ContentState, HomeState, InstanceState, InstancesState,
-    LaunchPhase, LoadState, MainWindow, ModpackNotice, Notices, Palette, Route, Theme, Tips,
-    UpdatePhase, fixtures,
+    LaunchPhase, LoadState, MainWindow, ModpackNotice, Notices, Palette, Route, StopState, Theme,
+    Tips, UpdatePhase, fixtures,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
@@ -590,14 +590,16 @@ fn inicio_y_cambiar_instancia() {
     let a = home_app("es");
     settle();
     assert_eq!(a.ui.get_route(), Route::Home);
-    assert_eq!(
-        by_id(&a.ui, "txt-greeting")[0]
-            .accessible_label()
-            .as_deref(),
-        Some("Hola, NadiaK")
-    );
     // The large card is the last play; the recent ones are the next three.
     assert_eq!(hero_id(&a.ui), "survival-amigos");
+    assert_eq!(
+        labels(&a.ui, "recent-line"),
+        [
+            "1.21.4 · Vanilla · ayer",
+            "1.20.1 · Forge · hace 3 días",
+            "1.21.1 · NeoForge · hace 2 meses"
+        ]
+    );
     let recent: Vec<String> = by_id(&a.ui, "recent")
         .iter()
         .map(|e| e.accessible_label().unwrap().to_string())
@@ -722,9 +724,11 @@ fn jugar_con_progreso_hasta_en_juego() {
     });
     settle();
     assert_eq!(hero_phase(&a.ui), LaunchPhase::Running);
-    let running = a.ui.global::<HomeState>().get_running();
-    assert_eq!(running.row_count(), 1);
-    assert_eq!(running.row_data(0).unwrap().id, "survival-amigos");
+    let act = a.ui.get_activity();
+    assert_eq!(
+        (act.instance_id.as_str(), act.phase),
+        ("survival-amigos", LaunchPhase::Running)
+    );
     // Normal exit: back to «Jugar» and no notice.
     a.ctl.on_event(&Event::GameExited {
         game_id: 3,
@@ -1195,12 +1199,161 @@ fn jugar_visible_en_ventanas_bajas() {
     }
 }
 
-fn cambiar_cuenta_desde_inicio() {
+/// Without an account, one line under «Jugar» says so and opens the panel. Not while the
+/// accounts are being read, nor in Bedrock, which does not use them.
+fn sin_cuenta_una_linea() {
     let a = home_app("es");
-    assert!(!a.ui.global::<AccountsState>().get_panel_open());
-    click(&by_label(&a.ui, "Cambiar"));
-    assert!(a.ui.global::<AccountsState>().get_panel_open());
+    let shown = || !by_id(&a.ui, "hero-add-account").is_empty();
+    assert!(!shown(), "with an account");
+    a.ctl.set_account(None);
+    settle();
+    assert!(shown());
+    let acc = a.ui.global::<AccountsState>();
+    acc.set_loading(true);
+    settle();
+    assert!(!shown(), "still reading the accounts");
+    acc.set_loading(false);
+    settle();
+    assert!(!acc.get_panel_open());
+    click(&by_id(&a.ui, "hero-add-account")[0]);
+    assert!(acc.get_panel_open());
     assert_eq!(a.ui.get_route(), Route::Home);
+    acc.set_panel_open(false);
+
+    a.ctl.set_instances(mixta());
+    settle();
+    assert_eq!(a.ui.global::<HomeState>().get_hero().edition, "bedrock");
+    assert!(!shown(), "with a Bedrock one");
+    a.ui.global::<HomeState>()
+        .invoke_select("skyblock-tecnico".into());
+    settle();
+    assert_eq!(a.ui.global::<HomeState>().get_hero().edition, "horizon");
+    assert!(shown(), "with a Horizon one");
+}
+
+/// Bedrock and Horizon are played from the big card and from the recent ones, and their line says
+/// the edition first.
+fn jugar_bedrock_y_horizon_desde_inicio() {
+    let a = home_app("es");
+    a.ctl.set_instances(mixta());
+    let hs = a.ui.global::<HomeState>();
+    hs.invoke_select("vanilla-puro".into());
+    settle();
+    assert_eq!(
+        labels(&a.ui, "recent"),
+        [
+            "Survival con amigos",
+            "Create: Aeronáutica",
+            "Skyblock técnico"
+        ]
+    );
+    assert_eq!(
+        labels(&a.ui, "recent-line"),
+        [
+            "BedrockOnLinux · hace 2 horas",
+            "1.20.1 · Forge · hace 3 días",
+            "26.3 · nightly 2026-12-13 · hace 2 meses"
+        ]
+    );
+    for edition in ["Bedrock", "Java", "Horizon"] {
+        let row = by_id(&a.ui, "recent-list")[0].clone();
+        inside(&row, edition);
+    }
+    for (row, id) in [(0, "survival-amigos"), (2, "skyblock-tecnico")] {
+        click(&by_id(&a.ui, "mini-play")[row]);
+        assert_eq!(a.log.0.borrow().last().unwrap(), &format!("play {id}"));
+        a.ctl.set_phase(id, Phase::Idle);
+        hs.invoke_select(id.into());
+        settle();
+        click(&by_id(&a.ui, "hero-play-btn")[0]);
+        assert_eq!(a.log.0.borrow().last().unwrap(), &format!("play {id}"));
+        a.ctl.set_phase(id, Phase::Idle);
+        hs.invoke_select("vanilla-puro".into());
+        settle();
+    }
+    assert_eq!(a.log.0.borrow().len(), 4);
+}
+
+/// A recent says on its line what its instance is doing, and its button what pressing it does.
+fn las_recientes_dicen_que_hacen() {
+    let a = home_app("es");
+    let shows = |line: &str, button: &str| {
+        settle();
+        assert_eq!(
+            labels(&a.ui, "recent-line")[0],
+            format!("1.21.4 · Vanilla · {line}")
+        );
+        assert_eq!(labels(&a.ui, "mini-play")[0], button);
+    };
+    let id = "vanilla-puro";
+    shows("ayer", "Jugar");
+    a.ctl.set_phase(id, Phase::Preparing);
+    shows("Preparando…", "Preparando…");
+    assert_eq!(
+        by_id(&a.ui, "mini-play")[0].accessible_enabled(),
+        Some(false)
+    );
+    a.ctl.set_phase(id, Phase::Running);
+    shows("En juego", "Parar");
+    a.ctl.ask_stop(id);
+    a.ctl.accept_stop();
+    shows("Parando…", "Parando…");
+    // A game that did open and closed on its own is not one that could not start.
+    a.ctl.set_failure(
+        id,
+        Failure::Crash {
+            code: Some(1),
+            crash_report: None,
+            signal: None,
+        },
+    );
+    shows("El juego se cerró con un error", "Reintentar");
+    a.ctl.set_failure(
+        id,
+        Failure::Launch {
+            kind: "java_required".into(),
+            cause: None,
+            message: "hace falta Java 21".into(),
+        },
+    );
+    shows("No se pudo iniciar", "Reintentar");
+    click(&by_id(&a.ui, "mini-play")[0]);
+    assert_eq!(a.log.0.borrow().last().unwrap(), "play vanilla-puro");
+}
+
+/// A game always has its row, to see it and to stop it, even if its instance is not one of the
+/// three last played: `last_played` is only written when the game closes.
+fn una_partida_siempre_tiene_su_fila() {
+    let a = home_app("es");
+    let (vanilla, create) = ("Vanilla puro", "Create: Aeronáutica");
+    assert_eq!(
+        labels(&a.ui, "recent"),
+        [vanilla, create, "Skyblock técnico"]
+    );
+    a.ctl.set_phase("quilt-pruebas", Phase::Running);
+    a.ctl.set_phase("survival-amigos", Phase::Running);
+    settle();
+    let quilt = "Pruebas de shaders";
+    assert_eq!(labels(&a.ui, "recent"), [vanilla, create, quilt]);
+    assert_eq!(labels(&a.ui, "recent-line")[2], "1.21.5 · Quilt · En juego");
+    click(&by_id(&a.ui, "mini-play")[2]);
+    assert_eq!(a.ui.global::<StopState>().get_id(), "quilt-pruebas");
+    a.ctl.set_phase("quilt-pruebas", Phase::Idle);
+    settle();
+    assert_eq!(labels(&a.ui, "recent")[2], "Skyblock técnico");
+}
+
+/// The bubble of a row's button leaves the button of the next row in sight.
+fn el_globo_de_una_reciente_no_tapa_otro_boton() {
+    let a = home_app("es");
+    let buttons = by_id(&a.ui, "mini-play");
+    point_at(&a.ui, &buttons[0]);
+    settle();
+    slint::platform::update_timers_and_animations();
+    let tooltip = by_id(&a.ui, "tooltip").remove(0);
+    assert_eq!(tooltip.accessible_label().unwrap(), "Jugar");
+    assert!(right(&tooltip) <= buttons[0].absolute_position().x);
+    assert!(bottom(&tooltip) <= buttons[1].absolute_position().y);
 }
 
 fn sin_cuenta_ni_instancias() {
@@ -1208,17 +1361,48 @@ fn sin_cuenta_ni_instancias() {
     a.ctl.set_account(None);
     a.ctl.set_instances(vec![]);
     settle();
-    assert_eq!(
-        by_id(&a.ui, "txt-greeting")[0]
-            .accessible_label()
-            .as_deref(),
-        Some("Welcome")
-    );
+    // The new frame reports its size at the end of that turn: its art comes in the next one.
+    settle();
     assert_eq!(by_id(&a.ui, "no-instances").len(), 1);
-    // No account: Microsoft or offline.
-    by_label(&a.ui, "Add offline account");
+    assert!(by_id(&a.ui, "hero").is_empty() && by_id(&a.ui, "recent-list").is_empty());
+    // The art of the empty Home does not come from the instance that was there.
+    let art = a.ui.global::<HomeState>().get_hero_art();
+    let size = by_id(&a.ui, "no-instances")[0].size();
+    assert!(art == a.ctl.landscape("shard-170", 18.0, size.width, size.height));
+    // The servers stay, in the place of the recent ones and without a button: there is nothing to
+    // join with, and one line says it once.
+    let servers = &by_id(&a.ui, "servers")[0];
+    assert_eq!(servers.absolute_position().x, 76.0 + 24.0);
+    inside(servers, "Hypixel");
+    assert!(by_id(&a.ui, "server-join").is_empty());
+    let said = ElementHandle::find_by_accessible_label(&a.ui, "Create an instance to join")
+        .filter(|e| e.accessible_role() == Some(AccessibleRole::Text));
+    assert_eq!(said.count(), 1);
     click(&by_label(&a.ui, "New instance"));
     assert_eq!(a.log.0.borrow().last().unwrap(), "new");
+    // Without servers either, only that.
+    a.ctl.set_servers(vec![]);
+    settle();
+    assert!(by_id(&a.ui, "servers").is_empty());
+    // The first instance brings its own art back.
+    a.ctl.set_instances(fixtures::sample_instances());
+    settle();
+    settle();
+    let size = by_id(&a.ui, "hero")[0].size();
+    assert!(
+        a.ui.global::<HomeState>().get_hero_art()
+            == a.ctl
+                .landscape(&hero_id(&a.ui), 18.0, size.width, size.height)
+    );
+    assert_eq!(by_id(&a.ui, "servers").len(), 1, "to add the first one");
+}
+
+/// The accessible labels of the elements with that id.
+fn labels(ui: &MainWindow, id: &str) -> Vec<String> {
+    by_id(ui, id)
+        .iter()
+        .map(|e| e.accessible_label().unwrap_or_default().to_string())
+        .collect()
 }
 
 /// Moves the pointer to the centre of an element.
@@ -1425,41 +1609,39 @@ fn right(e: &ElementHandle) -> f32 {
 
 fn se_adapta_al_ancho_de_la_ventana() {
     let a = home_app("es");
-    // Design size: 76 rail and the three recent ones next to the side one.
+    // Design size: 76 rail, and the recent ones two thirds of the page next to the servers.
     resize_physical(&a.ui, 1280.0, 800.0);
     assert_eq!(by_id(&a.ui, "rail")[0].size().width, 76.0);
-    let side = by_id(&a.ui, "session")[0].absolute_position().x;
-    let recent = by_id(&a.ui, "recent");
-    assert_eq!(recent.len(), 3);
-    assert!(
-        right(&recent[2]) <= side,
-        "la tercera reciente pisa la lateral"
-    );
+    let hero = by_id(&a.ui, "hero")[0].size();
+    assert_eq!(hero.width, 1140.0);
+    assert!(hero.height >= 380.0, "hero {} px high", hero.height);
+    let fits = |at: &str| {
+        let servers = &by_id(&a.ui, "servers")[0];
+        let recent = by_id(&a.ui, "recent");
+        assert_eq!(recent.len(), 3, "{at}");
+        for r in &recent {
+            assert!(r.size().width >= 440.0, "{at}: {} px", r.size().width);
+            assert!(right(r) <= servers.absolute_position().x, "{at}");
+        }
+        assert_eq!(
+            recent[0].absolute_position().y,
+            by_id(&a.ui, "server-row")[0].absolute_position().y,
+            "{at}"
+        );
+    };
+    fits("1280 × 800");
 
-    // Minimum window (960 × 600 logical): the rail gives up space and only two recent ones fit,
-    // wide so the name can be read; the third is not painted.
+    // Minimum window (960 × 600 logical): the rail gives up space.
     resize_physical(&a.ui, 768.0, 480.0);
     assert_eq!(by_id(&a.ui, "rail")[0].size().width, 60.0);
-    let side = by_id(&a.ui, "session")[0].absolute_position().x;
-    let recent = by_id(&a.ui, "recent");
-    assert!(
-        recent[0].size().width >= 200.0,
-        "reciente de {} px",
-        recent[0].size().width
-    );
-    assert_eq!(recent.len(), 2);
-    assert!(
-        right(&recent[1]) <= side,
-        "la segunda reciente pisa la lateral"
-    );
+    fits("960 × 600");
 
     // Ultrawide (2293 × 960 logical): the section does not exceed 1600 and is centered.
     resize_physical(&a.ui, 3440.0, 1440.0);
     // The title bar reaches the right edge of the window.
     let width = right(&by_id(&a.ui, "titlebar")[0]);
     let hero = &by_id(&a.ui, "hero")[0];
-    let side = &by_id(&a.ui, "session")[0];
-    let (left, end) = (hero.absolute_position().x, right(side));
+    let (left, end) = (hero.absolute_position().x, right(hero));
     assert!(end - left <= 1600.0, "la sección mide {}", end - left);
     assert!(
         ((left - 76.0) - (width - end)).abs() < 1.0,
@@ -1534,7 +1716,11 @@ fn interacciones() {
     los_globos_no_tapan_su_aviso();
     entrar_a_un_servidor();
     jugar_visible_en_ventanas_bajas();
-    cambiar_cuenta_desde_inicio();
+    sin_cuenta_una_linea();
+    jugar_bedrock_y_horizon_desde_inicio();
+    las_recientes_dicen_que_hacen();
+    una_partida_siempre_tiene_su_fila();
+    el_globo_de_una_reciente_no_tapa_otro_boton();
     sin_cuenta_ni_instancias();
     tooltip_del_rail_tras_la_espera();
     el_rail_lleva_nombres_que_caben();

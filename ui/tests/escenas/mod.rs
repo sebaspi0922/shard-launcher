@@ -136,11 +136,9 @@ pub fn sample_skins(c: &Ctx) {
     }
 }
 
-/// Inicio with the golden sample data (instances, Microsoft account, servers with their
-/// status).
+/// Inicio with the golden sample data (instances and servers with their status).
 pub fn home(c: &Controller, ui: &MainWindow) {
     ui.set_route(Route::Home);
-    c.set_account_kind(true);
     c.set_instances(fixtures::sample_instances());
     c.set_servers(fixtures::sample_servers());
     c.set_statuses(fixtures::sample_statuses());

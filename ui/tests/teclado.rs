@@ -458,6 +458,40 @@ fn instancias_orden() {
     );
 }
 
+/// In Inicio, Tab goes through the hero, the recent ones and the servers, each row before its
+/// button.
+fn inicio_orden() {
+    let a = app(Route::Home);
+    a.ctl.set_servers(fixtures::sample_servers());
+    settle();
+    assert_orden_tab(
+        &a.ui,
+        &[
+            "Inicio",
+            "NadiaK",
+            "Minimizar",
+            "Maximizar",
+            "Cerrar",
+            "Jugar",
+            "Cambiar instancia",
+            "Ver todas",
+            "Vanilla puro",
+            "Jugar",
+            "Create: Aeronáutica",
+            "Jugar",
+            "Skyblock técnico",
+            "Jugar",
+            "Ver todos",
+            "Servidor de los amigos",
+            "Entrar con Survival con amigos",
+            "Hypixel",
+            "Entrar con Vanilla puro",
+            "Create SMP",
+            "Entrar con Create: Aeronáutica",
+        ],
+    );
+}
+
 /// Detail Registros: the filter and nothing invisible.
 fn registros_sin_paradas_invisibles() {
     let a = app(Route::Instances);
@@ -1802,7 +1836,7 @@ fn tarjetas_y_filas() {
         b.ui.global::<shard_ui::HomeState>().get_hero().id,
         "vanilla-puro"
     );
-    entrar(&b.ui, "recent", Key::RightArrow);
+    entrar(&b.ui, "recent", Key::DownArrow);
     teclado::enter(&b.ui);
     assert!(b.detail.id().is_some());
 
@@ -2029,6 +2063,7 @@ fn recorridos_con_tab() {
     indice_de_ajustes();
     instalar_java_con_teclado();
     instancias_orden();
+    inicio_orden();
     registros_sin_paradas_invisibles();
     acciones_de_avisos_skins_registros_y_aspecto();
     avisos_con_teclado();
