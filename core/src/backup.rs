@@ -44,6 +44,10 @@ static INDEX_LOCK: Mutex<()> = Mutex::const_new(());
 /// How long to wait for another process to finish with a `backups.json`: it only takes a moment.
 const INDEX_WAIT: Duration = Duration::from_secs(10);
 
+/// How long a backup or a restore waits for another one of the same instance: a big world takes
+/// minutes. Then it goes on without its turn, rather than never.
+const COPY_WAIT: Duration = Duration::from_secs(15 * 60);
+
 /// The turns `restore-<id>` between a safety copy and its restore, which are two calls. The key is
 /// the backups folder of the instance.
 static RESTORING: StdMutex<BTreeMap<PathBuf, fs::File>> = StdMutex::new(BTreeMap::new());
@@ -226,6 +230,23 @@ impl Core {
         Ok(safety)
     }
 
+    /// The instance, with the turn to copy or replace its files: a backup made while another one is
+    /// restored would mix two states. The turns of the index and of `instance.json` are taken after
+    /// this one, never before; and the safety copy leaves it before its restore begins.
+    async fn copy_turn(&self, instance_id: &str) -> Result<(Instance, Option<fs::File>)> {
+        let id = self.get_instance(instance_id).await?.id;
+        let name = format!("backup-{id}");
+        let turn = match take_turn(self.paths().root(), &name, Some(COPY_WAIT)).await {
+            Ok(turn) => turn,
+            Err(Busy) => {
+                tracing::warn!(instance = %id, "another backup or restore does not finish; not waiting more");
+                None
+            }
+        };
+        // Read again: the restore that has just ended may have changed its version.
+        Ok((self.get_instance(&id).await?, turn))
+    }
+
     /// Whoever has this turn is restoring a backup of the instance, and nobody else prunes.
     async fn restore_turn(
         &self,
@@ -243,7 +264,7 @@ impl Core {
         request: BackupRequest,
         protegido: Option<&str>,
     ) -> Result<BackupEntry> {
-        let instance = self.get_instance(instance_id).await?;
+        let (instance, turn) = self.copy_turn(instance_id).await?;
         self.ensure_instance_stopped(&instance.id).await?;
 
         let dir = self.backups_dir_of(&instance.id)?;
@@ -266,6 +287,7 @@ impl Core {
         // The entry goes in the same job as the zip: closing Shard drops whoever waits for the
         // backup, but not its thread, and a zip without an entry reads as a manual backup.
         let work = move || {
+            let _turn = turn;
             let made = job.build().and_then(|()| {
                 run_to_end(
                     &dir,
@@ -466,7 +488,7 @@ impl Core {
         backup_id: &str,
         mode: RestoreMode,
     ) -> Result<RestoreReport> {
-        let instance = self.get_instance(instance_id).await?;
+        let (instance, _copy) = self.copy_turn(instance_id).await?;
         let _turn = RESTORING
             .lock()
             .unwrap()
@@ -3277,6 +3299,39 @@ mod tests {
         core.create_backup(&id, auto()).await.unwrap();
         let left = core.list_backups(&id).await.unwrap().len();
         assert_eq!(left, DEFAULT_MAX_AUTOMATIC as usize);
+    }
+
+    /// A scheduled backup is under way when another one is restored: the zip has one state of the
+    /// instance or the other, never half of each (a world made of two is a broken world).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_backup_made_during_a_restore_does_not_mix_two_states() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let region = core.instance_game_dir(&id).unwrap().join("saves/m/region");
+        put(&region.join("a.mca"), "one");
+        let one = core
+            .create_backup(&id, BackupRequest::default())
+            .await
+            .unwrap();
+        // More than one progress notice, so the first one arrives halfway.
+        for i in 0..2000 {
+            put(&region.join(format!("r.{i}.mca")), "two");
+        }
+        let mut events = core.subscribe();
+        let copy = {
+            let (core, id) = (core.clone(), id.clone());
+            tokio::spawn(async move { core.create_backup(&id, auto()).await })
+        };
+        while !matches!(events.recv().await.unwrap(), Event::Progress { .. }) {}
+        core.restore_backup_without_safety_copy(&id, &one.id, RestoreMode::Full)
+            .await
+            .unwrap();
+        let copy = copy.await.unwrap().unwrap();
+        let dir = core.paths().backups_dir().join(&id);
+        let names = zip_names(&dir.join(format!("{}.zip", copy.id)));
+        let regions = names.iter().filter(|n| n.contains("/r.")).count();
+        assert!(regions == 0 || regions == 2000, "{regions} regions of 2000");
     }
 
     fn entrada(id: &str, created_at: i64, automatic: bool, pinned: bool) -> BackupEntry {
