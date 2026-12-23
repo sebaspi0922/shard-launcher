@@ -23,5 +23,6 @@
     "culprits": [],
     "why": "The game received SIGKILL inside a healthy world. There is no crash report.",
     "repair": "nothing inside the instance is wrong"
-  }
+  },
+  "loader_version": "0.26.4"
 }

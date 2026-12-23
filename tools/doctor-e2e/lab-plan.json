@@ -1,9 +1,14 @@
 {
  "refs": {
+  "old": {
+   "ref": "4b2b387d1669921385ae58ddba8b6aa213c2708f",
+   "parts": 10,
+   "half": "all"
+  },
   "new": {
-   "ref": "5452507505aabe738b1613a27c083443bf795b29",
-   "parts": 8,
-   "half": "tuning"
+   "ref": "6ba096dbb2bf49ef726607b491c684774331a87a",
+   "parts": 10,
+   "half": "all"
   }
  }
 }

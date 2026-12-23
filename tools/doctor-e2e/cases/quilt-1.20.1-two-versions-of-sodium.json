@@ -29,5 +29,6 @@
     ],
     "why": "Quilt treats every jar placed directly in the mods folder as mandatory, so two jars with the id `sodium` cannot be solved and it stops with `Duplicate mod`.",
     "repair": "remove the old sodium"
-  }
+  },
+  "loader_version": "0.26.4"
 }

@@ -7,6 +7,21 @@ applied. Does the game open now?
 `shard doctor`, applies `shard doctor --auto` and opens the game again. The results and how
 to read them are in `docs/doctor-e2e.md`.
 
+## Run it
+
+On Linux, with `xvfb`, `openbox`, `wmctrl`, `imagemagick` and network. It uses its own data folder and a made-up
+offline account.
+
+```sh
+cargo build -p lcore --bin shard
+xvfb-run -s "-screen 0 1280x720x24" bash -c 'openbox & \
+  python3 -I tools/doctor-e2e/run.py --shard target/debug/shard fabric-1.21.1-iris-without-sodium'
+python3 -I tools/doctor-e2e/summary.py target/doctor-e2e --half tuning --rows
+```
+
+Without names it runs all of them, and `--part 1/8` one share. On GitHub Actions, the branch
+`lab/doctor-e2e` compares two commits (`tools/doctor-e2e/lab-plan.json`).
+
 ## A case
 
 One file per case, `cases/<name>.json`. It says how to break the instance and what is wrong with

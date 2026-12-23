@@ -33,5 +33,6 @@
     ],
     "why": "Quilt cannot load a Forge jar and leaves it out. YUNG's Better Dungeons declares `depends: yungsapi`, which is then missing.",
     "repair": "replace yungs-api with its fabric file"
-  }
+  },
+  "loader_version": "0.26.4"
 }

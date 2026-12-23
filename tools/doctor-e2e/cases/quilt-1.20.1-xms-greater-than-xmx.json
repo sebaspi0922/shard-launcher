@@ -20,5 +20,6 @@
     "culprits": [],
     "why": "The initial heap (4 GB) is larger than the maximum (2 GB). Java answers `Initial heap size set to a larger value than the maximum heap size` and does not start.",
     "repair": "remove -Xms4G"
-  }
+  },
+  "loader_version": "0.26.4"
 }

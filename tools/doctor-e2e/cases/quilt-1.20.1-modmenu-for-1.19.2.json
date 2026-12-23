@@ -22,5 +22,6 @@
     ],
     "why": "Mod Menu 4.2.0 accepts any Minecraft from 1.19.1 on, but its `MixinTitleScreen` looks for a call to `drawStringWithShadow(MatrixStack, ...)`, and 1.20 draws text with `DrawContext`. The mixin is required, so the title screen cannot be loaded: https://github.com/TerraformersMC/ModMenu/blob/v4.2.0-beta.2/src/main/java/com/terraformersmc/modmenu/mixin/MixinTitleScreen.java",
     "repair": "use mod menu 7 for 1.20.1 or remove it"
-  }
+  },
+  "loader_version": "0.26.4"
 }

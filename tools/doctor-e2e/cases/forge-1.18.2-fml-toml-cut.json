@@ -6,7 +6,8 @@
   "loader": "forge",
   "mods": [
     {
-      "p": "jei"
+      "p": "jei",
+      "with_required": true
     }
   ],
   "warm_up": true,

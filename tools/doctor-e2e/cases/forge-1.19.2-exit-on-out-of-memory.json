@@ -24,7 +24,8 @@
       "p": "moonlight"
     },
     {
-      "p": "jei"
+      "p": "jei",
+      "with_required": true
     }
   ],
   "set": {

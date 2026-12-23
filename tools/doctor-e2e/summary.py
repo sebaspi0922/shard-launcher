@@ -77,7 +77,9 @@ def same_mod(name, culprits, ids):
 def judge(case, result, ids):
     """What the player sees: the first diagnosis that is not a mere note."""
     report = result.get("report", {})
-    seen = [d for d in report.get("diagnoses", []) if d["severity"] != "info"]
+    # That something outside closed the game is a note for the doctor, and the whole answer here.
+    seen = [d for d in report.get("diagnoses", [])
+            if d["severity"] != "info" or d["kind"] == "closed_from_outside"]
     truth, row = case["truth"], {}
     top = seen[0] if seen else None
     row["kind"] = top["kind"] if top else None
