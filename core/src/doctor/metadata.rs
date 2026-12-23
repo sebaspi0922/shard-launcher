@@ -204,12 +204,9 @@ pub fn read_jar_for_old_forge(path: &Path, file: &str, enabled: bool) -> JarMeta
         && let Ok(mut zip) = zip::ZipArchive::new(f)
     {
         let toml = mods.iter().any(|m| m.format == MetaFormat::Forge);
-        let may_load = if toml {
-            !only_modern_forge(&mut zip, MAX_NESTED_BYTES)
-        } else {
-            zip.index_for_name("mcmod.info").is_some()
-        };
-        if may_load {
+        if (toml || zip.index_for_name("mcmod.info").is_some())
+            && !only_modern_forge(&mut zip, MAX_NESTED_BYTES)
+        {
             mods.retain(|m| !toml || m.format == MetaFormat::Forge);
             for m in mods {
                 m.format = MetaFormat::Forge;
@@ -315,8 +312,8 @@ fn only_modern_forge<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, mut left: u64
     modern
 }
 
-/// Is the class a mod for Forge 1.13 or later? `None` if it does not name `@Mod`; `false` if it
-/// is for an older one or it cannot be told.
+/// Is the class a mod for Forge 1.13 or later? `None` if it is not a mod; `false` if it is for an
+/// older one or it cannot be told.
 ///
 /// The annotation is the same in both, but up to 1.12 the id goes in `modid` (mandatory) and
 /// since 1.13 it is the only value, `value`. Forge 1.12.2 tells them apart like this too
@@ -339,7 +336,12 @@ fn mod_class(class: &[u8]) -> Option<bool> {
         bytes[4..6].copy_from_slice(&value.to_be_bytes());
         memchr::memmem::find(class, &bytes)
     };
-    Some(modern().is_some())
+    if modern().is_some() {
+        Some(true)
+    } else {
+        // Without the mandatory `modid` it only mentions the type.
+        has("modid").then_some(false)
+    }
 }
 
 /// Position of a text in the constant pool of a class. `None` if it is not there or the pool is
@@ -832,9 +834,9 @@ fn is_before(mc: &str, limit: &str) -> bool {
         .is_some_and(|(a, b)| a < b)
 }
 
-/// Does this instance's Forge ignore `META-INF/mods.toml`? It reads it since its first version
-/// for 1.13 (24.0; the first one for players is 25.0, for 1.13.2). Before, a mod is a class with
-/// `@Mod`, and `mcmod.info` only describes it.
+/// Does this instance's Forge ignore `META-INF/mods.toml`? It reads it since 1.13 (Forge 24.0;
+/// 25.0 is already for 1.13.2). Before, a mod is a class with `@Mod`, and `mcmod.info` only
+/// describes it.
 pub(crate) fn forge_ignores_toml(t: &Target) -> bool {
     t.loader == LoaderKind::Forge && is_before(t.mc, "1.13")
 }

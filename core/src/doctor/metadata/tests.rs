@@ -747,6 +747,8 @@ fn old_forge_still_reports_a_mod_that_is_only_for_modern_forge() {
         "Lnet/minecraftforge/fml/common/Mod$EventBusSubscriber;",
         &["modid"],
     );
+    // It uses the type (a variable, for example), but it is not a mod.
+    let user = class_with("Lsome/Other;", &["value", MOD]);
     // A `mcmod.info` left over does not make it an old mod.
     let info = mcmod("jei", "1.12.2");
     let info = ("mcmod.info", info.as_bytes());
@@ -757,6 +759,7 @@ fn old_forge_still_reports_a_mod_that_is_only_for_modern_forge() {
             extra,
             ("a/Events.class", &other[..]),
             ("a/Main.class", &class[..]),
+            ("a/User.class", &user[..]),
         ];
         let jars = [read_for("jei-1.20.1.jar", &entries, &FORGE_1_12_2)];
         let ds = check(&jars, &FORGE_1_12_2, &[]);
@@ -768,6 +771,23 @@ fn old_forge_still_reports_a_mod_that_is_only_for_modern_forge() {
         }
         assert!(!is_present(&jars, &FORGE_1_12_2, "jei"));
     }
+}
+
+/// The same with a jar only for NeoForge: a `mcmod.info` left over does not hide it.
+#[test]
+fn old_forge_still_reports_a_neoforge_mod() {
+    let (toml, info) = (toml_for("jei", "[1.21,)"), mcmod("jei", "1.12.2"));
+    let class = class_with("Lnet/neoforged/fml/common/Mod;", &["value"]);
+    let entries = [
+        ("mcmod.info", info.as_bytes()),
+        ("META-INF/neoforge.mods.toml", toml.as_bytes()),
+        ("a/Main.class", &class[..]),
+    ];
+    let jars = [read_for("jei-1.21.jar", &entries, &FORGE_1_12_2)];
+    assert_eq!(
+        kinds(&check(&jars, &FORGE_1_12_2, &[])),
+        ["wrong_loader_mod"]
+    );
 }
 
 /// `mcversion` is free text: it does not warn of anything. A Fabric mod still does, unless the
