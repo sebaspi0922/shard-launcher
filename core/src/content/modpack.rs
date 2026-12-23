@@ -10,6 +10,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
+use super::manage::{DISABLED_SUFFIX, classify};
 use super::types::{ContentKind, Source};
 use super::{Content, ContentFile, ContentIndex, save_index};
 use crate::download::{DownloadTask, Verify, download_all, download_one, sha1_file};
@@ -182,6 +183,7 @@ struct CfFile {
     project_id: u64,
     #[serde(rename = "fileID")]
     file_id: u64,
+    /// `false` if the author had it turned off when exporting the pack.
     #[serde(default = "default_true")]
     required: bool,
 }
@@ -307,6 +309,18 @@ fn read_zip_entry(archive: &Path, name: &str) -> Result<Vec<u8>> {
         return Err(Error::InvalidInput(format!("{name} is too large")));
     }
     Ok(buf)
+}
+
+/// Files that the folder `prefix` of the zip leaves in the game, with `/`.
+fn override_paths(archive: &Path, prefix: &str) -> Result<HashSet<String>> {
+    let file = std::fs::File::open(archive).map_err(|e| Error::io(archive, e))?;
+    let zip = zip::ZipArchive::new(file)
+        .map_err(|e| Error::InvalidInput(format!("{}: {e}", archive.display())))?;
+    Ok(zip
+        .file_names()
+        .filter_map(|n| Some(n.ok()?.replace('\\', "/")))
+        .filter_map(|n| Some(n.strip_prefix(prefix)?.strip_prefix('/')?.to_owned()))
+        .collect())
 }
 
 /// Extracts `prefixes` (in order: later ones overwrite earlier ones) into `dest`. Returns
@@ -898,6 +912,14 @@ impl Content {
         // Resolve files and projects before creating the instance.
         let mut warnings = Warnings::default();
         let mut planned: Vec<(String, super::ContentVersion, super::ProjectHit)> = Vec::new();
+        // An optional file that is also in the overrides keeps its name, so that the copy of the
+        // pack replaces it instead of being next to a turned off one.
+        let in_overrides = if manifest.files.iter().any(|f| !f.required) {
+            let (pack, dir) = (pack.clone(), overrides_dir.clone());
+            blocking(move || override_paths(&pack, &dir)).await?
+        } else {
+            HashSet::new()
+        };
         if !manifest.files.is_empty() {
             if !self.core.has_curseforge_key().await? {
                 return Err(Error::CurseForgeKeyMissing);
@@ -960,7 +982,7 @@ impl Content {
                         file.filename
                     )));
                 }
-                let Some(folder) = project.kind.and_then(ContentKind::folder) else {
+                let Some((kind, folder)) = project.kind.and_then(|k| Some((k, k.folder()?))) else {
                     warnings.push(notice::pack_kind_no_folder(&project.title));
                     continue;
                 };
@@ -978,12 +1000,26 @@ impl Content {
                 if file.sha1.is_none() {
                     warnings.push(notice::pack_file_no_hash(&file.filename));
                 }
-                planned.push((
-                    format!("{folder}/{}", file.filename),
-                    version.clone(),
-                    project,
-                ));
+                let mut rel = format!("{folder}/{}", file.filename);
+                // The author had it turned off. Only what the list shows: anything else could not
+                // be turned on again from Shard.
+                if !f.required
+                    && matches!(
+                        classify(kind, &file.filename, false, false),
+                        Some((_, true))
+                    )
+                    && !in_overrides.contains(&rel)
+                {
+                    rel.push_str(DISABLED_SUFFIX);
+                }
+                planned.push((rel, version.clone(), project));
             }
+            // The same file twice in the manifest, once as required: that one counts.
+            let paths: HashSet<String> = planned.iter().map(|(rel, ..)| rel.clone()).collect();
+            planned.retain(|(rel, ..)| {
+                rel.strip_suffix(DISABLED_SUFFIX)
+                    .is_none_or(|on| !paths.contains(on))
+            });
         }
 
         let display_name = name
