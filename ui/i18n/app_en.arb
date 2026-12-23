@@ -653,6 +653,8 @@
   "doctorRerun": "Analyze again",
   "diagBisectFailsWithoutModsTitle": "The game also fails without mods",
   "diagBisectFailsWithoutModsBody": "Even with all mods disabled, the game cannot reach the menu. Check Java, the graphics driver and the game environment.",
+  "diagFixedSinceLastGameTitle": "Fixed: play again",
+  "diagFixedSinceLastGameBody": "Since the last game you fixed what closed it. Play again to check it.",
   "diagUnknownCrashTitle": "The game closed unexpectedly",
   "diagUnknownCrashBody": "The cause is unknown. Check the last error and the full report.",
   "diagJavaVersionMismatchTitle": "Incompatible Java version",

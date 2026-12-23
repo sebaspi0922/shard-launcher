@@ -1404,6 +1404,33 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
     out
 }
 
+/// What the instance has now, to compare it with what the loader said in the last game.
+pub(crate) struct Now<'a> {
+    counted: Counted<'a>,
+    target: Target<'a>,
+}
+
+impl<'a> Now<'a> {
+    pub(crate) fn new(jars: &'a [JarMeta], target: Target<'a>) -> Self {
+        let counted = count_mods(jars, &target, &[], &mut Vec::new());
+        Now { counted, target }
+    }
+
+    /// Is `dependency` there, in a version that the mod `by` accepts? If `by` is not known, it is
+    /// enough that it is there.
+    pub(crate) fn solves(&self, by: Option<&str>, dependency: &str) -> bool {
+        let asks = by
+            .and_then(|by| self.counted.loaded.iter().find(|m| m.id == by))
+            .and_then(|m| m.depends.iter().find(|r| r.id == dependency));
+        if let Some(have) = platform_version(dependency, &self.target) {
+            return matches!((asks, have), (Some(r), Some(v)) if platform_matches(r, v, &self.target) == Some(true));
+        }
+        self.counted.present.get(dependency).is_some_and(|there| {
+            asks.is_none_or(|r| there.iter().any(|(v, _)| r.matches(v) != Some(false)))
+        })
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests;
 

@@ -1435,6 +1435,8 @@
   "doctorRerun": "Volver a analizar",
   "diagBisectFailsWithoutModsTitle": "Falla también sin mods",
   "diagBisectFailsWithoutModsBody": "El juego no llega al menú ni con todos los mods desactivados: el problema es de Java, del driver gráfico o del entorno, no de un mod.",
+  "diagFixedSinceLastGameTitle": "Arreglado: vuelve a jugar",
+  "diagFixedSinceLastGameBody": "Ya arreglaste lo que cerró la última partida. Vuelve a jugar para comprobarlo.",
   "diagUnknownCrashTitle": "El juego se cerró de forma inesperada",
   "diagUnknownCrashBody": "No se reconoce la causa. Revisa el último error y el informe completo.",
   "diagJavaVersionMismatchTitle": "Versión de Java incompatible",

@@ -1,12 +1,13 @@
 //! Signatures of known problems. Text comparisons are done in lowercase on the crash
 //! report, the `hs_err` and the tail of the log.
 
+use std::cell::Cell;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
 use super::version::Version;
-use super::{Category, Diagnosis, DoctorInput, FixAction, ModFile, Severity};
+use super::{Category, Diagnosis, DoctorInput, FixAction, ModFile, Severity, settled};
 use crate::instance::LoaderKind;
 
 macro_rules! re {
@@ -36,6 +37,8 @@ pub(crate) struct Ctx<'a> {
     /// `primary` + the tail of the log.
     all: String,
     pub crashed: bool,
+    /// Something the loader complained about is already solved (see [`settled`]).
+    pub settled: Cell<bool>,
 }
 
 impl<'a> Ctx<'a> {
@@ -53,6 +56,7 @@ impl<'a> Ctx<'a> {
             primary,
             all,
             crashed,
+            settled: Cell::new(false),
         }
     }
 
@@ -163,7 +167,7 @@ fn find_mod_in<'m>(mods: &'m [ModFile], text: &str) -> Option<&'m ModFile> {
 
 /// Active mods whose file corresponds to a mod id (`sodium`, `fabric-api`).
 /// First those that start with the id; if there are none, those that contain it.
-fn mods_for_id<'m>(mods: &'m [ModFile], id: &str) -> Vec<&'m ModFile> {
+pub(crate) fn mods_for_id<'m>(mods: &'m [ModFile], id: &str) -> Vec<&'m ModFile> {
     let id = norm(id);
     if id.len() < 3 {
         return Vec::new();
@@ -856,6 +860,20 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let (fm, fw) = fabric_dep_issues(&ctx.all);
     missing.extend(fm);
     wrong.extend(fw);
+    // What was put in or taken out after that game is no longer a problem.
+    if !ctx.input.applied.is_empty() || ctx.input.mods_changed {
+        let now = settled::now(ctx.input);
+        let pending = |i: &DepIssue| {
+            let by = i.required_by.as_deref();
+            !settled::dependency(ctx.input, now.as_ref(), by, &i.dependency)
+        };
+        let before = missing.len() + wrong.len();
+        missing.retain(pending);
+        wrong.retain(pending);
+        if missing.len() + wrong.len() < before {
+            ctx.settled.set(true);
+        }
+    }
 
     // Java pedida por un mod: es un problema de Java, no de mods.
     let is_java = |i: &DepIssue| i.dependency == "java";
@@ -926,7 +944,7 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     wrong.sort_by_key(|i| (!is_platform(i), loader_too_old(i), !resolvable(i)));
     let generic = ctx.has_any(&forge_key) || ctx.has("requires version ") || ctx.has("requires {");
 
-    if !missing.is_empty() || (generic && wrong.is_empty() && !java_found) {
+    if !missing.is_empty() || (generic && wrong.is_empty() && !java_found && !ctx.settled.get()) {
         let ids = unique(missing.iter().map(|i| i.dependency.as_str()));
         let by = unique(missing.iter().filter_map(|i| i.required_by.as_deref()));
         let mut d = Diagnosis::new(
@@ -1164,7 +1182,7 @@ fn fallback_mod_loading(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             "mixin_crash_unknown",
         ],
     );
-    if specific {
+    if specific || ctx.settled.get() {
         return;
     }
     if ctx.has_any(&["incompatible mod set", "incompatible mods found"]) {

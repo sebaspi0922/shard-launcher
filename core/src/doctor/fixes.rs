@@ -224,6 +224,7 @@ impl Core {
             created: false,
         };
         let msg = self.apply_fix_inner(&mut pre, instance_id, fix).await?;
+        self.note_applied_fix(instance_id, fix).await;
         Ok(match (pre.created, pre.made.as_ref()) {
             (true, Some(b)) => format!("{msg} Previous backup: {} (shard backup restore).", b.id),
             _ => msg,

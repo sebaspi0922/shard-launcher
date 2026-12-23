@@ -10,6 +10,7 @@ pub mod metadata;
 mod resolve;
 mod rules;
 mod server;
+pub(crate) mod settled;
 mod signatures;
 pub mod version;
 
@@ -168,6 +169,10 @@ pub struct DoctorInput {
     pub shader_packs: Vec<String>,
     /// Shader elegido (`config/iris.properties` u `optionsshaders.txt`).
     pub shader_pack: Option<String>,
+    /// Fixes applied since the last game.
+    pub applied: Vec<FixAction>,
+    /// Mods were put in, taken out or renamed since the last game.
+    pub mods_changed: bool,
 }
 
 impl Default for DoctorInput {
@@ -189,6 +194,8 @@ impl Default for DoctorInput {
             resource_packs: Vec::new(),
             shader_packs: Vec::new(),
             shader_pack: None,
+            applied: Vec::new(),
+            mods_changed: false,
         }
     }
 }
@@ -209,9 +216,15 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
     server::client_code_on_server(input, &mut found);
     rules::mod_compiled_for_newer_java(input, &mut found);
     rules::opengl_hint(input, &mut found);
+    // The log does not change until the next game: what was fixed since then is not repeated.
+    let before = found.len();
+    found.retain(|d| !settled::finding(d, input));
+    let mut settled = ctx.settled.get() || found.len() < before;
     // «The world failed» does not say why: a mod named by the error is a better answer.
     let vague = |d: &Diagnosis| d.kind == "world_tick_crash_unknown";
     if ctx.crashed
+        && !settled
+        && input.applied.is_empty()
         && !found
             .iter()
             .any(|d| d.severity == Severity::Critical && !vague(d))
@@ -226,7 +239,10 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
             found.push(d);
         }
     }
-    if found.is_empty() && ctx.crashed {
+    if found.is_empty() && ctx.crashed && !input.applied.is_empty() {
+        settled = true;
+    }
+    if found.is_empty() && ctx.crashed && !settled {
         found.push(signatures::unknown_crash(input));
     }
     rules::resource_packs(input, &mut found);
@@ -248,6 +264,10 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
                 found.push(d);
             }
         }
+    }
+
+    if settled && found.iter().all(|d| d.severity == Severity::Info) {
+        found.push(settled::play_again());
     }
 
     found.sort_by(|a, b| {
@@ -432,6 +452,12 @@ pub(crate) async fn list_mods(dir: &Path) -> Result<Vec<ModFile>> {
     Ok(mods)
 }
 
+/// Was `path` modified after `other`? For a folder: something put in, taken out or renamed.
+async fn is_newer(path: &Path, other: &Path) -> bool {
+    let modified = async |p: &Path| tokio::fs::metadata(p).await.and_then(|m| m.modified()).ok();
+    matches!((modified(path).await, modified(other).await), (Some(a), Some(b)) if a > b)
+}
+
 /// Names of what is in a folder (empty if it does not exist).
 async fn list_names(dir: &Path) -> Vec<String> {
     let mut out = Vec::new();
@@ -493,16 +519,12 @@ impl Core {
 
         // Only what is from the last game session counts (with a margin), if it is known.
         // A start time past what `SystemTime` holds (Windows) counts as unknown.
-        let since = self
-            .last_launch(instance_id)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|r| {
-                SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(
-                    r.started_at.saturating_sub(60).max(0) as u64,
-                ))
-            });
+        let last = self.last_launch(instance_id).await.ok().flatten();
+        let since = last.as_ref().and_then(|r| {
+            SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(
+                r.started_at.saturating_sub(60).max(0) as u64,
+            ))
+        });
         let crash_report_path = newest_file(&game_dir.join("crash-reports"), since, |n| {
             n.to_lowercase().ends_with(".txt")
         })
@@ -520,12 +542,14 @@ impl Core {
             None => None,
         };
         let mut log_tail = None;
+        let mut mods_changed = false;
         for candidate in [
             instance_dir.join("logs").join("latest.log"),
             game_dir.join("logs").join("latest.log"),
         ] {
             if tokio::fs::try_exists(&candidate).await.unwrap_or(false) {
                 log_tail = Some(read_tail(&candidate, LOG_TAIL_BYTES).await?);
+                mods_changed = is_newer(&game_dir.join("mods"), &candidate).await;
                 break;
             }
         }
@@ -553,7 +577,13 @@ impl Core {
             list_names(&game_dir.join("shaderpacks")).await,
             list_names(&game_dir.join("resourcepacks")).await,
         );
+        let applied = match &last {
+            Some(r) => self.applied_fixes(instance_id, r.started_at).await,
+            None => Vec::new(),
+        };
         let input = DoctorInput {
+            applied,
+            mods_changed,
             shader_pack: selected_shader(&game_dir).await,
             shader_packs,
             resource_packs,

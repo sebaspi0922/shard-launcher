@@ -2300,3 +2300,141 @@ async fn list_mods_sigue_los_enlaces_a_jars() {
         [m("fabric-api-0.100.jar"), viejo]
     );
 }
+
+/// An instance of Fabric 1.21.1 whose last game ended with `log`, and its folder.
+async fn after_a_game(core: &crate::Core, log: &str) -> (String, std::path::PathBuf) {
+    let inst = core
+        .create_instance(NewInstance {
+            name: "Test".into(),
+            game: GameVersion {
+                mc: "1.21.1".into(),
+                ..fabric()
+            },
+        })
+        .await
+        .unwrap();
+    let game = core.instance_game_dir(&inst.id).unwrap();
+    std::fs::create_dir_all(game.join("mods")).unwrap();
+    let logs = core.instance_dir(&inst.id).unwrap().join("logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::write(logs.join("latest.log"), log).unwrap();
+    let record = crate::sessions::LaunchRecord {
+        started_at: crate::fsutil::now_secs() - 30,
+        pid: None,
+        running: false,
+        ended_at: None,
+        stop_requested: false,
+    };
+    crate::fsutil::write_json(
+        &core
+            .instance_dir(&inst.id)
+            .unwrap()
+            .join(crate::sessions::RECORD_FILE),
+        &record,
+    )
+    .await
+    .unwrap();
+    (inst.id, game)
+}
+
+fn put_mod(game: &std::path::Path, id: &str, depends: serde_json::Value) {
+    let jar = metadata::tests::fabric_jar(serde_json::json!({
+        "schemaVersion": 1, "id": id, "version": "1.0.0", "depends": depends,
+    }));
+    std::fs::write(game.join("mods").join(format!("{id}-1.0.0.jar")), jar).unwrap();
+}
+
+/// With two mods missing, each one that is put in goes away from the report without playing.
+#[tokio::test]
+async fn a_missing_mod_that_was_installed_is_not_reported_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let (id, game) = after_a_game(
+        &core,
+        "[main/ERROR]: Incompatible mods found!\n\t - Mod 'Continuity' (continuity) 1.0.0 requires any version of fabric-api, which is missing!\n\t - Mod 'Iris' (iris) 1.0.0 requires any version of sodium, which is missing!\n",
+    )
+    .await;
+    put_mod(&game, "continuity", serde_json::json!({"fabric-api": "*"}));
+    put_mod(&game, "iris", serde_json::json!({"sodium": "*"}));
+    let missing = async || {
+        let report = core.diagnose(&id).await.unwrap();
+        let mut ids: Vec<String> = report
+            .diagnoses
+            .iter()
+            .filter(|d| d.kind == "missing_dependency")
+            .map(|d| param(d, "dependency").to_owned())
+            .collect();
+        ids.sort();
+        (report, ids)
+    };
+    assert_eq!(missing().await.1, ["fabric-api", "sodium"]);
+
+    put_mod(&game, "fabric-api", serde_json::json!({}));
+    let (report, ids) = missing().await;
+    assert_eq!(ids, ["sodium"]);
+    let d = get(&report.diagnoses, "missing_dependency");
+    assert_eq!(param(d, "required_by"), "iris");
+    assert!(!d.explanation.contains("fabric-api"), "{}", d.explanation);
+
+    put_mod(&game, "sodium", serde_json::json!({}));
+    let (report, _) = missing().await;
+    assert_eq!(kinds(&report.diagnoses), ["fixed_since_last_game"]);
+    assert!(report.healthy);
+}
+
+/// A fix is not proposed again until the game says that it was not enough, and going back to
+/// the backup brings the finding back.
+#[tokio::test]
+async fn an_applied_fix_is_not_proposed_again_until_the_next_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let (id, game) = after_a_game(
+        &core,
+        "[main/ERROR]: Mixin apply for mod foo_mod failed foo.mixins.json:FooMixin from mod foo_mod -> net.minecraft.class_310\norg.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError: An unexpected critical error was encountered\n",
+    )
+    .await;
+    put_mod(&game, "foo_mod", serde_json::json!({}));
+    let before = core.diagnose(&id).await.unwrap().diagnoses;
+    let d = get(&before, "mixin_crash_known");
+
+    let fix = d.fix.clone().unwrap_or(FixAction::DisableMod {
+        file_name: "foo_mod-1.0.0.jar".into(),
+    });
+    let fix = match fix {
+        FixAction::DisableMod { .. } => fix,
+        _ => FixAction::DisableMod {
+            file_name: "foo_mod-1.0.0.jar".into(),
+        },
+    };
+    core.apply_fix(&id, &fix).await.unwrap();
+    let after = core.diagnose(&id).await.unwrap().diagnoses;
+    assert_eq!(kinds(&after), ["fixed_since_last_game"]);
+
+    let backup = core.list_backups(&id).await.unwrap()[0].id.clone();
+    core.restore_backup(&id, &backup, crate::backup::RestoreMode::ModsAndSettings)
+        .await
+        .unwrap();
+    let back = core.diagnose(&id).await.unwrap().diagnoses;
+    assert!(
+        kinds(&back).contains(&"mixin_crash_known"),
+        "{:?}",
+        kinds(&back)
+    );
+}
+
+/// If nobody touched anything, what the loader says is not put in doubt.
+#[test]
+fn the_loader_is_believed_if_nothing_changed() {
+    let lacks = "[main/ERROR]: Incompatible mods found!\n\t - Mod 'Iris' (iris) 1.0.0 requires any version of sodium, which is missing!\n";
+    let mut input = log(lacks);
+    input.loader = LoaderKind::Fabric;
+    input.mc = Some("1.21.1".into());
+    let dir = tempfile::tempdir().unwrap();
+    let sodium = dir.path().join("sodium.jar");
+    let meta = serde_json::json!({"schemaVersion": 1, "id": "sodium", "version": "1.0.0"});
+    std::fs::write(&sodium, metadata::tests::fabric_jar(meta)).unwrap();
+    input.jars = Some(vec![metadata::read_jar(&sodium, "sodium.jar", true)]);
+    assert_eq!(kinds(&analyze(&input)), ["missing_dependency"]);
+    input.mods_changed = true;
+    assert_eq!(kinds(&analyze(&input)), ["fixed_since_last_game"]);
+}
