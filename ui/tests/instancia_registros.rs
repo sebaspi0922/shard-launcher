@@ -24,6 +24,7 @@ use slint::{ComponentHandle, LogicalPosition, Model};
 
 struct App {
     ui: MainWindow,
+    ctl: Rc<Controller>,
     detail: Rc<InstanceDetail>,
     console: Rc<Console>,
 }
@@ -42,6 +43,7 @@ fn app() -> App {
     settle();
     App {
         ui,
+        ctl,
         detail,
         console,
     }
@@ -179,6 +181,14 @@ fn vacio_y_partida(a: &App) {
     open_logs(a);
     let st = a.ui.global::<ConsoleState>();
     assert_eq!(st.get_total(), 0);
+    assert!(has_label(&a.ui, "Aún no hay registros"));
+    // A game that this session did not open writes nothing here: it does not ask to launch it.
+    a.ctl.sync_external_games(&["survival-amigos".into()]);
+    settle();
+    assert!(has_label(&a.ui, "Sin registros de esta partida"));
+    assert!(!has_label(&a.ui, "Aún no hay registros"));
+    a.ctl.sync_external_games(&[]);
+    settle();
     assert!(has_label(&a.ui, "Aún no hay registros"));
     // Lines from another instance do not reach this console.
     a.console.started(7, "create-aeronautica");

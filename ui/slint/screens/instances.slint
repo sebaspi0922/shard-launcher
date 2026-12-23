@@ -7,6 +7,7 @@ import { Icons } from "../icons.slint";
 import { Fmt } from "../fmt.slint";
 import { Txt, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton, SegmentedIcons, PlayButton, LaunchState, LaunchPhase } from "../components/buttons.slint";
+import { StopState } from "../components/stop.slint";
 import { TextField } from "../components/inputs.slint";
 import { EmptyState, ErrorNote } from "../components/feedback.slint";
 import { TipArea, Tag, MetaLine } from "../components/common.slint";
@@ -141,6 +142,7 @@ component InstanceCard inherits ListCell {
             animate opacity { duration: Theme.fast; }
             accessible-id: "card-play";
             clicked => { root.play(); }
+            stop => { StopState.ask(root.item.id); }
         }
         InstanceIcon {
             x: 16px;
@@ -247,6 +249,7 @@ component InstanceRow inherits ListCell {
                 label: Fmt.launch-label(root.item.launch);
                 accessible-id: "row-play";
                 clicked => { root.play(); }
+                stop => { StopState.ask(root.item.id); }
             }
         }
     }

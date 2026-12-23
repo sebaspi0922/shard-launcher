@@ -38,7 +38,7 @@ use shard_ui::trash::Trash;
 use shard_ui::{
     AccountsState, CapeItem, ChangeVersionState, ContentState, CreateInstanceState, CurseforgeKey,
     DoctorState, InstanceState, InstanceTab, MainWindow, ModpackNotice, Notices, Route, SelectMenu,
-    ServersState, SettingsState, SkinsState, TrashState,
+    ServersState, SettingsState, SkinsState, StopState, TrashState,
 };
 use slint::platform::PointerEventButton;
 use slint::{ComponentHandle, Model};
@@ -424,6 +424,38 @@ fn instancias_orden() {
     );
     teclado::shift_tab(&a.ui);
     assert_eq!(nombre_foco(&a.ui), "Jugar");
+
+    // With a game: its three buttons in the title bar, and its card keeps its place.
+    a.ctl
+        .set_phase("create-aeronautica", shard_ui::instances::Phase::Running);
+    teclado::quitar_foco(&a.ui);
+    assert_orden_tab(
+        &a.ui,
+        &[
+            "Instancias",
+            "NadiaK",
+            "Create: Aeronáutica En juego",
+            "Parar",
+            "Registros",
+            "Minimizar",
+            "Maximizar",
+            "Cerrar",
+            "Buscar por nombre, versión o loader",
+            "#view-toggle",
+            "Papelera",
+            "Nueva instancia",
+            "Survival con amigos",
+            "Jugar",
+            "Vanilla puro",
+            "Jugar",
+            "Create: Aeronáutica",
+            "Parar",
+            "Skyblock técnico",
+            "Jugar",
+            "Pruebas de shaders",
+            "Jugar",
+        ],
+    );
 }
 
 /// Detail Registros: the filter and nothing invisible.
@@ -1114,6 +1146,7 @@ fn cerrar_todo(a: &App) {
     }
     ui.global::<ServersState>().set_menu("".into());
     ui.global::<ServersState>().set_confirm_id("".into());
+    ui.global::<StopState>().set_id("".into());
     if a.content.sheet_open() {
         ui.global::<shard_ui::ContentState>().invoke_sheet_close();
     }
@@ -1133,6 +1166,18 @@ fn esc_cierra_dialogos_y_menus() {
         |a| a.ui.set_close_dialog_open(true),
         |a| a.ui.get_close_dialog_open(),
     ));
+    f(esc_cierra(
+        &a,
+        "parar la partida",
+        |a| {
+            a.ctl
+                .set_phase("survival-amigos", shard_ui::instances::Phase::Running);
+            a.ctl.ask_stop("survival-amigos");
+        },
+        |a| a.ui.global::<StopState>().get_id() != "",
+    ));
+    a.ctl
+        .set_phase("survival-amigos", shard_ui::instances::Phase::Idle);
     f(esc_cierra(
         &a,
         "crear instancia",

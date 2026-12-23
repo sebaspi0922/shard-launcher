@@ -431,8 +431,8 @@ struct Escena {
     _vivos: Vec<Rc<dyn std::any::Any>>,
 }
 
-/// Builds the view. With `datos`: 5 instances (one running), servers, settings loaded, and
-/// worlds, backups and content in the tabs. Without them, the empty screen (and «Importar»
+/// Builds the view. With `datos`: 5 instances (one running and one stopping), servers,
+/// settings loaded, and worlds, backups and content in the tabs. Without them, the empty screen (and «Importar»
 /// off, with no instances to import).
 fn montar(vista: Vista, datos: bool) -> Escena {
     montar_con_alto(vista, datos, 800.0)
@@ -458,6 +458,11 @@ fn montar_con_alto(vista: Vista, datos: bool, alto: f32) -> Escena {
     let id = "survival-amigos";
     if datos {
         a.ctl.set_phase(id, shard_ui::instances::Phase::Running);
+        // And another one being stopped: its button is off.
+        let otra = "vanilla-puro";
+        a.ctl.set_phase(otra, shard_ui::instances::Phase::Running);
+        assert!(a.ctl.model.borrow_mut().launches.begin_stop(otra));
+        a.ctl.refresh();
     }
     settle();
     let abrir = |tab| {
@@ -664,6 +669,16 @@ fn capas() -> Vec<Capa> {
             "cerrar Shard",
             |a| a.ui.set_close_dialog_open(true),
             |a| a.ui.get_close_dialog_open(),
+        ),
+        // It deletes nothing, but Enter does not accept it either.
+        borrar(
+            "parar la partida",
+            |a| {
+                a.ctl
+                    .set_phase("survival-amigos", shard_ui::instances::Phase::Running);
+                a.ctl.ask_stop("survival-amigos");
+            },
+            |a| a.ui.global::<StopState>().get_id() != "",
         ),
         c(
             "crear instancia",
@@ -2347,12 +2362,13 @@ fn clic_se_lleva_el_foco(vista: Vista, tipo: &str) -> Result<(), String> {
 fn efectos(a: &App) -> String {
     let acc = a.ui.global::<AccountsState>();
     format!(
-        "{:?} panel={} offline={} login={} cierre={} detalle={:?} crear={} héroe={:?} foco={:?} menús={}",
+        "{:?} panel={} offline={} login={} cierre={} parar={} detalle={:?} crear={} héroe={:?} foco={:?} menús={}",
         a.ui.get_route(),
         acc.get_panel_open(),
         acc.get_offline_open(),
         acc.get_login_open(),
         a.ui.get_close_dialog_open(),
+        a.ui.global::<StopState>().get_id(),
         a.detail.id(),
         a.ui.global::<CreateInstanceState>().get_open(),
         a.ui.global::<shard_ui::HomeState>().get_hero().id,

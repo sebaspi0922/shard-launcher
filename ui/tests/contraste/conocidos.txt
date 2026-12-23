@@ -12,7 +12,9 @@ landscape | marca | StyleOption < SettingsGroup < SettingsBody | accent
 # painted whole, and the dark fill inside it, which is opaque, is 5:1 or more from it.
 shard | borde | PlayButton < InstanceCard < InstancesPage | accent/warning | a 0.80
 shard | borde | PlayButton < InstanceCard < InstancesPage | danger | a 0.80
+shard | borde | PlayButton < InstanceCard < InstancesPage | text-secondary/info | a 0.80
 graphite | borde | PlayButton < InstanceCard < InstancesPage | danger | a 0.80
+graphite | borde | PlayButton < InstanceCard < InstancesPage | text-secondary | a 0.80
 sebaspi | borde | PlayButton < InstanceCard < InstancesPage | danger | a 0.80
 landscape | borde | PlayButton < InstanceCard < InstancesPage | accent | a 0.80
 aurora | borde | PlayButton < InstanceCard < InstancesPage | accent | a 0.80

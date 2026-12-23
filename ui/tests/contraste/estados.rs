@@ -3,7 +3,7 @@
 //! changes the state globals, as the controllers would.
 
 use crate::comun::{by_id, click};
-use crate::escenas::{Ctx, detail, type_into};
+use crate::escenas::{Ctx, detail, parando, type_into};
 
 use shard_ui::accounts::{Account, DeviceCode};
 use shard_ui::instances::Phase;
@@ -246,6 +246,12 @@ pub const ESTADOS: &[Estado] = &[
         // A recent and the instance of a quick server: their small buttons.
         c.ctl.set_phase("vanilla-puro", Phase::Running);
     }),
+    est("home_es", "parando", |c| {
+        for id in ["survival-amigos", "vanilla-puro"] {
+            c.ctl.set_phase(id, Phase::Running);
+            parando(c, id);
+        }
+    }),
     est("home_es", "botones pequeños ocupados y apagados", |c| {
         c.ctl.set_phase("vanilla-puro", Phase::Preparing);
         let mut s = shard_ui::fixtures::sample_servers();
@@ -284,6 +290,17 @@ pub const ESTADOS: &[Estado] = &[
                 message: "hace falta Java 21".into(),
             },
         );
+    }),
+    est("home_es", "nieve en el héroe, en marcha", |c| {
+        c.ui.global::<HomeState>()
+            .invoke_select("vanilla-puro".into());
+        c.ctl.set_phase("vanilla-puro", Phase::Running);
+    }),
+    est("home_es", "nieve en el héroe, parando", |c| {
+        c.ui.global::<HomeState>()
+            .invoke_select("vanilla-puro".into());
+        c.ctl.set_phase("vanilla-puro", Phase::Running);
+        parando(c, "vanilla-puro");
     }),
     est("home_es", "sin servidores", |c| c.ctl.set_servers(vec![])),
     est("home_es", "cuenta sin conexión", |c| {
@@ -325,6 +342,31 @@ pub const ESTADOS: &[Estado] = &[
             x.launch.done = 50;
             x.launch.total = 100;
         }));
+    }),
+    est("instances_grid_es", "parando", |c| {
+        parando(c, "create-aeronautica")
+    }),
+    est("instances_list_en", "parando", |c| {
+        c.ctl.set_phase("survival-amigos", Phase::Running);
+        parando(c, "survival-amigos");
+    }),
+    // One of each edition, and the cover of «Vanilla puro» is snow.
+    est("instances_mixed_es", "en marcha", |c| {
+        for id in ["survival-amigos", "vanilla-puro", "skyblock-tecnico"] {
+            c.ctl.set_phase(id, Phase::Running);
+        }
+    }),
+    est("instances_mixed_es", "parando", |c| {
+        for id in ["survival-amigos", "vanilla-puro", "skyblock-tecnico"] {
+            c.ctl.set_phase(id, Phase::Running);
+            parando(c, id);
+        }
+    }),
+    est("instances_grid_es", "no se pudo parar", |c| {
+        aviso(c, "stopFailed", true)
+    }),
+    est("instances_grid_es", "abierto fuera de Shard", |c| {
+        aviso(c, "launchOutside", false)
     }),
     est("instances_grid_es", "aviso breve", |c| {
         c.ui.set_toast_message("Se copió la dirección".into());
@@ -615,6 +657,14 @@ pub const ESTADOS: &[Estado] = &[
             }),
         )
     }),
+    // The title bar and the strip at once.
+    est("modpack_background_es", "con una partida en marcha", |c| {
+        c.ctl.set_phase("survival-amigos", Phase::Running)
+    }),
+    est("modpack_background_es", "con una partida parando", |c| {
+        c.ctl.set_phase("survival-amigos", Phase::Running);
+        parando(c, "survival-amigos");
+    }),
     est("modpack_background_es", "cerrar Shard", |c| {
         c.ui.set_close_dialog_open(true)
     }),
@@ -681,6 +731,19 @@ pub const ESTADOS: &[Estado] = &[
     }),
     est("instance_worlds_es", "nieve en la cabecera", |c| {
         detail(c, "vanilla-puro", InstanceTab::Worlds)
+    }),
+    est(
+        "instance_worlds_es",
+        "nieve en la cabecera, en marcha",
+        |c| {
+            detail(c, "vanilla-puro", InstanceTab::Worlds);
+            c.ctl.set_phase("vanilla-puro", Phase::Running);
+        },
+    ),
+    est("instance_worlds_es", "nieve en la cabecera, parando", |c| {
+        detail(c, "vanilla-puro", InstanceTab::Worlds);
+        c.ctl.set_phase("vanilla-puro", Phase::Running);
+        parando(c, "vanilla-puro");
     }),
     est("instance_worlds_es", "no existe", |c| {
         let st = c.ui.global::<InstanceState>();
@@ -911,6 +974,14 @@ pub const ESTADOS: &[Estado] = &[
         st.set_rename_open(true);
     }),
     est("instance_logs_es", "vacío", |c| {
+        let st = c.ui.global::<ConsoleState>();
+        st.set_rows(nada());
+        st.set_total(0);
+        st.set_shown(0);
+    }),
+    est("instance_logs_es", "abierta fuera de esta sesión", |c| {
+        c.ctl.set_phase("survival-amigos", Phase::Idle);
+        c.ctl.sync_external_games(&["survival-amigos".into()]);
         let st = c.ui.global::<ConsoleState>();
         st.set_rows(nada());
         st.set_total(0);

@@ -150,6 +150,18 @@ fn play_and_join_are_neutral_until_pointed_or_focused() {
         assert_eq!(n, 1, "{id} while its instance runs: {f:02X?}");
         assert!(!f.iter().any(|&p| near(p, lit)), "{id}: {f:02X?}");
     }
+    // It stops the game: red under the pointer, on a card that stays lit, never the accent.
+    let red = over(c.get_danger(), 0.25, c.get_surface2());
+    let stop = by_id(&ui, "mini-play")
+        .into_iter()
+        .find(|e| e.accessible_label().as_deref() == Some("Parar"))
+        .expect("the running recent offers Parar");
+    point(&ui, center(&stop));
+    let f = fills(&ui, "mini-play");
+    let n = f.iter().filter(|&&p| near(p, red)).count();
+    assert_eq!(n, 1, "mini-play under the pointer while it runs: {f:02X?}");
+    assert!(!f.iter().any(|&p| near(p, lit)), "mini-play: {f:02X?}");
+    point(&ui, nowhere);
 
     // The first server loses its instance: its button is disabled and no brighter than an
     // enabled one.
@@ -207,17 +219,16 @@ fn the_hero_and_the_cards_have_no_loader_dot() {
 }
 
 /// Cards and rows have no line that marks the pointer: only their tone. A row keeps it over
-/// its play button, whose TouchArea takes the pointer from the row's.
-fn a_row_stays_lit_over_its_play_button() {
+/// its play button, whose TouchArea takes the pointer from the row's. So do a card and a recent
+/// of Home, and it is the same with Play, with the Stop of a running game and while it is
+/// stopping.
+fn cards_and_rows_stay_lit_over_their_play_button() {
     let (ui, ctl) = app(Route::Instances);
-    ctl.model.borrow_mut().grid = false;
-    ctl.refresh();
-    settle();
     let c = ui.global::<Palette>();
-    // 6 px inside the left edge, at mid height: clear of the icon and of the dividers.
-    let grounds = || {
+    // 6 px inside the left edge, at mid height: clear of the cover, the icon and the dividers.
+    let grounds = |id: &str| {
         let s = snap(&ui);
-        by_id(&ui, "row")
+        by_id(&ui, id)
             .iter()
             .map(|e| {
                 let (p, size) = (e.absolute_position(), e.size());
@@ -225,13 +236,67 @@ fn a_row_stays_lit_over_its_play_button() {
             })
             .collect::<Vec<_>>()
     };
-    let g = grounds();
-    assert_eq!(g.len(), 5);
-    assert!(g.iter().all(|&p| near(p, c.get_surface1())), "{g:02X?}");
-    point(&ui, center(&by_id(&ui, "row-play")[0]));
-    let g = grounds();
-    assert!(near(g[0], c.get_surface2()), "the row pointed at: {g:02X?}");
-    assert!(near(g[1], c.get_surface1()), "the next one: {g:02X?}");
+    let away = LogicalPosition::new(640.0, 4.0);
+    for (cell, play, id, route, grid, count) in [
+        (
+            "card",
+            "card-play",
+            "survival-amigos",
+            Route::Instances,
+            true,
+            5,
+        ),
+        ("recent", "mini-play", "vanilla-puro", Route::Home, true, 3),
+        (
+            "row",
+            "row-play",
+            "survival-amigos",
+            Route::Instances,
+            false,
+            5,
+        ),
+    ] {
+        ui.set_route(route);
+        ctl.model.borrow_mut().grid = grid;
+        ctl.set_phase(id, Phase::Idle);
+        settle();
+        point(&ui, away);
+        let g = grounds(cell);
+        assert_eq!(g.len(), count, "{cell}");
+        assert!(g.iter().all(|&p| near(p, c.get_surface1())), "{g:02X?}");
+        for label in ["Jugar", "Parar", "Parando…"] {
+            match label {
+                "Parar" => ctl.set_phase(id, Phase::Running),
+                "Parando…" => {
+                    ctl.ask_stop(id);
+                    ctl.accept_stop();
+                }
+                _ => {}
+            }
+            settle();
+            let button = &by_id(&ui, play)[0];
+            assert_eq!(button.accessible_label().as_deref(), Some(label));
+            point(&ui, center(button));
+            let g = grounds(cell);
+            assert!(near(g[0], c.get_surface2()), "{cell}, {label}: {g:02X?}");
+            assert!(
+                near(g[1], c.get_surface1()),
+                "{cell} next, {label}: {g:02X?}"
+            );
+        }
+        // Pressed and gone: while it prepares, a recent has a spinner instead of its button, and
+        // neither that nor the button that comes back lights the card without the pointer.
+        ctl.set_phase(id, Phase::Preparing);
+        settle();
+        point(&ui, away);
+        for phase in [Phase::Preparing, Phase::Idle] {
+            ctl.set_phase(id, phase);
+            settle();
+            let g = grounds(cell);
+            let when = format!("{cell}, gone, {phase:?}");
+            assert!(near(g[0], c.get_surface1()), "{when}: {g:02X?}");
+        }
+    }
 
     // In a style that draws the edge of its panels, the lit row does not cover it.
     ctl.set_prefs(UiPrefs {
@@ -529,7 +594,7 @@ fn accent_only_for_play_selection_and_focus() {
     .expect("platform");
     play_and_join_are_neutral_until_pointed_or_focused();
     the_hero_and_the_cards_have_no_loader_dot();
-    a_row_stays_lit_over_its_play_button();
+    cards_and_rows_stay_lit_over_their_play_button();
     install_is_quiet_until_pointed_or_focused();
     servers_have_one_quiet_join();
     the_instance_shares_the_baseline_of_the_address();

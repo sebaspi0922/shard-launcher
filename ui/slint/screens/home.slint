@@ -10,6 +10,7 @@ import { Fmt } from "../fmt.slint";
 import { Txt, Para, Wrapped, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton, PlayButton, LaunchState, LaunchPhase } from "../components/buttons.slint";
 import { EmptyState, ErrorNote, LaunchFailureNote, LaunchFailure } from "../components/feedback.slint";
+import { StopState } from "../components/stop.slint";
 import { MetaLine, Overline, TonalIconButton, TipArea, TipSide, PingBars } from "../components/common.slint";
 import { Panel } from "../components/panels.slint";
 import { PlayerAvatar, AccountChip } from "../components/shell.slint";
@@ -65,24 +66,34 @@ export global HomeState {
     callback hero-size(length, length);
 }
 
-// Botón redondo de jugar de las tarjetas pequeñas (_MiniPlay).
+// Botón redondo de jugar de las tarjetas pequeñas (_MiniPlay); with the game running, its Stop.
 component MiniPlay inherits Rectangle {
     in property <LaunchState> state;
     callback clicked;
+    callback stop;
+    // As in `PlayButton`. While it is busy there is no button, and nothing tells that the pointer left.
+    out property <bool> has-hover: !busy && over;
+    property <bool> over;
     property <bool> busy: state.phase == LaunchPhase.preparing || state.phase == LaunchPhase.downloading || state.phase == LaunchPhase.starting;
     property <bool> running: state.phase == LaunchPhase.running;
     width: 48px;
     height: 48px;
     if root.busy: Spinner { size: 18px; stroke: 2px; tint: Palette.text-secondary; }
     if !root.busy: TonalIconButton {
-        icon: root.running ? Icons.sports-esports : Icons.play-arrow;
+        icon: Icons.play-arrow;
         filled: true;
         icon-size: 20px;
-        tooltip: root.running ? @tr("launchRunning") : @tr("play");
-        enabled: !root.running;
+        tooltip: root.running ? Fmt.launch-label(root.state) : @tr("play");
+        enabled: !root.state.stopping;
+        busy: root.state.stopping;
         running: root.running;
+        stop: root.running;
         accessible-id: "mini-play";
-        clicked => { root.clicked(); }
+        init => { root.over = false; }
+        changed has-hover => { root.over = self.has-hover; }
+        clicked => {
+            if root.running { root.stop(); } else { root.clicked(); }
+        }
     }
 }
 
@@ -94,7 +105,7 @@ component RecentCard inherits ListCell {
     callback play;
     height: 78px;
     card: true;
-    hovered: ta.has-hover;
+    hovered: ta.has-hover || play-btn.has-hover;
     clip: true;
     accessible-role: list-item;
     accessible-label: item.name;
@@ -121,7 +132,11 @@ component RecentCard inherits ListCell {
         Rectangle { width: 4px; }
         VerticalLayout {
             alignment: center;
-            MiniPlay { state: root.item.launch; clicked => { root.play(); } }
+            play-btn := MiniPlay {
+                state: root.item.launch;
+                clicked => { root.play(); }
+                stop => { StopState.ask(root.item.id); }
+            }
         }
     }
 }
@@ -491,6 +506,7 @@ component HeroCard inherits Rectangle {
                         label: Fmt.launch-label(root.item.launch);
                         accessible-id: "hero-play-btn";
                         clicked => { HomeState.play(root.item.id); }
+                        stop => { StopState.ask(root.item.id); }
                     }
                     picker-btn := Rectangle {
                         height: 56px;

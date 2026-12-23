@@ -277,17 +277,26 @@ export struct LaunchState {
     progress: float,
     // Línea de detalle de la tarea (descargas sin verificar); "" = ninguna.
     notice: string,
+    // Shard asked the game to close and it is still there.
+    stopping: bool,
+    // It runs, but this session did not open it: its output does not reach Shard.
+    outside: bool,
 }
 
 // Botón «Jugar» (play_button.dart). Pequeño (34 de alto, mínimo 96),
 // mediano (`medium`: 44, mínimo 150) o grande (`large`: 56, mínimo 220); el
 // mediano y el grande llevan sombra del acento en reposo.
+// While the game runs it is its Stop: neutral, with a small green square that turns red under
+// the pointer. The label comes from `Fmt.launch-label`.
 export component PlayButton inherits Rectangle {
     in property <LaunchState> state;
     in property <string> label;
     in property <bool> large;
     in property <bool> medium;
+    // Play and retry.
     callback clicked;
+    // The game is running and its Stop was pressed.
+    callback stop;
     // Con foco de teclado (la tarjeta lo muestra aunque no haya ratón).
     out property <bool> has-focus: fr.has-focus;
     // The pointer is here: it takes the hover from the card behind, which has to stay lit.
@@ -295,23 +304,33 @@ export component PlayButton inherits Rectangle {
     property <bool> idle: state.phase == LaunchPhase.idle;
     property <bool> running: state.phase == LaunchPhase.running;
     property <bool> failed: state.phase == LaunchPhase.error;
-    property <color> fg: idle ? Palette.on-accent : running ? Palette.success : failed ? Palette.danger : Palette.on-accent-container;
+    property <bool> stopping: running && state.stopping;
+    // It can be pressed.
+    property <bool> live: idle || failed || (running && !state.stopping);
+    property <bool> stop-hover: running && live && ta.has-hover;
+    // Opaque, like the other fills: the button sits on art.
+    property <color> stop-fill: Theme.blend(Palette.surface3, Palette.background-deep);
+    property <color> fg: idle ? Palette.on-accent : stopping ? Palette.text-secondary : running ? Palette.text : failed ? Palette.danger : Palette.on-accent-container;
     property <length> h: large ? 56px : medium ? 44px : 34px;
     property <length> icon: large ? 24px : medium ? 20px : 18px;
     height: h;
     width: max(large ? 220px : medium ? 150px : 96px, lay.preferred-width);
     border-radius: large ? 14px : Theme.radius-control;
     background: idle ? (ta.has-hover ? Palette.accent-hover : Palette.accent)
-        : running ? Palette.tinted(Palette.success, 0.14)
+        : running ? (stop-hover ? Theme.blend(Palette.danger.with-alpha(0.12), stop-fill) : stop-fill)
         : failed ? Palette.tinted(Palette.danger, 0.12) : Theme.blend(Palette.accent-container, Palette.background);
     border-width: Theme.hairline;
-    border-color: idle ? transparent : running ? Palette.success
+    // `border-strong` is lost on the brighter covers.
+    border-color: idle ? transparent : running ? Palette.text-secondary
         : failed ? Palette.danger : Palette.accent;
     animate background, border-color { duration: Theme.medium; easing: cubic-bezier(0.215, 0.61, 0.355, 1); }
     accessible-role: button;
     accessible-label: label;
-    accessible-enabled: idle || failed;
-    accessible-action-default => { clicked(); }
+    accessible-enabled: live;
+    accessible-action-default => { if live { press(); } }
+    function press() {
+        if running { stop(); } else { clicked(); }
+    }
     Rectangle {
         clip: true;
         border-radius: root.border-radius;
@@ -326,19 +345,20 @@ export component PlayButton inherits Rectangle {
         padding-right: root.h * 0.45;
         spacing: root.h * 0.2;
         alignment: center;
-        // El hueco mide lo que lo que va dentro: icono, punto (0,42) o círculo (0,8).
+        // The slot measures what it holds: icon, stop square (0.55) or spinner (0.8).
         Rectangle {
-            width: running ? root.icon * 0.42 : (state.phase == LaunchPhase.preparing || state.phase == LaunchPhase.starting) ? root.icon * 0.8 : root.icon;
+            width: running && !stopping ? root.icon * 0.55 : (stopping || state.phase == LaunchPhase.preparing || state.phase == LaunchPhase.starting) ? root.icon * 0.8 : root.icon;
             if idle: Icon { glyph: "\u{e037}"; filled: true; size: root.icon; color: root.fg; }
             if failed: Icon { glyph: "\u{e5d5}"; size: root.icon; color: root.fg; }
             if state.phase == LaunchPhase.downloading: Icon { glyph: "\u{f090}"; size: root.icon; color: root.fg; }
-            if running: Rectangle {
-                width: root.icon * 0.42;
-                height: root.icon * 0.42;
-                border-radius: self.width / 2;
-                background: root.fg;
+            // Drawn: the icon font is a subset without `stop`.
+            if running && !stopping: Rectangle {
+                width: root.icon * 0.55;
+                height: root.icon * 0.55;
+                border-radius: 2px;
+                background: root.stop-hover ? Palette.danger : Palette.success;
             }
-            if state.phase == LaunchPhase.preparing || state.phase == LaunchPhase.starting: Spinner {
+            if stopping || state.phase == LaunchPhase.preparing || state.phase == LaunchPhase.starting: Spinner {
                 size: root.icon * 0.8;
                 stroke: 2.2px;
                 tint: root.fg;
@@ -354,14 +374,14 @@ export component PlayButton inherits Rectangle {
         }
     }
     fr := FocusRing {
-        enabled: idle || failed;
+        enabled: root.live;
         ring-radius: root.border-radius;
-        activated => { root.clicked(); }
+        activated => { root.press(); }
     }
     ta := TouchArea {
-        enabled: idle || failed;
+        enabled: root.live;
         mouse-cursor: pointer;
-        clicked => { fr.clicked(); root.clicked(); }
+        clicked => { fr.clicked(); root.press(); }
     }
 }
 

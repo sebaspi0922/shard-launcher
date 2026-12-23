@@ -163,7 +163,8 @@ export component FormDialog inherits Rectangle {
                 padding-right: 24px;
                 padding-top: 24px;
                 padding-bottom: 20px;
-                Txt { text: root.title; style: Type.title-large; accessible-id: "txt-dialog-title"; }
+                // Up to three lines: many titles carry a name, and it is what the question is about.
+                Wrapped { text: root.title; style: Type.title-large; color: Palette.text; max-lines: 3; accessible-id: "txt-dialog-title"; }
                 Rectangle { height: 16px; }
                 @children
             }

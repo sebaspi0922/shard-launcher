@@ -104,12 +104,12 @@ export global Fmt {
         return @tr("instancesCount" | "instancesCount" % n);
     }
 
-    // Text of the "Jugar" button according to the phase (play_button.dart).
+    // Text of the play button according to the phase: what pressing it does.
     public pure function launch-label(s: LaunchState) -> string {
         if s.phase == LaunchPhase.preparing { return @tr("launchPreparing"); }
         if s.phase == LaunchPhase.downloading { return @tr("launchDownloading", s.done, s.total); }
         if s.phase == LaunchPhase.starting { return @tr("launchStarting"); }
-        if s.phase == LaunchPhase.running { return @tr("launchRunning"); }
+        if s.phase == LaunchPhase.running { return s.stopping ? @tr("launchStopping") : @tr("launchStop"); }
         if s.phase == LaunchPhase.error { return @tr("retry"); }
         return @tr("play");
     }

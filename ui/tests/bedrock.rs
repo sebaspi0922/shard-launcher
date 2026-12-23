@@ -524,4 +524,6 @@ fn bedrock_en_crear_y_en_el_detalle() {
     );
     assert!(!ui.get_toast_error());
     ui.hide().unwrap();
+
+    comun::la_partida_se_para(comun::mixta(), "survival-amigos");
 }

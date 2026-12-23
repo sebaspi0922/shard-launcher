@@ -11,6 +11,7 @@ import { Fmt } from "../fmt.slint";
 import { FocusRing } from "../components/focus.slint";
 import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
 import { PlayButton, OutlinedButton, TextButton, LaunchPhase } from "../components/buttons.slint";
+import { StopState } from "../components/stop.slint";
 import { EmptyState, LaunchFailureNote, LaunchFailure, ConfirmDialog } from "../components/feedback.slint";
 import { MetaLine, TipArea } from "../components/common.slint";
 import { MenuPanel, MenuEntry, MenuDivider } from "../components/menu.slint";
@@ -211,6 +212,7 @@ component Header inherits Rectangle {
                     label: Fmt.launch-label(root.item.launch);
                     accessible-id: "header-play";
                     clicked => { InstanceState.play(); }
+                    stop => { StopState.ask(InstanceState.id); }
                 }
             }
         }
@@ -428,7 +430,7 @@ export component InstancePage inherits Rectangle {
             if InstanceState.tab == InstanceTab.friends: FriendsTab { instance-id: InstanceState.id; }
             if InstanceState.tab == InstanceTab.screenshots: ScreenshotsTab { instance-id: InstanceState.id; }
             if InstanceState.tab == InstanceTab.backups: BackupsTab { instance-id: InstanceState.id; }
-            if InstanceState.tab == InstanceTab.logs: LogsTab { instance-id: InstanceState.id; }
+            if InstanceState.tab == InstanceTab.logs: LogsTab { instance-id: InstanceState.id; outside: InstanceState.item.launch.outside; }
             if InstanceState.tab == InstanceTab.settings: SettingsTab {
                 instance-id: InstanceState.id;
                 bedrock: InstanceState.item.loader == "bedrock";
