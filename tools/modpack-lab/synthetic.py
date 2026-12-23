@@ -8,6 +8,7 @@ from mirror import CDN, World, sha1, zip_bytes
 # here with the change that fixes them.
 KNOWN_FAILURES = {
     "forge-1.7.10-short-version", "forge-1.8.9-short-version", "neoforge-1.20.1-long-version", "second-url",
+    "forge-1.12.2", "forge-1.16.5-window-only", "forge-1.20.1-window-only",
 }
 
 
@@ -73,8 +74,10 @@ def add_packs(world: World) -> list:
         ("forge-1.12.2-old-installer", "1.12.2", "forge", "14.23.5.2847"),
         ("forge-1.12.2", "1.12.2", "forge", "14.23.5.2860"),
         ("forge-1.16.5", "1.16.5", "forge", "36.2.42"),
+        ("forge-1.16.5-window-only", "1.16.5", "forge", "36.2.39"),
         ("forge-1.18.2", "1.18.2", "forge", "40.3.0"),
         ("forge-1.20.1", "1.20.1", "forge", "47.4.10"),
+        ("forge-1.20.1-window-only", "1.20.1", "forge", "47.2.0"),
         ("neoforge-1.20.1", "1.20.1", "neoforge", "47.1.106"),
         ("neoforge-1.21.1", "1.21.1", "neoforge", "21.1.77"),
         ("neoforge-26.2", "26.2", "neoforge", "26.2.0.90"),

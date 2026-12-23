@@ -159,9 +159,14 @@ def add_fabric_like(world: World, flavor: str, loader: str, versions):
 
 # Runs like the official installer does with `--installClient <folder>`: it asks for
 # `launcher_profiles.json` and the vanilla jar, and writes the profile and one generated library.
+# With `window-only.txt` inside it does not know the option. With `--from <file> --to <file>` it is
+# the processor of those installers.
 INSTALLER = """
 import java.io.*; import java.nio.file.*;
 public class Installer {
+  static class UnrecognizedOptionException extends RuntimeException {
+    UnrecognizedOptionException(String option) { super(option + " is not a recognized option"); }
+  }
   static byte[] read(String name) throws IOException {
     try (InputStream in = Installer.class.getResourceAsStream(name)) {
       ByteArrayOutputStream out = new ByteArrayOutputStream(); byte[] b = new byte[8192]; int n;
@@ -170,6 +175,8 @@ public class Installer {
     }
   }
   public static void main(String[] a) throws Exception {
+    if (Installer.class.getResource("/window-only.txt") != null && a.length == 2) throw new UnrecognizedOptionException("installClient");
+    if (a.length == 4) { Files.createDirectories(Paths.get(a[3]).getParent()); Files.copy(Paths.get(a[1]), Paths.get(a[3])); return; }
     if (a.length != 2 || !a[0].equals("--installClient")) { System.err.println("bad arguments"); System.exit(1); }
     Path root = Paths.get(a[1]);
     String[] plan = new String(read("/plan.txt"), "UTF-8").split("\\n");
@@ -184,16 +191,21 @@ public class Installer {
 """
 
 
-def compile_installer() -> bytes:
+def compile_installer() -> dict[str, bytes]:
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "Installer.java"
         src.write_text(INSTALLER)
         subprocess.run(["javac", "--release", "8", "-Xlint:-options", str(src)], check=True, capture_output=True, cwd=tmp)
-        return (Path(tmp) / "Installer.class").read_bytes()
+        return {f.name: f.read_bytes() for f in Path(tmp).glob("*.class")}
 
 
-def add_modern_installer(world: World, repo: str, artifact: str, full: str, version_id: str, mc: str, klass: bytes):
-    """Forge from 1.12.2-14.23.5.2851 on, and NeoForge."""
+def add_modern_installer(world: World, repo: str, artifact: str, full: str, version_id: str, mc: str, classes: dict[str, bytes],
+                         window_only: bool = False):
+    """Forge from 1.12.2-14.23.5.2851 on, and NeoForge.
+
+    With `window_only`, an installer from before 2024: the client is only installed from its window,
+    and the patched client is not in the version JSON, only in `install_profile.json`.
+    """
     group, name = artifact.rsplit("/", 1)
     generated = f"{artifact}/{full}/{name}-{full}-client.jar"
     helper = f"net.lab:helper:{full}"
@@ -220,11 +232,29 @@ def add_modern_installer(world: World, repo: str, artifact: str, full: str, vers
             "jvm": ["-DignoreList=client-extra,${version_name}.jar", "-DlibraryDirectory=${library_directory}",
                     "-p", "${library_directory}/" + maven_path(helper)],
         }
+    program = {"META-INF/MANIFEST.MF": "Manifest-Version: 1.0\r\nMain-Class: Installer\r\n\r\n", **classes}
+    install = {"spec": 1, "version": version_id, "json": "/version.json", "minecraft": mc}
+    extra = {}
+    if window_only:
+        profile["libraries"].pop()
+        client = zip_bytes({"client.txt": full})
+        tool = {"name": "net.lab:step:1:fatjar",
+                "downloads": {"artifact": {"path": "net/lab/step/1/step-1-fatjar.jar", "url": ""}}}
+        install |= {
+            "data": {"CLIENT": {"client": "/data/client.jar", "server": "/data/server.jar"},
+                     "PATCHED": {"client": f"[{group.replace('/', '.')}:{name}:{full}:client]", "server": "''"},
+                     "PATCHED_SHA": {"client": f"'{sha1(client)}'", "server": "''"}},
+            "processors": [{"jar": tool["name"], "classpath": [], "args": ["--from", "{CLIENT}", "--to", "{PATCHED}"],
+                            "outputs": {"{PATCHED}": "{PATCHED_SHA}"}}],
+            "libraries": [tool],
+        }
+        extra = {"window-only.txt": "", "data/client.jar": client,
+                 "maven/net/lab/step/1/step-1-fatjar.jar": zip_bytes(program)}
     raw = json.dumps(profile).encode()
     jar = zip_bytes({
-        "META-INF/MANIFEST.MF": "Manifest-Version: 1.0\r\nMain-Class: Installer\r\n\r\n",
-        "Installer.class": klass,
-        "install_profile.json": json.dumps({"spec": 1, "version": version_id, "json": "/version.json", "minecraft": mc}),
+        **program,
+        **extra,
+        "install_profile.json": json.dumps(install),
         "version.json": raw,
         "generated.jar": zip_bytes({"client.txt": full}),
         "plan.txt": f"{mc}\n{version_id}\n{generated}",
@@ -274,20 +304,23 @@ def metadata_xml(versions) -> bytes:
 
 
 def add_forge_like(world: World):
-    klass = compile_installer()
+    classes = compile_installer()
     # As they are named in the real Maven: until 1.10 the version can end in the branch.
     legacy = {"1.7.10": "1.7.10-10.13.4.1614-1.7.10", "1.8.9": "1.8.9-11.15.1.2318-1.8.9", "1.12.2": "1.12.2-14.23.5.2847"}
-    modern = {"1.12.2": "1.12.2-14.23.5.2860", "1.16.5": "1.16.5-36.2.42", "1.18.2": "1.18.2-40.3.0", "1.20.1": "1.20.1-47.4.10"}
+    window_only = {"1.12.2": "1.12.2-14.23.5.2860", "1.16.5": "1.16.5-36.2.39", "1.20.1": "1.20.1-47.2.0"}
+    modern = {"1.16.5": "1.16.5-36.2.42", "1.18.2": "1.18.2-40.3.0", "1.20.1": "1.20.1-47.4.10"}
     for mc, full in legacy.items():
         add_legacy_installer(world, mc, full)
-    for mc, full in modern.items():
-        add_modern_installer(world, f"https://{FORGE}", "net/minecraftforge/forge", full, full.replace("-", "-forge-", 1), mc, klass)
-    world.put(f"https://{FORGE}/net/minecraftforge/forge/maven-metadata.xml", metadata_xml([*modern.values(), *legacy.values()]))
+    for builds in (window_only, modern):
+        for mc, full in builds.items():
+            add_modern_installer(world, f"https://{FORGE}", "net/minecraftforge/forge", full, full.replace("-", "-forge-", 1),
+                                 mc, classes, window_only=builds is window_only)
+    world.put(f"https://{FORGE}/net/minecraftforge/forge/maven-metadata.xml", metadata_xml([*modern.values(), *window_only.values(), *legacy.values()]))
     world.put("https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json", b'{"promos":{}}')
     neo = f"https://{NEOFORGE}/releases"
     for mc, full in {"1.21.1": "21.1.77", "26.2": "26.2.0.90"}.items():
-        add_modern_installer(world, neo, "net/neoforged/neoforge", full, f"neoforge-{full}", mc, klass)
-    add_modern_installer(world, neo, "net/neoforged/forge", "1.20.1-47.1.106", "1.20.1-forge-47.1.106", "1.20.1", klass)
+        add_modern_installer(world, neo, "net/neoforged/neoforge", full, f"neoforge-{full}", mc, classes)
+    add_modern_installer(world, neo, "net/neoforged/forge", "1.20.1-47.1.106", "1.20.1-forge-47.1.106", "1.20.1", classes)
     world.put(f"{neo}/net/neoforged/neoforge/maven-metadata.xml", metadata_xml(["21.1.77", "26.2.0.90"]))
     world.put(f"{neo}/net/neoforged/forge/maven-metadata.xml", metadata_xml(["1.20.1-47.1.106"]))
 
