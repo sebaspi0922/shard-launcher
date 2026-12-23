@@ -13,7 +13,7 @@
 
 - `zume-1.2.2.jar` real: antes daba un crítico falso en 1.7.10 y 1.12.2; ahora nada. En 1.13.2 y 1.20.6 sigue avisando, como debe.
 - Pruebas de `lcore`: pasan 48 de los 49 grupos, con el banco del Doctor. En el otro pasan 1290 y fallan 2, que quitan permisos a una carpeta y aquí todo corre como root. Como usuario normal esas 2 pasan, y también fallan como root sin mi cambio.
-- Junto con #601, #602, #603 y #604: sin conflictos, 1309 pasan y fallan las mismas 2.
+- Junto con #601, #602, #603 y #604: sin conflictos, 1309 pasan y fallan las mismas 2. Esos cuatro ya están en `main` y #608 sigue sin conflictos.
 - Clippy sin avisos.
 
 ## Qué falta
