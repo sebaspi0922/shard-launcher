@@ -1069,7 +1069,7 @@ extension get the same guidance from the tools and `shard://skill/SKILL.md`.
 | `create_backup` | manual backup of an instance (optional `label`), like `backup create` | writes, not destructive |
 | `restore_backup` | goes back to a backup; asks for `confirm: true` | saves the current state first, destructive |
 | `read_logs` | end of `latest.log` of the running game or the last one (`lines`, 200 by default, up to 2000) or, with `crash`, of the most recent crash report; the same as `logs` (session tokens as `***`), without following the file | read-only |
-| `stop_instance` | closes the running game of an instance, whoever opened it (BedrockOnLinux: only if this server did); the same as `instance stop`; it can take 65 s (almost two minutes with BedrockOnLinux) and goes on even if the client times out; asks for `confirm: true` | destructive |
+| `stop_instance` | closes the running game of an instance, whoever opened it (BedrockOnLinux: only if this server did; the other Bedrock engines: never); the same as `instance stop`; it can take 65 s (almost two minutes with BedrockOnLinux) and goes on even if the client times out; asks for `confirm: true` | destructive |
 | `find_command` | searches the catalog of CLI commands that `run_command` runs (by text with `query` or a whole group with `group`; with neither, the groups) and returns each one's schema | read-only |
 | `run_command` | runs a command from the catalog in the process and returns its `--json` JSON; destructive ones ask for `confirm: true` | worst-case annotations: destructive, not idempotent, network |
 
