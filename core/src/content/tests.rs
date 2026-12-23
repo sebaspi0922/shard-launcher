@@ -1240,7 +1240,7 @@ async fn iconos_de_lo_instalado_por_proyecto_y_por_sha1_con_cache() {
     std::fs::write(game.join("mods/registrado.jar"), b"registrado").unwrap();
     std::fs::write(game.join("mods/suelto.jar"), b"suelto").unwrap();
     std::fs::write(game.join("mods/casero.jar"), b"casero").unwrap();
-    update_index(&env.content.index_path(&inst.id).unwrap(), |idx| {
+    update_index(&env.content, &inst.id, |idx| {
         idx.upsert(ContentFile {
             kind: "mod".into(),
             file: "registrado.jar".into(),
@@ -2592,7 +2592,7 @@ async fn doctor_identifica_sin_red_lo_que_registro_shard() {
     std::fs::create_dir_all(game.join("mods")).unwrap();
     std::fs::write(game.join("mods/a.jar"), b"a").unwrap();
     std::fs::write(game.join("mods/b.jar"), b"b-cambiado").unwrap();
-    update_index(&env.content.index_path(&inst.id).unwrap(), |idx| {
+    update_index(&env.content, &inst.id, |idx| {
         for (file, data) in [("a.jar", &b"a"[..]), ("b.jar", &b"b"[..])] {
             idx.upsert(ContentFile {
                 kind: "mod".into(),
@@ -4009,3 +4009,4 @@ mod props_backups;
 mod props_tareas;
 mod quitar_shader_horizon;
 mod tamano_declarado;
+mod two_processes;

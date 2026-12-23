@@ -613,7 +613,7 @@ impl Content {
                         orphan_entries(&game_dir, &index, source.as_str(), &p.project.id).await,
                     );
                 }
-                update_index(&index_path, |idx| {
+                update_index(self, &inst.id, |idx| {
                     for (kind, file) in &orphans {
                         idx.remove(kind, file);
                     }
@@ -1169,7 +1169,6 @@ impl Content {
     ) -> Result<UpdatedContent> {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
-        let index_path = self.index_path(&inst.id)?;
         let UpdatePlan {
             new_file,
             old_disk,
@@ -1210,7 +1209,7 @@ impl Content {
         let latest = update.latest.clone();
         let entry_file = new_entry_file.clone();
         let enabled = update.enabled;
-        update_index(&index_path, |idx| {
+        update_index(self, &inst.id, |idx| {
             let previous = idx.remove(kind, &old_file);
             idx.upsert(ContentFile {
                 kind: kind.into(),
@@ -1311,7 +1310,7 @@ impl Content {
             });
         }
         if !entries.is_empty() {
-            update_index(&self.index_path(&inst.id)?, |idx| {
+            update_index(self, &inst.id, |idx| {
                 for e in entries {
                     idx.upsert(e);
                 }

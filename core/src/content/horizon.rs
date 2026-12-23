@@ -1064,7 +1064,7 @@ impl Content {
                         .await,
                 );
             }
-            update_index(&index_path, |idx| {
+            update_index(self, &inst.id, |idx| {
                 for (kind, file) in &orphans {
                     idx.remove(kind, file);
                 }

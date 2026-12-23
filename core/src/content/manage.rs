@@ -508,7 +508,7 @@ impl Content {
             horizon::set_mod(&game_dir, &id, enabled).await?;
             item.enabled = enabled;
             let name = item.file.clone();
-            update_index(&self.index_path(&inst.id)?, |idx| {
+            update_index(self, &inst.id, |idx| {
                 if let Some(e) = idx
                     .files
                     .iter_mut()
@@ -548,7 +548,7 @@ impl Content {
             .map_err(|e| Error::io(&from, e))?;
         item.enabled = enabled;
         let (kind, name) = (item.kind.as_str(), item.file.clone());
-        update_index(&self.index_path(&inst.id)?, |idx| {
+        update_index(self, &inst.id, |idx| {
             if let Some(e) = idx
                 .files
                 .iter_mut()
@@ -630,7 +630,7 @@ impl Content {
         };
         result.map_err(|e| Error::io(&path, e))?;
         let (kind, name) = (item.kind.as_str(), item.file.clone());
-        update_index(&self.index_path(&inst.id)?, |idx| {
+        update_index(self, &inst.id, |idx| {
             idx.remove(kind, &name);
             Ok(())
         })
