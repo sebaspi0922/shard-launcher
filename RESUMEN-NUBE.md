@@ -45,7 +45,7 @@ No se puede decir «arregla cualquier cierre» ni comparar con otros launchers: 
 - **Cada rama por separado:** sus pruebas del núcleo y las cuatro de textos del Doctor en la interfaz, en verde.
 - **Los dos bancos viejos** no empeoran.
 - **Prueba inestable que ya estaba en `main`:** `una_importacion_a_la_vez` fallaba a veces con la máquina cargada, y mis pruebas nuevas lo empeoraban. La arreglé en `fixes-that-work`: 16 de 16. En esas corridas, con cuatro a la vez, otras dos pruebas de `main` fallaron una vez cada una.
-- **CI de GitHub:** #620, #621 y #622 en verde. #624, #625 y #626 seguían corriendo al escribir esto.
+- **CI de GitHub:** los seis PR en verde, en Linux y en Windows. En macOS no corrió: el repo lo salta en los borradores o PR así.
 
 ## Qué falta
 
