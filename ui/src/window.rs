@@ -208,7 +208,7 @@ impl Shell {
             return;
         }
         self.ensure_tray();
-        if let Err(e) = u.hide() {
+        if let Err(e) = crate::fit::hide(&u) {
             tracing::warn!(error = %e, "no se pudo ocultar la ventana");
             return;
         }
@@ -296,7 +296,6 @@ fn bring_to_front(ui: &MainWindow, shown: &Shown) {
         tracing::warn!(error = %e, "could not show the window");
         return;
     }
-    ui.window().set_minimized(false);
     ui.window().with_winit_window(|w| w.focus_window());
     notify(shown, true);
 }
