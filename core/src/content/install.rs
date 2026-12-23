@@ -541,17 +541,14 @@ impl Content {
             }
         }
 
-        let tasks: Vec<DownloadTask> = plan
-            .planned
-            .iter()
-            .filter(|p| matches!(p.state, DestState::Free))
-            .map(|p| DownloadTask {
-                url: p.file.url.clone(),
-                dest: p.dest.clone(),
-                sha1: p.file.sha1.clone(),
-                size: (p.file.size > 0).then_some(p.file.size),
-            })
-            .collect();
+        let task_of = |p: &Planned| DownloadTask {
+            url: p.file.url.clone(),
+            dest: p.dest.clone(),
+            sha1: p.file.sha1.clone(),
+            size: (p.file.size > 0).then_some(p.file.size),
+        };
+        let free = |p: &&Planned| matches!(p.state, DestState::Free);
+        let tasks: Vec<DownloadTask> = plan.planned.iter().filter(free).map(task_of).collect();
         for p in &plan.planned {
             if p.file.sha1.is_none() {
                 plan.warnings.push(format!(
@@ -563,12 +560,17 @@ impl Content {
         if dry_run {
             return Ok(outcome(inst.id, true, plan));
         }
-        let fresh: Vec<PathBuf> = tasks.iter().map(|t| t.dest.clone()).collect();
+        let fresh: Vec<(PathBuf, ContentKind, String)> = plan
+            .planned
+            .iter()
+            .filter(free)
+            .map(|p| (p.dest.clone(), p.kind, p.entry_file.clone()))
+            .collect();
 
         let task_id = next_task_id();
         let events = self.core.inner.events.clone();
         let concurrency = self.core.settings().await.max_concurrent_downloads;
-        let result = download_all(
+        let mut result = download_all(
             self.core.http(),
             tasks,
             concurrency,
@@ -585,6 +587,19 @@ impl Content {
             },
         )
         .await;
+        if result.is_ok() {
+            // A dependency shared with another install that failed in the meantime: it was not
+            // recorded yet, so that one deleted it.
+            let gone = plan
+                .planned
+                .iter()
+                .filter(|p| !matches!(p.state, DestState::Identical { disabled: true }))
+                .filter(|p| !p.dest.exists())
+                .map(task_of)
+                .collect();
+            result =
+                download_all(self.core.http(), gone, concurrency, Verify::Size, |_, _| {}).await;
+        }
         if result.is_ok() {
             quitar_puestas_a_mano(&game_dir, &mut plan).await;
         }
@@ -627,8 +642,12 @@ impl Content {
             Err(e) => Err(e),
         };
         if let Err(e) = recorded {
-            for path in fresh {
-                let _ = tokio::fs::remove_file(&path).await;
+            // What another install recorded in the meantime (a shared dependency) is its file now.
+            let recorded = load_index(&index_path).await.unwrap_or_default();
+            for (path, kind, file) in fresh {
+                if recorded.find(kind.as_str(), &file).is_none() {
+                    let _ = tokio::fs::remove_file(&path).await;
+                }
             }
             self.core.inner.events.emit(Event::TaskFinished {
                 task_id,

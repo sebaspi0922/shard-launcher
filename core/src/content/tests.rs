@@ -4001,6 +4001,7 @@ mod en_paralelo;
 mod hash_instalado;
 mod horizon_registro;
 mod indice_huerfano;
+mod instalar_a_la_vez;
 mod lista_grande;
 mod no_bajar_canal;
 mod origen;
