@@ -4,7 +4,7 @@
 
 PR en borrador #612, rama `doctor/connector-service-jar`: https://github.com/sebaspi0922/shard-launcher/pull/612
 
-Sale de #609, que aún no está en `main`, y lleva `main` fusionada porque el segundo arreglo toca código de #608. Hasta que entre #609, en el PR se ven también sus commits.
+Salió de la rama de #609. Mientras trabajaba, #609 entró en `main`, así que fusioné `main` y el PR muestra solo este arreglo.
 
 1. **Sinytra Connector:** Shard ya lo reconoce en 1.x (`connectormod`) y en 2.x (`connector`), y sus mods de Fabric dejan de salir como «de otro loader».
 2. **CustomSkinLoader en Forge 1.12.2:** basta con que el MANIFEST nombre su coremod. Ya no sale el aviso.
@@ -33,7 +33,7 @@ Sale de #609, que aún no está en `main`, y lleva `main` fusionada porque el se
 
 ## Qué debes decidir
 
-- Si fusionas #609 y después #612.
+- Si fusionas #612.
 - Si quieres para después de la 0.2 los tres últimos puntos de «Qué falta».
 
 CONNECTOR_FIN
