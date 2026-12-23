@@ -1,31 +1,9 @@
 {
  "refs": {
-  "old": {
-   "ref": "f618c7ce184052bec8806b653be24d391665bb3c",
-   "parts": 4,
-   "cases": [
-    "forge-1.19.2-amd-driver-at-start",
-    "forge-1.20.1-control-content-pack",
-    "forge-1.20.1-create-config-zeros",
-    "forge-1.20.1-damaged-client-jar",
-    "forge-1.20.1-heap-too-small-for-mods",
-    "forge-1.20.1-immediatelyfast-1.2.9",
-    "forge-1.20.1-killed-while-loading",
-    "forge-1.20.1-opengl-3.1-only",
-    "forge-1.20.1-patched-client-missing",
-    "forge-1.20.1-world-server-config-cut",
-    "forge-1.8.9-32-bit-java-heap",
-    "neoforge-1.21.1-closed-while-not-responding",
-    "neoforge-1.21.1-control-config-repaired",
-    "neoforge-1.21.1-cut-library",
-    "neoforge-1.21.1-fml-toml-zeros",
-    "neoforge-1.21.1-heap-larger-than-the-machine",
-    "neoforge-1.21.1-intel-driver-shader-link",
-    "neoforge-1.21.1-metaspace-limit",
-    "forge-1.19.2-exit-on-out-of-memory",
-    "fabric-1.16.5-sodium-options-cut",
-    "quilt-1.20.1-xms-greater-than-xmx"
-   ]
+  "new": {
+   "ref": "5452507505aabe738b1613a27c083443bf795b29",
+   "parts": 8,
+   "half": "tuning"
   }
  }
 }
