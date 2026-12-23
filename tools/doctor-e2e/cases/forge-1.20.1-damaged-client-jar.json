@@ -1,0 +1,26 @@
+{
+  "name": "forge-1.20.1-damaged-client-jar",
+  "family": "half_install",
+  "story": "The disk was full while Minecraft was being installed.",
+  "mc": "1.20.1",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "jei"
+    }
+  ],
+  "shared_files": [
+    {
+      "path": "versions/1.20.1/1.20.1.jar",
+      "truncate": 0.5
+    }
+  ],
+  "truth": {
+    "causes": [
+      "damaged_install"
+    ],
+    "culprits": [],
+    "why": "The jar of the game is cut in half.",
+    "repair": "download the jar again"
+  }
+}

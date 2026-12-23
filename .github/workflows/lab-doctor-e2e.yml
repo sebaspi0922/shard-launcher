@@ -1,0 +1,73 @@
+# Temporary: only lives in the branch lab/doctor-e2e. It is never merged.
+name: Lab doctor e2e
+on:
+  push:
+    branches: [lab/doctor-e2e]
+permissions:
+  contents: read
+concurrency:
+  group: lab-doctor-e2e
+  cancel-in-progress: false
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.p.outputs.matrix }}
+      refs: ${{ steps.p.outputs.refs }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: |
+          # lab-plan.json: {"refs": {"old": "<sha or branch>"}, "parts": 8, "cases": []}
+          python3 - >> "$GITHUB_OUTPUT" <<'E'
+          import json
+          p = json.load(open("tools/doctor-e2e/lab-plan.json"))
+          refs = [{"tag": t, "ref": r} for t, r in p["refs"].items()]
+          print("refs=" + json.dumps(refs))
+          print("matrix=" + json.dumps([{"tag": r["tag"], "part": i + 1, "of": p["parts"], "cases": " ".join(p["cases"])}
+                                        for r in refs for i in range(p["parts"])]))
+          E
+  build:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        r: ${{ fromJson(needs.plan.outputs.refs) }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.r.ref }}" }
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libdbus-1-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build -p lcore --locked --bin shard && strip target/debug/shard
+      - uses: actions/upload-artifact@v4
+        with: { name: "bin-${{ matrix.r.tag }}", path: target/debug/shard, retention-days: 5 }
+  game:
+    needs: [plan, build]
+    name: ${{ matrix.c.tag }} ${{ matrix.c.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        c: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: "bin-${{ matrix.c.tag }}", path: bin }
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb openbox wmctrl x11-xserver-utils imagemagick mesa-utils libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 mesa-vulkan-drivers libxkbcommon-x11-0 libxi6 libxtst6 libxcursor1 libxrandr2 libxinerama1 libxxf86vm1 libgtk-3-0t64 zenity
+      - run: sudo mv /usr/lib/jvm /usr/lib/jvm-hidden || true
+      - shell: bash
+        run: |
+          chmod +x bin/shard
+          Xvfb :99 -screen 0 1280x800x24 +extension GLX +extension RANDR &
+          export DISPLAY=:99
+          sleep 2
+          openbox &
+          sleep 1
+          python3 -I tools/doctor-e2e/run.py --shard bin/shard --data "$RUNNER_TEMP/e2e/data" --out out \
+            --part "${{ matrix.c.part }}/${{ matrix.c.of }}" ${{ matrix.c.cases }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "out-${{ matrix.c.tag }}-${{ matrix.c.part }}", path: out, retention-days: 10 }
