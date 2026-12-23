@@ -283,6 +283,7 @@ proptest! {
                     }
                 };
                 match verify {
+                    Verify::Hash => unreachable!("only for modpacks"),
                     Verify::Full => {
                         prop_assert_eq!(&en_virtual, &o.contenido, "virtual: {}", ctx);
                         prop_assert_eq!(&en_resources, &o.contenido, "resources: {}", ctx);
