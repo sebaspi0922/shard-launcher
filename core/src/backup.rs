@@ -1215,27 +1215,20 @@ impl RestoreJob {
         // What the backup never stores (logs, `*.tmp`, omitted links…) is looked at before the
         // swap, with the same criterion as the backup. If it cannot be seen, it is not restored:
         // a backup could not be made either.
-        let omitted = match self.mode {
-            RestoreMode::Full | RestoreMode::ModsAndSettings => {
-                collect_game_items(&self.game_dir, &mut Vec::new()).inspect_err(|_| {
-                    let _ = fs::remove_dir_all(&staging);
-                })?
-            }
-            RestoreMode::WorldsOnly => Vec::new(),
-        };
-        // In "mods and settings" only what is omitted inside what gets replaced matters: the
-        // rest of `game/` does not move.
-        let omitted: Vec<PathBuf> = if self.mode == RestoreMode::ModsAndSettings {
-            omitted
-                .into_iter()
-                .filter(|p| {
-                    p.strip_prefix(&self.game_dir)
-                        .is_ok_and(|rel| is_settings_entry(&path_to_slash(rel)))
-                })
-                .collect()
-        } else {
-            omitted
-        };
+        let mut omitted =
+            collect_game_items(&self.game_dir, &mut Vec::new()).inspect_err(|_| {
+                let _ = fs::remove_dir_all(&staging);
+            })?;
+        // Only what is omitted inside what gets replaced matters: the rest of `game/` does not
+        // move.
+        match self.mode {
+            RestoreMode::Full => {}
+            RestoreMode::WorldsOnly => omitted.retain(|p| p != &target && p.starts_with(&target)),
+            RestoreMode::ModsAndSettings => omitted.retain(|p| {
+                p.strip_prefix(&self.game_dir)
+                    .is_ok_and(|rel| is_settings_entry(&path_to_slash(rel)))
+            }),
+        }
 
         // Swap: the current one is set aside, the restored one goes in and only then is the old one
         // deleted. In "mods and settings" only the settings entries are swapped.
@@ -1273,7 +1266,7 @@ impl RestoreJob {
         if let Some(old) = &old {
             // What the backup never stores is kept. If something does not go back in its place, the
             // previous copy stays so as not to lose it.
-            let failed = bring_back_omitted(old, &target, &self.game_dir, &omitted);
+            let failed = bring_back_omitted(old, &target, &omitted);
             if !failed.is_empty() {
                 notes.extend(failed);
                 notes.push(format!("the previous copy is kept at {}", old.display()));
@@ -1361,18 +1354,13 @@ fn settings_only_note(instance_settings: bool) -> String {
     )
 }
 
-/// Returns from `old` (the `game/` set aside) to `target` what the backup left out:
-/// `omitted` are paths under `game_dir`, seen before the swap.
+/// Returns from `old` (the `game/` or `saves/` set aside) to `target` what the backup left
+/// out: `omitted` are paths under `target`, seen before the swap.
 /// It returns the failures: what does not go back stays in `old`.
-fn bring_back_omitted(
-    old: &Path,
-    target: &Path,
-    game_dir: &Path,
-    omitted: &[PathBuf],
-) -> Vec<String> {
+fn bring_back_omitted(old: &Path, target: &Path, omitted: &[PathBuf]) -> Vec<String> {
     let mut failed = Vec::new();
     for path in omitted {
-        if let Ok(rel) = path.strip_prefix(game_dir) {
+        if let Ok(rel) = path.strip_prefix(target) {
             bring_back(&old.join(rel), &target.join(rel), &mut failed);
         }
     }
@@ -2352,6 +2340,45 @@ mod tests {
                 "de la copia"
             );
         }
+    }
+
+    /// A worlds-only restore replaces `saves/`, but what the backup never stores (here a world
+    /// whose folder ends in `.tmp` and, on Linux, one with a non-UTF-8 name) is in no copy, not
+    /// even in the safety one: it has to stay, as in a full restore.
+    #[tokio::test]
+    async fn a_worlds_only_restore_keeps_what_the_backup_leaves_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let game = core.instance_game_dir(&id).unwrap();
+        let saves = game.join("saves");
+        put(&saves.join("normal/level.dat"), "v1");
+        let mut left_out = vec![saves.join("prueba.tmp")];
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            left_out.push(saves.join(OsStr::from_bytes(b"Caba\xf1a")));
+        }
+        for world in &left_out {
+            put(&world.join("level.dat"), "hours of play");
+        }
+        let backup = core
+            .create_backup(&id, BackupRequest::default())
+            .await
+            .unwrap();
+        put(&saves.join("normal/level.dat"), "v2");
+
+        let report = core
+            .restore_backup(&id, &backup.id, RestoreMode::WorldsOnly)
+            .await
+            .unwrap();
+        assert_eq!(leer(&saves.join("normal/level.dat")), "v1");
+        let lost: Vec<_> = left_out
+            .iter()
+            .filter(|w| !w.join("level.dat").exists())
+            .collect();
+        assert!(lost.is_empty(), "worlds lost: {lost:?}; {:?}", report.notes);
+        assert_eq!(nombres(&game, "saves"), ["saves"]);
     }
 
     #[tokio::test]
