@@ -166,6 +166,7 @@ Root `<data>`: `~/.local/share/<app-id>` (Linux), `%APPDATA%\<app-id>` (Windows)
   servers.json             quick servers
   update-installed.json    last version the updater left in the AppImage, with its path and date: it does not go down in version between processes
   .import.lock             locked while an import from another launcher runs
+  locks/                   empty files that order the work of several Shard processes (`core/src/file_lock.rs`)
   cache/http/              JSON responses with cache metadata
   cache/java-probe.json    version of each Java already probed, with the fingerprint of its files
   versions/<id>/<id>.json  version JSON as is (Mojang, loader profiles, installers)
