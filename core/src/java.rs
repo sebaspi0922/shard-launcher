@@ -17,6 +17,7 @@ use crate::download::{Sha256File, download_sha256};
 use crate::events::{Event, ProgressUnit};
 use crate::fsutil::blocking;
 use crate::install::next_task_id;
+use crate::instance::LoaderKind;
 use crate::launcher::Core;
 use crate::meta::rules::{Arch, Os, Platform};
 use crate::net::{Http, check_status};
@@ -490,6 +491,51 @@ impl Core {
         match self.find_java(major).await? {
             Some(install) => Ok(install),
             None => self.install_java(major).await,
+        }
+    }
+
+    /// The Java to start a game that asks for `major`, for the instance `owner`.
+    ///
+    /// Vanilla starts with a newer Java. A loader reads the classes of Java itself, so an old
+    /// Forge breaks with one that came out after it: with mods it is the exact version, downloaded
+    /// if it is missing. Without a network, or if the download fails, the newer one is tried.
+    pub async fn java_for_game(
+        &self,
+        loader: LoaderKind,
+        major: u32,
+        owner: Option<&str>,
+    ) -> Result<JavaInstall> {
+        let search = SystemSearch::from_env();
+        self.java_for_game_with(loader, major, owner, &search, ADOPTIUM_API)
+            .await
+    }
+
+    async fn java_for_game_with(
+        &self,
+        loader: LoaderKind,
+        major: u32,
+        owner: Option<&str>,
+        search: &SystemSearch,
+        api_base: &str,
+    ) -> Result<JavaInstall> {
+        let found = self.find_java_with(major, search).await?;
+        if let Some(java) = &found
+            && (java.major == major || loader == LoaderKind::Vanilla)
+        {
+            return Ok(java.clone());
+        }
+        if self.http().is_offline() {
+            return found.ok_or(Error::JavaRequired { major });
+        }
+        let installed = self
+            .install_java_de(owner, api_base, major, next_task_id())
+            .await;
+        match (installed, found) {
+            (Err(e), Some(newer)) => {
+                tracing::warn!(major, newer = newer.major, error = %e, "using a newer Java");
+                Ok(newer)
+            }
+            (installed, _) => installed,
         }
     }
 
@@ -1749,6 +1795,93 @@ mod tests {
         let size = fake_jre_tar_gz("21.0.5").len() as u64;
         assert_eq!(last, Some((size, size)));
         assert!(finished);
+    }
+
+    /// With mods the loader has to understand the classes of Java itself: an old Forge does not
+    /// start with the Java 25 that a newer game left installed.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn con_mods_se_instala_la_java_exacta_aunque_haya_una_mayor() {
+        let server = MockServer::start().await;
+        let bytes = fake_jre_tar_gz("17.0.2");
+        Mock::given(method("GET"))
+            .and(path("/v3/assets/latest/17/hotspot"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(asset_json(
+                &format!("{}/files/jre.tar.gz", server.uri()),
+                "OpenJDK17U-jre.tar.gz",
+                &bytes,
+            )))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/files/jre.tar.gz"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+            .mount(&server)
+            .await;
+        let f = Fixture::new().await;
+        f.managed(25, "jdk-25-jre", "25.0.1");
+        let java = async |loader, api: &str| {
+            f.core
+                .java_for_game_with(loader, 17, None, &f.search(), api)
+                .await
+                .unwrap()
+                .major
+        };
+
+        // Vanilla starts fine with a newer one: nothing is downloaded.
+        assert_eq!(java(LoaderKind::Vanilla, &server.uri()).await, 25);
+        assert!(server.received_requests().await.unwrap().is_empty());
+
+        // If the exact one cannot be downloaded, the newer one is still better than nothing.
+        assert_eq!(java(LoaderKind::Forge, "http://127.0.0.1:1").await, 25);
+
+        let mut major = 0;
+        for _ in 0..20 {
+            // An ETXTBSY of the fake `java` also ends in the newer one: again.
+            major = java(LoaderKind::Forge, &server.uri()).await;
+            if major == 17 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(major, 17);
+        // Installed: the next start does not ask for it again.
+        let before = server.received_requests().await.unwrap().len();
+        assert_eq!(java(LoaderKind::Fabric, &server.uri()).await, 17);
+        assert_eq!(server.received_requests().await.unwrap().len(), before);
+    }
+
+    /// Without a network a newer Java is used, as before.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn con_mods_y_sin_red_vale_una_java_mayor() {
+        let f = Fixture::new().await;
+        let offline = Core::open(crate::Options {
+            data_dir: Some(f.data.clone()),
+            offline: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let java = async || {
+            offline
+                .java_for_game_with(LoaderKind::Forge, 17, None, &f.search(), ADOPTIUM_API)
+                .await
+        };
+        assert!(matches!(
+            java().await,
+            Err(Error::JavaRequired { major: 17 })
+        ));
+        f.managed(21, "jdk-21-jre", "21.0.5");
+        let mut found = java().await;
+        for _ in 0..20 {
+            if found.is_ok() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            found = java().await;
+        }
+        assert_eq!(found.unwrap().major, 21);
     }
 
     #[cfg(unix)]

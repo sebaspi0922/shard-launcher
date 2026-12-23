@@ -54,7 +54,7 @@ Dependency rule: `core` knows nothing about Flutter or frb. `app/rust` depends o
 | `auth` | `msa` (SISU login with `minecraft-auth`, device code), `xbox` (XErr messages), `mc` (profile, skins, capes), `offline` (UUID v3 `OfflinePlayer:<nombre>`), `yggdrasil` (Shard accounts); `accounts` stores the public accounts in JSON and the secrets in the keyring |
 | `meta` | Mojang manifest, version JSON, `inheritsFrom` and merge, rules (`os`, `arch`, `features`), assets index |
 | `loader` | `fabric`, `quilt` (JSON profile from meta), `forge`/`neoforge` (official installer `--installClient`, see D6) |
-| `java` | Detection (override, managed, PATH, typical paths per OS), installation from Adoptium with checksum, selection by major |
+| `java` | Detection (override, managed, PATH, typical paths per OS), installation from Adoptium with checksum, selection by major (a newer one is fine for vanilla; with a loader, the exact one) |
 | `instance` | Model, CRUD, 30-day trash, version change, icon, playtime |
 | `launch` | Launch plan (pending downloads), natives, classpath, argument substitution, quickPlay/`--server`, resolution, process, logs, crash, exit |
 | `logs` | Strips ANSI, crash report path, tail of `latest.log`/crash report |
