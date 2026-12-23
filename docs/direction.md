@@ -56,9 +56,12 @@ Today the **Friends** tab sets up e4mc for a Java world, and an experimental ser
 
 | Option | In favor | Against |
 |---|---|---|
-| Stay with e4mc and make it easier | It already works without a server of ours or opening ports | The world is only open while its owner plays, and it depends on a service run by one person |
-| Finish the player's own server: screens in the app and a public address through playit | Friends can join when the owner isn't playing | More to maintain, uses the player's computer, and playit needs an account and a protocol without public documentation |
-| Run a connection service of our own | Shard controls the experience | A server to pay for, protect and keep online, which goes against [D3](decisiones.md#d3--accounts-without-our-own-server-2026-10-11) |
+| Improve what exists: paste a friend's link and Shard opens the right version in their world | No accounts and no server of ours | The link still has to be sent through another app, and e4mc is run by one person |
+| Add a friends list without accounts: a code, a key kept on each computer and a notice when a world is open | No need to send the link every time | The notice has to travel through some service, and it is more to maintain |
+| Add a friends list with accounts and a server | Friends and notices on any computer | Personal data, moderation and a server to keep online, which goes against [D3](decisiones.md#d3--accounts-without-our-own-server-2026-10-11) |
+| Finish the player's own server: screens in the app and a public address through playit | Friends can join when the owner isn't playing | It uses the player's computer, and playit needs an account and a protocol without public documentation |
+
+The first thing to find out is where people get stuck today. If you play with a friend using the Friends tab, tell us in an issue what worked and what didn't.
 
 The research is in [Playing with friends](jugar-con-amigos.md) and [Hosting](hosting.md). Their step-by-step plans are not approved work: ask before starting one.
 
