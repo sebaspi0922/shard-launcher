@@ -12,7 +12,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::version::{Version, fabric_matches_any, maven_matches};
+use super::version::{Version, fabric_matches_any, maven_cmp, maven_matches};
 use super::{Category, Diagnosis, FixAction, Severity};
 use crate::instance::LoaderKind;
 
@@ -47,6 +47,8 @@ struct Budget {
     output: u64,
     /// Whether something did not fit in `output` and was left out.
     recortado: bool,
+    /// Whether the jar has no mods of its own and only carries them (see [`library_mods`]).
+    library: bool,
 }
 
 impl Budget {
@@ -58,6 +60,7 @@ impl Budget {
             entries: MAX_NESTED_ENTRIES,
             output: MAX_OUTPUT_BYTES,
             recortado: false,
+            library: false,
         }
     }
 
@@ -160,6 +163,15 @@ pub struct ModMeta {
     pub conflicts: Vec<Rule>,
 }
 
+impl ModMeta {
+    /// Whether it stands for a library jar (see [`library_mods`]). Its id is the name of a module
+    /// or of a file, with a dot, and the id of a mod cannot have one. A module without a dot is
+    /// taken for an ordinary mod.
+    pub(crate) fn is_library(&self) -> bool {
+        matches!(self.format, MetaFormat::Forge | MetaFormat::NeoForge) && self.id.contains('.')
+    }
+}
+
 /// What is known about a jar: its mods or why it could not be read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -224,7 +236,7 @@ pub fn read_archive<R: Read + Seek>(reader: R, file: &str, enabled: bool) -> Jar
     match zip::ZipArchive::new(reader) {
         Ok(mut zip) => {
             let mut budget = Budget::new();
-            let mut mods = mods_in(&mut zip, 0, &mut budget);
+            let mut mods = mods_in(&mut zip, file, 0, &mut budget);
             if budget.recortado {
                 tracing::warn!(
                     file,
@@ -238,7 +250,12 @@ pub fn read_archive<R: Read + Seek>(reader: R, file: &str, enabled: bool) -> Jar
             }
             JarMeta::Mods {
                 mods,
-                packages: class_packages(&zip),
+                // Everybody uses the classes of a library: a crash in them is not its fault.
+                packages: if budget.library {
+                    Vec::new()
+                } else {
+                    class_packages(&zip)
+                },
             }
         }
         Err(e) => JarMeta::Corrupt {
@@ -429,8 +446,67 @@ fn read_text<R: Read + Seek>(
     (lectura.cabe && lectura.completa).then(|| String::from_utf8_lossy(&lectura.bytes).into_owned())
 }
 
+/// An attribute of a `MANIFEST.MF`.
+fn attribute<'a>(manifest: &'a str, name: &str) -> Option<&'a str> {
+    manifest
+        .lines()
+        .find_map(|l| l.strip_prefix(name)?.strip_prefix(':'))
+        .map(str::trim)
+}
+
+/// What a mod covers for others: its id and what it provides.
+fn covered(m: ModMeta) -> impl Iterator<Item = (String, String)> {
+    std::iter::once((m.id, m.version)).chain(m.provides)
+}
+
+/// The mods of a library jar: one without mods of its own that carries them nested (Kotlin for
+/// Forge). It is known by its module name, as Forge does to group its copies, and the nested
+/// mods are only provided, like those of any other jar. With the id of a nested one, a copy of
+/// that mod in `mods/` would be a duplicate, and Forge takes one of the two and starts.
+///
+/// There is one for each format, so that only what the loader reads counts; Forge and NeoForge
+/// do not read those of Fabric and Quilt. If it carries a single mod, that one's rules are the
+/// jar's too: nobody else would look at them.
+fn library_mods(
+    file: &str,
+    manifest: &str,
+    nested: Vec<ModMeta>,
+    budget: &mut Budget,
+) -> Vec<ModMeta> {
+    let id = attribute(manifest, "Automatic-Module-Name").unwrap_or(file);
+    let version = attribute(manifest, "Implementation-Version");
+    let mut out: Vec<ModMeta> = Vec::new();
+    for m in nested {
+        if !matches!(m.format, MetaFormat::Forge | MetaFormat::NeoForge) {
+            continue;
+        }
+        if let Some(library) = out.iter_mut().find(|l| l.format == m.format) {
+            library.name = None;
+            library.depends.clear();
+            library.breaks.clear();
+            library.conflicts.clear();
+            library.provides.extend(covered(m));
+            continue;
+        }
+        let version = version.unwrap_or(&m.version).to_owned();
+        if !budget.cobrar_mod(id, &version, None) {
+            break;
+        }
+        let mut library = new_meta(m.format, id, &version);
+        library.name = m.name.clone();
+        library.depends = m.depends.clone();
+        library.breaks = m.breaks.clone();
+        library.conflicts = m.conflicts.clone();
+        library.provides = covered(m).collect();
+        out.push(library);
+    }
+    out
+}
+
+/// The mods of a jar called `file`, with what its nested jars provide.
 fn mods_in<R: Read + Seek>(
     zip: &mut zip::ZipArchive<R>,
+    file: &str,
     depth: u32,
     budget: &mut Budget,
 ) -> Vec<ModMeta> {
@@ -448,11 +524,7 @@ fn mods_in<R: Read + Seek>(
         out.push(m);
         nested_paths.extend(jars);
     }
-    let manifest_version = read_text(zip, "META-INF/MANIFEST.MF", depth, budget).and_then(|m| {
-        m.lines()
-            .find_map(|l| l.strip_prefix("Implementation-Version:"))
-            .map(|v| v.trim().to_owned())
-    });
+    let manifest = read_text(zip, "META-INF/MANIFEST.MF", depth, budget).unwrap_or_default();
     for (name, format) in [
         ("META-INF/neoforge.mods.toml", MetaFormat::NeoForge),
         ("META-INF/mods.toml", MetaFormat::Forge),
@@ -461,7 +533,7 @@ fn mods_in<R: Read + Seek>(
             out.extend(parse_mods_toml(
                 &text,
                 format,
-                manifest_version.as_deref(),
+                attribute(&manifest, "Implementation-Version"),
                 budget,
             ));
         }
@@ -475,8 +547,10 @@ fn mods_in<R: Read + Seek>(
             }
         }
     }
-    if depth < MAX_NESTING && !out.is_empty() {
-        let mut provided = Vec::new();
+    // Forge ignores a jar without mods unless it says what it is; a nested one is a library.
+    let loads = !out.is_empty() || depth > 0 || attribute(&manifest, "FMLModType").is_some();
+    if depth < MAX_NESTING && loads {
+        let mut nested = Vec::new();
         nested_paths.sort();
         nested_paths.dedup();
         for p in nested_paths {
@@ -505,13 +579,16 @@ fn mods_in<R: Read + Seek>(
             let Ok(mut inner) = zip::ZipArchive::new(Cursor::new(lectura.bytes)) else {
                 continue;
             };
-            for m in mods_in(&mut inner, depth + 1, budget) {
-                provided.push((m.id.clone(), m.version.clone()));
-                provided.extend(m.provides);
-            }
+            nested.extend(mods_in(&mut inner, &p, depth + 1, budget));
         }
         // Nested content is covered by the jar's main mod.
-        out[0].provides.extend(provided);
+        match out.first_mut() {
+            Some(main) => main.provides.extend(nested.into_iter().flat_map(covered)),
+            None => {
+                out = library_mods(file, &manifest, nested, budget);
+                budget.library |= depth == 0;
+            }
+        }
     }
     out
 }
@@ -574,12 +651,13 @@ pub fn fabric_side(path: &Path) -> Option<FabricSide> {
     })
 }
 
-/// Fabric accepts some stray control characters in the JSON: they are removed.
+/// Fabric accepts stray control characters in the JSON, also raw line breaks inside a text: they
+/// become spaces, which between values are the same.
 fn lenient_json(text: &str) -> Option<Value> {
     serde_json::from_str(text).ok().or_else(|| {
         let clean: String = text
             .chars()
-            .map(|c| if c.is_control() && c != '\n' { ' ' } else { c })
+            .map(|c| if c.is_control() { ' ' } else { c })
             .collect();
         serde_json::from_str(&clean).ok()
     })
@@ -1043,6 +1121,17 @@ fn count_mods<'a>(
         // Removing the oldest version is proposed; one that is not understood counts as the oldest
         // (and, on a tie, the name decides: total order).
         files.sort_by_cached_key(|m| (Version::parse(&m.version), m.file.as_str()));
+        // Forge and NeoForge keep the newest for Maven, which is not always the last one here.
+        if matches!(t.loader, LoaderKind::Forge | LoaderKind::NeoForge) {
+            let kept = (1..files.len()).fold(0, |best, i| {
+                if maven_cmp(&files[i].version, &files[best].version).is_ge() {
+                    i
+                } else {
+                    best
+                }
+            });
+            files[kept..].rotate_left(1);
+        }
         let names: Vec<&str> = files.iter().map(|m| m.file.as_str()).collect();
         losers.extend(files[..files.len() - 1].iter().map(|m| m.file.clone()));
         let forge = matches!(t.loader, LoaderKind::Forge);
