@@ -53,7 +53,7 @@ The Doctor reads the logs, names the mod behind the crash and shows the line tha
 <img src="docs/screenshots/content.webp" alt="Mods of an instance" width="49%">
 </p>
 
-<p align="center"><sub>Screenshots from the 0.2 beta, with sample data.</sub></p>
+<p align="center"><sub>Screenshots from the upcoming 0.2, with sample data.</sub></p>
 
 ## Command line
 

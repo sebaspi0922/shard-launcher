@@ -53,7 +53,7 @@ El Doctor lee los registros, señala el mod que causó el crasheo y muestra la l
 <img src="docs/screenshots/es/content.webp" alt="Mods de una instancia" width="49%">
 </p>
 
-<p align="center"><sub>Capturas de la beta 0.2, con datos de ejemplo.</sub></p>
+<p align="center"><sub>Capturas de la próxima 0.2, con datos de ejemplo.</sub></p>
 
 ## Línea de comandos
 
