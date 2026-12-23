@@ -1281,6 +1281,58 @@ fn instance_duplicate_y_stop() {
     );
 }
 
+/// The `jvm-args` example of the help works as it is written there, without `--` before the
+/// value. The other settings still take a mistyped flag for what it is.
+#[test]
+fn the_jvm_args_example_of_the_help_works() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let help = Command::new(env!("CARGO_BIN_EXE_shard"))
+        .args(["instance", "set", "--help"])
+        .output()
+        .unwrap();
+    let help = String::from_utf8(help.stdout).unwrap();
+    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (_, after) = help
+        .split_once("jvm-args: space-separated, e.g. \"")
+        .unwrap();
+    let (example, _) = after.split_once('"').unwrap();
+    assert!(example.starts_with('-'), "{example}");
+
+    let c = shard(data, &["instance", "create", "Pack", "--mc", "1.21.1"]);
+    assert_eq!(c.code, 0, "{}", c.stderr);
+    let set = |rest: &[&str]| shard(data, &[&["instance", "set", "pack"], rest].concat());
+    for args in [&["jvm-args", example][..], &["jvm-args", "--", example]] {
+        let r = set(args);
+        assert_eq!(r.code, 0, "{args:?}: {}", r.stderr);
+        assert_eq!(r.json["java"]["jvm_args"], json!([example]), "{args:?}");
+        assert_eq!(set(&["jvm-args", "default"]).code, 0);
+    }
+    let r = set(&["jvm-args", "--add-modules=x -Xss2M"]);
+    assert_eq!(
+        r.json["java"]["jvm_args"],
+        json!(["--add-modules=x", "-Xss2M"]),
+        "{}",
+        r.stderr
+    );
+
+    for args in [
+        &["name", "--dry-run"][..],
+        &["java-path", "-x"],
+        &["name", "--dry-run", "--"],
+    ] {
+        let r = set(args);
+        assert_eq!(r.code, 2, "{args:?}: {}", r.json);
+        assert!(r.stderr.contains(args[1]), "{args:?}: {}", r.stderr);
+    }
+    let shown = shard(data, &["instance", "show", "pack"]).json;
+    assert_eq!(shown["name"], "Pack");
+    assert_eq!(shown["java"]["path"], Value::Null);
+    assert_eq!(set(&["name", "--", "-rf"]).json["name"], "-rf");
+    // A hyphen alone is not a flag.
+    assert_eq!(set(&["name", "-"]).json["name"], "-");
+}
+
 /// `shard lan` with `--json`, offline: status and off read the disk, link has nothing with
 /// the game closed, and setup needs Modrinth to pick the e4mc build.
 #[test]
