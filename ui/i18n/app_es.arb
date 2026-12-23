@@ -911,21 +911,37 @@
       "short": {}
     }
   },
-  "contentTargetPrefix": "Añadiendo a ",
+  "contentNoInstance": "Sin instancia",
   "contentTargetWorld": "mundo «{world}»",
   "@contentTargetWorld": {
     "placeholders": {
       "world": {}
     }
   },
-  "contentBackToInstance": "Volver a la instancia",
-  "contentClearTarget": "Buscar sin instancia",
+  "contentBackTo": "Volver a {instance}",
+  "@contentBackTo": {
+    "placeholders": {
+      "instance": {}
+    }
+  },
+  "contentTargetGone": "{instance} ya no está en tus instancias. Buscas sin instancia.",
+  "@contentTargetGone": {
+    "placeholders": {
+      "instance": {}
+    }
+  },
   "sortRelevance": "Relevancia",
   "sortDownloads": "Descargas",
   "sortFollows": "Seguidores",
   "sortNewest": "Más nuevos",
   "sortUpdated": "Actualizados",
   "installIn": "Instalar en",
+  "installInInstance": "Instalar en {instance}",
+  "@installInInstance": {
+    "placeholders": {
+      "instance": {}
+    }
+  },
   "installInWorld": "Mundo",
   "chooseInstance": "Elige una instancia",
   "chooseInstanceFirst": "Elige una instancia para ver las versiones compatibles.",
@@ -952,13 +968,30 @@
       }
     }
   },
-  "installPartial": "{name} instalado, pero se omitieron {count, plural, =1{1 dependencia} other{{count} dependencias}}",
+  "installPartial": "{name} instalado en {instance}, pero {count, plural, =1{se omitió 1 dependencia} other{se omitieron {count} dependencias}}",
   "@installPartial": {
     "placeholders": {
       "name": {},
+      "instance": {},
       "count": {
         "type": "int"
       }
+    }
+  },
+  "installUpdated": "{name} actualizado a {version} en {instance}",
+  "@installUpdated": {
+    "placeholders": {
+      "name": {},
+      "version": {},
+      "instance": {}
+    }
+  },
+  "installFailed": "No se pudo instalar {name} en {instance}. {reason}",
+  "@installFailed": {
+    "placeholders": {
+      "name": {},
+      "instance": {},
+      "reason": {}
     }
   },
   "cfKeyNeededTitle": "CurseForge necesita una clave de API",

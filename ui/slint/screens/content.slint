@@ -1,9 +1,9 @@
 // Contenido (content_page.dart, project_sheet.dart, modpack_dialog.dart):
 // buscador de Modrinth (y de CurseForge si hay clave guardada) con filtros
-// y scroll infinito, destino al entrar desde una instancia, ficha lateral
+// y scroll infinito, la instancia de destino al entrar desde una, ficha lateral
 // con versiones e instalación, e importación de modpacks con progreso. Rust (`content.rs`) es la fuente
 // de verdad: aquí solo hay vista. Se explora una edición: Java, Bedrock (CurseForge) u Horizon
-// (su registro); sin destino, los chips de edición la eligen.
+// (su registro); con destino manda su instancia y, sin él, los chips de edición la eligen.
 
 import { GroupItem } from "../components/group.slint";
 import { Palette, Theme, Type } from "../theme.slint";
@@ -72,11 +72,11 @@ export global ContentState {
     // Filtros (valores del núcleo; "" = cualquiera).
     in property <string> source: "modrinth";
     in property <string> kind: "mod";
-    // Their dropdowns write the choice here: with a one-way binding they would keep it after the
-    // filters are removed.
+    // Two-way: the control writes its pick and Rust has the last word. With a one-way binding the
+    // dropdowns would keep it after the filters are removed.
     in-out property <string> mc;
     in-out property <string> loader;
-    in property <string> sort: "relevance";
+    in-out property <string> sort: "relevance";
     // Texto del buscador (estado de vista: Rust no lo pisa).
     in-out property <string> text;
     in property <bool> uses-loader: true;
@@ -96,11 +96,14 @@ export global ContentState {
     in property <[ProjectItem]> items;
     // Al cambiar los filtros, la lista vuelve arriba.
     in property <int> scroll-serial;
-    // Destino (desde una instancia).
+    // Destino (desde una instancia): lo que se instala va ahí. Two-way, like the filters.
     in property <bool> has-target;
-    in property <InstanceItem> target;
-    in property <string> target-line;
-    in property <string> target-world;
+    in-out property <string> target-id;
+    in property <string> target-name;
+    // «Sin instancia» ("") y las que admiten lo que se busca.
+    in property <[SelectOption]> target-options;
+    // The target loads mods.
+    in property <bool> target-mods: true;
 
     // Ficha.
     in property <bool> sheet-open;
@@ -115,14 +118,14 @@ export global ContentState {
     in property <string> sheet-versions-title;
     in property <bool> sheet-pack;
     in property <[SelectOption]> sheet-instance-options;
-    in property <string> sheet-instance;
+    in-out property <string> sheet-instance;
     in property <bool> sheet-has-worlds;
     // Se elige mundo (datapacks; packs de Bedrock, donde es opcional: "" = ninguno).
     in property <bool> sheet-wants-world;
     in property <bool> sheet-world-optional;
     in property <string> sheet-world-label;
     in property <[SelectOption]> sheet-world-options;
-    in property <string> sheet-world;
+    in-out property <string> sheet-world;
     // Bedrock: «El autor no deja bajar…» ("" = no hace falta) y si hay página que abrir.
     in property <string> sheet-blocked;
     in property <bool> sheet-has-page;
@@ -183,7 +186,8 @@ export global ContentState {
     callback install(string);
     callback import-modpack();
     callback back-to-instance();
-    callback clear-target();
+    // Another instance to install into; "" = none.
+    callback target-picked(string);
     callback sheet-close();
     callback sheet-pick-instance(string);
     callback sheet-pick-world(string);
@@ -357,7 +361,8 @@ component ProjectCard inherits ListCell {
             }
             if !root.item.installed: InstallButton {
                 text: @tr("install");
-                label: root.item.pack ? @tr("modpackInstall") : @tr("install");
+                label: root.item.pack ? @tr("modpackInstall")
+                    : ContentState.has-target ? @tr("installInInstance", ContentState.target-name) : @tr("install");
                 busy: root.item.busy;
                 accessible-id: "card-play";
                 clicked => { root.install(); }
@@ -463,52 +468,10 @@ component IconAction inherits Rectangle {
         width: 40px;
         height: 40px;
         border-radius: Theme.radius-control;
-        background: ta.has-hover ? Palette.surface2 : transparent;
+        background: ta.has-hover ? Palette.hover : transparent;
         Icon { glyph: root.icon; size: root.icon-size; }
     }
     ta := TipArea { tip: root.tooltip; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
-}
-
-// Aviso de destino (_TargetBanner): «Añadiendo a X · 1.21.4 · Fabric».
-component TargetBanner inherits Rectangle {
-    height: 66px;
-    border-radius: Theme.radius-card;
-    background: Palette.accent-fill(0.4);
-    border-width: Theme.hairline;
-    border-color: Palette.accent.with-alpha(0.35);
-    accessible-role: groupbox;
-    accessible-id: "target";
-    HorizontalLayout {
-        x: 1px;
-        width: parent.width - 2px;
-        padding-left: 12px;
-        padding-right: 8px;
-        padding-top: 8px;
-        padding-bottom: 8px;
-        VerticalLayout {
-            alignment: center;
-            InstanceIcon { item: ContentState.target; size: 32px; }
-        }
-        Rectangle { width: 12px; }
-        HorizontalLayout {
-            horizontal-stretch: 1;
-            alignment: start;
-            Txt { text: @tr("contentTargetPrefix"); style: Type.body-medium; y: (parent.height - self.height) / 2; }
-            Txt { text: ContentState.target.name; style: { size: Type.body-medium.size, weight: 600, line-height: Type.body-medium.line-height, letter-spacing: 0, nudge: Type.body-medium.nudge }; y: (parent.height - self.height) / 2; }
-            Txt { text: ContentState.target-line + ContentState.target-world; style: Type.body-medium; color: Palette.text-secondary; y: (parent.height - self.height) / 2; horizontal-stretch: 1; }
-        }
-        VerticalLayout {
-            alignment: center;
-            TextButton {
-                text: @tr("contentBackToInstance");
-                icon: Icons.arrow-back;
-                height: 48px;
-                accessible-id: "back-to-instance";
-                clicked => { ContentState.back-to-instance(); }
-            }
-        }
-        IconAction { icon: Icons.close; tooltip: @tr("contentClearTarget"); accessible-id: "clear-target"; clicked => { ContentState.clear-target(); } }
-    }
 }
 
 export component ContentPage inherits Rectangle {
@@ -518,9 +481,11 @@ export component ContentPage inherits Rectangle {
     property <length> avail: root.width - 2 * pad;
     // Cabecera: título y subtítulo, 4 entre ellos.
     property <length> header-h: title.height + 4px + subtitle.height;
-    // El aviso de destino o, sin él, los chips de edición.
-    property <length> target-h: ContentState.has-target ? 66px + 16px : ContentState.show-editions ? 36px + 16px : 0;
-    property <length> search-y: top + header-h + 16px + target-h;
+    // The smallest window: names go before versions.
+    property <bool> narrow: root.avail < 1000px;
+    // Los chips de edición, sin destino.
+    property <length> editions-h: !ContentState.has-target && ContentState.show-editions ? 36px + 16px : 0px;
+    property <length> search-y: top + header-h + 16px + editions-h;
     property <length> pills-y: search-y + 48px + 12px;
     property <length> body-y: pills-y + 36px + 16px;
     // Columnas de 640 como mucho, con 12 entre tarjetas.
@@ -532,8 +497,29 @@ export component ContentPage inherits Rectangle {
     property <int> search-asked;
     init => { ContentState.shown(); }
 
+    property <PillItem> k-mods: { value: "mod", label: @tr("kindMods"), count: -1 };
+    property <PillItem> k-packs: { value: "resourcepack", label: @tr("kindResourcepacks"), count: -1 };
+    property <PillItem> k-shaders: { value: "shader", label: @tr("kindShaders"), count: -1 };
+    property <PillItem> k-datapacks: { value: "datapack", label: @tr("kindDatapacks"), count: -1 };
+    property <PillItem> k-modpacks: { value: "modpack", label: @tr("kindModpacks"), count: -1 };
+    property <[PillItem]> bedrock-kinds: [
+        { value: "addon", label: @tr("kindAddons"), count: -1 },
+        { value: "texture", label: @tr("kindTextures"), count: -1 },
+        { value: "world", label: @tr("kindWorlds"), count: -1 },
+    ];
+
+    // The arrow starts at the margin: its touch area is wider than the glyph.
+    if ContentState.has-target: IconAction {
+        x: root.pad - 12px;
+        y: title.y + (title.height - self.height) / 2;
+        icon: Icons.arrow-back;
+        icon-size: 20px;
+        tooltip: @tr("contentBackTo", ContentState.target-name);
+        accessible-id: "back-to-instance";
+        clicked => { ContentState.back-to-instance(); }
+    }
     title := Txt {
-        x: root.pad;
+        x: root.pad + (ContentState.has-target ? 36px : 0px);
         y: root.top;
         text: @tr("contentTitle");
         style: Type.headline-medium;
@@ -575,11 +561,6 @@ export component ContentPage inherits Rectangle {
             clicked => { ContentState.import-modpack(); }
         }
     }
-    if ContentState.has-target: TargetBanner {
-        x: root.pad;
-        y: root.top + root.header-h + 16px;
-        width: root.avail;
-    }
     if !ContentState.has-target && ContentState.show-editions: PillTabs {
         x: root.pad;
         y: root.top + root.header-h + 16px;
@@ -609,7 +590,26 @@ export component ContentPage inherits Rectangle {
             property <int> asked: root.search-asked;
             changed asked => { self.focus(); }
         }
-        if ContentState.uses-mc: HorizontalLayout {
+        // With a target, its instance is the version and the loader.
+        if ContentState.has-target: HorizontalLayout {
+            horizontal-stretch: 0;
+            Rectangle { width: 12px; }
+            SelectButton {
+                max-width: root.narrow ? 380px : 480px;
+                prefix: @tr("installIn");
+                detail: !root.narrow;
+                options: ContentState.target-options;
+                value <=> ContentState.target-id;
+                value-name: ContentState.target-name;
+                accessible-id: "target";
+                changed(v) => {
+                    ContentState.target-picked(v);
+                    // This button goes away with the target.
+                    if v == "" { root.search-asked += 1; }
+                }
+            }
+        }
+        if ContentState.uses-mc && !ContentState.has-target: HorizontalLayout {
             horizontal-stretch: 0;
             Rectangle { width: 12px; }
             SelectButton {
@@ -621,7 +621,7 @@ export component ContentPage inherits Rectangle {
                 changed(v) => { ContentState.mc-changed(v); }
             }
         }
-        if ContentState.uses-loader: HorizontalLayout {
+        if ContentState.uses-loader && !ContentState.has-target: HorizontalLayout {
             horizontal-stretch: 0;
             Rectangle { width: 8px; }
             SelectButton {
@@ -633,11 +633,11 @@ export component ContentPage inherits Rectangle {
                 changed(v) => { ContentState.loader-changed(v); }
             }
         }
-        Rectangle { width: ContentState.uses-mc ? 8px : 12px; }
+        Rectangle { width: ContentState.uses-mc || ContentState.has-target ? 8px : 12px; }
         SelectButton {
             icon: Icons.sort;
             options: ContentState.sort-options;
-            value: ContentState.sort;
+            value <=> ContentState.sort;
             accessible-id: "filter";
             changed(v) => { ContentState.sort-changed(v); }
         }
@@ -646,22 +646,12 @@ export component ContentPage inherits Rectangle {
         x: root.pad;
         y: root.pills-y;
         height: 36px;
-        items: ContentState.edition == "bedrock" ? [
-            { value: "addon", label: @tr("kindAddons"), count: -1 },
-            { value: "texture", label: @tr("kindTextures"), count: -1 },
-            { value: "world", label: @tr("kindWorlds"), count: -1 },
-        ] : ContentState.edition == "horizon" ? [
-            { value: "mod", label: @tr("kindMods"), count: -1 },
-            { value: "shader", label: @tr("kindShaders"), count: -1 },
-            { value: "resourcepack", label: @tr("kindResourcepacks"), count: -1 },
-            { value: "datapack", label: @tr("kindDatapacks"), count: -1 },
-        ] : [
-            { value: "mod", label: @tr("kindMods"), count: -1 },
-            { value: "resourcepack", label: @tr("kindResourcepacks"), count: -1 },
-            { value: "shader", label: @tr("kindShaders"), count: -1 },
-            { value: "datapack", label: @tr("kindDatapacks"), count: -1 },
-            { value: "modpack", label: @tr("kindModpacks"), count: -1 },
-        ];
+        // A modpack makes an instance of its own: with a target there is none.
+        items: ContentState.edition == "bedrock" ? root.bedrock-kinds
+            : ContentState.edition == "horizon" ? [root.k-mods, root.k-shaders, root.k-packs, root.k-datapacks]
+            : !ContentState.has-target ? [root.k-mods, root.k-packs, root.k-shaders, root.k-datapacks, root.k-modpacks]
+            : ContentState.target-mods ? [root.k-mods, root.k-packs, root.k-shaders, root.k-datapacks]
+            : [root.k-packs, root.k-shaders, root.k-datapacks];
         selected: ContentState.kind;
         changed(v) => { ContentState.kind-changed(v); }
     }
@@ -928,7 +918,7 @@ component ProjectSheet inherits Rectangle {
                     Rectangle { height: 8px; }
                     SelectButton {
                         options: ContentState.sheet-instance-options;
-                        value: ContentState.sheet-instance;
+                        value <=> ContentState.sheet-instance;
                         menu-min-width: 472px;
                         accessible-id: "sheet-select";
                         changed(v) => { if v != "" { ContentState.sheet-pick-instance(v); } }
@@ -941,7 +931,7 @@ component ProjectSheet inherits Rectangle {
                         if ContentState.sheet-has-worlds: SelectButton {
                             icon: Icons.public;
                             options: ContentState.sheet-world-options;
-                            value: ContentState.sheet-world;
+                            value <=> ContentState.sheet-world;
                             accessible-id: "world-select";
                             changed(v) => { if v != "" || ContentState.sheet-world-optional { ContentState.sheet-pick-world(v); } }
                         }

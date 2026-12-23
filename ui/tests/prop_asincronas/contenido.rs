@@ -106,6 +106,7 @@ enum Shown {
 /// order:
 /// - the versions shown are always those of the project and instance of the open page, and
 ///   of its last request;
+/// - an instance that leaves the list takes its versions with it, and also the ones on their way;
 /// - after closing, no late response reopens or touches the page;
 /// - a page in "loading" always has its current request on its way (also with another
 ///   instance with the same filters: it is not requested again).
@@ -117,6 +118,13 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
     let (ui, ctl) = comun::shell();
     let rec = Rec::default();
     let content = Content::new(&ui, ctl.clone(), Box::new(rec.clone()));
+    // As in the app: Contenido follows the list of instances.
+    let weak = Rc::downgrade(&content);
+    ctl.on_refresh(move |_| {
+        if let Some(c) = weak.upgrade() {
+            c.refresh();
+        }
+    });
     ui.show().unwrap();
     ui.set_route(Route::Content);
     ui.invoke_route_changed(Route::Content);
@@ -183,7 +191,8 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
             }
             Op::Close | Op::Pick(_) => {}
         }
-        let changed_sheet = open && matches!(op, Op::Open(_) | Op::Pick(_));
+        // Without its instance in the list, the page goes back to having none.
+        let changed_sheet = open && matches!(op, Op::Open(_) | Op::Pick(_) | Op::Instances(_));
         if changed_sheet {
             // The query that corresponds to the instance the page shows.
             let instance = st.get_sheet_instance().to_string();

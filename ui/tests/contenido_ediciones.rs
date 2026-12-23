@@ -256,8 +256,16 @@ fn explorar_por_chips(a: &App, out: &Path, lang: &str) {
     let chips = etiquetas(&a.ui, "edition-pill");
     assert_eq!(chips.len(), 3, "Java, Bedrock y Horizon: {chips:?}");
 
-    // Bedrock: CurseForge, add-ons, no version or loader, and it remembers it.
+    // Bedrock: CurseForge, add-ons, no version or loader, and it remembers it. It starts at its
+    // first kind, whatever was picked in Java.
+    click(&by_id(&a.ui, "kind-pill")[2]);
+    assert_eq!(a.st().get_kind(), "shader");
+    a.busquedas();
     click(&by_id(&a.ui, "edition-pill")[1]);
+    assert_eq!(
+        by_id(&a.ui, "kind-pill")[0].accessible_checked(),
+        Some(true)
+    );
     assert_eq!(a.st().get_edition(), "bedrock");
     assert_eq!(a.ctl.content_edition(), "bedrock");
     let b = a.busquedas();
@@ -484,13 +492,40 @@ fn explorar_con_destino_bedrock(a: &App, out: &Path, lang: &str) {
         "{b:?}"
     );
     a.contestar();
+    // Another build loads other things: the same search again.
+    let mut lista = instancias();
+    let h = lista.iter_mut().find(|r| r.id == HORIZON).unwrap();
+    h.meta = "26.3 · nightly 2026-12-20".into();
+    a.ctl.set_instances(lista);
+    settle();
+    let b = a.busquedas();
+    assert_eq!(b.len(), 1, "{b:?}");
+    assert!(
+        b[0].starts_with(&format!("search horizon {HORIZON} horizon shader «» 0 ")),
+        "{b:?}"
+    );
+    a.ctl.set_instances(instancias());
+    settle();
+    a.contestar();
+    a.rec.take();
+    // Without the target, the whole registry and not what that build loads.
+    a.st().invoke_target_picked("".into());
+    settle();
+    assert_eq!(a.content.filters().instance, None);
+    let b = a.busquedas();
+    assert_eq!(b.len(), 1, "{b:?}");
+    assert!(
+        b[0].starts_with("search horizon horizon shader «» 0 "),
+        "{b:?}"
+    );
+    a.contestar();
     a.rec.take();
 }
 
 /// «Instalar» on a card the author does not allow downloading: the notice goes to the
 /// detail of THAT project. If there is no detail to say it (the project is no longer in the
-/// list, or another is open, which is not overwritten), the failure message comes out in a
-/// notice.
+/// list, or another is open, which is not overwritten) or it would offer another instance, the
+/// failure message comes out in a notice.
 fn descarga_bloqueada_sin_su_ficha(a: &App) {
     a.content.open_for(BEDROCK, None, None);
     settle();
@@ -516,6 +551,11 @@ fn descarga_bloqueada_sin_su_ficha(a: &App) {
         (req, f)
     };
     let titulo = |a: &App| etiquetas(&a.ui, "txt-sheet-title");
+    let avisa = |project: &str| {
+        let text = a.ui.get_toast_message();
+        assert!(text.contains("Isla Bedrock"), "{text}");
+        assert!(text.ends_with(&format!("no se baja {project}")), "{text}");
+    };
 
     // Another detail open: it is neither replaced nor does it receive another project's notice.
     a.content.open_sheet("1002");
@@ -527,7 +567,7 @@ fn descarga_bloqueada_sin_su_ficha(a: &App) {
     settle();
     assert_eq!(titulo(a), antes, "la ficha de otro proyecto sigue igual");
     assert!(a.st().get_sheet_blocked().is_empty());
-    assert_eq!(a.ui.get_toast_message(), "no se baja 1001");
+    avisa("1001");
     a.st().invoke_sheet_close();
     settle();
 
@@ -537,7 +577,42 @@ fn descarga_bloqueada_sin_su_ficha(a: &App) {
     a.content.install_done(&req, Err(f));
     settle();
     assert!(!a.content.sheet_open());
-    assert_eq!(a.ui.get_toast_message(), "no se baja 9999");
+    avisa("9999");
+
+    // The page is on another instance by now: a detail would offer that one, so none opens.
+    let mut lista = instancias();
+    let mut otra = lista.iter().find(|r| r.id == BEDROCK).unwrap().clone();
+    otra.id = "otra-isla".into();
+    otra.name = "Otra isla".into();
+    lista.push(otra);
+    a.ctl.set_instances(lista);
+    a.st().invoke_target_picked("otra-isla".into());
+    settle();
+    let falla = || {
+        let (req, f) = bloqueada("1001");
+        a.ui.set_toast_message("".into());
+        a.content.install_done(&req, Err(f));
+        settle();
+        avisa("1001");
+    };
+    falla();
+    assert!(!a.content.sheet_open());
+    // With its detail open on the other instance, it says it is blocked, and still which one was
+    // left without it.
+    a.content.open_sheet("1001");
+    settle();
+    falla();
+    assert_eq!(a.st().get_sheet_instance(), "otra-isla");
+    assert!(!a.st().get_sheet_blocked().is_empty());
+    a.st().invoke_sheet_close();
+    // Without a target, after leaving by the rail.
+    a.ui.set_route(Route::Settings);
+    a.ui.invoke_route_changed(Route::Settings);
+    settle();
+    falla();
+    assert!(!a.content.sheet_open());
+    a.ctl.set_instances(instancias());
+    settle();
     a.rec.take();
 }
 

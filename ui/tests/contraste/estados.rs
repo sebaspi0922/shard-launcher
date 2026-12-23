@@ -203,6 +203,7 @@ pub const ESTADOS: &[Estado] = &[
     // Ajustes without its index.
     estrecha("settings_es"),
     estrecha("content_search_es"),
+    estrecha("content_target_es"),
     estrecha("instances_noresults_es"),
     estrecha("skins_es"),
     estrecha("instance_content_es"),
@@ -235,6 +236,7 @@ pub const ESTADOS: &[Estado] = &[
     foto("settings_es", "foto clara", Fondo::Claro, 0.45),
     foto("settings_es", "foto oscura", Fondo::Oscuro, 0.45),
     foto("content_search_es", "foto clara", Fondo::Claro, 0.45),
+    foto("content_target_es", "foto clara", Fondo::Claro, 0.45),
     foto("skins_es", "foto clara", Fondo::Claro, 0.45),
     Estado {
         poner: |c| c.ui.global::<SkinsState>().set_from_url(true),
@@ -579,6 +581,9 @@ pub const ESTADOS: &[Estado] = &[
             x.installed = i % 2 == 1;
             x.busy = i % 2 == 0;
         }));
+    }),
+    est("content_target_es", "elegir destino", |c| {
+        click(&by_id(c.ui, "target")[0])
     }),
     est("content_search_es", "menú abierto", |c| {
         click(&by_id(c.ui, "filter")[0])
