@@ -38,7 +38,7 @@ Al juntar todo, dos ramas chocan con #628 en `core/src/instance.rs`:
 
 - **Cada arreglo** tiene una prueba que falla sin él y pasa con él. Una segunda revisión quitó los arreglos y lo volvió a comprobar.
 - **Todas las ramas juntas** sobre el `main` de hoy: pasan todas las pruebas del núcleo menos dos. Esas dos (`borrar_con_papelera_inaccesible…` e `id_libre_con_instancias_inaccesibles…`) también fallan en `main` aquí, porque la máquina corre como root.
-- **Interfaz con todo junto**: en curso al escribir esto.
+- **Interfaz con todo junto**: pasan las 337 pruebas internas y los 13 grupos que elegí de las partes tocadas. Los demás los corre la CI.
 - **CI de los PR**: en curso al escribir esto.
 
 **No probé:** Windows ni macOS a mano, la app real en una pantalla, Forge o Java descargados de verdad (la red de aquí no deja), ni un corte de luz real.
