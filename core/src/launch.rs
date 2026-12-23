@@ -410,7 +410,11 @@ impl Core {
         let major = installed.version.java_major();
         let java = match &instance.java.path {
             Some(p) => p.clone(),
-            None => self.java_for(major, Some(&instance.id)).await?,
+            None => {
+                self.java_for_game(instance.game.loader, major, Some(&instance.id))
+                    .await?
+                    .path
+            }
         };
 
         let server = opts.server.as_deref().map(parse_server).transpose()?;
