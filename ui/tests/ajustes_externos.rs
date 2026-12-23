@@ -711,7 +711,7 @@ fn fallo_y_reabrir() {
 
 /// A slider of Settings, once dragged, still goes where the number next to it goes: blur and
 /// darkening to the saved preferences, the simultaneous downloads to the value of the CLI and
-/// back to the disk after a save that failed.
+/// back to the disk after a save that failed. The first press, without the focus, already drags.
 fn los_deslizadores_arrastrados_siguen_al_valor() {
     let a = app();
     // The sliders are found by their text: "automatic" would be English on macOS.
@@ -741,8 +741,6 @@ fn los_deslizadores_arrastrados_siguen_al_valor() {
         shown.replace(',', ".").parse::<f32>().unwrap()
     };
     let drag = |label, from: f32, to: f32| {
-        // With the focus from before: this is about the drag, not about the first press.
-        click(&slider(label));
         let s = slider(label);
         let (p, size) = (s.absolute_position(), s.size());
         assert!(

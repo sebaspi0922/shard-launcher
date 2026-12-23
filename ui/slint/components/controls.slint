@@ -160,6 +160,8 @@ export component Slider inherits Rectangle {
     }
     fs := FocusScope {
         enabled: root.enabled;
+        // It is over `ta`: taking the focus itself, it would keep the first press.
+        focus-on-click: false;
         key-pressed(e) => {
             if e.text == Key.LeftArrow || e.text == Key.DownArrow {
                 root.set(root.value - root.nudge);
