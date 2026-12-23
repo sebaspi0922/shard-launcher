@@ -940,6 +940,9 @@ impl Core {
     /// Sends the instance to the trash.
     /// Its backups go with it (`trash/<trash_id>/.backups`).
     pub async fn delete_instance(&self, id: &str) -> Result<TrashedInstance> {
+        // A save halfway would create the folder again after the move, with only `instance.json`.
+        let _guard = self.inner.instances_lock.lock().await;
+        let _turn = self.save_turn("instances").await;
         let instance = self.get_instance(id).await?;
         // From here on, the real folder id: `id` may come with other case (Windows, macOS) and
         // would not match the one of the watched game.
@@ -3880,6 +3883,31 @@ mod tests {
                 (Some(n), 60 * u64::from(n)),
                 "round {n}"
             );
+        }
+    }
+
+    /// A delete that starts while a setting is being saved, here or in another process, does not
+    /// leave in its place an instance with the `instance.json` and nothing else.
+    #[tokio::test]
+    async fn deleting_during_a_save_leaves_no_ghost() {
+        for here in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = core(dir.path()).await;
+            let id = nueva(&core, "Survival").await.id;
+            let (lock, turn) = if here {
+                (Some(core.inner.instances_lock.lock().await), None)
+            } else {
+                (None, core.save_turn("instances").await)
+            };
+            let read = core.get_instance(&id).await.unwrap();
+            let save = async {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                core.save_instance(&read).await.unwrap();
+                drop((lock, turn));
+            };
+            let (deleted, ()) = tokio::join!(core.delete_instance(&id), save);
+            deleted.unwrap();
+            assert!(carpetas(&core).is_empty(), "saving here: {here}");
         }
     }
 }
