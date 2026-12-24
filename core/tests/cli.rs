@@ -60,11 +60,19 @@ fn run(data: &Path, args: &[&str], bin: Option<&Path>) -> Run {
 
 /// Leaves in the HTTP cache a version manifest with only 1.21.1.
 fn seed_manifest(data: &Path) {
-    let url = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
     let body = json!({
         "latest": {"release": "1.21.1", "snapshot": "1.21.1"},
         "versions": [{"id": "1.21.1", "type": "release", "url": "https://example.invalid/1.21.1.json"}],
     });
+    seed_http(
+        data,
+        "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
+        &body,
+    );
+}
+
+/// Leaves `body` in the HTTP cache as the answer of `url`.
+fn seed_http(data: &Path, url: &str, body: &Value) {
     let entry = json!({
         "url": url, "etag": null, "last_modified": null,
         "fetched_at": 0, "body": body.to_string(),
@@ -1386,7 +1394,7 @@ fn lan_status_link_off_and_setup_offline() {
 
     let off = json!({
         "instance_id": "humo", "installed": false, "enabled": false,
-        "file": null, "version": null,
+        "compatible": null, "file": null, "version": null,
     });
     let status = shard(data, &["lan", "status", "humo"]);
     assert_eq!(status.code, 0, "{}", status.stderr);
@@ -1404,6 +1412,56 @@ fn lan_status_link_off_and_setup_offline() {
     let setup = shard(data, &["lan", "setup", "humo", "--dry-run"]);
     assert_ne!(setup.code, 0);
     assert_eq!(setup.json["error"], "offline", "{}", setup.json);
+}
+
+/// An instance that moved to a Minecraft version its active e4mc is not for: `lan status` does
+/// not call it ready and `lan setup` gives `lan_unsupported`. Without Modrinth's answer, it is
+/// not called incompatible.
+#[test]
+fn lan_status_of_an_e4mc_for_another_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let made = shard(
+        data,
+        &[
+            "instance", "create", "Humo", "--mc", "1.21.1", "--loader", "fabric",
+        ],
+    );
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    let inst = data.join("instances/humo");
+    write(&inst.join("game/mods/e4mc.jar"), b"jar");
+    let index = json!({"schema": 1, "files": [{
+        "type": "mod", "file": "e4mc.jar", "enabled": true, "source": "modrinth",
+        "project_id": "qANg5Jrr", "version_id": "RNDvrMAd", "version_number": "6.2.3-fabric-modern",
+    }]});
+    write(&inst.join("content.json"), index.to_string().as_bytes());
+
+    let unknown = shard(data, &["lan", "status", "humo"]).json;
+    assert_eq!(unknown["compatible"], Value::Null, "{unknown}");
+    assert_eq!(unknown["enabled"], true, "{unknown}");
+
+    let api = "https://api.modrinth.com/v2";
+    let list = "project/qANg5Jrr/version?include_changelog=false\
+                &loaders=%5B%22fabric%22%5D&game_versions=%5B%221.21.1%22%5D";
+    seed_http(data, &format!("{api}/{list}"), &json!([]));
+    let build = json!({
+        "id": "RNDvrMAd", "project_id": "qANg5Jrr", "game_versions": ["26.1", "26.3"],
+        "loaders": ["fabric", "quilt"],
+    });
+    seed_http(data, &format!("{api}/version/RNDvrMAd"), &build);
+    let status = shard(data, &["lan", "status", "humo"]);
+    assert_eq!(status.code, 0, "{}", status.stderr);
+    assert_eq!(
+        status.json,
+        json!({
+            "instance_id": "humo", "installed": true, "enabled": false, "compatible": false,
+            "file": "e4mc.jar", "version": "6.2.3-fabric-modern",
+        })
+    );
+    let setup = shard(data, &["lan", "setup", "humo", "--dry-run"]);
+    assert_eq!(setup.code, 7, "{}", setup.json);
+    assert_eq!(setup.json["error"], "lan_unsupported", "{}", setup.json);
 }
 
 /// A jar with only a `fabric.mod.json`.
