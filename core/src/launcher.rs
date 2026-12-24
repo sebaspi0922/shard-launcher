@@ -53,7 +53,7 @@ pub(crate) struct Inner {
     pub games: Mutex<HashMap<u64, GameInfo>>,
     /// Serializes the closing of game sessions (`reconcile_*`, `end_watched_session`),
     /// so the time of each one is added only once in this process. It is taken before
-    /// `games` and `instances_lock`, never after.
+    /// `games` and `instances_lock`, never after, and with `Core::sessions_turn`.
     pub sessions_lock: Mutex<()>,
     /// Games that Shard asked to close (`Core::stop_instance`, `Core::stop_game`): their death
     /// by a signal is expected, not a failure.
