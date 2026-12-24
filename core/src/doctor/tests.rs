@@ -378,6 +378,11 @@ fn the_id_of_the_jar_counts_more_than_its_name() {
         Some("sodium-fabric-0.5.13+mc1.20.1.jar")
     );
     assert!(!x.params.contains_key("alternatives"));
+
+    // Once it is disabled, the one that only starts like it does not take its place.
+    input.mods[1].enabled = false;
+    input.applied = vec![x.fix.clone().unwrap()];
+    assert_eq!(kinds(&analyze(&input)), ["fixed_since_last_game"]);
     assert!(
         d.iter()
             .all(|x| x.culprit.as_deref() != Some("sodium-extra-0.5.9+mc1.20.1.jar"))
