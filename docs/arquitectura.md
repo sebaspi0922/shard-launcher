@@ -54,7 +54,7 @@ Dependency rule: `core` knows nothing about Flutter or frb. `app/rust` depends o
 | `auth` | `msa` (SISU login with `minecraft-auth`, device code), `xbox` (XErr messages), `mc` (profile, skins, capes), `offline` (UUID v3 `OfflinePlayer:<nombre>`), `yggdrasil` (Shard accounts); `accounts` stores the public accounts in JSON and the secrets in the keyring |
 | `meta` | Mojang manifest, version JSON, `inheritsFrom` and merge, rules (`os`, `arch`, `features`), assets index |
 | `loader` | `fabric`, `quilt` (JSON profile from meta), `forge`/`neoforge` (official installer `--installClient`, see D6) |
-| `java` | Detection (override, managed, PATH, typical paths per OS), installation from Adoptium with checksum, selection by major |
+| `java` | Detection (override, managed, PATH, typical paths per OS), installation from Adoptium with checksum, selection by major (a newer one is fine for vanilla; with a loader, the exact one) |
 | `instance` | Model, CRUD, 30-day trash, version change, icon, playtime |
 | `launch` | Launch plan (pending downloads), natives, classpath, argument substitution, quickPlay/`--server`, resolution, process, logs, crash, exit |
 | `logs` | Strips ANSI, crash report path, tail of `latest.log`/crash report |
@@ -89,7 +89,7 @@ enum Event {
     Progress { task_id, owner?, stage, done, total, unit },   // files or bytes; owner = instance, if known
     TaskFinished { task_id, result },
     GameLog { game_id, stream: LogStream, line: String },
-    GameCrashed { game_id, crash_report: Option<PathBuf> },
+    GameCrashed { game_id, instance_id, crash_report: Option<PathBuf>, signal: Option<i32> },  // signal: Unix only
     GameExited { game_id, instance_id, code, seconds_played },
     DoctorAlert { instance_id },
     LanLink { game_id, instance_id, domain } / LanLinkEnded { game_id, instance_id },  // e4mc (lan.rs)
@@ -166,6 +166,7 @@ Root `<data>`: `~/.local/share/<app-id>` (Linux), `%APPDATA%\<app-id>` (Windows)
   servers.json             quick servers
   update-installed.json    last version the updater left in the AppImage, with its path and date: it does not go down in version between processes
   .import.lock             locked while an import from another launcher runs
+  locks/                   empty files that order the work of several Shard processes (`core/src/file_lock.rs`)
   cache/http/              JSON responses with cache metadata
   cache/java-probe.json    version of each Java already probed, with the fingerprint of its files
   versions/<id>/<id>.json  version JSON as is (Mojang, loader profiles, installers)

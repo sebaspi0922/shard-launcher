@@ -8,7 +8,7 @@
 //! proceso.
 
 mod comun;
-use comun::{by_id, teclado};
+use comun::{by_id, by_label, teclado};
 
 use std::rc::Rc;
 
@@ -116,12 +116,6 @@ fn app(lang: &str) -> App {
 
 fn settle() {
     i_slint_backend_testing::testing_backend::mock_elapsed_time(600);
-}
-
-fn by_label(ui: &MainWindow, label: &str) -> ElementHandle {
-    ElementHandle::find_by_accessible_label(ui, label)
-        .next()
-        .unwrap_or_else(|| panic!("no hay «{label}»"))
 }
 
 fn shown(ui: &MainWindow, label: &str) -> bool {

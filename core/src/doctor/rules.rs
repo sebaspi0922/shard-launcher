@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use super::fabric_messages;
 use super::{Category, Diagnosis, DoctorInput, FixAction, JarMeta, ModFile, Severity};
 
 macro_rules! re {
@@ -106,6 +107,10 @@ pub(crate) fn attach_evidence(d: &mut Diagnosis, input: &DoctorInput) {
         return;
     }
     let culprit = d.culprit.as_deref().map(str::to_lowercase);
+    let about_dependencies = matches!(
+        d.kind.as_str(),
+        "missing_dependency" | "dependency_version_mismatch"
+    );
     let sources = [
         ("crash_report", input.crash_text.as_deref()),
         ("hs_err", input.hs_err_text.as_deref()),
@@ -116,7 +121,8 @@ pub(crate) fn attach_evidence(d: &mut Diagnosis, input: &DoctorInput) {
             let Some(text) = text else { continue };
             for (i, line) in text.lines().enumerate() {
                 let l = line.to_lowercase();
-                if !keys.iter().any(|k| l.contains(k)) {
+                let localized = about_dependencies && fabric_messages::is_dependency_line(&l);
+                if !localized && !keys.iter().any(|k| l.contains(k)) {
                     continue;
                 }
                 if with_culprit && !culprit.as_deref().is_some_and(|c| l.contains(c)) {

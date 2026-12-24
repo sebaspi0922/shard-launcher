@@ -3,7 +3,7 @@
 //! `BEDROCK_CAPTURAS`) for review.
 
 mod comun;
-use comun::{NoActions, by_id};
+use comun::{NoActions, by_id, by_label};
 
 use std::path::{Path, PathBuf};
 
@@ -68,12 +68,6 @@ fn snap(ui: &MainWindow, path: &Path) {
         .unwrap()
         .write_image_data(buf.as_bytes())
         .unwrap();
-}
-
-fn by_label(ui: &MainWindow, label: &str) -> ElementHandle {
-    ElementHandle::find_by_accessible_label(ui, label)
-        .next()
-        .unwrap_or_else(|| panic!("no está «{label}»"))
 }
 
 fn engine(id: &str, name: &str, available: bool, version: Option<&str>) -> Engine {

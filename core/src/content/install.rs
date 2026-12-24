@@ -312,11 +312,18 @@ async fn check_update(
     };
     let renamed = new_disk != old_disk;
     // The active or disabled copy that really exists clashes (a folder `<n>.disabled/` is
-    // another active datapack, not a copy of `<n>`).
-    if renamed
-        && (tokio::fs::try_exists(&new_active).await.unwrap_or(false)
-            || existing_off(update.kind, &new_active).is_some())
-    {
+    // another active datapack, not a copy of `<n>`). Not if it is this same version, alone and
+    // where it goes: an update that was cut before deleting the old file, to be finished now.
+    let active = tokio::fs::try_exists(&new_active).await.unwrap_or(false);
+    let off = existing_off(update.kind, &new_active);
+    let cut = renamed
+        && active != off.is_some()
+        && off.as_ref().unwrap_or(&new_active) == &new_disk
+        && matches!(
+            check_dest(update.kind, &new_active, new_file.sha1.as_deref()).await,
+            Ok(DestState::Identical { .. })
+        );
+    if renamed && !cut && (active || off.is_some()) {
         return Err(Error::InvalidInput(format!(
             "cannot update: {} already exists",
             new_active.display()
@@ -541,17 +548,14 @@ impl Content {
             }
         }
 
-        let tasks: Vec<DownloadTask> = plan
-            .planned
-            .iter()
-            .filter(|p| matches!(p.state, DestState::Free))
-            .map(|p| DownloadTask {
-                url: p.file.url.clone(),
-                dest: p.dest.clone(),
-                sha1: p.file.sha1.clone(),
-                size: (p.file.size > 0).then_some(p.file.size),
-            })
-            .collect();
+        let task_of = |p: &Planned| DownloadTask {
+            url: p.file.url.clone(),
+            dest: p.dest.clone(),
+            sha1: p.file.sha1.clone(),
+            size: (p.file.size > 0).then_some(p.file.size),
+        };
+        let free = |p: &&Planned| matches!(p.state, DestState::Free);
+        let tasks: Vec<DownloadTask> = plan.planned.iter().filter(free).map(task_of).collect();
         for p in &plan.planned {
             if p.file.sha1.is_none() {
                 plan.warnings.push(format!(
@@ -563,12 +567,17 @@ impl Content {
         if dry_run {
             return Ok(outcome(inst.id, true, plan));
         }
-        let fresh: Vec<PathBuf> = tasks.iter().map(|t| t.dest.clone()).collect();
+        let fresh: Vec<(PathBuf, ContentKind, String)> = plan
+            .planned
+            .iter()
+            .filter(free)
+            .map(|p| (p.dest.clone(), p.kind, p.entry_file.clone()))
+            .collect();
 
         let task_id = next_task_id();
         let events = self.core.inner.events.clone();
         let concurrency = self.core.settings().await.max_concurrent_downloads;
-        let result = download_all(
+        let mut result = download_all(
             self.core.http(),
             tasks,
             concurrency,
@@ -585,6 +594,19 @@ impl Content {
             },
         )
         .await;
+        if result.is_ok() {
+            // A dependency shared with another install that failed in the meantime: it was not
+            // recorded yet, so that one deleted it.
+            let gone = plan
+                .planned
+                .iter()
+                .filter(|p| !matches!(p.state, DestState::Identical { disabled: true }))
+                .filter(|p| !p.dest.exists())
+                .map(task_of)
+                .collect();
+            result =
+                download_all(self.core.http(), gone, concurrency, Verify::Size, |_, _| {}).await;
+        }
         if result.is_ok() {
             quitar_puestas_a_mano(&game_dir, &mut plan).await;
         }
@@ -613,7 +635,7 @@ impl Content {
                         orphan_entries(&game_dir, &index, source.as_str(), &p.project.id).await,
                     );
                 }
-                update_index(&index_path, |idx| {
+                update_index(self, &inst.id, |idx| {
                     for (kind, file) in &orphans {
                         idx.remove(kind, file);
                     }
@@ -627,8 +649,14 @@ impl Content {
             Err(e) => Err(e),
         };
         if let Err(e) = recorded {
-            for path in fresh {
-                let _ = tokio::fs::remove_file(&path).await;
+            // What another install recorded in the meantime (a shared dependency) is its file now.
+            // An entry from before is not: its file was missing.
+            let recorded = load_index(&index_path).await.unwrap_or_default();
+            for (path, kind, file) in fresh {
+                let entry = recorded.find(kind.as_str(), &file);
+                if entry.is_none() || entry == index.find(kind.as_str(), &file) {
+                    let _ = tokio::fs::remove_file(&path).await;
+                }
             }
             self.core.inner.events.emit(Event::TaskFinished {
                 task_id,
@@ -1169,7 +1197,6 @@ impl Content {
     ) -> Result<UpdatedContent> {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
-        let index_path = self.index_path(&inst.id)?;
         let UpdatePlan {
             new_file,
             old_disk,
@@ -1210,7 +1237,7 @@ impl Content {
         let latest = update.latest.clone();
         let entry_file = new_entry_file.clone();
         let enabled = update.enabled;
-        update_index(&index_path, |idx| {
+        update_index(self, &inst.id, |idx| {
             let previous = idx.remove(kind, &old_file);
             idx.upsert(ContentFile {
                 kind: kind.into(),
@@ -1311,7 +1338,7 @@ impl Content {
             });
         }
         if !entries.is_empty() {
-            update_index(&self.index_path(&inst.id)?, |idx| {
+            update_index(self, &inst.id, |idx| {
                 for e in entries {
                     idx.upsert(e);
                 }

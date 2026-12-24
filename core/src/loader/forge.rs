@@ -540,7 +540,14 @@ pub async fn installed_id(
         return Ok(None);
     }
     let jar = installer.clone();
-    let info = blocking(move || inspect_installer(&jar)).await?;
+    let info = match blocking(move || inspect_installer(&jar)).await {
+        Ok(info) => info,
+        // Damaged (a power cut): `install` checks it and downloads it again.
+        Err(e) => {
+            tracing::warn!(error = %e, "the installer cannot be read; installing again");
+            return Ok(None);
+        }
+    };
     let complete = matches!(missing_generated(core, &info.id).await?, Some(m) if m.is_empty());
     Ok(complete.then_some(info.id))
 }
@@ -569,9 +576,11 @@ async fn install_from_jar(
     let mark = unfinished_mark(installer);
     write_atomic(&mark, b"").await?;
     run_installer(core, src, full, installer, java).await?;
-    tokio::fs::remove_file(&mark)
-        .await
-        .map_err(|e| Error::io(&mark, e))?;
+    match tokio::fs::remove_file(&mark).await {
+        // Another process installed it too and ended first.
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(Error::io(&mark, e)),
+        _ => {}
+    }
 
     match missing_generated(core, &info.id).await? {
         None => Err(Error::InvalidInput(format!(
@@ -792,9 +801,9 @@ fn inspect_installer(archive: &Path) -> Result<InstallerInfo> {
 }
 
 /// Libraries of the installed profile that the installer generates (`url: None`) and
-/// that are missing on disk. `None` if `versions/<id>/<id>.json` does not exist.
+/// that are missing on disk. `None` if `versions/<id>/<id>.json` does not exist or is damaged.
 async fn missing_generated(core: &Core, id: &str) -> Result<Option<Vec<String>>> {
-    let Some(info) = core.installed_version_json(id).await? else {
+    let Some(info) = core.readable_version_json(id).await? else {
         return Ok(None);
     };
     let platform = Platform::current();
@@ -819,7 +828,7 @@ async fn install_legacy(core: &Core, installer: &Path, id: &str, legacy: &Legacy
     let have_universal = tokio::fs::metadata(&universal)
         .await
         .is_ok_and(|m| m.len() > 0);
-    if have_universal && core.installed_version_json(id).await?.is_some() {
+    if have_universal && core.readable_version_json(id).await?.is_some() {
         return Ok(());
     }
 
@@ -852,6 +861,12 @@ async fn install_legacy(core: &Core, installer: &Path, id: &str, legacy: &Legacy
         serde_json::to_vec_pretty(&profile).map_err(|e| Error::json("old installer profile", e))?;
     core.save_version_json(&raw).await?;
     Ok(())
+}
+
+/// An absolute path that Java can open. On Windows `canonicalize` gives `\\?\C:\…`, and `java -jar`
+/// does not find a jar at such a path before Java 25.
+fn absolute(p: &Path) -> Result<PathBuf> {
+    std::path::absolute(p).map_err(|e| Error::io(p, e))
 }
 
 /// Ejecuta `java -jar <instalador> --installClient <datos>`. If the installer does not have
@@ -904,11 +919,9 @@ async fn run_installer(
     }
 
     // Absolute paths: the installer runs with a different working directory.
-    let canon = |p: &Path| std::fs::canonicalize(p).map_err(|e| Error::io(p, e));
-    let root = canon(paths.root())?;
+    let root = absolute(paths.root())?;
     let installers = paths.installers_dir();
-    let installer_path = installer;
-    let installer = canon(installer)?;
+    let installer = absolute(installer)?;
 
     let log = log_path(core, src, full);
     let out = std::fs::File::create(&log).map_err(|e| Error::io(&log, e))?;
@@ -948,11 +961,10 @@ async fn run_installer(
         let output = String::from_utf8_lossy(&output);
         if without_client_option(&output) {
             tracing::info!(version = full, "the installer has no --installClient");
-            let absolute = |p: &Path| std::path::absolute(p).map_err(|e| Error::io(p, e));
             return ClientInstall {
                 core,
-                root: &absolute(paths.root())?,
-                installer: &absolute(installer_path)?,
+                root: &root,
+                installer: &installer,
                 minecraft_jar: &absolute(&client_task.dest)?,
                 java,
                 log: &log,
@@ -1056,9 +1068,9 @@ mod tests {
     use super::*;
     use crate::Options;
     use crate::secrets::MemoryStore;
-    use crate::testutil::{core, zip_bytes};
     #[cfg(unix)]
-    use crate::testutil::{core_un_intento, sha1_hex};
+    use crate::testutil::core_un_intento;
+    use crate::testutil::{core, sha1_hex, zip_bytes};
 
     #[test]
     fn xml_de_versiones() {
@@ -1384,7 +1396,6 @@ mod tests {
     /// installer again over the same files.
     #[tokio::test]
     async fn dos_instalaciones_iguales_a_la_vez_bajan_el_instalador_una_vez() {
-        use sha1::{Digest, Sha1};
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1406,9 +1417,7 @@ mod tests {
             .to_owned();
         Mock::given(method("GET"))
             .and(path(format!("{jar_path}.sha1")))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_string(hex::encode(Sha1::digest(&jar))),
-            )
+            .respond_with(ResponseTemplate::new(200).set_body_string(sha1_hex(&jar)))
             .mount(&server)
             .await;
         Mock::given(method("GET"))
@@ -1556,6 +1565,158 @@ mod tests {
         // Finished: it is not run again.
         assert_eq!(install().await.unwrap(), id);
         assert_eq!(count(), 3);
+    }
+
+    const OLD_ID: &str = "1.7.10-Forge10.13.4.1614-1.7.10";
+
+    /// A fake Maven with the old installer of `OLD_ID`. Returns where it is saved and its bytes.
+    async fn old_installer(core: &Core, server: &wiremock::MockServer) -> (PathBuf, Vec<u8>) {
+        use sha1::{Digest, Sha1};
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, ResponseTemplate};
+
+        maven_de_prueba(&server.uri());
+        let jar = zip_bytes(&[
+            ("install_profile.json", LEGACY_PROFILE.as_bytes()),
+            (
+                "forge-1.7.10-10.13.4.1614-1.7.10-universal.jar",
+                b"contenido del universal",
+            ),
+        ]);
+        let src = Source::new(Flavor::Forge, "1.7.10").unwrap();
+        let full = src.full_version("10.13.4.1614-1.7.10");
+        let url = src.installer_url(&full);
+        let route = url.strip_prefix(&server.uri()).unwrap();
+        let sha1 = hex::encode(Sha1::digest(&jar)).into_bytes();
+        for (route, body) in [
+            (format!("{route}.sha1"), sha1),
+            (route.to_owned(), jar.clone()),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(route))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+                .mount(server)
+                .await;
+        }
+        let dir = core.paths().installers_dir();
+        (dir.join(src.installer_name(&full)), jar)
+    }
+
+    /// What `prepare_loader` does with the old installer: is it installed? If not, install it.
+    async fn prepare_old(core: &Core) -> Result<String> {
+        let (mc, version) = ("1.7.10", "10.13.4.1614-1.7.10");
+        match installed_id(core, Flavor::Forge, mc, version).await? {
+            Some(id) => Ok(id),
+            None => install(core, Flavor::Forge, mc, version, Path::new("/no/java")).await,
+        }
+    }
+
+    /// The installer jar is not flushed when it is downloaded: a power cut can leave it empty with
+    /// the loader already installed. It is downloaded again, instead of failing on every launch
+    /// until someone deletes the file by hand.
+    #[tokio::test]
+    async fn a_damaged_installer_is_downloaded_again() {
+        let server = wiremock::MockServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core_un_intento(dir.path(), false).await;
+        let (installer, jar) = old_installer(&core, &server).await;
+        assert_eq!(prepare_old(&core).await.unwrap(), OLD_ID);
+
+        for damaged in [&b""[..], &jar[..jar.len() / 2]] {
+            std::fs::write(&installer, damaged).unwrap();
+            let r = prepare_old(&core).await;
+            assert!(r.is_ok(), "{} bytes: {}", damaged.len(), r.unwrap_err());
+            assert_eq!(std::fs::read(&installer).unwrap(), jar);
+        }
+    }
+
+    /// The version JSON that the installer left was cut: it is installed again.
+    #[tokio::test]
+    async fn a_cut_profile_is_installed_again() {
+        let server = wiremock::MockServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core_un_intento(dir.path(), false).await;
+        old_installer(&core, &server).await;
+        assert_eq!(prepare_old(&core).await.unwrap(), OLD_ID);
+        let versions = core.paths().versions_dir();
+        let profile = versions.join(OLD_ID).join(format!("{OLD_ID}.json"));
+        let good = std::fs::read(&profile).unwrap();
+
+        for cut in [&b""[..], &good[..good.len() / 2]] {
+            std::fs::write(&profile, cut).unwrap();
+            let r = prepare_old(&core).await;
+            assert!(r.is_ok(), "{} bytes: {}", cut.len(), r.unwrap_err());
+            assert_eq!(std::fs::read(&profile).unwrap(), good);
+        }
+    }
+
+    /// Two Shard processes (the app and the CLI) launch the same new NeoForge at once: both run
+    /// the installer and both delete the "unfinished" mark. The one that arrives second does not
+    /// find it, and that is not a failure.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn two_processes_installing_the_same_loader_both_finish() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core_un_intento(dir.path(), false).await;
+        let otro = crate::testutil::core_un_intento(dir.path(), false).await;
+        let write = |path: PathBuf, bytes: &[u8]| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        let src = Source::new(Flavor::NeoForge, "1.21.1").unwrap();
+        let installer = core
+            .paths()
+            .installers_dir()
+            .join(src.installer_name("21.1.77"));
+        let id = "neoforge-21.1.77";
+        let version = format!(r#"{{"id":"{id}","inheritsFrom":"1.21.1","libraries":[]}}"#);
+        write(
+            installer.clone(),
+            &zip_bytes(&[("version.json", version.as_bytes())]),
+        );
+        let vanilla = core.paths().versions_dir().join("1.21.1");
+        write(
+            vanilla.join("1.21.1.json"),
+            br#"{"id":"1.21.1","downloads":{"client":{"url":"http://sin-red.invalid/c.jar","size":4}}}"#,
+        );
+        write(vanilla.join("1.21.1.jar"), b"jar!");
+        let manifest = serde_json::json!({
+            "latest": {"release": "1.21.1", "snapshot": "1.21.1"},
+            "versions": [{"id": "1.21.1", "type": "release", "url": "http://sin-red.invalid/v"}],
+        });
+        core.http()
+            .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
+            .await;
+        // Fake installer: it writes the version after a while.
+        let java = dir.path().join("java");
+        write(
+            java.clone(),
+            format!(
+                "#!/bin/sh\nsleep 0.3\nmkdir -p \"$4/versions/{id}\"\n\
+                 echo '{version}' > \"$4/versions/{id}/{id}.json\"\n"
+            )
+            .as_bytes(),
+        );
+        std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // ETXTBSY: wait until no other test has the script open for writing.
+        while std::process::Command::new(&java)
+            .args(["", "", "", dir.path().join("prueba").to_str().unwrap()])
+            .status()
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+
+        let (a, b) = tokio::join!(
+            install_from_jar(&core, &src, "21.1.77", &installer, &java),
+            install_from_jar(&otro, &src, "21.1.77", &installer, &java),
+        );
+        assert_eq!(
+            (a.as_deref().ok(), b.as_deref().ok()),
+            (Some(id), Some(id)),
+            "{a:?} {b:?}"
+        );
     }
 
     /// The official installer downloads Maven libraries on its own, outside the HTTP
@@ -1748,6 +1909,15 @@ cat "$5" "$7" > "$9"
         assert!(err.to_string().contains("did not create a valid"), "{err}");
         let installed = installed_id(&core, Flavor::Forge, "1.20.1", "47.2.0").await;
         assert_eq!(installed.unwrap(), None);
+    }
+
+    /// `java -jar` before Java 25 cannot open a path that starts with `\\?\`.
+    #[test]
+    fn the_installer_gets_paths_that_java_can_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = absolute(&dir.path().join("installer.jar")).unwrap();
+        assert!(path.is_absolute());
+        assert!(!path.to_string_lossy().starts_with(r"\\?\"), "{path:?}");
     }
 
     /// Real install with the system Java (Java 21 in the PATH). It downloads the client,
@@ -2057,13 +2227,13 @@ mod instalador_verificado {
     use std::time::Duration;
 
     use proptest::prelude::*;
-    use sha1::{Digest, Sha1};
     use wiremock::matchers::{method, path, path_regex};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
     use crate::net::RetryPolicy;
     use crate::proptest_util::config;
+    use crate::testutil::sha1_hex;
     use crate::{Options, secrets::MemoryStore};
 
     const JAR: &[u8] = b"PK instalador de prueba";
@@ -2145,13 +2315,13 @@ mod instalador_verificado {
                 "/net/minecraftforge/forge/{full}/{}",
                 src.installer_name(&full)
             );
-            let bueno = hex::encode(Sha1::digest(JAR));
+            let bueno = sha1_hex(JAR);
             let (status, body) = match sha1_resp {
                 Sha1Resp::Bueno => (200, bueno.clone()),
                 Sha1Resp::BuenoConNombre => {
                     (200, format!("{bueno}  {}\n", src.installer_name(&full)))
                 }
-                Sha1Resp::Otro => (200, hex::encode(Sha1::digest(b"otro"))),
+                Sha1Resp::Otro => (200, sha1_hex(b"otro")),
                 Sha1Resp::Basura(t) => (200, t.to_owned()),
                 Sha1Resp::Estado(s) => (s, String::new()),
             };
