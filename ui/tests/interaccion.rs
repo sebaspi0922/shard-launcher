@@ -5,7 +5,7 @@
 //! a new window.
 
 mod comun;
-use comun::{by_id, click_y_settle as click, mixta, settle, teclado, type_text};
+use comun::{by_id, by_label, click_y_settle as click, mixta, settle, teclado, type_text};
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -92,12 +92,6 @@ fn app(lang: &str) -> App {
     ui.show().unwrap();
     settle();
     App { ui, ctl, log }
-}
-
-fn by_label(ui: &MainWindow, label: &str) -> ElementHandle {
-    ElementHandle::find_by_accessible_label(ui, label)
-        .next()
-        .unwrap_or_else(|| panic!("no hay elemento «{label}»"))
 }
 
 fn visible_names(ui: &MainWindow) -> Vec<String> {
@@ -1264,6 +1258,18 @@ fn inicio_cabe_con_dos_avisos() {
 
         a.ctl.set_account(None);
         seen("hero-add-account", 1, "without an account");
+        // The hero is taller now and may push the lists down: the wheel still reaches them.
+        let wheel = |delta_y| {
+            a.ui.window().dispatch_event(WindowEvent::PointerScrolled {
+                position: slint::LogicalPosition::new(600.0, 200.0),
+                delta_x: 0.0,
+                delta_y,
+            });
+        };
+        wheel(-9000.0);
+        seen("recent", 3, "without an account, at the end");
+        seen("server-row", 3, "without an account, at the end");
+        wheel(9000.0);
         a.ctl.set_account(Some(fixtures::ACTIVE_ACCOUNT));
 
         a.ctl.set_servers(vec![]);

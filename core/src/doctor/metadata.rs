@@ -2,15 +2,17 @@
 //! `META-INF/mods.toml` and `META-INF/neoforge.mods.toml` (id, version, depends, breaks,
 //! conflicts and nested jars). With that, [`check`] finds before launch what the loader would
 //! reject: missing mods, duplicates, incompatible versions and mods of another loader.
+//!
+//! Forge before 1.13 reads none of those files: for it, see [`read_jar_for_old_forge`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read, Seek};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::version::{Version, fabric_matches_any, maven_matches};
+use super::version::{Version, fabric_matches_any, maven_cmp, maven_matches};
 use super::{Category, Diagnosis, FixAction, Severity};
 use crate::instance::LoaderKind;
 
@@ -45,6 +47,8 @@ struct Budget {
     output: u64,
     /// Whether something did not fit in `output` and was left out.
     recortado: bool,
+    /// Whether the jar has no mods of its own and only carries them (see [`library_mods`]).
+    library: bool,
 }
 
 impl Budget {
@@ -56,6 +60,7 @@ impl Budget {
             entries: MAX_NESTED_ENTRIES,
             output: MAX_OUTPUT_BYTES,
             recortado: false,
+            library: false,
         }
     }
 
@@ -158,6 +163,15 @@ pub struct ModMeta {
     pub conflicts: Vec<Rule>,
 }
 
+impl ModMeta {
+    /// Whether it stands for a library jar (see [`library_mods`]). Its id is the name of a module
+    /// or of a file, with a dot, and the id of a mod cannot have one. A module without a dot is
+    /// taken for an ordinary mod.
+    pub(crate) fn is_library(&self) -> bool {
+        matches!(self.format, MetaFormat::Forge | MetaFormat::NeoForge) && self.id.contains('.')
+    }
+}
+
 /// What is known about a jar: its mods or why it could not be read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -188,12 +202,44 @@ pub fn read_jar(path: &Path, file: &str, enabled: bool) -> JarMeta {
     }
 }
 
+/// Like [`read_jar`], for a Forge that ignores `mods.toml` (see [`forge_ignores_toml`]). If the
+/// jar may be for it, its mods keep the id, but not what those files ask for: jars for several
+/// versions bring both `mcmod.info` and `mods.toml`, some old ones a `mods.toml` left over, and
+/// others only name their class for old Forge in the manifest.
+/// If its classes say that it is only for a newer Forge, `mods.toml` is right and all stays.
+pub fn read_jar_for_old_forge(path: &Path, file: &str, enabled: bool) -> JarMeta {
+    let mut meta = read_jar(path, file, enabled);
+    // A disabled one is not judged.
+    if enabled
+        && let JarMeta::Mods { mods, .. } = &mut meta
+        && !mods.is_empty()
+        && let Ok(f) = std::fs::File::open(path)
+        && let Ok(mut zip) = zip::ZipArchive::new(f)
+    {
+        let toml = mods.iter().any(|m| m.format == MetaFormat::Forge);
+        if (toml
+            || zip.index_for_name("mcmod.info").is_some()
+            || old_forge_attribute(&mut zip) == Some(true))
+            && !only_modern_forge(&mut zip, MAX_NESTED_BYTES)
+        {
+            mods.retain(|m| !toml || m.format == MetaFormat::Forge);
+            for m in mods {
+                m.format = MetaFormat::Forge;
+                m.depends.clear();
+                m.breaks.clear();
+                m.conflicts.clear();
+            }
+        }
+    }
+    meta
+}
+
 /// Reads the metadata of a jar (for tests, from memory).
 pub fn read_archive<R: Read + Seek>(reader: R, file: &str, enabled: bool) -> JarMeta {
     match zip::ZipArchive::new(reader) {
         Ok(mut zip) => {
             let mut budget = Budget::new();
-            let mut mods = mods_in(&mut zip, 0, &mut budget);
+            let mut mods = mods_in(&mut zip, file, 0, &mut budget);
             if budget.recortado {
                 tracing::warn!(
                     file,
@@ -207,7 +253,12 @@ pub fn read_archive<R: Read + Seek>(reader: R, file: &str, enabled: bool) -> Jar
             }
             JarMeta::Mods {
                 mods,
-                packages: class_packages(&zip),
+                // Everybody uses the classes of a library: a crash in them is not its fault.
+                packages: if budget.library {
+                    Vec::new()
+                } else {
+                    class_packages(&zip)
+                },
             }
         }
         Err(e) => JarMeta::Corrupt {
@@ -232,6 +283,121 @@ fn class_packages<R: Read + Seek>(zip: &zip::ZipArchive<R>) -> Vec<String> {
     out.sort();
     out.dedup();
     out
+}
+
+/// Attributes of `MANIFEST.MF` that only Forge before 1.13 reads: a jar with one may have a part
+/// for it without any `@Mod` class.
+const OLD_FORGE_ATTRIBUTES: [&str; 3] = ["FMLCorePlugin", "TweakClass", "FMLAT"];
+
+/// Does the manifest have one of [`OLD_FORGE_ATTRIBUTES`]? `None` if it cannot be read whole.
+fn old_forge_attribute<R: Read + Seek>(zip: &mut zip::ZipArchive<R>) -> Option<bool> {
+    let Some(l) = read_raw(zip, "META-INF/MANIFEST.MF", MAX_ENTRY_BYTES) else {
+        return Some(false);
+    };
+    let text = String::from_utf8_lossy(&l.bytes);
+    (l.cabe && l.completa).then(|| {
+        text.lines()
+            .any(|l| OLD_FORGE_ATTRIBUTES.iter().any(|a| l.starts_with(a)))
+    })
+}
+
+/// Are all the `@Mod` classes of the jar (at least one) for Forge 1.13 or later? When in doubt
+/// (something that cannot be read, clues of an old part), no. It reads classes up to `left` bytes,
+/// adding what they take up compressed and decompressed: many entries can point to the same huge
+/// data, or to data that decompresses to nothing.
+fn only_modern_forge<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, mut left: u64) -> bool {
+    if old_forge_attribute(zip) != Some(false) {
+        return false;
+    }
+    let mut modern = false;
+    for i in 0..zip.len() {
+        let Ok(f) = zip.by_index(i) else {
+            return false;
+        };
+        if !f.name().is_ok_and(|n| n.ends_with(".class")) {
+            continue;
+        }
+        let Some(rest) = left.checked_sub(f.compressed_size()) else {
+            return false;
+        };
+        let mut class = Vec::new();
+        if f.take(rest + 1).read_to_end(&mut class).is_err() {
+            return false;
+        }
+        let Some(rest) = rest.checked_sub(class.len() as u64) else {
+            return false;
+        };
+        left = rest;
+        match mod_class(&class) {
+            None => {}
+            Some(true) => modern = true,
+            Some(false) => return false,
+        }
+    }
+    modern
+}
+
+/// Is the class a mod for Forge 1.13 or later? `None` if it is not a mod; `false` if it is for an
+/// older one or it cannot be told.
+///
+/// The annotation is the same in both, but up to 1.12 the id goes in `modid` (mandatory) and
+/// since 1.13 it is the only value, `value`. Forge 1.12.2 tells them apart like this too
+/// (`FMLModContainer.sanityCheckModId`).
+fn mod_class(class: &[u8]) -> Option<bool> {
+    let has = |text: &str| memchr::memmem::find(class, text.as_bytes()).is_some();
+    if has("Lcpw/mods/fml/common/Mod;") {
+        return Some(false);
+    }
+    if !has("Lnet/minecraftforge/fml/common/Mod;") {
+        // NeoForge never existed for those versions.
+        return has("Lnet/neoforged/fml/common/Mod;").then_some(true);
+    }
+    // An annotation is: type, number of values and, for each one, its name and a tag (`s`: text).
+    let modern = || {
+        let ty = utf8_index(class, "Lnet/minecraftforge/fml/common/Mod;")?;
+        let value = utf8_index(class, "value")?;
+        let mut bytes = [0, 0, 0, 1, 0, 0, b's'];
+        bytes[..2].copy_from_slice(&ty.to_be_bytes());
+        bytes[4..6].copy_from_slice(&value.to_be_bytes());
+        memchr::memmem::find(class, &bytes)
+    };
+    if modern().is_some() {
+        Some(true)
+    } else {
+        // Without the mandatory `modid` it only mentions the type.
+        has("modid").then_some(false)
+    }
+}
+
+/// Position of a text in the constant pool of a class. `None` if it is not there or the pool is
+/// not understood.
+fn utf8_index(class: &[u8], text: &str) -> Option<u16> {
+    let u16_at = |i: usize| Some(u16::from_be_bytes(class.get(i..i + 2)?.try_into().ok()?));
+    if !class.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE]) {
+        return None;
+    }
+    let count = u16_at(8)?;
+    let (mut index, mut at) = (1u16, 10usize);
+    while index < count {
+        let (size, slots) = match class.get(at)? {
+            1 => {
+                let len = usize::from(u16_at(at + 1)?);
+                if class.get(at + 3..at + 3 + len)? == text.as_bytes() {
+                    return Some(index);
+                }
+                (3 + len, 1)
+            }
+            3 | 4 | 9..=12 | 17 | 18 => (5, 1),
+            // `long` and `double` take two positions.
+            5 | 6 => (9, 2),
+            7 | 8 | 16 | 19 | 20 => (3, 1),
+            15 => (4, 1),
+            _ => return None,
+        };
+        at += size;
+        index = index.checked_add(slots)?;
+    }
+    None
 }
 
 /// What reading an entry gave.
@@ -288,8 +454,78 @@ fn read_text<R: Read + Seek>(
     (lectura.cabe && lectura.completa).then(|| String::from_utf8_lossy(&lectura.bytes).into_owned())
 }
 
+/// Services of Forge and NeoForge that find mods. Both start a jar of `mods/` with a service of
+/// theirs before looking for mods, and do not look for them in it: what it carries is only loaded
+/// if its own code hands it over, and that is what these are for.
+const LOCATOR_SERVICES: [&str; 5] = [
+    "META-INF/services/net.minecraftforge.forgespi.locating.IModLocator",
+    "META-INF/services/net.minecraftforge.forgespi.locating.IDependencyLocator",
+    "META-INF/services/net.neoforged.neoforgespi.locating.IModLocator",
+    "META-INF/services/net.neoforged.neoforgespi.locating.IDependencyLocator",
+    "META-INF/services/net.neoforged.neoforgespi.locating.IModFileCandidateLocator",
+];
+
+/// An attribute of a `MANIFEST.MF`, already without its line cuts.
+fn attribute<'a>(manifest: &'a str, name: &str) -> Option<&'a str> {
+    manifest
+        .lines()
+        .find_map(|l| l.strip_prefix(name)?.strip_prefix(':'))
+        .map(str::trim)
+}
+
+/// What a mod covers for others: its id and what it provides.
+fn covered(m: ModMeta) -> impl Iterator<Item = (String, String)> {
+    std::iter::once((m.id, m.version)).chain(m.provides)
+}
+
+/// The mods of a library jar: one without mods of its own that carries them nested (Kotlin for
+/// Forge). It is known by its module name, as Forge does to group its copies, and the nested
+/// mods are only provided, like those of any other jar. With the id of a nested one, a copy of
+/// that mod in `mods/` would be a duplicate, and Forge takes one of the two and starts.
+///
+/// There is one for each format, so that only what the loader reads counts; Forge and NeoForge
+/// do not read those of Fabric and Quilt. If it carries a single mod, that one's rules are the
+/// jar's too: nobody else would look at them.
+fn library_mods(
+    file: &str,
+    manifest: &str,
+    nested: Vec<ModMeta>,
+    budget: &mut Budget,
+) -> Vec<ModMeta> {
+    let id = attribute(manifest, "Automatic-Module-Name").unwrap_or(file);
+    let version = attribute(manifest, "Implementation-Version");
+    let mut out: Vec<ModMeta> = Vec::new();
+    for m in nested {
+        if !matches!(m.format, MetaFormat::Forge | MetaFormat::NeoForge) {
+            continue;
+        }
+        if let Some(library) = out.iter_mut().find(|l| l.format == m.format) {
+            library.name = None;
+            library.depends.clear();
+            library.breaks.clear();
+            library.conflicts.clear();
+            library.provides.extend(covered(m));
+            continue;
+        }
+        let version = version.unwrap_or(&m.version).to_owned();
+        if !budget.cobrar_mod(id, &version, None) {
+            break;
+        }
+        let mut library = new_meta(m.format, id, &version);
+        library.name = m.name.clone();
+        library.depends = m.depends.clone();
+        library.breaks = m.breaks.clone();
+        library.conflicts = m.conflicts.clone();
+        library.provides = covered(m).collect();
+        out.push(library);
+    }
+    out
+}
+
+/// The mods of a jar called `file`, with what its nested jars provide.
 fn mods_in<R: Read + Seek>(
     zip: &mut zip::ZipArchive<R>,
+    file: &str,
     depth: u32,
     budget: &mut Budget,
 ) -> Vec<ModMeta> {
@@ -307,11 +543,11 @@ fn mods_in<R: Read + Seek>(
         out.push(m);
         nested_paths.extend(jars);
     }
-    let manifest_version = read_text(zip, "META-INF/MANIFEST.MF", depth, budget).and_then(|m| {
-        m.lines()
-            .find_map(|l| l.strip_prefix("Implementation-Version:"))
-            .map(|v| v.trim().to_owned())
-    });
+    // A manifest cuts its lines at 72 bytes and goes on in the next one, after a space.
+    let manifest = read_text(zip, "META-INF/MANIFEST.MF", depth, budget)
+        .unwrap_or_default()
+        .replace("\r\n ", "")
+        .replace("\n ", "");
     for (name, format) in [
         ("META-INF/neoforge.mods.toml", MetaFormat::NeoForge),
         ("META-INF/mods.toml", MetaFormat::Forge),
@@ -320,7 +556,7 @@ fn mods_in<R: Read + Seek>(
             out.extend(parse_mods_toml(
                 &text,
                 format,
-                manifest_version.as_deref(),
+                attribute(&manifest, "Implementation-Version"),
                 budget,
             ));
         }
@@ -334,8 +570,19 @@ fn mods_in<R: Read + Seek>(
             }
         }
     }
-    if depth < MAX_NESTING && !out.is_empty() {
-        let mut provided = Vec::new();
+    let locates = LOCATOR_SERVICES
+        .iter()
+        .any(|s| zip.index_for_name(s).is_some());
+    // Where Connector 1.x says that its mod is; since 2.0 it uses the list of jarjar.
+    if locates && let Some(p) = attribute(&manifest, "Embedded-Dependencies-Mod") {
+        nested_paths.push(p.to_owned());
+    }
+    // Forge ignores a jar without mods unless it says what it is or it is a service that finds
+    // them; a nested one is a library.
+    let loads =
+        !out.is_empty() || depth > 0 || locates || attribute(&manifest, "FMLModType").is_some();
+    if depth < MAX_NESTING && loads {
+        let mut nested = Vec::new();
         nested_paths.sort();
         nested_paths.dedup();
         for p in nested_paths {
@@ -364,13 +611,16 @@ fn mods_in<R: Read + Seek>(
             let Ok(mut inner) = zip::ZipArchive::new(Cursor::new(lectura.bytes)) else {
                 continue;
             };
-            for m in mods_in(&mut inner, depth + 1, budget) {
-                provided.push((m.id.clone(), m.version.clone()));
-                provided.extend(m.provides);
-            }
+            nested.extend(mods_in(&mut inner, &p, depth + 1, budget));
         }
         // Nested content is covered by the jar's main mod.
-        out[0].provides.extend(provided);
+        match out.first_mut() {
+            Some(main) => main.provides.extend(nested.into_iter().flat_map(covered)),
+            None => {
+                out = library_mods(file, &manifest, nested, budget);
+                budget.library |= depth == 0 && !out.is_empty();
+            }
+        }
     }
     out
 }
@@ -433,12 +683,13 @@ pub fn fabric_side(path: &Path) -> Option<FabricSide> {
     })
 }
 
-/// Fabric accepts some stray control characters in the JSON: they are removed.
+/// Fabric accepts stray control characters in the JSON, also raw line breaks inside a text: they
+/// become spaces, which between values are the same.
 fn lenient_json(text: &str) -> Option<Value> {
     serde_json::from_str(text).ok().or_else(|| {
         let clean: String = text
             .chars()
-            .map(|c| if c.is_control() && c != '\n' { ' ' } else { c })
+            .map(|c| if c.is_control() { ' ' } else { c })
             .collect();
         serde_json::from_str(&clean).ok()
     })
@@ -628,6 +879,15 @@ fn parse_mods_toml(
         }
         let mut meta = new_meta(format, id, version);
         meta.name = name.map(str::to_owned);
+        // The loader does not know this key: Connector reads it, for the Fabric mods.
+        let provides = m
+            .get("provides")
+            .and_then(|p| p.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p.as_str())
+            .map(|p| (p.to_owned(), version.to_owned()));
+        meta.provides = cobrar_provides(provides, budget);
         for d in deps
             .and_then(|d| d.get(id))
             .and_then(|d| d.as_array())
@@ -693,6 +953,13 @@ fn is_before(mc: &str, limit: &str) -> bool {
         .is_some_and(|(a, b)| a < b)
 }
 
+/// Does this instance's Forge ignore `META-INF/mods.toml`? It reads it since 1.13 (Forge 24.0;
+/// 25.0 is already for 1.13.2). Before, a mod is a class with `@Mod`, and `mcmod.info` only
+/// describes it.
+pub(crate) fn forge_ignores_toml(t: &Target) -> bool {
+    t.loader == LoaderKind::Forge && is_before(t.mc, "1.13")
+}
+
 /// Ids that the platform provides, not a mod.
 fn platform_version<'a>(id: &str, t: &Target<'a>) -> Option<Option<&'a str>> {
     let loader_ids: &[&str] = match t.loader {
@@ -708,6 +975,11 @@ fn platform_version<'a>(id: &str, t: &Target<'a>) -> Option<Option<&'a str>> {
         Some(Some(t.mc))
     } else if loader_ids.contains(&id) {
         Some(t.loader_version)
+    } else if matches!(t.loader, LoaderKind::Forge | LoaderKind::NeoForge)
+        && matches!(id, "fabricloader" | "fabric-loader")
+    {
+        // Connector brings it and does not look at the version that a mod asks for.
+        Some(None)
     } else if matches!(
         id,
         "java" | "javafml" | "lowcodefml" | "mixinextras" | "mixin"
@@ -738,9 +1010,35 @@ fn platform_matches(dep: &Rule, have: &str, t: &Target) -> Option<bool> {
     }
 }
 
-/// Does the instance's loader load this format?
-fn format_loads(format: MetaFormat, t: &Target, all: &[&ModMeta], meta: &ModMeta) -> bool {
-    let connector = all.iter().any(|m| m.id == "connector");
+/// Is Sinytra Connector, which makes Forge and NeoForge load Fabric mods, among these mods? Its
+/// id is `connectormod` in 1.x and `connector` in 2.x.
+fn has_connector(all: &[&ModMeta], t: &Target) -> bool {
+    all.iter().any(|m| {
+        matches!(m.format, MetaFormat::Forge | MetaFormat::NeoForge)
+            && format_loads(m.format, t, false, m)
+            && std::iter::once(&m.id)
+                .chain(m.provides.iter().map(|(id, _)| id))
+                .any(|id| id == "connector" || id == "connectormod")
+    })
+}
+
+/// The id with which Connector sees a Fabric mod: Forge does not allow `-`.
+fn connector_id(id: &str) -> String {
+    id.replace('-', "_")
+}
+
+/// The Forge mod that Connector takes for a Fabric one with another name, whatever its version
+/// (its default `globalModAliases`).
+fn connector_alias(id: &str) -> Option<&'static str> {
+    match id {
+        "cloth-config2" => Some("cloth_config"),
+        "player-animator" => Some("playeranimator"),
+        _ => None,
+    }
+}
+
+/// Does the instance's loader load this format? `connector`: whether it has Connector.
+fn format_loads(format: MetaFormat, t: &Target, connector: bool, meta: &ModMeta) -> bool {
     let mc = Version::parse(t.mc);
     let at_least = |v: &str| {
         mc.as_ref()
@@ -759,9 +1057,8 @@ fn format_loads(format: MetaFormat, t: &Target, all: &[&ModMeta], meta: &ModMeta
                     || !meta.depends.iter().any(|d| d.id == "forge")
                     || meta.depends.iter().any(|d| d.id == "neoforge"))
         }
-        (LoaderKind::Forge | LoaderKind::NeoForge, MetaFormat::Fabric | MetaFormat::Quilt) => {
-            connector
-        }
+        // Connector does not read `quilt.mod.json`.
+        (LoaderKind::Forge | LoaderKind::NeoForge, MetaFormat::Fabric) => connector,
         _ => false,
     }
 }
@@ -836,13 +1133,19 @@ fn count_mods<'a>(
     for m in &all {
         by_file.entry(m.file.as_str()).or_default().push(m);
     }
+    let connector = has_connector(&all, t);
+    let native = |m: &ModMeta| m.format != MetaFormat::Fabric;
     let mut loaded: Vec<&ModMeta> = Vec::new();
     for (file, metas) in &by_file {
-        let ok: Vec<&ModMeta> = metas
+        let mut ok: Vec<&ModMeta> = metas
             .iter()
             .copied()
-            .filter(|m| format_loads(m.format, t, &all, m))
+            .filter(|m| format_loads(m.format, t, connector, m))
             .collect();
+        // Connector leaves alone a jar that the loader already reads.
+        if connector && ok.iter().any(|m| native(m)) {
+            ok.retain(|m| native(m));
+        }
         if ok.is_empty() {
             let m = metas[0];
             out.push(
@@ -880,6 +1183,19 @@ fn count_mods<'a>(
         loaded.extend(if preferred.is_empty() { ok } else { preferred });
     }
 
+    // Connector also leaves out a Fabric mod that the loader already has in another jar, and
+    // always the original Fabric API: only the one made for Forge works.
+    if connector {
+        let mut ids: BTreeSet<String> = loaded
+            .iter()
+            .filter(|m| native(m))
+            .flat_map(|m| std::iter::once(&m.id).chain(m.provides.iter().map(|(id, _)| id)))
+            .map(|id| connector_id(id))
+            .collect();
+        ids.insert("fabric_api".to_owned());
+        loaded.retain(|m| native(m) || !ids.contains(&connector_id(&m.id)));
+    }
+
     // 3. Ids present (with version) and top-level duplicates.
     let mut losers: Vec<String> = Vec::new();
     let mut ids_seen: BTreeMap<&str, Vec<&ModMeta>> = BTreeMap::new();
@@ -895,9 +1211,21 @@ fn count_mods<'a>(
         // Removing the oldest version is proposed; one that is not understood counts as the oldest
         // (and, on a tie, the name decides: total order).
         files.sort_by_cached_key(|m| (Version::parse(&m.version), m.file.as_str()));
+        // Forge and NeoForge keep the newest for Maven, which is not always the last one here.
+        if matches!(t.loader, LoaderKind::Forge | LoaderKind::NeoForge) {
+            let kept = (1..files.len()).fold(0, |best, i| {
+                if maven_cmp(&files[i].version, &files[best].version).is_ge() {
+                    i
+                } else {
+                    best
+                }
+            });
+            files[kept..].rotate_left(1);
+        }
         let names: Vec<&str> = files.iter().map(|m| m.file.as_str()).collect();
         losers.extend(files[..files.len() - 1].iter().map(|m| m.file.clone()));
-        let forge = matches!(t.loader, LoaderKind::Forge);
+        // Connector keeps one of the copies of a Fabric mod, as Fabric does.
+        let forge = matches!(t.loader, LoaderKind::Forge) && native(files[0]);
         out.push(
             Diagnosis::new(
                 "duplicate_mods",
@@ -1047,7 +1375,19 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
             if off_platform.contains(&m.file.as_str()) {
                 continue;
             }
-            match present.get(dep.id.as_str()) {
+            let mut providers = present.get(dep.id.as_str());
+            // A Fabric mod on Forge: Connector is running it.
+            if m.format == MetaFormat::Fabric
+                && matches!(t.loader, LoaderKind::Forge | LoaderKind::NeoForge)
+            {
+                if connector_alias(&dep.id)
+                    .is_some_and(|id| providers.is_some() || present.contains_key(id))
+                {
+                    continue;
+                }
+                providers = providers.or_else(|| present.get(connector_id(&dep.id).as_str()));
+            }
+            match providers {
                 None => out.push(
                     Diagnosis::new(
                         "missing_dependency",

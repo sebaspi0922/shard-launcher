@@ -4,6 +4,9 @@ use serde_json::json;
 
 use super::*;
 
+mod connector;
+mod nested_and_lenient;
+
 /// An in-memory jar with those files.
 pub(crate) fn jar(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -563,4 +566,364 @@ versionRange="[1.21, 1.21.1)"
         kinds(&check(&jars, &t, &[])),
         ["dependency_version_mismatch"]
     );
+}
+
+// --- Forge before 1.13 does not read `mods.toml` -----------------------------------------
+
+const FORGE_1_12_2: Target = Target {
+    mc: "1.12.2",
+    loader: LoaderKind::Forge,
+    loader_version: Some("14.23.5.2860"),
+};
+
+pub(crate) fn toml_for(id: &str, minecraft: &str) -> String {
+    format!(
+        r#"
+modLoader="javafml"
+loaderVersion="[36,)"
+[[mods]]
+modId="{id}"
+version="1.0"
+[[dependencies.{id}]]
+modId="forge"
+mandatory=true
+versionRange="[36,)"
+[[dependencies.{id}]]
+modId="minecraft"
+mandatory=true
+versionRange="{minecraft}"
+[[dependencies.{id}]]
+modId="somelib"
+mandatory=true
+versionRange="[2,)"
+"#
+    )
+}
+
+fn mcmod(id: &str, mcversion: &str) -> String {
+    json!([{"modid": id, "name": id, "version": "1.0", "mcversion": mcversion}]).to_string()
+}
+
+/// A class file cut after its annotation: `@<ty>(<name> = "x", …)`, with the constants that
+/// take one position and two before those that matter.
+pub(crate) fn class_with(ty: &str, names: &[&str]) -> Vec<u8> {
+    let text = |s: &str| {
+        let mut b = vec![1];
+        b.extend((s.len() as u16).to_be_bytes());
+        b.extend(s.as_bytes());
+        b
+    };
+    let mut pool = vec![5, 0, 0, 0, 0, 0, 0, 0, 1]; // 1 and 2: a long
+    pool.extend(text("x")); // 3
+    pool.extend([7, 0, 3]); // 4: a class
+    pool.extend(text("RuntimeVisibleAnnotations")); // 5
+    pool.extend(text(ty)); // 6
+    for n in names {
+        pool.extend(text(n)); // 7…
+    }
+    let mut class = vec![0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 52];
+    class.extend((7 + names.len() as u16).to_be_bytes());
+    class.extend(pool);
+    class.extend([0, 0x21, 0, 4, 0, 4, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5]);
+    class.extend((4 + 5 * names.len() as u32).to_be_bytes());
+    class.extend([0, 1, 0, 6]);
+    class.extend((names.len() as u16).to_be_bytes());
+    for i in 0..names.len() as u16 {
+        class.extend((7 + i).to_be_bytes());
+        class.extend([b's', 0, 3]);
+    }
+    class
+}
+
+pub(crate) const MOD: &str = "Lnet/minecraftforge/fml/common/Mod;";
+
+/// The jar read from disk as the Doctor does for an instance of `t`.
+fn read_for(file: &str, entries: &[(&str, &[u8])], t: &Target) -> JarMeta {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(file);
+    std::fs::write(&path, jar(entries)).unwrap();
+    if forge_ignores_toml(t) {
+        read_jar_for_old_forge(&path, file, true)
+    } else {
+        read_jar(&path, file, true)
+    }
+}
+
+/// Real cases on 1.12.2, all of them said to be for another version: `entityculling` (its
+/// `mcmod.info` says 1.12.2), `SpartanShields` (a `mods.toml` of 1.13.2 left over) and `zume`
+/// (one jar for everything, with a `mcmod.info` that says 1.7.10).
+#[test]
+fn old_forge_does_not_judge_a_jar_with_mcmod_info_by_its_mods_toml() {
+    let fabric = json!({"id": "zume", "version": "1.0", "depends": {"minecraft": ">=1.14"}});
+    let neo = toml_for("zume", "[1.20.5,)");
+    for (file, id, minecraft, mcversion, all_loaders) in [
+        (
+            "entityculling-1.12.2-1.6.3.jar",
+            "entityculling",
+            "[1.17.1,)",
+            "1.12.2",
+            false,
+        ),
+        (
+            "SpartanShields-1.12.2-1.5.5.jar",
+            "spartanshields",
+            "[1.13.2]",
+            "1.12.2",
+            false,
+        ),
+        ("zume-1.2.2.jar", "zume", "[1.14,1.20.5)", "1.7.10", true),
+    ] {
+        let (toml, info) = (toml_for(id, minecraft), mcmod(id, mcversion));
+        let fabric = fabric.to_string();
+        let mut entries = vec![
+            ("mcmod.info", info.as_bytes()),
+            ("META-INF/mods.toml", toml.as_bytes()),
+        ];
+        if all_loaders {
+            entries.push(("fabric.mod.json", fabric.as_bytes()));
+            entries.push(("META-INF/neoforge.mods.toml", neo.as_bytes()));
+        }
+        let jars = [read_for(file, &entries, &FORGE_1_12_2)];
+        assert_eq!(kinds(&check(&jars, &FORGE_1_12_2, &[])), [""; 0], "{file}");
+        // The id still counts as installed.
+        assert!(is_present(&jars, &FORGE_1_12_2, id), "{file}");
+    }
+}
+
+/// `CustomSkinLoader_Universal-15.0.1.jar` (ahznb-modpack, 1.12.2): outside it only has
+/// `fabric.mod.json`, and the manifest names the class that old Forge starts.
+#[test]
+fn old_forge_loads_a_fabric_jar_whose_manifest_names_its_coremod() {
+    let meta = json!({"id": "customskinloader-bootstrap", "version": "15.0.1"}).to_string();
+    let meta = ("fabric.mod.json", meta.as_bytes());
+    let coremod = (
+        "META-INF/MANIFEST.MF",
+        &b"Manifest-Version: 1.0\r\nFMLCorePlugin: skin.forge.LoadingPlugin\r\n"[..],
+    );
+    let plain = (
+        "META-INF/MANIFEST.MF",
+        &b"Manifest-Version: 1.0\r\nFabric-Loom-Version: 1.6\r\n"[..],
+    );
+    let t = Target {
+        mc: "1.16.5",
+        loader_version: Some("36.2.39"),
+        ..FORGE_1_12_2
+    };
+    for (entries, t, expected) in [
+        (vec![meta, coremod], &FORGE_1_12_2, &[][..]),
+        // A Fabric mod, with or without a manifest, is still for another loader.
+        (vec![meta, plain], &FORGE_1_12_2, &["wrong_loader_mod"]),
+        (vec![meta], &FORGE_1_12_2, &["wrong_loader_mod"]),
+        // Forge 1.13 or later does not read that attribute.
+        (vec![meta, coremod], &t, &["wrong_loader_mod"]),
+    ] {
+        let jars = [read_for("skin.jar", &entries, t)];
+        assert_eq!(kinds(&check(&jars, t, &[])), expected, "{}", t.mc);
+    }
+}
+
+/// Real case: `entityculling-forge-mc1.8.9-1.5.0.jar` has no `mcmod.info`, only a `mods.toml`
+/// that asks for 1.17.1. Its class says that it is for old Forge.
+#[test]
+fn old_forge_does_not_judge_a_jar_with_only_a_mods_toml_without_proof() {
+    let t = Target {
+        mc: "1.8.9",
+        loader_version: Some("11.15.1.2318"),
+        ..FORGE_1_12_2
+    };
+    let toml = toml_for("entityculling", "[1.17.1,)");
+    let toml = ("META-INF/mods.toml", toml.as_bytes());
+    let old = class_with(MOD, &["modid", "version"]);
+    let older = class_with("Lcpw/mods/fml/common/Mod;", &["modid"]);
+    let modern = class_with(MOD, &["value"]);
+    let tweaker =
+        b"Manifest-Version: 1.0\r\nTweakClass: org.spongepowered.asm.launch.MixinTweaker\r\n";
+    for (case, entries) in [
+        ("no classes", vec![toml]),
+        ("old", vec![toml, ("a/Main.class", &old[..])]),
+        ("1.7.10", vec![toml, ("a/Main.class", &older[..])]),
+        (
+            "both",
+            vec![
+                toml,
+                ("a/New.class", &modern[..]),
+                ("b/Old.class", &old[..]),
+            ],
+        ),
+        (
+            "tweaker",
+            vec![
+                toml,
+                ("a/New.class", &modern[..]),
+                ("META-INF/MANIFEST.MF", &tweaker[..]),
+            ],
+        ),
+        ("not a class", vec![toml, ("a/Main.class", MOD.as_bytes())]),
+        ("cut class", vec![toml, ("a/Main.class", &modern[..60])]),
+    ] {
+        let jars = [read_for(
+            "entityculling-forge-mc1.8.9-1.5.0.jar",
+            &entries,
+            &t,
+        )];
+        assert_eq!(kinds(&check(&jars, &t, &[])), [""; 0], "{case}");
+    }
+}
+
+/// A mod that is only for modern Forge is still reported: Forge 1.12.2 recognizes it by the
+/// same clue, an `@Mod` with `value` and without `modid`.
+#[test]
+fn old_forge_still_reports_a_mod_that_is_only_for_modern_forge() {
+    let toml = toml_for("jei", "[1.20.1,1.20.2)");
+    let toml = ("META-INF/mods.toml", toml.as_bytes());
+    let modern = class_with(MOD, &["value"]);
+    let neo = class_with("Lnet/neoforged/fml/common/Mod;", &["value", "dist"]);
+    let other = class_with(
+        "Lnet/minecraftforge/fml/common/Mod$EventBusSubscriber;",
+        &["modid"],
+    );
+    // It uses the type (a variable, for example), but it is not a mod.
+    let user = class_with("Lsome/Other;", &["value", MOD]);
+    // A `mcmod.info` left over does not make it an old mod.
+    let info = mcmod("jei", "1.12.2");
+    let info = ("mcmod.info", info.as_bytes());
+    let nothing = ("pack.mcmeta", &b"{}"[..]);
+    for (class, extra) in [(&modern, nothing), (&neo, nothing), (&modern, info)] {
+        let entries = [
+            toml,
+            extra,
+            ("a/Events.class", &other[..]),
+            ("a/Main.class", &class[..]),
+            ("a/User.class", &user[..]),
+        ];
+        let jars = [read_for("jei-1.20.1.jar", &entries, &FORGE_1_12_2)];
+        let ds = check(&jars, &FORGE_1_12_2, &[]);
+        assert!(!ds.is_empty());
+        for d in &ds {
+            assert_eq!(d.kind, "dependency_version_mismatch");
+            assert_eq!(d.severity, Severity::Critical);
+            assert_eq!(d.culprit.as_deref(), Some("jei-1.20.1.jar"));
+        }
+        assert!(!is_present(&jars, &FORGE_1_12_2, "jei"));
+    }
+}
+
+/// The same with a jar only for NeoForge: a `mcmod.info` left over does not hide it.
+#[test]
+fn old_forge_still_reports_a_neoforge_mod() {
+    let (toml, info) = (toml_for("jei", "[1.21,)"), mcmod("jei", "1.12.2"));
+    let class = class_with("Lnet/neoforged/fml/common/Mod;", &["value"]);
+    let entries = [
+        ("mcmod.info", info.as_bytes()),
+        ("META-INF/neoforge.mods.toml", toml.as_bytes()),
+        ("a/Main.class", &class[..]),
+    ];
+    let jars = [read_for("jei-1.21.jar", &entries, &FORGE_1_12_2)];
+    assert_eq!(
+        kinds(&check(&jars, &FORGE_1_12_2, &[])),
+        ["wrong_loader_mod"]
+    );
+}
+
+/// `mcversion` is free text: it does not warn of anything. A Fabric mod still does, unless the
+/// jar is also for Forge.
+#[test]
+fn old_forge_other_jars_as_before() {
+    let info = mcmod("oldmod", "1.7.10");
+    let fabric = json!({"id": "sodium", "version": "1.0"}).to_string();
+    let jars = [
+        read_for(
+            "oldmod.jar",
+            &[("mcmod.info", info.as_bytes())],
+            &FORGE_1_12_2,
+        ),
+        read_for(
+            "sodium.jar",
+            &[("fabric.mod.json", fabric.as_bytes())],
+            &FORGE_1_12_2,
+        ),
+        read_for(
+            "both.jar",
+            &[
+                ("mcmod.info", info.as_bytes()),
+                ("fabric.mod.json", fabric.as_bytes()),
+            ],
+            &FORGE_1_12_2,
+        ),
+    ];
+    let ds = check(&jars, &FORGE_1_12_2, &[]);
+    assert_eq!(kinds(&ds), ["wrong_loader_mod"]);
+    assert_eq!(ds[0].culprit.as_deref(), Some("sodium.jar"));
+}
+
+/// Forge reads `mods.toml` since 1.13: from there on, nothing changes with a `mcmod.info` or
+/// with an old class next to it.
+#[test]
+fn forge_judges_by_mods_toml_since_1_13() {
+    let (toml, info) = (
+        toml_for("universal", "[1.99,)"),
+        mcmod("universal", "1.12.2"),
+    );
+    let old = class_with(MOD, &["modid"]);
+    let entries = [
+        ("mcmod.info", info.as_bytes()),
+        ("META-INF/mods.toml", toml.as_bytes()),
+        ("a/Main.class", &old[..]),
+    ];
+    for (mc, forge) in [
+        ("1.13", "24.0"),
+        ("1.13.2", "25.0.223"),
+        ("1.16.5", "36.2.42"),
+    ] {
+        let t = Target {
+            mc,
+            loader_version: Some(forge),
+            ..FORGE_1_12_2
+        };
+        let jars = [read_for("universal.jar", &entries, &t)];
+        let ds = check(&jars, &t, &[]);
+        assert!(
+            ds.iter().any(|d| d.kind == "dependency_version_mismatch"
+                && d.params.get("dependency").map(String::as_str) == Some("minecraft")),
+            "{mc}"
+        );
+    }
+    for mc in ["1.7.10", "1.8.9", "1.12", "1.12.2"] {
+        let t = Target { mc, ..FORGE_1_12_2 };
+        assert_eq!(
+            kinds(&check(&[read_for("u.jar", &entries, &t)], &t, &[])),
+            [""; 0],
+            "{mc}"
+        );
+    }
+}
+
+/// Two copies of the same universal jar are still duplicates.
+#[test]
+fn old_forge_still_sees_duplicates() {
+    let (toml, info) = (toml_for("zume", "[1.14,1.20.5)"), mcmod("zume", "1.7.10"));
+    let entries = [
+        ("mcmod.info", info.as_bytes()),
+        ("META-INF/mods.toml", toml.as_bytes()),
+    ];
+    let jars = ["zume-1.jar", "zume-2.jar"].map(|f| read_for(f, &entries, &FORGE_1_12_2));
+    assert_eq!(kinds(&check(&jars, &FORGE_1_12_2, &[])), ["duplicate_mods"]);
+}
+
+/// The classes that are read have a cap, also for what they take up compressed: past it,
+/// nothing is proven.
+#[test]
+fn old_forge_does_not_read_classes_without_end() {
+    let modern = class_with(MOD, &["value"]);
+    let huge = vec![0; 1 << 20];
+    let mut compressed = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    for (name, data) in [("a/Main.class", &modern), ("b/Huge.class", &huge)] {
+        compressed.start_file(name, opts).unwrap();
+        compressed.write_all(data).unwrap();
+    }
+    let mut zip = zip::ZipArchive::new(compressed.finish().unwrap()).unwrap();
+    assert!(only_modern_forge(&mut zip, 2 << 20));
+    assert!(!only_modern_forge(&mut zip, 1 << 20));
+    assert!(!only_modern_forge(&mut zip, modern.len() as u64));
 }

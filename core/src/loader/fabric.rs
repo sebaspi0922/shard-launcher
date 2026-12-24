@@ -101,7 +101,7 @@ pub async fn latest_stable(core: &Core, flavor: Flavor, mc: &str) -> Result<Stri
         .ok_or_else(|| Error::VersionNotFound(format!("{mc} with {flavor:?}")))
 }
 
-/// Downloads the profile if it is not there and returns its id.
+/// Downloads the profile if it is not there, or is damaged, and returns its id.
 pub async fn install_profile(
     core: &Core,
     flavor: Flavor,
@@ -109,7 +109,7 @@ pub async fn install_profile(
     loader: &str,
 ) -> Result<String> {
     let id = flavor.version_id(mc, loader);
-    if core.installed_version_json(&id).await?.is_some() {
+    if core.readable_version_json(&id).await?.is_some() {
         return Ok(id);
     }
     if core.http().is_offline() {

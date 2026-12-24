@@ -718,7 +718,9 @@ impl FirstRunActions for CoreFirstRun {
 
     fn save_language(&self, language: Option<String>) {
         let core = self.backend.core.clone();
+        let saving = crate::backend::Saving::start();
         self.backend.rt.spawn(async move {
+            let _saving = saving;
             if let Err(e) = core.update_settings(|s| s.language = language).await {
                 tracing::warn!(error = %e, "no se pudo guardar el idioma");
             }

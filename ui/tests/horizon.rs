@@ -3,11 +3,10 @@
 //! `HORIZON_CAPTURAS`) for review.
 
 mod comun;
-use comun::NoActions;
+use comun::{NoActions, by_label};
 
 use std::path::{Path, PathBuf};
 
-use i_slint_backend_testing::ElementHandle;
 use shard_ui::controller::Controller;
 use shard_ui::create_instance::{self, CreateActions, NewInstance};
 use shard_ui::fixtures::{self, Recorder};
@@ -59,12 +58,6 @@ fn snap(ui: &MainWindow, path: &Path) {
         .unwrap()
         .write_image_data(buf.as_bytes())
         .unwrap();
-}
-
-fn by_label(ui: &MainWindow, label: &str) -> ElementHandle {
-    ElementHandle::find_by_accessible_label(ui, label)
-        .next()
-        .unwrap_or_else(|| panic!("no está «{label}»"))
 }
 
 fn instances() -> Vec<Record> {

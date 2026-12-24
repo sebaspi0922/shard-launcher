@@ -272,6 +272,52 @@ mod tests {
         assert!(validar_skin(b"\x89PNG\r\n\x1a\n").is_ok());
     }
 
+    /// A 64x64 skin and an old 64x32 one arrive whole at Mojang, with the token and the
+    /// variant, and the profile that comes back is returned.
+    #[tokio::test]
+    async fn a_whole_skin_reaches_the_server() {
+        use wiremock::matchers::{header, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/minecraft/profile/skins"))
+            .and(header("authorization", "Bearer t"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "0123456789abcdef0123456789abcdef", "name": "Steve", "skins": [
+                    {"id": "s", "state": "ACTIVE", "url": "http://skins.invalid/s", "variant": "SLIM"}
+                ],
+            })))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let http = Http::new(dir.path().join("cache"), false);
+        let ep = Endpoints::all(&server.uri());
+        let file = dir.path().join("skin.png");
+        for (height, variant, name) in [
+            (64u32, SkinVariant::Slim, "slim"),
+            (32, SkinVariant::Classic, "classic"),
+        ] {
+            let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+            png.extend(64u32.to_be_bytes());
+            png.extend(height.to_be_bytes());
+            // As many bytes as its pixels, with every value in them.
+            png.extend((0..64 * height * 4).map(|i| i as u8));
+            std::fs::write(&file, &png).unwrap();
+            let token = Secret::new("t");
+            let profile = upload_skin(&http, &ep, &token, &file, variant)
+                .await
+                .unwrap();
+            assert_eq!(profile.active_skin().unwrap().id, "s");
+
+            let sent = server.received_requests().await.unwrap().pop().unwrap();
+            let has = |bytes: &[u8]| sent.body.windows(bytes.len()).any(|w| w == bytes);
+            assert!(has(&png), "64x{height}: the file did not arrive whole");
+            assert!(has(b"Content-Type: image/png"), "64x{height}");
+            let field = format!("name=\"variant\"\r\n\r\n{name}\r\n");
+            assert!(has(field.as_bytes()), "64x{height}: not {name}");
+        }
+    }
+
     /// A profile larger than `TOPE_CUERPO` is not read whole into memory: it is cut, even if
     /// it is valid JSON.
     #[tokio::test]
