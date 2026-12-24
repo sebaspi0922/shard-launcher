@@ -4,9 +4,11 @@ use std::path::Component;
 
 use serde::{Deserialize, Serialize};
 
+use super::version::Version;
 use crate::backup::BackupEntry;
 use crate::content::{Content, disabled_path};
 use crate::launcher::Core;
+use crate::loader::LoaderVersion;
 use crate::paths::{safe_join, single_segment};
 use crate::{Error, Result};
 
@@ -44,6 +46,10 @@ pub enum FixAction {
         relative_path: String,
     },
     ReinstallLoader,
+    /// Moves the instance to a newer version of its loader.
+    UpdateLoader {
+        at_least: String,
+    },
     /// Borra `saves/*/session.lock`.
     ClearWorldLocks,
     /// Adds a resource pack from `resourcepacks/` to the active ones in `options.txt`.
@@ -69,6 +75,14 @@ pub enum FixAction {
 }
 
 impl FixAction {
+    /// Does it look for a version on Modrinth, which there may not be?
+    pub(crate) fn needs_modrinth(&self) -> bool {
+        matches!(
+            self,
+            FixAction::InstallDependency { .. } | FixAction::UpdateMod { .. }
+        )
+    }
+
     /// Short description to show the user before applying the fix.
     pub fn describe(&self) -> String {
         match self {
@@ -81,6 +95,9 @@ impl FixAction {
                 format!("Delete {relative_path} (regenerated on launch)")
             }
             FixAction::ReinstallLoader => "Reinstall the loader".into(),
+            FixAction::UpdateLoader { at_least } => {
+                format!("Update the loader to {at_least} or later")
+            }
             FixAction::ClearWorldLocks => "Delete the world locks (session.lock)".into(),
             FixAction::InstallDependency { mod_id } => {
                 format!("Install {mod_id} from Modrinth")
@@ -123,6 +140,40 @@ fn allowed_instance_file(relative_path: &str) -> Result<Vec<String>> {
             REGENERABLE_FILES.join(", ")
         )))
     }
+}
+
+/// Does this argument of the instance win over a memory of `mb`? Any `-Xmx` does, because it goes
+/// after the one of Shard, and Java does not start if `-Xms` is larger than the maximum.
+fn overrides_memory(arg: &str, mb: u32) -> bool {
+    if arg.starts_with("-Xmx") {
+        return true;
+    }
+    let Some(size) = arg.strip_prefix("-Xms").map(str::to_lowercase) else {
+        return false;
+    };
+    let digits = size.trim_end_matches(['k', 'm', 'g', 't']);
+    let bytes = digits
+        .parse::<u64>()
+        .unwrap_or(0)
+        .saturating_mul(match size.chars().last() {
+            Some('k') => 1 << 10,
+            Some('m') => 1 << 20,
+            Some('g') => 1 << 30,
+            Some('t') => 1 << 40,
+            _ => 1,
+        });
+    bytes > u64::from(mb) << 20
+}
+
+/// The newest loader that is `at_least` that version: a stable one, or a beta if no stable one is.
+/// The list of Quilt does not come in order.
+fn newest_loader<'a>(list: &'a [LoaderVersion], at_least: &str) -> Option<&'a str> {
+    let needed = Version::parse(at_least)?;
+    list.iter()
+        .filter_map(|v| Some((v.stable, Version::parse(&v.version)?, v.version.as_str())))
+        .filter(|(_, v, _)| *v >= needed)
+        .max_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)))
+        .map(|(_, _, name)| name)
 }
 
 /// Resolves the symbolic links of the folder that contains `path` and checks that it
@@ -223,7 +274,17 @@ impl Core {
             made: backup,
             created: false,
         };
-        let msg = self.apply_fix_inner(&mut pre, instance_id, fix).await?;
+        let msg = match self.apply_fix_inner(&mut pre, instance_id, fix).await {
+            Ok(msg) => msg,
+            Err(e) => {
+                // Without a network it can be retried; without a version that fits, it cannot.
+                if fix.needs_modrinth() && matches!(e, Error::InvalidInput(_)) {
+                    self.note_fix(instance_id, fix, true).await;
+                }
+                return Err(e);
+            }
+        };
+        self.note_fix(instance_id, fix, false).await;
         Ok(match (pre.created, pre.made.as_ref()) {
             (true, Some(b)) => format!("{msg} Previous backup: {} (shard backup restore).", b.id),
             _ => msg,
@@ -271,9 +332,27 @@ impl Core {
                     )));
                 }
                 let mb = *mb;
-                self.update_instance(instance_id, |i| i.java.memory_mb = Some(mb))
-                    .await?;
-                Ok(format!("Memory allocated to this instance: {mb} MB."))
+                let now = match &instance.java.jvm_args {
+                    Some(a) => a.clone(),
+                    None => self.settings().await.default_jvm_args,
+                };
+                let (gone, kept): (Vec<_>, Vec<_>) =
+                    now.into_iter().partition(|a| overrides_memory(a, mb));
+                self.update_instance(instance_id, |i| {
+                    i.java.memory_mb = Some(mb);
+                    if !gone.is_empty() {
+                        i.java.jvm_args = Some(kept);
+                    }
+                })
+                .await?;
+                let mut msg = format!("Memory allocated to this instance: {mb} MB.");
+                if !gone.is_empty() {
+                    msg.push_str(&format!(
+                        " Removed {}, which did not let it.",
+                        gone.join(" ")
+                    ));
+                }
+                Ok(msg)
             }
             FixAction::RemoveJvmArg { arg } => {
                 let mut args = match &instance.java.jvm_args {
@@ -356,9 +435,32 @@ impl Core {
                 Ok(format!("Deleted {removed} world lock file(s)."))
             }
             FixAction::InstallJava { major } => {
-                let java = self.ensure_java(*major).await?;
+                let java = match self
+                    .java_for_game(instance.game.loader, *major, Some(instance_id))
+                    .await
+                {
+                    // «You need Java N» is what is being fixed: say why it cannot be installed.
+                    Err(Error::JavaRequired { .. }) => self.install_java(*major).await?,
+                    java => java?,
+                };
+                // Having it is not enough: the game opens with the one chosen by hand or, without
+                // one, with the one its Minecraft asks for, and a mod may need a newer one.
+                let of_the_game = self
+                    .installed_version_json(&instance.game.mc)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map_or(instance.java.path.is_none(), |v| v.java_major() == *major);
+                let path = (!of_the_game).then(|| java.path.clone());
+                let used = if path == instance.java.path {
+                    ""
+                } else {
+                    self.update_instance(instance_id, |i| i.java.path = path)
+                        .await?;
+                    " This instance opens with it from now on."
+                };
                 Ok(format!(
-                    "Java {} ready at {}.",
+                    "Java {} ready at {}.{used}",
                     java.major,
                     java.path.display()
                 ))
@@ -478,6 +580,22 @@ impl Core {
                 pre.created = !hecho && pre.made.is_some();
                 msg
             }
+            FixAction::UpdateLoader { at_least } => {
+                self.ensure_instance_stopped(instance_id).await?;
+                let list = self
+                    .loader_versions(instance.game.loader, &instance.game.mc)
+                    .await?;
+                let Some(to) = newest_loader(&list, at_least).map(str::to_owned) else {
+                    return Err(Error::InvalidInput(format!(
+                        "there is no loader {at_least} or later for Minecraft {}",
+                        instance.game.mc
+                    )));
+                };
+                let new = to.clone();
+                self.update_instance(instance_id, |i| i.game.loader_version = Some(new))
+                    .await?;
+                Ok(format!("The loader of this instance is now {to}."))
+            }
             FixAction::ReinstallLoader => {
                 // Deleting the loader that the game has loaded breaks it while running.
                 self.ensure_instance_stopped(instance_id).await?;
@@ -524,6 +642,51 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The memory went down to 7680 MB and `-Xms64G` stayed: Java did not even start.
+    #[tokio::test]
+    async fn less_memory_takes_out_the_arguments_that_ask_for_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core(dir.path()).await;
+        let new = crate::instance::NewInstance {
+            name: "Test".into(),
+            game: crate::instance::GameVersion {
+                mc: "1.21.1".into(),
+                loader: crate::instance::LoaderKind::Vanilla,
+                loader_version: None,
+                extra: Default::default(),
+            },
+        };
+        let id = core.create_instance(new).await.unwrap().id;
+        let args = ["-Xms64G", "-Dx=y", "-Xmx65536M", "-Xms512m"].map(String::from);
+        core.update_instance(&id, |i| i.java.jvm_args = Some(args.into()))
+            .await
+            .unwrap();
+        let fix = FixAction::SetMemory { mb: 7680 };
+        let msg = core.apply_fix(&id, &fix).await.unwrap();
+        assert!(msg.contains("-Xms64G -Xmx65536M"), "{msg}");
+        let java = core.get_instance(&id).await.unwrap().java;
+        assert_eq!(java.memory_mb, Some(7680));
+        assert_eq!(java.jvm_args.unwrap(), ["-Dx=y", "-Xms512m"]);
+    }
+
+    #[test]
+    fn a_beta_loader_only_if_no_stable_one_is_enough() {
+        let list = [
+            ("0.30.0-beta.7", false),
+            ("0.29.0-beta.1", false),
+            ("0.24.0", true),
+            ("0.26.1", true),
+            ("0.26.0", true),
+        ]
+        .map(|(v, stable)| LoaderVersion {
+            version: v.into(),
+            stable,
+        });
+        assert_eq!(newest_loader(&list, "0.25.0"), Some("0.26.1"));
+        assert_eq!(newest_loader(&list, "0.27.0"), Some("0.30.0-beta.7"));
+        assert_eq!(newest_loader(&list, "0.31.0"), None);
+    }
 
     #[test]
     fn allowed_instance_file_rechaza_componentes_raros() {

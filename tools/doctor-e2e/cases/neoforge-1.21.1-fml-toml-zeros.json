@@ -1,0 +1,31 @@
+{
+  "name": "neoforge-1.21.1-fml-toml-zeros",
+  "family": "damaged_data",
+  "story": "Windows restarted for an update with the game open and the loader's own configuration was left full of zeros.",
+  "mc": "1.21.1",
+  "loader": "neoforge",
+  "mods": [
+    {
+      "p": "jei",
+      "with_required": true
+    },
+    {
+      "p": "jade"
+    }
+  ],
+  "warm_up": true,
+  "files": [
+    {
+      "path": "config/fml.toml",
+      "garbage": 512
+    }
+  ],
+  "truth": {
+    "causes": [
+      "damaged_config"
+    ],
+    "culprits": [],
+    "why": "`config/fml.toml` is only zeros. NeoForge writes the configuration of the mods again when it is broken, but not this one: `FMLConfig.loadFrom` only catches `IOException`, so the parsing error closes the game. https://github.com/neoforged/FancyModLoader/blob/1.21.1/loader/src/main/java/net/neoforged/fml/loading/FMLConfig.java",
+    "repair": "delete or move aside config/fml.toml, NeoForge writes it again"
+  }
+}

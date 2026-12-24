@@ -1,0 +1,33 @@
+{
+  "name": "forge-1.20.1-create-config-zeros",
+  "family": "damaged_data",
+  "story": "The computer lost power while Create was saving its options and the file was left full of zeros.",
+  "mc": "1.20.1",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "create"
+    },
+    {
+      "p": "jei",
+      "with_required": true
+    }
+  ],
+  "warm_up": true,
+  "files": [
+    {
+      "path": "config/create-client.toml",
+      "garbage": 2048
+    }
+  ],
+  "truth": {
+    "causes": [
+      "damaged_config"
+    ],
+    "culprits": [
+      "create"
+    ],
+    "why": "`config/create-client.toml` is only zeros. Forge 1.20.1 turns the parsing error into a `ConfigLoadingException` and does not write the file again: https://github.com/MinecraftForge/MinecraftForge/blob/1.20.1/fmlcore/src/main/java/net/minecraftforge/fml/config/ConfigFileTypeHandler.java",
+    "repair": "delete or move aside config/create-client.toml, Create writes it again"
+  }
+}

@@ -467,7 +467,7 @@ impl Friends {
 /// [`FriendsActions`] against the core.
 pub struct CoreFriends(pub Backend);
 
-/// e4mc state: active, or otherwise a trial `lan_setup` says whether there is a build
+/// e4mc state: active and not for another version, or otherwise a trial `lan_setup` says whether there is a build
 /// (without network it is assumed fine: «Preparar» ("Prepare") will say the failure).
 pub async fn check_in_core(core: &lcore::Core, instance: &str) -> lcore::Result<Check> {
     if core.lan_status(instance).await?.enabled {
@@ -637,5 +637,78 @@ mod tests {
             }
         );
         assert!(or_unsupported(lcore::Error::Offline { url: "x".into() }).is_err());
+    }
+
+    /// An instance that went from 26.3 to 26.4.1 with e4mc active: the tab says that there is no
+    /// version for it, not «Listo». Without Modrinth's answer, it stays ready.
+    #[test]
+    fn an_active_e4mc_for_another_version_is_not_ready() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let core = lcore::Core::open(lcore::Options {
+                data_dir: Some(dir.path().to_path_buf()),
+                offline: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+            let id = core
+                .create_instance(lcore::instance::NewInstance {
+                    name: "Humo".into(),
+                    game: lcore::instance::GameVersion {
+                        mc: "26.4.1".into(),
+                        loader: LoaderKind::Fabric,
+                        loader_version: None,
+                        extra: Default::default(),
+                    },
+                })
+                .await
+                .unwrap()
+                .id;
+            let write = |path: String, body: String| {
+                let path = dir.path().join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, body).unwrap();
+            };
+            write(format!("instances/{id}/game/mods/e4mc.jar"), "jar".into());
+            let index = serde_json::json!({"schema": 1, "files": [{
+                "type": "mod", "file": "e4mc.jar", "enabled": true, "source": "modrinth",
+                "project_id": "qANg5Jrr", "version_id": "RNDvrMAd",
+            }]});
+            write(format!("instances/{id}/content.json"), index.to_string());
+            assert_eq!(check_in_core(&core, &id).await.unwrap(), Check::Enabled);
+
+            // Modrinth's answers in the HTTP cache; each file is named after the SHA-256 of its
+            // URL: the e4mc builds for Fabric 26.4.1 (none) and the entry of the installed one.
+            let build = serde_json::json!({
+                "id": "RNDvrMAd", "project_id": "qANg5Jrr",
+                "game_versions": ["26.1", "26.2", "26.3"], "loaders": ["fabric", "quilt"],
+            });
+            for (hash, body) in [
+                ("c4875ea04e2e975639818e28482356a2", "[]".to_owned()),
+                ("4a63c05cb711c06666deb7e96f6f6245", build.to_string()),
+            ] {
+                let entry = serde_json::json!({
+                    "url": "", "etag": null, "last_modified": null, "fetched_at": 0, "body": body,
+                });
+                write(format!("cache/http/{hash}.json"), entry.to_string());
+            }
+            let check = check_in_core(&core, &id).await.unwrap();
+            assert_eq!(
+                check,
+                Check::Unsupported {
+                    loader: "fabric".into(),
+                    mc: "26.4.1".into()
+                }
+            );
+            assert_eq!(
+                view(Some(&check), false, Phase::Idle, false),
+                FriendsView::Unsupported
+            );
+        });
     }
 }

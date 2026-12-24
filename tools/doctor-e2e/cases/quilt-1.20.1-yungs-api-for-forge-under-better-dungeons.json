@@ -1,0 +1,38 @@
+{
+  "name": "quilt-1.20.1-yungs-api-for-forge-under-better-dungeons",
+  "family": "other_loader",
+  "story": "The player uses Quilt and downloads the Forge file of YUNG's API.",
+  "mc": "1.20.1",
+  "loader": "quilt",
+  "mods": [
+    {
+      "p": "fabric-api",
+      "loader": "fabric"
+    },
+    {
+      "p": "cloth-config",
+      "loader": "fabric"
+    },
+    {
+      "p": "yungs-better-dungeons",
+      "loader": "fabric"
+    },
+    {
+      "p": "yungs-api",
+      "loader": "forge"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "other_loader",
+      "missing_dependency"
+    ],
+    "culprits": [
+      "yungsapi",
+      "betterdungeons"
+    ],
+    "why": "Quilt cannot load a Forge jar and leaves it out. YUNG's Better Dungeons declares `depends: yungsapi`, which is then missing.",
+    "repair": "replace yungs-api with its fabric file"
+  },
+  "loader_version": "0.26.4"
+}

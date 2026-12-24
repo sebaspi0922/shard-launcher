@@ -1,0 +1,26 @@
+{
+  "name": "neoforge-1.21.1-heap-larger-than-the-machine",
+  "family": "memory",
+  "story": "The player asks for 64 GB on a machine with 16 GB because more must be better, with Xms equal to Xmx as the guides say.",
+  "mc": "1.21.1",
+  "loader": "neoforge",
+  "mods": [
+    {
+      "p": "jei",
+      "with_required": true
+    }
+  ],
+  "set": {
+    "memory-mb": 65536,
+    "jvm-args": "-Xms64G"
+  },
+  "truth": {
+    "causes": [
+      "memory",
+      "jvm_args"
+    ],
+    "culprits": [],
+    "why": "`-Xms64G` makes Java take 64 GB on start and the machine has 16 GB. The system refuses and Java dies with `There is insufficient memory for the Java Runtime Environment to continue`, checked with Java 21 on a machine of the same size.",
+    "repair": "ask for less memory than the machine has and remove -Xms"
+  }
+}

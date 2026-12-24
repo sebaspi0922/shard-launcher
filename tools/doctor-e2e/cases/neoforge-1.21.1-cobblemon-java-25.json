@@ -1,0 +1,28 @@
+{
+  "name": "neoforge-1.21.1-cobblemon-java-25",
+  "family": "java",
+  "story": "The player sets Java 25 by hand because newer sounds faster, in an instance with Cobblemon.",
+  "mc": "1.21.1",
+  "loader": "neoforge",
+  "mods": [
+    {
+      "p": "cobblemon"
+    },
+    {
+      "p": "kotlin-for-forge"
+    }
+  ],
+  "set": {
+    "java-path": "25"
+  },
+  "truth": {
+    "causes": [
+      "java"
+    ],
+    "culprits": [
+      "cobblemon"
+    ],
+    "why": "Cobblemon declares `javaVersion` with a top limit, `[21,21.999999)`, in the `features` of its neoforge.mods.toml, so NeoForge refuses it on Java 25. Public report with the same error: https://gitlab.com/cable-mc/cobblemon/-/work_items/1995",
+    "repair": "use Java 21"
+  }
+}

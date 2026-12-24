@@ -1,0 +1,32 @@
+{
+  "name": "fabric-1.21.1-damaged-world",
+  "family": "damaged_data",
+  "story": "The computer lost power while saving and `level.dat` was left empty.",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    }
+  ],
+  "world": true,
+  "open_world": "world",
+  "files": [
+    {
+      "path": "saves/world/level.dat",
+      "garbage": 2048
+    },
+    {
+      "path": "saves/world/level.dat_old",
+      "garbage": 2048
+    }
+  ],
+  "truth": {
+    "causes": [
+      "damaged_world"
+    ],
+    "culprits": [],
+    "why": "`level.dat` and its copy are zeros.",
+    "repair": "restore a backup or move the world aside"
+  }
+}

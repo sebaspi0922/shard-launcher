@@ -2,15 +2,20 @@
 //! `analyze` is a pure function over text (tested without disk); `Core::diagnose`
 //! gathers the data and `Core::apply_fix` (in `fixes`) applies the fixes.
 
+mod alternatives;
 pub(crate) mod autofix;
 pub mod bisect;
+mod damaged;
+mod ending;
 mod fabric_messages;
 mod fixes;
 pub mod identify;
 pub mod metadata;
+mod next_step;
 mod resolve;
 mod rules;
 mod server;
+pub(crate) mod settled;
 mod signatures;
 pub mod version;
 
@@ -23,6 +28,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 pub use autofix::{ActionResult, FixPlan, PlannedAction, UndoInfo};
 pub use bisect::{BisectOutcome, BisectReport, BisectStep};
+pub use damaged::DamagedConfig;
 pub use fixes::FixAction;
 pub(crate) use fixes::REGENERABLE_FILES;
 pub use identify::{Identification, IdentifiedFile, Origin};
@@ -33,6 +39,7 @@ pub use rules::Evidence;
 
 use crate::instance::LoaderKind;
 use crate::launcher::Core;
+use crate::sessions::Ending;
 use crate::{Error, Result};
 
 /// How much is read from the end of `latest.log`.
@@ -92,6 +99,9 @@ pub struct Diagnosis {
     pub culprit: Option<String>,
     pub params: BTreeMap<String, String>,
     pub fix: Option<FixAction>,
+    /// What to try, in order, if `fix` is not possible.
+    #[serde(skip)]
+    pub alternatives: Vec<FixAction>,
     /// The line from the crash report or the log that proves it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence: Option<Evidence>,
@@ -117,6 +127,7 @@ impl Diagnosis {
             culprit: None,
             params: BTreeMap::new(),
             fix: None,
+            alternatives: Vec::new(),
             evidence: None,
         }
     }
@@ -150,6 +161,8 @@ pub struct DoctorInput {
     pub crash_text: Option<String>,
     pub hs_err_text: Option<String>,
     pub log_tail: Option<String>,
+    /// How the process ended, if the launcher saw it.
+    pub ending: Option<Ending>,
     pub mods: Vec<ModFile>,
     pub loader: LoaderKind,
     /// Memoria efectiva de la instancia.
@@ -169,6 +182,18 @@ pub struct DoctorInput {
     pub shader_packs: Vec<String>,
     /// Shader elegido (`config/iris.properties` u `optionsshaders.txt`).
     pub shader_pack: Option<String>,
+    /// Fixes applied since the last game.
+    pub applied: Vec<FixAction>,
+    /// Fixes of the last day that did not help: applied before the last game, or not possible.
+    pub tried: Vec<FixAction>,
+    /// Mods were put in, taken out or renamed since the last game.
+    pub mods_changed: bool,
+    /// Files of `config/` that cannot be right: empty, full of zeros or JSON that ends too early.
+    pub damaged_configs: Vec<DamagedConfig>,
+    /// Worlds whose `level.dat` and its copy cannot be read.
+    pub damaged_worlds: Vec<String>,
+    /// The enabled mods that arrived last, if they are few (see [`next_step`]).
+    pub last_added: Vec<String>,
 }
 
 impl Default for DoctorInput {
@@ -177,6 +202,7 @@ impl Default for DoctorInput {
             crash_text: None,
             hs_err_text: None,
             log_tail: None,
+            ending: None,
             mods: Vec::new(),
             loader: LoaderKind::Vanilla,
             memory_mb: 4096,
@@ -190,6 +216,12 @@ impl Default for DoctorInput {
             resource_packs: Vec::new(),
             shader_packs: Vec::new(),
             shader_pack: None,
+            applied: Vec::new(),
+            tried: Vec::new(),
+            mods_changed: false,
+            damaged_configs: Vec::new(),
+            damaged_worlds: Vec::new(),
+            last_added: Vec::new(),
         }
     }
 }
@@ -210,16 +242,25 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
     server::client_code_on_server(input, &mut found);
     rules::mod_compiled_for_newer_java(input, &mut found);
     rules::opengl_hint(input, &mut found);
+    // The log does not change until the next game: what was fixed since then is not repeated.
+    let before = found.len();
+    found.retain(|d| !settled::finding(d, input));
+    let mut settled = ctx.settled.get() || found.len() < before;
     // «The world failed» does not say why: a mod named by the error is a better answer.
     let vague = |d: &Diagnosis| d.kind == "world_tick_crash_unknown";
+    rules::damaged_configs(input, ctx.crashed, &mut found);
+    found.extend(rules::damaged_worlds(input));
     if ctx.crashed
+        && !settled
+        && input.applied.is_empty()
         && !found
             .iter()
             .any(|d| d.severity == Severity::Critical && !vague(d))
     {
         // No clear cause: does the error point to a specific mod?
-        if let Some(d) =
-            rules::missing_class_of_installed_mod(input).or_else(|| rules::mod_code_crash(input))
+        if let Some(d) = rules::missing_library(input)
+            .or_else(|| rules::missing_class_of_installed_mod(input))
+            .or_else(|| rules::mod_code_crash(input))
         {
             for v in found.iter_mut().filter(|f| vague(f)) {
                 v.confidence = v.confidence.min(d.confidence.saturating_sub(10));
@@ -227,8 +268,12 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
             found.push(d);
         }
     }
-    if found.is_empty() && ctx.crashed {
-        found.push(signatures::unknown_crash(input));
+    let closed_badly = ctx.crashed || input.ending.is_some_and(|e| e.is_failure());
+    if found.is_empty() && closed_badly && !input.applied.is_empty() {
+        settled = true;
+    }
+    if found.is_empty() && closed_badly && !settled {
+        found.push(ending::unexplained(input));
     }
     rules::resource_packs(input, &mut found);
     rules::shaders(input, &mut found);
@@ -251,15 +296,21 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
         }
     }
 
+    if settled && found.iter().all(|d| d.severity == Severity::Info) {
+        found.push(settled::play_again());
+    }
+
     found.sort_by(|a, b| {
         a.severity
             .cmp(&b.severity)
             .then_with(|| b.confidence.cmp(&a.confidence))
             .then_with(|| a.kind.cmp(&b.kind))
     });
+    alternatives::choose(input, &mut found);
     for d in &mut found {
         rules::attach_evidence(d, input);
     }
+    next_step::add(input, &mut found);
     // Unique ids: `kind`, `kind-2`, `kind-3`…
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     for d in &mut found {
@@ -278,10 +329,12 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
 fn same_cause(log: &str, meta: &str) -> bool {
     log == meta
         || (meta == "incompatible_mods"
-            && matches!(
-                log,
-                "dependency_version_mismatch" | "incompatible_mod_set_fabric"
-            ))
+            && [
+                "dependency_version_mismatch",
+                "forge_dependency_version_mismatch",
+                "incompatible_mod_set_fabric",
+            ]
+            .contains(&log))
 }
 
 /// `Description:` line from the crash report or first `Caused by:`; if there is no
@@ -433,6 +486,12 @@ pub(crate) async fn list_mods(dir: &Path) -> Result<Vec<ModFile>> {
     Ok(mods)
 }
 
+/// Was `path` modified after `other`? For a folder: something put in, taken out or renamed.
+async fn is_newer(path: &Path, other: &Path) -> bool {
+    let modified = async |p: &Path| tokio::fs::metadata(p).await.and_then(|m| m.modified()).ok();
+    matches!((modified(path).await, modified(other).await), (Some(a), Some(b)) if a > b)
+}
+
 /// Names of what is in a folder (empty if it does not exist).
 async fn list_names(dir: &Path) -> Vec<String> {
     let mut out = Vec::new();
@@ -494,16 +553,12 @@ impl Core {
 
         // Only what is from the last game session counts (with a margin), if it is known.
         // A start time past what `SystemTime` holds (Windows) counts as unknown.
-        let since = self
-            .last_launch(instance_id)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|r| {
-                SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(
-                    r.started_at.saturating_sub(60).max(0) as u64,
-                ))
-            });
+        let last = self.last_launch(instance_id).await.ok().flatten();
+        let since = last.as_ref().and_then(|r| {
+            SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(
+                r.started_at.saturating_sub(60).max(0) as u64,
+            ))
+        });
         let crash_report_path = newest_file(&game_dir.join("crash-reports"), since, |n| {
             n.to_lowercase().ends_with(".txt")
         })
@@ -521,12 +576,14 @@ impl Core {
             None => None,
         };
         let mut log_tail = None;
+        let mut mods_changed = false;
         for candidate in [
             instance_dir.join("logs").join("latest.log"),
             game_dir.join("logs").join("latest.log"),
         ] {
             if tokio::fs::try_exists(&candidate).await.unwrap_or(false) {
                 log_tail = Some(read_tail(&candidate, LOG_TAIL_BYTES).await?);
+                mods_changed = is_newer(&game_dir.join("mods"), &candidate).await;
                 break;
             }
         }
@@ -554,7 +611,17 @@ impl Core {
             list_names(&game_dir.join("shaderpacks")).await,
             list_names(&game_dir.join("resourcepacks")).await,
         );
+        let settled::Fixes { applied, tried } = match &last {
+            Some(r) => self.doctor_fixes(instance_id, r.started_at).await,
+            None => settled::Fixes::default(),
+        };
         let input = DoctorInput {
+            applied,
+            tried,
+            mods_changed,
+            damaged_configs: damaged::configs(&game_dir).await,
+            damaged_worlds: damaged::worlds(&game_dir).await,
+            last_added: next_step::last_added_in(&game_dir.join("mods"), &mods).await,
             shader_pack: selected_shader(&game_dir).await,
             shader_packs,
             resource_packs,
@@ -565,6 +632,7 @@ impl Core {
             crash_text,
             hs_err_text,
             log_tail,
+            ending: last.and_then(|r| r.ending),
             mods,
             loader: instance.game.loader,
             memory_mb: instance.memory_mb(settings.default_memory_mb),

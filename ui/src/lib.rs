@@ -58,6 +58,8 @@ pub mod skin_mesh;
 pub mod skins;
 mod slot;
 mod tanda;
+#[cfg(target_os = "macos")]
+mod terminate;
 pub mod theme;
 pub mod timing;
 pub mod window;

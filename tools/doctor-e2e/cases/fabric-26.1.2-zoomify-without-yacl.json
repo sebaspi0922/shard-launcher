@@ -1,0 +1,29 @@
+{
+  "name": "fabric-26.1.2-zoomify-without-yacl",
+  "family": "missing_dependency",
+  "story": "The player adds Zoomify with Fabric API and Fabric Language Kotlin but not the config library.",
+  "mc": "26.1.2",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "fabric-language-kotlin"
+    },
+    {
+      "p": "zoomify"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "missing_dependency"
+    ],
+    "culprits": [
+      "yet_another_config_lib_v3",
+      "zoomify"
+    ],
+    "why": "Zoomify's build declares `yet_another_config_lib_v3` as a required dependency and does not bundle it. Everything else it needs is installed.",
+    "repair": "install yacl"
+  }
+}

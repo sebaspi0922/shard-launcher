@@ -2326,6 +2326,7 @@ const SKILL_WORDS: &[&str] = &[
     "clear_jvm_args",
     "clear_world_locks",
     "reinstall_loader",
+    "update_loader",
     "install_java",
 ];
 

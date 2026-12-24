@@ -9,6 +9,7 @@
 //! data: it is never interpreted as a command or opened as a URL.
 
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use regex::Regex;
 use serde::Serialize;
@@ -16,7 +17,8 @@ use serde::Serialize;
 use crate::backup::BackupEntry;
 use crate::content::types::{DependencyKind, loader_names};
 use crate::content::{
-    Content, ContentKind, ContentVersion, InstallOutcome, InstalledContent, Source, pick_best,
+    Content, ContentKind, ContentVersion, InstallOutcome, InstalledContent, Source, is_compatible,
+    pick_best,
 };
 use crate::instance::{GameVersion, Instance, LoaderKind};
 use crate::logs::{LogSource, strip_ansi};
@@ -32,15 +34,23 @@ pub const E4MC_PROJECT: &str = "qANg5Jrr";
 /// UI's backup list, like the one from `update_loader`.
 const BACKUP_LABEL: &str = "antes de cambiar a Fabric para jugar con amigos";
 
+/// How long [`Content::lan_status`] waits for Modrinth before leaving `compatible` unknown.
+const COMPATIBLE_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// State of e4mc in an instance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LanStatus {
     pub instance_id: String,
     /// e4mc is in `mods/`, active or `.disabled`.
     pub installed: bool,
-    /// And active, with a loader that loads it: when the world is opened to LAN, it publishes
-    /// it. On Vanilla it is `false` even if the file is active.
+    /// And active, with a loader that loads it and not known to be for another Minecraft
+    /// version: when the world is opened to LAN, it publishes it. On Vanilla, or with
+    /// `compatible: false`, it is `false` even if the file is active.
     pub enabled: bool,
+    /// Whether the active build is for the instance's loader and Minecraft version, according
+    /// to Modrinth. `None` if it is not known (without network, a file Modrinth does not know)
+    /// or there is no active e4mc that the loader loads.
+    pub compatible: Option<bool>,
     /// File in `mods/` (without `.disabled`).
     pub file: Option<String>,
     pub version: Option<String>,
@@ -130,9 +140,9 @@ fn is_e4mc(c: &InstalledContent) -> bool {
 }
 
 impl Content {
-    /// Whether e4mc is installed and active in the instance. It only looks at the disk and the
-    /// loader (no network): it does not know whether the installed build works for the current
-    /// Minecraft version; [`Content::lan_setup`] checks and fixes that.
+    /// Whether e4mc is installed, active and, if Modrinth can say it, for the instance's loader
+    /// and Minecraft version (`compatible`). It changes nothing: [`Content::lan_setup`] installs
+    /// the build that fits. Without network it does not fail: it answers with what is on disk.
     pub async fn lan_status(&self, instance: &str) -> Result<LanStatus> {
         let inst = self.core.find_instance(instance).await?;
         self.lan_status_of(&inst).await
@@ -147,13 +157,64 @@ impl Content {
     async fn lan_status_of(&self, inst: &Instance) -> Result<LanStatus> {
         let files = self.lan_files(&inst.id).await?;
         let shown = files.iter().find(|c| c.enabled).or(files.first());
+        let active = shown.filter(|c| c.enabled && loads_e4mc(&inst.game));
+        let compatible = match active {
+            Some(c) => self.lan_compatible(&inst.game, c).await,
+            None => None,
+        };
         Ok(LanStatus {
             instance_id: inst.id.clone(),
             installed: shown.is_some(),
-            enabled: shown.is_some_and(|c| c.enabled) && loads_e4mc(&inst.game),
+            enabled: active.is_some() && compatible != Some(false),
+            compatible,
             file: shown.map(|c| c.file.clone()),
             version: shown.and_then(|c| c.version_number.clone()),
         })
+    }
+
+    /// Whether the installed build is for the instance's loader and Minecraft version.
+    ///
+    /// What counts is what its author lists on Modrinth, not the range inside the jar: that one
+    /// is open (`>=26.1-`), so the loader accepts it on 26.4, where the game crashes. `false`
+    /// needs both answers: the builds for this instance, the same list [`Content::lan_setup`]
+    /// chooses from, do not have it, and its own entry does not list the instance either.
+    /// Without one of them (no network, removed from Modrinth) it is `None`.
+    async fn lan_compatible(&self, game: &GameVersion, c: &InstalledContent) -> Option<bool> {
+        let id = c.version_id.as_deref()?;
+        let mc = Some(game.mc.as_str());
+        let ask = async {
+            let builds = self
+                .versions(Source::Modrinth, E4MC_PROJECT, mc, Some(game.loader))
+                .await?;
+            if builds.iter().any(|b| b.id == id) {
+                return Ok(true);
+            }
+            let build = self.version(Source::Modrinth, E4MC_PROJECT, id).await?;
+            let loaders: Vec<String> = loader_names(game.loader)
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            Ok::<_, Error>(is_compatible(&build, mc, &loaders))
+        };
+        match tokio::time::timeout(COMPATIBLE_TIMEOUT, ask).await {
+            Ok(Ok(fits)) => Some(fits),
+            Ok(Err(e)) => {
+                tracing::debug!(error = %e, "could not check whether e4mc fits the instance");
+                None
+            }
+            Err(_) => {
+                tracing::debug!("Modrinth took too long to say whether e4mc fits the instance");
+                None
+            }
+        }
+    }
+
+    /// The e4mc file in `mods/`, active or not. Disk only.
+    pub(crate) async fn lan_file(&self, instance: &str) -> Result<Option<String>> {
+        let inst = self.core.find_instance(instance).await?;
+        let files = self.lan_files(&inst.id).await?;
+        let shown = files.iter().find(|c| c.enabled).or(files.first());
+        Ok(shown.map(|c| c.file.clone()))
     }
 
     /// That all the mandatory dependencies of the build to be installed have a version for that

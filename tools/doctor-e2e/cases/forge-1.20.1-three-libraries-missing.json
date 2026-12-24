@@ -1,0 +1,33 @@
+{
+  "name": "forge-1.20.1-three-libraries-missing",
+  "family": "missing_dependency",
+  "story": "The player downloads three popular mods by hand and none of their libraries.",
+  "mc": "1.20.1",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "supplementaries"
+    },
+    {
+      "p": "waystones"
+    },
+    {
+      "p": "yungs-better-dungeons"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "missing_dependency"
+    ],
+    "culprits": [
+      "moonlight",
+      "balm",
+      "yungsapi",
+      "supplementaries",
+      "waystones",
+      "betterdungeons"
+    ],
+    "why": "Supplementaries declares `moonlight`, Waystones declares `balm` and YUNG's Better Dungeons declares `yungsapi`, all with `mandatory=true` in their mods.toml. None of the three is installed.",
+    "repair": "install moonlight, balm and yungs-api"
+  }
+}

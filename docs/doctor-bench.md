@@ -2,6 +2,8 @@
 
 It measures how well the doctor (`core/src/doctor/`) does on real crashes. It serves to judge phases 2 to 4 with numbers (prevention before launch, bisection and the «Identificar y arreglar» button).
 
+Whether the game opens after the fix is measured apart, with real games: see [`doctor-e2e.md`](doctor-e2e.md).
+
 ```sh
 cargo test -p lcore --test doctor_bench -- --nocapture   # table in the terminal
 # full report: target/tmp/doctor-bench/informe.md and informe.json
