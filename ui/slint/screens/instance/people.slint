@@ -380,10 +380,18 @@ component OwnMore inherits OutlinedIconButton {
     }
 }
 
-component Summary inherits Txt {
-    text: PeopleState.summary;
-    color: PeopleState.trouble ? Palette.warning : Palette.text-secondary;
-    accessible-id: "people-summary";
+component Summary inherits TipArea {
+    min-width: 0;
+    horizontal-stretch: 1;
+    tip: text.elided ? text.text : "";
+    VerticalLayout {
+        alignment: center;
+        text := Txt {
+            text: PeopleState.summary;
+            color: PeopleState.trouble ? Palette.warning : Palette.text-secondary;
+            accessible-id: "people-summary";
+        }
+    }
 }
 
 // The world in one row.
@@ -422,7 +430,7 @@ component ListDesign inherits VerticalLayout {
     HorizontalLayout {
         height: 48px;
         spacing: 8px;
-        Summary { horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
+        Summary { }
         OutlinedButton { horizontal-stretch: 0; text: @tr("peopleAdd"); icon: Icons.person-add; accessible-id: "people-add"; clicked => { PeopleState.open-add(); } }
         OwnMore { }
     }
@@ -494,7 +502,7 @@ component TableDesign inherits HorizontalLayout {
         HorizontalLayout {
             height: 48px;
             spacing: 8px;
-            Summary { horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
+            Summary { }
             OutlinedIconButton { icon: Icons.person-add; tooltip: @tr("peopleAdd"); accessible-id: "people-add"; clicked => { PeopleState.open-add(); } }
             OwnMore { }
         }

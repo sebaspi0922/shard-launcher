@@ -291,7 +291,7 @@
   "peopleYourCode": "Your code, so they can add you",
   "peopleCopyCode": "Copy code",
   "peopleCopyLink": "Copy link",
-  "peopleCodeLeft": "The code works for {minutes} more min and while this window is open. The link, 7 days.",
+  "peopleCodeLeft": "The code works for {minutes} more min, with this window open. The link, 7 days.",
   "@peopleCodeLeft": {
     "placeholders": {
       "minutes": {}

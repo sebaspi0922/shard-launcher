@@ -536,7 +536,7 @@
   "peopleYourCode": "Tu código, para que te agregue",
   "peopleCopyCode": "Copiar código",
   "peopleCopyLink": "Copiar link",
-  "peopleCodeLeft": "El código sirve {minutes} min más y mientras esta ventana siga abierta. El link, 7 días.",
+  "peopleCodeLeft": "El código sirve {minutes} min más, con esta ventana abierta. El link, 7 días.",
   "@peopleCodeLeft": {
     "placeholders": {
       "minutes": {}
