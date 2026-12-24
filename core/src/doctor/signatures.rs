@@ -102,10 +102,10 @@ impl<'a> Ctx<'a> {
             .collect();
         let own = |f: &&ModFile| f.enabled && named.contains(&f.file_name.as_str());
         let files: Vec<_> = input.mods.iter().filter(own).collect();
-        if !files.is_empty() {
-            return files;
+        if named.is_empty() {
+            return mods_for_id(&input.mods, id);
         }
-        mods_for_id(&input.mods, id)
+        files
     }
 }
 
