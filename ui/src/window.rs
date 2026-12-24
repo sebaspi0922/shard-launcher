@@ -112,6 +112,8 @@ pub type Shown = RefCell<Option<Box<dyn Fn(bool)>>>;
 pub struct Shell {
     ui: slint::Weak<MainWindow>,
     tray: RefCell<Option<ShardTray>>,
+    /// Name of the last instance, for the menu of the tray, which may not exist yet.
+    last: RefCell<slint::SharedString>,
     close: Cell<CloseBehavior>,
     backend: Option<Backend>,
     shown: Rc<Shown>,
@@ -128,6 +130,7 @@ impl Shell {
         let shell = Rc::new(Self {
             ui: ui.as_weak(),
             tray: RefCell::default(),
+            last: RefCell::default(),
             close: Cell::new(close),
             backend,
             shown: Rc::default(),
@@ -181,9 +184,6 @@ impl Shell {
                 may_terminate(weak.upgrade().as_ref(), &shown, &end)
             });
         }
-        if close == CloseBehavior::Tray {
-            shell.ensure_tray();
-        }
         shell
     }
 
@@ -230,9 +230,7 @@ impl Shell {
     /// Settings changed "on window close".
     pub fn set_close_behavior(&self, close: CloseBehavior) {
         self.close.set(close);
-        if close == CloseBehavior::Tray {
-            self.ensure_tray();
-        }
+        self.start_tray();
     }
 
     fn request_close(&self) {
@@ -298,7 +296,15 @@ impl Shell {
         notify(&self.shown, false);
     }
 
-    pub fn ensure_tray(&self) {
+    /// The icon goes in the tray if closing the window hides it there. `main` calls it after the
+    /// first frame.
+    pub fn start_tray(&self) {
+        if self.close.get() == CloseBehavior::Tray {
+            self.ensure_tray();
+        }
+    }
+
+    fn ensure_tray(&self) {
         if self.tray.borrow().is_some() {
             return;
         }
@@ -327,11 +333,13 @@ impl Shell {
                 }
             });
         });
+        tray.set_last_instance(self.last.borrow().clone());
         *self.tray.borrow_mut() = Some(tray);
     }
 
     /// Name of the last instance for the menu's «Jugar …».
     pub fn set_tray_last(&self, name: &str) {
+        *self.last.borrow_mut() = name.into();
         if let Some(t) = self.tray.borrow().as_ref() {
             t.set_last_instance(name.into());
         }

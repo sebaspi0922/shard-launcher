@@ -519,24 +519,29 @@ fn main() {
     };
     opened.expect("mostrar la ventana");
     stamp!("show");
+    // Adding the icon to the tray holds the UI thread until the panel of the system answers. With
+    // this wait, the first frame normally goes before.
+    let after_frame = std::time::Duration::from_millis(150);
+    let tray = std::rc::Rc::downgrade(&shell);
+    slint::Timer::single_shot(after_frame, move || {
+        if let Some(shell) = tray.upgrade() {
+            shell.start_tray();
+        }
+    });
     // The HTTP client is built after the first frame and off the UI thread, so the first
     // search or ping does not pay its ~3 ms.
     let _http = backend.as_ref().map(|b| {
         let (http, rt) = (b.core.http().clone(), b.rt.clone());
         let timer = slint::Timer::default();
-        timer.start(
-            slint::TimerMode::SingleShot,
-            std::time::Duration::from_millis(150),
-            move || {
-                let listo = shard_ui::backend::precalentar_http(&http, &rt);
-                if shard_ui::timing::enabled() {
-                    rt.spawn(async move {
-                        let ok = listo.await.unwrap_or(false);
-                        stamp!("http_listo", "ok={}", u8::from(ok));
-                    });
-                }
-            },
-        );
+        timer.start(slint::TimerMode::SingleShot, after_frame, move || {
+            let listo = shard_ui::backend::precalentar_http(&http, &rt);
+            if shard_ui::timing::enabled() {
+                rt.spawn(async move {
+                    let ok = listo.await.unwrap_or(false);
+                    stamp!("http_listo", "ok={}", u8::from(ok));
+                });
+            }
+        });
         timer
     });
     // Dropping the runtime waits for what it is writing (a backup, a restore).
