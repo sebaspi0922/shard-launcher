@@ -191,6 +191,22 @@ pub(crate) fn mods_for_id<'m>(mods: &'m [ModFile], id: &str) -> Vec<&'m ModFile>
         .collect()
 }
 
+/// The active file called like that id and then the version. Not `jeiintegration` for `jei`: the
+/// jars of old Forge do not say their id.
+fn file_named<'m>(mods: &'m [ModFile], id: &str) -> Option<&'m ModFile> {
+    let id = norm(id);
+    mods.iter().filter(|m| m.enabled).find(|m| {
+        let name = norm(&stem(&m.file_name));
+        let Some(mut rest) = name.strip_prefix(&id) else {
+            return false;
+        };
+        for word in ["universal", "forge", "mc", "v"] {
+            rest = rest.strip_prefix(word).unwrap_or(rest);
+        }
+        rest.is_empty() || rest.starts_with(|c: char| c.is_ascii_digit())
+    })
+}
+
 fn round_down_512(mb: u64) -> u32 {
     (mb / 512 * 512).min(u32::MAX as u64) as u32
 }
@@ -709,6 +725,16 @@ re!(
     FORGE_INCOMPATIBLE,
     r"\bmod ([a-z0-9_\-]+) is incompatible with ([a-z0-9_\-]+) ([^\n]+)\n\s*currently, [a-z0-9_\-]+ is ([^\n]+)"
 );
+// Forge up to 1.8.9 says apart what is missing and what has another version.
+re!(
+    OLD_FORGE_DEP,
+    r"the mod ([^\n]+?) \([^\n]*\) requires mod(s| versions) \[([^\n]+)\] to be available"
+);
+// The one of 1.12.2 says the same for both.
+re!(
+    OLD_FORGE_MISSING,
+    r"missingmodsexception: mod ([^\n]+?) \([^\n]*\) requires ()\[([^\n]+)\]"
+);
 re!(REQUIRES_LINE, r"(?m)^.*\brequires\b.*$");
 re!(
     BREAKS_LINE,
@@ -890,7 +916,8 @@ fn fabric_dep_issues(text: &str) -> (Vec<DepIssue>, Vec<DepIssue>) {
 
 /// Dependencies that are not mods: if they fail, the mod that asks for them is for
 /// another version of the game or the loader.
-const PLATFORM_IDS: [&str; 7] = [
+const PLATFORM_IDS: [&str; 8] = [
+    "fml",
     "minecraft",
     "fabricloader",
     "fabric-loader",
@@ -935,6 +962,34 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             missing.push(issue)
         } else {
             wrong.push(issue)
+        }
+    }
+    let old_forge = OLD_FORGE_DEP
+        .captures_iter(&ctx.all)
+        .chain(OLD_FORGE_MISSING.captures_iter(&ctx.all));
+    for c in old_forge {
+        forge = true;
+        // «jei», «jei@4.15» or «jei@[4.15,4.16),[5,)».
+        for d in c[3].split(", ") {
+            let (id, expected) = d.split_once('@').map_or((d, None), |(i, v)| (i, Some(v)));
+            let there = file_named(ctx.mods(), id);
+            // The log is of the last game, and that file is the last one that came.
+            let new = |m: &ModFile| ctx.input.last_added.contains(&m.file_name);
+            if ctx.input.mods_changed && there.is_some_and(new) {
+                ctx.settled.set(true);
+                continue;
+            }
+            let issue = DepIssue {
+                dependency: id.to_owned(),
+                required_by: Some(c[1].to_owned()),
+                expected: expected.map(str::to_owned),
+                actual: None,
+            };
+            if &c[2] == " versions" || c[2].is_empty() && there.is_some() {
+                wrong.push(issue)
+            } else {
+                missing.push(issue)
+            }
         }
     }
     let (fm, fw) = fabric_dep_issues(&ctx.all);
