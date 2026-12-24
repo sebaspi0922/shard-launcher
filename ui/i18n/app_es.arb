@@ -23,6 +23,7 @@
       "name": {}
     }
   },
+  "closeDialogImport": "Si sales, la importación se corta. Las instancias que ya entraron se quedan.",
   "closeDialogMinimize": "Dejar en segundo plano",
   "closeDialogQuit": "Salir",
   "closeDialogRemember": "Recordar mi elección",
@@ -1637,7 +1638,6 @@
   "firstRunImportTitle": "Trae lo que ya tienes",
   "firstRunImportBody": "Primero ves qué se importaría; nada se copia hasta que lo confirmes. Los originales no se tocan.",
   "firstRunImportNoneTitle": "No encontramos otros launchers",
-  "firstRunImportNoneBody": "Puedes crear instancias desde cero o importar más tarde.",
   "firstRunRoxy": "Roxy Launcher",
   "firstRunMinecraft": "Launcher oficial (.minecraft)",
   "firstRunTlauncher": "TLauncher (.minecraft)",
@@ -1697,10 +1697,25 @@
   },
   "firstRunSourceDone": "Hecho",
   "firstRunSourceFailed": "Falló",
-  "firstRunImportCut": "No se importó todo. {reason} Para reintentarlo, sal de Shard y ábrelo de nuevo.",
+  "firstRunImportCut": "No se importó todo. {reason} Para reintentarlo, abre «Importar» en Instancias.",
   "@firstRunImportCut": {
     "placeholders": {
       "reason": {}
+    }
+  },
+  "importTitle": "Importar de otro launcher",
+  "importRestartLater": "Se están importando instancias. Reinicia cuando termine.",
+  "importPickFolder": "Elegir carpeta",
+  "importPickHint": "¿Falta alguno? Elige la carpeta de Prism, PolyMC, MultiMC o ATLauncher.",
+  "importNoneBody": "Si usas Prism, PolyMC, MultiMC o ATLauncher, elige su carpeta. También puedes hacerlo más tarde, desde Instancias.",
+  "importNotALauncher": "Ahí no hay instancias de Prism, PolyMC, MultiMC ni ATLauncher. Elige la carpeta del launcher o la de sus instancias.",
+  "importOtherSummary": "{count, plural, =0{Nada nuevo que importar} =1{1 instancia · {size}} other{{count} instancias · {size}}}",
+  "@importOtherSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {}
     }
   },
   "firstRunNotNow": "Ahora no",
@@ -2064,6 +2079,32 @@
   "@noticeInstanceJsonInvalid": {
     "placeholders": {
       "error": {}
+    }
+  },
+  "noticeInstanceFileUnreadable": "No se puede leer {file}: {error}",
+  "@noticeInstanceFileUnreadable": {
+    "placeholders": {
+      "file": {},
+      "error": {}
+    }
+  },
+  "noticeInstanceFileInvalid": "{file} no es válido: {error}",
+  "@noticeInstanceFileInvalid": {
+    "placeholders": {
+      "file": {},
+      "error": {}
+    }
+  },
+  "noticeInstanceFileMissing": "Falta {file}",
+  "@noticeInstanceFileMissing": {
+    "placeholders": {
+      "file": {}
+    }
+  },
+  "noticeInstanceNoMinecraft": "{file} no dice la versión de Minecraft",
+  "@noticeInstanceNoMinecraft": {
+    "placeholders": {
+      "file": {}
     }
   },
   "noticePackNoHash": "{name}: el modpack no trae hash; no se pudo verificar",

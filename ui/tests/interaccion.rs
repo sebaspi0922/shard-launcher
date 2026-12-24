@@ -1129,6 +1129,15 @@ fn aviso_de_version_nueva() {
     );
     assert!(a.ui.get_toast_error(), "nothing was restarted: no check");
     content.set_modpack_running("".into());
+    let import = a.ui.global::<shard_ui::FirstRunState>();
+    import.set_import_phase(1);
+    click(&by_label(&a.ui, "Reiniciar"));
+    assert_eq!(a.log.0.borrow().last().unwrap(), "install");
+    assert_eq!(
+        a.ui.get_toast_message(),
+        "Se están importando instancias. Reinicia cuando termine."
+    );
+    import.set_import_phase(2);
     click(&by_label(&a.ui, "Reiniciar"));
     assert_eq!(
         a.log.0.borrow().last().unwrap(),

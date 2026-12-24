@@ -186,9 +186,9 @@ prefix. If the name or the prefix matches several, it is `ambiguous_instance`
 An instance's id is the name of its folder in `instances/`. Creating or
 importing one whose id differs only in letter case from a folder that already
 exists (`survival` and `Survival`) fails with `instance_id_case_conflict` (7):
-on Windows and macOS they would be the same folder. When importing (Prism or
-`.minecraft`, also with `--dry-run`) nothing is imported; from Roxy, only that
-one is left out. If two like that are already on disk (copied by hand),
+on Windows and macOS they would be the same folder. When importing
+`.minecraft` (also with `--dry-run`) nothing is imported; from Roxy, Prism or
+ATLauncher, only that one is left out. If two like that are already on disk (copied by hand),
 `instance list` lists them and warns in `warnings`.
 
 ## Warnings
@@ -204,13 +204,13 @@ strings:
   not change shape and the warnings go to stderr as a line
   `{"warnings": [...]}`.
 
-`import roxy` brings what it can and then fails with the first error if
+`import roxy|prism|atlauncher` brings what it can and then fails with the first error if
 something did not come in. With `--json`, the `warnings` of the error say what
 was left out and why, and which instances did come in (`imported: …`).
 Only one import at a time works in a data folder: the second one fails with
 `import_running` (7).
 
-The warnings of importing (`import roxy|dot-minecraft|prism`) and of
+The warnings of importing (`import roxy|dot-minecraft|prism|atlauncher`) and of
 installing a modpack (`modpack install`, also with `--dry-run`) also carry a
 stable kind, so an interface can show them in its own language. Next to
 `warnings` (which stays the list of strings, in English) comes

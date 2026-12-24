@@ -1165,6 +1165,7 @@ pub fn sample_plan(applied: bool) -> crate::doctor::Plan {
 use lcore::notice::Notice;
 
 use crate::first_run::{FirstRunActions, MinecraftPlan, Planned, RoxyPlan, Section, Sources};
+use crate::other_launchers::{Launcher, OtherSource};
 
 /// `sources` de fake_bridge.dart.
 pub fn sample_sources() -> Sources {
@@ -1244,6 +1245,30 @@ pub fn sample_roxy_plan() -> RoxyPlan {
     }
 }
 
+/// Prism with one instance that cannot come in, and ATLauncher.
+pub fn sample_others() -> Vec<OtherSource> {
+    [
+        (Launcher::Prism, "/home/user/.local/share/PrismLauncher"),
+        (Launcher::Atlauncher, "/home/user/Juegos/ATLauncher"),
+    ]
+    .map(|(launcher, path)| OtherSource {
+        launcher,
+        path: path.into(),
+    })
+    .into()
+}
+
+/// The plan of the Prism of [`sample_others`].
+pub fn sample_prism_plan() -> RoxyPlan {
+    let mut plan = sample_roxy_plan();
+    plan.shared_bytes = 0;
+    plan.instances.iter_mut().for_each(|i| i.backups = 0);
+    let why = lcore::notice::instance_file_missing("mmc-pack.json");
+    plan.instances[3].skipped = Some(why);
+    plan.instances[3].mc.clear();
+    plan
+}
+
 /// `sampleMinecraftPlan`.
 pub fn sample_minecraft_plan() -> MinecraftPlan {
     const MB: u64 = 1024 * 1024;
@@ -1279,8 +1304,18 @@ impl FirstRunActions for Recorder {
     fn plan_minecraft(&self) {
         self.push("plan-minecraft".into());
     }
-    fn import(&self, roxy: bool, minecraft: bool) {
-        self.push(format!("import roxy={roxy} minecraft={minecraft}"));
+    fn import(&self, roxy: bool, minecraft: bool, others: Vec<OtherSource>) {
+        let mut asked = format!("import roxy={roxy} minecraft={minecraft}");
+        for o in others {
+            asked += &format!(" {}", o.key());
+        }
+        self.push(asked);
+    }
+    fn plan_other(&self, source: OtherSource) {
+        self.push(format!("plan-other {}", source.key()));
+    }
+    fn pick_folder(&self) {
+        self.push("pick-folder".into());
     }
     fn save_language(&self, language: Option<String>) {
         self.push(format!("language {language:?}"));
@@ -1290,5 +1325,8 @@ impl FirstRunActions for Recorder {
     }
     fn reload(&self) {
         self.push("reload".into());
+    }
+    fn watch_import(&self) {
+        self.push("watch-import".into());
     }
 }

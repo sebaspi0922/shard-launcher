@@ -49,6 +49,7 @@ pub mod launch;
 pub mod libs_linux;
 pub mod media;
 pub mod notices;
+pub mod other_launchers;
 pub mod prefs;
 pub mod servers;
 pub mod settings;

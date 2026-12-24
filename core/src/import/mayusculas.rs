@@ -74,7 +74,10 @@ async fn prism() {
             dry_run,
             force: false,
         };
-        comprobar(&core, core.import_prism(&opts).await).await;
+        // Only that one is left out: the error comes with the report.
+        let r = core.import_prism(&opts).await.unwrap();
+        assert!(r.instances[0].skipped_reason.is_some());
+        comprobar(&core, r.failed.map_or(Ok(()), Err)).await;
     }
 }
 

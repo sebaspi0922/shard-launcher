@@ -1664,8 +1664,7 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
                 task.abort();
                 eprintln!();
             }
-            let report = report?;
-            out.value(&report, || print_prism(&report, dry_run));
+            finish_prism(report?, out, dry_run)?;
         }
         Command::Import(ImportCmd::Atlauncher {
             path,
@@ -1689,8 +1688,7 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
                 task.abort();
                 eprintln!();
             }
-            let report = report?;
-            out.value(&report, || print_prism(&report, dry_run));
+            finish_prism(report?, out, dry_run)?;
         }
         Command::Import(ImportCmd::Roxy {
             source,
@@ -4289,6 +4287,31 @@ fn print_prism(report: &PrismReport, dry_run: bool) {
             report.copied_files
         );
     }
+}
+
+/// Prints what an import from Prism or ATLauncher did. If something did not come in, that error is
+/// the result; what did come in, and why the rest did not, is said before, as with Roxy.
+fn finish_prism(mut report: PrismReport, out: &Out, dry_run: bool) -> Result<()> {
+    let Some(e) = report.failed.take() else {
+        out.value(&report, || print_prism(&report, dry_run));
+        return Ok(());
+    };
+    if out.json {
+        for i in &report.instances {
+            if let Some(reason) = &i.skipped_reason {
+                out.warn(format!("{}: {reason}", i.name));
+            }
+        }
+        for w in &report.warnings {
+            out.warn(w.to_string());
+        }
+        if !report.imported.is_empty() {
+            out.warn(format!("imported: {}", report.imported.join(", ")));
+        }
+    } else {
+        print_prism(&report, dry_run);
+    }
+    Err(e)
 }
 
 fn print_import(report: &ImportReport, dry_run: bool) {

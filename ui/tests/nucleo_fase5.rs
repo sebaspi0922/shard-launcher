@@ -333,8 +333,135 @@ fn fase5_con_el_nucleo_real() {
             std::fs::read_to_string(&path).is_ok_and(|t| t.contains("\"first_run_done\": true"))
         });
         assert!(!ui.get_first_run());
+
+        // --- Instancias → Importar: Prism found, ATLauncher chosen by hand. -------
+        let data_home = if cfg!(target_os = "macos") {
+            home.join("Library/Application Support")
+        } else {
+            home.join(".local/share")
+        };
+        let (prism, at) = (
+            data_home.join("PrismLauncher"),
+            home.join("juegos/ATLauncher"),
+        );
+        other_launchers_with_instances(&prism, &at);
+        let before = (files(&prism), files(&at));
+        ui.set_route(Route::Instances);
+        ui.invoke_route_changed(Route::Instances);
+        pause(100);
+        click(&by_id(&ui, "import-others")[0]);
+        let w = ui.as_weak();
+        wait("Prism", move || {
+            let ui = w.unwrap();
+            let st = ui.global::<FirstRunState>();
+            st.get_sources_state() == LoadState::Ready && st.get_others().row_count() == 1
+        });
+        click(
+            &ElementHandle::find_by_accessible_label(&ui, "Prism Launcher")
+                .find(|e| e.accessible_checked().is_some())
+                .expect("checkbox"),
+        );
+        let picked = rt.block_on(shard_ui::other_launchers::identify(&at));
+        again.picked(Ok(picked.unwrap()));
+        let w = ui.as_weak();
+        wait("their plans", move || {
+            let ui = w.unwrap();
+            let others = ui.global::<FirstRunState>().get_others();
+            others.iter().all(|o| o.plan_state == LoadState::Ready)
+        });
+        let others: Vec<_> = fr.get_others().iter().collect();
+        assert_eq!((others[0].count, others[1].count), (1, 2));
+        let broken = others[1].rows.iter().find(|r| r.name == "Rota").unwrap();
+        assert_eq!(broken.skipped, "Falta mmc-pack.json");
+        click(&by_id(&ui, "filled")[0]);
+        let w = ui.as_weak();
+        wait("imported", move || {
+            w.unwrap().global::<FirstRunState>().get_import_phase() == 2
+        });
+        assert_eq!(
+            (fr.get_import_error().as_str(), fr.get_import_count()),
+            ("", 3)
+        );
+        let w = ui.as_weak();
+        wait("10 instances", move || {
+            w.unwrap().global::<shard_ui::InstancesState>().get_total() == 10
+        });
+        let jar = |id: &str| core.instance_game_dir(id).unwrap().join("mods/a.jar");
+        for id in ["mundo", "mundo-2", "create"] {
+            assert!(jar(id).is_file(), "{id}");
+        }
+        assert_eq!((files(&prism), files(&at)), before, "it is a copy");
+        assert_eq!(
+            shard_ui::prefs::load(&data, || unreachable!()).first_run_done,
+            Some(true)
+        );
     }
     drop(first_run);
+    asistente_tras_una_importacion_cortada(&ui, &ctl, &backend, &data);
+}
+
+/// A window opened while another process is importing does not show its pending wizard. If that
+/// import was cut (a killed process holds the lock until its last copy ends), the wizard comes
+/// back; if it finished, or the person already left Home or opened something in it, it does not.
+fn asistente_tras_una_importacion_cortada(
+    ui: &MainWindow,
+    ctl: &std::rc::Rc<Controller>,
+    backend: &Backend,
+    data: &std::path::Path,
+) {
+    use shard_ui::first_run::needs_first_run;
+    let mark = |done| {
+        let mut p = shard_ui::prefs::load(data, || unreachable!());
+        p.first_run_done = Some(done);
+        shard_ui::prefs::save_first_run(data, &p).unwrap();
+        p
+    };
+    let dialog = ui.global::<shard_ui::CreateInstanceState>();
+    for (finished, route, creating, launching, comes_back) in [
+        (true, Route::Home, false, false, false),
+        (false, Route::Instances, false, false, false),
+        (false, Route::Home, true, false, false),
+        (false, Route::Home, false, true, false),
+        (false, Route::Home, false, false, true),
+    ] {
+        ui.set_first_run(false);
+        ui.set_route(Route::Home);
+        let prefs = mark(false);
+        let lock = std::fs::File::create(data.join(".import.lock")).unwrap();
+        lock.lock().unwrap();
+        let shown = needs_first_run(&prefs, backend.core.import_running(), true, true);
+        assert!(!shown);
+        let window = FirstRun::new(
+            ui,
+            ctl.clone(),
+            Box::new(CoreFirstRun {
+                backend: backend.clone(),
+                lang: "es".into(),
+            }),
+            None,
+        );
+        window.start(shown, &prefs);
+        pause(1200);
+        assert!(!ui.get_first_run(), "still importing");
+        ui.set_route(route);
+        dialog.set_open(creating);
+        ui.set_activity(shard_ui::Activity {
+            present: launching,
+            ..Default::default()
+        });
+        if finished {
+            mark(true);
+        }
+        drop(lock);
+        if comes_back {
+            let w = ui.as_weak();
+            wait("the wizard", move || w.unwrap().get_first_run());
+        } else {
+            pause(2000);
+            assert!(!ui.get_first_run(), "finished: {finished}");
+        }
+        dialog.set_open(false);
+    }
 }
 
 /// A Roxy with one instance and the client jar of a version.
@@ -369,4 +496,49 @@ fn shard_minecraft(home: &std::path::Path) -> std::path::PathBuf {
     std::fs::write(w.join("level.dat"), b"x").unwrap();
     std::fs::write(mc.join("options.txt"), b"lang:es_es\n").unwrap();
     mc
+}
+
+/// Prism with two instances of the same name and a broken one, and ATLauncher with one.
+#[cfg(unix)]
+fn other_launchers_with_instances(prism: &std::path::Path, at: &std::path::Path) {
+    let write = |path: std::path::PathBuf, text: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(prism.join("prismlauncher.cfg"), "InstanceDir=instances\n");
+    for (folder, name) in [("uno", "Mundo"), ("dos", "Mundo"), ("rota", "Rota")] {
+        let dir = prism.join("instances").join(folder);
+        write(dir.join("instance.cfg"), &format!("name={name}\n"));
+        write(dir.join(".minecraft/mods/a.jar"), folder);
+        if folder != "rota" {
+            write(
+                dir.join("mmc-pack.json"),
+                r#"{"components":[{"uid":"net.minecraft","version":"1.20.1"}],"formatVersion":1}"#,
+            );
+        }
+    }
+    let dir = at.join("instances/Create");
+    write(
+        dir.join("instance.json"),
+        r#"{"id":"1.20.1","launcher":{"name":"Create"}}"#,
+    );
+    write(dir.join("mods/a.jar"), "create");
+}
+
+/// Every file under `root` with its content and date.
+#[cfg(unix)]
+fn files(root: &std::path::Path) -> Vec<(std::path::PathBuf, std::time::SystemTime, Vec<u8>)> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(root).unwrap() {
+        let path = e.unwrap().path();
+        if path.is_dir() {
+            out.extend(files(&path));
+        } else {
+            let modified = path.metadata().unwrap().modified().unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            out.push((path, modified, bytes));
+        }
+    }
+    out.sort();
+    out
 }

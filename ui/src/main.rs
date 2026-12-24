@@ -495,9 +495,7 @@ fn main() {
             }),
             settings.language.clone(),
         );
-        if first_run {
-            fr.show(0);
-        }
+        fr.start(first_run, &ui_prefs);
         fr
     });
 

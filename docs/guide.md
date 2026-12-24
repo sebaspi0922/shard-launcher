@@ -17,6 +17,8 @@ Download the package for your system from [Releases](https://github.com/sebaspi0
 3. Open **Instances → New instance**. Type a name, for example `Forest`, and pick the Minecraft version.
 4. To start without mods, choose **Vanilla** under **Loader** and press **Create**. On the instance card, press **Play**.
 
+To bring the instances you have in Prism Launcher, PolyMC, MultiMC, ATLauncher or Roxy, use the same assistant or **Instances → Import**. You see what would be copied first, and the originals stay as they are.
+
 To use **Fabric**, select it under **Loader**, as in this example (the screenshot shows the Spanish UI).
 
 ![New instance with Minecraft 1.21.5 and Fabric](capturas/guia/crear.webp)
