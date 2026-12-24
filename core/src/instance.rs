@@ -907,6 +907,17 @@ impl Core {
         id: &str,
         f: impl FnOnce(&mut Instance),
     ) -> Result<Instance> {
+        self.update_instance_checking(id, true, f).await
+    }
+
+    /// Like [`Core::update_instance`]. Without `check_game`, for whoever already checked the new
+    /// version and cannot wait now: checking one of Forge can ask the network.
+    pub(crate) async fn update_instance_checking(
+        &self,
+        id: &str,
+        check_game: bool,
+        f: impl FnOnce(&mut Instance),
+    ) -> Result<Instance> {
         let _guard = self.inner.instances_lock.lock().await;
         let mut _turn = self.save_turn("instances").await;
         let saved = self.get_instance(id).await?;
@@ -916,7 +927,7 @@ impl Core {
         let id_carpeta = instance.id.clone();
         f(&mut instance);
         // Only what changes: an already saved instance can still be edited.
-        if instance.game != saved.game {
+        if check_game && instance.game != saved.game {
             // It can ask the network: the other processes do not wait for that.
             drop(_turn);
             self.validate_game(&instance.game).await?;
