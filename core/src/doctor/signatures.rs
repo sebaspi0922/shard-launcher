@@ -961,12 +961,23 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     if let Some(j) = missing.iter().chain(&wrong).find(|i| is_java(i))
         && !has_kind(out, &["java_version_mismatch"])
     {
-        let required = j
-            .expected
-            .as_deref()
-            .and_then(|e| FIRST_NUMBER.captures(e))
-            .and_then(|c| c[1].parse::<u32>().ok())
-            .or(ctx.input.required_java);
+        let number = |t: &Option<String>| {
+            let c = FIRST_NUMBER.captures(t.as_deref()?)?;
+            c[1].parse::<u32>().ok()
+        };
+        let (asked, in_use) = (number(&j.expected), number(&j.actual));
+        // «Any version before 16» with Java 21: that number is a limit, and what goes is the Java
+        // of the game.
+        let too_new = asked.zip(in_use).is_some_and(|(a, u)| u >= a);
+        let required = if too_new {
+            let before = |t: &String| t.contains("before");
+            (ctx.input.required_java)
+                .filter(|r| in_use.is_some_and(|u| *r < u))
+                .or(asked.filter(|_| !j.expected.as_ref().is_some_and(before)))
+        } else {
+            asked.or(ctx.input.required_java)
+        };
+        let by = j.required_by.as_deref();
         let mut d = Diagnosis::new(
             "java_version_mismatch",
             Category::Java,
@@ -974,12 +985,18 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             ctx.conf(90, &["(java)"]),
             "Incompatible Java version",
             match required {
+                Some(r) if too_new => {
+                    format!("{} only works with Java {r}.", by.unwrap_or("A mod"))
+                }
                 Some(r) => format!("A mod or the game needs Java {r} or newer."),
                 None => "A mod or the game needs a different Java version.".to_owned(),
             },
         );
-        if let Some(by) = &j.required_by {
+        if let Some(by) = by {
             d = d.param("required_by", by);
+            if too_new {
+                d = d.param("only_for", by);
+            }
         }
         if let Some(r) = required {
             d = d
