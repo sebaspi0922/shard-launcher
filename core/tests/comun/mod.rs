@@ -10,8 +10,19 @@ use lcore::instance::{GameVersion, LoaderKind, NewInstance};
 use lcore::paths::Paths;
 use lcore::secrets::MemoryStore;
 use lcore::{Core, Options};
+use proptest::test_runner::{Config, RngSeed};
 use serde_json::{Value, json};
 use sha1::Digest;
+
+/// Fixed seed and no persistence: deterministic CI.
+pub fn config(cases: u32) -> Config {
+    Config {
+        cases,
+        rng_seed: RngSeed::Fixed(0x53_4841_5244),
+        failure_persistence: None,
+        ..Config::default()
+    }
+}
 
 /// SHA-1 in lowercase hexadecimal, as the Mojang manifests require.
 pub fn sha1_hex(data: &[u8]) -> String {

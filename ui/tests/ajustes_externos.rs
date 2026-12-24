@@ -18,7 +18,7 @@ use lcore::settings::{CloseBehavior, Settings as Disco};
 use lcore::update::UpdateChannel;
 use lcore::{Core, Options};
 use proptest::prelude::*;
-use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
+use proptest::test_runner::{TestCaseError, TestRunner};
 use shard_ui::backend::Backend;
 use shard_ui::controller::Controller;
 use shard_ui::errors::Failure;
@@ -32,7 +32,7 @@ use shard_ui::{MainWindow, Route, SettingsState};
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, LogicalSize};
 
-use comun::{NoActions, by_id, by_label, click, settle};
+use comun::{NoActions, by_id, by_label, click, config, settle};
 
 /// What the backend would deliver to the UI.
 enum Entrega {
@@ -322,15 +322,6 @@ fn paso() -> impl Strategy<Value = Paso> {
         1 => Just(Paso::Abre),
         1 => Just(Paso::Falla),
     ]
-}
-
-fn config(cases: u32) -> Config {
-    Config {
-        cases,
-        rng_seed: RngSeed::Fixed(0x53_4841_5244),
-        failure_persistence: None,
-        ..Config::default()
-    }
 }
 
 /// What the person edited and is not yet on disk.

@@ -14,21 +14,11 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use comun::abrir_con_instancia;
+use comun::{abrir_con_instancia, config};
 use lcore::Core;
 use lcore::backup::{BackupRequest, RestoreMode};
 use proptest::prelude::*;
 use proptest::sample::Index;
-use proptest::test_runner::{Config, RngSeed};
-
-fn config(cases: u32) -> Config {
-    Config {
-        cases,
-        rng_seed: RngSeed::Fixed(0x53_4841_5244),
-        failure_persistence: None,
-        ..Config::default()
-    }
-}
 
 /// Name bases: Unicode, and distinct even when case is ignored.
 const BASES: [&str; 6] = ["mundo", "Ñandú", "日本語", "café", "😀", "config"];

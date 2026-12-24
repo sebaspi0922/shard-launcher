@@ -1240,35 +1240,18 @@ mod tests {
     #[test]
     fn la_capa_exterior_opaca_tapa_la_interior() {
         let skin = skin_por_regiones();
-        let dump = std::env::var_os("SHARD_SKIN_DUMP").map(std::path::PathBuf::from);
         let mut fallos = Vec::new();
         for slim in [false, true] {
             // Every 5° of turn, the whole allowed tilt and two scales.
-            for (i, (yaw, pitch, scale)) in (0..72)
+            for (yaw, pitch, scale) in (0..72)
                 .flat_map(|y| [-0.6, 0.0, 0.3, 0.8].map(move |p| (y, p)))
                 .flat_map(|(y, p)| [1.0, 1.5].map(move |s| ((y * 5) as f64, p, s)))
-                .enumerate()
             {
                 let cam = Camera {
                     yaw: yaw.to_radians(),
                     pitch,
                 };
                 let p = render(&skin, None, slim, cam, 300.0, 420.0, scale, false);
-                if let Some(dir) = &dump {
-                    std::fs::create_dir_all(dir).unwrap();
-                    let f = std::fs::File::create(dir.join(format!(
-                        "{}_{i:03}.png",
-                        if slim { "slim" } else { "clasico" }
-                    )))
-                    .unwrap();
-                    let mut enc = png::Encoder::new(f, p.width, p.height);
-                    enc.set_color(png::ColorType::Rgba);
-                    enc.set_depth(png::BitDepth::Eight);
-                    enc.write_header()
-                        .unwrap()
-                        .write_image_data(&p.rgba)
-                        .unwrap();
-                }
                 let n = interior_visible(&p);
                 if n > 0 {
                     fallos.push(format!(

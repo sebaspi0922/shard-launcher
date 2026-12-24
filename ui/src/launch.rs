@@ -1116,18 +1116,9 @@ mod tests {
     // report path together.
 
     use proptest::prelude::*;
-    use proptest::test_runner::{Config, RngSeed};
 
     use crate::notices::{CrashNotice, Crashes};
-
-    fn config(cases: u32) -> Config {
-        Config {
-            cases,
-            rng_seed: RngSeed::Fixed(0x53_4841_5244),
-            failure_persistence: None,
-            ..Config::default()
-        }
-    }
+    use crate::proptest_util::config;
 
     #[derive(Debug, Clone, Copy)]
     enum Arranque {

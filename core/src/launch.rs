@@ -1312,15 +1312,7 @@ mod tests {
     use crate::meta::VersionInfo;
     use crate::meta::rules::{Arch, Os};
     use crate::secrets::Secret;
-
-    fn load(path: &str) -> VersionInfo {
-        let text = std::fs::read_to_string(format!(
-            "{}/tests/fixtures/{path}",
-            env!("CARGO_MANIFEST_DIR")
-        ))
-        .unwrap();
-        serde_json::from_str(&text).unwrap()
-    }
+    use crate::testutil::load;
 
     fn instance() -> Instance {
         serde_json::from_value(serde_json::json!({

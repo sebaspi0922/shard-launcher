@@ -984,6 +984,7 @@ impl Sphere {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::proptest_util::config;
 
     /// Brightest point of an image once the page's veil is on it.
     fn brightest(p: &Pixels, dim: f64) -> f64 {
@@ -1325,15 +1326,6 @@ mod tests {
             })
             .collect();
         Pixels { w, h, px }
-    }
-
-    fn config(cases: u32) -> proptest::test_runner::Config {
-        proptest::test_runner::Config {
-            cases,
-            rng_seed: proptest::test_runner::RngSeed::Fixed(0x53_4841_5244),
-            failure_persistence: None,
-            ..Default::default()
-        }
     }
 
     proptest::proptest! {

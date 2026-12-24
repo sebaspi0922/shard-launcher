@@ -910,19 +910,11 @@ mod tests {
 /// Properties: the console does not lose, invent or reorder lines.
 #[cfg(test)]
 mod propiedades {
+    use crate::proptest_util::config;
     use proptest::prelude::*;
-    use proptest::test_runner::{Config, RngSeed, TestCaseError};
+    use proptest::test_runner::TestCaseError;
 
     use super::*;
-
-    fn config(cases: u32) -> Config {
-        Config {
-            cases,
-            rng_seed: RngSeed::Fixed(0x53_4841_5244),
-            failure_persistence: None,
-            ..Config::default()
-        }
-    }
 
     /// What reaches the batcher: a burst of lines from one game (sometimes more than one
     /// batch) or the flush.

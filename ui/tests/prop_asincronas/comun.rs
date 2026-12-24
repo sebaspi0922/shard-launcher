@@ -5,27 +5,18 @@
 #[path = "../comun/mod.rs"]
 mod compartido;
 use compartido::NoActions;
+pub use compartido::config;
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use proptest::test_runner::{Config, RngSeed, TestError, TestRunner};
+use proptest::test_runner::{TestError, TestRunner};
 use shard_ui::MainWindow;
 use shard_ui::accounts::{AccountActions, Accounts};
 use shard_ui::controller::Controller;
 use shard_ui::fixtures;
 use shard_ui::skins::{Apply, SkinActions, Skins};
 use slint::ComponentHandle;
-
-/// Fixed seed and no persistence: deterministic CI.
-pub fn config(cases: u32) -> Config {
-    Config {
-        cases,
-        rng_seed: RngSeed::Fixed(0x53_4841_5244),
-        failure_persistence: None,
-        ..Config::default()
-    }
-}
 
 /// Slint test backend (once per process, before creating anything).
 pub fn iniciar_backend() {

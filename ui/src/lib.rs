@@ -51,6 +51,8 @@ pub mod libs_linux;
 pub mod media;
 pub mod notices;
 pub mod prefs;
+#[cfg(test)]
+mod proptest_util;
 pub mod servers;
 pub mod settings;
 pub mod settings_backend;

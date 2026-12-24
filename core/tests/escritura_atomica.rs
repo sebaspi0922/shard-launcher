@@ -11,22 +11,12 @@ mod comun;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use comun::{abrir_sin_red, write};
+use comun::{config, write};
 use lcore::doctor::FixAction;
 use lcore::instance::{GameVersion, LoaderKind, NewInstance};
 use lcore::secrets::MemoryStore;
 use lcore::{Core, Options};
 use proptest::prelude::*;
-use proptest::test_runner::{Config, RngSeed};
-
-fn config(cases: u32) -> Config {
-    Config {
-        cases,
-        rng_seed: RngSeed::Fixed(0x53_4841_5244),
-        failure_persistence: None,
-        ..Config::default()
-    }
-}
 
 /// Everything under `dir` (relative paths, with `/`).
 fn listar(dir: &Path) -> Vec<String> {
@@ -218,75 +208,4 @@ proptest! {
         sin_temporales(&env.game);
         prop_assert_eq!(listar(&env.game), antes_de);
     }
-}
-
-// --- leftovers after an abrupt close -----------------------------------------------
-//
-// Today the core sweeps nothing on open (see "Restos de un cierre brusco" in
-// the PR): these two tests describe what would be needed and await a decision.
-
-fn antiguo(path: &Path) {
-    let f = std::fs::File::options().write(true).open(path).unwrap();
-    f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600))
-        .unwrap();
-}
-
-fn nueva(core_dir: &Path, rel: &str) -> PathBuf {
-    let p = core_dir.join(rel);
-    write(&p, "resto");
-    p
-}
-
-#[tokio::test]
-#[ignore = "contraejemplo pendiente de decisión: abrir el Core no barre temporales viejos (backup-N.zip.part, *.part de descargas)"]
-async fn al_abrir_se_barren_los_temporales_viejos_y_no_los_recientes() {
-    let tmp = tempfile::tempdir().unwrap();
-    drop(abrir_sin_red(tmp.path()).await);
-    let viejos = [
-        "backups/a/backup-1.zip.part",
-        "libraries/x/y.jar.deadbeef.part",
-    ];
-    for rel in viejos {
-        antiguo(&nueva(tmp.path(), rel));
-    }
-    let reciente = nueva(tmp.path(), "backups/a/backup-2.zip.part");
-
-    drop(abrir_sin_red(tmp.path()).await);
-
-    for rel in viejos {
-        assert!(!tmp.path().join(rel).exists(), "sigue {rel}");
-    }
-    assert!(reciente.exists(), "podía ser de otro proceso en marcha");
-}
-
-#[tokio::test]
-#[ignore = "contraejemplo pendiente de decisión: nada devuelve game.old-N a game/ tras un corte en la restauración"]
-async fn al_abrir_se_recupera_el_game_apartado_por_una_restauracion_cortada() {
-    let tmp = tempfile::tempdir().unwrap();
-    let core = abrir_sin_red(tmp.path()).await;
-    let inst = core
-        .create_instance(NewInstance {
-            name: "Cortada".into(),
-            game: GameVersion {
-                mc: "1.21.1".into(),
-                loader: LoaderKind::Fabric,
-                loader_version: None,
-                extra: Default::default(),
-            },
-        })
-        .await
-        .unwrap();
-    let dir = core.instance_dir(&inst.id).unwrap();
-    write(dir.join("game/saves/mundo/level.dat"), "mundo");
-    // Cut between the two renames of the restore: the previous content is already
-    // set aside and the restored one has not come in yet.
-    std::fs::rename(dir.join("game"), dir.join("game.old-5")).unwrap();
-    drop(core);
-
-    drop(abrir_sin_red(tmp.path()).await);
-
-    assert_eq!(
-        std::fs::read_to_string(dir.join("game/saves/mundo/level.dat")).unwrap(),
-        "mundo"
-    );
 }

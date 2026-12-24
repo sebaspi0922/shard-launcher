@@ -5,11 +5,9 @@
 //! A single `#[test]`: Slint's test backend starts once per process.
 
 mod comun;
-use comun::NoActions;
+use comun::{NoActions, wait_hasta};
 
-use std::cell::Cell;
-use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use lcore::events::{Event, EventBus, ProgressUnit};
 use shard_ui::MainWindow;
@@ -17,28 +15,6 @@ use shard_ui::backend::{self, relay};
 use shard_ui::controller::Controller;
 use shard_ui::fixtures::sample_instances;
 use shard_ui::instances::Phase;
-
-/// Runs the event loop until `cond` holds (30 s at most).
-fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
-    let start = Instant::now();
-    let timer = slint::Timer::default();
-    let ok = Rc::new(Cell::new(false));
-    let ok2 = ok.clone();
-    timer.start(
-        slint::TimerMode::Repeated,
-        Duration::from_millis(5),
-        move || {
-            if cond() || start.elapsed() > Duration::from_secs(30) {
-                ok2.set(cond());
-                let _ = slint::quit_event_loop();
-            }
-        },
-    );
-    while !ok.get() && start.elapsed() <= Duration::from_secs(30) {
-        slint::run_event_loop().unwrap();
-    }
-    assert!(ok.get(), "no llegó: {what}");
-}
 
 fn progreso(done: u64) -> Event {
     Event::Progress {
@@ -99,7 +75,7 @@ fn un_progress_sin_controlador_no_traga_los_siguientes() {
     bus.emit(progreso(3));
     rt.block_on(async { tokio::time::sleep(Duration::from_millis(100)).await });
     let c = ctl.clone();
-    wait("el progreso posterior al controlador", move || {
+    wait_hasta("el progreso posterior al controlador", 30, move || {
         c.model.borrow().phase(&id) == (Phase::Downloading { done: 3, total: 10 })
     });
 }
