@@ -314,7 +314,9 @@ re!(
 /// work, so it only counts if what it could not read is what closed the game.
 fn java_too_new(ctx: &Ctx) -> bool {
     if LAUNCHWRAPPER_NEW_JAVA.is_match(&ctx.all)
-        || (JAVA_PART_MISSING.is_match(&ctx.all) && ctx.input.required_java.is_some())
+        // Java 21 still brings it.
+        || (JAVA_PART_MISSING.is_match(&ctx.all)
+            && ctx.input.required_java.is_some_and(|r| r <= 21))
     {
         return true;
     }

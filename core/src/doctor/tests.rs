@@ -185,6 +185,11 @@ fn a_part_of_java_that_the_game_needs_and_is_gone() {
     assert_eq!(kinds(&d), ["java_version_mismatch"]);
     assert_eq!(d[0].fix, Some(FixAction::InstallJava { major: 21 }));
 
+    // With the Java that the game asks for, the problem is of who needs that part.
+    input.required_java = Some(25);
+    assert!(!kinds(&analyze(&input)).contains(&"java_version_mismatch"));
+    input.required_java = Some(21);
+
     // One that Java left out long ago, or that is not of Java, is a problem of the mod.
     input.log_tail = (input.log_tail).map(|l| l.replace("jdk.crypto.ec", "jdk.scripting.nashorn"));
     assert!(!kinds(&analyze(&input)).contains(&"java_version_mismatch"));
