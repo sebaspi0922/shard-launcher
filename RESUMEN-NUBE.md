@@ -33,7 +33,7 @@ En paridad solo cambié una referencia, `first_run_import_es`, por la línea nue
 
 **No probé:** Windows y macOS a mano, el selector de carpetas del sistema ni datos reales de cada launcher (todos los de prueba son inventados).
 
-**El rojo de macOS.** Falla `salir_en_mac`, la prueba que añadió #641. Se queda esperando a que macOS oculte la app («no llegó: hidden»), en su preparación, antes de llegar a la pregunta de salir. Las pruebas de esta función (`fase5` y `fase5_con_el_nucleo_real`) sí pasaron en macOS. #641 se probó en una Mac, pero su CI de macOS se saltó, así que parece un problema de esa prueba en las máquinas de GitHub. No lo confirmé: no hay una corrida de `main` con ella para comparar. La corrida se paró ahí, así que en macOS faltan las pruebas que iban después y las del núcleo. No toqué esa prueba, porque es otro tema. Antes de #641, macOS ya estaba rojo en `main` por otra prueba, `una_importacion_a_la_vez`.
+**El rojo de macOS.** Falla `salir_en_mac`, la prueba que añadió #641. Se queda esperando a que macOS oculte la app («no llegó: hidden»), en su preparación, antes de llegar a la pregunta de salir. Las pruebas de esta función (`fase5` y `fase5_con_el_nucleo_real`) sí pasaron en macOS. **No es de #639:** `main` falla exactamente igual sin esta rama ([corrida de `main`](https://github.com/sebaspi0922/shard-launcher/actions/runs/51497039127)). La corrida se paró ahí, así que en macOS faltan las pruebas que iban después y las del núcleo. No toqué esa prueba, porque es otro tema. Antes de #641, macOS ya estaba rojo en `main` por otra prueba, `una_importacion_a_la_vez`.
 
 ## Cómo se resuelve el choque con #614
 
