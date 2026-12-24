@@ -487,7 +487,9 @@ instance, like `instance show`.
 ### `lan setup|status|link|off <inst>`
 
 Play with friends over e4mc (`docs/jugar-con-amigos.md`): e4mc publishes a world opened
-to LAN through a relay, and friends join with the domain it prints in the log.
+to LAN through a relay, and friends join with the domain it prints in the log. If the
+friend also has the mod (6.0 or newer on both sides), the connection can be direct and
+each player could see the other's IP address.
 
 - `lan setup <inst> [--switch-to-fabric] [--dry-run]` installs or re-enables e4mc with
   the build for the instance's loader (Fabric, Quilt, Forge or NeoForge) and Minecraft
