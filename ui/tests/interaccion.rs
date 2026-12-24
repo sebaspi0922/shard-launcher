@@ -7,7 +7,7 @@
 mod comun;
 use comun::{by_id, by_label, click_y_settle as click, mixta, settle, teclado, type_text};
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
@@ -31,7 +31,7 @@ use slint::{ComponentHandle, Model};
 
 /// Actions recorded instead of going to the core.
 #[derive(Clone, Default)]
-struct Log(Rc<RefCell<Vec<String>>>);
+struct Log(Rc<RefCell<Vec<String>>>, Rc<Cell<bool>>); // `true` = the clipboard fails
 
 impl Actions for Log {
     fn open_instance(&self, id: &str) {
@@ -70,6 +70,10 @@ impl Actions for Log {
     }
     fn open_url(&self, url: &str) {
         self.0.borrow_mut().push(format!("url {url}"));
+    }
+    fn copy_text(&self, text: &str) -> bool {
+        self.0.borrow_mut().push(format!("copy {text}"));
+        !self.1.get()
     }
 }
 
@@ -1169,7 +1173,8 @@ fn the_deb_notice_says_how_to_update() {
         let n = a.ui.global::<Notices>();
         assert!(n.get_update_shown());
         assert_eq!(n.get_update_status(), format!("{hint}{command}"));
-        assert_eq!(n.get_update_line(), n.get_update_status());
+        assert_eq!(n.get_update_line(), hint.trim_end());
+        assert_eq!(labels(&a.ui, "notice-command"), [command]);
         assert!(by_id(&a.ui, "update-install").is_empty(), "{lang}");
         // Not even if something asks for it.
         n.invoke_update_install();
@@ -1180,6 +1185,148 @@ fn the_deb_notice_says_how_to_update() {
             a.log.0.borrow().last().unwrap(),
             "url https://example.invalid/Shard-0.2.2-linux-x86_64.deb"
         );
+    }
+}
+
+/// «Copiar» puts on the clipboard the command that is on screen, says so only if it did, and is
+/// not there when the notice says something else.
+fn the_deb_notice_copies_its_command() {
+    for (lang, name, copied, failed) in [
+        (
+            "es",
+            "Copiar comando",
+            "Copiado",
+            "No se pudo copiar el comando.",
+        ),
+        (
+            "en",
+            "Copy command",
+            "Copied",
+            "The command couldn't be copied.",
+        ),
+    ] {
+        let a = home_app(lang);
+        a.ctl.update_checked(Some(fixtures::deb_update()), false);
+        settle();
+        let strip = by_id(&a.ui, "update-banner").remove(0);
+        // What is on screen, not the property.
+        let command = labels(&a.ui, "notice-command").remove(0);
+        assert_eq!(command, "sudo apt install ./Shard-0.2.2-linux-x86_64.deb");
+        let button = inside(&strip, name);
+        assert_eq!(button.accessible_role(), Some(AccessibleRole::Button));
+
+        click(&button);
+        assert_eq!(*a.log.0.borrow().last().unwrap(), format!("copy {command}"));
+        assert!(a.ui.get_toast_shown());
+        assert_eq!(a.ui.get_toast_message(), copied);
+        assert!(!a.ui.get_toast_error());
+
+        a.log.1.set(true);
+        a.log.0.borrow_mut().clear();
+        // What a screen reader presses.
+        button.invoke_accessible_default_action();
+        settle();
+        assert_eq!(*a.log.0.borrow(), [format!("copy {command}")]);
+        assert_eq!(a.ui.get_toast_message(), failed);
+        assert!(a.ui.get_toast_error());
+
+        // A search that fails puts its error where the command was.
+        a.ctl
+            .update_check_failed(("sin red".into(), "io".into()), true);
+        settle();
+        assert!(by_id(&a.ui, "notice-command").is_empty(), "{lang}");
+        assert!(by_id(&a.ui, "update-copy").is_empty(), "{lang}");
+    }
+}
+
+/// The other packages have no command to copy: their notices stay as they were.
+fn only_the_deb_notice_has_a_copy_button() {
+    use lcore::update::{Artifact, Package, UpdateInfo};
+    let a = home_app("es");
+    for package in [
+        Package::Deb,
+        Package::AppImage {
+            path: "/home/ana/Shard.AppImage".into(),
+        },
+        Package::Archive,
+        Package::WindowsInstaller,
+        Package::MacApp,
+        Package::Flatpak,
+        Package::Arch,
+        Package::Unpackaged,
+    ] {
+        let info = UpdateInfo {
+            version: "0.2.2".into(),
+            current: "0.2.1".into(),
+            pub_date: None,
+            notes: None,
+            notes_url: Some("https://shardlauncher.com/novedades".into()),
+            package,
+            artifact: Some(Artifact {
+                url: "https://example.invalid/Shard".into(),
+                size: 1,
+                sha256: String::new(),
+                signature: String::new(),
+            }),
+        };
+        a.ctl.update_checked(Some(UpdateView::from(&info)), true);
+        settle();
+        let strip = by_id(&a.ui, "update-banner").remove(0);
+        let buttons: Vec<_> = strip
+            .query_descendants()
+            .match_accessible_role(AccessibleRole::Button)
+            .find_all()
+            .iter()
+            .map(|b| b.accessible_label().unwrap().to_string())
+            .collect();
+        let want: &[&str] = match info.package {
+            Package::Deb => &["Descargar", "Copiar comando", "Novedades", "Cerrar"],
+            Package::AppImage { .. } => &["Actualizar", "Novedades", "Cerrar"],
+            _ => &["Descargar", "Novedades", "Cerrar"],
+        };
+        assert_eq!(buttons, want, "{:?}", info.package);
+    }
+}
+
+/// The `.deb` notice at 1280 × 720 and in the smallest window: the command is whole and no
+/// button covers it, another one or the edge.
+fn the_deb_notice_fits() {
+    for (lang, buttons) in [
+        ("es", ["Descargar", "Copiar comando", "Novedades", "Cerrar"]),
+        ("en", ["Download", "Copy command", "What’s new", "Close"]),
+    ] {
+        let a = home_app(lang);
+        a.ctl.update_checked(Some(fixtures::deb_update()), false);
+        settle();
+        let whole = by_id(&a.ui, "notice-command")[0].size().width;
+        // Physical: the last one is 960 × 600 logical, the smallest window.
+        for (w, h) in [(1280.0, 800.0), (1280.0, 720.0), (768.0, 480.0)] {
+            a.ui.window().dispatch_event(WindowEvent::PointerExited);
+            resize_physical(&a.ui, w, h);
+            let at = format!("{lang} {w} × {h}");
+            let strip = by_id(&a.ui, "update-banner").remove(0);
+            let line = inside(&strip, &a.ui.global::<Notices>().get_update_line());
+            let command = by_id(&a.ui, "notice-command").remove(0);
+            let width = command.size().width;
+            assert!((width - whole).abs() < 1.0, "{at}: {width} of {whole}");
+            assert!(bottom(&line) <= command.absolute_position().y + 0.5, "{at}");
+            assert!(bottom(&command) <= bottom(&strip), "{at}");
+            let mut end = right(&line).max(right(&command));
+            for b in buttons {
+                let b = inside(&strip, b);
+                let from = b.absolute_position().x;
+                assert!(from >= end - 0.5, "{at}: {end} over {from}");
+                assert!(b.absolute_position().y >= strip.absolute_position().y);
+                assert!(bottom(&b) <= bottom(&strip) + 0.5, "{at}");
+                end = right(&b);
+            }
+            assert!(end <= right(&strip), "{at}: {end}");
+            // The first line has a tooltip if it is cut.
+            point_at(&a.ui, &line);
+            settle();
+            slint::platform::update_timers_and_animations();
+            assert!(!a.ui.global::<Tips>().get_shown(), "{at}: the text is cut");
+        }
     }
 }
 
@@ -2093,6 +2240,9 @@ fn interacciones() {
     cierre_por_senal();
     aviso_de_version_nueva();
     the_deb_notice_says_how_to_update();
+    the_deb_notice_copies_its_command();
+    only_the_deb_notice_has_a_copy_button();
+    the_deb_notice_fits();
     los_avisos_ocupan_su_sitio();
     inicio_cabe_con_dos_avisos();
     la_franja_del_modpack();

@@ -734,6 +734,32 @@ fn avisos_con_teclado() {
     assert!(stop.es_valido(), "{stop}");
 }
 
+/// «Copiar» of the `.deb` notice is a stop between its other two, and Enter and Space press it.
+fn copiar_el_comando_con_teclado() {
+    let a = app(Route::Home);
+    let ui = &a.ui;
+    a.ctl.update_checked(Some(fixtures::deb_update()), false);
+    settle();
+    let round = teclado::recorrer_con_tab(ui, 80);
+    assert!(
+        round.ends_with(&["Descargar", "Copiar comando", "Novedades", "Cerrar"].map(String::from)),
+        "{round:?}"
+    );
+    tab_hasta(ui, 80, |f| f.id == "update-copy").expect("Tab llega a «Copiar»");
+    assert_eq!(anillos(ui), 1);
+    for press in [teclado::enter, teclado::espacio] {
+        a.rec.take();
+        press(ui);
+        settle();
+        assert_eq!(
+            a.rec.take(),
+            ["copy sudo apt install ./Shard-0.2.2-linux-x86_64.deb"]
+        );
+        assert_eq!(ui.get_toast_message(), "Copiado");
+        assert_eq!(nombre_foco(ui), "Copiar comando", "the focus stays");
+    }
+}
+
 /// Ajustes appearance without a background image: the "from the style" background is its
 /// only option (the arrows do nothing) and «Elegir imagen…» is another Tab stop that opens
 /// the picker; the color swatches are chosen with arrows and Enter, with a single stop next
@@ -2142,6 +2168,7 @@ fn recorridos_con_tab() {
     registros_sin_paradas_invisibles();
     acciones_de_avisos_skins_registros_y_aspecto();
     avisos_con_teclado();
+    copiar_el_comando_con_teclado();
     aspecto_con_teclado();
     lapiz_de_la_imagen_con_teclado();
     amigos_con_teclado();

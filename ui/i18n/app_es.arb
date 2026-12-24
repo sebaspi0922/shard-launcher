@@ -1802,6 +1802,8 @@
       "command": {}
     }
   },
+  "updateCopyCommand": "Copiar comando",
+  "updateCopyFailed": "No se pudo copiar el comando.",
   "settingsUpdates": "Actualizaciones",
   "settingsUpdatesNew": "Nuevas versiones",
   "settingsUpdatesUpToDate": "Tienes la última versión",
