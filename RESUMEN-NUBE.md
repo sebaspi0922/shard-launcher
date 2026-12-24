@@ -2,7 +2,7 @@
 
 Es un laboratorio en la rama `lab/friends-prototype`. No hay PR ni nada fusionado.
 
-**Funciona de punta a punta:** agregar, ver, invitar y aceptar, entre dos Shard con datos, llavero y sesión separados. Lo único simulado es Minecraft.
+**Funciona de punta a punta:** agregar, ver, invitar y aceptar, entre dos Shard con datos, llavero y sesión separados. Son simulados Minecraft, e4mc y las cuentas, y en los videos el relé corre en la misma máquina.
 
 Míralo primero: [video del diseño A](capturas/recorrido-a/video.mp4) y [video del diseño B](capturas/recorrido-b/video.mp4). Cada paso está también en imágenes en esas carpetas.
 
@@ -24,9 +24,9 @@ Míralo primero: [video del diseño A](capturas/recorrido-a/video.mp4) y [video 
 
 ## Qué está simulado
 
-- **Minecraft.** Un guion escribe la misma línea que e4mc y recibe `--quickPlayMultiplayer` con la dirección. No se probó con un juego ni un mundo de verdad.
+- **Minecraft y e4mc.** Un guion escribe la misma línea que e4mc y recibe `--quickPlayMultiplayer` con la dirección. No se probó con un juego ni un mundo de verdad.
 - **Las cuentas.** Son inventadas.
-- **El relé de los videos.** Corre en la misma máquina. Los relés reales de n0 se usaron en la prueba entre Linux y Windows.
+- **El relé de los videos.** Corre en la misma máquina. Los relés reales de n0 se usaron en la prueba entre Linux y Windows, que fue con un programa de texto que usa la misma conexión, no con la ventana de Shard.
 
 ## Los dos diseños
 
@@ -37,23 +37,54 @@ Están en español e inglés, a 960x600 y 1280x720, en [capturas/pantallas](capt
 
 ## Números medidos
 
-Se están midiendo.
+| Qué | Medida |
+| --- | --- |
+| Tamaño del programa en Linux | midiéndose |
+| Memoria en reposo, sin los amigos en el programa | 46 MB (72 MB contando lo compartido) |
+| Con amigos en el programa, apagados | midiéndose |
+| Con amigos encendidos y uno conectado | midiéndose |
+| Piezas de código nuevas que se compilan | 69 en Linux, 71 en Windows |
+| Código nuestro | Unas 2 500 líneas de conexión y 2 100 de pantalla, sin contar pruebas |
+
+Entre dos máquinas de GitHub, con los relés de n0 (tres pruebas):
+
+| Qué | Medida |
+| --- | --- |
+| De escribir el código a ser amigos | 0,9 a 2,1 s |
+| De invitar a saber que aceptó | 0,05 a 0,2 s |
+| De abrir Shard a ver a un amigo | 1,1 a 1,5 s |
+| De que un amigo se corte a verlo desconectado | 36 a 40 s |
+
+No pude medir el tamaño ni la memoria en Windows y macOS, ni las redes de casa.
 
 La comparación con libp2p y Nostr, con lo que ve cada servicio, está en [COMPARACION-RED.md](COMPARACION-RED.md).
 
 ## Qué probé
 
-Se está completando.
+- **La conexión:** 58 pruebas, todas bien, con dos y tres equipos en el mismo proceso. Incluyen mensajes falsos, repetidos, enormes y en avalancha, un equipo que desaparece, relojes distintos y un relé que cae.
+- **La ventana:** los dos diseños en los dos idiomas, el recorrido con teclado y el resto de las pruebas de Shard. Todas bien.
+- **Dos máquinas reales de GitHub, Linux y Windows,** por los relés de n0: 4 veces, todas bien.
+- **Dos rondas de revisión.** Los fallos encontrados se corrigieron o están en la lista de abajo. El más serio: un amigo con un Shard modificado podía averiguar tu IP. Ya no.
+
+Cada corrección tiene una prueba, y vi fallar casi todas antes de corregir. Las que no están en ese caso:
+
+- La fuga de la IP: la reprodujo la revisión en una copia. La prueba que quedó comprueba que se usan solo los relés de Shard.
+- El aviso «Solicitud enviada» de más y el resultado que caía en otra ventana: sus pruebas pasan, pero no las vi fallar sin el arreglo.
+- La despedida al cerrar Shard en macOS: no la compilé ni la probé.
+
+**No probé:** Minecraft de verdad, macOS, la ventana en Windows, dos casas distintas ni muchas horas encendido. Las comparaciones de imagen del repo no incluyen estas pantallas y no las corrí. Aquí el compilador es más nuevo que el del proyecto y rechaza una línea ajena a este cambio (`ui/tests/contraste/medidor.rs`); corrí esas dos pruebas apagando ese aviso, sin tocar el archivo.
 
 ## Riesgos y huecos conocidos
 
 - **n0.** Ve la IP, con qué equipos hablas y cuándo, aunque no el contenido. Si cae, los amigos salen «no conectados»; jugar y e4mc siguen igual.
-- **Mantenimiento.** iroh saca una versión menor casi cada mes y solo corrige la última. Trae unas 70 piezas nuevas y sube `rustls`, que Shard ya usa.
+- **Mantenimiento.** iroh sacó 7 versiones menores en 6 meses y solo corrige la última. Trae unas 70 piezas nuevas y sube `rustls`, que Shard ya usa.
 - **Los mods no se copian.** Shard avisa cuántos lleva el mundo, pero cada uno instala los suyos.
 - **Avisos solo dentro de Shard.** No hay notificación del sistema, y el link se pega: aún no se abre solo al pulsarlo.
-- **Una persona bloqueada con un Shard modificado** podría averiguar si estás conectado. En el Shard normal sales como no conectado.
+- **Saber si estás conectado.** Una persona bloqueada, una que quitaste o alguien con un link tuyo podría averiguarlo con un Shard modificado. En el Shard normal sales como no conectado.
+- **Un aviso puede perderse** si los dos abren Shard a la vez y uno invita o responde en ese mismo instante. Quien invitó ve «Invitación enviada» hasta que caduca. Por esto una prueba falló a veces con la máquina muy cargada (5 de 60 veces).
 - **Dos mundos abiertos a la vez:** se invita siempre al mismo, aunque mires la pestaña del otro.
-- **Si el llavero pierde la clave,** hay que agregar otra vez a todos. Shard lo dice.
+- **Si el llavero pierde la clave,** hay que borrar a mano `friends.json` y agregar otra vez a todos. También se pierde la lista de bloqueados. Shard lo explica, pero no tiene un botón que lo haga.
+- **El código corto** se convierte en una clave temporal con un diseño nuestro, hecho con piezas estándar. Debe revisarlo alguien de fuera.
 
 ## Cuánto faltaría para hacerlo de verdad
 
@@ -68,7 +99,7 @@ Lo primero es lo que decide si las otras valen la pena.
 
 ## Para probarlo tú
 
-En Linux, desde `lab/friends-prototype`:
+En Linux, desde `lab/friends-prototype`, con lo necesario para compilar Shard, `dbus-run-session`, `gnome-keyring-daemon` y `xmessage` (para ver el juego simulado). La primera vez compila Shard, así que tarda en abrir.
 
 ```sh
 tools/lab-friends.sh a     # diseño A; con «b», el otro
