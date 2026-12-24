@@ -379,6 +379,41 @@ pub fn crash_excerpt(input: &DoctorInput) -> Option<String> {
         })
 }
 
+/// Forge 1.7.10 to 1.12.2 writes the computer's details in the log of every game with the
+/// layout of a crash report, which says itself that it is not an error. It goes from that
+/// header to the next line of the log.
+fn without_specs(log: String) -> String {
+    const HEADER: &str = "---- Minecraft Crash Report ----";
+    const NO_ERROR: &str = "This is just a prompt for computer specs to be printed.";
+    let starts_entry = |l: &str| {
+        let mut c = l.chars();
+        c.next() == Some('[') && c.next().is_some_and(|c| c.is_ascii_digit())
+    };
+    if !log.contains(NO_ERROR) {
+        return log;
+    }
+    let lines: Vec<&str> = log.split_inclusive('\n').collect();
+    let mut out = String::with_capacity(log.len());
+    let mut i = 0;
+    while i < lines.len() {
+        let end = lines[i + 1..]
+            .iter()
+            .position(|l| starts_entry(l))
+            .map_or(lines.len(), |n| i + 1 + n);
+        let specs = lines[i].contains(HEADER)
+            && lines[i..end].iter().any(|l| l.contains(NO_ERROR))
+            // A real report can come before the next line of the log.
+            && !lines[i + 1..end].iter().any(|l| l.contains(HEADER));
+        if specs {
+            i = end;
+        } else {
+            out.push_str(lines[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
 /// The file with the most recent modification date that satisfies `accept`.
 pub(crate) async fn newest_file(
     dir: &Path,
@@ -582,7 +617,7 @@ impl Core {
             game_dir.join("logs").join("latest.log"),
         ] {
             if tokio::fs::try_exists(&candidate).await.unwrap_or(false) {
-                log_tail = Some(read_tail(&candidate, LOG_TAIL_BYTES).await?);
+                log_tail = Some(without_specs(read_tail(&candidate, LOG_TAIL_BYTES).await?));
                 mods_changed = is_newer(&game_dir.join("mods"), &candidate).await;
                 break;
             }
