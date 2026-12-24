@@ -102,6 +102,6 @@ an answer without certainty still says what to try.
   change in the doctor.
 - With 28 to 36 cases per figure, one case is about three points: read them as an order of
   magnitude.
-- The broken cases of Quilt pin its loader to 0.26.4. Without that, a new instance gets 0.24.0,
-  which the current Quilt libraries refuse, and every case would measure that and not its own
-  failure. The control that did not open is the one that does not pin it.
+- The broken cases of Quilt pin its loader to 0.26.4. When this was measured a new instance got
+  0.24.0, which the current Quilt libraries refuse, and every case would have measured that and not
+  its own failure. The control that did not open is the one that does not pin it.
