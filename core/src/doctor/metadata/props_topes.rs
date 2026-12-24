@@ -714,6 +714,33 @@ fn la_version_en_cada_provides_tiene_tope() {
     }
 }
 
+/// A jar for several loaders gives each format a copy of what it carries, also in each of the
+/// levels: the copies fit in the limit too.
+#[test]
+fn what_each_format_carries_has_a_limit() {
+    let version = "9".repeat(ENTRADA as usize / 2);
+    let provides: Vec<String> = (0..20_000).map(|i| format!("p{i}")).collect();
+    let leaf = json!({"id": "f", "version": version, "provides": provides});
+    let mut inner = jar(&[("fabric.mod.json", leaf.to_string().as_bytes())]);
+    for _ in 0..MAX_NESTING {
+        let fabric = json!({"id": "c", "version": "1", "jars": [{"file": "n.jar"}]});
+        let quilt = json!({"quilt_loader": {"id": "c", "version": "1", "jars": ["n.jar"]}});
+        let toml = "[[mods]]\nmodId=\"c\"\nversion=\"1\"\n";
+        inner = jar(&[
+            ("fabric.mod.json", fabric.to_string().as_bytes()),
+            ("quilt.mod.json", quilt.to_string().as_bytes()),
+            ("META-INF/mods.toml", toml.as_bytes()),
+            ("META-INF/neoforge.mods.toml", toml.as_bytes()),
+            (
+                "META-INF/jarjar/metadata.json",
+                br#"{"jars": [{"path": "n.jar"}]}"#,
+            ),
+            ("n.jar", &inner),
+        ]);
+    }
+    cabe_en_el_tope(&leer("copies.jar", inner)).unwrap();
+}
+
 proptest! {
     #![proptest_config(config(16))]
 
