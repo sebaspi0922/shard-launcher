@@ -106,8 +106,47 @@ impl fmt::Debug for Secret {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// The keyring of Windows without Windows: in memory, but it refuses what the real one refuses
+    /// (`validate_password` of `windows-native-keyring-store`).
+    #[derive(Debug, Default)]
+    pub(crate) struct CredentialManager(MemoryStore);
+
+    impl CredentialManager {
+        pub(crate) fn count(&self) -> usize {
+            self.0.items.lock().unwrap().len()
+        }
+    }
+
+    impl SecretStore for CredentialManager {
+        fn get(&self, service: &str, user: &str) -> Result<Option<String>> {
+            self.0.get(service, user)
+        }
+
+        fn set(&self, service: &str, user: &str, secret: &str) -> Result<()> {
+            // CRED_MAX_CREDENTIAL_BLOB_SIZE
+            if secret.encode_utf16().count() * 2 > 2560 {
+                return Err(Error::Secrets(
+                    keyring::Error::TooLong("password encoded as UTF-16".into(), 2560).to_string(),
+                ));
+            }
+            self.0.set(service, user, secret)
+        }
+
+        fn delete(&self, service: &str, user: &str) -> Result<()> {
+            self.0.delete(service, user)
+        }
+    }
+
+    /// Sample text as long as asked, different for each `seed`.
+    fn sample(seed: usize, len: usize) -> String {
+        (0..)
+            .flat_map(|n| format!("{seed}:{n} ñ🎮 ").chars().collect::<Vec<_>>())
+            .take(len)
+            .collect()
+    }
 
     fn roundtrip(store: &dyn SecretStore) {
         let (svc, user) = ("shard.test", "prueba");
@@ -132,6 +171,33 @@ mod tests {
     #[ignore = "toca el keyring del sistema"]
     fn keyring_del_sistema() {
         roundtrip(&KeyringStore);
+    }
+
+    /// A Microsoft session in the real keyring: only where the machine of the tests is a throwaway
+    /// one with a keyring, which is the Windows of the CI.
+    #[test]
+    #[cfg_attr(not(windows), ignore = "touches the system keyring")]
+    fn the_system_keyring_keeps_a_secret_as_long_as_a_microsoft_session() {
+        struct Entry(String);
+        impl Drop for Entry {
+            fn drop(&mut self) {
+                let _ = KeyringStore.delete(&self.0, "steve");
+            }
+        }
+        let entry = Entry(format!("shard.test.{}", uuid::Uuid::new_v4().simple()));
+        let service = entry.0.as_str();
+        // Saved, renewed longer, renewed shorter and replaced by one that fits in an entry.
+        for (seed, len) in [8000, 12000, 5000, 100].into_iter().enumerate() {
+            let secret = sample(seed, len);
+            KeyringStore.set(service, "steve", &secret).unwrap();
+            let read = KeyringStore.get(service, "steve").unwrap();
+            assert!(read == Some(secret), "{len} characters do not come back");
+        }
+        KeyringStore
+            .set(service, "steve", &sample(9, 8000))
+            .unwrap();
+        KeyringStore.delete(service, "steve").unwrap();
+        assert_eq!(KeyringStore.get(service, "steve").unwrap(), None);
     }
 
     #[test]
