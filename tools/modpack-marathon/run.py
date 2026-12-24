@@ -429,6 +429,8 @@ class Marathon:
         tag = f"case{number}"
         # Always more than what the pack needs without a damage.
         limit = max(240, min(3 * self.usual + 60, CONTROL_LIMIT), self.usual + 240)
+        # The damages are chosen by looking at the folder, and the case before left it repaired.
+        sync(self.work / "pristine", self.inst)
 
         def attempt(t, times=1):
             """Whether the damage stops the game, as many times in a row as it is asked."""
