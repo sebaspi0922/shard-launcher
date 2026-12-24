@@ -240,8 +240,8 @@ pub(crate) fn run_text(ctx: &Ctx) -> Vec<Diagnosis> {
     forge_incompatible_mods(ctx, &mut out);
     fabric_incompatible_mods(ctx, &mut out);
     duplicate_mods(ctx, &mut out);
-    fallback_mod_loading(ctx, &mut out);
     corrupted_archive(ctx, &mut out);
+    fallback_mod_loading(ctx, &mut out);
     corrupted_options(ctx, &mut out);
     corrupted_servers_dat(ctx, &mut out);
     session_lock(ctx, &mut out);
@@ -1365,6 +1365,7 @@ fn fallback_mod_loading(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         out,
         &[
             "java_version_mismatch",
+            "corrupted_archive",
             "loader_too_old",
             "missing_dependency",
             "forge_dependency_version_mismatch",
@@ -1424,13 +1425,24 @@ fn corrupted_archive(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         .captures(&ctx.all)
         .map(|c| c[1].trim().trim_matches(['"', '\'']).replace('\\', "/"))
         .and_then(|p| p.rsplit('/').next().map(str::to_owned));
-    let in_list = named
-        .as_deref()
-        .and_then(|n| {
-            ctx.mods()
-                .iter()
-                .find(|m| m.enabled && m.file_name.to_lowercase() == n)
-        })
+    let active = || ctx.mods().iter().filter(|m| m.enabled);
+    let is_named = |m: &&ModFile| named.as_deref() == Some(m.file_name.to_lowercase().as_str());
+    let damaged = |m: &&ModFile| {
+        (ctx.input.jars.iter().flatten())
+            .any(|j| matches!(j, JarMeta::Corrupt { file, .. } if *file == m.file_name))
+    };
+    // The one that cannot be opened now counts more than a name near the error.
+    let in_list = active()
+        .filter(damaged)
+        .find(is_named)
+        .or_else(|| active().find(damaged));
+    // The log is of the last game: if all of them open now, it was solved after it.
+    if in_list.is_none() && ctx.input.jars.is_some() && ctx.input.mods_changed {
+        ctx.settled.set(true);
+        return;
+    }
+    let in_list = in_list
+        .or_else(|| active().find(is_named))
         .or_else(|| find_mod_in(ctx.mods(), w));
     let mut d = Diagnosis::new(
         "corrupted_archive",

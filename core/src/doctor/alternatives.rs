@@ -2,6 +2,7 @@
 //! fails if Modrinth has no other one that fits, and repeating it only goes back and forth between
 //! two versions: then the other mod of the pair, or taking the one that fails out, opens the game.
 
+use super::metadata::JarMeta;
 use super::{Diagnosis, DoctorInput, FixAction, ModFile, rules, settled, signatures};
 
 fn file_of<'a>(input: &'a DoctorInput, id: &str) -> Option<&'a ModFile> {
@@ -71,9 +72,16 @@ fn useless(fix: &FixAction, input: &DoctorInput) -> bool {
     let FixAction::InstallDependency { mod_id } = fix else {
         return false;
     };
-    input.tried.iter().chain(&input.applied).any(
-        |t| matches!(t, FixAction::DisableMod { file_name } if settled::is_file_of(file_name, mod_id)),
-    )
+    // A damaged file was taken out for that, not because the mod was in the way.
+    let damaged = |name: &str| {
+        (input.jars.iter().flatten()).any(|j| {
+            matches!(j, JarMeta::Corrupt { file, .. } if file.trim_end_matches(".disabled") == name)
+        })
+    };
+    input.tried.iter().chain(&input.applied).any(|t| {
+        matches!(t, FixAction::DisableMod { file_name }
+            if settled::is_file_of(file_name, mod_id) && !damaged(file_name))
+    })
 }
 
 /// Leaves in `fix` the first one that was not tried, and the rest in `alternatives`.
@@ -155,8 +163,15 @@ mod tests {
         let install = FixAction::InstallDependency {
             mod_id: "sodium".into(),
         };
-        assert_eq!(analyze(&i)[0].fix, Some(install));
+        assert_eq!(analyze(&i)[0].fix, Some(install.clone()));
         i.tried = vec![disable("sodium-fabric-0.6.0.jar")];
         assert_eq!(analyze(&i)[0].fix, Some(update("iris", "iris-1.8.8.jar")));
+        // Unless it was taken out because it was damaged.
+        i.jars = Some(vec![JarMeta::Corrupt {
+            file: "sodium-fabric-0.6.0.jar.disabled".into(),
+            enabled: false,
+            error: "invalid Zip archive".into(),
+        }]);
+        assert_eq!(analyze(&i)[0].fix, Some(install));
     }
 }
