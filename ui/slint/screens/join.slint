@@ -37,9 +37,10 @@ export component JoinLayer inherits Rectangle {
         dismissible: !root.preparing;
         accessible-id: "join-dialog";
         dismissed => { JoinState.close(); }
-        // The other button goes away with its step, and the focus with it.
+        // The other button goes away with its step, and the focus with it, unless the player is
+        // writing in the field.
         property <string> skip: JoinState.skip-label;
-        changed skip => { self.take-focus(); }
+        changed skip => { if !code.has-focus { self.take-focus(); } }
         opened => {
             code.focus-input();
             code.select-all();

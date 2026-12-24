@@ -18,7 +18,9 @@ fn the_link_alone_is_a_code() {
     assert_eq!(invite.domain, WORLD);
     assert_eq!(invite.loader, None);
     assert_eq!(invite.to_string(), WORLD);
-    assert_eq!(parse(&format!("https://{WORLD}/")).unwrap(), invite);
+    for copied in [format!("https://{WORLD}/"), format!("{WORLD}/")] {
+        assert_eq!(parse(&copied).unwrap(), invite);
+    }
     // The keyboard of a phone capitalizes the first letter.
     assert_eq!(parse("Quiet-otter.cl.e4mc.link").unwrap().domain, WORLD);
 }

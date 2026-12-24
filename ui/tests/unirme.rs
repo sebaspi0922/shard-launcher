@@ -391,6 +391,34 @@ fn cuenta(lang: &'static str) {
     a.ui.hide().unwrap();
 }
 
+/// The focus follows the player: writing goes on in the field although the other button goes away
+/// with the first key, and if that button had the focus, it stays in the dialog.
+fn foco() {
+    let a = App::new("es");
+    let sin = || JoinPlan {
+        account: None,
+        instance: None,
+        ..plan()
+    };
+    a.pide(Ok(sin()));
+    click(&a.one("join-code"));
+    for t in ["x", "y"] {
+        teclado::pulsar_texto(&a.ui, &[], t);
+    }
+    let codigo = a.ui.global::<JoinState>().get_code();
+    assert_eq!(codigo.len(), CODIGO.len() + 2, "{codigo}");
+    assert!(by_id(&a.ui, "join-skip").is_empty());
+
+    a.pide(Ok(sin()));
+    let sigue = a.label("join-skip");
+    teclado::tab_hasta(&a.ui, 10, |f| f.etiqueta == sigue).expect("Seguir sin ella");
+    teclado::enter(&a.ui);
+    assert!(by_id(&a.ui, "join-skip").is_empty());
+    teclado::esc(&a.ui);
+    assert!(!a.open(), "Esc sigue cerrando");
+    a.ui.hide().unwrap();
+}
+
 /// An answer about a code that is no longer there does nothing.
 fn respuestas_viejas() {
     let a = App::new("es");
@@ -426,5 +454,6 @@ fn unirme_a_un_amigo() {
         mods_sin_nombre(lang);
         cuenta(lang);
     }
+    foco();
     respuestas_viejas();
 }

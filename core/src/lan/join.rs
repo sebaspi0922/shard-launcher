@@ -126,7 +126,8 @@ impl Invite {
         let code = code
             .strip_prefix("https://")
             .or_else(|| code.strip_prefix("http://"))
-            .map_or(code.as_str(), |c| c.trim_end_matches('/'));
+            .unwrap_or(&code);
+        let code = code.strip_suffix('/').unwrap_or(code);
         let mut words = code.split_ascii_whitespace();
         let domain = words.next().unwrap_or_default();
         if domain.len() > MAX_DOMINIO || !DOMINIO_E4MC.is_match(domain) {
@@ -353,9 +354,9 @@ impl Core {
                 .filter(|m| !have.ids.contains(*m))
                 .cloned()
                 .collect();
-            // Of its own mods, those that the code does not name are at best the ones it counts.
-            let named = invite.mods.len() - missing.len();
-            let unnamed = more.saturating_sub(have.needed.len().saturating_sub(named));
+            // Its other mods are, at best, the ones that the code only counts.
+            let others = have.needed.iter().filter(|m| !invite.mods.contains(m));
+            let unnamed = more.saturating_sub(others.count());
             let rank = (
                 missing.len() + unnamed,
                 have.needed.len(),
