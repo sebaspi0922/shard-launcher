@@ -15,6 +15,8 @@ pub struct UpdateView {
     pub can_install: bool,
     /// Package file or downloads page.
     pub download_url: String,
+    /// Command that installs the downloaded file (`.deb`).
+    pub install_command: Option<String>,
 }
 
 impl From<&lcore::update::UpdateInfo> for UpdateView {
@@ -26,6 +28,7 @@ impl From<&lcore::update::UpdateInfo> for UpdateView {
             notes_url: i.notes_url.clone(),
             can_install: i.can_install(),
             download_url: i.download_url().to_owned(),
+            install_command: i.install_command(),
         }
     }
 }
@@ -250,6 +253,7 @@ mod tests {
             notes_url: None,
             can_install: true,
             download_url: "u".into(),
+            install_command: None,
         }
     }
 

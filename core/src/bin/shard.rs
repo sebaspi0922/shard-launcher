@@ -1464,6 +1464,9 @@ async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
                         println!("{}", texto_seguro(notes));
                     }
                     println!("Download: {}", texto_seguro(i.download_url()));
+                    if let Some(command) = i.install_command() {
+                        println!("Then, in the folder where it is: {command}");
+                    }
                 }
             });
         }

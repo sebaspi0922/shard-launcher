@@ -1810,6 +1810,14 @@
   "updateRestart": "Reiniciar",
   "updateFailed": "No se pudo actualizar",
   "updateManualHint": "Descárgala e instálala a mano.",
+  "updateDebHint": "Descárgala y, en la carpeta donde quede, ejecuta: {command}",
+  "@updateDebHint": {
+    "placeholders": {
+      "command": {}
+    }
+  },
+  "updateCopyCommand": "Copiar comando",
+  "updateCopyFailed": "No se pudo copiar el comando.",
   "settingsUpdates": "Actualizaciones",
   "settingsUpdatesNew": "Nuevas versiones",
   "settingsUpdatesUpToDate": "Tienes la última versión",

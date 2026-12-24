@@ -59,6 +59,10 @@ pub trait Actions {
     /// Open the new AppImage and exit.
     fn restart_update(&self, _path: &std::path::Path) {}
     fn open_url(&self, _url: &str) {}
+    /// `true` if it ended up on the clipboard.
+    fn copy_text(&self, _text: &str) -> bool {
+        false
+    }
     /// Query the servers' status again (on entering Home).
     fn refresh_servers(&self) {}
     /// Save `ui.json` (the Library's edition filter).
@@ -355,6 +359,13 @@ impl Controller {
             if let Some(u) = url {
                 c.actions.open_url(&u);
             }
+        });
+        on!(ctl, nt, on_update_copy, |c| {
+            let Some(ui) = c.ui.upgrade() else { return };
+            let command = ui.global::<Notices>().get_update_command();
+            let ok = c.actions.copy_text(&command);
+            let key = if ok { "copied" } else { "updateCopyFailed" };
+            c.toast(&i18n::text(&c.lang(), key), !ok);
         });
         on!(ctl, nt, on_update_notes, |c| {
             let url = c
@@ -1218,20 +1229,27 @@ impl Controller {
                 UpdateStatus::Failed => UpdatePhase::Failed,
                 _ => UpdatePhase::Available,
             });
+            let mut shown_command = "";
             let status = match (&u.status, &u.error) {
                 (UpdateStatus::Installing, _) => t("updateInstalling"),
                 (UpdateStatus::Ready, _) => t("updateReady"),
                 (UpdateStatus::Failed, Some((msg, _))) => format!("{}: {msg}", t("updateFailed")),
+                _ if let Some(command) = &info.install_command => {
+                    shown_command = command;
+                    fill(t("updateDebHint"), &[("command", command)])
+                }
                 _ if !info.can_install => t("updateManualHint"),
                 _ => info
                     .notes
                     .clone()
                     .unwrap_or_else(|| fill(t("updateAvailableBody"), &[("current", current)])),
             };
-            // The notes may have several lines and the strip has one.
-            let line: Vec<_> = status.split_whitespace().collect();
+            // The notes may have several lines and the strip has one. The command has its own.
+            let line = status.strip_suffix(shown_command).unwrap_or(&status);
+            let line: Vec<_> = line.split_whitespace().collect();
             nt.set_update_line(line.join(" ").into());
             nt.set_update_status(status.into());
+            nt.set_update_command(shown_command.into());
         }
         nt.set_update_progress(self.update_progress.get());
         // The row of a new version in Ajustes › Actualizaciones.

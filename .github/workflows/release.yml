@@ -79,6 +79,21 @@ jobs:
           cp "$image" "$work/copia/shard"
           "$work/copia/shard" --seed "$work/seed"
           test -d "$work/seed/instances"
+      - name: Paquete .deb
+        if: runner.os == 'Linux'
+        run: bash tools/release/deb.sh
+      # Clean Debian stable and the last two Ubuntu LTS in docker: install, open, update and remove.
+      - name: .deb en sistemas limpios
+        if: runner.os == 'Linux'
+        run: bash tools/release/smoke-deb.sh "dist/Shard-${SHARD_VERSION}-linux-x86_64.deb"
+      - name: CLI y aviso de versión nueva en el .deb
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y "./dist/Shard-${SHARD_VERSION}-linux-x86_64.deb"
+          # With the variable of another program's AppImage, which must not be replaced.
+          APPIMAGE=/tmp/Other.AppImage bash tools/release/smoke-cli.sh /usr/bin/shard linux-x86_64-deb
+          xvfb-run -a bash tools/release/smoke-update-notice.sh /usr/bin/shard-ui linux-x86_64-deb
+          sudo apt-get purge -y shard-launcher
       - name: Manifiesto, firmas y actualizador (shard-release y lcore::update)
         if: runner.os == 'Linux'
         run: |
@@ -190,7 +205,7 @@ jobs:
             --notes-url "$repo/tag/$tag"
           cat dist/latest.json
           # Un paquete por plataforma; la app busca estas claves.
-          for key in linux-x86_64-appimage linux-x86_64-tar windows-x86_64-nsis windows-x86_64-zip macos-universal-dmg; do
+          for key in linux-x86_64-appimage linux-x86_64-tar linux-x86_64-deb windows-x86_64-nsis windows-x86_64-zip macos-universal-dmg; do
             jq -e --arg k "$key" '.files[$k].signature | startswith("untrusted comment")' dist/latest.json > /dev/null
           done
           cd dist

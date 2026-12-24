@@ -18,16 +18,19 @@ export global Notices {
     in property <string> update-version;
     // Text under the title (news, status or error).
     in property <string> update-status;
-    // `update-status` in one line, for the strip.
+    // `update-status` in one line, for the strip, without the command.
     in property <string> update-line;
     in property <bool> update-can-install;
     in property <bool> update-has-notes;
+    // Command that `update-status` tells to run (`.deb`); "" = none.
+    in property <string> update-command;
     // 0..1; < 0 = no known progress.
     in property <float> update-progress: -1;
     callback update-dismiss;
     callback update-install;
     callback update-restart;
     callback update-download;
+    callback update-copy;
     callback update-notes;
 
     // Cierre inesperado.
@@ -62,10 +65,14 @@ component NoticeStrip inherits Rectangle {
     in property <string> title;
     in property <string> line;
     in property <color> line-color: Palette.text-secondary;
+    // Under the other two, to be whole in the smallest window too; "" = the strip has one line.
+    in property <string> command;
     // `false` leaves the room of the close button empty: the actions do not move when it comes.
     in property <bool> closable: true;
     in property <length> content-max; // widest page: on ultrawide the text lines up with it
     callback dismissed;
+    // From the middle to each of the two lines.
+    property <length> off-center: root.command == "" ? 0px : 9px;
     height: 52px;
     background: Theme.blend(Palette.surface2, Palette.background);
     accessible-role: groupbox;
@@ -82,7 +89,7 @@ component NoticeStrip inherits Rectangle {
             tip: (heading.elided ? root.title : "") + (heading.elided && detail.elided ? " · " : "") + (detail.elided ? root.line : "");
             heading := Txt {
                 x: 0;
-                y: (parent.height - self.height) / 2;
+                y: (parent.height - self.height) / 2 - root.off-center;
                 // A long title gives up what the line needs, down to half.
                 width: min(self.preferred-width, max(parent.width * 0.5, parent.width - 12px - detail.preferred-width));
                 text: root.title;
@@ -90,11 +97,19 @@ component NoticeStrip inherits Rectangle {
             }
             detail := Txt {
                 x: heading.width + 12px;
-                y: ceil((parent.height - self.height) / 2 / 1px) * 1px;
+                y: ceil((parent.height - self.height) / 2 / 1px) * 1px - root.off-center;
                 width: max(0px, parent.width - self.x);
                 text: root.line;
                 style: Type.caption;
                 color: root.line-color;
+            }
+            if root.command != "": Txt {
+                x: 0;
+                y: ceil((parent.height - self.height) / 2 / 1px) * 1px + root.off-center;
+                width: min(self.preferred-width, parent.width);
+                text: root.command;
+                style: Type.caption;
+                accessible-id: "notice-command";
             }
         }
         actions := HorizontalLayout {
@@ -199,6 +214,7 @@ export component NoticeDock inherits Rectangle {
         glyph: Icons.system-update-alt;
         title: @tr("updateAvailableTitle", Notices.update-version);
         line: Notices.update-line;
+        command: Notices.update-command;
         line-color: Notices.update-phase == UpdatePhase.failed ? Palette.danger : Palette.text-secondary;
         accessible-id: "update-banner";
         dismissed => { Notices.update-dismiss(); }
@@ -221,6 +237,15 @@ export component NoticeDock inherits Rectangle {
             text: @tr("updateDownload");
             visible-height: 36px;
             clicked => { Notices.update-download(); }
+        }
+        if Notices.update-command != "": VerticalLayout {
+            alignment: center;
+            TextButton {
+                text: @tr("copy");
+                label: @tr("updateCopyCommand");
+                accessible-id: "update-copy";
+                clicked => { Notices.update-copy(); }
+            }
         }
         if Notices.update-phase != UpdatePhase.installing && Notices.update-has-notes: VerticalLayout {
             alignment: center;

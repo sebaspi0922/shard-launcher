@@ -242,6 +242,7 @@ pub fn sample_update() -> crate::notices::UpdateView {
         can_install: true,
         download_url:
             "https://dl.shardlauncher.com/linux/0.2.0.r40/Shard-0.2.0.r40-x86_64.AppImage".into(),
+        install_command: None,
     }
 }
 
@@ -945,6 +946,10 @@ impl crate::controller::Actions for Recorder {
     fn open_url(&self, url: &str) {
         self.push(format!("open {url}"));
     }
+    fn copy_text(&self, text: &str) -> bool {
+        self.push(format!("copy {text}"));
+        true
+    }
 }
 // --- Ajustes (fase 5) ------------------------------------------------------
 
@@ -1014,6 +1019,20 @@ pub fn flatpak_update() -> crate::notices::UpdateView {
         can_install: false,
         download_url: "https://dl.shardlauncher.com/linux/0.2.0.r40/Shard-0.2.0.r40-x86_64.flatpak"
             .into(),
+        install_command: None,
+    }
+}
+
+/// Installed with the `.deb`: the system updates it.
+pub fn deb_update() -> crate::notices::UpdateView {
+    crate::notices::UpdateView {
+        version: "0.2.2".into(),
+        current: "0.2.1".into(),
+        notes: Some("Arreglos del Doctor.".into()),
+        notes_url: Some("https://shardlauncher.com/novedades".into()),
+        can_install: false,
+        download_url: "https://example.invalid/Shard-0.2.2-linux-x86_64.deb".into(),
+        install_command: Some("sudo apt install ./Shard-0.2.2-linux-x86_64.deb".into()),
     }
 }
 

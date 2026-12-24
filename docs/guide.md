@@ -10,6 +10,18 @@ Download the package for your system from [Releases](https://github.com/sebaspi0
 | Windows x86_64 | Open `Shard-<v>-windows-x86_64-setup.exe`. The installer works without administrator rights. For the portable version, extract `Shard-<v>-windows-x86_64.zip` and open `shard-ui.exe`. If [SmartScreen](releases.md#windows-smartscreen) shows up, check where the file came from before you choose **More info → Run anyway**. |
 | macOS Intel or Apple Silicon | Open `Shard-<v>-macos-universal.dmg` and drag Shard to Applications. If [Gatekeeper](releases.md#macos-gatekeeper) blocks the first start, on macOS 15 or later look for **Open Anyway** in **System Settings → Privacy & Security**. Up to macOS 14, right-click Shard and choose **Open** twice. |
 
+### Debian and Ubuntu
+
+On Debian 12, Ubuntu 22.04 or anything newer you can install Shard as a system package. Download `Shard-<v>-linux-x86_64.deb` and, in the folder where it is, run:
+
+```sh
+sudo apt install ./Shard-<v>-linux-x86_64.deb
+```
+
+It adds Shard to the applications menu and the `shard` command to the terminal. When there is a new version, Shard tells you and gives you the command, with a **Copy** button: it is the same one with the new file. If Shard is open, close it and open it again afterwards.
+
+To uninstall it, run `sudo apt remove shard-launcher`. Your instances, worlds and settings stay in `~/.local/share/shard`; delete that folder yourself if you don't want them any more.
+
 ## Create your first instance
 
 1. In the setup assistant, pick the language and press **Get started**. If it finds another launcher and you'd rather start from scratch, press **Not now**.
@@ -42,7 +54,7 @@ In **New instance**, choose **Horizon** as the loader. Under **Build**, choose a
 
 ## Use the terminal and MCP
 
-All five packages include `shard`. None of them adds it to the PATH: see [where the executable is](releases.md#the-cli). If you already have it on the PATH, try these commands with an instance named `Forest`.
+All six packages include `shard`. Only the `.deb` adds it to the PATH: for the others, see [where the executable is](releases.md#the-cli). Once you have it on the PATH, try these commands with an instance named `Forest`.
 
 ```sh
 shard --help

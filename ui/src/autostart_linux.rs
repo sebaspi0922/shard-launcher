@@ -9,6 +9,8 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use lcore::update::Package;
+
 use crate::window::APP_ID;
 
 /// File name (the same one `auto-launch` and Flutter used).
@@ -179,15 +181,21 @@ fn command() -> Result<Vec<String>, String> {
             BACKGROUND_ARG.into(),
         ]);
     }
-    let program = match std::env::var_os("APPIMAGE").filter(|v| !v.is_empty()) {
-        Some(appimage) => PathBuf::from(appimage),
-        None => std::env::current_exe().map_err(|e| e.to_string())?,
-    };
-    let program = program
+    let program = program(Package::detect())
+        .map_err(|e| e.to_string())?
         .into_os_string()
         .into_string()
         .map_err(|p| format!("ruta no UTF-8: {}", p.display()))?;
     Ok(vec![program, BACKGROUND_ARG.into()])
+}
+
+/// The file to open. `$APPIMAGE` only counts if Shard is that AppImage: the `.deb` opened from a
+/// terminal that is one inherits it.
+fn program(package: Package) -> io::Result<PathBuf> {
+    match package {
+        Package::AppImage { path } => Ok(path),
+        _ => lcore::fsutil::own_exe(),
+    }
 }
 
 /// Enables or disables autostart and returns the resulting state. Disk failures give
@@ -267,6 +275,17 @@ mod tests {
             autostart_dir(true, sandbox, os("rel"), home),
             PathBuf::from("/home/ana/.config/autostart")
         );
+    }
+
+    #[test]
+    fn only_the_appimage_opens_its_file() {
+        let path = PathBuf::from("/home/ana/Shard.AppImage");
+        let appimage = Package::AppImage { path: path.clone() };
+        assert_eq!(program(appimage).unwrap(), path);
+        let own = std::env::current_exe().unwrap();
+        for package in [Package::Deb, Package::Arch, Package::Archive] {
+            assert_eq!(program(package).unwrap(), own);
+        }
     }
 
     #[test]
