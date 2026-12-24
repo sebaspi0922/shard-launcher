@@ -397,6 +397,66 @@ fn fase5_con_el_nucleo_real() {
         );
     }
     drop(first_run);
+    asistente_tras_una_importacion_cortada(&ui, &ctl, &backend, &data);
+}
+
+/// A window opened while another process is importing does not show its pending wizard. If that
+/// import was cut (a killed process holds the lock until its last copy ends), the wizard comes
+/// back; if it finished, or the person already left Home, it does not.
+fn asistente_tras_una_importacion_cortada(
+    ui: &MainWindow,
+    ctl: &std::rc::Rc<Controller>,
+    backend: &Backend,
+    data: &std::path::Path,
+) {
+    use shard_ui::first_run::needs_first_run;
+    let mark = |done| {
+        let mut p = shard_ui::prefs::load(data, || unreachable!());
+        p.first_run_done = Some(done);
+        shard_ui::prefs::save_first_run(data, &p).unwrap();
+        p
+    };
+    for (finished, route, comes_back) in [
+        (true, Route::Home, false),
+        (false, Route::Instances, false),
+        (false, Route::Home, true),
+    ] {
+        ui.set_first_run(false);
+        ui.set_route(Route::Home);
+        let prefs = mark(false);
+        let lock = std::fs::File::create(data.join(".import.lock")).unwrap();
+        lock.lock().unwrap();
+        assert!(!needs_first_run(
+            &prefs,
+            backend.core.import_running(),
+            true,
+            true
+        ));
+        let window = FirstRun::new(
+            ui,
+            ctl.clone(),
+            Box::new(CoreFirstRun {
+                backend: backend.clone(),
+                lang: "es".into(),
+            }),
+            None,
+        );
+        window.wait_for_import();
+        pause(1200);
+        assert!(!ui.get_first_run(), "still importing");
+        ui.set_route(route);
+        if finished {
+            mark(true);
+        }
+        drop(lock);
+        if comes_back {
+            let w = ui.as_weak();
+            wait("the wizard", move || w.unwrap().get_first_run());
+        } else {
+            pause(2000);
+            assert!(!ui.get_first_run(), "finished: {finished}");
+        }
+    }
 }
 
 /// A Roxy with one instance and the client jar of a version.

@@ -8,6 +8,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use lcore::events::Event;
 use lcore::notice::Notice;
@@ -23,9 +24,14 @@ use crate::{
     core_notice, i18n,
 };
 
+/// How long a window opened while something was being imported waits to know whether it was cut.
+const CUT_IMPORT_WAIT: Duration = Duration::from_secs(30);
+const CUT_IMPORT_POLL: Duration = Duration::from_millis(500);
+
 /// Must the wizard be shown? Explicitly pending, or unmarked and with no instances or
-/// accounts (`needsFirstRun`). Pending and with an import running, it is the one of another window;
-/// unmarked, no window has shown it and the import is the CLI's.
+/// accounts (`needsFirstRun`). Pending and with an import running, it is the one of another window
+/// (or was: [`FirstRun::wait_for_import`]); unmarked, no window has shown it and the import is the
+/// CLI's.
 pub fn needs_first_run(
     prefs: &UiPrefs,
     import_running: bool,
@@ -179,6 +185,9 @@ pub trait FirstRunActions {
     fn save_prefs(&self, prefs: &UiPrefs);
     /// Reads the instances again (after importing).
     fn reload(&self);
+    /// → [`FirstRun::import_cut`], if what another process is importing ends soon and leaves the
+    /// wizard pending.
+    fn watch_import(&self);
 }
 
 thread_local! {
@@ -391,6 +400,25 @@ impl FirstRun {
             self.actions.detect();
         }
         self.refresh();
+    }
+
+    /// This window opened with the wizard pending while another process was importing, so it did
+    /// not show it. That process may be one that was killed: until the system ends the copy it was
+    /// at, it still holds the lock of the import.
+    pub fn wait_for_import(&self) {
+        self.actions.watch_import();
+    }
+
+    /// That import ended without finishing the wizard: it comes back, unless the person already
+    /// went somewhere else.
+    pub fn import_cut(&self) {
+        let home = self
+            .ui
+            .upgrade()
+            .is_some_and(|ui| ui.get_route() == Route::Home);
+        if home {
+            self.show(0);
+        }
     }
 
     fn set_language(&self, language: Option<String>) {
@@ -997,6 +1025,27 @@ impl FirstRunActions for CoreFirstRun {
 
     fn reload(&self) {
         self.backend.load();
+    }
+
+    fn watch_import(&self) {
+        let core = self.backend.core.clone();
+        self.backend.rt.spawn(async move {
+            let start = Instant::now();
+            // Free twice in a row: between two sources the lock is free for a moment, and another
+            // window marks the wizard right after the last one.
+            let mut free = 0;
+            while free < 2 {
+                if start.elapsed() > CUT_IMPORT_WAIT {
+                    return;
+                }
+                tokio::time::sleep(CUT_IMPORT_POLL).await;
+                free = if core.import_running() { 0 } else { free + 1 };
+            }
+            let prefs = crate::prefs::load(core.paths().root(), || true);
+            if prefs.first_run_done == Some(false) {
+                post(|f| f.import_cut());
+            }
+        });
     }
 }
 

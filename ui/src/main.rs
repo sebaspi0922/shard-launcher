@@ -493,6 +493,8 @@ fn main() {
         );
         if first_run {
             fr.show(0);
+        } else if ui_prefs.first_run_done == Some(false) {
+            fr.wait_for_import();
         }
         fr
     });

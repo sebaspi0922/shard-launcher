@@ -1326,4 +1326,7 @@ impl FirstRunActions for Recorder {
     fn reload(&self) {
         self.push("reload".into());
     }
+    fn watch_import(&self) {
+        self.push("watch-import".into());
+    }
 }

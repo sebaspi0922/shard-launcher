@@ -229,7 +229,8 @@ impl Core {
         Ok(file)
     }
 
-    /// Whether this or another process is importing into this data folder now.
+    /// Whether this or another process is importing into this data folder now. One that was killed
+    /// still counts until the system ends the copy it was at: with a slow disk, some seconds.
     pub fn import_running(&self) -> bool {
         fs::File::open(self.paths().root().join(IMPORT_LOCK))
             .is_ok_and(|f| matches!(f.try_lock_shared(), Err(fs::TryLockError::WouldBlock)))
