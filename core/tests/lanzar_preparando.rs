@@ -267,6 +267,50 @@ async fn an_instance_deleted_while_it_is_prepared_is_not_opened() {
     assert_not_opened(&core, &id, launch).await;
 }
 
+/// The instance changes version while the client of the previous one is being downloaded, as when a
+/// backup is restored: its worlds are not opened with the other version.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_instance_that_changes_version_while_it_is_prepared_is_not_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = MockServer::start().await;
+    let (go_on, senal) = mpsc::channel();
+    let (llegada, download_started) = mpsc::channel();
+    Mock::given(method("GET"))
+        .and(path("/cliente.jar"))
+        .respond_with(JarTrasLaSenal {
+            senal: Mutex::new(senal),
+            llegada,
+        })
+        .mount(&server)
+        .await;
+    let core = comun::abrir(dir.path()).await;
+    let id = instance_that_saves_a_world(&core, dir.path(), &server.uri()).await;
+
+    let launch = tokio::spawn({
+        let (core, id) = (core.clone(), id.clone());
+        async move { core.launch(&id, LaunchOptions::default()).await }
+    });
+    let limit = Instant::now() + Duration::from_secs(30);
+    while download_started.try_recv().is_err() {
+        assert!(Instant::now() < limit, "the download did not start");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    core.update_instance(&id, |i| i.game.mc = "1.20.1".into())
+        .await
+        .unwrap();
+    go_on.send(()).unwrap();
+    let launched = tokio::time::timeout(Duration::from_secs(30), launch)
+        .await
+        .unwrap()
+        .unwrap();
+    while !core.running_games().await.is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let world = core.instance_game_dir(&id).unwrap().join("saves/New");
+    let error = launched.map(|g| g.pid).map_err(|e| e.kind());
+    assert_eq!((error, world.exists()), (Err("invalid_input"), false));
+}
+
 /// The instance goes to the trash once everything is ready, while the launch waits for another
 /// Shard to finish opening a game.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

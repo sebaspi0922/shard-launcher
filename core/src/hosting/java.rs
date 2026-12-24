@@ -176,11 +176,11 @@ impl Core {
     }
 
     /// Makes the server of `plan`: its folder and `server.json`, the instance's mods
-    /// (Fabric) and the world to copy. The EULA stays to be accepted. If the mods or
-    /// the world fail, the half-made server goes to the trash.
+    /// (Fabric) and the world to copy. The EULA stays to be accepted. It is only listed
+    /// once it is whole: if it fails or is cut halfway, there is no server.
     pub async fn create_server(&self, plan: ServerPlan) -> Result<CreatedServer> {
-        let server = self
-            .create_hosted_server(super::NewHostedServer {
+        let (staged, server) = self
+            .stage_hosted_server(super::NewHostedServer {
                 name: plan.name,
                 instance_id: Some(plan.instance_id),
                 kind: plan.kind,
@@ -196,19 +196,20 @@ impl Core {
             Ok::<_, Error>(mods)
         }
         .await;
-        match filled {
-            Ok(mods) => Ok(CreatedServer {
-                server,
-                mods,
-                world: plan.world,
-            }),
+        let mut mods = match filled {
+            Ok(mods) => mods,
             Err(e) => {
-                if let Err(e2) = self.remove_hosted_server(&server.id).await {
-                    tracing::warn!(error = %e2, id = %server.id, "could not put away a half-made server");
-                }
-                Err(e)
+                staged.discard().await;
+                return Err(e);
             }
-        }
+        };
+        let server = self.place_hosted_server(staged, server).await?;
+        mods.server_id.clone_from(&server.id);
+        Ok(CreatedServer {
+            server,
+            mods,
+            world: plan.world,
+        })
     }
 
     /// Downloads what a Java server needs (checked), makes sure Java is there, writes
@@ -399,7 +400,7 @@ impl Core {
             .hosted_server_dir(&server.id)?
             .join(WORK_DIR)
             .join(MODS_DIR);
-        let e4mc = self.lan_status(instance).await?.file;
+        let e4mc = self.content().lan_file(instance).await?;
         let (copied, left_out) = blocking(move || copy_mods(&from, &to, e4mc.as_deref())).await?;
         out.copied = copied;
         out.left_out = left_out;

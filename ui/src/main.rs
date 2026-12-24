@@ -126,6 +126,10 @@ fn main() {
         .enable_all()
         .build()
         .expect("tokio");
+    // Where it goes before the event loop, for `Shell::on_end`. Declared here so that it is still
+    // the last thing to drop.
+    #[cfg(target_os = "macos")]
+    let running = std::rc::Rc::new(std::cell::RefCell::new(None));
     stamp!("runtime");
 
     if let Some(dir) = args.seed {
@@ -533,6 +537,13 @@ fn main() {
         );
         timer
     });
+    // Dropping the runtime waits for what it is writing (a backup, a restore).
+    #[cfg(target_os = "macos")]
+    {
+        running.replace(Some(rt));
+        let running = std::rc::Rc::downgrade(&running);
+        shell.on_end(move || drop(running.upgrade().map(|rt| rt.take())));
+    }
     slint::run_event_loop_until_quit().expect("bucle de eventos");
     drop(shell);
 }

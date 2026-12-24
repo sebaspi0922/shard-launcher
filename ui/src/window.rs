@@ -115,7 +115,13 @@ pub struct Shell {
     close: Cell<CloseBehavior>,
     backend: Option<Backend>,
     shown: Rc<Shown>,
+    #[cfg(target_os = "macos")]
+    end: Rc<End>,
 }
+
+/// What is left to do when the system ends the process ([`Shell::on_end`]).
+#[cfg(target_os = "macos")]
+type End = RefCell<Option<Box<dyn FnOnce()>>>;
 
 impl Shell {
     pub fn new(ui: &MainWindow, close: CloseBehavior, backend: Option<Backend>) -> Rc<Self> {
@@ -125,6 +131,8 @@ impl Shell {
             close: Cell::new(close),
             backend,
             shown: Rc::default(),
+            #[cfg(target_os = "macos")]
+            end: Rc::default(),
         });
         let weak = ui.as_weak();
         ui.on_minimize(move || {
@@ -166,10 +174,24 @@ impl Shell {
             }
             slint::CloseRequestResponse::KeepWindowShown
         });
+        #[cfg(target_os = "macos")]
+        {
+            let (weak, shown, end) = (ui.as_weak(), shell.shown.clone(), shell.end.clone());
+            crate::terminate::on_terminate(move || {
+                may_terminate(weak.upgrade().as_ref(), &shown, &end)
+            });
+        }
         if close == CloseBehavior::Tray {
             shell.ensure_tray();
         }
         shell
+    }
+
+    /// When macOS quits the app, the end of `main` does not run: `f` does the part that cannot be
+    /// skipped.
+    #[cfg(target_os = "macos")]
+    pub fn on_end(&self, f: impl FnOnce() + 'static) {
+        *self.end.borrow_mut() = Some(Box::new(f));
     }
 
     /// The window hides in the tray or comes back from it.
@@ -316,6 +338,30 @@ impl Shell {
     }
 }
 
+/// The system is about to end the process ([`crate::terminate`]): may it? While a modpack installs
+/// or something is imported it asks first, like [`quit_from_tray`]; otherwise it closes as [`quit`]
+/// and the end of `main` do.
+#[cfg(target_os = "macos")]
+fn may_terminate(ui: Option<&MainWindow>, shown: &Shown, end: &End) -> bool {
+    match ui {
+        Some(u) if u.get_busy() => {
+            ask_to_close(u, shown);
+            false
+        }
+        _ => {
+            finish_saves();
+            // The rest may take a while, as a backup does: without a window that does not answer.
+            if let Some(Err(e)) = ui.map(ComponentHandle::hide) {
+                tracing::warn!(error = %e, "could not hide the window");
+            }
+            if let Some(end) = end.take() {
+                end();
+            }
+            true
+        }
+    }
+}
+
 /// «Salir» in the tray menu. While a modpack installs or something is imported it asks first, like
 /// closing the window.
 pub fn quit_from_tray(ui: Option<&MainWindow>, shown: &Shown) {
@@ -416,12 +462,17 @@ const QUIT_WAIT: Duration = Duration::from_secs(2);
 
 /// Closes the app, once what was just changed is on disk.
 pub fn quit() {
+    finish_saves();
+    if let Err(e) = slint::quit_event_loop() {
+        tracing::warn!(error = %e, "no se pudo salir del bucle de eventos");
+    }
+}
+
+/// What was just changed goes to disk, or [`QUIT_WAIT`] passes.
+fn finish_saves() {
     crate::settings::with(|s| s.finish());
     crate::backups::with(|b| b.flush());
     if !crate::backend::wait_saves(QUIT_WAIT) {
         tracing::warn!("closing without waiting any longer for the last changes to be saved");
-    }
-    if let Err(e) = slint::quit_event_loop() {
-        tracing::warn!(error = %e, "no se pudo salir del bucle de eventos");
     }
 }

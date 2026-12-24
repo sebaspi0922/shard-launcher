@@ -85,9 +85,12 @@ impl<'a> Ctx<'a> {
 /// What the server (also the one of a single-player world) logs when it stops by an error.
 pub(crate) const SERVER_EXCEPTION: &str = "Encountered an unexpected exception";
 
-/// Was there an abnormal exit? Crash report, `hs_err` or marks in the log.
+/// Was there an abnormal exit? Crash report, `hs_err`, how the process ended or marks in the log.
 pub(crate) fn is_crash(input: &DoctorInput) -> bool {
-    if input.crash_text.is_some() || input.hs_err_text.is_some() {
+    if input.crash_text.is_some()
+        || input.hs_err_text.is_some()
+        || input.ending.is_some_and(super::ending::game_failed)
+    {
         return true;
     }
     let log = input.log_tail.as_deref().unwrap_or("").to_lowercase();
@@ -206,7 +209,7 @@ fn more_memory_mb(current: u32, total: Option<u64>) -> Option<u32> {
 }
 
 /// Less memory than the current one: three quarters, without going over 60 % of the RAM.
-fn less_memory_mb(current: u32, total: Option<u64>) -> Option<u32> {
+pub(crate) fn less_memory_mb(current: u32, total: Option<u64>) -> Option<u32> {
     let mut target = u64::from(current) * 3 / 4;
     if let Some(t) = total {
         target = target.min(t * 6 / 10);
