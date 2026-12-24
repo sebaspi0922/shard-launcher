@@ -55,7 +55,7 @@ Shard's default style is warm black with amber. Tone and space separate things b
 
 ## What Shard is not
 
-- **A way around Minecraft's rules.** Shard doesn't redistribute Mojang's files, accept the EULA for the player or create servers that let in people who didn't buy the game.
+- **A way around Minecraft's rules.** Shard doesn't redistribute Mojang's files or accept the EULA for the player.
 - **A social network or a store.** No profiles, rewards, rankings or partner news, and no telemetry.
 - **A collection of every setting that exists.** If Shard can choose well, it chooses.
 - **An AI product.** Agents can operate Shard, but the Doctor runs on the player's computer with fixed rules.
