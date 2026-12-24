@@ -73,6 +73,21 @@ fn resource_packs_renombrados_por_la_actualizacion() {
     assert!(old.fix.is_none());
 }
 
+/// Some mods bring a resource pack inside. The game writes the same line about it.
+#[test]
+fn the_resource_packs_of_the_mods_are_not_files() {
+    let log = "[Render thread/WARN]: Removed resource pack modernfix from options because it is no longer compatible\n\
+[Render thread/WARN] [minecraft/GameSettings]: Removed resource pack mod_resources from options because it doesn't seem to exist anymore\n\
+[Render thread/WARN]: Removed resource pack Faithful.zip from options because it is no longer compatible\n";
+    let mut input = fabric_log(log, &[]);
+    let culprits =
+        |ds: Vec<Diagnosis>| -> Vec<_> { ds.into_iter().filter_map(|d| d.culprit).collect() };
+    assert_eq!(culprits(analyze(&input)), ["Faithful.zip"]);
+    // A folder of the player, from the time without `file/`.
+    input.resource_packs = vec!["modernfix".into()];
+    assert_eq!(culprits(analyze(&input)), ["modernfix", "Faithful.zip"]);
+}
+
 #[test]
 fn shader_renombrado_y_shader_de_una_version_mas_nueva() {
     let mut input = fabric_log(
