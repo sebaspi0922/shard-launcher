@@ -12,6 +12,10 @@ Do not commit them.
 If nothing visible changes, write: "No visual changes" and how you checked it.
 -->
 
+## Docs
+
+- [ ] The README, guides and docs that describe this are updated here, or nothing in them changes.
+
 ## How it was tested
 
 <!-- Commands and results. Say what was not tested. -->

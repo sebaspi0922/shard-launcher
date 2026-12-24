@@ -732,6 +732,10 @@ impl Actions for CoreActions {
         }
     }
 
+    fn copy_text(&self, text: &str) -> bool {
+        crate::clipboard::copy_text(text)
+    }
+
     fn refresh_servers(&self) {
         let b = self.0.clone();
         self.0.rt.spawn(async move {

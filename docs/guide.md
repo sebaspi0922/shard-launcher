@@ -18,7 +18,7 @@ On Debian 12, Ubuntu 22.04 or anything newer you can install Shard as a system p
 sudo apt install ./Shard-<v>-linux-x86_64.deb
 ```
 
-It adds Shard to the applications menu and the `shard` command to the terminal. When there is a new version, Shard tells you and gives you the command: it is the same one with the new file. If Shard is open, close it and open it again afterwards.
+It adds Shard to the applications menu and the `shard` command to the terminal. When there is a new version, Shard tells you and gives you the command, with a **Copy** button: it is the same one with the new file. If Shard is open, close it and open it again afterwards.
 
 To uninstall it, run `sudo apt remove shard-launcher`. Your instances, worlds and settings stay in `~/.local/share/shard`; delete that folder yourself if you don't want them any more.
 

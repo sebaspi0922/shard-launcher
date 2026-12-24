@@ -640,8 +640,16 @@ impl Core {
         // here at the same time, the second one sees the game of the first. If another Shard hangs
         // with the turn, the game opens all the same.
         let turn = self.sessions_turn().await;
-        self.get_instance(&instance.id).await?;
+        let now = self.get_instance(&instance.id).await?.game;
         self.ensure_instance_stopped(&instance.id).await?;
+        // Nor with another version: restoring a backup may have just brought back both the worlds
+        // and the older Minecraft they are from, and this one would convert them for good.
+        if (&now.mc, now.loader) != (&instance.game.mc, instance.game.loader) {
+            return Err(Error::InvalidInput(
+                "the instance changed version or loader while it was being prepared: open it again"
+                    .into(),
+            ));
+        }
         // A `running` record of an already dead process, whose watcher is still draining the logs,
         // is not overwritten without counting it: the watcher would see it replaced and would add
         // nothing. Only this instance: the others are closed by the app startup and `instance
@@ -712,6 +720,7 @@ impl Core {
                 running: true,
                 ended_at: None,
                 stop_requested: false,
+                ending: None,
             },
         )
         .await
@@ -795,6 +804,12 @@ impl Core {
                 code
             };
             let seconds = started.elapsed().as_secs();
+            if !asked {
+                let ending = crate::sessions::Ending { code, signal };
+                core.record_ending(&instance_id, pid, started_at, ending)
+                    .await
+                    .unwrap_or_else(|e| tracing::warn!(error = %e, "could not save how it ended"));
+            }
             // The record is closed first: this way another process does not count it as well.
             core.end_watched_session(&instance_id, pid, started_at, seconds)
                 .await;

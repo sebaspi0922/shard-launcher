@@ -946,6 +946,10 @@ impl crate::controller::Actions for Recorder {
     fn open_url(&self, url: &str) {
         self.push(format!("open {url}"));
     }
+    fn copy_text(&self, text: &str) -> bool {
+        self.push(format!("copy {text}"));
+        true
+    }
 }
 // --- Ajustes (fase 5) ------------------------------------------------------
 
