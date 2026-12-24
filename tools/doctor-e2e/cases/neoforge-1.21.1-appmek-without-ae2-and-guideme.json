@@ -1,0 +1,27 @@
+{
+  "name": "neoforge-1.21.1-appmek-without-ae2-and-guideme",
+  "family": "missing_dependency",
+  "story": "The player adds Applied Mekanistics with Mekanism but forgets Applied Energistics 2, which in turn needs GuideME.",
+  "mc": "1.21.1",
+  "loader": "neoforge",
+  "mods": [
+    {
+      "p": "mekanism"
+    },
+    {
+      "p": "applied-mekanistics"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "missing_dependency"
+    ],
+    "culprits": [
+      "ae2",
+      "guideme",
+      "appmek"
+    ],
+    "why": "Applied Mekanistics declares `ae2` and `mekanism` as required. AE2 for 1.21.1 declares `guideme` as required, so installing AE2 alone leaves the game closed for a second missing mod.",
+    "repair": "install ae2 and guideme"
+  }
+}

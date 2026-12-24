@@ -1,0 +1,28 @@
+{
+  "name": "vanilla-1.21.4-cut-datapack",
+  "family": "damaged_data",
+  "story": "The player puts a world generation datapack in his world, but one of its files was cut while he unpacked it.",
+  "mc": "1.21.4",
+  "loader": "vanilla",
+  "mods": [],
+  "world": true,
+  "open_world": "world",
+  "files": [
+    {
+      "path": "saves/world/datapacks/terrain-tweaks/pack.mcmeta",
+      "text": "{\n  \"pack\": {\n    \"pack_format\": 61,\n    \"description\": \"Terrain tweaks\"\n  }\n}\n"
+    },
+    {
+      "path": "saves/world/datapacks/terrain-tweaks/data/minecraft/worldgen/biome/plains.json",
+      "text": "{\n  \"has_precipitation\": true,\n  \"temperature\": 0.8,\n  \"downfall\": 0.4,\n  \"effects\": {\n    \"fog_color\": 12638463,\n    \"sky_color\": 7907327,\n    \"water_color\": 4159"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "damaged_world"
+    ],
+    "culprits": [],
+    "why": "The datapack `terrain-tweaks` of the world replaces the plains biome with a JSON file that ends in the middle. The game cannot build its registries and stops at the screen that says that the datapacks prevent the world from loading.",
+    "repair": "move saves/world/datapacks/terrain-tweaks out of the world"
+  }
+}

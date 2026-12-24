@@ -1,0 +1,23 @@
+{
+  "name": "neoforge-26.1.2-java-21-by-hand",
+  "family": "java",
+  "story": "The player copies the settings of a 1.21 instance, with Java 21 set by hand, to the new version.",
+  "mc": "26.1.2",
+  "loader": "neoforge",
+  "mods": [
+    {
+      "p": "sodium"
+    }
+  ],
+  "set": {
+    "java-path": "21"
+  },
+  "truth": {
+    "causes": [
+      "java"
+    ],
+    "culprits": [],
+    "why": "Minecraft 26.1 and later is compiled for Java 25 (class file version 69) and the instance points to Java 21.",
+    "repair": "use Java 25"
+  }
+}

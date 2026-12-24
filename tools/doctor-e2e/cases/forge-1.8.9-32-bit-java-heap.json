@@ -1,0 +1,24 @@
+{
+  "name": "forge-1.8.9-32-bit-java-heap",
+  "family": "memory",
+  "story": "The player installs the 32-bit Java, the one the web offered, and asks for 3 GB.",
+  "mc": "1.8.9",
+  "loader": "forge",
+  "mods": [],
+  "replay": true,
+  "url": "https://github.com/MultiMC/Launcher/issues/1472",
+  "confirmed": "a helper in the issue named the cause (more than 3 GB for a 32-bit Java) and the reporter answered that the advice solved it",
+  "exit_code": 1,
+  "files_text": {
+    "latest.log": "Java path is:\nC:/Program Files (x86)/Java/jre1.8.0_73/bin/java.exe\n\n\nJava Arguments:\n[-XX:HeapDumpPath=MojangTricksIntelDriversForPerformance_javaw.exe_minecraft.exe.heapdump, -Xms2128m, -Xmx3128m, -Duser.language=en, -jar, C:/Users/*/Desktop/MultiMC/jars/NewLaunch.jar]\n\n\nMinecraft process ID: 5096\n\n\nError occurred during initialization of VM\nCould not reserve enough space for 3203072KB object heap\nProcess exited with code 1.\n"
+  },
+  "truth": {
+    "causes": [
+      "java",
+      "memory"
+    ],
+    "culprits": [],
+    "why": "A 32-bit Java cannot reserve a heap of 3 GB, whatever the machine has. The report does not give the version of Minecraft: 1.8.9 stands for the time of the report.",
+    "repair": "use a 64-bit Java, or ask for about 1.5 GB"
+  }
+}
