@@ -1133,7 +1133,7 @@ where
 /// them exits, not when the CLI exits.
 fn spawn_log_relay(log: &Path, secret: &str) -> std::io::Result<std::io::PipeWriter> {
     let (reader, writer) = std::io::pipe()?;
-    let mut relay = Command::new(std::env::current_exe()?);
+    let mut relay = Command::new(crate::fsutil::own_exe()?);
     relay
         .arg(LOG_RELAY_ARG)
         .arg(log)

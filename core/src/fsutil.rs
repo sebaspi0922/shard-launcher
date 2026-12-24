@@ -183,6 +183,25 @@ pub(crate) async fn blocking<T: Send + 'static>(
         .map_err(|e| Error::InvalidInput(format!("task interrupted: {e}")))?
 }
 
+/// Path of this program, to open it again. If its package was updated with Shard open, Linux
+/// says `<path> (deleted)`: the new version is at `<path>`.
+pub fn own_exe() -> std::io::Result<PathBuf> {
+    Ok(without_deleted(std::env::current_exe()?))
+}
+
+fn without_deleted(exe: PathBuf) -> PathBuf {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        if let Some(path) = exe.as_os_str().as_bytes().strip_suffix(b" (deleted)")
+            && !exe.exists()
+        {
+            return PathBuf::from(std::ffi::OsStr::from_bytes(path));
+        }
+    }
+    exe
+}
+
 /// Seconds since the Unix epoch.
 pub fn now_secs() -> i64 {
     std::time::SystemTime::now()

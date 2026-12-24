@@ -172,7 +172,7 @@ impl Core {
         if server.kind.is_java() {
             write_eula_txt(&work, consent).await?;
         }
-        let exe = std::env::current_exe().map_err(|e| Error::io("current_exe", e))?;
+        let exe = crate::fsutil::own_exe().map_err(|e| Error::io("current_exe", e))?;
         let mut command = Command::new(&exe);
         command
             .arg(HOST_RUN_ARG)
