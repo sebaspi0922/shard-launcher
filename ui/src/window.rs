@@ -402,7 +402,14 @@ fn bring_to_front(ui: &MainWindow, shown: &Shown) {
         tracing::warn!(error = %e, "could not show the window");
         return;
     }
-    ui.window().with_winit_window(|w| w.focus_window());
+    ui.window().with_winit_window(|w| {
+        // Slint shows a window only once until it is hidden, and it does not know that macOS took
+        // it out of sight with the whole app (Cmd+H).
+        if cfg!(target_os = "macos") {
+            w.set_visible(true);
+        }
+        w.focus_window();
+    });
     notify(shown, true);
 }
 
