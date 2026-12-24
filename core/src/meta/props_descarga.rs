@@ -215,3 +215,57 @@ async fn caso(offline: bool, hay_local: bool, sha1: Sha1, servidor: Servidor) {
         }
     }
 }
+
+/// A cut version JSON (a damaged disk, a copy that did not finish) is like a missing one: with a
+/// network it is downloaded again, instead of failing on every launch.
+#[tokio::test]
+async fn a_cut_version_json_is_downloaded_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core_un_intento(dir.path(), false).await;
+    let good = json_bytes("bueno");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/{ID}.json")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(good.clone()))
+        .mount(&server)
+        .await;
+    let manifest = json!({
+        "latest": {"release": ID, "snapshot": ID},
+        "versions": [{
+            "id": ID, "type": "release", "url": format!("{}/{ID}.json", server.uri()),
+            "sha1": sha1_hex(&good),
+        }],
+    });
+    core.http()
+        .seed_cache(MANIFEST_URL, &manifest.to_string())
+        .await;
+    core.save_version_json(&good).await.unwrap();
+    let local = core.version_json_path(ID).unwrap();
+    for cut in [&b""[..], &good[..good.len() / 2]] {
+        std::fs::write(&local, cut).unwrap();
+        let r = core.resolve_version(ID).await;
+        assert!(r.is_ok(), "{} bytes: {}", cut.len(), r.unwrap_err());
+        assert_eq!(std::fs::read(&local).unwrap(), good);
+    }
+}
+
+/// What cannot be downloaded again says what is wrong with the file: a cut version that Mojang
+/// does not know (an imported one), or any of them without a network.
+#[tokio::test]
+async fn a_cut_version_json_that_cannot_be_downloaded_says_so() {
+    for offline in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_un_intento(dir.path(), offline).await;
+        if !offline {
+            let manifest = json!({ "latest": {"release": "x", "snapshot": "x"}, "versions": [] });
+            core.http()
+                .seed_cache(MANIFEST_URL, &manifest.to_string())
+                .await;
+        }
+        let good = core.save_version_json(&json_bytes("bueno")).await.unwrap();
+        let local = core.version_json_path(&good.id).unwrap();
+        std::fs::write(&local, b"{\"id\": \"1.").unwrap();
+        let r = core.resolve_version(ID).await;
+        assert!(matches!(r, Err(Error::Json { .. })), "{r:?}");
+    }
+}

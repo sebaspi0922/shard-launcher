@@ -4,14 +4,17 @@
 //! core seeing it (launcher closed during the game or `--detach`) and letting Doctor
 //! look only at the crash reports of the last game.
 
+use std::ffi::OsString;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use tokio::sync::MutexGuard;
 
 use crate::bedrock::host::Host;
 use crate::bedrock::{EngineId, bol, engine_of, installed};
+use crate::file_lock::{Busy, take_turn};
 use crate::fsutil::{blocking, mtime_secs, now_secs, read_json, write_json};
 use crate::instance::Instance;
 use crate::launch::{ask_to_close, kill_group};
@@ -30,6 +33,13 @@ const ASK_EVERY: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5
 const BOL_GRACE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 45 });
 /// How long to wait for another Shard that is deciding who asks (it writes one small file).
 const LOCK_WAIT: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 10_000 });
+/// How long to wait for another Shard that is opening or closing a game, which takes
+/// milliseconds. One that hangs does not stop the games of this one.
+const TURN_WAIT: Duration = Duration::from_secs(10);
+/// Longest game that is believed when only its dates are known: 30 days. Nobody plays that long
+/// without closing it; what happens is that the clock was corrected meanwhile (a PC without a
+/// battery starts in 1970), and there is no way to know how much of it was play time.
+const MAX_ESTIMATE: u64 = 30 * 24 * 3600;
 /// How long a killed game may take to disappear.
 const KILL_WAIT: Duration = Duration::from_secs(5);
 
@@ -108,6 +118,20 @@ impl Core {
         write_json(&self.instance_dir(instance_id)?.join(RECORD_FILE), record).await
     }
 
+    /// The turn to change the game records, in this process and among those that share the data
+    /// folder. Before `games` and `instances_lock`, never after. With `Busy` the caller decides
+    /// whether to go on without the other processes.
+    pub(crate) async fn sessions_turn(
+        &self,
+    ) -> (std::result::Result<Option<File>, Busy>, MutexGuard<'_, ()>) {
+        let here = self.inner.sessions_lock.lock().await;
+        let all = take_turn(self.paths().root(), "sessions", Some(TURN_WAIT)).await;
+        if all.is_err() {
+            tracing::warn!("another Shard does not finish changing the game records");
+        }
+        (all, here)
+    }
+
     /// Closes the game that this process was watching and adds its time, only once.
     ///
     /// `started_at` and `pid` identify the game (they are those of its record) and
@@ -125,8 +149,9 @@ impl Core {
         seconds: u64,
     ) {
         // With the lock held, `reconcile` still sees it in memory (it is removed afterwards)
-        // or already finds the record closed.
-        let _cierre = self.inner.sessions_lock.lock().await;
+        // or already finds the record closed. It also goes on without the turn: nobody else has
+        // the measured time.
+        let _cierre = self.sessions_turn().await;
         let por_sumar = match self
             .close_launch_record(instance_id, pid, started_at, seconds)
             .await
@@ -171,7 +196,7 @@ impl Core {
             return Ok(Some(seconds));
         };
         // Closed by another process, which already added up to `ended_at`.
-        let sumado = ended_at.saturating_sub(started_at).max(0) as u64;
+        let sumado = estimated_seconds(started_at, ended_at);
         Ok(Some(seconds.saturating_sub(sumado)).filter(|s| *s > 0))
     }
 
@@ -447,8 +472,7 @@ impl Core {
     /// Sets or removes the requested-stop mark in the record of the game opened at
     /// `started_at` with `pid`. It rereads the record right before writing and does not
     /// touch it if it is no longer that open game: this way it does not reopen one that
-    /// the watcher just closed (in another process a window of one read and one write
-    /// remains). Returns the mark it had, or `None` if it did not touch it.
+    /// the watcher just closed. Returns the mark it had, or `None` if it did not touch it.
     async fn mark_stop_requested(
         &self,
         instance_id: &str,
@@ -456,7 +480,7 @@ impl Core {
         started_at: i64,
         value: bool,
     ) -> Result<Option<bool>> {
-        let _cierre = self.inner.sessions_lock.lock().await;
+        let _cierre = self.sessions_turn().await;
         match self.last_launch(instance_id).await? {
             Some(mut r) if r.running && r.pid == Some(pid) && r.started_at == started_at => {
                 let antes = std::mem::replace(&mut r.stop_requested, value);
@@ -599,10 +623,19 @@ impl Core {
     }
 
     async fn reconcile(&self, only: Option<&[String]>) -> Result<usize> {
-        // Whole thing under the lock: another reconciliation or the watcher closing the same
-        // game at the same time would add it twice. Each record is reread with the lock
-        // already held.
-        let _cierre = self.inner.sessions_lock.lock().await;
+        // Whole thing under the turn: another reconciliation or the watcher closing the same
+        // game at the same time would add it twice, and the record of a game that another process
+        // opens meanwhile would be lost. Each record is reread with the turn already held.
+        let turn = self.sessions_turn().await;
+        if turn.0.is_err() {
+            // The records stay open: the next time closes them.
+            return Ok(0);
+        }
+        self.reconcile_in_turn(only).await
+    }
+
+    /// `reconcile` for whoever already has the `sessions_turn`.
+    pub(crate) async fn reconcile_in_turn(&self, only: Option<&[String]>) -> Result<usize> {
         // A single jump to the blocking pool to look at all the records; only the open ones
         // (few) go through the slow path below.
         let lectura = match only {
@@ -631,7 +664,7 @@ impl Core {
             if self.get_instance(&id).await.is_err() {
                 continue;
             }
-            // It may have changed since the read above (a launch does not take the lock).
+            // It may have changed since the read above (where there are no turns).
             #[cfg(test)]
             tests::pausa_antes_de_releer(&self.instance_dir(&id)?).await;
             let Some(mut record) = self.last_launch(&id).await? else {
@@ -664,7 +697,7 @@ impl Core {
                 .await
                 .filter(|t| *t >= record.started_at)
                 .unwrap_or(record.started_at);
-            let seconds = ended_at.saturating_sub(record.started_at).max(0) as u64;
+            let seconds = estimated_seconds(record.started_at, ended_at);
             self.update_instance(&id, |i| {
                 i.playtime_seconds = i.playtime_seconds.saturating_add(seconds);
                 i.last_played = Some(ended_at.max(i.last_played.unwrap_or(0)));
@@ -677,6 +710,12 @@ impl Core {
         }
         Ok(closed)
     }
+}
+
+/// Play time between two dates of the system clock. 0 if it is longer than `MAX_ESTIMATE`.
+fn estimated_seconds(started_at: i64, ended_at: i64) -> u64 {
+    let seconds = ended_at.saturating_sub(started_at).max(0) as u64;
+    if seconds > MAX_ESTIMATE { 0 } else { seconds }
 }
 
 /// `.last_launch.json` of a path, like `read_json` but blocking.
@@ -780,10 +819,26 @@ fn sondear(pid: u32, game_dir: &Path) -> Proceso {
             inicio: process.start_time() as i64,
         };
     }
-    let needle = game_dir.as_os_str();
     Proceso::ConArgumentos {
-        juego: process.cmd().iter().any(|arg| arg == needle),
+        juego: has_game_dir(process.cmd(), game_dir),
     }
+}
+
+/// `true` if an argument is `game_dir`, also when the Shard that opened the game reaches the data
+/// folder through another path (a link, `/home` that is `/var/home`).
+fn has_game_dir(args: &[OsString], game_dir: &Path) -> bool {
+    if args.iter().any(|arg| arg == game_dir.as_os_str()) {
+        return true;
+    }
+    // Only what can be that folder: the arguments of any program get here, if it reuses the pid.
+    let mut others = args
+        .iter()
+        .map(Path::new)
+        .filter(|arg| arg.is_absolute() && arg.file_name() == game_dir.file_name())
+        .peekable();
+    others.peek().is_some()
+        && std::fs::canonicalize(game_dir)
+            .is_ok_and(|real| others.any(|arg| std::fs::canonicalize(arg).is_ok_and(|a| a == real)))
 }
 
 /// State, threads and start of a process, from `/proc/<pid>/stat` (proc(5), fields 3, 20 and
@@ -1838,8 +1893,23 @@ pub(crate) mod tests {
         }
     }
 
-    pub(super) async fn pausa(dir: &Path) {
+    pub(crate) async fn pausa(dir: &Path) {
         parar(&PAUSAS, dir).await;
+    }
+
+    /// Makes the next `pausa` with `dir` stop: the receiver says when it gets there and the sender
+    /// lets it go on.
+    pub(crate) fn pause_at(
+        dir: &Path,
+    ) -> (
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        let (llego, arrived) = tokio::sync::oneshot::channel();
+        let (go_on, sigue) = tokio::sync::oneshot::channel();
+        let pausa = Pausa { llego, sigue };
+        PAUSAS.lock().unwrap().push((dir.to_path_buf(), pausa));
+        (arrived, go_on)
     }
 
     pub(super) async fn pausa_antes_de_releer(dir: &Path) {
@@ -2788,5 +2858,121 @@ pub(crate) mod tests {
             assert_eq!(b.last_launch(&id).await.unwrap().unwrap(), registro);
             drop(hijo);
         }
+    }
+
+    /// While `b` closes the record of a game that ended, `a` closes it too and opens another game:
+    /// `b` does not write the old record over the new one nor adds the old time again.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn closing_an_old_game_does_not_overwrite_the_new_one_of_another_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = core(dir.path()).await;
+        let b = otro_proceso(dir.path()).await;
+        let id = nueva_instancia(&a, "X").await;
+        let started = now_secs() - 600;
+        a.write_launch_record(&id, &abierta(started, Some(NO_EXISTE)))
+            .await
+            .unwrap();
+        log_con_mtime(&a, &id, started + 100);
+        let (llego, sigue) = pause_at(&b.instance_dir(&id).unwrap());
+        let reconcilia = tokio::spawn({
+            let b = b.clone();
+            async move { b.reconcile_sessions().await.unwrap() }
+        });
+        llego.await.unwrap();
+
+        // What a launch does in `a`: it closes the old record and writes that of its game.
+        let game_dir = a.instance_game_dir(&id).unwrap();
+        let hijo = juego_vivo(&game_dir);
+        let nueva = abierta(now_secs(), Some(hijo.0.id()));
+        let lanza = async {
+            a.reconcile_instances(std::slice::from_ref(&id))
+                .await
+                .unwrap();
+            a.write_launch_record(&id, &nueva).await.unwrap();
+        };
+        tokio::pin!(lanza);
+        // If `b` holds the instance, `a` waits until it lets go.
+        let acabo = tokio::time::timeout(std::time::Duration::from_millis(500), &mut lanza)
+            .await
+            .is_ok();
+        sigue.send(()).unwrap();
+        reconcilia.await.unwrap();
+        if !acabo {
+            lanza.await;
+        }
+
+        let jugado = a.get_instance(&id).await.unwrap().playtime_seconds;
+        let registro = a.last_launch(&id).await.unwrap().unwrap();
+        assert_eq!(
+            (registro, b.is_instance_running(&id).await, jugado),
+            (nueva.clone(), true, 100)
+        );
+    }
+
+    /// Another Shard that hangs with the turn holds nobody up forever: what is reconciled is left
+    /// for later and the time that the watcher measured is added.
+    #[tokio::test(start_paused = true)]
+    async fn a_shard_that_hangs_with_the_turn_does_not_stop_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        let started = now_secs() - 600;
+        let registro = abierta(started, Some(NO_EXISTE));
+        core.write_launch_record(&id, &registro).await.unwrap();
+        log_con_mtime(&core, &id, started + 100);
+        let _hung = take_turn(dir.path(), "sessions", None).await.unwrap();
+
+        assert_eq!(core.reconcile_sessions().await.unwrap(), 0);
+        assert_eq!(core.last_launch(&id).await.unwrap().unwrap(), registro);
+        core.end_watched_session(&id, Some(NO_EXISTE), started, 90)
+            .await;
+        assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 90);
+    }
+
+    /// The same data folder through another path (a link, `/home` that is `/var/home`): the game
+    /// that the other process opened is still open.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_game_opened_through_another_path_of_the_folder_is_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let (real, link) = (dir.path().join("real"), dir.path().join("link"));
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let a = core(&real).await;
+        let b = otro_proceso(&link).await;
+        let id = nueva_instancia(&a, "X").await;
+        let game = juego_vivo(&a.instance_game_dir(&id).unwrap());
+        let record = abierta(now_secs(), Some(game.0.id()));
+        a.write_launch_record(&id, &record).await.unwrap();
+        assert!(a.is_instance_running(&id).await);
+
+        let closed = b.reconcile_sessions().await.unwrap();
+        assert_eq!(
+            (closed, b.is_instance_running(&id).await),
+            (0, true),
+            "{:?}",
+            a.last_launch(&id).await.unwrap()
+        );
+        assert!(a.is_instance_running(&id).await);
+    }
+
+    /// A game opened with the clock at 1970 (no battery, before the network sets it) does not add
+    /// half a century of play time. Its watcher still adds what it measured.
+    #[tokio::test]
+    async fn a_clock_that_jumps_during_the_game_does_not_add_years() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        core.write_launch_record(&id, &abierta(30, Some(NO_EXISTE)))
+            .await
+            .unwrap();
+        log_con_mtime(&core, &id, now_secs());
+
+        assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
+        assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 0);
+        core.end_watched_session(&id, Some(NO_EXISTE), 30, 100)
+            .await;
+        assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 100);
     }
 }

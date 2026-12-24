@@ -1,9 +1,12 @@
 //! The CLI seen from outside, as an agent uses it: `--json`, exit codes and warnings.
 //! All with `--offline` and a temporary data directory.
 
+mod comun;
+
 use std::path::Path;
 use std::process::Command;
 
+use comun::write;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 use serde_json::{Value, json};
@@ -78,15 +81,11 @@ fn seed_manifest(data: &Path) {
 fn una_importacion_a_medias_dice_lo_que_entro() {
     let dir = tempfile::tempdir().unwrap();
     let (data, roxy) = (dir.path().join("data"), dir.path().join("roxy"));
-    let write = |path: std::path::PathBuf, text: &str| {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    };
     for id in ["dos-1700000002", "uno-1700000001"] {
         let from = roxy.join("game/accounts/acc/instances").join(id);
         write(
             from.join("instance.json"),
-            &json!({"id": id, "name": id, "mcVersion": "1.21.1", "loaderType": "vanilla"})
+            json!({"id": id, "name": id, "mcVersion": "1.21.1", "loaderType": "vanilla"})
                 .to_string(),
         );
         write(from.join(".modrinth_sources.json"), "not json");
@@ -453,10 +452,9 @@ fn skill_install_guarda_la_editada_y_no_sigue_enlaces() {
     let skills = dir.path().join("skills");
     let dest = skills.to_str().unwrap();
     let file = skills.join("shard/SKILL.md");
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
 
     // A hand-edited skill is not lost: it stays in SKILL.md.bak.
-    std::fs::write(&file, "mis notas").unwrap();
+    write(&file, "mis notas");
     let r = shard(dir.path(), &["skill", "install", dest]);
     assert_eq!(r.code, 0, "{}", r.stderr);
     let backup = skills.join("shard/SKILL.md.bak");

@@ -755,6 +755,8 @@ fn con_el_juego_abierto_todo_da_instance_running_y_no_cambia_nada() {
     let rt = runtime();
     let tmp = tempfile::tempdir().unwrap();
     let core = rt.block_on(core(tmp.path()));
+    // The delete takes this turn: its empty file, which always stays, is there from the start.
+    drop(rt.block_on(core.save_turn("instances")));
     let partida = std::cell::Cell::new(0);
     TestRunner::new(config(24))
         .run(

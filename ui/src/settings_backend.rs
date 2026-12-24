@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::backend::Backend;
+use crate::backend::{Backend, Saving};
 use crate::errors::Failure;
 use crate::settings::{self, Fields, Java, SettingsActions, Values};
 
@@ -42,7 +42,25 @@ fn io(path: &Path) -> impl FnOnce(std::io::Error) -> lcore::Error {
     move |source| lcore::Error::Io { path, source }
 }
 
-/// Copies a chosen image to `<datos>/backgrounds/` (deletes the previous background) and
+/// Did [`copy_background`] make this file (`fondo-<ms>.<ext>`, `fondo-<ms>-<n>.<ext>` or their
+/// `.tmp`)? `fondo-1.png` is someone's photo: the milliseconds have 13 digits.
+fn is_background_copy(name: &str) -> bool {
+    let Some((stem, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    let stem = match ext {
+        "tmp" => stem.strip_prefix(".fondo-"),
+        _ if BACKGROUND_EXTENSIONS.contains(&ext) => stem.strip_prefix("fondo-"),
+        _ => None,
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    stem.is_some_and(|s| {
+        let (ms, n) = s.split_once('-').unwrap_or((s, "0"));
+        ms.len() >= 13 && digits(ms) && digits(n)
+    })
+}
+
+/// Copies a chosen image to `<datos>/backgrounds/` (deletes its older copies there) and
 /// returns the path of the copy (`copy_background` of the bridge). Invalid format or size
 /// give `InvalidInput`; disk failures give `Io`.
 pub fn copy_background(src: &Path, dir: &Path) -> lcore::Result<PathBuf> {
@@ -80,10 +98,17 @@ pub fn copy_background(src: &Path, dir: &Path) -> lcore::Result<PathBuf> {
     std::io::copy(&mut from, &mut to).map_err(io(&tmp))?;
     drop(to);
     fs::rename(&tmp, &dest).map_err(io(&dest))?;
-    // Only the current background is kept.
+    // The person's own photos stay. So does the background that `ui.json` names: the new path is
+    // saved later, and if Shard dies before that, it is still the one in use.
+    let in_use = dir
+        .parent()
+        .and_then(|root| crate::prefs::load(root, || false).background_path);
+    let keep = [Some(dest.as_path()), in_use.as_deref()].map(|p| p.and_then(Path::file_name));
     if let Ok(entries) = fs::read_dir(dir) {
-        for p in entries.flatten().map(|e| e.path()) {
-            if p != dest && p.is_file() {
+        for e in entries.flatten() {
+            let (name, p) = (e.file_name(), e.path());
+            let own = name.to_str().is_some_and(is_background_copy);
+            if own && !keep.contains(&Some(name.as_os_str())) && p.is_file() {
                 let _ = fs::remove_file(&p);
             }
         }
@@ -176,7 +201,9 @@ impl SettingsActions for CoreSettings {
             self.writer.clone(),
             self.pending.clone(),
         );
+        let saving = Saving::start();
         self.backend.rt.spawn(async move {
+            let _saving = saving;
             let _turn = writer.lock().await;
             let Some((seq, v, fields)) = pending.lock().expect("ajustes pendientes").take() else {
                 return;
@@ -321,6 +348,51 @@ mod tests {
                 .kind(),
             "invalid_input"
         );
+    }
+
+    /// Cut between copying the photo and saving its path, `ui.json` still names the old one.
+    #[test]
+    fn the_background_that_ui_json_names_outlives_the_copy_of_the_next_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("beach.png");
+        fs::write(&src, b"x").unwrap();
+        let out = dir.path().join("backgrounds");
+        let save = |path: &Path| {
+            let p = crate::prefs::UiPrefs {
+                background_path: Some(path.to_owned()),
+                ..Default::default()
+            };
+            crate::prefs::save(dir.path(), &p).unwrap();
+        };
+        let first = copy_background(&src, &out).unwrap();
+        save(&first);
+        let second = copy_background(&src, &out).unwrap();
+        assert!(first.exists(), "the background in use is gone");
+        // Once the new one is saved, the next copy takes the old one away.
+        save(&second);
+        copy_background(&src, &out).unwrap();
+        assert_eq!((first.exists(), second.exists()), (false, true));
+    }
+
+    /// Someone may keep their photos in that folder: only the copies are Shard's to delete.
+    #[test]
+    fn choosing_a_background_leaves_the_photos_of_the_person() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("backgrounds");
+        fs::create_dir(&out).unwrap();
+        let photos = [
+            "wedding.jpg",
+            "trip.png",
+            "fondo-1.png",
+            "fondo-2024-05.jpg",
+        ];
+        let leftovers = ["fondo-1798054889029-2.webp", ".fondo-1798054889029-0.tmp"];
+        for f in photos.iter().chain(&leftovers) {
+            fs::write(out.join(f), f).unwrap();
+        }
+        copy_background(&out.join("wedding.jpg"), &out).unwrap();
+        assert_eq!(photos.map(|f| out.join(f).exists()), [true; 4]);
+        assert_eq!(leftovers.map(|f| out.join(f).exists()), [false; 2]);
     }
 
     #[test]

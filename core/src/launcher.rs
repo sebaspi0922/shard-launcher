@@ -1,13 +1,16 @@
 //! `Core` facade: used by the CLI and the Flutter bridge (D7).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs::File;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::sync::{Mutex, RwLock, broadcast};
 
 use crate::auth::Endpoints;
 use crate::events::{Event, EventBus};
+use crate::file_lock::{Busy, take_turn};
 use crate::fsutil::{read_json, write_json};
 use crate::launch::GameInfo;
 use crate::net::{Http, RetryPolicy};
@@ -50,7 +53,7 @@ pub(crate) struct Inner {
     pub games: Mutex<HashMap<u64, GameInfo>>,
     /// Serializes the closing of game sessions (`reconcile_*`, `end_watched_session`),
     /// so the time of each one is added only once in this process. It is taken before
-    /// `games` and `instances_lock`, never after.
+    /// `games` and `instances_lock`, never after, and with `Core::sessions_turn`.
     pub sessions_lock: Mutex<()>,
     /// Games that Shard asked to close (`Core::stop_instance`, `Core::stop_game`): their death
     /// by a signal is expected, not a failure.
@@ -74,6 +77,10 @@ pub(crate) struct Inner {
     /// Last `index.json` of the Horizon registry that was read (in memory only).
     pub horizon_index: std::sync::Mutex<Option<crate::content::horizon::IndexCache>>,
 }
+
+/// How long a save waits for the one of another process. They are short: after this, that process
+/// is stopped or the disk does not answer.
+const SAVE_WAIT: Duration = Duration::from_secs(5);
 
 impl Core {
     pub async fn open(opts: Options) -> Result<Self> {
@@ -147,6 +154,22 @@ impl Core {
         }
     }
 
+    /// The turn between processes to read, change and write the files of kind `name`: without it,
+    /// the last one to write erases what another one saved in between. It is taken after the lock
+    /// in memory of those files. If it does not arrive, the save goes on without it.
+    pub(crate) async fn save_turn(&self, name: &str) -> Option<File> {
+        match take_turn(self.paths().root(), name, Some(SAVE_WAIT)).await {
+            Ok(turn) => turn,
+            Err(Busy) => {
+                tracing::warn!(
+                    name,
+                    "another process does not finish saving; not waiting more"
+                );
+                None
+            }
+        }
+    }
+
     /// Modifies the settings and saves them. It starts from what is in `settings.json`
     /// right now, not from what was read at open: another Shard (a CLI, a newer
     /// version) may have rewritten it, and saving the in-memory copy would erase its
@@ -158,6 +181,7 @@ impl Core {
     /// and would overwrite what another process saved.
     pub async fn update_settings(&self, f: impl FnOnce(&mut Settings)) -> Result<Settings> {
         let mut guard = self.inner.settings.write().await;
+        let _turn = self.save_turn("settings").await;
         let path = self.inner.paths.settings_file();
         let mut next = read_json::<Settings>(&path)
             .await?
@@ -528,5 +552,27 @@ mod tests {
         let _ = core.settings().await;
         assert!(core.list_instances().await.unwrap().is_empty());
         assert!(!core.http().client_built());
+    }
+
+    /// Two processes that save different settings at once (the app and `shard settings set`):
+    /// both changes stay.
+    #[tokio::test]
+    async fn two_processes_saving_at_once_keep_both_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cli) = (abrir(dir.path()).await, abrir(dir.path()).await);
+        for n in 1..=10 {
+            let (a, b) = tokio::join!(
+                app.update_settings(|s| s.default_memory_mb = 4096 + n),
+                cli.update_settings(|s| s.max_concurrent_downloads = n as usize),
+            );
+            a.unwrap();
+            b.unwrap();
+            let disk = en_disco(dir.path());
+            assert_eq!(
+                (disk.default_memory_mb, disk.max_concurrent_downloads),
+                (4096 + n, n as usize),
+                "round {n}"
+            );
+        }
     }
 }
