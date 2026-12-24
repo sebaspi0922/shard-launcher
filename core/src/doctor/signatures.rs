@@ -888,6 +888,50 @@ fn fabric_dep_issues(text: &str) -> (Vec<DepIssue>, Vec<DepIssue>) {
     (missing, wrong)
 }
 
+fn numbers(t: &Option<String>) -> Vec<u32> {
+    FIRST_NUMBER
+        .find_iter(t.as_deref().unwrap_or_default())
+        .filter_map(|n| n.as_str().parse().ok())
+        .collect()
+}
+
+// «before 16», «between 8 (inclusive) and 16 (exclusive)», «[8,16)».
+re!(
+    NOT_INCLUDED,
+    r"(?:\bbefore \d+|\d \(exclusive\)|, *\d+\))\W*$"
+);
+
+/// The newest Java that a mod goes with, when the one in use is over it.
+struct JavaLimit {
+    from: Option<u32>,
+    to: u32,
+}
+
+impl JavaLimit {
+    /// The Java of the game, if the mod goes with it.
+    fn fits(&self, of_game: Option<u32>) -> Option<u32> {
+        match of_game {
+            Some(r) => (r <= self.to && self.from.is_none_or(|from| from <= r)).then_some(r),
+            None => Some(self.from.unwrap_or(self.to)),
+        }
+    }
+}
+
+fn java_limit(i: &DepIssue) -> Option<JavaLimit> {
+    let (asked, in_use) = (numbers(&i.expected), *numbers(&i.actual).first()?);
+    let last = *asked.last()?;
+    let excluded = (i.expected.as_deref()).is_some_and(|e| NOT_INCLUDED.is_match(e));
+    let to = if excluded {
+        last.saturating_sub(1)
+    } else {
+        last
+    };
+    (in_use > to).then_some(JavaLimit {
+        from: (asked.len() > 1).then_some(asked[0]),
+        to,
+    })
+}
+
 /// Dependencies that are not mods: if they fail, the mod that asks for them is for
 /// another version of the game or the loader.
 const PLATFORM_IDS: [&str; 7] = [
@@ -958,29 +1002,21 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     // Java pedida por un mod: es un problema de Java, no de mods.
     let is_java = |i: &DepIssue| i.dependency == "java";
     let java_found = missing.iter().chain(&wrong).any(is_java);
-    if let Some(j) = missing.iter().chain(&wrong).find(|i| is_java(i))
+    // Unless it only goes with one older than the one of the game: then the mod is the wrong one.
+    let of_old_java = |i: &DepIssue| {
+        is_java(i)
+            && ctx.input.required_java.is_some()
+            && java_limit(i).is_some_and(|l| l.fits(ctx.input.required_java).is_none())
+    };
+    if let Some(j) = (missing.iter().chain(&wrong)).find(|i| is_java(i) && !of_old_java(i))
         && !has_kind(out, &["java_version_mismatch"])
     {
-        let numbers = |t: &Option<String>| -> Vec<u32> {
-            FIRST_NUMBER
-                .find_iter(t.as_deref().unwrap_or_default())
-                .filter_map(|n| n.as_str().parse().ok())
-                .collect()
+        let limit = java_limit(j);
+        let too_new = limit.is_some();
+        let required = match limit {
+            Some(limit) => limit.fits(ctx.input.required_java),
+            None => (numbers(&j.expected).first().copied()).or(ctx.input.required_java),
         };
-        let asked = numbers(&j.expected);
-        // «Any version before 16» with Java 21: that number is a limit, and what goes is the Java
-        // of the game if it is under it.
-        let of_game = ctx.input.required_java.filter(|r| {
-            let (Some(limit), Some(in_use)) = (asked.last(), numbers(&j.actual).first().copied())
-            else {
-                return false;
-            };
-            limit < &in_use && r < limit && (asked.len() == 1 || asked[0] <= *r)
-        });
-        let required = of_game
-            .or(asked.first().copied())
-            .or(ctx.input.required_java);
-        let too_new = of_game.is_some();
         let by = j.required_by.as_deref();
         let mut d = Diagnosis::new(
             "java_version_mismatch",
@@ -998,7 +1034,7 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         );
         if let Some(by) = by {
             d = d.param("required_by", by);
-            if too_new {
+            if too_new && required.is_some() {
                 d = d.param("only_for", by);
             }
         }
@@ -1010,14 +1046,14 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         out.push(d);
     }
     missing.retain(|i| !is_java(i));
-    wrong.retain(|i| !is_java(i));
+    wrong.retain(|i| !is_java(i) || of_old_java(i));
     // Game or loader on another version: the culprit is the mod that asks for it.
     let (platform, rest): (Vec<DepIssue>, Vec<DepIssue>) = missing
         .into_iter()
         .partition(|i| PLATFORM_IDS.contains(&i.dependency.as_str()));
     missing = rest;
     wrong.extend(platform);
-    let is_platform = |i: &DepIssue| PLATFORM_IDS.contains(&i.dependency.as_str());
+    let is_platform = |i: &DepIssue| is_java(i) || PLATFORM_IDS.contains(&i.dependency.as_str());
     let loader_too_old = |i: &DepIssue| i.loader_too_old(ctx.input);
     // If a mod is for another game version, whatever it is missing does not matter.
     let other_version: Vec<String> = wrong
