@@ -1429,6 +1429,11 @@ impl RestoreJob {
         };
         let mut content_restored = false;
         let content_json = self.instance_dir.join("content.json");
+        // Another Shard may be adding to it what it has just installed.
+        let content_turn = run_to_end(&self.instance_dir, async {
+            Ok(core.save_turn("content").await)
+        })
+        .inspect_err(|_| rollback())?;
         let previous_content = fs::read(&content_json).ok();
         if let Some(bytes) = content {
             // Only `mods/` comes back: the rest of the records (packs, shaders, datapacks, the
@@ -1444,6 +1449,7 @@ impl RestoreJob {
             }
             content_restored = true;
         }
+        drop(content_turn);
         // The version and the loader come back with the files: the copy's mods are no good on
         // another Minecraft. They are saved here, and before deleting the previous files, so that
         // closing Shard does not leave one without the other. The version, also if the Java
@@ -2839,15 +2845,57 @@ mod tests {
             core.update_instance(&id, |i| i.game.mc = "1.20.1".into())
                 .await
                 .unwrap();
-            let before = snapshot(&dir);
             go_on.send(()).unwrap();
             let r = restore.await.unwrap();
             assert!(matches!(r, Err(Error::InvalidInput(_))), "{mode:?}: {r:?}");
-            // The marker and what was extracted were still there.
-            let mut after = before.clone();
-            after.retain(|p, _| !p.contains(".restoring-") && !p.contains("game.new-"));
-            assert_eq!(snapshot(&dir), after, "{mode:?}");
+            assert_eq!(leer(&dir.join("game/mods/m.jar")), "current", "{mode:?}");
+            assert_eq!(core.get_instance(&id).await.unwrap().game.mc, "1.20.1");
+            for left in ["game.", ".restoring-"] {
+                assert_eq!(nombres(&dir, left), [""; 0]);
+            }
         }
+    }
+
+    /// Another Shard is saving in `content.json` a shader it has just installed while the doctor's
+    /// undo brings back the records of the mods: both stay.
+    #[tokio::test]
+    async fn an_undo_does_not_lose_what_another_shard_installs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let dir = core.instance_dir(&id).unwrap();
+        let content = dir.join("content.json");
+        put(&dir.join("game/mods/m.jar"), "old");
+        put(&content, r#"{"files":[{"type":"mod","file":"m.jar"}]}"#);
+        let request = BackupRequest::default();
+        let backup = core.create_backup(&id, request).await.unwrap();
+        put(&content, r#"{"files":[]}"#);
+
+        let other = core.save_turn("content").await;
+        let undo = tokio::spawn({
+            let (core, id) = (core.clone(), id.clone());
+            let mode = RestoreMode::ModsAndSettings;
+            async move {
+                core.restore_backup_without_safety_copy(&id, &backup.id, mode)
+                    .await
+            }
+        });
+        // The current mods are set aside right before.
+        while nombres(&dir, "game.old-").is_empty() && !undo.is_finished() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        put(
+            &content,
+            r#"{"files":[{"type":"shader","file":"new.zip"}]}"#,
+        );
+        drop(other);
+        undo.await.unwrap().unwrap();
+        let saved = leer(&content);
+        assert!(
+            saved.contains("m.jar") && saved.contains("new.zip"),
+            "{saved}"
+        );
     }
 
     /// From the last check until the files and the version are in place, no Shard opens a game;
