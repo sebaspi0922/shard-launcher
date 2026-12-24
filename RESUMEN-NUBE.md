@@ -23,7 +23,7 @@ Hice dos rondas de revisión. Encontraron estos errores, ya arreglados:
 |---|---|
 | Pruebas nuevas | Pasan, y fallan si quito el arreglo |
 | Paridad visual | 75 de 75 |
-| Interfaz, incluido el teclado | 374 de 374, y también la de foco |
+| Interfaz, incluido el teclado | 374 de 374, y también la de foco; tras traer `main` por última vez repetí 369, todas bien |
 | Núcleo | Pasa todo menos dos pruebas viejas que fallan por correr como root; como usuario normal pasan |
 | kill -9 con la app real, disco lento | Antes se quedaba en Inicio; ahora el asistente sale solo en unos 10 s |
 | CI de #639 | en marcha |
@@ -34,7 +34,7 @@ En paridad solo cambié una referencia, `first_run_import_es`, por la línea nue
 
 ## Cómo se resuelve el choque con #614
 
-Probé la fusión en una rama local, sin subirla, con #614 en `380a730` y esta rama en `6b60563`. Lo que se añadió después (traer `main` y una frase de la guía) no cambia los archivos que chocan. Se puede hacer: pasan 370 de 370 pruebas de interfaz, incluido el teclado, y las tres escenas de paridad que toca. En esa mezcla no corrí el contraste completo, ni Windows, ni macOS.
+Probé la fusión en una rama local, sin subirla, con #614 en `380a730` y esta rama en `2c01f22`. Se puede hacer: pasan 371 de 371 pruebas de interfaz, incluido el teclado. Las tres escenas de paridad que toca pasaron en el ensayo anterior, justo antes de traer `main` por última vez. En esa mezcla no corrí el contraste completo, ni Windows, ni macOS.
 
 Los archivos ya resueltos están en [`resumen/fusion-614/`](resumen/fusion-614). Sirven sea cual sea el PR que entre primero: se empieza la fusión, se copian encima y se corren las pruebas. Si alguna de las dos ramas cambió después, hay que revisarlos.
 
