@@ -149,7 +149,8 @@ impl Peer {
 
     pub async fn link(&self) -> Address {
         self.node.share().await.unwrap();
-        self.now().share.unwrap().link.parse().unwrap()
+        let s = self.until("the link", |s| s.share.is_some()).await;
+        s.share.unwrap().link.parse().unwrap()
     }
 }
 

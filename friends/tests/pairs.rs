@@ -366,12 +366,7 @@ async fn removing_and_blocking() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(!online(&beto.now(), "Ana"), "and stays so");
 
-    // With a new link they can be friends again, and Beto still has Ana in the list.
-    assert!(matches!(
-        beto.node.add(ana.link().await).await,
-        Err(Error::Already)
-    ));
-    beto.node.remove(ana.node.id()).await.unwrap();
+    // With a new link they can be friends again. Nobody told Beto, who still has Ana in the list.
     beto.node.add(ana.link().await).await.unwrap();
     ana.until("Beto asks again", |s| s.asking.len() == 1).await;
     ana.node.answer(beto.node.id(), true).await.unwrap();
@@ -392,6 +387,41 @@ async fn removing_and_blocking() {
 }
 
 #[tokio::test]
+async fn a_friend_whose_shard_was_cut_off_can_be_invited_again() {
+    let lab = Lab::new();
+    lab.befriend(&[(1, "Ana"), (2, "Beto")]);
+    let ana = lab.open_at(1, NOW).await;
+    let beto = lab.open_at(2, NOW).await;
+    ana.sees("Beto").await;
+    ana.node.host(Some(hosting())).await;
+    ana.node.invite(beto.node.id()).await.unwrap();
+    beto.until("the invitation", |s| s.invites.len() == 1).await;
+
+    // Another Shard of Beto's while the first one has not said goodbye: as after a crash.
+    let again = lab.open_at(2, NOW).await;
+    again.sees("Ana").await;
+    let invited = friend(&ana.sees("Beto").await, "Beto").unwrap().invited;
+    assert_eq!(invited, None, "the invitation went with the one before");
+    ana.node.invite(again.node.id()).await.unwrap();
+    again
+        .until("the invitation", |s| s.invites.len() == 1)
+        .await;
+}
+
+#[tokio::test]
+async fn a_code_that_was_on_screen_ends_when_shard_closes() {
+    let lab = Lab::new();
+    let ana = lab.open(1, "Ana").await;
+    let beto = lab.open(2, "Beto").await;
+    let link = ana.link().await;
+    ana.node.close().await;
+    let ana = lab.open_at(1, NOW + 60).await;
+    beto.node.add(link).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(ana.now().asking.is_empty());
+}
+
+#[tokio::test]
 async fn a_name_is_needed_and_checked() {
     let lab = Lab::new();
     let ana = lab.open_at(1, NOW).await;
@@ -403,4 +433,16 @@ async fn a_name_is_needed_and_checked() {
     ana.node.set_name(" Ana ").await.unwrap();
     assert_eq!(ana.now().name, "Ana");
     ana.node.share().await.unwrap();
+}
+
+#[tokio::test]
+async fn using_the_code_of_someone_who_asked_is_a_yes() {
+    let lab = Lab::new();
+    let (ana, beto) = (lab.open(1, "Ana").await, lab.open(2, "Beto").await);
+    let sent = beto.node.add(ana.link().await).await.unwrap();
+    assert_eq!(sent, Outcome::Sent);
+    ana.until("Beto asks", |s| s.asking.len() == 1).await;
+    let made = ana.node.add(beto.link().await).await.unwrap();
+    assert_eq!(made, Outcome::Friends);
+    beto.sees("Ana").await;
 }

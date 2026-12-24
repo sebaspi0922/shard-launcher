@@ -22,8 +22,8 @@ pub use code::{Address, Code, Link, ParseError};
 pub use iroh::address_lookup::MemoryLookup;
 pub use iroh::{EndpointId as PeerId, SecretKey};
 pub use node::{
-    Error, Event, Friend, Hosting, InviteState, Net, Node, Options, Presence, Received, Relays,
-    Service, Share, Snapshot, Timing,
+    Error, Event, Friend, Hosting, InviteState, Net, Node, Options, Outcome, Presence, Received,
+    Relays, Service, Share, Snapshot, Timing,
 };
 pub use wire::World;
 

@@ -262,6 +262,15 @@ pub enum Event {
     },
 }
 
+/// What became of [`Node::add`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// They have to accept.
+    Sent,
+    /// They had asked already.
+    Friends,
+}
+
 type Reply<T = ()> = oneshot::Sender<Result<T, Error>>;
 
 enum Command {
@@ -269,7 +278,7 @@ enum Command {
     Share(Reply),
     KeepLink,
     StopSharing,
-    Add(Address, Reply),
+    Add(Address, Reply<Outcome>),
     Answer(EndpointId, bool, Reply),
     Remove(EndpointId, Reply),
     Block(EndpointId, Reply),
@@ -297,7 +306,7 @@ enum Input {
     Opened(Opened),
     DialFailed(EndpointId, DialError),
     /// The link that a code handed over, and who asked for it.
-    CodeRead(Result<Link, Error>, Reply),
+    CodeRead(Result<Link, Error>, Reply<Outcome>),
     Frame(EndpointId, u64, Frame),
     Ended(EndpointId, u64, u32),
     Service(Service),
@@ -598,7 +607,7 @@ impl Node {
 
     /// Asks the person who gave this code or link to be friends. With a code it waits until the
     /// other computer answers; with a link, the request goes when both are connected.
-    pub async fn add(&self, address: Address) -> Result<(), Error> {
+    pub async fn add(&self, address: Address) -> Result<Outcome, Error> {
         self.ask(|r| Command::Add(address, r)).await
     }
 
@@ -983,7 +992,7 @@ impl Hub {
     }
 
     async fn say_goodbye(&mut self) {
-        self.sharing = None;
+        self.stop_sharing();
         for s in self.sessions.values() {
             let _ = s.out.try_send(Out::End(BYE));
         }
@@ -1227,11 +1236,13 @@ impl Hub {
                 world: None,
             },
         );
-        // A change of connection is not someone leaving and coming back.
-        if let (Some(b), Some(s)) = (before, self.sessions.get_mut(&peer))
-            && b.boot == s.boot
-        {
-            (s.mutual, s.world) = (b.mutual, b.world);
+        if let Some(b) = before {
+            if b.boot != o.hello.boot {
+                // They closed Shard without a goodbye, and with it went what was invited.
+                self.forget_invites(peer);
+            } else if let Some(s) = self.sessions.get_mut(&peer) {
+                (s.mutual, s.world) = (b.mutual, b.world);
+            }
         }
         let dialed = o.dialed;
         tokio::spawn(session(o, number, outbox, self.inputs.clone()));
@@ -1252,8 +1263,8 @@ impl Hub {
         if self.sessions.get(&peer).is_some_and(|s| s.number == number) {
             self.sessions.remove(&peer);
             self.forget_invites(peer);
-            // They closed Shard: they will dial when they open it. A lost connection is tried
-            // again soon.
+            // Whoever left or was cut off is tried again soon, and then less and less often.
+            // Whoever refused is not bothered.
             let wait = if code == BYE {
                 self.timing.retry_min
             } else {
@@ -1360,17 +1371,30 @@ impl Hub {
         }
     }
 
-    fn ask_link(&mut self, link: Link) -> Result<(), Error> {
+    fn ask_link(&mut self, link: Link) -> Result<Outcome, Error> {
         if link.peer == self.endpoint.id() {
             return Err(Error::Own);
         }
         match self.book.standing(&link.peer) {
-            Standing::Friend => return Err(Error::Already),
+            // Still in the list of this computer, but perhaps not in theirs: nobody is told that
+            // they were removed. If they are friends for both, there is nothing to ask.
+            Standing::Friend if self.sessions.get(&link.peer).is_some_and(|s| s.mutual) => {
+                return Err(Error::Already);
+            }
             Standing::Blocked => return Err(Error::Blocked),
             // They already asked: using their code is a yes.
-            Standing::Asking => return self.answer(link.peer, true),
+            Standing::Asking => {
+                self.answer(link.peer, true)?;
+                return Ok(Outcome::Friends);
+            }
             Standing::Asked => self.book.asked.retain(|a| a.id != link.peer),
-            Standing::Stranger if self.book.asked.len() >= MAX_ASKED => return Err(Error::TooMany),
+            Standing::Friend | Standing::Stranger if self.book.asked.len() >= MAX_ASKED => {
+                return Err(Error::TooMany);
+            }
+            Standing::Friend => {
+                self.hang_up(link.peer);
+                self.book.forget(&link.peer);
+            }
             Standing::Stranger => {}
         }
         self.book.asked.push(Asked {
@@ -1380,7 +1404,8 @@ impl Hub {
             at: self.now(),
         });
         self.retries.remove(&link.peer);
-        self.save()
+        self.save()?;
+        Ok(Outcome::Sent)
     }
 
     fn answer(&mut self, peer: EndpointId, accept: bool) -> Result<(), Error> {
