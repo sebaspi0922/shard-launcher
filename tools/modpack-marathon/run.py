@@ -300,6 +300,14 @@ class Marathon:
                     except subprocess.TimeoutExpired:
                         p.kill()
                         p.wait()
+        # Crash Assistant and the like stay open with files of the instance, and would be in the way later.
+        left = self.game(p.pid)
+        for g in left:
+            try:
+                g.kill()
+            except psutil.Error:
+                pass
+        psutil.wait_procs(left, timeout=20)
         tail = (self.work / "cli.txt").read_text(errors="replace")[-1500:]
         return {"state": state, "seconds": seconds, "total_seconds": round(time.time() - started),
                 "closed_by": closed_by, "skipped_update": skipped, "flat_menu": flat, "exit": p.returncode, "peak_mb": round(peak / 2**20),
