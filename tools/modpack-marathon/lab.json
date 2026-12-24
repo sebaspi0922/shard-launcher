@@ -1,3 +1,1 @@
-{"runs": [{"tag": "trial3", "ref": "7893c34888962346cbb518196899882ce9532106", "os": ["linux"], "trial": "wrong_java,wrong_version,other_loader",
-           "packs": ["ahznb-modpack", "ardacraft", "additive", "technical-electrical"]},
-          {"tag": "trial3", "ref": "7893c34888962346cbb518196899882ce9532106", "os": ["windows"], "trial": "dependency_removed", "packs": ["ahznb-modpack"]}]}
+{"runs": [{"tag": "stack", "ref": "7893c34888962346cbb518196899882ce9532106", "os": ["linux", "windows"]}]}

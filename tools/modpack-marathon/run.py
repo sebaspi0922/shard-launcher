@@ -103,12 +103,15 @@ def still_loading(game):
         return False
 
 
-def skip_update():
+def skip_update(game):
     """Essential, a mod of many packs, asks before the game whether to update, and waits. The player of
     the lab says «Skip Update»: the dark button at the left of the blue one."""
     try:
         from PIL import ImageGrab
-        image = ImageGrab.grab().convert("RGB")
+        box = window_of(game)
+        if WINDOWS and not box:
+            return False
+        image = ImageGrab.grab(bbox=box).convert("RGB")
         blue = [(x, y) for x in range(0, image.width, 2) for y in range(0, image.height, 2)
                 if (lambda p: p[0] < 60 and 85 < p[1] < 130 and p[2] > 225)(image.getpixel((x, y)))]
         if not blue:
@@ -120,7 +123,7 @@ def skip_update():
         x0, width = min(row), max(row) - min(row)
         if not 60 < width < 400:
             return False
-        x, y = x0 - width // 2, y1 - 18
+        x, y = x0 - width // 2 + (box[0] if box else 0), y1 - 18 + (box[1] if box else 0)
         if WINDOWS:
             import ctypes
             ctypes.windll.user32.SetCursorPos(x, y)
@@ -254,7 +257,7 @@ class Marathon:
                     if not flat or now - marker > 240:
                         state = "error_screen" if broken else "menu"
                         break
-                if marker is None and idle_since and now - idle_since > 6 and skipped < 3 and skip_update():
+                if marker is None and idle_since and now - idle_since > 6 and skipped < 3 and skip_update(game):
                     skipped, idle_since, changed = skipped + 1, None, now
                 # A window with an error does nothing; a game that loads is busy.
                 if marker is None and text and quiet > 30 and idle_since and now - idle_since > 25:
