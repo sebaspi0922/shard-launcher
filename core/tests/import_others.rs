@@ -1309,6 +1309,16 @@ async fn lo_que_no_se_puede_leer_no_deja_fuera_al_resto() {
         let again = run(false).await;
         assert!(again.failed.is_none());
         assert_eq!(again.imported, ["cerrada", "jar", "saves"]);
+
         assert_eq!(snapshot(&e.src), before);
+
+        // The root of a disk has a folder that only the system opens: it is no instance.
+        let system = at("lost+found", "");
+        fs::create_dir(&system).unwrap();
+        mode(&system, 0);
+        let disk = run(true).await;
+        mode(&system, 0o755);
+        fs::remove_dir(&system).unwrap();
+        assert!(disk.failed.is_none(), "{:?}", disk.failed);
     }
 }

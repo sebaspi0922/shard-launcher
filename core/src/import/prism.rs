@@ -170,6 +170,9 @@ fn inspect(path: &Path) -> Result<PrismInfo> {
     })
 }
 
+/// Folders of the system at the root of a disk, which nobody else can open.
+const SYSTEM_DIRS: [&str; 3] = ["lost+found", "System Volume Information", "$RECYCLE.BIN"];
+
 /// The instance in `dir`, if its `file` is there. One whose folder cannot be opened is an instance
 /// that cannot be imported.
 pub(super) fn look_in(
@@ -180,6 +183,7 @@ pub(super) fn look_in(
 ) -> Option<PrismInstanceInfo> {
     match fs::metadata(dir.join(file)) {
         Ok(m) => m.is_file().then(|| read(dir, folder)),
+        Err(_) if SYSTEM_DIRS.iter().any(|d| folder.eq_ignore_ascii_case(d)) => None,
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
             let mut info = PrismInstanceInfo::new(dir, folder);
             info.unreadable(notice::unreadable_skipped(dir.display()), &e);
