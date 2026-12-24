@@ -399,7 +399,7 @@ impl Core {
             .hosted_server_dir(&server.id)?
             .join(WORK_DIR)
             .join(MODS_DIR);
-        let e4mc = self.lan_status(instance).await?.file;
+        let e4mc = self.content().lan_file(instance).await?;
         let (copied, left_out) = blocking(move || copy_mods(&from, &to, e4mc.as_deref())).await?;
         out.copied = copied;
         out.left_out = left_out;
