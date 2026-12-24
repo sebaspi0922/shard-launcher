@@ -11,7 +11,7 @@
 
 mod consent;
 mod control;
-mod java;
+pub(crate) mod java;
 mod process;
 mod world;
 
