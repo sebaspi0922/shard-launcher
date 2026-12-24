@@ -390,7 +390,7 @@ async fn tras_reiniciar() {
 
 /// A `.run.json` of a server whose supervisor is gone and whose pid is now used by another
 /// process: it does not count as running and is not killed. With the right start time and
-/// executable it is the server (orphaned) and `stop` kills it.
+/// executable it is the server (orphaned) and `stop` closes it.
 async fn pid_reciclado() {
     let datos = tempfile::tempdir().unwrap();
     let core = comun::abrir_sin_red(datos.path()).await;
@@ -461,10 +461,11 @@ async fn pid_reciclado() {
         .unwrap_err();
     assert_eq!(e.kind(), "server_running");
     let fin = core
-        .stop_hosted_server(&id, Duration::from_secs(1))
+        .stop_hosted_server(&id, Duration::from_secs(20))
         .await
         .unwrap();
-    assert!(fin.forced, "{fin:?}");
+    // It closes when asked; Windows has no way to ask it.
+    assert_eq!(fin.forced, cfg!(windows), "{fin:?}");
     let limite = Instant::now() + Duration::from_secs(10);
     while otro.try_wait().unwrap().is_none() {
         assert!(Instant::now() < limite, "el huérfano sigue vivo");
