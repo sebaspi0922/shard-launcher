@@ -37,7 +37,7 @@ Each state has a single filled button (`FilledButton`). The rest goes as text, a
 | Game open, no link yet | «Esperando el link. Dentro del juego: Esc › Abrir a LAN › Iniciar mundo en LAN.» (Waiting for the link. Inside the game: Esc › Open to LAN › Start LAN World.) | none |
 | Link received | The domain in large monospaced type. Below: «Cambia cada vez que abres el mundo. Quien lo tenga puede entrar mientras siga abierto.» (It changes every time you open the world. Whoever has it can join while it stays open.) | «Copiar invitación» (notice: «Invitación copiada») |
 
-«Copiar invitación» copies only the address, because that is what the friend pastes in Multijugador › Agregar servidor (Multiplayer › Add server).
+«Copiar invitación» copies what the friend pastes in Shard, in «Unirme a un amigo»: the address and, if the world has mods that the friend needs too, the list of those mods, and the notice says so (see "Joining a friend"). A friend without Shard puts the address in Multijugador › Agregar servidor (Multiplayer › Add server), which accepts nothing behind it: for that, the «Más» menu has «Copiar solo la dirección» (copy only the address).
 
 In the tab's «Más» menu: «Quitar e4mc» (remove e4mc; it disables it with `set_content_enabled`, it does not delete it) and «Qué es e4mc» (what is e4mc; it opens https://e4mc.link).
 
@@ -46,6 +46,45 @@ Before installing, the confirmation dialog says once: «Mientras el mundo esté 
 The direct connection is Dialtone, added in e4mc 6.0.0 and on by default (`dialtoneHostEnabled`, `dialtonePlayerEnabled`). It needs the mod on both sides; without it, the friend goes through the relay. Shard installs the newest build Modrinth has for the loader and Minecraft version, which on Minecraft 1.17 and NeoForge 1.20.1 is older than 6.0 and only uses the relay. That is why the texts say "a recent version".
 
 "Ready" needs an active build that Modrinth lists for the instance's loader and Minecraft version (`compatible` in `lan_status`). The range inside the jar is not enough: e4mc 6.2.3 declares `minecraft >=26.1-` and Fabric loads it on 26.4, where the game crashes. If there is another build that fits, the tab offers «Preparar para amigos», which replaces it. Without network, or if Modrinth does not know the build, it is not called incompatible.
+
+### Joining a friend
+
+Servidores › «Unirme a un amigo» (join a friend): one field for what the friend sent and one button, «Entrar». Shard asks the world for its version, chooses the instance and opens the game in that world. There are no accounts of ours, no list and no server. It shows the page of that instance, where the player sees how it is going and, if the game does not open, why.
+
+The same dialog says what is missing, one thing at a time:
+
+| What is missing | Main button | Other way out |
+|---|---|---|
+| No Microsoft account: the world checks with Mojang that the player bought the game | «Añadir cuenta» (add account) | «Seguir sin ella» (continue without it), if there is another account |
+| No instance of that version | «Preparar y entrar» (set up and join): it creates the instance and the game is downloaded when it opens | |
+| No instance of that version and the world has mods | «Crear instancia» (create instance), which then opens its content | |
+| The instance does not have some of the mods | «Añadir mods» (add mods), which opens its content | «Entrar igual» (join anyway) |
+
+**What the code is.** The e4mc address and nothing else, unless the world has mods that add blocks or items. Then the loader and the ids of those mods go behind it:
+
+```
+quiet-otter.cl.e4mc.link
+quiet-otter.cl.e4mc.link neoforge create farmersdelight
+```
+
+It names 12 mods at most. If there are more, it ends with how many: `+3`. Those can only be counted, so for them Shard says "at least 3 more", by how many mods with blocks or items the friend has. Why this and not something else, tested with real games on 2026-12-24:
+
+- **The version is not in the code because the world says it.** A world open with e4mc answers the server list ping with its version (`1.21.1`). So the address alone, which is what older versions of Shard and e4mc itself give, is also a valid code. It just cannot say that the world has mods: there, Shard prepares an instance without them and the game gives the reason.
+- **The mods are in the code because the world does not say them.** NeoForge only answers `"isModded": true`, also without any mod that the friend needs, and says neither the loader nor the mods.
+- **Only the mods that the friend needs are named**: the active ones that have models of blocks or items of their own, except the Fabric ones that say they are for one side only. e4mc, Sodium or a minimap do not stop anybody from joining. What Modrinth says about each side is not used: it calls Create optional on the client. A mod that has to be on both sides without adding blocks or items is not seen, and there the game itself gives the reason.
+
+**Which instance.** The same Minecraft version and, for a world with mods, the same loader (Fabric and Quilt count as one). For a world without mods, one with no blocks or items of its own, which the game could refuse. Among those that fit: the one that lacks fewest mods, then the one with fewest mods of its own that add blocks or items, and then the one played last.
+
+**The first time.** In an instance that was just created, Minecraft shows its own welcome screen (narrator and language) before anything else. It joins the world after «Continue» (seen on 1.21.1). Shard does not skip it: it is where a player who needs the narrator turns it on.
+
+**What is not trusted.** The code comes from someone else, and so does the version that the world says:
+
+- Only an e4mc address is accepted, with the same pattern as when reading the log. The address of another server is refused, and the message points to «Añadir servidor».
+- The code is at most 1024 characters long, and if one part of it is wrong it is refused whole. Loader and mods are only compared with what is on disk: nothing is searched for, downloaded or opened because of them.
+- An instance is only created after a click, and only for a version in Mojang's list.
+- Mods are never installed from here.
+
+**What the relay answers.** For an address without a world, the relay answers by itself: version `e4mc`, protocol `-1`. That is how Shard knows that the world is closed. The relay also cuts the connection if the ping carries a negative protocol, which is what Shard sends to other servers (`-1`, "it does not matter"), so here it sends `0`.
 
 ### Own Java server
 
@@ -88,7 +127,7 @@ Then, «Crear servidor de Bedrock» (create Bedrock server) as the main button. 
 
 ### Servidores screen
 
-Own servers appear at the top with the «Tuyo» label, their state and «Entrar» (it connects to `127.0.0.1:<port>`). Pasting a friend's link (`*.e4mc.link` or playit) already works with the current «Agregar servidor» dialog: `split_address` and `valid_address` accept it unchanged.
+Own servers appear at the top with the «Tuyo» label, their state and «Entrar» (it connects to `127.0.0.1:<port>`). A friend's e4mc link goes in «Unirme a un amigo» (see "Joining a friend"); a playit address, in the current «Agregar servidor» dialog.
 
 ## How it works inside
 
@@ -97,6 +136,7 @@ Own servers appear at the top with the «Tuyo» label, their state and «Entrar�
 | Module | What it does |
 |---|---|
 | `core/src/lan.rs` | e4mc: install, read the link from the log, remove. |
+| `core/src/lan/join.rs` | The code for a friend: write it, read it, and choose the instance that joins. |
 | `core/src/hosting/mod.rs` | `HostedServer`, `server.json`, paths, `list/create/remove`. It is not called `servers` because `core/src/servers.rs` is already the list of servers to join. |
 | `hosting/consent.rs` | Record of the accepted EULA. |
 | `hosting/java.rs` | Download and prepare Vanilla and Fabric; the instance's mods; `server.properties`. |
@@ -250,6 +290,7 @@ Commands and errors are in English, as the convention for agent-facing texts req
 shard lan setup <instancia> [--switch-to-fabric] [--dry-run]
 shard lan link <instancia> [--wait <segundos>]
 shard lan off <instancia>
+shard lan join <código> [--prepare] [--anyway] [--dry-run]
 
 shard host create <instancia> [--kind same|vanilla|fabric|paper|bedrock] [--world new|<mundo>] [--name <nombre>] [--dry-run]
 shard host list

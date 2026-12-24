@@ -54,6 +54,7 @@ export global FriendsState {
     callback setup;
     callback play;
     callback copy;
+    callback copy-address;
     // "Desactivar e4mc": it does not delete it.
     callback turn-off;
     // "Qué es e4mc": opens https://e4mc.link.
@@ -174,7 +175,28 @@ export component FriendsLayer inherits Rectangle {
         TouchArea { clicked => { FriendsState.menu-open = false; } }
         // Separate menus: the ↑/↓ order comes from the creation order and a conditional
         // entry breaks it (see `InstanceLayer`).
-        if FriendsState.enabled: MenuPanel {
+        if FriendsState.enabled && FriendsState.view == FriendsView.link: MenuPanel {
+            x: FriendsState.menu-x;
+            y: FriendsState.menu-y + 4px;
+            accessible-id: "friends-menu";
+            // For a friend without Shard: Minecraft does not accept the mods behind it.
+            MenuEntry {
+                icon: Icons.content-copy;
+                text: @tr("friendsCopyAddress");
+                activated => { FriendsState.menu-open = false; FriendsState.copy-address(); }
+            }
+            MenuEntry {
+                icon: Icons.link-off;
+                text: @tr("friendsTurnOff");
+                activated => { FriendsState.menu-open = false; FriendsState.turn-off(); }
+            }
+            MenuEntry {
+                icon: Icons.open-in-new;
+                text: @tr("friendsAbout");
+                activated => { FriendsState.menu-open = false; FriendsState.about(); }
+            }
+        }
+        if FriendsState.enabled && FriendsState.view != FriendsView.link: MenuPanel {
             x: FriendsState.menu-x;
             y: FriendsState.menu-y + 4px;
             accessible-id: "friends-menu";

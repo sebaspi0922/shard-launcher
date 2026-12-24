@@ -102,6 +102,10 @@ fn kinds() -> Vec<String> {
         include_str!("../../core/src/auth/mod.rs"),
         "pub fn kind(&self) -> &'static str",
     ));
+    all.extend(kinds_de(
+        include_str!("../../core/src/lan/join.rs"),
+        "pub(crate) fn kind(&self) -> &'static str",
+    ));
     all.sort();
     all.dedup();
     assert!(all.len() >= 25, "pocos kinds leídos: {all:?}");
@@ -168,7 +172,7 @@ fn todo_kind_del_nucleo_tiene_texto_en_los_dos_idiomas() {
 /// `auth_msa`/`auth_unexpected`, `network`/`http_status`, `io`/`invalid_path`,
 /// `invalid_input`/`json`/`ambiguous_instance` and
 /// `auth_session_expired`/`auth_refresh_token_missing`.
-const CLAVE_DE_KIND: [(&str, &str); 43] = [
+const CLAVE_DE_KIND: [(&str, &str); 48] = [
     ("auth_missing_client_id", "errAuthMissingClientId"),
     ("auth_app_not_approved", "errAuthAppNotApproved"),
     ("auth_not_entitled", "errAuthNotEntitled"),
@@ -207,6 +211,11 @@ const CLAVE_DE_KIND: [(&str, &str); 43] = [
     ("horizon_incompatible", "errHorizonIncompatible"),
     ("horizon_prepare_failed", "errHorizonPrepareFailed"),
     ("lan_unsupported", "errLanUnsupported"),
+    ("invite_damaged", "errInviteDamaged"),
+    ("invite_not_e4mc", "errInviteNotE4mc"),
+    ("invite_world_closed", "errInviteWorldClosed"),
+    ("invite_unreachable", "errInviteUnreachable"),
+    ("invite_unknown_version", "errInviteUnknownVersion"),
     ("server_not_found", "errServerNotFound"),
     ("consent_required", "errConsentRequired"),
     ("server_running", "errServerRunning"),

@@ -435,7 +435,7 @@
   "friendsReadyBody": "Abre el juego, entra a tu mundo y pulsa Esc › Abrir en LAN. El link aparece aquí.",
   "friendsWaitingTitle": "Esperando el link",
   "friendsWaitingBody": "Dentro del juego: Esc › Abrir en LAN y luego el botón que abre el mundo.",
-  "friendsLinkBody": "Tu amigo lo pega como dirección de servidor en Multijugador. Cambia cada vez que abres el mundo y quien lo tenga puede entrar mientras siga abierto.",
+  "friendsLinkBody": "Tu amigo pega la invitación en Shard, en Servidores › Unirme a un amigo. Si no usa Shard, pone esta dirección en Multijugador. Cambia cada vez que abres el mundo y quien lo tenga puede entrar mientras siga abierto.",
   "friendsCopy": "Copiar invitación",
   "friendsCopied": "Invitación copiada",
   "friendsCopyFailed": "No se pudo copiar la invitación.",
@@ -2226,5 +2226,74 @@
   "bedrockNoDataFolderTitle": "Abre el juego una vez",
   "bedrockNoDataFolderBody": "El juego crea su carpeta de datos la primera vez que lo abres. Ábrelo, ciérralo y vuelve aquí para ver e importar packs y mundos.",
   "bedrockNoDataFolder": "Abre el juego una vez para que cree su carpeta de datos y vuelve a intentarlo.",
-  "versionsFiles": "Archivos"
+  "versionsFiles": "Archivos",
+  "friendsCopyAddress": "Copiar solo la dirección",
+  "friendsCopiedAddress": "Dirección copiada",
+  "friendsCopiedMods": "Invitación copiada, con la lista de mods que tu amigo necesita",
+  "joinTitle": "Unirme a un amigo",
+  "joinCode": "Código de tu amigo",
+  "joinHelp": "Pega lo que te mandó. Shard abre la versión correcta y entra.",
+  "joinAccountBody": "Para entrar necesitas una cuenta de Microsoft con Minecraft comprado: el mundo lo comprueba con Mojang.",
+  "joinAddAccount": "Añadir cuenta",
+  "joinWithoutAccount": "Seguir sin ella",
+  "joinPrepareBody": "El mundo usa {version} y no tienes con qué entrar. Shard crea una instancia y descarga lo que falte.",
+  "@joinPrepareBody": {
+    "placeholders": {
+      "version": {}
+    }
+  },
+  "joinPrepare": "Preparar y entrar",
+  "joinPrepareModsBody": "El mundo usa {version} con mods que no tienes: {mods}. Shard crea la instancia, pero los mods los añades tú.",
+  "@joinPrepareModsBody": {
+    "placeholders": {
+      "version": {},
+      "mods": {}
+    }
+  },
+  "joinPrepareMods": "Crear instancia",
+  "joinModsBody": "A «{instance}» le faltan mods que ese mundo usa: {mods}. Sin ellos puede que no te deje entrar. Shard no los instala solo.",
+  "@joinModsBody": {
+    "placeholders": {
+      "instance": {},
+      "mods": {}
+    }
+  },
+  "joinAddMods": "Añadir mods",
+  "joinAnyway": "Entrar igual",
+  "joinModsMore": "{mods} y al menos {count} más",
+  "@joinModsMore": {
+    "placeholders": {
+      "mods": {},
+      "count": {}
+    }
+  },
+  "joinModsUnnamed": "al menos {count}",
+  "@joinModsUnnamed": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "joinInstanceName": "Con amigos {version}",
+  "@joinInstanceName": {
+    "placeholders": {
+      "version": {}
+    }
+  },
+  "joinPrepared": "Se creó «{instance}». Añade los mods y vuelve a Unirme a un amigo.",
+  "@joinPrepared": {
+    "placeholders": {
+      "instance": {}
+    }
+  },
+  "joinEntering": "Abriendo el mundo de tu amigo con «{instance}»",
+  "@joinEntering": {
+    "placeholders": {
+      "instance": {}
+    }
+  },
+  "errInviteDamaged": "El código está incompleto o dañado. Pide que te lo manden otra vez.",
+  "errInviteNotE4mc": "Eso es la dirección de un servidor, no el código de un amigo. Ponla en «Añadir servidor».",
+  "errInviteWorldClosed": "Ese mundo está cerrado. El código cambia cada vez que tu amigo lo abre: pídele el nuevo.",
+  "errInviteUnreachable": "No se pudo llegar al mundo. Revisa tu internet y que tu amigo lo tenga abierto.",
+  "errInviteUnknownVersion": "Shard no conoce la versión de Minecraft que usa ese mundo."
 }

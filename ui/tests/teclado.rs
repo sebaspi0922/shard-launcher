@@ -30,6 +30,7 @@ use shard_ui::doctor::Doctor;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
+use shard_ui::join::JoinFriend;
 use shard_ui::notices::CrashNotice;
 use shard_ui::prefs::{AccentMode, UiPrefs};
 use shard_ui::servers::Servers;
@@ -38,8 +39,8 @@ use shard_ui::theme::Style;
 use shard_ui::trash::Trash;
 use shard_ui::{
     AccountsState, CapeItem, ChangeVersionState, ContentState, CreateInstanceState, CurseforgeKey,
-    DoctorState, InstanceState, InstanceTab, MainWindow, ModpackNotice, Notices, Route, SelectMenu,
-    ServersState, SettingsState, SkinsState, StopState, TrashState,
+    DoctorState, InstanceState, InstanceTab, JoinState, MainWindow, ModpackNotice, Notices, Route,
+    SelectMenu, ServersState, SettingsState, SkinsState, StopState, TrashState,
 };
 use slint::platform::PointerEventButton;
 use slint::{ComponentHandle, Model};
@@ -49,6 +50,7 @@ struct App {
     ctl: Rc<Controller>,
     acc: Rc<Accounts>,
     servers: Rc<Servers>,
+    _join: Rc<JoinFriend>,
     settings: Rc<Settings>,
     detail: Rc<InstanceDetail>,
     _console: Rc<Console>,
@@ -71,6 +73,7 @@ fn app(route: Route) -> App {
     let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec.clone()), Box::new(|| 0));
     acc.set_accounts(Ok(fixtures::sample_accounts()));
     let servers = Servers::new(&ui, ctl.clone(), acc.clone(), Box::new(rec.clone()));
+    let join = JoinFriend::new(&ui, ctl.clone(), Box::new(rec.clone()));
     let keys = Keys::new(&ui, ctl.clone(), Box::new(rec.clone()));
     let content = Content::new(&ui, ctl.clone(), Box::new(rec.clone()));
     // As in main.rs: Servidores and Contenido follow the controller.
@@ -120,6 +123,7 @@ fn app(route: Route) -> App {
         ctl,
         acc,
         servers,
+        _join: join,
         settings,
         detail,
         _console: console,
@@ -879,7 +883,10 @@ fn amigos_con_teclado() {
     a.rec.take();
     teclado::enter(ui);
     settle();
-    assert_eq!(a.rec.take(), ["copy tierra-roja.sa.e4mc.link"]);
+    assert_eq!(
+        a.rec.take(),
+        [format!("lan-invite {id} tierra-roja.sa.e4mc.link")]
+    );
 }
 
 fn nombre_foco(ui: &MainWindow) -> String {
@@ -1246,6 +1253,7 @@ fn cerrar_todo(a: &App) {
     if a.servers.dialog_open() {
         ui.global::<ServersState>().invoke_dialog_close();
     }
+    ui.global::<JoinState>().invoke_close();
     ui.global::<ServersState>().set_menu("".into());
     ui.global::<ServersState>().set_confirm_id("".into());
     ui.global::<StopState>().set_id("".into());
@@ -1362,6 +1370,12 @@ fn esc_cierra_dialogos_y_menus() {
         "añadir servidor",
         |a| a.servers.open_dialog(None),
         |a| a.servers.dialog_open(),
+    ));
+    f(esc_cierra(
+        &a,
+        "unirme a un amigo",
+        |a| a.ui.global::<JoinState>().invoke_show(),
+        |a| a.ui.global::<JoinState>().get_open(),
     ));
     f(esc_cierra(
         &a,

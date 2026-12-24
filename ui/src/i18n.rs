@@ -719,6 +719,7 @@ mod tests {
         "Java ",
         "-XX:+UseG1GC",
         "play.example.net:25565",
+        "quiet-otter.cl.e4mc.link",
         "https://cdn.modrinth.com/…/pack.mrpack",
         "https://…/skin.png",
     ];

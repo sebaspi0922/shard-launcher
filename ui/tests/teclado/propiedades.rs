@@ -749,6 +749,14 @@ fn capas() -> Vec<Capa> {
             |a| a.servers.dialog_open(),
         ),
         c(
+            "unirme a un amigo",
+            |a| {
+                a_servidores(a);
+                a.ui.global::<JoinState>().invoke_show();
+            },
+            |a| a.ui.global::<JoinState>().get_open(),
+        ),
+        c(
             "menú ⋮ de servidor",
             |a| {
                 a_servidores(a);

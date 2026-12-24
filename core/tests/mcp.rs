@@ -2262,7 +2262,7 @@ fn lan_link_reads_the_domain_of_the_running_game() {
     assert!(!err, "{l}");
     assert_eq!(
         l,
-        json!({"instance_id": "humo", "running": false, "domain": null})
+        json!({"instance_id": "humo", "running": false, "domain": null, "invite": null})
     );
 
     let juego = JuegoFalso(
@@ -2288,7 +2288,8 @@ fn lan_link_reads_the_domain_of_the_running_game() {
     assert!(!err, "{l}");
     assert_eq!(
         l,
-        json!({"instance_id": "humo", "running": true, "domain": "neurotic-slug.cl.e4mc.link"})
+        json!({"instance_id": "humo", "running": true, "domain": "neurotic-slug.cl.e4mc.link",
+               "invite": "neurotic-slug.cl.e4mc.link"})
     );
     let (err, l) = s.herramienta(
         "run_command",
@@ -2296,6 +2297,32 @@ fn lan_link_reads_the_domain_of_the_running_game() {
     );
     assert!(!err, "{l}");
     assert_eq!(l["domain"], "neurotic-slug.cl.e4mc.link", "{l}");
+}
+
+/// `lan join` goes through `run_command` and asks for `confirm`, because the code comes from
+/// someone else and it opens the game in that address.
+#[test]
+fn lan_join_asks_for_confirm() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _) = Servidor::con_humo(dir.path());
+    let mut run = |code: &str, extra: Value| {
+        let mut args = json!({"command": "lan join", "args": {"code": code}});
+        for (k, v) in extra.as_object().unwrap() {
+            args[k] = v.clone();
+        }
+        s.herramienta("run_command", args)
+    };
+    let (err, r) = run("quiet-otter.cl.e4mc.link", json!({}));
+    assert!(err, "{r}");
+    assert_eq!(r["error"], "invalid_input", "{r}");
+    for (code, kind) in [
+        ("play.example.org", "invite_not_e4mc"),
+        ("quiet-otter.cl.e4mc.link", "offline"),
+    ] {
+        let (err, r) = run(code, json!({"confirm": true}));
+        assert!(err, "{r}");
+        assert_eq!(r["error"], kind, "{r}");
+    }
 }
 
 /// Words the MCP skills write in backticks that are neither tools nor tool parameters:

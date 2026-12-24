@@ -22,6 +22,7 @@ use lcore::import::{
 };
 use lcore::instance::{Edition, GameVersion, Instance, LoaderKind, NewInstance};
 use lcore::java::JavaInstall;
+use lcore::lan::InviteError;
 use lcore::launch::LaunchOptions;
 use lcore::logs::{LogSource, texto_seguro};
 use lcore::servers::{NewServer, Server, ServerStatus};
@@ -891,14 +892,32 @@ enum LanCmd {
         /// Id, name or id prefix of the instance.
         instance: String,
     },
-    /// The e4mc link of the running game, read from its log: the domain friends add as a
-    /// server. Empty until the world is opened to LAN.
+    /// The e4mc link of the running game, read from its log, and the code for friends: the same
+    /// domain and, if the world has mods that they need too, those mods. Empty until the world is
+    /// opened to LAN.
     Link {
         /// Id, name or id prefix of the instance.
         instance: String,
         /// Seconds to keep waiting for the link while the game runs (0 = answer now).
         #[arg(long, default_value_t = 0)]
         wait: u64,
+    },
+    /// Join a friend's world with the code they sent: ask the world for its version, choose the
+    /// instance that fits and open the game in that world. If something is missing it only says
+    /// what. Only e4mc addresses are accepted, and no mod is ever installed.
+    Join {
+        /// What the friend sent, in quotes: "word-word.cl.e4mc.link", or the same with the mods
+        /// that the world needs behind it.
+        code: String,
+        /// If no instance fits, create one with the version and loader of the world.
+        #[arg(long)]
+        prepare: bool,
+        /// Open the game even if mods are missing or there is no Microsoft account.
+        #[arg(long)]
+        anyway: bool,
+        /// Only show what it would do: nothing is created or opened.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Disable e4mc in the instance (`.disabled`, nothing deleted).
     Off {
@@ -1286,6 +1305,11 @@ fn exit_code(e: &Error) -> u8 {
         | Error::Offline { .. }
         | Error::HashMismatch { .. }
         | Error::SignatureInvalid { .. } => 5,
+        Error::Invite(e) => match e {
+            InviteError::Damaged | InviteError::NotE4mc(_) => 2,
+            InviteError::Unreachable(_) => 5,
+            InviteError::WorldClosed | InviteError::UnknownVersion(_) => 7,
+        },
         Error::Auth(_) | Error::CurseForgeKeyMissing | Error::Secrets(_) => 6,
         Error::GameAlreadyRunning
         | Error::InstanceRunning(_)
@@ -2983,12 +3007,81 @@ async fn lan(core: &Core, out: &Out, cmd: LanCmd) -> Result<()> {
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             };
-            out.value(&link, || match (&link.domain, link.running) {
-                (Some(d), _) => println!("{d}"),
+            out.value(&link, || match (&link.invite, link.running) {
+                (Some(code), _) => println!("{code}"),
                 (None, true) => {
                     println!("No link yet: open the world to LAN in the game (Esc → Open to LAN).")
                 }
                 (None, false) => println!("{id} is not running: no link."),
+            });
+        }
+        LanCmd::Join {
+            code,
+            prepare,
+            anyway,
+            dry_run,
+        } => {
+            let mut plan = core.join_plan(&code).await?;
+            if plan.instance.is_none() && prepare && !dry_run {
+                let made = core
+                    .join_prepare(&plan, &format!("Friends {}", plan.mc))
+                    .await?;
+                plan.instance = Some(lcore::lan::JoinInstance {
+                    id: made.id,
+                    name: made.name,
+                });
+            }
+            let game = match &plan.instance {
+                Some(i) if !dry_run && (plan.ready() || anyway) => {
+                    let opts = LaunchOptions {
+                        account: plan.account.clone(),
+                        server: Some(plan.address.clone()),
+                        verify_files: false,
+                        detached: true,
+                    };
+                    let progress = spawn_progress(core, out.json);
+                    let started = core.launch(&i.id, opts).await;
+                    progress.abort();
+                    Some(started?)
+                }
+                _ => None,
+            };
+            let mut v = serde_json::to_value(&plan).map_err(|e| Error::Json {
+                context: "plan".into(),
+                source: e,
+            })?;
+            v["dry_run"] = dry_run.into();
+            v["ready"] = plan.ready().into();
+            v["game"] = serde_json::json!(game);
+            out.value(&v, || {
+                println!(
+                    "The world runs Minecraft {} ({}).",
+                    plan.mc,
+                    plan.loader.as_str()
+                );
+                match &plan.instance {
+                    Some(i) => println!("Instance: {}.", i.id),
+                    None => println!("No instance fits: --prepare creates one."),
+                }
+                if plan.lacks_mods() {
+                    let mut missing = plan.missing_mods.clone();
+                    if plan.unnamed_mods > 0 {
+                        missing.push(format!("at least {} more", plan.unnamed_mods));
+                    }
+                    println!(
+                        "Mods of that world that you do not have: {}. Shard does not install \
+                         them; ask your friend where to get them.",
+                        missing.join(", ")
+                    );
+                }
+                if plan.account.is_none() {
+                    println!(
+                        "There is no Microsoft account: the world checks that you bought the game."
+                    );
+                }
+                if game.is_some() {
+                    println!("The game is opening in {}.", plan.address);
+                }
             });
         }
         LanCmd::Off { instance } => {
@@ -5190,6 +5283,11 @@ mod tests {
                 mc: "1.21.1".into(),
                 dependency: None,
             },
+            Error::Invite(InviteError::Damaged),
+            Error::Invite(InviteError::NotE4mc("a.example".into())),
+            Error::Invite(InviteError::WorldClosed),
+            Error::Invite(InviteError::Unreachable("x".into())),
+            Error::Invite(InviteError::UnknownVersion("x".into())),
             Error::ServerNotFound("s".into()),
             Error::ConsentRequired("s".into()),
             Error::ServerRunning("s".into()),
@@ -5670,13 +5768,18 @@ mod codigos_de_salida {
             Error::ConsentRequired("x".into()),
             Error::ServerRunning("x".into()),
             Error::ServerNotRunning("x".into()),
+            Error::Invite(InviteError::Damaged),
+            Error::Invite(InviteError::NotE4mc("x".into())),
+            Error::Invite(InviteError::WorldClosed),
+            Error::Invite(InviteError::Unreachable("x".into())),
+            Error::Invite(InviteError::UnknownVersion("x".into())),
         ]
     }
 
     /// Number of `Error` variants. No wildcard: a new variant does not compile until it is
     /// added here, and then `VARIANTES` must be raised and the variant put in `errores()` (or
-    /// in the `auth` test).
-    const VARIANTES: usize = 30;
+    /// in the `auth` test). Those of `Error::Invite` count one by one.
+    const VARIANTES: usize = 35;
 
     fn numero(e: &Error) -> usize {
         match e {
@@ -5710,6 +5813,11 @@ mod codigos_de_salida {
             Error::ServerRunning(_) => 27,
             Error::ServerNotRunning(_) => 28,
             Error::ImportRunning => 29,
+            Error::Invite(InviteError::Damaged) => 30,
+            Error::Invite(InviteError::NotE4mc(_)) => 31,
+            Error::Invite(InviteError::WorldClosed) => 32,
+            Error::Invite(InviteError::Unreachable(_)) => 33,
+            Error::Invite(InviteError::UnknownVersion(_)) => 34,
         }
     }
 
