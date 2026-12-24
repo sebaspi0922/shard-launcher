@@ -1,0 +1,26 @@
+{
+  "name": "forge-1.12.2-launchwrapper-missing",
+  "family": "half_install",
+  "story": "The player copies his launcher folder from another computer and one library does not arrive.",
+  "mc": "1.12.2",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "jei"
+    }
+  ],
+  "shared_files": [
+    {
+      "path": "libraries/net/minecraft/launchwrapper/**/*.jar",
+      "delete": true
+    }
+  ],
+  "truth": {
+    "causes": [
+      "damaged_install"
+    ],
+    "culprits": [],
+    "why": "`net.minecraft.launchwrapper.Launch` is the main class of Forge 1.12.2 and its library was deleted.",
+    "repair": "download the library again"
+  }
+}

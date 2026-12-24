@@ -1,0 +1,38 @@
+{
+  "name": "neoforge-1.21.1-closed-while-not-responding",
+  "family": "no_report",
+  "story": "The loading screen stands still, the system says that the window does not respond and the player closes it.",
+  "mc": "1.21.1",
+  "loader": "neoforge",
+  "mods": [
+    {
+      "p": "create"
+    },
+    {
+      "p": "jei",
+      "with_required": true
+    },
+    {
+      "p": "farmers-delight"
+    },
+    {
+      "p": "sodium"
+    }
+  ],
+  "set": {
+    "memory-mb": 4096
+  },
+  "kill": {
+    "when": "Reloading ResourceManager",
+    "wait": 1,
+    "signal": "SIGTERM"
+  },
+  "truth": {
+    "causes": [
+      "closed_from_outside"
+    ],
+    "culprits": [],
+    "why": "The process received SIGTERM while it was loading, as a task manager sends it. Nothing in the instance failed.",
+    "repair": "nothing inside the instance is wrong: wait longer"
+  }
+}

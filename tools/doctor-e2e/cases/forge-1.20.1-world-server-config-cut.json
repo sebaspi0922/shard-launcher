@@ -1,0 +1,29 @@
+{
+  "name": "forge-1.20.1-world-server-config-cut",
+  "family": "damaged_data",
+  "story": "The game was killed while it was saving the world, and the Forge settings of that world were left cut.",
+  "mc": "1.20.1",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "jei",
+      "with_required": true
+    }
+  ],
+  "world": true,
+  "open_world": "world",
+  "files": [
+    {
+      "path": "saves/world/serverconfig/forge-server.toml",
+      "text": "#Server configuration settings\n[server]\n\t#Set this to true to remove any BlockEntity that throws an error in its update method instead of closing the server and reporting a crash log.\n\tremoveErroringBlockEntities = false\n\tremoveErroringEnti"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "damaged_config"
+    ],
+    "culprits": [],
+    "why": "`saves/world/serverconfig/forge-server.toml` ends in the middle of a key. Forge loads it when the world starts and the `ConfigLoadingException` closes the game. The advice of the Forge forum for the same report is to delete that file: https://forums.minecraftforge.net/topic/118180-error-says-exception-in-server-loop",
+    "repair": "delete or move aside saves/world/serverconfig/forge-server.toml, Forge writes it again"
+  }
+}

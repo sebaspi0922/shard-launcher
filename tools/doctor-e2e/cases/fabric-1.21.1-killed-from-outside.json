@@ -1,0 +1,25 @@
+{
+  "name": "fabric-1.21.1-killed-from-outside",
+  "family": "no_report",
+  "story": "The system runs out of memory while the game is at the menu and closes it.",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    }
+  ],
+  "kill": {
+    "when": "(?i)sound engine started|gui\\.png-atlas",
+    "wait": 5,
+    "signal": "SIGKILL"
+  },
+  "truth": {
+    "causes": [
+      "closed_from_outside"
+    ],
+    "culprits": [],
+    "why": "The game received SIGKILL, as the out-of-memory killer sends it. There is no crash report.",
+    "repair": "nothing inside the instance is wrong"
+  }
+}

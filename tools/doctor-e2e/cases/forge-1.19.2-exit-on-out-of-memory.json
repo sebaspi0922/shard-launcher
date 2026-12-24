@@ -1,0 +1,43 @@
+{
+  "name": "forge-1.19.2-exit-on-out-of-memory",
+  "family": "no_report",
+  "story": "The player pastes `-XX:+ExitOnOutOfMemoryError` from a server guide and gives 512 MB to a pack of mods.",
+  "mc": "1.19.2",
+  "loader": "forge",
+  "mods": [
+    {
+      "p": "create"
+    },
+    {
+      "p": "biomes-o-plenty"
+    },
+    {
+      "p": "terrablender"
+    },
+    {
+      "p": "farmers-delight"
+    },
+    {
+      "p": "supplementaries"
+    },
+    {
+      "p": "moonlight"
+    },
+    {
+      "p": "jei",
+      "with_required": true
+    }
+  ],
+  "set": {
+    "memory-mb": 512,
+    "jvm-args": "-XX:+ExitOnOutOfMemoryError"
+  },
+  "truth": {
+    "causes": [
+      "memory"
+    ],
+    "culprits": [],
+    "why": "The heap of 512 MB is too small for these mods. With that argument Java closes on the first OutOfMemoryError, so the game never writes a crash report.",
+    "repair": "give the instance 4 GB or more"
+  }
+}

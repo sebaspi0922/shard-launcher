@@ -1,0 +1,26 @@
+{
+  "name": "fabric-1.21.1-iris-without-sodium",
+  "family": "missing_dependency",
+  "story": "The player adds Iris by hand and forgets Sodium.",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "iris"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "missing_dependency"
+    ],
+    "culprits": [
+      "sodium",
+      "iris"
+    ],
+    "why": "Iris declares `depends: sodium`.",
+    "repair": "install sodium"
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "name": "fabric-1.19.2-better-dungeons-undeclared-yungs-api",
+  "family": "missing_dependency",
+  "story": "A repackaged jar of YUNG's Better Dungeons no longer declares its library, so the loader lets the game start without it.",
+  "mc": "1.19.2",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "cloth-config"
+    },
+    {
+      "p": "yungs-better-dungeons",
+      "strip_deps": true
+    }
+  ],
+  "truth": {
+    "causes": [
+      "missing_dependency"
+    ],
+    "culprits": [
+      "yungsapi",
+      "betterdungeons"
+    ],
+    "why": "The entrypoint of the mod calls `com.yungnickyoung.minecraft.yungsapi.api.YungAutoRegister`, a class of YUNG's API, which is not installed. With the declaration removed, the loader cannot warn and the class is missing when the mod starts.",
+    "repair": "install yungs-api"
+  }
+}

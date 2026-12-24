@@ -1,0 +1,30 @@
+{
+  "name": "fabric-1.21.1-control-sodium-iris",
+  "family": "mixin",
+  "story": "A healthy instance with popular mods.",
+  "control": true,
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+    {
+      "p": "fabric-api"
+    },
+    {
+      "p": "sodium"
+    },
+    {
+      "p": "iris"
+    },
+    {
+      "p": "lithium"
+    }
+  ],
+  "truth": {
+    "causes": [
+      "none"
+    ],
+    "culprits": [],
+    "why": "The game opens.",
+    "repair": "nothing"
+  }
+}
