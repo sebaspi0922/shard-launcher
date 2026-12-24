@@ -1508,6 +1508,49 @@ async fn an_extreme_launch_time_does_not_break_the_analysis() {
     }
 }
 
+/// Playing right after a fix: the report of the game before it does not count for the new one.
+#[tokio::test]
+async fn the_report_of_the_game_before_is_not_of_this_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let inst = core
+        .create_instance(NewInstance {
+            name: "Again".into(),
+            game: fabric(),
+        })
+        .await
+        .unwrap();
+    let report = core
+        .instance_game_dir(&inst.id)
+        .unwrap()
+        .join("crash-reports/crash-1-client.txt");
+    write(
+        &report,
+        "---- Minecraft Crash Report ----\njava.lang.OutOfMemoryError: Java heap space\n",
+    );
+    let written = std::fs::metadata(&report)
+        .unwrap()
+        .modified()
+        .unwrap()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    for (started_at, healthy) in [(written, false), (written + 15, true)] {
+        let record = crate::sessions::LaunchRecord {
+            started_at,
+            pid: None,
+            running: false,
+            ended_at: None,
+            stop_requested: false,
+            ending: None,
+        };
+        core.write_launch_record(&inst.id, &record).await.unwrap();
+        let report = core.diagnose(&inst.id).await.unwrap();
+        assert_eq!(report.healthy, healthy, "{:?}", report.diagnoses);
+        assert_eq!(report.crash_report_path.is_none(), healthy);
+    }
+}
+
 #[tokio::test]
 async fn diagnostica_una_instancia_vacia() {
     let dir = tempfile::tempdir().unwrap();
