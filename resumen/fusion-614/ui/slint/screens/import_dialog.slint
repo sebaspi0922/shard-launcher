@@ -1,0 +1,42 @@
+// The import of the wizard as a dialog of Instances, for who already uses Shard. Closing it does
+// not stop what is being copied: opening it again shows how it goes.
+
+import { Palette, Type } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Wrapped } from "../components/base.slint";
+import { FilledButton, TextButton } from "../components/buttons.slint";
+import { DialogActions, FormDialog } from "../components/feedback.slint";
+import { FirstRunState, ImportBody } from "first_run.slint";
+
+export component ImportLayer inherits Rectangle {
+    if FirstRunState.import-open: FormDialog {
+        title: @tr("importTitle");
+        panel-width: 720px;
+        dismissed => { FirstRunState.import-open = false; }
+        // The button of "nothing found" goes away with a folder chosen by hand, and the focus with it.
+        property <bool> none: FirstRunState.none;
+        changed none => { if !self.none { self.take-focus(); } }
+        Wrapped { text: @tr("firstRunImportBody"); spaced: true; style: Type.body-medium; color: Palette.text-secondary; }
+        Rectangle { height: 16px; }
+        ImportBody {
+            // What the title, the text and the buttons leave in a small window.
+            height: min(420px, root.height - 260px);
+            low: root.height < 700px;
+        }
+        DialogActions {
+            TextButton {
+                text: @tr("close");
+                height: 48px;
+                clicked => { FirstRunState.import-open = false; }
+            }
+            FilledButton {
+                text: FirstRunState.failed ? @tr("retry") : @tr("firstRunImportAction");
+                icon: FirstRunState.failed ? Icons.refresh : Icons.download;
+                icon-size: 18px;
+                enabled: FirstRunState.chosen && !FirstRunState.running;
+                accessible-id: "filled";
+                clicked => { FirstRunState.run-import(); }
+            }
+        }
+    }
+}
