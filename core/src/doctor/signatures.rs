@@ -301,7 +301,7 @@ re!(
 );
 re!(
     MIXIN_CANNOT_READ,
-    r"class file major version (\d+) is not supported by active asm[^\n]* reading java\."
+    r"error loading class: java/[^\n]* class file major version (\d+)"
 );
 
 /// The Java in use is newer than what this game can start with. Mixin also warns in games that
