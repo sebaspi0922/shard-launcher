@@ -344,15 +344,16 @@ component SourceCard inherits Rectangle {
                             MoveTo { x: 4; y: 12.5; } LineTo { x: 9.5; y: 18; } LineTo { x: 20; y: 6.5; }
                         }
                     }
+                    ring := FocusRing {
+                        enabled: root.enabled;
+                        ring-x: 15px;
+                        ring-y: 15px;
+                        ring-width: 18px;
+                        ring-height: 18px;
+                        ring-radius: 4px;
+                        activated => { root.toggle(); }
+                    }
                 }
-            }
-            ring := FocusRing {
-                enabled: root.enabled;
-                ring-x: 4px;
-                ring-y: 4px;
-                ring-width: self.width - 8px;
-                ring-height: self.height - 8px;
-                activated => { root.toggle(); }
             }
             TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { ring.clicked(); root.toggle(); } }
         }

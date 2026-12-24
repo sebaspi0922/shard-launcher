@@ -1677,10 +1677,16 @@ fn salir_mientras_importa() {
     assert!(a.ui.get_close_dialog_open());
     let warning = "Si sales, la importación se corta. Las instancias que ya entraron se quedan.";
     by_label(&a.ui, warning);
+    for _ in 0..4 {
+        teclado::tab(&a.ui);
+    }
+    assert_eq!(teclado::focused(&a.ui).unwrap().nombre(), "Salir");
     a.first_run.imported(1, None);
     settle();
     let left = ElementHandle::find_by_accessible_label(&a.ui, warning).count();
     assert_eq!(left, 0);
+    teclado::esc(&a.ui);
+    assert!(!a.ui.get_close_dialog_open(), "its button changed");
 }
 
 /// Without a mouse: the sources are ticked with Enter, and the focus does not stay on a button
@@ -1707,6 +1713,8 @@ fn importar_con_teclado() {
     a.rec.take();
     let ticked = || -> Vec<bool> { st.get_others().iter().map(|o| o.selected).collect() };
     tab_to("ATLauncher");
+    let role = teclado::focused(&a.ui).unwrap().rol;
+    assert_eq!(role.to_lowercase(), "checkbox", "it says if it is ticked");
     teclado::enter(&a.ui);
     settle();
     assert_eq!(ticked(), [false, true]);
@@ -1714,6 +1722,12 @@ fn importar_con_teclado() {
     teclado::enter(&a.ui);
     settle();
     assert_eq!(ticked(), [false, false]);
+    // The question of quitting comes over it, and gives the keyboard back.
+    a.ui.set_close_dialog_open(true);
+    settle();
+    teclado::esc(&a.ui);
+    settle();
+    assert!(!a.ui.get_close_dialog_open() && st.get_import_open());
     teclado::esc(&a.ui);
     assert!(!st.get_import_open());
 

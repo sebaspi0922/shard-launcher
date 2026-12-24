@@ -282,7 +282,7 @@ export component MainWindow inherits Window {
     InstanceLayer { }
     BackupsLayer { } // F3 copias
     CreateInstanceLayer { }
-    ImportLayer { }
+    ImportLayer { covered: root.close-dialog-open; }
     ChangeVersionLayer { }
     TrashLayer { }
     ContentTabLayer { }
@@ -305,6 +305,9 @@ export component MainWindow inherits Window {
     if root.close-dialog-open: FormDialog {
         title: @tr("closeDialogTitle", "Shard");
         accessible-id: "close-dialog";
+        // The button to quit changes when the work ends, and the focus goes with it.
+        property <bool> busy: root.busy;
+        changed busy => { self.take-focus(); }
         dismissed => { root.close-dialog-open = false; }
         VerticalLayout {
             spacing: 12px;
