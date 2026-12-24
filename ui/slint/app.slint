@@ -135,13 +135,13 @@ export component MainWindow inherits Window {
     in-out property <bool> close-dialog-open;
     // Quitting would cut a modpack that installs or an import.
     out property <bool> busy: ContentState.modpack-running != "" || FirstRunState.running;
-    // Home is being used: something it opens is open, or its game starts. The wizard does not come
+    // Home is being used: something it opens is open, or a game starts. The wizard does not come
     // over that.
     out property <bool> home-in-use: root.close-dialog-open || CreateInstanceState.open || StopState.id != ""
         || AccountsState.panel-open || AccountsState.login-open || AccountsState.offline-open || AccountsState.remove-id != ""
         || DoctorState.open || ServersState.dialog-open || CurseforgeKey.dialog-open
         || ContentState.sheet-open || ContentState.modpack-open || ContentState.modpack-running != ""
-        || (HomeState.has-hero && HomeState.hero.launch.phase != LaunchPhase.idle);
+        || root.activity.present;
     // Aviso breve.
     in property <string> toast-message;
     in property <bool> toast-error;

@@ -417,11 +417,12 @@ fn asistente_tras_una_importacion_cortada(
         p
     };
     let dialog = ui.global::<shard_ui::CreateInstanceState>();
-    for (finished, route, creating, comes_back) in [
-        (true, Route::Home, false, false),
-        (false, Route::Instances, false, false),
-        (false, Route::Home, true, false),
-        (false, Route::Home, false, true),
+    for (finished, route, creating, launching, comes_back) in [
+        (true, Route::Home, false, false, false),
+        (false, Route::Instances, false, false, false),
+        (false, Route::Home, true, false, false),
+        (false, Route::Home, false, true, false),
+        (false, Route::Home, false, false, true),
     ] {
         ui.set_first_run(false);
         ui.set_route(Route::Home);
@@ -444,6 +445,10 @@ fn asistente_tras_una_importacion_cortada(
         assert!(!ui.get_first_run(), "still importing");
         ui.set_route(route);
         dialog.set_open(creating);
+        ui.set_activity(shard_ui::Activity {
+            present: launching,
+            ..Default::default()
+        });
         if finished {
             mark(true);
         }
