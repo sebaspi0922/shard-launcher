@@ -961,22 +961,26 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     if let Some(j) = missing.iter().chain(&wrong).find(|i| is_java(i))
         && !has_kind(out, &["java_version_mismatch"])
     {
-        let number = |t: &Option<String>| {
-            let c = FIRST_NUMBER.captures(t.as_deref()?)?;
-            c[1].parse::<u32>().ok()
+        let numbers = |t: &Option<String>| -> Vec<u32> {
+            FIRST_NUMBER
+                .find_iter(t.as_deref().unwrap_or_default())
+                .filter_map(|n| n.as_str().parse().ok())
+                .collect()
         };
-        let (asked, in_use) = (number(&j.expected), number(&j.actual));
+        let asked = numbers(&j.expected);
         // «Any version before 16» with Java 21: that number is a limit, and what goes is the Java
-        // of the game.
-        let too_new = asked.zip(in_use).is_some_and(|(a, u)| u >= a);
-        let required = if too_new {
-            let before = |t: &String| t.contains("before");
-            (ctx.input.required_java)
-                .filter(|r| in_use.is_some_and(|u| *r < u))
-                .or(asked.filter(|_| !j.expected.as_ref().is_some_and(before)))
-        } else {
-            asked.or(ctx.input.required_java)
-        };
+        // of the game if it is under it.
+        let of_game = ctx.input.required_java.filter(|r| {
+            let (Some(limit), Some(in_use)) = (asked.last(), numbers(&j.actual).first().copied())
+            else {
+                return false;
+            };
+            limit < &in_use && r < limit && (asked.len() == 1 || asked[0] <= *r)
+        });
+        let required = of_game
+            .or(asked.first().copied())
+            .or(ctx.input.required_java);
+        let too_new = of_game.is_some();
         let by = j.required_by.as_deref();
         let mut d = Diagnosis::new(
             "java_version_mismatch",
