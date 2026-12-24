@@ -680,6 +680,7 @@ fn fix_action() -> impl Strategy<Value = FixAction> {
         Just(FixAction::ClearJvmArgs),
         weird().prop_map(|relative_path| FixAction::DeleteInstanceFile { relative_path }),
         Just(FixAction::ReinstallLoader),
+        weird().prop_map(|at_least| FixAction::UpdateLoader { at_least }),
         Just(FixAction::ClearWorldLocks),
         weird().prop_map(|mod_id| FixAction::InstallDependency { mod_id }),
         weird().prop_map(|file| FixAction::SelectResourcePack { file }),
@@ -700,6 +701,7 @@ fn nombre_y_valor(fix: &FixAction) -> (&'static str, Option<String>) {
         ClearJvmArgs => ("ClearJvmArgs", None),
         DeleteInstanceFile { relative_path } => ("DeleteInstanceFile", Some(relative_path.clone())),
         ReinstallLoader => ("ReinstallLoader", None),
+        UpdateLoader { at_least } => ("UpdateLoader", Some(at_least.clone())),
         ClearWorldLocks => ("ClearWorldLocks", None),
         InstallDependency { mod_id } => ("InstallDependency", Some(mod_id.clone())),
         SelectResourcePack { file } => ("SelectResourcePack", Some(file.clone())),
@@ -1153,6 +1155,7 @@ fn diagnostico(variante: &str, params: &BTreeMap<String, String>) -> lcore::doct
         culprit,
         params,
         fix: None,
+        alternatives: Vec::new(),
         evidence: None,
     }
 }

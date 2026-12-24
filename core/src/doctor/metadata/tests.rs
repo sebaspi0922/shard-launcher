@@ -927,3 +927,35 @@ fn old_forge_does_not_read_classes_without_end() {
     assert!(!only_modern_forge(&mut zip, 1 << 20));
     assert!(!only_modern_forge(&mut zip, modern.len() as u64));
 }
+
+/// Distant Horizons only accepts Oculus 1.8 or later, if it is there. The doctor «updated» Oculus
+/// from 1.6.9a to 1.6.9 because it did not look at optional dependencies.
+#[test]
+fn an_optional_dependency_in_another_version() {
+    let toml = |deps: &str| {
+        format!(
+            "modLoader=\"javafml\"\n[[mods]]\nmodId=\"distanthorizons\"\nversion=\"2.3.6\"\n{deps}"
+        )
+    };
+    let dep = |range: &str| {
+        let deps = format!(
+            "[[dependencies.distanthorizons]]\nmodId=\"oculus\"\nmandatory=false\nversionRange=\"{range}\"\n"
+        );
+        parse_mods_toml(&toml(&deps), MetaFormat::Forge, None, &mut Budget::new())
+            .remove(0)
+            .breaks
+    };
+    let breaks_with = |range: &str, version: &str| {
+        dep(range).first().and_then(|r| r.matches(version)) == Some(true)
+    };
+    assert!(breaks_with("[1.8.0,)", "1.6.9"));
+    assert!(!breaks_with("[1.8.0,)", "1.8.0"));
+    assert!(breaks_with("(1.8.0,)", "1.8.0"));
+    assert!(breaks_with("[1.0,2.0)", "2.0") && breaks_with("[1.0,2.0)", "0.9"));
+    assert!(!breaks_with("[1.0,2.0)", "1.5"));
+    assert!(breaks_with("[1.0]", "1.1") && !breaks_with("[1.0]", "1.0"));
+    // Any version, a recommendation, or more than one range: nothing is said.
+    for range in ["", "*", "1.8.0", "(,)", "[1.0,1.5),[2.0,)"] {
+        assert_eq!(dep(range), [], "{range}");
+    }
+}

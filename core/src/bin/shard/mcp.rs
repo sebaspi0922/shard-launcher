@@ -1553,12 +1553,12 @@ impl Shard {
                        delete_instance_file, select_resource_pack, set_shader_pack, \
                        install_dependency and update_mod change the instance's files and back \
                        it up first (returned as `backup`; undo with restore_backup); \
-                       set_memory, remove_jvm_arg and clear_jvm_args only change settings; \
+                       set_memory, remove_jvm_arg, clear_jvm_args and update_loader only change settings; \
                        clear_world_locks, reinstall_loader and install_java delete lock \
                        files, the shared loader install or add a Java runtime, with no \
                        backup. Returns {applied, fix, message, backup}. Needs `confirm: \
                        true`. Fixes that touch files fail if the game is open; install_java, \
-                       install_dependency and update_mod need network.",
+                       install_dependency, update_mod and update_loader need network.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,

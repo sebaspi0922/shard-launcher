@@ -409,6 +409,17 @@ mod tests {
             .unwrap()
         };
         let (a, b) = (open().await, open().await);
+        // A process that another test starts at that moment inherits the lock, and keeps it until
+        // its own program begins.
+        let released = async || {
+            for _ in 0..500 {
+                if !b.import_running() {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            panic!("the import is still locked");
+        };
         let mut opts = DotMinecraftImport::new(&src);
         opts.once = true;
 
@@ -420,12 +431,13 @@ mod tests {
         b.import_dot_minecraft(&opts).await.unwrap();
         opts.dry_run = false;
         drop(lock);
-        assert!(!b.import_running());
+        released().await;
 
         assert!(!a.dot_minecraft_in(&src).await.unwrap());
         let mut brought = Vec::new();
         for core in [&b, &a] {
             brought.extend(core.import_dot_minecraft(&opts).await.unwrap().imported);
+            released().await;
         }
         assert_eq!(brought, ["minecraft-1-20-1"]);
         assert!(a.dot_minecraft_in(&src).await.unwrap());

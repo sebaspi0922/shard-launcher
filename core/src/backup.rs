@@ -513,6 +513,9 @@ impl Core {
         };
         let task_id = job.task_id;
         let report = blocking(move || job.run(), &zip).await;
+        if report.is_ok() && mode != RestoreMode::WorldsOnly {
+            self.forget_applied_fixes(&instance.id).await;
+        }
         self.inner.events.emit(Event::TaskFinished {
             task_id,
             ok: report.is_ok(),
