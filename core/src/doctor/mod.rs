@@ -380,36 +380,20 @@ pub fn crash_excerpt(input: &DoctorInput) -> Option<String> {
 }
 
 /// Forge 1.7.10 to 1.12.2 writes the computer's details in the log of every game with the
-/// layout of a crash report, which says itself that it is not an error. It goes from that
-/// header to the next line of the log.
+/// layout of a crash report. Only its first lines go, from the header to the one that says that it
+/// is not an error: what comes after can be a real crash.
 fn without_specs(log: String) -> String {
     const HEADER: &str = "---- Minecraft Crash Report ----";
     const NO_ERROR: &str = "This is just a prompt for computer specs to be printed.";
-    // The next line of the log, or what Java itself writes when it dies.
-    let ends = |l: &str| {
-        let time = l.strip_prefix('[');
-        l.starts_with('#') || time.is_some_and(|t| t.starts_with(|c: char| c.is_ascii_digit()))
-    };
-    if !log.contains(NO_ERROR) {
-        return log;
-    }
-    let lines: Vec<&str> = log.split_inclusive('\n').collect();
     let mut out = String::with_capacity(log.len());
-    let mut i = 0;
-    while i < lines.len() {
-        if lines[i].contains(HEADER) {
-            let rest = &lines[i + 1..];
-            // A real report can come before the next line of the log.
-            let end = rest.iter().position(|l| ends(l) || l.contains(HEADER));
-            let end = end.unwrap_or(rest.len());
-            if rest[..end].iter().any(|l| l.contains(NO_ERROR)) {
-                i += 1 + end;
-                continue;
-            }
-        }
-        out.push_str(lines[i]);
-        i += 1;
+    let mut rest = log.as_str();
+    while let Some(end) = rest.find(NO_ERROR) {
+        let (before, after) = rest.split_at(end);
+        let start = before.rfind(HEADER).unwrap_or(end);
+        out.push_str(&before[..start]);
+        rest = &after[NO_ERROR.len()..];
     }
+    out.push_str(rest);
     out
 }
 
