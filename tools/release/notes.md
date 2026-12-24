@@ -15,7 +15,7 @@
 - **App, CLI y MCP a la vez.** Los cambios de uno ya no borran los del otro, y la misma instancia no se abre dos veces.
 - **Ajustes.** Lo que cambias justo antes de cerrar Shard se guarda. Elegir otro fondo ya no borra las fotos que pusiste en la carpeta de fondos de Shard.
 - **Quilt.** «La más reciente» elige el loader estable más nuevo, y «Actualizar loader» ya no ofrece uno más viejo. Las instancias que ya tienes conservan el suyo hasta que lo actualices.
-- **Amigos.** Shard avisa de que e4mc puede conectarte directamente con tu amigo si los dos tienen una versión reciente del mod. En ese caso, cada uno podría ver la IP del otro.
+- **Amigos.** Shard avisa de que e4mc puede conectarte directamente con tu amigo si los dos tienen una versión reciente del mod. En ese caso, cada uno podría ver la IP del otro. Si pasas una instancia con e4mc a una versión de Minecraft que el mod no admite, como la 26.4, ya no dice que está lista.
 - **Servidor propio (CLI y MCP).** En Linux y macOS, detener un servidor que perdió su supervisor le da tiempo de guardar el mundo. Uno que se corta mientras se crea ya no aparece en la lista sin su mundo.
 
 ## Qué falta todavía
@@ -54,7 +54,7 @@ Los paquetes se compilan en GitHub Actions. Puedes comprobar su integridad con `
 - **App, CLI and MCP at once.** Changes made in one no longer erase those of another, and the same instance doesn't open twice.
 - **Settings.** What you change right before closing Shard is saved. Choosing another background no longer deletes the photos you put in Shard's backgrounds folder.
 - **Quilt.** "Latest" picks the newest stable loader, and "Update loader" no longer offers an older one. Instances you already have keep theirs until you update it.
-- **Friends.** Shard says that e4mc can connect you and your friend directly if you both have a recent version of the mod. In that case, each of you could see the other's IP address.
+- **Friends.** Shard says that e4mc can connect you and your friend directly if you both have a recent version of the mod. In that case, each of you could see the other's IP address. If you move an instance with e4mc to a Minecraft version the mod doesn't support, such as 26.4, it no longer says it's ready.
 - **Your own server (CLI and MCP).** On Linux and macOS, stopping a server that lost its supervisor gives it time to save the world. One that is cut short while being created no longer shows up in the list without its world.
 
 ## Not there yet
