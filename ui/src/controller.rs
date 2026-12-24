@@ -195,18 +195,6 @@ fn signal_label(signal: i32) -> String {
     }
 }
 
-fn canvas_image(cv: &art::Canvas) -> Image {
-    let mut px = cv.to_bgra();
-    for p in px.as_chunks_mut::<4>().0.iter_mut() {
-        p.swap(0, 2);
-    }
-    Image::from_rgba8(SharedPixelBuffer::clone_from_slice(
-        &px,
-        cv.w as u32,
-        cv.h as u32,
-    ))
-}
-
 impl Controller {
     pub fn new(
         ui: &MainWindow,
@@ -994,7 +982,7 @@ impl Controller {
             return img;
         }
         self.painted.set(self.painted.get() + 1);
-        let img = canvas_image(&art::landscape(seed, block, w, h, scale));
+        let img = art::landscape(seed, block, w, h, scale).image();
         self.art.borrow_mut().insert(key, img.clone());
         img
     }
@@ -1015,8 +1003,7 @@ impl Controller {
         if let Some(img) = self.art.borrow_mut().get(&key) {
             return img;
         }
-        let scene = art::landscape(id, 12.0, SCENE, SCENE, px as f64 / SCENE);
-        let img = canvas_image(&scene);
+        let img = art::landscape(id, 12.0, SCENE, SCENE, px as f64 / SCENE).image();
         self.art.borrow_mut().insert(key, img.clone());
         img
     }

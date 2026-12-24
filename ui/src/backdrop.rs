@@ -438,9 +438,8 @@ fn blur_con_hilos(p: &mut Pixels, sigma: f64, hilos: usize) {
 /// Background landscape of the "landscape" style at full screen.
 pub fn landscape(w: f64, h: f64, scale: f64, sigma: f64) -> Pixels {
     let cv = art::landscape(LANDSCAPE_SEED, 26.0, w, h, scale);
-    let mut px = cv.to_bgra();
+    let mut px = cv.to_rgba();
     for p in px.as_chunks_mut::<4>().0.iter_mut() {
-        p.swap(0, 2);
         // Under the landscape there is an opaque background: the vignette is already blended.
         p[3] = 255;
     }
