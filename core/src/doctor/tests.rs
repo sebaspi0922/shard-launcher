@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
 use super::*;
@@ -424,6 +425,53 @@ fn forge_dependencia_opcional_en_otra_version() {
             mod_id: "beta".into(),
             file_name: Some("beta-1.18.2-9.7.2.jar".into())
         })
+    );
+}
+
+/// The jars of `input.mods`, read as the doctor does: name of the file, id and what it needs.
+fn with_jars(input: &mut DoctorInput, mods: &[(&str, &str, &[&str])]) {
+    let jars = mods.iter().map(|(file, id, depends)| {
+        let depends: BTreeMap<&str, &str> = depends.iter().map(|d| (*d, "*")).collect();
+        let meta = serde_json::json!({"id": id, "version": "1.0.0", "depends": depends});
+        let data = metadata::tests::jar(&[("fabric.mod.json", meta.to_string().as_bytes())]);
+        metadata::tests::read(file, data)
+    });
+    input.jars = Some(jars.collect());
+    input.mods = mods.iter().map(|(file, ..)| m(file)).collect();
+}
+
+/// Create Oneblock (1.20.1): the mod `sodium` is not the first file that starts like it.
+#[test]
+fn the_id_of_the_jar_counts_more_than_its_name() {
+    let mut input = crash(
+        "---- Minecraft Crash Report ----\nCaused by: org.spongepowered.asm.mixin.throwables.MixinApplyError: Mixin [sodium.mixins.json:features.shader.uniform.ShaderProgramMixin from mod sodium] from phase [DEFAULT] in config [sodium.mixins.json] FAILED during APPLY\n",
+    );
+    with_jars(
+        &mut input,
+        &[
+            (
+                "sodium-extra-0.5.9+mc1.20.1.jar",
+                "sodium-extra",
+                &["sodium"],
+            ),
+            ("sodium-fabric-0.5.13+mc1.20.1.jar", "sodium", &[]),
+        ],
+    );
+    let d = analyze(&input);
+    let x = get(&d, "mixin_crash_known");
+    assert_eq!(
+        x.culprit.as_deref(),
+        Some("sodium-fabric-0.5.13+mc1.20.1.jar")
+    );
+    assert!(!x.params.contains_key("alternatives"));
+
+    // Once it is disabled, the one that only starts like it does not take its place.
+    input.mods[1].enabled = false;
+    input.applied = vec![x.fix.clone().unwrap()];
+    assert_eq!(kinds(&analyze(&input)), ["fixed_since_last_game"]);
+    assert!(
+        d.iter()
+            .all(|x| x.culprit.as_deref() != Some("sodium-extra-0.5.9+mc1.20.1.jar"))
     );
 }
 

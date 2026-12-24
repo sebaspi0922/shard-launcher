@@ -22,7 +22,7 @@ pub(crate) fn fabric_jar(meta: serde_json::Value) -> Vec<u8> {
     jar(&[("fabric.mod.json", meta.to_string().as_bytes())])
 }
 
-fn read(file: &str, bytes: Vec<u8>) -> JarMeta {
+pub(crate) fn read(file: &str, bytes: Vec<u8>) -> JarMeta {
     read_archive(Cursor::new(bytes), file, true)
 }
 
