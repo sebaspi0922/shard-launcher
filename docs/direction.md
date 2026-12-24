@@ -33,12 +33,6 @@ Known bugs are not on this page: they are in the [open issues](https://github.co
 - **Why:** people on these systems expect to install, update and remove an app with the system's tools. It is planned for after 0.2.0.
 - **Direction:** it installs the app with its icon and menu entry, and the `shard` command, and declares its dependencies. Removing it leaves the player's data alone. The app's updater must not replace files of a system package: today [it only replaces the AppImage](../core/src/update.rs), but it doesn't know the `.deb` yet, so it needs its own kind there and in the release files. Try it on a clean Debian and a clean Ubuntu.
 
-### Let the owner of a world accept offline accounts
-
-- **Why:** Minecraft checks with Mojang the account of whoever joins, so today a friend with an offline account can't get in. A server's owner can already choose this in Minecraft; Shard should give the same choice to whoever opens a world or invites.
-- **Direction:** it is planned for after 0.2. It is off by default and the owner of the world turns it on. Before that, the app explains what it means: without Mojang's check, someone can join with another player's name.
-- **Before any code:** how to do it is still being researched. Two things need an answer first: how to stop someone from passing as another player, and how each player keeps their inventory and progress, because Minecraft identifies players in a different way without that check.
-
 ### Finish moving the repository to English
 
 - **Why:** anyone should be able to follow the code and the decisions.
@@ -52,7 +46,7 @@ These have no answer yet. A real case, a test or a comparison helps more than co
 
 Today the **Friends** tab sets up e4mc for a Java world, and an experimental server for Vanilla and Fabric can be run from the command line. [D10](decisiones.md#d10--playing-with-friends-third-party-services-eula-and-secrets-2026-12-19) covers how those use other people's services.
 
-A player asked to see which friends are online, invite them, have them receive the invitation and join the world from there. The options below cover different parts of that, and none has been chosen. Whichever it is, people with offline accounts must be able to use it too:
+A player asked to see which friends are online, invite them, have them receive the invitation and join the world from there. The options below cover different parts of that, and none has been chosen. Seeing friends and inviting them should also work with offline accounts. That doesn't change who can join a world: Minecraft still checks the account.
 
 | Option | In favor | Against |
 |---|---|---|
@@ -98,6 +92,7 @@ Please don't open a pull request for one of these. If you have new information, 
 | The Discord switch | It was saved and did nothing. | [#370](https://github.com/sebaspi0922/shard-launcher/pull/370) |
 | Shipping or mirroring Minecraft, its servers, e4mc or playit | Their terms or the project's rules don't allow it. They come from the official source. | [Playing with friends](jugar-con-amigos.md#what-is-not-done), [Bedrock](bedrock.md#what-shard-never-does) |
 | Accepting Minecraft's EULA for the player | It is the person's decision. An agent can't accept it either. | [D10](decisiones.md#d10--playing-with-friends-third-party-services-eula-and-secrets-2026-12-19) |
+| Turning off the account check of a world or a server from Shard | Minecraft's guidelines ask to give access only to people who bought the game. | [Usage guidelines](https://www.minecraft.net/en-us/usage-guidelines) |
 | Opening router ports or changing the firewall | The aim is to play without exposing the computer that way. | [Playing with friends](jugar-con-amigos.md#what-is-not-done) |
 | Modifying Bedrock or injecting code into it | Shard opens the game; it doesn't change it. | [Bedrock](bedrock.md#what-shard-never-does) |
 | Horizon's native mods | They run with the player's permissions and no isolation. | [Horizon parity](ux-todoterreno/horizon-parity.md#left-out-on-purpose) |

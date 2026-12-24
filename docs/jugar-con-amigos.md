@@ -296,7 +296,7 @@ There is also no argument to change `online-mode` or to pass a custom path to th
 
 ## What is not done
 
-- **Servers with `online-mode=false`, for now.** Today Shard always writes `online-mode=true`. Letting the owner accept offline accounts is decided for after 0.2 and still has to be designed: see [Where Shard is going](direction.md#let-the-owner-of-a-world-accept-offline-accounts).
+- **Servers with `online-mode=false`.** They would let in people who did not buy the game.
 - **Accepting an EULA for the user**, writing `eula=true` in advance or letting an agent accept it. The rule is explicit.
 - **Packaging, mirroring or uploading** `server.jar`, BDS, the playit agent or e4mc. Each user downloads them from the official source to their machine. The Minecraft EULA forbids distributing Mojang's files, and playit's terms (3.4) forbid redistributing their service "bundled".
 - **Own Shard relay.** D3 says there is no own server, and the relay of `docs/hosting.md` (H5) is another stage.
