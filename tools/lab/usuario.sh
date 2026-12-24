@@ -52,10 +52,23 @@ for lang in es en; do
     sleep 2
     import -display :77 -window root "shots/notice-$lang-$tag.png"
     xwininfo -display :77 -root -tree 2>/dev/null | grep -i shard || true
+    # A real click on «Copiar», and what another program finds on the clipboard.
+    [[ $lang == es ]] && x=950 || x=952
+    echo stale | xclip -display :77 -selection clipboard
+    DISPLAY=:77 xdotool mousemove "$x" 619 sleep 0.3 click 1
+    sleep 1
+    import -display :77 -window root "shots/copied-$lang-$tag.png"
+    copied=$(timeout 5 xclip -display :77 -selection clipboard -o)
+    echo "copied ($lang): $copied"
+    [[ $copied == "sudo apt install ./Shard-0.2.1-linux-x86_64.deb" ]] || exit 1
     [[ $lang == es ]] && { u sh -c 'kill $(cat /tmp/p)'; wait $! || true; }
 done
 echo "== the command of the notice, with the app open"
-r sh -c "cd /dist/lab-0.2.1 && apt-get install -y ./Shard-0.2.1-linux-x86_64.deb" | tail -3
+r apt-get install -y -qq --no-install-recommends sudo > /dev/null 2>&1
+r sh -c 'echo "ana ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/ana'
+# What was copied, as it was copied, in the folder of the file.
+u sh -c "cd /dist/lab-0.2.1 && $copied" | tail -3
+[[ $(r dpkg-query -W -f '${Version}' shard-launcher) == 0.2.1 ]]
 u sh -c 'kill -0 $(cat /tmp/p)' && echo "the app is still open"
 u sh -c 'readlink /proc/$(cat /tmp/p)/exe'
 u sh -c 'kill $(cat /tmp/p)'

@@ -55,7 +55,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { pattern: lab-*, path: dist }
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb imagemagick weston
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb imagemagick weston xdotool xclip
       - name: Install, open, update 0.2.1-beta.1 to 0.2.1, remove and purge
         run: |
           SMOKE_SHOTS=shots SMOKE_OLD=dist/lab-0.2.1-beta.1/Shard-0.2.1-beta.1-linux-x86_64.deb \
