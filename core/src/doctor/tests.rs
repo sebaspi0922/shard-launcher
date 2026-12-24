@@ -978,6 +978,32 @@ fn mod_de_otro_loader() {
     assert_eq!(ids, vec!["wrong_loader_mod", "wrong_loader_mod-2"]);
 }
 
+/// NeoForge skips the Fabric mods and says so in every game; Connector loads them afterwards.
+#[test]
+fn a_skipped_fabric_mod_loads_with_connector() {
+    let text = "\
+[04:14:21.475] [main/WARN] [loading.moddiscovery.ModDiscoverer/SCAN]: Skipping jar. File mods/capes-1.5.4+1.21-fabric.jar is a Fabric mod and cannot be loaded
+[04:14:21.480] [main/WARN] [loading.moddiscovery.ModDiscoverer/SCAN]: Skipping jar. File mods/old-1.0.jar is for Minecraft Forge or an older version of NeoForge, and cannot be loaded
+";
+    let mut input = log(text);
+    input.loader = LoaderKind::NeoForge;
+    input.mods = vec![m("capes-1.5.4+1.21-fabric.jar"), m("old-1.0.jar")];
+    let blamed = |input: &DoctorInput| {
+        let mut files: Vec<_> = (analyze(input).into_iter())
+            .filter(|d| d.kind == "wrong_loader_mod")
+            .filter_map(|d| d.culprit)
+            .collect();
+        files.sort();
+        files
+    };
+    assert_eq!(
+        blamed(&input),
+        ["capes-1.5.4+1.21-fabric.jar", "old-1.0.jar"]
+    );
+    input.mods.push(m("connector-2.0.0-beta.8+1.21.1-full.jar"));
+    assert_eq!(blamed(&input), ["old-1.0.jar"]);
+}
+
 #[test]
 fn mod_de_fabric_en_forge_salvo_con_connector() {
     let mut input = crash("java.lang.NoClassDefFoundError: net/fabricmc/api/ModInitializer\n");
