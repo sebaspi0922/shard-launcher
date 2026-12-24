@@ -1,0 +1,121 @@
+# Only lives in the branch lab/modpack-marathon. It is never merged.
+name: Lab modpack marathon
+on:
+  push:
+    branches: [lab/modpack-marathon]
+    paths: [tools/modpack-marathon/lab.json]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: lab-modpack-marathon
+  cancel-in-progress: false
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      builds: ${{ steps.m.outputs.builds }}
+      jobs: ${{ steps.m.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        run: python3 tools/modpack-marathon/matrix.py >> "$GITHUB_OUTPUT"
+  build:
+    needs: plan
+    name: build ${{ matrix.b.tag }} ${{ matrix.b.os }}
+    runs-on: ${{ matrix.b.runner }}
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        b: ${{ fromJson(needs.plan.outputs.builds) }}
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.b.ref }}", fetch-depth: 0 }
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libdbus-1-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build -p lcore --locked --bin shard
+      # Only the program of Shard, which is of this repository.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.b.tag }}-${{ matrix.b.os }}
+          path: target/debug/shard${{ runner.os == 'Windows' && '.exe' || '' }}
+          retention-days: 5
+  play:
+    needs: [plan, build]
+    name: play ${{ matrix.j.tag }} ${{ matrix.j.os }} ${{ matrix.j.slug }}
+    runs-on: ${{ matrix.j.runner }}
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        j: ${{ fromJson(needs.plan.outputs.jobs) }}
+    defaults:
+      run: { shell: bash }
+    steps:
+      - name: Releases go first
+        run: |
+          for i in $(seq 180); do
+            n=0
+            for s in in_progress queued pending; do
+              n=$((n + $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?status=$s&per_page=5" --jq .total_count || echo 0)))
+            done
+            [ "$n" = 0 ] && exit 0
+            echo "$n release runs: waiting"; sleep 60
+          done
+          exit 1
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: "bin-${{ matrix.j.tag }}-${{ matrix.j.os }}", path: bin }
+      - name: A screen and no other Java (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb openbox wmctrl x11-xserver-utils mesa-utils libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 mesa-vulkan-drivers libxkbcommon-x11-0 libxi6 libxtst6 libxcursor1 libxrandr2 libxinerama1 libxxf86vm1 libgtk-3-0t64 zenity python3-venv
+          sudo mv /usr/lib/jvm /usr/lib/jvm-hidden || true
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q psutil pillow
+          free -m; df -h /
+      - name: Mesa and no other Java (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install -q psutil pillow
+          # The machine has no graphics card: Mesa draws with the processor. The hash is the one that GitHub publishes.
+          $r = gh api repos/pal1000/mesa-dist-win/releases/latest | ConvertFrom-Json
+          $a = $r.assets | Where-Object { $_.name -match '^mesa3d-.*-release-msvc\.7z$' } | Select-Object -First 1
+          Invoke-WebRequest $a.browser_download_url -OutFile mesa.7z
+          $h = 'sha256:' + (Get-FileHash mesa.7z -Algorithm SHA256).Hash.ToLower()
+          Write-Host "$($a.name) $h"
+          if ($h -ne $a.digest) { throw "the hash is not $($a.digest)" }
+          7z x mesa.7z -omesa -y | Out-Null
+          $sys = "$env:SystemRoot\System32"
+          takeown /F "$sys\opengl32.dll" /A | Out-Null
+          icacls "$sys\opengl32.dll" /grant '*S-1-5-32-544:F' | Out-Null
+          Move-Item "$sys\opengl32.dll" "$sys\opengl32.old.dll" -Force
+          Copy-Item mesa\x64\*.dll $sys -Force -ErrorAction Continue
+          Get-ChildItem C:\hostedtoolcache\windows -Filter 'Java*' | Rename-Item -NewName { "hidden-" + $_.Name }
+      - name: Play
+        run: |
+          chmod +x bin/* || true
+          unset GH_TOKEN GITHUB_TOKEN $(env | grep -o '^JAVA_HOME[^=]*' || true)
+          py=python
+          if [ "$RUNNER_OS" = Linux ]; then
+            py="$RUNNER_TEMP/venv/bin/python"
+            Xvfb :99 -screen 0 900x560x24 +extension GLX +extension RANDR &
+            export DISPLAY=:99
+            sleep 2; xsetroot -solid '#3050a0'; openbox & sleep 1
+          fi
+          "$py" -I tools/modpack-marathon/run.py --shard "$(ls -d bin/shard*)" --data "$RUNNER_TEMP/marathon" --out out \
+            --cases ${{ matrix.j.cases }} ${{ matrix.j.trial && format('--trial {0}', matrix.j.trial) || '' }} ${{ matrix.j.slug }}
+      - name: Results
+        if: always()
+        run: |
+          py=python; [ "$RUNNER_OS" = Linux ] && py=python3
+          "$py" -I tools/modpack-marathon/results.py print out
