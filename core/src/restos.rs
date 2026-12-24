@@ -1,14 +1,19 @@
 //! Leftovers of an abrupt shutdown, cleaned up when the core opens: the `.part` files
 //! of downloads and copies that nobody finished, and what a restore cut between its
 //! renames left set aside in `game.old-N` (the whole `game/`, or its mods and settings),
-//! and what one cut while extracting left in `game.new-N` or `saves.new-N`.
+//! and what one cut while extracting left in `game.new-N` or `saves.new-N`. A restore cut after its
+//! renames is finished (see `RestorePlan`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use crate::backup::{is_settings_entry, remove_any};
-use crate::fsutil::now_secs;
+use serde::{Deserialize, Serialize};
+
+use crate::backup::{RestoreMode, is_settings_entry, remove_any, swap_paths};
+use crate::file_lock::take_turn;
+use crate::fsutil::{now_secs, write_json_std};
+use crate::instance::{GameVersion, JavaSettings};
 use crate::launcher::Core;
 use crate::paths::Paths;
 use crate::{Error, Result};
@@ -66,6 +71,22 @@ impl RestoreMarker {
     pub(crate) fn epoch(&self) -> i64 {
         self.epoch
     }
+
+    /// Before swapping the files. The plans of earlier cut restores no longer hold: they are of
+    /// files that this one replaces.
+    pub(crate) fn write_plan(&self, plan: &RestorePlan) -> Result<()> {
+        let dir = self.path.parent().unwrap_or(Path::new(""));
+        for epoch in pending_plans(dir) {
+            let _ = fs::remove_file(plan_path(dir, epoch));
+        }
+        write_json_std(&plan_path(dir, self.epoch), plan)
+    }
+
+    /// Everything is in its place, or back as it was.
+    pub(crate) fn forget_plan(&self) {
+        let dir = self.path.parent().unwrap_or(Path::new(""));
+        let _ = fs::remove_file(plan_path(dir, self.epoch));
+    }
 }
 
 impl Drop for RestoreMarker {
@@ -76,6 +97,50 @@ impl Drop for RestoreMarker {
 
 fn marker_path(instance_dir: &Path, epoch: i64) -> PathBuf {
     instance_dir.join(format!("{RESTORE_MARKER}{epoch}"))
+}
+
+/// `<instance>/.restoring-<epoch>.json`: what a restore does after swapping the files, written
+/// before, so that the next start can do it if Shard is killed in between. The pairs are what
+/// there was and what goes in its place.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct RestorePlan {
+    pub(crate) mode: RestoreMode,
+    /// What the swap sets aside: `game`, `saves` or the entries of the mods and settings.
+    pub(crate) set_aside: Vec<String>,
+    pub(crate) content: Option<(Option<String>, String)>,
+    pub(crate) game: Option<(GameVersion, GameVersion)>,
+    pub(crate) java: Option<(JavaSettings, JavaSettings)>,
+    /// See `Core::last_game_opened`.
+    pub(crate) last_game: Option<(i64, Option<u32>)>,
+}
+
+impl RestorePlan {
+    /// Whether the files of the backup are all in place. If not, neither the version nor the
+    /// records were saved, and what was set aside goes back.
+    fn swapped(&self, instance_dir: &Path, epoch: i64) -> bool {
+        let exists = |p: &Path| fs::symlink_metadata(p).is_ok();
+        let [target, new, old] = swap_paths(self.mode, instance_dir, epoch);
+        if self.mode == RestoreMode::ModsAndSettings {
+            names_in(&new).is_empty() && self.set_aside.iter().all(|n| exists(&old.join(n)))
+        } else {
+            exists(&target) && !exists(&new) && (self.set_aside.is_empty() || exists(&old))
+        }
+    }
+}
+
+fn plan_path(instance_dir: &Path, epoch: i64) -> PathBuf {
+    instance_dir.join(format!("{RESTORE_MARKER}{epoch}.json"))
+}
+
+/// The epochs of the plans in the folder of an instance.
+fn pending_plans(instance_dir: &Path) -> Vec<i64> {
+    names_in(instance_dir)
+        .iter()
+        .filter_map(|n| {
+            let epoch = n.to_str()?.strip_prefix(RESTORE_MARKER)?;
+            epoch.strip_suffix(".json")?.parse().ok()
+        })
+        .collect()
 }
 
 /// Whose are the `.new-<epoch>` and `.old-<epoch>` folders of an instance.
@@ -115,8 +180,51 @@ impl Core {
     /// Sweeps the old `.part` files and puts back in place what a cut restore set aside.
     /// It is best effort: a failure does not prevent opening.
     pub(crate) async fn barrer_restos(&self) {
+        for dir in instance_dirs(self.paths()) {
+            for epoch in pending_plans(&dir) {
+                let owner = Owner::of(&dir, epoch);
+                if owner.is_gone(epoch)
+                    && let Err(e) = self.finish_cut_restore(&dir, epoch).await
+                {
+                    tracing::warn!(error = %e, dir = %dir.display(), "could not finish an interrupted restore");
+                }
+            }
+        }
         let paths = self.paths().clone();
         let _ = tokio::task::spawn_blocking(move || barrer(&paths)).await;
+    }
+
+    /// Finishes a restore whose Shard was killed after swapping the files, so that they do not stay
+    /// with the version and the records of the previous ones. On an error, or if another Shard is
+    /// busy with the instance, its plan stays for the next start.
+    async fn finish_cut_restore(&self, dir: &Path, epoch: i64) -> Result<()> {
+        let Some(id) = dir.file_name().and_then(|n| n.to_str()) else {
+            return Ok(());
+        };
+        let name = format!("backup-{id}");
+        let copy = take_turn(self.paths().root(), &name, Some(Duration::ZERO)).await;
+        // With the turn: a restore of another Shard may have just thrown it away.
+        let path = plan_path(dir, epoch);
+        let Some(plan) = crate::fsutil::read_json::<RestorePlan>(&path).await? else {
+            return Ok(());
+        };
+        if plan.swapped(dir, epoch) {
+            let Ok(_copy) = copy else { return Ok(()) };
+            let (Ok(_all), _here) = self.sessions_turn().await else {
+                return Ok(());
+            };
+            // Whoever played after the cut did it with the version that is saved now: with the one
+            // of the backup, the worlds could be damaged.
+            if self.last_game_opened(id).await == plan.last_game
+                && !self.is_instance_running(id).await
+            {
+                self.finish_restore(id, epoch, plan).await?;
+                tracing::info!(instance = %id, "finished an interrupted restore");
+            } else {
+                tracing::warn!(instance = %id, "the game was opened after an interrupted restore: it is not finished");
+            }
+        }
+        fs::remove_file(&path).map_err(|e| Error::io(&path, e))
     }
 }
 
@@ -138,13 +246,7 @@ fn barrer(paths: &Paths) {
     for e in read_dir_dirs(&paths.backups_dir()) {
         barrer_part(&e, false);
     }
-    for instancia in read_dir_dirs(&paths.instances_dir()) {
-        if instancia
-            .file_name()
-            .is_some_and(|n| n.to_string_lossy().starts_with('.'))
-        {
-            continue;
-        }
+    for instancia in instance_dirs(paths) {
         let game = instancia.join("game");
         devolver_apartada(&instancia, &instancia, "game");
         devolver_apartada(&instancia, &game, "saves");
@@ -160,6 +262,16 @@ fn barrer(paths: &Paths) {
             barrer_part(&mundo.join("datapacks"), false);
         }
     }
+}
+
+/// The folders of the instances, without the hidden ones of a half-done import.
+fn instance_dirs(paths: &Paths) -> Vec<PathBuf> {
+    let mut dirs = read_dir_dirs(&paths.instances_dir());
+    dirs.retain(|d| {
+        d.file_name()
+            .is_some_and(|n| !n.to_string_lossy().starts_with('.'))
+    });
+    dirs
 }
 
 /// Subfolders (not links) of `dir`; empty if it cannot be read.
@@ -355,11 +467,12 @@ fn remove_half_extracted(instance: &Path, dir: &Path, name: &str) {
     }
 }
 
-/// Deletes the markers of cut restores. One whose `.new-` folder is still there stays: it is
-/// what lets the next start deal with it, however recent it is.
+/// Deletes the markers of cut restores. One whose `.new-` folder or plan is still there stays: it
+/// is what lets the next start deal with it, however recent it is.
 fn remove_dead_markers(instance: &Path) {
     let mut staging = staging_dirs(instance, "game");
     staging.extend(staging_dirs(&instance.join("game"), "saves"));
+    let plans = pending_plans(instance);
     for name in names_in(instance) {
         let Some(epoch) = name
             .to_str()
@@ -368,6 +481,7 @@ fn remove_dead_markers(instance: &Path) {
             continue;
         };
         if staging.iter().all(|(e, _)| *e != epoch)
+            && !plans.contains(&epoch)
             && let Owner::Dead(_lock) = Owner::of(instance, epoch)
         {
             let _ = fs::remove_file(marker_path(instance, epoch));

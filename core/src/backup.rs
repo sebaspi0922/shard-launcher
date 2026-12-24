@@ -29,7 +29,7 @@ use crate::install::next_task_id;
 use crate::instance::{BackupSettings, GameVersion, Instance, JavaSettings};
 use crate::launcher::Core;
 use crate::paths::{is_plain_relative, single_segment};
-use crate::restos::RestoreMarker;
+use crate::restos::{RestoreMarker, RestorePlan};
 use crate::{Error, Result};
 
 pub const BACKUP_SCHEMA: u32 = 1;
@@ -90,7 +90,7 @@ pub struct BackupRequest {
     pub automatic: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RestoreMode {
     /// Replaces all of `game/`.
@@ -234,7 +234,10 @@ impl Core {
     /// The instance, with the turn to copy or replace its files: a backup made while another one is
     /// restored would mix two states. The turns of the index and of `instance.json` are taken after
     /// this one, never before; and the safety copy leaves it before its restore begins.
-    async fn copy_turn(&self, instance_id: &str) -> Result<(Instance, Option<fs::File>)> {
+    pub(crate) async fn copy_turn(
+        &self,
+        instance_id: &str,
+    ) -> Result<(Instance, Option<fs::File>)> {
         let id = self.get_instance(instance_id).await?.id;
         let name = format!("backup-{id}");
         let turn = match take_turn(self.paths().root(), &name, Some(COPY_WAIT)).await {
@@ -573,6 +576,70 @@ impl Core {
             ))),
             Err(e) => Err(e),
         }
+    }
+
+    /// The end of [`RestoreJob::run`], for a restore whose Shard was killed with its files already
+    /// swapped. It can be repeated if it is cut too. The previous files stay set aside: this
+    /// deletes nothing.
+    pub(crate) async fn finish_restore(
+        &self,
+        instance_id: &str,
+        epoch: i64,
+        plan: RestorePlan,
+    ) -> Result<()> {
+        let dir = self.instance_dir(instance_id)?;
+        // Only what is still as the restore saw it: anything else was changed later.
+        if let Some((from, to)) = &plan.content {
+            let _turn = self.save_turn("content").await;
+            let path = dir.join("content.json");
+            let now = fs::read(&path).ok();
+            if now.as_deref().map(to_text) == *from {
+                let bytes = if plan.mode == RestoreMode::ModsAndSettings {
+                    with_mods_from(to.as_bytes(), now.as_deref())
+                } else {
+                    to.clone().into_bytes()
+                };
+                write_atomic_std(&path, &bytes)?;
+            }
+        }
+        if plan.game.is_some() || plan.java.is_some() {
+            self.update_instance_checking(instance_id, false, |i| {
+                if let Some((_, to)) = plan.game.filter(|(from, _)| *from == i.game) {
+                    i.game = to;
+                }
+                if let Some((_, to)) = plan.java.filter(|(from, _)| *from == i.java) {
+                    i.java = to;
+                }
+            })
+            .await?;
+        }
+        let game = self.instance_game_dir(instance_id)?;
+        let [target, _, old] = swap_paths(plan.mode, &dir, epoch);
+        let root = if plan.mode == RestoreMode::WorldsOnly {
+            game
+        } else {
+            old.clone()
+        };
+        let from = old.clone();
+        let failed = blocking(
+            move || {
+                let omitted: Vec<_> = collect_game_items(&root, &mut Vec::new())?
+                    .iter()
+                    .filter(|p| **p != from)
+                    .filter_map(|p| Some(target.join(p.strip_prefix(&from).ok()?)))
+                    .collect();
+                Ok(bring_back_omitted(&from, &target, &omitted))
+            },
+            &old,
+        )
+        .await?;
+        for note in failed {
+            tracing::warn!(instance = %instance_id, "{note}");
+        }
+        if plan.mode != RestoreMode::WorldsOnly {
+            self.forget_applied_fixes(instance_id).await;
+        }
+        Ok(())
     }
 
     /// The zip of a backup, or `no_backup` if it is not on disk.
@@ -1213,6 +1280,22 @@ impl Walk<'_> {
 // Restaurar
 // ---------------------------------------------------------------------------
 
+/// What a restore of `epoch` replaces, where it extracts and where it sets aside what was there.
+pub(crate) fn swap_paths(mode: RestoreMode, instance_dir: &Path, epoch: i64) -> [PathBuf; 3] {
+    let game = instance_dir.join("game");
+    let target = match mode {
+        RestoreMode::WorldsOnly => game.join("saves"),
+        RestoreMode::Full | RestoreMode::ModsAndSettings => game,
+    };
+    let beside = |state: &str| {
+        let mut path = target.clone().into_os_string();
+        path.push(format!(".{state}-{epoch}"));
+        PathBuf::from(path)
+    };
+    let (new, old) = (beside("new"), beside("old"));
+    [target, new, old]
+}
+
 struct RestoreJob {
     core: Core,
     instance_id: String,
@@ -1393,14 +1476,33 @@ impl RestoreJob {
         let core = &self.core;
         let turn = run_to_end(&self.instance_dir, async {
             let turn = core.sessions_turn().await;
-            let now = core.get_instance(&self.instance_id).await?.game;
+            let now = core.get_instance(&self.instance_id).await?;
             core.ensure_instance_stopped(&self.instance_id).await?;
             let before = &self.game_before;
-            if (&now.mc, now.loader) != (&before.mc, before.loader) {
+            if (&now.game.mc, now.game.loader) != (&before.mc, before.loader) {
                 return Err(Error::InvalidInput(
                     "the instance changed version or loader meanwhile: nothing was restored".into(),
                 ));
             }
+            // If Shard is killed with the files already swapped, the next start does the rest.
+            marker.write_plan(&RestorePlan {
+                mode: self.mode,
+                set_aside: match self.mode {
+                    RestoreMode::ModsAndSettings => settings_names_in(&target)?,
+                    _ if fs::symlink_metadata(&target).is_ok() => vec![target_name.clone()],
+                    _ => Vec::new(),
+                },
+                content: content.as_deref().map(|to| {
+                    let from = fs::read(self.instance_dir.join("content.json")).ok();
+                    (from.as_deref().map(to_text), to_text(to))
+                }),
+                game: self.game.clone().map(|to| (now.game, to)),
+                java: match &java {
+                    Some(Ok(to)) => Some((now.java, to.clone())),
+                    _ => None,
+                },
+                last_game: core.last_game_opened(&self.instance_id).await,
+            })?;
             Ok(turn)
         })
         .inspect_err(|_| {
@@ -1411,6 +1513,8 @@ impl RestoreJob {
         // deleted. In "mods and settings" only the settings entries are swapped.
         // If going back fails too, what was extracted stays: with it, the next start tries again.
         let discard_staging = || {
+            // First: without the staging folder, a swap undone looks like one that ended.
+            marker.forget_plan();
             let set_aside = parent.join(format!("{target_name}.old-{epoch}"));
             if fs::symlink_metadata(set_aside).is_err() {
                 let _ = fs::remove_dir_all(&staging);
@@ -1432,6 +1536,8 @@ impl RestoreJob {
         };
         let mut content_restored = false;
         let content_json = self.instance_dir.join("content.json");
+        #[cfg(test)]
+        tests::pause(&content_json);
         // Another Shard may be adding to it what it has just installed.
         let content_turn = run_to_end(&self.instance_dir, async {
             Ok(core.save_turn("content").await)
@@ -1484,10 +1590,14 @@ impl RestoreJob {
                 return Err(e);
             }
         }
+        // What the backup never stores is kept. If something does not go back in its place, the
+        // previous copy stays so as not to lose it.
+        let failed = match &old {
+            Some(old) => bring_back_omitted(old, &target, &omitted),
+            None => Vec::new(),
+        };
+        marker.forget_plan();
         if let Some(old) = &old {
-            // What the backup never stores is kept. If something does not go back in its place, the
-            // previous copy stays so as not to lose it.
-            let failed = bring_back_omitted(old, &target, &omitted);
             // Deleting a big folder takes a while, and nothing uses it any more.
             drop(turn);
             if !failed.is_empty() {
@@ -2020,6 +2130,10 @@ fn take_away(path: &Path, to: &Path) {
     if fs::rename(path, to).is_err() {
         let _ = remove_any(path);
     }
+}
+
+fn to_text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 fn write_atomic_std(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -2833,6 +2947,195 @@ mod tests {
             assert_eq!(nombres(&dir, left), [""; 0]);
             assert_eq!(nombres(&killed_dir, left), [""; 0]);
         }
+    }
+
+    /// An instance whose backup has other files, content and settings (and, if `mode` brings it
+    /// back, another version), with things in `game/` that no backup holds.
+    async fn instance_to_restore(core: &Core, mode: RestoreMode) -> (String, PathBuf, String) {
+        let id = instance(core, "Pruebas").await;
+        let dir = core.instance_dir(&id).unwrap();
+        let fill = |text: &str| {
+            for path in ["saves/m/level.dat", "mods/m.jar", "options.txt"] {
+                put(&dir.join("game").join(path), text);
+            }
+            let content = format!(r#"{{"files":[{{"type":"mod","file":"{text}"}}]}}"#);
+            put(&dir.join("content.json"), &content);
+        };
+        core.update_instance(&id, |i| {
+            i.java.memory_mb = Some(3000);
+            if mode == RestoreMode::Full {
+                i.game.mc = "1.20.1".into();
+            }
+        })
+        .await
+        .unwrap();
+        fill("old");
+        let request = BackupRequest::default();
+        let backup = core.create_backup(&id, request).await.unwrap();
+        core.update_instance(&id, |i| {
+            i.java.memory_mb = Some(6000);
+            i.game.mc = "1.21".into();
+        })
+        .await
+        .unwrap();
+        fill("current");
+        put(&dir.join("game/logs/latest.log"), "log");
+        put(&dir.join("game/saves/w.tmp/level.dat"), "in no backup");
+        put(&dir.join("game/mods/mine.tmp"), "in no backup");
+        (id, dir, backup.id)
+    }
+
+    /// Restores in `mode` and returns the data folder as a Shard killed right before writing `file`
+    /// would leave it. The restore itself goes on, once `alive` has run, to its end.
+    async fn killed_before_writing(
+        core: &Core,
+        (id, dir, backup): &(String, PathBuf, String),
+        mode: RestoreMode,
+        file: &str,
+        alive: impl AsyncFnOnce(),
+    ) -> (tempfile::TempDir, PathBuf) {
+        let (swapped, go_on) = pause_at(&dir.join(file));
+        let restore = tokio::spawn({
+            let (core, id, backup) = (core.clone(), id.clone(), backup.clone());
+            async move {
+                core.restore_backup_without_safety_copy(&id, &backup, mode)
+                    .await
+            }
+        });
+        tokio::task::spawn_blocking(move || swapped.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let killed = tempfile::tempdir().unwrap();
+        let killed_dir = killed.path().join("instances").join(id);
+        copy_as_left(dir, &killed_dir);
+        alive().await;
+        go_on.send(()).unwrap();
+        restore.await.unwrap().unwrap();
+        (killed, killed_dir)
+    }
+
+    /// [`snapshot`] without what a restore sets aside.
+    fn in_place(dir: &Path) -> BTreeMap<String, Option<String>> {
+        let mut all = snapshot(dir);
+        all.retain(|path, _| !path.contains(".old-"));
+        all
+    }
+
+    /// The files are swapped and Shard is killed before saving the version or the records: the next
+    /// start leaves the same as a restore that ends, and the previous files are still there. Also
+    /// if it is killed again meanwhile. Another Shard does not touch the restore while it is alive.
+    #[tokio::test]
+    async fn a_restore_killed_after_the_swap_is_finished_by_the_next_start() {
+        for (mode, file) in [
+            (RestoreMode::Full, "content.json"),
+            (RestoreMode::Full, "instance.json"),
+            (RestoreMode::ModsAndSettings, "content.json"),
+            (RestoreMode::ModsAndSettings, "instance.json"),
+            (RestoreMode::WorldsOnly, "content.json"),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let core = core(tmp.path()).await;
+            let made = instance_to_restore(&core, mode).await;
+            let dir = &made.1;
+            let another_opens = async || {
+                let state = || {
+                    let copy = tempfile::tempdir().unwrap();
+                    copy_as_left(dir, copy.path());
+                    snapshot(copy.path())
+                };
+                let halfway = state();
+                crate::testutil::core(tmp.path()).await;
+                assert_eq!(state(), halfway, "{mode:?}");
+            };
+            let (killed, killed_dir) =
+                killed_before_writing(&core, &made, mode, file, another_opens).await;
+            let restored = snapshot(dir);
+            assert_eq!(restored, in_place(dir), "nothing is left behind");
+            let plan = fs::read_dir(&killed_dir).unwrap().flatten();
+            let plans: Vec<_> = plan
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "json"))
+                .filter(|p| p.to_string_lossy().contains(".restoring-"))
+                .map(|p| (fs::read_to_string(&p).unwrap(), p))
+                .collect();
+
+            crate::testutil::core(killed.path()).await;
+            assert_eq!(in_place(&killed_dir), restored, "{mode:?}, {file}");
+            let old = snapshot(&killed_dir);
+            assert!(
+                old.iter()
+                    .any(|(p, text)| p.contains(".old-") && text.as_deref() == Some("current")),
+                "{mode:?}: {old:?}"
+            );
+
+            // Killed again at the very end, before forgetting that restore.
+            assert_eq!(plans.len(), 1);
+            fs::write(&plans[0].1, &plans[0].0).unwrap();
+            fs::write(plans[0].1.with_extension(""), "").unwrap();
+            crate::testutil::core(killed.path()).await;
+            assert_eq!(snapshot(&killed_dir), old, "{mode:?}, {file}");
+        }
+    }
+
+    /// Killed before the swap ends, everything goes back as it was: neither the version nor the
+    /// records are those of the backup.
+    #[tokio::test]
+    async fn a_restore_killed_before_the_swap_ends_changes_nothing() {
+        for (mode, target) in [
+            (RestoreMode::Full, "game"),
+            (RestoreMode::WorldsOnly, "game/saves"),
+        ] {
+            for set_aside in [true, false] {
+                let tmp = tempfile::tempdir().unwrap();
+                let core = core(tmp.path()).await;
+                let made = instance_to_restore(&core, mode).await;
+                let before = snapshot(&made.1);
+                let nothing = async || {};
+                let (killed, dir) =
+                    killed_before_writing(&core, &made, mode, "content.json", nothing).await;
+                // Back to an earlier step of the swap.
+                let marker = nombres(&dir, ".restoring-").remove(0);
+                let epoch = marker.trim_start_matches(".restoring-");
+                let epoch = epoch.trim_end_matches(".json");
+                let with = |state: &str| dir.join(format!("{target}.{state}-{epoch}"));
+                fs::rename(dir.join(target), with("new")).unwrap();
+                if !set_aside {
+                    fs::rename(with("old"), dir.join(target)).unwrap();
+                }
+                crate::testutil::core(killed.path()).await;
+                assert_eq!(snapshot(&dir), before, "{mode:?}, {set_aside}");
+            }
+        }
+    }
+
+    /// A cut restore is not finished while another Shard copies the instance, nor ever if the game
+    /// was opened after it: its worlds are already those of the version that is saved.
+    #[tokio::test]
+    async fn a_cut_restore_is_not_finished_when_in_doubt() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let mode = RestoreMode::Full;
+        let made = instance_to_restore(&core, mode).await;
+        let nothing = async || {};
+        let (killed, dir) =
+            killed_before_writing(&core, &made, mode, "content.json", nothing).await;
+        let left = snapshot(&dir);
+
+        let name = format!("backup-{}", made.0);
+        let copying = take_turn(killed.path(), &name, None).await.unwrap();
+        crate::testutil::core(killed.path()).await;
+        assert_eq!(snapshot(&dir), left);
+        drop(copying);
+
+        put(
+            &dir.join(crate::sessions::RECORD_FILE),
+            r#"{"started_at":1700000000,"pid":null,"running":false,"ended_at":1700000100}"#,
+        );
+        let mut played = snapshot(&dir);
+        played.retain(|path, _| !path.starts_with(".restoring-"));
+        crate::testutil::core(killed.path()).await;
+        assert_eq!(snapshot(&dir), played);
     }
 
     /// Changing the version from another window while the backup is extracted: its files are not

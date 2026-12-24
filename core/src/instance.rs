@@ -830,10 +830,12 @@ impl Core {
     /// to the original), nor symbolic links; play time starts from zero. The default name is
     /// "<nombre> (copia)" and the id comes from it as on create (`-2`, `-3`… if taken): it never
     /// writes over another instance. With the game open it fails with `instance_running` (the
-    /// worlds would be copied half saved). In Bedrock only the record is copied: the packs and
-    /// worlds live in the engine's folder, which both share.
+    /// worlds would be copied half saved); a backup or a restore under way is waited for. In
+    /// Bedrock only the record is copied: the packs and worlds live in the engine's folder, which
+    /// both share.
     pub async fn duplicate_instance(&self, id: &str, name: Option<&str>) -> Result<Instance> {
-        let original = self.get_instance(id).await?;
+        // Until the copy is made: in the middle of a restore it would mix two states.
+        let (original, _turn) = self.copy_turn(id).await?;
         let last_game = self.last_game_opened(&original.id).await;
         self.ensure_instance_stopped(&original.id).await?;
         let name = match name.map(str::trim) {
@@ -914,7 +916,7 @@ impl Core {
 
     /// Which game was the last one to open, by its record (`None`: there is none or it cannot be
     /// read).
-    async fn last_game_opened(&self, id: &str) -> Option<(i64, Option<u32>)> {
+    pub(crate) async fn last_game_opened(&self, id: &str) -> Option<(i64, Option<u32>)> {
         let record = self.last_launch(id).await.ok()??;
         Some((record.started_at, record.pid))
     }
@@ -4017,6 +4019,41 @@ mod tests {
             let left = std::fs::read_dir(core.paths().instances_dir()).unwrap();
             assert_eq!(left.count(), 1);
         }
+    }
+
+    /// While a backup of the instance is being restored, duplicating it waits: the copy has the
+    /// files and the version of after, not half of each.
+    #[tokio::test]
+    async fn duplicating_waits_for_a_restore_in_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = nueva(&core, "Survival").await.id;
+        let mods = core.instance_game_dir(&id).unwrap().join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::write(mods.join("m.jar"), "before").unwrap();
+        // The turn that a restore keeps from its start to its end.
+        let restoring = crate::file_lock::take_turn(dir.path(), &format!("backup-{id}"), None)
+            .await
+            .unwrap();
+        let copying = tokio::spawn({
+            let (core, id) = (core.clone(), id.clone());
+            async move { core.duplicate_instance(&id, None).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        std::fs::write(mods.join("m.jar"), "after").unwrap();
+        core.update_instance(&id, |i| i.game.mc = "1.20.1".into())
+            .await
+            .unwrap();
+        drop(restoring);
+        let copy = copying.await.unwrap().unwrap();
+        let copied = core.instance_game_dir(&copy.id).unwrap().join("mods/m.jar");
+        assert_eq!(
+            (
+                copy.game.mc.as_str(),
+                std::fs::read_to_string(copied).unwrap().as_str()
+            ),
+            ("1.20.1", "after")
+        );
     }
 
     /// Two processes that change different fields of the same instance at once (the app and a
