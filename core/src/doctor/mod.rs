@@ -379,6 +379,24 @@ pub fn crash_excerpt(input: &DoctorInput) -> Option<String> {
         })
 }
 
+/// Forge 1.7.10 to 1.12.2 writes the computer's details in the log of every game with the
+/// layout of a crash report. Only its first lines go, from the header to the one that says that it
+/// is not an error: what comes after can be a real crash.
+fn without_specs(log: String) -> String {
+    const HEADER: &str = "---- Minecraft Crash Report ----";
+    const NO_ERROR: &str = "This is just a prompt for computer specs to be printed.";
+    let mut out = String::with_capacity(log.len());
+    let mut rest = log.as_str();
+    while let Some(end) = rest.find(NO_ERROR) {
+        let (before, after) = rest.split_at(end);
+        let start = before.rfind(HEADER).unwrap_or(end);
+        out.push_str(&before[..start]);
+        rest = &after[NO_ERROR.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The file with the most recent modification date that satisfies `accept`.
 pub(crate) async fn newest_file(
     dir: &Path,
@@ -582,7 +600,7 @@ impl Core {
             game_dir.join("logs").join("latest.log"),
         ] {
             if tokio::fs::try_exists(&candidate).await.unwrap_or(false) {
-                log_tail = Some(read_tail(&candidate, LOG_TAIL_BYTES).await?);
+                log_tail = Some(without_specs(read_tail(&candidate, LOG_TAIL_BYTES).await?));
                 mods_changed = is_newer(&game_dir.join("mods"), &candidate).await;
                 break;
             }
