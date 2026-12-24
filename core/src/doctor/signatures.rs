@@ -827,6 +827,10 @@ re!(
     BREAKS_LINE,
     r"(?m)^.*\bis incompatible with\b.*\byet a conflicting version is present\b.*$"
 );
+re!(
+    FABRIC_SOLUTION,
+    r"potential solution has been determined[^\n]*\n((?:[ \t]*- [^\n]*\n?)+)"
+);
 const ANY_VERSION: &str = "is incompatible with any version of";
 re!(FIRST_NUMBER, r"(\d+)");
 re!(FIRST_VERSION, r"\d+(?:\.\d+)+(?:-[a-z0-9.]+)?");
@@ -1126,6 +1130,17 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let (fm, fw) = fabric_dep_issues(&ctx.all);
     missing.extend(fm);
     wrong.extend(fw);
+    // Fabric also lists what an optional part of a mod asks for, and leaves that part out. If the
+    // solution it proposes does not touch Java, what closed the game is the rest.
+    let other = |i: &DepIssue| i.dependency != "java";
+    if missing.iter().chain(&wrong).any(other)
+        && FABRIC_SOLUTION
+            .captures(&ctx.all)
+            .is_some_and(|c| !c[1].contains("(java)") && !c[1].contains("- java "))
+    {
+        missing.retain(other);
+        wrong.retain(other);
+    }
     // What was put in or taken out after that game is no longer a problem.
     if !ctx.input.applied.is_empty() || ctx.input.mods_changed {
         let now = settled::now(ctx.input);
