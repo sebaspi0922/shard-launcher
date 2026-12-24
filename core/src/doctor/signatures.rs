@@ -1959,18 +1959,26 @@ const LOADER_EVIDENCE: [&str; 10] = [
 
 re!(
     SKIPPED_JAR,
-    r"skipping jar\. file (?:mods/)?([^\s]+\.jar) is (?:a fabric mod|for minecraft forge or an older version of neoforge|not a valid mod file)"
+    r"skipping jar\. file (?:mods/)?([^\s]+\.jar) is (?:(a fabric mod)|for minecraft forge or an older version of neoforge|not a valid mod file)"
 );
 re!(
     NON_FABRIC_LIST,
     r"found \d+ non-fabric mods?:\n((?:\s*- [^\n]+\.jar\n?)+)"
 );
 
+fn has_connector(ctx: &Ctx) -> bool {
+    ctx.mods()
+        .iter()
+        .any(|m| m.enabled && tokens(&stem(&m.file_name)).contains(&"connector"))
+}
+
 /// The loader warns in the log that it is skipping a jar from another loader (the game
-/// starts without that mod).
+/// starts without that mod). Connector loads later the ones of Fabric.
 fn skipped_jars<'a>(ctx: &Ctx<'a>) -> Vec<&'a ModFile> {
+    let connector = has_connector(ctx);
     let mut names: Vec<String> = SKIPPED_JAR
         .captures_iter(&ctx.all)
+        .filter(|c| !(connector && c.get(2).is_some()))
         .map(|c| c[1].to_owned())
         .collect();
     for c in NON_FABRIC_LIST.captures_iter(&ctx.all) {
@@ -2025,10 +2033,7 @@ fn wrong_loader_mod(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     if !ctx.crashed || !ctx.has_any(&LOADER_EVIDENCE) {
         return;
     }
-    let has_connector = ctx
-        .mods()
-        .iter()
-        .any(|m| m.enabled && tokens(&stem(&m.file_name)).contains(&"connector"));
+    let has_connector = has_connector(ctx);
     // The table of loaded mods in Forge's crash report: the loader did accept these.
     let loaded: Vec<&str> = ctx
         .primary
