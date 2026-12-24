@@ -1,0 +1,15 @@
+# Only lives in the branch lab/modpack-marathon. It is never merged.
+name: Lab probe
+on:
+  push:
+    branches: [lab/modpack-marathon]
+    paths: [tools/modpack-marathon/probe.txt]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -I tools/modpack-marathon/probe.py $(cat tools/modpack-marathon/probe.txt)
