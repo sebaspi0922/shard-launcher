@@ -16,8 +16,6 @@ dist/
 # Local agent configuration (Claude, Codex); the project's skills are versioned
 .claude/*
 !.claude/skills/
-AGENTS.md
-CLAUDE.md
 !core/tests/fixtures/update/payload.AppImage
 
 # The doctor corpus logs are test data.
