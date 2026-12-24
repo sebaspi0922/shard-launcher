@@ -44,7 +44,7 @@ Before opening the window, `ui/src/libs_linux.rs` looks at the session (the same
 - **Version.** `0.2.1-beta.1` is `0.2.1~beta.1` for dpkg, which puts it before `0.2.1`.
 - **No repository.** There is no apt repository: `apt upgrade` doesn't bring new versions, the notice in the app does.
 
-`tools/release/smoke-deb.sh` tests it in `release.yml` with docker on clean Debian 13, Ubuntu 24.04 and Ubuntu 26.04: it installs, updates (also with the app open), opens the window, runs `shard`, removes and purges, and compares the home folder before and after. When a new Debian stable or Ubuntu LTS comes out, change its list. `lintian` reports two things that are left as they are: the programs have no manual page and, although the section is `games`, they are in `/usr/bin`, where the `shard` command is found in every terminal.
+`tools/release/smoke-deb.sh` tests it in `release.yml` with docker on clean Debian 13, Ubuntu 24.04 and Ubuntu 26.04: it installs, updates (also with the app open), opens the window, runs `shard`, removes and purges, and compares the home folder before and after. When a new Debian stable or Ubuntu LTS comes out, change its list. `lintian` reports three things that are left as they are: the programs have no manual page; although the section is `games`, they are in `/usr/bin`, where the `shard` command is found in every terminal; and they look at dpkg's list of files directly, only to know that Shard came from the `.deb`.
 
 ## Publishing
 
