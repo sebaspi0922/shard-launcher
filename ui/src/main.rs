@@ -555,7 +555,13 @@ fn main() {
     {
         running.replace(Some(rt));
         let running = std::rc::Rc::downgrade(&running);
-        shell.on_end(move || drop(running.upgrade().map(|rt| rt.take())));
+        let people = core_people.clone();
+        shell.on_end(move || {
+            if let Some(people) = people {
+                people.close();
+            }
+            drop(running.upgrade().map(|rt| rt.take()));
+        });
     }
     slint::run_event_loop_until_quit().expect("bucle de eventos");
     if let Some(people) = core_people {
