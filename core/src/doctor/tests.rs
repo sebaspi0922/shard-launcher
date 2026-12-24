@@ -241,10 +241,14 @@ fn old_forge_names_in_the_message_are_read_whole() {
 
     // It was put in after that game: neither missing nor in another version.
     input.log_tail = Some(missing("baubles@[1.5.2,)"));
-    input.mods = vec![m("Baubles-1.12-1.5.2.jar")];
+    input.mods = vec![m("Baubles-forge-mc1.12-1.5.2.jar")];
     input.mods_changed = true;
+    input.last_added = vec!["Baubles-forge-mc1.12-1.5.2.jar".into()];
     let d = analyze(&input);
     assert!(d.iter().all(|x| x.culprit.is_none()), "{d:?}");
+    // It was there, and what came was another one.
+    input.last_added = vec!["other.jar".into()];
+    get(&analyze(&input), "forge_dependency_version_mismatch");
 
     let d = analyze(&log(&missing("jei@[4.0,4.2),[4.5,), baubles")));
     assert_eq!(param(&d[0], "dependencies"), "jei, baubles");

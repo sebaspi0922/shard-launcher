@@ -191,14 +191,19 @@ pub(crate) fn mods_for_id<'m>(mods: &'m [ModFile], id: &str) -> Vec<&'m ModFile>
         .collect()
 }
 
-/// Is there an active file called like that id and nothing else before the version? Not
-/// `jeiintegration` for `jei`: the jars of old Forge do not say their id.
-fn file_named(mods: &[ModFile], id: &str) -> bool {
+/// The active file called like that id and then the version. Not `jeiintegration` for `jei`: the
+/// jars of old Forge do not say their id.
+fn file_named<'m>(mods: &'m [ModFile], id: &str) -> Option<&'m ModFile> {
     let id = norm(id);
-    mods.iter().filter(|m| m.enabled).any(|m| {
-        norm(&stem(&m.file_name))
-            .strip_prefix(&id)
-            .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphabetic()))
+    mods.iter().filter(|m| m.enabled).find(|m| {
+        let name = norm(&stem(&m.file_name));
+        let Some(mut rest) = name.strip_prefix(&id) else {
+            return false;
+        };
+        for word in ["universal", "forge", "mc", "v"] {
+            rest = rest.strip_prefix(word).unwrap_or(rest);
+        }
+        rest.is_empty() || rest.starts_with(|c: char| c.is_ascii_digit())
     })
 }
 
@@ -968,8 +973,9 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         for d in c[3].split(", ") {
             let (id, expected) = d.split_once('@').map_or((d, None), |(i, v)| (i, Some(v)));
             let there = file_named(ctx.mods(), id);
-            // The log is of the last game, and that file may have come after it.
-            if there && ctx.input.mods_changed {
+            // The log is of the last game, and that file is the last one that came.
+            let new = |m: &ModFile| ctx.input.last_added.contains(&m.file_name);
+            if ctx.input.mods_changed && there.is_some_and(new) {
                 ctx.settled.set(true);
                 continue;
             }
@@ -979,7 +985,7 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
                 expected: expected.map(str::to_owned),
                 actual: None,
             };
-            if &c[2] == " versions" || c[2].is_empty() && there {
+            if &c[2] == " versions" || c[2].is_empty() && there.is_some() {
                 wrong.push(issue)
             } else {
                 missing.push(issue)
