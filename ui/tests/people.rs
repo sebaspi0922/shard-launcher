@@ -532,8 +532,10 @@ fn ready(lang: &'static str, design: PeopleDesign) -> App {
     a
 }
 
+type Case = (&'static str, fn(&App));
+
 /// What goes wrong around the usual way, each one in its own window.
-const CASES: &[(&str, fn(&App))] = &[
+const CASES: &[Case] = &[
     ("the strip says that it declines", |a| {
         a.show(Snapshot {
             invites: vec![call("fabric", 0)],
