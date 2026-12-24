@@ -9,7 +9,10 @@ import { DialogActions, FormDialog } from "../components/feedback.slint";
 import { FirstRunState, ImportBody } from "first_run.slint";
 
 export component ImportLayer inherits Rectangle {
+    // The close dialog is on top.
+    in property <bool> covered;
     if FirstRunState.import-open: FormDialog {
+        covered: root.covered;
         title: @tr("importTitle");
         panel-width: 720px;
         dismissed => { FirstRunState.import-open = false; }
