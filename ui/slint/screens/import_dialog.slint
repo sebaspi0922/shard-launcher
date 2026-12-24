@@ -13,9 +13,12 @@ export component ImportLayer inherits Rectangle {
         title: @tr("importTitle");
         panel-width: 720px;
         dismissed => { FirstRunState.import-open = false; }
+        // The button of "nothing found" goes away with a folder chosen by hand, and the focus with it.
+        property <bool> none: body.none;
+        changed none => { if !self.none { self.take-focus(); } }
         Wrapped { text: @tr("firstRunImportBody"); spaced: true; style: Type.body-medium; color: Palette.text-secondary; }
         Rectangle { height: 16px; }
-        ImportBody {
+        body := ImportBody {
             // What the title, the text and the buttons leave in a small window.
             height: min(420px, root.height - 260px);
         }

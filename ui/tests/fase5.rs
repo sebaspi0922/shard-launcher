@@ -1661,6 +1661,53 @@ fn otros_launchers_en_el_asistente() {
     assert_eq!(label(), "Siguiente");
 }
 
+/// Without a mouse: the sources are ticked with Enter, and the focus does not stay on a button
+/// that is gone, where Esc would no longer close.
+fn importar_con_teclado() {
+    let a = app("es");
+    a.ui.set_route(Route::Instances);
+    let st = a.ui.global::<FirstRunState>();
+    let tab_to = |name: &str| {
+        for _ in 0..8 {
+            teclado::tab(&a.ui);
+            if teclado::focused(&a.ui).is_some_and(|f| f.nombre() == name) {
+                return;
+            }
+        }
+        panic!("Tab does not reach {name}");
+    };
+    a.first_run.open_import();
+    a.first_run.sources(Ok(shard_ui::first_run::Sources {
+        others: fixtures::sample_others(),
+        ..Default::default()
+    }));
+    settle();
+    a.rec.take();
+    let ticked = || -> Vec<bool> { st.get_others().iter().map(|o| o.selected).collect() };
+    tab_to("ATLauncher");
+    teclado::enter(&a.ui);
+    settle();
+    assert_eq!(ticked(), [false, true]);
+    assert_eq!(a.rec.take(), ["plan-other /home/user/Juegos/ATLauncher"]);
+    teclado::enter(&a.ui);
+    settle();
+    assert_eq!(ticked(), [false, false]);
+    teclado::esc(&a.ui);
+    assert!(!st.get_import_open());
+
+    a.first_run.open_import();
+    a.first_run.sources(Ok(Default::default()));
+    settle();
+    a.rec.take();
+    tab_to("Elegir carpeta");
+    teclado::enter(&a.ui);
+    assert_eq!(a.rec.take(), ["pick-folder"]);
+    a.first_run.picked(Ok(other(Launcher::PolyMc, "/p/PolyMC")));
+    settle();
+    teclado::esc(&a.ui);
+    assert!(!st.get_import_open(), "Esc after choosing a folder");
+}
+
 /// Why an instance is left out is read to its last letter, in the wizard and in the dialog, with
 /// the smallest window and a name without spaces.
 fn el_motivo_de_omitir_se_lee_entero() {
@@ -1809,5 +1856,6 @@ fn fase5() {
     importar_lo_que_quedo_sin_marcar();
     otros_launchers_en_el_asistente();
     el_motivo_de_omitir_se_lee_entero();
+    importar_con_teclado();
     importar_desde_instancias();
 }

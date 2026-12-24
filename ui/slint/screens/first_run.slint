@@ -8,6 +8,7 @@ import { Fmt } from "../fmt.slint";
 import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton, Checkbox } from "../components/buttons.slint";
 import { EmptyState, ErrorNote } from "../components/feedback.slint";
+import { FocusRing } from "../components/focus.slint";
 import { ColorBadge } from "../components/panels.slint";
 import { Divider } from "../components/controls.slint";
 import { BrandMark, PlayerAvatar, AccountChip } from "../components/shell.slint";
@@ -345,7 +346,15 @@ component SourceCard inherits Rectangle {
                     }
                 }
             }
-            TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.toggle(); } }
+            ring := FocusRing {
+                enabled: root.enabled;
+                ring-x: 4px;
+                ring-y: 4px;
+                ring-width: self.width - 8px;
+                ring-height: self.height - 8px;
+                activated => { root.toggle(); }
+            }
+            TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { ring.clicked(); root.toggle(); } }
         }
         if root.selected: Divider { }
         // El plan solo se ve con el origen elegido.
