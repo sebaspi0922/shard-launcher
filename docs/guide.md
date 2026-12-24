@@ -54,7 +54,7 @@ In **New instance**, choose **Horizon** as the loader. Under **Build**, choose a
 
 ## Use the terminal and MCP
 
-All five packages include `shard`. None of them adds it to the PATH: see [where the executable is](releases.md#the-cli). If you already have it on the PATH, try these commands with an instance named `Forest`.
+All six packages include `shard`. Only the `.deb` adds it to the PATH: for the others, see [where the executable is](releases.md#the-cli). Once you have it on the PATH, try these commands with an instance named `Forest`.
 
 ```sh
 shard --help
