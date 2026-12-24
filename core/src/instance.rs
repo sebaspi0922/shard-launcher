@@ -388,10 +388,11 @@ impl Staging {
     /// gets today's date first, so the sweep does not take the folder for an old one before it
     /// is moved.
     pub(crate) fn release(&self) {
-        if let Some(file) = self.lock.lock().unwrap().take()
-            && let Err(e) = file.set_modified(std::time::SystemTime::now())
-        {
-            tracing::warn!(error = %e, "could not date the staging folder");
+        if let Some(file) = self.lock.lock().unwrap().take() {
+            if let Err(e) = file.set_modified(std::time::SystemTime::now()) {
+                tracing::warn!(error = %e, "could not date the staging folder");
+            }
+            let _ = file.unlock();
         }
     }
 
@@ -400,6 +401,16 @@ impl Staging {
         self.release();
         let _ = tokio::fs::remove_dir_all(&self.backups).await;
         let _ = tokio::fs::remove_dir_all(&self.dir).await;
+    }
+}
+
+/// Closing the file is not enough: a process that another thread starts at that moment has a copy
+/// of it until its own program begins, and the folder would still look in use.
+impl Drop for Staging {
+    fn drop(&mut self) {
+        if let Ok(Some(file)) = self.lock.get_mut() {
+            let _ = file.unlock();
+        }
     }
 }
 
@@ -2102,6 +2113,28 @@ mod tests {
         core.purge_stale_imports(now_secs() + 3 * day).await;
         assert!(!left.exists(), "an interrupted one stays for ever");
         assert!(!backups.exists(), "its backups stay for ever");
+    }
+
+    /// A process that is being started has a copy of the lock until its own program begins.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_process_being_started_does_not_keep_a_staging_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        for released in [false, true] {
+            let staged = core.import_staging_dir().await.unwrap();
+            let left = staged.to_path_buf();
+            let starting = crate::testutil::Starting::new();
+            if released {
+                staged.release();
+            }
+            drop(staged);
+            core.purge_stale_imports(now_secs() + 3 * IMPORT_STAGING_MAX_SECS)
+                .await;
+            let stays = left.exists();
+            starting.finish();
+            assert!(!stays, "an interrupted one stays (released: {released})");
+        }
     }
 
     /// An antivirus or the indexer has a freshly copied backup open: it is waited for, as with the
