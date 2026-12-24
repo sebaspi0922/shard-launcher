@@ -151,6 +151,7 @@ class Marathon:
         self.data = Path(args.data).resolve() / "data"
         self.work = Path(args.data).resolve() / "work"
         self.out = Path(args.out).resolve() / pack["slug"]
+        self.flat_menu = False
         self.deadline = time.time() + args.minutes * 60
         self.max_cases = args.cases
         for d in (self.data, self.work, self.out):
@@ -252,9 +253,11 @@ class Marathon:
                     state = "error_screen"
                     break
                 if marker and now - marker > 15 and (quiet > 15 or now - marker > 90):
-                    # After four minutes of the same it is a menu with a flat color: the picture tells.
+                    # After two minutes of the same it is a menu with a flat color, and from then on it is
+                    # known that this pack has one: the picture tells.
                     flat = still_loading(game)
-                    if not flat or now - marker > 240:
+                    if not flat or self.flat_menu or now - marker > 120:
+                        self.flat_menu |= flat
                         state = "error_screen" if broken else "menu"
                         break
                 if marker is None and idle_since and now - idle_since > 6 and skipped < 3 and skip_update(game):
