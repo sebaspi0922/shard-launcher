@@ -1147,6 +1147,42 @@ fn aviso_de_version_nueva() {
     assert!(!n.get_update_shown());
 }
 
+/// Installed with the `.deb`, the app does not offer to replace itself: it links the new file and
+/// says how to install it, in the strip and in Ajustes.
+fn the_deb_notice_says_how_to_update() {
+    let command = "sudo apt install ./Shard-0.2.2-linux-x86_64.deb";
+    for (lang, hint, download) in [
+        (
+            "es",
+            "Descárgala y, en la carpeta donde quede, ejecuta: ",
+            "Descargar",
+        ),
+        (
+            "en",
+            "Download it and, in the folder where it is, run: ",
+            "Download",
+        ),
+    ] {
+        let a = home_app(lang);
+        a.ctl.update_checked(Some(fixtures::deb_update()), false);
+        settle();
+        let n = a.ui.global::<Notices>();
+        assert!(n.get_update_shown());
+        assert_eq!(n.get_update_status(), format!("{hint}{command}"));
+        assert_eq!(n.get_update_line(), n.get_update_status());
+        assert!(by_id(&a.ui, "update-install").is_empty(), "{lang}");
+        // Not even if something asks for it.
+        n.invoke_update_install();
+        assert_eq!(n.get_update_phase(), UpdatePhase::Available);
+        assert!(!a.log.0.borrow().iter().any(|l| l == "install"), "{lang}");
+        click(&inside(&by_id(&a.ui, "update-banner")[0], download));
+        assert_eq!(
+            a.log.0.borrow().last().unwrap(),
+            "url https://example.invalid/Shard-0.2.2-linux-x86_64.deb"
+        );
+    }
+}
+
 /// The notices have their own room: strips of 52 px under the page, the crash on top, right of
 /// the rail. They cover neither «Jugar» nor the toast.
 fn los_avisos_ocupan_su_sitio() {
@@ -2056,6 +2092,7 @@ fn interacciones() {
     aviso_de_cierre_inesperado();
     cierre_por_senal();
     aviso_de_version_nueva();
+    the_deb_notice_says_how_to_update();
     los_avisos_ocupan_su_sitio();
     inicio_cabe_con_dos_avisos();
     la_franja_del_modpack();

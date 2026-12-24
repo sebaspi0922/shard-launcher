@@ -1788,6 +1788,12 @@
   "updateRestart": "Reiniciar",
   "updateFailed": "No se pudo actualizar",
   "updateManualHint": "Descárgala e instálala a mano.",
+  "updateDebHint": "Descárgala y, en la carpeta donde quede, ejecuta: {command}",
+  "@updateDebHint": {
+    "placeholders": {
+      "command": {}
+    }
+  },
   "settingsUpdates": "Actualizaciones",
   "settingsUpdatesNew": "Nuevas versiones",
   "settingsUpdatesUpToDate": "Tienes la última versión",

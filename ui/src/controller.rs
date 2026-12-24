@@ -1222,6 +1222,9 @@ impl Controller {
                 (UpdateStatus::Installing, _) => t("updateInstalling"),
                 (UpdateStatus::Ready, _) => t("updateReady"),
                 (UpdateStatus::Failed, Some((msg, _))) => format!("{}: {msg}", t("updateFailed")),
+                _ if let Some(command) = &info.install_command => {
+                    fill(t("updateDebHint"), &[("command", command)])
+                }
                 _ if !info.can_install => t("updateManualHint"),
                 _ => info
                     .notes

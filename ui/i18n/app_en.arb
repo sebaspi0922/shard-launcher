@@ -900,6 +900,7 @@
   "updateRestart": "Restart",
   "updateFailed": "Couldn’t update",
   "updateManualHint": "Download it and install it by hand.",
+  "updateDebHint": "Download it and, in the folder where it is, run: {command}",
   "settingsUpdates": "Updates",
   "settingsUpdatesNew": "New versions",
   "settingsUpdatesUpToDate": "You’re on the latest version",
