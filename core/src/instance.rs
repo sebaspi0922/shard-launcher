@@ -2119,25 +2119,12 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_process_being_started_does_not_keep_a_staging_folder() {
-        use std::io::{Read, Write};
-        use std::os::unix::process::CommandExt;
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path()).await;
         for released in [false, true] {
             let staged = core.import_staging_dir().await.unwrap();
             let left = staged.to_path_buf();
-            let (mut started, tell) = std::io::pipe().unwrap();
-            let (wait, mut go) = std::io::pipe().unwrap();
-            let mut command = std::process::Command::new("true");
-            // SAFETY: between `fork` and `exec` it only reads and writes one byte.
-            unsafe {
-                command.pre_exec(move || {
-                    (&tell).write_all(b"x")?;
-                    (&wait).read_exact(&mut [0])
-                });
-            }
-            let starting = std::thread::spawn(move || command.status());
-            started.read_exact(&mut [0]).unwrap();
+            let starting = crate::testutil::Starting::new();
             if released {
                 staged.release();
             }
@@ -2145,9 +2132,7 @@ mod tests {
             core.purge_stale_imports(now_secs() + 3 * IMPORT_STAGING_MAX_SECS)
                 .await;
             let stays = left.exists();
-            // Before any assertion: the process waits for it.
-            go.write_all(b"x").unwrap();
-            assert!(starting.join().unwrap().unwrap().success());
+            starting.finish();
             assert!(!stays, "an interrupted one stays (released: {released})");
         }
     }
