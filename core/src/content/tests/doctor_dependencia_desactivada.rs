@@ -212,6 +212,22 @@ async fn a_damaged_dependency_is_replaced() {
             format!("[main/ERROR]: Incompatible mods found!\nCaused by: java.lang.RuntimeException: Error analyzing [/x/mods/{file}]: java.util.zip.ZipException: error in opening zip file\n"),
         )
         .unwrap();
+        let minute_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(logs.join("latest.log"))
+            .unwrap()
+            .set_modified(minute_ago)
+            .unwrap();
+        let started = crate::fsutil::now_secs() - 60;
+        std::fs::write(
+            env.core
+                .instance_dir(&inst.id)
+                .unwrap()
+                .join(".last_launch.json"),
+            format!(r#"{{"started_at":{started},"running":false}}"#),
+        )
+        .unwrap();
 
         let plan = env.content.identify_and_fix(&inst.id, false).await.unwrap();
 
