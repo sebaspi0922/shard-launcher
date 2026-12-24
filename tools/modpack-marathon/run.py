@@ -260,7 +260,9 @@ class Marathon:
                         self.flat_menu |= flat
                         state = "error_screen" if broken else "menu"
                         break
-                if marker is None and idle_since and now - idle_since > 6 and skipped < 3 and skip_update(game):
+                # The loading screen of NeoForge moves behind that window: there the log is what stops.
+                waits = (idle_since and now - idle_since > 6) or (text and quiet > 15)
+                if marker is None and waits and skipped < 3 and skip_update(game):
                     skipped, idle_since, changed = skipped + 1, None, now
                 # A window with an error does nothing; a game that loads is busy.
                 if marker is None and text and quiet > 30 and idle_since and now - idle_since > 25:
