@@ -4,6 +4,7 @@
 
 pub(crate) mod autofix;
 pub mod bisect;
+mod ending;
 mod fabric_messages;
 mod fixes;
 pub mod identify;
@@ -33,6 +34,7 @@ pub use rules::Evidence;
 
 use crate::instance::LoaderKind;
 use crate::launcher::Core;
+use crate::sessions::Ending;
 use crate::{Error, Result};
 
 /// How much is read from the end of `latest.log`.
@@ -150,6 +152,8 @@ pub struct DoctorInput {
     pub crash_text: Option<String>,
     pub hs_err_text: Option<String>,
     pub log_tail: Option<String>,
+    /// How the process ended, if the launcher saw it.
+    pub ending: Option<Ending>,
     pub mods: Vec<ModFile>,
     pub loader: LoaderKind,
     /// Memoria efectiva de la instancia.
@@ -177,6 +181,7 @@ impl Default for DoctorInput {
             crash_text: None,
             hs_err_text: None,
             log_tail: None,
+            ending: None,
             mods: Vec::new(),
             loader: LoaderKind::Vanilla,
             memory_mb: 4096,
@@ -227,8 +232,9 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
             found.push(d);
         }
     }
-    if found.is_empty() && ctx.crashed {
-        found.push(signatures::unknown_crash(input));
+    let closed_badly = ctx.crashed || input.ending.is_some_and(|e| e.is_failure());
+    if found.is_empty() && closed_badly {
+        found.push(ending::unexplained(input));
     }
     rules::resource_packs(input, &mut found);
     rules::shaders(input, &mut found);
@@ -494,16 +500,12 @@ impl Core {
 
         // Only what is from the last game session counts (with a margin), if it is known.
         // A start time past what `SystemTime` holds (Windows) counts as unknown.
-        let since = self
-            .last_launch(instance_id)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|r| {
-                SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(
-                    r.started_at.saturating_sub(60).max(0) as u64,
-                ))
-            });
+        let last = self.last_launch(instance_id).await.ok().flatten();
+        let since = last.as_ref().and_then(|r| {
+            SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(
+                r.started_at.saturating_sub(60).max(0) as u64,
+            ))
+        });
         let crash_report_path = newest_file(&game_dir.join("crash-reports"), since, |n| {
             n.to_lowercase().ends_with(".txt")
         })
@@ -565,6 +567,7 @@ impl Core {
             crash_text,
             hs_err_text,
             log_tail,
+            ending: last.and_then(|r| r.ending),
             mods,
             loader: instance.game.loader,
             memory_mb: instance.memory_mb(settings.default_memory_mb),

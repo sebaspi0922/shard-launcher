@@ -316,3 +316,32 @@ async fn varios_procesos_que_paran_la_misma_partida_mandan_un_solo_sigterm() {
     assert!(juego.0.wait().unwrap().success(), "terminó por sí mismo");
     assert_eq!(recibidos, 1, "SIGTERM recibidos");
 }
+
+/// Kinds that the doctor gives after a game that ends with `script`, and its health.
+async fn lo_que_dice_el_doctor(script: &str) -> (bool, Vec<String>) {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, id) = instancia_con(dir.path(), script).await;
+    let mut eventos = core.subscribe();
+    let info = core.launch(&id, LaunchOptions::default()).await.unwrap();
+    hasta_el_cierre(&mut eventos, info.game_id).await;
+    let report = core.diagnose(&id).await.unwrap();
+    let kinds = report.diagnoses.iter().map(|d| d.kind.clone()).collect();
+    (report.healthy, kinds)
+}
+
+/// The banner says that the game closed by surprise: the doctor cannot answer that it sees
+/// nothing wrong, even if the game left no report and nothing in the log.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn el_doctor_sabe_que_el_juego_se_cerro_mal_sin_informe() {
+    for (script, esperado) in [
+        ("echo cargando; exit 1", "unknown_crash"),
+        ("echo cargando; kill -SEGV $$", "native_crash_no_report"),
+        ("echo cargando; kill -KILL $$", "closed_by_system"),
+    ] {
+        let (healthy, kinds) = lo_que_dice_el_doctor(script).await;
+        assert!(!healthy, "{script}: {kinds:?}");
+        assert!(kinds.iter().any(|k| k == esperado), "{script}: {kinds:?}");
+    }
+    let (healthy, kinds) = lo_que_dice_el_doctor("echo adios; exit 0").await;
+    assert!(healthy, "un cierre normal: {kinds:?}");
+}
