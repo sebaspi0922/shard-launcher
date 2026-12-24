@@ -199,7 +199,9 @@ Horizon client, Minecraft 26.3).
 ## Play with friends (Java, e4mc)
 
 e4mc publishes a world opened to LAN through a relay; friends add the domain it
-prints as a server address. No server, no port forwarding.
+prints as a server address. No server, no port forwarding. If the friend also has
+the mod (6.0 or newer on both sides), the connection can be direct and each player
+could see the other's IP address.
 
 1. `shard --json lan setup <id> --dry-run`, then without `--dry-run`. A Vanilla
    instance needs `--switch-to-fabric` (moves it to Fabric after a backup): ask the

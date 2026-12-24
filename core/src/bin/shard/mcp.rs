@@ -1787,7 +1787,9 @@ impl Shard {
         description = "Installs or re-enables e4mc in a Java instance (Fabric, Quilt, Forge \
                        or NeoForge): a free mod that publishes a world opened to LAN \
                        through a relay, so friends join with a link, without a server or \
-                       port forwarding. Use it first, before the game is opened, when the \
+                       port forwarding. If the friend also has the mod (6.0 or newer on \
+                       both sides), the connection can be direct and each player could see \
+                       the other's IP address. Use it first, before the game is opened, when the \
                        user wants friends to join their world; it does not return the link: \
                        that is lan_link, once the world is open to LAN. It picks the build \
                        for the loader and Minecraft version and adds Fabric API where e4mc \
