@@ -55,10 +55,22 @@ fn a_mod_that_does_not_go_with_a_newer_java() {
     let j = get(&d, "java_version_mismatch");
     assert_eq!(j.fix, Some(FixAction::InstallJava { major: 8 }));
     assert_eq!(param(j, "only_for"), "hydrogen");
-    // The one of the game is not good for it either: there is none to propose.
-    input.required_java = Some(21);
+    // If the one of the game is not good for it either, nobody says that it is.
+    for java in [16, 17, 21] {
+        input.required_java = Some(java);
+        let d = analyze(&input);
+        let j = get(&d, "java_version_mismatch");
+        assert!(!j.params.contains_key("only_for"), "{j:?}");
+    }
+    // The other way round, the number is what it needs.
+    input.log_tail = Some("- Mod 'Foo' (foo) 1.0 requires any version after 16 of 'OpenJDK 64-Bit Server VM' (java), but only the wrong version is present: 16!\n".into());
+    input.required_java = Some(17);
     let d = analyze(&input);
-    assert_eq!(get(&d, "java_version_mismatch").fix, None);
+    assert!(
+        !get(&d, "java_version_mismatch")
+            .params
+            .contains_key("only_for")
+    );
 }
 
 #[test]
