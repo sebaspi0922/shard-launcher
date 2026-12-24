@@ -4,10 +4,10 @@ Revisé todas las casillas abiertas de #435 contra `main` y busqué errores pare
 
 ## Qué quedó: 8 PR
 
-Estado el 23 de diciembre a las 23:55 UTC. Los fusionados los fusionó la cuenta de Sebas, no esta sesión.
+Estado el 24 de diciembre a las 00:45 UTC. Los fusionados los fusionó la cuenta de Sebas, no esta sesión.
 
 - **Ya en `main`:** de #627 a #633, los siete.
-- **#634:** en borrador y con la CI en verde, pero choca con `main`. La solución está probada, pero sin subir (abajo).
+- **#634:** en borrador, sin choques y con la CI en verde. Listo para revisar.
 
 | PR | Qué arregla |
 |---|---|
@@ -24,14 +24,14 @@ La sesión no tuvo permiso para subir la rama de #634 (`fix/restore-keeps-worlds
 
 Sin PR, por el máximo de 8: `fix/server-stop-saves` (subida). Un servidor propio que se quedó sin vigilante se cerraba sin guardar el mundo. Solo cambia Linux y macOS.
 
-**El choque de #634** está en `update_instance`, en `core/src/instance.rs`: se queda el bloque de `main` con `if check_game && instance.game != saved.game {`. Con esa línea y el `main` de hoy pasan todas las pruebas del núcleo, menos las dos que fallan por correr como root.
+Desde la cuenta de Sebas se resolvió el choque de #634 con `main` y se añadieron más arreglos de restauración. Esos añadidos no los hice ni los revisé yo; solo vi que pasan la CI.
 
 ## Qué probé
 
 - **Cada arreglo** tiene una prueba que falla sin él y pasa con él. Una segunda revisión quitó los arreglos y lo volvió a comprobar.
 - **Todas las ramas juntas** sobre el `main` de hoy: pasan todas las pruebas del núcleo menos dos. Esas dos (`borrar_con_papelera_inaccesible…` e `id_libre_con_instancias_inaccesibles…`) también fallan en `main` aquí, porque la máquina corre como root.
 - **Interfaz con todo junto**: pasan las 337 pruebas internas y los 13 grupos que elegí de las partes tocadas. Los demás los corre la CI.
-- **CI de los PR**: los ocho en verde en Linux y Windows. En #634 es la CI de antes de resolver el choque. La CI de macOS se salta en los PR.
+- **CI de los PR**: los ocho en verde en Linux y Windows. La CI de macOS se salta en los PR.
 
 **No probé:** macOS (nada), Windows más allá de la CI, la app real en una pantalla, Forge o Java descargados de verdad (la red de aquí no deja), ni un corte de luz real.
 
