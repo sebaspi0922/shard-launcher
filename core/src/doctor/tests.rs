@@ -88,6 +88,69 @@ fn asm_no_entiende_la_java_no_propone_instalar() {
     );
 }
 
+/// Legacy Minecraft (1.12.2) and Rapid Optimization (1.7.10) with Java 21: all that the game says.
+#[test]
+fn old_forge_with_a_newer_java() {
+    for text in [
+        "Exception in thread \"main\" java.lang.ClassCastException: class jdk.internal.loader.ClassLoaders$AppClassLoader cannot be cast to class java.net.URLClassLoader (jdk.internal.loader.ClassLoaders$AppClassLoader and java.net.URLClassLoader are in module java.base of loader 'bootstrap')\n\tat net.minecraft.launchwrapper.Launch.<init>(Launch.java:34)\n\tat net.minecraft.launchwrapper.Launch.main(Launch.java:28)\n",
+        // Java 9 and 10 say it like this.
+        "Exception in thread \"main\" java.lang.ClassCastException: java.base/jdk.internal.loader.ClassLoaders$AppClassLoader cannot be cast to java.base/java.net.URLClassLoader\n\tat net.minecraft.launchwrapper.Launch.<init>(Launch.java:34)\n",
+    ] {
+        let mut input = log(text);
+        input.required_java = Some(8);
+        input.mc = Some("1.12.2".into());
+        let d = analyze(&input);
+        assert_eq!(kinds(&d), ["java_version_mismatch"]);
+        assert_eq!(d[0].severity, Severity::Critical);
+        assert_eq!(param(&d[0], "only_for"), "Minecraft 1.12.2");
+        assert!(d[0].evidence.is_some());
+        assert_eq!(d[0].fix, Some(FixAction::InstallJava { major: 8 }));
+    }
+}
+
+/// A relauncher opens old Forge with a newer Java, and there a mod can fail the same way without
+/// closing anything.
+#[test]
+fn the_cast_of_the_class_loader_only_counts_at_the_start() {
+    let mut input = log(
+        "[main/WARN] [somemod]: no classpath\njava.lang.ClassCastException: class jdk.internal.loader.ClassLoaders$AppClassLoader cannot be cast to class java.net.URLClassLoader (x)\n\tat com.example.somemod.Core.init(Core.java:40)\n\tat net.minecraft.launchwrapper.Launch.launch(Launch.java:135)\n\tat net.minecraft.launchwrapper.Launch.<init>(Launch.java:34)\n",
+    );
+    input.required_java = Some(8);
+    assert_eq!(analyze(&input), []);
+}
+
+/// The Pixelmon Modpack (1.16.5) with Java 21: Mixin cannot read the classes of that Java, and the
+/// mod whose turn it was is not to blame.
+#[test]
+fn a_java_that_mixin_cannot_read_blames_no_mod() {
+    let text = "\
+[03:23:03] [main/WARN] [mixin/]: Error loading class: java/lang/String (java.lang.IllegalArgumentException: Class file major version 65 is not supported by active ASM (version 9.0 supports class version 61), reading java.lang.String)
+[03:23:03] [main/FATAL] [mixin/]: Mixin apply failed notenoughcrashes.forge.mixins.json:client.MixinMain -> net.minecraft.client.main.Main: org.spongepowered.asm.mixin.transformer.throwables.InvalidMixinException Unexpecteded ClassMetadataNotFoundException whilst transforming the mixin class
+Caused by: org.spongepowered.asm.mixin.throwables.ClassMetadataNotFoundException: java.lang.String
+[03:23:03] [main/INFO] [STDERR/]: [java.lang.ThreadGroup:uncaughtException:-1]: org.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError: An unexpected critical error was encountered
+";
+    let mut input = log(text);
+    input.required_java = Some(8);
+    input.mods = vec![m("notenoughcrashes-4.1.4+1.16.5-forge.jar")];
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["java_version_mismatch"]);
+    assert_eq!(d[0].severity, Severity::Critical);
+    assert_eq!(d[0].fix, Some(FixAction::InstallJava { major: 8 }));
+
+    // With the Java of the game, or if what cannot be read is not of Java, it is the mod's.
+    input.log_tail = Some(text.replace("reading java.lang.String", "reading com.foo.Bar"));
+    get(&analyze(&input), "mixin_crash_known");
+    input.log_tail = Some(text.into());
+    input.required_java = Some(21);
+    get(&analyze(&input), "mixin_crash_known");
+    input.required_java = Some(8);
+    input.log_tail = Some(text.replace(
+        "Exception: java.lang.String",
+        "Exception: net.minecraft.class_310",
+    ));
+    get(&analyze(&input), "mixin_crash_known");
+}
+
 #[test]
 fn sin_memoria_de_heap_sugiere_mas() {
     let mut input = crash(
