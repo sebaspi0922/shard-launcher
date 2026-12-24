@@ -30,7 +30,7 @@ const CUT_IMPORT_POLL: Duration = Duration::from_millis(500);
 
 /// Must the wizard be shown? Explicitly pending, or unmarked and with no instances or
 /// accounts (`needsFirstRun`). Pending and with an import running, it is the one of another window
-/// (or was: [`FirstRun::wait_for_import`]); unmarked, no window has shown it and the import is the
+/// (or was: [`FirstRun::start`]); unmarked, no window has shown it and the import is the
 /// CLI's.
 pub fn needs_first_run(
     prefs: &UiPrefs,
@@ -402,21 +402,25 @@ impl FirstRun {
         self.refresh();
     }
 
-    /// This window opened with the wizard pending while another process was importing, so it did
-    /// not show it. That process may be one that was killed: until the system ends the copy it was
-    /// at, it still holds the lock of the import.
-    pub fn wait_for_import(&self) {
-        self.actions.watch_import();
+    /// The start of the app: `shown` is what [`needs_first_run`] says. Pending and not shown,
+    /// another process was importing. It may be one that was killed: until the system ends the copy
+    /// it was at, it still holds the lock of the import.
+    pub fn start(&self, shown: bool, prefs: &UiPrefs) {
+        if shown {
+            self.show(0);
+        } else if prefs.first_run_done == Some(false) {
+            self.actions.watch_import();
+        }
     }
 
     /// That import ended without finishing the wizard: it comes back, unless the person already
-    /// went somewhere else.
+    /// went somewhere else or is using Home.
     pub fn import_cut(&self) {
-        let home = self
+        let free = self
             .ui
             .upgrade()
-            .is_some_and(|ui| ui.get_route() == Route::Home);
-        if home {
+            .is_some_and(|ui| ui.get_route() == Route::Home && !ui.get_home_in_use());
+        if free {
             self.show(0);
         }
     }

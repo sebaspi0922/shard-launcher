@@ -491,11 +491,7 @@ fn main() {
             }),
             settings.language.clone(),
         );
-        if first_run {
-            fr.show(0);
-        } else if ui_prefs.first_run_done == Some(false) {
-            fr.wait_for_import();
-        }
+        fr.start(first_run, &ui_prefs);
         fr
     });
 
