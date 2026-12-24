@@ -104,6 +104,29 @@ fn sin_memoria_de_heap_sugiere_mas() {
     assert_eq!(o.confidence, 85);
 }
 
+/// C2ME brings parts for newer Javas, and Fabric lists them next to what is really missing.
+#[test]
+fn the_java_of_an_optional_part_is_not_the_problem() {
+    let text = "[main/ERROR]: Incompatible mods found!\nA potential solution has been determined, this may resolve your problem:\n\t - Install sodium, version 0.8.13+mc1.21.1.\nMore details:\n\t - Mod 'Iris' (iris) 1.8.14 requires any 0.8.x version of sodium, which is missing!\n\t - Mod 'Natives Math' (c2me-opts-natives-math) 0.4.0 requires version 25 or later of 'OpenJDK 64-Bit Server VM' (java), but only the wrong version is present: 21!\n";
+    let d = analyze(&log(text));
+    assert_eq!(kinds(&d), ["missing_dependency"]);
+    assert_eq!(d[0].culprit.as_deref(), Some("sodium"));
+
+    // If the solution has a Java, or there is nothing else, it is.
+    for java in [
+        "\t - Replace 'OpenJDK 64-Bit Server VM' (java) 21 with version 25 or later.\n",
+        "\t - Replace mod 'X' (x) 1.0 with any version that is compatible with:\n\t\t - java 21\n",
+    ] {
+        let d = analyze(&log(
+            &text.replace("More details", &format!("{java}More details"))
+        ));
+        assert!(kinds(&d).contains(&"java_version_mismatch"), "{d:?}");
+    }
+    let alone: Vec<&str> = text.lines().filter(|l| !l.contains("(iris)")).collect();
+    let d = analyze(&log(&alone.join("\n")));
+    assert_eq!(kinds(&d), ["java_version_mismatch"]);
+}
+
 #[test]
 fn sin_memoria_no_pasa_del_70_por_ciento_de_la_ram() {
     let mut input = crash("java.lang.OutOfMemoryError: GC overhead limit exceeded");
