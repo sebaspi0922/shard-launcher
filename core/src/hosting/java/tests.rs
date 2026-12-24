@@ -449,3 +449,90 @@ async fn the_server_game_follows_the_instance_loader() {
         .unwrap_err();
     assert_eq!(e.kind(), "invalid_input", "{e}");
 }
+
+/// A creation that is cut (the terminal is closed, the app quits) while it is still making the
+/// server leaves the whole server or none: one listed without the world that was asked for would
+/// make an empty one on its first start.
+#[test]
+fn a_cut_creation_leaves_no_server_without_its_world() {
+    use crate::testutil::{core, hasta_k_consultas, instance};
+    let mut finished = false;
+    for k in 1..60 {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let core = rt.block_on(core(dir.path()));
+        finished = rt.block_on(async {
+            let id = instance(&core, "Survival").await;
+            let world = core.instance_game_dir(&id).unwrap().join("saves/Casa");
+            std::fs::create_dir_all(&world).unwrap();
+            std::fs::write(world.join("level.dat"), b"level").unwrap();
+            let plan = core
+                .plan_server(&id, ServerGame::Same, Some("Casa"), None)
+                .await
+                .unwrap();
+            hasta_k_consultas(core.create_server(plan), k)
+                .await
+                .is_some()
+        });
+        // What was already on its way to the disk ends.
+        rt.shutdown_timeout(std::time::Duration::from_secs(10));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let servers = rt.block_on(core.hosted_servers()).unwrap();
+        for server in &servers {
+            let world = work(&core, server).join("world/level.dat");
+            assert!(
+                world.is_file(),
+                "cut at poll {k}: {} is listed without its world",
+                server.id
+            );
+        }
+        // Days later, a start deletes what was left half-made.
+        let later = crate::fsutil::now_secs() + 3 * 24 * 3600;
+        rt.block_on(core.purge_stale_imports(later));
+        let left = std::fs::read_dir(core.paths().hosting_dir());
+        assert_eq!(left.map_or(0, Iterator::count), servers.len(), "poll {k}");
+        if finished {
+            break;
+        }
+    }
+    assert!(finished);
+}
+
+/// Made in a hidden folder, a server ends up with its own id everywhere and nothing of that
+/// folder. One that fails leaves nothing.
+#[tokio::test]
+async fn a_server_made_from_an_instance_gets_its_own_id_and_a_failed_one_leaves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = crate::testutil::core(dir.path()).await;
+    let id = crate::testutil::instance(&core, "Survival").await;
+    let world = core.instance_game_dir(&id).unwrap().join("saves/Casa");
+    std::fs::create_dir_all(&world).unwrap();
+    std::fs::write(world.join("level.dat"), b"level").unwrap();
+    let plan = core
+        .plan_server(&id, ServerGame::Same, Some("Casa"), None)
+        .await
+        .unwrap();
+    for expected in ["survival", "survival-2"] {
+        let made = core.create_server(plan.clone()).await.unwrap();
+        assert_eq!(made.server.id, expected);
+        assert_eq!(made.mods.server_id, expected);
+        let folder = core.hosted_server_dir(expected).unwrap();
+        let mut names: Vec<_> = std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["server", "server.json"]);
+        let json = std::fs::read(folder.join("server.json")).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(json["id"], expected);
+    }
+
+    std::fs::remove_dir_all(&world).unwrap();
+    core.create_server(plan).await.unwrap_err();
+    let left = std::fs::read_dir(core.paths().hosting_dir()).unwrap();
+    assert_eq!(left.count(), 2);
+}
