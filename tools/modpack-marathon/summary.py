@@ -58,7 +58,9 @@ def seen(report):
 
 def judge(case, installed):
     truth = case["truth"]
-    ids = {**installed, **truth.get("added", {})}
+    # What an earlier fix put in the pack was not there when its mods were read, and also counts.
+    ids = {**{f: {"own": [f], "inner": []} for f in case["mods_before"] if f.endswith(".jar")},
+           **installed, **truth.get("added", {})}
     ds = seen(case["report"])
     top = ds[0] if ds else None
     guilty = {norm(c) for c in truth["culprits"]}
