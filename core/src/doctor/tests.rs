@@ -1481,6 +1481,16 @@ async fn the_specs_that_old_forge_writes_are_not_a_crash() {
     assert!(report.healthy, "{:?}", report.diagnoses);
     assert_eq!(report.crash_excerpt, None);
 
+    // What Java itself writes when it dies has no time, and comes right after them.
+    write(
+        &log,
+        &format!(
+            "{FORGE_SPECS}#\n# There is insufficient memory for the Java Runtime Environment to continue.\n"
+        ),
+    );
+    let report = core.diagnose(&inst.id).await.unwrap();
+    assert_eq!(report.diagnoses[0].kind, "out_of_memory");
+
     // A crash after them is still seen, and explained by its own lines.
     let crash = "[02:54:10] [Client thread/INFO] [STDOUT]: ---- Minecraft Crash Report ----\n\
         Description: Initializing game\n\njava.lang.OutOfMemoryError: Java heap space\n";
