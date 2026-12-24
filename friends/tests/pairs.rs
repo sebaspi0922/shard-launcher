@@ -388,7 +388,9 @@ async fn removing_and_blocking() {
 
 #[tokio::test]
 async fn a_friend_whose_shard_was_cut_off_can_be_invited_again() {
-    let lab = Lab::new();
+    let mut lab = Lab::new();
+    // The Shard that was cut off does not come back by itself.
+    lab.timing.retry_max = Duration::from_secs(3600);
     lab.befriend(&[(1, "Ana"), (2, "Beto")]);
     let ana = lab.open_at(1, NOW).await;
     let beto = lab.open_at(2, NOW).await;
@@ -445,4 +447,30 @@ async fn using_the_code_of_someone_who_asked_is_a_yes() {
     let made = ana.node.add(beto.link().await).await.unwrap();
     assert_eq!(made, Outcome::Friends);
     beto.sees("Ana").await;
+}
+
+/// Using a link of a friend who is not there: the friendship stays, whatever becomes of the link.
+#[tokio::test]
+async fn a_link_of_a_friend_who_is_away_does_not_end_the_friendship() {
+    const MONTH: i64 = 30 * 86_400;
+    let lab = Lab::new();
+    lab.befriend(&[(1, "Ana"), (2, "Beto")]);
+    let ana = lab.open_at(1, NOW).await;
+    let link = ana.link().await;
+    ana.node.keep_link().await;
+    ana.node.close().await;
+
+    let beto = lab.open_at(2, NOW).await;
+    beto.node.add(link).await.unwrap();
+    let s = beto.now();
+    assert_eq!((s.friends.len(), s.asked.len()), (1, 0));
+    assert_eq!(s.friends[0].name, "Ana");
+    beto.node.close().await;
+
+    // A month later the link is worth nothing, and they are still friends.
+    let ana = lab.open_at(1, NOW + MONTH).await;
+    let beto = lab.open_at(2, NOW + MONTH).await;
+    beto.sees("Ana").await;
+    ana.sees("Beto").await;
+    assert!(ana.now().asking.is_empty());
 }

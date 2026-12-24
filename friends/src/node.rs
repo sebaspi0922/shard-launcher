@@ -1065,6 +1065,12 @@ impl Hub {
         self.punished.retain(|_, until| *until > now);
     }
 
+    /// Who was asked and is not a friend: a link used again with a friend is not a request.
+    fn asked(&self) -> impl Iterator<Item = &Asked> {
+        let friend = |a: &&Asked| self.book.standing(&a.id) != Standing::Friend;
+        self.book.asked.iter().filter(friend)
+    }
+
     // --- Dialing ----------------------------------------------------------------------------
 
     fn dialing(&self) -> usize {
@@ -1079,13 +1085,12 @@ impl Hub {
             .book
             .friends
             .iter()
-            .map(|p| (p.id, None))
-            .chain(
-                self.book
-                    .asked
-                    .iter()
-                    .map(|a| (a.id, Some(a.token.clone()))),
-            )
+            .map(|p| p.id)
+            .chain(self.asked().map(|a| a.id))
+            .map(|id| {
+                let asked = self.book.asked.iter().find(|a| a.id == id);
+                (id, asked.map(|a| a.token.clone()))
+            })
             .filter(|(id, _)| !self.sessions.contains_key(id) && !self.punished.contains_key(id))
             .collect();
         self.retries
@@ -1391,9 +1396,10 @@ impl Hub {
             Standing::Friend | Standing::Stranger if self.book.asked.len() >= MAX_ASKED => {
                 return Err(Error::TooMany);
             }
+            // The friend stays in the list, and the next greeting carries the link.
             Standing::Friend => {
                 self.hang_up(link.peer);
-                self.book.forget(&link.peer);
+                self.book.asked.retain(|a| a.id != link.peer);
             }
             Standing::Stranger => {}
         }
@@ -1523,6 +1529,10 @@ impl Hub {
                 let name = asked.map(|a| a.name.clone()).unwrap_or_default();
                 self.become_friends(Person { id: peer, name });
                 self.send(peer, self.status());
+            } else if self.book.asked.iter().any(|a| a.id == peer) {
+                // Friends for both: the link was not needed.
+                self.book.asked.retain(|a| a.id != peer);
+                let _ = self.save();
             }
             return;
         }
@@ -1756,9 +1766,7 @@ impl Hub {
             friends: friends.collect(),
             asking: self.book.asking.clone(),
             asked: self
-                .book
-                .asked
-                .iter()
+                .asked()
                 .map(|a| Person {
                     id: a.id,
                     name: a.name.clone(),
