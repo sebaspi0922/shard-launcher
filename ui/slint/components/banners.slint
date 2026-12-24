@@ -149,6 +149,7 @@ export component NoticeDock inherits Rectangle {
         accessible-id: "call-banner";
         TextButton {
             text: @tr("peopleDecline");
+            height: 48px;
             accessible-id: "call-strip-decline";
             clicked => { Notices.call-decline(); }
         }

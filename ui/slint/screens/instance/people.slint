@@ -71,7 +71,7 @@ export global PeopleState {
     in property <bool> name-valid;
     in-out property <bool> name-open;
     // Closed without saving.
-    callback close-name;
+    callback name-discarded;
     callback name-edited(string);
     callback turn-on;
     callback turn-off;
@@ -665,7 +665,7 @@ component BlockedDialog inherits FormDialog {
         for person in PeopleState.blocked: HorizontalLayout {
             height: 48px;
             Txt { text: person.name; style: Type.label; horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
-            TextButton { text: @tr("peopleUnblock"); accessible-id: "person-unblock"; clicked => { PeopleState.unblock(person.id); } }
+            TextButton { text: @tr("peopleUnblock"); height: 48px; accessible-id: "person-unblock"; clicked => { PeopleState.unblock(person.id); } }
         }
     }
     DialogActions {
@@ -674,9 +674,13 @@ component BlockedDialog inherits FormDialog {
 }
 
 component NameDialog inherits FormDialog {
+    function close() {
+        PeopleState.name-open = false;
+        PeopleState.name-discarded();
+    }
     title: @tr("peopleRename");
     accessible-id: "people-name-dialog";
-    dismissed => { PeopleState.close-name(); }
+    dismissed => { self.close(); }
     opened => { field.focus(); }
     field := LabeledField {
         label: @tr("peopleNameLabel");
@@ -687,7 +691,7 @@ component NameDialog inherits FormDialog {
         accepted => { if PeopleState.name-valid { PeopleState.save-name(); } }
     }
     DialogActions {
-        TextButton { text: @tr("cancel"); height: 48px; clicked => { PeopleState.close-name(); } }
+        TextButton { text: @tr("cancel"); height: 48px; clicked => { root.close(); } }
         FilledButton { text: @tr("save"); enabled: PeopleState.name-valid; clicked => { PeopleState.save-name(); } }
     }
 }

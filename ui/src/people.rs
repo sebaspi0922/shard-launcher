@@ -371,8 +371,7 @@ impl People {
         on!(me, st, on_turn_on, |p| p.turn_on());
         on!(me, st, on_turn_off, |p| p.actions.turn_off());
         on!(me, st, on_save_name, |p| p.save_name());
-        on!(me, st, on_close_name, |p| {
-            p.state(|st| st.set_name_open(false));
+        on!(me, st, on_name_discarded, |p| {
             let name = p.snapshot.borrow().name.clone();
             p.set_name(&name);
         });
