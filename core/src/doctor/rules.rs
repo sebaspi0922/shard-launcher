@@ -804,7 +804,17 @@ pub(crate) fn resource_packs(input: &DoctorInput, out: &mut Vec<Diagnosis>) {
             continue;
         }
         seen.push(name.clone());
+        let packs = &input.resource_packs;
         let file = name.strip_prefix("file/").unwrap_or(&name).to_owned();
+        // Up to 1.12 all go without `file/`. Later it is one that a mod brings, and not a file,
+        // unless there is one with that name.
+        if file == name
+            && !name.ends_with(".zip")
+            && !packs.contains(&name)
+            && renamed_to(&name, packs).is_none()
+        {
+            continue;
+        }
         if c[2].to_lowercase().contains("exist") {
             let mut d = Diagnosis::new(
                 "resource_pack_missing",
