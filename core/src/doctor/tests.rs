@@ -836,6 +836,32 @@ fn archivo_zip_corrupto_sin_mod_en_la_lista() {
     assert_eq!(x.category, Category::CorruptedFile);
 }
 
+/// NeoForge does not say which file it is: the one that cannot be opened.
+#[test]
+fn a_damaged_file_that_the_log_does_not_name() {
+    let mut input = log(
+        "Failure details:\nAn unexpected IO error occurred trying to setup the game directory\nzip END header not found\n",
+    );
+    input.mods = vec![m("ok.jar"), m("[地图] xaeroworldmap-1.40.11.jar")];
+    let jar = |file: &str, enabled| JarMeta::Corrupt {
+        file: file.into(),
+        enabled,
+        error: "invalid Zip archive".into(),
+    };
+    input.jars = Some(vec![jar("[地图] xaeroworldmap-1.40.11.jar", true)]);
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["corrupted_archive"]);
+    assert_eq!(
+        d[0].fix,
+        Some(FixAction::DisableMod {
+            file_name: "[地图] xaeroworldmap-1.40.11.jar".into()
+        })
+    );
+    // One that is disabled does not stop the game.
+    input.jars = Some(vec![jar("old.jar.disabled", false)]);
+    assert_eq!(get(&analyze(&input), "corrupted_archive").fix, None);
+}
+
 #[test]
 fn options_txt_ilegible() {
     let d = analyze(&log(

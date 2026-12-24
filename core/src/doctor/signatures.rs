@@ -1431,7 +1431,15 @@ fn corrupted_archive(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
                 .iter()
                 .find(|m| m.enabled && m.file_name.to_lowercase() == n)
         })
-        .or_else(|| find_mod_in(ctx.mods(), w));
+        .or_else(|| find_mod_in(ctx.mods(), w))
+        // The log does not always name it: it is the one that cannot be opened.
+        .or_else(|| {
+            let damaged = |m: &&ModFile| {
+                (ctx.input.jars.iter().flatten())
+                    .any(|j| matches!(j, JarMeta::Corrupt { file, .. } if *file == m.file_name))
+            };
+            ctx.mods().iter().filter(|m| m.enabled).find(damaged)
+        });
     let mut d = Diagnosis::new(
         "corrupted_archive",
         Category::CorruptedFile,
