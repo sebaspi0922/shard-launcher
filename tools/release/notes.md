@@ -4,7 +4,7 @@
 
 - **Bedrock.** Crea instancias de Minecraft Bedrock y ábrelas desde Shard. En Windows se abren con el juego de la Microsoft Store; en Linux, con BedrockOnLinux, y en macOS, con Blockintosh: Shard instala estos dos y comprueba la descarga. En Linux y macOS también abre la versión de Android si ya tienes mcpelauncher, con un aviso porque suele ir atrasada. Shard no guarda tu cuenta de Xbox ni de Google: el inicio de sesión lo hace cada motor.
 - **Contenido de Bedrock.** Instala add-ons, texturas y mundos desde un archivo (`.mcpack`, `.mcaddon`, `.mcworld`…) o búscalos en CurseForge con tu clave de API. En macOS se importan desde el propio motor.
-- **Jugar con amigos.** Las instancias Java tienen una pestaña «Amigos»: Shard instala el mod e4mc y, cuando abres tu mundo en LAN, te da un link para invitar. Tus amigos no tienen que instalar e4mc y no hay que abrir puertos. La conexión suele pasar por los servidores de e4mc. Si tú y tu amigo tienen una versión reciente del mod, puede ser directa, y cada uno podría ver la IP del otro.
+- **Jugar con amigos.** Las instancias Java tienen una pestaña «Amigos»: Shard instala el mod e4mc y, cuando abres tu mundo en LAN, el link para invitar aparece ahí y en `shard lan link`. Funciona con Fabric, Quilt, Forge y NeoForge. En Minecraft 26.3, abrir en LAN está en **Esc → Opciones del mundo**. Tus amigos no tienen que instalar e4mc y no hay que abrir puertos. La conexión suele pasar por los servidores de e4mc. Si tú y tu amigo tienen una versión reciente del mod, puede ser directa, y cada uno podría ver la IP del otro.
 - **Parar una partida.** «Jugar» pasa a ser «Parar» mientras el juego está abierto. Shard pregunta antes, le pide al juego que guarde y se cierre, y espera hasta un minuto antes de cerrarlo a la fuerza. Con BedrockOnLinux sal antes del mundo: lo último que hiciste puede no guardarse. Si Bedrock se abre con la Microsoft Store, Blockintosh o mcpelauncher, ciérralo desde el propio juego.
 - **Interfaz.** Hay menos recuadros, la barra lateral muestra el nombre de cada sección, Ajustes tiene un índice y los avisos salen en una franja abajo, sin tapar nada. Las instalaciones nuevas empiezan con el estilo Shard, negro cálido y ámbar. Si ya usabas Shard, conservas el tuyo; el nuevo está en Ajustes.
 - **Crear y encontrar instancias.** Al crear una instancia eliges primero la edición (Java, Bedrock u Horizon) y después solo ves sus opciones. Si tienes de más de una, puedes filtrar la lista.
@@ -29,6 +29,8 @@
 
 ## Qué falta todavía
 
+- El link de «Amigos» se probó con juegos reales solo en Linux. Si no aparece en Windows o macOS, abre un issue.
+- En Windows, con Minecraft 1.20.4 o anterior y el juego en español o francés, el link puede seguir a la vista después de `/e4mc stop`, hasta que salgas del mundo.
 - Bedrock y Horizon todavía no se han jugado en un equipo real con Windows. Si algo falla, abre un issue.
 - En Windows, Bedrock abre la versión que tengas de la Store: Shard no elige otra. La versión de Android (mcpelauncher) no está en Windows.
 - Blockintosh en macOS está menos probado que el resto, y «Parar» todavía no se ha probado con juegos reales en macOS.
@@ -51,7 +53,7 @@ Los paquetes se compilan en GitHub Actions. Puedes comprobar su integridad con `
 
 - **Bedrock.** Create Minecraft Bedrock instances and open them from Shard. On Windows they open with the Microsoft Store game; on Linux, with BedrockOnLinux, and on macOS, with Blockintosh: Shard installs these two and checks the download. On Linux and macOS it also opens the Android version if you already have mcpelauncher, with a notice because it usually lags behind. Shard doesn't store your Xbox or Google account: each engine handles the sign-in.
 - **Bedrock content.** Install add-ons, texture packs and worlds from a file (`.mcpack`, `.mcaddon`, `.mcworld`…) or search for them on CurseForge with your API key. On macOS you import them from the engine itself.
-- **Playing with friends.** Java instances have a "Friends" tab: Shard installs the e4mc mod and, when you open your world to LAN, gives you an invite link. Your friends don't have to install e4mc, and there are no ports to open. The connection usually goes through e4mc's servers. If you and your friend both have a recent version of the mod, it can be direct, and each of you could see the other's IP address.
+- **Playing with friends.** Java instances have a "Friends" tab: Shard installs the e4mc mod and, when you open your world to LAN, the invite link appears there and in `shard lan link`. It works with Fabric, Quilt, Forge and NeoForge. In Minecraft 26.3, opening to LAN is under **Esc → World Options**. Your friends don't have to install e4mc, and there are no ports to open. The connection usually goes through e4mc's servers. If you and your friend both have a recent version of the mod, it can be direct, and each of you could see the other's IP address.
 - **Stopping a game.** "Play" turns into "Stop" while the game is open. Shard asks first, tells the game to save and close, and waits up to a minute before forcing it to close. With BedrockOnLinux, leave the world first: the last thing you did may not be saved. If Bedrock opens with the Microsoft Store, Blockintosh or mcpelauncher, close it from the game itself.
 - **Interface.** There are fewer boxes, the sidebar shows the name of each section, Settings has an index, and notices appear in a strip at the bottom without covering anything. New installs start with the Shard style, warm black and amber. If you already used Shard, you keep yours; the new one is in Settings.
 - **Creating and finding instances.** When you create an instance you first choose the edition (Java, Bedrock or Horizon) and then see only its options. If you have more than one edition, you can filter the list.
@@ -76,6 +78,8 @@ Los paquetes se compilan en GitHub Actions. Puedes comprobar su integridad con `
 
 ## Not there yet
 
+- The "Friends" link was tested with real games only on Linux. If it doesn't appear on Windows or macOS, please open an issue.
+- On Windows, with Minecraft 1.20.4 or older and the game in Spanish or French, the link may stay in view after `/e4mc stop`, until you leave the world.
 - Bedrock and Horizon haven't been played on a real Windows computer yet. If something breaks, please open an issue.
 - On Windows, Bedrock opens whatever version you have from the Store: Shard doesn't pick another one. The Android version (mcpelauncher) isn't available on Windows.
 - Blockintosh on macOS is less tested than the rest, and "Stop" hasn't been tested with real games on macOS yet.

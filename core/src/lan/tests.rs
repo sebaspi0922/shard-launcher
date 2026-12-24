@@ -808,49 +808,104 @@ async fn con_el_juego_cerrado_no_hay_link_aunque_el_log_lo_tenga() {
 
 // ---- Reading the log ----
 
+// Real lines, from games opened by Shard with e4mc 6.2.3 and the game in Spanish. Fabric and
+// Quilt write no logger; Forge and NeoForge do, and the date only in their file.
 const FABRIC_OK: &str =
-    "[18:42:07] [Netty Epoll Client IO #0/INFO] (e4mc) Domain assigned: lobo-gris.cl.e4mc.link";
-const NEOFORGE_OK: &str = "[19Dec2026 18:42:07.512] [Netty Epoll Client IO #0/INFO] [e4mc/]: \
-                           Domain assigned: rio-azul.cl.e4mc.link";
+    "[09:06:44] [Netty Server IO #3/INFO]: Domain assigned: neurotic-slug.cl.e4mc.link";
+const QUILT_OK: &str =
+    "[09:20:18] [Netty Server IO #3/INFO]: Domain assigned: partridge-chive.cl.e4mc.link";
+const NEOFORGE_OK: &str =
+    "[09:22:30] [Netty Server IO #5/INFO] [e4mc/]: Domain assigned: revoke-disrupt.cl.e4mc.link";
+const NEOFORGE_FILE_OK: &str = "[24dic2026 09:22:30.809] [Netty Server IO #5/INFO] [e4mc/]: \
+                                Domain assigned: revoke-disrupt.cl.e4mc.link";
+const FORGE_FILE_OK: &str = "[24dic.2026 09:26:20.907] [Netty Server IO #3/INFO] [e4mc/]: \
+                             Domain assigned: entree-consumer.cl.e4mc.link";
 
 fn link(d: &str) -> Option<LanLogLine> {
     Some(LanLogLine::Link(d.into()))
 }
 
 #[test]
-fn lee_el_dominio_con_el_formato_de_fabric_y_de_neoforge() {
-    assert_eq!(parse_log_line(FABRIC_OK), link("lobo-gris.cl.e4mc.link"));
-    assert_eq!(parse_log_line(NEOFORGE_OK), link("rio-azul.cl.e4mc.link"));
-    // Spaces and Windows line ending at the end; ANSI colors in the console.
-    assert_eq!(
-        parse_log_line(&format!("{FABRIC_OK}  \r")),
-        link("lobo-gris.cl.e4mc.link")
-    );
-    assert_eq!(
-        parse_log_line(&format!("\x1b[32m{FABRIC_OK}\x1b[0m")),
-        link("lobo-gris.cl.e4mc.link")
-    );
+fn reads_the_domain_as_each_loader_writes_it() {
+    for (line, domain) in [
+        (FABRIC_OK, "neurotic-slug.cl.e4mc.link"),
+        (QUILT_OK, "partridge-chive.cl.e4mc.link"),
+        (NEOFORGE_OK, "revoke-disrupt.cl.e4mc.link"),
+        (NEOFORGE_FILE_OK, "revoke-disrupt.cl.e4mc.link"),
+        (FORGE_FILE_OK, "entree-consumer.cl.e4mc.link"),
+    ] {
+        assert_eq!(parse_log_line(line), link(domain), "{line}");
+        // Spaces and Windows line ending at the end; ANSI colors in the console.
+        for l in [format!("{line}  \r"), format!("\x1b[32m{line}\x1b[0m")] {
+            assert_eq!(parse_log_line(&l), link(domain), "{l:?}");
+        }
+    }
     // A relay without its own subdomain is valid too.
     assert_eq!(
         parse_log_line(&FABRIC_OK.replace(".cl.e4mc.link", ".e4mc.link")),
-        link("lobo-gris.e4mc.link")
+        link("neurotic-slug.e4mc.link")
+    );
+}
+
+#[test]
+fn reads_the_domain_from_the_threads_of_other_versions() {
+    // Real games: Minecraft 26.3, and e4mc 5.5.2 in 1.21.1.
+    assert_eq!(
+        parse_log_line(
+            "[09:35:11] [Netty Epoll IO #1/INFO]: Domain assigned: those-reputably.cl.e4mc.link"
+        ),
+        link("those-reputably.cl.e4mc.link")
+    );
+    assert_eq!(
+        parse_log_line(
+            "[09:39:24] [nioEventLoopGroup-2-1/INFO]: Domain assigned: pasta-ambush.cl.e4mc.link"
+        ),
+        link("pasta-ambush.cl.e4mc.link")
+    );
+    // The other names Minecraft gives them since 1.21.11, on Windows and on macOS.
+    for thread in ["Netty NIO IO #2", "Netty Kqueue IO #2"] {
+        let l = FABRIC_OK.replace("Netty Server IO #3", thread);
+        assert_eq!(
+            parse_log_line(&l),
+            link("neurotic-slug.cl.e4mc.link"),
+            "{l}"
+        );
+    }
+    // The mod's id, and so its logger, up to 5.5.4.
+    let l = NEOFORGE_OK.replace("[e4mc/]", "[e4mc_minecraft/]");
+    assert_eq!(
+        parse_log_line(&l),
+        link("revoke-disrupt.cl.e4mc.link"),
+        "{l}"
     );
 }
 
 #[test]
 fn el_chat_no_da_link_aunque_copie_la_linea() {
     let falsas = [
-        // What a player writes, as the client saves it.
-        "[18:42:07] [Render thread/INFO] (Minecraft) [CHAT] <Ana> Domain assigned: lobo-gris.cl.e4mc.link",
-        "[18:42:07] [Render thread/INFO] (Minecraft) [CHAT] (e4mc) Domain assigned: lobo-gris.cl.e4mc.link",
-        "[18:42:07] [Render thread/INFO] [minecraft/ChatComponent]: [CHAT] [e4mc/]: Domain assigned: lobo-gris.cl.e4mc.link",
-        // And as the integrated server saves it, without `[CHAT]` (also a player named e4mc).
-        "[18:42:07] [Server thread/INFO] (Minecraft) <e4mc> Domain assigned: lobo-gris.cl.e4mc.link",
-        "[18:42:07] [Server thread/INFO] (Minecraft) <Ana> (e4mc) Domain assigned: lobo-gris.cl.e4mc.link",
-        "[18:42:07] [Server thread/INFO] (Minecraft) [Ana] (e4mc) Domain assigned: lobo-gris.cl.e4mc.link",
-        "[19Dec2026 18:42:07.512] [Server thread/INFO] [minecraft/MinecraftServer]: <Ana> [e4mc/]: Domain assigned: lobo-gris.cl.e4mc.link",
+        // `/say`, `/me`, the chat and `/tellraw` in a real game: what the integrated server
+        // writes and what the client writes.
+        "[09:20:21] [Server thread/INFO]: [Not Secure] [Probador2] Domain assigned: falso-say.cl.e4mc.link",
+        "[09:20:21] [Render thread/INFO]: [CHAT] [Probador2] Domain assigned: falso-say.cl.e4mc.link",
+        "[09:20:23] [Server thread/INFO]: [Not Secure] * Probador2 Domain assigned: falso-me.cl.e4mc.link",
+        "[09:20:23] [Render thread/INFO]: [CHAT] * Probador2 Domain assigned: falso-me.cl.e4mc.link",
+        "[09:20:25] [Server thread/INFO]: [Not Secure] <Probador2> Domain assigned: falso-chat.cl.e4mc.link",
+        "[09:20:25] [Render thread/INFO]: [CHAT] <Probador2> Domain assigned: falso-chat.cl.e4mc.link",
+        "[09:20:27] [Render thread/INFO]: [System] [CHAT] Domain assigned: falso-raw.cl.e4mc.link",
+        "[24dic2026 09:22:25.291] [Render thread/INFO] [net.minecraft.client.gui.components.ChatComponent/]: [System] [CHAT] Domain assigned: falso-raw.cl.e4mc.link",
+        // A mod or a data pack can leave the message without the author's name.
+        "[09:20:25] [Server thread/INFO]: Domain assigned: falso-chat.cl.e4mc.link",
+        "[09:20:25] [Render thread/INFO]: Domain assigned: falso-chat.cl.e4mc.link",
+        "[09:22:25] [Server thread/INFO] [minecraft/MinecraftServer]: Domain assigned: falso-chat.cl.e4mc.link",
+        // The header copied inside the message.
+        "[09:20:25] [Server thread/INFO]: <Ana> [Netty Server IO #3/INFO]: Domain assigned: falso-chat.cl.e4mc.link",
+        "[09:20:25] [Server thread/INFO]: [e4mc/]: Domain assigned: falso-chat.cl.e4mc.link",
+        "[09:20:25] [Server thread/INFO]: [Netty Server IO #3/INFO]: Domain assigned: falso-chat.cl.e4mc.link",
+        "[09:22:25] [Server thread/INFO] [minecraft/MinecraftServer]: [e4mc/]: Domain assigned: falso-chat.cl.e4mc.link",
+        // A player's name in what the network threads write.
+        "[09:20:25] [Netty Server IO #3/INFO]: Disconnecting Ana: Domain assigned: falso-chat.cl.e4mc.link",
         // `[CHAT]` anywhere in a good line.
-        &FABRIC_OK.replace("(e4mc) ", "(e4mc) [CHAT] "),
+        &FABRIC_OK.replace("Domain", "[CHAT] Domain"),
         &format!("{FABRIC_OK} [CHAT]"),
     ];
     for l in falsas {
@@ -872,11 +927,11 @@ fn solo_acepta_dominios_de_e4mc() {
         "lobo_gris.cl.e4mc.link",
         "lobo-gris..e4mc.link",
     ] {
-        let l = FABRIC_OK.replace("lobo-gris.cl.e4mc.link", d);
+        let l = FABRIC_OK.replace("neurotic-slug.cl.e4mc.link", d);
         assert_eq!(parse_log_line(&l), None, "{d}");
     }
-    // The same said by another logger does not count.
-    let otro = FABRIC_OK.replace("(e4mc)", "(otromod)");
+    // The same said by another logger does not count, not even on a network thread.
+    let otro = NEOFORGE_OK.replace("[e4mc/]", "[otromod/]");
     assert_eq!(parse_log_line(&otro), None);
     // Nor does something after the domain.
     assert_eq!(parse_log_line(&format!("{FABRIC_OK} y algo")), None);
@@ -885,28 +940,39 @@ fn solo_acepta_dominios_de_e4mc() {
 #[test]
 fn reconoce_el_fin_de_la_publicacion() {
     for l in [
-        // 1.18 and 1.19, without a tag.
-        "[18:50:00] [Render thread/INFO] (Minecraft) [CHAT] Local game no longer publicly hosted",
-        "[19Dec2026 18:50:00.001] [Render thread/INFO] [minecraft/ChatComponent]: [CHAT] Local game no longer publicly hosted",
-        // Since 1.19.1, with the system messages tag.
-        "[18:50:00] [Render thread/INFO] (Minecraft) [System] [CHAT] Local game no longer publicly hosted",
-        "[19Dec2026 18:50:00.001] [Render thread/INFO] [minecraft/ChatComponent]: [System] [CHAT] Local game no longer publicly hosted",
-        "[18:50:00] [Netty Epoll Client IO #0/ERROR] (e4mc) error in e4mc",
-        "[18:50:00] [Server thread/INFO] (Minecraft) Stopping server",
-        "[19Dec2026 18:50:00.001] [Server thread/INFO] [minecraft/MinecraftServer]: Stopping server",
+        // `/e4mc stop` in a real game, in Spanish.
+        "[09:20:31] [Render thread/INFO]: [System] [CHAT] Se ha dejado de compartir públicamente tu partida",
+        "[09:22:27] [Render thread/INFO] [minecraft/ChatComponent]: [System] [CHAT] Se ha dejado de compartir públicamente tu partida",
+        "[24dic2026 09:22:27.022] [Render thread/INFO] [net.minecraft.client.gui.components.ChatComponent/]: [System] [CHAT] Se ha dejado de compartir públicamente tu partida",
+        // On Windows the console does not come in UTF-8.
+        "[09:20:31] [Render thread/INFO]: [System] [CHAT] Se ha dejado de compartir p\u{FFFD}blicamente tu partida",
+        // In languages without a translation, in English; 1.18 and 1.19 have no tag.
+        "[09:20:31] [Render thread/INFO]: [System] [CHAT] Local game no longer publicly hosted",
+        "[09:20:31] [Render thread/INFO]: [CHAT] Local game no longer publicly hosted",
+        "[09:20:31] [Render thread/INFO]: [System] [CHAT] 不再公开托管本地游戏",
+        // e4mc opens another session (`/e4mc restart`), whether it manages or not.
+        "[09:20:35] [e4mc_minecraft-init/INFO]: using relay cl",
+        "[09:26:35] [e4mc_minecraft-init/INFO] [e4mc/]: using relay cl",
+        "[09:20:35] [e4mc_minecraft-init/ERROR]: error in e4mc",
+        // Leaving the world in a real game.
+        "[09:20:41] [Server thread/INFO]: Stopping server",
+        "[09:22:47] [Server thread/INFO] [minecraft/MinecraftServer]: Stopping server",
+        "[24dic2026 09:22:47.937] [Server thread/INFO] [net.minecraft.server.MinecraftServer/]: Stopping server",
     ] {
         assert_eq!(parse_log_line(l), Some(LanLogLine::Ended), "{l}");
     }
     // A player who writes it does not close anything.
     for l in [
-        "[18:50:00] [Render thread/INFO] (Minecraft) [CHAT] <Ana> Local game no longer publicly hosted",
-        "[18:50:00] [Render thread/INFO] (Minecraft) [System] [CHAT] <Ana> Local game no longer publicly hosted",
-        "[18:50:00] [Render thread/INFO] (Minecraft) [Not Secure] [CHAT] <Ana> Local game no longer publicly hosted",
-        "[18:50:00] [Render thread/INFO] (Minecraft) [Not Secure] [CHAT] Local game no longer publicly hosted",
-        "[18:50:00] [Render thread/INFO] (Minecraft) [CHAT] [System] [CHAT] Local game no longer publicly hosted",
-        "[18:50:00] [Server thread/INFO] (Minecraft) <Ana> Stopping server",
-        "[18:50:00] [Server thread/INFO] (Minecraft) [Ana] Stopping server",
-        "[18:50:00] [Render thread/INFO] (Minecraft) [CHAT] <Ana> error in e4mc",
+        "[09:20:29] [Server thread/INFO]: [Not Secure] [Probador2] Stopping server",
+        "[09:20:29] [Render thread/INFO]: [CHAT] [Probador2] Stopping server",
+        "[09:20:29] [Render thread/INFO]: [CHAT] <Ana> Local game no longer publicly hosted",
+        "[09:20:29] [Render thread/INFO]: [System] [CHAT] <Ana> Se ha dejado de compartir públicamente tu partida",
+        "[09:20:29] [Render thread/INFO]: [Not Secure] [CHAT] <Ana> Local game no longer publicly hosted",
+        "[09:20:29] [Render thread/INFO]: [Not Secure] [CHAT] Local game no longer publicly hosted",
+        "[09:20:29] [Render thread/INFO]: [CHAT] [System] [CHAT] Local game no longer publicly hosted",
+        "[09:20:29] [Server thread/INFO]: <Ana> Stopping server",
+        "[09:20:29] [Server thread/INFO]: [Not Secure] <Ana> [e4mc_minecraft-init/INFO]: using relay cl",
+        "[09:20:29] [Render thread/INFO]: [CHAT] <Ana> [e4mc_minecraft-init/INFO]: using relay cl",
     ] {
         assert_eq!(parse_log_line(l), None, "{l}");
     }
@@ -914,18 +980,35 @@ fn reconoce_el_fin_de_la_publicacion() {
 
 #[test]
 fn el_link_vigente_es_el_ultimo_que_no_se_cerro() {
-    let cierre = "[18:50:00] [Render thread/INFO] (Minecraft) [System] [CHAT] Local game no \
-                  longer publicly hosted";
+    let cierre = "[09:20:31] [Render thread/INFO]: [System] [CHAT] Se ha dejado de compartir \
+                  públicamente tu partida";
     assert_eq!(link_in([]), None);
     assert_eq!(
-        link_in(["[18:42:00] [main/INFO] (Minecraft) Loading", FABRIC_OK]),
-        Some("lobo-gris.cl.e4mc.link".into())
+        link_in([
+            "[09:06:43] [Render thread/INFO]: Started serving on 38269",
+            FABRIC_OK
+        ]),
+        Some("neurotic-slug.cl.e4mc.link".into())
     );
     assert_eq!(link_in([FABRIC_OK, cierre]), None);
     assert_eq!(
-        link_in([FABRIC_OK, cierre, NEOFORGE_OK]),
-        Some("rio-azul.cl.e4mc.link".into())
+        link_in([FABRIC_OK, cierre, QUILT_OK]),
+        Some("partridge-chive.cl.e4mc.link".into())
     );
+}
+
+#[test]
+fn an_e4mc_error_keeps_a_link_that_still_works() {
+    // A real game whose direct connection failed: the link went on answering through the relay.
+    let after = [
+        "[09:21:33] [Netty Server IO #3/INFO]: Domain assigned: viewing-olympics.cl.e4mc.link",
+        "[09:21:33] [Netty Server IO #4/ERROR]: error in e4mc",
+        "java.net.ConnectException: null",
+    ];
+    assert_eq!(link_in(after), Some("viewing-olympics.cl.e4mc.link".into()));
+    // From there `/e4mc restart` ends the old link without saying so.
+    let restart = "[09:21:50] [e4mc_minecraft-init/INFO]: using relay cl";
+    assert_eq!(link_in(after.into_iter().chain([restart])), None);
 }
 
 /// A good line with `[CHAT]` inserted anywhere.
@@ -959,7 +1042,7 @@ proptest! {
     #[test]
     fn el_link_siempre_es_un_dominio_de_e4mc(l in prop_oneof![
         "\\PC{0,80}",
-        "[a-zA-Z0-9.\\-]{0,40}".prop_map(|d| format!("[1:00:00] [t/INFO] (e4mc) Domain assigned: {d}")),
+        "[a-zA-Z0-9.\\-]{0,40}".prop_map(|d| format!("[1:00:00] [Netty Server IO #3/INFO]: Domain assigned: {d}")),
     ]) {
         if let Some(LanLogLine::Link(d)) = parse_log_line(&l) {
             prop_assert!(DOMINIO_E4MC.is_match(&d), "{}", d);

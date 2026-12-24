@@ -172,13 +172,26 @@ Today `stop_game` kills the group with `SIGKILL` and there is no gentle shutdown
 
 - Live: the watcher in `launch.rs` looks at each `GameLog`.
 - If the game was opened detached (the MCP does it this way): `lan_link` reads the tail of the log with `read_log`.
-- The line comes from the `e4mc` logger: `Domain assigned: <dominio>`. It is accepted if it meets all of this:
+- The line is `Domain assigned: <dominio>`. How it starts depends on the loader, not on the system. Seen in real games on Linux with e4mc 6.2.3:
+
+  | Loader | Line |
+  |---|---|
+  | Fabric, Quilt | `[09:06:44] [Netty Server IO #3/INFO]: Domain assigned: …` (`Netty Epoll IO` in 26.3) |
+  | NeoForge, Forge | `[09:22:30] [Netty Server IO #5/INFO] [e4mc/]: Domain assigned: …`; in `game/logs/latest.log`, with the date: `[24dic2026 09:22:30.809]` |
+
+- It is accepted if it meets all of this:
   - It does not contain `[CHAT]`, so nobody can forge it by typing in chat.
-  - It carries `e4mc` before `Domain assigned:`.
+  - Right before `Domain assigned:` comes the `e4mc` logger. Fabric and Quilt do not write the logger: there, the thread has to be one e4mc speaks from (a network thread of the integrated server, or e4mc's own). Chat, commands and names are written from `Server thread` and `Render thread`.
   - The domain matches `^[a-z0-9-]+-[a-z0-9-]+\.([a-z0-9-]+\.)*e4mc\.link$`.
 - The log text is data. It is never interpreted as a command or opened as a URL.
-- The link is cleared when `Local game no longer publicly hosted` is seen or when the game ends.
-- [VERIFICAR the exact prefix of the line and the real domain with a real session. The mod's code says `LOGGER.info("Domain assigned: {}", domain)`; the format the loader gives it was not seen.]
+- The link is cleared with any of these:
+  - The answer to `/e4mc stop`, in each language e4mc is translated to (`Local game no longer publicly hosted` in the rest).
+  - A line from the `e4mc_minecraft-init` thread, which opens each session: `/e4mc restart` closes the previous one without saying so.
+  - `Stopping server`, which the integrated server writes when the player leaves the world. It is missing when Shard stops the game, because log4j closes first.
+  - The end of the game.
+- `error in e4mc` does not clear it. e4mc writes the same line when only its direct connection fails, and there the link still works through the relay. If the relay itself drops the session, the log may say nothing and the link stays until the world closes.
+- On Windows with Java 17 or older (Minecraft up to 1.20.4) the game's console is not UTF-8, and `launch.rs` drops the lines with accents of a game opened from the app. There, after `/e4mc stop` in a language with accents, the link also stays until the world closes.
+- What the text of the log cannot tell apart: a mod that writes a player's text with its line breaks could forge a whole line, header included. Minecraft escapes them in the chat.
 
 ### Players and world copy
 
@@ -448,7 +461,6 @@ All consulted on 2026-12-19.
 - The Shard code cited.
 
 **Assumed, marked [VERIFICAR]:**
-- The real format of the e4mc line in the log and the domain of a live session.
 - The IPC messages of `playitd`, the linking URL and whether the native binary reads the key from an environment variable.
 - The limits of playit's free plan and whether UDP is free.
 - The `server/json` endpoint of Fabric.

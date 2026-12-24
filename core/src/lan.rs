@@ -537,7 +537,7 @@ impl Core {
 pub enum LanLogLine {
     /// e4mc published the world with this domain.
     Link(String),
-    /// The link is no longer valid: `/e4mc stop`, an e4mc failure or the world closed.
+    /// The link is no longer valid: `/e4mc stop`, another session or the world closed.
     Ended,
 }
 
@@ -548,42 +548,71 @@ macro_rules! re {
     };
 }
 
-// log4j header: `[hora] [hilo/NIVEL] ` and the logger right after it, as written by Fabric
-// and Quilt (`(e4mc) `) and Forge and NeoForge (`[e4mc/]: `). Anchored at the start: the chat
-// that the integrated server writes without `[CHAT]` (`(Minecraft) <Ana> …`) carries the
-// game's logger in front and does not go through e4mc's.
-// [VERIFICAR the exact prefix with a real session; it comes from each loader's log4j
-// patterns, not from a log seen.]
-const CABECERA: &str = r"^\[[^\[\]]*\] \[[^\[\]]*/[A-Z]+\] ";
-const LOGGER_E4MC: &str = r"(?:\(e4mc\) |\[e4mc/[^\[\]]*\]: )";
-const CUALQUIER_LOGGER: &str = r"(?:\([^()]*\) |\[[^\[\]]*\]: )";
+// The start of a line. Minecraft's own log4j configuration, the one Vanilla, Fabric and Quilt
+// use on every system, writes `[hora] [hilo/NIVEL]: ` and not who speaks. Forge and NeoForge
+// bring theirs, with the logger: `[hora] [hilo/NIVEL] [e4mc/]: `.
+const CABECERA: &str = r"^\[[^\[\]]*\] \[[^\[\]]*/[A-Z]+\](?: \[[^\[\]]*\])?: ";
+// The start of a line that only e4mc writes: its logger (`e4mc_minecraft` before 6.0) or, where
+// there is none, the thread. e4mc speaks from the network threads of the integrated server
+// (`Netty Server IO #3`; since 1.21.11, `Netty NIO IO #3` or the system's own) and from Netty's
+// unnamed ones up to 5.5.2. What a player can write (chat, commands, names) comes out of
+// `Server thread` and `Render thread`, and in the network threads always after a text of the
+// game's.
+const CABECERA_E4MC: &str = r"^\[[^\[\]]*\] (?:\[[^\[\]]*/[A-Z]+\] \[e4mc(?:_minecraft)?/[^\[\]]*\]|\[(?:Netty (?:(?:Epoll )?Server|NIO|Epoll|Kqueue) IO #\d+|nioEventLoopGroup-\d+-\d+)/[A-Z]+\]): ";
 
 // `LOGGER.info("Domain assigned: {}", domain)` en `QuiclimeSession.java`.
 re!(
     DOMINIO_ASIGNADO,
-    &format!(r"{CABECERA}{LOGGER_E4MC}Domain assigned: (?P<domain>\S+)$")
+    &format!(r"{CABECERA_E4MC}Domain assigned: (?P<domain>\S+)$")
 );
-// `LOGGER.error("error in e4mc", e)`: the session is left broken.
+// The thread that opens a session, before it has a domain. `/e4mc restart` closes the previous one
+// and writes nothing else about it. An `error in e4mc` from another thread is not a sign of that:
+// it is the same line when only the direct connection fails, and the link works through the relay.
 re!(
-    FALLO_E4MC,
-    &format!(r"{CABECERA}{LOGGER_E4MC}error in e4mc$")
+    SESION_NUEVA,
+    r"^\[[^\[\]]*\] \[e4mc_minecraft-init/[A-Z]+\]"
 );
-// Response to `/e4mc stop` (`text.e4mc_minecraft.closeServer`): it arrives through the chat,
-// so only the system message as is is valid, without a player's `<nombre>` in front. Since
-// 1.19.1 `ChatComponent` writes the message tag before `[CHAT]`, and the tag of a system
-// message is `[System]` (that of unsigned chat, `[Not Secure]`, is not valid).
-re!(
-    PUBLICACION_PARADA,
-    &format!(
-        r"{CABECERA}{CUALQUIER_LOGGER}(?:\[System\] )?\[CHAT\] Local game no longer publicly hosted$"
-    )
-);
-// The integrated server stops when leaving the world, and with it the publication.
-// [VERIFICAR with a real session that e4mc does not keep publishing after that line.]
-re!(
-    SERVIDOR_PARADO,
-    &format!(r"{CABECERA}{CUALQUIER_LOGGER}Stopping server$")
-);
+
+/// Response to `/e4mc stop` (`text.e4mc_minecraft.closeServer`) in each language e4mc has it;
+/// the game shows the others in English. No version since 3.2 has changed them.
+const TEXTOS_PARADA: [&str; 11] = [
+    "Local game no longer publicly hosted",
+    "Se ha dejado de compartir públicamente tu partida",
+    "Le jeu local n'est plus hébergé publiquement",
+    "Kohalik mäng ei ole enam avalikult hostitud",
+    "Permainan tempatan tidak lagi dianjurkan secara terbuka",
+    "ڤرماٴينن تمڤتن تيدق لاݢي دأنجورکن سچارا تربوک",
+    "Το τοπικό παιχνίδι δεν εξυπηρετήται δημόσια πλέον",
+    "Локальна гра більше не є загальнодоступною",
+    "로컬 게임이 더이상 공개되지 않습니다",
+    "不再公开托管本地游戏",
+    "本地遊戲不再公開託管",
+];
+
+// It arrives through the chat, so only the system message as is is valid, without a player's
+// `<nombre>` in front. Since 1.19.1 `ChatComponent` writes the message tag before `[CHAT]`, and
+// the tag of a system message is `[System]` (that of unsigned chat, `[Not Secure]`, is not
+// valid).
+static PUBLICACION_PARADA: LazyLock<Regex> = LazyLock::new(|| {
+    let mut textos = String::new();
+    for c in TEXTOS_PARADA.join("|").chars() {
+        if c.is_ascii() {
+            textos.push(c);
+        } else {
+            // On Windows, with Java 17 or older, the game's console is not UTF-8 and the letter
+            // can arrive broken.
+            textos.push_str(&format!("[{c}?\u{FFFD}]"));
+        }
+    }
+    Regex::new(&format!(
+        r"{CABECERA}(?:\[System\] )?\[CHAT\] (?:{textos})$"
+    ))
+    .expect("valid regular expression")
+});
+// The integrated server stops when leaving the world, and e4mc closes its session right after
+// this line. It is missing when the game is closed from outside (Shard's Stop button): log4j
+// closes first, and there the end of the game ends the link.
+re!(SERVIDOR_PARADO, &format!(r"{CABECERA}Stopping server$"));
 // Format given by the relay (`palabra-palabra.<relay>.e4mc.link`), in lowercase.
 re!(
     DOMINIO_E4MC,
@@ -593,15 +622,15 @@ re!(
 /// Maximum length of a domain name.
 const MAX_DOMINIO: usize = 253;
 
-/// Reads a line of the game log. It only accepts the domain written by e4mc's logger (never
-/// a line with `[CHAT]`, which anyone in the game can write) and with the format of e4mc
-/// domains.
+/// Reads a line of the game log. It only accepts the domain written by e4mc's logger or from
+/// its threads (never a line with `[CHAT]`, which anyone in the game can write) and with the
+/// format of e4mc domains.
 pub fn parse_log_line(line: &str) -> Option<LanLogLine> {
     // The watcher passes every line through here: the cheap checks first.
     let candidata = [
         "Domain assigned: ",
-        "error in e4mc",
-        "publicly hosted",
+        "[e4mc_minecraft-init/",
+        "[CHAT] ",
         "Stopping server",
     ]
     .iter()
@@ -621,7 +650,7 @@ pub fn parse_log_line(line: &str) -> Option<LanLogLine> {
         return (domain.len() <= MAX_DOMINIO && DOMINIO_E4MC.is_match(domain))
             .then(|| LanLogLine::Link(domain.to_owned()));
     }
-    (FALLO_E4MC.is_match(linea) || SERVIDOR_PARADO.is_match(linea)).then_some(LanLogLine::Ended)
+    (SESION_NUEVA.is_match(linea) || SERVIDOR_PARADO.is_match(linea)).then_some(LanLogLine::Ended)
 }
 
 /// The current link after these lines, in order: the last domain, unless publishing stopped

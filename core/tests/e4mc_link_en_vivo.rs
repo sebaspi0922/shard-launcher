@@ -1,6 +1,6 @@
 //! The e4mc link arrives over the bus while the game writes to its output, and
 //! `lan_link` reads it from the log while the session is still open. The "game" is an
-//! `sh` script that prints the lines e4mc would write.
+//! `sh` script that prints lines that real games wrote.
 #![cfg(unix)]
 
 mod comun;
@@ -15,14 +15,15 @@ use lcore::launch::LaunchOptions;
 
 const CLIENTE: &[u8] = b"cliente";
 
-const SALIDA: &str = r#"echo '[12:00:00] [Render thread/INFO] (Minecraft) [CHAT] <Ana> Domain assigned: falso-link.cl.e4mc.link'
-echo '[12:00:01] [Netty Epoll Client IO #0/INFO] (e4mc) Domain assigned: lobo-gris.cl.e4mc.link'
-echo '[12:00:02] [Render thread/INFO] (Minecraft) [CHAT] Local game no longer publicly hosted'
-echo '[12:00:03] [Netty Epoll Client IO #0/INFO] (e4mc) Domain assigned: rio-azul.cl.e4mc.link'
-echo '[12:00:04] [Render thread/INFO] (Minecraft) [System] [CHAT] Local game no longer publicly hosted'
-echo '[19Dec2026 12:00:05.000] [Netty Epoll Client IO #0/INFO] [e4mc/]: Domain assigned: mar-verde.cl.e4mc.link'
-echo '[19Dec2026 12:00:06.000] [Render thread/INFO] [minecraft/ChatComponent]: [System] [CHAT] Local game no longer publicly hosted'
-echo '[12:00:07] [Netty Epoll Client IO #0/INFO] (e4mc) Domain assigned: sol-rojo.cl.e4mc.link'
+const SALIDA: &str = r#"echo '[09:20:15] [Server thread/INFO]: [Not Secure] <Ana> Domain assigned: falso-link.cl.e4mc.link'
+echo '[09:20:15] [Render thread/INFO]: [CHAT] <Ana> Domain assigned: falso-link.cl.e4mc.link'
+echo '[09:20:18] [Netty Server IO #3/INFO]: Domain assigned: partridge-chive.cl.e4mc.link'
+echo '[09:20:31] [Render thread/INFO]: [System] [CHAT] Se ha dejado de compartir públicamente tu partida'
+echo '[09:20:36] [Netty Server IO #5/INFO]: Domain assigned: violate-hacked.cl.e4mc.link'
+echo '[09:20:41] [Server thread/INFO]: Stopping server'
+echo '[09:22:30] [Netty Server IO #5/INFO] [e4mc/]: Domain assigned: revoke-disrupt.cl.e4mc.link'
+echo '[09:22:47] [Server thread/INFO] [minecraft/MinecraftServer]: Stopping server'
+echo '[09:26:20] [Netty Server IO #3/INFO] [e4mc/]: Domain assigned: entree-consumer.cl.e4mc.link'
 while :; do sleep 0.05; done"#;
 
 /// The e4mc events of the session, up to `parar` (included) or its `GameExited`.
@@ -93,11 +94,11 @@ async fn el_link_llega_por_el_bus_y_se_lee_del_log() {
     let mut rx = core.subscribe();
     let info = core.launch(&id, LaunchOptions::default()).await.unwrap();
     let vistos = eventos_lan(&mut rx, info.game_id, |e| {
-        dominio(e) == Some("sol-rojo.cl.e4mc.link")
+        dominio(e) == Some("entree-consumer.cl.e4mc.link")
     })
     .await;
-    // Chat does not count; each close (untagged, as in 1.18, and with the `[System]` of
-    // 1.19.1 onward, in Fabric and in Forge) arrives between two links.
+    // Chat does not count; each close (`/e4mc stop` and leaving the world, in Fabric and in
+    // NeoForge) arrives between two links.
     assert!(
         matches!(
             vistos.as_slice(),
@@ -117,10 +118,10 @@ async fn el_link_llega_por_el_bus_y_se_lee_del_log() {
     assert_eq!(
         links,
         [
-            "lobo-gris.cl.e4mc.link",
-            "rio-azul.cl.e4mc.link",
-            "mar-verde.cl.e4mc.link",
-            "sol-rojo.cl.e4mc.link"
+            "partridge-chive.cl.e4mc.link",
+            "violate-hacked.cl.e4mc.link",
+            "revoke-disrupt.cl.e4mc.link",
+            "entree-consumer.cl.e4mc.link"
         ]
     );
     if let Event::LanLink { instance_id, .. } = &vistos[0] {
@@ -138,7 +139,7 @@ async fn el_link_llega_por_el_bus_y_se_lee_del_log() {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert_eq!(leido.as_deref(), Some("sol-rojo.cl.e4mc.link"));
+    assert_eq!(leido.as_deref(), Some("entree-consumer.cl.e4mc.link"));
 
     // When the game closes, the link ends before `GameExited`.
     assert!(core.stop_game(info.game_id).await);
