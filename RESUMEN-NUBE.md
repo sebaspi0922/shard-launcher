@@ -4,10 +4,7 @@ Revisé todas las casillas abiertas de #435 contra `main` y busqué errores pare
 
 ## Qué quedó: 8 PR
 
-Estado el 24 de diciembre a las 00:45 UTC. Los fusionados los fusionó la cuenta de Sebas, no esta sesión.
-
-- **Ya en `main`:** de #627 a #633, los siete.
-- **#634:** en borrador, sin choques y con la CI en verde. Listo para revisar.
+Los ocho (#627 a #634) ya están en `main` desde el 24 de diciembre a la 01:35 UTC. Los fusionó la cuenta de Sebas, no esta sesión.
 
 | PR | Qué arregla |
 |---|---|
@@ -39,7 +36,7 @@ Desde la cuenta de Sebas se resolvió el choque de #634 con `main` y se añadier
 
 - **Ya arregladas en `main`, se pueden marcar:** #249, #325, #396 y la de `props_tareas`.
 - **Se pueden marcar, porque sus PR ya entraron:** #207 (#630), #250 (#633), #256 (#628 y #632), #265 (#628 y #630), #278 (#633), #333 (#630 y #633).
-- **Arregladas solo en parte:** #251, #260, #268, #269, #290, #296, #304, #314, #358, #373, #379, #387, #407, #415; #381 y #412 (estas dos en #634).
+- **Arregladas solo en parte:** #251, #260, #268, #269, #290, #296, #304, #314, #358, #373, #379, #387, #407, #415; #381 y #412 (estas dos con #634).
 - **Del Doctor, no las toqué:** #153, #154, #291, #294, #315 y un punto de #301.
 - **Solo limpieza, sin daño para el usuario:** #261, #284, #292, #293, #301, #303, #339, #352, #357, #360, #363, #389, #395, #408, #409, #411, #416.
 - **Esperan decisión:** #306, #319, #378, #410.
