@@ -139,6 +139,41 @@ pub(crate) fn vaciar(
     v
 }
 
+/// A process that is being started and has not begun its own program: until then it has a copy of
+/// every file that this process had open.
+#[cfg(unix)]
+pub(crate) struct Starting {
+    go: std::io::PipeWriter,
+    thread: std::thread::JoinHandle<std::io::Result<std::process::ExitStatus>>,
+}
+
+#[cfg(unix)]
+impl Starting {
+    pub(crate) fn new() -> Self {
+        use std::io::{Read, Write};
+        use std::os::unix::process::CommandExt;
+        let (mut started, tell) = std::io::pipe().unwrap();
+        let (wait, go) = std::io::pipe().unwrap();
+        let mut command = std::process::Command::new("true");
+        // SAFETY: between `fork` and `exec` it only reads and writes one byte.
+        unsafe {
+            command.pre_exec(move || {
+                (&tell).write_all(b"x")?;
+                (&wait).read_exact(&mut [0])
+            });
+        }
+        let thread = std::thread::spawn(move || command.status());
+        started.read_exact(&mut [0]).unwrap();
+        Self { go, thread }
+    }
+
+    /// Lets it begin. To call before any assertion: until then it waits.
+    pub(crate) fn finish(mut self) {
+        std::io::Write::write_all(&mut self.go, b"x").unwrap();
+        assert!(self.thread.join().unwrap().unwrap().success());
+    }
+}
+
 /// Drops `fut` at the `k`-th poll if it has not finished yet (the interface that
 /// cancels). `None` if it was dropped, `Some` with its result if it finished earlier.
 pub(crate) async fn hasta_k_consultas<F: std::future::Future>(
