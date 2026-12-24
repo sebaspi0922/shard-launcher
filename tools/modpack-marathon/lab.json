@@ -1,1 +1,1 @@
-{"runs": [{"tag": "fixed", "ref": "9cd37d41688f3b8bb4b906d8ad2117125ad79e8c", "os": ["linux", "windows"]}]}
+{"runs": [{"tag": "old-forge", "ref": "7ffab9513aa93ab7d991754af991a6d8134c3479", "os": ["linux"], "packs": ["optimized-fps", "rapid_optimization", "modpack-better-pvp", "parasites-reloaded", "legacy-minecraft", "optimizationn", "superheroes"]}]}

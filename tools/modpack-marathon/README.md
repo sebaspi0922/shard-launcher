@@ -34,6 +34,16 @@ opened as it comes with the memory that Shard gives by default (4096 MB).
 - **False accusation:** the game opens and the Doctor has a warning or an error that names an
   installed mod or would touch it. This is the worst result.
 
+## The runs
+
+Three runs, the last two decided before looking at any result of the final half with the fixes:
+
+1. `stack`: Shard as it was. It served to find the bugs.
+2. `fixed`: the same 60 packs with all the fixes, and with the bugs of the lab itself corrected.
+3. `old-forge`: the 7 packs for Minecraft 1.12 or earlier again, of both halves, because the second
+   run showed one more bug (in the tuning half) that is only possible there. For those 7 this
+   run takes the place of the second, whatever it gives.
+
 ## The damages
 
 Three per pack, 180 in all, one at a time and always from a clean copy of the pack that had already
