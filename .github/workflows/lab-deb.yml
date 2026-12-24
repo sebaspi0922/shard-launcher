@@ -1,0 +1,94 @@
+# Lab only: this branch is never merged. Real packages of two versions on clean systems.
+name: Lab .deb
+on:
+  push:
+    branches: ["lab/deb-**"]
+permissions:
+  contents: read
+concurrency:
+  group: lab-deb-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    name: Build ${{ matrix.version }}
+    runs-on: ubuntu-22.04
+    strategy:
+      matrix:
+        version: ["0.2.1-beta.1", "0.2.1"]
+    env:
+      SHARD_VERSION: ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { key: "lab-${{ matrix.version }}" }
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev libwayland-dev libdbus-1-dev squashfs-tools
+          sed -i "s/^version = \"0.2.0-beta.4\"/version = \"$SHARD_VERSION\"/" Cargo.toml
+          cargo update -w --offline || cargo update -w
+          git diff --stat
+      - run: cargo build --locked --release -p shard-ui -p lcore
+      - run: bash tools/release/check-needed.sh target/release/shard-ui target/release/shard
+      - run: bash tools/release/linux.sh
+      - run: bash tools/release/deb.sh
+      # Same steps as the publish job, with a key made here that signs nothing real.
+      - name: Sign and write latest.json with a throwaway key
+        run: |
+          cargo run --locked --release -p shard-release -- keygen /tmp/lab.key tools/release/minisign.pub
+          MINISIGN_KEY=$(cat /tmp/lab.key) cargo run --locked --release -p shard-release -- manifest dist "$SHARD_VERSION" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/v$SHARD_VERSION" "$(date -u +%FT%TZ)" --notes "Lab" \
+            --notes-url "https://github.com/$GITHUB_REPOSITORY/releases/tag/v$SHARD_VERSION"
+          jq '.files | map_values({url, size, sha256})' dist/latest.json
+          cd dist && sha256sum Shard-* | tee SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: "lab-${{ matrix.version }}", path: dist/, if-no-files-found: error }
+  system:
+    name: ${{ matrix.image }}
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:13", "ubuntu:26.04", "ubuntu:24.04", "debian:12", "ubuntu:22.04"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: lab-*, path: dist }
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb imagemagick weston
+      - name: Install, open, update 0.2.1-beta.1 to 0.2.1, remove and purge
+        run: |
+          SMOKE_SHOTS=shots SMOKE_OLD=dist/lab-0.2.1-beta.1/Shard-0.2.1-beta.1-linux-x86_64.deb \
+            bash tools/release/smoke-deb.sh dist/lab-0.2.1/Shard-0.2.1-linux-x86_64.deb "${{ matrix.image }}"
+      - name: Menu entry, Wayland, notice in both languages and update by its command
+        run: bash tools/lab/usuario.sh "${{ matrix.image }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "shots-${{ strategy.job-index }}", path: shots/ }
+  old-glibc:
+    name: debian:11 (glibc 2.31) must refuse
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: lab-0.2.1, path: dist }
+      - run: |
+          docker run --rm -v "$PWD/dist:/d:ro" debian:11 sh -c 'apt-get update -qq; ldd --version | head -1; apt-get install -y /d/*.deb' > out.txt 2>&1 && { cat out.txt; exit 1; }
+          cat out.txt; grep -q 'libc6 (>= 2.35)' out.txt
+          # The binaries themselves, without the package.
+          mkdir x && dpkg-deb -x dist/Shard-0.2.1-linux-x86_64.deb x
+          for i in debian:11 debian:12 ubuntu:22.04; do for b in shard shard-ui; do
+            echo "== $i $b"; docker run --rm -v "$PWD/x/usr/bin:/b:ro" "$i" sh -c "ldd /b/$b" 2>&1 | grep -i "not found" || echo "links"
+          done; done
+  lint:
+    name: lintian and desktop-file-validate
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: lab-0.2.1, path: dist }
+      - run: |
+          docker run --rm -v "$PWD/dist:/d:ro" debian:13 sh -c 'apt-get update -qq; apt-get install -y -qq --no-install-recommends lintian desktop-file-utils >/dev/null 2>&1
+            dpkg-deb -c /d/*.deb; dpkg-deb -I /d/*.deb
+            lintian -I --tag-display-limit 0 /d/*.deb || true
+            dpkg-deb -x /d/*.deb /x; desktop-file-validate /x/usr/share/applications/dev.shard.Shard.desktop && echo desktop: OK'
