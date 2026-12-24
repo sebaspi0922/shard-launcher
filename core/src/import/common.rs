@@ -206,11 +206,21 @@ pub(crate) fn guard_overlap(source: &Path, dest: &Path) -> Result<()> {
 /// Locked by whoever is importing into this data folder.
 const IMPORT_LOCK: &str = ".import.lock";
 
+/// The turn to import (`Core::lock_import`). Closing the file is not enough to end it: a process
+/// that another thread starts at that moment has a copy of it until its own program begins.
+pub(crate) struct ImportLock(fs::File);
+
+impl Drop for ImportLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 impl Core {
     /// Lets one import at a time work in this data folder, among all the processes that use it: two
-    /// at once would bring the same thing twice. It lasts as long as the file is held, and the
+    /// at once would bring the same thing twice. It lasts as long as the lock is held, and the
     /// system releases it if the process dies.
-    pub(crate) fn lock_import(&self) -> Result<fs::File> {
+    pub(crate) fn lock_import(&self) -> Result<ImportLock> {
         let path = self.paths().root().join(IMPORT_LOCK);
         let file = fs::OpenOptions::new()
             .write(true)
@@ -226,13 +236,17 @@ impl Core {
                 tracing::warn!(error = %e, "could not lock the import");
             }
         }
-        Ok(file)
+        Ok(ImportLock(file))
     }
 
     /// Whether this or another process is importing into this data folder now.
     pub fn import_running(&self) -> bool {
-        fs::File::open(self.paths().root().join(IMPORT_LOCK))
-            .is_ok_and(|f| matches!(f.try_lock_shared(), Err(fs::TryLockError::WouldBlock)))
+        fs::File::open(self.paths().root().join(IMPORT_LOCK)).is_ok_and(|f| {
+            let running = matches!(f.try_lock_shared(), Err(fs::TryLockError::WouldBlock));
+            // Or this look would take the turn of whoever wants to import (see `ImportLock`).
+            let _ = f.unlock();
+            running
+        })
     }
 
     /// Already imported instances of `kind` (`ImportedFrom::kind`): original id at the origin
@@ -409,17 +423,6 @@ mod tests {
             .unwrap()
         };
         let (a, b) = (open().await, open().await);
-        // A process that another test starts at that moment inherits the lock, and keeps it until
-        // its own program begins.
-        let released = async || {
-            for _ in 0..500 {
-                if !b.import_running() {
-                    return;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
-            panic!("the import is still locked");
-        };
         let mut opts = DotMinecraftImport::new(&src);
         opts.once = true;
 
@@ -431,18 +434,32 @@ mod tests {
         b.import_dot_minecraft(&opts).await.unwrap();
         opts.dry_run = false;
         drop(lock);
-        released().await;
 
         assert!(!a.dot_minecraft_in(&src).await.unwrap());
         let mut brought = Vec::new();
         for core in [&b, &a] {
             brought.extend(core.import_dot_minecraft(&opts).await.unwrap().imported);
-            released().await;
         }
         assert_eq!(brought, ["minecraft-1-20-1"]);
         assert!(a.dot_minecraft_in(&src).await.unwrap());
         opts.once = false;
         let again = a.import_dot_minecraft(&opts).await.unwrap();
         assert!(again.imported.is_some(), "asked for by hand");
+    }
+
+    /// A process that is being started has a copy of the lock until its own program begins.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_process_being_started_does_not_keep_the_turn_to_import() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core(dir.path()).await;
+        let lock = core.lock_import().unwrap();
+        let starting = crate::testutil::Starting::new();
+        drop(lock);
+        let running = core.import_running();
+        let again = core.lock_import().map(drop);
+        starting.finish();
+        assert!(!running);
+        again.unwrap();
     }
 }

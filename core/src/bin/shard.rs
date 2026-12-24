@@ -140,7 +140,8 @@ enum Command {
         #[arg(long, conflicts_with_all = ["fix", "identify", "bisect", "undo"])]
         auto: bool,
         /// With --auto, only show what it would do.
-        #[arg(long, requires = "auto")]
+        // clap lets `requires` pass when what it asks for conflicts with an argument that is there.
+        #[arg(long, requires = "auto", conflicts_with_all = ["fix", "identify", "bisect", "undo"])]
         dry_run: bool,
         /// Undo the last --auto (puts back the mods and settings from its backup; worlds are
         /// untouched).

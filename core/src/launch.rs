@@ -396,9 +396,10 @@ impl Core {
         } else {
             Verify::Size
         };
-        let installed = self
+        let mut installed = self
             .install_version_de(Some(&instance.id), &version_id, verify)
             .await?;
+        let log_args = self.literal_log_classpath(&mut installed.classpath).await?;
 
         let game_dir = self.create_game_dir(&instance.id).await?;
         self.map_assets_to_resources_with(&installed.assets, &game_dir, verify)
@@ -420,6 +421,7 @@ impl Core {
             .jvm_args
             .clone()
             .unwrap_or_else(|| settings.default_jvm_args.clone());
+        jvm_args.extend(log_args);
         if let Some(base) = yggdrasil_base {
             let cache = self
                 .paths()

@@ -179,8 +179,8 @@ fn command() -> Result<Vec<String>, String> {
             BACKGROUND_ARG.into(),
         ]);
     }
-    let program = match std::env::var_os("APPIMAGE").filter(|v| !v.is_empty()) {
-        Some(appimage) => PathBuf::from(appimage),
+    let program = match lcore::update::own_appimage() {
+        Some(appimage) => appimage,
         None => std::env::current_exe().map_err(|e| e.to_string())?,
     };
     let program = program

@@ -39,6 +39,7 @@ mod mac {
     use shard_ui::window::Shell;
     use shard_ui::{ContentState, LoadState, MainWindow, SettingsState};
     use slint::ComponentHandle;
+    use slint::winit_030::WinitWindowAccessor;
 
     use super::comun::{NoActions, wait};
 
@@ -66,16 +67,20 @@ mod mac {
                 .env(DIR, dir.path())
                 .status()
                 .unwrap();
+            if case == "installing" {
+                let asked = std::fs::read_to_string(dir.path().join(ASKED)).ok();
+                assert_eq!(
+                    asked.as_deref(),
+                    Some("2"),
+                    "times the question was in sight"
+                );
+            }
             assert!(status.success(), "{case}: {status}");
             let rt = tokio::runtime::Runtime::new().unwrap();
             let memory = rt.block_on(async { open(dir.path()).await.settings().await });
             assert_eq!(memory.default_memory_mb, 8192, "{case}: lost on closing");
             let written = dir.path().join(WRITTEN);
             assert!(written.exists(), "{case}: a write was cut");
-            if case == "installing" {
-                let asked = std::fs::read_to_string(dir.path().join(ASKED)).ok();
-                assert_eq!(asked.as_deref(), Some("in sight"), "the question");
-            }
         }
         println!("salir_en_mac ok");
     }
@@ -99,6 +104,15 @@ mod mac {
     fn hidden() -> bool {
         // SAFETY: as in `nsapp`.
         unsafe { msg_send![&nsapp(), isHidden] }
+    }
+
+    fn hide() {
+        // SAFETY: as in `nsapp`, and `hide:` takes any sender.
+        unsafe { msg_send![&nsapp(), hide: None::<&AnyObject>] }
+    }
+
+    fn window_out(ui: &MainWindow) -> bool {
+        ui.window().with_winit_window(|w| w.is_visible()) == Some(Some(true))
     }
 
     /// Asks AppKit to quit from its own loop, outside any Slint callback, as the menu does.
@@ -136,8 +150,10 @@ mod mac {
         if case == "installing" {
             state.set_modpack_running("Pack".into());
             ui.show().unwrap();
-            // SAFETY: on the main thread, and `hide:` takes any sender.
-            let _: () = unsafe { msg_send![&nsapp(), hide: None::<&AnyObject>] };
+            // Once the window is out: asked together with `show`, `hide:` does not hide the app.
+            let w = ui.as_weak();
+            wait("window", move || window_out(&w.unwrap()));
+            hide();
             wait("hidden", hidden);
         }
         // As a backup does: it runs in the blocking pool and nobody waits for it.
@@ -163,18 +179,34 @@ mod mac {
         let (w, asked) = (ui.as_weak(), dir.join(ASKED));
         let still_open = slint::Timer::default();
         if case == "installing" {
+            // The app is hidden and asked to quit twice: Slint only shows a window the first time.
+            let (mut times, mut quitting) = (0, true);
             still_open.start(
-                slint::TimerMode::SingleShot,
-                Duration::from_secs(3),
+                slint::TimerMode::Repeated,
+                Duration::from_millis(50),
                 move || {
                     let ui = w.unwrap();
-                    if ui.get_close_dialog_open() {
-                        let text = if hidden() { "hidden" } else { "in sight" };
-                        std::fs::write(&asked, text).unwrap();
+                    if !quitting {
+                        if hidden() {
+                            quitting = true;
+                            terminate();
+                        }
+                        return;
                     }
-                    // The install ended: now it closes.
-                    ui.global::<ContentState>().set_modpack_running("".into());
-                    terminate();
+                    if !ui.get_close_dialog_open() || hidden() || !window_out(&ui) {
+                        return;
+                    }
+                    times += 1;
+                    std::fs::write(&asked, times.to_string()).unwrap();
+                    ui.set_close_dialog_open(false);
+                    if times == 1 {
+                        quitting = false;
+                        hide();
+                    } else {
+                        // The install ended: now it closes.
+                        ui.global::<ContentState>().set_modpack_running("".into());
+                        terminate();
+                    }
                 },
             );
         }

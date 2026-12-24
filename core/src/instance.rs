@@ -226,6 +226,21 @@ pub struct Instance {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
+/// The most characters of a name that comes in with a new instance or with `servers.dat`.
+pub(crate) const MAX_NAME: usize = 200;
+
+/// A name from outside (a modpack, another launcher, `servers.dat`) as it is shown and saved: one
+/// line, without control characters and at most [`MAX_NAME`] characters.
+pub(crate) fn one_line_name(name: &str) -> String {
+    let clean: String = name
+        .trim()
+        .chars()
+        .take(MAX_NAME)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    clean.trim().to_owned()
+}
+
 /// Data to create an instance.
 #[derive(Debug, Clone)]
 pub struct NewInstance {
@@ -388,10 +403,11 @@ impl Staging {
     /// gets today's date first, so the sweep does not take the folder for an old one before it
     /// is moved.
     pub(crate) fn release(&self) {
-        if let Some(file) = self.lock.lock().unwrap().take()
-            && let Err(e) = file.set_modified(std::time::SystemTime::now())
-        {
-            tracing::warn!(error = %e, "could not date the staging folder");
+        if let Some(file) = self.lock.lock().unwrap().take() {
+            if let Err(e) = file.set_modified(std::time::SystemTime::now()) {
+                tracing::warn!(error = %e, "could not date the staging folder");
+            }
+            let _ = file.unlock();
         }
     }
 
@@ -400,6 +416,16 @@ impl Staging {
         self.release();
         let _ = tokio::fs::remove_dir_all(&self.backups).await;
         let _ = tokio::fs::remove_dir_all(&self.dir).await;
+    }
+}
+
+/// Closing the file is not enough: a process that another thread starts at that moment has a copy
+/// of it until its own program begins, and the folder would still look in use.
+impl Drop for Staging {
+    fn drop(&mut self) {
+        if let Ok(Some(file)) = self.lock.get_mut() {
+            let _ = file.unlock();
+        }
     }
 }
 
@@ -691,6 +717,10 @@ impl Core {
             .and_then(|k| k.checked_add(1))
             .unwrap_or(2);
         instance.id = planned.to_owned();
+        instance.name = match one_line_name(&instance.name) {
+            name if name.is_empty() => planned.to_owned(),
+            name => name,
+        };
         loop {
             let (de, a) = (staged.to_path_buf(), self.instance_dir(&instance.id)?);
             let backups = self.paths().backups_dir().join(&instance.id);
@@ -764,7 +794,8 @@ impl Core {
     }
 
     pub async fn create_instance(&self, new: NewInstance) -> Result<Instance> {
-        let name = new.name.trim();
+        let name = one_line_name(&new.name);
+        let name = name.as_str();
         if name.is_empty() {
             return Err(Error::InvalidInput("the name cannot be empty".into()));
         }
@@ -2104,6 +2135,28 @@ mod tests {
         assert!(!backups.exists(), "its backups stay for ever");
     }
 
+    /// A process that is being started has a copy of the lock until its own program begins.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_process_being_started_does_not_keep_a_staging_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        for released in [false, true] {
+            let staged = core.import_staging_dir().await.unwrap();
+            let left = staged.to_path_buf();
+            let starting = crate::testutil::Starting::new();
+            if released {
+                staged.release();
+            }
+            drop(staged);
+            core.purge_stale_imports(now_secs() + 3 * IMPORT_STAGING_MAX_SECS)
+                .await;
+            let stays = left.exists();
+            starting.finish();
+            assert!(!stays, "an interrupted one stays (released: {released})");
+        }
+    }
+
     /// An antivirus or the indexer has a freshly copied backup open: it is waited for, as with the
     /// files of the instance, instead of throwing away all that was copied.
     #[cfg(windows)]
@@ -2122,6 +2175,29 @@ mod tests {
         holder.join().unwrap();
         assert!(to.join("backup-1.zip").is_file());
         assert!(!from.exists());
+    }
+
+    #[tokio::test]
+    async fn a_foreign_name_is_saved_in_one_short_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let staged = core.import_staging_dir().await.unwrap();
+        let long = format!("Pack\t{}end", "\n".repeat(1000));
+        let i = Instance::nueva(&long, fabric());
+        core.place_imported(&staged, "pack", "pack", i)
+            .await
+            .unwrap();
+        let name = core.get_instance("pack").await.unwrap().name;
+        assert!(name.starts_with("Pack"), "{name:?}");
+        assert!(name.chars().count() <= MAX_NAME, "{}", name.len());
+        assert!(!name.contains(char::is_control), "{name:?}");
+
+        let new = NewInstance {
+            name: format!("Mía{}", "ñ".repeat(5000)),
+            game: fabric(),
+        };
+        let name = core.create_instance(new).await.unwrap().name;
+        assert_eq!(name.chars().count(), MAX_NAME);
     }
 
     /// While it is being placed the hidden folder already has its `instance.json`: it is not

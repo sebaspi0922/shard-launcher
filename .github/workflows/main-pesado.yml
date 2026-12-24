@@ -56,13 +56,16 @@ jobs:
         with:
           key: slint
       - name: Compilar
+        id: compilar
         run: cargo build -p shard-ui --locked
       # The contrast test has its own Linux job in slint.yml: here it measures no screen.
       - name: Tests
-        run: cargo test -p shard-ui --locked
+        run: cargo test -p shard-ui --locked --no-fail-fast
         env:
           CONTRASTE_ESCENAS: ninguna
+      # Also when the ones above fail: the job stays red, and one failure does not hide the others.
       - name: Tests de lcore (biblioteca, CLI y MCP)
+        if: ${{ !cancelled() && steps.compilar.outcome == 'success' }}
         run: cargo test -p lcore --locked --no-fail-fast
 
   # On PRs Windows runs only the UI tests that depend on the system (slint.yml); here, all
