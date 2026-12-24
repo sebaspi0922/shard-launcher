@@ -108,17 +108,22 @@ fn family(path: &Path) -> Launcher {
 pub async fn detect() -> Vec<OtherSource> {
     let roots = tokio::task::spawn_blocking(|| (prism::detect_roots(), atlauncher::detect_roots()));
     let (prism_roots, at_roots) = roots.await.unwrap_or_default();
+    with_instances(prism_roots, at_roots).await
+}
+
+async fn with_instances(prism_roots: Vec<PathBuf>, at_roots: Vec<PathBuf>) -> Vec<OtherSource> {
+    let prism_roots = prism_roots.into_iter().map(|path| (family(&path), path));
+    let at_roots = at_roots
+        .into_iter()
+        .map(|path| (Launcher::Atlauncher, path));
     let mut found = Vec::new();
-    for path in prism_roots.into_iter().chain(at_roots) {
+    for (launcher, path) in prism_roots.chain(at_roots) {
         match identify(&path).await {
             Ok(source) => found.push(source),
             // Installed and without instances: nothing to offer.
             Err(lcore::Error::InvalidInput(_)) => {}
             // It is there and cannot be read: its card says why.
-            Err(_) => found.push(OtherSource {
-                launcher: family(&path),
-                path,
-            }),
+            Err(_) => found.push(OtherSource { launcher, path }),
         }
     }
     found
@@ -193,6 +198,35 @@ mod tests {
         }
         for none in ["vacia", "no-existe"] {
             assert!(identify(&at(none)).await.is_err(), "{none}");
+        }
+    }
+
+    /// One that is there and cannot be read keeps its launcher: with the permissions fixed, it is
+    /// imported as what it is.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn one_that_cannot_be_read_keeps_its_launcher() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let roots = ["PolyMC", "com.atlauncher.ATLauncher/data"].map(|p| tmp.path().join(p));
+        let mode = |mode| {
+            for root in &roots {
+                let mode = std::fs::Permissions::from_mode(mode);
+                std::fs::set_permissions(root.join("instances"), mode).unwrap();
+            }
+        };
+        roots
+            .iter()
+            .for_each(|r| write(&r.join("instances/Uno/a.txt"), ""));
+        mode(0);
+        let shut = std::fs::read_dir(roots[0].join("instances")).is_err();
+        let [prism, at] = roots.clone();
+        let found = with_instances(vec![prism], vec![at]).await;
+        mode(0o755);
+        // Root reads everything.
+        if shut {
+            let launchers: Vec<_> = found.iter().map(|s| s.launcher).collect();
+            assert_eq!(launchers, [Launcher::PolyMc, Launcher::Atlauncher]);
         }
     }
 }
