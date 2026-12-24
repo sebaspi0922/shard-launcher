@@ -39,6 +39,7 @@ mod mac {
     use shard_ui::window::Shell;
     use shard_ui::{ContentState, LoadState, MainWindow, SettingsState};
     use slint::ComponentHandle;
+    use slint::winit_030::WinitWindowAccessor;
 
     use super::comun::{NoActions, wait};
 
@@ -136,6 +137,12 @@ mod mac {
         if case == "installing" {
             state.set_modpack_running("Pack".into());
             ui.show().unwrap();
+            // Once the window is out: asked together with `show`, `hide:` does not hide the app.
+            let w = ui.as_weak();
+            wait("window", move || {
+                let window = w.unwrap();
+                window.window().with_winit_window(|w| w.is_visible()) == Some(Some(true))
+            });
             // SAFETY: on the main thread, and `hide:` takes any sender.
             let _: () = unsafe { msg_send![&nsapp(), hide: None::<&AnyObject>] };
             wait("hidden", hidden);
