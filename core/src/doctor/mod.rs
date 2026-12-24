@@ -11,6 +11,7 @@ mod fabric_messages;
 mod fixes;
 pub mod identify;
 pub mod metadata;
+mod next_step;
 mod resolve;
 mod rules;
 mod server;
@@ -191,6 +192,8 @@ pub struct DoctorInput {
     pub damaged_configs: Vec<DamagedConfig>,
     /// Worlds whose `level.dat` and its copy cannot be read.
     pub damaged_worlds: Vec<String>,
+    /// The enabled mods that arrived last, if they are few (see [`next_step`]).
+    pub last_added: Vec<String>,
 }
 
 impl Default for DoctorInput {
@@ -218,6 +221,7 @@ impl Default for DoctorInput {
             mods_changed: false,
             damaged_configs: Vec::new(),
             damaged_worlds: Vec::new(),
+            last_added: Vec::new(),
         }
     }
 }
@@ -306,6 +310,7 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
     for d in &mut found {
         rules::attach_evidence(d, input);
     }
+    next_step::add(input, &mut found);
     // Unique ids: `kind`, `kind-2`, `kind-3`…
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     for d in &mut found {
@@ -616,6 +621,7 @@ impl Core {
             mods_changed,
             damaged_configs: damaged::configs(&game_dir).await,
             damaged_worlds: damaged::worlds(&game_dir).await,
+            last_added: next_step::last_added_in(&game_dir.join("mods"), &mods).await,
             shader_pack: selected_shader(&game_dir).await,
             shader_packs,
             resource_packs,
