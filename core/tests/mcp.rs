@@ -2254,8 +2254,8 @@ fn lan_link_reads_the_domain_of_the_running_game() {
     std::fs::create_dir_all(humo.join("logs")).unwrap();
     std::fs::write(
         humo.join("logs/latest.log"),
-        "[18:42:07] [Render thread/INFO] (Minecraft) [CHAT] <Ana> Domain assigned: falso.cl.e4mc.link\n\
-         [18:42:07] [Netty Epoll Client IO #0/INFO] (e4mc) Domain assigned: lobo-gris.cl.e4mc.link\n",
+        "[09:06:44] [Netty Server IO #3/INFO]: Domain assigned: neurotic-slug.cl.e4mc.link\n\
+         [09:06:50] [Render thread/INFO]: [CHAT] <Ana> Domain assigned: falso-link.cl.e4mc.link\n",
     )
     .unwrap();
     let (err, l) = s.herramienta("lan_link", json!({"instance": "humo"}));
@@ -2288,14 +2288,14 @@ fn lan_link_reads_the_domain_of_the_running_game() {
     assert!(!err, "{l}");
     assert_eq!(
         l,
-        json!({"instance_id": "humo", "running": true, "domain": "lobo-gris.cl.e4mc.link"})
+        json!({"instance_id": "humo", "running": true, "domain": "neurotic-slug.cl.e4mc.link"})
     );
     let (err, l) = s.herramienta(
         "run_command",
         json!({"command": "lan link", "args": {"instance": "humo"}}),
     );
     assert!(!err, "{l}");
-    assert_eq!(l["domain"], "lobo-gris.cl.e4mc.link", "{l}");
+    assert_eq!(l["domain"], "neurotic-slug.cl.e4mc.link", "{l}");
 }
 
 /// Words the MCP skills write in backticks that are neither tools nor tool parameters:
