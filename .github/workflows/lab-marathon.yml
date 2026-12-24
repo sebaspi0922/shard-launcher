@@ -35,10 +35,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ matrix.b.ref }}", fetch-depth: 0 }
-      - if: runner.os == 'Linux'
+      - id: bin
+        uses: actions/cache@v4
+        with:
+          key: marathon-bin-${{ matrix.b.ref }}-${{ matrix.b.os }}
+          path: target/release/shard${{ runner.os == 'Windows' && '.exe' || '' }}
+      - if: runner.os == 'Linux' && steps.bin.outputs.cache-hit != 'true'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libdbus-1-dev
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release -p lcore --locked --bin shard
+      - if: steps.bin.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+      - if: steps.bin.outputs.cache-hit != 'true'
+        run: cargo build --release -p lcore --locked --bin shard
       # Only the program of Shard, which is of this repository.
       - uses: actions/upload-artifact@v4
         with:
@@ -76,7 +83,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb openbox wmctrl x11-xserver-utils mesa-utils libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 mesa-vulkan-drivers libxkbcommon-x11-0 libxi6 libxtst6 libxcursor1 libxrandr2 libxinerama1 libxxf86vm1 libgtk-3-0t64 zenity python3-venv
+          sudo apt-get install -y --no-install-recommends xvfb openbox wmctrl xdotool x11-xserver-utils mesa-utils libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 mesa-vulkan-drivers libxkbcommon-x11-0 libxi6 libxtst6 libxcursor1 libxrandr2 libxinerama1 libxxf86vm1 libgtk-3-0t64 zenity python3-venv
           sudo mv /usr/lib/jvm /usr/lib/jvm-hidden || true
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q psutil pillow
@@ -108,7 +115,7 @@ jobs:
           py=python
           if [ "$RUNNER_OS" = Linux ]; then
             py="$RUNNER_TEMP/venv/bin/python"
-            Xvfb :99 -screen 0 900x560x24 +extension GLX +extension RANDR &
+            Xvfb :99 -noreset -screen 0 900x560x24 +extension GLX +extension RANDR &
             export DISPLAY=:99
             sleep 2; xsetroot -solid '#3050a0'; openbox & sleep 1
           fi

@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 import traceback
+from collections import Counter
 from pathlib import Path
 
 import psutil
@@ -67,17 +68,69 @@ def sync(src, dst):
                 shutil.copy2(s, d)
 
 
-def still_loading():
-    """The screen of Mojang is one flat red: with it on, the menu has not come up yet."""
+ROOT = (0x30, 0x50, 0xA0)  # The color that the workflow gives to the empty screen of Linux.
+
+
+def window_of(game):
+    """On Windows, where the biggest window of the game is. On Linux there is nothing else on the screen."""
+    if not WINDOWS:
+        return None
+    import ctypes
+    from ctypes import wintypes
+    user32, boxes, pids = ctypes.windll.user32, [], {p.pid for p in game}
+
+    def look(handle, _):
+        pid, r = wintypes.DWORD(), wintypes.RECT()
+        user32.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+        if pid.value in pids and user32.IsWindowVisible(handle) and user32.GetWindowRect(handle, ctypes.byref(r)):
+            boxes.append((r.left, r.top, r.right, r.bottom))
+        return True
+    user32.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(look), 0)
+    boxes = [b for b in boxes if b[2] - b[0] > 200 and b[3] - b[1] > 100 and b[0] > -9000]
+    return max(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]), default=None)
+
+
+def still_loading(game):
+    """A loading screen is a flat color with a logo and a bar, the one of Mojang and those of the packs.
+    The menu has a landscape or a picture behind."""
     try:
         from PIL import ImageGrab
-        image = ImageGrab.grab().convert("RGB").resize((160, 100), 0)
-        pixels = [image.getpixel((x, y)) for x in range(160) for y in range(100)]
-        red = sum(abs(r - 239) < 8 and abs(g - 50) < 8 and abs(b - 61) < 8 for r, g, b in pixels)
-        return red > len(pixels) // 5
+        image = ImageGrab.grab(bbox=window_of(game)).convert("RGB").resize((160, 100), 0)
+        colors = Counter(image.getpixel((x, y)) for x in range(160) for y in range(100))
+        colors.pop(ROOT, None)
+        return colors.most_common(1)[0][1] > 0.4 * sum(colors.values())
     except Exception:  # noqa: BLE001: without a picture, the log decides alone
         return False
 
+
+def skip_update():
+    """Essential, a mod of many packs, asks before the game whether to update, and waits. The player of
+    the lab says «Skip Update»: the dark button at the left of the blue one."""
+    try:
+        from PIL import ImageGrab
+        image = ImageGrab.grab().convert("RGB")
+        blue = [(x, y) for x in range(0, image.width, 2) for y in range(0, image.height, 2)
+                if (lambda p: p[0] < 60 and 85 < p[1] < 130 and p[2] > 225)(image.getpixel((x, y)))]
+        if not blue:
+            return False
+        x0, x1 = min(p[0] for p in blue), max(p[0] for p in blue)
+        # The title has the same blue and is above: the button is the lowest thing.
+        y1 = max(p[1] for p in blue)
+        row = [p[0] for p in blue if p[1] >= y1 - 24]
+        x0, width = min(row), max(row) - min(row)
+        if not 60 < width < 400:
+            return False
+        x, y = x0 - width // 2, y1 - 18
+        if WINDOWS:
+            import ctypes
+            ctypes.windll.user32.SetCursorPos(x, y)
+            for event in (2, 4):
+                ctypes.windll.user32.mouse_event(event, 0, 0, 0, 0)
+        else:
+            subprocess.run(["xdotool", "mousemove", str(x), str(y), "sleep", "0.2", "click", "1"], capture_output=True)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
 
 def screenshot(dest):
     try:
@@ -162,7 +215,7 @@ class Marathon:
         legacy = self.mc.startswith("1.") and int(self.mc.split(".")[1]) <= 12
         started, state, marker, peak = time.time(), None, None, 0
         size, changed, text = -1, time.time(), ""
-        cpu, idle_since = {}, None
+        cpu, idle_since, skipped, flat = {}, None, 0, False
         with open(self.work / "cli.txt", "wb") as cli_log:
             p = subprocess.Popen([self.bin, "launch", self.id, "--account", PLAYER], env=self.env,
                                  stdout=cli_log, stderr=subprocess.STDOUT)
@@ -195,9 +248,14 @@ class Marathon:
                 if broken and quiet > 20:
                     state = "error_screen"
                     break
-                if marker and now - marker > 15 and (quiet > 15 or now - marker > 90) and not still_loading():
-                    state = "error_screen" if broken else "menu"
-                    break
+                if marker and now - marker > 15 and (quiet > 15 or now - marker > 90):
+                    # After four minutes of the same it is a menu with a flat color: the picture tells.
+                    flat = still_loading(game)
+                    if not flat or now - marker > 240:
+                        state = "error_screen" if broken else "menu"
+                        break
+                if marker is None and idle_since and now - idle_since > 6 and skipped < 3 and skip_update():
+                    skipped, idle_since, changed = skipped + 1, None, now
                 # A window with an error does nothing; a game that loads is busy.
                 if marker is None and text and quiet > 30 and idle_since and now - idle_since > 25:
                     state = "error_screen"
@@ -236,7 +294,7 @@ class Marathon:
                         p.wait()
         tail = (self.work / "cli.txt").read_text(errors="replace")[-1500:]
         return {"state": state, "seconds": seconds, "total_seconds": round(time.time() - started),
-                "closed_by": closed_by, "exit": p.returncode, "peak_mb": round(peak / 2**20),
+                "closed_by": closed_by, "skipped_update": skipped, "flat_menu": flat, "exit": p.returncode, "peak_mb": round(peak / 2**20),
                 "started": log.exists(), "cli_tail": tail}
 
     # --- what is kept ----------------------------------------------------------------

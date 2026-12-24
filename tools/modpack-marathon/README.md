@@ -25,8 +25,9 @@ Each pack is installed with `shard modpack install`, checked file by file agains
 opened as it comes with the memory that Shard gives by default (4096 MB).
 
 - **Opens:** the sound engine started (until Minecraft 1.12: Forge says that the mods are loaded),
-  the red screen of Mojang is gone, the log is quiet and the process stays open, without an error
-  screen of the loader. Each game leaves a screenshot that is looked at afterwards.
+  the loading screen (a flat color) is gone, the log is quiet and the process stays open, without an error
+  screen of the loader. If Essential asks before the game whether to update, the lab clicks
+  «Skip Update», as a player would. Each game leaves a screenshot that is looked at afterwards.
 - **Does not open:** it is tried again. If it fails twice, the Doctor gets its three rounds, and
   then the pack is tried with 8192 MB, only to know whether memory was the reason. If one of the two
   opens it, its damages start from there and `base` says so.
