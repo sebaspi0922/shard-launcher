@@ -144,7 +144,8 @@ fn a_java_that_mixin_cannot_read_blames_no_mod() {
     input.log_tail = known;
 
     // With the Java of the game, or if what cannot be read is not of Java, it is the mod's.
-    input.log_tail = Some(text.replace("reading java.lang.String", "reading com.foo.Bar"));
+    let other = text.replace("java/lang/String", "com/foo/Bar");
+    input.log_tail = Some(other.replace("java.lang.String", "com.foo.Bar"));
     get(&analyze(&input), "mixin_crash_known");
     input.log_tail = Some(text.into());
     input.required_java = Some(21);
@@ -155,6 +156,22 @@ fn a_java_that_mixin_cannot_read_blames_no_mod() {
         "Exception: net.minecraft.class_310",
     ));
     get(&analyze(&input), "mixin_crash_known");
+
+    // NeoForge 1.21.1 with Java 25, after the complaints of the mods that lost their classes.
+    let text = "\
+[04:14:27.111] [main/ERROR] [mixin/]: entity_texture_features-common.mixins.json:entity.misc.MixinPlayerEntity from mod entity_texture_features: Super class 'net.minecraft.world.entity.Entity' of entity.misc.MixinPlayerEntity was not found in the hierarchy of target class 'net/minecraft/world/entity/player/Player' org.spongepowered.asm.mixin.transformer.throwables.InvalidMixinException: Super class was not found
+[04:14:27.683] [main/WARN] [mixin/]: Error loading class: java/util/function/Consumer (java.lang.IllegalArgumentException: Unsupported class file major version 69)
+Exception in thread \"main\" java.lang.RuntimeException: org.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError: An unexpected critical error was encountered
+Caused by: org.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError: An unexpected critical error was encountered
+Caused by: org.spongepowered.asm.mixin.throwables.ClassMetadataNotFoundException: java.util.function.Consumer
+";
+    let mut input = log(text);
+    input.required_java = Some(21);
+    input.mods = vec![m("entity_texture_features_neoforge_1.21.1-6.2.9.jar")];
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["java_version_mismatch"]);
+    assert_eq!(d[0].severity, Severity::Critical);
+    assert_eq!(d[0].fix, Some(FixAction::InstallJava { major: 21 }));
 }
 
 #[test]
