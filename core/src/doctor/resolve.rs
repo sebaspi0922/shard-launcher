@@ -12,8 +12,8 @@ use std::time::{Duration, SystemTime};
 use serde::Serialize;
 
 use super::metadata::{
-    JarMeta, ModMeta, Target, check, forge_ignores_toml, is_present, read_jar,
-    read_jar_for_old_forge,
+    JarMeta, ModMeta, Target, check, forge_ignores_toml, is_present, override_dependencies,
+    read_jar, read_jar_for_old_forge,
 };
 use super::{FixAction, ModFile, Severity, list_mods};
 use crate::backup::BackupEntry;
@@ -23,7 +23,7 @@ use crate::content::{
 };
 use crate::download::{DownloadTask, download_one};
 use crate::fsutil::blocking;
-use crate::instance::Instance;
+use crate::instance::{Instance, LoaderKind};
 use crate::{Error, Result};
 
 /// Candidates that are tried per mod.
@@ -172,8 +172,16 @@ pub(crate) async fn read_jars_for(
     mods: Vec<ModFile>,
 ) -> Result<Vec<JarMeta>> {
     let read = reader_for(inst);
+    let fabric = inst.game.loader == LoaderKind::Fabric;
     let dir = dir.to_path_buf();
-    blocking(move || Ok(read_jars_sync(&dir, &mods, read))).await
+    blocking(move || {
+        let mut jars = read_jars_sync(&dir, &mods, read);
+        if fabric && let Some(game_dir) = dir.parent() {
+            override_dependencies(&mut jars, game_dir);
+        }
+        Ok(jars)
+    })
+    .await
 }
 
 type ReadJar = fn(&Path, &str, bool) -> JarMeta;
@@ -284,7 +292,16 @@ impl Content {
         }
         let name = f.filename.clone();
         let read = reader_for(ctx.inst);
-        let meta = blocking(move || Ok(read(&dest, &name, true))).await?;
+        let fabric = ctx.inst.game.loader == LoaderKind::Fabric;
+        let game_dir = self.core.instance_game_dir(&ctx.inst.id)?;
+        let meta = blocking(move || {
+            let mut meta = read(&dest, &name, true);
+            if fabric {
+                override_dependencies(std::slice::from_mut(&mut meta), &game_dir);
+            }
+            Ok(meta)
+        })
+        .await?;
         Ok(Some(meta))
     }
 
