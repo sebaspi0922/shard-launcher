@@ -164,6 +164,11 @@ impl Book {
         }
     }
 
+    /// Someone may know this computer by its key, also with the friends turned off.
+    pub fn has_people(&self) -> bool {
+        !(self.friends.is_empty() && self.asking.is_empty() && self.asked.is_empty())
+    }
+
     pub fn name_of(&self, id: &EndpointId) -> Option<&str> {
         self.friends
             .iter()
@@ -312,6 +317,8 @@ mod tests {
         assert_eq!(b.standing(&p.id), Standing::Stranger);
         b.asking.push(p.clone());
         assert_eq!(b.standing(&p.id), Standing::Asking);
+        b.enabled = false;
+        assert!(b.has_people() && !Book::default().has_people());
         b.befriend(p.clone());
         assert_eq!((b.standing(&p.id), b.asking.len()), (Standing::Friend, 0));
         b.blocked.push(p.clone());

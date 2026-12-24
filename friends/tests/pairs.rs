@@ -352,7 +352,9 @@ async fn saying_no_to_a_request() {
 
 #[tokio::test]
 async fn removing_and_blocking() {
-    let lab = Lab::new();
+    let mut lab = Lab::new();
+    // Longer than the test: what ends a connection here is being removed, not the silence.
+    lab.timing.idle = Duration::from_secs(60);
     lab.befriend(&[(1, "Ana"), (2, "Beto")]);
     let ana = lab.open_at(1, NOW).await;
     let beto = lab.open_at(2, NOW).await;
@@ -375,6 +377,10 @@ async fn removing_and_blocking() {
     ana.node.block(beto.node.id()).await.unwrap();
     let s = ana.now();
     assert_eq!((s.friends.len(), s.blocked[0].name.as_str()), (0, "Beto"));
+    beto.within(Duration::from_secs(5), "Ana is gone again", |s| {
+        !online(s, "Ana")
+    })
+    .await;
     beto.node.remove(ana.node.id()).await.unwrap();
     beto.node.add(ana.link().await).await.unwrap();
     tokio::time::sleep(Duration::from_secs(1)).await;

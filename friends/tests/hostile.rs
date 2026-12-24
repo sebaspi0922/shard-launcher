@@ -80,6 +80,17 @@ impl Raw {
             .ok()
     }
 
+    /// Waits for an invitation and gives its id.
+    async fn invited(&mut self) -> String {
+        loop {
+            match self.hear().await {
+                Some(Frame::Invite { id, .. }) => return id,
+                Some(_) => {}
+                None => panic!("no invitation"),
+            }
+        }
+    }
+
     /// The code the connection was closed with.
     async fn thrown_out(&self) -> u64 {
         match tokio::time::timeout(Duration::from_secs(12), self.conn.closed()).await {
@@ -376,4 +387,99 @@ async fn who_connects_and_says_nothing_does_not_block_the_rest() {
     beto.within(Duration::from_secs(4), "Ana anyway", |s| online(s, "Ana"))
         .await;
     half.thrown_out().await;
+}
+
+#[tokio::test]
+async fn an_invitation_declined_expired_or_from_another_world_gives_no_address() {
+    let mut lab = Lab::new();
+    let (ana, _beto) = ana_and_beto(&lab).await;
+    ana.node.host(Some(hosting())).await;
+    let mut raw = Raw::friend(&lab, 8, &ana).await;
+    let join = |id: &str| format!(r#"{{"t":"join","id":"{id}"}}"#);
+    let gone = |id: &str| Some(Frame::Gone { id: id.into() });
+    let me = key(8).public();
+
+    // Said no, and then yes.
+    ana.node.invite(me).await.unwrap();
+    let id = raw.invited().await;
+    raw.say(&format!(r#"{{"t":"decline","id":"{id}"}}"#)).await;
+    raw.say(&join(&id)).await;
+    assert_eq!(raw.hear().await, gone(&id));
+
+    // Ana changed to another world: the invitation to the first one does not open the second.
+    ana.node.invite(me).await.unwrap();
+    let id = raw.invited().await;
+    let mut other = hosting();
+    other.domain = "other-place.cl.e4mc.link".into();
+    ana.node.host(Some(other)).await;
+    raw.say(&join(&id)).await;
+    let mut heard = Vec::new();
+    while let Some(f) = raw.hear().await {
+        heard.push(f);
+    }
+    assert!(heard.contains(&gone(&id).unwrap()), "{heard:?}");
+    let address = |f: &Frame| matches!(f, Frame::Come { .. });
+    assert!(!heard.iter().any(address), "{heard:?}");
+
+    // Expired.
+    lab.timing.invite = Duration::from_secs(1);
+    lab.befriend(&[(3, "Eva"), (8, "Malo")]);
+    let eva = lab.open_at(3, NOW).await;
+    eva.node.host(Some(hosting())).await;
+    let mut raw = Raw::friend(&lab, 8, &eva).await;
+    eva.node.invite(me).await.unwrap();
+    let id = raw.invited().await;
+    eva.until("it expires", |s| {
+        friend(s, "Malo").unwrap().invited == Some(InviteState::Expired)
+    })
+    .await;
+    raw.say(&join(&id)).await;
+    assert_eq!(raw.hear().await, gone(&id));
+}
+
+#[tokio::test]
+async fn a_friend_cannot_take_the_name_of_another() {
+    let lab = Lab::new();
+    let (ana, _beto) = ana_and_beto(&lab).await;
+    let mut raw = Raw::connect(&lab, 8, &ana).await;
+    raw.say(&hello("Beto")).await;
+    raw.say(r#"{"t":"friend"}"#).await;
+    let s = ana.sees("Malo").await;
+    assert_eq!(s.friends.iter().filter(|f| f.name == "Beto").count(), 1);
+}
+
+#[tokio::test]
+async fn blocking_takes_the_invitation_away() {
+    let lab = Lab::new();
+    let (ana, _beto) = ana_and_beto(&lab).await;
+    let mut raw = Raw::friend(&lab, 8, &ana).await;
+    raw.say(&format!(
+        r#"{{"t":"invite","id":"{ID}","secs":60,"world":{{"mc":"26.3","loader":"fabric"}}}}"#
+    ))
+    .await;
+    ana.until("the invitation", |s| s.invites.len() == 1).await;
+    ana.node.block(key(8).public()).await.unwrap();
+    assert!(ana.now().invites.is_empty());
+}
+
+#[tokio::test]
+async fn who_comes_back_all_the_time_is_told_to_wait() {
+    let lab = Lab::new();
+    let (ana, _beto) = ana_and_beto(&lab).await;
+    let mut refused = 0;
+    for _ in 0..15 {
+        let mut raw = Raw::connect(&lab, 8, &ana).await;
+        raw.say(&hello("Malo")).await;
+        if raw.hear().await.is_none() {
+            refused += 1;
+        }
+    }
+    assert!(refused > 0);
+    ana.sees("Beto").await;
+}
+
+/// The address of a friend is only for the relay unless someone decides otherwise.
+#[test]
+fn nobody_connects_directly_by_default() {
+    assert!(!Net::default().direct);
 }

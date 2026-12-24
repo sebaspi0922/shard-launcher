@@ -246,6 +246,8 @@ mod tests {
             r#"{"t":"hello"}"#,
             r#"{"t":"hello","proto":1,"name":""}"#,
             r#"{"t":"hello","proto":1,"name":"Ana","ask":"zz"}"#,
+            r#"{"t":"hello","proto":1,"name":"Ana\u202e"}"#,
+            r#"{"t":"hello","proto":1,"name":"abcdefghijklmnopqrstuvwxy"}"#,
             r#"{"t":"friend","world":{"mc":"../..","loader":"fabric"}}"#,
             r#"{"t":"friend","world":{"mc":"26.3","loader":"bedrock"}}"#,
             r#"{"t":"friend","world":{"mc":"26.3","loader":"fabric","mods":-1}}"#,
