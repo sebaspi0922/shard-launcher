@@ -2,7 +2,8 @@
 //! and "Leer el link de e4mc").
 //!
 //! e4mc is a free mod: when the world is opened to LAN it publishes it through a relay and
-//! writes the domain to be shared in the log. Here it is installed from Modrinth with the
+//! writes the domain to be shared in the log. Since 6.0, if the friend has the mod too, it
+//! tries a direct connection. Here it is installed from Modrinth with the
 //! content installer (which picks the build by loader and version and brings Fabric API),
 //! it is disabled without deleting it and that domain is read from the log. The log text is
 //! data: it is never interpreted as a command or opened as a URL.
