@@ -340,6 +340,11 @@ impl Controller {
                 c.toast(&fill(msg, &[("name", &running)]), true);
                 return;
             }
+            // And the import.
+            if c.ui.upgrade().is_some_and(|u| u.get_busy()) {
+                c.toast(&i18n::text(&c.lang(), "importRestartLater"), true);
+                return;
+            }
             let path = c.update.borrow().path.clone();
             if let Some(p) = path {
                 c.actions.restart_update(&p);

@@ -133,6 +133,8 @@ export component MainWindow inherits Window {
     in-out property <bool> first-run;
     // "¿Cerrar Shard?" dialog (close_behavior = ask).
     in-out property <bool> close-dialog-open;
+    // Quitting would cut a modpack that installs or an import.
+    out property <bool> busy: ContentState.modpack-running != "" || FirstRunState.running;
     // Aviso breve.
     in property <string> toast-message;
     in property <bool> toast-error;
@@ -301,6 +303,7 @@ export component MainWindow inherits Window {
             spacing: 12px;
             Para { text: @tr("closeDialogBody"); }
             if ContentState.modpack-running != "": Para { text: @tr("closeDialogModpack", ContentState.modpack-running); color: Palette.text; }
+            if FirstRunState.running: Para { text: @tr("closeDialogImport"); color: Palette.text; }
             remember := Checkbox { text: @tr("closeDialogRemember"); }
         }
         DialogActions {
@@ -315,15 +318,15 @@ export component MainWindow inherits Window {
                     root.close-chosen(false, remember.checked);
                 }
             }
-            // With a modpack installing, quitting loses it: it is not the one that stands out.
-            if ContentState.modpack-running == "": FilledButton {
+            // When quitting cuts something, it is not the one that stands out.
+            if !root.busy: FilledButton {
                 text: @tr("closeDialogQuit");
                 clicked => {
                     root.close-dialog-open = false;
                     root.close-chosen(true, remember.checked);
                 }
             }
-            if ContentState.modpack-running != "": OutlinedButton {
+            if root.busy: OutlinedButton {
                 text: @tr("closeDialogQuit");
                 clicked => {
                     root.close-dialog-open = false;

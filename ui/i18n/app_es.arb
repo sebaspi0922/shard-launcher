@@ -23,6 +23,7 @@
       "name": {}
     }
   },
+  "closeDialogImport": "Si sales, la importación se corta. Las instancias que ya entraron se quedan.",
   "closeDialogMinimize": "Dejar en segundo plano",
   "closeDialogQuit": "Salir",
   "closeDialogRemember": "Recordar mi elección",
@@ -1679,6 +1680,7 @@
     }
   },
   "importTitle": "Importar de otro launcher",
+  "importRestartLater": "Se están importando instancias. Reinicia cuando termine.",
   "importPickFolder": "Elegir carpeta",
   "importPickHint": "¿Falta alguno? Elige la carpeta de Prism, PolyMC, MultiMC o ATLauncher.",
   "importNoneBody": "Si usas Prism, PolyMC, MultiMC o ATLauncher, elige su carpeta. También puedes hacerlo más tarde, desde Instancias.",

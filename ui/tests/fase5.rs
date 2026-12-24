@@ -1661,6 +1661,28 @@ fn otros_launchers_en_el_asistente() {
     assert_eq!(label(), "Siguiente");
 }
 
+/// Quitting would cut the import that goes on behind its closed dialog: it asks first.
+fn salir_mientras_importa() {
+    let a = app("es");
+    let _shell = shard_ui::window::Shell::new(&a.ui, lcore::settings::CloseBehavior::Quit, None);
+    a.first_run.open_import();
+    a.first_run
+        .picked(Ok(other(Launcher::Prism, "/p/PrismLauncher")));
+    a.first_run.sources(Ok(Default::default()));
+    a.ui.global::<FirstRunState>().invoke_run_import();
+    a.ui.global::<FirstRunState>().set_import_open(false);
+    settle();
+    a.ui.invoke_close_requested();
+    settle();
+    assert!(a.ui.get_close_dialog_open());
+    let warning = "Si sales, la importación se corta. Las instancias que ya entraron se quedan.";
+    by_label(&a.ui, warning);
+    a.first_run.imported(1, None);
+    settle();
+    let left = ElementHandle::find_by_accessible_label(&a.ui, warning).count();
+    assert_eq!(left, 0);
+}
+
 /// Without a mouse: the sources are ticked with Enter, and the focus does not stay on a button
 /// that is gone, where Esc would no longer close.
 fn importar_con_teclado() {
@@ -1856,6 +1878,7 @@ fn fase5() {
     importar_lo_que_quedo_sin_marcar();
     otros_launchers_en_el_asistente();
     el_motivo_de_omitir_se_lee_entero();
+    salir_mientras_importa();
     importar_con_teclado();
     importar_desde_instancias();
 }
