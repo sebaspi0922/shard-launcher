@@ -301,7 +301,7 @@ async fn a_world_without_mods_opens_in_the_right_version() {
     e.core
         .create_bedrock_instance(
             "Bedrock",
-            crate::bedrock::EngineId::WindowsStore,
+            crate::bedrock::EngineId::BedrockOnLinux,
             Some("1.21.1"),
         )
         .await
