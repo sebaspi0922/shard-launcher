@@ -15,12 +15,13 @@ pub const TRASH_RETENTION_SECS: i64 = 30 * 24 * 3600;
 const TRASH_SEPARATOR: &str = "__";
 /// Folder, inside the instance in the trash, with its backups.
 const TRASH_BACKUPS: &str = ".backups";
-/// Prefix of the folders of `instances/` (and `backups/`) where an import or a modpack is prepared.
+/// Prefix of the folders of `instances/` (and `backups/`) where an import or a modpack is prepared,
+/// and of `hosting/` for a new server.
 const IMPORT_STAGING: &str = ".importando-";
 /// After this, that folder belongs to an import or a modpack that was interrupted.
 const IMPORT_STAGING_MAX_SECS: i64 = 24 * 3600;
 /// Inside that folder: whoever fills it keeps this file locked (see `Staging`).
-const IMPORT_STAGING_LOCK: &str = ".in-use";
+pub(crate) const IMPORT_STAGING_LOCK: &str = ".in-use";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -386,7 +387,7 @@ impl Staging {
     /// Lets go of the lock: Windows does not move a folder with an open file inside. The file
     /// gets today's date first, so the sweep does not take the folder for an old one before it
     /// is moved.
-    fn release(&self) {
+    pub(crate) fn release(&self) {
         if let Some(file) = self.lock.lock().unwrap().take()
             && let Err(e) = file.set_modified(std::time::SystemTime::now())
         {
@@ -639,15 +640,19 @@ impl Core {
     /// placing it with `place_imported`. It is never listed and no id starts with a dot, so if it
     /// is interrupted it takes up no id; a later start deletes it.
     pub(crate) async fn import_staging_dir(&self) -> Result<Staging> {
+        self.staging_dir_in(&self.paths().instances_dir()).await
+    }
+
+    /// `import_staging_dir` in `parent`, a folder that `purge_stale_imports` sweeps.
+    pub(crate) async fn staging_dir_in(&self, parent: &Path) -> Result<Staging> {
         static SIGUIENTE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let instances = self.paths().instances_dir();
-        tokio::fs::create_dir_all(&instances)
+        tokio::fs::create_dir_all(parent)
             .await
-            .map_err(|e| Error::io(&instances, e))?;
+            .map_err(|e| Error::io(parent, e))?;
         loop {
             let n = SIGUIENTE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let nombre = format!("{IMPORT_STAGING}{}-{}-{n}", now_secs(), std::process::id());
-            let dir = instances.join(&nombre);
+            let dir = parent.join(&nombre);
             match tokio::fs::create_dir(&dir).await {
                 Ok(()) => return Staging::new(dir, self.paths().backups_dir().join(nombre)),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -726,15 +731,19 @@ impl Core {
         }
     }
 
-    /// Deletes the folders of interrupted imports and modpacks (`import_staging_dir`) older than
-    /// a day at `ahora`: by the name they belong to one of them and by the lock none is still
-    /// running, neither here nor in another process.
+    /// Deletes the folders of interrupted imports, modpacks and new servers (`staging_dir_in`)
+    /// older than a day at `ahora`: by the name they belong to one of them and by the lock none is
+    /// still running, neither here nor in another process.
     pub(crate) async fn purge_stale_imports(&self, ahora: i64) {
         let (instances, backups) = (self.paths().instances_dir(), self.paths().backups_dir());
+        let hosting = self.paths().hosting_dir();
         let _ = blocking(move || {
             let entradas = |dir| std::fs::read_dir(dir).into_iter().flatten().flatten();
             // The lock is in `instances/`: backups are left over once that folder is gone.
-            for e in entradas(&instances).chain(entradas(&backups)) {
+            for e in entradas(&instances)
+                .chain(entradas(&backups))
+                .chain(entradas(&hosting))
+            {
                 let nombre = e.file_name().to_string_lossy().into_owned();
                 let creada = nombre
                     .strip_prefix(IMPORT_STAGING)
@@ -1273,7 +1282,7 @@ fn siguiente_n(base: &str, candidate: &str) -> u32 {
 /// Moves `from` to `to` only if `to` did not exist: it reserves it empty with an exclusive
 /// `create_dir` (`AlreadyExists` if it belongs to someone else) and renames on top. If it
 /// cannot be moved, it removes its reservation.
-fn reservar_y_mover(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn reservar_y_mover(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir(to)?;
     // `rename` replaces the own empty folder: on Linux, macOS and Windows 10+ on NTFS.
     let r = std::fs::rename(from, to);
