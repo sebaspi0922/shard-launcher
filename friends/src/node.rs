@@ -452,10 +452,11 @@ async fn bind(key: SecretKey, alpn: &[u8], net: &Net, idle: Duration) -> Result<
     let mut builder = Endpoint::builder(presets::Minimal)
         .secret_key(key)
         .alpns(vec![alpn.to_vec()])
-        .transport_config(quic)
-        .proxy_from_env();
+        .transport_config(quic);
     builder = match &net.relays {
         Relays::Public => builder
+            // Not with a relay of a lab: iroh ignores `NO_PROXY`, even for this same computer.
+            .proxy_from_env()
             .relay_mode(RelayMode::Default)
             // Only which relay this computer uses, never its IP address.
             .addr_filter(AddrFilter::relay_only())

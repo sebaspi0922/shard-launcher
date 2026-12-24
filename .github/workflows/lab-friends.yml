@@ -1,0 +1,84 @@
+# LAB, only on its branch: the friends prototype between two real computers, Linux and Windows,
+# with the public relays. Two jobs and no macOS. The code goes from one to the other as an
+# artifact, like someone would send it by chat. Without a cache: it would push out those of main.
+name: Lab friends
+
+on:
+  push:
+    branches: [lab/friends-prototype]
+    paths: [friends/**, .github/workflows/lab-friends.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: lab-friends
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  linux:
+    name: Linux (host)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test -p shard-friends --locked
+      - run: cargo build -p shard-friends --example friends_peer --locked
+      # A code only lasts ten minutes, and Windows takes longer to compile.
+      - name: Wait until the guest is ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 200); do
+            gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n guest-ready 2> /dev/null && exit 0
+            sleep 5
+          done
+          exit 1
+      - name: Open the host
+        run: |
+          nohup target/debug/examples/friends_peer host code.txt > host.md 2> host.err &
+          for _ in $(seq 60); do [ -s code.txt ] && exit 0; sleep 1; done
+          cat host.md host.err; exit 1
+      - uses: actions/upload-artifact@v4
+        with: { name: code, path: code.txt, retention-days: 1 }
+      - name: Wait for the guest
+        run: |
+          for _ in $(seq 900); do
+            pgrep -f 'friends_peer host' > /dev/null || break
+            sleep 1
+          done
+          { echo '### Linux (host)'; echo '| Step | Result |'; echo '|---|---|'; cat host.md; } | tee -a "$GITHUB_STEP_SUMMARY"
+          cat host.err
+          grep -q 'Done' host.md
+
+  windows:
+    name: Windows (guest)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test -p shard-friends --locked
+      - run: cargo build -p shard-friends --example friends_peer --locked
+      - run: echo ready > ready.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: guest-ready, path: ready.txt, retention-days: 1 }
+      - name: Add the host and accept its invitation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 120); do
+            gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n code 2> /dev/null && break
+            sleep 5
+          done
+          { echo '### Windows (guest)'; echo '| Step | Result |'; echo '|---|---|'; } >> "$GITHUB_STEP_SUMMARY"
+          target/debug/examples/friends_peer guest "$(cat code.txt)" | tee guest.md
+          cat guest.md >> "$GITHUB_STEP_SUMMARY"
+          grep -q 'Done' guest.md
