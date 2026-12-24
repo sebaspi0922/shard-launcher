@@ -677,7 +677,16 @@ impl Content {
             // installs and the second is skipped, but it is already covered. It is always checked,
             // also after installing a new file: another active copy (e.g. loose and for another
             // Minecraft version) can take its place.
-            if self.dependency_is_active(instance, mod_id).await? {
+            // An old Forge has the ids in the classes, which are not read: there it is enough that
+            // the version that was chosen is the one enabled.
+            let inst = self.core.find_instance(instance).await?;
+            let chosen = Some(change.version_id.as_str());
+            if forge_ignores_toml(&target(&inst))
+                && copies
+                    .iter()
+                    .any(|f| f.enabled && f.version_id.as_deref() == chosen)
+                || self.dependency_is_active(instance, mod_id).await?
+            {
                 return Ok(());
             }
             return Err(Error::InvalidInput(if omitido {
@@ -717,11 +726,6 @@ impl Content {
     /// does (`metadata::is_present`)?
     async fn dependency_is_active(&self, instance: &str, mod_id: &str) -> Result<bool> {
         let inst = self.core.find_instance(instance).await?;
-        // An old Forge has the ids in the classes, which are not read: what is asked for is on, and
-        // no more can be known.
-        if forge_ignores_toml(&target(&inst)) {
-            return Ok(true);
-        }
         let game_dir = self.core.instance_game_dir(instance)?;
         let mods_dir = game_dir.join("mods");
         let jars = read_jars_for(&inst, &mods_dir, list_mods(&mods_dir).await?).await?;
