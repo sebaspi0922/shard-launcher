@@ -298,9 +298,12 @@ async fn a_world_without_mods_opens_in_the_right_version() {
     e.instance("Otra", "1.20.1", LoaderKind::Vanilla).await;
     let pack = e.instance("Pack", "1.21.1", LoaderKind::Fabric).await;
     e.add_mod(&pack, "create.jar", &fabric_jar("create", "*", true));
-    let bedrock = e.instance("Bedrock", "1.21.1", LoaderKind::Vanilla).await;
     e.core
-        .update_instance(&bedrock, |i| i.game.loader = LoaderKind::Bedrock)
+        .create_bedrock_instance(
+            "Bedrock",
+            crate::bedrock::EngineId::WindowsStore,
+            Some("1.21.1"),
+        )
         .await
         .unwrap();
     // Another version, one with its own blocks and another edition: one has to be prepared.
