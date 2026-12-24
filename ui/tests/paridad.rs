@@ -93,6 +93,7 @@ fn boxes(ui: &MainWindow, wanted: &[String]) -> BTreeMap<String, [f32; 4]> {
         "dialog",
         "txt-dialog-title",
         "txt-doctor-status",
+        "txt-done-summary",
         "field",
         "field-2",
         "code",
@@ -163,9 +164,7 @@ fn boxes(ui: &MainWindow, wanted: &[String]) -> BTreeMap<String, [f32; 4]> {
         "plan-item",
         "step",
         "choice",
-        "feature",
         "source",
-        "summary-row",
         "text-btn",
     ] {
         for (i, e) in by_id(ui, kind).iter().enumerate() {

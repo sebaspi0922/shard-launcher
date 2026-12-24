@@ -1052,6 +1052,29 @@ pub const SCENES: &[Scene] = &[
         },
     },
     Scene {
+        name: "first_run_import_none_en",
+        lang: "en",
+        language: Some("en"),
+        setup: |c| {
+            c.acc.set_accounts(Ok(vec![]));
+            c.ctl.set_instances(vec![]);
+            c.first_run.show(1);
+            c.first_run
+                .sources(Ok(shard_ui::first_run::Sources::default()));
+        },
+    },
+    // What a new person sees: no account yet.
+    Scene {
+        name: "first_run_account_empty_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| {
+            c.acc.set_accounts(Ok(vec![]));
+            c.ctl.set_instances(vec![]);
+            c.first_run.show(2);
+        },
+    },
+    Scene {
         name: "first_run_account_en",
         lang: "en",
         language: Some("en"),

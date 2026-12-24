@@ -212,6 +212,8 @@ export component MainWindow inherits Window {
         toggle-max => { root.toggle-max(); }
     }
     if root.first-run: Rectangle {
+        // Over the background of the style: the wizard has its own landscape.
+        background: Palette.background;
         TitleBar {
             y: 0;
             maximized: root.is-maximized;
@@ -286,8 +288,9 @@ export component MainWindow inherits Window {
     StopLayer { covered: root.close-dialog-open; }
     Snackbar {
         x: (parent.width - self.width) / 2;
-        // Above the notices, whose buttons it would cover; they do not show in the first run.
-        y: parent.height - self.height - 24px - (root.first-run ? 0px : dock.height);
+        // Above the notices, whose buttons it would cover. In the first run the actions are at the
+        // bottom: it goes in the strip above the title.
+        y: root.first-run ? 12px : parent.height - self.height - 24px - dock.height;
         message: root.toast-message;
         error: root.toast-error;
         shown: root.toast-shown;
