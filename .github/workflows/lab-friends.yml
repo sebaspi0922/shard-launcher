@@ -6,7 +6,7 @@ name: Lab friends
 on:
   push:
     branches: [lab/friends-prototype]
-    paths: [friends/**, .github/workflows/lab-friends.yml]
+    paths: [friends/**, Cargo.lock, .github/workflows/lab-friends.yml]
 
 permissions:
   contents: read

@@ -17,6 +17,7 @@ bench = false
 
 [dependencies]
 lcore = { path = "../core", default-features = false }
+shard-friends = { path = "../friends" }
 slint = { version = "=1.19.0", default-features = false, features = [
     "std",
     "compat-1-2",
