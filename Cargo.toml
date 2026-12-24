@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core", "ui", "tools/shard-release"]
+members = ["core", "friends", "ui", "tools/shard-release"]
 
 [workspace.package]
 version = "0.2.0-beta.4"

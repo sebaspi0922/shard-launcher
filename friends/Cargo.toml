@@ -1,0 +1,27 @@
+[package]
+name = "shard-friends"
+description = "Lab prototype: friends without accounts or a server of ours"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+data-encoding = "2.9"
+# Dial by key, encrypted, through a relay or directly. Without metrics, port mapping (it would
+# open ports in the router) or the post-quantum exchange: `ring` alone, already in Shard.
+iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring"] }
+ring = "0.17.14"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+tokio = { version = "1.53.2", features = ["rt", "macros", "sync", "time", "io-util"] }
+tracing = "0.1.44"
+
+[dev-dependencies]
+# A relay in the same process, for the tests and `examples/lab_relay.rs`.
+iroh-relay = { version = "=1.7.0", default-features = false, features = ["server", "tls-ring"] }
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+tempfile = "3.27.0"
+tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "signal"] }
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
