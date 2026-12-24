@@ -428,7 +428,8 @@ impl Content {
                         continue;
                     }
                 }
-                return Ok(vec![PlannedChange::new(None, v)]);
+                let damaged = self.damaged_copy(ctx, jars, v).await?;
+                return Ok(vec![PlannedChange::new(damaged, v)]);
             }
         }
         Err(Error::InvalidInput(format!(
@@ -436,6 +437,35 @@ impl Content {
             ctx.inst.game.mc,
             ctx.inst.game.loader.as_str()
         )))
+    }
+
+    /// The file of that project that cannot be opened, if there is one: a good copy replaces it.
+    async fn damaged_copy(
+        &self,
+        ctx: &Ctx<'_>,
+        jars: &[JarMeta],
+        version: &ContentVersion,
+    ) -> Result<Option<String>> {
+        let installed = self.list(&ctx.inst.id).await?;
+        // One put in by hand is only known by its name.
+        let same = |file: &str| {
+            let file = file.strip_suffix(".disabled").unwrap_or(file);
+            version.primary_file().is_some_and(|f| f.filename == file)
+                || installed.iter().any(|c| {
+                    c.kind == ContentKind::Mod
+                        && c.file == file
+                        && c.project_id.as_deref() == Some(version.project_id.as_str())
+                })
+        };
+        let damaged = |active: bool| {
+            jars.iter().find_map(|j| match j {
+                JarMeta::Corrupt { file, enabled, .. } if *enabled == active && same(file) => {
+                    Some(file.clone())
+                }
+                _ => None,
+            })
+        };
+        Ok(damaged(true).or_else(|| damaged(false)))
     }
 
     async fn resolve_update(
@@ -588,20 +618,20 @@ impl Content {
         if backup.is_none() && !changes.is_empty() {
             *backup = Some(self.backup_before(&inst.id, "antes del doctor").await?);
         }
-        let mod_id = match fix {
-            FixAction::InstallDependency { mod_id } | FixAction::UpdateMod { mod_id, .. } => mod_id,
-            _ => "",
-        };
-        self.apply_changes(&inst.id, mod_id, &changes).await
+        self.apply_changes(&inst.id, fix, &changes).await
     }
 
     async fn apply_changes(
         &self,
         instance: &str,
-        mod_id: &str,
+        fix: &FixAction,
         changes: &[PlannedChange],
     ) -> Result<String> {
         let inst = self.core.find_instance(instance).await?;
+        let mod_id = match fix {
+            FixAction::InstallDependency { mod_id } | FixAction::UpdateMod { mod_id, .. } => mod_id,
+            _ => "",
+        };
         let mut done = Vec::new();
         for c in changes {
             let version = self.modrinth.version(&c.version_id).await?;
@@ -624,6 +654,9 @@ impl Content {
                         },
                     )
                     .await?;
+                    if let FixAction::InstallDependency { mod_id } = fix {
+                        self.activate_installed(&inst.id, mod_id, c, false).await?;
+                    }
                 }
                 None => {
                     let outcome = self
