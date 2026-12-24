@@ -103,8 +103,10 @@ proptest! {
                     serde_json::json!({"url": url, "size": 1, "sha256": "00", "signature": "x"}),
                 );
             }
+            // `check_update` offers nothing that does not exceed this program's own version, so
+            // the manifest announces one that the workspace never reaches.
             let manifest = serde_json::json!({
-                "schema": 1, "version": "0.2.0", "notes_url": notes, "files": files
+                "schema": 1, "version": "9999.0.0", "notes_url": notes, "files": files
             });
             Mock::given(method("GET"))
                 .and(path("/latest.json"))
