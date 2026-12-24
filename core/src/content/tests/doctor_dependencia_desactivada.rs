@@ -161,6 +161,51 @@ async fn instalar_la_dependencia_desactivada_la_reactiva() {
     assert!(api[0].enabled && api[0].tracked);
 }
 
+/// The jars for an old Forge do not say their id where it is read: the dependency is installed, and
+/// the doctor said that it still did not load.
+#[tokio::test]
+async fn a_dependency_of_old_forge_is_installed() {
+    let env = env().await;
+    let lib = Cand {
+        id: "gl-1",
+        project: PROYECTO,
+        file: "gtnhlib-0.12.23.jar",
+        date: "2026-01-01T00:00:00Z",
+        beta: false,
+        jar: crate::testutil::zip_bytes(&[("mcmod.info", br#"[{"modid": "gtnhlib"}]"#)]),
+    };
+    let mut one = lib.json(&env.server);
+    one["game_versions"] = json!(["1.7.10"]);
+    one["loaders"] = json!(["forge"]);
+    for (at, body) in [
+        ("project/gtnhlib/version", json!([one])),
+        ("version/gl-1", one),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/v2/{at}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&env.server)
+            .await;
+    }
+    mount_project(&env.server, PROYECTO, "mod").await;
+    mount_file(&env.server, lib.file, &lib.jar).await;
+    let inst = instance(&env, "1.7.10", LoaderKind::Forge).await;
+    let mods = game_dir(&env, &inst).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    let fix = FixAction::InstallDependency {
+        mod_id: "gtnhlib".into(),
+    };
+
+    let done = env
+        .core
+        .apply_fix_with(&env.content, &inst.id, &fix, &mut None)
+        .await
+        .unwrap();
+
+    assert!(done.contains("gtnhlib-0.12.23.jar"), "{done}");
+    assert!(mods.join(lib.file).is_file());
+}
+
 /// Two dependencies of the same project (two Fabric API modules): the first
 /// installs and the second is already covered, it is not a failure.
 #[tokio::test]

@@ -717,6 +717,11 @@ impl Content {
     /// does (`metadata::is_present`)?
     async fn dependency_is_active(&self, instance: &str, mod_id: &str) -> Result<bool> {
         let inst = self.core.find_instance(instance).await?;
+        // An old Forge has the ids in the classes, which are not read: what is asked for is on, and
+        // no more can be known.
+        if forge_ignores_toml(&target(&inst)) {
+            return Ok(true);
+        }
         let game_dir = self.core.instance_game_dir(instance)?;
         let mods_dir = game_dir.join("mods");
         let jars = read_jars_for(&inst, &mods_dir, list_mods(&mods_dir).await?).await?;
