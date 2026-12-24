@@ -871,6 +871,20 @@ fn a_damaged_file_that_the_log_does_not_name() {
     }];
     assert_eq!(kinds(&analyze(&input)), ["fixed_since_last_game"]);
 
+    // Other changes in mods/ do not solve it, neither if the file is there nor if it is not a mod.
+    for path in ["/x/mods/ok.jar", "/x/libraries/org/lib-1.0.jar"] {
+        let mut input = log(&format!(
+            "java.util.zip.ZipException: error in opening zip file {path}\n"
+        ));
+        input.mods = vec![m("ok.jar"), m("new.jar")];
+        input.jars = Some(Vec::new());
+        input.mods_changed = true;
+        input.applied = vec![FixAction::DisableMod {
+            file_name: "other.jar".into(),
+        }];
+        assert_eq!(kinds(&analyze(&input)), ["corrupted_archive"], "{path}");
+    }
+
     // A healthy mod named next to the error is not the damaged one.
     let mut input = log(
         "[main/INFO] [loading.moddiscovery.ModDiscoverer/SCAN]: Found mod file \"ok.jar\"\nzip END header not found\n",
@@ -880,6 +894,8 @@ fn a_damaged_file_that_the_log_does_not_name() {
     let d = analyze(&input);
     assert_eq!(kinds(&d), ["corrupted_archive"]);
     assert_eq!(d[0].culprit.as_deref(), Some("bad.jar"));
+    input.jars = Some(Vec::new());
+    assert_eq!(get(&analyze(&input), "corrupted_archive").fix, None);
 }
 
 #[test]
