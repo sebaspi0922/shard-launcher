@@ -1711,6 +1711,104 @@ fn set_age(path: &std::path::Path, secs_ago: u64) {
         .unwrap();
 }
 
+/// The packs change what their mods ask for in `config/fabric_loader_dependencies.json`.
+#[tokio::test]
+async fn what_the_pack_overrides_is_not_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let new = NewInstance {
+        name: "Pack".into(),
+        game: fabric(),
+    };
+    let inst = core.create_instance(new).await.unwrap();
+    let game_dir = core.instance_game_dir(&inst.id).unwrap();
+    std::fs::create_dir_all(game_dir.join("mods")).unwrap();
+    let jar = |file: &str, meta| {
+        std::fs::write(
+            game_dir.join("mods").join(file),
+            metadata::tests::fabric_jar(meta),
+        )
+        .unwrap();
+    };
+    jar(
+        "quests.jar",
+        serde_json::json!({"id": "quests", "version": "1.0", "depends": {"ftbquests": "*", "lib": "*"}}),
+    );
+    jar(
+        "bosses.jar",
+        serde_json::json!({"id": "bosses", "version": "1.0", "breaks": {"quests": "*"}}),
+    );
+    let found = async || {
+        let d = core.diagnose(&inst.id).await.unwrap().diagnoses;
+        let mut d: Vec<_> = (d.iter())
+            .map(|d| (d.kind.clone(), d.culprit.clone().unwrap_or_default()))
+            .collect();
+        d.sort();
+        d
+    };
+    let expect = |list: &[(&str, &str)]| -> Vec<_> {
+        (list.iter())
+            .map(|(k, c)| (k.to_string(), c.to_string()))
+            .collect()
+    };
+    let (clash, quests, lib) = (
+        ("incompatible_mods", "bosses"),
+        ("missing_dependency", "ftbquests"),
+        ("missing_dependency", "lib"),
+    );
+    assert_eq!(found().await, expect(&[clash, quests, lib]));
+
+    let config = game_dir.join("config/fabric_loader_dependencies.json");
+    for (overrides, left) in [
+        (
+            r#""quests": {"-depends": {"ftbquests": ""}}"#,
+            vec![clash, lib],
+        ),
+        (
+            r#""quests": {"depends": {}}, "bosses": {"breaks": {}}"#,
+            vec![],
+        ),
+        // Without a sign, the other two do not count.
+        (
+            r#""quests": {"depends": {"lib": "*"}, "+depends": {"ftbquests": "*"}}"#,
+            vec![clash, lib],
+        ),
+        (r#""other": {"depends": {}}"#, vec![clash, quests, lib]),
+        // What `+` adds goes with what it already asked for: `bosses` is not at the version 2.
+        (
+            r#""bosses": {"+depends": {"quests": ">=2"}, "breaks": {}}, "quests": {"depends": {"bosses": "1.0"}, "breaks": {}}"#,
+            vec![("dependency_version_mismatch", "quests")],
+        ),
+    ] {
+        write(
+            &config,
+            // As the Notepad of Windows saves it.
+            &format!("\u{feff}{{\"version\": 1, \"overrides\": {{{overrides}}}}}"),
+        );
+        assert_eq!(found().await, expect(&left), "{overrides}");
+    }
+    // Neither does the loader forget the first one.
+    let old = metadata::tests::fabric(
+        "lib.jar",
+        serde_json::json!({"id": "lib", "version": "1.0"}),
+    );
+    let needs = serde_json::json!({"id": "a", "version": "1.0", "depends": {"lib": ">=2"}});
+    let mut jars = vec![metadata::tests::fabric("a.jar", needs), old];
+    write(
+        &config,
+        r#"{"overrides": {"a": {"+depends": {"lib": "*"}}}}"#,
+    );
+    metadata::override_dependencies(&mut jars, &game_dir);
+    let target = metadata::Target {
+        mc: "1.20.4",
+        loader: LoaderKind::Fabric,
+        loader_version: None,
+    };
+    assert!(!metadata::Now::new(&jars, target).solves(Some("a"), "lib"));
+    write(&config, "{ cut");
+    assert_eq!(found().await, expect(&[clash, quests, lib]));
+}
+
 /// A `.last_launch.json` with an extreme start time (a hand edit, a broken clock) does not
 /// make the analysis panic: the record only narrows which crash reports count.
 #[tokio::test]
