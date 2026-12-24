@@ -126,8 +126,8 @@ fn a_java_that_mixin_cannot_read_blames_no_mod() {
     let text = "\
 [03:23:03] [main/WARN] [mixin/]: Error loading class: java/lang/String (java.lang.IllegalArgumentException: Class file major version 65 is not supported by active ASM (version 9.0 supports class version 61), reading java.lang.String)
 [03:23:03] [main/FATAL] [mixin/]: Mixin apply failed notenoughcrashes.forge.mixins.json:client.MixinMain -> net.minecraft.client.main.Main: org.spongepowered.asm.mixin.transformer.throwables.InvalidMixinException Unexpecteded ClassMetadataNotFoundException whilst transforming the mixin class
-Caused by: org.spongepowered.asm.mixin.throwables.ClassMetadataNotFoundException: java.lang.String
 [03:23:03] [main/INFO] [STDERR/]: [java.lang.ThreadGroup:uncaughtException:-1]: org.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError: An unexpected critical error was encountered
+[03:23:03] [main/INFO] [STDERR/]: [java.lang.Throwable:lockedPrintStackTrace:-1]: Caused by: org.spongepowered.asm.mixin.throwables.ClassMetadataNotFoundException: java.lang.String
 ";
     let mut input = log(text);
     input.required_java = Some(8);
@@ -136,6 +136,12 @@ Caused by: org.spongepowered.asm.mixin.throwables.ClassMetadataNotFoundException
     assert_eq!(kinds(&d), ["java_version_mismatch"]);
     assert_eq!(d[0].severity, Severity::Critical);
     assert_eq!(d[0].fix, Some(FixAction::InstallJava { major: 8 }));
+
+    // Another mod fails after that one was put up with: what counts is the last error.
+    let after = "MixinTransformerError: An unexpected critical error was encountered\nCaused by: InvalidInjectionException: Critical injection failure: othermod.mixins.json:B\n";
+    let known = input.log_tail.replace(format!("{text}{after}"));
+    get(&analyze(&input), "mixin_crash_known");
+    input.log_tail = known;
 
     // With the Java of the game, or if what cannot be read is not of Java, it is the mod's.
     input.log_tail = Some(text.replace("reading java.lang.String", "reading com.foo.Bar"));

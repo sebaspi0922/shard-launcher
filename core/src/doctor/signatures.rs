@@ -314,8 +314,9 @@ fn java_too_new(ctx: &Ctx) -> bool {
         .captures(&ctx.all)
         .and_then(|c| c[1].parse().ok())
         .and_then(java_of_class_version);
-    ctx.has("classmetadatanotfoundexception: java.")
-        && ctx.has("mixintransformererror")
+    // The last error of Mixin, with its causes.
+    let last = ctx.all.rsplit_once("mixintransformererror: ");
+    last.is_some_and(|(_, causes)| causes.contains("classmetadatanotfoundexception: java."))
         && in_use
             .zip(ctx.input.required_java)
             .is_some_and(|(in_use, required)| in_use > required)
