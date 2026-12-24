@@ -285,6 +285,16 @@ const PERMITIDOS: &[(&str, &str, &str)] = &[
         "{0} {1} không tương thích với {3} của {2}, nhưng{5} phiên bản phù hợp{5} có mặt: {4}!",
         "what Fabric Loader writes in Vietnamese, to recognize it",
     ),
+    (
+        "lan.rs",
+        "Se ha dejado de compartir públicamente tu partida",
+        "what e4mc writes in Spanish, to recognize it",
+    ),
+    (
+        "lan.rs",
+        "Le jeu local n'est plus hébergé publiquement",
+        "what e4mc writes in French, to recognize it",
+    ),
 ];
 
 #[derive(Debug, Clone, PartialEq)]
