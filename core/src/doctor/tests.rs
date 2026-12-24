@@ -174,6 +174,22 @@ Caused by: org.spongepowered.asm.mixin.throwables.ClassMetadataNotFoundException
     assert_eq!(d[0].fix, Some(FixAction::InstallJava { major: 21 }));
 }
 
+/// NeoForge 1.21.4 with Java 25, which no longer brings that part.
+#[test]
+fn a_part_of_java_that_the_game_needs_and_is_gone() {
+    let mut input = log(
+        "Exception in thread \"main\" java.lang.module.FindException: Module jdk.crypto.ec not found, required by com.nimbusds.jose.jwt\n\tat java.base/java.lang.module.Resolver.findFail(Unknown Source)\n",
+    );
+    input.required_java = Some(21);
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), ["java_version_mismatch"]);
+    assert_eq!(d[0].fix, Some(FixAction::InstallJava { major: 21 }));
+
+    // One that Java left out long ago, or that is not of Java, is a problem of the mod.
+    input.log_tail = (input.log_tail).map(|l| l.replace("jdk.crypto.ec", "jdk.scripting.nashorn"));
+    assert!(!kinds(&analyze(&input)).contains(&"java_version_mismatch"));
+}
+
 #[test]
 fn sin_memoria_de_heap_sugiere_mas() {
     let mut input = crash(
