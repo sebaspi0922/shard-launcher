@@ -6,14 +6,15 @@
 # Each one has its own data folder, keyring and D-Bus session, all inside a temporary folder that
 # is deleted when both windows close: nothing of yours is read or changed. The accounts are
 # invented and the game is simulated (a script), so it opens no Minecraft. The relay runs here too,
-# so nothing goes out. LAB_PUBLIC_RELAYS=1 uses the public ones.
+# so what the friends send does not go out (LAB_PUBLIC_RELAYS=1 uses the public ones); Shard itself
+# still asks Modrinth about the mods of the instance.
 #
 # Linux only. It needs dbus-run-session, gnome-keyring-daemon and, to see the simulated game,
 # xmessage.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 design=${1:-a}; lang=${2:-es}
-case $design/$lang in [ab]/es | [ab]/en) ;; *) sed -n '2,13p' "$0"; exit 2 ;; esac
+case $design/$lang in [ab]/es | [ab]/en) ;; *) sed -n '2,14p' "$0"; exit 2 ;; esac
 for c in dbus-run-session gnome-keyring-daemon; do
   command -v $c >/dev/null || { echo "missing: $c" >&2; exit 1; }
 done

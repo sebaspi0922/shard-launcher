@@ -70,6 +70,8 @@ export global PeopleState {
     in-out property <string> name;
     in property <bool> name-valid;
     in-out property <bool> name-open;
+    // Closed without saving.
+    callback close-name;
     callback name-edited(string);
     callback turn-on;
     callback turn-off;
@@ -191,7 +193,8 @@ component PersonActions inherits HorizontalLayout {
     in property <bool> invites;
     horizontal-stretch: 0;
     spacing: 4px;
-    if root.invites && root.person.can-invite: Middle {
+    // Only from the tab of the open world: from another one it is not clear which one it is.
+    if root.invites && root.person.can-invite && FriendsState.view == FriendsView.link: Middle {
         OutlinedButton {
             text: @tr("peopleInvite");
             horizontal-stretch: 0;
@@ -240,7 +243,7 @@ component PersonRow inherits Rectangle {
 // A row of `table`: the whole row ticks the friend.
 component PickRow inherits ListCell {
     in property <PersonItem> person;
-    available: person.can-invite;
+    available: person.can-invite && FriendsState.view == FriendsView.link;
     hovered: ta.has-hover && root.available;
     height: 56px;
     accessible-role: checkbox;
@@ -353,7 +356,8 @@ global WorldText {
             : view == FriendsView.waiting ? @tr("friendsWaitingBody")
             : view == FriendsView.ready ? @tr("peopleWorldReadyBody")
             : view == FriendsView.unsupported ? @tr("friendsUnsupportedBody")
-            : view == FriendsView.loading ? "" : @tr("peopleWorldSetupBody");
+            : view == FriendsView.loading ? ""
+            : FriendsState.game-open ? @tr("closeGameFirst") : @tr("peopleWorldSetupBody");
     }
 }
 
@@ -508,7 +512,7 @@ component TableDesign inherits HorizontalLayout {
         }
         Rectangle { height: 8px; }
         People { pick: true; vertical-stretch: 1; }
-        if PeopleState.selected > 0: VerticalLayout {
+        if PeopleState.selected > 0 && FriendsState.view == FriendsView.link: VerticalLayout {
             padding-top: 12px;
             FilledButton { text: PeopleState.invite-label; icon: Icons.group; accessible-id: "people-invite"; clicked => { PeopleState.invite-selected(); } }
         }
@@ -652,6 +656,9 @@ component CallDialog inherits FormDialog {
 component BlockedDialog inherits FormDialog {
     title: @tr("peopleBlocked");
     accessible-id: "people-blocked-dialog";
+    // The button that had the focus goes away with its row.
+    property <int> count: PeopleState.blocked.length;
+    changed count => { root.take-focus(); }
     dismissed => { PeopleState.blocked-open = false; }
     VerticalLayout {
         if PeopleState.blocked.length == 0: Para { text: @tr("peopleBlockedNone"); }
@@ -669,7 +676,7 @@ component BlockedDialog inherits FormDialog {
 component NameDialog inherits FormDialog {
     title: @tr("peopleRename");
     accessible-id: "people-name-dialog";
-    dismissed => { PeopleState.name-open = false; }
+    dismissed => { PeopleState.close-name(); }
     opened => { field.focus(); }
     field := LabeledField {
         label: @tr("peopleNameLabel");
@@ -680,7 +687,7 @@ component NameDialog inherits FormDialog {
         accepted => { if PeopleState.name-valid { PeopleState.save-name(); } }
     }
     DialogActions {
-        TextButton { text: @tr("cancel"); height: 48px; clicked => { PeopleState.name-open = false; } }
+        TextButton { text: @tr("cancel"); height: 48px; clicked => { PeopleState.close-name(); } }
         FilledButton { text: @tr("save"); enabled: PeopleState.name-valid; clicked => { PeopleState.save-name(); } }
     }
 }

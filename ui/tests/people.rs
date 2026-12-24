@@ -7,7 +7,7 @@
 
 mod comun;
 use comun::click_y_settle as click;
-use comun::{by_id, settle};
+use comun::{by_id, key, settle};
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -25,7 +25,10 @@ use shard_ui::fixtures::{self, Recorder};
 use shard_ui::friends::{Check, Friends};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::people::{People, Stage};
-use shard_ui::{InstanceTab, MainWindow, PeopleDesign, PeopleState, i18n};
+use shard_ui::{
+    FriendsState, FriendsView, InstanceTab, MainWindow, PeopleDesign, PeopleState, i18n,
+};
+use slint::platform::Key;
 use slint::{ComponentHandle, Model};
 
 const FABRIC: &str = "survival-amigos";
@@ -519,6 +522,126 @@ fn leaving(a: &App) {
     a.snap("21-another-shard");
 }
 
+/// Friends on, with the ones of [`sample`].
+fn ready(lang: &'static str, design: PeopleDesign) -> App {
+    let a = App::new(lang, design);
+    a.friends.checked(FABRIC, Ok(Check::Enabled));
+    a.people.staged(Stage::On);
+    a.show(sample());
+    a.rec.take();
+    a
+}
+
+/// What goes wrong around the usual way, each one in its own window.
+const CASES: &[(&str, fn(&App))] = &[
+    ("the strip says that it declines", |a| {
+        a.show(Snapshot {
+            invites: vec![call("fabric", 0)],
+            ..sample()
+        });
+        click(&a.button(&a.t("peopleDecline")));
+        assert_eq!(a.rec.take(), [format!("decline {}", id(4))]);
+    }),
+    ("unblocking keeps the keyboard in the dialog", |a| {
+        let blocked = vec![person(7, "Bruno")];
+        a.show(Snapshot {
+            blocked,
+            ..sample()
+        });
+        a.state().set_blocked_open(true);
+        settle();
+        for _ in 0..5 {
+            key(&a.ui, Key::Tab.into());
+            key(&a.ui, Key::Return.into());
+            if !a.rec.take().is_empty() {
+                break;
+            }
+        }
+        assert!(a.state().get_blocked_open(), "it was «Desbloquear»");
+        a.show(sample());
+        key(&a.ui, Key::Escape.into());
+        settle();
+        assert!(!a.state().get_blocked_open());
+    }),
+    ("only the tab of the open world invites", |a| {
+        a.open_world();
+        // The tab of another instance, that is not open.
+        a.ui.global::<FriendsState>().set_view(FriendsView::Ready);
+        settle();
+        assert!(by_id(&a.ui, "person-invite").is_empty());
+        if a.table() {
+            a.rec.take();
+            click(&by_id(&a.ui, "person")[0]);
+            assert_eq!(a.state().get_selected(), 0);
+        }
+    }),
+    ("to prepare it the game has to close, and it says so", |a| {
+        let st = a.ui.global::<FriendsState>();
+        st.set_view(FriendsView::Setup);
+        st.set_game_open(true);
+        settle();
+        assert_eq!(a.label("friends-body"), a.t("closeGameFirst"));
+    }),
+    ("the list follows the language", |a| {
+        a.ctl.set_language("en");
+        settle();
+        let line = a.state().get_people().row_data(3).unwrap().line;
+        assert_eq!(line, i18n::text("en", "peopleLineOffline"));
+        i18n::select(a.lang);
+    }),
+    ("a name that was not saved is not kept", |a| {
+        a.state().set_name_open(true);
+        settle();
+        a.state().set_name("Otra".into());
+        a.state().invoke_name_edited("Otra".into());
+        click(&a.button(&a.t("cancel")));
+        assert_eq!(a.state().get_name(), "NadiaK");
+    }),
+    ("declining while it joins is not a failure", |a| {
+        a.show(Snapshot {
+            invites: vec![call("fabric", 0)],
+            ..sample()
+        });
+        click(&a.one("call-see"));
+        click(&a.one("call-accept"));
+        click(&a.one("call-decline"));
+        a.show(sample());
+        a.people.joined(Err(a.t("peopleErrGone")));
+        settle();
+        assert_ne!(a.ui.get_toast_message(), a.t("peopleErrGone"));
+    }),
+    ("without a connection a code does not look good", |a| {
+        click(&a.one("people-add"));
+        a.show(Snapshot {
+            service: Service::Unreachable,
+            share: Some(Share {
+                code: "7QK2M-XV4TD".into(),
+                link: "shard://friend/abc".into(),
+                until: Instant::now() + Duration::from_secs(599),
+            }),
+            ..sample()
+        });
+        assert_eq!(a.label("people-code-left"), a.t("peopleFailedNet"));
+        a.people.added(0, Err("peopleErrNoAnswer"));
+        assert_eq!(a.state().get_add_error(), a.t("peopleFailedNet"));
+    }),
+];
+
+fn around() {
+    let mut failed = Vec::new();
+    for (what, case) in CASES {
+        for design in [PeopleDesign::List, PeopleDesign::Table] {
+            let a = ready("es", design);
+            let run = std::panic::AssertUnwindSafe(|| case(&a));
+            if std::panic::catch_unwind(run).is_err() {
+                failed.push(format!("{what} ({design:?})"));
+            }
+            a.ui.hide().unwrap();
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
 #[test]
 fn friends_with_shard() {
     comun::plataforma();
@@ -533,4 +656,5 @@ fn friends_with_shard() {
             a.ui.hide().unwrap();
         }
     }
+    around();
 }

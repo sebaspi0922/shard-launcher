@@ -322,6 +322,8 @@ pub struct People {
     /// Who the invitation on screen is from: with another one, its dialog closes.
     caller: RefCell<Option<PeerId>>,
     joining: Cell<bool>,
+    /// The person said no while it was joining: that it did not join is not a failure.
+    declined: Cell<bool>,
     /// Which [`PeopleActions::add`] the open dialog waits for.
     attempt: Cell<u32>,
     /// The name with which it is being turned on, until it works.
@@ -351,6 +353,7 @@ impl People {
             picked: RefCell::default(),
             caller: RefCell::default(),
             joining: Cell::default(),
+            declined: Cell::default(),
             attempt: Cell::default(),
             turning_on: RefCell::default(),
             people: Rc::default(),
@@ -368,6 +371,11 @@ impl People {
         on!(me, st, on_turn_on, |p| p.turn_on());
         on!(me, st, on_turn_off, |p| p.actions.turn_off());
         on!(me, st, on_save_name, |p| p.save_name());
+        on!(me, st, on_close_name, |p| {
+            p.state(|st| st.set_name_open(false));
+            let name = p.snapshot.borrow().name.clone();
+            p.set_name(&name);
+        });
         on!(me, st, on_retry, |p| {
             p.staged(Stage::Starting);
             match &*p.turning_on.borrow() {
@@ -396,11 +404,12 @@ impl People {
         on!(me, notices, on_call_decline, |p| p.decline_call());
         on!(me, notices, on_call_see, |p| p
             .state(|st| st.set_call_open(true)));
-        // The instances and the accounts decide what an invitation would open.
+        // The instances and the accounts decide what an invitation would open, and the language,
+        // every text.
         let weak = Rc::downgrade(&me);
         ctl.on_refresh(move |_| {
             if let Some(p) = weak.upgrade() {
-                p.render_call();
+                p.render();
             }
         });
         let weak = Rc::downgrade(&me);
@@ -679,6 +688,7 @@ impl People {
         let minutes = left.as_secs() / 60;
         let lang = self.lang();
         let text = match minutes {
+            _ if s.service == Service::Unreachable => i18n::text(&lang, "peopleFailedNet"),
             0 => i18n::text(&lang, "peopleCodeLast"),
             n => say(&lang, "peopleCodeLeft", &[("minutes", &n.to_string())]),
         };
@@ -746,6 +756,12 @@ impl People {
     pub fn added(&self, attempt: u32, result: Result<Outcome, &'static str>) {
         // The dialog it came from may be closed, and another one open.
         let here = attempt == self.attempt.get();
+        // Without a connection the friend's code is not to blame.
+        let offline = self.snapshot.borrow().service == Service::Unreachable;
+        let result = result.map_err(|key| match key {
+            "peopleErrNoAnswer" if offline => "peopleFailedNet",
+            key => key,
+        });
         if here {
             self.state(|st| st.set_add_busy(false));
         }
@@ -889,6 +905,7 @@ impl People {
         if call.joining || self.joining.replace(true) {
             return;
         }
+        self.declined.set(false);
         let target = self.target(&call);
         self.actions.join(&call.from.to_string(), target, account);
         self.render_call();
@@ -897,6 +914,7 @@ impl People {
     fn decline_call(&self) {
         if let Some(call) = self.call() {
             self.state(|st| st.set_call_open(false));
+            self.declined.set(self.joining.get());
             self.actions.decline(&call.from.to_string());
         }
     }
@@ -912,6 +930,7 @@ impl People {
                 self.ctl
                     .open_instance(&instance, Some(InstanceTab::Friends));
             }
+            Err(_) if self.declined.get() => {}
             Err(message) => self.ctl.toast(&message, true),
         }
         self.render_call();
@@ -985,7 +1004,7 @@ impl CorePeople {
         }
         // With friends in the list there has to be a key: with another one, none of them would
         // know this computer.
-        let new = (!book.enabled).then(shard_friends::new_key);
+        let new = (!book.has_people()).then(shard_friends::new_key);
         let seat = core
             .friends_seat(&book.device, new)
             .await

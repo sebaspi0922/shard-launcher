@@ -144,8 +144,14 @@ export component NoticeDock inherits Rectangle {
         glyph: Icons.group;
         title: Notices.call-title;
         line: Notices.call-line;
+        // Closing it would be an answer: it is said with its name.
+        closable: false;
         accessible-id: "call-banner";
-        dismissed => { Notices.call-decline(); }
+        TextButton {
+            text: @tr("peopleDecline");
+            accessible-id: "call-strip-decline";
+            clicked => { Notices.call-decline(); }
+        }
         OutlinedButton {
             text: @tr("peopleCallSee");
             visible-height: 36px;
