@@ -48,7 +48,7 @@ async fn open(dir: &Path, key: [u8; 32], direct: bool) -> Node {
     let mut opts = Options::new(key, dir.join("friends.json"));
     opts.net.direct = direct;
     if let Ok(url) = std::env::var("SHARD_FRIENDS_RELAY") {
-        opts.net.relays = Relays::Custom(url);
+        opts.net.relays = Relays::Custom(vec![url]);
     }
     let (node, _events) = Node::start(opts).await.expect("the node");
     until(&node, "the relay", |s| s.service == Service::Ready).await;

@@ -9,13 +9,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use iroh::address_lookup::{
-    AddrFilter, DnsAddressLookup, MemoryLookup, PkarrPublisher, PkarrResolver,
-};
+use iroh::address_lookup::MemoryLookup;
+use iroh::dns::DnsResolver;
 use iroh::endpoint::{
     Connection, ConnectionError, QuicTransportConfig, RecvStream, SendStream, VarInt, presets,
 };
-use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey, Watcher};
+use iroh::{
+    Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey, TransportAddr, Watcher,
+};
 use tokio::sync::{Semaphore, mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 use tokio::time::{Instant, sleep_until, timeout};
@@ -47,10 +48,10 @@ const SEEN: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Relays {
-    /// The public ones of n0, the makers of iroh, and their address book.
+    /// The public ones of n0, the makers of iroh.
     Public,
-    /// One of the person's or of a lab, without an address book: both sides use the same.
-    Custom(String),
+    /// Those of the person or of a lab: both sides use the same.
+    Custom(Vec<String>),
     /// None: only computers that can reach each other by themselves (tests).
     None,
 }
@@ -449,23 +450,24 @@ async fn bind(key: SecretKey, alpn: &[u8], net: &Net, idle: Duration) -> Result<
         .datagram_receive_buffer_size(None)
         .max_idle_timeout(Some(idle.try_into().map_err(|e| start(&e))?))
         .build();
+    // Only the names of the relays, and without asking other companies when the system fails.
+    let dns = DnsResolver::builder()
+        .with_system_defaults()
+        .disable_fallback()
+        .build();
     let mut builder = Endpoint::builder(presets::Minimal)
+        .dns_resolver(dns)
         .secret_key(key)
         .alpns(vec![alpn.to_vec()])
         .transport_config(quic);
+    // No address book of iroh's: it says in public which computers are there, and answers with the
+    // relay that the other one chose. Connecting to a relay of a friend's shows them this
+    // computer's IP address.
+    let relays = relays(net).map_err(|e| start(&e))?;
     builder = match &net.relays {
-        Relays::Public => builder
-            // Not with a relay of a lab: iroh ignores `NO_PROXY`, even for this same computer.
-            .proxy_from_env()
-            .relay_mode(RelayMode::Default)
-            // Only which relay this computer uses, never its IP address.
-            .addr_filter(AddrFilter::relay_only())
-            .address_lookup(PkarrPublisher::n0_dns())
-            .address_lookup(PkarrResolver::n0_dns())
-            .address_lookup(DnsAddressLookup::n0_dns()),
-        Relays::Custom(url) => {
-            builder.relay_mode(RelayMode::custom([url.parse().map_err(|e| start(&e))?]))
-        }
+        // Not with a relay of a lab: iroh ignores `NO_PROXY`, even for this same computer.
+        Relays::Public => builder.proxy_from_env().relay_mode(RelayMode::Default),
+        Relays::Custom(_) => builder.relay_mode(RelayMode::custom(relays)),
         Relays::None => builder.relay_mode(RelayMode::Disabled),
     };
     if !net.direct {
@@ -486,15 +488,20 @@ async fn bind(key: SecretKey, alpn: &[u8], net: &Net, idle: Duration) -> Result<
     Ok(endpoint)
 }
 
-fn address(peer: EndpointId, net: &Net) -> EndpointAddr {
-    let addr = EndpointAddr::new(peer);
+/// The relays that this computer uses, and the only ones where it looks for a friend.
+fn relays(net: &Net) -> Result<Vec<RelayUrl>, iroh::RelayUrlParseError> {
     match &net.relays {
-        Relays::Custom(url) => match url.parse::<RelayUrl>() {
-            Ok(url) => addr.with_relay_url(url),
-            Err(_) => addr,
-        },
-        _ => addr,
+        Relays::Public => Ok(RelayMode::Default.relay_map().urls()),
+        Relays::Custom(urls) => urls.iter().map(|u| u.parse()).collect(),
+        Relays::None => Ok(Vec::new()),
     }
+}
+
+/// A friend is at one of the relays, and it is not known which: all of them are tried.
+fn address(peer: EndpointId, net: &Net) -> EndpointAddr {
+    let relays = relays(net).unwrap_or_default();
+    let addrs = relays.into_iter().map(TransportAddr::Relay);
+    EndpointAddr::from_parts(peer, addrs)
 }
 
 impl Node {

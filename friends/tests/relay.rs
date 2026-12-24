@@ -8,6 +8,9 @@ use std::time::Duration;
 use common::*;
 use iroh_relay::server::{RelayConfig, Server, ServerConfig};
 use shard_friends::*;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::net::{TcpListener, TcpStream};
 
 async fn relay(port: u16) -> (Server, SocketAddr) {
     let mut config = ServerConfig::default();
@@ -17,9 +20,36 @@ async fn relay(port: u16) -> (Server, SocketAddr) {
     (server, addr)
 }
 
-fn through(addr: SocketAddr) -> Net {
+/// The same relay, seen from far away.
+async fn far(to: SocketAddr) -> SocketAddr {
+    let door = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let addr = door.local_addr().unwrap();
+    let slow = |mut from: OwnedReadHalf, mut to: OwnedWriteHalf| async move {
+        let mut buf = vec![0; 64 * 1024];
+        while let Ok(n @ 1..) = from.read(&mut buf).await {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if to.write_all(&buf[..n]).await.is_err() {
+                break;
+            }
+        }
+    };
+    tokio::spawn(async move {
+        while let Ok((near, _)) = door.accept().await {
+            let Ok(there) = TcpStream::connect(to).await else {
+                continue;
+            };
+            let (a, b) = near.into_split();
+            let (c, d) = there.into_split();
+            tokio::spawn(slow(a, d));
+            tokio::spawn(slow(c, b));
+        }
+    });
+    addr
+}
+
+fn through(relays: &[SocketAddr]) -> Net {
     Net {
-        relays: Relays::Custom(format!("http://{addr}")),
+        relays: Relays::Custom(relays.iter().map(|a| format!("http://{a}")).collect()),
         direct: false,
         lookup: None,
     }
@@ -29,7 +59,7 @@ fn through(addr: SocketAddr) -> Net {
 async fn only_through_the_relay_from_the_code_to_the_address() {
     let (_relay, addr) = relay(0).await;
     let mut lab = Lab::new();
-    lab.net = through(addr);
+    lab.net = through(&[addr]);
     let ana = lab.open(1, "Ana").await;
     let beto = lab.open(2, "Beto").await;
     ana.until("the relay", |s| s.service == Service::Ready)
@@ -62,7 +92,7 @@ async fn only_through_the_relay_from_the_code_to_the_address() {
 async fn without_the_relay_it_says_so_and_comes_back_with_it() {
     let (server, addr) = relay(0).await;
     let mut lab = Lab::new();
-    lab.net = through(addr);
+    lab.net = through(&[addr]);
     lab.befriend(&[(1, "Ana"), (2, "Beto")]);
     let ana = lab.open_at(1, NOW).await;
     let _beto = lab.open_at(2, NOW).await;
@@ -82,4 +112,19 @@ async fn without_the_relay_it_says_so_and_comes_back_with_it() {
         s.service == Service::Ready && online(s, "Beto")
     })
     .await;
+}
+
+/// Each one is on the relay nearest to them, and there is no address book that says which.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_friends_on_different_relays() {
+    let ((_one, one), (_two, two)) = (relay(0).await, relay(0).await);
+    let mut lab = Lab::new();
+    lab.befriend(&[(1, "Ana"), (2, "Beto")]);
+    lab.net = through(&[one, far(two).await]);
+    let ana = lab.open_at(1, NOW).await;
+    lab.net = through(&[far(one).await, two]);
+    let beto = lab.open_at(2, NOW).await;
+    let minute = Duration::from_secs(60);
+    ana.within(minute, "Beto", |s| online(s, "Beto")).await;
+    beto.within(minute, "Ana", |s| online(s, "Ana")).await;
 }
