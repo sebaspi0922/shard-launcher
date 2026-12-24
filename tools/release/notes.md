@@ -31,7 +31,7 @@
 
 - Bedrock y Horizon todavía no se han jugado en un equipo real con Windows. Si algo falla, abre un issue.
 - En Windows, Bedrock abre la versión que tengas de la Store: Shard no elige otra. La versión de Android (mcpelauncher) no está en Windows.
-- Blockintosh en macOS está menos probado que el resto, y «Parar» se probó con juegos reales solo en Linux.
+- Blockintosh en macOS está menos probado que el resto, y «Parar» todavía no se ha probado con juegos reales en macOS.
 - El servidor propio solo está en el CLI y el MCP, y puede cambiar.
 - La instalación de un modpack todavía no se puede cancelar.
 
@@ -78,7 +78,7 @@ Los paquetes se compilan en GitHub Actions. Puedes comprobar su integridad con `
 
 - Bedrock and Horizon haven't been played on a real Windows computer yet. If something breaks, please open an issue.
 - On Windows, Bedrock opens whatever version you have from the Store: Shard doesn't pick another one. The Android version (mcpelauncher) isn't available on Windows.
-- Blockintosh on macOS is less tested than the rest, and "Stop" was tested with real games only on Linux.
+- Blockintosh on macOS is less tested than the rest, and "Stop" hasn't been tested with real games on macOS yet.
 - Your own server is only in the CLI and the MCP, and may change.
 - A modpack install can't be cancelled yet.
 
