@@ -201,6 +201,23 @@ fn xmx_menor_que_xms() {
     );
 }
 
+/// «Before 16» is a limit, not the Java to install.
+#[test]
+fn a_mod_that_does_not_go_with_a_newer_java() {
+    let mut input = log(
+        "[main/ERROR]: Incompatible mod set!\nA potential solution has been determined:\n\t - Replace 'OpenJDK 64-Bit Server VM' (java) 21 with any version between 8 (inclusive) and 16 (exclusive).\nUnmet dependency listing:\n\t - Mod 'Hydrogen' (hydrogen) 0.2 requires any version before 16 of 'OpenJDK 64-Bit Server VM' (java), but only the wrong version is present: 21!\n",
+    );
+    input.required_java = Some(8);
+    let d = analyze(&input);
+    let j = get(&d, "java_version_mismatch");
+    assert_eq!(j.fix, Some(FixAction::InstallJava { major: 8 }));
+    assert_eq!(param(j, "only_for"), "hydrogen");
+    // The one of the game is not good for it either: there is none to propose.
+    input.required_java = Some(21);
+    let d = analyze(&input);
+    assert_eq!(get(&d, "java_version_mismatch").fix, None);
+}
+
 #[test]
 fn fabric_pide_otra_java() {
     let d = analyze(&log(
