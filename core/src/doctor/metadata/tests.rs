@@ -26,7 +26,7 @@ fn read(file: &str, bytes: Vec<u8>) -> JarMeta {
     read_archive(Cursor::new(bytes), file, true)
 }
 
-fn fabric(file: &str, meta: serde_json::Value) -> JarMeta {
+pub(crate) fn fabric(file: &str, meta: serde_json::Value) -> JarMeta {
     read(file, fabric_jar(meta))
 }
 
