@@ -96,6 +96,11 @@ impl Paths {
         self.root.join("cache").join("content-hashes.json")
     }
 
+    /// Copies of Log4j that write the messages as they are (`log4j.rs`).
+    pub(crate) fn log4j_dir(&self) -> PathBuf {
+        self.root.join("cache").join("log4j")
+    }
+
     pub fn versions_dir(&self) -> PathBuf {
         self.root.join("versions")
     }

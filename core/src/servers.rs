@@ -333,11 +333,9 @@ pub(crate) fn parse_servers_dat(
         .filter_map(|s| {
             let ip = s.ip.trim().to_owned();
             split_address(&ip).ok()?;
-            let name = s.name.trim();
-            let name = if name.is_empty() {
-                ip.clone()
-            } else {
-                name.to_owned()
+            let name = match crate::instance::one_line_name(&s.name) {
+                name if name.is_empty() => ip.clone(),
+                name => name,
             };
             Some((name, ip))
         })
@@ -1584,6 +1582,23 @@ mod tests {
             let names: Vec<_> = list.iter().map(|s| s.name.as_str()).collect();
             assert_eq!(names, expected, "{change}");
         }
+    }
+
+    #[test]
+    fn a_name_from_servers_dat_is_one_short_line() {
+        let long = format!("Uno\t{}", "\n".repeat(1000));
+        let raw = fastnbt::to_bytes(&DatOut {
+            servers: vec![
+                dat_server(&long, "a.example.com", false, None),
+                dat_server("\n\n\t", "b.example.com", false, None),
+            ],
+        })
+        .unwrap();
+        let found = parse_servers_dat(&raw).unwrap();
+        assert!(found[0].0.starts_with("Uno"), "{:?}", found[0].0);
+        assert!(found[0].0.chars().count() <= crate::instance::MAX_NAME);
+        assert!(!found[0].0.contains(char::is_control), "{:?}", found[0].0);
+        assert_eq!(found[1].0, "b.example.com");
     }
 
     #[tokio::test]

@@ -1254,7 +1254,7 @@ impl RestoreJob {
             let entry = zip
                 .by_index_raw(i)
                 .map_err(|e| zip_error(&self.archive, e))?;
-            let Some(rel) = entry.enclosed_name().filter(|r| is_plain_relative(r)) else {
+            let Some(rel) = entry_path(&entry) else {
                 return Err(Error::InvalidInput(format!(
                     "the backup contains an unsafe path ({:?}); not restored",
                     String::from_utf8_lossy(entry.name_raw())
@@ -1632,7 +1632,7 @@ fn check_restorable(archive: &Path, mode: RestoreMode) -> Result<()> {
     let (mut current, mut game_saves, mut saves) = (false, false, false);
     for i in 0..zip.len() {
         let entry = zip.by_index_raw(i).map_err(|e| zip_error(archive, e))?;
-        let Some(rel) = entry.enclosed_name().filter(|r| is_plain_relative(r)) else {
+        let Some(rel) = entry_path(&entry) else {
             return Err(Error::InvalidInput(format!(
                 "the backup contains an unsafe path ({:?}); not restored",
                 String::from_utf8_lossy(entry.name_raw())
@@ -1653,6 +1653,23 @@ fn check_restorable(archive: &Path, mode: RestoreMode) -> Result<()> {
     Ok(())
 }
 
+/// Where an entry of a backup goes inside its destination; `None` if it would leave it.
+fn entry_path<R: Read>(entry: &zip::read::ZipFile<'_, R>) -> Option<PathBuf> {
+    if let Some(rel) = entry.enclosed_name() {
+        return is_plain_relative(&rel).then_some(rel);
+    }
+    // `enclosed_name` reads names with the rules of Windows everywhere: `c:ores.json`, an ordinary
+    // file on Linux and macOS, is a drive to it. The backup carries it, so it has to come back.
+    if cfg!(windows) {
+        return None;
+    }
+    let name = std::str::from_utf8(entry.name_raw()).ok()?;
+    if name.contains('\0') {
+        return None;
+    }
+    crate::paths::safe_join(Path::new(""), name).ok()
+}
+
 fn read_backup_game(archive: &Path) -> Result<Option<GameVersion>> {
     #[derive(Deserialize)]
     struct OnlyGame {
@@ -1664,9 +1681,8 @@ fn read_backup_game(archive: &Path) -> Result<Option<GameVersion>> {
     let mut nuevo = false;
     for i in 0..zip.len() {
         let entry = zip.by_index_raw(i).map_err(|e| zip_error(archive, e))?;
-        nuevo |= entry
-            .enclosed_name()
-            .is_some_and(|r| path_to_slash(&r).split('/').next() == Some("game"));
+        nuevo |=
+            entry_path(&entry).is_some_and(|r| path_to_slash(&r).split('/').next() == Some("game"));
     }
     if !nuevo {
         return Ok(None);
@@ -1734,7 +1750,7 @@ fn extract_filtered(
     let strip_dir = strip.trim_end_matches('/');
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| zip_error(archive, e))?;
-        let Some(rel) = entry.enclosed_name().filter(|r| is_plain_relative(r)) else {
+        let Some(rel) = entry_path(&entry) else {
             return Err(Error::InvalidInput(
                 "the backup contains an unsafe path; not restored".into(),
             ));
@@ -3199,6 +3215,30 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// `c:` is an ordinary name outside Windows. The backup carries it, so restoring has to give it
+    /// back: refusing it left the worlds of the whole backup out of reach.
+    #[cfg(not(windows))]
+    #[tokio::test]
+    async fn restores_names_that_look_like_a_drive() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let game = core.instance_game_dir(&id).unwrap();
+        put(&game.join("config/c:ores.json"), "ores");
+        put(&game.join("C:/Users/foto.png"), "foto");
+        put(&game.join("saves/M/a:b"), "mundo");
+        let before = snapshot(&game);
+        let backup = core
+            .create_backup(&id, BackupRequest::default())
+            .await
+            .unwrap();
+        for mode in [RestoreMode::Full, RestoreMode::WorldsOnly] {
+            fs::remove_dir_all(game.join("saves/M")).unwrap();
+            core.restore_backup(&id, &backup.id, mode).await.unwrap();
+            assert_eq!(snapshot(&game), before, "{mode:?}");
+        }
     }
 
     #[tokio::test]

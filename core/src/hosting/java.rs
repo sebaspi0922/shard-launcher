@@ -40,7 +40,8 @@ const DEFAULT_JAVA: u32 = 8;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct JavaServerFiles {
     pub java_major: u32,
-    /// JVM arguments that Fabric's profile asks for.
+    /// JVM arguments that Fabric's profile asks for, and the one for Log4j if its jar could not be
+    /// corrected.
     pub jvm_args: Vec<String>,
     pub entry: Entry,
 }
@@ -272,14 +273,14 @@ impl Core {
             .as_ref()
             .map_or(DEFAULT_JAVA, |j| j.major_version);
         let work = self.hosted_server_dir(&server.id)?.join(WORK_DIR);
-        let game_jar = work.join(SERVER_JAR);
+        let mut game_jar = work.join(SERVER_JAR);
         let mut tasks = vec![DownloadTask {
             url: download.url.clone(),
             dest: game_jar.clone(),
             sha1: download.sha1.clone(),
             size: download.size,
         }];
-        let (entry, jvm_args) = match server.kind {
+        let fabric = match server.kind {
             ServerKind::Fabric => {
                 let profile = self.fabric_server_profile(server, fabric_meta).await?;
                 let libs: Vec<_> = profile
@@ -299,19 +300,28 @@ impl Core {
                             ))
                         })?);
                 }
-                let classpath = lib_tasks.iter().map(|t| t.dest.clone()).collect();
+                let classpath: Vec<_> = lib_tasks.iter().map(|t| t.dest.clone()).collect();
                 tasks.append(&mut lib_tasks);
-                let entry = Entry::Fabric {
-                    classpath,
-                    main_class: profile.main_class,
-                    game_jar,
-                };
-                (entry, profile.arguments.jvm)
+                Some((classpath, profile))
             }
-            _ => (Entry::Jar(game_jar), Vec::new()),
+            _ => None,
         };
         let concurrency = self.settings().await.max_concurrent_downloads.max(1);
         download_all(self.http(), tasks, concurrency, Verify::Size, |_, _| {}).await?;
+        let mut jvm_args = self
+            .literal_log_server(&mut game_jar, &version, &work)
+            .await?;
+        let entry = match fabric {
+            Some((classpath, profile)) => {
+                jvm_args.extend(profile.arguments.jvm);
+                Entry::Fabric {
+                    classpath,
+                    main_class: profile.main_class,
+                    game_jar,
+                }
+            }
+            None => Entry::Jar(game_jar),
+        };
         Ok(JavaServerFiles {
             java_major,
             jvm_args,

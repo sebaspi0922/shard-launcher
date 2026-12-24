@@ -17,7 +17,7 @@ use crate::download::{DownloadTask, Verify, download_all, download_one, sha1_fil
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::fsutil::{blocking, sync_tree};
 use crate::install::next_task_id;
-use crate::instance::{GameVersion, Instance, LoaderKind, slugify};
+use crate::instance::{GameVersion, Instance, LoaderKind, one_line_name, slugify};
 use crate::notice::{self, Notice, Warnings};
 use crate::paths::{safe_join, single_segment};
 use crate::{Error, Result};
@@ -887,7 +887,7 @@ impl Content {
             .or_else(|| pack.file_stem().map(|s| s.to_string_lossy().into_owned()))
             .unwrap_or_else(|| "Modpack".into());
         Ok(PackPlan {
-            name: display_name,
+            name: one_line_name(&display_name),
             game,
             files: planned,
             warnings,
@@ -1039,7 +1039,7 @@ impl Content {
             .unwrap_or_else(|| "Modpack".into());
         Ok((
             PackPlan {
-                name: display_name,
+                name: one_line_name(&display_name),
                 game,
                 files: planned,
                 warnings,
