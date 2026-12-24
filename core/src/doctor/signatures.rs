@@ -304,10 +304,18 @@ re!(
     r"error loading class: java/[^\n]* class file major version (\d+)"
 );
 
+// What the game itself asks for and the newest ones no longer bring.
+re!(
+    JAVA_PART_MISSING,
+    r"findexception: module jdk\.crypto\.ec not found, required by"
+);
+
 /// The Java in use is newer than what this game can start with. Mixin also warns in games that
 /// work, so it only counts if what it could not read is what closed the game.
 fn java_too_new(ctx: &Ctx) -> bool {
-    if LAUNCHWRAPPER_NEW_JAVA.is_match(&ctx.all) {
+    if LAUNCHWRAPPER_NEW_JAVA.is_match(&ctx.all)
+        || (JAVA_PART_MISSING.is_match(&ctx.all) && ctx.input.required_java.is_some())
+    {
         return true;
     }
     let in_use = MIXIN_CANNOT_READ
@@ -346,6 +354,7 @@ fn java_version(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         return;
     }
     if java_too_new(ctx) {
+        // Without the version of the game it can only be the one of LaunchWrapper.
         let major = ctx.input.required_java.unwrap_or(8);
         let game = match &ctx.input.mc {
             Some(mc) => format!("Minecraft {mc}"),
