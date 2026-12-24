@@ -204,6 +204,209 @@
   "friendsInstall": "Install e4mc",
   "friendsSwitchInstall": "Switch to Fabric and install",
   "friendsBackupLabel": "Before switching to Fabric to play with friends",
+  "peopleIntroTitle": "Your friends, inside Shard",
+  "peopleIntroBody": "Add each one once with a code. You see who has Shard open and, when you open your world to LAN with e4mc, you invite them from here and they join without copying addresses.",
+  "peoplePrivacy": "Both Shards find each other through public servers of n0, the company that makes iroh. They see your IP address, which computers you connect to and when, but not what you send each other. Your friends do not see your IP from this. No account or e-mail.",
+  "peopleNameLabel": "Name your friends will see",
+  "peopleTurnOn": "Turn on friends",
+  "peopleTurnOff": "Turn off friends",
+  "peopleOptions": "Friends options",
+  "peopleRename": "Change your name",
+  "peopleRenameHelp": "Those who are your friends already keep seeing the name they added you with.",
+  "peopleFailedTitle": "Could not connect with your friends",
+  "peopleElsewhereTitle": "Another Shard is already using your friends",
+  "peopleElsewhereBody": "Close it and try again.",
+  "peopleFailedKeyring": "Shard keeps this computer's key in the system keyring and could not use it. Unlock it and try again.",
+  "peopleFailedKey": "The system keyring no longer has this computer's key, and your friends would not know it with another one. To start over, delete friends.json from the data folder and add them again.",
+  "peopleFailedFile": "Could not read or save your list of friends (friends.json).",
+  "peopleFailedNet": "Shard could not open the connection. Check your internet and try again.",
+  "peopleConnecting": "Connecting…",
+  "peopleUnreachable": "The service that connects you does not answer. You can copy the world's address and send it some other way.",
+  "peopleNoneOnline": "Nobody online now",
+  "peopleSomeOnline": "{count} of {total} online",
+  "@peopleSomeOnline": {
+    "placeholders": {
+      "count": {},
+      "total": {}
+    }
+  },
+  "peopleNobody": "You have no friends here yet. With “Add friend” you give them your code or type theirs.",
+  "peopleAdd": "Add friend",
+  "peopleMore": "Options for {name}",
+  "@peopleMore": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "peopleInvite": "Invite",
+  "peopleInviteOne": "Invite {name}",
+  "@peopleInviteOne": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "peopleInviteSome": "Invite {count}",
+  "@peopleInviteSome": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "peopleAccept": "Accept",
+  "peopleRefuse": "Decline",
+  "peopleRemove": "Remove friend",
+  "peopleRemoveTitle": "Remove {name}?",
+  "@peopleRemoveTitle": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "peopleRemoveBody": "You will stop seeing each other in Shard. To be friends again you have to add each other once more.",
+  "peopleBlock": "Block",
+  "peopleBlockTitle": "Block {name}?",
+  "@peopleBlockTitle": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "peopleBlockBody": "In their Shard you will show as not online, and from that computer they cannot invite you or ask to be friends again. They are not told.",
+  "peopleBlocked": "Blocked people",
+  "peopleBlockedNone": "You have not blocked anyone.",
+  "peopleUnblock": "Unblock",
+  "peopleLineOnline": "Has Shard open",
+  "peopleLineWorld": "Has a world open · {version}",
+  "@peopleLineWorld": {
+    "placeholders": {
+      "version": {}
+    }
+  },
+  "peopleLineOffline": "Not online",
+  "peopleLineOutdated": "Uses another version of Shard. Update both to see each other.",
+  "peopleLineAsking": "Wants to be your friend",
+  "peopleLineAsked": "Has not accepted yet",
+  "peopleLineAskedNew": "Request sent",
+  "peopleLineWaiting": "Invitation sent",
+  "peopleLineComing": "Accepted your invitation",
+  "peopleLineDeclined": "Said not now",
+  "peopleLineExpired": "Did not answer the invitation",
+  "peopleYourCode": "Your code, so they can add you",
+  "peopleCopyCode": "Copy code",
+  "peopleCopyLink": "Copy link",
+  "peopleCodeLeft": "The code works for {minutes} more min and while this window is open. The link, 7 days.",
+  "@peopleCodeLeft": {
+    "placeholders": {
+      "minutes": {}
+    }
+  },
+  "peopleCodeLast": "The code works for less than a minute more.",
+  "peopleTheirCode": "Your friend's code or link",
+  "peopleCodeExample": "ABCDE-12345",
+  "peopleTheirCodeHelp": "With the code, your friend needs “Add friend” open in their Shard.",
+  "peopleSendRequest": "Send request",
+  "peopleRequestSent": "Request sent. They have to accept it.",
+  "peopleCodeCopied": "Code copied",
+  "peopleLinkCopied": "Link copied. Send it to one person only.",
+  "peopleAddressCopyFailed": "Could not copy.",
+  "peopleErrTypo": "That code is not right. Check the letters.",
+  "peopleErrVersion": "That link is from a newer version of Shard.",
+  "peopleErrNoAnswer": "Nobody answers with that code. Ask them to open “Add friend” in Shard and give you the one they see now.",
+  "peopleErrOwn": "That code is yours.",
+  "peopleErrAlready": "You are friends already.",
+  "peopleErrBlocked": "You blocked that person. Unblock them first.",
+  "peopleErrTooMany": "You have too many requests or friends. Remove one.",
+  "peopleErrOffline": "Your friend is not online anymore.",
+  "peopleErrGone": "The invitation is no longer good. Ask for another one.",
+  "peopleErrNoWorld": "Open your world to LAN before inviting.",
+  "peopleErrOther": "It did not work. Try again.",
+  "peopleToastAsked": "{name} wants to be your friend",
+  "@peopleToastAsked": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "peopleToastAdded": "You and {name} are friends now",
+  "@peopleToastAdded": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "peopleToastComing": "{name} accepted and is on the way in",
+  "@peopleToastComing": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "peopleToastDeclined": "{name} said not now",
+  "@peopleToastDeclined": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "peopleWorldOpen": "Your world is open",
+  "peopleWorldOpenBody": "Whoever you invite joins straight from their Shard. For anyone else, share the address.",
+  "peopleWorldWaiting": "The world is not open yet",
+  "peopleWorldReady": "Open your world to invite",
+  "peopleWorldReadyBody": "In the game: Esc › Open to LAN.",
+  "peopleWorldSetup": "Prepare this instance to invite",
+  "peopleWorldSetupBody": "Shard installs e4mc, a free mod that opens your world over the internet.",
+  "peopleCopyAddress": "Copy address",
+  "peoplePick": "Tick in the list who you want to invite.",
+  "peopleCallTitle": "{name} invites you to their world",
+  "@peopleCallTitle": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "peopleCallSee": "See invitation",
+  "peopleDecline": "Not now",
+  "peopleCallPlan": "It is Minecraft {version}. Shard opens your instance “{instance}” and you join straight away.",
+  "@peopleCallPlan": {
+    "placeholders": {
+      "version": {},
+      "instance": {}
+    }
+  },
+  "peopleCallPlanNew": "It is Minecraft {version} and you have no instance like it. Shard creates “{instance}”, downloads what is missing and you join straight away.",
+  "@peopleCallPlanNew": {
+    "placeholders": {
+      "version": {},
+      "instance": {}
+    }
+  },
+  "peopleCallInstance": "{name}'s world",
+  "@peopleCallInstance": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "peopleCallModsOne": "The world uses 1 more mod. Shard does not copy it: if it adds blocks or items, install it in your instance first.",
+  "peopleCallModsSome": "The world uses {count} more mods. Shard does not copy them: if any adds blocks or items, install it in your instance first.",
+  "@peopleCallModsSome": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "peopleCallAccountOther": "You could not get in with “{name}”: Minecraft checks the Microsoft account in worlds open to LAN. You will join as “{other}”.",
+  "@peopleCallAccountOther": {
+    "placeholders": {
+      "name": {},
+      "other": {}
+    }
+  },
+  "peopleCallAccountNone": "You will not be able to get in: Minecraft checks the Microsoft account in worlds open to LAN, and you only have offline accounts here. Shard does not remove that check.",
+  "peopleCallAccountMissing": "To join you need to add a Microsoft account in Shard.",
+  "peopleCallRunning": "Close the game of “{instance}” first.",
+  "@peopleCallRunning": {
+    "placeholders": {
+      "instance": {}
+    }
+  },
+  "peopleCallJoin": "Join",
+  "peopleCallJoinAs": "Join as {name}",
+  "@peopleCallJoinAs": {
+    "placeholders": {
+      "name": {}
+    }
+  },
   "createTitle": "New instance",
   "createName": "Name",
   "createNameHint": "My survival world",

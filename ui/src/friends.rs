@@ -185,6 +185,7 @@ impl Friends {
             if let Some(f) = weak.upgrade() {
                 f.links.borrow_mut().retain(|id, _| running(m.phase(id)));
                 f.asked.borrow_mut().retain(|id| running(m.phase(id)));
+                f.tell_world();
                 f.render();
             }
         });
@@ -420,6 +421,7 @@ impl Friends {
             Ok(Some(domain)) => {
                 if running(self.phase(instance)) && epoch == self.epoch(instance) {
                     self.links.borrow_mut().insert(instance.to_owned(), domain);
+                    self.tell_world();
                     self.render();
                 }
             }
@@ -452,7 +454,15 @@ impl Friends {
             }
             _ => return,
         }
+        self.tell_world();
         self.render();
+    }
+
+    /// LAB: which world the friends can be invited to (`people`).
+    fn tell_world(&self) {
+        let links = self.links.borrow();
+        let world = links.iter().min().map(|(i, d)| (i.clone(), d.clone()));
+        crate::people::with(|p| p.world_changed(world));
     }
 
     fn bump(&self, instance: &str) {

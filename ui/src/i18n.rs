@@ -353,7 +353,8 @@ mod tests {
         "modpackFromUrl",
         "skinsFromUrl",
         "updateChannelBeta",
-        // Only numbers and units.
+        // Only letters and numbers.
+        "peopleCodeExample",
         "playtimeHours",
         "playtimeMinutes",
         "playtimeHoursMinutes",

@@ -29,6 +29,7 @@ import { BackupsLayer, BackupsState, BackupItem } from "screens/instance/backups
 import { WorldsLayer, WorldsState, WorldItem, DatapackItem } from "screens/instance/worlds.slint";
 import { ScreenshotsLayer, ScreenshotsState, ShotItem } from "screens/instance/screenshots.slint";
 import { FriendsLayer, FriendsState, FriendsView } from "screens/instance/friends.slint";
+import { PeopleLayer, PeopleState, PeopleDesign, PeopleStage, PersonItem, PersonKind, BlockedItem } from "screens/instance/people.slint";
 import { CreateInstanceLayer, CreateInstanceState, PickerData, VersionRow } from "screens/instance/create_instance.slint";
 import { ChangeVersionLayer, ChangeVersionState } from "screens/instance/change_version.slint";
 import { TrashLayer, TrashState, TrashItem } from "screens/instance/trash.slint";
@@ -52,6 +53,7 @@ export { ConsoleState, LogRow, LogGroup } from "screens/instance/logs.slint"; ex
 export { BackupsState, BackupItem } // F3 copias
 export { WorldsState, WorldItem, DatapackItem, ScreenshotsState, ShotItem }
 export { FriendsState, FriendsView }
+export { PeopleState, PeopleDesign, PeopleStage, PersonItem, PersonKind, BlockedItem }
 export { CreateInstanceState, PickerData, VersionRow, ChangeVersionState, TrashState, TrashItem }
 export { ContentState, ProjectItem, SheetVersion, ModpackPhase, CurseforgeKey }
 export { ServersState, ServerCard, ServerMenu }
@@ -279,6 +281,7 @@ export component MainWindow inherits Window {
     WorldsLayer { }
     ScreenshotsLayer { }
     FriendsLayer { }
+    PeopleLayer { }
     ContentLayer { covered: root.close-dialog-open; }
     ServersLayer { }
     StopLayer { covered: root.close-dialog-open; }

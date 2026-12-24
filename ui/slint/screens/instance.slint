@@ -25,6 +25,7 @@ import { BackupsTab } from "instance/backups.slint";
 import { LogsTab } from "instance/logs.slint";
 import { SettingsTab } from "instance/settings.slint";
 import { FriendsTab } from "instance/friends.slint";
+import { PeopleTab, PeopleState, PeopleDesign } from "instance/people.slint";
 
 export enum InstanceTab { content, worlds, friends, screenshots, backups, logs, settings }
 
@@ -429,7 +430,8 @@ export component InstancePage inherits Rectangle {
             if InstanceState.tab == InstanceTab.content && InstanceState.item.loader != "bedrock": ContentTab { instance-id: InstanceState.id; }
             if InstanceState.tab == InstanceTab.content && InstanceState.item.loader == "bedrock": BedrockContentTab { instance-id: InstanceState.id; }
             if InstanceState.tab == InstanceTab.worlds: WorldsTab { instance-id: InstanceState.id; }
-            if InstanceState.tab == InstanceTab.friends: FriendsTab { instance-id: InstanceState.id; }
+            if InstanceState.tab == InstanceTab.friends && PeopleState.design == PeopleDesign.none: FriendsTab { instance-id: InstanceState.id; }
+            if InstanceState.tab == InstanceTab.friends && PeopleState.design != PeopleDesign.none: PeopleTab { }
             if InstanceState.tab == InstanceTab.screenshots: ScreenshotsTab { instance-id: InstanceState.id; }
             if InstanceState.tab == InstanceTab.backups: BackupsTab { instance-id: InstanceState.id; }
             if InstanceState.tab == InstanceTab.logs: LogsTab { instance-id: InstanceState.id; outside: InstanceState.item.launch.outside; }

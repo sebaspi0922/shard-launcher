@@ -53,6 +53,13 @@ export global Notices {
     callback modpack-open;
     callback modpack-retry;
     callback modpack-dismiss;
+
+    // LAB: a friend's invitation (`people.rs`).
+    in property <bool> call-shown;
+    in property <string> call-title;
+    in property <string> call-line;
+    callback call-see;
+    callback call-decline;
 }
 
 // One notice: a line with its own room under the page. Its actions are the children.
@@ -123,14 +130,31 @@ export component UpdateProgress inherits Rectangle {
     }
 }
 
-// The strips there are, two at most: the crash on top and, under it, the modpack or else the new
+// The strips there are: a friend's invitation (lab) and two more at most, the crash on top and, under it, the modpack or else the new
 // version (still in Ajustes; restarting would cut the installation). Its height comes from the
 // flags and never from a layout: the page is what this leaves.
 export component NoticeDock inherits Rectangle {
     in property <length> content-max;
-    height: (Notices.crash-shown ? 52px : 0px) + (Notices.modpack != ModpackNotice.none || Notices.update-shown ? 52px : 0px);
-    if Notices.crash-shown: NoticeStrip {
+    property <length> call-height: Notices.call-shown ? 52px : 0px;
+    height: root.call-height + (Notices.crash-shown ? 52px : 0px) + (Notices.modpack != ModpackNotice.none || Notices.update-shown ? 52px : 0px);
+    if Notices.call-shown: NoticeStrip {
         y: 0;
+        width: root.width;
+        content-max: root.content-max;
+        glyph: Icons.group;
+        title: Notices.call-title;
+        line: Notices.call-line;
+        accessible-id: "call-banner";
+        dismissed => { Notices.call-decline(); }
+        OutlinedButton {
+            text: @tr("peopleCallSee");
+            visible-height: 36px;
+            accessible-id: "call-see";
+            clicked => { Notices.call-see(); }
+        }
+    }
+    if Notices.crash-shown: NoticeStrip {
+        y: root.call-height;
         width: root.width;
         content-max: root.content-max;
         glyph: Icons.error;

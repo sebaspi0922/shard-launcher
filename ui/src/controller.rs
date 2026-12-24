@@ -579,14 +579,18 @@ impl Controller {
         let Some(id) = s.instance_id.clone() else {
             return;
         };
-        if self.model.borrow().by_id(&id).is_none() {
+        self.join_address(&id, &s.address, s.account_id.as_deref());
+    }
+
+    /// Opens an instance straight into a multiplayer address.
+    pub fn join_address(&self, id: &str, address: &str, account: Option<&str>) {
+        if self.model.borrow().by_id(id).is_none() {
             return;
         }
-        let begun = self.model.borrow_mut().launches.begin(&id);
+        let begun = self.model.borrow_mut().launches.begin(id);
         if begun {
             self.refresh();
-            self.actions
-                .join_server(&id, &s.address, s.account_id.as_deref());
+            self.actions.join_server(id, address, account);
         }
     }
 

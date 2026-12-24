@@ -74,6 +74,7 @@ pub mod friends;
 pub mod inst_content;
 pub mod inst_settings;
 pub mod instance;
+pub mod people;
 pub mod screenshots;
 pub mod trash;
 pub mod worlds;

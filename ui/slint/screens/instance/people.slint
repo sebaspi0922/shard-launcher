@@ -1,0 +1,750 @@
+// LAB PROTOTYPE: friends with Shard inside the Amigos tab. There are two designs to choose from:
+// `list` (one column: the world on top and an "Invitar" in each row) and `table` (the world and
+// who is coming on the left; friends to tick on the right and a single "Invitar").
+// `SHARD_FRIENDS_DESIGN` picks one; the other goes away when this stops being a lab.
+//
+// Rust (`people::People`) fills `PeopleState` and serves its callbacks. The world comes from
+// `FriendsState`, like in the tab without this. Dialogs and menus go in `PeopleLayer`.
+
+import { Palette, Theme, Type } from "../../theme.slint";
+import { Icons } from "../../icons.slint";
+import { Txt, Para, Icon, Spinner } from "../../components/base.slint";
+import { FilledButton, OutlinedButton, OutlinedIconButton, TextButton } from "../../components/buttons.slint";
+import { EmptyState, FormDialog, DialogActions, ConfirmDialog } from "../../components/feedback.slint";
+import { TipArea } from "../../components/common.slint";
+import { LabeledField } from "../../components/inputs.slint";
+import { ListCell } from "../../components/list.slint";
+import { MenuPanel, MenuEntry, MenuDivider } from "../../components/menu.slint";
+import { ModalScope } from "../../components/modal.slint";
+import { Panel } from "../../components/panels.slint";
+import { FriendsState, FriendsView } from "friends.slint";
+
+export enum PeopleDesign { none, list, table }
+
+export enum PeopleStage {
+    // Nothing is connected until the person turns it on.
+    off,
+    starting,
+    on,
+    // Another Shard has the same friends open.
+    elsewhere,
+    failed,
+}
+
+export enum PersonKind { friend, asking, asked }
+
+export struct PersonItem {
+    id: string,
+    name: string,
+    initial: string,
+    kind: PersonKind,
+    // What they are doing, in a sentence.
+    line: string,
+    online: bool,
+    // There is a world to invite them to, and they can answer.
+    can-invite: bool,
+    // They have an invitation without an answer, or they are coming.
+    invited: bool,
+    coming: bool,
+    selected: bool,
+}
+
+export struct BlockedItem { id: string, name: string }
+
+export global PeopleState {
+    in property <PeopleDesign> design;
+    in property <PeopleStage> stage;
+    in property <string> failure;
+    // "2 conectados", or why nobody is seen.
+    in property <string> summary;
+    in property <bool> trouble;
+    in property <[PersonItem]> people;
+    // Those invited to the open world.
+    in property <[PersonItem]> guests;
+    in property <[BlockedItem]> blocked;
+    // "Invitar a 2".
+    in property <string> invite-label;
+    in property <int> selected;
+
+    // Turning it on and changing the name.
+    in-out property <string> name;
+    in property <bool> name-valid;
+    in-out property <bool> name-open;
+    callback name-edited(string);
+    callback turn-on;
+    callback turn-off;
+    callback save-name;
+    callback retry;
+
+    // Adding a friend.
+    in-out property <bool> add-open;
+    in property <string> code;
+    // "Sirve 9 min más".
+    in property <string> code-left;
+    in-out property <string> address;
+    in property <string> add-error;
+    in property <bool> add-busy;
+    callback open-add;
+    callback close-add;
+    callback address-edited;
+    callback add;
+    callback copy-code;
+    callback copy-link;
+
+    callback accept(string);
+    callback refuse(string);
+    callback invite(string);
+    callback toggle(string);
+    callback invite-selected;
+
+    // Menu of a person, and what it asks before doing.
+    in-out property <bool> menu-open;
+    in-out property <string> menu-id;
+    in-out property <string> menu-name;
+    in-out property <length> menu-x;
+    in-out property <length> menu-y;
+    in-out property <bool> own-menu-open;
+    in-out property <bool> remove-open;
+    in-out property <bool> block-open;
+    in-out property <bool> blocked-open;
+    callback remove(string);
+    callback block(string);
+    callback unblock(string);
+
+    // The invitation that arrived: its dialog. The strip under the page is in `Notices`.
+    in property <bool> call-shown;
+    in property <string> call-title;
+    in-out property <bool> call-open;
+    // What Shard will open.
+    in property <string> call-plan;
+    in property <string> call-mods;
+    // Why this account will not get in.
+    in property <string> call-account;
+    in property <string> call-action;
+    in property <bool> call-ready;
+    in property <bool> call-joining;
+    callback call-accept;
+    callback call-decline;
+
+    public function show-menu(item: PersonItem, x: length, y: length) {
+        self.menu-id = item.id;
+        self.menu-name = item.name;
+        self.menu-x = x;
+        self.menu-y = y;
+        self.menu-open = true;
+    }
+}
+
+// The first letter of a friend. Whoever is not there loses the fill, not the letter.
+component PersonTile inherits Rectangle {
+    in property <PersonItem> person;
+    in property <length> size: 36px;
+    width: size;
+    height: size;
+    border-radius: Theme.radius-control;
+    background: person.online ? Palette.accent-container : Palette.card(Palette.surface2);
+    Txt {
+        text: root.person.initial;
+        style: root.size > 40px ? Type.title : Type.label;
+        color: root.person.online ? Palette.on-accent-container : Palette.text-muted;
+        horizontal-alignment: center;
+        width: parent.width;
+    }
+}
+
+component PersonText inherits Rectangle {
+    in property <PersonItem> person;
+    min-width: 0;
+    horizontal-stretch: 1;
+    // What does not fit, for the tooltip.
+    out property <string> cut: (name.elided ? root.person.name : "") + (name.elided && line.elided ? " · " : "") + (line.elided ? root.person.line : "");
+    VerticalLayout {
+        alignment: center;
+        name := Txt { text: root.person.name; style: Type.label; color: root.person.online || root.person.kind != PersonKind.friend ? Palette.text : Palette.text-secondary; }
+        Rectangle { height: 2px; }
+        line := Txt {
+            text: root.person.line;
+            style: Type.caption;
+            color: root.person.coming ? Palette.success : root.person.online ? Palette.text-secondary : Palette.text-muted;
+            accessible-id: "txt-person-line";
+        }
+    }
+}
+
+component PersonTextTip inherits TipArea {
+    in property <PersonItem> person <=> text.person;
+    min-width: 0;
+    horizontal-stretch: 1;
+    tip: text.cut;
+    text := PersonText { }
+}
+
+component Middle inherits VerticalLayout {
+    alignment: center;
+    horizontal-stretch: 0;
+}
+
+// The buttons at the end of a row.
+component PersonActions inherits HorizontalLayout {
+    in property <PersonItem> person;
+    // `table` invites from its own button.
+    in property <bool> invites;
+    horizontal-stretch: 0;
+    spacing: 4px;
+    if root.invites && root.person.can-invite: Middle {
+        OutlinedButton {
+            text: @tr("peopleInvite");
+            horizontal-stretch: 0;
+            visible-height: 36px;
+            accessible-id: "person-invite";
+            clicked => { PeopleState.invite(root.person.id); }
+        }
+    }
+    if root.person.kind == PersonKind.asking: Middle {
+        TextButton { text: @tr("peopleRefuse"); accessible-id: "person-refuse"; clicked => { PeopleState.refuse(root.person.id); } }
+    }
+    if root.person.kind == PersonKind.asking: Middle {
+        FilledButton { text: @tr("peopleAccept"); accessible-id: "person-accept"; clicked => { PeopleState.accept(root.person.id); } }
+    }
+    if root.person.kind == PersonKind.asked: Middle {
+        TextButton { text: @tr("cancel"); accessible-id: "person-cancel"; clicked => { PeopleState.remove(root.person.id); } }
+    }
+    if root.person.kind == PersonKind.friend: Middle {
+        OutlinedIconButton {
+            icon: Icons.more-horiz;
+            tooltip: @tr("peopleMore", root.person.name);
+            accessible-id: "person-more";
+            clicked => {
+                PeopleState.show-menu(root.person, self.absolute-position.x + self.width - 192px, self.absolute-position.y + self.height);
+            }
+        }
+    }
+}
+
+component PersonRow inherits Rectangle {
+    in property <PersonItem> person;
+    height: 60px;
+    accessible-role: groupbox;
+    accessible-label: person.name;
+    accessible-id: "person";
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 8px;
+        spacing: 12px;
+        Middle { PersonTile { person: root.person; } }
+        PersonTextTip { person: root.person; }
+        PersonActions { person: root.person; invites: true; }
+    }
+}
+
+// A row of `table`: the whole row ticks the friend.
+component PickRow inherits ListCell {
+    in property <PersonItem> person;
+    available: person.can-invite;
+    hovered: ta.has-hover && root.available;
+    height: 56px;
+    accessible-role: checkbox;
+    accessible-enabled: root.available;
+    accessible-label: person.name;
+    accessible-checked: person.selected;
+    accessible-checkable: root.available;
+    accessible-id: "person";
+    accessible-action-default => { root.activate(); }
+    activate => { if root.available { PeopleState.toggle(root.person.id); } }
+    ta := TipArea {
+        tip: text.cut;
+        mouse-cursor: root.available ? pointer : default;
+        clicked => { if root.available { root.press(); } }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 4px;
+        spacing: 10px;
+        if PeopleState.guests.length > 0 || FriendsState.view == FriendsView.link: Middle {
+            // The place stays when there is nothing to tick: the names do not move.
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                if root.available: Rectangle {
+                    border-radius: 4px;
+                    border-width: root.person.selected ? 0px : max(1.5px, Theme.hairline);
+                    border-color: Palette.border-strong;
+                    background: root.person.selected ? Palette.accent : transparent;
+                    if root.person.selected: Icon { glyph: Icons.check; size: 16px; color: Palette.on-accent; }
+                }
+            }
+        }
+        text := PersonText { person: root.person; }
+        PersonActions { person: root.person; }
+    }
+}
+
+component People inherits Rectangle {
+    in property <bool> pick;
+    property <int> destination: -1;
+    accessible-role: list;
+    accessible-label: @tr("tabFriends");
+    accessible-id: "people";
+    if PeopleState.people.length > 0: Panel {
+        y: 0;
+        height: min(root.height, list.preferred-height + 2px);
+        pad: 0;
+        Flickable {
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                padding-top: 4px;
+                padding-bottom: 4px;
+                for item[i] in PeopleState.people: VerticalLayout {
+                    if i > 0 && !root.pick: Rectangle {
+                        height: Theme.hairline;
+                        Rectangle { x: 16px; width: parent.width - 32px; background: Palette.border; }
+                    }
+                    if !root.pick: PersonRow { person: item; }
+                    if root.pick: PickRow {
+                        index: i;
+                        total: PeopleState.people.length;
+                        destination <=> root.destination;
+                        person: item;
+                    }
+                }
+            }
+        }
+    }
+    if PeopleState.people.length == 0: Rectangle {
+        VerticalLayout {
+            alignment: start;
+            padding-top: 8px;
+            Para { text: @tr("peopleNobody"); accessible-id: "people-empty"; }
+        }
+    }
+}
+
+// The button that goes with the state of the world. None to play: it is in the header.
+component WorldAction inherits HorizontalLayout {
+    horizontal-stretch: 0;
+    alignment: start;
+    spacing: 8px;
+    if FriendsState.view == FriendsView.setup || FriendsState.view == FriendsView.vanilla: FilledButton {
+        text: @tr("friendsSetup");
+        icon: Icons.group;
+        enabled: !FriendsState.game-open && !FriendsState.busy;
+        busy: FriendsState.busy;
+        accessible-id: "friends-action";
+        clicked => { FriendsState.confirm-open = true; }
+    }
+    if FriendsState.view == FriendsView.link: OutlinedButton {
+        text: @tr("peopleCopyAddress");
+        icon: Icons.content-copy;
+        accessible-id: "friends-action";
+        clicked => { FriendsState.copy(); }
+    }
+}
+
+global WorldText {
+    pure public function title(view: FriendsView, version: string) -> string {
+        return view == FriendsView.link ? @tr("peopleWorldOpen")
+            : view == FriendsView.waiting ? @tr("peopleWorldWaiting")
+            : view == FriendsView.ready ? @tr("peopleWorldReady")
+            : view == FriendsView.unsupported ? @tr("friendsUnsupported", version)
+            : view == FriendsView.loading ? "" : @tr("peopleWorldSetup");
+    }
+    pure public function body(view: FriendsView) -> string {
+        return view == FriendsView.link ? @tr("peopleWorldOpenBody")
+            : view == FriendsView.waiting ? @tr("friendsWaitingBody")
+            : view == FriendsView.ready ? @tr("peopleWorldReadyBody")
+            : view == FriendsView.unsupported ? @tr("friendsUnsupportedBody")
+            : view == FriendsView.loading ? "" : @tr("peopleWorldSetupBody");
+    }
+}
+
+// The e4mc menu of the tab, the same as without friends.
+component WorldMore inherits OutlinedIconButton {
+    icon: Icons.more-horiz;
+    tooltip: @tr("friendsMore");
+    accessible-id: "friends-more";
+    clicked => {
+        FriendsState.menu-x = self.absolute-position.x + self.width - 192px;
+        FriendsState.menu-y = self.absolute-position.y + self.height;
+        FriendsState.menu-open = true;
+    }
+}
+
+component OwnMore inherits OutlinedIconButton {
+    icon: Icons.settings;
+    tooltip: @tr("peopleOptions");
+    accessible-id: "people-more";
+    clicked => {
+        PeopleState.menu-x = self.absolute-position.x + self.width - 220px;
+        PeopleState.menu-y = self.absolute-position.y + self.height;
+        PeopleState.own-menu-open = true;
+    }
+}
+
+component Summary inherits Txt {
+    text: PeopleState.summary;
+    color: PeopleState.trouble ? Palette.warning : Palette.text-secondary;
+    accessible-id: "people-summary";
+}
+
+// The world in one row.
+component WorldPanel inherits Panel {
+    pad: 0;
+    height: 72px;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 8px;
+        spacing: 12px;
+        TipArea {
+            horizontal-stretch: 1;
+            min-width: 0;
+            tip: world-body.elided ? world-body.text : "";
+            VerticalLayout {
+                alignment: center;
+                Txt { text: WorldText.title(FriendsState.view, FriendsState.version); style: Type.title; accessible-id: "friends-lead"; }
+                Rectangle { height: 2px; }
+                world-body := Txt {
+                    text: FriendsState.view == FriendsView.link ? FriendsState.domain : WorldText.body(FriendsState.view);
+                    style: FriendsState.view == FriendsView.link ? Type.mono : Type.caption;
+                    family: FriendsState.view == FriendsView.link ? Theme.family-mono : Theme.family;
+                    color: Palette.text-secondary;
+                    accessible-id: "friends-body";
+                }
+            }
+        }
+        Middle { WorldAction { } }
+        Middle { WorldMore { } }
+    }
+}
+
+component ListDesign inherits VerticalLayout {
+    WorldPanel { }
+    Rectangle { height: 12px; }
+    HorizontalLayout {
+        height: 48px;
+        spacing: 8px;
+        Summary { horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
+        OutlinedButton { horizontal-stretch: 0; text: @tr("peopleAdd"); icon: Icons.person-add; accessible-id: "people-add"; clicked => { PeopleState.open-add(); } }
+        OwnMore { }
+    }
+    Rectangle { height: 8px; }
+    People { vertical-stretch: 1; }
+}
+
+component TableDesign inherits HorizontalLayout {
+    in property <length> total;
+    spacing: 24px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        min-width: 0;
+        HorizontalLayout {
+            height: 48px;
+            spacing: 8px;
+            Txt {
+                text: WorldText.title(FriendsState.view, FriendsState.version);
+                style: Type.title-large;
+                horizontal-stretch: 1;
+                y: (parent.height - self.height) / 2;
+                accessible-id: "friends-lead";
+            }
+            WorldMore { }
+        }
+        Para { text: WorldText.body(FriendsState.view); accessible-id: "friends-body"; }
+        Rectangle { height: 16px; }
+        if FriendsState.view != FriendsView.link: WorldAction { }
+        // Who is at the table.
+        if FriendsState.view == FriendsView.link: Rectangle {
+            vertical-stretch: 1;
+            min-height: 72px;
+            if PeopleState.guests.length == 0: VerticalLayout {
+                alignment: start;
+                Para { text: @tr("peoplePick"); color: Palette.text-muted; accessible-id: "people-pick"; }
+            }
+            if PeopleState.guests.length > 0: Flickable {
+                content-height: guests.preferred-height;
+                guests := VerticalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    for guest in PeopleState.guests: HorizontalLayout {
+                        spacing: 12px;
+                        height: 48px;
+                        PersonTile { person: guest; size: 48px; }
+                        PersonTextTip { person: guest; }
+                    }
+                }
+            }
+        }
+        if FriendsState.view == FriendsView.link: HorizontalLayout {
+            height: 48px;
+            spacing: 12px;
+            Txt {
+                text: FriendsState.domain;
+                style: Type.mono;
+                family: Theme.family-mono;
+                color: Palette.text-secondary;
+                horizontal-stretch: 1;
+                y: (parent.height - self.height) / 2;
+                accessible-id: "friends-domain";
+            }
+            Middle { WorldAction { } }
+        }
+        if FriendsState.view != FriendsView.link: Rectangle { vertical-stretch: 1; }
+    }
+    VerticalLayout {
+        width: min(400px, max(330px, root.total * 0.4));
+        HorizontalLayout {
+            height: 48px;
+            spacing: 8px;
+            Summary { horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
+            OutlinedIconButton { icon: Icons.person-add; tooltip: @tr("peopleAdd"); accessible-id: "people-add"; clicked => { PeopleState.open-add(); } }
+            OwnMore { }
+        }
+        Rectangle { height: 8px; }
+        People { pick: true; vertical-stretch: 1; }
+        if PeopleState.selected > 0: VerticalLayout {
+            padding-top: 12px;
+            FilledButton { text: PeopleState.invite-label; icon: Icons.group; accessible-id: "people-invite"; clicked => { PeopleState.invite-selected(); } }
+        }
+    }
+}
+
+// Before connecting to anything: what it does, what it uses and who sees what.
+component Welcome inherits Flickable {
+    content-height: lay.preferred-height + 8px;
+    lay := VerticalLayout {
+        // 4 px: the focus ring sticks out and the Flickable clips.
+        x: 4px;
+        y: 4px;
+        width: min(600px, root.width - 8px);
+        height: self.preferred-height;
+        alignment: start;
+        Txt { text: @tr("peopleIntroTitle"); style: Type.title-large; accessible-id: "people-intro"; }
+        Rectangle { height: 8px; }
+        Para { text: @tr("peopleIntroBody"); }
+        Rectangle { height: 8px; }
+        Para { text: @tr("peoplePrivacy"); accessible-id: "people-privacy"; }
+        Rectangle { height: 16px; }
+        HorizontalLayout {
+            spacing: 12px;
+            field := LabeledField {
+                label: @tr("peopleNameLabel");
+                text <=> PeopleState.name;
+                horizontal-stretch: 1;
+                accessible-id: "people-name";
+                edited(t) => { PeopleState.name-edited(t); }
+                accepted => { if PeopleState.name-valid { PeopleState.turn-on(); } }
+            }
+            VerticalLayout {
+                alignment: end;
+                FilledButton {
+                    text: @tr("peopleTurnOn");
+                    enabled: PeopleState.name-valid && PeopleState.stage != PeopleStage.starting;
+                    busy: PeopleState.stage == PeopleStage.starting;
+                    accessible-id: "people-turn-on";
+                    clicked => { PeopleState.turn-on(); }
+                }
+            }
+        }
+    }
+}
+
+export component PeopleTab inherits Rectangle {
+    accessible-role: groupbox;
+    accessible-label: @tr("tabFriends");
+    accessible-id: "friends";
+    // Playing through e4mc does not need friends in Shard.
+    if PeopleState.stage != PeopleStage.on: VerticalLayout {
+        WorldPanel { }
+        Rectangle { height: 16px; }
+        if PeopleState.stage == PeopleStage.off || PeopleState.stage == PeopleStage.starting: Welcome { vertical-stretch: 1; }
+        if PeopleState.stage == PeopleStage.failed || PeopleState.stage == PeopleStage.elsewhere: Rectangle {
+            vertical-stretch: 1;
+            EmptyState {
+                icon: Icons.group;
+                title: PeopleState.stage == PeopleStage.failed ? @tr("peopleFailedTitle") : @tr("peopleElsewhereTitle");
+                body: PeopleState.stage == PeopleStage.failed ? PeopleState.failure : @tr("peopleElsewhereBody");
+                action: @tr("retry");
+                accessible-id: "people-failed";
+                act => { PeopleState.retry(); }
+            }
+        }
+    }
+    if PeopleState.stage == PeopleStage.on && PeopleState.design == PeopleDesign.list: ListDesign { }
+    if PeopleState.stage == PeopleStage.on && PeopleState.design == PeopleDesign.table: TableDesign { total: root.width; }
+}
+
+component AddDialog inherits FormDialog {
+    title: @tr("peopleAdd");
+    panel-width: 460px;
+    accessible-id: "people-add-dialog";
+    dismissed => { PeopleState.add-open = false; PeopleState.close-add(); }
+    opened => { address.focus(); }
+    VerticalLayout {
+        Txt { text: @tr("peopleYourCode"); style: Type.caption; color: Palette.text-secondary; }
+        HorizontalLayout {
+            height: 48px;
+            Txt {
+                text: PeopleState.code == "" ? "…" : PeopleState.code;
+                style: { size: 22px, weight: 500, line-height: 1.3, letter-spacing: 1px };
+                family: Theme.family-mono;
+                horizontal-stretch: 1;
+                y: (parent.height - self.height) / 2;
+                accessible-id: "people-code";
+            }
+            Middle { TextButton { text: @tr("peopleCopyCode"); accessible-id: "people-copy-code"; clicked => { PeopleState.copy-code(); } } }
+            Middle { TextButton { text: @tr("peopleCopyLink"); accessible-id: "people-copy-link"; clicked => { PeopleState.copy-link(); } } }
+        }
+        Para { text: PeopleState.code-left; style: Type.caption; accessible-id: "people-code-left"; }
+        Rectangle { height: 20px; }
+        address := LabeledField {
+            label: @tr("peopleTheirCode");
+            placeholder: @tr("peopleCodeExample");
+            text <=> PeopleState.address;
+            error: PeopleState.add-error;
+            helper: @tr("peopleTheirCodeHelp");
+            accessible-id: "people-address";
+            edited => { PeopleState.address-edited(); }
+            accepted => { PeopleState.add(); }
+        }
+    }
+    DialogActions {
+        TextButton { text: @tr("close"); height: 48px; clicked => { PeopleState.add-open = false; PeopleState.close-add(); } }
+        FilledButton {
+            text: @tr("peopleSendRequest");
+            enabled: PeopleState.address != "" && !PeopleState.add-busy;
+            busy: PeopleState.add-busy;
+            accessible-id: "people-send";
+            clicked => { PeopleState.add(); }
+        }
+    }
+}
+
+component CallDialog inherits FormDialog {
+    title: PeopleState.call-title;
+    panel-width: 460px;
+    accessible-id: "call-dialog";
+    dismissed => { PeopleState.call-open = false; }
+    VerticalLayout {
+        spacing: 12px;
+        Para { text: PeopleState.call-plan; color: Palette.text; accessible-id: "call-plan"; }
+        if PeopleState.call-mods != "": Para { text: PeopleState.call-mods; accessible-id: "call-mods"; }
+        if PeopleState.call-account != "": Para { text: PeopleState.call-account; color: Palette.warning; accessible-id: "call-account"; }
+    }
+    DialogActions {
+        TextButton { text: @tr("peopleDecline"); height: 48px; accessible-id: "call-decline"; clicked => { PeopleState.call-decline(); } }
+        FilledButton {
+            text: PeopleState.call-action;
+            enabled: PeopleState.call-ready && !PeopleState.call-joining;
+            busy: PeopleState.call-joining;
+            accessible-id: "call-accept";
+            clicked => { PeopleState.call-accept(); }
+        }
+    }
+}
+
+component BlockedDialog inherits FormDialog {
+    title: @tr("peopleBlocked");
+    accessible-id: "people-blocked-dialog";
+    dismissed => { PeopleState.blocked-open = false; }
+    VerticalLayout {
+        if PeopleState.blocked.length == 0: Para { text: @tr("peopleBlockedNone"); }
+        for person in PeopleState.blocked: HorizontalLayout {
+            height: 48px;
+            Txt { text: person.name; style: Type.label; horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
+            TextButton { text: @tr("peopleUnblock"); accessible-id: "person-unblock"; clicked => { PeopleState.unblock(person.id); } }
+        }
+    }
+    DialogActions {
+        TextButton { text: @tr("close"); height: 48px; clicked => { PeopleState.blocked-open = false; } }
+    }
+}
+
+component NameDialog inherits FormDialog {
+    title: @tr("peopleRename");
+    accessible-id: "people-name-dialog";
+    dismissed => { PeopleState.name-open = false; }
+    opened => { field.focus(); }
+    field := LabeledField {
+        label: @tr("peopleNameLabel");
+        helper: @tr("peopleRenameHelp");
+        text <=> PeopleState.name;
+        accessible-id: "people-name";
+        edited(t) => { PeopleState.name-edited(t); }
+        accepted => { if PeopleState.name-valid { PeopleState.save-name(); } }
+    }
+    DialogActions {
+        TextButton { text: @tr("cancel"); height: 48px; clicked => { PeopleState.name-open = false; } }
+        FilledButton { text: @tr("save"); enabled: PeopleState.name-valid; clicked => { PeopleState.save-name(); } }
+    }
+}
+
+export component PeopleLayer inherits Rectangle {
+    if PeopleState.menu-open: ModalScope {
+        dismissed => { PeopleState.menu-open = false; }
+        TouchArea { clicked => { PeopleState.menu-open = false; } }
+        MenuPanel {
+            x: PeopleState.menu-x;
+            y: min(PeopleState.menu-y + 4px, root.height - self.height - 8px);
+            accessible-id: "person-menu";
+            MenuEntry {
+                icon: Icons.delete;
+                text: @tr("peopleRemove");
+                activated => { PeopleState.menu-open = false; PeopleState.remove-open = true; }
+            }
+            MenuEntry {
+                icon: Icons.block;
+                text: @tr("peopleBlock");
+                danger: true;
+                activated => { PeopleState.menu-open = false; PeopleState.block-open = true; }
+            }
+        }
+    }
+    if PeopleState.own-menu-open: ModalScope {
+        dismissed => { PeopleState.own-menu-open = false; }
+        TouchArea { clicked => { PeopleState.own-menu-open = false; } }
+        MenuPanel {
+            x: PeopleState.menu-x;
+            y: min(PeopleState.menu-y + 4px, root.height - self.height - 8px);
+            accessible-id: "people-menu";
+            MenuEntry {
+                icon: Icons.person;
+                text: @tr("peopleRename");
+                activated => { PeopleState.own-menu-open = false; PeopleState.name-open = true; }
+            }
+            MenuEntry {
+                icon: Icons.block;
+                text: @tr("peopleBlocked");
+                activated => { PeopleState.own-menu-open = false; PeopleState.blocked-open = true; }
+            }
+            MenuDivider { }
+            MenuEntry {
+                icon: Icons.public-off;
+                text: @tr("peopleTurnOff");
+                activated => { PeopleState.own-menu-open = false; PeopleState.turn-off(); }
+            }
+        }
+    }
+    if PeopleState.add-open: AddDialog { }
+    if PeopleState.name-open: NameDialog { }
+    if PeopleState.blocked-open: BlockedDialog { }
+    if PeopleState.remove-open: ConfirmDialog {
+        title: @tr("peopleRemoveTitle", PeopleState.menu-name);
+        body: @tr("peopleRemoveBody");
+        action: @tr("peopleRemove");
+        cancel-label: @tr("cancel");
+        danger: true;
+        accessible-id: "people-remove-dialog";
+        dismissed => { PeopleState.remove-open = false; }
+        accepted => { PeopleState.remove-open = false; PeopleState.remove(PeopleState.menu-id); }
+    }
+    if PeopleState.block-open: ConfirmDialog {
+        title: @tr("peopleBlockTitle", PeopleState.menu-name);
+        body: @tr("peopleBlockBody");
+        action: @tr("peopleBlock");
+        cancel-label: @tr("cancel");
+        danger: true;
+        accessible-id: "people-block-dialog";
+        dismissed => { PeopleState.block-open = false; }
+        accepted => { PeopleState.block-open = false; PeopleState.block(PeopleState.menu-id); }
+    }
+    if PeopleState.call-open && PeopleState.call-shown: CallDialog { }
+}

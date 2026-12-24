@@ -321,6 +321,17 @@ fn main() {
         None => Box::new(NoCore),
     };
     let _friends = shard_ui::friends::Friends::new(&ui, &detail, friend_actions);
+    // LAB: friends with Shard. Without a core there is nobody to ask.
+    let core_people = backend.clone().map(shard_ui::people::CorePeople::new);
+    let _people = core_people.clone().map(|actions| {
+        shard_ui::people::People::new(
+            &ui,
+            ctl.clone(),
+            accounts.clone(),
+            Box::new(actions),
+            shard_ui::people::design(std::env::var("SHARD_FRIENDS_DESIGN").ok().as_deref()),
+        )
+    });
     let shot_actions: Box<dyn shard_ui::screenshots::ScreenshotActions> = match &backend {
         Some(b) => Box::new(shard_ui::screenshots::CoreScreenshots(b.clone())),
         None => Box::new(NoCore),
@@ -547,6 +558,9 @@ fn main() {
         shell.on_end(move || drop(running.upgrade().map(|rt| rt.take())));
     }
     slint::run_event_loop_until_quit().expect("bucle de eventos");
+    if let Some(people) = core_people {
+        people.close();
+    }
     drop(shell);
 }
 

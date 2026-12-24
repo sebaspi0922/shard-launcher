@@ -22,8 +22,8 @@ use shard_ui::friends::{Check, Friends};
 use shard_ui::inst_content::InstContent;
 use shard_ui::worlds::Worlds;
 use shard_ui::{
-    BackupsState, FriendsState, InstContentState, ModpackPhase, Notices, ScreenshotsState,
-    WorldsState,
+    BackupsState, FriendsState, InstContentState, ModpackPhase, Notices, PeopleState,
+    ScreenshotsState, WorldsState,
 };
 use slint::platform::{Key, WindowEvent};
 
@@ -860,6 +860,51 @@ fn capas() -> Vec<Capa> {
                     .set_remove_pack("paquete".into())
             },
             |a| a.ui.global::<WorldsState>().get_remove_pack() != "",
+        ),
+        c(
+            "person menu",
+            |a| a.ui.global::<PeopleState>().set_menu_open(true),
+            |a| a.ui.global::<PeopleState>().get_menu_open(),
+        ),
+        c(
+            "friends menu",
+            |a| a.ui.global::<PeopleState>().set_own_menu_open(true),
+            |a| a.ui.global::<PeopleState>().get_own_menu_open(),
+        ),
+        c(
+            "add a friend",
+            |a| a.ui.global::<PeopleState>().set_add_open(true),
+            |a| a.ui.global::<PeopleState>().get_add_open(),
+        ),
+        c(
+            "friends name",
+            |a| a.ui.global::<PeopleState>().set_name_open(true),
+            |a| a.ui.global::<PeopleState>().get_name_open(),
+        ),
+        c(
+            "blocked people",
+            |a| a.ui.global::<PeopleState>().set_blocked_open(true),
+            |a| a.ui.global::<PeopleState>().get_blocked_open(),
+        ),
+        borrar(
+            "remove a friend",
+            |a| a.ui.global::<PeopleState>().set_remove_open(true),
+            |a| a.ui.global::<PeopleState>().get_remove_open(),
+        ),
+        borrar(
+            "block a friend",
+            |a| a.ui.global::<PeopleState>().set_block_open(true),
+            |a| a.ui.global::<PeopleState>().get_block_open(),
+        ),
+        c(
+            "invitation",
+            |a| {
+                let st = a.ui.global::<PeopleState>();
+                st.set_call_shown(true);
+                st.set_call_ready(true);
+                st.set_call_open(true);
+            },
+            |a| a.ui.global::<PeopleState>().get_call_open(),
         ),
         c(
             "menú «Más» de Amigos",

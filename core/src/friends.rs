@@ -15,7 +15,8 @@ const TURN_WAIT: Duration = Duration::from_millis(500);
 
 /// This computer's key, for as long as nobody else uses it. It has no `Debug`.
 pub struct FriendsSeat {
-    pub key: [u8; 32],
+    /// None: the keyring no longer has it, and no new one was given.
+    pub key: Option<[u8; 32]>,
     _turn: Option<File>,
 }
 
@@ -30,7 +31,11 @@ impl Core {
     /// each other out.
     ///
     /// Without a keyring there is no key: it is never written anywhere else.
-    pub async fn friends_seat(&self, device: &str, new: [u8; 32]) -> Result<Option<FriendsSeat>> {
+    pub async fn friends_seat(
+        &self,
+        device: &str,
+        new: Option<[u8; 32]>,
+    ) -> Result<Option<FriendsSeat>> {
         let Ok(turn) = take_turn(self.paths().root(), "friends", Some(TURN_WAIT)).await else {
             return Ok(None);
         };
@@ -43,12 +48,21 @@ impl Core {
                 .and_then(|k| k.try_into().ok())
                 .ok_or_else(|| Error::Secrets("the key of this computer is damaged".into()))?,
             None => {
+                let Some(new) = new else {
+                    return Ok(Some(FriendsSeat {
+                        key: None,
+                        _turn: turn,
+                    }));
+                };
                 self.secret_set(KEY_SERVICE.into(), device.to_owned(), hex::encode(new))
                     .await?;
                 new
             }
         };
-        Ok(Some(FriendsSeat { key, _turn: turn }))
+        Ok(Some(FriendsSeat {
+            key: Some(key),
+            _turn: turn,
+        }))
     }
 }
 
@@ -77,14 +91,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let secrets = Arc::new(MemoryStore::default());
         let c = core(dir.path(), secrets.clone()).await;
-        let first = c.friends_seat("a1", [1; 32]).await.unwrap().unwrap();
-        assert_eq!(first.key, [1; 32]);
+        let first = c.friends_seat("a1", Some([1; 32])).await.unwrap().unwrap();
+        assert_eq!(first.key, Some([1; 32]));
         drop(first);
-        let again = c.friends_seat("a1", [2; 32]).await.unwrap().unwrap();
-        assert_eq!(again.key, [1; 32]);
-        drop(again);
-        let other = c.friends_seat("b2", [3; 32]).await.unwrap().unwrap();
-        assert_eq!(other.key, [3; 32]);
+        for new in [Some([2; 32]), None] {
+            let again = c.friends_seat("a1", new).await.unwrap().unwrap();
+            assert_eq!(again.key, Some([1; 32]));
+        }
+        let lost = c.friends_seat("lost", None).await;
+        assert_eq!(lost.unwrap().unwrap().key, None);
+        assert_eq!(secrets.get(KEY_SERVICE, "lost").unwrap(), None);
+        let other = c.friends_seat("b2", Some([3; 32])).await.unwrap().unwrap();
+        assert_eq!(other.key, Some([3; 32]));
         assert_eq!(
             secrets.get(KEY_SERVICE, "a1").unwrap(),
             Some("01".repeat(32))
@@ -114,10 +132,10 @@ mod tests {
             core(dir.path(), secrets.clone()).await,
             core(dir.path(), secrets).await,
         );
-        let seat = a.friends_seat("a1", [1; 32]).await.unwrap().unwrap();
-        assert!(b.friends_seat("a1", [1; 32]).await.unwrap().is_none());
+        let seat = a.friends_seat("a1", Some([1; 32])).await.unwrap().unwrap();
+        assert!(b.friends_seat("a1", Some([1; 32])).await.unwrap().is_none());
         drop(seat);
-        assert!(b.friends_seat("a1", [1; 32]).await.unwrap().is_some());
+        assert!(b.friends_seat("a1", Some([1; 32])).await.unwrap().is_some());
     }
 
     #[tokio::test]
@@ -127,7 +145,7 @@ mod tests {
         secrets.set(KEY_SERVICE, "a1", "not a key").unwrap();
         let c = core(dir.path(), secrets.clone()).await;
         assert!(matches!(
-            c.friends_seat("a1", [1; 32]).await,
+            c.friends_seat("a1", Some([1; 32])).await,
             Err(Error::Secrets(_))
         ));
         assert_eq!(
