@@ -496,18 +496,8 @@ impl Core {
 
     /// Copies the assets to `<gameDir>/resources` (versions before 1.6). It only copies what is
     /// missing: an existing file is not touched, because sounds used to be changed by hand
-    /// there. To repair, [`Self::map_assets_to_resources_with`].
-    pub async fn map_assets_to_resources(
-        &self,
-        assets: &AssetsLayout,
-        game_dir: &Path,
-    ) -> Result<()> {
-        self.map_assets_to_resources_with(assets, game_dir, Verify::Size)
-            .await
-    }
-
-    /// Like [`Self::map_assets_to_resources`], but with `Verify::Full` (repair) it also redoes
-    /// the existing copies whose SHA-1 does not match the index.
+    /// there. With `Verify::Full` (repair) it also redoes the existing copies whose SHA-1
+    /// does not match the index.
     pub async fn map_assets_to_resources_with(
         &self,
         assets: &AssetsLayout,
@@ -1111,7 +1101,7 @@ mod tests {
         // `map_to_resources`: copia en `<gameDir>/resources`.
         assert!(installed.assets.map_to_resources);
         let game = dir.path().join("juego");
-        core.map_assets_to_resources(&installed.assets, &game)
+        core.map_assets_to_resources_with(&installed.assets, &game, Verify::Size)
             .await
             .unwrap();
         assert_eq!(
@@ -1382,7 +1372,9 @@ mod tests {
                 game_assets: root.clone(),
                 map_to_resources: true,
             };
-            let res = core.map_assets_to_resources(&layout, &game).await;
+            let res = core
+                .map_assets_to_resources_with(&layout, &game, Verify::Size)
+                .await;
             assert!(res.is_err(), "{hash:?} debería fallar");
             assert!(!game.join("resources/robado.txt").exists(), "{hash:?}");
         }

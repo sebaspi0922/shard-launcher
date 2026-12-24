@@ -19,6 +19,7 @@ use crate::download::{DownloadTask, Verify, download_all, maven_sha1};
 use crate::fsutil::blocking;
 use crate::instance::LoaderKind;
 use crate::launcher::Core;
+use crate::loader::fabric::urlencode;
 use crate::meta::library::Library;
 use crate::meta::rules::{Features, Platform};
 use crate::net::check_status;
@@ -454,10 +455,6 @@ pub(crate) fn java_launch(
         program: java.to_owned(),
         args,
     })
-}
-
-fn urlencode(s: &str) -> String {
-    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
 }
 
 fn port_is_free(port: u16) -> bool {

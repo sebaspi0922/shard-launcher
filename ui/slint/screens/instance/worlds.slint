@@ -150,7 +150,6 @@ component IconBtn inherits Rectangle {
 component WorldCard inherits ListCell {
     activate => { root.clicked(); }
     in property <WorldItem> world;
-    // Not `selected`, which is the amber frame of `ListCell`.
     in property <bool> chosen;
     callback clicked;
     height: 78px;

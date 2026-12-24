@@ -5865,26 +5865,24 @@ mod codigos_de_salida {
     /// Number of `AuthError` variants. Same as `VARIANTES`: a new variant does not compile
     /// until it is added to `numero_auth`, and then this must be raised and the variant put in
     /// the test list.
-    const VARIANTES_AUTH: usize = 16;
+    const VARIANTES_AUTH: usize = 14;
 
     fn numero_auth(e: &AuthError) -> usize {
         match e {
-            AuthError::MissingClientId => 0,
-            AuthError::DeviceCodeExpired => 1,
-            AuthError::DeviceCodeDeclined => 2,
-            AuthError::Msa { .. } => 3,
-            AuthError::SessionExpired => 4,
-            AuthError::LegacyMsaSession => 5,
-            AuthError::InvalidCredentials => 6,
-            AuthError::Xbox { .. } => 7,
-            AuthError::AppNotApproved => 8,
-            AuthError::NotEntitled => 9,
-            AuthError::NoProfile => 10,
-            AuthError::RefreshTokenMissing => 11,
-            AuthError::InvalidOfflineName(_) => 12,
-            AuthError::OfflineAccount => 13,
-            AuthError::MicrosoftRequired => 14,
-            AuthError::Unexpected { .. } => 15,
+            AuthError::DeviceCodeExpired => 0,
+            AuthError::DeviceCodeDeclined => 1,
+            AuthError::Msa { .. } => 2,
+            AuthError::SessionExpired => 3,
+            AuthError::LegacyMsaSession => 4,
+            AuthError::InvalidCredentials => 5,
+            AuthError::Xbox { .. } => 6,
+            AuthError::NotEntitled => 7,
+            AuthError::NoProfile => 8,
+            AuthError::RefreshTokenMissing => 9,
+            AuthError::InvalidOfflineName(_) => 10,
+            AuthError::OfflineAccount => 11,
+            AuthError::MicrosoftRequired => 12,
+            AuthError::Unexpected { .. } => 13,
         }
     }
 
@@ -5892,7 +5890,6 @@ mod codigos_de_salida {
     fn los_errores_de_cuenta_salen_con_el_codigo_de_cuentas() {
         let esperado = tabla()["auth"];
         let variantes = [
-            AuthError::MissingClientId,
             AuthError::DeviceCodeExpired,
             AuthError::DeviceCodeDeclined,
             AuthError::Msa {
@@ -5906,7 +5903,6 @@ mod codigos_de_salida {
                 xerr: 1,
                 message: "x".into(),
             },
-            AuthError::AppNotApproved,
             AuthError::NotEntitled,
             AuthError::NoProfile,
             AuthError::RefreshTokenMissing,

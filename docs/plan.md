@@ -8,7 +8,7 @@ Phase 3 starts with H0 and H1.
 
 - **H0**: done.
 - **H1**: implemented in the core. The full chain has simulated tests and the keyring was tested separately on the machine. Real end-to-end validation is still pending.
-  - The core uses the OAuth device code flow. The client ID is looked up first in `SHARD_MSA_CLIENT_ID` and then in the `msa_client_id` setting. The compiled value, `DEFAULT_MSA_CLIENT_ID`, is empty. If the identifier is missing, Shard returns `auth_missing_client_id`. [Client ID configuration](guia-azure.md#configure-the-client-id-in-shard).
+  - The core uses the OAuth device code flow. [Client ID configuration](guia-azure.md#configure-the-client-id-in-shard).
   - On November 20 it was reported that sign-in was already integrated with Prism in the user's environment. The review of `main` at `8ca4cc4` confirmed the Microsoft flow with a configurable client ID and the Prism instance importer. The mechanism for integrating accounts with Prism is still to be confirmed.
 - **H2**: done. Rich Presence was dropped in #370.
   - Versions, downloads, assets, managed Java (Adoptium, Azul, Corretto), instances, launch, logs, Doctor and import from Roxy.

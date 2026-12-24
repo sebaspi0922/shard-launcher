@@ -145,10 +145,6 @@ impl Paths {
     pub fn trash_dir(&self) -> PathBuf {
         self.root.join("trash")
     }
-
-    pub fn logs_dir(&self) -> PathBuf {
-        self.root.join("logs")
-    }
 }
 
 /// Accepts only a one-segment name (no separators, `.` or `..`).

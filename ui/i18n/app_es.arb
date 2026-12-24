@@ -39,7 +39,6 @@
   "discard": "Descartar",
   "details": "Detalles",
   "detailsHide": "Ocultar detalles",
-  "loading": "Cargando…",
   "accountsTitle": "Cuentas",
   "accountsEmpty": "Aún no hay cuentas",
   "accountsAddMicrosoft": "Añadir cuenta de Microsoft",
@@ -47,8 +46,6 @@
   "accountMicrosoft": "Microsoft",
   "accountUnavailable": "No disponible",
   "accountOffline": "Offline",
-  "accountActive": "Activa",
-  "accountUse": "Usar esta cuenta",
   "accountRemoveTitle": "¿Quitar «{name}»?",
   "@accountRemoveTitle": {
     "placeholders": {
@@ -101,8 +98,6 @@
       "name": {}
     }
   },
-  "errAuthMissingClientId": "Falta el identificador de la aplicación de Microsoft, así que no se puede iniciar sesión. Configúralo en el núcleo o usa una cuenta offline.",
-  "errAuthAppNotApproved": "Microsoft aún no ha aprobado esta aplicación para usar los servicios de Minecraft.",
   "errAuthNotEntitled": "Esta cuenta de Microsoft no tiene Minecraft: Java Edition.",
   "errAuthNoProfile": "La cuenta tiene el juego, pero aún no tiene perfil. Entra una vez en minecraft.net para elegir tu nombre.",
   "errAuthXbox": "Xbox Live rechazó el inicio de sesión (cuenta infantil, región o perfil de Xbox sin crear).",
@@ -274,9 +269,6 @@
       }
     }
   },
-  "stageLibraries": "Librerías",
-  "stageAssets": "Recursos",
-  "stageOther": "Archivos",
   "playtimeHours": "{h} h",
   "@playtimeHours": {
     "placeholders": {
@@ -995,8 +987,6 @@
       "reason": {}
     }
   },
-  "cfKeyNeededTitle": "CurseForge necesita una clave de API",
-  "cfKeyNeededBody": "CurseForge solo permite buscar con una clave personal. Puedes pedirla gratis en console.curseforge.com y guardarla aquí; se queda en el llavero del sistema.",
   "cfKeyAdd": "Añadir clave",
   "cfKeyChange": "Cambiar clave",
   "cfKeyTitle": "Clave de API de CurseForge",

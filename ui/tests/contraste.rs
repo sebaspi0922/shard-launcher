@@ -946,7 +946,6 @@ impl Vestidor {
                     get_on_accent set_on_accent,
                     get_accent_container set_accent_container,
                     get_on_accent_container set_on_accent_container,
-                    get_glow set_glow,
                     get_success set_success,
                     get_warning set_warning,
                     get_danger set_danger,

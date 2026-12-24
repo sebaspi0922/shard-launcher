@@ -13,7 +13,7 @@ import { ListCell } from "../components/list.slint";
 import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.slint";
 import { TextField, LabeledField } from "../components/inputs.slint";
-import { EmptyState, ErrorNote, FormDialog, DialogActions, CloseButton } from "../components/feedback.slint";
+import { EmptyState, ErrorNote, FormDialog, DialogActions } from "../components/feedback.slint";
 import { ModalScope } from "../components/modal.slint";
 import { TipArea } from "../components/common.slint";
 import { SelectButton, SelectOption } from "../components/select.slint";
@@ -397,7 +397,6 @@ component Segments inherits Rectangle {
     property <int> destination: -1;
     in property <[{ value: string, label: string, icon: string }]> options;
     in property <string> selected;
-    in property <bool> enabled: true;
     callback changed(string);
     property <length> pad: 12px;
     property <length> seg: max(m0.preferred-width, m1.preferred-width) + 2 * pad + (options[0].icon != "" ? 24px : 0);
@@ -421,14 +420,13 @@ component Segments inherits Rectangle {
             inset: 6px;
             ring-radius: Theme.radius-control - self.inset;
             selected: o.value == root.selected;
-            available: root.enabled;
             clicked => { root.pick(o.value); }
             property <bool> on: self.selected;
             property <color> ink: !on ? Palette.text-secondary : root.quiet ? Palette.text : Palette.on-accent-container;
             x: i * root.seg;
             width: root.seg;
             background: on ? (root.quiet ? Palette.card(Palette.surface3) : Palette.accent-container)
-                : Palette.card(seg-ta.has-hover && root.enabled ? Palette.surface2 : Palette.surface1);
+                : Palette.card(seg-ta.has-hover ? Palette.surface2 : Palette.surface1);
             animate background { duration: Theme.fast; }
             accessible-role: button;
             accessible-label: o.label;
@@ -448,7 +446,7 @@ component Segments inherits Rectangle {
                     y: (parent.height - self.height) / 2;
                 }
             }
-            seg-ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { parent.press(); } }
+            seg-ta := TouchArea { mouse-cursor: pointer; clicked => { parent.press(); } }
         }
     }
     function pick(v: string) {

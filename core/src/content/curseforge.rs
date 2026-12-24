@@ -106,14 +106,6 @@ impl CurseForge {
         self
     }
 
-    pub fn base(&self) -> &str {
-        &self.base
-    }
-
-    pub fn game_id(&self) -> u32 {
-        self.game_id
-    }
-
     async fn api_key(&self) -> Result<String> {
         self.core
             .secret_get(key_service(), KEY_USER.into())

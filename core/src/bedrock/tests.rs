@@ -1258,7 +1258,7 @@ esac
     assert_eq!(avisos_de_xbox(&mut events, info.game_id).await, [true]);
     assert!(core.bedrock_sign_in_needed(&i).await);
     assert_eq!(
-        core.bedrock_engine(EngineId::BedrockOnLinux)
+        super::status(EngineId::BedrockOnLinux, &core.bedrock_host())
             .await
             .sign_in_needed,
         Some(true)

@@ -286,14 +286,6 @@ impl Content {
         self
     }
 
-    pub fn modrinth(&self) -> &Modrinth {
-        &self.modrinth
-    }
-
-    pub fn curseforge(&self) -> &CurseForge {
-        &self.curseforge
-    }
-
     pub(crate) fn index_path(&self, instance_id: &str) -> Result<PathBuf> {
         Ok(self.core.instance_dir(instance_id)?.join("content.json"))
     }

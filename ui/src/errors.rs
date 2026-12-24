@@ -31,8 +31,6 @@ fn cause_key(kind: &str, cause: &str) -> Option<&'static str> {
 
 fn kind_key(kind: &str) -> &'static str {
     match kind {
-        "auth_missing_client_id" => "errAuthMissingClientId",
-        "auth_app_not_approved" => "errAuthAppNotApproved",
         "auth_not_entitled" => "errAuthNotEntitled",
         "auth_no_profile" => "errAuthNoProfile",
         "auth_xbox" => "errAuthXbox",
@@ -169,8 +167,6 @@ mod tests {
             "auth_session_expired",
             "auth_invalid_offline_name",
             "auth_msa",
-            "auth_missing_client_id",
-            "auth_app_not_approved",
             "auth_not_entitled",
             "auth_no_profile",
             "auth_xbox",
@@ -219,7 +215,6 @@ mod tests {
     fn muestras() -> Vec<Error> {
         let json = serde_json::from_str::<u8>("x").unwrap_err();
         let auth = [
-            AuthError::MissingClientId,
             AuthError::DeviceCodeExpired,
             AuthError::DeviceCodeDeclined,
             AuthError::Msa {
@@ -233,7 +228,6 @@ mod tests {
                 xerr: 1,
                 message: "m".into(),
             },
-            AuthError::AppNotApproved,
             AuthError::NotEntitled,
             AuthError::NoProfile,
             AuthError::RefreshTokenMissing,
@@ -347,18 +341,14 @@ mod tests {
             | Error::ServerNotRunning(_) => {}
         }
         match a {
-            AuthError::MissingClientId
-            | AuthError::DeviceCodeExpired
+            AuthError::DeviceCodeExpired
             | AuthError::DeviceCodeDeclined
             | AuthError::Msa { .. } => {}
             AuthError::SessionExpired
             | AuthError::LegacyMsaSession
             | AuthError::InvalidCredentials
             | AuthError::Xbox { .. } => {}
-            AuthError::AppNotApproved
-            | AuthError::NotEntitled
-            | AuthError::NoProfile
-            | AuthError::RefreshTokenMissing => {}
+            AuthError::NotEntitled | AuthError::NoProfile | AuthError::RefreshTokenMissing => {}
             AuthError::InvalidOfflineName(_)
             | AuthError::OfflineAccount
             | AuthError::MicrosoftRequired

@@ -11,8 +11,6 @@
 //       value: "1.21.4";
 //       changed(v) => { ... }
 //   }
-// `value` "" = nothing chosen: `placeholder` is shown (if there is an option "", leave
-// `placeholder` empty and its text is shown).
 
 import { Palette, Theme, Type } from "../theme.slint";
 import { Txt, Icon } from "base.slint";
@@ -135,7 +133,6 @@ export global SelectMenu {
 export component SelectButton inherits Rectangle {
     in property <[SelectOption]> options;
     in-out property <string> value;
-    in property <string> placeholder;
     in property <string> icon;
     // Text before the value ("Versión  Cualquiera").
     in property <string> prefix;
@@ -175,8 +172,7 @@ export component SelectButton inherits Rectangle {
     horizontal-stretch: 0;
     accessible-role: combobox;
     accessible-label: prefix;
-    accessible-value: root.value == "" && root.placeholder != "" ? root.placeholder
-        : root.value-name != "" ? root.value-name : root.value;
+    accessible-value: root.value-name != "" ? root.value-name : root.value;
     accessible-enabled: enabled;
     accessible-expandable: true;
     accessible-expanded: expanded;
@@ -243,14 +239,6 @@ export component SelectButton inherits Rectangle {
                         color: root.enabled ? Palette.text-secondary : Palette.text-disabled;
                         y: (parent.height - self.height) / 2;
                     }
-                }
-            }
-            if root.value == "" && root.placeholder != "": HorizontalLayout {
-                Txt {
-                    text: root.placeholder;
-                    style: Type.label-large;
-                    color: root.enabled ? Palette.text : Palette.text-muted;
-                    y: (parent.height - self.height) / 2;
                 }
             }
         }
