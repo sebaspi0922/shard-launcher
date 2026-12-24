@@ -489,11 +489,19 @@ fn a_cut_creation_leaves_no_server_without_its_world() {
                 server.id
             );
         }
-        // Days later, a start deletes what was left half-made.
+        // Days later, a start deletes what was left half-made. A process that another test starts
+        // at that moment inherits the folder's lock, and keeps it until its own program begins.
         let later = crate::fsutil::now_secs() + 3 * 24 * 3600;
-        rt.block_on(core.purge_stale_imports(later));
-        let left = std::fs::read_dir(core.paths().hosting_dir());
-        assert_eq!(left.map_or(0, Iterator::count), servers.len(), "poll {k}");
+        let mut left = 0;
+        for _ in 0..500 {
+            rt.block_on(core.purge_stale_imports(later));
+            left = std::fs::read_dir(core.paths().hosting_dir()).map_or(0, Iterator::count);
+            if left == servers.len() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(left, servers.len(), "poll {k}");
         if finished {
             break;
         }
