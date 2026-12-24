@@ -462,19 +462,24 @@ component PlanRows inherits VerticalLayout {
             SmallIcon { item: r; }
             Rectangle { width: 12px; }
             Txt { text: r.name; style: Type.body-medium; color: Palette.text; horizontal-stretch: 1; y: (parent.height - self.height) / 2; }
-            // One that could not be read has no version; the reason takes its room.
+            // One that could not be read has no version.
             Txt { text: r.mc == "" ? "" : Fmt.version-line(r.mc, r.loader); style: Type.body-small; color: Palette.text-secondary; horizontal-stretch: 0; y: (parent.height - self.height) / 2; }
             Rectangle { width: 16px; }
             Txt {
-                width: r.mc == "" ? 280px : 150px;
+                width: 150px;
                 y: (parent.height - self.height) / 2;
-                text: r.skipped != "" ? @tr("firstRunSkipped", r.skipped)
+                text: r.skipped != "" ? ""
                     : r.backups > 0 ? r.size + " · " + @tr("firstRunBackups" | "firstRunBackups" % r.backups) : r.size;
                 style: Type.body-small;
                 family: Theme.family-tnum;
                 color: Palette.text-secondary;
                 horizontal-alignment: right;
             }
+        }
+        // Under the name, whole: it can carry another name, a path or an error.
+        if r.skipped != "": HorizontalLayout {
+            padding-left: 38px;
+            Wrapped { text: @tr("firstRunSkipped", r.skipped); style: Type.body-small; color: Palette.text-secondary; accessible-id: "skipped"; }
         }
     }
     for w in root.warnings: Wrapped { text: "· " + w; style: Type.body-small; color: Palette.warning; }

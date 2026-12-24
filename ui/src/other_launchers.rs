@@ -51,15 +51,8 @@ impl OtherSource {
 impl From<PrismReport> for RoxyPlan {
     fn from(r: PrismReport) -> Self {
         let unread = r.failed.is_some();
-        // Its row is too narrow for a path or an error: that is also said whole under the rows.
-        let why = r.instances.iter().filter_map(|i| i.skipped_notice.clone());
-        let mut warnings: Vec<_> = why
-            .filter(|n| n.params.contains_key("path") || n.params.contains_key("error"))
-            .collect();
-        warnings.extend(r.warnings);
-        warnings.dedup();
         Self {
-            warnings,
+            warnings: r.warnings.into_iter().collect(),
             unread,
             shared_bytes: 0,
             instances: r

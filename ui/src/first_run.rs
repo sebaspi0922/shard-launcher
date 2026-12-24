@@ -101,23 +101,8 @@ pub struct MinecraftPlan {
 
 impl RoxyPlan {
     fn new(p: lcore::import::ImportPlan, unread: bool) -> Self {
-        // Why one cannot come in names a path, and it does not fit in its row. With a full disk it
-        // is the same for all.
-        let why = p.instances.iter().filter_map(|i| i.skipped_notice.clone());
-        let mut warnings: Vec<Notice> = why
-            .filter(|n| {
-                let kinds = [
-                    "unreadable_skipped",
-                    "instance_json_unreadable",
-                    "import_failed",
-                ];
-                kinds.contains(&n.kind)
-            })
-            .collect();
-        warnings.extend(p.warnings);
-        warnings.dedup();
         Self {
-            warnings,
+            warnings: p.warnings.into_iter().collect(),
             unread,
             instances: p
                 .instances
@@ -1018,37 +1003,6 @@ impl FirstRunActions for CoreFirstRun {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The row of an instance is too narrow for the path that cannot be read.
-    #[test]
-    fn lo_que_no_se_puede_leer_se_dice_entero() {
-        let notices = [
-            lcore::notice::unreadable_skipped("/roxy/saves"),
-            lcore::notice::already_imported("demo"),
-        ];
-        let instances = notices.into_iter().map(|n| lcore::import::PlannedInstance {
-            source_dir: Default::default(),
-            original_id: String::new(),
-            name: String::new(),
-            new_id: String::new(),
-            mc: String::new(),
-            loader: String::new(),
-            files: 0,
-            bytes: 0,
-            backups: 0,
-            skipped_reason: Some(n.message.clone()),
-            skipped_notice: Some(n),
-        });
-        let plan = lcore::import::ImportPlan {
-            instances: instances.collect(),
-            ..Default::default()
-        };
-        let plan = RoxyPlan::new(plan, true);
-        assert_eq!(
-            super::notices("es", &plan.warnings),
-            ["No se puede leer /roxy/saves; no se importa"]
-        );
-    }
 
     /// A list of thousands is taller than what the software renderer can draw, and it panics.
     #[test]

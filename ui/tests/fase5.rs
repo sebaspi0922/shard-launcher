@@ -1661,6 +1661,56 @@ fn otros_launchers_en_el_asistente() {
     assert_eq!(label(), "Siguiente");
 }
 
+/// Why an instance is left out is read to its last letter, in the wizard and in the dialog, with
+/// the smallest window and a name without spaces.
+fn el_motivo_de_omitir_se_lee_entero() {
+    let long = "paquete-de-supervivencia-con-amigos-del-verano-".repeat(3);
+    let unbroken = "x".repeat(150);
+    for lang in ["es", "en"] {
+        for wizard in [true, false] {
+            let a = app(lang);
+            a.ui.window()
+                .set_size(slint::LogicalSize::new(960.0, 600.0));
+            if wizard {
+                a.first_run.show(1);
+            } else {
+                a.ui.set_route(Route::Instances);
+                a.first_run.open_import();
+            }
+            a.first_run.sources(Ok(shard_ui::first_run::Sources {
+                others: vec![other(Launcher::Prism, "/p/PrismLauncher")],
+                ..Default::default()
+            }));
+            a.ui.global::<FirstRunState>().invoke_other_toggled(0, true);
+            // The same reason with two endings: painted alike, its end is cut.
+            let paint = |why: lcore::notice::Notice| {
+                let mut plan = fixtures::sample_prism_plan();
+                plan.instances.drain(..3);
+                plan.instances[0].mc = "1.21.4".into();
+                plan.instances[0].skipped = Some(why);
+                a.first_run.other_plan("/p/PrismLauncher", Ok(plan));
+                settle();
+                assert_eq!(by_id(&a.ui, "skipped").len(), 1);
+                let shot = a.ui.window().take_snapshot().unwrap();
+                shot.as_bytes().to_vec()
+            };
+            for id in ["survival-con-amigos-2", &long, &unbroken] {
+                let imported = |end| paint(lcore::notice::already_imported(format!("{id}{end}")));
+                assert!(
+                    imported("a") != imported("w"),
+                    "{lang}, wizard: {wizard}, the end of {id} is cut"
+                );
+            }
+            let path = |end| {
+                paint(lcore::notice::unreadable_skipped(format!(
+                    "/r/{long}/{end}"
+                )))
+            };
+            assert!(path("a") != path("w"), "{lang}, wizard: {wizard}, a path");
+        }
+    }
+}
+
 /// The same import from Instances. It looks again each time it opens, does not touch the mark of
 /// the wizard, and closed while it copies it goes on and says how it went.
 fn importar_desde_instancias() {
@@ -1758,5 +1808,6 @@ fn fase5() {
     saltar_mientras_importa();
     importar_lo_que_quedo_sin_marcar();
     otros_launchers_en_el_asistente();
+    el_motivo_de_omitir_se_lee_entero();
     importar_desde_instancias();
 }
