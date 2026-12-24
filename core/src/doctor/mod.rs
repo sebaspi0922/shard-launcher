@@ -385,9 +385,10 @@ pub fn crash_excerpt(input: &DoctorInput) -> Option<String> {
 fn without_specs(log: String) -> String {
     const HEADER: &str = "---- Minecraft Crash Report ----";
     const NO_ERROR: &str = "This is just a prompt for computer specs to be printed.";
-    let starts_entry = |l: &str| {
-        let mut c = l.chars();
-        c.next() == Some('[') && c.next().is_some_and(|c| c.is_ascii_digit())
+    // The next line of the log, or what Java itself writes when it dies.
+    let ends = |l: &str| {
+        let time = l.strip_prefix('[');
+        l.starts_with('#') || time.is_some_and(|t| t.starts_with(|c: char| c.is_ascii_digit()))
     };
     if !log.contains(NO_ERROR) {
         return log;
@@ -396,20 +397,18 @@ fn without_specs(log: String) -> String {
     let mut out = String::with_capacity(log.len());
     let mut i = 0;
     while i < lines.len() {
-        let end = lines[i + 1..]
-            .iter()
-            .position(|l| starts_entry(l))
-            .map_or(lines.len(), |n| i + 1 + n);
-        let specs = lines[i].contains(HEADER)
-            && lines[i..end].iter().any(|l| l.contains(NO_ERROR))
+        if lines[i].contains(HEADER) {
+            let rest = &lines[i + 1..];
             // A real report can come before the next line of the log.
-            && !lines[i + 1..end].iter().any(|l| l.contains(HEADER));
-        if specs {
-            i = end;
-        } else {
-            out.push_str(lines[i]);
-            i += 1;
+            let end = rest.iter().position(|l| ends(l) || l.contains(HEADER));
+            let end = end.unwrap_or(rest.len());
+            if rest[..end].iter().any(|l| l.contains(NO_ERROR)) {
+                i += 1 + end;
+                continue;
+            }
         }
+        out.push_str(lines[i]);
+        i += 1;
     }
     out
 }
