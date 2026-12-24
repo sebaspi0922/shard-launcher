@@ -29,7 +29,7 @@ import lab  # noqa: E402
 WINDOWS = os.name == "nt"
 PLAYER = "LabPlayer"
 MAX_ROUNDS = 3
-CONTROL_LIMIT, CASE_LIMIT = 900, (240, 720)
+CONTROL_LIMIT = 900
 # The sound starts when the resources are loaded, right before the menu. Until Minecraft 1.12 it
 # starts before the mods do, and then Forge says when they have finished.
 SOUND = re.compile(r"sound engine started|openal initialized|starting up soundsystem|created: .*(?:atlas/gui|gui\.png-atlas)", re.I)
@@ -216,6 +216,10 @@ class Marathon:
                     closed_by = "window"
                     self.close_windows(game)
                     psutil.wait_procs(game, timeout=20)
+                    if p.poll() is None and self.game(p.pid):
+                        # With the button of Shard, which leaves no clue of its own for the Doctor.
+                        closed_by = "stop"
+                        self.shard("instance", "stop", self.id, timeout=180)
                 try:
                     p.wait(30)
                 except subprocess.TimeoutExpired:
@@ -329,33 +333,41 @@ class Marathon:
         out["mods"] = self.mods()
         if first["state"] == "menu":
             _, out["plan"] = self.shard("doctor", self.id, "--auto", "--dry-run")
+            self.usual = first["seconds"]
             return out
         # It does not open as it comes. Again, in case it was only the first time; then the Doctor.
         out["again"] = self.play("control-again", CONTROL_LIMIT)
         if out["again"]["state"] == "menu":
-            out["state"] = "menu"
+            out["state"], out["report_first"] = "menu", out["report"]
+            _, out["report"] = self.shard("doctor", self.id)
+            _, out["plan"] = self.shard("doctor", self.id, "--auto", "--dry-run")
+            self.usual = out["again"]["seconds"]
             return out
         sync(self.inst, self.work / "broken")
         out["rounds"], state = self.repair("control", CONTROL_LIMIT, out["again"]["state"])
         out["opens_after_fix"] = state == "menu"
-        if state != "menu":
+        if state == "menu":
+            self.base, self.usual = "repaired by the Doctor", out["rounds"][-1]["game"]["seconds"]
+        else:
             # Is it only memory? This is not the Doctor: it tells apart what the pack needs.
             sync(self.work / "broken", self.inst)
             self.forget_games()
             self.shard("instance", "set", self.id, "memory-mb", "8192")
             out["with_8_gb"] = self.play("control-8gb", CONTROL_LIMIT)
             state = out["with_8_gb"]["state"]
+            self.base, self.usual = "with 8 GB", out["with_8_gb"]["seconds"]
         out["usable"] = state == "menu"
         return out
 
     def damaged(self, number, planned):
         """One case: the first damage of its family that stops the game, and what the Doctor does."""
-        case = {"family": planned, "planned": planned, "tries": []}
+        case = {"family": planned, "planned": planned, "base": self.base, "tries": []}
         tag = f"case{number}"
-        seconds = self.usual
-        limit = min(max(CASE_LIMIT[0], 3 * seconds + 60), CASE_LIMIT[1])
+        # Always more than what the pack needs without a damage.
+        limit = max(240, min(3 * self.usual + 60, CONTROL_LIMIT), self.usual + 240)
 
-        def attempt(t):
+        def attempt(t, times=1):
+            """Whether the damage stops the game, as many times in a row as it is asked."""
             sync(self.work / "pristine", self.inst)
             t["apply"](self.inst)
             for key, value in t.get("set", {}).items():
@@ -364,9 +376,13 @@ class Marathon:
                 if code:
                     raise RuntimeError(f"instance set {key}: {r}")
             case["mods_before"] = self.mods()
-            game = self.play(tag, limit)
-            case["tries"].append({"what": t["what"], "game": game})
-            return game["state"] != "menu"
+            for _ in range(times):
+                self.forget_games()
+                game = self.play(tag, limit)
+                case["tries"].append({"what": t["what"], "game": game})
+                if game["state"] == "menu":
+                    return False
+            return True
 
         names = damage.ORDER[damage.ORDER.index(planned):] + damage.ORDER[: damage.ORDER.index(planned)]
         hit = None
@@ -377,21 +393,22 @@ class Marathon:
                 if not files:
                     continue
                 # All at once, and then by halves, to find one that stops the game by itself.
-                t = damage.cut_config(files)
+                t = damage.cut_config(self.mods_of_pack, files)
                 hit = t if attempt(t) else None
                 while hit and len(files) > 1:
                     half = files[: len(files) // 2]
-                    if attempt(damage.cut_config(half)):
+                    if attempt(damage.cut_config(self.mods_of_pack, half)):
                         files = half
                     else:
                         files = files[len(files) // 2:]
                 if hit:
-                    hit = damage.cut_config(files)
-                    # What is measured is that one alone, and it has to be the last game.
-                    hit = hit if attempt(hit) else None
+                    # What is measured is that one alone.
+                    hit = damage.cut_config(self.mods_of_pack, files)
+                    hit = hit if attempt(hit, 2) else None
                 break
             for t in damage.FAMILIES[family](self.mods_of_pack, self.work):
-                if attempt(t):
+                # Twice: a game that fails once by chance is not a damage.
+                if attempt(t, 2):
                     hit = t
                     break
             if case["tries"]:
@@ -401,8 +418,7 @@ class Marathon:
         if not hit:
             return case
         first = case["tries"][-1]["game"]
-        case.update(what=hit["what"], truth=hit["truth"], first=first, kept=self.collect(tag),
-                    ids={n: self.mods_of_pack.ids(n) for n in self.mods_of_pack.files})
+        case.update(what=hit["what"], truth=hit["truth"], first=first, kept=self.collect(tag))
         _, case["report"] = self.shard("doctor", self.id)
         case["rounds"], state = self.repair(tag, limit, first["state"])
         case["opens_after_fix"] = state == "menu"
@@ -420,6 +436,8 @@ class Marathon:
             save()
             if not result["install"]["ok"]:
                 return
+            result["ids"] = {p.name: damage.told(p, self.loader) for p in (self.inst / "game" / "mods").glob("*.jar")}
+            self.base = "as it comes"
             result["control"] = control = self.control()
             save()
             print(f"control: {control['first']['state']} in {control['first']['seconds']} s, "
@@ -431,19 +449,20 @@ class Marathon:
             shutil.rmtree(self.data / "backups", ignore_errors=True)
             shutil.rmtree(self.work / "broken", ignore_errors=True)
             sync(self.inst, self.work / "pristine")
-            self.used, self.usual = set(), control["first"]["seconds"]
-            if control["state"] == "menu" and "again" in control:
-                self.usual = control["again"]["seconds"]
+            self.used = set()
             self.mods_of_pack = damage.Pack(self.pack["slug"], self.mc, self.loader,
                                             self.inst / "game" / "mods", self.java_wanted, lab)
             for i, family in enumerate(self.pack["damages"][: self.max_cases], 1):
                 if time.time() > self.deadline:
                     result["cases_skipped"] = f"no time left from case {i}"
                     break
+                # It stays like this if the machine is cut in the middle.
+                result["cases"].append({"family": family, "planned": family, "error": "cut by the time limit"})
+                save()
                 try:
-                    result["cases"].append(self.damaged(i, family))
+                    result["cases"][-1] = self.damaged(i, family)
                 except Exception:  # noqa: BLE001: it is recorded and the rest goes on
-                    result["cases"].append({"family": family, "planned": family, "error": traceback.format_exc()[-3000:]})
+                    result["cases"][-1]["error"] = traceback.format_exc()[-3000:]
                 save()
         except Exception:  # noqa: BLE001
             result["error"] = traceback.format_exc()[-3000:]

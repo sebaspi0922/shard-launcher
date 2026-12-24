@@ -24,34 +24,50 @@ e2e = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(e2e)
 
 
-def names_of(x):
-    """Every name in a diagnosis: the words of its culprit, parameters and fix."""
-    if isinstance(x, dict):
-        return {n for v in x.values() for n in names_of(v)}
-    if isinstance(x, list):
-        return {n for v in x for n in names_of(v)}
-    return {norm(p) for p in [str(x), *re.split(r"[,;\n]\s*", str(x))]} - {""}
+def owners(name, ids):
+    """The installed files with this name: the file or its own mod; if there is none, the only file
+    that brings it inside."""
+    n = norm(name)
+    direct = {f for f, m in ids.items() if n in {norm(f), *map(norm, m["own"])}}
+    inner = {f for f, m in ids.items() if n in map(norm, m["inner"])}
+    return direct or (inner if len(inner) == 1 else set())
+
+
+# Where a diagnosis names a mod or a file. The rest are versions, loaders and classes.
+NAMING = ("mod_file", "other", "other_file", "file", "files", "mods", "dependency", "dependencies", "mod",
+          "mod_id", "required_by", "file_name", "relative_path", "config")
+
+
+def names_of(d):
+    """Every mod or file that a diagnosis names."""
+    fix = d.get("fix") or {}
+    said = [d.get("culprit"), *(d["params"].get(k) for k in NAMING), *(fix.get(k) for k in NAMING)]
+    return {norm(p) for s in said if s for p in [s, *re.split(r"[,;\n]\s*", str(s))]} - {""}
 
 
 def accused(d, ids):
     """The installed files that a diagnosis holds responsible, or that its fix would touch."""
     fix = d.get("fix") or {}
-    said = {norm(x) for x in (d.get("culprit"), d["params"].get("mod_file"),
-                              fix.get("file_name") if fix.get("type") in e2e.TOUCHES else None) if x}
-    return {f for f, own in ids.items() if said & {norm(f), *map(norm, own)}}
-
+    said = [d.get("culprit"), d["params"].get("mod_file"),
+            fix.get("file_name") if fix.get("type") in e2e.TOUCHES else None]
+    return {f for name in said if name for f in owners(name, ids)}
 
 def seen(report):
     return [d for d in report.get("diagnoses", []) if d["severity"] != "info"]
 
 
-def judge(case):
-    truth, ids = case["truth"], case["ids"]
+def judge(case, installed):
+    truth = case["truth"]
+    ids = {**installed, **truth.get("added", {})}
     ds = seen(case["report"])
     top = ds[0] if ds else None
     guilty = {norm(c) for c in truth["culprits"]}
-    fair = guilty | {norm(c) for c in truth["involved"]}
-    innocent = {f for f, own in ids.items() if not fair & {norm(f), *map(norm, own)}}
+    innocent = set(ids) - set(truth["guilty"]) - set(truth["involved"])
+    named = bool(top and guilty & names_of(top))
+    says = e2e.means(top["kind"]) if top else set()
+    if top and top["kind"] == "closed_by_system":
+        says = {"closed_from_outside"}  # The lab never closes a game like that: it is no answer.
+    later = [d for r in case["rounds"] for d in seen(r["plan"].get("report", {}))]
     before = {m for m in case["mods_before"] if m.endswith(".jar")}
     after = set(case["rounds"][-1]["mods_after"]) if case["rounds"] else before
     gone = before - after
@@ -59,14 +75,13 @@ def judge(case):
     return {
         "family": case["family"], "what": case["what"], "first": case["first"]["state"],
         "kind": top and top["kind"],
-        "cause": bool(top and e2e.means(top["kind"]) & set(truth["causes"])),
-        "has_mod": bool(guilty), "mod": bool(top and guilty & names_of(
-            [top.get("culprit"), top["params"], top.get("fix")])),
+        "cause": bool(says & set(truth["causes"]) or named and says & set(truth.get("if_named", []))),
+        "has_mod": bool(guilty), "mod": named, "base": case["base"],
         "silent": top is None, "unsure": bool(top and not e2e.means(top["kind"])),
         "offers": any(not a.get("error") for a in plan.get("actions", [])),
         "opens": case["opens_after_fix"],
         "blames_first": sorted(accused(top, ids) & innocent) if top else [],
-        "blames": sorted({f for d in ds for f in accused(d, ids) & innocent}),
+        "blames": sorted({f for d in ds + later for f in accused(d, ids) & innocent}),
         "touches": sorted(gone & innocent),
         "rounds": sum(bool(r["applied"]) for r in case["rounds"]),
         "last": case["rounds"][-1].get("game", {}).get("state") if case["rounds"] else None,
@@ -108,13 +123,11 @@ def main():
             line += f" NOT INSTALLED {i.get('blame')} {str(r.get('error', ''))[-200:]}"
         else:
             ds = seen(c["report"])
-            ids = {m: [m] for m in c["mods"]}
-            for case in r["cases"]:
-                ids.update(case.get("ids", {}))
             ok = c["state"] == "menu"
-            controls.append({"opens": ok, "warns": ok and bool(ds), "accuses": ok and any(accused(d, ids) for d in ds)})
+            good = c.get("again", c["first"])
+            controls.append({"opens": ok, "warns": ok and bool(ds), "accuses": ok and any(accused(d, r["ids"]) for d in ds)})
             if ok:
-                opened.append(c)
+                opened.append(good)
             line += (f" {c['first']['state']} {c['first']['seconds']}s {c['first']['peak_mb']}MB"
                      f" install={i['seconds']}s" + (f" again={c['again']['state']}" if "again" in c else "")
                      + (f" after_doctor={c['opens_after_fix']}" if "opens_after_fix" in c else "")
@@ -125,7 +138,7 @@ def main():
         if a.packs:
             print(line)
     cases = [(r, c) for r in results for c in r["cases"]]
-    rows = [{**judge(c), "slug": r["slug"]} for r, c in cases if c.get("breaks")]
+    rows = [{**judge(c, r["ids"]), "slug": r["slug"]} for r, c in cases if c.get("breaks")]
     if a.rows:
         for r in rows:
             marks = "".join(m if r[k] else "." for m, k in zip("CMFO", ("cause", "mod", "offers", "opens")))
@@ -138,11 +151,12 @@ def main():
     print(json.dumps({
         "packs": len(results), "installed": sum(bool(r.get("install", {}).get("ok")) for r in results),
         "open as they come": sum(c["opens"] for c in controls),
-        "seconds to the menu, median": statistics.median(c["first"]["seconds"] for c in opened) if opened else None,
-        "peak memory MB, median": statistics.median(c["first"]["peak_mb"] for c in opened) if opened else None,
+        "seconds to the menu, median": statistics.median(g["seconds"] for g in opened) if opened else None,
+        "peak memory MB, median": statistics.median(g["peak_mb"] for g in opened) if opened else None,
         "healthy packs with a warning": share([c for c in controls if c["opens"]], "warns"),
         "healthy packs with a mod accused": share([c for c in controls if c["opens"]], "accuses"),
         "damages that did not stop the game": sum(not c.get("breaks") and "error" not in c for _, c in cases),
+        "damages on a pack that had to be repaired first": sum(r["base"] != "as it comes" for r in rows),
         "lab errors": sum("error" in c for _, c in cases), "damages": table(rows),
         "by family": {f: {k: share([r for r in rows if r["family"] == f], k) for k in ("cause", "opens")}
                       for f in sorted(Counter(r["family"] for r in rows))}}, indent=1))

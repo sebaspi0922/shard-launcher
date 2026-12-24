@@ -38,12 +38,12 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libdbus-1-dev
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build -p lcore --locked --bin shard
+      - run: cargo build --release -p lcore --locked --bin shard
       # Only the program of Shard, which is of this repository.
       - uses: actions/upload-artifact@v4
         with:
           name: bin-${{ matrix.b.tag }}-${{ matrix.b.os }}
-          path: target/debug/shard${{ runner.os == 'Windows' && '.exe' || '' }}
+          path: target/release/shard${{ runner.os == 'Windows' && '.exe' || '' }}
           retention-days: 5
   play:
     needs: [plan, build]
@@ -60,13 +60,13 @@ jobs:
     steps:
       - name: Releases go first
         run: |
-          for i in $(seq 180); do
-            n=0
-            for s in in_progress queued pending; do
-              n=$((n + $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?status=$s&per_page=5" --jq .total_count || echo 0)))
-            done
+          echo "STARTED=$(date +%s)" >> "$GITHUB_ENV"
+          for i in $(seq 60); do
+            # Without an answer it is not known: it waits too.
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?per_page=20" \
+              --jq '[.workflow_runs[] | select(.status == "in_progress" or .status == "queued" or .status == "pending")] | length' 2>/dev/null) || n=unknown
             [ "$n" = 0 ] && exit 0
-            echo "$n release runs: waiting"; sleep 60
+            echo "release runs: $n; waiting"; sleep 180
           done
           exit 1
       - uses: actions/checkout@v4
@@ -113,7 +113,7 @@ jobs:
             sleep 2; xsetroot -solid '#3050a0'; openbox & sleep 1
           fi
           "$py" -I tools/modpack-marathon/run.py --shard "$(ls -d bin/shard*)" --data "$RUNNER_TEMP/marathon" --out out \
-            --cases ${{ matrix.j.cases }} ${{ matrix.j.trial && format('--trial {0}', matrix.j.trial) || '' }} ${{ matrix.j.slug }}
+            --minutes $((285 - ($(date +%s) - STARTED) / 60)) --cases ${{ matrix.j.cases }} ${{ matrix.j.trial && format('--trial {0}', matrix.j.trial) || '' }} ${{ matrix.j.slug }}
       - name: Results
         if: always()
         run: |

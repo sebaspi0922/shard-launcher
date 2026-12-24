@@ -7,6 +7,8 @@ all of them are recorded. The truth comes from what was done here, never from wh
 import hashlib
 import json
 import shutil
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -43,8 +45,15 @@ def line_of(mc):
 def post(url, body):
     request = urllib.request.Request(url, json.dumps(body).encode(),
                                      {"User-Agent": USER_AGENT, "Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=60) as r:
-        return json.load(r)
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(request, timeout=60) as r:
+                return json.load(r)
+        except OSError as e:
+            if attempt == 4 or isinstance(e, urllib.error.HTTPError) and e.code < 500 and e.code != 429:
+                raise
+            time.sleep(10 * 2 ** attempt)
+    raise AssertionError("unreachable")
 
 
 class Pack:
@@ -61,7 +70,7 @@ class Pack:
 
     def ids(self, name):
         """What a report can call this file: its ids and those of the mods that it brings."""
-        return sorted({name, *self.meta[name]["own"], *self.meta[name]["provides"]})
+        return names(name, self.meta[name])
 
     def dependents(self, name):
         """The files that need this one, if nothing else gives what they need."""
@@ -89,8 +98,21 @@ class Pack:
             return []
         return sorted(found, key=lambda v: (v["version_type"] == "release", v["date_published"]), reverse=True)
 
-    def suspects(self, names):
-        return sorted({i for n in names for i in self.ids(n)})
+    def owners(self, config):
+        """The mods that a configuration file seems to be of, by its folder and its name."""
+        words = [jars.norm(w) for w in (config.split("/")[0], Path(config).stem)]
+        return sorted(n for n, m in self.meta.items()
+                      if any(len(jars.norm(i)) >= 3 and w.startswith(jars.norm(i)) for i in m["own"] for w in words))
+
+
+def names(file, meta):
+    return sorted({file, *meta["own"], *meta["provides"]})
+
+
+def told(path, loader):
+    """The names of a jar that was not in the pack, as `result.json` keeps them."""
+    meta = jars.read(path, loader) or {"own": [], "provides": set()}
+    return {"own": meta["own"], "inner": sorted(meta["provides"] - set(meta["own"]))}
 
 
 def fetch(lab, version, folder):
@@ -101,8 +123,10 @@ def fetch(lab, version, folder):
     return dest
 
 
-# Each family yields tries: {"what", "apply"(instance dir), "truth"}. `culprits` are the names that a
-# right answer gives; `involved` are the mods that it is not unfair to name.
+# Each family yields tries: {"what", "apply"(instance dir), "truth"}. In the truth, `causes` are always
+# right and `if_named` only when the answer names a culprit too; `culprits` are the names that a right
+# answer gives; `guilty` and `involved` are the files that it is not unfair to accuse; `added` are the
+# jars that were not in the pack.
 
 
 def dependency_removed(pack, work):
@@ -111,17 +135,17 @@ def dependency_removed(pack, work):
         yield {"what": f"removed {name}, needed by {', '.join(users[:5])}",
                "apply": lambda inst, name=name: (inst / "game" / "mods" / name).unlink(),
                "truth": {"causes": ["missing_dependency"], "culprits": pack.ids(name),
-                         "involved": pack.suspects(users)}}
+                         "guilty": [name], "involved": users}}
 
 
 def swap(pack, name, version, work):
     new = fetch(pack.lab, version, work)
-    after = jars.read(new, pack.loader) or {"own": [], "provides": set()}
+    after = told(new, pack.loader)
 
     def apply(inst):
         (inst / "game" / "mods" / name).unlink()
         shutil.copy2(new, inst / "game" / "mods" / new.name)
-    return new.name, sorted({new.name, *after["own"], *after["provides"]}), apply
+    return new.name, sorted({new.name, *after["own"], *after["inner"], *pack.ids(name)}), {new.name: after}, apply
 
 
 def wrong_version(pack, work):
@@ -131,11 +155,11 @@ def wrong_version(pack, work):
                  if line_of(pack.mc) not in {line_of(m) for m in v["game_versions"]}]
         if not found:
             continue
-        new, ids, apply = swap(pack, name, found[0], work)
+        new, culprits, added, apply = swap(pack, name, found[0], work)
         yield {"what": f"{name} changed for {new}, made for Minecraft {', '.join(found[0]['game_versions'][-3:])}",
                "apply": apply,
-               "truth": {"causes": ["wrong_version"], "culprits": sorted({*ids, *pack.ids(name)}),
-                         "involved": pack.suspects(pack.dependents(name))}}
+               "truth": {"causes": ["wrong_version"], "culprits": culprits, "guilty": [name, new],
+                         "involved": pack.dependents(name), "added": added}}
         given += 1
         if given == TRIES:
             return
@@ -153,11 +177,13 @@ def other_loader(pack, work):
                  and not (pack.loader == "quilt" and "fabric" in v["loaders"])]
         if not found:
             continue
-        new, ids, apply = swap(pack, name, found[0], work)
+        new, culprits, added, apply = swap(pack, name, found[0], work)
+        users = pack.dependents(name)
         yield {"what": f"{name} changed for {new}, made for {'/'.join(found[0]['loaders'])}",
                "apply": apply,
-               "truth": {"causes": ["other_loader"], "culprits": sorted({*ids, *pack.ids(name)}),
-                         "involved": pack.suspects(pack.dependents(name))}}
+               # The loader skips that file: for the mods that need it, it is missing.
+               "truth": {"causes": ["other_loader"], "if_named": ["missing_dependency"] if users else [],
+                         "culprits": culprits, "guilty": [name, new], "involved": users, "added": added}}
         given += 1
         if given == TRIES:
             return
@@ -192,17 +218,18 @@ def known_clash(pack, work):
             projects += [d["project_id"] for d in found[0]["dependencies"] if d["dependency_type"] == "required"
                          and d["project_id"] and d["project_id"] not in here and d["project_id"] not in projects]
         else:
-            both = {n for p, n in here.items() if p in ids}
-            names = {*pair, *pack.suspects(both)}
-            for jar in added:
-                meta = jars.read(jar, pack.loader) or {"own": [], "provides": set()}
-                names |= {jar.name, *meta["own"], *meta["provides"]}
+            both = [n for p, n in here.items() if p in ids]
+            new = {jar.name: told(jar, pack.loader) for jar in added}
+            culprits = {*pair, *(i for n in both for i in pack.ids(n))}
+            culprits |= {i for n, m in new.items() for i in (n, *m["own"], *m["inner"])}
 
             def apply(inst, added=tuple(added)):
                 for jar in added:
                     shutil.copy2(jar, inst / "game" / "mods" / jar.name)
             yield {"what": f"{' + '.join(pair)}: added {', '.join(j.name for j in added)}", "apply": apply,
-                   "truth": {"causes": ["mods_clash", "duplicate"], "culprits": sorted(names), "involved": []}}
+                   # When one of them declares the clash, the loader tells it as a version that does not fit.
+                   "truth": {"causes": ["mods_clash", "duplicate"], "if_named": ["wrong_version"],
+                             "culprits": sorted(culprits), "guilty": [*both, *new], "involved": [], "added": new}}
             given += 1
             if given == TRIES:
                 return
@@ -220,19 +247,19 @@ def config_candidates(pack, pristine):
     return pack.ordered("cut_config", found)[:CONFIG_FILES]
 
 
-def cut_config(names):
+def cut_config(pack, names):
     def apply(inst):
         for n in names:
             cut_half(inst / "game" / "config" / n)
     return {"what": f"cut in half: {', '.join('config/' + n for n in names)}", "apply": apply,
             "truth": {"causes": ["damaged_config"], "culprits": [x for n in names for x in (n, "config/" + n, Path(n).name)],
-                      "involved": [], "file": True}}
+                      "guilty": [], "involved": sorted({o for n in names for o in pack.owners(n)})}}
 
 
 def low_memory(pack, work):
     for mb in (1024, 512):
         yield {"what": f"memory of the instance: {mb} MB", "set": {"memory-mb": mb}, "apply": lambda inst: None,
-               "truth": {"causes": ["memory"], "culprits": [], "involved": []}}
+               "truth": {"causes": ["memory"], "culprits": [], "guilty": [], "involved": []}}
 
 
 def wrong_java(pack, work):
@@ -240,7 +267,7 @@ def wrong_java(pack, work):
     for major in sorted(options, key=lambda j: order(pack.slug, "wrong_java", j)):
         yield {"what": f"Java {major} chosen by hand; Minecraft {pack.mc} asks for {pack.java}",
                "set": {"java-path": major}, "apply": lambda inst: None,
-               "truth": {"causes": ["java"], "culprits": [], "involved": []}}
+               "truth": {"causes": ["java"], "culprits": [], "guilty": [], "involved": []}}
 
 
 def damaged_jar(pack, work):
@@ -252,7 +279,7 @@ def damaged_jar(pack, work):
             path.write_bytes(data[: len(data) // 3])
         yield {"what": f"only the first third of {name}", "apply": apply,
                "truth": {"causes": ["damaged_mod_file"], "culprits": pack.ids(name),
-                         "involved": pack.suspects(pack.dependents(name))}}
+                         "guilty": [name], "involved": pack.dependents(name)}}
 
 
 FAMILIES = {"dependency_removed": dependency_removed, "wrong_version": wrong_version, "other_loader": other_loader,

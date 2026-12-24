@@ -28,7 +28,8 @@ opened as it comes with the memory that Shard gives by default (4096 MB).
   the red screen of Mojang is gone, the log is quiet and the process stays open, without an error
   screen of the loader. Each game leaves a screenshot that is looked at afterwards.
 - **Does not open:** it is tried again. If it fails twice, the Doctor gets its three rounds, and
-  then the pack is tried with 8192 MB, only to know whether memory was the reason.
+  then the pack is tried with 8192 MB, only to know whether memory was the reason. If one of the two
+  opens it, its damages start from there and `base` says so.
 - **False accusation:** the game opens and the Doctor has a warning or an error that names an
   installed mod or would touch it. This is the worst result.
 
@@ -50,7 +51,7 @@ from the first (`damage.py`).
 | `wrong_java` | Another version of Java is chosen by hand |
 | `damaged_jar` | Only the first third of a mod is left, as in a download that was cut |
 
-A damage that does not stop the game says nothing about the Doctor: the next candidate is tried, up
+A damage counts when it stops the game twice in a row: once can be chance. One that does not stop it says nothing about the Doctor: the next candidate is tried, up
 to three, and if none stops it the case is counted apart as harmless. If a family has no candidate
 in a pack, the next family that the pack does not have takes its place.
 
@@ -58,13 +59,17 @@ in a pack, the next family that the pack does not have takes its place.
 
 Over the damages that stop the game:
 
-- **Right cause:** the first diagnosis that is not a mere note says what was done.
+- **Right cause:** the first diagnosis that is not a mere note says what was done. A mod for another
+  loader can also be told as missing, if others need it, and a clash as a version that does not fit,
+  because that is what the loader says; both only if the answer names the right mod.
 - **Right mod or file:** that diagnosis names the damaged, changed or missing one.
 - **Offers a fix:** `shard doctor --auto` has something that it can apply.
 - **Opens after the fix:** the game reaches the menu after `shard doctor --auto`, applied up to three
   times. Nothing else is touched.
-- **False accusation:** any diagnosis names, or any fix changes or takes away, an installed mod that
-  is neither the damaged one nor one that needs it. It counts even if the game opens.
+- **False accusation:** any diagnosis, before or after a fix, holds responsible an installed mod that is
+  neither the damaged one nor one that needs it, or a fix changes it or takes it away. It counts even if
+  the game opens. Naming the owner of a configuration file that was cut is not unfair, but it is not the
+  right file either.
 
 ## Run it
 
@@ -79,7 +84,7 @@ python3 -I tools/modpack-marathon/summary.py out --half final
 ```
 
 On GitHub Actions, a push to `lab/modpack-marathon` runs what `lab.json` says, six machines at once at most.
-The logs, without names or personal paths, go in base64 in the log of each job and `fetch.py` reads
-them. Nothing of Mojang, of the mods or of the packs is uploaded anywhere.
+The logs, without names or personal paths, go in base64 in the log of each job and
+`results.py fetch <run id> <folder>` reads them. Nothing of Mojang, of the mods or of the packs is uploaded anywhere.
 
 `--trial <families>` tries the lab with a pack that is not in the sample.

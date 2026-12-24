@@ -1,3 +1,3 @@
-{"runs": [{"tag": "trial", "ref": "25ad8a651e444c47566b260a23f34cd2f775e87b", "os": ["linux"], "trial": "dependency_removed,cut_config,known_clash",
+{"runs": [{"tag": "trial2", "ref": "25ad8a651e444c47566b260a23f34cd2f775e87b", "os": ["linux"], "trial": "dependency_removed,cut_config,known_clash",
            "packs": ["optimobile", "ardacraft", "ahznb-modpack"]},
-          {"tag": "trial", "ref": "25ad8a651e444c47566b260a23f34cd2f775e87b", "os": ["windows"], "trial": "damaged_jar", "packs": ["optimobile"]}]}
+          {"tag": "trial2", "ref": "25ad8a651e444c47566b260a23f34cd2f775e87b", "os": ["windows"], "trial": "damaged_jar", "packs": ["optimobile"]}]}
