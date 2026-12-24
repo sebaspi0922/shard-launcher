@@ -498,7 +498,10 @@ each player could see the other's IP address.
   fails with `invalid_input` unless `--switch-to-fabric`, which moves it to Fabric after a
   backup. No build for that loader and version: `lan_unsupported` (7). It needs Modrinth:
   offline, `offline`.
-- `lan status <inst>` reads the disk only: whether e4mc is in `mods/` and loaded.
+- `lan status <inst>`: whether e4mc is in `mods/` (`installed`) and would work
+  (`enabled`). `compatible` says whether Modrinth lists the active build for the
+  instance's loader and Minecraft version; with `false`, `enabled` is `false` too. It is
+  `null` when it is not known: offline, a build Modrinth does not have, or e4mc not active.
 - `lan link <inst> [--wait S]` reads the domain from the log of the running game. With
   the game closed, before the world is opened to LAN or after e4mc stops publishing,
   `domain` is `null`. `--wait` keeps checking for up to S seconds while the game runs.
@@ -509,7 +512,7 @@ each player could see the other's IP address.
 {"instance_id": "mi-pack", "dry_run": false, "changed": true, "switched_to_fabric": false,
  "reenabled": false, "install": {"...": "..."},
  "status": {"instance_id": "mi-pack", "installed": true, "enabled": true,
-            "file": "e4mc-fabric-6.2.3.jar", "version": "6.2.3"}}
+            "compatible": true, "file": "e4mc-fabric-6.2.3.jar", "version": "6.2.3"}}
 {"instance_id": "mi-pack", "running": true, "domain": "lobo-gris.cl.e4mc.link"}
 ```
 

@@ -193,6 +193,11 @@ async fn modrinth(server: &MockServer) {
             .await;
         for b in builds {
             Mock::given(method("GET"))
+                .and(path(format!("/v2/version/{}", b.id)))
+                .respond_with(ResponseTemplate::new(200).set_body_json(version_json(server, b)))
+                .mount(server)
+                .await;
+            Mock::given(method("GET"))
                 .and(path(format!("/files/{}", b.file)))
                 .respond_with(ResponseTemplate::new(200).set_body_bytes(datos(b)))
                 .mount(server)
@@ -275,6 +280,7 @@ async fn elige_la_build_de_cada_loader_y_version() {
                 instance_id: inst.id.clone(),
                 installed: true,
                 enabled: true,
+                compatible: Some(true),
                 file: Some(e4mc.into()),
                 version: E4MC
                     .iter()
@@ -574,6 +580,94 @@ async fn al_subir_de_version_cambia_la_build_que_no_sirve() {
     // And now it is ready.
     let otra = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
     assert!(!otra.changed);
+}
+
+/// 26.3 → 26.4: the active jar says `minecraft >=26.1-` and Fabric would load it, but its
+/// author does not list 26.4 and the game crashes with it.
+#[tokio::test]
+async fn an_active_build_that_does_not_fit_the_instance_is_not_ready() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    for (mc, loader, unsupported) in [
+        ("26.4", LoaderKind::Fabric, true),
+        ("26.4.1", LoaderKind::Quilt, true),
+        ("26.1", LoaderKind::Forge, true),
+        // There is a build that fits: `lan_setup` changes it.
+        ("1.21.11", LoaderKind::Fabric, false),
+        ("26.1", LoaderKind::NeoForge, false),
+    ] {
+        let inst = instancia(&env, "26.1", LoaderKind::Fabric).await;
+        env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+        cambiar_juego(&env, &inst, mc, loader).await;
+        let before = mods(&env, &inst);
+
+        let st = env.content.lan_status(&inst.id).await.unwrap();
+        assert!(
+            st.installed && !st.enabled,
+            "{mc} {}: {st:?}",
+            loader.as_str()
+        );
+        assert_eq!(st.compatible, Some(false));
+        assert_eq!(st.file.as_deref(), Some("e4mc-fabric-6.2.3-modern.jar"));
+        assert_eq!(mods(&env, &inst), before, "the status touches nothing");
+
+        let r = env.content.lan_setup(&inst.id, todo(false)).await;
+        if unsupported {
+            assert_eq!(r.unwrap_err().kind(), "lan_unsupported");
+            assert_eq!(mods(&env, &inst), before);
+        } else {
+            let r = r.unwrap();
+            assert!(
+                r.removed
+                    .contains(&"e4mc-fabric-6.2.3-modern.jar".to_owned())
+            );
+            assert!(r.status.enabled, "{:?}", r.status);
+            assert!(env.content.lan_status(&inst.id).await.unwrap().enabled);
+        }
+    }
+}
+
+/// Without proof it is not called incompatible: Modrinth down, or a build it no longer has.
+#[tokio::test]
+async fn without_an_answer_from_modrinth_the_active_build_stays_ready() {
+    for gone in [false, true] {
+        let env = env_con(false).await;
+        modrinth(&env.server).await;
+        let inst = instancia(&env, "26.1", LoaderKind::Fabric).await;
+        env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+        cambiar_juego(&env, &inst, "26.4", LoaderKind::Fabric).await;
+        env.server.reset().await;
+        if gone {
+            // The list answers, without that build; its own entry is a 404.
+            Mock::given(method("GET"))
+                .and(path(format!("/v2/project/{E4MC_PROJECT}/version")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+                .mount(&env.server)
+                .await;
+        }
+        let st = env.content.lan_status(&inst.id).await.unwrap();
+        assert!(st.enabled && st.compatible.is_none(), "gone {gone}: {st:?}");
+    }
+}
+
+/// Modrinth accepts the connection and does not answer: the tab does not wait for it.
+#[tokio::test]
+async fn a_slow_modrinth_does_not_hold_the_status() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    let inst = instancia(&env, "26.1", LoaderKind::Fabric).await;
+    env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    cambiar_juego(&env, &inst, "26.4", LoaderKind::Fabric).await;
+    env.server.reset().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(120)))
+        .mount(&env.server)
+        .await;
+    let st = tokio::time::timeout(Duration::from_secs(60), env.content.lan_status(&inst.id))
+        .await
+        .expect("bounded wait")
+        .unwrap();
+    assert!(st.enabled && st.compatible.is_none(), "{st:?}");
 }
 
 #[tokio::test]
