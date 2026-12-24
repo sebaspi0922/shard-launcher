@@ -144,7 +144,7 @@ pub struct Players {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StopOutcome {
     pub server_id: String,
-    /// It did not exit with `stop` within the deadline and was killed, or it had no supervisor.
+    /// Killed: it did not exit within the deadline or, on Windows, it had no supervisor.
     pub forced: bool,
     pub exit_code: Option<i32>,
 }
@@ -314,7 +314,8 @@ impl Core {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         }
-        if record.server_alive() {
+        let forced = record.server_alive();
+        if forced {
             kill_group(pid);
         }
         let limit = Instant::now() + Duration::from_secs(5);
@@ -326,7 +327,7 @@ impl Core {
         }
         Ok(StopOutcome {
             server_id: server.id,
-            forced: true,
+            forced,
             exit_code: None,
         })
     }

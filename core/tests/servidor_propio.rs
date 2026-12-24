@@ -590,7 +590,8 @@ async fn orphan_saves_before_closing() {
         let core = comun::abrir_sin_red(datos.path()).await;
         let id = servidor_aceptado(&core).await;
         let pid = start_orphan(&core, &id, SAVES_ON_SIGTERM).await;
-        core.stop_hosted_server(&id, Duration::from_secs(20))
+        let end = core
+            .stop_hosted_server(&id, Duration::from_secs(20))
             .await
             .unwrap();
         let saved = core
@@ -601,6 +602,7 @@ async fn orphan_saves_before_closing() {
             saved.is_file(),
             "the server was killed without letting it save"
         );
+        assert!(!end.forced, "it closed by itself: {end:?}");
         wait_until_gone(pid);
     }
 }
