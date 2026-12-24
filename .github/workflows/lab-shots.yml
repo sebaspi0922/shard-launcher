@@ -10,7 +10,7 @@ jobs:
   shots:
     runs-on: ubuntu-24.04
     env:
-      RUN: "51474704708"
+      RUN: "51476784224"
       GH_TOKEN: ${{ github.token }}
     steps:
       - run: |
