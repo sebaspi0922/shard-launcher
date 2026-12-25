@@ -92,12 +92,13 @@ pub fn texto_seguro(s: &str) -> Cow<'_, str> {
     Cow::Owned(limpio)
 }
 
-/// Path of the crash report if the line announces that one was saved.
+/// Path of the crash report if the line announces that one was saved. A path with letters that
+/// could not be read (U+FFFD) does not exist, so it does not count.
 pub fn crash_report_path(line: &str) -> Option<PathBuf> {
     let line = strip_ansi(line);
     let c = CRASH_PATH.captures(&line)?;
     let path = c["path"].trim().trim_matches(['"', '\'']).trim();
-    (!path.is_empty()).then(|| PathBuf::from(path))
+    (!path.is_empty() && !path.contains('\u{FFFD}')).then(|| PathBuf::from(path))
 }
 
 /// The most that `Core::read_log` reads from the end of a file.
@@ -430,6 +431,11 @@ mod tests {
         );
         assert_eq!(crash_report_path("[12:34:56] [main/INFO]: todo bien"), None);
         assert_eq!(crash_report_path("Crash report saved to:   "), None);
+        // An accent that did not come in UTF-8: that path does not exist.
+        assert_eq!(
+            crash_report_path("Crash report saved to: C:/Users/Jos\u{FFFD}/crash.txt"),
+            None
+        );
     }
 
     #[tokio::test]

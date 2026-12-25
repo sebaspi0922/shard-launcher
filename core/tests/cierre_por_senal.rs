@@ -345,3 +345,42 @@ async fn el_doctor_sabe_que_el_juego_se_cerro_mal_sin_informe() {
     let (healthy, kinds) = lo_que_dice_el_doctor("echo adios; exit 0").await;
     assert!(healthy, "un cierre normal: {kinds:?}");
 }
+
+/// On Windows with Java 17 or older the output of the game is in the system's encoding (cp1252),
+/// not in UTF-8: a line with an accent still reaches the console and `logs/latest.log`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_line_that_is_not_utf8_reaches_the_console_and_the_log() {
+    let dir = tempfile::tempdir().unwrap();
+    // \351 is "é" in cp1252.
+    let (core, id) = instancia_con(
+        dir.path(),
+        "echo before\n\
+         printf '#@!@# Game crashed! Crash report saved to: #@!@# C:/Users/Jos\\351/crash.txt\\n'\n\
+         echo after\nexit 1",
+    )
+    .await;
+    let mut events = core.subscribe();
+    let info = core.launch(&id, LaunchOptions::default()).await.unwrap();
+    let mut console = Vec::new();
+    loop {
+        match tokio::time::timeout(Duration::from_secs(60), events.recv())
+            .await
+            .unwrap()
+        {
+            Ok(Event::GameLog { game_id, line, .. }) if game_id == info.game_id => {
+                console.push(line)
+            }
+            Ok(Event::GameExited { game_id, .. }) if game_id == info.game_id => break,
+            _ => {}
+        }
+    }
+    let log = std::fs::read(core.instance_dir(&id).unwrap().join("logs/latest.log")).unwrap();
+    let log = String::from_utf8_lossy(&log).into_owned();
+    // The lines around it do arrive.
+    assert!(console.iter().any(|l| l == "before") && console.iter().any(|l| l == "after"));
+    assert!(
+        console.iter().any(|l| l.contains("Crash report saved to")),
+        "console: {console:?}"
+    );
+    assert!(log.contains("Crash report saved to"), "log: {log:?}");
+}

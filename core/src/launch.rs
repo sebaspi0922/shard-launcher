@@ -1082,21 +1082,20 @@ pub(crate) fn spawn_reader<R>(
                 if line.last() == Some(&b'\r') {
                     line.pop();
                 }
-            } else if !fin
-                && let Err(e) = std::str::from_utf8(&line)
+            } else if let Err(e) = std::str::from_utf8(&line)
                 && e.error_len().is_none()
             {
                 // Cut in the middle of a character: it moves on to the next line. At the end of the
-                // input there is no next line: it stays non-UTF-8.
+                // input there is no next line: the piece is ignored.
+                if fin {
+                    break;
+                }
                 tail = line.split_off(e.valid_up_to());
             }
-            // Non-UTF-8 bytes: the line is ignored.
-            if let Ok(text) = String::from_utf8(std::mem::take(&mut line))
-                && tx.send((stream, text)).await.is_err()
-            {
-                break;
-            }
-            if fin {
+            // On Windows, Java 17 or older writes in the system's encoding: the letters that are
+            // not UTF-8 arrive as U+FFFD, and the rest of the line can be read.
+            let text = String::from_utf8_lossy(&line).into_owned();
+            if tx.send((stream, text)).await.is_err() || fin {
                 break;
             }
             line = tail;
