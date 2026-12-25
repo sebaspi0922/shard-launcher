@@ -620,8 +620,12 @@ impl CoreActions {
         let core = self.0.core.clone();
         self.0.rt.spawn(async move {
             let result = async {
-                let account = launch_account(&core, opts.account.as_deref()).await?;
-                opts.account = Some(account.id.clone());
+                // Bedrock uses no account of Shard: its engine signs in.
+                let loader = core.get_instance(&id).await?.game.loader;
+                if loader != lcore::instance::LoaderKind::Bedrock {
+                    let account = launch_account(&core, opts.account.as_deref()).await?;
+                    opts.account = Some(account.id.clone());
+                }
                 core.launch(&id, opts).await
             }
             .await;
