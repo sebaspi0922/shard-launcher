@@ -207,7 +207,8 @@ could see the other's IP address.
 1. `shard --json lan setup <id> --dry-run`, then without `--dry-run`. A Vanilla
    instance needs `--switch-to-fabric` (moves it to Fabric after a backup): ask the
    user first. Over MCP: `lan_setup`, with `confirm: true` for that switch.
-2. The user launches the game and opens the world to LAN (Esc, Open to LAN).
+2. The user launches the game (or restarts it, if it was open) and opens the world to LAN
+   (Esc, Open to LAN).
 3. `shard --json lan link <id> --wait 60` (MCP: `lan_link` with `wait_seconds`)
    returns `domain` and `invite`. `invite` is what the friend pastes in Shard (Servers,
    Join a friend): the domain and, if they need mods too, those mods. A friend without

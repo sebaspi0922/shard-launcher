@@ -3123,8 +3123,9 @@ async fn lan(core: &Core, out: &Out, cmd: LanCmd) -> Result<()> {
                     println!("e4mc is already ready in {id}.");
                 } else if !r.dry_run {
                     println!(
-                        "e4mc is ready in {id}. Open the world to LAN in the game, then \
-                         `shard lan link {id}` gives the address for friends."
+                        "e4mc is ready in {id}. If the game is open, close it and open it again. \
+                         Open the world to LAN in the game, then `shard lan link {id}` gives the \
+                         address for friends."
                     );
                 }
             });
@@ -3163,7 +3164,8 @@ async fn lan(core: &Core, out: &Out, cmd: LanCmd) -> Result<()> {
                 (Some(code), _) => println!("{code}"),
                 (None, true) if no_e4mc => println!(
                     "No link: e4mc, which makes it, is not installed, is off or is not for this \
-                     version of the game: `shard lan setup {id}`."
+                     version of the game: `shard lan setup {id}`, then close the game and open \
+                     it again."
                 ),
                 (None, true) => {
                     println!("No link yet: open the world to LAN in the game (Esc → Open to LAN).")

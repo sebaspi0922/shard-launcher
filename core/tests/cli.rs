@@ -1857,7 +1857,8 @@ fn lan_setup_says_that_e4mc_was_enabled() {
 }
 
 /// With the game open and without a working e4mc, opening the world to LAN gives no link:
-/// `lan link` says what is missing, like `lan status`. With e4mc on, it says to open the world.
+/// `lan link` says what is missing, like `lan status`, and that the game has to be opened again:
+/// the open one does not load it. `lan setup` says so too. With e4mc on, it says to open the world.
 #[cfg(unix)]
 #[test]
 fn lan_link_says_that_e4mc_is_missing() {
@@ -1874,47 +1875,49 @@ fn lan_link_says_that_e4mc_is_missing() {
     seed_e4mc(data);
     let inst = data.join("instances/humo");
     // A stand-in for the game: its command line names the folder of the instance.
-    let game = Game(
-        Command::new("sh")
-            .args(["-c", "read _"])
-            .arg(inst.join("game"))
-            .process_group(0)
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let record = json!({"started_at": now, "pid": game.0.id(), "running": true, "ended_at": null});
-    write(inst.join(".last_launch.json"), record.to_string());
+    let open_game = || {
+        let game = Game(
+            Command::new("sh")
+                .args(["-c", "read _"])
+                .arg(inst.join("game"))
+                .process_group(0)
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let record =
+            json!({"started_at": now, "pid": game.0.id(), "running": true, "ended_at": null});
+        write(inst.join(".last_launch.json"), record.to_string());
+        game
+    };
+    let game = open_game();
 
     let args = ["lan", "link", "humo"];
     let link = shard(data, &args);
     assert_eq!(link.json["running"], true, "{} {}", link.json, link.stderr);
     let mut said = vec![("not installed", plain(data, &args, &[]))];
-    let index = |enabled: bool| {
-        let index = json!({"schema": 1, "files": [{
-            "type": "mod", "file": "e4mc.jar", "enabled": enabled, "source": "modrinth",
-            "project_id": "qANg5Jrr", "version_id": "RNDvrMAd", "version_number": "6",
-        }]});
-        write(inst.join("content.json"), index.to_string());
-    };
     write(inst.join("game/mods/e4mc.jar.disabled"), b"jar");
-    index(false);
+    let index = json!({"schema": 1, "files": [{
+        "type": "mod", "file": "e4mc.jar", "enabled": false, "source": "modrinth",
+        "project_id": "qANg5Jrr", "version_id": "RNDvrMAd", "version_number": "6",
+    }]});
+    write(inst.join("content.json"), index.to_string());
     said.push(("turned off", plain(data, &args, &[])));
-    std::fs::rename(
-        inst.join("game/mods/e4mc.jar.disabled"),
-        inst.join("game/mods/e4mc.jar"),
-    )
-    .unwrap();
-    index(true);
-    let on = plain(data, &args, &[]);
-    assert!(on.contains("open the world to LAN"), "{on}");
     for (state, text) in said {
         assert!(text.contains("shard lan setup humo"), "{state}: {text}");
+        assert!(text.contains("open it again"), "{state}: {text}");
     }
+    let setup = plain(data, &["lan", "setup", "humo"], &[]);
+    assert!(setup.contains("open it again"), "{setup}");
+
+    drop(game);
+    let _game = open_game();
+    let on = plain(data, &args, &[]);
+    assert!(on.contains("open the world to LAN"), "{on}");
 }
 
 /// `import prism` without a path uses the launcher folder found on the machine (here only
