@@ -722,6 +722,7 @@ impl Core {
                 running: true,
                 ended_at: None,
                 stop_requested: false,
+                game: Some(instance.game.clone()),
                 ending: None,
             },
         )

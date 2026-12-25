@@ -90,6 +90,11 @@ async fn relanzar_con_el_vigilante_aun_vaciando_logs_suma_la_partida_anterior() 
 
     // `a` abre X y vigila su partida.
     let primera = a.launch(x, LaunchOptions::default()).await.unwrap();
+    // The Doctor compares it with what the instance has later.
+    assert_eq!(
+        a.last_launch(x).await.unwrap().unwrap().game,
+        Some(a.get_instance(x).await.unwrap().game)
+    );
     // A real game writes its log; the end of the session is estimated from it.
     let logs = a.instance_game_dir(x).unwrap().join("logs");
     std::fs::create_dir_all(&logs).unwrap();
