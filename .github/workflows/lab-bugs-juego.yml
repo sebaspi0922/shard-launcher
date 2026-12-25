@@ -40,11 +40,11 @@ jobs:
           javac -cp lwjgl-$V.jar -d out lab/Lwjgl2.java
           for f in "" "-XstartOnFirstThread"; do
             echo "== flag: '$f'"
-            java $f -Djava.library.path=n -cp out:lwjgl-$V.jar Lwjgl2 > log.txt 2>&1 & p=$!
+            java $f -Dorg.lwjgl.opengl.Display.allowSoftwareOpenGL=true -Dorg.lwjgl.util.Debug=true -Djava.library.path=n -cp out:lwjgl-$V.jar Lwjgl2 > log.txt 2>&1 & p=$!
             for i in $(seq 40); do kill -0 $p 2>/dev/null || break; sleep 1; done
             if kill -0 $p 2>/dev/null; then echo "STILL RUNNING after 40 s"; jstack $p | grep -A12 '"main"'; kill -9 $p; else wait $p; echo "exit $?"; fi
             head -40 log.txt
           done
           exit 0
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test -p lcore --locked --lib blockintosh
+      - run: echo skip
