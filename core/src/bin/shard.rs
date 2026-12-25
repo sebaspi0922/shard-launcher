@@ -3694,7 +3694,16 @@ fn parse_instance_setting(key: InstanceKey, value: &str) -> Result<InstanceApply
             Box::new(move |i| i.window.fullscreen = b)
         }
         InstanceKey::JavaPath => {
-            let p = (!default).then(|| PathBuf::from(&v));
+            let mut p = (!default).then(|| PathBuf::from(&v));
+            // The game runs in its own folder. A bare name, like `java`, is looked up in the PATH.
+            if let Some(p) = &mut p
+                && p.parent().is_some_and(|dir| !dir.as_os_str().is_empty())
+            {
+                *p = std::path::absolute(&*p).map_err(|source| Error::Io {
+                    path: p.clone(),
+                    source,
+                })?;
+            }
             Box::new(move |i| i.java.path = p)
         }
         InstanceKey::DevConsole => {

@@ -222,3 +222,41 @@ fn a_relative_shard_data_dir_opens_the_game() {
     assert_eq!(code, Some(0), "{json}");
     assert_eq!(json["code"], 0, "{json}");
 }
+
+/// A `java-path` written from the current folder is that Java, not one inside the game's folder.
+#[test]
+fn a_relative_java_path_opens_the_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = dir.path();
+    let data = tmp.join("data");
+    instance_with_a_java_that_checks_the_classpath(tmp);
+    let mut cmd = shard(&data);
+    cmd.args(["instance", "set", "falsa", "java-path", "./jdk/java"]);
+    let (code, json) = run_in(tmp, cmd);
+    assert_eq!(code, Some(0), "{json}");
+    let mut cmd = shard(&data);
+    cmd.args(["launch", "falsa"]);
+    let (code, json) = run_in(tmp, cmd);
+    assert_eq!(code, Some(0), "{json}");
+    assert_eq!(json["code"], 0, "{json}");
+}
+
+/// Without a folder, `java` is still the one in the PATH.
+#[test]
+fn a_java_path_without_a_folder_is_looked_up_in_the_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = dir.path();
+    let data = tmp.join("data");
+    instance_with_a_java_that_checks_the_classpath(tmp);
+    ok(&data, &["instance", "set", "falsa", "java-path", "java"]);
+    let mut paths = vec![tmp.join("jdk")];
+    paths.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let mut cmd = shard(&data);
+    cmd.args(["launch", "falsa"])
+        .env("PATH", std::env::join_paths(paths).unwrap());
+    let (code, json) = run_in(tmp, cmd);
+    assert_eq!(code, Some(0), "{json}");
+    assert_eq!(json["code"], 0, "{json}");
+}
