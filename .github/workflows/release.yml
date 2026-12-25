@@ -142,6 +142,10 @@ jobs:
           # The uninstaller copies itself to TEMP and finishes from there: wait for it to delete.
           for ($i = 0; $i -lt 30 -and (Test-Path $dir); $i++) { Start-Sleep 1 }
           if (Test-Path $dir) { Get-ChildItem -Force $dir; throw "el desinstalador dejó $dir" }
+      - name: Updating keeps the folder chosen in the installer
+        if: runner.os == 'Windows'
+        shell: bash
+        run: MAKENSIS="/c/Program Files (x86)/NSIS/makensis.exe" bash tools/release/test-installer-folder.sh
       - name: CLI en el DMG
         if: runner.os == 'macOS'
         shell: bash
