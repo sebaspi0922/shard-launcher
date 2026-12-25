@@ -745,6 +745,42 @@ async fn preparing_again_brings_back_a_deleted_fabric_api() {
     );
 }
 
+/// Fabric API is there but turned off: e4mc does not start without it, so preparing turns it on,
+/// as it does with e4mc itself.
+#[tokio::test]
+async fn preparing_turns_on_a_disabled_fabric_api() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    let file = "mod/fabric-api-0.119.2+1.21.4.jar";
+    for with_e4mc in [false, true] {
+        let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+        if with_e4mc {
+            env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+        } else {
+            env.content
+                .install(&inst.id, Source::Modrinth, FABRIC_API, None, None)
+                .await
+                .unwrap();
+        }
+        env.content
+            .set_enabled(&inst.id, file, false)
+            .await
+            .unwrap();
+
+        let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+        assert_eq!(
+            mods(&env, &inst),
+            ["e4mc-fabric-6.2.3.jar", "fabric-api-0.119.2+1.21.4.jar"],
+            "with e4mc: {with_e4mc}, changed: {}, enabled: {}",
+            r.changed,
+            r.status.enabled
+        );
+        assert!(r.changed && r.removed.is_empty());
+        let again = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+        assert!(!again.changed);
+    }
+}
+
 /// A Fabric API added by hand is enough: nothing else is installed.
 #[tokio::test]
 async fn a_fabric_api_added_by_hand_counts() {
@@ -752,8 +788,9 @@ async fn a_fabric_api_added_by_hand_counts() {
     modrinth(&env.server).await;
     let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
     env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    let file = "mod/fabric-api-0.119.2+1.21.4.jar";
     env.content
-        .remove(&inst.id, "mod/fabric-api-0.119.2+1.21.4.jar")
+        .set_enabled(&inst.id, file, false)
         .await
         .unwrap();
     let dir = env.core.instance_game_dir(&inst.id).unwrap().join("mods");
@@ -767,6 +804,10 @@ async fn a_fabric_api_added_by_hand_counts() {
     let fabric_api = json!({"schemaVersion": 1, "id": "fabric-api", "version": "0.119.2"});
     std::fs::write(&by_hand, jar(fabric_api)).unwrap();
 
+    // With Modrinth's turned off, and without it.
+    let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    assert!(!r.changed);
+    env.content.remove(&inst.id, file).await.unwrap();
     let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
     assert!(!r.changed);
 

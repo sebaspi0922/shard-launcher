@@ -500,10 +500,11 @@ each player could see the other's IP address.
 
 - `lan setup <inst> [--switch-to-fabric] [--dry-run]` installs or re-enables e4mc with
   the build for the instance's loader (Fabric, Quilt, Forge or NeoForge) and Minecraft
-  version, plus Fabric API where e4mc needs it and it is missing, and removes an e4mc build
-  that no longer fits. On a ready instance it changes nothing (`changed: false`). A Vanilla instance
-  fails with `invalid_input` unless `--switch-to-fabric`, which moves it to Fabric after a
-  backup. No build for that loader and version: `lan_unsupported` (7). It needs Modrinth:
+  version, plus Fabric API where e4mc needs it and it is missing or off, and removes an
+  e4mc build that no longer fits. On a ready instance it changes nothing
+  (`changed: false`). A Vanilla instance fails with `invalid_input` unless
+  `--switch-to-fabric`, which moves it to Fabric after a backup. No build for that loader
+  and version: `lan_unsupported` (7). It needs Modrinth:
   offline, `offline`.
 - `lan status <inst>`: whether e4mc is in `mods/` (`installed`) and would work
   (`enabled`). `compatible` says whether Modrinth lists the active build for the

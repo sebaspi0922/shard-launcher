@@ -152,8 +152,16 @@ fn is_e4mc(c: &InstalledContent) -> bool {
 struct Dependencies {
     /// Files whose version is not for this loader and Minecraft (the instance changed version).
     stale: Vec<InstalledContent>,
+    /// Files that fit but are turned off.
+    off: Vec<InstalledContent>,
     /// Modrinth projects to install: those of `stale` and, with e4mc in `mods/`, the missing ones.
     install: Vec<String>,
+}
+
+impl Dependencies {
+    fn is_empty(&self) -> bool {
+        self.stale.is_empty() && self.off.is_empty() && self.install.is_empty()
+    }
 }
 
 impl Content {
@@ -274,7 +282,7 @@ impl Content {
     /// - A required dependency of the build that stays or is installed (Fabric API) whose
     ///   installed version is not for this loader and Minecraft: removes it too and installs
     ///   the right one. The installer alone would skip it as already installed.
-    /// - A required dependency that is not in `mods/`: installs it too.
+    /// - A required dependency that is not in `mods/` or is disabled: installs or enables it too.
     /// - If there is none, it installs it with [`Content::install_many`], which picks the build
     ///   for the instance's loader and Minecraft version (for 26.x Modrinth only gives the
     ///   `-modern`), verifies it with the API hash and installs Fabric API when the build asks
@@ -329,7 +337,7 @@ impl Content {
         let switch = loader != inst.game.loader;
         if !switch
             && stale.is_empty()
-            && deps.install.is_empty()
+            && deps.is_empty()
             && good.as_ref().is_some_and(|c| c.enabled)
         {
             return Ok(out);
@@ -418,7 +426,12 @@ impl Content {
             self.set_enabled(instance_id, &format!("mod/{}", c.file), true)
                 .await?;
         }
-        self.lan_install(instance_id, good, deps, false).await
+        let install = self.lan_install(instance_id, good, deps, false).await?;
+        for c in &deps.off {
+            self.set_enabled(instance_id, &format!("mod/{}", c.file), true)
+                .await?;
+        }
+        Ok(install)
     }
 
     /// What the installer has to bring, if anything: e4mc with its dependencies or, with e4mc
@@ -479,15 +492,18 @@ impl Content {
                         && c.version_id.is_some()
                 })
                 .collect();
-            if files.is_empty() {
-                // Without e4mc, the installer brings it.
-                let Some(e4mc) = e4mc else { continue };
-                if self
-                    .has_what_it_asks_for(instance_id, e4mc, loader, mc)
-                    .await?
-                {
-                    continue;
+            match e4mc {
+                Some(e4mc) if !files.iter().any(|c| c.enabled) => {
+                    if self
+                        .has_what_it_asks_for(instance_id, e4mc, loader, mc)
+                        .await?
+                    {
+                        continue;
+                    }
                 }
+                // The installer brings it with e4mc.
+                None if files.is_empty() => continue,
+                _ => {}
             }
             let fit = self
                 .versions(Source::Modrinth, project, Some(mc), Some(loader))
@@ -495,14 +511,17 @@ impl Content {
             if fit.is_empty() {
                 return Err(unsupported(loader, mc, Some(project)));
             }
-            let stale = files.iter().filter(|c| {
-                !fit.iter()
+            let (good, stale): (Vec<_>, Vec<_>) = files.into_iter().cloned().partition(|c| {
+                fit.iter()
                     .any(|v| Some(v.id.as_str()) == c.version_id.as_deref())
             });
-            let before = out.stale.len();
-            out.stale.extend(stale.map(|c| (*c).clone()));
-            if files.is_empty() || out.stale.len() > before {
-                out.install.push(project.clone());
+            out.stale.extend(stale);
+            if good.iter().any(|c| c.enabled) {
+                continue;
+            }
+            match good.into_iter().next() {
+                Some(off) => out.off.push(off),
+                None => out.install.push(project.clone()),
             }
         }
         Ok(out)
