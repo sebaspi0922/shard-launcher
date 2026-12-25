@@ -510,18 +510,15 @@ pub async fn install(
     let src = Source::new(flavor, mc)?;
     let loader_version = published_name(core, &src, single_segment(loader_version)?).await;
     let full = src.full_version(&loader_version);
-    // One install per loader version at a time (#414): two launches with the same loader
-    // version would download the installer and run it and its processors at once over the
-    // same files. The second waits and finds everything done. This lock comes before the
-    // vanilla version's, which `run_installer` takes, never after.
+    // One install per Minecraft version at a time (#414): two launches would download the
+    // installer and run it and its processors at once over the same files. Those of the client
+    // (`libraries/net/minecraft/client/`) are the same for every build. The second waits and, if
+    // it is the same build, finds everything done. This lock comes before the vanilla version's,
+    // which `run_installer` takes, never after.
     let _loader = core
         .inner
         .candados_instalacion
-        .tomar(&format!(
-            "loader:{}/{}",
-            src.group,
-            src.installer_name(&full)
-        ))
+        .tomar(&format!("loader:{}", src.mc))
         .await;
     let installer = ensure_installer(core, &src, &full).await?;
     install_from_jar(core, &src, &full, &installer, java).await
@@ -570,9 +567,9 @@ async fn install_from_jar(
     installer: &Path,
     java: &Path,
 ) -> Result<String> {
-    // Between processes too, the second waits and finds it done: the installer writes the version
-    // JSON and the client again, and whoever reads them meanwhile finds them half-written.
-    let _turn = take_turn(core.paths().root(), &src.installer_name(full), None).await;
+    // Between processes too, the second waits: the installer writes the version JSON and the client
+    // again, and whoever reads them meanwhile finds them half-written.
+    let _turn = take_turn(core.paths().root(), &format!("loader-{}", src.mc), None).await;
     let jar = installer.to_path_buf();
     let info = blocking(move || inspect_installer(&jar)).await?;
 
@@ -2269,6 +2266,159 @@ cat "$5" "$7" > "$9"
             .filter(|n| n.ends_with(".work"))
             .collect();
         assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// Two instances on Minecraft 1.20.1 with different Forge builds, played one after the other.
+    /// A step of both installers makes the same file in `libraries/net/minecraft/client/`. The
+    /// second one is asked for on `second` while the first is still writing that file.
+    #[cfg(unix)]
+    async fn two_forge_builds_at_once(core: &Core, second: &Core, dir: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        const SLIM: &str =
+            "net/minecraft/client/1.20.1-20230612.114412/client-1.20.1-20230612.114412-slim.jar";
+        let content: String = (10..20).map(|i| format!("part {i}\n")).collect();
+        let server = MockServer::start().await;
+        maven_de_prueba(&server.uri());
+        let src = Source::new(Flavor::Forge, "1.20.1").unwrap();
+        for build in ["47.2.0", "47.2.20"] {
+            let full = src.full_version(build);
+            let profile = serde_json::json!({
+                "spec": 1,
+                "minecraft": "1.20.1",
+                "json": "/version.json",
+                "data": {
+                    "MC_SLIM": {
+                        "client": "[net.minecraft:client:1.20.1-20230612.114412:slim]",
+                        "server": "[net.minecraft:server:1.20.1-20230612.114412:slim]",
+                    },
+                    "MC_SLIM_SHA": {
+                        "client": format!("'{}'", sha1_hex(content.as_bytes())),
+                        "server": "'no'",
+                    },
+                },
+                "processors": [{
+                    "jar": "net.minecraftforge:jarsplitter:1.1.4",
+                    "args": ["--input", "{MINECRAFT_JAR}", "--slim", "{MC_SLIM}"],
+                    "outputs": {"{MC_SLIM}": "{MC_SLIM_SHA}"},
+                }],
+                "libraries": [{
+                    "name": "net.minecraftforge:jarsplitter:1.1.4",
+                    "downloads": {"artifact": {
+                        "path": "net/minecraftforge/jarsplitter/1.1.4/jarsplitter-1.1.4.jar",
+                        "url": "",
+                    }},
+                }],
+            });
+            let version = format!(
+                r#"{{"id":"1.20.1-forge-{build}","inheritsFrom":"1.20.1","libraries":[]}}"#
+            );
+            let tool = zip_bytes(&[("META-INF/MANIFEST.MF", b"Main-Class: a.Splitter\r\n")]);
+            let jar = zip_bytes(&[
+                (
+                    "install_profile.json",
+                    &serde_json::to_vec(&profile).unwrap(),
+                ),
+                ("version.json", version.as_bytes()),
+                (
+                    "maven/net/minecraftforge/jarsplitter/1.1.4/jarsplitter-1.1.4.jar",
+                    &tool,
+                ),
+            ]);
+            let url = src.installer_url(&full);
+            let route = url.strip_prefix(&server.uri()).unwrap();
+            for (route, body) in [
+                (format!("{route}.sha1"), sha1_hex(&jar).into_bytes()),
+                (route.to_owned(), jar),
+            ] {
+                Mock::given(method("GET"))
+                    .and(path(route))
+                    .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+                    .mount(&server)
+                    .await;
+            }
+        }
+
+        // Minecraft 1.20.1, already installed.
+        let vanilla = core.paths().versions_dir().join("1.20.1");
+        std::fs::create_dir_all(&vanilla).unwrap();
+        std::fs::write(
+            vanilla.join("1.20.1.json"),
+            r#"{"id":"1.20.1","downloads":{"client":{"url":"http://sin-red.invalid/c.jar","size":4}}}"#,
+        )
+        .unwrap();
+        std::fs::write(vanilla.join("1.20.1.jar"), b"jar!").unwrap();
+        let manifest = serde_json::json!({
+            "latest": {"release": "1.20.1", "snapshot": "1.20.1"},
+            "versions": [{"id": "1.20.1", "type": "release", "url": "http://sin-red.invalid/v"}],
+        });
+        for core in [core, second] {
+            core.http()
+                .seed_cache(crate::meta::MANIFEST_URL, &manifest.to_string())
+                .await;
+        }
+
+        // Java: these installers have no `--installClient`, and the step writes its file bit by
+        // bit during a second.
+        let java = dir.join("java");
+        std::fs::write(
+            &java,
+            r#"#!/bin/sh
+if [ "$1" = -jar ]; then
+  echo 'Exception in thread "main" joptsimple.UnrecognizedOptionException: installClient is not a recognized option'
+  exit 1
+fi
+[ "$1" = -cp ] || exit 0
+mkdir -p "$(dirname "$7")"
+for i in 10 11 12 13 14 15 16 17 18 19; do echo "part $i"; sleep 0.1; done > "$7"
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // ETXTBSY: wait until no other test has the script open for writing.
+        while std::process::Command::new(&java).status().is_err() {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+
+        let slim = core.paths().libraries_dir().join(SLIM);
+        let (a, b) = tokio::join!(
+            install(core, Flavor::Forge, "1.20.1", "47.2.0", &java),
+            async {
+                let half = content.len() as u64 / 2;
+                while std::fs::metadata(&slim).map_or(0, |m| m.len()) <= half {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                install(second, Flavor::Forge, "1.20.1", "47.2.20", &java).await
+            },
+        );
+        assert_eq!(
+            (a.as_deref().ok(), b.as_deref().ok()),
+            (Some("1.20.1-forge-47.2.0"), Some("1.20.1-forge-47.2.20")),
+            "{a:?} {b:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&slim).unwrap(), content);
+    }
+
+    /// In one Shard they wait for each other also where the turns between processes do not work.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn two_builds_of_forge_for_one_minecraft_both_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_un_intento(dir.path(), false).await;
+        std::fs::write(core.paths().root().join("locks"), "not a folder").unwrap();
+        two_forge_builds_at_once(&core, &core, dir.path()).await;
+    }
+
+    /// And in two, the app and the CLI.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn two_processes_installing_two_builds_of_forge_both_finish() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_un_intento(dir.path(), false).await;
+        let other = core_un_intento(dir.path(), false).await;
+        two_forge_builds_at_once(&core, &other, dir.path()).await;
     }
 
     /// A step that leaves a wrong file is an error, and the loader does not stay as installed.
