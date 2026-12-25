@@ -19,7 +19,7 @@ src=$out/build
 rm -rf "$src"
 mkdir -p "$src/source"
 git -C "$root" archive HEAD | tar -xf - -C "$src/source"
-winit=$(printf '%s\n' "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/i-slint-backend-winit-1.19.0 | head -n 1)
+winit=$(printf '%s\n' "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/i-slint-backend-winit-1.19.1 | head -n 1)
 [ -d "$winit" ] || { echo "missing $winit: build shard-ui once first" >&2; exit 1; }
 cp -a "$winit" "$src/winit"
 python3 - "$src" "$here/bench_driver.rs" <<'PY'

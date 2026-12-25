@@ -185,7 +185,7 @@ Root `<data>`: `~/.local/share/<app-id>` (Linux), `%APPDATA%\<app-id>` (Windows)
     game/                  --gameDir: mods, config, saves, options.txt…
   backups/<instance-id>/   zips and backups.json
   trash/<instance-id>/     deleted instances (30 days)
-  logs/                    launcher logs
+  logs/                    launcher-crash.log: why Shard closed on its own (128 KiB at most)
 ```
 
 ### 4.1 `instance.json`
