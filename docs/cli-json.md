@@ -440,7 +440,9 @@ loader-version`. Like `instance create`, it checks that the version exists
 the current folder. If the path is inside a `java/<version>/` folder, as Shard's
 own Java is, and it is no longer there, `launch` finds or downloads that
 version. If that version is older than the one the Minecraft asks for, `launch`
-uses the one the Minecraft asks for, and the saved path does not change. `instance set
+uses the one the Minecraft asks for, and the saved path does not change. The app's
+version change to a Minecraft that asks for an older Java forgets such a path;
+`instance set mc` keeps it. `instance set
 loader horizon` is rejected (the build fixes the version): use `horizon
 create`. So is `instance set loader` on a Bedrock instance.
 

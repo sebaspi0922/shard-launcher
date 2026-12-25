@@ -12,6 +12,7 @@ use serde::Serialize;
 
 use crate::backup::{BackupEntry, BackupRequest};
 use crate::instance::{GameVersion, Instance, LoaderKind};
+use crate::launch::own_java_major;
 use crate::launcher::Core;
 use crate::{Error, Result};
 
@@ -204,8 +205,10 @@ impl Core {
     /// «Cambiar versión» (Change version): another Minecraft version or another loader
     /// for the instance. On Vanilla the loader version is dropped. With `backup_label` a
     /// copy with that label is made first; it first checks that the change is valid
-    /// (`validate_game`), so a change that cannot be saved does not leave a zip. It is
-    /// used by the UI dialog and `lan_setup` (Vanilla → Fabric).
+    /// (`validate_game`), so a change that cannot be saved does not leave a zip. A Java of
+    /// Shard is dropped if the new Minecraft asks for an older one: Doctor gave it for a mod
+    /// of the other version, and an old Forge does not start with it. It is used by the UI
+    /// dialog and `lan_setup` (Vanilla → Fabric).
     pub async fn change_instance_version(
         &self,
         instance_id: &str,
@@ -237,10 +240,32 @@ impl Core {
             }
             None => None,
         };
+        let older_java = self.asks_for_an_older_java(&instance, &game.mc).await;
         let instance = self
-            .update_instance(&instance.id, |i| i.game = game)
+            .update_instance(&instance.id, |i| {
+                i.game = game;
+                if older_java && i.java.path == instance.java.path {
+                    i.java.path = None;
+                }
+            })
             .await?;
         Ok((instance, backup))
+    }
+
+    /// Whether the instance has a Java of Shard and Minecraft `mc` asks for an older one than its
+    /// current version. If one of the two is not known, it keeps its Java.
+    async fn asks_for_an_older_java(&self, instance: &Instance, mc: &str) -> bool {
+        let own = instance.java.path.as_deref().and_then(own_java_major);
+        if own.is_none() || instance.game.mc == mc {
+            return false;
+        }
+        match (
+            self.vanilla_version(&instance.game.mc).await,
+            self.vanilla_version(mc).await,
+        ) {
+            (Ok(from), Ok(to)) => to.java_major() < from.java_major(),
+            _ => false,
+        }
     }
 
     /// Warning if the installed profile `id` inherits from a Minecraft different from `game.mc`.

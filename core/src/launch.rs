@@ -1393,7 +1393,7 @@ async fn open_new_log(dir: &Path) -> Result<Option<tokio::fs::File>> {
 
 /// The version of a Java that Shard installed, from its path: `<data>/java/<major>/…/bin/java`, with
 /// whatever that system puts in between. The data folder may be an old one.
-fn own_java_major(java: &Path) -> Option<u32> {
+pub(crate) fn own_java_major(java: &Path) -> Option<u32> {
     let bin = java.parent().filter(|d| d.ends_with("bin"))?;
     bin.ancestors().find_map(|home| {
         let major = home.file_name()?.to_str()?.parse().ok()?;
@@ -1726,6 +1726,94 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(program().await, chosen);
+    }
+
+    /// Leaves Forge `build` of `mc` installed, as its installer does: its jar in `installers/` and
+    /// its version, which inherits the Java from Minecraft.
+    #[cfg(unix)]
+    fn seed_forge(core: &Core, mc: &str, build: &str) {
+        use std::io::Write;
+        let id = format!("{mc}-forge-{build}");
+        let version = serde_json::json!({
+            "id": id, "inheritsFrom": mc, "type": "release", "mainClass": "y", "libraries": [],
+            "arguments": {"game": [], "jvm": []},
+        })
+        .to_string();
+        let dir = core.paths().versions_dir().join(&id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{id}.json")), &version).unwrap();
+        let installers = core.paths().installers_dir();
+        std::fs::create_dir_all(&installers).unwrap();
+        let jar = installers.join(format!("forge-{mc}-{build}-installer.jar"));
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(jar).unwrap());
+        for name in ["install_profile.json", "version.json"] {
+            let options = zip::write::SimpleFileOptions::default();
+            zip.start_file(name, options).unwrap();
+            zip.write_all(version.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    /// A mod of 1.20.1 asked for Java 21 and Doctor gave it to the instance: the Forge of an older
+    /// Minecraft does not start with it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_java_given_for_a_mod_is_not_used_with_the_forge_of_an_older_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core_un_intento(dir.path(), true).await;
+        let versions = [("1.20.1", 17), ("1.20.4", 17), ("1.16.5", 8)];
+        seed_versions(&core, &versions, &[8, 17, 21]).await;
+        core.add_offline_account("Steve").await.unwrap();
+        let forge = |mc: &str, build: &str| {
+            seed_forge(&core, mc, build);
+            GameVersion {
+                mc: mc.into(),
+                loader: LoaderKind::Forge,
+                loader_version: Some(build.into()),
+                extra: Default::default(),
+            }
+        };
+        let (new, old) = (forge("1.20.1", "47.4.0"), forge("1.16.5", "36.2.42"));
+        let program = async |id: &str| {
+            let opts = LaunchOptions::default();
+            core.prepare_launch(id, &opts).await.unwrap().1.program
+        };
+        let java = |major: &str| core.paths().java_dir().join(major).join("bin/java");
+
+        // One that was always of 1.16.5.
+        let other = crate::testutil::instance(&core, "Old").await;
+        core.change_instance_version(&other, old.clone(), None)
+            .await
+            .unwrap();
+        assert_eq!(program(&other).await, java("8"));
+
+        let id = crate::testutil::instance(&core, "Mods").await;
+        core.change_instance_version(&id, new, None).await.unwrap();
+        assert_eq!(program(&id).await, java("17"));
+        let fix = crate::doctor::FixAction::InstallJava { major: 21 };
+        core.apply_fix(&id, &fix).await.unwrap();
+        assert_eq!(program(&id).await, java("21"));
+
+        // The mods of a version that asks for the same Java may still need it.
+        let same = forge("1.20.4", "49.2.0");
+        core.change_instance_version(&id, same.clone(), None)
+            .await
+            .unwrap();
+        assert_eq!(program(&id).await, java("21"));
+
+        core.change_instance_version(&id, old.clone(), None)
+            .await
+            .unwrap();
+        assert_eq!(program(&id).await, java("8"));
+
+        // One that is not in a `java/<version>/` folder stays.
+        core.change_instance_version(&id, same, None).await.unwrap();
+        let chosen = dir.path().join("jdk-21/bin/java");
+        core.update_instance(&id, |i| i.java.path = Some(chosen.clone()))
+            .await
+            .unwrap();
+        core.change_instance_version(&id, old, None).await.unwrap();
+        assert_eq!(program(&id).await, chosen);
     }
 
     #[test]
