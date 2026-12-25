@@ -240,7 +240,8 @@ impl Core {
         };
         if supervisor_alive(&dir) {
             status.supervised = true;
-            match control::ask(&dir, &Request::Status, ANSWER_TIMEOUT).await {
+            let control = control_address(&dir).await;
+            match control::ask(&control, &Request::Status, ANSWER_TIMEOUT).await {
                 Ok(Reply::Status {
                     state,
                     ready,
@@ -283,20 +284,23 @@ impl Core {
         let server = self.hosted_server(id).await?;
         let dir = self.hosted_server_dir(&server.id)?;
         if supervisor_alive(&dir) {
+            let control = control_address(&dir).await;
             let request = Request::Stop {
                 timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
             };
-            let answer = control::ask(&dir, &request, timeout + STOP_MARGIN).await;
+            let answer = control::ask(&control, &request, timeout + STOP_MARGIN).await;
             return match answer {
                 Ok(Reply::Stopped { forced, exit_code }) => Ok(StopOutcome {
                     server_id: server.id,
                     forced,
                     exit_code,
                 }),
-                Ok(Reply::Error { message }) => Err(control_error(&dir, io::Error::other(message))),
-                Ok(_) => Err(control_error(&dir, io::ErrorKind::InvalidData.into())),
+                Ok(Reply::Error { message }) => {
+                    Err(control_error(&control, io::Error::other(message)))
+                }
+                Ok(_) => Err(control_error(&control, io::ErrorKind::InvalidData.into())),
                 Err(_) if closing(&dir).await => Err(Error::ServerNotRunning(server.id)),
-                Err(e) => Err(control_error(&dir, e)),
+                Err(e) => Err(control_error(&control, e)),
             };
         }
         let Some(record) = orphan_server(&dir).await else {
@@ -340,12 +344,13 @@ impl Core {
         if !supervisor_alive(&dir) {
             return Err(Error::ServerNotRunning(server.id));
         }
-        match control::ask(&dir, &Request::List, ANSWER_TIMEOUT * 2).await {
+        let control = control_address(&dir).await;
+        match control::ask(&control, &Request::List, ANSWER_TIMEOUT * 2).await {
             Ok(Reply::Players(players)) => Ok(players),
-            Ok(Reply::Error { message }) => Err(control_error(&dir, io::Error::other(message))),
-            Ok(_) => Err(control_error(&dir, io::ErrorKind::InvalidData.into())),
+            Ok(Reply::Error { message }) => Err(control_error(&control, io::Error::other(message))),
+            Ok(_) => Err(control_error(&control, io::ErrorKind::InvalidData.into())),
             Err(_) if closing(&dir).await => Err(Error::ServerNotRunning(server.id)),
-            Err(e) => Err(control_error(&dir, e)),
+            Err(e) => Err(control_error(&control, e)),
         }
     }
 }
@@ -389,10 +394,11 @@ impl Core {
         if !supervisor_alive(&dir) {
             return Err(Error::ServerNotRunning(server.id));
         }
+        let control = control_address(&dir).await;
         let request = Request::Allow {
             player: player.to_owned(),
         };
-        let added = match control::ask(&dir, &request, ANSWER_TIMEOUT * 2).await {
+        let added = match control::ask(&control, &request, ANSWER_TIMEOUT * 2).await {
             Ok(Reply::Allowed { added }) => added,
             Ok(Reply::NoSuchPlayer) => {
                 return Err(Error::InvalidInput(format!(
@@ -400,11 +406,11 @@ impl Core {
                 )));
             }
             Ok(Reply::Error { message }) => {
-                return Err(control_error(&dir, io::Error::other(message)));
+                return Err(control_error(&control, io::Error::other(message)));
             }
-            Ok(_) => return Err(control_error(&dir, io::ErrorKind::InvalidData.into())),
+            Ok(_) => return Err(control_error(&control, io::ErrorKind::InvalidData.into())),
             Err(_) if closing(&dir).await => return Err(Error::ServerNotRunning(server.id)),
-            Err(e) => return Err(control_error(&dir, e)),
+            Err(e) => return Err(control_error(&control, e)),
         };
         Ok(Invitation {
             server_id: server.id,
@@ -494,8 +500,17 @@ fn start_error(record: Option<RunRecord>, program: &Path) -> Error {
     Error::io(program, source)
 }
 
-fn control_error(dir: &Path, e: io::Error) -> Error {
-    Error::io(control::endpoint(dir), e)
+fn control_error(address: &Path, e: io::Error) -> Error {
+    Error::io(address, e)
+}
+
+/// Where the live supervisor of `dir` listens: what it wrote in its record, because it may have
+/// been started with another spelling of the folder.
+async fn control_address(dir: &Path) -> PathBuf {
+    match read_record(dir).await {
+        Some(record) => record.control,
+        None => control::endpoint(dir),
+    }
 }
 
 async fn read_record(dir: &Path) -> Option<RunRecord> {

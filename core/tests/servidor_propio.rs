@@ -34,7 +34,7 @@ const SLOW_SUPERVISOR: &str = "--shard-slow-supervisor";
 /// Nobody is left alive forever if a test fails halfway.
 const VIDA_MAXIMA: Duration = Duration::from_secs(120);
 
-const PRUEBAS: [&str; 8] = [
+const PRUEBAS: [&str; 9] = [
     "prende_contesta_list_y_se_apaga_con_stop",
     "el_que_ignora_stop_se_cierra_al_vencer_el_plazo",
     "tras_reiniciar_el_launcher_lo_encuentra_y_lo_apaga",
@@ -43,6 +43,7 @@ const PRUEBAS: [&str; 8] = [
     "a_start_that_times_out_leaves_nothing_running",
     "a_server_without_supervisor_saves_before_closing",
     "a_server_without_supervisor_that_hangs_is_killed",
+    "stops_through_another_path_to_the_same_folder",
 ];
 
 fn main() {
@@ -78,6 +79,7 @@ fn main() {
             "a_server_without_supervisor_that_hangs_is_killed" => {
                 rt.block_on(orphan_that_hangs_is_killed());
             }
+            "stops_through_another_path_to_the_same_folder" => rt.block_on(other_path()),
             otra => unreachable!("{otra}"),
         }
         println!("test {prueba} ... ok ({:?})", ini.elapsed());
@@ -623,4 +625,44 @@ async fn orphan_that_hangs_is_killed() {
         assert!(start.elapsed() >= deadline, "{:?}", start.elapsed());
         wait_until_gone(pid);
     }
+}
+
+/// The same server folder has other spellings: a link to the data folder or, on Windows, the id in
+/// another case. A server started by one is stopped by the other.
+async fn other_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("datos");
+    let core = comun::abrir_sin_red(&real).await;
+    let id = servidor_aceptado(&core).await;
+    #[cfg(unix)]
+    let (other, other_id) = {
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        (comun::abrir_sin_red(&link).await, id.clone())
+    };
+    #[cfg(not(unix))]
+    let (other, other_id) = (comun::abrir_sin_red(&real).await, id.to_uppercase());
+    core.start_hosted_server(&id, lanzamiento("obediente"))
+        .await
+        .unwrap();
+    esperar_listo(&core, &id).await;
+
+    let status = other.hosted_server_status(&other_id).await.unwrap();
+    assert_eq!(status.state, HostState::Running, "{status:?}");
+    let players = other.hosted_server_players(&other_id).await;
+    let invited = other.invite_to_server(&other_id, "Ana").await;
+    let stopped = other
+        .stop_hosted_server(&other_id, Duration::from_secs(20))
+        .await;
+    if stopped.is_err() {
+        // Nothing is left on: the path it was started by does stop it.
+        core.stop_hosted_server(&id, Duration::from_secs(20))
+            .await
+            .unwrap();
+    }
+    assert!(stopped.is_ok(), "{stopped:?}");
+    assert!(
+        players.is_ok() && invited.is_ok(),
+        "{players:?} {invited:?}"
+    );
 }
