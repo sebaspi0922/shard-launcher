@@ -1161,6 +1161,12 @@
       "instance": {}
     }
   },
+  "serverBedrockInstance": "{instance} es Bedrock: Shard no puede abrirla en un servidor",
+  "@serverBedrockInstance": {
+    "placeholders": {
+      "instance": {}
+    }
+  },
   "serverNoInstance": "Sin instancia asignada",
   "serverUnreachable": "No responde",
   "serverPinging": "Consultando…",

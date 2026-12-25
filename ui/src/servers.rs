@@ -16,6 +16,7 @@ use crate::content::{instance_badge, instance_option, plain_option};
 use crate::controller::{Controller, fill, sync};
 use crate::errors::Failure;
 use crate::home::{self, Server, Status};
+use crate::instances::Record;
 use crate::{MainWindow, ServerCard, ServerMenu, ServersState, i18n};
 
 /// `host`, `host:puerto` or a name with dots and hyphens (`_addressRe`).
@@ -273,10 +274,18 @@ impl Servers {
         if id.is_some() && server.is_none() {
             return;
         }
+        // Only an instance that can enter a server is proposed or stays chosen.
+        let m = self.shell.model.borrow();
+        let able = |id: &String| m.by_id(id).is_none_or(Record::enters_servers);
         let (instance, account) = match &server {
-            Some(s) => (s.instance_id.clone(), s.account_id.clone()),
-            None => (self.shell.home_instance_id(), None),
+            Some(s) => (s.instance_id.clone().filter(able), s.account_id.clone()),
+            None => {
+                let recent = || m.all.iter().find(|r| r.enters_servers());
+                let home = self.shell.home_instance_id().filter(able);
+                (home.or_else(|| recent().map(|r| r.id.clone())), None)
+            }
         };
+        drop(m);
         *self.dialog.borrow_mut() = Dialog {
             open: true,
             editing: server.as_ref().map(|s| s.id.clone()),
@@ -407,11 +416,14 @@ impl Servers {
                 .unwrap_or_else(|| self.shell.landscape(&s.address, 56.0 / 6.0, 56.0, 56.0)),
             has_instance: instance.is_some(),
             instance: instance.map(instance_badge).unwrap_or_default(),
-            can_join: instance.is_some() && !ls.busy() && !running,
+            can_join: instance.is_some_and(Record::enters_servers) && !ls.busy() && !running,
             busy: ls.busy(),
             running,
             join_tooltip: match instance {
                 None => t("serverNoInstance"),
+                Some(r) if !r.enters_servers() => {
+                    t("serverBedrockInstance").replace("{instance}", &r.name)
+                }
                 Some(r) if running => t("serverAlreadyRunning").replace("{instance}", &r.name),
                 Some(r) => t("serverJoinWith").replace("{instance}", &r.name),
             }
@@ -489,10 +501,15 @@ impl Servers {
             .into(),
         );
         let mut iopts = vec![plain_option("", &t("serverInstanceNone"))];
-        iopts.extend(m.all.iter().map(|r| crate::SelectOption {
-            lead_image: self.shell.instance_icon(&r.id, 20.0),
-            ..instance_option(&lang, r)
-        }));
+        iopts.extend(
+            m.all
+                .iter()
+                .filter(|r| r.enters_servers())
+                .map(|r| crate::SelectOption {
+                    lead_image: self.shell.instance_icon(&r.id, 20.0),
+                    ..instance_option(&lang, r)
+                }),
+        );
         st.set_dialog_instance_options(ModelRc::from(Rc::new(VecModel::from(iopts))));
         st.set_dialog_instance(d.instance.clone().unwrap_or_default().into());
         let accounts = self.accounts.accounts();

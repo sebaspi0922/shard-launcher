@@ -524,6 +524,7 @@
   "serverJoinWith": "Join with {instance}",
   "serverWith": "with {instance}",
   "serverAlreadyRunning": "{instance} is already running",
+  "serverBedrockInstance": "{instance} is Bedrock: Shard can’t open it in a server",
   "serverNoInstance": "No instance assigned",
   "serverUnreachable": "Not responding",
   "serverPinging": "Checking…",

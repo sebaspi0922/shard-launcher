@@ -582,10 +582,15 @@ impl Controller {
         self.enter(&id, &s.address, s.account_id.as_deref());
     }
 
-    /// Opens the game of an instance in that address. `false`: the instance is not there, or it
-    /// is already open or opening.
+    /// Opens the game of an instance in that address. `false`: the instance is not there or
+    /// cannot enter a server, or it is already open or opening.
     pub fn enter(&self, instance: &str, address: &str, account: Option<&str>) -> bool {
-        if self.model.borrow().by_id(instance).is_none() {
+        let can_enter = self
+            .model
+            .borrow()
+            .by_id(instance)
+            .is_some_and(Record::enters_servers);
+        if !can_enter {
             return false;
         }
         let begun = self.model.borrow_mut().launches.begin(instance);
@@ -1162,6 +1167,10 @@ impl Controller {
         let running = ls.phase == Phase::Running;
         let tooltip = match instance {
             None => i18n::text(&lang, "serverNoInstance"),
+            Some(r) if !r.enters_servers() => fill(
+                i18n::text(&lang, "serverBedrockInstance"),
+                &[("instance", &r.name)],
+            ),
             Some(r) if running => fill(
                 i18n::text(&lang, "serverAlreadyRunning"),
                 &[("instance", &r.name)],
@@ -1179,7 +1188,7 @@ impl Controller {
             name: s.name.as_str().into(),
             status: home::status_line(&lang, st).into(),
             icon: favicon.unwrap_or_else(|| self.instance_icon(&s.address, 40.0)),
-            can_join: instance.is_some() && !ls.busy() && !running,
+            can_join: instance.is_some_and(Record::enters_servers) && !ls.busy() && !running,
             busy: ls.busy(),
             running,
             tooltip: tooltip.into(),
