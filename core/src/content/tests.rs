@@ -1428,6 +1428,52 @@ async fn modpack_con_loader_de_otro_minecraft_se_rechaza_sin_descargar_nada() {
     assert!(env.core.list_instances().await.unwrap().is_empty());
 }
 
+/// `install_modpack` rejects the pack: the preview gives the same error.
+async fn preview_fails_like_the_install(env: &Env, index: &Value, name: Option<&str>) {
+    let path = env.dir.path().join("refused.mrpack");
+    let index = serde_json::to_vec(index).unwrap();
+    std::fs::write(&path, build_zip(&[("modrinth.index.json", &index)])).unwrap();
+    let source = path.to_str().unwrap();
+    let real = env
+        .content
+        .install_modpack(source, name.map(str::to_owned))
+        .await
+        .unwrap_err();
+    let preview = env
+        .content
+        .preview_modpack(source, name.map(str::to_owned))
+        .await;
+    match preview {
+        Ok(p) => panic!("the preview says it would create {:?}: {real}", p.name),
+        Err(e) => assert_eq!(e.to_string(), real.to_string()),
+    }
+}
+
+#[tokio::test]
+async fn preview_rejects_a_loader_for_another_minecraft() {
+    let env = env().await;
+    let index = json!({
+        "formatVersion": 1, "game": "minecraft", "versionId": "1.0", "name": "Casa", "files": [],
+        "dependencies": {"minecraft": "1.21.1", "neoforge": "20.4.1"},
+    });
+    preview_fails_like_the_install(&env, &index, None).await;
+}
+
+#[tokio::test]
+async fn preview_rejects_an_empty_name() {
+    let env = env().await;
+    let index: Value = serde_json::from_slice(&mr_index(vec![])).unwrap();
+    preview_fails_like_the_install(&env, &index, Some("   ")).await;
+}
+
+#[tokio::test]
+async fn preview_rejects_an_id_that_differs_only_in_case() {
+    let env = env().await;
+    std::fs::create_dir_all(env.dir.path().join("instances/Casa")).unwrap();
+    let index: Value = serde_json::from_slice(&mr_index(vec![])).unwrap();
+    preview_fails_like_the_install(&env, &index, Some("casa")).await;
+}
+
 #[tokio::test]
 async fn curseforge_con_loader_de_otro_minecraft_se_rechaza_sin_crear_nada() {
     let env = env().await;

@@ -1757,3 +1757,20 @@ fn instance_show_prints_the_window_the_java_and_the_dev_console() {
         assert!(text.contains(expected), "no {expected} in:\n{text}");
     }
 }
+
+/// `horizon create --dry-run` checks the name, as without `--dry-run`.
+#[cfg(unix)]
+#[test]
+fn horizon_create_dry_run_checks_the_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    instalar_build_falsa(data, "v0.1.0");
+    let real = shard(data, &["horizon", "create", " ", "--build", "v0.1.0"]);
+    assert_eq!(real.json["error"], "invalid_input", "{}", real.json);
+    let dry = shard(
+        data,
+        &["horizon", "create", " ", "--build", "v0.1.0", "--dry-run"],
+    );
+    assert_eq!(dry.json["error"], "invalid_input", "{}", dry.json);
+    assert_eq!(dry.code, real.code);
+}
