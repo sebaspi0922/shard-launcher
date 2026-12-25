@@ -433,11 +433,10 @@ impl InstContent {
         });
         on!(me, st, on_add_file, |c| {
             if let Some(id) = c.id() {
-                c.actions.add_files(
-                    &id,
-                    c.filter.get().kind(),
-                    &i18n::text(&c.lang(), "contentAddFileFilter"),
-                );
+                // The dialog offers packs and shaders, never mods: with that filter, as with all.
+                let kind = c.filter.get().kind().filter(|k| *k != "mod");
+                c.actions
+                    .add_files(&id, kind, &i18n::text(&c.lang(), "contentAddFileFilter"));
             }
         });
         on!(me, st, on_update_all, |c| c.update_all());
