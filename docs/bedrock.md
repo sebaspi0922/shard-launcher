@@ -231,12 +231,14 @@ they share the prefix); with the handoff engines it cannot know, so **close the 
   (`bedrock_list_content`), with their type and the worlds where each pack is active. A menu
   per row enables or disables the pack in each world; «Quitar» (Remove) asks for confirmation and warns
   that no copy remains (worlds are deleted from the game, and Marketplace content is not touched);
-  «Importar archivo» (Import file) installs a local file (the notice says if part of it failed) and «Añadir» (Add) opens Browse in Bedrock.
+  «Importar archivo» (Import file) installs a local file (the notice says if part of it failed)
+  and «Añadir» (Add) opens Browse in Bedrock.
 - With Blockintosh, and with mcpelauncher on macOS (`EngineId::installs_content`), the tab
   explains that content is imported from the engine's app.
 - If the engine has no data folder yet (an instance that was never opened;
   `Core::bedrock_data_folder_missing`), the tab asks to open the game once, and
-  importing or installing say so in their notice instead of the generic error.
+  importing or installing say so in their notice instead of the generic error. The notice also asks
+  to sign in to the game if a world has no account to go to.
 
 Each engine stores content in two `com.mojang` folders:
 

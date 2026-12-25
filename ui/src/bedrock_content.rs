@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-use lcore::bedrock::content::{BedrockContent as CoreItem, ContentType};
+use lcore::bedrock::content::{BedrockContent as CoreItem, ContentType, NO_ACCOUNT};
 
 use crate::backend::Backend;
 use crate::controller::{Controller, fill, sync};
@@ -512,12 +512,14 @@ pub async fn data_folder_missing(
             .unwrap_or(false)
 }
 
-/// The error of a Bedrock action for the UI; if the data folder is missing, it says what
-/// to do instead of the generic text of `invalid_input`.
+/// The error of a Bedrock action for the UI; if the data folder is missing, or a world has no
+/// account to go to, it says what to do instead of the generic text of `invalid_input`.
 pub fn failure(lang: &str, e: &lcore::Error, no_data_folder: bool) -> Failure {
     let mut f = Failure::new(lang, e);
     if no_data_folder {
         f.message = i18n::text(lang, "bedrockNoDataFolder");
+    } else if f.detail.contains(NO_ACCOUNT) {
+        f.message = i18n::text(lang, "bedrockNoAccount");
     }
     f
 }
@@ -683,6 +685,12 @@ mod tests {
         assert_eq!(f.message, i18n::text("es", "bedrockNoDataFolder"));
         assert_eq!(f.kind, "invalid_input");
         assert!(f.detail.contains("data folder"), "{}", f.detail);
+        // The folder is there, but nobody has signed in to the game: a world has nowhere to go.
+        let e2 = lcore::Error::InvalidInput(format!("Minecraft {NO_ACCOUNT}. Sign in"));
+        assert_eq!(
+            failure("en", &e2, false).message,
+            i18n::text("en", "bedrockNoAccount")
+        );
         // Another `invalid_input`: the usual text.
         assert_eq!(
             failure("en", &e, false).message,

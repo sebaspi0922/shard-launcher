@@ -2234,6 +2234,7 @@
   "bedrockNoDataFolderTitle": "Abre el juego una vez",
   "bedrockNoDataFolderBody": "El juego crea su carpeta de datos la primera vez que lo abres. Ábrelo, ciérralo y vuelve aquí para ver e importar packs y mundos.",
   "bedrockNoDataFolder": "Abre el juego una vez para que cree su carpeta de datos y vuelve a intentarlo.",
+  "bedrockNoAccount": "Los mundos se guardan en tu cuenta. Abre el juego, inicia sesión y vuelve a intentarlo.",
   "versionsFiles": "Archivos",
   "friendsCopyAddress": "Copiar solo la dirección",
   "friendsCopiedAddress": "Dirección copiada",

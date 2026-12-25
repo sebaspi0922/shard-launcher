@@ -1300,6 +1300,7 @@
   "bedrockNoDataFolderTitle": "Open the game once",
   "bedrockNoDataFolderBody": "The game creates its data folder the first time you open it. Open it, close it and come back here to see and import packs and worlds.",
   "bedrockNoDataFolder": "Open the game once so it creates its data folder, then try again.",
+  "bedrockNoAccount": "Worlds are saved in your account. Open the game, sign in and try again.",
   "versionsFiles": "Files",
   "friendsCopyAddress": "Copy only the address",
   "friendsCopiedAddress": "Address copied",

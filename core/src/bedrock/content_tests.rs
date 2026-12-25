@@ -927,7 +927,7 @@ async fn la_cuenta_es_la_del_options_txt_mas_reciente() {
         .await
         .unwrap_err();
     assert_eq!(err.kind(), "invalid_input");
-    assert!(err.to_string().contains("account"), "{err}");
+    assert!(err.to_string().contains(NO_ACCOUNT), "{err}");
 
     // Two accounts: the one with the newest options.txt wins.
     touch_options(&root.join("Users/viejo"), 500);

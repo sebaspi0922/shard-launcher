@@ -142,6 +142,9 @@ pub struct ImportReport {
 // Engine folders
 // --------------------------------------------------------------------------------
 
+/// Why there is nowhere to put a world yet; the UI says it in the user's language.
+pub const NO_ACCOUNT: &str = "has never been opened with an account";
+
 /// The two `com.mojang` folders of an engine (see `host::content_dirs`).
 #[derive(Debug, Clone)]
 pub(crate) struct ContentDirs {
@@ -235,7 +238,7 @@ impl ContentDirs {
     fn worlds(&self) -> Result<PathBuf> {
         self.account()?.ok_or_else(|| {
             Error::InvalidInput(format!(
-                "{} has never been opened with an account. Open it once, sign in and try again.",
+                "{} {NO_ACCOUNT}. Open it once, sign in and try again.",
                 self.engine
             ))
         })
