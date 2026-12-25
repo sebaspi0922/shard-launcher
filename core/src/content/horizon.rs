@@ -977,6 +977,11 @@ impl Content {
                 None => name.clone(),
             };
             let dest = content_path(&game_dir, kind, &entry_file)?;
+            if planned.iter().any(|x| x.dest == dest) {
+                return Err(Error::InvalidInput(format!(
+                    "two projects would install the same file: {entry_file}"
+                )));
+            }
             let present = match existing(kind, &dest).await {
                 None => false,
                 Some(path) if has_sha256(&path, &v.file.sha256).await => true,

@@ -911,3 +911,49 @@ async fn an_update_of_a_registry_shader_that_was_cut_can_be_finished() {
     let entry = index.find("shader", "shady-1.1.hshader").unwrap();
     assert_eq!(entry.version_number.as_deref(), Some("1.1"));
 }
+
+/// Two projects whose file has the same name do not replace each other: as with Modrinth and
+/// CurseForge, nothing is installed.
+#[tokio::test]
+async fn two_registry_projects_with_the_same_file_name_are_refused() {
+    let r = registro().await;
+    let server = &r.env.server;
+    let mut projects = Vec::new();
+    for id in ["one", "two"] {
+        let data = format!("pack {id}").into_bytes();
+        let mut v = version("1", "97", &Archivo::new("pack.zip", data.clone()), server);
+        v["file"]["url"] = json!(format!("{}/files/{id}/pack.zip", server.uri()));
+        projects.push(project(id, "resourcepack", vec![v]));
+        Mock::given(method("GET"))
+            .and(path(format!("/files/{id}/pack.zip")))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(data))
+            .mount(server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/two.json"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"schema": 1, "projects": projects})),
+        )
+        .mount(server)
+        .await;
+    let url = format!("{}/two.json", server.uri());
+    r.env
+        .core
+        .update_settings(|s| s.horizon_mods_index_url = Some(url))
+        .await
+        .unwrap();
+
+    let out = r.install(&["one", "two"]).await;
+    let pack = r.game().join("resourcepacks/pack.zip");
+    assert!(
+        out.is_err() && !pack.exists(),
+        "said it installed {:?}, and pack.zip is {:?}",
+        out.map(|o| o
+            .installed
+            .into_iter()
+            .map(|i| i.project_id)
+            .collect::<Vec<_>>()),
+        std::fs::read_to_string(&pack)
+    );
+}
