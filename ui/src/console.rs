@@ -278,13 +278,11 @@ impl Buffer {
         let mut prev = self.lines.back().map(|e| e.level);
         let mut dropped = 0;
         for l in lines {
-            let level = parse_level(&l.text, prev, l.stderr);
+            let text = lcore::logs::strip_ansi(&l.text);
+            let level = parse_level(&text, prev, l.stderr);
             prev = Some(level);
             self.counts[level.group() as usize] += 1;
-            self.lines.push_back(Entry {
-                text: l.text,
-                level,
-            });
+            self.lines.push_back(Entry { text, level });
             if self.lines.len() > self.capacity
                 && let Some(old) = self.lines.pop_front()
             {
@@ -704,6 +702,19 @@ mod tests {
 
     fn lvl(s: &str) -> Level {
         parse_level(s, None, false)
+    }
+
+    /// Colour codes are not text, and they do not hide the level.
+    #[test]
+    fn colour_codes_do_not_reach_the_console() {
+        let mut b = Buffer::default();
+        b.push([RawLine::new(
+            "\x1b[33m[12:00:03] [main/WARN]\x1b[0m: \x1b[1;31mcuidado\x1b[m",
+            false,
+        )]);
+        let e = b.get(0).unwrap();
+        assert_eq!(e.text, "[12:00:03] [main/WARN]: cuidado");
+        assert_eq!(e.level, Level::Warn);
     }
 
     #[test]
