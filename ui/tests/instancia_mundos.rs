@@ -666,6 +666,32 @@ fn the_viewer_shows_the_picture_large() {
     }
 }
 
+/// The switch of a datapack keeps the focus after using it: Tab goes on from there.
+fn a_datapack_switch_keeps_the_focus() {
+    use comun::teclado;
+    let a = app();
+    worlds_loaded(&a);
+    let mut packs = fixtures::worlds::sample_datapacks();
+    let on_first = |f: &teclado::Foco| f.rol == "Switch" && f.etiqueta.contains(&packs[0].name);
+    let before = teclado::tab_hasta(&a.ui, 80, on_first).expect("Tab reaches the switch");
+    a.rec.take();
+    teclado::espacio(&a.ui);
+    let world = "Mundo de verano";
+    let name = packs[0].name.clone();
+    assert_eq!(
+        a.rec.take(),
+        [format!("set-datapack {ID} {world} {name} false")]
+    );
+    a.worlds.datapack_done(ID, world, Ok(()));
+    packs[0].enabled = false;
+    a.worlds.datapacks_listed(ID, world, Ok(packs));
+    settle();
+    let state = a.ui.global::<WorldsState>().get_datapacks();
+    assert!(!state.row_data(0).unwrap().enabled);
+    let after = teclado::focused(&a.ui);
+    assert_eq!(after, Some(before), "the focus is lost");
+}
+
 #[test]
 fn mundos_y_capturas() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -687,4 +713,5 @@ fn mundos_y_capturas() {
     the_viewer_keeps_the_keyboard_after_tab();
     tab_stays_in_the_viewer();
     the_viewer_shows_the_picture_large();
+    a_datapack_switch_keeps_the_focus();
 }

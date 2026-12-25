@@ -2146,6 +2146,44 @@ fn a_quick_drag_moves_a_server_of_a_long_list() {
     }
 }
 
+/// `n` projects of a search with 40 results, from `from` on.
+fn forty(from: usize, n: usize) -> Page {
+    let items = (from..from + n).map(|i| {
+        let mut p = fixtures::sample_projects()[0].clone();
+        p.id = format!("p{i}");
+        p.title = format!("Proyecto {i}");
+        p
+    });
+    Page {
+        items: items.collect(),
+        total: 40,
+    }
+}
+
+/// The card with the keyboard focus keeps it when more results arrive below.
+fn more_results_leave_the_focus_on_its_card() {
+    use comun::teclado;
+    let a = app("es");
+    a.ui.set_route(Route::Content);
+    a.ui.invoke_route_changed(Route::Content);
+    settle();
+    let g = a.content.search_state().generation();
+    a.content.page(g, Ok(forty(0, 20)));
+    settle();
+    a.rec.take();
+    teclado::tab_hasta(&a.ui, 60, |f| f.etiqueta == "Proyecto 3").expect("Tab reaches the card");
+    // The list is near its end: it asks for the next page.
+    a.ui.global::<ContentState>().invoke_scrolled(0.0);
+    let asked = searches(&a.rec);
+    assert_eq!(asked, [format!("search modrinth mod «» 20 g{g}")]);
+    let focus = || teclado::focused(&a.ui).map(|f| f.nombre());
+    assert_eq!(focus().as_deref(), Some("Proyecto 3"));
+    a.content.page(g, Ok(forty(20, 20)));
+    settle();
+    assert_eq!(a.ui.global::<ContentState>().get_items().row_count(), 40);
+    assert_eq!(focus().as_deref(), Some("Proyecto 3"), "the focus is lost");
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2194,4 +2232,5 @@ fn contenido_y_servidores() {
     the_import_menu_without_servers_is_inside_the_window();
     the_import_menu_with_a_long_name_is_inside_the_window();
     a_quick_drag_moves_a_server_of_a_long_list();
+    more_results_leave_the_focus_on_its_card();
 }
