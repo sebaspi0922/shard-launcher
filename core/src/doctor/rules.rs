@@ -740,7 +740,7 @@ const MOVED: [(&str, u32, u32); 6] = [
 
 /// From 1.13 on, Forge rarely adds something within a version; what is missing there is usually
 /// from another Minecraft. These are the exceptions, with the first build that has them.
-const ADDED_LATER: [(&str, &str); 3] = [
+const ADDED_LATER: [(&str, &str); 4] = [
     ("net.minecraftforge.common.ForgeSpawnEggItem", "36.2.17"),
     (
         "net.minecraftforge.event.world.BlockEvent$BlockToolModificationEvent",
@@ -749,6 +749,10 @@ const ADDED_LATER: [(&str, &str); 3] = [
     (
         "net.minecraftforge.registries.RegistryBuilder.dataPackRegistry",
         "40.1.35",
+    ),
+    (
+        "net.minecraftforge.event.entity.living.MobSpawnEvent",
+        "45.0.23",
     ),
 ];
 
