@@ -1907,6 +1907,23 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
     assert!(s.c_backups("bedrock").is_empty());
 }
 
+/// The app has no screen to accept a server's EULA: the instructions name the command that the
+/// person runs.
+#[test]
+fn the_instructions_say_where_the_eula_is_accepted() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = Client::start(dir.path());
+    let init = c.call(
+        1,
+        "initialize",
+        json!({"protocolVersion": "2025-06-18", "capabilities": {},
+               "clientInfo": {"name": "prueba", "version": "0"}}),
+    );
+    let text = init["instructions"].as_str().unwrap();
+    assert!(text.contains("EULA"), "{text}");
+    assert!(text.contains("shard host eula"), "{text}");
+}
+
 /// `find_command` and `run_command`: the rest of the CLI through the MCP, with the same JSON
 /// as `--json`, running nothing outside the catalog and asking for `confirm` on destructive
 /// ones.

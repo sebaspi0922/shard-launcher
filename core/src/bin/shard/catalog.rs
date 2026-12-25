@@ -390,7 +390,7 @@ pub const TABLE: &[Entry] = &[
     read("host status", r#"{"server": "my-pack"}"#),
     excluded(
         "host eula",
-        "the person has to read and accept the Minecraft EULA in Shard or in a terminal",
+        "the person has to read and accept the Minecraft EULA in a terminal",
     ),
     write("host start", r#"{"server": "my-pack"}"#)
         .confirm("it starts a server that keeps running, also after Shard closes"),

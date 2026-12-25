@@ -166,7 +166,7 @@ They follow D5 (metadata outside the game folder, copies apart):
 - It is asked per server, just as Mojang asks it in each `eula.txt`.
 - Java: Shard writes `eula=true` in `eula.txt` right before starting and only if that record exists. It never leaves it written in advance.
 - Bedrock: the zip download does not start without the record, because on minecraft.net the checkbox comes before the download button.
-- Without the record, `start` returns `consent_required` (code 7) with the message «The user must accept the Minecraft EULA in Shard». The MCP cannot create that record: the command is excluded (see "CLI and MCP").
+- Without the record, `start` returns `consent_required` (code 7) with the message «The user must accept the Minecraft EULA in Shard before server {id} can start: they run `shard host eula {id}` in a terminal». The MCP cannot create that record: the command is excluded (see "CLI and MCP").
 
 ### Verified downloads
 
