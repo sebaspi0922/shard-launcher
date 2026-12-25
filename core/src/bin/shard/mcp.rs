@@ -1455,7 +1455,9 @@ impl Shard {
                 });
             }
             // Before the backup: a file that does not exist changes nothing.
-            self.core.find_content(&instance.id, &a.file).await?;
+            self.core
+                .check_content_to_remove(&instance.id, &a.file)
+                .await?;
             let backup = self
                 .backup(&instance.id, &format!("before removing {}", a.file))
                 .await?;
