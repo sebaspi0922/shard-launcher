@@ -606,6 +606,14 @@ impl Controller {
         let timers = match result {
             Ok(game) => self.model.borrow_mut().launches.launched(id, game),
             Err(f) => {
+                // Home and the instance have a note for it; Servers does not.
+                if self
+                    .ui
+                    .upgrade()
+                    .is_some_and(|ui| ui.get_route() == Route::Servers)
+                {
+                    self.toast(&self.failure(Some(&f), "").detail, true);
+                }
                 self.model.borrow_mut().launches.failed(id, f);
                 vec![]
             }
