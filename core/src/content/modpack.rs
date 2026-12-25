@@ -531,13 +531,22 @@ impl Content {
                 .path_segments()
                 .and_then(|mut s| s.next_back())
                 .unwrap_or_default();
+            // Only `%` means something in a path; a form also has `+`, `&` and `=`.
+            let raw = raw
+                .replace('+', "%2B")
+                .replace('&', "%26")
+                .replace('=', "%3D");
+            let raw: String = url::form_urlencoded::parse(raw.as_bytes())
+                .map(|(name, _)| name)
+                .collect();
             let clean: String = raw
                 .chars()
                 .map(|c| {
-                    if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
-                        c
-                    } else {
+                    // What Windows does not allow in a file name.
+                    if c.is_control() || r#"/\:*?"<>|"#.contains(c) {
                         '_'
+                    } else {
+                        c
                     }
                 })
                 .collect();
@@ -555,7 +564,8 @@ impl Content {
             // Only the extension is internal: a pack without a name gives its file's to the instance.
             // Cut to fit in the 255 bytes a file name can have: `key` already makes it unique.
             let stem = name.rsplit_once('.').map_or(&*name, |(stem, _)| stem);
-            let dest = dir.join(format!("{stem:.100}.{key}"));
+            let stem = &stem[..stem.floor_char_boundary(200)];
+            let dest = dir.join(format!("{stem}.{key}"));
             let path = dest.with_extension(format!("{key}-{:08x}", fastrand::u32(..)));
             let own = BorraAlSoltar(path.clone());
             let sha1 = sha1.map(str::trim).filter(|h| !h.is_empty());

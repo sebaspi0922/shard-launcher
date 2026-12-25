@@ -1666,15 +1666,25 @@ async fn a_nameless_modpack_from_a_url_is_named_like_its_file() {
     }))
     .unwrap();
     let zip = build_zip(&[("manifest.json", &manifest)]);
-    let local = env.dir.path().join("MyPack.zip");
-    std::fs::write(&local, &zip).unwrap();
-    let local = local.to_str().unwrap();
-    let from_file = env.content.install_modpack(local, None).await.unwrap();
-    assert_eq!(from_file.instance.name, "MyPack");
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(zip.clone()))
+        .mount(&env.server)
+        .await;
+    for name in ["MyPack", "My Pack+ 1.2", "\u{ac00}\u{b098}"] {
+        let local = env.dir.path().join(format!("{name}.zip"));
+        std::fs::write(&local, &zip).unwrap();
+        let local = local.to_str().unwrap();
+        let from_file = env.content.install_modpack(local, None).await.unwrap();
+        assert_eq!(from_file.instance.name, name);
 
-    let url = serve_pack(&env, "MyPack.zip", zip).await;
-    let from_url = env.content.install_modpack(&url, None).await.unwrap();
-    assert_eq!(from_url.instance.name, "MyPack");
+        let url = url::Url::parse(&format!("{}/packs/{name}.zip", env.server.uri())).unwrap();
+        let from_url = env.content.install_modpack(url.as_str(), None).await;
+        assert_eq!(from_url.unwrap().instance.name, name);
+    }
+    // Encoded, the last part of the URL can hold what a file name cannot.
+    let url = format!("{}/packs/..%2F..%2Fup%3A.zip", env.server.uri());
+    let odd = env.content.install_modpack(&url, None).await.unwrap();
+    assert_eq!(odd.instance.name, "modpack");
 }
 
 /// The preview rejects the packs that the install rejects before downloading anything: a loader
@@ -3588,16 +3598,6 @@ async fn two_updates_at_once_leave_every_mod_in_both_backups() {
     }
 }
 
-#[tokio::test]
-async fn sin_actualizacion_no_hace_backup() {
-    let env = env().await;
-    let inst = instancia_con_dos_actualizaciones(&env).await;
-    // It is already up to date: the server returns the same version.
-    Mock::given(method("POST"))
-        .and(path("/v2/version_files/update"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
-        .with_priority(1)
-        .mount(&env.server)
 /// The switch of a mod does not wait for a backup that is being written: the copy has the mod, on or
 /// off.
 #[tokio::test(flavor = "multi_thread")]
@@ -3630,6 +3630,16 @@ async fn a_mod_switched_during_the_backup_is_in_it() {
     assert_eq!(mods, ["game/mods/b-1.jar.disabled"]);
 }
 
+#[tokio::test]
+async fn sin_actualizacion_no_hace_backup() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    // It is already up to date: the server returns the same version.
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .with_priority(1)
+        .mount(&env.server)
         .await;
     assert!(
         env.content
