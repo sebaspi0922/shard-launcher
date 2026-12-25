@@ -11,7 +11,7 @@ use comun::*;
 
 use std::sync::Arc;
 
-use i_slint_backend_testing::ElementHandle;
+use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
 use lcore::{Core, Options};
 use shard_ui::backend::Backend;
 use shard_ui::controller::Controller;
@@ -78,7 +78,56 @@ fn ajustes_de_la_instancia() {
     .unwrap();
     // The first window stays open: closing the last one asks to leave the loop.
     let _first = con_acciones_apuntadas();
+    the_memory_box_says_what_the_instance_has();
     con_el_nucleo_real();
+}
+
+/// The slider ends at the memory of the computer, but the box says the value that is saved and
+/// that the game gets.
+fn the_memory_box_says_what_the_instance_has() {
+    let ui = MainWindow::new().unwrap();
+    ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 1100.0));
+    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
+    ui.set_animate_background(false);
+    ctl.set_instances(fixtures::sample_instances());
+    let rec = Recorder::default();
+    let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
+    let settings = InstSettings::new(&ui, &detail, Box::new(rec.clone()));
+    ui.set_route(Route::Instances);
+    ui.show().unwrap();
+    // The memory of the instance, that of the computer and what the box says.
+    let seen = [(512, 16384), (4096, 3800), (24576, 16384)].map(|(own, total_mb)| {
+        detail.open("survival-amigos", Some(InstanceTab::Settings));
+        settings.globals_loaded(Globals {
+            total_mb,
+            ..fixtures::logs::sample_globals()
+        });
+        let mut d = fixtures::detail::sample_detail("survival-amigos").unwrap();
+        d.instance.java.memory_mb = Some(own);
+        detail.loaded("survival-amigos", Ok(d));
+        settle();
+        assert_eq!(
+            ui.global::<InstSettingsState>().get_memory_mb(),
+            own as i32,
+            "the form has the real value"
+        );
+        // The box is the only text to the right of the slider and at its height.
+        let slider = one(&ui, "slider");
+        let (at, size) = (slider.absolute_position(), slider.size());
+        ElementQuery::from_root(&ui)
+            .match_accessible_role(AccessibleRole::Text)
+            .find_all()
+            .into_iter()
+            .find(|e| {
+                let p = e.absolute_position();
+                p.x >= at.x + size.width && p.y >= at.y && p.y < at.y + size.height
+            })
+            .and_then(|e| e.accessible_label())
+            .expect("the box of the slider")
+            .to_string()
+    });
+    assert_eq!(seen, ["0,5 GB", "4 GB", "24 GB"]);
 }
 
 fn con_acciones_apuntadas() -> MainWindow {

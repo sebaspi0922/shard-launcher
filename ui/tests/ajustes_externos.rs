@@ -817,6 +817,27 @@ fn los_deslizadores_arrastrados_siguen_al_valor() {
     assert_eq!(downloads(), (4, 4), "what is on disk after a failed save");
 }
 
+/// The CLI accepts less memory than the slider offers, and more than this computer has: the box
+/// says what is saved.
+fn the_memory_box_says_what_is_saved() {
+    let a = app();
+    a.ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    a.ui.set_route(Route::Settings);
+    a.mostrar();
+    for (mb, text) in [(512, "0,5 GB"), (32768, "32 GB")] {
+        a.nucleo.disco.borrow_mut().default_memory_mb = mb;
+        a.abrir();
+        a.entregar();
+        a.settings.scroll_to(900.0);
+        settle();
+        assert_eq!(a.st().get_memory_mb(), mb as i32);
+        assert!(
+            !comun::all_by_label(&a.ui, text).is_empty(),
+            "with {mb} MB saved, the box does not say {text}"
+        );
+    }
+}
+
 #[test]
 fn ajustes_externos() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -852,4 +873,5 @@ fn ajustes_externos() {
     fallo_y_reabrir();
     los_deslizadores_arrastrados_siguen_al_valor();
     guardados_juntados();
+    the_memory_box_says_what_is_saved();
 }
