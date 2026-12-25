@@ -1110,6 +1110,8 @@ extension get the same guidance from the tools and `shard://skill/SKILL.md`.
 | `restore_backup` | goes back to a backup; asks for `confirm: true` | saves the current state first, destructive |
 | `read_logs` | end of `latest.log` of the running game or the last one (`lines`, 200 by default, up to 2000) or, with `crash`, of the most recent crash report; the same as `logs` (session tokens as `***`), without following the file | read-only |
 | `stop_instance` | closes the running game of an instance, whoever opened it (BedrockOnLinux: only if this server did; the other Bedrock engines: never); the same as `instance stop`; it can take 65 s (almost two minutes with BedrockOnLinux) and goes on even if the client times out; asks for `confirm: true` | destructive |
+| `lan_setup` | leaves an instance ready to play with friends (e4mc), like `lan setup`; with `switch_to_fabric`, and without `dry_run`, it asks for `confirm: true` | backup first if it moves the instance to Fabric, destructive, network |
+| `lan_link` | the e4mc link of the running game, like `lan link`; `wait_seconds` (up to 120) keeps checking while the game runs | read-only |
 | `find_command` | searches the catalog of CLI commands that `run_command` runs (by text with `query` or a whole group with `group`; with neither, the groups) and returns each one's schema | read-only |
 | `run_command` | runs a command from the catalog in the process and returns its `--json` JSON; destructive ones ask for `confirm: true` | worst-case annotations: destructive, not idempotent, network |
 
@@ -1121,8 +1123,8 @@ something ask for it; the same operation through `run_command` asks for it
 just the same (a test compares each tool with its catalog command).
 `destructiveHint` is broader: it is also carried by the ones that change an
 instance in a reversible way (`set_content_enabled`, `diagnose`,
-`launch_instance`), which do not ask for `confirm`. With 22 tools, what has no
-tool of its own goes through `find_command` + `run_command`.
+`launch_instance`), which do not ask for `confirm`. What has no tool of its own
+goes through `find_command` + `run_command`.
 
 ### `find_command` and `run_command`
 
@@ -1166,15 +1168,22 @@ appears that is undecided.
 Destructive (they ask for `confirm: true`): `instance delete`, `instance purge`,
 `instance stop`, `backup restore`, `backup delete`, `world delete` (it sets the CLI's
 `--yes`), `datapack remove`, `content remove`, `content import`, `content install`
-(except `--dry-run`) and `servers remove`. They also ask for `confirm` depending on their
+(except `--dry-run`), `servers remove` and `host remove`. They also ask for `confirm` depending on their
 arguments (`confirm_when`): `doctor` with `--fix`, `--auto` or `--undo` (without them it
-diagnoses, like `diagnose`), `content updates --apply` (like `update_content`) and `instance set
-jvm-args` (JVM arguments can load code with `-javaagent`). Also
-`import prism` and `import roxy` (except `--dry-run`), with `confirm_required` and
-`confirm_reason`: they bring in, from a folder outside Shard, the instances' JVM
-arguments, and Roxy also its Javas (without `--no-link`), which `launch_instance` then
-runs. `launch`
-and `logs` do not go through `run_command`: they have `launch_instance` and `read_logs`.
+diagnoses, like `diagnose`), `content updates --apply` (like `update_content`), `lan setup
+--switch-to-fabric` (like `lan_setup`) and `instance set jvm-args` (JVM arguments can load
+code with `-javaagent`). Also, with `confirm_required` and `confirm_reason` (except
+`--dry-run`):
+
+- `import prism`, `import atlauncher` and `import roxy`: they bring in, from a folder
+  outside Shard, the instances' JVM arguments, and Roxy also its Javas (without
+  `--no-link`), which `launch_instance` then runs.
+- `lan join`: it opens the game and connects it to the address in the code.
+- `host start` (the server keeps running after Shard closes), `host stop` (it disconnects
+  the players), `host invite` (it lets that person in) and `host update-mods` (it replaces
+  the server's mods).
+
+`launch` and `logs` do not go through `run_command`: they have `launch_instance` and `read_logs`.
 
 `run_command` does not accept program paths: `instance set java-path` (the Java that
 `launch_instance` then runs) is listed in `excluded_values` and `horizon import` (a local
@@ -1195,6 +1204,8 @@ Left out on purpose, with the reason:
 | `backup run-scheduler` | one pass of the scheduler, for a system timer; for a backup now, `create_backup` |
 | `update --install` | installing a new version replaces the running program; checking is allowed |
 | `doctor --bisect` (and `--timeout`) | it launches the game over and over for minutes: run it in a terminal |
+| `host eula` | the person has to read and accept the Minecraft EULA, in Shard or in a terminal |
+| `lan link --wait` | it can block for as long as it is asked: `lan_link` has `wait_seconds`, up to 120 |
 | `horizon import` | the local build has no verified signature and becomes the program Horizon launches; `horizon install` downloads a signed one |
 | `instance set java-path` | it points the instance to a program that is later run: the user changes it in a terminal |
 

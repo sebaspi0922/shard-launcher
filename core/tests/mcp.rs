@@ -2724,3 +2724,20 @@ fn the_java_path_reason_does_not_send_to_the_app() {
     assert!(reason.contains("terminal"), "{reason}");
     assert!(!reason.contains("in the app"), "{reason}");
 }
+
+/// The table of `docs/cli-json.md` has a row for each tool of the server.
+#[test]
+fn the_docs_list_every_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Servidor::nuevo(dir.path());
+    let tools = s.c.call(2, "tools/list", json!({}))["tools"].clone();
+    let doc = include_str!("../../docs/cli-json.md");
+    let missing: Vec<&str> = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .filter(|name| !doc.contains(&format!("\n| `{name}` | ")))
+        .collect();
+    assert!(missing.is_empty(), "not in docs/cli-json.md: {missing:?}");
+}
