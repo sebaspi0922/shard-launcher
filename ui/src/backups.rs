@@ -935,6 +935,8 @@ impl BackupActions for CoreBackups {
             }
             .await;
             watch.abort();
+            // The version and the loader may have come back with the files.
+            crate::create_instance::reload_instances(&core).await;
             post(move |b| b.restored(&id, r.map_err(|e| fail(b, &e))));
         });
     }

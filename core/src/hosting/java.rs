@@ -418,6 +418,7 @@ impl Core {
         if self.hosted_server_status(&server.id).await?.state != HostState::Stopped {
             return Err(Error::ServerRunning(server.id));
         }
+        // By its exact id: `lan_file` also takes another instance with a similar name.
         let origin = self.get_instance(instance).await?;
         if origin.game.mc != server.mc || origin.game.loader != LoaderKind::Fabric {
             return Err(Error::InvalidInput(format!(
@@ -570,7 +571,16 @@ fn copy_mods(from: &Path, to: &Path, e4mc: &[String]) -> Result<(Vec<String>, Ve
                     .then(|| Err(Error::io(from.join(&n), e))),
             })
             .collect::<Result<_>>()?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        // `mods/` or `game/` linked to a disk that is not there is not an instance without mods.
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                && !from
+                    .ancestors()
+                    .take(2)
+                    .any(|p| p.is_symlink() && !p.exists()) =>
+        {
+            Vec::new()
+        }
         Err(e) => return Err(Error::io(from, e)),
     };
     jars.sort();
