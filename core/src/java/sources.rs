@@ -26,7 +26,7 @@ pub(super) const SOURCES: &[Source<'static>] = &[
 ];
 
 /// How long a source that has another one behind may take to say which package it has.
-const FIND_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 6 });
+const FIND_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 6 });
 /// How long its download may go without receiving anything.
 const STALL_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
 
@@ -51,7 +51,29 @@ pub(super) enum Failure {
     #[error("not available for this platform ({0})")]
     Missing(String),
     #[error(transparent)]
-    Failed(#[from] Error),
+    Failed(Error),
+    /// It is of this computer (the disk, or that Java does not run here): with another source it
+    /// would be the same.
+    #[error(transparent)]
+    Here(Error),
+}
+
+impl From<Error> for Failure {
+    fn from(e: Error) -> Self {
+        use std::io::ErrorKind as K;
+        match &e {
+            // With these, what is wrong is the content of the archive.
+            Error::Io { source, .. }
+                if !matches!(
+                    source.kind(),
+                    K::InvalidData | K::InvalidInput | K::UnexpectedEof | K::Other
+                ) =>
+            {
+                Failure::Here(e)
+            }
+            _ => Failure::Failed(e),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -106,7 +128,7 @@ pub(super) fn all_failed(major: u32, mut failures: Vec<(&'static str, Failure)>)
             .into_iter()
             .map(|(source, failure)| {
                 let why = match failure {
-                    Failure::Failed(e) => e.detail(),
+                    Failure::Failed(e) | Failure::Here(e) => e.detail(),
                     missing => missing.to_string(),
                 };
                 (source, why)
@@ -266,26 +288,7 @@ impl Package {
         if last {
             return download_sha256(http, &file, dest, progress).await;
         }
-        let http = one_try(http);
-        let received = tokio::sync::Notify::new();
-        let download = download_sha256_once(&http, &file, dest, |done, total| {
-            received.notify_one();
-            progress(done, total);
-        });
-        tokio::pin!(download);
-        loop {
-            tokio::select! {
-                result = &mut download => return result,
-                () = received.notified() => {}
-                () = tokio::time::sleep(STALL_LIMIT) => {
-                    return Err(Error::InvalidInput(format!(
-                        "nothing arrived from {} for {} s",
-                        self.link,
-                        STALL_LIMIT.as_secs()
-                    )));
-                }
-            }
-        }
+        download_sha256_once(&one_try(http), &file, dest, Some(STALL_LIMIT), progress).await
     }
 }
 

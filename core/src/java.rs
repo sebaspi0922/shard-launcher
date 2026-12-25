@@ -18,7 +18,7 @@ use crate::fsutil::blocking;
 use crate::install::next_task_id;
 use crate::instance::LoaderKind;
 use crate::launcher::Core;
-use crate::meta::rules::{Arch, Os, Platform};
+use crate::meta::rules::Platform;
 use crate::paths::{safe_join, single_segment};
 use crate::{Error, Result};
 
@@ -630,8 +630,7 @@ impl Core {
                     .await
                 {
                     Ok(java) => return Ok(java),
-                    // The disk or running it, not the source: another one would fail the same.
-                    Err(Failure::Failed(e @ Error::Io { .. })) => return Err(e),
+                    Err(Failure::Here(e)) => return Err(e),
                     Err(failure) => {
                         tracing::warn!(major, source = source.name(), %failure, "no Java from it");
                         failures.push((source.name(), failure));
@@ -693,7 +692,7 @@ impl Core {
                 }
                 replace_dir(&root, &target, &tmp).await?;
             }
-            Ok(probe_managed(&target, major).await?)
+            probe_managed(&target, major).await
         }
         .await;
 
@@ -704,7 +703,7 @@ impl Core {
 }
 
 /// The Java `major` just installed in `target`, checked by running it.
-async fn probe_managed(target: &Path, major: u32) -> Result<JavaInstall> {
+async fn probe_managed(target: &Path, major: u32) -> std::result::Result<JavaInstall, Failure> {
     let dir = target.to_path_buf();
     let bin = blocking(move || {
         let bin = find_java_bin(&dir, BIN_SEARCH_DEPTH).ok_or_else(|| {
@@ -714,13 +713,13 @@ async fn probe_managed(target: &Path, major: u32) -> Result<JavaInstall> {
         Ok(bin)
     })
     .await?;
-    let mut install = probe(&bin).await?;
+    let mut install = probe(&bin).await.map_err(Failure::Here)?;
     if install.major != major {
-        return Err(Error::InvalidInput(format!(
+        return Err(Failure::Failed(Error::InvalidInput(format!(
             "Java {major} was requested but {} is Java {}",
             bin.display(),
             install.major
-        )));
+        ))));
     }
     install.source = JavaSource::Managed;
     Ok(install)

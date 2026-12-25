@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use sha1::{Digest, Sha1};
 use tokio::io::AsyncWriteExt;
@@ -16,8 +17,7 @@ use crate::{Error, Result};
 const ATTEMPTS: u32 = 3;
 /// Base wait between attempts (multiplied by the attempt number). Short in the tests so
 /// that retries do not lengthen them.
-const RETRY_DELAY: std::time::Duration =
-    std::time::Duration::from_millis(if cfg!(test) { 1 } else { 300 });
+const RETRY_DELAY: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 300 });
 /// How many bytes pass between progress reports in large downloads.
 const PROGRESS_STEP: u64 = 128 * 1024;
 
@@ -125,6 +125,7 @@ async fn download_one_with(http: &Http, task: &DownloadTask, verify: Verify) -> 
             task.sha1.as_deref(),
             size,
             tope,
+            None,
             |_, _| {},
         )
     })
@@ -164,8 +165,9 @@ where
 /// Downloads `url` to a `.part` next to `dest`, checks the hash (`expected`, in
 /// hexadecimal, if known) and then the size, and moves it to `dest`. It stops reading as
 /// soon as the body exceeds `tope` bytes (or announces more): an endless stream does not fill
-/// the disk.
+/// the disk. With `idle`, also when that long passes without an answer or without more data.
 /// `progress(escritos, total)` is called every `PROGRESS_STEP` bytes and at the end.
+#[allow(clippy::too_many_arguments)]
 async fn stream_to_part<D: Digest>(
     http: &Http,
     url: &str,
@@ -173,6 +175,7 @@ async fn stream_to_part<D: Digest>(
     expected: Option<&str>,
     size: Option<u64>,
     tope: u64,
+    idle: Option<Duration>,
     progress: impl Fn(u64, u64),
 ) -> Result<()> {
     let parent = dest
@@ -186,7 +189,7 @@ async fn stream_to_part<D: Digest>(
     // the others after the first error).
     let _guard = crate::fsutil::BorraAlSoltar(part.clone());
 
-    let resp = http.send(|c| c.get(url)).await?;
+    let resp = within(idle, url, http.send(|c| c.get(url))).await?;
     let mut resp = check_status(resp)?;
     if let Some(anunciado) = resp.content_length()
         && anunciado > tope
@@ -204,7 +207,7 @@ async fn stream_to_part<D: Digest>(
     let mut written = 0u64;
     let mut reported = 0u64;
     async {
-        while let Some(chunk) = resp.chunk().await? {
+        while let Some(chunk) = within(idle, url, async { Ok(resp.chunk().await?) }).await? {
             written += chunk.len() as u64;
             if written > tope {
                 return Err(demasiado_grande(url, size, tope, written));
@@ -318,17 +321,18 @@ pub async fn download_sha256(
     progress: impl Fn(u64, u64),
 ) -> Result<()> {
     retrying(http, file.url, || {
-        download_sha256_once(http, file, dest, &progress)
+        download_sha256_once(http, file, dest, None, &progress)
     })
     .await
 }
 
-/// Like [`download_sha256`], without repeating it if it fails: for who has another place to
-/// download it from.
+/// Like [`download_sha256`], without repeating it if it fails and giving up when nothing arrives
+/// for `idle`: for who has another place to download it from.
 pub(crate) async fn download_sha256_once(
     http: &Http,
     file: &Sha256File<'_>,
     dest: &Path,
+    idle: Option<Duration>,
     progress: impl Fn(u64, u64),
 ) -> Result<()> {
     stream_to_part::<sha2::Sha256>(
@@ -338,9 +342,27 @@ pub(crate) async fn download_sha256_once(
         Some(file.sha256),
         file.size,
         file.size.unwrap_or(MAX_SIN_TAMANO),
+        idle,
         progress,
     )
     .await
+}
+
+/// `step` of the download of `url`, or an error if it takes more than `idle`.
+async fn within<T>(
+    idle: Option<Duration>,
+    url: &str,
+    step: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    let Some(idle) = idle else {
+        return step.await;
+    };
+    tokio::time::timeout(idle, step).await.unwrap_or_else(|_| {
+        Err(Error::InvalidInput(format!(
+            "nothing arrived from {url} for {} s",
+            idle.as_secs()
+        )))
+    })
 }
 
 /// Whether `task.dest` is considered valid just by looking at the disk (one `stat`): it
