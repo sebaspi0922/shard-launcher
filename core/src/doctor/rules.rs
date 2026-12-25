@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use super::closing::closing_error;
 use super::fabric_messages;
 use super::{
     Category, DamagedConfig, Diagnosis, DoctorInput, FixAction, JarMeta, ModFile, Severity,
@@ -153,7 +154,7 @@ const GENERIC_SEGMENTS: [&str; 24] = [
 
 /// Packages of the platform and of the libraries it ships (Kotlin, ASM, MixinExtras,
 /// SLF4J, JOML): a frame from these does not belong to a mod.
-const PLATFORM_PREFIXES: [&str; 23] = [
+const PLATFORM_PREFIXES: [&str; 27] = [
     "java.",
     "javax.",
     "jdk.",
@@ -177,7 +178,27 @@ const PLATFORM_PREFIXES: [&str; 23] = [
     "com.llamalad7.",
     "org.slf4j.",
     "org.joml.",
+    "scala.",
+    "okhttp3.",
+    "gnu.trove.",
+    "com.electronwill.",
 ];
+
+/// Mods that show the items and the blocks of the others, which give them a class for it: an error
+/// in that class goes through the code of the viewer and is not of it.
+const VIEWERS: [&str; 6] = [
+    "codechicken.nei.",
+    "mezz.jei.",
+    "me.shedaniel.rei.",
+    "dev.emi.emi.",
+    "mcp.mobius.waila.",
+    "snownee.jade.",
+];
+
+re!(
+    FOR_A_VIEWER,
+    r"NEI|JEI|REI|EMI|Waila|WAILA|Jade|(?i:compat|integration|plugin)|\.(?:nei|jei|rei|emi|waila|jade)\."
+);
 
 fn stem_tokens(file: &str) -> Vec<String> {
     let lower = file.to_lowercase();
@@ -191,6 +212,14 @@ fn stem_tokens(file: &str) -> Vec<String> {
             )
         })
         .map(str::to_owned)
+        .collect()
+}
+
+/// The name of the file up to its version, in one word: `toil_and_trouble` -> `toilandtrouble`.
+fn joined_name(m: &ModFile) -> String {
+    (m.file_name.to_lowercase())
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .take_while(|t| !t.chars().any(|c| c.is_ascii_digit()))
         .collect()
 }
 
@@ -241,20 +270,22 @@ pub(crate) fn class_owner<'m>(input: &'m DoctorInput, class: &str) -> Option<&'m
     let enabled = || input.mods.iter().filter(|m| m.enabled);
     // With the jars read: the jar that ships that package.
     if let Some(jars) = &input.jars {
-        let owners: Vec<&str> = jars
+        let owners: Vec<(usize, &str)> = jars
             .iter()
             .filter_map(|j| match j {
                 JarMeta::Mods { mods, packages } => {
                     let file = mods.first().map(|m| m.file.as_str())?;
-                    packages
-                        .iter()
-                        .any(|p| class.starts_with(&format!("{}.", p.to_lowercase())))
-                        .then_some(file)
+                    let ships = |p: &&String| class.starts_with(&format!("{}.", p.to_lowercase()));
+                    let longest = packages.iter().filter(ships).map(String::len).max()?;
+                    Some((longest, file))
                 }
                 JarMeta::Corrupt { .. } => None,
             })
             .collect();
-        if let [one] = owners.as_slice() {
+        // `a.b.c` says more than `a.b`, which another mod of the same author can ship too.
+        let longest = owners.iter().map(|(l, _)| *l).max();
+        let mut closest = owners.iter().filter(|(l, _)| Some(*l) == longest);
+        if let (Some((_, one)), None) = (closest.next(), closest.next()) {
             return enabled().find(|m| m.file_name == *one);
         }
     }
@@ -265,18 +296,10 @@ pub(crate) fn class_owner<'m>(input: &'m DoctorInput, class: &str) -> Option<&'m
         .copied()
         .filter(|s| s.len() >= 4 && !GENERIC_SEGMENTS.contains(s))
         .collect();
-    // `toil_and_trouble` -> `toilandtrouble` (with the short words).
-    let joined = |m: &ModFile| -> String {
-        m.file_name
-            .to_lowercase()
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .take_while(|t| !t.chars().any(|c| c.is_ascii_digit()))
-            .collect()
-    };
     // The whole name first (`sodium` before `sodium-extra`), then a word.
     let exact: Vec<&ModFile> = enabled()
         .filter(|m| {
-            let j = joined(m);
+            let j = joined_name(m);
             j.len() >= 4 && segments.contains(&j.as_str())
         })
         .collect();
@@ -631,25 +654,43 @@ re!(
     r"^\s*at [^\s(]*\.\w+\$[a-z]{3}[0-9a-f]{3}\$([\w\-]+)\$[^\s(]*\("
 );
 
+// …and mods write their id in front of the ones that they add with another name: `mod_id$name`.
+re!(ADDED, r"^\s*at [^\s(]*\.([a-z][a-z0-9_\-]+)\$[A-Za-z]\w*\(");
+
 /// Farther from the error than this, an injected method is usually just on the way (mods
 /// that wrap the game loop are in every trace).
 const INJECTED_MAX_DEPTH: usize = 5;
 
-/// The active file of the mod with that id: by the jar's metadata or, without it, the
-/// only one whose name starts with the id (with two it is not guessed: `sodium` is also
-/// a prefix of `sodium-extra`).
-pub(crate) fn suspected_file<'m>(input: &'m DoctorInput, id: &str) -> Option<&'m ModFile> {
-    let enabled = || input.mods.iter().filter(|m| m.enabled);
-    let by_meta = input.jars.iter().flatten().find_map(|j| match j {
+/// The file whose jar declares that id. `Some(None)` if it is there and it is not active.
+fn file_with_id<'m>(input: &'m DoctorInput, id: &str) -> Option<Option<&'m ModFile>> {
+    let file = input.jars.iter().flatten().find_map(|j| match j {
         JarMeta::Mods { mods, .. } => {
             let own = mods.first()?;
             (own.id.to_lowercase() == id).then_some(own.file.as_str())
         }
         JarMeta::Corrupt { .. } => None,
-    });
-    if let Some(file) = by_meta {
-        return enabled().find(|m| m.file_name == file);
+    })?;
+    Some((input.mods.iter()).find(|m| m.enabled && m.file_name == file))
+}
+
+/// The mod that wrote its id in front of a method. Java writes other words there (`lambda$`), so
+/// the names of the files only count if the jars could not be read. `Some(None)` if two fit.
+fn added_by<'m>(input: &'m DoctorInput, id: &str) -> Option<Option<&'m ModFile>> {
+    if input.jars.is_some() {
+        return file_with_id(input, id);
     }
+    let mut named = input.mods.iter().filter(|m| m.enabled);
+    (named.any(|m| m.file_name.to_lowercase().starts_with(id))).then(|| suspected_file(input, id))
+}
+
+/// The active file of the mod with that id: by the jar's metadata or, without it, the
+/// only one whose name starts with the id (with two it is not guessed: `sodium` is also
+/// a prefix of `sodium-extra`).
+pub(crate) fn suspected_file<'m>(input: &'m DoctorInput, id: &str) -> Option<&'m ModFile> {
+    if let Some(m) = file_with_id(input, id) {
+        return m;
+    }
+    let enabled = || input.mods.iter().filter(|m| m.enabled);
     let n = id.replace(['_', '-'], "");
     let mut matches = enabled().filter(|m| {
         let s: String = m
@@ -671,31 +712,70 @@ fn file_of_id<'m>(input: &'m DoctorInput, id: &str) -> Option<&'m ModFile> {
         .or_else(|| class_owner(input, &format!("{}.Mixin", id.replace(['_', '-'], ""))))
 }
 
+/// The obfuscated classes of the game (`bsx`) and the ones that OptiFine puts next to them have no
+/// package. Neither do the mods of ModLoader, which start with `mod_`.
+fn no_package(class: &str) -> bool {
+    !class.contains('.') && !class.starts_with("mod_")
+}
+
 /// The mod whose code is closest to the error in a trace: the owner of the first frame
 /// that is not from the platform, or the mod that injected that frame into another class.
 /// `None` if there is no such frame; `Some(None)` if there is but the mod is not known.
 fn trace_owner<'m>(input: &'m DoctorInput, trace: &str) -> Option<Option<&'m ModFile>> {
     let frames = trace.lines().filter_map(|l| Some((l, FRAME.captures(l)?)));
+    let mut viewer = None;
     for (depth, (line, frame)) in frames.enumerate() {
         if depth < INJECTED_MAX_DEPTH
             && let Some(c) = INJECTED.captures(line)
         {
             return Some(file_of_id(input, &c[1]));
         }
+        if depth < INJECTED_MAX_DEPTH
+            && let Some(c) = ADDED.captures(line)
+            && let Some(m) = added_by(input, &c[1])
+        {
+            return Some(m);
+        }
         let class = frame[1].to_lowercase();
-        if !PLATFORM_PREFIXES.iter().any(|p| class.starts_with(p)) {
+        if VIEWERS.iter().any(|p| class.starts_with(p)) {
+            viewer.get_or_insert_with(|| class_owner(input, &class));
+        } else if !(PLATFORM_PREFIXES.iter().any(|p| class.starts_with(p)) || no_package(&class))
+            && (viewer.is_none() || FOR_A_VIEWER.is_match(&frame[1]))
+        {
             return Some(class_owner(input, &class));
         }
     }
-    None
+    viewer
 }
+
+// `AbstractMethodError: a.b.C.method()V`; since Java 15 `Receiver class a.b.C does not define…`.
+re!(
+    ABSTRACT,
+    r"AbstractMethodError: (?:Receiver class )?([\w$]+(?:[./][\w$]+)+?)(?:\.[\w$]+\(| does not define)"
+);
 
 /// The crash happened in a mod's code: the one the crash report names
 /// ("Suspected Mods") or the one closest to the error in the trace, starting with the
 /// root cause (the last "Caused by").
 pub(crate) fn mod_code_crash(input: &DoctorInput) -> Option<Diagnosis> {
-    let crash = input.crash_text.as_deref()?;
+    let Some(crash) = input.crash_text.as_deref() else {
+        let m = match &input.hs_err_text {
+            Some(hs_err) => native_owner(input, hs_err)?,
+            // A class for the other side: the mod that is called is not the one that should not be.
+            None if OTHER_SIDE.is_match(closing_error(input)?) => return None,
+            // The root cause goes last.
+            None => (closing_error(input)?
+                .split("Caused by:")
+                .collect::<Vec<_>>()
+                .iter()
+                .rev())
+            .find_map(|t| trace_owner(input, t))
+            .flatten()?,
+        };
+        return Some(crash_of(m, 50));
+    };
     let mut culprit: Option<&ModFile> = None;
+    let mut unknown = false;
     if let Some(c) = SUSPECTED.captures(crash) {
         let list = &c[1];
         let ids: Vec<String> = PAREN
@@ -712,43 +792,110 @@ pub(crate) fn mod_code_crash(input: &DoctorInput) -> Option<Diagnosis> {
             culprit = suspected_file(input, id);
         }
     }
+    // The class that lacks the method is the one that did not follow a change, not who calls it.
+    if culprit.is_none()
+        && let Some(c) = ABSTRACT.captures(crash)
+    {
+        culprit = class_owner(input, &c[1]);
+    }
     if culprit.is_none() {
         // The sections after the trace («-- Head --») repeat its frames.
         let (trace, sections) = crash.split_once("\n-- ").unwrap_or((crash, ""));
-        culprit = trace
+        let closest = trace
             .split("\nCaused by:")
             .collect::<Vec<_>>()
             .into_iter()
             .rev()
             .chain([sections])
-            .find_map(|t| trace_owner(input, t))
-            .flatten();
+            .find_map(|t| trace_owner(input, t));
+        // The code of a mod that is not known failed: what the game had in its hands says nothing.
+        unknown = matches!(closest, Some(None));
+        culprit = closest.flatten();
     }
-    let m = culprit?;
-    let id = stem_tokens(&m.file_name)
-        .first()
-        .cloned()
-        .unwrap_or_else(|| m.file_name.clone());
-    Some(
-        Diagnosis::new(
-            "mod_code_crash",
-            Category::ModConflict,
-            Severity::Critical,
-            60,
-            "Error inside a mod",
-            format!(
-                "The game closed inside the code of {}. A newer version of the mod usually fixes it; if not, disable it.",
-                m.file_name
-            ),
-        )
-        .culprit(id.clone())
-        .param("mod_file", &m.file_name)
-        .fix(FixAction::UpdateMod {
-            mod_id: id,
-            file_name: Some(m.file_name.clone()),
-        }),
-    )
+    // The game failed with something of a mod in its hands: a block, an entity. If what fails is
+    // that code of the game is missing, someone else changed it.
+    if culprit.is_none() && !unknown && !LINKAGE.is_match(crash) {
+        let own = IN_HANDS.captures_iter(crash);
+        return own
+            .filter_map(|c| class_owner(input, &c[1]))
+            .next()
+            .map(|m| crash_of(m, 55));
+    }
+    Some(crash_of(culprit?, 60))
 }
+
+// `Name: BC:pump // buildcraft.factory.TilePump`, `Entity Type: Mod.Bee (forestry.EntityBee)`.
+re!(
+    IN_HANDS,
+    r"(?m)^\s*(?:Name: [^\n/]*// |Entity Type: [^\n(]*\()([\w$]+(?:\.[\w$]+)+)"
+);
+
+re!(
+    LINKAGE,
+    r"\b(?:NoSuchMethodError|NoSuchFieldError|NoClassDefFoundError|IllegalAccessError|StackOverflowError|ConcurrentModificationException)\b"
+);
+
+re!(OTHER_SIDE, r"for invalid (?:side|dist)");
+
+fn crash_of(m: &ModFile, confidence: u8) -> Diagnosis {
+    let id = mod_id_of(m);
+    Diagnosis::new(
+        "mod_code_crash",
+        Category::ModConflict,
+        Severity::Critical,
+        confidence,
+        "Error inside a mod",
+        format!(
+            "The game closed inside the code of {}. A newer version of the mod usually fixes it; if not, disable it.",
+            m.file_name
+        ),
+    )
+    .culprit(id.clone())
+    .param("mod_file", &m.file_name)
+    .fix(FixAction::UpdateMod {
+        mod_id: id,
+        file_name: Some(m.file_name.clone()),
+    })
+}
+
+re!(NATIVE_LIBRARY, r"(?m)^# C\s+\[([^\]]+?)\+0x");
+re!(OUTSIDE_JAVA, r"(?m)^# Problematic frame:\s*\n# [CjJ]\s");
+// `j  a.b.C.method(I)V+12`, `J 109635 c2 a.b.C.method(II)B mod@1.0 (141 bytes)`.
+re!(
+    JAVA_FRAME,
+    r"(?m)^(?:# )?[jJ]\s+(?:\d+%?\s+(?:!?\s*)?(?:c1|c2|jvmci)\s+)?([\w$.]+)\.[\w$<>]+\("
+);
+
+/// The mod of an `hs_err`: the one that ships the library that failed or, without it, the one
+/// whose code is closest to the failure.
+fn native_owner<'m>(input: &'m DoctorInput, hs_err: &str) -> Option<&'m ModFile> {
+    if let Some(c) = NATIVE_LIBRARY.captures(hs_err) {
+        let library = c[1].to_lowercase();
+        let library = library.strip_prefix("lib").unwrap_or(&library);
+        let library = library.replace(['_', '-'], "");
+        let mut named = input.mods.iter().filter(|m| {
+            let name = joined_name(m);
+            m.enabled && name.len() > 4 && library.starts_with(&name)
+        });
+        if let (Some(m), None) = (named.next(), named.next()) {
+            return Some(m);
+        }
+    }
+    // A failure inside Java itself (its memory, its compiler) is not of the code that was running.
+    if !OUTSIDE_JAVA.is_match(hs_err) {
+        return None;
+    }
+    (JAVA_FRAME.captures_iter(hs_err))
+        // Who called the native code. If it was the game, the mods below it did nothing.
+        .find(|c| {
+            let class = c[1].to_lowercase();
+            !CALLS_NATIVE_CODE.iter().any(|p| class.starts_with(p))
+        })
+        .and_then(|c| class_owner(input, &c[1]))
+}
+
+/// What is between native code and whoever uses it.
+const CALLS_NATIVE_CODE: [&str; 6] = ["java.", "javax.", "jdk.", "sun.", "com.sun.", "org.lwjgl."];
 
 // --- packs y shaders (casos reales) -----------------------------------------------------------
 

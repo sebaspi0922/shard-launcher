@@ -275,15 +275,17 @@ pub fn read_archive<R: Read + Seek>(reader: R, file: &str, enabled: bool) -> Jar
     }
 }
 
-/// Packages (3 levels) of the jar's classes, without those of nested jars.
+/// Packages (up to 3 levels) of the jar's classes, without those of nested jars.
 fn class_packages<R: Read + Seek>(zip: &zip::ZipArchive<R>) -> Vec<String> {
     let mut out: Vec<String> = zip
         .file_names()
         .filter_map(|n| n.ok())
         .filter(|n| n.ends_with(".class") && !n.starts_with("META-INF/"))
         .filter_map(|n| {
-            let parts: Vec<&str> = n.split('/').collect();
-            (parts.len() > 3).then(|| parts[..3].join("."))
+            let (dir, _) = n.rsplit_once('/')?;
+            let parts: Vec<&str> = dir.split('/').take(3).collect();
+            // Old mods use short ones (`am2.items`); one like `com` alone says nothing.
+            (parts.len() > 1 || parts[0].len() > 3).then(|| parts.join("."))
         })
         .collect();
     out.sort();
