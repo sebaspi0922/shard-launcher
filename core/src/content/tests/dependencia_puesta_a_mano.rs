@@ -367,3 +367,68 @@ fn an_old_nested_library_does_not_reject_a_good_copy() {
     assert!(sirve(pide("2.1")));
     assert!(sirve(pide("1.5")));
 }
+
+/// Changing the version of a mod asks the same of a copy placed by hand as installing it: an old
+/// library that the new version does not accept does not take the place of the good one.
+#[tokio::test]
+async fn changing_version_keeps_the_dependency_when_the_copy_by_hand_is_too_old() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let library = fabric_mod(ID_DEPENDENCIA, VERSION_DEPENDENCIA, json!({}));
+    mount_simple(
+        &env.server,
+        DEPENDENCIA,
+        "mod",
+        ARCHIVO_DEPENDENCIA,
+        &library,
+    )
+    .await;
+    let old = fabric_mod(
+        "mod-a",
+        "1.0.0",
+        json!({"depends": {ID_DEPENDENCIA: ">=0.100.0"}}),
+    );
+    let new = fabric_mod(
+        "mod-a",
+        "2.0.0",
+        json!({"depends": {ID_DEPENDENCIA: ">=0.105.0"}}),
+    );
+    let mut v1 = Ver::new("v1", "A", "a-1.jar", &old);
+    v1.deps = vec![(DEPENDENCIA, "required")];
+    let mut v2 = Ver::new("v2", "A", "a-2.jar", &new);
+    v2.deps = vec![(DEPENDENCIA, "required")];
+    v2.number = "2.0.0";
+    mount_project(&env.server, "A", "mod").await;
+    mount_versions(&env.server, "A", vec![v1.json(&env.server)]).await;
+    Mock::given(method("GET"))
+        .and(path("/v2/version/v2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(v2.json(&env.server)))
+        .mount(&env.server)
+        .await;
+    mount_file(&env.server, "a-1.jar", &old).await;
+    mount_file(&env.server, "a-2.jar", &new).await;
+
+    let mods = game_dir(&env, &inst).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(
+        mods.join("fabric-api-0.100.jar"),
+        fabric_mod(ID_DEPENDENCIA, "0.100.0", json!({})),
+    )
+    .unwrap();
+    // The copy by hand is good for version 1: it is not installed again.
+    env.content
+        .install(&inst.id, Source::Modrinth, "A", None, None)
+        .await
+        .unwrap();
+    assert!(!mods.join(ARCHIVO_DEPENDENCIA).exists());
+
+    let (done, added) = env
+        .content
+        .change_version(&inst.id, "a-1.jar", "v2")
+        .await
+        .unwrap();
+    assert_eq!(done.file, "a-2.jar");
+    let added: Vec<_> = added.iter().map(|i| i.project_id.as_str()).collect();
+    assert_eq!(added, [DEPENDENCIA], "in mods/: {:?}", ids_activos(&mods));
+    assert!(mods.join(ARCHIVO_DEPENDENCIA).is_file());
+}

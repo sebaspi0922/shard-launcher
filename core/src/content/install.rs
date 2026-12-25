@@ -19,10 +19,11 @@ use super::{
     modrinth, pick_best, update_index,
 };
 use crate::backup::{BackupEntry, BackupRequest};
-use crate::doctor::metadata::{JarMeta, ModMeta};
+use crate::doctor::metadata::{JarMeta, ModMeta, read_jar};
 use crate::doctor::{ModFile, list_mods, read_jars};
 use crate::download::{DownloadTask, Verify, download_all, download_one, sha1_file};
 use crate::events::{Event, ProgressUnit, TaskGuard};
+use crate::fsutil::blocking;
 use crate::install::next_task_id;
 use crate::instance::Instance;
 use crate::paths::single_segment;
@@ -192,8 +193,9 @@ fn mods_de(jars: Vec<JarMeta>) -> Vec<Vec<ModMeta>> {
 /// With the dependencies already downloaded: removes (from the plan and from disk) those
 /// that the user had put by hand in `mods/` with another file name. The mod is recognized by
 /// the id its jar declares. If `mods/` cannot be read or the file cannot be deleted, the
-/// dependency stays as it was.
-async fn quitar_puestas_a_mano(game_dir: &Path, plan: &mut Plan) {
+/// dependency stays as it was. `asking` are mods that need those dependencies and are not in the
+/// plan: a copy has to be good for them too.
+async fn quitar_puestas_a_mano(game_dir: &Path, asking: &[ModMeta], plan: &mut Plan) {
     let nuevas: Vec<(usize, String)> = plan
         .planned
         .iter()
@@ -227,7 +229,7 @@ async fn quitar_puestas_a_mano(game_dir: &Path, plan: &mut Plan) {
     };
     let presentes: Vec<ModMeta> = mods_de(presentes).into_iter().flatten().collect();
     let bajadas = mods_de(bajadas);
-    let todos: Vec<ModMeta> = bajadas.iter().flatten().cloned().collect();
+    let todos: Vec<ModMeta> = bajadas.iter().flatten().chain(asking).cloned().collect();
 
     let mut quitar = Vec::new();
     for ((i, _), mods) in nuevas.iter().zip(&bajadas) {
@@ -644,17 +646,19 @@ impl Content {
                 depth: 0,
             })
             .collect();
-        self.install_queue(inst, source, queue, world, dry_run)
+        self.install_queue(inst, source, queue, world, &[], dry_run)
             .await
     }
 
-    /// `install_many` from its queue: depth 0 is what was requested; the rest, dependencies.
+    /// `install_many` from its queue: depth 0 is what was requested; the rest, dependencies (of
+    /// `asking`, if nothing was requested).
     async fn install_queue(
         &self,
         inst: Instance,
         source: Source,
         mut queue: VecDeque<Work>,
         world: Option<&str>,
+        asking: &[ModMeta],
         dry_run: bool,
     ) -> Result<InstallOutcome> {
         let game_dir = self.core.instance_game_dir(&inst.id)?;
@@ -741,7 +745,7 @@ impl Content {
                 download_all(self.core.http(), gone, concurrency, Verify::Size, |_, _| {}).await;
         }
         if result.is_ok() {
-            quitar_puestas_a_mano(&game_dir, &mut plan).await;
+            quitar_puestas_a_mano(&game_dir, asking, &mut plan).await;
         }
         let recorded = match result {
             Ok(_) => {
@@ -1268,13 +1272,7 @@ impl Content {
         self.backup_once(&inst.id, "antes de actualizar contenido", backup)
             .await?;
         // The game does not load a disabled file: it needs nothing yet.
-        let added = if u.enabled {
-            self.install_new_dependencies(&inst, u).await?
-        } else {
-            None
-        };
-        let mut done = self.apply_update(&inst.id, u).await?;
-        done.missing_dependencies = added.map_or(0, |o| o.missing_dependencies);
+        let (done, _) = self.replace_file(&inst, u, u.enabled).await?;
         Ok(Some(done))
     }
 
@@ -1330,28 +1328,21 @@ impl Content {
         let made = self
             .backup_before(&inst.id, "antes de actualizar contenido")
             .await?;
-        let changed: Result<_> = async {
-            let added = self.install_new_dependencies(&inst, &update).await?;
-            Ok((self.apply_update(&inst.id, &update).await?, added))
-        }
-        .await;
+        let changed = self.replace_file(&inst, &update, true).await;
         if changed.is_err() {
             self.drop_unused_backup(&inst.id, &list, &made).await;
         }
-        let (mut done, added) = changed?;
-        let Some(added) = added else {
-            return Ok((done, Vec::new()));
-        };
-        done.missing_dependencies = added.missing_dependencies;
-        Ok((done, added.installed))
+        let (done, added) = changed?;
+        Ok((done, added.map_or_else(Vec::new, |a| a.installed)))
     }
 
-    /// Installs the required dependencies of the new version that are missing. It goes before
-    /// `apply_update`: if they cannot be downloaded, the file stays as it was.
+    /// Installs the required dependencies of the new version that are missing. `new` is its file,
+    /// already downloaded: it says which versions of them it accepts.
     async fn install_new_dependencies(
         &self,
         inst: &Instance,
         update: &UpdateAvailable,
+        new: &Path,
     ) -> Result<Option<InstallOutcome>> {
         let deps: VecDeque<Work> = update
             .latest
@@ -1368,7 +1359,11 @@ impl Content {
             return Ok(None);
         }
         let world = update.file.split_once('/').map(|(world, _)| world);
-        self.install_queue(inst.clone(), update.latest.source, deps, world, false)
+        let source = update.latest.source;
+        let (new, file) = (new.to_path_buf(), update.file.clone());
+        let asking = blocking(move || Ok(read_jar(&new, &file, true))).await?;
+        let asking = mods_de(vec![asking]).concat();
+        self.install_queue(inst.clone(), source, deps, world, &asking, false)
             .await
             .map(Some)
     }
@@ -1446,13 +1441,12 @@ impl Content {
         for u in &report.updates {
             // The game may have been opened since the backup, as in `backup_once`.
             self.core.ensure_instance_stopped(&inst.id).await?;
-            if u.enabled
-                && let Some(added) = self.install_new_dependencies(&inst, u).await?
-            {
+            let (done, added) = self.replace_file(&inst, u, u.enabled).await?;
+            if let Some(added) = added {
                 report.dependencies.extend(added.installed);
                 report.warnings.extend(added.warnings);
             }
-            report.applied.push(self.apply_update(&inst.id, u).await?);
+            report.applied.push(done);
         }
         Ok(report)
     }
@@ -1466,6 +1460,17 @@ impl Content {
         update: &UpdateAvailable,
     ) -> Result<UpdatedContent> {
         let inst = self.core.find_instance(instance).await?;
+        Ok(self.replace_file(&inst, update, false).await?.0)
+    }
+
+    /// `apply_update` that can also install, before touching the file, the required dependencies
+    /// that the new version is missing: if they cannot be downloaded, the file stays as it was.
+    async fn replace_file(
+        &self,
+        inst: &Instance,
+        update: &UpdateAvailable,
+        dependencies: bool,
+    ) -> Result<(UpdatedContent, Option<InstallOutcome>)> {
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let UpdatePlan {
             new_file,
@@ -1487,10 +1492,17 @@ impl Content {
             };
             download_one(self.core.http(), &task).await
         };
-        if let Err(e) = downloaded {
-            let _ = tokio::fs::remove_file(&tmp).await;
-            return Err(e);
-        }
+        let ready = match downloaded {
+            Ok(()) if dependencies => self.install_new_dependencies(inst, update, &tmp).await,
+            r => r.map(|()| None),
+        };
+        let added = match ready {
+            Ok(added) => added,
+            Err(e) => {
+                let _ = tokio::fs::remove_file(&tmp).await;
+                return Err(e);
+            }
+        };
         let swapped = async {
             // A backup of another update that is being written would miss this file: it lists the
             // old one at the start and copies it later. Not before the download, which would make
@@ -1558,16 +1570,17 @@ impl Content {
         // chosen changes name, the choice follows it.
         if update.file != new_entry_file {
             follow_pack_choice(&game_dir, update.kind, &update.file, &new_entry_file).await?;
-            self.follow_horizon_shader(&inst, update.kind, &update.file, Some(&new_entry_file))
+            self.follow_horizon_shader(inst, update.kind, &update.file, Some(&new_entry_file))
                 .await?;
         }
-        Ok(UpdatedContent {
+        let done = UpdatedContent {
             kind: update.kind,
             file: new_entry_file,
             from_version: update.current_version.clone(),
             to_version: update.latest.version_number.clone(),
-            missing_dependencies: 0,
-        })
+            missing_dependencies: added.as_ref().map_or(0, |a| a.missing_dependencies),
+        };
+        Ok((done, added))
     }
 
     /// Recognizes by SHA-1 (Modrinth) the files of unknown origin and fills in their provenance
