@@ -284,6 +284,7 @@
   "settingsSaveFailed": "Couldn’t save settings",
   "memoryGb": "{value} GB",
   "openFolder": "Open folder",
+  "openPathFailed": "Couldn't open {path}",
   "previous": "Previous",
   "next": "Next",
   "install": "Install",

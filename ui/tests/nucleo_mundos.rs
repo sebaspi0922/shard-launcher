@@ -293,6 +293,8 @@ fn mundos_y_capturas_con_el_nucleo_real() {
             .row_data(0)
             .is_some_and(|i| i.image.size().width == 600)
     });
+    #[cfg(target_os = "linux")]
+    a_folder_that_nothing_opens_is_said(&ui, ctl.clone(), dir.path());
     click(&by_id(&ui, "shot")[0]);
     let s = ui.as_weak();
     wait("imagen completa", move || {
@@ -316,6 +318,53 @@ fn mundos_y_capturas_con_el_nucleo_real() {
         st.get_items().row_count() == 0 && !st.get_viewer_open()
     });
     assert!(!game.join("screenshots/uno.png").exists());
+}
+
+/// Without a file manager, or without xdg-open: the notice says where the folder is.
+#[cfg(target_os = "linux")]
+fn a_folder_that_nothing_opens_is_said(ui: &MainWindow, ctl: std::rc::Rc<Controller>, dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    shard_ui::backend::install(ctl);
+    let bin = dir.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    // SAFETY: the only test of this process, and nothing else reads the variables here.
+    unsafe { std::env::set_var("PATH", &bin) };
+    let (program, opened) = (bin.join("xdg-open"), dir.join("opened"));
+    let answer = |code: u8| {
+        let script = format!(
+            "#!/bin/sh\necho \"$1\" >> '{}'\nexit {code}\n",
+            opened.display()
+        );
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let press = || {
+        ui.set_toast_message("".into());
+        ui.set_toast_error(false);
+        click(&by_id(ui, "shots-folder")[0]);
+    };
+    let said = |what: &str| {
+        let s = ui.as_weak();
+        wait(what, move || {
+            let ui = s.unwrap();
+            ui.get_toast_error() && ui.get_toast_message().contains("screenshots")
+        });
+    };
+
+    press();
+    said("the notice without xdg-open");
+    answer(3);
+    press();
+    said("the notice when xdg-open finds no program");
+    answer(0);
+    press();
+    let list = opened.clone();
+    wait("the folder opened", move || {
+        std::fs::read_to_string(&list).is_ok_and(|t| t.lines().count() == 2)
+    });
+    let later = std::time::Instant::now() + std::time::Duration::from_millis(400);
+    wait("a late notice", move || std::time::Instant::now() > later);
+    assert_eq!(ui.get_toast_message(), "");
 }
 
 /// Adding a datapack the world already has: the notice does not say that some input is wrong.
