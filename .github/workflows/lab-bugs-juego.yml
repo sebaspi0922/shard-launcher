@@ -13,11 +13,16 @@ jobs:
           sudo useradd -m probe; J=$JAVA_HOME_21_X64/bin/java; U=$(id -u probe)
           show() { echo "exit $1"; grep -nE 'Exception|ailed|rror' out.txt | cut -c1-220 | sort -t: -k2 -u | head -14; echo "-- tail"; tail -6 out.txt | cut -c1-220; }
           prep() { sudo rm -rf mc; mkdir mc; echo '{"profiles":{}}' > mc/launcher_profiles.json; cp $1.jar mc/i.jar; sudo chown -R probe mc; }
+          show() { echo "exit $1"; grep -nE 'Exception|ailed|rror:|roblem|nable' out.txt | grep -vE '  Data |\.class' | cut -c1-260 | sort -t: -k2 -u | head -20; echo "-- tail"; tail -8 out.txt | cut -c1-260; }
+          run() { sudo $NET sudo -u probe sh -c "cd mc && $J -jar i.jar --installClient $D/mc" > out.txt 2>&1; }
           for k in forge neo; do
-            prep $k; echo "== $k no-network"
-            timeout 60 sudo unshare -n sudo -u probe sh -c "cd mc && $J -jar i.jar --installClient $D/mc" > out.txt 2>&1; show $?
-            prep $k; echo "== $k cut-halfway"
-            (sleep 5; sudo iptables -I OUTPUT -p tcp --dport 443 -m owner --uid-owner $U -j REJECT --reject-with tcp-reset) &
-            timeout 60 sudo -u probe sh -c "cd mc && $J -jar i.jar --installClient $D/mc" > out.txt 2>&1; show $?; wait
-            sudo iptables -D OUTPUT -p tcp --dport 443 -m owner --uid-owner $U -j REJECT --reject-with tcp-reset
+            prep $k; NET=env; run; echo "full install: $?"
+            sudo mv mc/libraries libs
+            NET="unshare -n"
+            echo "== $k libraries-without-network"; run; show $?
+            sudo rm -rf mc/libraries; sudo cp -r libs mc/libraries; sudo chown -R probe mc
+            # every jar is there, but not what the steps make or download
+            sudo find mc/libraries/net/minecraft mc/libraries/net/neoforged/neoforge mc/libraries/net/minecraftforge/forge -type f -delete
+            echo "== $k steps-without-network"; run; show $?
+            sudo rm -rf libs
           done
