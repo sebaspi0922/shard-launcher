@@ -2992,6 +2992,10 @@ async fn lan(core: &Core, out: &Out, cmd: LanCmd) -> Result<()> {
                     "e4mc is installed ({f}), but it is not for this loader and Minecraft \
                      version: `shard lan setup {id}` installs the right build, if there is one."
                 ),
+                (Some(f), false) if st.compatible == Some(true) => println!(
+                    "e4mc is installed ({f}), but a mod it needs is missing, off or for another \
+                     version: `shard lan setup {id}` puts it right, if there is a build for it."
+                ),
                 (Some(f), false) => {
                     println!("e4mc is installed but off ({f}): `shard lan setup {id}` turns it on.")
                 }

@@ -751,4 +751,83 @@ mod tests {
             );
         });
     }
+
+    /// From 1.21.4 to 1.21.11 with e4mc active: the same e4mc build lists both, but the installed
+    /// Fabric API is only for 1.21.4 and `lan_setup` would replace it. The tab offers «Preparar
+    /// para amigos», it does not say «Listo».
+    #[test]
+    fn an_old_fabric_api_can_be_replaced_from_the_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let core = lcore::Core::open(lcore::Options {
+                data_dir: Some(dir.path().to_path_buf()),
+                offline: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+            let id = core
+                .create_instance(lcore::instance::NewInstance {
+                    name: "Humo".into(),
+                    game: lcore::instance::GameVersion {
+                        mc: "1.21.11".into(),
+                        loader: LoaderKind::Fabric,
+                        loader_version: None,
+                        extra: Default::default(),
+                    },
+                })
+                .await
+                .unwrap()
+                .id;
+            let write = |path: String, body: String| {
+                let path = dir.path().join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, body).unwrap();
+            };
+            for jar in ["e4mc.jar", "fabric-api.jar"] {
+                write(format!("instances/{id}/game/mods/{jar}"), "jar".into());
+            }
+            let index = serde_json::json!({"schema": 1, "files": [
+                {"type": "mod", "file": "e4mc.jar", "enabled": true, "source": "modrinth",
+                 "project_id": "qANg5Jrr", "version_id": "8wsUJ306"},
+                {"type": "mod", "file": "fabric-api.jar", "enabled": true, "source": "modrinth",
+                 "project_id": "P7dR8mSH", "version_id": "fapi-1214"},
+            ]});
+            write(format!("instances/{id}/content.json"), index.to_string());
+            // Modrinth's answers in the HTTP cache (named after the SHA-256 of their URL): the
+            // builds of e4mc and of Fabric API for Fabric 1.21.11.
+            let e4mc = serde_json::json!([{
+                "id": "8wsUJ306", "project_id": "qANg5Jrr",
+                "game_versions": ["1.21.4", "1.21.11"], "loaders": ["fabric", "quilt"],
+                "dependencies": [{"project_id": "P7dR8mSH", "dependency_type": "required"}],
+            }]);
+            let fabric_api = serde_json::json!([{
+                "id": "fapi-12111", "project_id": "P7dR8mSH",
+                "game_versions": ["1.21.11"], "loaders": ["fabric"],
+            }]);
+            for (hash, body) in [
+                ("720209c36d3ad4072cfdf6bb48c8546c", e4mc),
+                ("01f953464f3a415067a9153342c2a2b4", fabric_api),
+            ] {
+                let entry = serde_json::json!({
+                    "url": "", "etag": null, "last_modified": null, "fetched_at": 0,
+                    "body": body.to_string(),
+                });
+                write(format!("cache/http/{hash}.json"), entry.to_string());
+            }
+            let opts = LanSetupOptions {
+                dry_run: true,
+                ..Default::default()
+            };
+            let plan = core.lan_setup(&id, opts).await.unwrap();
+            assert_eq!(plan.removed, ["fabric-api.jar"]);
+
+            let check = check_in_core(&core, &id).await.unwrap();
+            assert_eq!(check, Check::Missing);
+        });
+    }
 }

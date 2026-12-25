@@ -745,6 +745,34 @@ async fn preparing_again_brings_back_a_deleted_fabric_api() {
     );
 }
 
+/// The status agrees with what preparing would do: without the right Fabric API active, e4mc does
+/// not start and it is not ready.
+#[tokio::test]
+async fn without_its_fabric_api_e4mc_is_not_ready() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    let file = "mod/fabric-api-0.119.2+1.21.4.jar";
+    // 1.21.1 has e4mc, but no Fabric API.
+    for case in ["1.21.11", "1.21.1", "off", "missing"] {
+        let inst = instancia(&env, "1.21.4", LoaderKind::Fabric).await;
+        let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+        assert!(r.status.enabled);
+        match case {
+            "off" => drop(env.content.set_enabled(&inst.id, file, false).await),
+            "missing" => drop(env.content.remove(&inst.id, file).await),
+            mc => cambiar_juego(&env, &inst, mc, LoaderKind::Fabric).await,
+        }
+
+        let st = env.content.lan_status(&inst.id).await.unwrap();
+        assert!(st.installed && !st.enabled, "{case}: {st:?}");
+        assert_eq!(st.compatible, Some(true), "{case}");
+        match env.content.lan_setup(&inst.id, todo(false)).await {
+            Ok(r) => assert!(r.changed && r.status.enabled, "{case}: {:?}", r.status),
+            Err(e) => assert_eq!((case, e.kind()), ("1.21.1", "lan_unsupported")),
+        }
+    }
+}
+
 /// Fabric API is there but turned off: e4mc does not start without it, so preparing turns it on,
 /// as it does with e4mc itself.
 #[tokio::test]
