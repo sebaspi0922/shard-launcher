@@ -590,7 +590,14 @@ pub async fn ping_server(address: &str) -> Result<ServerStatus> {
 
 /// Like [`ping_server`], without a cache and with options.
 pub async fn ping_server_with(address: &str, opts: &PingOptions) -> Result<ServerStatus> {
-    let (host, port) = split_address(address)?;
+    let (mut host, port) = split_address(address)?;
+    // Not every system resolves an international name (`müller.example`): its ASCII form
+    // (`xn--…`) works in all of them.
+    if !host.is_ascii()
+        && let Ok(ascii) = url::Host::parse(&host)
+    {
+        host = ascii.to_string();
+    }
     let (target_host, target_port) = resolve_endpoint(&host, port).await;
     let resolved = display_endpoint(&target_host, target_port);
     let started = Instant::now();
@@ -622,7 +629,7 @@ pub async fn ping_server_with(address: &str, opts: &PingOptions) -> Result<Serve
     let _ = stream.set_nodelay(true);
     let connect_ms = started.elapsed().as_millis() as u64;
 
-    // The handshake carries the host the user wrote and the real port.
+    // The handshake carries the host the user wrote (not the one of the SRV) and the real port.
     match exchange(&mut stream, &host, target_port, opts).await {
         Ok((json, latency)) => {
             let mut status = status_from_json(&json, address, resolved);
@@ -1498,6 +1505,22 @@ mod tests {
         assert!(!ping_server(&address).await.unwrap().online);
         let status = ping_server(&address).await.unwrap();
         assert!(status.online, "{:?}", status.error);
+    }
+
+    /// Full-width letters are the only international name that leads to this machine without a
+    /// DNS: their ASCII form is `localhost`.
+    #[tokio::test]
+    async fn an_international_name_is_resolved_in_its_ascii_form() {
+        let fake = fake_server(Mode::Normal, status_json(), Duration::ZERO).await;
+        let port = fake.address.rsplit(':').next().unwrap();
+        let address = format!("ｌｏｃａｌｈｏｓｔ:{port}");
+        let status = ping_server_with(&address, &PingOptions::default())
+            .await
+            .unwrap();
+        assert!(status.online, "{:?}", status.error);
+        assert_eq!(status.address, address);
+        let (_, host, _, _) = fake.handshake.lock().unwrap().clone().unwrap();
+        assert_eq!(host, "localhost");
     }
 
     #[tokio::test]
