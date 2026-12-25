@@ -804,6 +804,15 @@ pub fn with(f: impl FnOnce(&Content)) {
 
 // --- Controlador (hilo de la UI) -----------------------------------------
 
+/// What is said when an install ends.
+#[derive(Default)]
+struct InstallNotice {
+    /// (instance, project).
+    install: (String, String),
+    text: String,
+    error: bool,
+}
+
 /// Target of the installation when entering from an instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
@@ -947,10 +956,10 @@ pub struct Content {
     /// Progreso de la etapa `modpack` (hecho, total).
     modpack_progress: Cell<Option<(u64, u64)>>,
     debounce: slint::Timer,
-    /// The last install that failed: its project and its notice.
-    failed_install: RefCell<(String, String)>,
-    /// The notice of another install, until that one has been read.
-    after_failure: slint::Timer,
+    /// The last install notice shown, and those that wait for it to be read.
+    install_notice: RefCell<InstallNotice>,
+    waiting_notices: RefCell<Vec<InstallNotice>>,
+    notices_timer: slint::Timer,
     items: Rc<VecModel<ProjectItem>>,
     edition_items: Rc<VecModel<PillItem>>,
     versions: Rc<VecModel<SheetVersion>>,
@@ -1125,8 +1134,9 @@ impl Content {
             modpack: RefCell::default(),
             modpack_progress: Cell::new(None),
             debounce: slint::Timer::default(),
-            failed_install: RefCell::default(),
-            after_failure: slint::Timer::default(),
+            install_notice: RefCell::default(),
+            waiting_notices: RefCell::default(),
+            notices_timer: slint::Timer::default(),
             items: Rc::new(VecModel::default()),
             edition_items: Rc::new(VecModel::default()),
             versions: Rc::new(VecModel::default()),
@@ -1619,15 +1629,13 @@ impl Content {
                 ("instance", name.as_str()),
                 ("reason", f.message.as_str()),
             ];
-            let text = message(&lang, "installFailed", &args);
-            self.shell.toast(&text, true);
-            *self.failed_install.borrow_mut() = (req.project.clone(), text);
+            self.toast_install(req, message(&lang, "installFailed", &args), true);
         };
         match result {
             Ok(out) => {
                 self.actions.load_installed(&req.instance_id);
                 let (text, error) = install_toast(&lang, &req.project_title, &name, &out);
-                self.toast_installed(&req.project, &text, error);
+                self.toast_install(req, text, error);
             }
             // The author does not allow downloading it from other apps: the project page says how
             // and opens its page. Only this project's page is touched, and without overwriting
@@ -1675,26 +1683,55 @@ impl Content {
         self.refresh();
     }
 
-    /// Notice of an install that ended. The failure of another one is said nowhere else: while it
-    /// is on screen, this one waits.
-    fn toast_installed(&self, project: &str, text: &str, error: bool) {
-        let unread = {
-            let (failed, notice) = &*self.failed_install.borrow();
-            failed != project
+    /// Notice of an install that ended. What went wrong in another one is said nowhere else:
+    /// while it is on screen, this one waits.
+    fn toast_install(&self, req: &InstallRequest, text: String, error: bool) {
+        let install = (req.instance_id.clone(), req.project.clone());
+        let covers = {
+            let shown = self.install_notice.borrow();
+            shown.error
+                && shown.install != install
                 && self.ui().is_some_and(|ui| {
-                    ui.get_toast_shown() && ui.get_toast_message() == notice.as_str()
+                    ui.get_toast_shown() && ui.get_toast_message() == shown.text.as_str()
                 })
         };
-        if !unread {
-            self.after_failure.stop();
-            return self.shell.toast(text, error);
+        // Of the good ones only the last is said, and a new try replaces what the last one said.
+        self.waiting_notices
+            .borrow_mut()
+            .retain(|n| n.error && n.install != install);
+        let notice = InstallNotice {
+            install,
+            text,
+            error,
+        };
+        if !covers {
+            return self.show_install_notice(notice);
         }
-        let (project, text) = (project.to_owned(), text.to_owned());
-        self.after_failure.start(
-            slint::TimerMode::SingleShot,
-            std::time::Duration::from_millis(250),
-            move || with(|c| c.toast_installed(&project, &text, error)),
+        self.waiting_notices.borrow_mut().push(notice);
+        self.notices_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(250),
+            || with(|c| c.next_install_notice()),
         );
+    }
+
+    fn show_install_notice(&self, notice: InstallNotice) {
+        self.shell.toast(&notice.text, notice.error);
+        *self.install_notice.borrow_mut() = notice;
+    }
+
+    /// The first notice that waits, once there is no other on screen (from any part of the app).
+    fn next_install_notice(&self) {
+        if self.ui().is_some_and(|ui| ui.get_toast_shown()) {
+            return;
+        }
+        let mut waiting = self.waiting_notices.borrow_mut();
+        if waiting.is_empty() {
+            return self.notices_timer.stop();
+        }
+        let next = waiting.remove(0);
+        drop(waiting);
+        self.show_install_notice(next);
     }
 
     // --- Ficha ---

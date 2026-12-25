@@ -2192,6 +2192,85 @@ fn a_mod_page_without_instances_does_not_ask_to_choose_one() {
     );
 }
 
+/// Half seconds, of the next eight, in which a notice with `what` is on screen.
+fn half_seconds_shown(a: &App, what: &str) -> usize {
+    let mut shown = 0;
+    for _ in 0..16 {
+        if a.ui.get_toast_shown() && toast(&a.ui).contains(what) {
+            shown += 1;
+        }
+        settle();
+    }
+    shown
+}
+
+fn partial() -> Result<Outcome, Failure> {
+    Ok(Outcome {
+        skipped: 1,
+        ..Default::default()
+    })
+}
+
+/// While the notice of a good install waits, another part of the app says something: it is read.
+fn a_waiting_notice_does_not_cover_what_came_later() {
+    let a = anadir_a_survival();
+    let id = "survival-amigos";
+    a.content
+        .install_done(&pedido(id, "lithium", "Lithium"), Err(fail()));
+    a.content
+        .install_done(&pedido(id, "sodium", "Sodium"), Ok(Outcome::default()));
+    settle();
+    // What «Actualizar todo» says when one of them failed.
+    a.ctl
+        .toast("3 actualizados, 1 con error. Sin conexión", true);
+    let shown = half_seconds_shown(&a, "1 con error");
+    assert!(shown >= 4, "on screen {shown} half seconds");
+}
+
+/// Of two notices that wait, the one that says that something is missing is not lost.
+fn two_notices_that_wait_are_both_read() {
+    let a = anadir_a_survival();
+    let id = "survival-amigos";
+    a.content
+        .install_done(&pedido(id, "lithium", "Lithium"), Err(fail()));
+    a.content
+        .install_done(&pedido(id, "iris", "Iris"), partial());
+    settle();
+    settle();
+    a.content
+        .install_done(&pedido(id, "sodium", "Sodium"), Ok(Outcome::default()));
+    let shown = half_seconds_shown(&a, "Iris");
+    assert!(shown >= 4, "on screen {shown} half seconds");
+}
+
+/// An install that left out a dependency is said nowhere else either.
+fn an_install_with_something_missing_can_be_read() {
+    let a = anadir_a_survival();
+    let id = "survival-amigos";
+    a.content
+        .install_done(&pedido(id, "iris", "Iris"), partial());
+    a.content
+        .install_done(&pedido(id, "sodium", "Sodium"), Ok(Outcome::default()));
+    let shown = half_seconds_shown(&a, "Iris");
+    assert!(shown >= 4, "on screen {shown} half seconds");
+}
+
+/// The project that failed is installed at last: that is said at once, and what was waiting for
+/// its failure to be read comes after.
+fn a_new_try_that_ends_well_does_not_lose_a_waiting_notice() {
+    let a = anadir_a_survival();
+    let id = "survival-amigos";
+    let lithium = pedido(id, "lithium", "Lithium");
+    a.content.install_done(&lithium, Err(fail()));
+    a.content
+        .install_done(&pedido(id, "iris", "Iris"), partial());
+    settle();
+    a.content.install_done(&lithium, Ok(Outcome::default()));
+    assert!(toast(&a.ui).contains("Lithium") && !a.ui.get_toast_error());
+    let shown = half_seconds_shown(&a, "Iris");
+    assert!(shown >= 4, "on screen {shown} half seconds");
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -2241,4 +2320,8 @@ fn contenido_y_servidores() {
     a_page_knows_the_install_started_from_its_card();
     a_failed_install_can_be_read_when_another_one_ends();
     a_mod_page_without_instances_does_not_ask_to_choose_one();
+    a_waiting_notice_does_not_cover_what_came_later();
+    two_notices_that_wait_are_both_read();
+    an_install_with_something_missing_can_be_read();
+    a_new_try_that_ends_well_does_not_lose_a_waiting_notice();
 }
