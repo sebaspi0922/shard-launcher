@@ -142,6 +142,8 @@ class Player(marathon.Marathon):
         args.cases = 0
         super().__init__(args, pack)
         self.probe = Path(args.probe).resolve()
+        # `bin-doctor-<name>-<system>/shard`: other versions of the Doctor read the same game.
+        self.doctors = {p.parent.name.split("-")[2]: str(p.resolve()) for p in sorted(Path(args.doctors or "none").glob("*/shard*"))}
         self.eyes = self.work / "eyes"
         jdk = os.environ.get("LAB_JDK")
         self.jdk = Path(jdk) / "bin" if jdk else None
@@ -459,6 +461,11 @@ class Player(marathon.Marathon):
         out = {"game": self.play(tag)}
         out["kept"] = self.collect(tag)
         _, out["report"] = self.shard("doctor", self.id)
+        mine, out["others"] = self.bin, {}
+        for name, path in self.doctors.items():
+            self.bin = path
+            _, out["others"][name] = self.shard("doctor", self.id)
+        self.bin = mine
         return out
 
     def run(self):
@@ -521,6 +528,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--shard", required=True)
     ap.add_argument("--probe", required=True, help="the folder that probe/build.sh wrote")
+    ap.add_argument("--doctors", help="a folder with other versions of Shard")
     ap.add_argument("--data", required=True, help="a folder of its own")
     ap.add_argument("--out", required=True)
     ap.add_argument("--minutes", type=int, default=60, help="after this, nothing more than the tries")

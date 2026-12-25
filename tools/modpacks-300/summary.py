@@ -42,8 +42,10 @@ def outcome(r):
     return g["world"] if g["menu"] == "menu" else f"menu_{g['menu']}"
 
 
-def row(r):
+def row(r, doctor=None):
     o, tries = outcome(r), r.get("tries") or []
+    if doctor:
+        tries = [{**t, "report": t["others"].get(doctor, {})} for t in tries]
     ds = [d for t in tries if good(t) for d in seen(t["report"])] if o == "world" else []
     menu = any(t["game"]["menu"] == "menu" for t in tries) if o != "world" else True
     if o not in ("world", "not_installed", "lab_error"):
@@ -75,11 +77,12 @@ def main():
     ap.add_argument("--half", default="work", choices=["work", "final", "all"])
     ap.add_argument("--packs", action="store_true")
     ap.add_argument("--open-final", action="store_true")
+    ap.add_argument("--doctor", help="what another version of the Doctor says of the same games")
     a = ap.parse_args()
     if a.packs and a.half != "work" and not a.open_final:
         ap.error("the packs of the final half are not listed while there is something to correct")
     results = load(a.folder, a.half)
-    rows = [row(r) for r in results]
+    rows = [row(r, a.doctor) for r in results]
     if a.packs:
         for r, x in sorted(zip(results, rows), key=lambda p: (p[1]["outcome"], p[0]["slug"])):
             i = r.get("install", {})

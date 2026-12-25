@@ -72,6 +72,8 @@ jobs:
         run: $(command -v python3 || command -v python) tools/modpacks-300/yield_first.py ${{ matrix.j.n }} ${{ needs.plan.outputs.parallel }}
       - uses: actions/download-artifact@v4
         with: { name: "bin-${{ matrix.j.tag }}-${{ matrix.j.os }}", path: bin }
+      - uses: actions/download-artifact@v4
+        with: { pattern: "bin-doctor-*-${{ matrix.j.os }}", path: doctors }
       - name: A screen (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -110,7 +112,7 @@ jobs:
       - name: Play
         env: { GH_TOKEN: "${{ github.token }}", SLUGS: "${{ matrix.j.slugs }}" }
         run: |
-          chmod +x bin/* || true
+          chmod +x bin/* doctors/*/* || true
           export LAB_JDK="$JAVA_HOME_21_X64"
           bash tools/modpacks-300/probe/build.sh probe-out
           py=python
@@ -126,7 +128,7 @@ jobs:
             "$py" tools/modpacks-300/yield_first.py ${{ matrix.j.n }} ${{ needs.plan.outputs.parallel }} || { echo "LEFT FOR LATER: $slug and the rest"; break; }
             echo "PACK $slug"
             env -u GH_TOKEN $(env | grep -o '^JAVA_HOME[^=]*' | sed 's/^/-u /') \
-              "$py" -I tools/modpacks-300/play.py --shard "$(ls -d bin/shard*)" --probe probe-out --data "$RUNNER_TEMP/packs" --out out "$slug" || true
+              "$py" -I tools/modpacks-300/play.py --shard "$(ls -d bin/shard*)" --probe probe-out --doctors doctors --data "$RUNNER_TEMP/packs" --out out "$slug" || true
             "$py" -I tools/modpacks-300/results.py print out
             rm -rf out
             df -h "$RUNNER_TEMP" | tail -1
