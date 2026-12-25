@@ -763,7 +763,7 @@ enum HorizonCmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Move the instance to the newest build; the previous one is kept.
+    /// Move the instance to the newest build (with a backup first); the previous one is kept.
     Update {
         instance: String,
         #[arg(long)]

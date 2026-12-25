@@ -938,10 +938,15 @@ Microsoft account (`microsoft_required`, 6) unless it is already up to date.
 ### `horizon update <inst> [--dry-run]`
 
 Moves the instance to the latest release; the previous build stays on disk.
+Like `instance update-loader`, it makes a backup before changing the instance
+(`backup`, only if something changes), because a build for a newer Minecraft
+converts the worlds; with the game open it fails with `instance_running` (7) and
+the instance stays as it was.
 
 ```json
-{"instance_id": "rust-ms", "dry_run": true, "from": "nightly-2026-11-13-9f42064",
- "to": "nightly-2026-12-13-7ec3f5b", "updated": true}
+{"instance_id": "rust-ms", "dry_run": false, "from": "nightly-2026-11-13-9f42064",
+ "to": "nightly-2026-12-13-7ec3f5b", "updated": true,
+ "backup": {"id": "…", "label": "antes de actualizar Horizon desde nightly-2026-11-13-9f42064", "...": "..."}}
 ```
 
 ### Horizon mod registry

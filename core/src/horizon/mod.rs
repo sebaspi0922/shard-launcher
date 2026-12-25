@@ -24,6 +24,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 
 use crate::auth::{AccountKind, AuthError};
+use crate::backup::BackupEntry;
 use crate::download::{DownloadTask, Sha256File, Verify};
 use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::file_lock::take_turn;
@@ -94,6 +95,9 @@ pub struct HorizonUpdate {
     pub from: Option<String>,
     pub to: String,
     pub updated: bool,
+    /// Backup made before changing it (only if it changed and without `dry_run`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backup: Option<BackupEntry>,
 }
 
 /// Name of an executable of the build on this platform.
@@ -506,7 +510,8 @@ impl Core {
     }
 
     /// Switches the instance to the newest build. The previous one stays on disk until it is
-    /// deleted by hand (in case the new one does not start).
+    /// deleted by hand (in case the new one does not start). Like a version change, it makes a
+    /// backup first: a build for a newer Minecraft converts the worlds when it opens them.
     pub async fn update_horizon_instance(
         &self,
         instance_id: &str,
@@ -522,17 +527,24 @@ impl Core {
         let install = self.install_horizon_build("latest", dry_run).await?;
         let from = instance.game.loader_version.clone();
         let updated = from.as_deref() != Some(install.tag.as_str());
+        let mut backup = None;
         if updated && !dry_run {
             let b = install
                 .build
                 .as_ref()
                 .expect("without dry_run there is a build");
-            let (tag, mc) = (b.tag.clone(), b.info.minecraft.clone());
-            self.update_instance(&instance.id, |i| {
-                i.game.loader_version = Some(tag);
-                i.game.mc = mc;
-            })
-            .await?;
+            let game = GameVersion {
+                mc: b.info.minecraft.clone(),
+                loader_version: Some(b.tag.clone()),
+                ..instance.game
+            };
+            let label = format!(
+                "antes de actualizar Horizon desde {}",
+                from.as_deref().unwrap_or("?")
+            );
+            (_, backup) = self
+                .change_instance_version(&instance.id, game, Some(label))
+                .await?;
         }
         Ok(HorizonUpdate {
             instance_id: instance.id,
@@ -540,6 +552,7 @@ impl Core {
             from,
             to: install.tag,
             updated,
+            backup,
         })
     }
 

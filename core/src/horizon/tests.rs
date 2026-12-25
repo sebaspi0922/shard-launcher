@@ -1117,3 +1117,85 @@ async fn a_build_left_empty_by_a_power_cut_is_installed_again() {
         core.probe_horizon(&build.dir).await.unwrap();
     }
 }
+
+/// An instance played on a build for Minecraft 26.3, with a world, when the latest nightly is
+/// already for 26.4.1 (installed with `horizon install`, so `latest` only asks for the list).
+async fn played_before_a_new_minecraft(core: &Core, dir: &Path) -> (Instance, MockServer) {
+    let (_, instance) = instancia_horizon(core, dir).await;
+    let world = core.instance_game_dir(&instance.id).unwrap();
+    std::fs::create_dir_all(world.join("saves/World")).unwrap();
+    std::fs::write(world.join("saves/World/level.dat"), "26.3").unwrap();
+
+    let new = dir.join("nightly-2026-12-04-abc1234");
+    fake_build(&new);
+    let on = |text: &str| text.replace(r#""minecraft": "26.3""#, r#""minecraft": "26.4.1""#);
+    let client = client_script(&on(api::tests_fixtures::CLIENT));
+    let prepare = prepare_script(&on(api::tests_fixtures::PREPARE));
+    write_exe(&new.join("horizon-client"), &client);
+    write_exe(&new.join("horizon-prepare"), &prepare);
+    let build = core.import_horizon_build(&new, None, false).await.unwrap();
+    assert_eq!(build.info.minecraft, "26.4.1");
+    let archive = release::platform_archive().unwrap();
+    let server = release_server(archive, b"not downloaded", None).await;
+    point_to(core, &server).await;
+    (instance, server)
+}
+
+/// Another Minecraft converts the worlds for good: `horizon update` makes a backup first, like
+/// `instance update-loader` and the version change.
+#[tokio::test]
+async fn an_update_to_another_minecraft_makes_a_backup_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), false).await;
+    let (instance, _server) = played_before_a_new_minecraft(&core, dir.path()).await;
+
+    let r = core
+        .update_horizon_instance(&instance.id, false)
+        .await
+        .unwrap();
+    assert!(r.updated);
+    let now = core.get_instance(&instance.id).await.unwrap();
+    assert_eq!(now.game.mc, "26.4.1");
+    let backups = core.list_backups(&instance.id).await.unwrap();
+    assert_eq!(backups.len(), 1, "no backup from before the update");
+    let backup = r.backup.unwrap();
+    assert_eq!(backup.id, backups[0].id);
+
+    // The backup gives back the world and the build it was played on.
+    let level = core.instance_game_dir(&instance.id).unwrap();
+    let level = level.join("saves/World/level.dat");
+    std::fs::write(&level, "26.4.1").unwrap();
+    core.restore_backup(&instance.id, &backup.id, crate::backup::RestoreMode::Full)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&level).unwrap(), "26.3");
+    let back = core.get_instance(&instance.id).await.unwrap();
+    assert_eq!(back.game, instance.game);
+}
+
+/// With the game open the update is refused and changes nothing, like the other version changes.
+#[tokio::test]
+async fn an_update_with_the_game_open_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), false).await;
+    let (instance, _server) = played_before_a_new_minecraft(&core, dir.path()).await;
+    let game_dir = core.instance_game_dir(&instance.id).unwrap();
+    let game = crate::sessions::tests::juego_con(&game_dir, "echo listo; read _");
+    let record = crate::sessions::LaunchRecord {
+        started_at: now_secs(),
+        pid: Some(game.0.id()),
+        running: true,
+        ended_at: None,
+        stop_requested: false,
+        ending: None,
+    };
+    core.write_launch_record(&instance.id, &record)
+        .await
+        .unwrap();
+    assert!(core.is_instance_running(&instance.id).await);
+
+    let r = core.update_horizon_instance(&instance.id, false).await;
+    let now = core.get_instance(&instance.id).await.unwrap();
+    assert_eq!(now.game, instance.game, "changed under the open game");
+    assert_eq!(r.unwrap_err().kind(), "instance_running");
+}
