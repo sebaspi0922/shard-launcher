@@ -905,7 +905,20 @@ fn import_archive(ctx: &mut Ctx, path: &Path, depth: usize) -> Result<()> {
     }
     import_extracted(ctx, &staging.0, &stem, depth)?;
     for world in worlds {
-        install_world(ctx, path, &world, &stem)?;
+        let name = level_name(&world).unwrap_or_else(|| stem.clone());
+        let installed = install_world(ctx, path, &world, &stem);
+        skip_failed(ctx, &name, installed)?;
+    }
+    Ok(())
+}
+
+/// What cannot be installed is told with the rest of the file, which goes on: with only an error,
+/// the person imports the file again and has twice the worlds that were installed.
+fn skip_failed(ctx: &mut Ctx, name: &str, result: Result<()>) -> Result<()> {
+    match result {
+        Err(Error::InvalidInput(why)) => ctx.skip(name, why, false),
+        Err(e) if !ctx.report.installed.is_empty() => ctx.skip(name, e.to_string(), false),
+        other => return other,
     }
     Ok(())
 }
@@ -1017,7 +1030,8 @@ fn import_extracted(ctx: &mut Ctx, root: &Path, stem: &str, depth: usize) -> Res
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| stem.to_owned())
         };
-        install_pack(ctx, &dir, &fallback)?;
+        let installed = install_pack(ctx, &dir, &fallback);
+        skip_failed(ctx, &fallback, installed)?;
     }
     import_nested(ctx, archives, depth)
 }
@@ -1032,11 +1046,8 @@ fn import_nested(ctx: &mut Ctx, archives: Vec<PathBuf>, depth: usize) -> Result<
             ctx.skip(&name, "It is nested inside too many archives.", false);
             continue;
         }
-        match import_archive(ctx, &archive, depth + 1) {
-            Ok(()) => {}
-            Err(Error::InvalidInput(why)) => ctx.skip(&name, why, false),
-            Err(e) => return Err(e),
-        }
+        let imported = import_archive(ctx, &archive, depth + 1);
+        skip_failed(ctx, &name, imported)?;
     }
     Ok(())
 }
@@ -1294,12 +1305,14 @@ fn remove_sync(dirs: &ContentDirs, file: &str) -> Result<BedrockContent> {
     Ok(item)
 }
 
-/// Removes the pack from the worlds of every account. What cannot be read is left as it is.
+/// Removes the pack from the worlds of every account, or from none if one cannot be written. What
+/// cannot be read is left as it is.
 fn turn_off_everywhere(dirs: &ContentDirs, uuid: &str) -> Result<()> {
     let mut worlds = Vec::new();
     for account in dirs.accounts()? {
         worlds.extend(scan_worlds(&account)?);
     }
+    let mut before: Vec<(PathBuf, Vec<Value>)> = Vec::new();
     for w in worlds {
         for kind in [ContentType::BehaviorPack, ContentType::ResourcePack] {
             let json = world_json_path(&w.path, kind);
@@ -1308,11 +1321,19 @@ fn turn_off_everywhere(dirs: &ContentDirs, uuid: &str) -> Result<()> {
                     .iter()
                     .any(|e| pack_id_of(e).is_some_and(|p| p.eq_ignore_ascii_case(uuid)))
             {
-                let keep: Vec<Value> = list
-                    .into_iter()
+                let keep: Vec<&Value> = list
+                    .iter()
                     .filter(|e| !pack_id_of(e).is_some_and(|p| p.eq_ignore_ascii_case(uuid)))
                     .collect();
-                write_json_std(&json, &keep)?;
+                if let Err(e) = write_json_std(&json, &keep) {
+                    for (json, list) in &before {
+                        if let Err(e) = write_json_std(json, list) {
+                            tracing::warn!(error = %e, path = %json.display(), "could not turn a pack on again");
+                        }
+                    }
+                    return Err(e);
+                }
+                before.push((json, list));
             }
         }
     }

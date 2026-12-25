@@ -1534,6 +1534,23 @@ fn worlds_at_any_depth_are_installed_with_their_packs() {
     }
 }
 
+/// A world that cannot be installed does not hide the ones of the same file that were: with only an
+/// error, trying again would install those twice.
+#[test]
+fn a_world_that_fails_is_told_with_the_ones_that_were_installed() {
+    let e = env();
+    let mut files = world_files("A/", "Without manifest");
+    files.extend(world_files("B/", "Template"));
+    files.push((
+        "B/manifest.json".into(),
+        manifest(BP, "Template", [1, 0, 0], "world_template", &[]),
+    ));
+    let r = import(&e, &e.input("two.mctemplate", &zip_of(&files)), None).unwrap();
+    assert_eq!(kinds(&r), [(ContentType::WorldTemplate, "Template".into())]);
+    let failed: Vec<_> = r.skipped.iter().map(|s| (&s.name[..], s.already)).collect();
+    assert_eq!(failed, [("Without manifest", false)]);
+}
+
 /// A removal that fails, because the pack cannot be moved or because the list of a world cannot be
 /// written, leaves the pack installed and on in its worlds.
 #[cfg(unix)]
@@ -1541,11 +1558,14 @@ fn worlds_at_any_depth_are_installed_with_their_packs() {
 fn a_failed_removal_leaves_the_pack_on_in_its_worlds() {
     use std::os::unix::fs::PermissionsExt;
     let e = env();
-    let world = add_world(&e, "w", "W");
+    // One world before and another after the one that cannot be written.
+    let worlds = ["a", "b", "c"].map(|w| add_world(&e, w, w));
     let f = e.input("p.mcpack", &mcpack(RP, "Pack", [1, 0, 0], "resources"));
-    import(&e, &f, Some("w")).unwrap();
+    for w in ["a", "b", "c"] {
+        import(&e, &f, Some(w)).unwrap();
+    }
     let before = list_sync(&e.dirs).unwrap();
-    for locked in [e.packs.join("resource_packs"), world] {
+    for locked in [vec![e.packs.join("resource_packs")], worlds.to_vec()].concat() {
         let mode = |m| std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(m));
         mode(0o555).unwrap();
         if std::fs::write(locked.join("x"), "").is_ok() {
