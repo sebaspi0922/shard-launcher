@@ -2476,3 +2476,42 @@ fn a_file_in_two_folders_is_answered_with_the_ones_that_work() {
         assert_eq!(r.code, 0, "{works}: {}", r.json);
     }
 }
+
+/// `--edition horizon` does not answer with Java mods from Modrinth: it needs the Horizon registry
+/// or a Horizon instance. The MCP tool does not take that value either.
+#[test]
+fn content_of_edition_horizon_does_not_search_java_mods() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let made = shard(data, &["instance", "create", "Uno", "--mc", "1.21.1"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+    instalar_build_falsa(data, "v0.1.0");
+    let made = shard(data, &["horizon", "create", "Hz", "--build", "v0.1.0"]);
+    assert_eq!(made.code, 0, "{} {}", made.json, made.stderr);
+
+    // These do go to the Horizon registry.
+    for from in [&["--source", "horizon"][..], &["--instance", "hz"]] {
+        let args = [&["content", "search", "x", "--edition", "horizon"], from].concat();
+        let r = shard(data, &args);
+        assert_eq!(r.json["error"], "offline", "{args:?}: {}", r.json);
+        assert!(!r.json.to_string().contains("modrinth"), "{}", r.json);
+    }
+    // And a Horizon instance can still ask Modrinth, for its packs and shaders.
+    let args = "content search x --edition horizon --instance hz --source modrinth --type shader";
+    let r = shard(data, &args.split(' ').collect::<Vec<_>>());
+    assert_eq!(r.json["error"], "offline", "{}", r.json);
+
+    for command in ["search", "versions"] {
+        for from in [&[][..], &["--instance", "uno"]] {
+            let args = [&["content", command, "x", "--edition", "horizon"], from].concat();
+            let r = shard(data, &args);
+            assert_eq!(
+                (r.code, &r.json["error"]),
+                (2, &json!("invalid_input")),
+                "{args:?}: {}",
+                r.json
+            );
+        }
+    }
+}
