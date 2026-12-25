@@ -918,6 +918,43 @@ async fn preparing_turns_on_the_same_files_added_by_hand() {
     );
 }
 
+/// An old Fabric API that is turned off does nothing: with the right one active, e4mc is ready and
+/// the file that the person put aside stays.
+#[tokio::test]
+async fn an_old_fabric_api_turned_off_does_not_count() {
+    let env = env_con(false).await;
+    modrinth(&env.server).await;
+    let inst = instancia(&env, "1.21.11", LoaderKind::Fabric).await;
+    let install = env
+        .content
+        .install(&inst.id, Source::Modrinth, FABRIC_API, None, None);
+    install.await.unwrap();
+    let old = "fabric-api-0.141.0+1.21.11.jar";
+    env.content
+        .set_enabled(&inst.id, &format!("mod/{old}"), false)
+        .await
+        .unwrap();
+    let index = env.content.index_path(&inst.id).unwrap();
+    let mut entries = load_index(&index).await.unwrap().files;
+    env.content.remove(&inst.id, old).await.unwrap();
+    cambiar_juego(&env, &inst, "1.21.4", LoaderKind::Fabric).await;
+    env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    // Both known from Modrinth, as after the Doctor turns off a duplicate.
+    let dir = env.core.instance_game_dir(&inst.id).unwrap().join("mods");
+    std::fs::write(dir.join(format!("{old}.disabled")), b"old").unwrap();
+    let mut now = load_index(&index).await.unwrap();
+    now.files.append(&mut entries);
+    std::fs::write(&index, serde_json::to_vec(&now).unwrap()).unwrap();
+
+    let st = env.content.lan_status(&inst.id).await.unwrap();
+    assert!(st.enabled, "{st:?}");
+    let before = mods(&env, &inst);
+    assert_eq!(before.len(), 3, "{before:?}");
+    let r = env.content.lan_setup(&inst.id, todo(false)).await.unwrap();
+    assert!(!r.changed && r.removed.is_empty());
+    assert_eq!(mods(&env, &inst), before);
+}
+
 #[tokio::test]
 async fn con_un_loader_sin_build_no_esta_listo_aunque_lo_tenga() {
     let env = env_con(false).await;

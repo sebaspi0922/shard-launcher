@@ -583,10 +583,14 @@ impl Content {
             if fit.is_empty() {
                 return Err(unsupported(loader, mc, Some(project)));
             }
-            let (good, stale): (Vec<_>, Vec<_>) = files.into_iter().cloned().partition(|c| {
+            let (good, mut stale): (Vec<_>, Vec<_>) = files.into_iter().cloned().partition(|c| {
                 fit.iter()
                     .any(|v| Some(v.id.as_str()) == c.version_id.as_deref())
             });
+            // An old one that is turned off is only in the way of installing the right one.
+            if !good.is_empty() {
+                stale.retain(|c| c.enabled);
+            }
             out.stale.extend(stale);
             if good.iter().any(|c| c.enabled) {
                 continue;
