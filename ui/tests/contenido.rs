@@ -2391,6 +2391,49 @@ fn the_page_on_another_instance_does_not_wait_for_the_first_one() {
     assert!(!a.content.sheet_open(), "its own install closes it");
 }
 
+/// The project page moved to another world of the same instance while a datapack is installed in
+/// the first one: the end of that install does not close it.
+fn the_page_on_another_world_stays_when_the_first_one_ends() {
+    let a = app("es");
+    open_content(&a);
+    on_kind(&a, "Datapacks");
+    a.content.open_sheet("terralith");
+    let st = a.ui.global::<ContentState>();
+    st.invoke_sheet_pick_instance("survival-amigos".into());
+    let world = |x: &str| (x.to_owned(), x.to_owned());
+    a.content
+        .worlds_loaded("survival-amigos", vec![world("Uno"), world("Dos")]);
+    a.content.versions_loaded(
+        a.content.versions_seq(),
+        Ok(fixtures::sample_versions("terralith", Some("1.21.4"), None)),
+    );
+    settle();
+    click(&by_id(&a.ui, "world-select")[0]);
+    elegir(&a, "Uno");
+    a.rec.take();
+    click(&by_id(&a.ui, "latest-play")[0]);
+    assert_eq!(
+        installs(&a.rec),
+        ["install survival-amigos terralith None Some(\"Uno\")"]
+    );
+    click(&by_id(&a.ui, "world-select")[0]);
+    elegir(&a, "Dos");
+    let mut first = pedido("survival-amigos", "terralith", "Terralith");
+    first.world = Some("Uno".into());
+    a.content.install_done(&first, Ok(Outcome::default()));
+    settle();
+    assert!(
+        a.content.sheet_open(),
+        "the page closed by itself with «Dos» chosen and nothing installed there"
+    );
+    assert_eq!(st.get_sheet_world(), "Dos");
+    click(&by_id(&a.ui, "latest-play")[0]);
+    assert_eq!(
+        installs(&a.rec),
+        ["install survival-amigos terralith None Some(\"Dos\")"]
+    );
+}
+
 /// The page closes by itself when its install ends, and takes its open menu with it.
 fn the_menu_of_the_page_closes_with_it() {
     let a = anadir_a_survival();
@@ -2440,6 +2483,7 @@ fn contenido_y_servidores() {
     cambiar_de_destino();
     the_page_on_another_instance_does_not_wait_for_the_first_one();
     the_menu_of_the_page_closes_with_it();
+    the_page_on_another_world_stays_when_the_first_one_ends();
     el_menu_del_destino_con_un_nombre_largo();
     el_nombre_del_destino_antes_que_su_version();
     sin_instancia_deja_el_foco_en_buscar();
