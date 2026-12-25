@@ -623,11 +623,22 @@ fn copy_mods(from: &Path, to: &Path, e4mc: &[String]) -> Result<(Vec<String>, Ve
             }
         }
     }
-    std::fs::create_dir_all(to).map_err(|e| Error::io(to, e))?;
+    // Whole and apart first: a full disk leaves the server with the mods it had. Inside `to`, to
+    // be on its disk; Fabric does not look into folders.
+    let new = to.join(".new");
+    let _ = std::fs::remove_dir_all(&new); // what a cut copy left
+    std::fs::create_dir_all(&new).map_err(|e| Error::io(&new, e))?;
+    for file in &copied {
+        if let Err(e) = std::fs::copy(from.join(file), new.join(file)) {
+            let _ = std::fs::remove_dir_all(&new);
+            return Err(Error::io(to.join(file), e));
+        }
+    }
     for file in &copied {
         let dest = to.join(file);
-        std::fs::copy(from.join(file), &dest).map_err(|e| Error::io(&dest, e))?;
+        std::fs::rename(new.join(file), &dest).map_err(|e| Error::io(&dest, e))?;
     }
+    let _ = std::fs::remove_dir(&new);
     for entry in std::fs::read_dir(to).map_err(|e| Error::io(to, e))? {
         let entry = entry.map_err(|e| Error::io(to, e))?;
         let name = entry.file_name().to_string_lossy().into_owned();

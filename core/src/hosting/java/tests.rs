@@ -368,6 +368,60 @@ fn only_mods_that_run_on_the_server_are_copied() {
     assert_eq!(there, ["ledger.jar", "lithium.jar", "notes.txt", "old.jar"]);
 }
 
+/// The disk fills up while the mods are copied: the server keeps the ones it had, whole and
+/// without the new versions next to them. The full disk is a file size limit, which is for the
+/// whole process: it is set in a child one.
+#[cfg(unix)]
+#[test]
+fn mods_that_do_not_fit_leave_the_server_as_it_was() {
+    const FULL_DISK: &str = "SHARD_TEST_FULL_DISK_SERVER_MODS";
+    if std::env::var_os(FULL_DISK).is_none() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "hosting::java::tests::mods_that_do_not_fit_leave_the_server_as_it_was",
+            ])
+            .env(FULL_DISK, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        // "1 passed": with another name the child would run nothing and also succeed.
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("mods"), dir.path().join("server/mods"));
+    std::fs::create_dir_all(&from).unwrap();
+    std::fs::create_dir_all(&to).unwrap();
+    std::fs::write(to.join("api-1.jar"), b"api 1").unwrap();
+    std::fs::write(to.join("blocks.jar"), b"blocks 1").unwrap();
+    std::fs::write(from.join("api-2.jar"), b"api 2").unwrap();
+    std::fs::write(from.join("blocks.jar"), vec![b'x'; 256 * 1024]).unwrap();
+
+    let limit = libc::rlimit {
+        rlim_cur: 64 * 1024,
+        rlim_max: 64 * 1024,
+    };
+    // SAFETY: this process only runs this test. Without the handler, the system kills whoever
+    // goes over the limit instead of failing the write.
+    unsafe {
+        libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+        assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &limit), 0);
+    }
+    copy_mods(&from, &to, &[]).unwrap_err();
+    let mut there: Vec<_> = std::fs::read_dir(&to)
+        .unwrap()
+        .map(|e| e.unwrap())
+        .map(|e| (e.file_name(), e.metadata().unwrap().len()))
+        .collect();
+    there.sort();
+    assert_eq!(there, [("api-1.jar".into(), 5), ("blocks.jar".into(), 8)]);
+}
+
 #[test]
 fn a_server_mod_that_needs_a_client_only_one_copies_nothing() {
     let dir = tempfile::tempdir().unwrap();
