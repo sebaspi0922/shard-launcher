@@ -2,16 +2,25 @@ name: lab-bugs-juego
 on: { push: { branches: [lab/bugs-juego] } }
 permissions: { contents: read }
 jobs:
-  cdn:
+  installer:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - run: |
-          for h in edge mediafilez; do
-            for f in 3040/523/jei_1.12.2-4.16.1.301.jar 2920/433/jei_1.12.2-4.15.0.293.jar 4593/548/jei-1.20.1-forge-15.2.0.22.jar; do
-              echo "== $h $f"
-              curl -sL -o out.bin -D head.txt -w 'status %{http_code} size %{size_download} hops %{num_redirects} end %{url_effective}\n' "https://$h.forgecdn.net/files/$f"
-              grep -iE '^(HTTP|location|content-type|www-authenticate|x-api|server|warning|deprecation|sunset)' head.txt
-              file out.bin; head -c 200 out.bin | tr -cd '[:print:]' | head -c 160; echo
-            done
+          mkdir w; cd w
+          curl -sfLo forge.jar https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.3.0/forge-1.20.1-47.3.0-installer.jar
+          curl -sfLo neo.jar https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.80/neoforge-21.1.80-installer.jar
+          ls -la; J=$JAVA_HOME_21_X64/bin/java
+          echo 127.0.0.1 nothing.invalid | sudo tee -a /etc/hosts
+          go() { rm -rf mc; mkdir mc; echo '{"profiles":{}}' > mc/launcher_profiles.json; echo "== $1 $2"; timeout 150 $J $3 -jar $1.jar --installClient $PWD/mc > out.txt 2>&1; echo "exit $?"; grep -nE 'Exception|ailed|rror' out.txt | cut -c1-220 | sort -t: -k2 -u | head -14; tail -5 out.txt | cut -c1-220; }
+          for k in forge neo; do
+            sudo resolvectl flush-caches || true
+            # nothing resolves
+            sudo cp /etc/resolv.conf /tmp/r; sudo rm /etc/resolv.conf; echo 'nameserver 127.0.0.9' | sudo tee /etc/resolv.conf >/dev/null
+            go $k no-dns
+            sudo cp /tmp/r /etc/resolv.conf
+            # cut some seconds after it starts
+            (sleep 4; sudo iptables -I OUTPUT -p tcp --dport 443 -m owner --uid-owner $(id -u) -j REJECT --reject-with tcp-reset) &
+            go $k cut-halfway; wait
+            sudo iptables -D OUTPUT 1
           done
