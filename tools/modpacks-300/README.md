@@ -101,6 +101,9 @@ half is played once, with the lab as it ends here.
   not know. It is waited for 5 minutes; before, a big pack could end with two worlds being read at once.
 - The screen of Not Enough Crashes is a game that crashed, not a menu that the lab does not understand.
 - Of a long log, also the first errors of the middle are kept.
+- The machine had no theme of cursors, which every desktop has.
+- If a game closes inside GLFW on Linux, one more try is made with the next version of that library
+  (`with_newer_glfw`). Like the one with 8 GB, it tells the reason and does not count.
 - FancyMenu moves the buttons without changing their fields: the probe asks the button where it is. Before,
   half of the packs with it needed the lab to open the list of worlds.
 - A mod can load a second copy of the classes of the game that never runs: the probe takes the one that runs.

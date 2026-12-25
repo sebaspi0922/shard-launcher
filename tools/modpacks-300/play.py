@@ -9,6 +9,8 @@ offline name: no server, no EULA, no account. The installation, the logs and the
 the ones of `modpack-marathon`."""
 
 import argparse
+import hashlib
+import io
 import json
 import os
 import re
@@ -17,6 +19,7 @@ import subprocess
 import sys
 import time
 import traceback
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -551,6 +554,17 @@ class Player(marathon.Marathon):
         self.bin = mine
         return out
 
+    def newer_glfw(self):
+        """GLFW of LWJGL 3.3.2, from Maven Central and with the SHA-1 that it publishes."""
+        url = "https://repo1.maven.org/maven2/org/lwjgl/lwjgl-glfw/3.3.2/lwjgl-glfw-3.3.2-natives-linux.jar"
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "modpack-lab/1.0"}), timeout=60) as r:
+            data = r.read()
+        if hashlib.sha1(data).hexdigest() != "0766bb0e8e829598b1c8052fd8173c62af741c52":
+            raise ValueError("lwjgl-glfw 3.3.2 is not the expected one")
+        out = self.data.parent / "libglfw-3.3.2.so"
+        out.write_bytes(zipfile.ZipFile(io.BytesIO(data)).read("linux/x64/org/lwjgl/glfw/libglfw.so"))
+        return out
+
     def wants_newer_opengl(self, t):
         log = self.out / "try1.latest.log"
         return t["game"]["world"] != "world" and log.exists() and re.search(
@@ -617,6 +631,15 @@ class Player(marathon.Marathon):
             self.forget_games()
             self.shard("instance", "set", self.id, "memory-mb", "8192")
             result["with_8_gb"] = self.play("mem8")
+            log = self.out / "try1.hs_err.log"
+            if not WINDOWS and log.exists() and re.search(r"C  \[libglfw\.so", log.read_text(errors="replace")):
+                # Only to know the reason, like the one with 8 GB: the library of the window that fails with more than
+                # 1024 open files is changed for the next version of the same library.
+                sync(self.work / "clean", self.inst)
+                self.forget_games()
+                self.env["JDK_JAVA_OPTIONS"] = f"-Dorg.lwjgl.glfw.libname={self.newer_glfw()}"
+                result["with_newer_glfw"] = self.play("glfw")
+                del self.env["JDK_JAVA_OPTIONS"]
         except Exception:  # noqa: BLE001
             result["error"] = traceback.format_exc()[-3000:]
         finally:
