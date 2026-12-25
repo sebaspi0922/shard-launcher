@@ -770,6 +770,62 @@ fn papelera_de_las_tres_ediciones() {
     }
 }
 
+/// The tooltip of a button goes away with its dialog.
+fn the_tooltip_goes_away_with_its_dialog() {
+    let a = app("es");
+    a.trash.open();
+    a.trash.listed(Ok(fixtures::trash::sample_trash()));
+    settle();
+    let button = by_id(&a.ui, "trash-purge").remove(0);
+    let (p, s) = (button.absolute_position(), button.size());
+    let point = |x: f32, y: f32| {
+        a.ui.window().dispatch_event(WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(x, y),
+        });
+        settle();
+        slint::platform::update_timers_and_animations();
+    };
+    point(p.x + s.width / 2.0, p.y + s.height / 2.0);
+    let tips = a.ui.global::<Tips>();
+    assert!(tips.get_shown());
+    assert_eq!(tips.get_text(), "Borrar para siempre");
+    teclado::esc(&a.ui);
+    assert!(!a.ui.global::<TrashState>().get_open());
+    // An empty spot of the page.
+    point(1000.0, 780.0);
+    assert!(
+        !tips.get_shown(),
+        "«{}» stays without its button",
+        tips.get_text()
+    );
+}
+
+/// While an instance is recovered its buttons are off and the pointer is on its row, which shows
+/// the whole name. That tooltip goes away with the trash too.
+fn the_tooltip_of_a_row_goes_away_with_the_trash() {
+    let a = app("es");
+    a.trash.open();
+    let mut list = fixtures::trash::sample_trash();
+    list[0].instance.name = "Expedición".repeat(12);
+    a.trash.listed(Ok(list));
+    settle();
+    click(&by_id(&a.ui, "outlined")[0]);
+    // One for the row, one for the wait of the tooltip.
+    settle();
+    settle();
+    let tips = a.ui.global::<Tips>();
+    assert!(tips.get_shown());
+    a.trash
+        .restored(Ok(("hardcore-1".into(), "Hardcore 1".into())));
+    settle();
+    assert!(!a.ui.global::<TrashState>().get_open());
+    assert!(
+        !tips.get_shown(),
+        "«{}» stays without its row",
+        tips.get_text()
+    );
+}
+
 #[test]
 fn dialogos_de_instancias() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -789,4 +845,6 @@ fn dialogos_de_instancias() {
     actualizar_loader_desde_el_menu();
     papelera_recuperar_borrar_y_vaciar();
     papelera_de_las_tres_ediciones();
+    the_tooltip_goes_away_with_its_dialog();
+    the_tooltip_of_a_row_goes_away_with_the_trash();
 }
