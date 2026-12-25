@@ -597,8 +597,13 @@ impl InstanceActions for CoreInstance {
                 }
                 .await;
             let ok = r.is_ok();
+            let gone = matches!(r, Err(lcore::Error::InstanceNotFound(_)));
             let id2 = id.clone();
             post(move |d| d.loaded(&id2, r.map_err(|e| Failure::new(&d.lang(), &e))));
+            if gone {
+                // Deleted from outside: without its card, the page says that it no longer exists.
+                crate::create_instance::reload_instances(&core).await;
+            }
             if !ok {
                 return;
             }
@@ -633,6 +638,9 @@ impl InstanceActions for CoreInstance {
                 tokio::task::spawn_blocking(move || {
                     crate::screenshots::ThumbCache::forget_instance(&paths, &id)
                 });
+            }
+            // Also if it was already gone (deleted from outside): its card goes away.
+            if matches!(r, Ok(()) | Err(lcore::Error::InstanceNotFound(_))) {
                 b.load();
             }
             post(move |d| d.deleted(&id, &name, r.map_err(|e| Failure::new(&d.lang(), &e))));
