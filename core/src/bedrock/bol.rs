@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use super::host::{Host, engine_command};
+use super::host::{Host, engine_command, is_executable};
 use super::{Channel, Detected, GameBuild, LATEST, Launch, PREVIEW, Via};
 use crate::instance::Instance;
 use crate::{Error, Result};
@@ -107,7 +107,8 @@ pub async fn detect(host: &Host) -> Option<Detected> {
         });
     }
     let appimage = host.data.join(APPIMAGE);
-    if appimage.is_file() {
+    // Empty or without permission to run is what an install that was cut could leave.
+    if is_executable(&appimage) && std::fs::metadata(&appimage).is_ok_and(|m| m.len() > 0) {
         let version = host
             .output(&appimage, &["--version"])
             .await

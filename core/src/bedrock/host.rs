@@ -123,7 +123,7 @@ pub(crate) fn engine_command(program: &Path) -> std::process::Command {
     cmd
 }
 
-fn is_executable(p: &Path) -> bool {
+pub(super) fn is_executable(p: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(p) else {
         return false;
     };

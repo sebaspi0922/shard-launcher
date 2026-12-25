@@ -1179,6 +1179,29 @@ async fn bol_se_instala_comprobado_y_se_lanza() {
     assert_eq!(orden, ["setup --mc release --version 1.26.70.3", "play"]);
 }
 
+/// An install that was cut could leave the AppImage empty, or without its permission to run. It
+/// cannot be opened, so it is not installed: the dialog only offers «Instalar» for one that is not.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_appimage_left_by_a_cut_install_is_not_installed() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, dir.path());
+    let appimage = h.data.join(bol::APPIMAGE);
+    let set_mode =
+        |mode| std::fs::set_permissions(&appimage, std::fs::Permissions::from_mode(mode)).unwrap();
+    // One that runs but does not answer (no FUSE, a slow disk) is still there.
+    appimage_falsa(&appimage, "#!/bin/sh\nexit 1\n");
+    assert!(bol::detect(&h).await.is_some());
+
+    set_mode(0o644);
+    assert_eq!(bol::detect(&h).await, None);
+
+    set_mode(0o755);
+    std::fs::write(&appimage, b"").unwrap();
+    assert_eq!(bol::detect(&h).await, None);
+}
+
 /// Writes Shard's AppImage as a fake script and waits until it can be run (see [`fake`]).
 #[cfg(target_os = "linux")]
 fn appimage_falsa(path: &std::path::Path, script: &str) {

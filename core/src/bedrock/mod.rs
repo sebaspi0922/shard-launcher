@@ -570,6 +570,9 @@ impl Core {
         let tarea = TaskGuard::new(&self.inner.events, task_id);
         let events = self.inner.events.clone();
         let result = async {
+            // It only gets its name once it is on the disk and can be run: what has that name
+            // counts as installed.
+            let part = crate::fsutil::BorraAlSoltar(crate::download::part_path(&dest));
             crate::download::download_sha256(
                 self.http(),
                 &crate::download::Sha256File {
@@ -577,7 +580,7 @@ impl Core {
                     sha256: &sha256,
                     size: (appimage.size > 0).then_some(appimage.size),
                 },
-                &dest,
+                &part.0,
                 |done, total| {
                     events.emit(Event::Progress {
                         task_id,
@@ -590,7 +593,14 @@ impl Core {
                 },
             )
             .await?;
-            bol::make_executable(&dest)
+            bol::make_executable(&part.0)?;
+            let file = tokio::fs::File::open(&part.0)
+                .await
+                .map_err(|e| Error::io(&part.0, e))?;
+            file.sync_all().await.map_err(|e| Error::io(&part.0, e))?;
+            tokio::fs::rename(&part.0, &dest)
+                .await
+                .map_err(|e| Error::io(&dest, e))
         }
         .await;
         tarea.finish(&result);

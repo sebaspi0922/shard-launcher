@@ -111,7 +111,8 @@ signing in or opening the game).
 - **Detect**, in order: `bedrock-on-linux` in the `PATH`, the Flatpak
   `io.github.wyze3306.BedrockOnLinux` (`flatpak info`) and the AppImage that Shard
   installs in `bedrock/engines/bol/BedrockOnLinux.AppImage`. The version comes from
-  `--version` (`BedrockOnLinux 3.0.2`).
+  `--version` (`BedrockOnLinux 3.0.2`). An AppImage that is empty or cannot be run, as a
+  cut install could leave it, counts as not installed.
 - **Install** (`shard bedrock install bedrock_on_linux` or «Instalar» (Install)): it downloads the
   AppImage of the latest stable GitHub release and checks it against
   `BedrockOnLinux-<v>-SHA256SUMS`. That file is not signed: the trust is that of
