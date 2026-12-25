@@ -631,8 +631,8 @@ class Player(marathon.Marathon):
             self.forget_games()
             self.shard("instance", "set", self.id, "memory-mb", "8192")
             result["with_8_gb"] = self.play("mem8")
-            log = self.out / "try1.hs_err.log"
-            if not WINDOWS and log.exists() and re.search(r"C  \[libglfw\.so", log.read_text(errors="replace")):
+            logs = [self.out / x for x in ("try1.hs_err.log", "try1.latest.log")]
+            if not WINDOWS and any(x.exists() and re.search(r"C  \[libglfw\.so|stack smashing detected", x.read_text(errors="replace")) for x in logs):
                 # Only to know the reason, like the one with 8 GB: the library of the window that fails with more than
                 # 1024 open files is changed for the next version of the same library.
                 sync(self.work / "clean", self.inst)
