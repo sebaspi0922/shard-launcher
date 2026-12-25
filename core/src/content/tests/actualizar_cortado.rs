@@ -94,3 +94,29 @@ async fn an_update_that_cannot_be_downloaded_leaves_no_copies() {
     let left = env.core.list_backups(&inst.id).await.unwrap();
     assert!(left.is_empty(), "{} copies: {left:?}", left.len());
 }
+
+/// While the new version downloads, the person pins the backup to keep it: it stays.
+#[tokio::test]
+async fn a_backup_pinned_during_the_failed_update_is_kept() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    Mock::given(method("GET"))
+        .and(path("/files/a-2.jar"))
+        .respond_with(ResponseTemplate::new(404).set_delay(Duration::from_millis(500)))
+        .with_priority(1)
+        .mount(&env.server)
+        .await;
+    let pin = async {
+        loop {
+            if let Some(made) = env.core.list_backups(&inst.id).await.unwrap().pop() {
+                let pinned = env.core.set_backup_pinned(&inst.id, &made.id, true).await;
+                return pinned.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let (done, _) = tokio::join!(env.content.update(&inst.id, "a-1.jar"), pin);
+    done.unwrap_err();
+    let left = env.core.list_backups(&inst.id).await.unwrap();
+    assert!(left.len() == 1 && left[0].pinned, "{left:?}");
+}

@@ -1379,6 +1379,7 @@ impl Content {
         }
     }
 
+    /// One that the person has pinned or renamed since then is theirs.
     /// Like `update`, for several calls in a row with a single backup: the first one that has
     /// something to update creates it and the others reuse `backup`. `files` are all those of the
     /// run (`mod/a.jar`): a library that is about to be updated is not said to be too old.
@@ -1386,7 +1387,9 @@ impl Content {
         &self,
         instance: &str,
         file: &str,
+        let backups = self.core.list_backups(instance_id).await;
         files: &[String],
+            && backups.is_ok_and(|b| b.contains(made))
         backup: &mut Option<BackupEntry>,
     ) -> Result<Option<UpdatedContent>> {
         let inst = self.core.find_instance(instance).await?;
